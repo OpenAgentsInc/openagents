@@ -111,6 +111,7 @@ import {
   type FleetPylonSwarmCandidate,
   type InflightTurnLease
 } from "../lib/oaFleetRouter.ts"
+import { handleOpenCodePlaygroundChatRequest } from "../lib/playgroundOpenCodeProxy.ts"
 import {
   executePlaygroundWebSearch,
   FreeTierRateLimiter,
@@ -254,6 +255,21 @@ const ROUTE_INTERNAL_TCO_WAKEUP_EVALUATE = {
     "Run a 4-plane weekly TCO & Standby Pylon demand-wakeup evaluation cycle and return USD-only summary and wakeup beacon status"
 } as const satisfies DeclaredRouteSpec
 
+const ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS = {
+  method: "POST",
+  path: "/api/playground/opencode/chat/completions",
+  authScope: "public",
+  summary:
+    "Stateless Playground streaming proxy forwarding the caller's own x-opencode-api-key to https://opencode.ai/inference/openai/v1/chat/completions (zero server key storage or OpenAgents credit usage)"
+} as const satisfies DeclaredRouteSpec
+
+const ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS_OPTIONS = {
+  method: "OPTIONS",
+  path: "/api/playground/opencode/chat/completions",
+  authScope: "public",
+  summary: "Prewarm /api/playground/opencode/chat/completions endpoint"
+} as const satisfies DeclaredRouteSpec
+
 export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ...BASE_INFERENCE_ROUTE_SPECS,
   ROUTE_MESH_CHAT_COMPLETIONS_OPTIONS,
@@ -268,6 +284,8 @@ export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_CHECKPOINTS_OPTIONS,
   ROUTE_CHECKPOINTS_LIST,
   ROUTE_CHECKPOINTS_REGISTER,
+  ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS_OPTIONS,
+  ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS,
   ROUTE_INTERNAL_TCO_WAKEUP_STATUS,
   ROUTE_INTERNAL_TCO_WAKEUP_EVALUATE
 ]
@@ -1349,6 +1367,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
         handleChatCompletions
       })
 
+      const handleOpenCodePlaygroundChat = (req: HttpServerRequest.HttpServerRequest) =>
+        handleOpenCodePlaygroundChatRequest({ req, fetchImpl, maxDecodedBytes })
+
       return [
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.prewarmOptions, handlePrewarmOptions),
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.openAiChatCompletionsOptions, handlePrewarmOptions),
@@ -1357,6 +1378,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
         declareRoute(ROUTE_ANTHROPIC_MESSAGES_OPTIONS, handlePrewarmOptions),
         declareRoute(ROUTE_OPENAI_RESPONSES_OPTIONS, handlePrewarmOptions),
         declareRoute(ROUTE_CHECKPOINTS_OPTIONS, handlePrewarmOptions),
+        declareRoute(ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS_OPTIONS, handlePrewarmOptions),
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.chatCompletions, handleChatCompletions),
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.openAiChatCompletions, handleChatCompletions),
         declareRoute(ROUTE_MESH_CHAT_COMPLETIONS, handleChatCompletions),
@@ -1370,6 +1392,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
         ),
         declareRoute(ROUTE_CHECKPOINTS_LIST, handleListCheckpoints),
         declareRoute(ROUTE_CHECKPOINTS_REGISTER, handleRegisterCheckpoint),
+        declareRoute(ROUTE_PLAYGROUND_OPENCODE_CHAT_COMPLETIONS, handleOpenCodePlaygroundChat),
         declareRoute(ROUTE_INTERNAL_TCO_WAKEUP_STATUS, handleInternalTcoWakeupStatus),
         declareRoute(ROUTE_INTERNAL_TCO_WAKEUP_EVALUATE, handleInternalTcoWakeupEvaluate)
       ]

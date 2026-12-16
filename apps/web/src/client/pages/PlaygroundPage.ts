@@ -39,10 +39,41 @@ const PLAYGROUND_PROPS = playgroundContent as PlaygroundProps
 const MAX_PLAYGROUND_IMAGES = 4
 const MAX_PLAYGROUND_IMAGE_BYTES = 10 * 1024 * 1024
 
+const PLAYGROUND_OPENCODE_KEY_STORAGE_KEY = "oa_playground_opencode_api_key"
+
+const readStoredOpenCodeApiKey = (): string => {
+  if (typeof window === "undefined") return ""
+  try {
+    return window.localStorage.getItem(PLAYGROUND_OPENCODE_KEY_STORAGE_KEY)?.trim() ?? ""
+  } catch {
+    return ""
+  }
+}
+
+const writeStoredOpenCodeApiKey = (value: string): void => {
+  if (typeof window === "undefined") return
+  try {
+    const trimmed = value.trim()
+    if (trimmed.length === 0) {
+      window.localStorage.removeItem(PLAYGROUND_OPENCODE_KEY_STORAGE_KEY)
+    } else {
+      window.localStorage.setItem(PLAYGROUND_OPENCODE_KEY_STORAGE_KEY, trimmed)
+    }
+  } catch {
+    // Ignore restricted storage environments.
+  }
+}
+
+const makePlaygroundOpenCodeSessionId = (): string =>
+  `ses_oa_pg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+
 const SIMPLE_DEC14_PLAYGROUND_MODEL_IDS = new Set<string>([
   "openagents/pq4a-confidential",
   "openagents/pq4a",
   "openagents/psionic-deepseek-v41-1214",
+  "opencode/deepseek-v4.1-flash-ultra-fast",
+  "opencode/deepseek-v4.1-flash-fast",
+  "opencode/deepseek-v4.1-flash",
   "openagents/inkling-2-mini-64k"
 ])
 
@@ -60,6 +91,11 @@ const PLAYGROUND_MODEL_URL_ALIASES: Readonly<Record<string, string>> = {
   "deepseek-v4.1-flash": "openagents/psionic-deepseek-v41-1214",
   "deepseek-v41-flash": "openagents/psionic-deepseek-v41-1214",
   "deepseek-v41": "openagents/psionic-deepseek-v41-1214",
+  "deepseek-v4.1-flash-ultra-fast": "opencode/deepseek-v4.1-flash-ultra-fast",
+  "flash-ultra-fast": "opencode/deepseek-v4.1-flash-ultra-fast",
+  "flash-ultra": "opencode/deepseek-v4.1-flash-ultra-fast",
+  "deepseek-v4.1-flash-fast": "opencode/deepseek-v4.1-flash-fast",
+  "flash-fast": "opencode/deepseek-v4.1-flash-fast",
   "inkling-2-mini-64k": "openagents/inkling-2-mini-64k"
 }
 
@@ -156,6 +192,8 @@ const PlaygroundPageModelSchema = Schema.Struct({
   sourceTab: Schema.Literals(["base", "checkpoint"]),
   selectedModelId: Schema.String,
   plane: PlaygroundPlaneSchema,
+  opencodeApiKey: Schema.String,
+  opencodeSessionId: Schema.String,
   modelMenuOpen: Schema.Boolean,
   liveCheckpoints: Schema.Array(PlaygroundModelSchema),
   checkpointsLoaded: Schema.Boolean,
@@ -182,7 +220,8 @@ const PlaygroundPageModelSchema = Schema.Struct({
 const PlaygroundPageMessage = UiSchema.TaggedEnum({
   HydratedBrowser: {
     search: Schema.String,
-    isNarrow: Schema.Boolean
+    isNarrow: Schema.Boolean,
+    opencodeApiKey: Schema.String
   },
   ToggleLeft: {},
   ToggleRight: {},
@@ -190,6 +229,7 @@ const PlaygroundPageMessage = UiSchema.TaggedEnum({
   SetSourceTab: { tab: Schema.Literals(["base", "checkpoint"]) },
   SelectModel: { id: Schema.String },
   SetPlane: { plane: PlaygroundPlaneSchema },
+  SetOpenCodeApiKey: { value: Schema.String },
   LoadedCheckpoints: { checkpoints: Schema.Array(PlaygroundModelSchema) },
   SetReasoning: { level: Schema.Number },
   SetMaxTokens: { level: Schema.Number },
@@ -405,6 +445,8 @@ export const PlaygroundPage = Html.component({
       sourceTab: hydrated.sourceTab,
       selectedModelId: hydrated.selectedModelId,
       plane: hydrated.plane,
+      opencodeApiKey: "",
+      opencodeSessionId: makePlaygroundOpenCodeSessionId(),
       modelMenuOpen: false,
       liveCheckpoints: [],
       checkpointsLoaded: false,
@@ -444,7 +486,8 @@ export const PlaygroundPage = Html.component({
             Effect.sync(() =>
               PlaygroundPageMessage.HydratedBrowser({
                 search: window.location.search,
-                isNarrow: window.innerWidth <= 960
+                isNarrow: window.innerWidth <= 960,
+                opencodeApiKey: readStoredOpenCodeApiKey()
               })
             )
           )
@@ -493,6 +536,12 @@ export const PlaygroundPage = Html.component({
               model: activeModel.id,
               plane: model.plane,
               zdr: requireZdr,
+              opencodeApiKey: activeModel.id.startsWith("opencode/")
+                ? model.opencodeApiKey
+                : undefined,
+              sessionId: activeModel.id.startsWith("opencode/")
+                ? model.opencodeSessionId
+                : undefined,
               messages: buildOutgoingMessages(
                 activeModel.id,
                 model.systemPrompt,
@@ -560,7 +609,7 @@ export const PlaygroundPage = Html.component({
     return subs
   },
   update: {
-    HydratedBrowser: ($, { search, isNarrow }) => {
+    HydratedBrowser: ($, { search, isNarrow, opencodeApiKey }) => {
       const allModels = mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, $.model.liveCheckpoints)
       const params = new URLSearchParams(search)
       const hasModelParam = (params.get("model")?.trim() ?? "").length > 0
@@ -570,6 +619,7 @@ export const PlaygroundPage = Html.component({
       return $.evolve({
         hydratedBrowser: true,
         isNarrowViewport: isNarrow,
+        opencodeApiKey,
         ...(isNarrow ? { leftOpen: false, rightOpen: false } : {}),
         ...(hasModelParam
           ? { sourceTab: hydrated.sourceTab, selectedModelId: hydrated.selectedModelId }
@@ -622,6 +672,13 @@ export const PlaygroundPage = Html.component({
         plane,
         error: null
       }),
+    SetOpenCodeApiKey: ($, { value }) => {
+      writeStoredOpenCodeApiKey(value)
+      return $.evolve({
+        opencodeApiKey: value,
+        error: null
+      })
+    },
     LoadedCheckpoints: ($, { checkpoints }) => {
       const matched = checkpoints.find((c) => c.id === $.model.selectedModelId)
       return $.evolve({
@@ -736,6 +793,7 @@ export const PlaygroundPage = Html.component({
         attachments: [],
         streaming: false,
         activeAssistantId: null,
+        opencodeSessionId: makePlaygroundOpenCodeSessionId(),
         error: null
       }),
     ToggleViewCode: ($) => $.evolve({ viewCodeOpen: !$.model.viewCodeOpen }),
@@ -899,8 +957,15 @@ export const PlaygroundPage = Html.component({
         ? PLAYGROUND_PROPS.bottomLinks.filter((item) => item.href !== "/chat")
         : PLAYGROUND_PROPS.bottomLinks
     const visibleModels = resolveVisiblePlaygroundModels(simpleDec14, model.liveCheckpoints)
-    const composerDisabled =
-      auth !== null && auth.checked && auth.authRequired && !auth.signedIn
+    const activeVisibleModel =
+      visibleModels.find((m) => m.id === model.selectedModelId) ?? visibleModels[0]
+    const isOpenCodeSelected = activeVisibleModel?.id.startsWith("opencode/") === true
+    const composerDisabled = isOpenCodeSelected
+      ? model.opencodeApiKey.trim().length === 0
+      : auth !== null && auth.checked && auth.authRequired && !auth.signedIn
+    const composerDisabledPlaceholder = isOpenCodeSelected
+      ? "Enter OpenCode key"
+      : undefined
     const usageSummary =
       networkUsage !== null
         ? {
@@ -921,6 +986,7 @@ export const PlaygroundPage = Html.component({
       state: {
         ...model,
         composerDisabled,
+        composerDisabledPlaceholder,
         usageSummary
       },
       handlers: {
@@ -930,6 +996,7 @@ export const PlaygroundPage = Html.component({
         onSetSourceTab: (tab) => PlaygroundPageMessage.SetSourceTab({ tab }),
         onSelectModel: (id) => PlaygroundPageMessage.SelectModel({ id }),
         onSetPlane: (plane) => PlaygroundPageMessage.SetPlane({ plane }),
+        onSetOpenCodeApiKey: (value) => PlaygroundPageMessage.SetOpenCodeApiKey({ value }),
         onSetReasoning: (level) => PlaygroundPageMessage.SetReasoning({ level }),
         onSetMaxTokens: (level) => PlaygroundPageMessage.SetMaxTokens({ level }),
         onSetWebSearch: (enabled) => PlaygroundPageMessage.SetWebSearch({ enabled }),

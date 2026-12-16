@@ -42,6 +42,8 @@ export interface LivePlaygroundStreamParams {
   readonly webSearch?: boolean | undefined
   readonly zdr?: boolean | undefined
   readonly teamId?: string | null | undefined
+  readonly opencodeApiKey?: string | undefined
+  readonly sessionId?: string | undefined
   readonly endpoint?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly tools?: ReadonlyArray<Record<string, unknown>> | undefined
@@ -404,7 +406,8 @@ export const parsePlaygroundCompletionsSseLine = parsePlaygroundSseLine
 
 const mapHttpError = (
   status: number,
-  rawBody: string
+  rawBody: string,
+  options?: { readonly isOpenCode?: boolean | undefined }
 ): Extract<LivePlaygroundStreamEvent, { readonly _tag: "Failed" }> => {
   let code: string | undefined
   let message = `Request failed (HTTP ${status}).`
@@ -426,6 +429,15 @@ const mapHttpError = (
   } catch {
     if (rawBody.trim().length > 0 && rawBody.trim().length < 240) {
       message = rawBody.trim()
+    }
+  }
+
+  if (options?.isOpenCode || code === "invalid_opencode_api_key" || code === "missing_opencode_api_key") {
+    return {
+      _tag: "Failed",
+      status,
+      ...(code !== undefined ? { code } : {}),
+      message: status === 401 ? "Invalid OpenCode API key." : message
     }
   }
 
@@ -620,7 +632,11 @@ const runPlaygroundSseRequest = (input: {
                 try: () => response.text(),
                 catch: () => ""
               }).pipe(Effect.orElseSucceed(() => ""))
-              yield* offer(mapHttpError(response.status, errText))
+              yield* offer(
+                mapHttpError(response.status, errText, {
+                  isOpenCode: input.endpoint.includes("/api/playground/opencode/")
+                })
+              )
               return
             }
 
@@ -921,6 +937,36 @@ const runPlaygroundSseRequest = (input: {
 export const streamLivePlaygroundCompletion = (
   params: LivePlaygroundStreamParams
 ): Stream.Stream<LivePlaygroundStreamEvent> => {
+  const isOpenCodeModel = params.model.startsWith("opencode/")
+  if (isOpenCodeModel) {
+    const wireModel = params.model.slice("opencode/".length).trim()
+    const opencodeKey = params.opencodeApiKey?.trim() ?? ""
+    const body: Record<string, unknown> = {
+      model: wireModel,
+      messages: params.messages,
+      stream: true,
+      stream_options: { include_usage: true }
+    }
+    if (params.reasoningEffort !== undefined) {
+      body["reasoning_effort"] = params.reasoningEffort
+    }
+    if (params.maxTokens !== undefined && params.maxTokens !== null && params.maxTokens > 0) {
+      body["max_tokens"] = params.maxTokens
+    }
+    const extraHeaders: Record<string, string> = {
+      "x-opencode-api-key": opencodeKey,
+      ...(params.sessionId ? { "x-opencode-session": params.sessionId } : {})
+    }
+    return runPlaygroundSseRequest({
+      endpoint: params.endpoint ?? "/api/playground/opencode/chat/completions",
+      body,
+      zdr: false,
+      extraHeaders,
+      fetchImpl: params.fetchImpl,
+      executeToolCall: params.executeToolCall
+    })
+  }
+
   const effectiveModel = resolvePlaygroundModelSelector(params.model, params.plane)
   const isVertexModel =
     params.model.startsWith("google/") ||

@@ -16,6 +16,7 @@ import {
   type PlatformConsoleNavItem,
   type PlatformConsoleNavSection
 } from "./PlatformConsoleShell.ts"
+import { formatPlaygroundCodeSnippet } from "./playgroundCodeSnippet.ts"
 
 export const PlaygroundModelSchema = Schema.Struct({
   id: Schema.String,
@@ -307,180 +308,24 @@ export interface PlaygroundCodeSnippetOptions {
 export const buildPlaygroundCodeSnippet = (
   opts: PlaygroundCodeSnippetOptions
 ): { readonly language: string; readonly code: string } => {
-  const {
-    lang,
-    modelId,
-    plane,
-    mode,
-    supportsReasoning,
-    systemPrompt,
-    reasoningIdx,
-    maxTokensIdx,
-    webSearch,
-    temperature,
-    topP,
-    stopSequences,
-    logprobsEnabled,
-    lastUserText
-  } = opts
-  const effectiveModelId = resolvePlaygroundModelSelector(modelId, plane)
-  const reasoning = REASONING_LEVELS[reasoningIdx] ?? REASONING_LEVELS[4]!
-  const maxTok = MAX_TOKEN_LEVELS[maxTokensIdx] ?? MAX_TOKEN_LEVELS[4]!
-  const userMsg =
-    lastUserText.trim().length > 0 ? lastUserText.trim() : "Hello from OpenAgents Playground."
-  const sysTrim = systemPrompt.trim()
-  const stopList = parseStopSequences(stopSequences)
-  const tempRounded = Number(temperature.toFixed(2))
-  const topPRounded = Number(topP.toFixed(2))
-
-  if (mode === "completions") {
-    if (lang === "py") {
-      const lines = [
-        `from openai import OpenAI`,
-        `import os`,
-        ``,
-        `client = OpenAI(`,
-        `    base_url="https://openagents.com/api/v1",`,
-        `    api_key=os.environ["OPENAGENTS_API_KEY"],`,
-        `    default_headers={"X-OA-Playground-ZDR": "1"},`,
-        `)`,
-        ``,
-        `response = client.completions.create(`,
-        `    model=${JSON.stringify(effectiveModelId)},`,
-        `    prompt=${JSON.stringify(userMsg)},`,
-        `    temperature=${tempRounded},`,
-        `    top_p=${topPRounded},`,
-        ...(maxTok.value !== null ? [`    max_tokens=${maxTok.value},`] : []),
-        ...(stopList.length > 0 ? [`    stop=${JSON.stringify(stopList)},`] : []),
-        ...(logprobsEnabled ? [`    logprobs=5,`] : []),
-        `)`,
-        `print(response.choices[0].text)`
-      ]
-      return { language: "python", code: lines.join("\n") }
-    }
-
-    if (lang === "curl") {
-      const payload: Record<string, unknown> = {
-        model: effectiveModelId,
-        prompt: userMsg,
-        temperature: tempRounded,
-        top_p: topPRounded,
-        ...(maxTok.value !== null ? { max_tokens: maxTok.value } : {}),
-        ...(stopList.length > 0 ? { stop: stopList } : {}),
-        ...(logprobsEnabled ? { logprobs: 5 } : {})
-      }
-      return {
-        language: "bash",
-        code: [
-          `curl -sS https://openagents.com/api/v1/completions \\`,
-          `  -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\`,
-          `  -H "Content-Type: application/json" \\`,
-          `  -H "X-OA-Playground-ZDR: 1" \\`,
-          `  -d '${JSON.stringify(payload, null, 2)}'`
-        ].join("\n")
-      }
-    }
-
-    const lines = [
-      `import OpenAI from "openai"`,
-      ``,
-      `const client = new OpenAI({`,
-      `  baseURL: "https://openagents.com/api/v1",`,
-      `  apiKey: process.env.OPENAGENTS_API_KEY,`,
-      `  defaultHeaders: { "X-OA-Playground-ZDR": "1" }`,
-      `})`,
-      ``,
-      `const response = await client.completions.create({`,
-      `  model: ${JSON.stringify(effectiveModelId)},`,
-      `  prompt: ${JSON.stringify(userMsg)},`,
-      `  temperature: ${tempRounded},`,
-      `  top_p: ${topPRounded},`,
-      ...(maxTok.value !== null ? [`  max_tokens: ${maxTok.value},`] : []),
-      ...(stopList.length > 0 ? [`  stop: ${JSON.stringify(stopList)},`] : []),
-      ...(logprobsEnabled ? [`  logprobs: 5,`] : []),
-      `})`,
-      ``,
-      `console.log(response.choices[0]?.text)`
-    ]
-    return { language: "typescript", code: lines.join("\n") }
-  }
-
-  if (lang === "py") {
-    const lines = [
-      `from openai import OpenAI`,
-      `import os`,
-      ``,
-      `client = OpenAI(`,
-      `    base_url="https://openagents.com/api/v1",`,
-      `    api_key=os.environ["OPENAGENTS_API_KEY"],`,
-      `    default_headers={"X-OA-Playground-ZDR": "1"},`,
-      `)`,
-      ``,
-      `response = client.chat.completions.create(`,
-      `    model=${JSON.stringify(effectiveModelId)},`,
-      ...(supportsReasoning ? [`    reasoning_effort=${JSON.stringify(reasoning.effort)},`] : []),
-      ...(maxTok.value !== null ? [`    max_tokens=${maxTok.value},`] : []),
-      ...(webSearch ? [`    extra_body={"web_search": True},`] : []),
-      `    messages=[`,
-      ...(sysTrim.length > 0
-        ? [`        {"role": "system", "content": ${JSON.stringify(sysTrim)}},`]
-        : []),
-      `        {"role": "user", "content": ${JSON.stringify(userMsg)}},`,
-      `    ],`,
-      `)`,
-      `print(response.choices[0].message.content)`
-    ]
-    return { language: "python", code: lines.join("\n") }
-  }
-
-  if (lang === "curl") {
-    const payload: Record<string, unknown> = {
-      model: effectiveModelId,
-      ...(supportsReasoning ? { reasoning_effort: reasoning.effort } : {}),
-      ...(maxTok.value !== null ? { max_tokens: maxTok.value } : {}),
-      ...(webSearch ? { web_search: true } : {}),
-      messages: [
-        ...(sysTrim.length > 0 ? [{ role: "system", content: sysTrim }] : []),
-        { role: "user", content: userMsg }
-      ]
-    }
-    return {
-      language: "bash",
-      code: [
-        `curl -sS https://openagents.com/api/v1/chat/completions \\`,
-        `  -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\`,
-        `  -H "Content-Type: application/json" \\`,
-        `  -H "X-OA-Playground-ZDR: 1" \\`,
-        `  -d '${JSON.stringify(payload, null, 2)}'`
-      ].join("\n")
-    }
-  }
-
-  const lines = [
-    `import OpenAI from "openai"`,
-    ``,
-    `const client = new OpenAI({`,
-    `  baseURL: "https://openagents.com/api/v1",`,
-    `  apiKey: process.env.OPENAGENTS_API_KEY,`,
-    `  defaultHeaders: { "X-OA-Playground-ZDR": "1" }`,
-    `})`,
-    ``,
-    `const response = await client.chat.completions.create({`,
-    `  model: ${JSON.stringify(effectiveModelId)},`,
-    ...(supportsReasoning ? [`  reasoning_effort: ${JSON.stringify(reasoning.effort)},`] : []),
-    ...(maxTok.value !== null ? [`  max_tokens: ${maxTok.value},`] : []),
-    ...(webSearch ? [`  web_search: true,`] : []),
-    `  messages: [`,
-    ...(sysTrim.length > 0
-      ? [`    { role: "system", content: ${JSON.stringify(sysTrim)} },`]
-      : []),
-    `    { role: "user", content: ${JSON.stringify(userMsg)} }`,
-    `  ]`,
-    `})`,
-    ``,
-    `console.log(response.choices[0]?.message.content)`
-  ]
-  return { language: "typescript", code: lines.join("\n") }
+  const reasoning = REASONING_LEVELS[opts.reasoningIdx] ?? REASONING_LEVELS[4]!
+  const maxTok = MAX_TOKEN_LEVELS[opts.maxTokensIdx] ?? MAX_TOKEN_LEVELS[4]!
+  return formatPlaygroundCodeSnippet({
+    lang: opts.lang,
+    modelId: opts.modelId,
+    effectiveModelId: resolvePlaygroundModelSelector(opts.modelId, opts.plane),
+    mode: opts.mode,
+    supportsReasoning: opts.supportsReasoning,
+    systemPrompt: opts.systemPrompt,
+    reasoningEffort: reasoning.effort,
+    maxTokensValue: maxTok.value,
+    webSearch: opts.webSearch,
+    temperature: opts.temperature,
+    topP: opts.topP,
+    stopList: parseStopSequences(opts.stopSequences),
+    logprobsEnabled: opts.logprobsEnabled,
+    lastUserText: opts.lastUserText
+  })
 }
 
 export interface ModelPlaygroundViewState {
@@ -489,6 +334,7 @@ export interface ModelPlaygroundViewState {
   readonly sourceTab: "base" | "checkpoint"
   readonly selectedModelId: string
   readonly plane?: PlaygroundPlane | undefined
+  readonly opencodeApiKey?: string | undefined
   readonly modelMenuOpen: boolean
   readonly reasoningLevel: number
   readonly maxTokensLevel: number
@@ -523,6 +369,7 @@ export interface ModelPlaygroundViewHandlers<Msg> {
   readonly onSetSourceTab: (tab: "base" | "checkpoint") => Msg
   readonly onSelectModel: (id: string) => Msg
   readonly onSetPlane?: ((plane: PlaygroundPlane) => Msg) | undefined
+  readonly onSetOpenCodeApiKey?: ((value: string) => Msg) | undefined
   readonly onSetReasoning: (level: number) => Msg
   readonly onSetMaxTokens: (level: number) => Msg
   readonly onSetWebSearch: (enabled: boolean) => Msg
@@ -619,6 +466,8 @@ export const ModelPlaygroundView = <Msg>(
   const activeMode: "chat" | "completions" =
     activeModel.mode === "completions" ? "completions" : "chat"
   const isCompletionsMode = activeMode === "completions"
+  const isOpenCodeModel = activeModel.id.startsWith("opencode/")
+  const opencodeApiKey = model.opencodeApiKey ?? ""
   const supportsImageAttachments =
     !isCompletionsMode && activeModel.inputs.toLowerCase().includes("image")
   const activePlane: PlaygroundPlane = model.plane ?? "auto"
@@ -1025,28 +874,60 @@ export const ModelPlaygroundView = <Msg>(
               )
           : null
       ),
-      h.div.class("oa-pg-param-block").children(
-        h.div.class("oa-pg-param-head").children(
-          h.span.class("oa-pg-param-title").children("Plane")
-        ),
-        Select(h, {
-          key: "pg-plane",
-          props: {
-            value: activePlane,
-            size: "sm",
-            block: true,
-            ariaLabel: "Compute plane",
-            testId: "pg-plane-select",
-            items: PLAYGROUND_PLANE_OPTIONS.map((opt) => ({
-              value: opt.value,
-              label: opt.label
-            }))
-          },
-          onEmit: handlers.onSetPlane
-            ? { Picked: ({ value }) => handlers.onSetPlane!(value as PlaygroundPlane) }
-            : undefined
-        })
-      ),
+      isOpenCodeModel
+        ? h.div.class("oa-pg-param-block").children(
+            h.div.class("oa-pg-param-head").children(
+              h.span.class("oa-pg-param-title").children("OpenCode key"),
+              opencodeApiKey.trim().length > 0
+                ? h.button
+                    .class("oa-pg-tick")
+                    .attrs({
+                      type: "button",
+                      "data-testid": "pg-opencode-key-clear"
+                    })
+                    .on("click", () =>
+                      handlers.onSetOpenCodeApiKey ? handlers.onSetOpenCodeApiKey("") : undefined
+                    )
+                    .children("Clear")
+                : h.span.class("oa-pg-param-val").children("Required")
+            ),
+            h.input
+              .class("oa-pg-text-input")
+              .attrs({
+                type: "password",
+                placeholder: "Paste oc_sk_... key",
+                "aria-label": "OpenCode API key",
+                autocomplete: "off",
+                spellcheck: "false",
+                "data-testid": "pg-opencode-key-input"
+              })
+              .value(opencodeApiKey)
+              .on("input", ({ value }) =>
+                handlers.onSetOpenCodeApiKey ? handlers.onSetOpenCodeApiKey(value) : undefined
+              )
+          )
+        : h.div.class("oa-pg-param-block").children(
+            h.div.class("oa-pg-param-head").children(
+              h.span.class("oa-pg-param-title").children("Plane")
+            ),
+            Select(h, {
+              key: "pg-plane",
+              props: {
+                value: activePlane,
+                size: "sm",
+                block: true,
+                ariaLabel: "Compute plane",
+                testId: "pg-plane-select",
+                items: PLAYGROUND_PLANE_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label
+                }))
+              },
+              onEmit: handlers.onSetPlane
+                ? { Picked: ({ value }) => handlers.onSetPlane!(value as PlaygroundPlane) }
+                : undefined
+            })
+          ),
       h.dl.class("oa-pg-meta-grid").children(
         h.div.class("oa-pg-meta-row").children(
           h.dt.class("oa-pg-meta-key").children("Context"),

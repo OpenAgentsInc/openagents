@@ -879,4 +879,114 @@ describe("Playground Gateway APIs (PI-07: Inkling 64k/1m/Base, /v1/completions, 
       await dispose()
     }
   })
+
+  it("proxies POST /api/playground/opencode/chat/completions with caller's x-opencode-api-key and streams SSE", async () => {
+    let capturedUrl = ""
+    let capturedAuth = ""
+    let capturedSession = ""
+    let capturedBody: Record<string, unknown> = {}
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      capturedUrl = String(input)
+      const h = new Headers(init?.headers)
+      capturedAuth = h.get("authorization") ?? ""
+      capturedSession = h.get("x-opencode-session") ?? ""
+      capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"choices":[{"delta":{"reasoning_content":"think","content":"STREAM_OK"}}]}\n\ndata: [DONE]\n\n'
+            )
+          )
+          controller.close()
+        }
+      })
+      return new Response(body, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" }
+      })
+    }
+
+    const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
+    const authLayer = Layer.succeed(
+      Auth,
+      Auth.make({
+        mode: "required",
+        sessionSecret: SECRET,
+        apiTokens: new Map(),
+        defaultDevAccount: "dev_local"
+      })
+    )
+    const routerLayer = Layer.mergeAll(
+      makeInferenceRoutes({
+        env: {},
+        fetchImpl: mockFetch,
+        fleetRouter: new OaFleetRouter({ backends: [] })
+      }),
+      HttpServer.layerServices
+    ).pipe(Layer.provide(Layer.mergeAll(authLayer, Layer.succeed(CreditLedgerService, creditLedger))))
+    const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
+
+    try {
+      // Missing key -> 400
+      const missingRes = await handler(
+        new Request("https://openagents.test/api/playground/opencode/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "deepseek-v4.1-flash-ultra-fast",
+            messages: [{ role: "user", content: "hi" }]
+          })
+        })
+      )
+      expect(missingRes.status).toBe(400)
+
+      // Free model blocked -> 403
+      const freeRes = await handler(
+        new Request("https://openagents.test/api/playground/opencode/chat/completions", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-opencode-api-key": "oc_sk_proxy_test"
+          },
+          body: JSON.stringify({
+            model: "opencode/deepseek-v4.1-flash-free",
+            messages: [{ role: "user", content: "hi" }]
+          })
+        })
+      )
+      expect(freeRes.status).toBe(403)
+
+      // Valid paid model streams SSE without OpenAgents login
+      const okRes = await handler(
+        new Request("https://openagents.test/api/playground/opencode/chat/completions", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-opencode-api-key": "oc_sk_proxy_test",
+            "x-opencode-session": "ses_proxy_42"
+          },
+          body: JSON.stringify({
+            model: "opencode/deepseek-v4.1-flash-ultra-fast",
+            reasoning_effort: "max",
+            messages: [{ role: "user", content: "hi" }]
+          })
+        })
+      )
+      expect(okRes.status).toBe(200)
+      expect(okRes.headers.get("x-oa-backend")).toBe("opencode")
+      expect(capturedUrl).toBe("https://opencode.ai/inference/openai/v1/chat/completions")
+      expect(capturedAuth).toBe("Bearer oc_sk_proxy_test")
+      expect(capturedSession).toBe("ses_proxy_42")
+      expect(capturedBody["model"]).toBe("deepseek-v4.1-flash-ultra-fast")
+      expect(capturedBody["reasoning_effort"]).toBe("max")
+      const sseText = await okRes.text()
+      expect(sseText).toContain("STREAM_OK")
+      expect(sseText).toContain("[DONE]")
+    } finally {
+      await dispose()
+    }
+  })
 })

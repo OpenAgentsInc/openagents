@@ -641,6 +641,12 @@ describe("playgroundStream", () => {
     for (const m of models) {
       expect(m.inputs.toLowerCase()).not.toBe("audio")
       expect(m.id).not.toBe("parakeet-tdt-0.6b-v3")
+      if (m.id.startsWith("opencode/")) {
+        expect(m.provider).toBe("OpenCode API")
+        expect(m.supportsReasoning).toBe(true)
+        expect(m.inputs).toBe("Text · Image")
+        continue
+      }
       expect(INFERENCE_MODEL_MAP[m.id.toLowerCase()]).toBeDefined()
       if (
         m.mode === "completions" ||
@@ -655,6 +661,113 @@ describe("playgroundStream", () => {
         expect(m.inputs).toBe("Text · Image")
       }
     }
+  })
+
+  it("routes opencode/* models through /api/playground/opencode/chat/completions with x-opencode-api-key and bare wire model ID", async () => {
+    let capturedUrl = ""
+    let capturedHeaders: Record<string, string> = {}
+    let capturedBody: Record<string, unknown> = {}
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      capturedUrl = String(input)
+      const h = new Headers(init?.headers)
+      capturedHeaders = Object.fromEntries(h.entries())
+      capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      const encoder = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'data: {"choices":[{"delta":{"reasoning_content":"fast plan","content":"ULTRA_OK"}}]}\n\ndata: [DONE]\n\n'
+            )
+          )
+          controller.close()
+        }
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream",
+          "x-oa-backend": "opencode"
+        }
+      })
+    }
+
+    const events = await Effect.runPromise(
+      Stream.runCollect(
+        streamPlaygroundChat({
+          model: "opencode/deepseek-v4.1-flash-ultra-fast",
+          opencodeApiKey: "oc_sk_unit_test_key",
+          sessionId: "ses_pg_test_1",
+          reasoningEffort: "high",
+          messages: [{ role: "user", content: "hi" }],
+          fetchImpl: mockFetch
+        })
+      )
+    )
+
+    expect(capturedUrl).toBe("/api/playground/opencode/chat/completions")
+    expect(capturedHeaders["x-opencode-api-key"]).toBe("oc_sk_unit_test_key")
+    expect(capturedHeaders["x-opencode-session"]).toBe("ses_pg_test_1")
+    expect(capturedBody["model"]).toBe("deepseek-v4.1-flash-ultra-fast")
+    expect(capturedBody["reasoning_effort"]).toBe("high")
+
+    const list = Array.from(events)
+    expect(list.some((e) => e._tag === "Headers" && e.backendId === "opencode")).toBe(true)
+    expect(
+      list.some((e) => e._tag === "Delta" && e.content === "ULTRA_OK" && e.reasoning === "fast plan")
+    ).toBe(true)
+    expect(list.some((e) => e._tag === "Done")).toBe(true)
+
+    const authFailEvents = await Effect.runPromise(
+      Stream.runCollect(
+        streamPlaygroundChat({
+          model: "opencode/deepseek-v4.1-flash-ultra-fast",
+          opencodeApiKey: "oc_sk_bad",
+          messages: [{ role: "user", content: "hi" }],
+          fetchImpl: async () =>
+            new Response(
+              JSON.stringify({ error: "Invalid API key", code: "invalid_opencode_api_key" }),
+              { status: 401, headers: { "content-type": "application/json" } }
+            )
+        })
+      )
+    )
+    const failed = Array.from(authFailEvents).find((e) => e._tag === "Failed")
+    expect(failed?._tag).toBe("Failed")
+    if (failed?._tag === "Failed") {
+      expect(failed.message).toBe("Invalid OpenCode API key.")
+      expect(failed.actionHref).toBeUndefined()
+    }
+
+    const models = playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
+    expect(parsePlaygroundUrlQuery("?model=deepseek-v4.1-flash-ultra-fast", models)).toMatchObject({
+      sourceTab: "base",
+      selectedModelId: "opencode/deepseek-v4.1-flash-ultra-fast"
+    })
+    expect(parsePlaygroundUrlQuery("?model=flash-ultra", models)).toMatchObject({
+      sourceTab: "base",
+      selectedModelId: "opencode/deepseek-v4.1-flash-ultra-fast"
+    })
+
+    const snippet = buildPlaygroundCodeSnippet({
+      lang: "ts",
+      modelId: "opencode/deepseek-v4.1-flash-ultra-fast",
+      mode: "chat",
+      supportsReasoning: true,
+      systemPrompt: "",
+      reasoningIdx: 3,
+      maxTokensIdx: 4,
+      webSearch: false,
+      temperature: 0.7,
+      topP: 0.95,
+      stopSequences: "",
+      logprobsEnabled: false,
+      lastUserText: "hello"
+    })
+    expect(snippet.code).toContain("https://opencode.ai/inference/openai/v1")
+    expect(snippet.code).toContain("OPENCODE_API_KEY")
+    expect(snippet.code).toContain('"deepseek-v4.1-flash-ultra-fast"')
   })
 
   it("streams inline <think>...</think> tokens live into reasoning across arbitrary chunk splits", () => {

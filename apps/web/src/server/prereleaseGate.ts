@@ -342,6 +342,7 @@ export const isApiConsoleApiPath = (pathname: string): boolean => {
 
   if (
     p === "/api/v1/chat/completions" ||
+    p === "/api/playground/opencode/chat/completions" ||
     p === "/api/v1/completions" ||
     p === "/api/v1/messages" ||
     p.startsWith("/api/v1/messages/") ||
