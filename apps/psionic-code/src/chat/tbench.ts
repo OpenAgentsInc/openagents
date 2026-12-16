@@ -22,14 +22,17 @@ import {
 import {
   ensureTBenchContainerRuntime,
   ensureTBenchTaskImage,
+  inspectComposeServices,
   runStreamingCommand,
   startTBenchTaskContainer,
   stopTBenchContainerSession,
-  verifyTBenchContainerSession
+  verifyTBenchContainerSession,
+  type TBenchCommandRunner
 } from "@openagentsinc/agent/q/tbench/tbenchRuntime.ts"
 import type {
   TBenchActiveContainerSession,
   TBenchCatalogOptions,
+  TBenchComposeServiceStatus,
   TBenchProgressCallbacks,
   TBenchTaskDescriptor,
   TBenchVerificationResult
@@ -84,11 +87,95 @@ const STEP_ZERO_BRIEFING_SCRIPT = [
   'fi'
 ].join("\n")
 
+export function formatComposeServicesSummary(
+  services: ReadonlyArray<TBenchComposeServiceStatus>,
+  fallbackServiceNames?: ReadonlyArray<string>,
+  primaryService?: string
+): string {
+  if (services.length > 0) {
+    return services
+      .map((s) => {
+        const primaryMark = primaryService && s.service === primaryService ? " [primary]" : ""
+        const healthPart = s.health ? `health=${s.health}` : ""
+        const portsPart = s.ports ? `ports=${s.ports}` : ""
+        const meta = [`state=${s.state}`, healthPart, portsPart].filter(Boolean).join(", ")
+        return `  ${s.service}${primaryMark} (${meta})`
+      })
+      .join("\n")
+  }
+  if (fallbackServiceNames && fallbackServiceNames.length > 0) {
+    return fallbackServiceNames
+      .map((name) => {
+        const primaryMark = primaryService && name === primaryService ? " [primary]" : ""
+        return `  ${name}${primaryMark}`
+      })
+      .join("\n")
+  }
+  return ""
+}
+
 export async function collectStepZeroContainerBriefing(
-  binding: SessionContainerBinding
+  binding: SessionContainerBinding,
+  options?: {
+    readonly execImpl?: typeof execInContainer | undefined
+    readonly runCommand?: TBenchCommandRunner | undefined
+  }
 ): Promise<string | undefined> {
+  const execImpl = options?.execImpl ?? execInContainer
+  const sections: Array<string> = []
+
+  if (binding.composeProjectName) {
+    try {
+      const composeFiles = [binding.composeBaseFilePath, binding.composeFilePath].filter(
+        (f): f is string => Boolean(f && f.trim().length > 0)
+      )
+      const statuses = await inspectComposeServices({
+        runtime: {
+          dockerBin: binding.dockerBin,
+          dockerHost: binding.dockerHost,
+          ...(binding.composeBin
+            ? {
+                composeCommand: {
+                  bin: binding.composeBin,
+                  prefixArgs: binding.composePrefixArgs ?? ["compose"],
+                  version:
+                    binding.composePrefixArgs && binding.composePrefixArgs.length === 0 ? "v1" : "v2"
+                }
+              }
+            : {})
+        },
+        projectName: binding.composeProjectName,
+        projectDir: binding.composeFilePath ? binding.composeFilePath.replace(/\/[^/]+$/, "") : undefined,
+        envFilePath: binding.composeEnvFilePath,
+        composeFiles,
+        runCommand: options?.runCommand
+      })
+      const summary = formatComposeServicesSummary(
+        statuses,
+        binding.composeServices,
+        binding.primaryService
+      )
+      if (summary.length > 0) {
+        sections.push(
+          `=== COMPOSE_SERVICES (project=${binding.composeProjectName}) ===\n${summary}`
+        )
+      }
+    } catch {
+      const fallback = formatComposeServicesSummary(
+        [],
+        binding.composeServices,
+        binding.primaryService
+      )
+      if (fallback.length > 0) {
+        sections.push(
+          `=== COMPOSE_SERVICES (project=${binding.composeProjectName}) ===\n${fallback}`
+        )
+      }
+    }
+  }
+
   try {
-    const res = await execInContainer({
+    const res = await execImpl({
       binding,
       args: [
         "exec",
@@ -101,13 +188,21 @@ export async function collectStepZeroContainerBriefing(
       ],
       timeoutMs: 5_000
     })
-    if (res.exitCode !== 0 || res.timedOut) return undefined
-    const text = res.stdout.toString("utf8").trim()
-    if (!text) return undefined
-    return text.length > 26_000 ? `${text.slice(0, 26_000)}\n... [briefing truncated]` : text
+    if (res.exitCode === 0 && !res.timedOut) {
+      const text = res.stdout.toString("utf8").trim()
+      if (text.length > 0) {
+        sections.push(text)
+      }
+    }
   } catch {
-    return undefined
+    // ignore container probe failure if compose summary was still collected
   }
+
+  if (sections.length === 0) return undefined
+  const combined = sections.join("\n")
+  return combined.length > 26_000
+    ? `${combined.slice(0, 26_000)}\n... [briefing truncated]`
+    : combined
 }
 
 export function buildPsionicTBenchPrompt(
@@ -115,11 +210,18 @@ export function buildPsionicTBenchPrompt(
   extraPrompt?: string,
   stepZeroBriefing?: string
 ): string {
+  const composeLines = session.composeProjectName
+    ? [
+        `- Compose Project: \`${session.composeProjectName}\` (primary service: \`${session.primaryService ?? "main"}\`; services: ${(session.composeServices ?? [session.primaryService ?? "main"]).map((s) => `\`${s}\``).join(", ")})`,
+        "- Use read-only `container_logs({ service, tail, since })` to inspect logs from sibling compose services (the `docker` CLI is not installed inside this container)."
+      ]
+    : []
   const blocks = [
     "[Terminal-Bench Practice Environment]",
     `- Task: \`${session.task.name}\` (${session.task.suiteLabel} · ${session.task.category} · ${session.task.difficulty})`,
     `- Container: \`${session.containerName}\` (\`${session.imageTag}\`)`,
     `- Working directory inside container: \`${session.containerWorkdir}\``,
+    ...composeLines,
     "- All workspace tools (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep`) execute directly inside this Linux container.",
     "- Official verifier tests are NOT mounted in this container (do not search `/` for tests). Write a reusable self-test script under `/tmp` to verify all requirements and edge cases, keep `/app` clean of stray temp files, and move promptly from reading to writing/editing target files.",
     "",
@@ -177,7 +279,11 @@ export function formatPsionicTBenchTaskListMarkdown(
 
   lines.push("", "| Task | Suite | Category | Difficulty | Env |", "| --- | --- | --- | --- | --- |")
   for (const t of shown) {
-    const envKind = t.dockerImage ? "image + Dockerfile" : "Dockerfile"
+    const envKind = t.composeFilePath
+      ? `compose (${t.composeServices?.length ?? 1} svc)`
+      : t.dockerImage
+        ? "image + Dockerfile"
+        : "Dockerfile"
     lines.push(
       `| \`${t.slug}\` | ${t.suiteLabel} | ${t.category} | ${t.difficulty} | ${envKind} |`
     )
@@ -451,6 +557,32 @@ export class PsionicTBenchController {
         const lastVer = active.lastVerification
           ? `${active.lastVerification.passed ? "PASS" : "FAIL"} (reward=${active.lastVerification.reward})`
           : "not run yet (`/bench verify`)"
+        const composeStatusLines: Array<string> = []
+        if (active.composeProjectName) {
+          const composeFiles = [active.composeBaseFilePath, active.composeFilePath].filter(
+            (f): f is string => Boolean(f && f.trim().length > 0)
+          )
+          const svcStatuses = await inspectComposeServices({
+            runtime: active.runtime,
+            projectName: active.composeProjectName,
+            projectDir: active.composeFilePath
+              ? active.composeFilePath.replace(/\/[^/]+$/, "")
+              : undefined,
+            envFilePath: active.composeEnvFilePath,
+            composeFiles
+          }).catch(() => [])
+          const svcSummary = formatComposeServicesSummary(
+            svcStatuses,
+            active.composeServices,
+            active.primaryService
+          )
+          composeStatusLines.push(
+            `- **Compose Project:** \`${active.composeProjectName}\` (primary: \`${active.primaryService ?? "main"}\`)`
+          )
+          if (svcSummary.length > 0) {
+            composeStatusLines.push("- **Compose Services:**", "```", svcSummary, "```")
+          }
+        }
         return {
           kind: "markdown",
           ok: true,
@@ -459,6 +591,7 @@ export class PsionicTBenchController {
             `### Active Terminal-Bench Session: \`${active.task.name}\``,
             `- **Suite:** ${active.task.suiteLabel} · **Category:** ${active.task.category} · **Difficulty:** ${active.task.difficulty}`,
             `- **Container:** \`${active.containerName}\` (\`${active.imageTag}\`) · **Workdir:** \`${active.containerWorkdir}\``,
+            ...composeStatusLines,
             `- **Runtime:** ${active.runtime.endpointLabel} · **Uptime:** ${uptimeSec}s`,
             `- **Latest Verifier Result:** ${lastVer}`
           ].join("\n")
@@ -476,18 +609,25 @@ export class PsionicTBenchController {
           }
         }
         const stepId = "tbench-stop"
-        progress?.onStepStart?.(stepId, `[tbench stop] docker rm -f ${active.containerName}`)
+        const stopLabel = active.composeProjectName
+          ? `[tbench stop] docker compose -p ${active.composeProjectName} down -v`
+          : `[tbench stop] docker rm -f ${active.containerName}`
+        progress?.onStepStart?.(stepId, stopLabel)
         await this.stopActiveSession()
         progress?.onStepFinish?.(stepId, {
-          commandLabel: `[tbench stop] docker rm -f ${active.containerName}`,
+          commandLabel: stopLabel,
           exitCode: 0,
-          output: `Stopped and removed ${active.containerName} (${active.task.slug}).`
+          output: active.composeProjectName
+            ? `Stopped and removed compose project ${active.composeProjectName} (${active.task.slug}).`
+            : `Stopped and removed ${active.containerName} (${active.task.slug}).`
         })
         return {
           kind: "markdown",
           ok: true,
           subcommand: "stop",
-          markdown: `Stopped Terminal-Bench container \`${active.containerName}\` (\`${active.task.name}\`) and restored host workspace tool routing.`
+          markdown: active.composeProjectName
+            ? `Stopped Terminal-Bench compose stack \`${active.composeProjectName}\` (\`${active.task.name}\`) and restored host workspace tool routing.`
+            : `Stopped Terminal-Bench container \`${active.containerName}\` (\`${active.task.name}\`) and restored host workspace tool routing.`
         }
       }
 
@@ -609,17 +749,30 @@ export class PsionicTBenchController {
         imageTag: preparedImage.imageTag,
         imageSource: preparedImage.source,
         trialsRootDir: this.trialsRootDir,
+        rebuild: parsed.rebuild,
         progress
       })
       this.activeSession = containerSession
       const binding: SessionContainerBinding = {
         containerName: containerSession.containerName,
-        dockerBin: runtime.dockerBin,
-        dockerHost: runtime.dockerHost,
+        dockerBin: containerSession.runtime.dockerBin,
+        dockerHost: containerSession.runtime.dockerHost,
         containerWorkdir: containerSession.containerWorkdir,
         hostMirrorDir: containerSession.hostMirrorDir,
         launcherDir: containerSession.launcherDir,
-        taskSlug: task.slug
+        taskSlug: task.slug,
+        ...(containerSession.composeProjectName
+          ? {
+              composeProjectName: containerSession.composeProjectName,
+              composeFilePath: containerSession.composeFilePath,
+              composeBaseFilePath: containerSession.composeBaseFilePath,
+              composeEnvFilePath: containerSession.composeEnvFilePath,
+              composeServices: containerSession.composeServices,
+              primaryService: containerSession.primaryService,
+              composeBin: containerSession.runtime.composeCommand?.bin,
+              composePrefixArgs: containerSession.runtime.composeCommand?.prefixArgs
+            }
+          : {})
       }
       this.onBindContainer(binding)
 
@@ -633,6 +786,9 @@ export class PsionicTBenchController {
           containerSession.initialFiles.length > 0
             ? containerSession.initialFiles.map((f) => `\`${f}\``).join(", ")
             : "*(empty)*"
+        const stepZeroLoadBriefing = containerSession.composeProjectName
+          ? await collectStepZeroContainerBriefing(binding)
+          : undefined
         return {
           kind: "markdown",
           ok: true,
@@ -640,8 +796,18 @@ export class PsionicTBenchController {
           markdown: [
             `### Loaded Terminal-Bench Container: \`${task.name}\` (${task.suiteLabel})`,
             `- **Container:** \`${containerSession.containerName}\` (\`${containerSession.imageTag}\`)`,
+            ...(containerSession.composeProjectName
+              ? [
+                  `- **Compose Project:** \`${containerSession.composeProjectName}\` (primary: \`${containerSession.primaryService ?? "main"}\`, services: ${(containerSession.composeServices ?? []).map((s) => `\`${s}\``).join(", ")})`
+                ]
+              : []),
             `- **Workdir:** \`${containerSession.containerWorkdir}\` · **Initial files:** ${initialList}`,
-            "- **Container Tool Routing:** Active (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep` execute inside `/app`).",
+            containerSession.composeProjectName
+              ? "- **Container Tool Routing:** Active (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep` inside primary container + `container_logs` for sibling services)."
+              : "- **Container Tool Routing:** Active (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep` execute inside `/app`).",
+            ...(stepZeroLoadBriefing
+              ? ["", "#### Step-0 Container Snapshot", "```", stepZeroLoadBriefing, "```"]
+              : []),
             "",
             "#### Task Instruction",
             task.instruction,

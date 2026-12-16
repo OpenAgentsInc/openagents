@@ -15,12 +15,14 @@ const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<bool
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import type {
   ResolveTBenchTaskInput,
+  TBenchArtifactSpec,
   TBenchCatalogOptions,
   TBenchCh247SplitId,
   TBenchProgressCallbacks,
   TBenchSplitsManifest,
   TBenchSuiteId,
-  TBenchTaskDescriptor
+  TBenchTaskDescriptor,
+  TBenchVerifierCollectSpec
 } from "./tbenchTypes.ts"
 
 const toSyncFsError = (method: string, pathOrDescriptor: string, cause: unknown): PlatformError.PlatformError =>
@@ -319,6 +321,269 @@ export const parseHarborTaskToml = (
   return result
 }
 
+export interface ParsedDockerComposeServiceMeta {
+  readonly hasBuild: boolean
+  readonly hasImage: boolean
+  readonly hasWorkingDir: boolean
+  readonly hasCommand: boolean
+  readonly hasHealthcheck: boolean
+}
+
+export interface ParsedDockerComposeManifest {
+  readonly services: ReadonlyArray<string>
+  readonly primaryService: string | undefined
+  readonly serviceMeta: Readonly<Record<string, ParsedDockerComposeServiceMeta>>
+}
+
+/**
+ * Zero-dependency parser for the top-level `services:` section of `docker-compose.yaml` / `.yml`.
+ * Identifies service names, per-service metadata (`build`, `image`, `working_dir`, `command`,
+ * `healthcheck`), and selects the primary agent service (`main`, else `client`, else first service
+ * with `working_dir`, else first service with `build`, else first declared service).
+ */
+export const parseDockerComposeServices = (yamlText: string): ParsedDockerComposeManifest => {
+  const lines = yamlText.split(/\r?\n/)
+  const services: Array<string> = []
+  const meta: Record<
+    string,
+    {
+      hasBuild: boolean
+      hasImage: boolean
+      hasWorkingDir: boolean
+      hasCommand: boolean
+      hasHealthcheck: boolean
+    }
+  > = {}
+
+  let inServices = false
+  let serviceIndent: number | null = null
+  let currentService: string | null = null
+  let propIndent: number | null = null
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (trimmed.length === 0 || trimmed.startsWith("#")) continue
+    const indent = rawLine.length - rawLine.trimStart().length
+
+    if (!inServices) {
+      if (indent === 0 && /^services\s*:(?:\s*(?:#.*)?)?$/.test(trimmed)) {
+        inServices = true
+      }
+      continue
+    }
+
+    // Reached another top-level key (`networks:`, `volumes:`, etc.)
+    if (indent === 0) {
+      break
+    }
+
+    if (serviceIndent === null) {
+      serviceIndent = indent
+    }
+
+    if (indent === serviceIndent) {
+      const m = trimmed.match(/^(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\s*:(?:\s*(?:#.*)?)?$/)
+      const svcName = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").trim()
+      if (svcName.length > 0) {
+        currentService = svcName
+        propIndent = null
+        if (!meta[svcName]) {
+          services.push(svcName)
+          meta[svcName] = {
+            hasBuild: false,
+            hasImage: false,
+            hasWorkingDir: false,
+            hasCommand: false,
+            hasHealthcheck: false
+          }
+        }
+      }
+      continue
+    }
+
+    if (currentService && indent > serviceIndent) {
+      if (propIndent === null || indent < propIndent) {
+        propIndent = indent
+      }
+      if (indent === propIndent) {
+        const propMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\s*:/)
+        const prop = propMatch?.[1]
+        const entry = meta[currentService]
+        if (entry && prop) {
+          if (prop === "build") entry.hasBuild = true
+          else if (prop === "image") entry.hasImage = true
+          else if (prop === "working_dir") entry.hasWorkingDir = true
+          else if (prop === "command") entry.hasCommand = true
+          else if (prop === "healthcheck") entry.hasHealthcheck = true
+        }
+      }
+    }
+  }
+
+  let primaryService: string | undefined
+  if (services.includes("main")) {
+    primaryService = "main"
+  } else if (services.includes("client")) {
+    primaryService = "client"
+  } else {
+    primaryService =
+      services.find((s) => meta[s]?.hasWorkingDir) ??
+      services.find((s) => meta[s]?.hasBuild) ??
+      services[0]
+  }
+
+  return {
+    services,
+    primaryService,
+    serviceMeta: meta
+  }
+}
+
+/**
+ * Parses Harbor `task.toml` root `artifacts = [...]` entries, supporting both plain string
+ * paths (`"/app/src/"`) and inline service-scoped tables (`{ source = "/audit/decisions.json", service = "warranty-portal" }`).
+ */
+export const parseHarborTaskArtifacts = (
+  tomlText: string
+): {
+  readonly plainPaths: ReadonlyArray<string>
+  readonly specs: ReadonlyArray<TBenchArtifactSpec>
+} => {
+  const lines = tomlText.split(/\r?\n/)
+  let inRoot = true
+  let arrayBody: string | null = null
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const clean = lines[i]!.replace(/#.*$/, "").trim()
+    if (clean.length === 0) continue
+    if (clean.startsWith("[")) {
+      inRoot = false
+      continue
+    }
+    if (!inRoot) continue
+    const match = clean.match(/^artifacts\s*=\s*(\[.*)$/)
+    if (!match) continue
+    let valText = match[1]!.trim()
+    if (!valText.endsWith("]")) {
+      const parts = [valText]
+      while (i + 1 < lines.length) {
+        i += 1
+        const nextClean = lines[i]!.replace(/#.*$/, "").trim()
+        parts.push(nextClean)
+        if (nextClean.endsWith("]")) break
+      }
+      valText = parts.join(" ")
+    }
+    if (valText.startsWith("[") && valText.endsWith("]")) {
+      arrayBody = valText.slice(1, -1).trim()
+    }
+    break
+  }
+
+  if (!arrayBody) {
+    return { plainPaths: [], specs: [] }
+  }
+
+  const plainPaths: Array<string> = []
+  const specs: Array<TBenchArtifactSpec> = []
+  const tokenRe = /\{([^}]*)\}|"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'/g
+  let m: RegExpExecArray | null
+  while ((m = tokenRe.exec(arrayBody)) !== null) {
+    if (m[1] !== undefined) {
+      const tableText = m[1]
+      const kv: Record<string, string> = {}
+      const kvRe = /([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)')/g
+      let km: RegExpExecArray | null
+      while ((km = kvRe.exec(tableText)) !== null) {
+        const k = km[1]?.trim()
+        const v = (km[2] ?? km[3] ?? "").trim()
+        if (k && v) kv[k] = v
+      }
+      if (kv["source"]) {
+        specs.push({
+          source: kv["source"],
+          ...(kv["service"] ? { service: kv["service"] } : {}),
+          ...(kv["target"] ? { target: kv["target"] } : {})
+        })
+      }
+    } else {
+      const strVal = (m[2] ?? m[3] ?? "").trim()
+      if (strVal.length > 0) {
+        plainPaths.push(strVal)
+        specs.push({ source: strVal })
+      }
+    }
+  }
+
+  return { plainPaths, specs }
+}
+
+/**
+ * Parses repeated `[[verifier.collect]]` sections from Harbor `task.toml`.
+ */
+export const parseHarborVerifierCollect = (
+  tomlText: string
+): ReadonlyArray<TBenchVerifierCollectSpec> => {
+  const lines = tomlText.split(/\r?\n/)
+  const out: Array<TBenchVerifierCollectSpec> = []
+  let active: { service?: string; command?: string; timeoutSec?: number } | null = null
+
+  const flush = (): void => {
+    if (active && active.service && active.command) {
+      out.push({
+        service: active.service,
+        command: active.command,
+        ...(active.timeoutSec !== undefined ? { timeoutSec: active.timeoutSec } : {})
+      })
+    }
+    active = null
+  }
+
+  for (const rawLine of lines) {
+    const hashIdx = (() => {
+      let inDouble = false
+      let inSingle = false
+      for (let c = 0; c < rawLine.length; c += 1) {
+        const ch = rawLine[c]!
+        if (ch === '"' && !inSingle && rawLine[c - 1] !== "\\") inDouble = !inDouble
+        else if (ch === "'" && !inDouble) inSingle = !inSingle
+        else if (ch === "#" && !inDouble && !inSingle) return c
+      }
+      return -1
+    })()
+    const clean = (hashIdx >= 0 ? rawLine.slice(0, hashIdx) : rawLine).trim()
+    if (clean.length === 0) continue
+
+    if (clean.startsWith("[[") && clean.endsWith("]]")) {
+      flush()
+      const sec = clean.slice(2, -2).trim()
+      if (sec === "verifier.collect") {
+        active = {}
+      }
+      continue
+    }
+    if (clean.startsWith("[") && clean.endsWith("]")) {
+      flush()
+      continue
+    }
+    if (!active) continue
+    const eqIdx = clean.indexOf("=")
+    if (eqIdx <= 0) continue
+    const key = clean.slice(0, eqIdx).trim()
+    const valText = clean.slice(eqIdx + 1).trim()
+    if (key === "service") {
+      active.service = unquoteTomlString(valText)
+    } else if (key === "command") {
+      active.command = unquoteTomlString(valText)
+    } else if (key === "timeout_sec" && /^-?\d+(?:\.\d+)?$/.test(valText)) {
+      const n = Number(valText)
+      if (Number.isFinite(n) && n > 0) active.timeoutSec = n
+    }
+  }
+  flush()
+  return out
+}
+
 export const resolveTBenchSuiteRootsEffect = (
   opts?: TBenchCatalogOptions
 ): Effect.Effect<ReadonlyArray<TBenchSuiteRoot>, never, FileSystem.FileSystem | Path.Path> =>
@@ -425,12 +690,50 @@ export const loadTBenchTaskFromDirectoryEffect = (
     const subcategory = str(metaSec["subcategory"], "")
     const difficulty = str(metaSec["difficulty"], suite === "tb4" ? "tb4.1" : "medium")
     const tags = arr(metaSec["tags"]).length > 0 ? arr(metaSec["tags"]) : arr(taskSec["keywords"])
-    const artifacts = arr(rootSec["artifacts"])
+    const parsedArtifacts = parseHarborTaskArtifacts(rawTomlOpt.value)
+    const artifacts =
+      parsedArtifacts.plainPaths.length > 0
+        ? parsedArtifacts.plainPaths
+        : parsedArtifacts.specs.length > 0
+          ? []
+          : arr(rootSec["artifacts"])
+    const serviceArtifacts =
+      parsedArtifacts.specs.some((s) => Boolean(s.service || s.target))
+        ? parsedArtifacts.specs
+        : undefined
+    const verEnvSec = parsed["verifier.env"] ?? {}
+    const verifierEnvEntries = Object.entries(verEnvSec)
+      .filter((entry): entry is [string, string | number | boolean] => !Array.isArray(entry[1]))
+      .map(([k, v]) => [k, String(v)] as const)
+    const verifierEnv =
+      verifierEnvEntries.length > 0 ? Object.fromEntries(verifierEnvEntries) : undefined
+    const verifierCollectParsed = parseHarborVerifierCollect(rawTomlOpt.value)
+    const verifierCollect = verifierCollectParsed.length > 0 ? verifierCollectParsed : undefined
     const dockerImageRaw = str(envSec["docker_image"], "")
+    const envDir = pathSvc.join(resolvedDir, "environment")
     const hasEnvironmentDockerfile = yield* fsExists(
       fileSys,
-      pathSvc.join(resolvedDir, "environment", "Dockerfile")
+      pathSvc.join(envDir, "Dockerfile")
     )
+    const composeYamlPath = pathSvc.join(envDir, "docker-compose.yaml")
+    const composeYmlPath = pathSvc.join(envDir, "docker-compose.yml")
+    const composeFilePath = (yield* fsExists(fileSys, composeYamlPath))
+      ? composeYamlPath
+      : (yield* fsExists(fileSys, composeYmlPath))
+        ? composeYmlPath
+        : undefined
+    let composeServices: ReadonlyArray<string> | undefined
+    let primaryService: string | undefined
+    if (composeFilePath) {
+      const composeTextOpt = yield* fileSys.readFileString(composeFilePath).pipe(Effect.option)
+      if (Option.isSome(composeTextOpt)) {
+        const parsedCompose = parseDockerComposeServices(composeTextOpt.value)
+        if (parsedCompose.services.length > 0) {
+          composeServices = parsedCompose.services
+          primaryService = parsedCompose.primaryService
+        }
+      }
+    }
     const hasSeparateVerifierDockerfile = yield* fsExists(
       fileSys,
       pathSvc.join(resolvedDir, "tests", "Dockerfile")
@@ -468,8 +771,14 @@ export const loadTBenchTaskFromDirectoryEffect = (
       difficulty,
       tags,
       artifacts,
+      ...(serviceArtifacts ? { serviceArtifacts } : {}),
+      ...(verifierEnv ? { verifierEnv } : {}),
+      ...(verifierCollect ? { verifierCollect } : {}),
       dockerImage: dockerImageRaw.length > 0 ? dockerImageRaw : null,
       hasEnvironmentDockerfile,
+      ...(composeFilePath ? { composeFilePath } : {}),
+      ...(composeServices ? { composeServices } : {}),
+      ...(primaryService ? { primaryService } : {}),
       verifierEnvironmentMode,
       hasSeparateVerifierDockerfile,
       hasVerifyScript,

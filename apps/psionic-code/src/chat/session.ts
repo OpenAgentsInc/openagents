@@ -70,7 +70,10 @@ import {
   type SkillForkInvocationInput
 } from "../skills/discovery.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
-import { wrapWorkspaceToolsForContainer } from "../tools/containerTools.ts"
+import {
+  createContainerLogsTool,
+  wrapWorkspaceToolsForContainer
+} from "../tools/containerTools.ts"
 import {
   TodoStore,
   createTodoTools,
@@ -659,6 +662,7 @@ export class ChatSession {
   private subagentEffort: ReasoningEffortProfile | undefined
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private containerBinding: SessionContainerBinding | null = null
+  private readonly containerLogsTool: WorkspaceTool
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
   private tools: ReadonlyArray<WorkspaceTool>
@@ -806,6 +810,7 @@ export class ChatSession {
     this.subagentEffort = sessionOptions?.subagentEffort
     this.cloudAuth = cloudAuth
     const wrappedTools = wrapWorkspaceToolsForContainer(tools, () => this.containerBinding)
+    this.containerLogsTool = createContainerLogsTool(() => this.containerBinding)
     this.baseTools = wrappedTools
     this.transcript = transcript
     this.workspaceSessionId = transcript?.sessionId ?? makeSessionId("psionic-session")
@@ -1523,6 +1528,12 @@ export class ChatSession {
           "[Active Terminal-Bench Container]",
           `- Container: ${this.containerBinding.containerName}${this.containerBinding.taskSlug ? ` (task: ${this.containerBinding.taskSlug})` : ""}`,
           `- Workdir: ${this.containerBinding.containerWorkdir}`,
+          ...(this.containerBinding.composeProjectName
+            ? [
+                `- Compose Project: ${this.containerBinding.composeProjectName} (primary: ${this.containerBinding.primaryService ?? "main"}; services: ${(this.containerBinding.composeServices ?? []).join(", ")})`,
+                "- Use read-only `container_logs({ service, tail, since })` to inspect sibling compose service logs."
+              ]
+            : []),
           "- All workspace tools (`bash`, `read`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container.",
           "- The official verifier tests are NOT mounted inside this container — do not search `/` for hidden test files. Move promptly from inspection to writing/editing target files, and verify with a reusable self-test script under `/tmp` (leave `/app` clean of temporary files)."
         ].join("\n")
@@ -1864,8 +1875,11 @@ export class ChatSession {
       this.codeModeEnabled && this.executeBatchTool
         ? [...this.tools, this.executeBatchTool]
         : this.tools
+    const withComposeLogs = this.containerBinding?.composeProjectName
+      ? [...baseWithBatch, this.containerLogsTool]
+      : baseWithBatch
     const combined =
-      this.dynamicTools.length === 0 ? baseWithBatch : [...baseWithBatch, ...this.dynamicTools]
+      this.dynamicTools.length === 0 ? withComposeLogs : [...withComposeLogs, ...this.dynamicTools]
     return assembleToolPool(combined, this.getBlanketDeniedToolNames(combined))
   }
 
@@ -1885,8 +1899,11 @@ export class ChatSession {
       this.codeModeEnabled && this.executeBatchTool
         ? [...this.tools, this.executeBatchTool]
         : this.tools
+    const withComposeLogs = this.containerBinding?.composeProjectName
+      ? [...baseWithBatch, this.containerLogsTool]
+      : baseWithBatch
     const allRegistered = assembleToolPool(
-      this.dynamicTools.length === 0 ? baseWithBatch : [...baseWithBatch, ...this.dynamicTools]
+      this.dynamicTools.length === 0 ? withComposeLogs : [...withComposeLogs, ...this.dynamicTools]
     )
     const blanketDenied = this.getBlanketDeniedToolNames(allRegistered)
     const allActive = assembleToolPool(allRegistered, blanketDenied)
@@ -1919,7 +1936,13 @@ export class ChatSession {
       }
       return filtered
     }
-    const visibleBase = filterForSession(partition.alwaysVisible)
+    const visibleBaseList = filterForSession(partition.alwaysVisible)
+    const visibleBase =
+      this.containerBinding?.composeProjectName &&
+      !blanketDenied.has(this.containerLogsTool.name) &&
+      !visibleBaseList.some((t) => t.name === this.containerLogsTool.name)
+        ? [...visibleBaseList, this.containerLogsTool]
+        : visibleBaseList
     // Keep full dynamic candidates in `deferredCandidatePool` (excluding only container/coordinator
     // exclusions) so `call_dynamic_tool` can unwrap mutating MCP tools and return explicit
     // `plan mode` / permission denials rather than `unknown tool` / `invalid arguments`.
