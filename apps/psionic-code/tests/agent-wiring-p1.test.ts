@@ -1030,7 +1030,38 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         denySession,
         'await tools.bash({ command: "echo hi" }); return "ran";'
       )
-      expect(denyResults.some((r) => r.includes("explicit permission deny rule"))).toBe(true)
+      // Blanket deny rule strips `bash` from the tool pool so it cannot execute inside batch
+      expect(denyResults.some((r) => r.includes('"ran"'))).toBe(false)
+      expect(denyResults.length).toBeGreaterThan(0)
+
+      // Pattern-scoped deny rule keeps `bash` registered and blocks matching inner invocations
+      const patternDenySession = new ChatSession(
+        TEST_ENDPOINT,
+        undefined,
+        [],
+        "local",
+        undefined,
+        undefined,
+        repo,
+        undefined,
+        {
+          enableSubagents: false,
+          enableMemory: false,
+          memoryDir: memDir,
+          enableCodeMode: true,
+          permissionMode: "auto",
+          permissionRules: [
+            { toolName: "bash", pattern: "echo *", behavior: "deny", source: "policy" }
+          ],
+          decisionSettings: { enabled: false }
+        }
+      )
+      const patternDenyResults = await runBatchTurn(
+        patternDenySession,
+        'await tools.bash({ command: "echo hi" }); return "ran";'
+      )
+      expect(patternDenyResults.some((r) => r.includes("policy deny rule"))).toBe(true)
+      expect(patternDenyResults.some((r) => r.includes('"ran"'))).toBe(false)
     })
 
     it("enforces EXECUTE_BATCH_MAX_TOOL_CALLS, rejects forbidden host APIs/background, and spills oversized outputs using EXECUTE_BATCH_SPILL_BUDGET", async () => {

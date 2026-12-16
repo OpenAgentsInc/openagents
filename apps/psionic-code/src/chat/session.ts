@@ -71,6 +71,7 @@ import {
   type HostShellSandboxAuditReceipt,
   type HostShellSandboxStatus,
   type WorkspaceTool,
+  type WorkspaceToolContext,
   type WorkspaceToolSandboxOptions
 } from "../tools/workspaceTools.ts"
 import {
@@ -182,7 +183,6 @@ import {
   evaluatePermission,
   extractBlanketDeniedToolNames,
   extractDangerouslyDisableSandbox,
-  formatPermissionModeLabel,
   isFileEditToolName,
   isMutatingToolName,
   loadPersistedPermissionRules,
@@ -446,6 +446,27 @@ export interface ChatSessionOptions {
   readonly webSearchOptions?: CreateWebSearchToolOptions | undefined
   readonly enableCodeMode?: boolean | undefined
   readonly codeModeMaxToolCalls?: number | undefined
+}
+
+function parseJsonArgsStrict(
+  rawArgs: string
+):
+  | { readonly ok: true; readonly value: Record<string, unknown> }
+  | { readonly ok: false; readonly error: string } {
+  const trimmed = rawArgs.trim()
+  if (trimmed.length === 0) {
+    return { ok: true, value: {} }
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { ok: false, error: "Expected a JSON object for tool arguments." }
+    }
+    return { ok: true, value: parsed as Record<string, unknown> }
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    return { ok: false, error: `Malformed JSON arguments: ${detail}` }
+  }
 }
 
 export class ChatSession {
@@ -966,7 +987,7 @@ export class ChatSession {
   private invokeAuditedInnerToolDirect(
     tool: WorkspaceTool,
     rawArgs: string,
-    context: ToolExecutionContext
+    context: WorkspaceToolContext
   ): Effect.Effect<{
     readonly ok: boolean
     readonly content: string
@@ -1101,8 +1122,12 @@ export class ChatSession {
     readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
     readonly toolMap: ReadonlyMap<string, WorkspaceTool>
   } {
+    const baseWithBatch =
+      this.codeModeEnabled && this.executeBatchTool
+        ? [...this.tools, this.executeBatchTool]
+        : this.tools
     const allRegistered = assembleToolPool(
-      this.dynamicTools.length === 0 ? this.tools : [...this.tools, ...this.dynamicTools]
+      this.dynamicTools.length === 0 ? baseWithBatch : [...baseWithBatch, ...this.dynamicTools]
     )
     const blanketDenied = this.getBlanketDeniedToolNames(allRegistered)
     const allActive = assembleToolPool(allRegistered, blanketDenied)
@@ -2968,27 +2993,6 @@ export class ChatSession {
         turnMessages.push(assistantWithCalls)
         newHistoryEntries.push(assistantWithCalls)
 
-        const parseJsonArgsStrict = (
-          rawArgs: string
-        ):
-          | { readonly ok: true; readonly value: Record<string, unknown> }
-          | { readonly ok: false; readonly error: string } => {
-          const trimmed = rawArgs.trim()
-          if (trimmed.length === 0) {
-            return { ok: true, value: {} }
-          }
-          try {
-            const parsed: unknown = JSON.parse(trimmed)
-            if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-              return { ok: false, error: "Expected a JSON object for tool arguments." }
-            }
-            return { ok: true, value: parsed as Record<string, unknown> }
-          } catch (err) {
-            const detail = err instanceof Error ? err.message : String(err)
-            return { ok: false, error: `Malformed JSON arguments: ${detail}` }
-          }
-        }
-
         const startEvents: ReadonlyArray<ChatTurnEvent> = done.toolCalls.map((call, idx) => {
           const tool = toolMap.get(call.name)
           const summary = tool ? tool.summarizeArgs(call.arguments) : ""
@@ -3048,7 +3052,9 @@ export class ChatSession {
             if (!permTarget.effectiveTool.isConcurrencySafe(parsedInput)) return false
             const inputReadOnly = permTarget.effectiveTool.isReadOnly(parsedInput)
             const modeCheckReadOnly =
-              inputReadOnly || permTarget.effectiveName === AGENT_TOOL_NAME
+              inputReadOnly ||
+              permTarget.effectiveName === AGENT_TOOL_NAME ||
+              permTarget.effectiveName === EXECUTE_BATCH_TOOL_NAME
             const permDecision = this.evaluateToolPermission(permTarget.effectiveName, {
               isReadOnly: modeCheckReadOnly,
               rawArgs: permTarget.effectiveRawArgs,
@@ -3189,7 +3195,9 @@ export class ChatSession {
                     // `permissionModeFloor` + `permissionRules`, so mode-level read-only checks
                     // allow delegation while explicit `deny`/`ask` rules on `agent` still apply.
                     const modeCheckReadOnly =
-                      inputReadOnly || target.effectiveName === AGENT_TOOL_NAME
+                      inputReadOnly ||
+                      target.effectiveName === AGENT_TOOL_NAME ||
+                      target.effectiveName === EXECUTE_BATCH_TOOL_NAME
                     const permDecision = sessionSelf.evaluateToolPermission(target.effectiveName, {
                       isReadOnly: modeCheckReadOnly,
                       rawArgs: target.effectiveRawArgs,

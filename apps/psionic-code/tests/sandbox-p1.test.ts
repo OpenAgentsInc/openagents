@@ -511,7 +511,7 @@ describe("Issue #14749 — Host OS Shell Sandbox (Seatbelt/bwrap) & ShellOutputW
                 stepAsk += 1
                 if (stepAsk === 1) {
                   return makeToolCallSse("call_ask_normal", "bash", {
-                    command: "echo sandboxed-normal"
+                    command: "echo sandboxed-normal > inside-ask.txt"
                   })
                 }
                 if (stepAsk === 2) {

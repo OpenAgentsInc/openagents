@@ -16,8 +16,7 @@ import {
   READ_PDF_TOOL_NAME,
   type ReadPdfToolInput
 } from "@openagentsinc/agent/tools/readPdf.ts"
-import type { ToolExecutionContext } from "../contracts/tool.ts"
-import type { WorkspaceTool, WorkspaceToolOutput } from "./workspaceTools.ts"
+import type { WorkspaceTool, WorkspaceToolContext, WorkspaceToolOutput } from "./workspaceTools.ts"
 
 export { MAX_NATIVE_PDF_ATTACH_BYTES, READ_PDF_TOOL_NAME, type ReadPdfToolInput }
 
@@ -133,7 +132,7 @@ export function createReadPdfWorkspaceTool(
       if (v.pages) parts.push(`pages=${v.pages}`)
       return parts.join(" ")
     },
-    executeRaw: (rawArgs, context: ToolExecutionContext): Effect.Effect<WorkspaceToolOutput> =>
+    executeRaw: (rawArgs, context: WorkspaceToolContext): Effect.Effect<WorkspaceToolOutput> =>
       Effect.gen(function* () {
         const decoded = Schema.decodeOption(ReadPdfArgsJson)(rawArgs.trim() || "{}")
         if (Option.isNone(decoded)) {

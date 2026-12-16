@@ -35,13 +35,10 @@ import {
 import { assembleToolPool } from "../contracts/tool.ts"
 
 export {
-<<<<<<< HEAD
+  FileStateCache,
   isReadOnlyShellCommand,
   resolveHostShellSandboxStatus,
-=======
-  FileStateCache,
   resolveToolPath,
->>>>>>> 6e50f86334 (feat(psionic-code): add LRU FileStateCache, read-before-edit guards, and coherent /rewind rollback)
   resolveWorkspacePath,
   toWireToolDefinitions,
   validateToolParameters,

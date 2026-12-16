@@ -26,8 +26,7 @@ import {
   validateExecuteBatchCode,
   type BatchProgramToolSpec
 } from "@openagentsinc/agent/tools/executeBatch.ts"
-import type { ToolExecutionContext } from "../contracts/tool.ts"
-import type { WorkspaceTool, WorkspaceToolOutput } from "./workspaceTools.ts"
+import type { WorkspaceTool, WorkspaceToolContext, WorkspaceToolOutput } from "./workspaceTools.ts"
 
 export {
   clampExecuteBatchTimeoutMs,
@@ -72,14 +71,14 @@ export function isCodeModeEnvEnabled(
 export type ExecuteBatchInnerToolInvoker = (input: {
   readonly tool: WorkspaceTool
   readonly rawArgs: string
-  readonly context: ToolExecutionContext
+  readonly context: WorkspaceToolContext
 }) => Effect.Effect<WorkspaceToolOutput>
 
 export interface ExecuteBatchWorkspaceTool extends WorkspaceTool {
   readonly [EXECUTE_BATCH_TOOL_BRAND]: true
   readonly executeWithGate: (
     rawArgs: string,
-    context: ToolExecutionContext,
+    context: WorkspaceToolContext,
     invokeInnerTool: ExecuteBatchInnerToolInvoker
   ) => Effect.Effect<WorkspaceToolOutput>
 }
@@ -146,7 +145,7 @@ export function createExecuteBatchWorkspaceTool(
 
   const executeWithGate = (
     rawArgs: string,
-    context: ToolExecutionContext,
+    context: WorkspaceToolContext,
     invokeInnerTool: ExecuteBatchInnerToolInvoker
   ): Effect.Effect<WorkspaceToolOutput> =>
     Effect.gen(function* () {

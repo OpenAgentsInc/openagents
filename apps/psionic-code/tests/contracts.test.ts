@@ -581,11 +581,13 @@ describe("Layer 1 — Unified Command Registry & POSIX Path Disambiguation", () 
     // `/rewind` and alias `/undo` both dispatch through the unified registry
     expect(session.handleInput("/rewind cp-1")).toEqual({
       kind: "checkpoint-undo",
-      checkpointId: "cp-1"
+      checkpointId: "cp-1",
+      mode: "both"
     })
     expect(session.handleInput("/undo cp-1")).toEqual({
       kind: "checkpoint-undo",
-      checkpointId: "cp-1"
+      checkpointId: "cp-1",
+      mode: "both"
     })
   })
 })

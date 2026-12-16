@@ -516,7 +516,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     const lines = [
       `Mode:        ${ctx.getMode()}`,
       `Permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
-      `Sandbox:     ${ctx.formatSandboxStatusLine()}`,
+      `Sandbox:    ${ctx.formatSandboxStatusLine()}`,
       `Persistent:  ${ctx.isPersistentMode() ? "on" : "off"} (/persistent)`,
       `Goal:        ${goalLine}`,
       `Account:     ${accountLine}`,
