@@ -1104,13 +1104,43 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const createTBenchProgressCallbacks = (): TBenchProgressCallbacks => {
     const stepRows = new Map<string, ToolTreeRow>()
+    const stepStreamed = new Set<string>()
+    let activeStepId: string | undefined
+    let pendingDetail: string | undefined
+
+    const formatLiveStepLine = (raw: string): string => {
+      const clean = raw
+        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+      if (clean.length === 0) return ""
+      return clean.length > 110 ? `${clean.slice(0, 109)}…` : clean
+    }
+
     return {
       onStatus: (phase, detail) => {
         if (closing) return
-        updateSpinnerVerb(detail ? `${phase} (${detail})` : phase)
+        // Keep the bottom spinner concise with the high-level phase only; route live
+        // command/build progress lines directly under the active `[tbench N/5]` step row.
+        updateSpinnerVerb(phase)
+        const formattedDetail = detail ? formatLiveStepLine(detail) : ""
+        if (formattedDetail.length > 0) {
+          const activeRow = activeStepId ? stepRows.get(activeStepId) : undefined
+          if (activeRow && activeStepId && !stepStreamed.has(activeStepId)) {
+            activeRow.result.content = formattedDetail
+            renderer.requestRender()
+          } else if (!activeRow) {
+            pendingDetail = formattedDetail
+          }
+        }
       },
       onStepStart: (stepId, commandLabel) => {
         if (closing) return
+        activeStepId = stepId
+        stepStreamed.delete(stepId)
+        const initialDetail = pendingDetail ?? "Running…"
+        pendingDetail = undefined
         const box = new BoxRenderable(renderer, {
           width: "100%",
           flexDirection: "column",
@@ -1152,7 +1182,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           })
         )
         const result = new TextRenderable(renderer, {
-          content: "Running…",
+          content: initialDetail,
           fg: theme.text.muted,
           flexGrow: 1,
           wrapMode: "word"
@@ -1165,17 +1195,34 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         scrollBox.add(row.box)
         renderer.requestRender()
       },
+      onStepOutput: (stepId, line) => {
+        if (closing) return
+        const formatted = formatLiveStepLine(line)
+        if (formatted.length === 0) return
+        const targetId = stepRows.has(stepId) ? stepId : activeStepId
+        const row = targetId ? stepRows.get(targetId) : undefined
+        if (!row || !targetId) return
+        stepStreamed.add(targetId)
+        row.result.content = formatted
+        row.result.fg = theme.text.muted
+        renderer.requestRender()
+      },
       onStepFinish: (stepId, result) => {
         if (closing) return
         const row = stepRows.get(stepId)
         stepRows.delete(stepId)
+        stepStreamed.delete(stepId)
+        if (activeStepId === stepId) {
+          activeStepId = undefined
+        }
+        pendingDetail = undefined
         const ok = result.exitCode === 0 && !result.timedOut
         const firstLine =
           result.output
             .split(/\r?\n/)
             .map((l) => l.trim())
             .find((l) => l.length > 0) ?? (ok ? "ok" : `exit ${result.exitCode}`)
-        const preview = firstLine.length > 110 ? `${firstLine.slice(0, 109)}…` : firstLine
+        const preview = formatLiveStepLine(firstLine)
         if (row) {
           row.dot.fg = ok ? theme.feedback.success : theme.feedback.error
           row.result.content = result.timedOut ? `timed out · ${preview}` : preview
