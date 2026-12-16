@@ -1395,6 +1395,7 @@ export {
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
+  type WorkspaceToolImageAttachment,
   type WorkspaceToolJsonProperty,
   type WorkspaceToolJsonSchemaType,
   type WorkspaceToolOrigin,

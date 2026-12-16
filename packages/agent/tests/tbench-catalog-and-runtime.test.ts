@@ -10,6 +10,7 @@ import {
   buildComposeUpArgs,
   buildHarborBaseComposeYaml,
   buildTBenchComposeEnvVars,
+  detectComposeVncEndpoint,
   detectDockerComposeCommand,
   discoverColimaBootProfile,
   discoverDockerSocketCandidates,
@@ -784,6 +785,112 @@ describe("Multi-container docker-compose.yaml catalog & runtime orchestration (#
 
     await stopTBenchContainerSession(session, { runCommand: runner })
     expect(calls.some((a) => a[0] === "rm" && a[1] === "-f" && a[2] === session.containerName)).toBe(true)
+  })
+
+  it("detects VNC port 5900 endpoints from compose YAML and live ps output and attaches session.vnc (#14741)", async () => {
+    const vncComposeYaml = `
+services:
+  main:
+    build:
+      context: .
+    working_dir: /app
+  legacy-workstation:
+    image: example/legacy-gui:latest
+    expose:
+      - "5900"
+    ports:
+      - "127.0.0.1:15900:5900/tcp"
+`
+    const parsed = parseDockerComposeServices(vncComposeYaml)
+    expect(parsed.primaryService).toBe("main")
+    expect(parsed.serviceMeta["legacy-workstation"]?.exposedPorts).toEqual([5900])
+    expect(parsed.vncEndpoint).toEqual({ host: "legacy-workstation", port: 5900 })
+
+    // Supports inline array and long target syntax as well
+    const inlineYaml = `
+services:
+  client:
+    image: busybox
+    ports: [8080, "5900:5900"]
+  desktop:
+    image: vnc-box
+    ports:
+      - target: 5900
+        published: 5901
+`
+    expect(detectComposeVncEndpoint(inlineYaml, undefined, "client")).toEqual({
+      host: "desktop",
+      port: 5900
+    })
+
+    // Runtime `docker compose ps` status overrides when YAML omits ports/expose
+    const noPortYaml = `
+services:
+  main:
+    working_dir: /app
+  gui-box:
+    image: vnc-box
+`
+    expect(detectComposeVncEndpoint(noPortYaml, undefined, "main")).toBeUndefined()
+    expect(
+      detectComposeVncEndpoint(
+        noPortYaml,
+        [
+          { service: "main", state: "running" },
+          { service: "gui-box", state: "running", ports: "0.0.0.0:5900->5900/tcp" }
+        ],
+        "main"
+      )
+    ).toEqual({ host: "gui-box", port: 5900 })
+
+    // End-to-end mocked startTBenchTaskContainer attaches session.vnc for VNC compose stacks
+    const root = makeTempDir("oa-tb-vnc-")
+    writeHarborTask(root, "legacy-utility-triage", {
+      name: "terminal-bench/legacy-utility-triage",
+      category: "operations"
+    })
+    fs.writeFileSync(
+      path.join(root, "legacy-utility-triage", "environment", "docker-compose.yaml"),
+      vncComposeYaml,
+      "utf8"
+    )
+    const task = loadTBenchTaskFromDirectory(
+      path.join(root, "legacy-utility-triage"),
+      "tb4",
+      "TB 4.1"
+    )!
+    const runner: TBenchCommandRunner = async (opts) => {
+      if (opts.args[0] === "compose" && opts.args[1] === "version") return okResult("v2.29.2")
+      if (opts.args[0] === "compose" && opts.args.includes("ps") && opts.args.includes("-q")) {
+        return okResult("main12345678")
+      }
+      if (opts.args[0] === "compose" && opts.args.includes("ps") && opts.args.includes("--format")) {
+        return okResult(
+          [
+            JSON.stringify({ ID: "main12345678", Service: "main", State: "running" }),
+            JSON.stringify({
+              ID: "vnc87654321",
+              Service: "legacy-workstation",
+              State: "running",
+              Publishers: [{ TargetPort: 5900, PublishedPort: 15900, Protocol: "tcp" }]
+            })
+          ].join("\n")
+        )
+      }
+      if (opts.args[0] === "inspect") return okResult("/legacy-main-1|/app")
+      return okResult()
+    }
+
+    const session = await startTBenchTaskContainer({
+      conversationId: "conv-vnc",
+      task,
+      runtime: mockRuntime,
+      imageTag: "oa-tbench/legacy-utility-triage:abc123",
+      imageSource: "cached",
+      trialsRootDir: path.join(root, "trials"),
+      runCommand: runner
+    })
+    expect(session.vnc).toEqual({ host: "legacy-workstation", port: 5900 })
   })
 })
 

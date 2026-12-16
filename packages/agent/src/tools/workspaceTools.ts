@@ -240,6 +240,12 @@ export interface WorkspaceToolContext {
   readonly registerForegroundBash?: ((handle: ForegroundBashHandle) => () => void) | undefined
 }
 
+export interface WorkspaceToolImageAttachment {
+  readonly mediaType: string
+  readonly dataBase64: string
+  readonly label?: string | undefined
+}
+
 export interface WorkspaceToolOutput {
   readonly content: string
   readonly preview: string
@@ -253,6 +259,8 @@ export interface WorkspaceToolOutput {
   readonly rawOutput?: string | undefined
   /** Optional host OS shell sandbox & watchdog audit receipt for `bash` invocations. */
   readonly sandboxAudit?: HostShellSandboxAuditReceipt | undefined
+  /** Optional multimodal image attachments returned by visual tools (`read_image`, `vnc_screenshot`). */
+  readonly images?: ReadonlyArray<WorkspaceToolImageAttachment> | undefined
 }
 
 export type WorkspaceToolValidationResult =

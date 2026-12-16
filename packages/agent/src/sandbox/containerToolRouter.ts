@@ -30,6 +30,13 @@ export interface SessionContainerBinding {
   readonly primaryService?: string | undefined
   readonly composeBin?: string | undefined
   readonly composePrefixArgs?: ReadonlyArray<string> | undefined
+  /** Optional VNC workstation bridge target when the active compose stack exposes port 5900. */
+  readonly vnc?:
+    | {
+        readonly host: string
+        readonly port: number
+      }
+    | undefined
 }
 
 export const isInternalContainerToolName = (name: string): boolean =>
