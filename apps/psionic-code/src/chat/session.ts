@@ -828,7 +828,12 @@ export class ChatSession {
         managedSettingsPath: this.managedSettingsPath,
         onConfigChange: (changedFiles, merged) => {
           this.applyReloadedSettingsCascade(merged)
-          this.notifyConfigChange(changedFiles[0] ?? "settings.json", changedFiles)
+          Effect.runFork(
+            this.notifyConfigChange({
+              setting: changedFiles.join(", ") || "settings.json",
+              source: "settings_watcher"
+            })
+          )
           sessionOptions.onSettingsChange?.(changedFiles, merged)
         }
       })
@@ -2846,6 +2851,7 @@ export class ChatSession {
     let hasRunSelfTest = false
     let latestTestOutput = ""
     let hadToolErrorThisTurn = false
+    let hadMutationThisTurn = false
     let lastToolErrorSummary = ""
     const editedFilesSet = new Set<string>()
     const editCountsByFile: Record<string, number> = {}
@@ -5027,6 +5033,7 @@ export class ChatSession {
                   }
                   if (r.mutated && r.ok) {
                     roundMutated = true
+                    hadMutationThisTurn = true
                   }
                   if (r.call.name === "bash" && !r.ok) {
                     roundBashFailed = true
