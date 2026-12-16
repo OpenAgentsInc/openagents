@@ -84,14 +84,14 @@ if [[ "$PROVISIONING_MODEL" != "FLEX_START" && "$PROVISIONING_MODEL" != "SPOT" ]
 fi
 
 case "$ENGINE" in
-  qwen4|inkling|inkling-dual|co-resident) ;;
-  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, or co-resident (got: $ENGINE)" >&2; exit 2 ;;
+  qwen4|inkling|inkling-dual|co-resident|deepseek-maya) ;;
+  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, co-resident, or deepseek-maya (got: $ENGINE)" >&2; exit 2 ;;
 esac
 
 if [[ -n "$MODEL_VARIANT" ]]; then
   case "$MODEL_VARIANT" in
-    blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
-    *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+    blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual|maya-s-1214) ;;
+    *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, inkling-dual, or maya-s-1214 (got: $MODEL_VARIANT)" >&2; exit 2 ;;
   esac
 fi
 

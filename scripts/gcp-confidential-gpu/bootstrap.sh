@@ -342,22 +342,35 @@ sudo apt-get install -y -qq \
   "nvidia-headless-no-dkms-${DRIVER_BRANCH}-server-open" \
   "libnvidia-compute-${DRIVER_BRANCH}-server" \
   "nvidia-compute-utils-${DRIVER_BRANCH}-server" \
-  build-essential clang git curl jq mdadm ca-certificates pkg-config libssl-dev python3-venv
+  build-essential clang git curl jq cryptsetup mdadm ca-certificates pkg-config libssl-dev python3-venv
 
 echo "=== [3/8] Mount Local NVMe RAID0 at ${NVME_ROOT} ==="
 mapfile -t scratch_nvmes < <(lsblk -ndo NAME,MODEL,TYPE | awk '$3=="disk" && $2 !~ /card-pd/ {print "/dev/"$1}')
 if ! mountpoint -q "$NVME_ROOT"; then
+  raw_nvme_dev=""
   if [[ "${#scratch_nvmes[@]}" -ge 2 ]]; then
     if [[ ! -b /dev/md0 ]]; then
       sudo mdadm --create --verbose /dev/md0 --level=0 --raid-devices="${#scratch_nvmes[@]}" "${scratch_nvmes[@]}"
-      sudo mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard /dev/md0
+    fi
+    raw_nvme_dev="/dev/md0"
+  elif [[ "${#scratch_nvmes[@]}" -eq 1 ]]; then
+    raw_nvme_dev="${scratch_nvmes[0]}"
+  fi
+  if [[ -n "$raw_nvme_dev" ]]; then
+    mount_dev="$raw_nvme_dev"
+    if [[ "$ENABLE_DEEPSEEK_MAYA" == "1" ]]; then
+      if ! sudo cryptsetup status oa_ephemeral_crypt >/dev/null 2>&1; then
+        sudo cryptsetup open --type plain --cipher aes-xts-plain64 --key-size 512 --key-file /dev/urandom "$raw_nvme_dev" oa_ephemeral_crypt
+        sudo mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard /dev/mapper/oa_ephemeral_crypt
+      fi
+      mount_dev="/dev/mapper/oa_ephemeral_crypt"
+    else
+      if ! sudo blkid "$raw_nvme_dev" >/dev/null 2>&1; then
+        sudo mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$raw_nvme_dev"
+      fi
     fi
     sudo mkdir -p "$NVME_ROOT"
-    sudo mount -o discard,defaults /dev/md0 "$NVME_ROOT"
-  elif [[ "${#scratch_nvmes[@]}" -eq 1 ]]; then
-    sudo mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "${scratch_nvmes[0]}"
-    sudo mkdir -p "$NVME_ROOT"
-    sudo mount -o discard,defaults "${scratch_nvmes[0]}" "$NVME_ROOT"
+    sudo mount -o discard,noatime,defaults "$mount_dev" "$NVME_ROOT"
   else
     sudo mkdir -p "$NVME_ROOT"
   fi
