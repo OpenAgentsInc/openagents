@@ -216,6 +216,90 @@ export interface DecisionCompactionResult extends CompactionResult {
   readonly receipt?: DecisionAuditReceipt | undefined
 }
 
+export const AUTO_COMPACT_THRESHOLD_RATIO = 0.85
+export const AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES = 3
+export const AUTO_COMPACT_RAPID_REFILL_LIMIT = 3
+
+export function resolveModelContextWindowTokens(
+  endpoint: Pick<ChatEndpoint, "model" | "provider">
+): number {
+  const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
+  if (low.includes("gemini")) return 200_000
+  if (low.includes("claude") || low.includes("anthropic")) return 200_000
+  if (low.includes("gpt-5") || low.includes("gpt-4")) return 128_000
+  if (low.includes("pq4a") || low.includes("qwen")) return 65_536
+  return 128_000
+}
+
+export function isContextOverflowError(err: {
+  readonly status?: number | undefined
+  readonly message: string
+}): boolean {
+  if (err.status === 413) return true
+  if (err.status === 400 || err.status === 422) {
+    return /prompt is too long|context length|maximum context|too many tokens|exceeds.*context|context_length_exceeded|input.*too long/i.test(
+      err.message
+    )
+  }
+  return false
+}
+
+/**
+ * Guarantee strict API `tool_use` / `tool_result` pairing invariants after any compaction:
+ * - No `assistant` message may retain a `toolCall` whose matching `role: "tool"` result is missing.
+ * - No `role: "tool"` message may appear without an immediately preceding matching `assistant(toolCalls)`.
+ */
+export function repairToolPairInvariants(
+  messages: ReadonlyArray<ChatMessage>
+): Array<ChatMessage> {
+  const out: Array<ChatMessage> = []
+  let i = 0
+  while (i < messages.length) {
+    const msg = messages[i]!
+    if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+      const followingTools: Array<ChatMessage> = []
+      let j = i + 1
+      while (j < messages.length && messages[j]!.role === "tool") {
+        followingTools.push(messages[j]!)
+        j += 1
+      }
+      const toolIdsPresent = new Set(
+        followingTools.map((t) => t.toolCallId).filter((id): id is string => Boolean(id))
+      )
+      const matchedCalls = msg.toolCalls.filter((tc) => toolIdsPresent.has(tc.id))
+      const matchedCallIds = new Set(matchedCalls.map((tc) => tc.id))
+      const matchedTools = followingTools.filter(
+        (t) => t.toolCallId !== undefined && matchedCallIds.has(t.toolCallId)
+      )
+      if (matchedCalls.length > 0) {
+        out.push({ ...msg, toolCalls: matchedCalls })
+        out.push(...matchedTools)
+      } else if (msg.content.trim().length > 0) {
+        const { toolCalls: _dropped, ...plainAssistant } = msg
+        out.push(plainAssistant)
+      }
+      i = j
+      continue
+    }
+    if (msg.role === "tool") {
+      // Orphaned tool result with no preceding matching assistant tool_use — drop to prevent HTTP 400
+      i += 1
+      continue
+    }
+    out.push(msg)
+    i += 1
+  }
+  return out
+}
+
+function alignSplitIndexToApiRound(history: ReadonlyArray<ChatMessage>, splitIdx: number): number {
+  let idx = Math.max(0, Math.min(history.length, splitIdx))
+  while (idx > 0 && history[idx]?.role === "tool") {
+    idx -= 1
+  }
+  return idx
+}
+
 function isCompactionImmuneMessage(msg: ChatMessage): boolean {
   return (
     msg.content.includes("<compaction_immune_gotchas>") ||
@@ -270,7 +354,8 @@ export function compactConversationWithDecision(
       }
     }
 
-    const splitIdx = Math.max(0, history.length - keepRecentCount)
+    const rawSplitIdx = Math.max(0, history.length - keepRecentCount)
+    const splitIdx = alignSplitIndexToApiRound(history, rawSplitIdx)
     const older = history.slice(0, splitIdx)
     const recent = history.slice(splitIdx)
 
@@ -360,9 +445,9 @@ export function compactConversationWithDecision(
     const retainedMessages: Array<ChatMessage> = []
     const condensedLines: Array<string> = []
 
-    for (const [i, msg] of older.entries()) {
+    const computeChunkMeta = (index: number, msg: ChatMessage): ScoredHistoryChunk => {
       const immune = isCompactionImmuneMessage(msg)
-      let score = rawScores.get(i)
+      let score = rawScores.get(index)
       if (score === undefined) {
         if (immune) {
           score = 3
@@ -374,15 +459,64 @@ export function compactConversationWithDecision(
       }
       const effectiveScore = immune ? 3 : score
       const action = immune ? "keep_verbatim" : scoreToAction(effectiveScore)
-      chunks.push({ index: i, message: msg, score: effectiveScore, action, immune })
+      return { index, message: msg, score: effectiveScore, action, immune }
+    }
 
-      if (action === "keep_verbatim") {
+    // Score `older` in atomic API-round units so an assistant(toolCalls) and its
+    // following `role: "tool"` results are never split across keep_verbatim vs omit.
+    let idx = 0
+    while (idx < older.length) {
+      const msg = older[idx]!
+      if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+        const group: Array<{ readonly index: number; readonly msg: ChatMessage }> = [
+          { index: idx, msg }
+        ]
+        let j = idx + 1
+        while (j < older.length && older[j]!.role === "tool") {
+          group.push({ index: j, msg: older[j]! })
+          j += 1
+        }
+        const metas = group.map((g) => computeChunkMeta(g.index, g.msg))
+        const keepWholeGroup = metas.some((m) => m.immune || m.action === "keep_verbatim")
+        if (keepWholeGroup) {
+          for (const m of metas) {
+            chunks.push({ ...m, action: "keep_verbatim" })
+            retainedMessages.push(m.message)
+          }
+        } else {
+          for (const m of metas) {
+            chunks.push(m)
+            if (m.action === "key_facts") {
+              condensedLines.push(
+                `- [${m.message.role}${m.message.toolName ? `:${m.message.toolName}` : ""}] ${m.message.content.replace(/\s+/g, " ").slice(0, 260)}`
+              )
+            } else if (m.action === "one_line") {
+              condensedLines.push(
+                `- [${m.message.role}${m.message.toolName ? `:${m.message.toolName}` : ""}] ${m.message.content.replace(/\s+/g, " ").slice(0, 100)}`
+              )
+            }
+          }
+        }
+        idx = j
+        continue
+      }
+
+      const meta = computeChunkMeta(idx, msg)
+      chunks.push(meta)
+      if (msg.role === "tool") {
+        if (meta.action !== "omit") {
+          condensedLines.push(
+            `- [tool${msg.toolName ? `:${msg.toolName}` : ""}] ${msg.content.replace(/\s+/g, " ").slice(0, 200)}`
+          )
+        }
+      } else if (meta.action === "keep_verbatim") {
         retainedMessages.push(msg)
-      } else if (action === "key_facts") {
+      } else if (meta.action === "key_facts") {
         condensedLines.push(`- [${msg.role}] ${msg.content.replace(/\s+/g, " ").slice(0, 260)}`)
-      } else if (action === "one_line") {
+      } else if (meta.action === "one_line") {
         condensedLines.push(`- [${msg.role}] ${msg.content.replace(/\s+/g, " ").slice(0, 100)}`)
       }
+      idx += 1
     }
 
     for (const [i, msg] of recent.entries()) {
@@ -395,14 +529,16 @@ export function compactConversationWithDecision(
       })
     }
 
-    const compactedMessages: Array<ChatMessage> = []
+    const rawCompacted: Array<ChatMessage> = []
     if (condensedLines.length > 0) {
-      compactedMessages.push({
+      const boundedCondensed = condensedLines.slice(-48)
+      rawCompacted.push({
         role: "user",
-        content: `<compacted_context>\nFocus: ${activeQuery}\n${condensedLines.join("\n")}\n</compacted_context>`
+        content: `<compacted_context>\nFocus: ${activeQuery}\n${boundedCondensed.join("\n")}\n</compacted_context>`
       })
     }
-    compactedMessages.push(...retainedMessages, ...recent)
+    rawCompacted.push(...retainedMessages, ...recent)
+    const compactedMessages = repairToolPairInvariants(rawCompacted)
 
     // If still very large and no decision server scored chunks, delegate to standard compactor
     if (compactedMessages.length === 0) {

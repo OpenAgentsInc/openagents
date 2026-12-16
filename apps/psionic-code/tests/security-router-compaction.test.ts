@@ -2,7 +2,11 @@ import http from "node:http"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { afterEach, describe, expect, it } from "vitest"
-import { compactConversationWithDecision } from "../src/chat/compaction.ts"
+import {
+  compactConversationWithDecision,
+  isContextOverflowError,
+  repairToolPairInvariants
+} from "../src/chat/compaction.ts"
 import { DecisionAuditStore } from "../src/chat/decisionGate.ts"
 import {
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
@@ -294,5 +298,155 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(staticPart).not.toContain("<parent_evidence_briefing>")
     expect(dynamicPart).toContain("<parent_evidence_briefing>")
     expect(dynamicPart).toContain("src/auth.ts")
+  })
+
+  it("preserves tool_use/tool_result pairing invariants across Decision-8B compaction and runs proactive + reactive 413 compaction (#14747)", async () => {
+    // 1. Direct invariant repair strips orphaned tool results and unmatched toolCalls
+    const repaired = repairToolPairInvariants([
+      { role: "tool", toolCallId: "orphan_1", toolName: "read", content: "orphan" },
+      {
+        role: "assistant",
+        content: "Checking",
+        toolCalls: [
+          { id: "c1", name: "read", arguments: "{}" },
+          { id: "c2", name: "read", arguments: "{}" }
+        ]
+      },
+      { role: "tool", toolCallId: "c1", toolName: "read", content: "ok" },
+      { role: "user", content: "next" }
+    ])
+    expect(repaired.map((m) => m.role)).toEqual(["assistant", "tool", "user"])
+    expect(repaired[0]?.toolCalls?.map((t) => t.id)).toEqual(["c1"])
+
+    // 2. Decision-8B scoring assistant=0 and tool=3 keeps the whole pair together (no orphaned tool!)
+    const makeScore = (score: number) => ({
+      type: "score",
+      score,
+      confidence: 0.9,
+      legend: { "0": "omit", "1": "one_line", "2": "key_facts", "3": "keep_verbatim" },
+      probabilities: { "0": 0.1, "1": 0.1, "2": 0.1, "3": 0.7 }
+    })
+    const decisionUrl = await startMockDecision(() => ({
+      chunk_0: makeScore(0.1),
+      chunk_1: makeScore(0.2), // assistant(toolCalls) scored omit
+      chunk_2: makeScore(2.9) // tool result scored verbatim -> whole group kept!
+    }))
+    const ep: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:9999/v1",
+      model: "openai/gpt-5.4"
+    }
+    const pairHistory: ReadonlyArray<ChatMessage> = [
+      { role: "user", content: "old chatter" },
+      {
+        role: "assistant",
+        content: "reading",
+        toolCalls: [{ id: "tc_keep", name: "read", arguments: '{"filePath":"a.ts"}' }]
+      },
+      { role: "tool", toolCallId: "tc_keep", toolName: "read", content: "important result" },
+      { role: "user", content: "recent ask" },
+      { role: "assistant", content: "recent answer" }
+    ]
+    const compacted = await Effect.runPromise(
+      compactConversationWithDecision(
+        ep,
+        { baseUrl: decisionUrl, model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16", source: "explicit" },
+        pairHistory,
+        { focus: "important", keepRecentCount: 2 }
+      )
+    )
+    const toolIdx = compacted.compactedMessages.findIndex((m) => m.role === "tool")
+    expect(toolIdx).toBeGreaterThan(0)
+    expect(compacted.compactedMessages[toolIdx - 1]?.role).toBe("assistant")
+    expect(compacted.compactedMessages[toolIdx - 1]?.toolCalls?.[0]?.id).toBe("tc_keep")
+
+    // 3. Proactive pre-API auto-compaction triggers when history exceeds threshold
+    expect(isContextOverflowError({ status: 413, message: "payload too large" })).toBe(true)
+    expect(isContextOverflowError({ status: 400, message: "context_length_exceeded" })).toBe(true)
+    expect(isContextOverflowError({ status: 400, message: "invalid json" })).toBe(false)
+
+    const sessionAuto = new ChatSession(ep, "Static sys", [], "local", undefined, [], "/tmp", undefined, {
+      enableSubagents: false,
+      contextWindowTokens: 400,
+      decisionSettings: { enabled: false, layout: "state_sees_no_questions" }
+    })
+    sessionAuto.applyCompaction({
+      compactedMessages: [
+        { role: "user", content: "A ".repeat(400) },
+        { role: "assistant", content: "B ".repeat(400) },
+        { role: "user", content: "C ".repeat(400) },
+        { role: "assistant", content: "D ".repeat(400) }
+      ],
+      summary: "seed",
+      beforeMessages: 4,
+      afterMessages: 4,
+      beforeTokens: 800,
+      afterTokens: 800,
+      usedModel: false
+    })
+    const sseOk = [
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "Compacted & answered." }, finish_reason: "stop" }] })}`,
+      "data: [DONE]"
+    ].join("\n\n")
+    const autoEvents = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          sessionAuto.streamTurn("Now summarize", {
+            fetchImpl: async () =>
+              new Response(`${sseOk}\n`, { status: 200, headers: { "content-type": "text/event-stream" } })
+          })
+        )
+      )
+    )
+    expect(
+      autoEvents.some((e) => e._tag === "SystemOneNotice" && e.component === "auto_compact")
+    ).toBe(true)
+    expect(autoEvents.some((e) => e._tag === "Done" && e.text === "Compacted & answered.")).toBe(true)
+
+    // 4. Reactive 413 overflow recovery compacts and retries transparently
+    const session413 = new ChatSession(ep, "Static sys", [], "local", undefined, [], "/tmp", undefined, {
+      enableSubagents: false,
+      contextWindowTokens: 200_000,
+      decisionSettings: { enabled: false, layout: "state_sees_no_questions" }
+    })
+    session413.applyCompaction({
+      compactedMessages: [
+        { role: "user", content: "Old huge prompt ".repeat(120) },
+        { role: "assistant", content: "Old huge reply ".repeat(120) },
+        { role: "user", content: "Another turn ".repeat(80) },
+        { role: "assistant", content: "Another reply ".repeat(80) }
+      ],
+      summary: "seed",
+      beforeMessages: 4,
+      afterMessages: 4,
+      beforeTokens: 1600,
+      afterTokens: 1600,
+      usedModel: false
+    })
+    let calls413 = 0
+    const events413 = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          session413.streamTurn("Final question", {
+            fetchImpl: async () => {
+              calls413 += 1
+              if (calls413 === 1) {
+                return new Response("prompt is too long for context window", { status: 413 })
+              }
+              return new Response(`${sseOk}\n`, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" }
+              })
+            }
+          })
+        )
+      )
+    )
+    expect(calls413).toBe(2)
+    expect(
+      events413.some((e) => e._tag === "SystemOneNotice" && e.component === "reactive_compact")
+    ).toBe(true)
+    expect(events413.some((e) => e._tag === "Done" && e.text === "Compacted & answered.")).toBe(true)
   })
 })

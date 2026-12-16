@@ -54,7 +54,6 @@ import {
   importAtifFile,
   resolveAtifFilePath
 } from "../chat/atif.ts"
-import { compactConversationHistory } from "../chat/compaction.ts"
 import { formatGoalFooterBadge } from "../chat/goalMode.ts"
 import {
   formatRsiFooterBadge,
@@ -1999,15 +1998,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       startSpinner("Compacting conversation context…", true)
       try {
         const result = await Effect.runPromise(
-          compactConversationHistory(session.getEndpoint(), session.getHistory(), {
-            focus: action.focus,
+          session.compactHistoryWithDecision(action.focus, {
             signal: activeAbort.signal
           })
         )
         if (result.beforeMessages === 0) {
           appendNotice(result.summary, theme.text.secondary)
         } else {
-          session.applyCompaction(result)
           appendNotice(
             `Compacted ${result.beforeMessages} messages → ${result.afterMessages} (~${result.beforeTokens.toLocaleString("en-US")} → ~${result.afterTokens.toLocaleString("en-US")} est. tok)${result.usedModel ? "" : " [local summary]"}.\n\n${result.summary}`,
             theme.feedback.success

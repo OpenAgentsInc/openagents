@@ -36,8 +36,15 @@ import {
 } from "../tools/workspaceTools.ts"
 import { parseExportArgs, type ExportFormat } from "./atif.ts"
 import {
+  AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
+  AUTO_COMPACT_RAPID_REFILL_LIMIT,
+  AUTO_COMPACT_THRESHOLD_RATIO,
+  compactConversationHistory,
   compactConversationWithDecision,
   estimateHistoryTokens,
+  isContextOverflowError,
+  repairToolPairInvariants,
+  resolveModelContextWindowTokens,
   type CompactionResult,
   type DecisionCompactionResult
 } from "./compaction.ts"
@@ -429,6 +436,7 @@ export interface ChatSessionOptions {
   readonly policyManifest?: PolicyManifest | undefined
   readonly toolSurfaceMode?: ToolSurfaceMode | undefined
   readonly headless?: boolean | undefined
+  readonly contextWindowTokens?: number | undefined
 }
 
 export class ChatSession {
@@ -478,6 +486,10 @@ export class ChatSession {
   private turns = 0
   private totalInputTokens = 0
   private totalOutputTokens = 0
+  private readonly contextWindowTokensOverride: number | undefined
+  private consecutiveCompactionFailures = 0
+  private rapidCompactionCount = 0
+  private lastCompactedAtTurn = -10
 
   constructor(
     endpoint: ChatEndpoint,
@@ -523,6 +535,7 @@ export class ChatSession {
     this.workspaceSessionId = transcript?.sessionId ?? "psionic-session"
     this.depth = sessionOptions?.depth ?? 0
     this.maxToolRounds = sessionOptions?.maxToolRounds ?? MAX_TOOL_ROUNDS
+    this.contextWindowTokensOverride = sessionOptions?.contextWindowTokens
     this.subagents = new SubagentRegistry()
     this.todoStore = new TodoStore()
     this.goalStore = new GoalStore({
@@ -913,7 +926,9 @@ export class ChatSession {
         signal: options.signal,
         fetchImpl: options.fetchImpl
       })
-      self.applyCompaction(result)
+      if (result.beforeMessages > 0) {
+        self.applyCompaction(result)
+      }
       return result
     })
   }
@@ -2360,6 +2375,9 @@ export class ChatSession {
     let activeTurnEndpoint = this.endpoint
     let routedEffortOverride: ReasoningEffortProfile | undefined
     let truncatedRetries = 0
+    let lengthContinuations = 0
+    let autoCompactsThisTurn = 0
+    let reactiveCompactionAttempts = 0
     let zeroWriteContinuations = 0
     let containerFileWrites = 0
     let totalToolsExecuted = 0
@@ -2406,6 +2424,107 @@ export class ChatSession {
       briefingApplied = true
     }
 
+    const runTurnCompaction = (
+      kind: "auto_compact" | "reactive_compact",
+      aggressive: boolean
+    ): Effect.Effect<{ readonly compacted: boolean; readonly notice?: ChatTurnEvent | undefined }> =>
+      Effect.gen(function* () {
+        const systemMsg = turnMessages[0]
+        const nonSystem = turnMessages.slice(1)
+        if (!systemMsg || nonSystem.length <= 1) {
+          sessionSelf.consecutiveCompactionFailures += 1
+          return { compacted: false }
+        }
+        const beforeTokens = estimateHistoryTokens(nonSystem)
+        const resultOpt = yield* compactConversationWithDecision(
+          activeTurnEndpoint,
+          activeDecisionEndpointForTurn,
+          nonSystem,
+          {
+            focus: userPrompt.slice(0, 400),
+            keepRecentCount: aggressive ? 1 : 2,
+            decisionSettings: sessionSelf.decisionSettings,
+            store: sessionSelf.decisionStore,
+            signal: options.signal,
+            fetchImpl: options.fetchImpl
+          }
+        ).pipe(Effect.option)
+
+        let nextMessages: Array<ChatMessage> | undefined
+        let summaryText = ""
+        let afterTokens = beforeTokens
+
+        if (Option.isSome(resultOpt) && resultOpt.value.afterTokens < beforeTokens) {
+          nextMessages = [...resultOpt.value.compactedMessages]
+          summaryText = resultOpt.value.summary
+          afterTokens = resultOpt.value.afterTokens
+        } else {
+          // Fall back to extractive/model summarization when scoring kept too much verbatim
+          const baseOpt = yield* compactConversationHistory(activeTurnEndpoint, nonSystem, {
+            focus: userPrompt.slice(0, 400),
+            signal: options.signal,
+            fetchImpl: options.fetchImpl
+          }).pipe(Effect.option)
+          if (Option.isSome(baseOpt) && baseOpt.value.afterTokens < beforeTokens) {
+            nextMessages = repairToolPairInvariants(baseOpt.value.compactedMessages)
+            summaryText = baseOpt.value.summary
+            afterTokens = estimateHistoryTokens(nextMessages)
+          } else if (aggressive && nonSystem.length > 1) {
+            // Last-resort head-drop preserving the newest turn cleanly for 413 recovery
+            const tail = repairToolPairInvariants(nonSystem.slice(-1))
+            const headDigest = nonSystem
+              .slice(0, -1)
+              .map((m) => `- [${m.role}] ${m.content.replace(/\s+/g, " ").slice(0, 120)}`)
+              .slice(-12)
+              .join("\n")
+            const fallbackCompacted: Array<ChatMessage> = [
+              {
+                role: "user",
+                content: `<compacted_context>\nEmergency overflow compaction:\n${headDigest}\n</compacted_context>`
+              },
+              ...tail
+            ]
+            const fallbackTokens = estimateHistoryTokens(fallbackCompacted)
+            if (fallbackTokens < beforeTokens) {
+              nextMessages = fallbackCompacted
+              summaryText = "Emergency overflow compaction (trimmed older turns)."
+              afterTokens = fallbackTokens
+            }
+          }
+        }
+
+        if (!nextMessages || afterTokens >= beforeTokens) {
+          sessionSelf.consecutiveCompactionFailures += 1
+          return { compacted: false }
+        }
+
+        turnMessages.length = 0
+        turnMessages.push(systemMsg, ...nextMessages)
+        sessionSelf.history = [...nextMessages]
+        sessionSelf.consecutiveCompactionFailures = 0
+        if (sessionSelf.turns - sessionSelf.lastCompactedAtTurn <= 1) {
+          sessionSelf.rapidCompactionCount += 1
+        } else {
+          sessionSelf.rapidCompactionCount = 1
+        }
+        sessionSelf.lastCompactedAtTurn = sessionSelf.turns
+        sessionSelf.transcript?.recordCompaction?.({
+          beforeMessages: nonSystem.length,
+          afterMessages: nextMessages.length,
+          beforeTokens,
+          afterTokens,
+          summary: summaryText
+        })
+
+        const notice = ChatTurnEvent.cases.SystemOneNotice.make({
+          component: kind,
+          summary: `${kind === "reactive_compact" ? "Recovered context overflow" : "Auto-compacted context"}: ${nonSystem.length} → ${nextMessages.length} msgs (~${beforeTokens} → ~${afterTokens} tok)`,
+          latencyMs: 0,
+          fallback: false
+        })
+        return { compacted: true, notice }
+      })
+
     const runRound = (
       round: number,
       synthesisMode: "normal" | "notice" | "hard-none"
@@ -2413,6 +2532,17 @@ export class ChatSession {
       if (round > 0 && !briefingApplied && this.lastTurnBriefing?.briefingBlock) {
         injectBriefingIntoSystemPrompt(this.lastTurnBriefing.briefingBlock)
       }
+      const contextWindow =
+        this.contextWindowTokensOverride ?? resolveModelContextWindowTokens(activeTurnEndpoint)
+      const autoCompactThreshold = Math.floor(contextWindow * AUTO_COMPACT_THRESHOLD_RATIO)
+      const shouldProactivelyCompact =
+        turnMessages.length > 3 &&
+        estimateHistoryTokens(turnMessages) >= autoCompactThreshold &&
+        this.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
+        this.rapidCompactionCount < AUTO_COMPACT_RAPID_REFILL_LIMIT &&
+        autoCompactsThisTurn < 2
+
+      const executeRoundBody = (): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
       let roundDone:
         | {
             readonly text: string
@@ -2546,6 +2676,27 @@ export class ChatSession {
               content:
                 "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
             })
+            return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
+          // Output-length continuation: if the model stopped mid-response due to `length` / `max_tokens`
+          // with partial prose and no tool calls, issue up to 2 clean continuations.
+          if (
+            done.toolCalls.length === 0 &&
+            done.text.trim().length > 0 &&
+            (done.finishReason === "length" || done.finishReason === "max_tokens") &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            lengthContinuations < 2
+          ) {
+            lengthContinuations += 1
+            turnMessages.push(
+              { role: "assistant", content: done.text },
+              {
+                role: "user",
+                content:
+                  "Your previous response hit the output token limit. Continue directly from where you stopped without repeating earlier text."
+              }
+            )
             return Stream.suspend(() => runRound(round + 1, "normal"))
           }
           // F6 recovery (DEAD-TB-007): inside a Terminal-Bench container, if the model ended a turn with
@@ -3574,7 +3725,42 @@ export class ChatSession {
         )
       })
 
-      return Stream.concat(modelStream, afterModel)
+      const rawRoundStream = Stream.concat(modelStream, afterModel).pipe(
+        Stream.catch((err) => {
+          if (
+            isContextOverflowError(err) &&
+            !options.signal?.aborted &&
+            reactiveCompactionAttempts < 2 &&
+            this.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
+            turnMessages.length > 2
+          ) {
+            reactiveCompactionAttempts += 1
+            return Stream.unwrap(
+              Effect.map(runTurnCompaction("reactive_compact", true), (res) => {
+                if (!res.compacted) {
+                  return Stream.fail(err)
+                }
+                const retryStream = Stream.suspend(() => runRound(round, synthesisMode))
+                return res.notice ? Stream.concat(Stream.make(res.notice), retryStream) : retryStream
+              })
+            )
+          }
+          return Stream.fail(err)
+        })
+      )
+      return rawRoundStream
+      }
+
+      if (shouldProactivelyCompact) {
+        autoCompactsThisTurn += 1
+        return Stream.unwrap(
+          Effect.map(runTurnCompaction("auto_compact", false), (res) => {
+            const body = executeRoundBody()
+            return res.notice ? Stream.concat(Stream.make(res.notice), body) : body
+          })
+        )
+      }
+      return executeRoundBody()
     }
 
     const shouldBriefTurn =
