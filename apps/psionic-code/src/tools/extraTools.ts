@@ -35,6 +35,7 @@ const TodoWriteArgsJson = Schema.fromJsonString(TodoWriteArgsSchema)
 
 const WebFetchArgsSchema = Schema.Struct({
   url: Schema.NonEmptyString,
+  prompt: Schema.optionalKey(Schema.String),
   max_chars: Schema.optionalKey(Schema.Number)
 })
 const WebFetchArgsJson = Schema.fromJsonString(WebFetchArgsSchema)
@@ -383,13 +384,260 @@ export function isBlockedWebFetchHost(hostname: string): boolean {
   return isBlockedIpAddress(lower)
 }
 
+export const DEFAULT_WEBFETCH_CACHE_TTL_MS = 15 * 60 * 1000
+export const DEFAULT_WEBFETCH_CACHE_MAX_ENTRIES = 100
+export const DEFAULT_WEBFETCH_CACHE_MAX_BYTES = 50 * 1024 * 1024
+
 export type WebFetchDnsLookup = (
   hostname: string
 ) => Promise<ReadonlyArray<{ readonly address: string }>>
 
+export interface WebFetchCrossHostRedirectInfo {
+  readonly status: number
+  readonly fromUrl: string
+  readonly toUrl: string
+  readonly fromHost: string
+  readonly toHost: string
+}
+
+export interface WebFetchPromptExtractionInput {
+  readonly url: string
+  readonly prompt: string
+  readonly content: string
+  readonly contentType: string
+  readonly status: number
+  readonly cached: boolean
+  readonly signal?: AbortSignal | undefined
+}
+
+export type WebFetchPromptExtractor = (
+  input: WebFetchPromptExtractionInput
+) => Promise<string>
+
+export interface WebFetchCacheEntry {
+  readonly url: string
+  readonly finalUrl: string
+  readonly status: number
+  readonly contentType: string
+  readonly readableContent: string
+  readonly byteLength: number
+  readonly fetchedAt: number
+  readonly expiresAt: number
+}
+
+export interface WebFetchUrlCacheOptions {
+  readonly ttlMs?: number | undefined
+  readonly maxEntries?: number | undefined
+  readonly maxBytes?: number | undefined
+  readonly now?: (() => number) | undefined
+}
+
+export interface WebFetchCacheStats {
+  readonly entries: number
+  readonly totalBytes: number
+  readonly hits: number
+  readonly misses: number
+  readonly evictions: number
+}
+
+/**
+ * Bounded LRU + TTL URL cache for `webfetch` (default 15-minute TTL, 100 entries, 50 MiB).
+ */
+export class WebFetchUrlCache {
+  private readonly ttlMs: number
+  private readonly maxEntries: number
+  private readonly maxBytes: number
+  private readonly getNow: () => number
+  private readonly entries = new Map<string, WebFetchCacheEntry>()
+  private totalBytesCount = 0
+  private hitsCount = 0
+  private missesCount = 0
+  private evictionsCount = 0
+
+  constructor(options: WebFetchUrlCacheOptions = {}) {
+    this.ttlMs = Math.max(1_000, Math.floor(options.ttlMs ?? DEFAULT_WEBFETCH_CACHE_TTL_MS))
+    this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? DEFAULT_WEBFETCH_CACHE_MAX_ENTRIES))
+    this.maxBytes = Math.max(1_024, Math.floor(options.maxBytes ?? DEFAULT_WEBFETCH_CACHE_MAX_BYTES))
+    this.getNow = options.now ?? (() => Date.now())
+  }
+
+  get size(): number {
+    return this.entries.size
+  }
+
+  get totalBytes(): number {
+    return this.totalBytesCount
+  }
+
+  getStats(): WebFetchCacheStats {
+    return {
+      entries: this.entries.size,
+      totalBytes: this.totalBytesCount,
+      hits: this.hitsCount,
+      misses: this.missesCount,
+      evictions: this.evictionsCount
+    }
+  }
+
+  pruneExpired(): number {
+    const now = this.getNow()
+    let pruned = 0
+    for (const [key, entry] of this.entries.entries()) {
+      if (now >= entry.expiresAt) {
+        this.entries.delete(key)
+        this.totalBytesCount = Math.max(0, this.totalBytesCount - entry.byteLength)
+        pruned += 1
+      }
+    }
+    return pruned
+  }
+
+  get(url: string): WebFetchCacheEntry | undefined {
+    const key = normalizeWebFetchCacheKey(url)
+    const entry = this.entries.get(key)
+    if (!entry) {
+      this.missesCount += 1
+      return undefined
+    }
+    const now = this.getNow()
+    if (now >= entry.expiresAt) {
+      this.entries.delete(key)
+      this.totalBytesCount = Math.max(0, this.totalBytesCount - entry.byteLength)
+      this.missesCount += 1
+      return undefined
+    }
+    // Promote to most-recently-used
+    this.entries.delete(key)
+    this.entries.set(key, entry)
+    this.hitsCount += 1
+    return entry
+  }
+
+  set(
+    url: string,
+    input: {
+      readonly finalUrl: string
+      readonly status: number
+      readonly contentType: string
+      readonly readableContent: string
+    }
+  ): boolean {
+    const byteLength = Buffer.byteLength(input.readableContent, "utf8")
+    if (byteLength > this.maxBytes) {
+      return false
+    }
+    const key = normalizeWebFetchCacheKey(url)
+    const existing = this.entries.get(key)
+    if (existing) {
+      this.entries.delete(key)
+      this.totalBytesCount = Math.max(0, this.totalBytesCount - existing.byteLength)
+    }
+
+    this.pruneExpired()
+
+    const now = this.getNow()
+    const entry: WebFetchCacheEntry = {
+      url: key,
+      finalUrl: input.finalUrl,
+      status: input.status,
+      contentType: input.contentType,
+      readableContent: input.readableContent,
+      byteLength,
+      fetchedAt: now,
+      expiresAt: now + this.ttlMs
+    }
+    this.entries.set(key, entry)
+    this.totalBytesCount += byteLength
+
+    // Evict least-recently-used entries until within both entry and byte caps
+    while (this.entries.size > this.maxEntries || this.totalBytesCount > this.maxBytes) {
+      const oldestKey = this.entries.keys().next().value as string | undefined
+      if (oldestKey === undefined) break
+      const oldest = this.entries.get(oldestKey)
+      this.entries.delete(oldestKey)
+      if (oldest) {
+        this.totalBytesCount = Math.max(0, this.totalBytesCount - oldest.byteLength)
+      }
+      this.evictionsCount += 1
+    }
+    return true
+  }
+
+  delete(url: string): boolean {
+    const key = normalizeWebFetchCacheKey(url)
+    const existing = this.entries.get(key)
+    if (!existing) return false
+    this.entries.delete(key)
+    this.totalBytesCount = Math.max(0, this.totalBytesCount - existing.byteLength)
+    return true
+  }
+
+  clear(): void {
+    this.entries.clear()
+    this.totalBytesCount = 0
+  }
+}
+
+export function normalizeWebFetchCacheKey(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim())
+    parsed.hash = ""
+    return parsed.toString()
+  } catch {
+    return rawUrl.trim()
+  }
+}
+
+function normalizeHostForRedirectCheck(hostname: string): string {
+  return hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
+}
+
+/**
+ * Return `true` when redirecting from `fromUrl` to `toUrl` crosses host boundaries
+ * (different hostname, different effective port, or HTTPS -> HTTP downgrade).
+ * Same-host redirects and same-host HTTP -> HTTPS upgrades return `false`.
+ */
+export function isCrossHostRedirect(fromUrl: URL, toUrl: URL): boolean {
+  const fromHost = normalizeHostForRedirectCheck(fromUrl.hostname)
+  const toHost = normalizeHostForRedirectCheck(toUrl.hostname)
+  if (fromHost !== toHost) {
+    return true
+  }
+  // Allow seamless same-host http:// -> https:// upgrade on default ports
+  const fromDefaultPort = fromUrl.port === "" || (fromUrl.protocol === "http:" && fromUrl.port === "80") || (fromUrl.protocol === "https:" && fromUrl.port === "443")
+  const toDefaultPort = toUrl.port === "" || (toUrl.protocol === "http:" && toUrl.port === "80") || (toUrl.protocol === "https:" && toUrl.port === "443")
+  if (fromUrl.protocol === "http:" && toUrl.protocol === "https:" && fromDefaultPort && toDefaultPort) {
+    return false
+  }
+  if (fromUrl.protocol === "https:" && toUrl.protocol === "http:") {
+    return true
+  }
+  const fromPort = fromUrl.port || (fromUrl.protocol === "https:" ? "443" : "80")
+  const toPort = toUrl.port || (toUrl.protocol === "https:" ? "443" : "80")
+  return fromPort !== toPort
+}
+
 export interface CreateWebFetchToolOptions {
   readonly lookupImpl?: WebFetchDnsLookup | undefined
   readonly maxRedirects?: number | undefined
+  /** Optional secondary-model extractor invoked when the caller supplies `prompt`. */
+  readonly extractWithPrompt?: WebFetchPromptExtractor | undefined
+  /** Shared URL cache instance, or `false` to disable caching (default: 15-min bounded LRU cache). */
+  readonly cache?: WebFetchUrlCache | false | undefined
+  readonly cacheTtlMs?: number | undefined
+  readonly cacheMaxEntries?: number | undefined
+  readonly cacheMaxBytes?: number | undefined
+  readonly now?: (() => number) | undefined
+  /**
+   * Optional approval callback for cross-host redirects.
+   * When omitted (and `allowCrossHostRedirects` is false), cross-host redirects return
+   * a structured redirect notice requiring re-approval instead of blindly following.
+   */
+  readonly onCrossHostRedirect?: (
+    (info: WebFetchCrossHostRedirectInfo) => boolean | Promise<boolean>
+  ) | undefined
+  /** Opt-in override to blindly follow cross-host redirects (default `false`). */
+  readonly allowCrossHostRedirects?: boolean | undefined
 }
 
 const defaultWebFetchLookup: WebFetchDnsLookup = (hostname) =>
@@ -521,10 +769,24 @@ export function createWebFetchTool(
 ): WorkspaceTool {
   const lookupImpl = options.lookupImpl ?? defaultWebFetchLookup
   const maxRedirects = Math.max(0, Math.min(10, options.maxRedirects ?? 5))
+  const cache: WebFetchUrlCache | undefined =
+    options.cache === false
+      ? undefined
+      : options.cache ??
+        new WebFetchUrlCache({
+          ttlMs: options.cacheTtlMs,
+          maxEntries: options.cacheMaxEntries,
+          maxBytes: options.cacheMaxBytes,
+          now: options.now
+        })
+  const extractWithPrompt = options.extractWithPrompt
+  const onCrossHostRedirect = options.onCrossHostRedirect
+  const allowCrossHostRedirects = options.allowCrossHostRedirects === true
+
   return {
     name: "webfetch",
     description:
-      "Fetch a public http(s) web page or API document and return readable Markdown/text (15s timeout, bounded output).",
+      "Fetch a public http(s) web page or API document and return readable Markdown/text (15s timeout, 15-minute URL LRU cache, cross-host redirect protection, optional `prompt`-guided extraction).",
     origin: "builtin",
     parameters: {
       type: "object",
@@ -532,6 +794,11 @@ export function createWebFetchTool(
         url: {
           type: "string",
           description: "Public http:// or https:// URL to fetch."
+        },
+        prompt: {
+          type: "string",
+          description:
+            "Optional focused extraction prompt describing what information to extract from the fetched page."
         },
         max_chars: {
           type: "number",
@@ -552,7 +819,7 @@ export function createWebFetchTool(
       if (Option.isNone(decoded)) {
         return {
           ok: false,
-          error: "Invalid `webfetch` arguments. Expected `{ url: string }`."
+          error: "Invalid `webfetch` arguments. Expected `{ url: string, prompt?: string }`."
         }
       }
       return { ok: true }
@@ -561,7 +828,7 @@ export function createWebFetchTool(
       const decoded = Schema.decodeOption(WebFetchArgsJson)(raw.trim() || "{}")
       return Option.isSome(decoded) ? decoded.value.url.slice(0, 64) : ""
     },
-    executeRaw: (rawArgs) =>
+    executeRaw: (rawArgs, context) =>
       Effect.tryPromise({
         try: async () => {
           const decoded = Schema.decodeOption(WebFetchArgsJson)(rawArgs.trim() || "{}")
@@ -569,7 +836,7 @@ export function createWebFetchTool(
             return {
               ok: false,
               preview: "invalid url",
-              content: "Invalid `webfetch` arguments. Expected `{ url: string }`."
+              content: "Invalid `webfetch` arguments. Expected `{ url: string, prompt?: string }`."
             }
           }
           const initialCheck = await validateWebFetchUrlTarget(decoded.value.url, lookupImpl)
@@ -580,73 +847,149 @@ export function createWebFetchTool(
             500,
             Math.min(12_000, Math.round(decoded.value.max_chars ?? 8_000))
           )
-          let currentUrl = initialCheck.url
-          let res: Response | undefined
-          for (let hop = 0; hop <= maxRedirects; hop += 1) {
-            res = await fetchImpl(currentUrl.toString(), {
-              method: "GET",
-              redirect: "manual",
-              headers: {
-                "user-agent": "PsionicCode/0.2",
-                accept: "text/markdown, text/html, text/plain, application/json;q=0.9"
-              },
-              signal: AbortSignal.timeout(15_000)
+          const extractionPrompt = decoded.value.prompt?.trim()
+          const cacheKey = normalizeWebFetchCacheKey(initialCheck.url.toString())
+
+          let finalUrl = initialCheck.url.toString()
+          let status = 200
+          let contentType = "text/plain"
+          let readable: string
+          let fromCache = false
+
+          const cachedEntry = cache?.get(cacheKey)
+          if (cachedEntry) {
+            finalUrl = cachedEntry.finalUrl
+            status = cachedEntry.status
+            contentType = cachedEntry.contentType
+            readable = cachedEntry.readableContent
+            fromCache = true
+          } else {
+            let currentUrl = initialCheck.url
+            let res: Response | undefined
+            for (let hop = 0; hop <= maxRedirects; hop += 1) {
+              const reqSignal = context?.signal
+                ? AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
+                : AbortSignal.timeout(15_000)
+              res = await fetchImpl(currentUrl.toString(), {
+                method: "GET",
+                redirect: "manual",
+                headers: {
+                  "user-agent": "PsionicCode/0.2",
+                  accept: "text/markdown, text/html, text/plain, application/json;q=0.9"
+                },
+                signal: reqSignal
+              })
+              if (REDIRECT_STATUSES.has(res.status)) {
+                const location = res.headers.get("location")
+                if (!location) {
+                  return {
+                    ok: false,
+                    preview: `HTTP ${res.status}`,
+                    content: `Redirect response (${res.status}) missing Location header.`
+                  }
+                }
+                if (hop === maxRedirects) {
+                  return {
+                    ok: false,
+                    preview: "too many redirects",
+                    content: `Aborted after exceeding ${maxRedirects} redirects.`
+                  }
+                }
+                let nextUrlStr: string
+                try {
+                  nextUrlStr = new URL(location, currentUrl).toString()
+                } catch {
+                  return {
+                    ok: false,
+                    preview: "malformed redirect",
+                    content: `Invalid redirect Location '${location}'.`
+                  }
+                }
+                // SSRF check runs BEFORE cross-host check so private/metadata redirects always hard-fail.
+                const hopCheck = await validateWebFetchUrlTarget(nextUrlStr, lookupImpl)
+                if (!hopCheck.ok) {
+                  return hopCheck
+                }
+                if (isCrossHostRedirect(currentUrl, hopCheck.url) && !allowCrossHostRedirects) {
+                  const redirectInfo: WebFetchCrossHostRedirectInfo = {
+                    status: res.status,
+                    fromUrl: currentUrl.toString(),
+                    toUrl: hopCheck.url.toString(),
+                    fromHost: currentUrl.hostname,
+                    toHost: hopCheck.url.hostname
+                  }
+                  const approved = onCrossHostRedirect
+                    ? await onCrossHostRedirect(redirectInfo)
+                    : false
+                  if (!approved) {
+                    return {
+                      ok: false,
+                      preview: `redirect -> ${hopCheck.url.hostname}`,
+                      content: JSON.stringify({
+                        redirectRequired: true,
+                        reason: "cross_host_redirect",
+                        ...redirectInfo,
+                        message: `Cross-host redirect detected (HTTP ${res.status}): '${redirectInfo.fromHost}' redirected to '${redirectInfo.toHost}' (${redirectInfo.toUrl}). Re-invoke webfetch with url='${redirectInfo.toUrl}' to approve fetching from the new host.`
+                      })
+                    }
+                  }
+                }
+                currentUrl = hopCheck.url
+                continue
+              }
+              break
+            }
+            if (!res || !res.ok) {
+              const resStatus = res?.status ?? 0
+              return {
+                ok: false,
+                preview: `HTTP ${resStatus}`,
+                content: `GET ${currentUrl.toString()} failed with HTTP ${resStatus}.`
+              }
+            }
+            finalUrl = currentUrl.toString()
+            status = res.status
+            contentType = (res.headers.get("content-type") ?? "").toLowerCase()
+            const rawBody = await res.text()
+            readable = contentType.includes("text/html")
+              ? htmlToReadableMarkdown(rawBody)
+              : rawBody.trim()
+            cache?.set(cacheKey, {
+              finalUrl,
+              status,
+              contentType,
+              readableContent: readable
             })
-            if (REDIRECT_STATUSES.has(res.status)) {
-              const location = res.headers.get("location")
-              if (!location) {
-                return {
-                  ok: false,
-                  preview: `HTTP ${res.status}`,
-                  content: `Redirect response (${res.status}) missing Location header.`
-                }
-              }
-              if (hop === maxRedirects) {
-                return {
-                  ok: false,
-                  preview: "too many redirects",
-                  content: `Aborted after exceeding ${maxRedirects} redirects.`
-                }
-              }
-              let nextUrlStr: string
-              try {
-                nextUrlStr = new URL(location, currentUrl).toString()
-              } catch {
-                return {
-                  ok: false,
-                  preview: "malformed redirect",
-                  content: `Invalid redirect Location '${location}'.`
-                }
-              }
-              const hopCheck = await validateWebFetchUrlTarget(nextUrlStr, lookupImpl)
-              if (!hopCheck.ok) {
-                return hopCheck
-              }
-              currentUrl = hopCheck.url
-              continue
-            }
-            break
           }
-          if (!res || !res.ok) {
-            const status = res?.status ?? 0
-            return {
-              ok: false,
-              preview: `HTTP ${status}`,
-              content: `GET ${currentUrl.toString()} failed with HTTP ${status}.`
-            }
+
+          let outputText = readable
+          let extracted = false
+          if (extractionPrompt && extractionPrompt.length > 0 && extractWithPrompt) {
+            outputText = (
+              await extractWithPrompt({
+                url: finalUrl,
+                prompt: extractionPrompt,
+                content: readable,
+                contentType,
+                status,
+                cached: fromCache,
+                signal: context?.signal
+              })
+            ).trim()
+            extracted = true
           }
-          const ct = (res.headers.get("content-type") ?? "").toLowerCase()
-          const rawBody = await res.text()
-          const readable = ct.includes("text/html")
-            ? htmlToReadableMarkdown(rawBody)
-            : rawBody.trim()
+
           const clipped =
-            readable.length > maxChars
-              ? `${readable.slice(0, maxChars)}\n…[truncated ${readable.length - maxChars} chars]`
-              : readable
+            outputText.length > maxChars
+              ? `${outputText.slice(0, maxChars)}\n…[truncated ${outputText.length - maxChars} chars]`
+              : outputText
+          const suffixParts: Array<string> = []
+          if (fromCache) suffixParts.push("cached")
+          if (extracted) suffixParts.push("extracted")
+          const previewSuffix = suffixParts.length > 0 ? ` (${suffixParts.join(", ")})` : ""
           return {
             ok: true,
-            preview: `${clipped.length} chars`,
+            preview: `${clipped.length} chars${previewSuffix}`,
             content: clipped.length > 0 ? clipped : "(empty response body)"
           }
         },

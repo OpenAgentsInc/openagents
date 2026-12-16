@@ -43,7 +43,11 @@ const WebSearchArgsJson = Schema.fromJsonString(
     query: Schema.NonEmptyString,
     max_results: Schema.optionalKey(Schema.Number),
     numResults: Schema.optionalKey(Schema.Number),
-    provider: Schema.optionalKey(Schema.String)
+    provider: Schema.optionalKey(Schema.String),
+    allowed_domains: Schema.optionalKey(Schema.Array(Schema.String)),
+    allowedDomains: Schema.optionalKey(Schema.Array(Schema.String)),
+    blocked_domains: Schema.optionalKey(Schema.Array(Schema.String)),
+    blockedDomains: Schema.optionalKey(Schema.Array(Schema.String))
   })
 )
 
@@ -53,6 +57,114 @@ export interface WebSearchResultItem {
   readonly snippet: string
 }
 
+export interface WebSearchDomainFilterOptions {
+  readonly allowedDomains?: ReadonlyArray<string> | undefined
+  readonly blockedDomains?: ReadonlyArray<string> | undefined
+}
+
+/**
+ * Normalize a user-supplied domain filter rule (e.g. `"https://Docs.Example.com/path"`,
+ * `"*.example.com"`, `".example.com."`) into a lowercase bare hostname `"docs.example.com"`.
+ */
+export function normalizeSearchDomain(raw: string): string | undefined {
+  let trimmed = raw.trim().toLowerCase()
+  if (trimmed.length === 0) return undefined
+  if (trimmed.startsWith("*.")) {
+    trimmed = trimmed.slice(2)
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    try {
+      trimmed = new URL(trimmed).hostname.toLowerCase()
+    } catch {
+      return undefined
+    }
+  } else {
+    // Strip path/query/hash/port if present
+    const slashIdx = trimmed.indexOf("/")
+    if (slashIdx >= 0) trimmed = trimmed.slice(0, slashIdx)
+    const queryIdx = trimmed.indexOf("?")
+    if (queryIdx >= 0) trimmed = trimmed.slice(0, queryIdx)
+    const hashIdx = trimmed.indexOf("#")
+    if (hashIdx >= 0) trimmed = trimmed.slice(0, hashIdx)
+    const colonIdx = trimmed.indexOf(":")
+    if (colonIdx >= 0 && !trimmed.startsWith("[")) trimmed = trimmed.slice(0, colonIdx)
+  }
+  const clean = trimmed.replace(/^\[|\]$/g, "").replace(/^\.+|\.+$/g, "")
+  if (clean.length === 0 || /\s/.test(clean)) return undefined
+  return clean
+}
+
+export function normalizeSearchDomainList(
+  rawList: ReadonlyArray<string> | undefined
+): ReadonlyArray<string> {
+  if (!rawList || rawList.length === 0) return []
+  const seen = new Set<string>()
+  const out: Array<string> = []
+  for (const item of rawList) {
+    const normalized = normalizeSearchDomain(item)
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized)
+      out.push(normalized)
+    }
+  }
+  return out
+}
+
+export function extractHostnameFromResultUrl(urlOrHost: string): string | undefined {
+  const trimmed = urlOrHost.trim()
+  if (trimmed.length === 0) return undefined
+  try {
+    const parsed = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+      ? new URL(trimmed)
+      : new URL(`https://${trimmed}`)
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/g, "")
+    return host.length > 0 ? host : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Check whether `urlOrHost` matches `domain` (exact match OR subdomain match:
+ * `"docs.example.com"` matches `"example.com"`, while `"evil-example.com"` does NOT).
+ */
+export function matchesSearchDomain(urlOrHost: string, domain: string): boolean {
+  const normalizedRule = normalizeSearchDomain(domain)
+  const host = extractHostnameFromResultUrl(urlOrHost)
+  if (!normalizedRule || !host) return false
+  return host === normalizedRule || host.endsWith(`.${normalizedRule}`)
+}
+
+/**
+ * Filter web search results by `allowedDomains` and `blockedDomains` (honoring subdomains).
+ * When both are specified, `blockedDomains` takes precedence over `allowedDomains`
+ * (e.g. allow `example.com` while blocking `forum.example.com`).
+ */
+export function filterWebSearchResultsByDomains(
+  items: ReadonlyArray<WebSearchResultItem>,
+  filters: WebSearchDomainFilterOptions
+): ReadonlyArray<WebSearchResultItem> {
+  const allowed = normalizeSearchDomainList(filters.allowedDomains)
+  const blocked = normalizeSearchDomainList(filters.blockedDomains)
+  if (allowed.length === 0 && blocked.length === 0) {
+    return items
+  }
+  return items.filter((item) => {
+    const host = extractHostnameFromResultUrl(item.url)
+    if (!host) {
+      // Items without a valid URL cannot satisfy an allowlist; pass through if only blocklist is set
+      return allowed.length === 0
+    }
+    if (blocked.some((rule) => host === rule || host.endsWith(`.${rule}`))) {
+      return false
+    }
+    if (allowed.length > 0) {
+      return allowed.some((rule) => host === rule || host.endsWith(`.${rule}`))
+    }
+    return true
+  })
+}
+
 export interface WebSearchProviderAdapter {
   readonly id: string
   readonly query: (
@@ -60,6 +172,8 @@ export interface WebSearchProviderAdapter {
       readonly query: string
       readonly maxResults: number
       readonly signal: AbortSignal
+      readonly allowedDomains?: ReadonlyArray<string> | undefined
+      readonly blockedDomains?: ReadonlyArray<string> | undefined
     },
     ctx: {
       readonly apiKey?: string | undefined
@@ -150,15 +264,27 @@ function parseExaMcpTextResults(text: string, maxResults: number): ReadonlyArray
 export function createDefaultWebSearchProviders(): ReadonlyArray<WebSearchProviderAdapter> {
   const exaAdapter: WebSearchProviderAdapter = {
     id: "exa",
-    query: async ({ query, maxResults, signal }, { apiKey, fetchImpl }) => {
+    query: async ({ query, maxResults, signal, allowedDomains, blockedDomains }, { apiKey, fetchImpl }) => {
       if (apiKey) {
+        const exaBody: Record<string, unknown> = {
+          query,
+          numResults: maxResults,
+          type: "auto",
+          contents: { text: { maxCharacters: 500 } }
+        }
+        if (allowedDomains && allowedDomains.length > 0) {
+          exaBody["includeDomains"] = allowedDomains
+        }
+        if (blockedDomains && blockedDomains.length > 0) {
+          exaBody["excludeDomains"] = blockedDomains
+        }
         const res = await fetchImpl("https://api.exa.ai/search", {
           method: "POST",
           headers: {
             "content-type": "application/json",
             "x-api-key": apiKey
           },
-          body: JSON.stringify({ query, numResults: maxResults, type: "auto", contents: { text: { maxCharacters: 500 } } }),
+          body: JSON.stringify(exaBody),
           signal
         })
         if (!res.ok) {
@@ -209,14 +335,25 @@ export function createDefaultWebSearchProviders(): ReadonlyArray<WebSearchProvid
 
   const tavilyAdapter: WebSearchProviderAdapter = {
     id: "tavily",
-    query: async ({ query, maxResults, signal }, { apiKey, fetchImpl }) => {
+    query: async ({ query, maxResults, signal, allowedDomains, blockedDomains }, { apiKey, fetchImpl }) => {
       if (!apiKey) {
         throw new HttpStatusError("TAVILY_API_KEY not configured", 401)
+      }
+      const tavilyBody: Record<string, unknown> = {
+        api_key: apiKey,
+        query,
+        max_results: maxResults
+      }
+      if (allowedDomains && allowedDomains.length > 0) {
+        tavilyBody["include_domains"] = allowedDomains
+      }
+      if (blockedDomains && blockedDomains.length > 0) {
+        tavilyBody["exclude_domains"] = blockedDomains
       }
       const res = await fetchImpl("https://api.tavily.com/search", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ api_key: apiKey, query, max_results: maxResults }),
+        body: JSON.stringify(tavilyBody),
         signal
       })
       if (!res.ok) {
@@ -382,6 +519,18 @@ export function createWebSearchWorkspaceTool(
         provider: {
           type: "string",
           description: "Optional preferred provider ID override (e.g. 'exa', 'tavily')."
+        },
+        allowed_domains: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Optional list of domains to include (matches exact domain and subdomains, e.g. ['docs.effect.website', 'github.com'])."
+        },
+        blocked_domains: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Optional list of domains to exclude (matches exact domain and subdomains; takes precedence over allowed_domains)."
         }
       },
       required: ["query"]
@@ -413,6 +562,16 @@ export function createWebSearchWorkspaceTool(
             1,
             Math.min(10, Math.floor(decoded.value.max_results ?? decoded.value.numResults ?? 5))
           )
+          const allowedDomains = normalizeSearchDomainList(
+            decoded.value.allowed_domains ?? decoded.value.allowedDomains
+          )
+          const blockedDomains = normalizeSearchDomainList(
+            decoded.value.blocked_domains ?? decoded.value.blockedDomains
+          )
+          const hasDomainFilters = allowedDomains.length > 0 || blockedDomains.length > 0
+          const providerRequestLimit = hasDomainFilters
+            ? Math.min(20, Math.max(maxResults * 2, maxResults))
+            : maxResults
           const env = options.env ?? process.env
           const explicitProvider = decoded.value.provider?.trim()
 
@@ -467,17 +626,32 @@ export function createWebSearchWorkspaceTool(
             const apiKey = envKey ? env[envKey]?.trim() || undefined : undefined
 
             try {
-              const results = await runWithHardTimeout(
+              const rawResults = await runWithHardTimeout(
                 timeoutMs,
                 context.signal,
-                (signal) => adapter.query({ query, maxResults, signal }, { apiKey, fetchImpl }),
+                (signal) =>
+                  adapter.query(
+                    {
+                      query,
+                      maxResults: providerRequestLimit,
+                      signal,
+                      ...(allowedDomains.length > 0 ? { allowedDomains } : {}),
+                      ...(blockedDomains.length > 0 ? { blockedDomains } : {})
+                    },
+                    { apiKey, fetchImpl }
+                  ),
                 candidateId
               )
               cooldownUntilByProvider.delete(candidateId)
-              const formatted = formatWebSearchResults(query, candidateId, results.slice(0, maxResults))
+              const filtered = filterWebSearchResultsByDomains(rawResults, {
+                allowedDomains,
+                blockedDomains
+              })
+              const finalResults = filtered.slice(0, maxResults)
+              const formatted = formatWebSearchResults(query, candidateId, finalResults)
               return {
                 ok: true,
-                preview: `${results.length} results (${candidateId})`,
+                preview: `${finalResults.length} results (${candidateId})`,
                 content: formatted
               }
             } catch (err) {

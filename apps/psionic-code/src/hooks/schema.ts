@@ -9,7 +9,7 @@ import {
   type PermissionDecision
 } from "../contracts/permission.ts"
 
-export const HOOK_EVENT_NAMES = [
+export const CORE_HOOK_EVENT_NAMES = [
   "SessionStart",
   "SessionEnd",
   "UserPromptSubmit",
@@ -27,10 +27,32 @@ export const HOOK_EVENT_NAMES = [
   "ConfigChange"
 ] as const
 
+export const EXTENDED_HOOK_EVENT_NAMES = [
+  "CwdChanged",
+  "FileChanged",
+  "WorktreeCreate",
+  "WorktreeRemove",
+  "InstructionsLoaded",
+  "TaskCreated",
+  "TaskCompleted",
+  "TeammateIdle",
+  "Notification",
+  "StopFailure",
+  "Setup",
+  "Elicitation"
+] as const
+
+export const HOOK_EVENT_NAMES = [
+  ...CORE_HOOK_EVENT_NAMES,
+  ...EXTENDED_HOOK_EVENT_NAMES
+] as const
+
 export const HookEventName = Schema.Literals(HOOK_EVENT_NAMES)
 export type HookEventName = typeof HookEventName.Type
+export const HookEvent = HookEventName
+export type HookEvent = HookEventName
 
-export const HookBackendType = Schema.Literals(["command", "http", "prompt"])
+export const HookBackendType = Schema.Literals(["command", "http", "prompt", "agent"])
 export type HookBackendType = typeof HookBackendType.Type
 
 export const HookFailurePolicy = Schema.Literals(["ignore", "block"])
@@ -244,6 +266,142 @@ export const ConfigChangePayloadSchema = Schema.Struct({
 })
 export type ConfigChangePayload = typeof ConfigChangePayloadSchema.Type
 
+export const CwdChangedPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("CwdChanged"),
+  previousCwd: Schema.String,
+  nextCwd: Schema.String,
+  source: Schema.optionalKey(Schema.String)
+})
+export type CwdChangedPayload = typeof CwdChangedPayloadSchema.Type
+
+export const FileChangeKind = Schema.Literals(["created", "modified", "deleted", "renamed"])
+export type FileChangeKind = typeof FileChangeKind.Type
+
+export const FileChangedPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("FileChanged"),
+  filePath: Schema.NonEmptyString,
+  changeKind: FileChangeKind,
+  previousPath: Schema.optionalKey(Schema.String),
+  source: Schema.optionalKey(Schema.String)
+})
+export type FileChangedPayload = typeof FileChangedPayloadSchema.Type
+
+export const WorktreeCreatePayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("WorktreeCreate"),
+  worktreePath: Schema.NonEmptyString,
+  repoRoot: Schema.NonEmptyString,
+  branch: Schema.optionalKey(Schema.String),
+  headSha: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String)
+})
+export type WorktreeCreatePayload = typeof WorktreeCreatePayloadSchema.Type
+
+export const WorktreeRemovePayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("WorktreeRemove"),
+  worktreePath: Schema.NonEmptyString,
+  repoRoot: Schema.NonEmptyString,
+  branch: Schema.optionalKey(Schema.String),
+  keptChanges: Schema.Boolean,
+  removed: Schema.Boolean
+})
+export type WorktreeRemovePayload = typeof WorktreeRemovePayloadSchema.Type
+
+export const InstructionsLoadedPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("InstructionsLoaded"),
+  files: Schema.Array(Schema.String),
+  totalChars: Schema.Number,
+  scopes: Schema.optionalKey(Schema.Array(Schema.String))
+})
+export type InstructionsLoadedPayload = typeof InstructionsLoadedPayloadSchema.Type
+
+export const TaskCreatedPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("TaskCreated"),
+  taskId: Schema.NonEmptyString,
+  taskKind: Schema.NonEmptyString,
+  label: Schema.String,
+  ownerAgentId: Schema.optionalKey(Schema.String)
+})
+export type TaskCreatedPayload = typeof TaskCreatedPayloadSchema.Type
+
+export const TaskCompletedStatus = Schema.Literals(["completed", "failed", "stopped"])
+export type TaskCompletedStatus = typeof TaskCompletedStatus.Type
+
+export const TaskCompletedPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("TaskCompleted"),
+  taskId: Schema.NonEmptyString,
+  taskKind: Schema.NonEmptyString,
+  label: Schema.String,
+  status: TaskCompletedStatus,
+  durationMs: Schema.Number,
+  exitCode: Schema.optionalKey(Schema.Number),
+  error: Schema.optionalKey(Schema.String)
+})
+export type TaskCompletedPayload = typeof TaskCompletedPayloadSchema.Type
+
+export const TeammateIdlePayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("TeammateIdle"),
+  teammateId: Schema.NonEmptyString,
+  teammateName: Schema.optionalKey(Schema.String),
+  teamName: Schema.optionalKey(Schema.String),
+  idleReason: Schema.optionalKey(Schema.String),
+  pendingMessages: Schema.optionalKey(Schema.Number)
+})
+export type TeammateIdlePayload = typeof TeammateIdlePayloadSchema.Type
+
+export const NotificationLevel = Schema.Literals(["info", "warn", "error", "success"])
+export type NotificationLevel = typeof NotificationLevel.Type
+
+export const NotificationPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("Notification"),
+  level: NotificationLevel,
+  title: Schema.optionalKey(Schema.String),
+  message: Schema.String,
+  category: Schema.optionalKey(Schema.String)
+})
+export type NotificationPayload = typeof NotificationPayloadSchema.Type
+
+export const StopFailurePayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("StopFailure"),
+  turn: Schema.Number,
+  error: Schema.String,
+  recoverable: Schema.Boolean,
+  rounds: Schema.Number
+})
+export type StopFailurePayload = typeof StopFailurePayloadSchema.Type
+
+export const SetupPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("Setup"),
+  stage: Schema.NonEmptyString,
+  ok: Schema.Boolean,
+  detail: Schema.optionalKey(Schema.String)
+})
+export type SetupPayload = typeof SetupPayloadSchema.Type
+
+export const ElicitationMode = Schema.Literals(["form", "url"])
+export type ElicitationMode = typeof ElicitationMode.Type
+
+export const ElicitationPayloadSchema = Schema.Struct({
+  ...HookBaseFields,
+  event: Schema.Literal("Elicitation"),
+  serverName: Schema.NonEmptyString,
+  requestId: Schema.optionalKey(Schema.String),
+  mode: ElicitationMode,
+  message: Schema.String,
+  url: Schema.optionalKey(Schema.String)
+})
+export type ElicitationPayload = typeof ElicitationPayloadSchema.Type
+
 export const HookEventPayloadSchema = Schema.Union([
   SessionStartPayloadSchema,
   SessionEndPayloadSchema,
@@ -259,7 +417,19 @@ export const HookEventPayloadSchema = Schema.Union([
   SubagentStartPayloadSchema,
   SubagentStopPayloadSchema,
   StopPayloadSchema,
-  ConfigChangePayloadSchema
+  ConfigChangePayloadSchema,
+  CwdChangedPayloadSchema,
+  FileChangedPayloadSchema,
+  WorktreeCreatePayloadSchema,
+  WorktreeRemovePayloadSchema,
+  InstructionsLoadedPayloadSchema,
+  TaskCreatedPayloadSchema,
+  TaskCompletedPayloadSchema,
+  TeammateIdlePayloadSchema,
+  NotificationPayloadSchema,
+  StopFailurePayloadSchema,
+  SetupPayloadSchema,
+  ElicitationPayloadSchema
 ])
 export type HookEventPayload = typeof HookEventPayloadSchema.Type
 
@@ -303,6 +473,9 @@ export const HookDefinitionSchema = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
   timeoutMs: Schema.optionalKey(Schema.Number),
   onFailure: Schema.optionalKey(HookFailurePolicy),
+  async: Schema.optionalKey(Schema.Boolean),
+  maxTurns: Schema.optionalKey(Schema.Number),
+  tools: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   source: Schema.optionalKey(HookConfigSource)
 })
 export type HookDefinition = typeof HookDefinitionSchema.Type
@@ -319,7 +492,10 @@ const HookEntryWithoutEventSchema = Schema.Struct({
   prompt: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
   timeoutMs: Schema.optionalKey(Schema.Number),
-  onFailure: Schema.optionalKey(HookFailurePolicy)
+  onFailure: Schema.optionalKey(HookFailurePolicy),
+  async: Schema.optionalKey(Schema.Boolean),
+  maxTurns: Schema.optionalKey(Schema.Number),
+  tools: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
 })
 
 const HookMatcherGroupSchema = Schema.Struct({
@@ -497,7 +673,7 @@ export function matchHookSubject(matcher: string | undefined, subject: string | 
   return subject === trimmed
 }
 
-function extractSubjectForEvent(payload: HookEventPayload): string | undefined {
+export function extractSubjectForEvent(payload: HookEventPayload): string | undefined {
   switch (payload.event) {
     case "PreToolUse":
     case "PostToolUse":
@@ -513,6 +689,28 @@ function extractSubjectForEvent(payload: HookEventPayload): string | undefined {
       return payload.kind
     case "ConfigChange":
       return payload.setting
+    case "CwdChanged":
+      return payload.nextCwd
+    case "FileChanged":
+      return payload.filePath
+    case "WorktreeCreate":
+    case "WorktreeRemove":
+      return payload.branch ?? payload.worktreePath
+    case "InstructionsLoaded":
+      return payload.files[0]
+    case "TaskCreated":
+    case "TaskCompleted":
+      return payload.taskKind
+    case "TeammateIdle":
+      return payload.teammateName ?? payload.teammateId
+    case "Notification":
+      return payload.category ?? payload.level
+    case "StopFailure":
+      return payload.error
+    case "Setup":
+      return payload.stage
+    case "Elicitation":
+      return payload.serverName
     default:
       return undefined
   }
@@ -591,17 +789,33 @@ function matchValueWithGlobOrSubstring(pattern: string, value: string): boolean 
   return value === pattern || value.includes(pattern)
 }
 
+function resolveFieldValueFromPayload(
+  field: string,
+  inputObj: Record<string, unknown> | undefined,
+  payload: HookEventPayload
+): unknown {
+  if (inputObj && field in inputObj && inputObj[field] !== undefined) {
+    return inputObj[field]
+  }
+  const rec = payload as unknown as Record<string, unknown>
+  if (field in rec && rec[field] !== undefined) {
+    return rec[field]
+  }
+  return undefined
+}
+
 function matchStructuredIfCondition(
   cond: HookIfCondition,
   inputObj: Record<string, unknown> | undefined,
-  rawArgs: string | undefined
+  rawArgs: string | undefined,
+  payload: HookEventPayload
 ): boolean {
   let values: ReadonlyArray<string>
   if (cond.field !== undefined) {
-    if (!inputObj || !(cond.field in inputObj) || inputObj[cond.field] === undefined) {
+    const rawVal = resolveFieldValueFromPayload(cond.field, inputObj, payload)
+    if (rawVal === undefined) {
       return false
     }
-    const rawVal = inputObj[cond.field]
     values = [typeof rawVal === "string" ? rawVal : String(rawVal)]
   } else {
     values = collectArgCandidates(inputObj, rawArgs)
@@ -650,7 +864,7 @@ export function matchHookIfCondition(
   const { inputObj, rawArgs, toolName } = extractToolInputRecord(payload)
 
   if (typeof ifSpec !== "string") {
-    return matchStructuredIfCondition(ifSpec, inputObj, rawArgs)
+    return matchStructuredIfCondition(ifSpec, inputObj, rawArgs, payload)
   }
 
   const trimmed = ifSpec.trim()
@@ -686,30 +900,85 @@ export function matchHookIfCondition(
     }
   }
 
-  // Handle `field=pattern` (e.g. `command=git push*`, `filePath=.env*`)
+  // Handle `field=pattern` (e.g. `command=git push*`, `filePath=.env*`, `level=error`)
   const fieldMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)=(.+)$/.exec(effective)
   if (fieldMatch) {
     const field = fieldMatch[1]!
     const pattern = fieldMatch[2]!.trim()
-    if (!inputObj || !(field in inputObj) || inputObj[field] === undefined) {
+    const rawVal = resolveFieldValueFromPayload(field, inputObj, payload)
+    if (rawVal === undefined) {
       return false
     }
-    const rawVal = inputObj[field]
     const strVal = (typeof rawVal === "string" ? rawVal : String(rawVal)).trim()
     return matchValueWithGlobOrSubstring(pattern, strVal)
   }
 
-  // Non-tool events: allow matching against prompt/setting/summary if present
+  // Non-tool events: allow matching against event-specific structured fields if present
   const candidates = collectArgCandidates(inputObj, rawArgs)
   if (candidates.length === 0) {
-    if (payload.event === "UserPromptSubmit") {
-      return matchValueWithGlobOrSubstring(effective, payload.prompt)
+    switch (payload.event) {
+      case "UserPromptSubmit":
+        return matchValueWithGlobOrSubstring(effective, payload.prompt)
+      case "ConfigChange": {
+        const target = `${payload.setting}=${payload.nextValue ?? ""}`
+        return matchValueWithGlobOrSubstring(effective, target)
+      }
+      case "CwdChanged":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.nextCwd) ||
+          matchValueWithGlobOrSubstring(effective, payload.previousCwd)
+        )
+      case "FileChanged":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.filePath) ||
+          matchValueWithGlobOrSubstring(effective, payload.changeKind)
+        )
+      case "WorktreeCreate":
+      case "WorktreeRemove":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.worktreePath) ||
+          (payload.branch !== undefined && matchValueWithGlobOrSubstring(effective, payload.branch))
+        )
+      case "InstructionsLoaded":
+        return payload.files.some((file) => matchValueWithGlobOrSubstring(effective, file))
+      case "TaskCreated":
+      case "TaskCompleted":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.label) ||
+          matchValueWithGlobOrSubstring(effective, payload.taskKind) ||
+          matchValueWithGlobOrSubstring(effective, payload.taskId)
+        )
+      case "TeammateIdle":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.teammateId) ||
+          (payload.teammateName !== undefined &&
+            matchValueWithGlobOrSubstring(effective, payload.teammateName)) ||
+          (payload.teamName !== undefined &&
+            matchValueWithGlobOrSubstring(effective, payload.teamName))
+        )
+      case "Notification":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.message) ||
+          matchValueWithGlobOrSubstring(effective, payload.level) ||
+          (payload.category !== undefined &&
+            matchValueWithGlobOrSubstring(effective, payload.category))
+        )
+      case "StopFailure":
+        return matchValueWithGlobOrSubstring(effective, payload.error)
+      case "Setup":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.stage) ||
+          (payload.detail !== undefined && matchValueWithGlobOrSubstring(effective, payload.detail))
+        )
+      case "Elicitation":
+        return (
+          matchValueWithGlobOrSubstring(effective, payload.serverName) ||
+          matchValueWithGlobOrSubstring(effective, payload.message) ||
+          matchValueWithGlobOrSubstring(effective, payload.mode)
+        )
+      default:
+        return false
     }
-    if (payload.event === "ConfigChange") {
-      const target = `${payload.setting}=${payload.nextValue ?? ""}`
-      return matchValueWithGlobOrSubstring(effective, target)
-    }
-    return false
   }
 
   return candidates.some((candidate) => matchValueWithGlobOrSubstring(effective, candidate))
@@ -754,6 +1023,10 @@ export interface HookExecutionResult {
   readonly exitCode?: number | undefined
   readonly error?: string | undefined
   readonly ssrfBlocked?: boolean | undefined
+  readonly async?: boolean | undefined
+  readonly asyncHandleId?: string | undefined
+  readonly turnsUsed?: number | undefined
+  readonly toolCallsUsed?: number | undefined
 }
 
 export interface ComposedHookDecision {

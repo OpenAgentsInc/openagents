@@ -1,13 +1,20 @@
 /**
- * Layer 3 — Background task control tools (`task_stop`) for Psionic Code (#14758).
+ * Layer 3 — Background task control & output tools (`task_output`, `task_stop`) for Psionic Code (#14758, R2-19).
  */
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import type { TaskRuntime } from "../runtime/taskRuntime.ts"
+import type { TaskRuntime, TaskState } from "../runtime/taskRuntime.ts"
 import type { WorkspaceTool, WorkspaceToolOutput } from "./workspaceTools.ts"
 
 export const TASK_STOP_TOOL_NAME = "task_stop" as const
+export const TASK_OUTPUT_TOOL_NAME = "task_output" as const
+
+export const DEFAULT_TASK_OUTPUT_TIMEOUT_MS = 30_000
+export const MIN_TASK_OUTPUT_TIMEOUT_MS = 10
+export const MAX_TASK_OUTPUT_TIMEOUT_MS = 600_000
+export const DEFAULT_TASK_OUTPUT_MAX_BYTES = 65_536
+export const MAX_TASK_OUTPUT_MAX_BYTES = 262_144
 
 const TaskStopInputSchema = Schema.Struct({
   taskId: Schema.optionalKey(Schema.String),
@@ -100,4 +107,257 @@ export function createTaskStopTool(taskRuntime: TaskRuntime): WorkspaceTool {
         }
       })
   }
+}
+
+const TaskOutputInputSchema = Schema.Struct({
+  task_id: Schema.optionalKey(Schema.String),
+  taskId: Schema.optionalKey(Schema.String),
+  id: Schema.optionalKey(Schema.String),
+  block: Schema.optionalKey(Schema.Boolean),
+  timeout: Schema.optionalKey(Schema.Number),
+  timeout_ms: Schema.optionalKey(Schema.Number),
+  max_bytes: Schema.optionalKey(Schema.Number),
+  maxBytes: Schema.optionalKey(Schema.Number)
+})
+
+const TaskOutputInputJson = Schema.fromJsonString(TaskOutputInputSchema)
+
+function resolveTaskOutputId(input: typeof TaskOutputInputSchema.Type): string | undefined {
+  const raw = input.task_id ?? input.taskId ?? input.id
+  const trimmed = raw?.trim()
+  return trimmed && trimmed.length > 0 ? trimmed : undefined
+}
+
+function clampTaskOutputTimeoutMs(raw?: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_TASK_OUTPUT_TIMEOUT_MS
+  }
+  return Math.max(
+    MIN_TASK_OUTPUT_TIMEOUT_MS,
+    Math.min(MAX_TASK_OUTPUT_TIMEOUT_MS, Math.floor(raw))
+  )
+}
+
+function clampTaskOutputMaxBytes(raw?: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_TASK_OUTPUT_MAX_BYTES
+  }
+  return Math.max(256, Math.min(MAX_TASK_OUTPUT_MAX_BYTES, Math.floor(raw)))
+}
+
+async function waitForTaskWithSignal(
+  taskRuntime: TaskRuntime,
+  taskId: string,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<{
+  readonly task: TaskState | undefined
+  readonly timedOut: boolean
+  readonly aborted: boolean
+}> {
+  const initial = taskRuntime.getTask(taskId)
+  if (!initial || initial.status !== "running") {
+    return { task: initial, timedOut: false, aborted: false }
+  }
+  if (signal?.aborted) {
+    return { task: initial, timedOut: false, aborted: true }
+  }
+
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const finish = (timedOut: boolean, aborted: boolean): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      unsub()
+      if (signal) {
+        signal.removeEventListener("abort", onAbort)
+      }
+      resolve({
+        task: taskRuntime.getTask(taskId),
+        timedOut,
+        aborted
+      })
+    }
+
+    const onAbort = (): void => {
+      finish(false, true)
+    }
+
+    const unsub = taskRuntime.subscribe(() => {
+      const cur = taskRuntime.getTask(taskId)
+      if (!cur || cur.status !== "running") {
+        finish(false, false)
+      }
+    })
+
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true })
+    }
+
+    // Re-check after subscribing to avoid a missed state transition race
+    const recheck = taskRuntime.getTask(taskId)
+    if (!recheck || recheck.status !== "running") {
+      finish(false, false)
+      return
+    }
+
+    timer = setTimeout(() => {
+      finish(true, false)
+    }, timeoutMs)
+    timer.unref?.()
+  })
+}
+
+export function createTaskOutputTool(taskRuntime: TaskRuntime): WorkspaceTool {
+  return {
+    name: TASK_OUTPUT_TOOL_NAME,
+    description:
+      "Read incremental output from a background task (`local_bash`, `local_agent`, `mcp_task`, `systemone_review`, or `local_workflow`). Set `block: true` (default) to wait up to `timeout` ms for completion, or `block: false` to poll immediately.",
+    origin: "builtin",
+    parameters: {
+      type: "object",
+      properties: {
+        task_id: {
+          type: "string",
+          description: "ID of the background task to inspect or await (e.g. 'task_bash_1_...')."
+        },
+        block: {
+          type: "boolean",
+          description:
+            "Whether to wait for the task to reach a terminal status before returning output (default true)."
+        },
+        timeout: {
+          type: "number",
+          description:
+            "Maximum milliseconds to wait when `block` is true (default 30000, max 600000)."
+        },
+        max_bytes: {
+          type: "number",
+          description: "Maximum incremental output bytes to read (default 65536, max 262144)."
+        }
+      },
+      required: ["task_id"]
+    },
+    readOnly: true,
+    concurrencySafe: true,
+    destructive: false,
+    isEnabled: () => true,
+    isReadOnly: () => true,
+    isConcurrencySafe: () => true,
+    isDestructive: () => false,
+    validateInput: (input) => {
+      const decoded = Schema.decodeUnknownOption(TaskOutputInputSchema)(input)
+      if (Option.isNone(decoded) || !resolveTaskOutputId(decoded.value)) {
+        return {
+          ok: false,
+          error: "Invalid arguments for task_output: Missing required parameter 'task_id'."
+        }
+      }
+      return { ok: true }
+    },
+    summarizeArgs: (rawArgs) => {
+      const decoded = Schema.decodeOption(TaskOutputInputJson)(rawArgs.trim() || "{}")
+      if (Option.isNone(decoded)) return ""
+      const id = resolveTaskOutputId(decoded.value) ?? ""
+      const mode = decoded.value.block === false ? "poll" : "wait"
+      return id ? `${id} (${mode})` : mode
+    },
+    executeRaw: (rawArgs, context): Effect.Effect<WorkspaceToolOutput> =>
+      Effect.promise(async (): Promise<WorkspaceToolOutput> => {
+        const decoded = Schema.decodeOption(TaskOutputInputJson)(rawArgs.trim() || "{}")
+        if (Option.isNone(decoded)) {
+          return {
+            ok: false,
+            preview: "invalid arguments",
+            content:
+              "Invalid arguments for task_output: expected JSON object with 'task_id' and optional 'block'/'timeout'."
+          }
+        }
+        const taskId = resolveTaskOutputId(decoded.value)
+        if (!taskId) {
+          return {
+            ok: false,
+            preview: "missing task_id",
+            content: "Invalid arguments for task_output: 'task_id' must be a non-empty string."
+          }
+        }
+
+        const existing = taskRuntime.getTask(taskId)
+        if (!existing) {
+          return {
+            ok: false,
+            preview: "task not found",
+            content: `Background task '${taskId}' was not found.`
+          }
+        }
+
+        const shouldBlock = decoded.value.block !== false
+        const timeoutMs = clampTaskOutputTimeoutMs(decoded.value.timeout ?? decoded.value.timeout_ms)
+        const maxBytes = clampTaskOutputMaxBytes(decoded.value.max_bytes ?? decoded.value.maxBytes)
+
+        let task: TaskState | undefined = existing
+        let timedOut = false
+        let aborted = false
+        if (shouldBlock && existing.status === "running") {
+          const waited = await waitForTaskWithSignal(taskRuntime, taskId, timeoutMs, context.signal)
+          task = waited.task
+          timedOut = waited.timedOut
+          aborted = waited.aborted
+        }
+
+        if (!task) {
+          return {
+            ok: false,
+            preview: "task not found",
+            content: `Background task '${taskId}' is no longer available.`
+          }
+        }
+
+        const delta = taskRuntime.readTaskOutputDelta(taskId, maxBytes)
+        const output = delta?.content ?? ""
+        const bytesRead = delta?.bytesRead ?? 0
+        const status = task.status
+        const completed = status !== "running"
+
+        const preview = aborted
+          ? `${status} (aborted, ${bytesRead}B)`
+          : timedOut
+            ? `${status} (timeout ${timeoutMs}ms, ${bytesRead}B)`
+            : `${status} (${bytesRead}B)`
+
+        return {
+          ok: true,
+          preview,
+          content: JSON.stringify({
+            ok: true,
+            taskId: task.id,
+            kind: task.kind,
+            label: task.label,
+            status,
+            completed,
+            timedOut,
+            aborted,
+            ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
+            ...(task.error !== undefined ? { error: task.error } : {}),
+            output,
+            bytesRead,
+            offset: delta?.offset ?? 0,
+            nextOffset: delta?.nextOffset ?? 0,
+            totalSize: delta?.totalSize ?? 0,
+            eof: delta?.eof ?? completed,
+            outputFile: task.outputFile
+          })
+        }
+      })
+  }
+}
+
+export function createTaskTools(taskRuntime: TaskRuntime): ReadonlyArray<WorkspaceTool> {
+  return [createTaskOutputTool(taskRuntime), createTaskStopTool(taskRuntime)]
 }
