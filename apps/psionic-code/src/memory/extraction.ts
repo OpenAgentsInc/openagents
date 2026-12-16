@@ -437,7 +437,16 @@ function extractHeuristicCandidates(summary: TurnSummaryForExtraction): Array<Ca
     }
 
     // 2. Feedback facts (standing rules, corrections, workflow preferences)
+    // Skip ephemeral per-turn response-format preambles (e.g. "Reply with code
+    // only (do not write files or run commands): <one-off task>") so one-off
+    // prompts never pollute persistent user memory or churn cross-session
+    // system prompt prefixes.
+    const isEphemeralTurnConstraint =
+      /^(?:reply|respond|answer)\s+(?:with\b|directly\b|briefly\b|concisely\b|in\s+\d+)/i.test(
+        clause
+      )
     if (
+      !isEphemeralTurnConstraint &&
       /\b(?:always|never|don't|do not|please don't|stop\s+\w+ing|from now on|remember to|make sure to|avoid\s+\w+ing)\b/i.test(
         clause
       )

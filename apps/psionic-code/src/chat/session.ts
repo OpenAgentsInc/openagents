@@ -775,6 +775,7 @@ export class ChatSession {
   private readonly todoStore: TodoStore
   private readonly lspBridge: SessionLspBridge
   private readonly memoryStore: PsionicMemoryStore
+  private memoryPromptSectionSnapshot: string
   private readonly memoryConsolidator: MemoryConsolidator
   private readonly enableMemoryExtraction: boolean
   private readonly enableMemoryConsolidation: boolean
@@ -953,6 +954,7 @@ export class ChatSession {
       homeDir: sessionOptions?.homeDir,
       enabled: this.depth === 0 && sessionOptions?.enableMemory !== false
     })
+    this.memoryPromptSectionSnapshot = this.memoryStore.formatPromptSection()
     this.enableMemoryExtraction =
       this.depth === 0 &&
       this.memoryStore.enabled &&
@@ -1669,7 +1671,12 @@ export class ChatSession {
     if (invokedSkillsBlock.length > 0) {
       sections.push(invokedSkillsBlock)
     }
-    const memoryBlock = this.memoryStore.formatPromptSection()
+    // PROMPT-CACHE INVARIANT: Keep `<verified_memory>` frozen to the session-start
+    // snapshot (refreshed only on explicit `/memory` mutations or `/clear`) so
+    // background turn-end memory extraction & consolidation persist facts to disk
+    // for future sessions without mutating `messages[0]` mid-conversation and
+    // invalidating local PQ4A KV cache.
+    const memoryBlock = this.memoryPromptSectionSnapshot
     if (memoryBlock.length > 0) {
       sections.push(memoryBlock)
     }
@@ -1775,6 +1782,10 @@ export class ChatSession {
 
   getMemoryStore(): PsionicMemoryStore {
     return this.memoryStore
+  }
+
+  refreshMemoryPromptSection(): void {
+    this.memoryPromptSectionSnapshot = this.memoryStore.formatPromptSection()
   }
 
   getMemoryConsolidator(): MemoryConsolidator {
@@ -3423,6 +3434,7 @@ export class ChatSession {
     this.fileStateCache.clear()
     this.turnSnapshots.clear()
     this.lspBridge.clearDiagnosticCache()
+    this.refreshMemoryPromptSection()
   }
 
   getCwd(): string {
@@ -3773,6 +3785,7 @@ export class ChatSession {
       getTurnSnapshots: () => this.turnSnapshots,
       rewind: (opts) => this.rewind(opts),
       getMemoryStore: () => this.memoryStore,
+      refreshMemoryPromptSection: () => this.refreshMemoryPromptSection(),
       getWorkspaceSessionId: () => this.workspaceSessionId,
       isCodeModeEnabled: () => this.codeModeEnabled,
       setCodeModeEnabled: (enabled) => this.setCodeModeEnabled(enabled),

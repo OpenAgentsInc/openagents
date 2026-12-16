@@ -340,6 +340,7 @@ export interface CommandSessionAdapter {
     readonly mode?: RewindMode | undefined
   }) => TurnRewindResult
   readonly getMemoryStore: () => PsionicMemoryStore
+  readonly refreshMemoryPromptSection?: (() => void) | undefined
   readonly getWorkspaceSessionId: () => string
   readonly isCodeModeEnabled: () => boolean
   readonly setCodeModeEnabled: (enabled: boolean) => boolean
@@ -1672,10 +1673,17 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return { kind: "output", text: res.message }
   },
 
-  memory: (args, _raw, ctx) => ({
-    kind: "output",
-    text: handleMemorySlashCommand(ctx.getMemoryStore(), args, ctx.getWorkspaceSessionId())
-  }),
+  memory: (args, _raw, ctx) => {
+    const text = handleMemorySlashCommand(ctx.getMemoryStore(), args, ctx.getWorkspaceSessionId())
+    const verb = args.trim().split(/\s+/)[0]?.toLowerCase() ?? ""
+    if (verb === "remember" || verb === "revise" || verb === "forget") {
+      ctx.refreshMemoryPromptSection?.()
+    }
+    return {
+      kind: "output",
+      text
+    }
+  },
 
   codemode: (args, _raw, ctx) => {
     const arg = args.trim().toLowerCase()

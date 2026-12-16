@@ -1043,4 +1043,112 @@ describe("Issue #14769 Pillar 3 — Local Cron Scheduler & Interruptible sleep T
       SLEEP_TOOL_NAME
     ])
   })
+
+  it("freezes <verified_memory> snapshot mid-session on local PQ4A so turn-end memory extraction never mutates messages[0], while explicit /memory and /clear refresh it", async () => {
+    const repo = makeTempDir("psionic-p3-kv-freeze-")
+    const fakeHome = makeTempDir("psionic-p3-kv-home-")
+    const memDir = makeTempDir("psionic-p3-kv-mem-")
+    fs.mkdirSync(path.join(repo, ".git"))
+
+    const pq4aEndpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:19999/v1",
+      model: "local/pq4a"
+    }
+
+    const seenSystemPrompts: Array<string> = []
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        readonly messages?: ReadonlyArray<{ readonly role?: string; readonly content?: string }>
+      }
+      const sysMsg = body.messages?.[0]
+      if (sysMsg?.role === "system" && typeof sysMsg.content === "string") {
+        seenSystemPrompts.push(sysMsg.content)
+      }
+      return makeSseResponse([
+        JSON.stringify({
+          choices: [{ delta: { content: "Acknowledged." }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 100, completion_tokens: 4, total_tokens: 104 }
+        })
+      ])
+    }
+
+    const session = new ChatSession(
+      pq4aEndpoint,
+      undefined,
+      [],
+      "local",
+      undefined,
+      [],
+      repo,
+      undefined,
+      {
+        homeDir: fakeHome,
+        memoryDir: memDir,
+        enableSubagents: false,
+        enableMemoryExtraction: true,
+        enableMemoryConsolidation: false,
+        decisionSettings: { enabled: false },
+        persistGoal: false
+      }
+    )
+
+    // Ephemeral per-turn response-format constraints must not pollute persistent user memory
+    const ephemeralRes = extractTurnMemories(
+      {
+        userPrompt:
+          "Reply with code only (do not write files or run commands): write a 5-line debounce helper.",
+        assistantResponse: "export function debounce() {}",
+        sessionId: "ephemeral-check",
+        turnNumber: 1
+      },
+      { memoryStore: session.getMemoryStore() }
+    )
+    expect(ephemeralRes.persisted).toHaveLength(0)
+
+    // Turn 1 triggers background turn-end memory extraction for a genuine standing rule
+    await Effect.runPromise(
+      Stream.runDrain(
+        session.streamTurn("Always prefer concise TypeScript without redundant comments.", {
+          fetchImpl: mockFetch
+        })
+      )
+    )
+    // Wait briefly for background extraction task & also simulate an in-store mutation
+    await new Promise((r) => setTimeout(r, 40))
+    session.getMemoryStore().remember({
+      scope: "user",
+      key: "bg_extracted_pref",
+      value: "concise_ts_only"
+    })
+    expect(session.getMemoryStore().listActiveFacts().some((f) => f.key === "bg_extracted_pref")).toBe(
+      true
+    )
+
+    // Turn 2 MUST send a byte-identical messages[0] system prompt (preserving PQ4A KV cache)
+    await Effect.runPromise(
+      Stream.runDrain(session.streamTurn("Now write a 2-line helper.", { fetchImpl: mockFetch }))
+    )
+    expect(seenSystemPrompts).toHaveLength(2)
+    expect(seenSystemPrompts[1]).toBe(seenSystemPrompts[0])
+    expect(seenSystemPrompts[1]).not.toContain("bg_extracted_pref")
+
+    // Explicit `/memory remember` refreshes the session prompt snapshot immediately
+    const rememberOut = session.handleInput("/memory remember project explicit_key=explicit_val")
+    expect(rememberOut.kind).toBe("output")
+    expect(session.getResolvedSystemPrompt()).toContain("explicit_key (v1): explicit_val")
+
+    // Background mutation after explicit `/memory` still stays frozen until `/clear`
+    session.getMemoryStore().remember({
+      scope: "user",
+      key: "bg_extracted_later",
+      value: "deferred_until_clear"
+    })
+    expect(session.getResolvedSystemPrompt()).not.toContain("bg_extracted_later")
+
+    // `/clear` resets conversation history and refreshes `<verified_memory>` for the next conversation
+    session.clear()
+    expect(session.getResolvedSystemPrompt()).toContain("bg_extracted_later (v1): deferred_until_clear")
+  })
 })
