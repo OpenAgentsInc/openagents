@@ -486,6 +486,146 @@ export function openExistingSessionTranscript(
   })
 }
 
+export interface SubagentSidechainMeta {
+  readonly schema: "openagents.psionic.subagent-sidechain.v1"
+  readonly parentSessionId: string
+  readonly parentTranscriptPath: string
+  readonly subagentId: string
+  readonly subagentType: string
+  readonly description: string
+  readonly cwd: string
+  readonly provider: string
+  readonly model: string
+  readonly baseUrl: string
+  readonly reasoningEffort?: string | undefined
+  readonly permissionMode?: string | undefined
+  readonly forkMode?: string | undefined
+  readonly worktreePath?: string | undefined
+  readonly worktreeRemoved?: boolean | undefined
+  readonly status: "running" | "completed" | "failed" | "stopped"
+  readonly startedAt: string
+  readonly endedAt?: string | undefined
+  readonly durationMs?: number | undefined
+  readonly toolCount?: number | undefined
+  readonly tokenCount?: number | undefined
+  readonly error?: string | undefined
+}
+
+export interface SubagentSidechainTranscript {
+  readonly writer: SessionTranscriptWriter
+  readonly jsonlPath: string
+  readonly metaPath: string
+  readonly writeMeta: (patch: Partial<Omit<SubagentSidechainMeta, "schema">>) => void
+}
+
+function sanitizeSubagentFileId(subagentId: string): string {
+  const cleaned = subagentId.trim().replace(/[^a-zA-Z0-9._-]+/g, "-")
+  return cleaned.length > 0 ? cleaned : "subagent"
+}
+
+export function resolveSubagentSidechainPaths(
+  parentTranscriptFilePath: string,
+  parentSessionId: string,
+  subagentId: string
+): {
+  readonly dir: string
+  readonly jsonlPath: string
+  readonly metaPath: string
+} {
+  const sessionDir = path.dirname(parentTranscriptFilePath)
+  const dir = path.join(sessionDir, parentSessionId, "subagents")
+  const safeId = sanitizeSubagentFileId(subagentId)
+  return {
+    dir,
+    jsonlPath: path.join(dir, `agent-${safeId}.jsonl`),
+    metaPath: path.join(dir, `agent-${safeId}.meta.json`)
+  }
+}
+
+export function createSubagentSidechainTranscript(options: {
+  readonly parentTranscriptFilePath: string
+  readonly parentSessionId: string
+  readonly subagentId: string
+  readonly subagentType: string
+  readonly description: string
+  readonly cwd: string
+  readonly endpoint: ChatEndpoint
+  readonly reasoningEffort?: string | undefined
+  readonly permissionMode?: string | undefined
+  readonly forkMode?: string | undefined
+  readonly worktreePath?: string | undefined
+}): SubagentSidechainTranscript {
+  const { dir, jsonlPath, metaPath } = resolveSubagentSidechainPaths(
+    options.parentTranscriptFilePath,
+    options.parentSessionId,
+    options.subagentId
+  )
+  const startedAt = new Date().toISOString()
+
+  const startRecord: TranscriptRecord = {
+    type: "session_start",
+    ts: startedAt,
+    sessionId: options.subagentId,
+    cwd: options.cwd,
+    provider: options.endpoint.provider,
+    model: options.endpoint.model,
+    baseUrl: options.endpoint.baseUrl
+  }
+
+  let currentMeta: SubagentSidechainMeta = {
+    schema: "openagents.psionic.subagent-sidechain.v1",
+    parentSessionId: options.parentSessionId,
+    parentTranscriptPath: options.parentTranscriptFilePath,
+    subagentId: options.subagentId,
+    subagentType: options.subagentType,
+    description: options.description,
+    cwd: options.cwd,
+    provider: options.endpoint.provider,
+    model: options.endpoint.model,
+    baseUrl: options.endpoint.baseUrl,
+    ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
+    ...(options.permissionMode !== undefined ? { permissionMode: options.permissionMode } : {}),
+    ...(options.forkMode !== undefined ? { forkMode: options.forkMode } : {}),
+    ...(options.worktreePath !== undefined ? { worktreePath: options.worktreePath } : {}),
+    status: "running",
+    startedAt
+  }
+
+  const flushMeta = (): void => {
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+      fs.writeFileSync(metaPath, `${JSON.stringify(currentMeta, null, 2)}\n`, {
+        encoding: "utf8",
+        mode: 0o600
+      })
+    } catch {
+      // Never crash chat on sidechain metadata I/O failure
+    }
+  }
+
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    fs.appendFileSync(jsonlPath, `${JSON.stringify(startRecord)}\n`, { mode: 0o600 })
+  } catch {
+    // Ignore write failure; writer methods remain resilient
+  }
+  flushMeta()
+
+  return {
+    writer: makeTranscriptWriter(dir, jsonlPath, options.subagentId),
+    jsonlPath,
+    metaPath,
+    writeMeta(patch) {
+      currentMeta = {
+        ...currentMeta,
+        ...patch,
+        schema: "openagents.psionic.subagent-sidechain.v1"
+      }
+      flushMeta()
+    }
+  }
+}
+
 const ParsedTranscriptLineSchema = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({

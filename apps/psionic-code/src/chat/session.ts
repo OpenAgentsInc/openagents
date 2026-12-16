@@ -143,6 +143,7 @@ import {
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import {
   AgentPermissionMode,
+  enforcePermissionFloor,
   formatPermissionModeLabel,
   isMutatingToolName,
   type ToolApprovalHandler
@@ -179,8 +180,10 @@ import {
   SubagentRegistry,
   createSubagentTool,
   isSubagentTool,
-  resolveSubagentEndpoint
+  resolveSubagentEndpoint,
+  type PsionicParentForkSnapshot
 } from "./subagent.ts"
+import { checkWorktreeToolConfinement } from "./worktreeIsolation.ts"
 import {
   ContentReplacementState,
   DEFAULT_ROUND_AGGREGATE_OUTPUT_CHARS,
@@ -463,6 +466,11 @@ export interface ChatSessionOptions {
   readonly contentReplacementState?: ContentReplacementState | undefined
   readonly spillBaseTmpDir?: string | undefined
   readonly lspBridge?: SessionLspBridge | undefined
+  readonly inheritedSkills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly permissionModeFloor?: AgentPermissionMode | undefined
+  readonly initialHistory?: ReadonlyArray<ChatMessage> | undefined
+  readonly worktreeRoot?: string | undefined
 }
 
 export class ChatSession {
@@ -503,6 +511,9 @@ export class ChatSession {
   private readonly headlessMode: boolean
   private pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile> = []
   private permissionMode: AgentPermissionMode = "auto"
+  private readonly permissionModeFloor: AgentPermissionMode | undefined
+  private readonly worktreeRoot: string | undefined
+  private readonly homeDir: string | undefined
   private readonly sessionApprovedTools = new Set<string>()
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
   private readonly skills: ReadonlyArray<DiscoveredSkillEntry>
@@ -601,6 +612,19 @@ export class ChatSession {
       )
     this.toolSurfaceMode = sessionOptions?.toolSurfaceMode ?? "lean"
     this.headlessMode = sessionOptions?.headless === true
+    this.homeDir = sessionOptions?.homeDir
+    this.worktreeRoot = sessionOptions?.worktreeRoot
+    this.permissionModeFloor = sessionOptions?.permissionModeFloor
+    this.permissionMode = enforcePermissionFloor(
+      this.permissionModeFloor ?? "auto",
+      sessionOptions?.permissionMode ?? this.permissionModeFloor ?? "auto"
+    )
+    if (sessionOptions?.initialHistory && sessionOptions.initialHistory.length > 0) {
+      this.history = sessionOptions.initialHistory.map((m) => ({
+        ...m,
+        ...(m.toolCalls ? { toolCalls: m.toolCalls.map((tc) => ({ ...tc })) } : {})
+      }))
+    }
     if (
       this.goalStore.getGoal()?.status === "active" ||
       this.rsiStore.getLoop()?.status === "active"
@@ -609,7 +633,10 @@ export class ChatSession {
     }
     this.workspaceInstructions =
       this.depth === 0 && systemPrompt === undefined ? discoverWorkspaceInstructions(this.cwd) : []
-    this.skills = this.depth === 0 ? discoverAllSkills(this.cwd) : []
+    this.skills =
+      sessionOptions?.inheritedSkills !== undefined
+        ? sessionOptions.inheritedSkills
+        : discoverAllSkills(this.cwd, { homeDir: sessionOptions?.homeDir })
     this.customCommands = this.depth === 0 ? discoverCustomSlashCommands(this.cwd) : []
 
     const extraBuiltins: Array<WorkspaceTool> = []
@@ -635,9 +662,9 @@ export class ChatSession {
           })
         )
       }
-      if (this.skills.length > 0 && !tools.some((t) => t.name === "skill")) {
-        extraBuiltins.push(createSkillTool(this.skills))
-      }
+    }
+    if (this.skills.length > 0 && !tools.some((t) => t.name === "skill")) {
+      extraBuiltins.push(createSkillTool(this.skills))
     }
 
     const shouldAttachAgent =
@@ -655,6 +682,21 @@ export class ChatSession {
         getParentReasoningEffort: () => this.reasoningEffort,
         getDefaultSubagentEffort: () => this.subagentEffort,
         getBaseTools: () => this.baseTools,
+        getDynamicTools: () => this.dynamicTools,
+        getSkills: () => this.skills,
+        getPermissionMode: () => this.permissionMode,
+        getParentTranscript: () => this.transcript,
+        getHomeDir: () => this.homeDir,
+        getParentForkSnapshot: () => ({
+          provider: this.endpoint.provider,
+          model: this.endpoint.model,
+          baseUrl: this.endpoint.baseUrl,
+          systemPrompt: this.getSystemPrompt(),
+          messages: this.history.map((m) => ({
+            ...m,
+            ...(m.toolCalls ? { toolCalls: m.toolCalls.map((tc) => ({ ...tc })) } : {})
+          }))
+        }),
         getCwd: () => this.cwd,
         getDepth: () => this.depth,
         getEvidenceBriefing: () => {
@@ -676,7 +718,7 @@ export class ChatSession {
             this.cloudAuth,
             input.tools,
             input.cwd,
-            undefined,
+            input.transcript,
             {
               depth: input.depth,
               maxToolRounds: input.maxToolRounds,
@@ -684,7 +726,13 @@ export class ChatSession {
               reasoningEffort: input.reasoningEffort,
               contentReplacementState: this.contentReplacementState.clone(),
               spillBaseTmpDir: this.spillBaseTmpDir,
-              lspBridge: this.lspBridge
+              lspBridge: this.lspBridge,
+              permissionMode: input.permissionMode,
+              permissionModeFloor: input.permissionMode,
+              inheritedSkills: input.skills,
+              initialHistory: input.initialHistory,
+              worktreeRoot: input.worktreeRoot,
+              homeDir: this.homeDir
             }
           )
       })
@@ -1138,13 +1186,24 @@ export class ChatSession {
     return { kind: "stop", reason: "Turn finished." }
   }
 
+  getSkills(): ReadonlyArray<DiscoveredSkillEntry> {
+    return this.skills
+  }
+
+  getWorktreeRoot(): string | undefined {
+    return this.worktreeRoot
+  }
+
   getPermissionMode(): AgentPermissionMode {
     return this.permissionMode
   }
 
   setPermissionMode(mode: AgentPermissionMode): void {
-    this.permissionMode = mode
-    if (mode !== "ask") {
+    const nextMode = this.permissionModeFloor
+      ? enforcePermissionFloor(this.permissionModeFloor, mode)
+      : mode
+    this.permissionMode = nextMode
+    if (nextMode !== "ask") {
       this.sessionApprovedTools.clear()
     }
   }
@@ -1864,10 +1923,13 @@ export class ChatSession {
         return {
           kind: "output",
           text: [
-            "Built-in subagent profiles (via the `agent` tool, parallelizable):",
-            "  explore  Read-only codebase researcher (`read`, `list`, `glob`, `grep`, `env_info`)",
-            "  plan     Read-only architecture & implementation planner",
-            "  general  Autonomous worker with full read/write/shell workspace tools",
+            "Built-in subagent profiles (via the `agent` tool, parallelizable, optional `isolation: \"worktree\"`):",
+            "  explore    Read-only codebase researcher (`read`, `list`, `glob`, `grep`, `env_info`, read-only MCP)",
+            "  plan       Read-only architecture & implementation planner",
+            "  general    Autonomous worker with full read/write/shell + MCP workspace tools",
+            "  fork       Cache-exact context fork inheriting parent prompt & conversation history",
+            "  verify     Independent clean-room verifier (`read`, `glob`, `grep`, `bash`, MCP — no edits)",
+            "  past_chat  Read-only session transcript archaeologist",
             "",
             `Default subagent model:  ${this.subagentModel ?? `inherit (${this.endpoint.model})`}`,
             `Default subagent effort: ${this.subagentEffort ?? `inherit (${this.reasoningEffort})`}`,
@@ -2343,7 +2405,7 @@ export class ChatSession {
             "  /harness [profile] Inspect or switch PQ4A decoder harness (off|fast|balanced|peak|auto)",
             "  /effort [level]    Inspect or switch PQ4A reasoning effort (off|low|medium|high|xhigh|auto)",
             "  /tools             List active workspace tools (read, write, edit, bash, agent, mcp)",
-            "  /agents            List built-in subagent profiles (explore, plan, general)",
+            "  /agents            List built-in subagent profiles (explore, plan, general, fork, verify, past_chat)",
             "  /login [email|key] Log in to OpenAgents Cloud (unlocks all remote models)",
             "  /logout            Log out of OpenAgents Cloud",
             "  /whoami            Show logged-in OpenAgents account and credits",
@@ -2395,7 +2457,10 @@ export class ChatSession {
       depth: this.depth
     })
     const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
-      let filtered = this.permissionMode === "plan" ? list.filter((t) => t.readOnly) : list
+      let filtered =
+        this.permissionMode === "plan"
+          ? list.filter((t) => t.readOnly || t.name === AGENT_TOOL_NAME)
+          : list
       if (this.containerBinding !== null) {
         filtered = filtered.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
       }
@@ -3174,6 +3239,19 @@ export class ChatSession {
                   Queue.offerUnsafe(queue, startEvent)
                 }
 
+                // Freeze parent prompt + conversation snapshot once per tool batch so all parallel
+                // `subagent_type: "fork"` siblings share a 100% byte-identical prefix.
+                const turnForkSnapshot: PsionicParentForkSnapshot = {
+                  provider: activeTurnEndpoint.provider,
+                  model: activeTurnEndpoint.model,
+                  baseUrl: activeTurnEndpoint.baseUrl,
+                  systemPrompt: turnMessages[0]?.content ?? sessionSelf.getSystemPrompt(),
+                  messages: turnMessages.slice(1).map((m) => ({
+                    ...m,
+                    ...(m.toolCalls ? { toolCalls: m.toolCalls.map((tc) => ({ ...tc })) } : {})
+                  }))
+                }
+
                 const hasMutatingCall = done.toolCalls.some((call) => {
                   const t = toolMap.get(call.name)
                   return t ? isMutatingToolName(t.name, t.readOnly) : false
@@ -3381,18 +3459,34 @@ export class ChatSession {
                         }
                       }
 
+                      const worktreeCheck =
+                        sessionSelf.worktreeRoot !== undefined
+                          ? checkWorktreeToolConfinement({
+                              toolName: tool.name,
+                              rawArgs: call.arguments,
+                              worktreeRoot: sessionSelf.worktreeRoot,
+                              readOnlyMode: false
+                            })
+                          : { safe: true as const }
+
                       const approvalRequest = options.onApprovalRequest
                       const needsApproval =
+                        !worktreeCheck.safe ||
                         (currentPermMode === "ask" && !approvedForSession.has(tool.name)) ||
                         safetyDecision.action === "prompt_user"
                       if (needsApproval) {
+                        const approvalReason = !worktreeCheck.safe
+                          ? (worktreeCheck.reason ?? "worktree confinement violation")
+                          : safetyDecision.reason
                         if (!approvalRequest) {
                           const durationMs = Date.now() - started
                           const event = ChatTurnEvent.cases.ToolCallResult.make({
                             id: call.id,
                             name: call.name,
                             summary,
-                            preview: "denied (non-interactive)",
+                            preview: !worktreeCheck.safe
+                              ? "blocked (worktree confinement)"
+                              : "denied (non-interactive)",
                             ok: false,
                             durationMs
                           })
@@ -3403,9 +3497,11 @@ export class ChatSession {
                             deduped: false,
                             mutated: false,
                             ok: false,
-                            preview: "denied (non-interactive)",
+                            preview: !worktreeCheck.safe
+                              ? "blocked (worktree confinement)"
+                              : "denied (non-interactive)",
                             durationMs,
-                            content: `Blocked '${tool.name}(${summary})': explicit user approval is required (${safetyDecision.reason}), but this session is non-interactive.`
+                            content: `Blocked '${tool.name}(${summary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
                           }
                         }
                         const decision = yield* Effect.promise(() =>
@@ -3415,7 +3511,7 @@ export class ChatSession {
                             rawArgs: call.arguments
                           })
                         )
-                        if (decision === "allow-session") {
+                        if (decision === "allow-session" && worktreeCheck.safe) {
                           approvedForSession.add(tool.name)
                         } else if (decision === "deny") {
                           const durationMs = Date.now() - started
@@ -3446,6 +3542,8 @@ export class ChatSession {
                       ? yield* tool.executeWithHooks(call.arguments, effectiveToolContext, {
                           signal: options.signal,
                           fetchImpl: options.fetchImpl,
+                          onApprovalRequest: options.onApprovalRequest,
+                          parentForkSnapshot: turnForkSnapshot,
                           onProgress: (detail) => {
                             Queue.offerUnsafe(
                               queue,

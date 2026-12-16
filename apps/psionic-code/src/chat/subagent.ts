@@ -2,17 +2,26 @@
  * Layer 2/3 — Native subagent delegation tool (`agent`) & live SubagentRegistry for Psionic Code.
  *
  * Mirrors Claude Code's `AgentTool` + `CoordinatorTaskPanel` model on top of Effect v4:
- * - Isolated child session with clean conversation history and bounded tool rounds.
- * - Specialized subagent profiles (`explore`, `plan`, `general`) with least-privilege
- *   tool pools (`explore` and `plan` are strictly read-only; `general` gets full
- *   workspace read/write/shell tools).
+ * - Isolated child session with bounded tool rounds, inherited skills, MCP tools, and strict
+ *   parent `permissionMode` security floor + `onApprovalRequest` callback bubbling.
+ * - Specialized subagent profiles (`explore`, `plan`, `general`, `fork`, `verify`, `past_chat`)
+ *   reusing `@openagentsinc/agent/harness/subagentArchetypes.ts` prompts, fork lineage tags,
+ *   and cache-exact vs cross-model relay rules.
+ * - Opt-in Git worktree isolation (`isolation: "worktree"`) with confinement & setup-script
+ *   gates plus automatic cleanup of unchanged worktrees.
  * - Concurrency-safe (`isConcurrencySafe() === true`) so multiple `agent(...)` calls
  *   issued in one parent turn execute concurrently in parallel.
- * - Depth-1 recursion guard: subagents never receive the `agent` tool themselves.
- * - Records every subagent's live transcript (`prompt`, `thinking`, `tool`, `reply`, `error`)
- *   in `SubagentRegistry` so the TUI's under-input agent panel can inspect, follow live,
- *   send follow-up messages to, stop (`x`), or clear any subagent chat.
+ * - Depth-1 + `FORK_CHILD_LINEAGE_TAG` recursion guards.
+ * - Bounded in-memory UI transcript (`MAX_SUBAGENT_MEMORY_ENTRIES = 200`) + durable sidechain
+ *   JSONL + `.meta.json` persistence under `<sessionDir>/<sessionId>/subagents/`.
  */
+import {
+  FORK_CHILD_LINEAGE_TAG,
+  FORK_PLACEHOLDER_TOOL_RESULT,
+  buildPastChatSubagentSystemPrompt,
+  buildVerifySubagentSystemPrompt,
+  isForkChildSession
+} from "@openagentsinc/agent/harness/subagentArchetypes.ts"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -20,11 +29,17 @@ import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
+import type { DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type {
   WorkspaceTool,
   WorkspaceToolContext,
   WorkspaceToolOutput
 } from "../tools/workspaceTools.ts"
+import {
+  enforcePermissionFloor,
+  type AgentPermissionMode,
+  type ToolApprovalHandler
+} from "./permissions.ts"
 import {
   ChatTurnEvent,
   DEFAULT_REASONING_EFFORT,
@@ -36,6 +51,7 @@ import {
   resolveKnownCloudModel,
   type AvailableModelOption,
   type ChatEndpoint,
+  type ChatMessage,
   type ExecutionMode
 } from "./provider.ts"
 import {
@@ -44,15 +60,43 @@ import {
   formatInstantToolActivity,
   selectSubagentSummaryEndpoint
 } from "./subagentSummary.ts"
+import {
+  createSubagentSidechainTranscript,
+  resolveSessionsDir,
+  type SessionTranscriptWriter,
+  type SubagentSidechainTranscript
+} from "./transcript.ts"
+import {
+  createIsolatedWorktree,
+  finalizeIsolatedWorktree,
+  type IsolatedWorktreeFinalizeResult,
+  type IsolatedWorktreeHandle
+} from "./worktreeIsolation.ts"
+
+export { FORK_CHILD_LINEAGE_TAG, FORK_PLACEHOLDER_TOOL_RESULT }
 
 export const AGENT_TOOL_NAME = "agent" as const
 export const DEFAULT_SUBAGENT_MAX_TURNS = Number.POSITIVE_INFINITY
 export const MIN_SUBAGENT_MAX_TURNS = 1
 export const MAX_SUBAGENT_MAX_TURNS = Number.POSITIVE_INFINITY
+export const MAX_SUBAGENT_MEMORY_ENTRIES = 200
 const MAX_SUBAGENT_RESULT_CHARS = 12_000
+const MAX_CROSS_MODEL_RELAY_MSG_CHARS = 1_600
 
-export const SubagentType = Schema.Literals(["general", "explore", "plan"])
+export const SubagentType = Schema.Literals([
+  "general",
+  "explore",
+  "plan",
+  "fork",
+  "verify",
+  "past_chat"
+])
 export type SubagentType = typeof SubagentType.Type
+
+export const SubagentIsolation = Schema.Literals(["worktree"])
+export type SubagentIsolation = typeof SubagentIsolation.Type
+
+export type ForkContextMode = "same_model_cache_exact" | "cross_model_relay"
 
 export type SubagentStatus = "running" | "completed" | "failed" | "stopped"
 
@@ -88,6 +132,8 @@ export interface SubagentRecord {
   readonly prompt: string
   readonly model: string
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly forkMode?: ForkContextMode | undefined
   readonly startTime: number
   endTime?: number | undefined
   status: SubagentStatus
@@ -96,11 +142,30 @@ export interface SubagentRecord {
   tokenCount: number
   dismissed: boolean
   readonly entries: Array<SubagentTranscriptEntry>
+  droppedEntriesCount?: number | undefined
+  sidechainTranscriptPath?: string | undefined
+  sidechainMetaPath?: string | undefined
+  worktreePath?: string | undefined
+  worktreeRemoved?: boolean | undefined
   abortController: AbortController
   readonly session: SubagentSessionLike
   /** Resolved endpoint for asynchronous side-inference progress summaries. */
   readonly summaryEndpoint?: ChatEndpoint | undefined
   readonly summarySingleSlot?: boolean | undefined
+}
+
+export function appendBoundedSubagentEntry(
+  entries: Array<SubagentTranscriptEntry>,
+  entry: SubagentTranscriptEntry,
+  maxEntries: number = MAX_SUBAGENT_MEMORY_ENTRIES
+): number {
+  const cap = Math.max(1, Math.floor(maxEntries))
+  entries.push(entry)
+  if (entries.length <= cap) return 0
+  const overflow = entries.length - cap
+  const dropStart = entries[0]?.kind === "prompt" && cap > 1 ? 1 : 0
+  entries.splice(dropStart, overflow)
+  return overflow
 }
 
 export class SubagentRegistry {
@@ -218,7 +283,9 @@ const AgentToolArgsSchema = Schema.Struct({
   subagent_type: Schema.optionalKey(SubagentType),
   model: Schema.optionalKey(Schema.String),
   reasoning_effort: Schema.optionalKey(SubagentReasoningEffortArg),
-  max_turns: Schema.optionalKey(Schema.Number)
+  max_turns: Schema.optionalKey(Schema.Number),
+  isolation: Schema.optionalKey(SubagentIsolation),
+  fork_turns: Schema.optionalKey(Schema.Number)
 })
 export type AgentToolArgs = typeof AgentToolArgsSchema.Type
 
@@ -228,14 +295,32 @@ const AgentSummaryArgsJson = Schema.fromJsonString(
   Schema.Struct({
     description: Schema.optionalKey(Schema.String),
     subagent_type: Schema.optionalKey(Schema.String),
-    prompt: Schema.optionalKey(Schema.String)
+    prompt: Schema.optionalKey(Schema.String),
+    isolation: Schema.optionalKey(Schema.String)
   })
 )
+
+export interface PsionicParentForkSnapshot {
+  readonly provider: string
+  readonly model: string
+  readonly baseUrl: string
+  readonly systemPrompt: string
+  readonly messages: ReadonlyArray<ChatMessage>
+}
+
+export interface BuiltPsionicForkContext {
+  readonly mode: ForkContextMode
+  readonly systemPrompt?: string | undefined
+  readonly initialHistory: ReadonlyArray<ChatMessage>
+  readonly childPrompt: string
+}
 
 export interface SubagentRuntimeHooks {
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly onProgress?: ((detail: string) => void) | undefined
+  readonly onApprovalRequest?: ToolApprovalHandler | undefined
+  readonly parentForkSnapshot?: PsionicParentForkSnapshot | undefined
 }
 
 export interface SubagentSessionFactoryInput {
@@ -244,7 +329,12 @@ export interface SubagentSessionFactoryInput {
   readonly catalog: ReadonlyArray<AvailableModelOption>
   readonly mode: ExecutionMode
   readonly reasoningEffort: ReasoningEffortProfile
+  readonly permissionMode: AgentPermissionMode
   readonly tools: ReadonlyArray<WorkspaceTool>
+  readonly skills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
+  readonly initialHistory?: ReadonlyArray<ChatMessage> | undefined
+  readonly transcript?: SessionTranscriptWriter | undefined
+  readonly worktreeRoot?: string | undefined
   readonly cwd: string
   readonly maxToolRounds: number
   readonly depth: number
@@ -256,6 +346,7 @@ export interface SubagentSessionLike {
     options?: {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
+      readonly onApprovalRequest?: ToolApprovalHandler | undefined
     }
   ): Stream.Stream<ChatTurnEvent, { readonly message: string }>
 }
@@ -269,6 +360,12 @@ export interface SubagentToolDeps {
   readonly getParentReasoningEffort?: (() => ReasoningEffortProfile) | undefined
   readonly getDefaultSubagentEffort?: (() => ReasoningEffortProfile | undefined) | undefined
   readonly getBaseTools: () => ReadonlyArray<WorkspaceTool>
+  readonly getDynamicTools?: (() => ReadonlyArray<WorkspaceTool>) | undefined
+  readonly getSkills?: (() => ReadonlyArray<DiscoveredSkillEntry>) | undefined
+  readonly getPermissionMode?: (() => AgentPermissionMode) | undefined
+  readonly getParentTranscript?: (() => SessionTranscriptWriter | undefined) | undefined
+  readonly getParentForkSnapshot?: (() => PsionicParentForkSnapshot) | undefined
+  readonly getHomeDir?: (() => string | undefined) | undefined
   readonly getCwd: () => string
   readonly getDepth: () => number
   readonly getEvidenceBriefing?: (() => string | undefined) | undefined
@@ -286,12 +383,175 @@ export interface SubagentWorkspaceTool extends WorkspaceTool {
 
 export function selectSubagentTools(
   allTools: ReadonlyArray<WorkspaceTool>,
-  subagentType: SubagentType
+  subagentType: SubagentType,
+  dynamicTools: ReadonlyArray<WorkspaceTool> = []
 ): ReadonlyArray<WorkspaceTool> {
-  const withoutAgent = allTools.filter((tool) => tool.name !== AGENT_TOOL_NAME)
-  const filtered =
-    subagentType === "general" ? withoutAgent : withoutAgent.filter((tool) => tool.readOnly)
+  const seen = new Set<string>()
+  const combined: Array<WorkspaceTool> = []
+  for (const tool of [...allTools, ...dynamicTools]) {
+    if (tool.name === AGENT_TOOL_NAME || seen.has(tool.name)) continue
+    seen.add(tool.name)
+    combined.push(tool)
+  }
+
+  const filtered = Match.value(subagentType).pipe(
+    Match.when("general", () => combined),
+    Match.when("fork", () => combined),
+    Match.when("verify", () =>
+      combined.filter(
+        (tool) => tool.name !== "write" && tool.name !== "edit" && tool.name !== "patch"
+      )
+    ),
+    Match.when("explore", () => combined.filter((tool) => tool.readOnly)),
+    Match.when("plan", () => combined.filter((tool) => tool.readOnly)),
+    Match.when("past_chat", () => combined.filter((tool) => tool.readOnly)),
+    Match.exhaustive
+  )
+
   return assembleToolPool(filtered)
+}
+
+function cloneChatMessage(msg: ChatMessage): ChatMessage {
+  return {
+    ...msg,
+    ...(msg.toolCalls ? { toolCalls: msg.toolCalls.map((tc) => ({ ...tc })) } : {})
+  }
+}
+
+function shrinkRelayText(text: string, maxChars: number = MAX_CROSS_MODEL_RELAY_MSG_CHARS): string {
+  const trimmed = text.trim()
+  if (trimmed.length <= maxChars) return trimmed
+  const head = Math.floor(maxChars * 0.65)
+  const tail = Math.max(0, maxChars - head - 24)
+  return `${trimmed.slice(0, head)}\n…[truncated]…\n${trimmed.slice(trimmed.length - tail)}`
+}
+
+function summarizeChatMessageForCrossModelRelay(msg: ChatMessage): string | undefined {
+  // Strip foreign thought signatures & reasoning blobs completely when relaying across models.
+  const parts: Array<string> = []
+  if (msg.content.trim().length > 0) {
+    parts.push(shrinkRelayText(msg.content))
+  }
+  if (msg.toolCalls && msg.toolCalls.length > 0) {
+    for (const tc of msg.toolCalls) {
+      parts.push(`[tool-call ${tc.name}(${tc.arguments.slice(0, 200)})]`)
+    }
+  }
+  if (msg.role === "tool") {
+    const label = msg.toolName ?? "tool"
+    const body = shrinkRelayText(msg.content, 600)
+    return `<relayed role="tool" tool="${label}">\n${body}\n</relayed>`
+  }
+  const joined = parts.join("\n").trim()
+  if (joined.length === 0) return undefined
+  return `<relayed role="${msg.role}">\n${joined}\n</relayed>`
+}
+
+/**
+ * Constructs either a KV-cache-exact same-model fork or a sanitized cross-model relay
+ * for `subagent_type: "fork"`:
+ * - `same_model_cache_exact`: preserves the parent's byte-identical rendered `systemPrompt`,
+ *   clones parent conversation messages (with deterministic `FORK_PLACEHOLDER_TOOL_RESULT`
+ *   tool results for any trailing pending parent tool calls), and appends `FORK_CHILD_LINEAGE_TAG`
+ *   + `<fork_directive>` in the child's final user message.
+ * - `cross_model_relay`: strips all foreign thought signatures / reasoning blobs and relays
+ *   parent context inside `<parent_conversation>` with `FORK_CHILD_LINEAGE_TAG`.
+ */
+export function buildPsionicForkContext(options: {
+  readonly parentSnapshot: PsionicParentForkSnapshot
+  readonly childEndpoint: ChatEndpoint
+  readonly childDirectivePrompt: string
+  readonly forkTurns?: number | undefined
+  readonly worktreeNotice?: string | undefined
+}): BuiltPsionicForkContext {
+  const sameModel =
+    options.parentSnapshot.provider.trim().toLowerCase() ===
+      options.childEndpoint.provider.trim().toLowerCase() &&
+    options.parentSnapshot.model.trim().toLowerCase() ===
+      options.childEndpoint.model.trim().toLowerCase()
+
+  const rawMsgs = options.parentSnapshot.messages
+  const turnCap =
+    typeof options.forkTurns === "number" &&
+    Number.isFinite(options.forkTurns) &&
+    options.forkTurns > 0
+      ? Math.max(1, Math.floor(options.forkTurns))
+      : rawMsgs.length
+
+  let selectedMsgs: Array<ChatMessage>
+  if (rawMsgs.length <= turnCap + 1) {
+    selectedMsgs = rawMsgs.map(cloneChatMessage)
+  } else {
+    const tailStart = Math.max(1, rawMsgs.length - turnCap)
+    const first = rawMsgs[0]
+    selectedMsgs = [
+      ...(first ? [cloneChatMessage(first)] : []),
+      ...rawMsgs.slice(tailStart).map(cloneChatMessage)
+    ]
+  }
+
+  // Drop orphaned leading `role === "tool"` entries if slicing split an assistant/tool pair.
+  while (selectedMsgs.length > 1 && selectedMsgs[1]?.role === "tool") {
+    selectedMsgs.splice(1, 1)
+  }
+
+  if (sameModel) {
+    // Normalize trailing pending parent tool calls with deterministic placeholder tool results
+    // so every parallel fork sibling shares a 100% byte-identical prefix up to `<fork_directive>`.
+    const lastMsg = selectedMsgs[selectedMsgs.length - 1]
+    if (lastMsg && lastMsg.role === "assistant" && lastMsg.toolCalls && lastMsg.toolCalls.length > 0) {
+      for (const tc of lastMsg.toolCalls) {
+        selectedMsgs.push({
+          role: "tool",
+          toolCallId: tc.id,
+          toolName: tc.name,
+          content: FORK_PLACEHOLDER_TOOL_RESULT
+        })
+      }
+    }
+
+    const promptLines = [
+      "You are a subagent spawned by another session.",
+      FORK_CHILD_LINEAGE_TAG,
+      ...(options.worktreeNotice ? [options.worktreeNotice] : []),
+      "<fork_directive>",
+      options.childDirectivePrompt.trim(),
+      "</fork_directive>"
+    ]
+
+    return {
+      mode: "same_model_cache_exact",
+      systemPrompt: options.parentSnapshot.systemPrompt,
+      initialHistory: selectedMsgs,
+      childPrompt: promptLines.join("\n")
+    }
+  }
+
+  const relayedBlocks: Array<string> = []
+  for (const msg of selectedMsgs) {
+    const summarized = summarizeChatMessageForCrossModelRelay(msg)
+    if (summarized) {
+      relayedBlocks.push(summarized)
+    }
+  }
+
+  const relayLines = [
+    "You are a subagent spawned by another session.",
+    FORK_CHILD_LINEAGE_TAG,
+    ...(options.worktreeNotice ? [options.worktreeNotice] : []),
+    "<parent_conversation>",
+    ...relayedBlocks,
+    "</parent_conversation>",
+    "<fork_directive>",
+    options.childDirectivePrompt.trim(),
+    "</fork_directive>"
+  ]
+
+  return {
+    mode: "cross_model_relay",
+    initialHistory: [],
+    childPrompt: relayLines.join("\n")
+  }
 }
 
 export function buildSubagentSystemPrompt(options: {
@@ -303,6 +563,8 @@ export function buildSubagentSystemPrompt(options: {
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly tools: ReadonlyArray<WorkspaceTool>
   readonly evidenceBriefing?: string | undefined
+  readonly sessionsDir?: string | undefined
+  readonly worktreeNotice?: string | undefined
 }): string {
   const roleDirective = Match.value(options.subagentType).pipe(
     Match.when(
@@ -320,6 +582,21 @@ export function buildSubagentSystemPrompt(options: {
       () =>
         "You are a General-Purpose worker subagent spawned by Psionic Code. Execute the assigned task autonomously using your read/write/shell tools, verify your changes, and return a concise summary of exact files touched and checks run."
     ),
+    Match.when(
+      "verify",
+      () =>
+        `${buildVerifySubagentSystemPrompt({ cwd: options.cwd })}\n- Use \`bash\` for shell verification commands.`
+    ),
+    Match.when("past_chat", () =>
+      buildPastChatSubagentSystemPrompt({
+        projectsDir: options.sessionsDir ?? resolveSessionsDir()
+      })
+    ),
+    Match.when(
+      "fork",
+      () =>
+        "You are a Forked subagent spawned by Psionic Code with relayed parent context. Follow the `<fork_directive>` autonomously using your workspace tools and return a concise, verified report."
+    ),
     Match.exhaustive
   )
 
@@ -335,6 +612,9 @@ export function buildSubagentSystemPrompt(options: {
     `Provider: ${options.endpoint.provider} (mode: ${options.mode})`,
     `Reasoning effort: ${options.reasoningEffort ?? DEFAULT_REASONING_EFFORT}`
   ]
+  if (options.worktreeNotice && options.worktreeNotice.trim().length > 0) {
+    lines.push(options.worktreeNotice.trim())
+  }
   if (options.evidenceBriefing && options.evidenceBriefing.trim().length > 0) {
     lines.push(
       `<parent_evidence_briefing>\n${options.evidenceBriefing.trim().slice(0, 1_800)}\n</parent_evidence_briefing>`
@@ -440,13 +720,14 @@ export function formatSubagentSummary(raw: string): string {
   if (Option.isNone(decoded)) return ""
   const type = decoded.value.subagent_type?.trim()
   const desc = decoded.value.description?.trim() ?? decoded.value.prompt?.trim().slice(0, 48) ?? ""
+  const wtSuffix = decoded.value.isolation === "worktree" ? " [worktree]" : ""
   if (type && desc.length > 0) {
-    return `${type}: ${desc}`
+    return `${type}: ${desc}${wtSuffix}`
   }
   if (desc.length > 0) {
-    return desc
+    return `${desc}${wtSuffix}`
   }
-  return type ?? ""
+  return `${type ?? ""}${wtSuffix}`
 }
 
 function createChildAbortController(): AbortController {
@@ -471,7 +752,15 @@ function streamIntoSubagentRecord(
     record.abortController = childAbort
     record.status = "running"
     record.endTime = undefined
-    record.entries.push({ kind: "prompt", text: prompt })
+
+    const pushEntry = (entry: SubagentTranscriptEntry): void => {
+      const dropped = appendBoundedSubagentEntry(record.entries, entry)
+      if (dropped > 0) {
+        record.droppedEntriesCount = (record.droppedEntriesCount ?? 0) + dropped
+      }
+    }
+
+    pushEntry({ kind: "prompt", text: prompt })
 
     const onParentAbort = (): void => {
       childAbort.abort()
@@ -556,7 +845,8 @@ function streamIntoSubagentRecord(
     const outcome = yield* record.session
       .streamTurn(prompt, {
         signal: childAbort.signal,
-        fetchImpl: hooks.fetchImpl
+        fetchImpl: hooks.fetchImpl,
+        onApprovalRequest: hooks.onApprovalRequest
       })
       .pipe(
         Stream.runForEach((event) =>
@@ -570,7 +860,7 @@ function streamIntoSubagentRecord(
                     startedAt: Date.now(),
                     finalized: false
                   }
-                  record.entries.push(activeThinking)
+                  pushEntry(activeThinking)
                   emitProgress(`${toolPrefix()}Thinking…`, "Thinking…")
                 }
                 activeThinking.text += text
@@ -581,7 +871,7 @@ function streamIntoSubagentRecord(
                 if (!activeReply) {
                   finalizeThinking()
                   activeReply = { kind: "reply", text: "", streaming: true }
-                  record.entries.push(activeReply)
+                  pushEntry(activeReply)
                   emitProgress(`${toolPrefix()}Streaming…`, "Drafting response")
                 }
                 activeReply.text += text
@@ -610,7 +900,7 @@ function streamIntoSubagentRecord(
                   preview: "Running…"
                 }
                 toolEntries.set(id, entry)
-                record.entries.push(entry)
+                pushEntry(entry)
                 const label = summary.length > 0 ? `${name}(${summary})` : `${name}()`
                 const instant = formatInstantToolActivity(name, summary)
                 if (!hasAiSummary) {
@@ -642,7 +932,7 @@ function streamIntoSubagentRecord(
                   existing.preview = preview
                   existing.durationMs = durationMs
                 } else {
-                  record.entries.push({
+                  pushEntry({
                     kind: "tool",
                     id,
                     name,
@@ -657,7 +947,7 @@ function streamIntoSubagentRecord(
               },
               Done: ({ text, reasoning, usage }) => {
                 if (reasoning.length > 0 && !activeThinking && turnTools === 0) {
-                  record.entries.push({
+                  pushEntry({
                     kind: "thinking",
                     text: reasoning.trim(),
                     startedAt: Date.now(),
@@ -672,7 +962,7 @@ function streamIntoSubagentRecord(
                   activeReply.text = finalText
                   activeReply.streaming = false
                 } else {
-                  record.entries.push({
+                  pushEntry({
                     kind: "reply",
                     text: finalText.length > 0 ? finalText : "(empty response)",
                     streaming: false
@@ -710,7 +1000,7 @@ function streamIntoSubagentRecord(
       } else {
         record.status = "failed"
         record.progressSummary = outcome.error
-        record.entries.push({ kind: "error", text: outcome.error })
+        pushEntry({ kind: "error", text: outcome.error })
       }
       notify(true)
       return {
@@ -771,7 +1061,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           ok: false,
           preview: "invalid arguments",
           content:
-            "Invalid `agent` tool arguments. Required: `description` (non-empty string) and `prompt` (non-empty string). Optional: `subagent_type` ('explore' | 'plan' | 'general'), `model` (string), `max_turns` (optional positive number; omit for unlimited)."
+            "Invalid `agent` tool arguments. Required: `description` (non-empty string) and `prompt` (non-empty string). Optional: `subagent_type` ('explore' | 'plan' | 'general' | 'fork' | 'verify' | 'past_chat'), `model` (string), `max_turns` (optional positive number; omit for unlimited), `isolation` ('worktree')."
         }
       }
 
@@ -779,6 +1069,23 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       const subagentType: SubagentType = args.subagent_type ?? "general"
       const maxTurns = clampMaxTurns(args.max_turns)
       const parentEndpoint = deps.getEndpoint()
+
+      const parentForkSnapshot: PsionicParentForkSnapshot | undefined =
+        hooks.parentForkSnapshot ?? deps.getParentForkSnapshot?.()
+
+      // Prevent fork recursion via `FORK_CHILD_LINEAGE_TAG` even across resumed sessions.
+      if (
+        subagentType === "fork" &&
+        parentForkSnapshot &&
+        isForkChildSession(parentForkSnapshot.messages)
+      ) {
+        return {
+          ok: false,
+          preview: "fork recursion blocked",
+          content: `Subagent fork recursion blocked: current session already carries ${FORK_CHILD_LINEAGE_TAG}. Complete the task directly without spawning another forked subagent.`
+        }
+      }
+
       const resolvedEndpoint = resolveSubagentEndpoint(
         args.model,
         parentEndpoint,
@@ -799,24 +1106,129 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
 
       subagentSequence += 1
       const subagentId = `subagent-${subagentSequence}`
-      const cwd = deps.getCwd()
+      const parentCwd = deps.getCwd()
       const mode = deps.getMode()
+      const parentPermissionMode = deps.getPermissionMode?.() ?? "auto"
+      const childPermissionMode = enforcePermissionFloor(parentPermissionMode)
       const effectiveEffort = resolveSubagentReasoningEffort(
         args.reasoning_effort,
         deps.getParentReasoningEffort?.() ?? DEFAULT_REASONING_EFFORT,
         deps.getDefaultSubagentEffort?.()
       )
-      const childTools = selectSubagentTools(deps.getBaseTools(), subagentType)
-      const systemPrompt = buildSubagentSystemPrompt({
-        subagentType,
-        description: args.description,
-        cwd,
-        endpoint: resolvedEndpoint.endpoint,
-        mode,
-        reasoningEffort: effectiveEffort,
-        tools: childTools,
-        evidenceBriefing: deps.getEvidenceBriefing?.()
-      })
+
+      // Opt-in isolated Git worktree setup (`isolation: "worktree"`).
+      let worktreeHandle: IsolatedWorktreeHandle | undefined
+      let worktreeGateNote: string | undefined
+      if (args.isolation === "worktree") {
+        const created = createIsolatedWorktree({
+          parentCwd,
+          subagentId
+        })
+        if (!created.ok) {
+          return {
+            ok: false,
+            preview: "worktree unavailable",
+            content: created.error
+          }
+        }
+        worktreeHandle = created.worktree
+        if (worktreeHandle.setupScriptGate.decision === "ask_approval") {
+          // Never execute an unapproved `.coder/worktree.json` setup script automatically.
+          if (hooks.onApprovalRequest && worktreeHandle.setupScriptCommand) {
+            const decision = yield* Effect.promise(() =>
+              hooks.onApprovalRequest!({
+                toolName: "worktree_setup",
+                summary: `Approve .coder/worktree.json setup script (${worktreeHandle!.setupScriptGate.scriptSha256?.slice(0, 12) ?? "unverified"})`,
+                rawArgs: JSON.stringify({
+                  repoRoot: worktreeHandle!.repoRoot,
+                  scriptCommand: worktreeHandle!.setupScriptCommand,
+                  scriptSha256: worktreeHandle!.setupScriptGate.scriptSha256
+                })
+              })
+            )
+            if (decision === "deny") {
+              worktreeGateNote =
+                "Repository .coder/worktree.json setup script was denied by user and skipped."
+            }
+          } else {
+            worktreeGateNote =
+              "Repository .coder/worktree.json setup script requires approval and was not auto-executed."
+          }
+        }
+      }
+
+      const effectiveCwd = worktreeHandle?.childCwd ?? parentCwd
+      const dynamicTools = deps.getDynamicTools?.() ?? []
+      let childTools = selectSubagentTools(deps.getBaseTools(), subagentType, dynamicTools)
+      if (childPermissionMode === "plan") {
+        childTools = assembleToolPool(childTools.filter((tool) => tool.readOnly))
+      }
+
+      const inheritedSkills = deps.getSkills?.()
+      const sessionsDir = resolveSessionsDir(deps.getHomeDir?.())
+
+      let systemPrompt: string
+      let initialHistory: ReadonlyArray<ChatMessage> | undefined
+      let childPrompt = args.prompt
+      let forkMode: ForkContextMode | undefined
+
+      if (subagentType === "fork" && parentForkSnapshot) {
+        const builtFork = buildPsionicForkContext({
+          parentSnapshot: parentForkSnapshot,
+          childEndpoint: resolvedEndpoint.endpoint,
+          childDirectivePrompt: args.prompt,
+          forkTurns: args.fork_turns,
+          worktreeNotice: worktreeHandle?.worktreeNotice
+        })
+        forkMode = builtFork.mode
+        initialHistory = builtFork.initialHistory
+        childPrompt = builtFork.childPrompt
+        systemPrompt =
+          builtFork.mode === "same_model_cache_exact" && builtFork.systemPrompt !== undefined
+            ? builtFork.systemPrompt
+            : buildSubagentSystemPrompt({
+                subagentType,
+                description: args.description,
+                cwd: effectiveCwd,
+                endpoint: resolvedEndpoint.endpoint,
+                mode,
+                reasoningEffort: effectiveEffort,
+                tools: childTools,
+                evidenceBriefing: deps.getEvidenceBriefing?.(),
+                sessionsDir,
+                worktreeNotice: worktreeHandle?.worktreeNotice
+              })
+      } else {
+        systemPrompt = buildSubagentSystemPrompt({
+          subagentType,
+          description: args.description,
+          cwd: effectiveCwd,
+          endpoint: resolvedEndpoint.endpoint,
+          mode,
+          reasoningEffort: effectiveEffort,
+          tools: childTools,
+          evidenceBriefing: deps.getEvidenceBriefing?.(),
+          sessionsDir,
+          worktreeNotice: worktreeHandle?.worktreeNotice
+        })
+      }
+
+      const parentTranscript = deps.getParentTranscript?.()
+      const sidechain: SubagentSidechainTranscript | undefined = parentTranscript
+        ? createSubagentSidechainTranscript({
+            parentTranscriptFilePath: parentTranscript.filePath,
+            parentSessionId: parentTranscript.sessionId,
+            subagentId,
+            subagentType,
+            description: args.description,
+            cwd: effectiveCwd,
+            endpoint: resolvedEndpoint.endpoint,
+            reasoningEffort: effectiveEffort,
+            permissionMode: childPermissionMode,
+            forkMode,
+            worktreePath: worktreeHandle?.worktreePath
+          })
+        : undefined
 
       const childSession = deps.createChildSession({
         endpoint: resolvedEndpoint.endpoint,
@@ -824,8 +1236,13 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         catalog: deps.getCatalog(),
         mode,
         reasoningEffort: effectiveEffort,
+        permissionMode: childPermissionMode,
         tools: childTools,
-        cwd,
+        skills: inheritedSkills,
+        initialHistory,
+        transcript: sidechain?.writer,
+        worktreeRoot: worktreeHandle?.worktreePath,
+        cwd: effectiveCwd,
         maxToolRounds: maxTurns,
         depth: deps.getDepth() + 1
       })
@@ -848,6 +1265,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             prompt: args.prompt,
             model: resolvedEndpoint.endpoint.model,
             reasoningEffort: effectiveEffort,
+            permissionMode: childPermissionMode,
+            forkMode,
+            sidechainTranscriptPath: sidechain?.jsonlPath,
+            sidechainMetaPath: sidechain?.metaPath,
+            worktreePath: worktreeHandle?.worktreePath,
             startTime: startedAt,
             status: "running",
             progressSummary: args.description,
@@ -864,6 +1286,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             prompt: args.prompt,
             model: resolvedEndpoint.endpoint.model,
             reasoningEffort: effectiveEffort,
+            permissionMode: childPermissionMode,
+            forkMode,
+            sidechainTranscriptPath: sidechain?.jsonlPath,
+            sidechainMetaPath: sidechain?.metaPath,
+            worktreePath: worktreeHandle?.worktreePath,
             startTime: startedAt,
             status: "running",
             progressSummary: args.description,
@@ -877,13 +1304,33 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             summarySingleSlot: selectedSummary.singleSlotLocal
           }
 
-      const runResult = yield* streamIntoSubagentRecord(record, args.prompt, deps.registry, hooks)
+      const runResult = yield* streamIntoSubagentRecord(record, childPrompt, deps.registry, hooks)
       const durationMs = Date.now() - startedAt
+
+      let worktreeSummary: IsolatedWorktreeFinalizeResult | undefined
+      if (worktreeHandle) {
+        worktreeSummary = finalizeIsolatedWorktree(worktreeHandle)
+        record.worktreeRemoved = worktreeSummary.removed
+        if (worktreeSummary.removed) {
+          record.worktreePath = undefined
+        }
+      }
+
+      sidechain?.writeMeta({
+        status: record.status,
+        endedAt: new Date(record.endTime ?? Date.now()).toISOString(),
+        durationMs,
+        toolCount: runResult.turnTools,
+        tokenCount: runResult.turnTokens,
+        worktreePath: worktreeSummary?.removed ? undefined : worktreeHandle?.worktreePath,
+        worktreeRemoved: worktreeSummary?.removed,
+        ...(runResult.error ? { error: runResult.error } : {})
+      })
 
       if (!runResult.ok) {
         return {
           ok: false,
-          mutated: runResult.mutated,
+          mutated: worktreeHandle ? false : runResult.mutated,
           preview: `${record.status === "stopped" ? "stopped" : "failed"} after ${formatToolCount(runResult.turnTools)}`,
           content: `Subagent ${subagentId} (${subagentType}: ${args.description}) ${record.status}: ${runResult.error ?? "interrupted"}`
         }
@@ -898,18 +1345,43 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         boundedReport = "(subagent returned an empty response)"
       }
 
+      const extraBlocks: Array<string> = []
+      if (worktreeSummary) {
+        if (worktreeSummary.changed) {
+          extraBlocks.push(
+            [
+              `<worktree_changes path="${worktreeSummary.worktreePath}" branch="${worktreeSummary.branchLabel}" head="${worktreeSummary.headSha}">`,
+              worktreeSummary.diffSummary,
+              "</worktree_changes>"
+            ].join("\n")
+          )
+        } else {
+          extraBlocks.push(
+            `<worktree_cleanup removed="${worktreeSummary.removed}" reason="no_changes"/>`
+          )
+        }
+      }
+      if (worktreeGateNote) {
+        extraBlocks.push(`<worktree_setup_gate>${worktreeGateNote}</worktree_setup_gate>`)
+      }
+
       const tokenPart =
         runResult.turnTokens > 0 ? ` · ${runResult.turnTokens.toLocaleString("en-US")} tok` : ""
-      const preview = `${formatToolCount(runResult.turnTools)}${tokenPart}`
+      const wtPart = worktreeSummary?.changed ? " · worktree" : ""
+      const preview = `${formatToolCount(runResult.turnTools)}${tokenPart}${wtPart}`
+      const worktreeAttr =
+        worktreeSummary?.changed ? ` worktree_path="${worktreeSummary.worktreePath}"` : ""
+      const forkAttr = forkMode ? ` fork_mode="${forkMode}"` : ""
       const content = [
-        `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}" model="${resolvedEndpoint.endpoint.model}" reasoning_effort="${effectiveEffort}" tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
+        `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}" model="${resolvedEndpoint.endpoint.model}" reasoning_effort="${effectiveEffort}" permission_mode="${childPermissionMode}"${forkAttr}${worktreeAttr} tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
         boundedReport,
+        ...extraBlocks,
         "</subagent_result>"
       ].join("\n")
 
       return {
         ok: true,
-        mutated: runResult.mutated,
+        mutated: worktreeHandle ? false : runResult.mutated,
         preview,
         content
       }
@@ -918,7 +1390,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
   return {
     name: AGENT_TOOL_NAME,
     description:
-      "Delegate a focused subtask to an isolated Psionic Code subagent with its own context window and workspace tools. Use `subagent_type: 'explore'` (read-only) for codebase search/analysis, `'plan'` (read-only) for architecture plans, or `'general'` (read/write/shell) for implementation. Multiple `agent` calls in one turn run in parallel.",
+      "Delegate a focused subtask to an isolated Psionic Code subagent with its own context window and workspace tools. Use `subagent_type: 'explore'` (read-only) for codebase search/analysis, `'plan'` (read-only) for architecture plans, `'general'` (read/write/shell) for implementation, `'fork'` (cache-exact context fork inheriting parent prompt & history), `'verify'` (independent read+shell verifier, no edits), or `'past_chat'` (read-only transcript archaeologist). Pass `isolation: 'worktree'` to execute inside a temporary Git worktree (auto-removed if unchanged). Multiple `agent` calls in one turn run in parallel.",
     origin: "builtin",
     parameters: {
       type: "object",
@@ -935,8 +1407,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         subagent_type: {
           type: "string",
           description:
-            "Specialized subagent profile: 'explore' (read-only research), 'plan' (read-only architecture), or 'general' (full read/write/shell worker). Defaults to 'general'.",
-          enum: ["general", "explore", "plan"]
+            "Specialized subagent profile: 'explore' (read-only research), 'plan' (read-only architecture), 'general' (full read/write/shell worker), 'fork' (cache-exact parent context fork), 'verify' (independent read+shell verification), or 'past_chat' (read-only transcript search). Defaults to 'general'.",
+          enum: ["general", "explore", "plan", "fork", "verify", "past_chat"]
         },
         model: {
           type: "string",
@@ -953,6 +1425,17 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           type: "number",
           description:
             "Optional maximum tool rounds for the subagent. Omit for unlimited rounds (recommended so the subagent finishes its full task)."
+        },
+        isolation: {
+          type: "string",
+          description:
+            "Optional isolation mode: 'worktree' runs the subagent in a temporary detached Git worktree (kept with diff summary if modified, auto-removed if clean).",
+          enum: ["worktree"]
+        },
+        fork_turns: {
+          type: "number",
+          description:
+            "Optional max trailing parent messages to include when `subagent_type` is `'fork'`."
         }
       },
       required: ["description", "prompt"]

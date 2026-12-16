@@ -36,6 +36,27 @@ export function formatPermissionModeLabel(mode: AgentPermissionMode): string {
   )
 }
 
+export function permissionModeRank(mode: AgentPermissionMode): number {
+  return Match.value(mode).pipe(
+    Match.when("auto", () => 0),
+    Match.when("ask", () => 1),
+    Match.when("plan", () => 2),
+    Match.exhaustive
+  )
+}
+
+/**
+ * Enforces a strict security floor: a child session can only be equal to or MORE restrictive
+ * than its parent (`plan` > `ask` > `auto`), never silently escalating toward `auto`.
+ */
+export function enforcePermissionFloor(
+  floor: AgentPermissionMode,
+  requested?: AgentPermissionMode
+): AgentPermissionMode {
+  if (requested === undefined) return floor
+  return permissionModeRank(requested) >= permissionModeRank(floor) ? requested : floor
+}
+
 export function isMutatingToolName(name: string, readOnly: boolean): boolean {
   if (readOnly) return false
   return name === "write" || name === "edit" || name === "bash" || name.startsWith("mcp__")
