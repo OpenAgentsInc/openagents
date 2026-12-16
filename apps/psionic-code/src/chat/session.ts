@@ -1465,6 +1465,8 @@ export class ChatSession {
   private totalCachedInputTokens = 0
   private readonly contextWindowTokensOverride: number | undefined
   private learnedContextWindowTokens: number | undefined
+  private lastObservedContextTokens: number | undefined = undefined
+  private lastObservedContextChars = 0
   private consecutiveCompactionFailures = 0
   private rapidCompactionCount = 0
   private lastCompactedAtTurn = -10
@@ -4595,8 +4597,12 @@ export class ChatSession {
     this.sessionStartedAt = new Date().toISOString()
     this.activeTurnMessages = undefined
     this.activeTurnUsageReader = undefined
+    this.lastObservedContextTokens = undefined
+    this.lastObservedContextChars = 0
     this.lastIncompleteTurnMessages = undefined
     this.lastIncompleteTurnUsage = undefined
+    this.lastObservedContextTokens = undefined
+    this.lastObservedContextChars = 0
     this.lastAbortedTurnCommit = undefined
     this.lastMicroCompactResult = undefined
     this.lastTurnAttachments = undefined
@@ -5034,6 +5040,8 @@ export class ChatSession {
           )
         }
         this.turns = result.targetTurnsCount ?? Math.max(0, this.turns - result.rewoundTurns)
+        this.lastObservedContextTokens = undefined
+        this.lastObservedContextChars = 0
         this.workspaceContext.clearSession(this.workspaceSessionId)
         this.lspBridge.clearDiagnosticCache()
       } else {
@@ -5055,8 +5063,32 @@ export class ChatSession {
     return this.contentReplacementState
   }
 
+  private estimateStaticContextOverheadTokens(): number {
+    const sysTokens = Math.ceil(this.getSystemPrompt().length / 4)
+    const toolCount = this.getVisibleTools().length + this.dynamicTools.length
+    return sysTokens + toolCount * 140
+  }
+
   getEstimatedContextTokens(): number {
-    return estimateHistoryTokens(this.history)
+    if (this.activeTurnMessages && this.activeTurnMessages.length > 0) {
+      const toolCount = this.getVisibleTools().length + this.dynamicTools.length
+      const estimated = estimateHistoryTokens(this.activeTurnMessages) + toolCount * 140
+      if (this.lastObservedContextTokens !== undefined) {
+        const currentChars = estimateHistoryChars(this.activeTurnMessages)
+        const deltaTokens = Math.ceil(Math.max(0, currentChars - this.lastObservedContextChars) / 4)
+        return Math.max(estimated, this.lastObservedContextTokens + deltaTokens)
+      }
+      return estimated
+    }
+    const baseOverhead = this.estimateStaticContextOverheadTokens()
+    if (this.history.length === 0) {
+      return baseOverhead
+    }
+    const estimated = baseOverhead + estimateHistoryTokens(this.history)
+    if (this.lastObservedContextTokens !== undefined) {
+      return Math.max(estimated, this.lastObservedContextTokens)
+    }
+    return estimated
   }
 
   getSessionId(): SessionId {
@@ -5068,6 +5100,8 @@ export class ChatSession {
     this.sessionStartedAt = loaded.summary.startedAt || new Date().toISOString()
     this.lastIncompleteTurnMessages = undefined
     this.lastIncompleteTurnUsage = undefined
+    this.lastObservedContextTokens = undefined
+    this.lastObservedContextChars = 0
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.turns = loaded.summary.turns
     this.totalInputTokens = loaded.totalInputTokens
@@ -5151,6 +5185,8 @@ export class ChatSession {
     const restored = this.buildPostCompactionMessages(trigger, result.compactedMessages)
     const nextHistory: Array<ChatMessage> = [...result.compactedMessages, ...restored]
     this.history = nextHistory
+    this.lastObservedContextTokens = undefined
+    this.lastObservedContextChars = 0
     this.microCompactState.clear()
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.transcript?.recordCompaction?.({
@@ -5693,6 +5729,8 @@ export class ChatSession {
         historyForTurn = mcResult.messages
         if (mcResult.mutatedPrefix) {
           this.history = [...mcResult.messages]
+          this.lastObservedContextTokens = undefined
+          this.lastObservedContextChars = 0
         }
       }
     }
@@ -5719,6 +5757,8 @@ export class ChatSession {
     let totalOutput = 0
     this.lastIncompleteTurnMessages = undefined
     this.lastIncompleteTurnUsage = undefined
+    this.lastObservedContextTokens = undefined
+    this.lastObservedContextChars = 0
     this.activeTurnMessages = turnMessages
     this.activeTurnUsageReader = () => ({
       inputTokens: totalInput,
@@ -5899,6 +5939,8 @@ export class ChatSession {
           newHistoryEntries.length = 0
           lastReportedPromptTokens = undefined
           charsAtLastUsageReport = 0
+          sessionSelf.lastObservedContextTokens = undefined
+          sessionSelf.lastObservedContextChars = 0
           executedCalls.clear()
           zeroMatchQueries.clear()
           exhaustiveUnfilteredGreps.clear()
@@ -6026,6 +6068,8 @@ export class ChatSession {
         newHistoryEntries.length = 0
         lastReportedPromptTokens = undefined
         charsAtLastUsageReport = 0
+        sessionSelf.lastObservedContextTokens = undefined
+        sessionSelf.lastObservedContextChars = 0
         executedCalls.clear()
         zeroMatchQueries.clear()
         exhaustiveUnfilteredGreps.clear()
@@ -6112,6 +6156,8 @@ export class ChatSession {
         exhaustiveUnfilteredGreps.clear()
         lastReportedPromptTokens = undefined
         charsAtLastUsageReport = 0
+        sessionSelf.lastObservedContextTokens = undefined
+        sessionSelf.lastObservedContextChars = 0
         lastMidTurnCompactRound = round
         midTurnCompactsThisTurn += 1
         sessionSelf.consecutiveCompactionFailures = 0
@@ -6250,6 +6296,8 @@ export class ChatSession {
           turnMessages.length = 0
           turnMessages.push(systemMsg, ...specOutcome.messages)
           this.history = [...specOutcome.messages]
+          this.lastObservedContextTokens = undefined
+          this.lastObservedContextChars = 0
           newHistoryEntries.length = 0
           this.consecutiveCompactionFailures = 0
           if (this.turns - this.lastCompactedAtTurn <= 1) {
@@ -7908,6 +7956,9 @@ export class ChatSession {
           if (done.usage.inputTokens > 0) {
             lastReportedPromptTokens = done.usage.inputTokens
             charsAtLastUsageReport = estimateHistoryChars(turnMessages)
+            this.lastObservedContextTokens =
+              done.usage.inputTokens + Math.max(0, done.usage.outputTokens)
+            this.lastObservedContextChars = charsAtLastUsageReport
           }
           if (done.usage.cachedInputTokens !== undefined) {
             sawCachedInput = true

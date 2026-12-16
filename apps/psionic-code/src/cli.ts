@@ -3387,5 +3387,17 @@ const isDirectExecution =
 if (isDirectExecution) {
   void main(process.argv.slice(2)).then((code) => {
     process.exitCode = code
+    const exitNow = (): void => {
+      process.exit(code)
+    }
+    if (process.stdout.writableLength > 0 || process.stderr.writableLength > 0) {
+      const timer = setTimeout(exitNow, 250)
+      timer.unref?.()
+      process.stdout.write("", () => {
+        process.stderr.write("", exitNow)
+      })
+    } else {
+      exitNow()
+    }
   })
 }

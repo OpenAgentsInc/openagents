@@ -480,6 +480,7 @@ export interface PsionicAcpServerOptions {
   readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly permissionRequestTimeoutMs?: number | undefined
+  readonly onTransportClosed?: (() => void) | undefined
   readonly createSession?:
     | ((input: {
         readonly cwd: string
@@ -511,9 +512,60 @@ export const createPsionicAcpServer = (
   options: PsionicAcpServerOptions = {}
 ): Effect.Effect<PsionicAcpServer, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const rpc = yield* makeAcpRpcConnection(transport, {
-      defaultTimeoutMs: options.permissionRequestTimeoutMs ?? DEFAULT_PERMISSION_REQUEST_TIMEOUT_MS
+    let incomingRequestCount = 0
+    let respondedRequestCount = 0
+    let transportClosed = false
+    let drainedNotified = false
+    const notifyIfDrained = (): void => {
+      if (transportClosed && respondedRequestCount >= incomingRequestCount && !drainedNotified) {
+        drainedNotified = true
+        options.onTransportClosed?.()
+      }
+    }
+
+    const trackedTransport: AcpTransport = {
+      ...transport,
+      incoming: transport.incoming.pipe(
+        Stream.tap((msg) =>
+          Effect.sync(() => {
+            const rec = msg as unknown as Record<string, unknown>
+            if (typeof rec["method"] === "string" && rec["id"] !== undefined && rec["id"] !== null) {
+              incomingRequestCount += 1
+            }
+          })
+        )
+      ),
+      send: (msg) =>
+        transport.send(msg).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              const rec = msg as unknown as Record<string, unknown>
+              if (
+                rec["id"] !== undefined &&
+                rec["id"] !== null &&
+                ("result" in rec || "error" in rec)
+              ) {
+                respondedRequestCount += 1
+                notifyIfDrained()
+              }
+            })
+          )
+        )
+    }
+
+    const rpc = yield* makeAcpRpcConnection(trackedTransport, {
+      defaultTimeoutMs: options.permissionRequestTimeoutMs ?? DEFAULT_PERMISSION_REQUEST_TIMEOUT_MS,
+      onTransportClosed: () =>
+        Effect.sync(() => {
+          transportClosed = true
+          notifyIfDrained()
+        })
     })
+
+    const registerTrackedHandler = (
+      method: string,
+      handler: (params: unknown) => Effect.Effect<unknown, AcpError>
+    ) => rpc.registerRequestHandler(method, handler)
     const sessions = new Map<string, ManagedAcpSession>()
     let permSeq = 0
 
@@ -542,7 +594,7 @@ export const createPsionicAcpServer = (
     }
 
     // 1. initialize
-    yield* rpc.registerRequestHandler(AGENT_METHODS.initialize, (rawParams) =>
+    yield* registerTrackedHandler(AGENT_METHODS.initialize, (rawParams) =>
       Effect.gen(function* () {
         const params = asRecord(rawParams) ?? {}
         const requested =
@@ -584,7 +636,7 @@ export const createPsionicAcpServer = (
     )
 
     // 2. session/new
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_new, (rawParams) =>
+    yield* registerTrackedHandler(AGENT_METHODS.session_new, (rawParams) =>
       Effect.gen(function* () {
         const params = asRecord(rawParams) ?? {}
         const cwd =
@@ -720,7 +772,7 @@ export const createPsionicAcpServer = (
     )
 
     // 3. session/list
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_list, (rawParams) =>
+    yield* registerTrackedHandler(AGENT_METHODS.session_list, (rawParams) =>
       Effect.sync(() => {
         const params = asRecord(rawParams) ?? {}
         const filterCwd = typeof params["cwd"] === "string" ? params["cwd"] : undefined
@@ -755,11 +807,11 @@ export const createPsionicAcpServer = (
         return {}
       })
 
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_close, handleCloseOrDelete)
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_delete, handleCloseOrDelete)
+    yield* registerTrackedHandler(AGENT_METHODS.session_close, handleCloseOrDelete)
+    yield* registerTrackedHandler(AGENT_METHODS.session_delete, handleCloseOrDelete)
 
     // 5. session/set_title
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_set_title, (rawParams) =>
+    yield* registerTrackedHandler(AGENT_METHODS.session_set_title, (rawParams) =>
       Effect.gen(function* () {
         const params = asRecord(rawParams) ?? {}
         const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : ""
@@ -785,7 +837,7 @@ export const createPsionicAcpServer = (
     )
 
     // 6. session/set_mode
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_set_mode, (rawParams) =>
+    yield* registerTrackedHandler(AGENT_METHODS.session_set_mode, (rawParams) =>
       Effect.gen(function* () {
         const params = asRecord(rawParams) ?? {}
         const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : ""
@@ -828,7 +880,7 @@ export const createPsionicAcpServer = (
     )
 
     // 7. session/set_config_option
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_set_config_option, (rawParams) =>
+    yield* registerTrackedHandler(AGENT_METHODS.session_set_config_option, (rawParams) =>
       Effect.gen(function* () {
         const params = asRecord(rawParams) ?? {}
         const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : ""
@@ -910,7 +962,7 @@ export const createPsionicAcpServer = (
     })
     yield* Effect.addFinalizer(() => Effect.sync(detachCancelListener))
 
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_cancel, (rawParams) =>
+    yield* registerTrackedHandler(AGENT_METHODS.session_cancel, (rawParams) =>
       Effect.sync(() => {
         triggerCancel(rawParams)
         return {}
@@ -918,7 +970,7 @@ export const createPsionicAcpServer = (
     )
 
     // 9. session/prompt (streaming updates + bidirectional session/request_permission + mid-turn cancel)
-    yield* rpc.registerRequestHandler(AGENT_METHODS.session_prompt, (rawParams) =>
+    yield* registerTrackedHandler(AGENT_METHODS.session_prompt, (rawParams) =>
       Effect.gen(function* () {
         const params = asRecord(rawParams) ?? {}
         const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : ""
@@ -1162,12 +1214,14 @@ export async function runAcpServer(options: RunAcpServerOptions = {}): Promise<n
           const transport = yield* makeNodeStdioServerAcpTransport({
             input: options.input,
             output: options.output,
-            writeLine: stdoutGuard ? stdoutGuard.writeProtocol : undefined,
-            onInputClosed: () => {
+            writeLine: stdoutGuard ? stdoutGuard.writeProtocol : undefined
+          })
+          const server = yield* createPsionicAcpServer(transport, {
+            ...options,
+            onTransportClosed: () => {
               Deferred.doneUnsafe(doneDeferred, Exit.succeed(0))
             }
           })
-          const server = yield* createPsionicAcpServer(transport, options)
 
           const onSignal = (): void => {
             Deferred.doneUnsafe(doneDeferred, Exit.succeed(0))

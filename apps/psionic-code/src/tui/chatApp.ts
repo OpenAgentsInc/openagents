@@ -1148,6 +1148,7 @@ export function buildHudFooterSnapshot(options: {
   readonly mcpConnectedCount?: number | undefined
   readonly mcpFailedCount?: number | undefined
   readonly estimatedContextTokens?: number | undefined
+  readonly contextWindowTokens?: number | undefined
   readonly reasoningEffort?: string | undefined
   readonly persistentMode?: boolean | undefined
   readonly goalBadge?: string | undefined
@@ -1162,7 +1163,13 @@ export function buildHudFooterSnapshot(options: {
   readonly theme: PsionicThemeTokens
 }): HudFooterSnapshot {
   const contextWindow =
-    options.endpoint !== undefined ? resolveModelContextWindowTokens(options.endpoint) : undefined
+    options.contextWindowTokens !== undefined &&
+    Number.isFinite(options.contextWindowTokens) &&
+    options.contextWindowTokens > 0
+      ? options.contextWindowTokens
+      : options.endpoint !== undefined
+        ? resolveModelContextWindowTokens(options.endpoint)
+        : undefined
   const contextMeter =
     contextWindow !== undefined && options.estimatedContextTokens !== undefined
       ? formatContextWindowMeter({
@@ -4602,6 +4609,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       mcpConnectedCount,
       mcpFailedCount,
       estimatedContextTokens: session?.getEstimatedContextTokens(),
+      contextWindowTokens: session?.getEffectiveContextWindowTokens(),
       reasoningEffort: session?.getReasoningEffort() ?? activeEffort,
       persistentMode: session?.isPersistentMode(),
       goalBadge: formatGoalFooterBadge(session?.getGoalStore().getGoal()),
@@ -5552,6 +5560,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     await shutdownRenderer(renderer)
     stderrInterceptor.dispose()
     restoreTerminalSync()
+    if (process.stdin.isTTY && typeof process.stdin.setRawMode === "function") {
+      try {
+        process.stdin.setRawMode(false)
+      } catch {
+        // Ignore terminal mode reset errors on shutdown
+      }
+    }
+    try {
+      process.stdin.pause()
+      process.stdin.unref?.()
+    } catch {
+      // Ignore stdin cleanup errors on shutdown
+    }
     resolveExit()
   }
 
@@ -7476,6 +7497,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const signal = activeAbort.signal
       activeTurnReceivedFirstToken = false
       activeTurnStreamTokens = 0
+      let lastLiveChromeRefreshAt = 0
+      const maybeRefreshLiveChrome = (now: number): void => {
+        if (now - lastLiveChromeRefreshAt >= 1_000) {
+          lastLiveChromeRefreshAt = now
+          updateChrome()
+        }
+      }
       stalledRetryTracker.startTurn(turnStartedAt)
       terminalTitle.setState("busy")
       tabProgress.setIndeterminate()
@@ -7770,6 +7798,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       accumulatedReasoning += text
                       throughputTracker.recordChunk(text.length, now)
                       reasoningDirty = true
+                      maybeRefreshLiveChrome(now)
                       scheduleStreamFlush(text.length, firstChunk)
                     },
                     Delta: ({ text }) => {
@@ -7788,6 +7817,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       accumulated += text
                       throughputTracker.recordChunk(text.length, now)
                       replyDirty = true
+                      maybeRefreshLiveChrome(now)
                       scheduleStreamFlush(text.length, firstReplyChunk)
                     },
                     ToolCallDraft: ({ index, name, deltaChars }) => {
@@ -7847,6 +7877,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       updateSpinnerVerb(
                         name === "agent" ? "Delegating to subagent…" : `Running ${name}…`
                       )
+                      updateChrome()
                       renderer.requestRender()
                     },
                     ToolCallProgress: (ev) => {
@@ -7915,6 +7946,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                         blinkController.stop()
                       }
                       updateSpinnerVerb("Working…")
+                      updateChrome()
                       renderer.requestRender()
                     },
                     Done: ({ text, reasoning, metrics }) => {
@@ -8992,6 +9024,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     // 2.6. Wave 3 global shortcuts: `?` quick shortcuts on empty input, `Ctrl+P` global search,
     // hold-Spacebar `/voice` push-to-talk, and GhostSuggestion Tab/Right accept.
     if (!resumePickerState && !activePickerState && !modalCoordinator.isOpen()) {
+      if (
+        key.ctrl &&
+        !key.meta &&
+        !key.shift &&
+        key.name === "d" &&
+        input.plainText.length === 0 &&
+        !turnGuard.isActive() &&
+        !approvalQueue.hasPending()
+      ) {
+        key.preventDefault()
+        void finishAndExit()
+        return
+      }
       if (key.ctrl && !key.meta && key.name === "p") {
         key.preventDefault()
         wave3Modals.openModal("search", { args: input.plainText })
