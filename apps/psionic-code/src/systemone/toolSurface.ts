@@ -50,6 +50,10 @@ export const LEAN_CORE_TOOL_NAMES = [
 ] as const
 
 const LEAN_CORE_SET = new Set<string>(LEAN_CORE_TOOL_NAMES)
+// Local Psionic Qwen4/PQ4A freezes its wire tool surface across turns to preserve
+// `# Tools` prefix KV cache; include `list` in the stable local surface so directory
+// listing turns never need to mutate `wireTools` mid-session.
+const LOCAL_STABLE_EXTRA_TOOL_SET = new Set<string>(["list"])
 const GOAL_TOOL_SET = new Set<string>(["get_goal", "create_goal", "update_goal"])
 const RSI_TOOL_SET = new Set<string>([
   "rsi_loop_state",
@@ -104,6 +108,7 @@ export function partitionToolSurface(
     readonly rsiActive: boolean
     readonly persistentActive: boolean
     readonly coordinatorActive?: boolean | undefined
+    readonly stableLocalSurface?: boolean | undefined
     readonly depth: number
   }
 ): ToolSurfacePartition {
@@ -124,6 +129,10 @@ export function partitionToolSurface(
 
   for (const tool of allTools) {
     if (LEAN_CORE_SET.has(tool.name)) {
+      alwaysVisible.push(tool)
+      continue
+    }
+    if (options.stableLocalSurface === true && LOCAL_STABLE_EXTRA_TOOL_SET.has(tool.name)) {
       alwaysVisible.push(tool)
       continue
     }

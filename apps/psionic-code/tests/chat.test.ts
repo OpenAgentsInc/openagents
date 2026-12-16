@@ -34,6 +34,7 @@ import {
   serializeAnthropicSystemBlocks,
   serializeOpenAiMessages,
   splitSystemPromptAtDynamicBoundary,
+  stripSystemPromptDynamicBoundary,
   streamChatTurn,
   type AvailableModelOption,
   type ChatEndpoint,
@@ -921,6 +922,145 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     expect(prewarmCalls).toHaveLength(1)
   })
 
+  it("strips PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY in prewarmPsionicQwen4Prefix and deduplicates against markPsionicPrefixWarmed", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:18098/v1",
+      model: "local/pq4a"
+    }
+    const sentBodies: Array<{
+      readonly messages?: ReadonlyArray<{ readonly role: string; readonly content: string }>
+    }> = []
+    const mockFetch: typeof fetch = async (_input, init) => {
+      sentBodies.push(
+        JSON.parse(String(init?.body ?? "{}")) as {
+          readonly messages?: ReadonlyArray<{ readonly role: string; readonly content: string }>
+        }
+      )
+      return new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      })
+    }
+    const sampleTools = [
+      { name: "read", description: "Read file", parameters: { type: "object" as const, properties: {}, required: [] } }
+    ]
+
+    const rawSystemPrompt = `Static prefix\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\nDynamic suffix`
+    const strippedSystemPrompt = stripSystemPromptDynamicBoundary(rawSystemPrompt)
+    expect(strippedSystemPrompt).not.toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+
+    // 1. Prewarm strips dynamic boundary from the wire body so it matches /v1/chat/completions byte-for-byte.
+    await prewarmPsionicQwen4Prefix(endpoint, rawSystemPrompt, sampleTools, mockFetch, 5)
+    expect(sentBodies).toHaveLength(1)
+    expect(sentBodies[0]?.messages?.[0]?.content).toBe(strippedSystemPrompt)
+    expect(sentBodies[0]?.messages?.[0]?.content).not.toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+
+    // 2. Subsequent prewarm with the stripped prompt deduplicates cleanly against the cached key.
+    await prewarmPsionicQwen4Prefix(endpoint, strippedSystemPrompt, sampleTools, mockFetch, 5)
+    expect(sentBodies).toHaveLength(1)
+
+    // 3. markPsionicPrefixWarmed with stripped prompt deduplicates prewarmPsionicQwen4Prefix with raw boundary prompt.
+    const rawSystemPrompt2 = `Static prefix 2\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\nDynamic suffix 2`
+    markPsionicPrefixWarmed(
+      endpoint.baseUrl,
+      endpoint.model,
+      stripSystemPromptDynamicBoundary(rawSystemPrompt2),
+      sampleTools
+    )
+    await prewarmPsionicQwen4Prefix(endpoint, rawSystemPrompt2, sampleTools, mockFetch, 5)
+    expect(sentBodies).toHaveLength(1)
+  })
+
+  it("attaches Turn-1 briefing to user message on local PQ4A so turnMessages[0] stays byte-identical across turns", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:18099/v1",
+      model: "local/pq4a"
+    }
+    const capturedRequests: Array<ReadonlyArray<{ readonly role: string; readonly content: string }>> = []
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        readonly messages?: ReadonlyArray<{ readonly role: string; readonly content: string }>
+      }
+      capturedRequests.push(body.messages ?? [])
+      return createMockSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2 } })}`,
+        "data: [DONE]"
+      ])
+    }
+
+    const session = new ChatSession(endpoint, undefined, [], "local", undefined, undefined, process.cwd(), undefined, {
+      persistGoal: false
+    })
+
+    // Turn 1 references a real workspace file so Turn-1 briefing generates host evidence.
+    await Effect.runPromise(Stream.runDrain(session.streamTurn("Inspect package.json", { fetchImpl: mockFetch })))
+    await Effect.runPromise(Stream.runDrain(session.streamTurn("Follow-up question", { fetchImpl: mockFetch })))
+
+    expect(capturedRequests).toHaveLength(2)
+    const turn1Messages = capturedRequests[0]!
+    const turn2Messages = capturedRequests[1]!
+
+    // System message must NOT be mutated by Turn-1 briefing and must remain byte-identical across turns.
+    expect(turn1Messages[0]?.role).toBe("system")
+    expect(turn1Messages[0]?.content).not.toContain("System One Turn-1 Context Briefing")
+    expect(turn2Messages[0]?.role).toBe("system")
+    expect(turn2Messages[0]?.content).toBe(turn1Messages[0]?.content)
+
+    // Briefing attaches to the Turn-1 user message instead.
+    expect(turn1Messages[1]?.role).toBe("user")
+    expect(turn1Messages[1]?.content).toContain("System One Turn-1 Context Briefing")
+  })
+
+  it("cancels pending PQ4A prewarm synchronously at the start of streamTurn before async briefing runs", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:18100/v1",
+      model: "local/pq4a"
+    }
+    let prewarmFetchCount = 0
+    const mockPrewarmFetch: typeof fetch = async () => {
+      prewarmFetchCount += 1
+      return new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      })
+    }
+    const mockChatFetch: typeof fetch = async () =>
+      createMockSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "done" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2 } })}`,
+        "data: [DONE]"
+      ])
+
+    const session = new ChatSession(endpoint, undefined, [], "local", undefined, undefined, process.cwd(), undefined, {
+      persistGoal: false
+    })
+    const sampleTools = [
+      { name: "read", description: "Read file", parameters: { type: "object" as const, properties: {}, required: [] } }
+    ]
+
+    // Schedule a short-debounce prewarm that would otherwise fire while async Turn-1 briefing runs.
+    const pendingPrewarm = prewarmPsionicQwen4Prefix(
+      endpoint,
+      "sys-pending-cancel",
+      sampleTools,
+      mockPrewarmFetch,
+      30
+    )
+
+    // Calling streamTurn() must synchronously cancel the pending prewarm before briefing/chat runs.
+    const stream = session.streamTurn("Inspect package.json", { fetchImpl: mockChatFetch })
+    await pendingPrewarm
+    expect(prewarmFetchCount).toBe(0)
+
+    await Effect.runPromise(Stream.runDrain(stream))
+    expect(prewarmFetchCount).toBe(0)
+  })
+
   it("filters inactive goal/RSI schemas out of wire tools while keeping getTools() complete", async () => {
     const endpoint: ChatEndpoint = {
       provider: "psionic-pq4a",
@@ -947,13 +1087,15 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     expect(session.getTools().map((t) => t.name)).toContain("rsi_record_experiment")
     expect(session.getTools().map((t) => t.name)).toContain("create_goal")
 
-    // Ordinary turn defaults to lean 6-tool surface (omitting inactive goal/RSI & extra schemas)
+    // Ordinary turn on local PQ4A defaults to stable lean 7-tool surface (6 core + `list`,
+    // omitting inactive goal/RSI & extra schemas so `# Tools` never mutates across turns).
     await Effect.runPromise(Stream.runDrain(session.streamTurn("hi", { fetchImpl: mockFetch })))
     expect(seenToolNames[0]).toContain("read")
     expect(seenToolNames[0]).toContain("bash")
+    expect(seenToolNames[0]).toContain("list")
     expect(seenToolNames[0]).not.toContain("rsi_record_experiment")
     expect(seenToolNames[0]).not.toContain("create_goal")
-    expect(seenToolNames[0]?.length).toBeLessThanOrEqual(6)
+    expect(seenToolNames[0]?.length).toBeLessThanOrEqual(7)
 
     // Activating /rsi immediately exposes RSI tools on the wire, and /tools all exposes agent
     session.handleInput("/tools all")

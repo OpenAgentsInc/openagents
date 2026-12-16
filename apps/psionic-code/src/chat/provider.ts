@@ -3143,7 +3143,8 @@ function buildPsionicPrewarmKey(
   systemPrompt: string,
   tools: ReadonlyArray<ToolWireDefinition>
 ): string {
-  return `${normalizeBaseUrl(baseUrl)}|${model}|${systemPrompt}|${JSON.stringify(tools)}`
+  const normalizedSystemPrompt = stripSystemPromptDynamicBoundary(systemPrompt)
+  return `${normalizeBaseUrl(baseUrl)}|${model}|${normalizedSystemPrompt}|${JSON.stringify(tools)}`
 }
 
 /**
@@ -3203,8 +3204,9 @@ export async function prewarmPsionicQwen4Prefix(
   } catch {
     return
   }
+  const normalizedSystemPrompt = stripSystemPromptDynamicBoundary(systemPrompt)
   const baseKey = normalizeBaseUrl(endpoint.baseUrl)
-  const key = buildPsionicPrewarmKey(endpoint.baseUrl, endpoint.model, systemPrompt, tools)
+  const key = buildPsionicPrewarmKey(endpoint.baseUrl, endpoint.model, normalizedSystemPrompt, tools)
   const now = Date.now()
   const expiresAt = completedPrewarmTtl.get(key)
   if (expiresAt !== undefined) {
@@ -3264,13 +3266,13 @@ export async function prewarmPsionicQwen4Prefix(
         model: endpoint.model,
         system_only: false,
         reasoning_effort: "medium",
-        messages: [{ role: "system", content: systemPrompt }],
+        messages: [{ role: "system", content: normalizedSystemPrompt }],
         tools: wireTools
       }),
       signal: controller.signal
     })
     if (res.ok) {
-      markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, systemPrompt, tools)
+      markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystemPrompt, tools)
     }
   } catch {
     // Best-effort prewarm only; never surface startup noise.

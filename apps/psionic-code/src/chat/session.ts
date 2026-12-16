@@ -308,6 +308,7 @@ import {
   type ToolApprovalHandler
 } from "./permissions.ts"
 import {
+  abortInFlightPsionicPrewarm,
   buildDefaultSystemPrompt,
   ChatProviderError,
   ChatTurnEvent,
@@ -2110,6 +2111,7 @@ export class ChatSession {
       rsiActive: this.rsiStore.getLoop() !== undefined,
       persistentActive: this.persistentMode,
       coordinatorActive: this.coordinatorMode,
+      stableLocalSurface: isLocalPsionicQwen4Endpoint(this.endpoint),
       depth: this.depth
     })
     const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
@@ -3855,6 +3857,9 @@ export class ChatSession {
           })
         )
       }
+    }
+    if (isLocalPsionicQwen4Endpoint(this.endpoint)) {
+      abortInFlightPsionicPrewarm(this.endpoint.baseUrl)
     }
     const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
       this.resolveTurnToolSurface()
@@ -7341,7 +7346,16 @@ export class ChatSession {
               }
             }
 
+            // PROMPT-CACHE INVARIANT: On local Psionic Qwen4/PQ4A servers, `# Tools` is
+            // serialized at the top of the prompt right after the system message. Mutating
+            // top-level `wireTools` per-turn (e.g. promoting `list` on Turn 2 after Turn 1
+            // sent 6 lean tools) invalidates 100% of the conversation KV cache and forces
+            // full re-prefill. Keep `wireTools` byte-identical across prewarm, Turn 1, and
+            // all follow-up turns on local PQ4A (`list` is included in the stable local
+            // surface, all registered tools remain callable in `toolMap`, and MCP tools
+            // remain accessible via deferred proxy tools).
             if (
+              !isLocalPsionicQwen4Endpoint(activeTurnEndpoint) &&
               dynamicToolCandidates.length > 0 &&
               sessionSelf.dynamicTools.length <= DEFERRED_TOOL_DIRECT_ATTACH_LIMIT
             ) {
