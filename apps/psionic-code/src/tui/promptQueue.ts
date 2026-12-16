@@ -1,9 +1,11 @@
 /**
- * Layer 7 — Generation-numbered 3-state turn lifecycle guard, priority prompt queue,
+ * Layer 7 — Generation-numbered 3-state turn lifecycle guard, priority prompt queue
+ * (preserving attached `images` & `displayUserText` across enqueue/dequeue/edit),
  * and read-only immediate slash-command classifier for Psionic Code's TUI.
  */
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
 import { cloudCapabilities } from "#capabilities/cloud"
+import type { ChatImageAttachment } from "../chat/provider.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export type TurnLifecycleState = "idle" | "dispatching" | "running"
@@ -99,11 +101,25 @@ export class TurnLifecycleGuard {
 
 export type PromptQueuePriority = "now" | "next" | "later"
 
+export interface QueuedPromptMetadata {
+  readonly displayUserText?: string | undefined
+  readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+}
+
 export interface QueuedPrompt {
   readonly id: string
   readonly text: string
   readonly priority: PromptQueuePriority
   readonly enqueuedAt: number
+  readonly displayUserText?: string | undefined
+  readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+}
+
+export interface PoppedEditablePrompts {
+  readonly items: ReadonlyArray<QueuedPrompt>
+  readonly combinedText: string
+  readonly combinedDisplayText: string
+  readonly images: ReadonlyArray<ChatImageAttachment>
 }
 
 interface InternalQueuedPrompt extends QueuedPrompt {
@@ -128,10 +144,22 @@ function collapsePreviewText(text: string, maxLen: number): string {
   return `${collapsed.slice(0, maxLen - 1)}…`
 }
 
+function toPublicQueuedPrompt(entry: InternalQueuedPrompt): QueuedPrompt {
+  return {
+    id: entry.id,
+    text: entry.text,
+    priority: entry.priority,
+    enqueuedAt: entry.enqueuedAt,
+    ...(entry.displayUserText !== undefined ? { displayUserText: entry.displayUserText } : {}),
+    ...(entry.images !== undefined && entry.images.length > 0 ? { images: [...entry.images] } : {})
+  }
+}
+
 /**
  * Priority prompt queue with tiers `"now" > "next" > "later"` and strict FIFO order
- * within each tier. Supports popping the most recently enqueued prompt back into an
- * empty composer via `popLatestForEdit()` (Up-arrow edit flow).
+ * within each tier. Preserves attached multimodal `images` and compact `displayUserText`
+ * (e.g. `[Pasted text #N]` / `[Image #N]` pills) across enqueue, dequeue, and Up-arrow
+ * edit restoration (`popLatestForEdit()` / `popAllEditable()`).
  */
 export class PromptQueue {
   private readonly items: Array<InternalQueuedPrompt> = []
@@ -150,24 +178,31 @@ export class PromptQueue {
     return this.items.length === 0
   }
 
-  enqueue(text: string, priority: PromptQueuePriority = "next"): QueuedPrompt | undefined {
+  enqueue(
+    text: string,
+    priority: PromptQueuePriority = "next",
+    metadata?: QueuedPromptMetadata
+  ): QueuedPrompt | undefined {
     const trimmed = text.trim()
-    if (trimmed.length === 0) return undefined
+    const images =
+      metadata?.images && metadata.images.length > 0 ? [...metadata.images] : undefined
+    if (trimmed.length === 0 && !images) return undefined
+    const displayUserText =
+      metadata?.displayUserText !== undefined && metadata.displayUserText.trim().length > 0
+        ? metadata.displayUserText.trim()
+        : undefined
     this.nextSeq += 1
     const entry: InternalQueuedPrompt = {
       id: `q_${this.nextSeq}`,
       text: trimmed,
       priority,
       enqueuedAt: this.now(),
-      seq: this.nextSeq
+      seq: this.nextSeq,
+      ...(displayUserText !== undefined ? { displayUserText } : {}),
+      ...(images !== undefined ? { images } : {})
     }
     this.items.push(entry)
-    return {
-      id: entry.id,
-      text: entry.text,
-      priority: entry.priority,
-      enqueuedAt: entry.enqueuedAt
-    }
+    return toPublicQueuedPrompt(entry)
   }
 
   private getSortedIndices(): Array<number> {
@@ -186,13 +221,7 @@ export class PromptQueue {
     if (this.items.length === 0) return undefined
     const firstIdx = this.getSortedIndices()[0]
     if (firstIdx === undefined) return undefined
-    const entry = this.items[firstIdx]!
-    return {
-      id: entry.id,
-      text: entry.text,
-      priority: entry.priority,
-      enqueuedAt: entry.enqueuedAt
-    }
+    return toPublicQueuedPrompt(this.items[firstIdx]!)
   }
 
   dequeue(): QueuedPrompt | undefined {
@@ -201,17 +230,12 @@ export class PromptQueue {
     if (firstIdx === undefined) return undefined
     const [removed] = this.items.splice(firstIdx, 1)
     if (!removed) return undefined
-    return {
-      id: removed.id,
-      text: removed.text,
-      priority: removed.priority,
-      enqueuedAt: removed.enqueuedAt
-    }
+    return toPublicQueuedPrompt(removed)
   }
 
   /**
-   * Remove and return the most recently enqueued prompt so pressing `Up` on an empty
-   * composer restores the last queued message for editing.
+   * Remove and return the most recently enqueued prompt (with its `images` &
+   * `displayUserText`) so pressing `Up` restores the last queued message for editing.
    */
   popLatestForEdit(): QueuedPrompt | undefined {
     if (this.items.length === 0) return undefined
@@ -223,12 +247,40 @@ export class PromptQueue {
     }
     const [removed] = this.items.splice(latestIdx, 1)
     if (!removed) return undefined
-    return {
-      id: removed.id,
-      text: removed.text,
-      priority: removed.priority,
-      enqueuedAt: removed.enqueuedAt
+    return toPublicQueuedPrompt(removed)
+  }
+
+  /**
+   * Pop all queued prompts in priority+FIFO order so the composer can combine them
+   * with any existing draft while preserving all attached images and display pills.
+   */
+  popAllEditable(): PoppedEditablePrompts | undefined {
+    if (this.items.length === 0) return undefined
+    const ordered = this.list()
+    this.items.length = 0
+    const images: Array<ChatImageAttachment> = []
+    for (const item of ordered) {
+      if (item.images) {
+        images.push(...item.images)
+      }
     }
+    return {
+      items: ordered,
+      combinedText: ordered.map((item) => item.text).filter((t) => t.length > 0).join("\n"),
+      combinedDisplayText: ordered
+        .map((item) => item.displayUserText ?? item.text)
+        .filter((t) => t.length > 0)
+        .join("\n"),
+      images
+    }
+  }
+
+  reorder(id: string, priority: PromptQueuePriority): boolean {
+    const idx = this.items.findIndex((item) => item.id === id)
+    if (idx < 0) return false
+    const existing = this.items[idx]!
+    this.items[idx] = { ...existing, priority }
+    return true
   }
 
   remove(id: string): boolean {
@@ -239,15 +291,7 @@ export class PromptQueue {
   }
 
   list(): ReadonlyArray<QueuedPrompt> {
-    return this.getSortedIndices().map((idx) => {
-      const entry = this.items[idx]!
-      return {
-        id: entry.id,
-        text: entry.text,
-        priority: entry.priority,
-        enqueuedAt: entry.enqueuedAt
-      }
-    })
+    return this.getSortedIndices().map((idx) => toPublicQueuedPrompt(this.items[idx]!))
   }
 
   clear(): number {
@@ -276,8 +320,14 @@ export class PromptQueue {
 
     const chips = visible.map((item) => {
       const priorityTag = item.priority === "next" ? "" : `(${item.priority}) `
-      const preview = collapsePreviewText(item.text, Math.max(8, perChipBudget - priorityTag.length))
-      return `${priorityTag}${preview}`
+      const imgTag =
+        item.images && item.images.length > 0 ? ` [${item.images.length} img]` : ""
+      const labelSource = item.displayUserText ?? item.text
+      const preview = collapsePreviewText(
+        labelSource,
+        Math.max(8, perChipBudget - priorityTag.length - imgTag.length)
+      )
+      return `${priorityTag}${preview}${imgTag}`
     })
 
     return `${header} ${chips.join(" · ")}${morePart}${suffix}`
@@ -287,6 +337,11 @@ export class PromptQueue {
 const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   "status",
   "usage",
+  "cost",
+  "context",
+  "doctor",
+  "files",
+  "keybindings",
   "todos",
   "skills",
   "tools",

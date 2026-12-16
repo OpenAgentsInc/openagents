@@ -148,8 +148,8 @@ describe("Pillar 1 — @opentui/keymap Layered Contexts, Chords & User Overrides
       expect(dispatcher.getWarnings()).toEqual([])
       dispatcher.setActiveContext("composer")
 
-      // Default chord `ctrl+k ctrl+m` opens model picker
-      const first = dispatcher.dispatch({ name: "k", ctrl: true })
+      // Default chord `ctrl+x ctrl+m` opens model picker (`ctrl+k` is free for readline kill-to-EOL)
+      const first = dispatcher.dispatch({ name: "x", ctrl: true })
       expect(first.handled).toBe(true)
       expect(first.pending).toBe(true)
       expect(first.pendingSequence.length).toBe(1)
@@ -160,7 +160,7 @@ describe("Pillar 1 — @opentui/keymap Layered Contexts, Chords & User Overrides
       expect(second.command).toBe("global.openModelPicker")
 
       // Escape clears a pending chord cleanly
-      const pending = dispatcher.dispatch({ name: "k", ctrl: true })
+      const pending = dispatcher.dispatch({ name: "x", ctrl: true })
       expect(pending.pending).toBe(true)
       dispatcher.dispatch({ name: "escape" })
       expect(dispatcher.hasPendingSequence()).toBe(false)
@@ -205,7 +205,7 @@ describe("Pillar 1 — @opentui/keymap Layered Contexts, Chords & User Overrides
           { context: "global", key: "bogusmod+a", command: "global.clear" },
           { context: "global", key: "ctrl+u", command: "global.clear" },
           { context: "global", key: "ctrl+u", command: "global.toggleThinking" },
-          { context: "global", key: "ctrl+k", command: "global.clear" }
+          { context: "global", key: "ctrl+x", command: "global.clear" }
         ]
       }),
       "utf8"

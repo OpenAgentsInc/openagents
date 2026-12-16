@@ -1,14 +1,26 @@
 /**
  * Layer 7 — Pure-functional Vim modal editor state machine for the Psionic Code composer.
  *
- * Supports `"normal" | "insert" | "visual"` modes, motions (`h/j/k/l/w/b/e/0/^/$/gg/G`)
- * with numeric counts (`3w`, `2dd`), operators (`d`, `c`, `y`, `x`, `p`, `P`, `u`, `.`
- * dot-repeat), inner-word text objects (`diw`, `ciw`, `yiw`), and mode switches
- * (`i`, `a`, `I`, `A`, `o`, `O`, `v`, `Escape`).
+ * Supports `"normal" | "insert" | "visual"` modes, full motions (`h/j/k/l`, `gj/gk`,
+ * `w/b/e`, `W/B/E`, `f/F/t/T/;/,`, `0/^/$`, `gg/G`), leading + post-operator +
+ * multiplicative numeric counts (`3w`, `d2w`, `2d3w`), operators & actions (`d`, `c`,
+ * `y`, `D`, `C`, `Y`, `x`, `r<ch>`, `>>`, `<<`, `~`, `J`, `s`, `S`, `p`, `P`, `u`, `.`
+ * dot-repeat), all 15 `i`/`a` text objects (`w`, `W`, `"`, `'`, `` ` ``, `()`/`b`,
+ * `[]`, `{}`/`B`, `<>`, `p`, `s`), `Ctrl+[` insert exit, DECSCUSR cursor style helper,
+ * and cross-turn persistence of register, `lastEdit`, and `lastFind`.
  */
 
 export type VimMode = "normal" | "insert" | "visual"
-export type VimOperator = "d" | "c" | "y"
+export type VimOperator = "d" | "c" | "y" | ">" | "<"
+export type VimCursorStyle = "block" | "line"
+export type VimFindKind = "f" | "F" | "t" | "T"
+
+export type VimPendingPrefix = "g" | "i" | "a" | "f" | "F" | "t" | "T" | "r"
+
+export interface VimFindMotion {
+  readonly kind: VimFindKind
+  readonly char: string
+}
 
 export interface VimKeyInput {
   readonly name?: string | undefined
@@ -44,28 +56,40 @@ export interface VimState {
   readonly cursor: number
   readonly visualAnchor?: number | undefined
   readonly pendingOperator?: VimOperator | undefined
-  readonly pendingPrefix?: "g" | "i" | undefined
+  readonly operatorCount?: number | undefined
+  readonly pendingPrefix?: VimPendingPrefix | undefined
   readonly countBuffer: string
   readonly pendingKeys: ReadonlyArray<VimKeyInput>
   readonly register: VimRegister
   readonly undoStack: ReadonlyArray<VimSnapshot>
   readonly lastEdit?: VimRecordedEdit | undefined
+  readonly lastFind?: VimFindMotion | undefined
   readonly recordingInsert?: VimRecordingSession | undefined
+  readonly wrapWidth?: number | undefined
+}
+
+export interface VimReduceOptions {
+  readonly wrapWidth?: number | undefined
 }
 
 export interface VimReduceResult {
   readonly state: VimState
   readonly consumed: boolean
-  readonly action: "none" | "submit"
+  readonly action: "none" | "submit" | "help"
 }
 
 const MAX_VIM_UNDO = 100
+const INDENT_SPACES = "  "
 
 export function createVimState(
   options: {
     readonly text?: string | undefined
     readonly cursor?: number | undefined
     readonly mode?: VimMode | undefined
+    readonly register?: VimRegister | undefined
+    readonly lastEdit?: VimRecordedEdit | undefined
+    readonly lastFind?: VimFindMotion | undefined
+    readonly wrapWidth?: number | undefined
   } = {}
 ): VimState {
   const text = options.text ?? ""
@@ -78,9 +102,35 @@ export function createVimState(
     cursor,
     countBuffer: "",
     pendingKeys: [],
-    register: { text: "", linewise: false },
-    undoStack: []
+    register: options.register ?? { text: "", linewise: false },
+    undoStack: [],
+    ...(options.lastEdit ? { lastEdit: options.lastEdit } : {}),
+    ...(options.lastFind ? { lastFind: options.lastFind } : {}),
+    ...(options.wrapWidth !== undefined ? { wrapWidth: options.wrapWidth } : {})
   }
+}
+
+/**
+ * Reset the composer buffer for a new turn while preserving the unnamed yank
+ * register, `lastEdit` (for `.` dot-repeat across turns), and `lastFind` (`;`/`,`).
+ */
+export function resetVimForNewTurn(
+  state: VimState,
+  options: {
+    readonly text?: string | undefined
+    readonly cursor?: number | undefined
+    readonly mode?: VimMode | undefined
+  } = {}
+): VimState {
+  return createVimState({
+    text: options.text ?? "",
+    cursor: options.cursor,
+    mode: options.mode ?? "insert",
+    register: state.register,
+    lastEdit: state.lastEdit,
+    lastFind: state.lastFind,
+    wrapWidth: state.wrapWidth
+  })
 }
 
 export function syncVimBuffer(
@@ -95,6 +145,47 @@ export function syncVimBuffer(
     text,
     cursor: clamped
   }
+}
+
+/**
+ * Records a keystroke typed while in Insert mode when the host textarea handles
+ * text mutation natively, ensuring `.` (dot-repeat) replays inserted text faithfully.
+ */
+export function recordVimInsertKey(state: VimState, key: VimKeyInput): VimState {
+  if (state.mode !== "insert" || !state.recordingInsert) return state
+  return {
+    ...state,
+    recordingInsert: {
+      ...state.recordingInsert,
+      insertKeys: [...state.recordingInsert.insertKeys, key]
+    }
+  }
+}
+
+export function isVimInsertExitKey(key: VimKeyInput): boolean {
+  if (key.name === "escape") return true
+  if (key.ctrl && (key.name === "[" || key.sequence === "\x1b")) return true
+  if (key.sequence === "\x1b" && !key.meta) return true
+  return false
+}
+
+/**
+ * Predicate for TUI host wiring (`chatApp.ts`) indicating whether `key` should be
+ * routed through `reduceVimKey`. Properly allows `Ctrl+[` in Insert mode while
+ * leaving other `Ctrl`/`Meta` shortcuts free for keymap/readline bindings.
+ */
+export function shouldVimInterceptKey(state: VimState, key: VimKeyInput): boolean {
+  if (state.mode === "insert") {
+    return isVimInsertExitKey(key)
+  }
+  if (key.ctrl || key.meta) {
+    return false
+  }
+  return true
+}
+
+export function getVimCursorStyle(mode: VimMode): VimCursorStyle {
+  return mode === "insert" ? "line" : "block"
 }
 
 export function getVimVisualRange(
@@ -163,7 +254,7 @@ function clampCursor(text: string, cursor: number, mode: VimMode): number {
 
 function isWordChar(ch: string | undefined): boolean {
   if (!ch) return false
-  return /[A-Za-z0-9_]/.test(ch)
+  return /[\p{L}\p{N}_]/u.test(ch)
 }
 
 function isWhitespace(ch: string | undefined): boolean {
@@ -177,15 +268,23 @@ function charClass(ch: string | undefined): 0 | 1 | 2 {
   return 2
 }
 
-function moveWordForward(text: string, cursor: number, count: number): number {
+// --- Word & WORD Motions ---
+
+function moveWordForward(text: string, cursor: number, count: number, bigWord: boolean): number {
   if (text.length === 0) return 0
   let pos = Math.max(0, Math.min(text.length - 1, cursor))
   for (let step = 0; step < count; step += 1) {
     if (pos >= text.length - 1) return text.length - 1
-    const startClass = charClass(text[pos])
-    if (startClass !== 0) {
-      while (pos < text.length && charClass(text[pos]) === startClass) {
+    if (bigWord) {
+      while (pos < text.length && !isWhitespace(text[pos])) {
         pos += 1
+      }
+    } else {
+      const startClass = charClass(text[pos])
+      if (startClass !== 0) {
+        while (pos < text.length && charClass(text[pos]) === startClass) {
+          pos += 1
+        }
       }
     }
     while (pos < text.length && isWhitespace(text[pos])) {
@@ -200,17 +299,25 @@ function moveWordForwardForOperator(
   text: string,
   cursor: number,
   count: number,
-  includeTrailingWhitespace: boolean
+  includeTrailingWhitespace: boolean,
+  bigWord: boolean
 ): number {
   if (text.length === 0) return 0
   let pos = Math.max(0, Math.min(text.length, cursor))
   for (let step = 0; step < count; step += 1) {
     if (pos >= text.length) return text.length
     const isLast = step === count - 1
-    const startClass = charClass(text[pos])
-    if (startClass !== 0) {
-      while (pos < text.length && charClass(text[pos]) === startClass) {
-        pos += 1
+    const isBlank = isWhitespace(text[pos])
+    if (!isBlank) {
+      if (bigWord) {
+        while (pos < text.length && !isWhitespace(text[pos])) {
+          pos += 1
+        }
+      } else {
+        const startClass = charClass(text[pos])
+        while (pos < text.length && charClass(text[pos]) === startClass) {
+          pos += 1
+        }
       }
       if (!isLast || includeTrailingWhitespace) {
         while (pos < text.length && text[pos] !== "\n" && isWhitespace(text[pos])) {
@@ -222,7 +329,7 @@ function moveWordForwardForOperator(
         pos += 1
       }
       if (!includeTrailingWhitespace && isLast) {
-        // `cw` starting on whitespace deletes only the whitespace run
+        // `cw`/`cW` starting on whitespace deletes only the whitespace run
         continue
       }
     }
@@ -230,7 +337,7 @@ function moveWordForwardForOperator(
   return Math.min(text.length, pos)
 }
 
-function moveWordBackward(text: string, cursor: number, count: number): number {
+function moveWordBackward(text: string, cursor: number, count: number, bigWord: boolean): number {
   if (text.length === 0) return 0
   let pos = Math.max(0, Math.min(text.length - 1, cursor))
   for (let step = 0; step < count; step += 1) {
@@ -239,15 +346,21 @@ function moveWordBackward(text: string, cursor: number, count: number): number {
     while (pos > 0 && isWhitespace(text[pos])) {
       pos -= 1
     }
-    const cls = charClass(text[pos])
-    while (pos > 0 && charClass(text[pos - 1]) === cls) {
-      pos -= 1
+    if (bigWord) {
+      while (pos > 0 && !isWhitespace(text[pos - 1])) {
+        pos -= 1
+      }
+    } else {
+      const cls = charClass(text[pos])
+      while (pos > 0 && charClass(text[pos - 1]) === cls) {
+        pos -= 1
+      }
     }
   }
   return pos
 }
 
-function moveWordEnd(text: string, cursor: number, count: number): number {
+function moveWordEnd(text: string, cursor: number, count: number, bigWord: boolean): number {
   if (text.length === 0) return 0
   let pos = Math.max(0, Math.min(text.length - 1, cursor))
   for (let step = 0; step < count; step += 1) {
@@ -256,39 +369,503 @@ function moveWordEnd(text: string, cursor: number, count: number): number {
     while (pos < text.length - 1 && isWhitespace(text[pos])) {
       pos += 1
     }
-    const cls = charClass(text[pos])
-    while (pos < text.length - 1 && charClass(text[pos + 1]) === cls) {
-      pos += 1
+    if (bigWord) {
+      while (pos < text.length - 1 && !isWhitespace(text[pos + 1])) {
+        pos += 1
+      }
+    } else {
+      const cls = charClass(text[pos])
+      while (pos < text.length - 1 && charClass(text[pos + 1]) === cls) {
+        pos += 1
+      }
     }
   }
   return pos
 }
 
-function findInnerWordRange(
+// --- Visual-Line (`gj` / `gk`) Motions ---
+
+interface VisualRowSpan {
+  readonly start: number
+  readonly end: number // exclusive
+}
+
+function buildVisualRows(text: string, wrapWidth: number): ReadonlyArray<VisualRowSpan> {
+  const width = Math.max(1, Math.floor(wrapWidth))
+  const spans = getLineSpans(text)
+  const rows: Array<VisualRowSpan> = []
+  for (const span of spans) {
+    if (span.text.length === 0) {
+      rows.push({ start: span.start, end: span.start })
+      continue
+    }
+    for (let offset = 0; offset < span.text.length; offset += width) {
+      const rowStart = span.start + offset
+      const rowEnd = Math.min(span.end, rowStart + width)
+      rows.push({ start: rowStart, end: rowEnd })
+    }
+  }
+  return rows
+}
+
+function moveVisualLine(
   text: string,
-  cursor: number
-): { readonly start: number; readonly end: number } {
+  cursor: number,
+  direction: 1 | -1,
+  count: number,
+  wrapWidth: number | undefined
+): number {
+  if (text.length === 0) return 0
+  if (wrapWidth === undefined || wrapWidth <= 0) {
+    const spans = getLineSpans(text)
+    const cur = getLineAtOffset(spans, cursor)
+    const col = cursor - cur.start
+    const targetIdx = Math.max(0, Math.min(spans.length - 1, cur.lineIndex + direction * count))
+    const targetLine = spans[targetIdx]!
+    const maxCol = Math.max(0, targetLine.text.length - 1)
+    return targetLine.start + Math.min(col, maxCol)
+  }
+
+  const rows = buildVisualRows(text, wrapWidth)
+  let currentRowIdx = rows.length - 1
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!
+    const emptyLineMatch = row.start === row.end && cursor === row.start
+    const insideMatch = cursor >= row.start && cursor < row.end
+    if (emptyLineMatch || insideMatch) {
+      currentRowIdx = i
+      break
+    }
+  }
+  const curRow = rows[currentRowIdx]!
+  const col = Math.max(0, cursor - curRow.start)
+  const targetRowIdx = Math.max(0, Math.min(rows.length - 1, currentRowIdx + direction * count))
+  const targetRow = rows[targetRowIdx]!
+  if (targetRow.end <= targetRow.start) return targetRow.start
+  return Math.min(targetRow.end - 1, targetRow.start + col)
+}
+
+// --- Single-Line Character Find (`f`/`F`/`t`/`T`/`;`/`,`) ---
+
+function findCharOnLine(
+  text: string,
+  cursor: number,
+  kind: VimFindKind,
+  targetChar: string,
+  count: number
+): number | undefined {
+  if (text.length === 0 || targetChar.length === 0) return undefined
+  const spans = getLineSpans(text)
+  const cur = getLineAtOffset(spans, cursor)
+  const forward = kind === "f" || kind === "t"
+  const till = kind === "t" || kind === "T"
+
+  if (forward) {
+    let searchFrom = cursor + 1
+    let found = -1
+    for (let step = 0; step < count; step += 1) {
+      found = -1
+      for (let i = searchFrom; i < cur.end; i += 1) {
+        if (text[i] === targetChar) {
+          found = i
+          break
+        }
+      }
+      if (found < 0) return undefined
+      searchFrom = found + 1
+    }
+    return till ? found - 1 : found
+  }
+
+  let searchFrom = cursor - 1
+  let found = -1
+  for (let step = 0; step < count; step += 1) {
+    found = -1
+    for (let i = searchFrom; i >= cur.start; i -= 1) {
+      if (text[i] === targetChar) {
+        found = i
+        break
+      }
+    }
+    if (found < 0) return undefined
+    searchFrom = found - 1
+  }
+  return till ? found + 1 : found
+}
+
+function invertFindKind(kind: VimFindKind): VimFindKind {
+  switch (kind) {
+    case "f":
+      return "F"
+    case "F":
+      return "f"
+    case "t":
+      return "T"
+    case "T":
+      return "t"
+  }
+}
+
+// --- All 15 Text Objects (`i`/`a` × word, WORD, quotes, brackets, paragraph, sentence) ---
+
+interface TextObjectRange {
+  readonly start: number
+  readonly end: number
+  readonly linewise?: boolean | undefined
+}
+
+function findWordTextObject(
+  text: string,
+  cursor: number,
+  around: boolean,
+  bigWord: boolean
+): TextObjectRange {
   if (text.length === 0) return { start: 0, end: 0 }
   const pos = Math.max(0, Math.min(text.length - 1, cursor))
-  const cls = charClass(text[pos])
   let start = pos
   let end = pos + 1
-  if (cls === 0) {
-    while (start > 0 && text[start - 1] !== "\n" && isWhitespace(text[start - 1])) {
-      start -= 1
+
+  if (bigWord) {
+    if (isWhitespace(text[pos])) {
+      while (start > 0 && text[start - 1] !== "\n" && isWhitespace(text[start - 1])) start -= 1
+      while (end < text.length && text[end] !== "\n" && isWhitespace(text[end])) end += 1
+      if (around) {
+        while (end < text.length && !isWhitespace(text[end])) end += 1
+      }
+      return { start, end }
     }
+    while (start > 0 && !isWhitespace(text[start - 1])) start -= 1
+    while (end < text.length && !isWhitespace(text[end])) end += 1
+  } else {
+    const cls = charClass(text[pos])
+    if (cls === 0) {
+      while (start > 0 && text[start - 1] !== "\n" && isWhitespace(text[start - 1])) start -= 1
+      while (end < text.length && text[end] !== "\n" && isWhitespace(text[end])) end += 1
+      if (around && end < text.length && text[end] !== "\n") {
+        const nextCls = charClass(text[end])
+        while (end < text.length && charClass(text[end]) === nextCls) end += 1
+      }
+      return { start, end }
+    }
+    while (start > 0 && charClass(text[start - 1]) === cls) start -= 1
+    while (end < text.length && charClass(text[end]) === cls) end += 1
+  }
+
+  if (around) {
+    const origEnd = end
     while (end < text.length && text[end] !== "\n" && isWhitespace(text[end])) {
       end += 1
     }
-    return { start, end }
-  }
-  while (start > 0 && charClass(text[start - 1]) === cls) {
-    start -= 1
-  }
-  while (end < text.length && charClass(text[end]) === cls) {
-    end += 1
+    if (end === origEnd) {
+      // No trailing whitespace on line; include leading whitespace on same line if any
+      while (start > 0 && text[start - 1] !== "\n" && isWhitespace(text[start - 1])) {
+        start -= 1
+      }
+    }
   }
   return { start, end }
+}
+
+function isEscaped(text: string, idx: number, lineStart: number): boolean {
+  let backslashes = 0
+  let p = idx - 1
+  while (p >= lineStart && text[p] === "\\") {
+    backslashes += 1
+    p -= 1
+  }
+  return backslashes % 2 === 1
+}
+
+function findQuoteTextObject(
+  text: string,
+  cursor: number,
+  quote: string,
+  around: boolean
+): TextObjectRange | undefined {
+  if (text.length === 0) return undefined
+  const spans = getLineSpans(text)
+  const cur = getLineAtOffset(spans, cursor)
+  const positions: Array<number> = []
+  for (let i = cur.start; i < cur.end; i += 1) {
+    if (text[i] === quote && !isEscaped(text, i, cur.start)) {
+      positions.push(i)
+    }
+  }
+  if (positions.length < 2) return undefined
+
+  // Pair quotes sequentially on the line: (0,1), (2,3), ...
+  for (let i = 0; i + 1 < positions.length; i += 2) {
+    const open = positions[i]!
+    const close = positions[i + 1]!
+    if (cursor >= open && cursor <= close) {
+      return around ? { start: open, end: close + 1 } : { start: open + 1, end: close }
+    }
+  }
+  // If cursor is before the next quoted pair on the same line, jump forward (real Vim behavior)
+  for (let i = 0; i + 1 < positions.length; i += 2) {
+    const open = positions[i]!
+    const close = positions[i + 1]!
+    if (open > cursor) {
+      return around ? { start: open, end: close + 1 } : { start: open + 1, end: close }
+    }
+  }
+  return undefined
+}
+
+function findBracketTextObject(
+  text: string,
+  cursor: number,
+  openCh: string,
+  closeCh: string,
+  around: boolean,
+  count: number
+): TextObjectRange | undefined {
+  if (text.length === 0) return undefined
+  const pos = Math.max(0, Math.min(text.length - 1, cursor))
+
+  const findMatchingClose = (openIdx: number): number => {
+    let depth = 0
+    for (let i = openIdx; i < text.length; i += 1) {
+      if (text[i] === openCh) depth += 1
+      else if (text[i] === closeCh) {
+        depth -= 1
+        if (depth === 0) return i
+      }
+    }
+    return -1
+  }
+
+  const findMatchingOpen = (closeIdx: number): number => {
+    let depth = 0
+    for (let i = closeIdx; i >= 0; i -= 1) {
+      if (text[i] === closeCh) depth += 1
+      else if (text[i] === openCh) {
+        depth -= 1
+        if (depth === 0) return i
+      }
+    }
+    return -1
+  }
+
+  let openIdx = -1
+  let closeIdx = -1
+
+  if (text[pos] === openCh) {
+    openIdx = pos
+    closeIdx = findMatchingClose(openIdx)
+  } else if (text[pos] === closeCh) {
+    closeIdx = pos
+    openIdx = findMatchingOpen(closeIdx)
+  } else {
+    // Search backward for innermost enclosing open bracket
+    let depth = 0
+    for (let i = pos - 1; i >= 0; i -= 1) {
+      if (text[i] === closeCh) {
+        depth += 1
+      } else if (text[i] === openCh) {
+        if (depth === 0) {
+          const matchedClose = findMatchingClose(i)
+          if (matchedClose >= pos) {
+            openIdx = i
+            closeIdx = matchedClose
+            break
+          }
+        } else {
+          depth -= 1
+        }
+      }
+    }
+    // Fallback: look forward on current line for next opening bracket
+    if (openIdx < 0) {
+      const spans = getLineSpans(text)
+      const cur = getLineAtOffset(spans, pos)
+      for (let i = pos + 1; i < cur.end; i += 1) {
+        if (text[i] === openCh) {
+          const matchedClose = findMatchingClose(i)
+          if (matchedClose > i) {
+            openIdx = i
+            closeIdx = matchedClose
+            break
+          }
+        }
+      }
+    }
+  }
+
+  if (openIdx < 0 || closeIdx < 0) return undefined
+
+  // Expand outward for counts > 1 (e.g. `d2i(`)
+  for (let step = 1; step < count; step += 1) {
+    let depth = 0
+    let outerOpen = -1
+    for (let i = openIdx - 1; i >= 0; i -= 1) {
+      if (text[i] === closeCh) depth += 1
+      else if (text[i] === openCh) {
+        if (depth === 0) {
+          const matched = findMatchingClose(i)
+          if (matched > closeIdx) {
+            outerOpen = i
+            closeIdx = matched
+            break
+          }
+        } else {
+          depth -= 1
+        }
+      }
+    }
+    if (outerOpen < 0) break
+    openIdx = outerOpen
+  }
+
+  return around ? { start: openIdx, end: closeIdx + 1 } : { start: openIdx + 1, end: closeIdx }
+}
+
+function findParagraphTextObject(
+  text: string,
+  cursor: number,
+  around: boolean
+): TextObjectRange {
+  if (text.length === 0) return { start: 0, end: 0, linewise: true }
+  const spans = getLineSpans(text)
+  const cur = getLineAtOffset(spans, cursor)
+  const isBlankLine = (s: LineSpan): boolean => s.text.trim().length === 0
+  const curBlank = isBlankLine(cur)
+
+  let startLine = cur.lineIndex
+  let endLine = cur.lineIndex
+
+  while (startLine > 0 && isBlankLine(spans[startLine - 1]!) === curBlank) {
+    startLine -= 1
+  }
+  while (endLine < spans.length - 1 && isBlankLine(spans[endLine + 1]!) === curBlank) {
+    endLine += 1
+  }
+
+  if (around) {
+    if (curBlank) {
+      // Blank run + following non-blank paragraph
+      while (endLine < spans.length - 1 && !isBlankLine(spans[endLine + 1]!)) {
+        endLine += 1
+      }
+    } else {
+      // Non-blank paragraph + trailing blank lines (or leading blank lines if last paragraph)
+      const origEnd = endLine
+      while (endLine < spans.length - 1 && isBlankLine(spans[endLine + 1]!)) {
+        endLine += 1
+      }
+      if (endLine === origEnd) {
+        while (startLine > 0 && isBlankLine(spans[startLine - 1]!)) {
+          startLine -= 1
+        }
+      }
+    }
+  }
+
+  return {
+    start: spans[startLine]!.start,
+    end: spans[endLine]!.end,
+    linewise: true
+  }
+}
+
+function findSentenceTextObject(
+  text: string,
+  cursor: number,
+  around: boolean
+): TextObjectRange {
+  if (text.length === 0) return { start: 0, end: 0 }
+  const pos = Math.max(0, Math.min(text.length - 1, cursor))
+
+  const isSentenceEndPunct = (idx: number): boolean => {
+    const ch = text[idx]
+    if (ch !== "." && ch !== "!" && ch !== "?") return false
+    const next = text[idx + 1]
+    return next === undefined || isWhitespace(next) || next === '"' || next === "'" || next === ")"
+  }
+
+  // Find start of current sentence (first non-whitespace after previous sentence boundary or BOF)
+  let start = 0
+  for (let i = pos - 1; i >= 0; i -= 1) {
+    if (isSentenceEndPunct(i)) {
+      let s = i + 1
+      while (s < text.length && (text[s] === '"' || text[s] === "'" || text[s] === ")")) s += 1
+      while (s < text.length && isWhitespace(text[s])) s += 1
+      if (s <= pos) {
+        start = s
+        break
+      }
+    }
+  }
+  while (start < pos && isWhitespace(text[start])) start += 1
+
+  // Find end of current sentence
+  let end = text.length
+  for (let i = Math.max(start, pos); i < text.length; i += 1) {
+    if (isSentenceEndPunct(i)) {
+      end = i + 1
+      while (end < text.length && (text[end] === '"' || text[end] === "'" || text[end] === ")")) {
+        end += 1
+      }
+      break
+    }
+  }
+
+  if (around) {
+    const origEnd = end
+    while (end < text.length && text[end] !== "\n" && isWhitespace(text[end])) {
+      end += 1
+    }
+    if (end === origEnd) {
+      while (start > 0 && text[start - 1] !== "\n" && isWhitespace(text[start - 1])) {
+        start -= 1
+      }
+    }
+  } else {
+    while (end > start && isWhitespace(text[end - 1])) {
+      end -= 1
+    }
+  }
+
+  return { start, end }
+}
+
+function resolveTextObject(
+  text: string,
+  cursor: number,
+  objChar: string,
+  around: boolean,
+  count: number
+): TextObjectRange | undefined {
+  switch (objChar) {
+    case "w":
+      return findWordTextObject(text, cursor, around, false)
+    case "W":
+      return findWordTextObject(text, cursor, around, true)
+    case '"':
+    case "'":
+    case "`":
+      return findQuoteTextObject(text, cursor, objChar, around)
+    case "(":
+    case ")":
+    case "b":
+      return findBracketTextObject(text, cursor, "(", ")", around, count)
+    case "[":
+    case "]":
+      return findBracketTextObject(text, cursor, "[", "]", around, count)
+    case "{":
+    case "}":
+    case "B":
+      return findBracketTextObject(text, cursor, "{", "}", around, count)
+    case "<":
+    case ">":
+      return findBracketTextObject(text, cursor, "<", ">", around, count)
+    case "p":
+      return findParagraphTextObject(text, cursor, around)
+    case "s":
+      return findSentenceTextObject(text, cursor, around)
+    default:
+      return undefined
+  }
 }
 
 function firstNonWhitespaceOnLine(span: LineSpan): number {
@@ -300,10 +877,14 @@ function firstNonWhitespaceOnLine(span: LineSpan): number {
 function extractKeyChar(key: VimKeyInput): string | undefined {
   if (key.ctrl || key.meta) return undefined
   if (key.name === "space") return " "
-  if (typeof key.sequence === "string" && key.sequence.length === 1) {
-    const code = key.sequence.charCodeAt(0)
-    if (code >= 0x20 && code !== 0x7f) {
-      return key.sequence
+  if (typeof key.sequence === "string" && key.sequence.length > 0) {
+    // Support single UTF-16 char or surrogate-pair Unicode scalar
+    const cp = key.sequence.codePointAt(0)
+    if (cp !== undefined && cp >= 0x20 && cp !== 0x7f) {
+      const firstScalar = String.fromCodePoint(cp)
+      if (firstScalar === key.sequence) {
+        return key.sequence
+      }
     }
   }
   if (typeof key.name === "string" && key.name.length === 1) {
@@ -324,6 +905,7 @@ function clearPending(state: VimState): VimState {
   return {
     ...state,
     pendingOperator: undefined,
+    operatorCount: undefined,
     pendingPrefix: undefined,
     countBuffer: "",
     pendingKeys: []
@@ -337,6 +919,54 @@ function parseCount(countBuffer: string): { readonly count: number; readonly exp
   return { count: Math.min(1_000, parsed), explicit: true }
 }
 
+function getEffectiveCount(state: VimState): { readonly count: number; readonly explicit: boolean } {
+  const { count: motionCount, explicit: explicitMotion } = parseCount(state.countBuffer)
+  if (state.operatorCount !== undefined) {
+    return {
+      count: Math.min(1_000, state.operatorCount * motionCount),
+      explicit: true
+    }
+  }
+  return { count: motionCount, explicit: explicitMotion }
+}
+
+function applyIndentLineRange(
+  state: VimState,
+  direction: ">" | "<",
+  startLineIdx: number,
+  endLineIdx: number,
+  recordedKeys: ReadonlyArray<VimKeyInput>
+): VimState {
+  const spans = getLineSpans(state.text)
+  const lo = Math.max(0, Math.min(spans.length - 1, startLineIdx))
+  const hi = Math.max(lo, Math.min(spans.length - 1, endLineIdx))
+  const lines = spans.map((s) => s.text)
+  for (let i = lo; i <= hi; i += 1) {
+    const line = lines[i] ?? ""
+    if (direction === ">") {
+      lines[i] = line.length > 0 ? `${INDENT_SPACES}${line}` : line
+    } else if (line.startsWith(INDENT_SPACES)) {
+      lines[i] = line.slice(INDENT_SPACES.length)
+    } else if (line.startsWith("\t")) {
+      lines[i] = line.slice(1)
+    } else if (line.startsWith(" ")) {
+      lines[i] = line.slice(1)
+    }
+  }
+  const nextText = lines.join("\n")
+  const nextSpans = getLineSpans(nextText)
+  const targetSpan = nextSpans[lo] ?? nextSpans[0]!
+  return clearPending({
+    ...state,
+    mode: "normal",
+    visualAnchor: undefined,
+    text: nextText,
+    cursor: clampCursor(nextText, firstNonWhitespaceOnLine(targetSpan), "normal"),
+    undoStack: pushUndo(state),
+    lastEdit: { keys: recordedKeys }
+  })
+}
+
 function applyLinewiseOperator(
   state: VimState,
   operator: VimOperator,
@@ -347,6 +977,11 @@ function applyLinewiseOperator(
   const currentLine = getLineAtOffset(spans, state.cursor)
   const startLineIdx = currentLine.lineIndex
   const endLineIdx = Math.min(spans.length - 1, startLineIdx + count - 1)
+
+  if (operator === ">" || operator === "<") {
+    return applyIndentLineRange(state, operator, startLineIdx, endLineIdx, recordedKeys)
+  }
+
   const yankedLines = spans.slice(startLineIdx, endLineIdx + 1).map((s) => s.text)
   const register: VimRegister = { text: yankedLines.join("\n"), linewise: true }
 
@@ -403,6 +1038,15 @@ function applyRangeOperator(
   end: number,
   recordedKeys: ReadonlyArray<VimKeyInput>
 ): VimState {
+  if (operator === ">" || operator === "<") {
+    const spans = getLineSpans(state.text)
+    const safeLo = Math.max(0, Math.min(state.text.length, Math.min(start, end)))
+    const safeHi = Math.max(safeLo, Math.min(state.text.length, Math.max(start, end)))
+    const startLine = getLineAtOffset(spans, safeLo).lineIndex
+    const endLine = getLineAtOffset(spans, Math.max(safeLo, safeHi - 1)).lineIndex
+    return applyIndentLineRange(state, operator, startLine, endLine, recordedKeys)
+  }
+
   const safeStart = Math.max(0, Math.min(state.text.length, Math.min(start, end)))
   const safeEnd = Math.max(safeStart, Math.min(state.text.length, Math.max(start, end)))
   const snippet = state.text.slice(safeStart, safeEnd)
@@ -446,12 +1090,91 @@ function applyRangeOperator(
   })
 }
 
+function toggleCharCase(ch: string): string {
+  const upper = ch.toUpperCase()
+  const lower = ch.toLowerCase()
+  if (ch === lower && ch !== upper) return upper
+  if (ch === upper && ch !== lower) return lower
+  return ch
+}
+
+function applyToggleCaseRange(
+  state: VimState,
+  start: number,
+  end: number,
+  nextCursor: number,
+  recordedKeys: ReadonlyArray<VimKeyInput>
+): VimState {
+  const safeStart = Math.max(0, Math.min(state.text.length, Math.min(start, end)))
+  const safeEnd = Math.max(safeStart, Math.min(state.text.length, Math.max(start, end)))
+  if (safeEnd <= safeStart) return clearPending(state)
+  const toggled = Array.from(state.text.slice(safeStart, safeEnd), toggleCharCase).join("")
+  const nextText = `${state.text.slice(0, safeStart)}${toggled}${state.text.slice(safeEnd)}`
+  return clearPending({
+    ...state,
+    mode: "normal",
+    visualAnchor: undefined,
+    text: nextText,
+    cursor: clampCursor(nextText, nextCursor, "normal"),
+    undoStack: pushUndo(state),
+    lastEdit: { keys: recordedKeys }
+  })
+}
+
+function applyJoinLines(
+  state: VimState,
+  count: number,
+  recordedKeys: ReadonlyArray<VimKeyInput>
+): VimState {
+  const spans = getLineSpans(state.text)
+  const cur = getLineAtOffset(spans, state.cursor)
+  // Vim semantics: `J` and `2J` join 2 lines (1 join); `3J` joins 3 lines (2 joins)
+  const joins = Math.max(1, count <= 1 ? 1 : count - 1)
+  const endLineIdx = Math.min(spans.length - 1, cur.lineIndex + joins)
+  if (endLineIdx <= cur.lineIndex) {
+    return clearPending(state)
+  }
+
+  let merged = spans[cur.lineIndex]!.text
+  let lastJoinOffset = cur.start + merged.length
+  for (let i = cur.lineIndex + 1; i <= endLineIdx; i += 1) {
+    const nextTrimmed = spans[i]!.text.replace(/^[ \t]+/, "")
+    if (merged.length === 0) {
+      lastJoinOffset = cur.start
+      merged = nextTrimmed
+    } else if (nextTrimmed.length === 0) {
+      lastJoinOffset = cur.start + merged.length
+    } else if (/[ \t]$/.test(merged)) {
+      lastJoinOffset = cur.start + merged.length
+      merged = `${merged}${nextTrimmed}`
+    } else {
+      lastJoinOffset = cur.start + merged.length
+      merged = `${merged} ${nextTrimmed}`
+    }
+  }
+
+  const lines = [
+    ...spans.slice(0, cur.lineIndex).map((s) => s.text),
+    merged,
+    ...spans.slice(endLineIdx + 1).map((s) => s.text)
+  ]
+  const nextText = lines.join("\n")
+  return clearPending({
+    ...state,
+    text: nextText,
+    cursor: clampCursor(nextText, lastJoinOffset, "normal"),
+    undoStack: pushUndo(state),
+    lastEdit: { keys: recordedKeys }
+  })
+}
+
 function computeMotionTarget(
   text: string,
   cursor: number,
   motion: string,
   count: number,
-  explicitCount: boolean
+  explicitCount: boolean,
+  wrapWidth?: number | undefined
 ): { readonly target: number; readonly inclusive: boolean; readonly linewise: boolean } | undefined {
   const spans = getLineSpans(text)
   const current = getLineAtOffset(spans, cursor)
@@ -482,14 +1205,37 @@ function computeMotionTarget(
       linewise: true
     }
   }
+  if (motion === "gj") {
+    return {
+      target: moveVisualLine(text, cursor, 1, count, wrapWidth),
+      inclusive: true,
+      linewise: false
+    }
+  }
+  if (motion === "gk") {
+    return {
+      target: moveVisualLine(text, cursor, -1, count, wrapWidth),
+      inclusive: true,
+      linewise: false
+    }
+  }
   if (motion === "w") {
-    return { target: moveWordForward(text, cursor, count), inclusive: false, linewise: false }
+    return { target: moveWordForward(text, cursor, count, false), inclusive: false, linewise: false }
+  }
+  if (motion === "W") {
+    return { target: moveWordForward(text, cursor, count, true), inclusive: false, linewise: false }
   }
   if (motion === "b") {
-    return { target: moveWordBackward(text, cursor, count), inclusive: false, linewise: false }
+    return { target: moveWordBackward(text, cursor, count, false), inclusive: false, linewise: false }
+  }
+  if (motion === "B") {
+    return { target: moveWordBackward(text, cursor, count, true), inclusive: false, linewise: false }
   }
   if (motion === "e") {
-    return { target: moveWordEnd(text, cursor, count), inclusive: true, linewise: false }
+    return { target: moveWordEnd(text, cursor, count, false), inclusive: true, linewise: false }
+  }
+  if (motion === "E") {
+    return { target: moveWordEnd(text, cursor, count, true), inclusive: true, linewise: false }
   }
   if (motion === "0") {
     return { target: current.start, inclusive: false, linewise: false }
@@ -518,20 +1264,24 @@ function computeMotionTarget(
   return undefined
 }
 
-function replayRecordedEdit(state: VimState, edit: VimRecordedEdit): VimState {
+function replayRecordedEdit(
+  state: VimState,
+  edit: VimRecordedEdit,
+  options?: VimReduceOptions
+): VimState {
   let next: VimState = {
     ...clearPending(state),
     lastEdit: edit,
     recordingInsert: undefined
   }
   for (const key of edit.keys) {
-    next = reduceVimKeyInternal(next, key, true).state
+    next = reduceVimKeyInternal(next, key, true, options).state
   }
   if (edit.insertKeys && next.mode === "insert") {
     for (const key of edit.insertKeys) {
-      next = reduceVimKeyInternal(next, key, true).state
+      next = reduceVimKeyInternal(next, key, true, options).state
     }
-    next = reduceVimKeyInternal(next, { name: "escape" }, true).state
+    next = reduceVimKeyInternal(next, { name: "escape" }, true, options).state
   }
   return {
     ...next,
@@ -545,7 +1295,7 @@ function reduceInsertMode(
   key: VimKeyInput,
   isReplay: boolean
 ): VimReduceResult {
-  if (key.name === "escape" || (key.ctrl && key.name === "[")) {
+  if (isVimInsertExitKey(key)) {
     const spans = getLineSpans(state.text)
     const cur = getLineAtOffset(spans, state.cursor)
     const stepBack = state.cursor > cur.start ? state.cursor - 1 : state.cursor
@@ -644,17 +1394,66 @@ function reduceInsertMode(
   return { state, consumed: false, action: "none" }
 }
 
+function applyFindResult(
+  state: VimState,
+  kind: VimFindKind,
+  targetChar: string,
+  count: number,
+  recordedKeys: ReadonlyArray<VimKeyInput>,
+  updateLastFind: boolean
+): VimReduceResult {
+  const nextFind: VimFindMotion = { kind, char: targetChar }
+  const target = findCharOnLine(state.text, state.cursor, kind, targetChar, count)
+  const stateWithFind: VimState = updateLastFind ? { ...state, lastFind: nextFind } : state
+  if (target === undefined) {
+    return { state: clearPending(stateWithFind), consumed: true, action: "none" }
+  }
+  if (stateWithFind.pendingOperator) {
+    const op = stateWithFind.pendingOperator
+    const forward = kind === "f" || kind === "t"
+    const start = forward ? stateWithFind.cursor : target
+    const end = forward ? Math.min(stateWithFind.text.length, target + 1) : stateWithFind.cursor
+    return {
+      state: applyRangeOperator(stateWithFind, op, start, end, recordedKeys),
+      consumed: true,
+      action: "none"
+    }
+  }
+  return {
+    state: clearPending({
+      ...stateWithFind,
+      cursor: clampCursor(stateWithFind.text, target, stateWithFind.mode)
+    }),
+    consumed: true,
+    action: "none"
+  }
+}
+
 function reduceVimKeyInternal(
   state: VimState,
   key: VimKeyInput,
-  isReplay: boolean
+  isReplay: boolean,
+  options?: VimReduceOptions
 ): VimReduceResult {
   if (state.mode === "insert") {
     return reduceInsertMode(state, key, isReplay)
   }
 
+  const wrapWidth = options?.wrapWidth ?? state.wrapWidth
+
   // Normal & Visual modes
   if (key.ctrl || key.meta) {
+    if (isVimInsertExitKey(key)) {
+      return {
+        state: clearPending({
+          ...state,
+          mode: "normal",
+          visualAnchor: undefined
+        }),
+        consumed: true,
+        action: "none"
+      }
+    }
     return { state, consumed: false, action: "none" }
   }
 
@@ -677,9 +1476,9 @@ function reduceVimKeyInternal(
     return { state: clearPending(state), consumed: true, action: "none" }
   }
 
-  // Arrow keys map to h/j/k/l in normal/visual mode
-  const arrowAlias =
-    key.name === "left"
+  // Arrow keys & Backspace/Delete aliases in normal/visual mode
+  const specialAlias =
+    key.name === "left" || key.name === "backspace"
       ? "h"
       : key.name === "right"
         ? "l"
@@ -687,16 +1486,54 @@ function reduceVimKeyInternal(
           ? "k"
           : key.name === "down"
             ? "j"
-            : undefined
+            : key.name === "delete"
+              ? "x"
+              : undefined
 
-  const ch = arrowAlias ?? extractKeyChar(key)
+  const ch = specialAlias ?? extractKeyChar(key)
   if (ch === undefined) {
     return { state, consumed: false, action: "none" }
   }
 
   const nextPendingKeys = [...state.pendingKeys, key]
 
-  // 1. Numeric count accumulation (`1`-`9`, or `0` when count already started)
+  // 0a. Pending `r<ch>` single-char replace (consumes literally any printable char including digits!)
+  if (state.pendingPrefix === "r") {
+    const { count } = getEffectiveCount(state)
+    const spans = getLineSpans(state.text)
+    const cur = getLineAtOffset(spans, state.cursor)
+    if (state.text.length === 0 || state.cursor + count > cur.end) {
+      return { state: clearPending(state), consumed: true, action: "none" }
+    }
+    const replacement = ch.repeat(count)
+    const nextText = `${state.text.slice(0, state.cursor)}${replacement}${state.text.slice(state.cursor + count)}`
+    const nextCursor = clampCursor(nextText, state.cursor + count - 1, "normal")
+    return {
+      state: clearPending({
+        ...state,
+        text: nextText,
+        cursor: nextCursor,
+        undoStack: pushUndo(state),
+        lastEdit: { keys: nextPendingKeys }
+      }),
+      consumed: true,
+      action: "none"
+    }
+  }
+
+  // 0b. Pending `f`/`F`/`t`/`T` character-find prefix (consumes any printable char including digits!)
+  if (
+    state.pendingPrefix === "f" ||
+    state.pendingPrefix === "F" ||
+    state.pendingPrefix === "t" ||
+    state.pendingPrefix === "T"
+  ) {
+    const { count } = getEffectiveCount(state)
+    return applyFindResult(state, state.pendingPrefix, ch, count, nextPendingKeys, true)
+  }
+
+  // 1. Numeric count accumulation (`1`-`9`, or `0` when count already started).
+  // Works both BEFORE an operator (`2dw`) and AFTER an operator (`d2w`, `2d3w`).
   if (
     state.pendingPrefix === undefined &&
     ((ch >= "1" && ch <= "9") || (ch === "0" && state.countBuffer.length > 0))
@@ -712,9 +1549,115 @@ function reduceVimKeyInternal(
     }
   }
 
-  const { count, explicit: explicitCount } = parseCount(state.countBuffer)
+  const { count, explicit: explicitCount } = getEffectiveCount(state)
 
-  // 2. Visual mode operators & exit
+  // 2. Pending `i` / `a` text-object prefix (in BOTH operator-pending AND visual mode!)
+  if (state.pendingPrefix === "i" || state.pendingPrefix === "a") {
+    const around = state.pendingPrefix === "a"
+    const objRange = resolveTextObject(state.text, state.cursor, ch, around, count)
+    if (!objRange) {
+      return { state: clearPending(state), consumed: true, action: "none" }
+    }
+    if (state.mode === "visual") {
+      if (objRange.end <= objRange.start) {
+        return { state: clearPending(state), consumed: true, action: "none" }
+      }
+      return {
+        state: clearPending({
+          ...state,
+          visualAnchor: objRange.start,
+          cursor: clampCursor(state.text, objRange.end - 1, "visual")
+        }),
+        consumed: true,
+        action: "none"
+      }
+    }
+    if (state.pendingOperator) {
+      if (objRange.linewise) {
+        const spans = getLineSpans(state.text)
+        const startLine = getLineAtOffset(spans, objRange.start).lineIndex
+        const endLine = getLineAtOffset(spans, objRange.end).lineIndex
+        const adjusted = { ...state, cursor: spans[startLine]!.start }
+        return {
+          state: applyLinewiseOperator(
+            adjusted,
+            state.pendingOperator,
+            endLine - startLine + 1,
+            nextPendingKeys
+          ),
+          consumed: true,
+          action: "none"
+        }
+      }
+      return {
+        state: applyRangeOperator(
+          state,
+          state.pendingOperator,
+          objRange.start,
+          objRange.end,
+          nextPendingKeys
+        ),
+        consumed: true,
+        action: "none"
+      }
+    }
+    return { state: clearPending(state), consumed: true, action: "none" }
+  }
+
+  // 3. Pending `g` prefix (`gg`, `gj`, `gk`)
+  if (state.pendingPrefix === "g") {
+    if (ch === "g" || ch === "j" || ch === "k") {
+      const motionName = `g${ch}`
+      const motion = computeMotionTarget(
+        state.text,
+        state.cursor,
+        motionName,
+        count,
+        explicitCount,
+        wrapWidth
+      )
+      if (!motion) return { state: clearPending(state), consumed: true, action: "none" }
+      if (state.pendingOperator) {
+        if (motion.linewise) {
+          const spans = getLineSpans(state.text)
+          const curLine = getLineAtOffset(spans, state.cursor).lineIndex
+          const targetLine = getLineAtOffset(spans, motion.target).lineIndex
+          const lo = Math.min(curLine, targetLine)
+          const hi = Math.max(curLine, targetLine)
+          const adjusted = { ...state, cursor: spans[lo]!.start }
+          return {
+            state: applyLinewiseOperator(
+              adjusted,
+              state.pendingOperator,
+              hi - lo + 1,
+              nextPendingKeys
+            ),
+            consumed: true,
+            action: "none"
+          }
+        }
+        const lo = Math.min(state.cursor, motion.target)
+        const hi = Math.max(state.cursor, motion.target)
+        const end = motion.inclusive ? Math.min(state.text.length, hi + 1) : hi
+        return {
+          state: applyRangeOperator(state, state.pendingOperator, lo, end, nextPendingKeys),
+          consumed: true,
+          action: "none"
+        }
+      }
+      return {
+        state: clearPending({
+          ...state,
+          cursor: clampCursor(state.text, motion.target, state.mode)
+        }),
+        consumed: true,
+        action: "none"
+      }
+    }
+    return { state: clearPending(state), consumed: true, action: "none" }
+  }
+
+  // 4. Visual mode operators, text-object prefixes, and exit
   if (state.mode === "visual") {
     if (ch === "v") {
       return {
@@ -723,7 +1666,43 @@ function reduceVimKeyInternal(
         action: "none"
       }
     }
-    if (ch === "d" || ch === "x" || ch === "c" || ch === "y") {
+    if (ch === "o" && state.visualAnchor !== undefined) {
+      return {
+        state: clearPending({
+          ...state,
+          cursor: state.visualAnchor,
+          visualAnchor: state.cursor
+        }),
+        consumed: true,
+        action: "none"
+      }
+    }
+    if (ch === "i" || ch === "a") {
+      return {
+        state: { ...state, pendingPrefix: ch, pendingKeys: nextPendingKeys },
+        consumed: true,
+        action: "none"
+      }
+    }
+    if (ch === "~") {
+      const range = getVimVisualRange(state)
+      if (!range) {
+        return {
+          state: clearPending({ ...state, mode: "normal", visualAnchor: undefined }),
+          consumed: true,
+          action: "none"
+        }
+      }
+      return {
+        state: applyToggleCaseRange(state, range.start, range.end, range.start, [
+          { name: "v", sequence: "v" },
+          ...nextPendingKeys
+        ]),
+        consumed: true,
+        action: "none"
+      }
+    }
+    if (ch === "d" || ch === "x" || ch === "c" || ch === "y" || ch === ">" || ch === "<") {
       const range = getVimVisualRange(state)
       if (!range) {
         return {
@@ -744,81 +1723,46 @@ function reduceVimKeyInternal(
     }
   }
 
-  // 3. Pending `i` text-object prefix (e.g. `diw`, `ciw`, `yiw`)
-  if (state.pendingPrefix === "i" && state.pendingOperator) {
-    if (ch === "w") {
-      const { start, end } = findInnerWordRange(state.text, state.cursor)
-      return {
-        state: applyRangeOperator(state, state.pendingOperator, start, end, nextPendingKeys),
-        consumed: true,
-        action: "none"
-      }
-    }
-    return { state: clearPending(state), consumed: true, action: "none" }
-  }
-
-  // 4. Pending `g` prefix (`gg`)
-  if (state.pendingPrefix === "g") {
-    if (ch === "g") {
-      const motion = computeMotionTarget(state.text, state.cursor, "gg", count, explicitCount)
-      if (!motion) return { state: clearPending(state), consumed: true, action: "none" }
-      if (state.pendingOperator) {
-        const spans = getLineSpans(state.text)
-        const curLine = getLineAtOffset(spans, state.cursor).lineIndex
-        const targetLine = getLineAtOffset(spans, motion.target).lineIndex
-        const lo = Math.min(curLine, targetLine)
-        const hi = Math.max(curLine, targetLine)
-        const adjusted = { ...state, cursor: spans[lo]!.start }
-        return {
-          state: applyLinewiseOperator(
-            adjusted,
-            state.pendingOperator,
-            hi - lo + 1,
-            nextPendingKeys
-          ),
-          consumed: true,
-          action: "none"
-        }
-      }
-      return {
-        state: clearPending({
-          ...state,
-          cursor: clampCursor(state.text, motion.target, state.mode)
-        }),
-        consumed: true,
-        action: "none"
-      }
-    }
-    return { state: clearPending(state), consumed: true, action: "none" }
-  }
-
-  // 5. Pending operator (`d`, `c`, `y`)
+  // 5. Pending operator (`d`, `c`, `y`, `>`, `<`)
   if (state.pendingOperator) {
     const op = state.pendingOperator
     if (ch === op) {
-      // `dd`, `cc`, `yy`
+      // `dd`, `cc`, `yy`, `>>`, `<<`
       return {
         state: applyLinewiseOperator(state, op, count, nextPendingKeys),
         consumed: true,
         action: "none"
       }
     }
-    if (ch === "i") {
+    if (ch === "i" || ch === "a") {
       return {
-        state: { ...state, pendingPrefix: "i", pendingKeys: nextPendingKeys },
+        state: { ...state, pendingPrefix: ch, pendingKeys: nextPendingKeys },
         consumed: true,
         action: "none"
       }
     }
-    if (ch === "g") {
+    if (ch === "g" || ch === "f" || ch === "F" || ch === "t" || ch === "T") {
       return {
-        state: { ...state, pendingPrefix: "g", pendingKeys: nextPendingKeys },
+        state: { ...state, pendingPrefix: ch, pendingKeys: nextPendingKeys },
         consumed: true,
         action: "none"
       }
     }
-    if (ch === "w") {
-      const endPos = moveWordForwardForOperator(state.text, state.cursor, count, op !== "c")
+    if (ch === ";" || ch === ",") {
+      if (!state.lastFind) {
+        return { state: clearPending(state), consumed: true, action: "none" }
+      }
+      const effectiveKind = ch === ";" ? state.lastFind.kind : invertFindKind(state.lastFind.kind)
+      return applyFindResult(state, effectiveKind, state.lastFind.char, count, nextPendingKeys, false)
+    }
+    if (ch === "w" || ch === "W") {
+      const endPos = moveWordForwardForOperator(
+        state.text,
+        state.cursor,
+        count,
+        op !== "c",
+        ch === "W"
+      )
       return {
         state: applyRangeOperator(state, op, state.cursor, endPos, nextPendingKeys),
         consumed: true,
@@ -834,7 +1778,14 @@ function reduceVimKeyInternal(
         action: "none"
       }
     }
-    const motion = computeMotionTarget(state.text, state.cursor, ch, count, explicitCount)
+    const motion = computeMotionTarget(
+      state.text,
+      state.cursor,
+      ch,
+      count,
+      explicitCount,
+      wrapWidth
+    )
     if (motion) {
       if (motion.linewise) {
         const spans = getLineSpans(state.text)
@@ -861,17 +1812,33 @@ function reduceVimKeyInternal(
     return { state: clearPending(state), consumed: true, action: "none" }
   }
 
-  // 6. Prefix `g`
-  if (ch === "g") {
+  // 6. Prefix initiators (`g`, `f`, `F`, `t`, `T`, `r`)
+  if (ch === "g" || ch === "f" || ch === "F" || ch === "t" || ch === "T") {
     return {
-      state: { ...state, pendingPrefix: "g", pendingKeys: nextPendingKeys },
+      state: { ...state, pendingPrefix: ch, pendingKeys: nextPendingKeys },
+      consumed: true,
+      action: "none"
+    }
+  }
+  if (ch === "r" && state.mode === "normal") {
+    return {
+      state: { ...state, pendingPrefix: "r", pendingKeys: nextPendingKeys },
       consumed: true,
       action: "none"
     }
   }
 
+  // 6b. Repeat last character find (`;`, `,`)
+  if (ch === ";" || ch === ",") {
+    if (!state.lastFind) {
+      return { state: clearPending(state), consumed: true, action: "none" }
+    }
+    const effectiveKind = ch === ";" ? state.lastFind.kind : invertFindKind(state.lastFind.kind)
+    return applyFindResult(state, effectiveKind, state.lastFind.char, count, nextPendingKeys, false)
+  }
+
   // 7. Motions in normal/visual mode
-  const motion = computeMotionTarget(state.text, state.cursor, ch, count, explicitCount)
+  const motion = computeMotionTarget(state.text, state.cursor, ch, count, explicitCount, wrapWidth)
   if (motion) {
     return {
       state: clearPending({
@@ -888,10 +1855,17 @@ function reduceVimKeyInternal(
     return { state: clearPending(state), consumed: true, action: "none" }
   }
 
-  // 8. Operator initiation (`d`, `c`, `y`) and shorthand (`D`, `C`)
-  if (ch === "d" || ch === "c" || ch === "y") {
+  // 8. Operator initiation (`d`, `c`, `y`, `>`, `<`) and shorthands (`D`, `C`, `Y`, `s`, `S`)
+  if (ch === "d" || ch === "c" || ch === "y" || ch === ">" || ch === "<") {
+    const leadingCount = parseCount(state.countBuffer)
     return {
-      state: { ...state, pendingOperator: ch, pendingKeys: nextPendingKeys },
+      state: {
+        ...state,
+        pendingOperator: ch,
+        operatorCount: leadingCount.explicit ? leadingCount.count : undefined,
+        countBuffer: "",
+        pendingKeys: nextPendingKeys
+      },
       consumed: true,
       action: "none"
     }
@@ -911,8 +1885,32 @@ function reduceVimKeyInternal(
       action: "none"
     }
   }
+  if (ch === "Y") {
+    return {
+      state: applyLinewiseOperator(state, "y", count, nextPendingKeys),
+      consumed: true,
+      action: "none"
+    }
+  }
+  if (ch === "S") {
+    return {
+      state: applyLinewiseOperator(state, "c", count, nextPendingKeys),
+      consumed: true,
+      action: "none"
+    }
+  }
+  if (ch === "s") {
+    const spans = getLineSpans(state.text)
+    const cur = getLineAtOffset(spans, state.cursor)
+    const end = Math.min(cur.end, state.cursor + count)
+    return {
+      state: applyRangeOperator(state, "c", state.cursor, end, nextPendingKeys),
+      consumed: true,
+      action: "none"
+    }
+  }
 
-  // 9. `x` (delete char(s) under cursor)
+  // 9. `x` (delete char(s) under cursor), `~` (toggle case), `J` (join lines)
   if (ch === "x") {
     if (state.text.length === 0) {
       return { state: clearPending(state), consumed: true, action: "none" }
@@ -927,6 +1925,40 @@ function reduceVimKeyInternal(
       state: applyRangeOperator(state, "d", state.cursor, end, nextPendingKeys),
       consumed: true,
       action: "none"
+    }
+  }
+
+  if (ch === "~") {
+    if (state.text.length === 0) {
+      return { state: clearPending(state), consumed: true, action: "none" }
+    }
+    const spans = getLineSpans(state.text)
+    const cur = getLineAtOffset(spans, state.cursor)
+    const end = Math.min(cur.end, state.cursor + count)
+    if (end <= state.cursor) {
+      return { state: clearPending(state), consumed: true, action: "none" }
+    }
+    const nextCursor = Math.min(Math.max(cur.start, cur.end - 1), end)
+    return {
+      state: applyToggleCaseRange(state, state.cursor, end, nextCursor, nextPendingKeys),
+      consumed: true,
+      action: "none"
+    }
+  }
+
+  if (ch === "J") {
+    return {
+      state: applyJoinLines(state, count, nextPendingKeys),
+      consumed: true,
+      action: "none"
+    }
+  }
+
+  if (ch === "?") {
+    return {
+      state: clearPending(state),
+      consumed: true,
+      action: "help"
     }
   }
 
@@ -1004,7 +2036,7 @@ function reduceVimKeyInternal(
       return { state: clearPending(state), consumed: true, action: "none" }
     }
     return {
-      state: replayRecordedEdit(state, state.lastEdit),
+      state: replayRecordedEdit(state, state.lastEdit, options),
       consumed: true,
       action: "none"
     }
@@ -1130,6 +2162,10 @@ function reduceVimKeyInternal(
   return { state: clearPending(state), consumed: true, action: "none" }
 }
 
-export function reduceVimKey(state: VimState, key: VimKeyInput): VimReduceResult {
-  return reduceVimKeyInternal(state, key, false)
+export function reduceVimKey(
+  state: VimState,
+  key: VimKeyInput,
+  options?: VimReduceOptions
+): VimReduceResult {
+  return reduceVimKeyInternal(state, key, false, options)
 }
