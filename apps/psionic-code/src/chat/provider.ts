@@ -26,6 +26,7 @@ import { normalizeThoughtSignatureModelId } from "@openagentsinc/shared/vertex-t
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   discoverInstalledLocalPsionicModels,
   ensureLocalPsionicServer,
@@ -1209,6 +1210,13 @@ export interface ParsedToolCallDelta {
   readonly thoughtSignatureModelId?: string | undefined
 }
 
+export interface ParsedSseStreamError {
+  readonly type?: string | undefined
+  readonly message: string
+  readonly status?: number | undefined
+  readonly overloaded: boolean
+}
+
 export interface ParsedSseChunk {
   readonly delta?: string | undefined
   readonly reasoningDelta?: string | undefined
@@ -1223,6 +1231,7 @@ export interface ParsedSseChunk {
   readonly harness?: ChatHarnessMetrics | undefined
   readonly finishReason?: string | undefined
   readonly done?: boolean | undefined
+  readonly streamError?: ParsedSseStreamError | undefined
 }
 
 function nonEmptyString(value: string | null | undefined): string | undefined {
@@ -1257,6 +1266,52 @@ export function parseSseDataPayload(
     rawJson = JSON.parse(trimmed)
   } catch {
     return undefined
+  }
+
+  // Detect mid-stream SSE error frames (e.g. Anthropic `overloaded_error` / HTTP 529 or OpenAI/Psionic error JSON)
+  if (typeof rawJson === "object" && rawJson !== null && !Array.isArray(rawJson)) {
+    const rec = rawJson as Record<string, unknown>
+    const errObj =
+      typeof rec.error === "object" && rec.error !== null && !Array.isArray(rec.error)
+        ? (rec.error as Record<string, unknown>)
+        : undefined
+    if (rec.type === "error" || errObj !== undefined) {
+      const errType =
+        typeof errObj?.type === "string"
+          ? errObj.type
+          : typeof rec.error_type === "string"
+            ? rec.error_type
+            : undefined
+      const rawCode = errObj?.code ?? errObj?.status ?? rec.status ?? rec.code
+      const numericStatus =
+        typeof rawCode === "number" && Number.isFinite(rawCode)
+          ? Math.floor(rawCode)
+          : typeof rawCode === "string" && /^\d{3}$/.test(rawCode)
+            ? Number.parseInt(rawCode, 10)
+            : errType === "overloaded_error"
+              ? 529
+              : undefined
+      const errMessage =
+        typeof errObj?.message === "string" && errObj.message.trim().length > 0
+          ? errObj.message.trim()
+          : typeof rec.message === "string" && rec.message.trim().length > 0
+            ? rec.message.trim()
+            : errType ?? "Stream error"
+      const overloaded =
+        numericStatus === 529 ||
+        numericStatus === 503 ||
+        numericStatus === 429 ||
+        errType === "overloaded_error" ||
+        /overload|529|temporarily unavailable|server busy|capacity/i.test(errMessage)
+      return {
+        streamError: {
+          ...(errType !== undefined ? { type: errType } : {}),
+          message: errMessage,
+          ...(numericStatus !== undefined ? { status: numericStatus } : {}),
+          overloaded
+        }
+      }
+    }
   }
 
   if (protocol === "anthropic") {
@@ -2255,8 +2310,597 @@ export interface ProviderRetryOptions {
   readonly baseDelayMs?: number | undefined
   readonly maxDelayMs?: number | undefined
   readonly fallbackEndpoints?: ReadonlyArray<ChatEndpoint> | undefined
+  /**
+   * When enabled (`true` by default for mid-stream SSE 529/overload frames; opt-in `true` for
+   * terminal HTTP 529), falls back to a single non-streaming (`stream: false`) JSON completion
+   * request when streaming hits an overload / 529 error before emitting output.
+   */
+  readonly nonStreamingFallbackOnOverload?: boolean | undefined
   readonly refreshAuth?: (() => Promise<string | undefined>) | undefined
   readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
+}
+
+/**
+ * Zero-retry preset for background side-inference calls (compaction summaries, subagent
+ * summaries, prompt hooks, memory extraction, ghost suggestions) to prevent 529 retry
+ * amplification against local Psionic servers.
+ */
+export const BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS: ProviderRetryOptions = Object.freeze({
+  maxRetries: 0,
+  baseDelayMs: 0,
+  maxDelayMs: 0,
+  fallbackEndpoints: [],
+  nonStreamingFallbackOnOverload: false
+})
+
+/**
+ * Construct capped retry options for background side-inference calls (`maxRetries: 0` by
+ * default, or at most `1` when `allowSingleRetry: true` is explicitly opted in).
+ */
+export function createBackgroundRetryOptions(
+  options: {
+    readonly allowSingleRetry?: boolean | undefined
+    readonly baseDelayMs?: number | undefined
+    readonly maxDelayMs?: number | undefined
+    readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
+  } = {}
+): ProviderRetryOptions {
+  return {
+    maxRetries: options.allowSingleRetry ? 1 : 0,
+    baseDelayMs: options.baseDelayMs ?? 250,
+    maxDelayMs: options.maxDelayMs ?? 1_000,
+    fallbackEndpoints: [],
+    nonStreamingFallbackOnOverload: false,
+    ...(options.onRetry ? { onRetry: options.onRetry } : {})
+  }
+}
+
+/**
+ * Returns `true` for native local Psionic provider names (strictly excluding cloud, BYOK,
+ * Ollama, and LM Studio providers).
+ */
+export function isLocalPsionicProviderName(provider: string): boolean {
+  const low = provider.trim().toLowerCase()
+  return low === "local" || low.startsWith("psionic-")
+}
+
+/**
+ * Resolve validated secondary local Psionic fallback endpoints (e.g. `:8093` PQ4A -> `:18794`
+ * Inkling -> `:8091` Ergo -> `:18197` Pylon) from a discovered model catalog.
+ *
+ * Enforces strict loopback URL validation (`isStrictLoopbackUrl`) and Psionic-only provider
+ * checks so local failover can never accidentally route to cloud, BYOK, Ollama, or LM Studio.
+ */
+export function resolveLocalPsionicFallbackEndpoints(
+  primary: ChatEndpoint,
+  catalog: ReadonlyArray<AvailableModelOption>,
+  options: {
+    readonly explicitFallbackModel?: string | undefined
+    readonly maxFallbacks?: number | undefined
+    readonly includeInstalled?: boolean | undefined
+  } = {}
+): ReadonlyArray<ChatEndpoint> {
+  const maxFallbacks = Math.max(0, Math.floor(options.maxFallbacks ?? 3))
+  if (maxFallbacks === 0) return []
+
+  const primaryKey = `${normalizeBaseUrl(primary.baseUrl).toLowerCase()}|${primary.model.toLowerCase()}`
+  const seen = new Set<string>([primaryKey])
+  const result: Array<ChatEndpoint> = []
+
+  const tryAddOption = (opt: AvailableModelOption | undefined, requireLive: boolean): void => {
+    if (!opt || result.length >= maxFallbacks) return
+    if (requireLive && opt.status !== "live") return
+    if (!isLocalPsionicProviderName(opt.provider)) return
+    if (!isStrictLoopbackUrl(opt.baseUrl)) return
+    const key = `${normalizeBaseUrl(opt.baseUrl).toLowerCase()}|${opt.id.toLowerCase()}`
+    if (seen.has(key)) return
+    seen.add(key)
+    result.push(optionToEndpoint(opt))
+  }
+
+  if (options.explicitFallbackModel && options.explicitFallbackModel.trim().length > 0) {
+    const matched = matchCatalogModel(catalog, options.explicitFallbackModel)
+    if (matched) {
+      assertLocalPsionicEndpointUrl(matched.baseUrl, { context: "fallback model endpoint" })
+      tryAddOption(matched, false)
+    }
+  }
+
+  for (const opt of catalog) {
+    if (result.length >= maxFallbacks) break
+    tryAddOption(opt, !options.includeInstalled)
+  }
+
+  return result
+}
+
+/**
+ * Build foreground `ProviderRetryOptions` for `ChatSession`, automatically wiring validated
+ * local Psionic `fallbackEndpoints` and non-streaming overload fallback.
+ */
+export function buildSessionRetryOptions(input: {
+  readonly primaryEndpoint: ChatEndpoint
+  readonly catalog?: ReadonlyArray<AvailableModelOption> | undefined
+  readonly explicitFallbackModel?: string | undefined
+  readonly explicitFallbackEndpoints?: ReadonlyArray<ChatEndpoint> | undefined
+  readonly maxRetries?: number | undefined
+  readonly baseDelayMs?: number | undefined
+  readonly maxDelayMs?: number | undefined
+  readonly nonStreamingFallbackOnOverload?: boolean | undefined
+  readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
+}): ProviderRetryOptions {
+  const fallbacks: Array<ChatEndpoint> = []
+  const seen = new Set<string>([
+    `${normalizeBaseUrl(input.primaryEndpoint.baseUrl).toLowerCase()}|${input.primaryEndpoint.model.toLowerCase()}`
+  ])
+
+  for (const ep of input.explicitFallbackEndpoints ?? []) {
+    assertLocalPsionicEndpointUrl(ep.baseUrl, { context: "explicit fallback endpoint" })
+    const key = `${normalizeBaseUrl(ep.baseUrl).toLowerCase()}|${ep.model.toLowerCase()}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      fallbacks.push(ep)
+    }
+  }
+
+  if (input.catalog && input.catalog.length > 0) {
+    const discovered = resolveLocalPsionicFallbackEndpoints(input.primaryEndpoint, input.catalog, {
+      explicitFallbackModel: input.explicitFallbackModel
+    })
+    for (const ep of discovered) {
+      const key = `${normalizeBaseUrl(ep.baseUrl).toLowerCase()}|${ep.model.toLowerCase()}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        fallbacks.push(ep)
+      }
+    }
+  }
+
+  return {
+    ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
+    ...(input.baseDelayMs !== undefined ? { baseDelayMs: input.baseDelayMs } : {}),
+    ...(input.maxDelayMs !== undefined ? { maxDelayMs: input.maxDelayMs } : {}),
+    ...(fallbacks.length > 0 ? { fallbackEndpoints: fallbacks } : {}),
+    nonStreamingFallbackOnOverload: input.nonStreamingFallbackOnOverload ?? true,
+    ...(input.onRetry ? { onRetry: input.onRetry } : {})
+  }
+}
+
+export interface NonStreamingChatTurnResult {
+  readonly text: string
+  readonly reasoning: string
+  readonly toolCalls: ReadonlyArray<ChatToolCall>
+  readonly usage?: ChatUsage | undefined
+  readonly metrics?: ChatTurnMetrics | undefined
+  readonly finishReason?: string | undefined
+  readonly thoughtSignature?: string | undefined
+  readonly thoughtSignatureModelId?: string | undefined
+}
+
+/**
+ * Parse a non-streaming (`stream: false`) OpenAI-compatible or Anthropic JSON completion
+ * response into normalized text, reasoning, tool calls, usage, and finish metadata.
+ */
+export function parseNonStreamingCompletionResponse(
+  protocol: ChatWireProtocol,
+  rawJson: unknown,
+  endpointModel: string,
+  elapsedMs: number = 1
+): NonStreamingChatTurnResult | undefined {
+  if (typeof rawJson !== "object" || rawJson === null || Array.isArray(rawJson)) {
+    return undefined
+  }
+  const rec = rawJson as Record<string, unknown>
+  const normalizedModel = normalizeThoughtSignatureModelId(endpointModel) || endpointModel
+
+  if (protocol === "anthropic") {
+    const contentBlocks = Array.isArray(rec.content) ? rec.content : []
+    const textParts: Array<string> = []
+    const reasoningParts: Array<string> = []
+    const toolCalls: Array<ChatToolCall> = []
+    let thoughtSignature: string | undefined
+
+    for (const rawBlock of contentBlocks) {
+      if (typeof rawBlock !== "object" || rawBlock === null) continue
+      const block = rawBlock as Record<string, unknown>
+      if (block.type === "text" && typeof block.text === "string") {
+        textParts.push(block.text)
+      } else if (block.type === "thinking" && typeof block.thinking === "string") {
+        reasoningParts.push(block.thinking)
+        if (typeof block.signature === "string" && block.signature.length > 0) {
+          thoughtSignature = block.signature
+        }
+      } else if (block.type === "tool_use" && typeof block.name === "string" && block.name.length > 0) {
+        const id = typeof block.id === "string" && block.id.length > 0 ? block.id : `call_${toolCalls.length}`
+        const argsStr =
+          typeof block.input === "string"
+            ? block.input
+            : JSON.stringify(block.input ?? {})
+        toolCalls.push({ id, name: block.name, arguments: argsStr })
+      }
+    }
+
+    const rawUsage =
+      typeof rec.usage === "object" && rec.usage !== null
+        ? (rec.usage as Record<string, unknown>)
+        : undefined
+    let usage: ChatUsage | undefined
+    if (rawUsage) {
+      const inTok = typeof rawUsage.input_tokens === "number" ? rawUsage.input_tokens : 0
+      const outTok = typeof rawUsage.output_tokens === "number" ? rawUsage.output_tokens : 0
+      const cached =
+        typeof rawUsage.cache_read_input_tokens === "number" ? rawUsage.cache_read_input_tokens : 0
+      const created =
+        typeof rawUsage.cache_creation_input_tokens === "number"
+          ? rawUsage.cache_creation_input_tokens
+          : 0
+      const totalInput = inTok + cached + created
+      usage =
+        cached > 0
+          ? { inputTokens: totalInput, outputTokens: outTok, cachedInputTokens: cached }
+          : { inputTokens: totalInput, outputTokens: outTok }
+    }
+
+    const finishReason = typeof rec.stop_reason === "string" ? rec.stop_reason : undefined
+    const text = textParts.join("")
+    const reasoning = reasoningParts.join("")
+    const safeElapsed = Math.max(1, Math.round(elapsedMs))
+    const outTok = usage?.outputTokens ?? Math.max(1, Math.round((text.length + reasoning.length) / 4))
+    const metrics: ChatTurnMetrics = {
+      tokensPerSecond: Math.round((outTok / Math.max(0.01, safeElapsed / 1000)) * 10) / 10,
+      outputTokens: outTok,
+      elapsedMs: safeElapsed,
+      estimated: usage === undefined
+    }
+    return {
+      text,
+      reasoning,
+      toolCalls,
+      ...(usage !== undefined ? { usage } : {}),
+      metrics,
+      ...(finishReason !== undefined ? { finishReason } : {}),
+      ...(thoughtSignature !== undefined
+        ? { thoughtSignature, thoughtSignatureModelId: normalizedModel }
+        : {})
+    }
+  }
+
+  // OpenAI-compatible / Local Psionic response
+  const choices = Array.isArray(rec.choices) ? rec.choices : []
+  const choice0 =
+    choices.length > 0 && typeof choices[0] === "object" && choices[0] !== null
+      ? (choices[0] as Record<string, unknown>)
+      : undefined
+  const message =
+    choice0 && typeof choice0.message === "object" && choice0.message !== null
+      ? (choice0.message as Record<string, unknown>)
+      : undefined
+  if (!message) return undefined
+
+  let rawText = typeof message.content === "string" ? message.content : ""
+  let reasoning =
+    typeof message.reasoning_content === "string"
+      ? message.reasoning_content
+      : typeof message.reasoning === "string"
+        ? message.reasoning
+        : ""
+
+  if (rawText.includes("<think>")) {
+    const splitter = createThinkTagSplitter()
+    let splitText = ""
+    let splitReasoning = ""
+    for (const part of [...splitter.push(rawText), ...splitter.flush()]) {
+      if (part.kind === "reasoning") splitReasoning += part.text
+      else splitText += part.text
+    }
+    rawText = splitText
+    if (splitReasoning.length > 0) {
+      reasoning = reasoning.length > 0 ? `${reasoning}\n${splitReasoning}` : splitReasoning
+    }
+  }
+
+  const toolCalls: Array<ChatToolCall> = []
+  if (Array.isArray(message.tool_calls)) {
+    for (let i = 0; i < message.tool_calls.length; i += 1) {
+      const rawTc = message.tool_calls[i]
+      if (typeof rawTc !== "object" || rawTc === null) continue
+      const tc = rawTc as Record<string, unknown>
+      const fn =
+        typeof tc.function === "object" && tc.function !== null
+          ? (tc.function as Record<string, unknown>)
+          : undefined
+      const name = typeof fn?.name === "string" ? fn.name.trim() : ""
+      if (name.length === 0) continue
+      const id = typeof tc.id === "string" && tc.id.length > 0 ? tc.id : `call_${i}`
+      const args =
+        typeof fn?.arguments === "string" && fn.arguments.trim().length > 0
+          ? fn.arguments
+          : "{}"
+      toolCalls.push({ id, name, arguments: args })
+    }
+  }
+
+  const rawUsage =
+    typeof rec.usage === "object" && rec.usage !== null
+      ? (rec.usage as Record<string, unknown>)
+      : undefined
+  let usage: ChatUsage | undefined
+  if (
+    rawUsage &&
+    typeof rawUsage.prompt_tokens === "number" &&
+    typeof rawUsage.completion_tokens === "number"
+  ) {
+    const details =
+      typeof rawUsage.prompt_tokens_details === "object" && rawUsage.prompt_tokens_details !== null
+        ? (rawUsage.prompt_tokens_details as Record<string, unknown>)
+        : undefined
+    const cached =
+      typeof details?.cached_tokens === "number" ? details.cached_tokens : undefined
+    usage =
+      cached !== undefined
+        ? {
+            inputTokens: rawUsage.prompt_tokens,
+            outputTokens: rawUsage.completion_tokens,
+            cachedInputTokens: cached
+          }
+        : {
+            inputTokens: rawUsage.prompt_tokens,
+            outputTokens: rawUsage.completion_tokens
+          }
+  }
+
+  const finishReason = typeof choice0?.finish_reason === "string" ? choice0.finish_reason : undefined
+  const safeElapsed = Math.max(1, Math.round(elapsedMs))
+  const outTok =
+    usage?.outputTokens ?? Math.max(1, Math.round((rawText.length + reasoning.length) / 4))
+  const metrics: ChatTurnMetrics = {
+    tokensPerSecond: Math.round((outTok / Math.max(0.01, safeElapsed / 1000)) * 10) / 10,
+    outputTokens: outTok,
+    elapsedMs: safeElapsed,
+    estimated: usage === undefined
+  }
+
+  return {
+    text: rawText,
+    reasoning,
+    toolCalls,
+    ...(usage !== undefined ? { usage } : {}),
+    metrics,
+    ...(finishReason !== undefined ? { finishReason } : {})
+  }
+}
+
+/**
+ * Execute a non-streaming (`stream: false`) completion request as a direct helper or as a
+ * fallback when SSE streaming fails with HTTP 529 / mid-stream overload.
+ */
+export function requestNonStreamingChatTurn(
+  endpoint: ChatEndpoint,
+  messages: ReadonlyArray<ChatMessage>,
+  options: {
+    readonly tools?: ReadonlyArray<ToolWireDefinition> | undefined
+    readonly toolChoice?: "auto" | "none" | undefined
+    readonly decoderHarness?: DecoderHarnessProfile | undefined
+    readonly reasoningEffort?: ReasoningEffortProfile | undefined
+    readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
+    readonly sessionId?: string | undefined
+    readonly signal?: AbortSignal | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Effect.Effect<NonStreamingChatTurnResult, ChatProviderError> {
+  return Effect.tryPromise({
+    try: async () => {
+      assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "non-streaming completion" })
+      const fetchImpl = options.fetchImpl ?? fetch
+      const spec = buildProviderRequestSpec(
+        endpoint,
+        messages,
+        options.tools ?? [],
+        options.toolChoice,
+        options.decoderHarness,
+        options.reasoningEffort,
+        options.workspaceSnippets,
+        false,
+        options.sessionId
+      )
+      const startedAt = performance.now()
+      const res = await fetchImpl(spec.url, {
+        method: "POST",
+        headers: spec.headers,
+        body: spec.body,
+        ...(options.signal ? { signal: options.signal } : {})
+      })
+      if (!res.ok) {
+        const errorText = await res.text().catch(() => "")
+        throw new ChatProviderError({
+          provider: endpoint.provider,
+          status: res.status,
+          message: `${endpoint.provider} returned HTTP ${res.status}${errorText ? `: ${errorText.slice(0, 240)}` : ""}`
+        })
+      }
+      const json: unknown = await res.json()
+      const parsed = parseNonStreamingCompletionResponse(
+        endpoint.protocol,
+        json,
+        endpoint.model,
+        performance.now() - startedAt
+      )
+      if (!parsed) {
+        throw new ChatProviderError({
+          provider: endpoint.provider,
+          message: `${endpoint.provider} returned an unparseable non-streaming completion payload.`
+        })
+      }
+      return parsed
+    },
+    catch: (error) =>
+      error instanceof ChatProviderError
+        ? error
+        : new ChatProviderError({
+            provider: endpoint.provider,
+            message: error instanceof Error ? error.message : String(error)
+          })
+  })
+}
+
+export const INTERRUPTED_TOOL_RESULT_CONTENT = "[Request interrupted by user for tool use]"
+export const USER_INTERRUPTED_TURN_NOTE = "[Request interrupted by user]"
+
+export interface AbortedTurnCommitInput {
+  /**
+   * Non-system messages collected during the aborted turn so far (typically starting with the
+   * user's prompt message, followed by any completed assistant/tool rounds and optional partial
+   * assistant message).
+   */
+  readonly turnEntries: ReadonlyArray<ChatMessage>
+  /** Partial assistant text streamed before abort (if not already present at tail of `turnEntries`). */
+  readonly partialAssistantText?: string | undefined
+  /** Partial reasoning streamed before abort. */
+  readonly partialAssistantReasoning?: string | undefined
+  /** Dangling assistant tool calls emitted before abort (if not already present at tail of `turnEntries`). */
+  readonly partialToolCalls?: ReadonlyArray<ChatToolCall> | undefined
+  /** Optional custom interrupted tool result content (defaults to `INTERRUPTED_TOOL_RESULT_CONTENT`). */
+  readonly interruptedResultText?: string | undefined
+  /** Append a short `[Request interrupted by user]` assistant notice if no assistant output existed yet. */
+  readonly includeUserInterruptNote?: boolean | undefined
+}
+
+export interface AbortedTurnCommitResult {
+  /** Structurally valid non-system messages ready to commit to `session.history`. */
+  readonly committedMessages: ReadonlyArray<ChatMessage>
+  /** Tool call IDs for which synthetic interrupted `role: "tool"` results were generated. */
+  readonly synthesizedToolCallIds: ReadonlyArray<string>
+  /** Count of tool calls that already had completed `role: "tool"` results. */
+  readonly preservedToolResultCount: number
+  /** Whether partial assistant content (text, reasoning, or tool calls) was preserved. */
+  readonly preservedPartialAssistant: boolean
+}
+
+/**
+ * Build a structurally valid partial history commit after a mid-turn user abort (`Esc`/`Ctrl+C`)
+ * (`R2-01` / `S6-36`).
+ *
+ * Guarantees strict OpenAI & Anthropic `tool_use` / `tool_result` pairing invariants:
+ * - Preserves completed tool rounds and partial streamed assistant output.
+ * - Synthesizes `[Request interrupted by user for tool use]` `role: "tool"` blocks for EVERY
+ *   dangling `tool_use` call lacking a real tool result.
+ * - Strips accidental `system` entries and orphaned `role: "tool"` messages.
+ */
+export function buildAbortedTurnHistoryCommit(
+  input: AbortedTurnCommitInput
+): AbortedTurnCommitResult {
+  const interruptedText = input.interruptedResultText?.trim() || INTERRUPTED_TOOL_RESULT_CONTENT
+  const working: Array<ChatMessage> = input.turnEntries
+    .filter((m) => m.role !== "system")
+    .map((m) => ({ ...m }))
+
+  const partialText = input.partialAssistantText ?? ""
+  const partialReasoning = input.partialAssistantReasoning ?? ""
+  const partialCalls = input.partialToolCalls ?? []
+  const hasPartial =
+    partialText.length > 0 || partialReasoning.length > 0 || partialCalls.length > 0
+
+  let preservedPartialAssistant = false
+  if (hasPartial) {
+    const tail = working[working.length - 1]
+    const alreadyHasSameCalls =
+      tail?.role === "assistant" &&
+      partialCalls.length > 0 &&
+      tail.toolCalls !== undefined &&
+      partialCalls.every((pc) => tail.toolCalls!.some((tc) => tc.id === pc.id))
+    const alreadyHasSameText =
+      tail?.role === "assistant" &&
+      partialCalls.length === 0 &&
+      partialText.length > 0 &&
+      tail.content === partialText
+    if (!alreadyHasSameCalls && !alreadyHasSameText) {
+      const partialMsg: {
+        role: "assistant"
+        content: string
+        reasoningContent?: string
+        toolCalls?: ReadonlyArray<ChatToolCall>
+      } = {
+        role: "assistant",
+        content: partialText
+      }
+      if (partialReasoning.length > 0) {
+        partialMsg.reasoningContent = partialReasoning
+      }
+      if (partialCalls.length > 0) {
+        partialMsg.toolCalls = [...partialCalls]
+      }
+      working.push(partialMsg)
+    }
+    preservedPartialAssistant = true
+  } else {
+    preservedPartialAssistant = working.some((m) => m.role === "assistant")
+  }
+
+  const committed: Array<ChatMessage> = []
+  const synthesizedToolCallIds: Array<string> = []
+  let preservedToolResultCount = 0
+
+  let i = 0
+  while (i < working.length) {
+    const msg = working[i]!
+    if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+      const followingTools: Array<ChatMessage> = []
+      let j = i + 1
+      while (j < working.length && working[j]!.role === "tool") {
+        followingTools.push(working[j]!)
+        j += 1
+      }
+      const realResultsById = new Map<string, ChatMessage>()
+      for (const toolMsg of followingTools) {
+        if (toolMsg.toolCallId && !realResultsById.has(toolMsg.toolCallId)) {
+          realResultsById.set(toolMsg.toolCallId, toolMsg)
+        }
+      }
+      committed.push(msg)
+      for (const call of msg.toolCalls) {
+        const existingResult = realResultsById.get(call.id)
+        if (existingResult) {
+          committed.push(existingResult)
+          preservedToolResultCount += 1
+        } else {
+          committed.push({
+            role: "tool",
+            toolCallId: call.id,
+            toolName: call.name,
+            content: interruptedText
+          })
+          synthesizedToolCallIds.push(call.id)
+        }
+      }
+      i = j
+      continue
+    }
+    if (msg.role === "tool") {
+      // Orphaned tool result without preceding matching assistant tool_use — drop
+      i += 1
+      continue
+    }
+    committed.push(msg)
+    i += 1
+  }
+
+  if (
+    input.includeUserInterruptNote &&
+    committed.length > 0 &&
+    committed[committed.length - 1]!.role === "user"
+  ) {
+    committed.push({
+      role: "assistant",
+      content: USER_INTERRUPTED_TURN_NOTE
+    })
+  }
+
+  return {
+    committedMessages: committed,
+    synthesizedToolCallIds,
+    preservedToolResultCount,
+    preservedPartialAssistant
+  }
 }
 
 export function isRetryableHttpStatus(status: number | undefined): boolean {
@@ -2539,6 +3183,35 @@ function finalizeToolCallAccumulator(
   return baseCall
 }
 
+function* yieldNonStreamingTurnEvents(
+  result: NonStreamingChatTurnResult
+): Generator<ChatTurnEvent> {
+  if (result.reasoning.length > 0) {
+    yield ChatTurnEvent.cases.ReasoningDelta.make({ text: result.reasoning })
+  }
+  if (result.text.length > 0) {
+    yield ChatTurnEvent.cases.Delta.make({ text: result.text })
+  }
+  for (let i = 0; i < result.toolCalls.length; i += 1) {
+    yield ChatTurnEvent.cases.ToolCallReady.make({
+      index: i,
+      call: result.toolCalls[i]!
+    })
+  }
+  yield ChatTurnEvent.cases.Done.make({
+    text: result.text,
+    reasoning: result.reasoning,
+    ...(result.usage !== undefined ? { usage: result.usage } : {}),
+    ...(result.metrics !== undefined ? { metrics: result.metrics } : {}),
+    ...(result.toolCalls.length > 0 ? { toolCalls: [...result.toolCalls] } : {}),
+    ...(result.thoughtSignature !== undefined ? { thoughtSignature: result.thoughtSignature } : {}),
+    ...(result.thoughtSignatureModelId !== undefined
+      ? { thoughtSignatureModelId: result.thoughtSignatureModelId }
+      : {}),
+    ...(result.finishReason !== undefined ? { finishReason: result.finishReason } : {})
+  })
+}
+
 async function* iterateSseEvents(
   initialEndpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
@@ -2562,13 +3235,18 @@ async function* iterateSseEvents(
     initialEndpoint,
     ...(retryOptions?.fallbackEndpoints ?? [])
   ]
+  // Enforce strict local-Psionic loopback on primary AND all fallback endpoints upfront in v0.2
+  for (let idx = 0; idx < endpointChain.length; idx += 1) {
+    assertLocalPsionicEndpointUrl(endpointChain[idx]!.baseUrl, {
+      context: idx === 0 ? "inference stream" : "inference stream fallback"
+    })
+  }
+
   let endpointIdx = 0
   let endpoint = endpointChain[endpointIdx]!
   let refreshedAuthForEndpoint = false
   let consecutiveOverloads = 0
-
-  // Enforce strict local-Psionic loopback on all inference requests in v0.2
-  assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "inference stream" })
+  let consecutiveNetworkErrors = 0
 
   // Synchronously cancel any pending/in-flight prefix prewarm so the real turn
   // never competes with it for the single-slot Metal server.
@@ -2608,8 +3286,71 @@ async function* iterateSseEvents(
     signal.addEventListener("abort", onParentAbort, { once: true })
   }
 
+  const switchToNextFallbackEndpoint = (
+    reasonSummary: string,
+    attemptNum: number,
+    status?: number
+  ): ProviderRetryNotice => {
+    endpointIdx += 1
+    endpoint = endpointChain[endpointIdx]!
+    assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "inference stream fallback" })
+    refreshedAuthForEndpoint = false
+    consecutiveOverloads = 0
+    consecutiveNetworkErrors = 0
+    abortInFlightPsionicPrewarm(endpoint.baseUrl)
+    spec = buildProviderRequestSpec(
+      endpoint,
+      messages,
+      tools,
+      toolChoice,
+      decoderHarness,
+      reasoningEffort,
+      workspaceSnippets,
+      true,
+      sessionId
+    )
+    isAnthropic = spec.isAnthropic
+    systemMessages = spec.systemMessages
+    return {
+      attempt: attemptNum,
+      maxRetries,
+      delayMs: 0,
+      ...(status !== undefined ? { status } : {}),
+      reason: `${reasonSummary} failover to ${endpoint.model}`,
+      model: endpoint.model,
+      switchedEndpoint: true
+    }
+  }
+
+  const runNonStreamingFallback = async (
+    targetEndpoints: ReadonlyArray<ChatEndpoint>
+  ): Promise<{ readonly endpoint: ChatEndpoint; readonly result: NonStreamingChatTurnResult } | undefined> => {
+    for (const candidate of targetEndpoints) {
+      if (signal.aborted) return undefined
+      const outcome = await Effect.runPromise(
+        Effect.option(
+          requestNonStreamingChatTurn(candidate, messages, {
+            tools,
+            toolChoice,
+            decoderHarness,
+            reasoningEffort,
+            workspaceSnippets,
+            sessionId,
+            signal: requestAbort.signal,
+            fetchImpl
+          })
+        )
+      )
+      if (Option.isSome(outcome)) {
+        return { endpoint: candidate, result: outcome.value }
+      }
+    }
+    return undefined
+  }
+
   let response: Response | undefined
-  for (let attempt = 0; ; attempt += 1) {
+  let endpointAttempt = 0
+  for (let totalAttempt = 0; ; totalAttempt += 1) {
     resetIdleTimer()
     try {
       response = await fetchImpl(spec.url, {
@@ -2629,25 +3370,44 @@ async function* iterateSseEvents(
         })
         return
       }
-      if (!signal.aborted && isRetryableNetworkError(err) && attempt < maxRetries) {
-        const delayMs = computeRetryDelayMs(attempt, { baseDelayMs, maxDelayMs })
+      if (!signal.aborted && isRetryableNetworkError(err)) {
+        consecutiveNetworkErrors += 1
         const reason = err instanceof Error ? err.message : String(err)
-        const notice: ProviderRetryNotice = {
-          attempt: attempt + 1,
-          maxRetries,
-          delayMs,
-          reason,
-          model: endpoint.model
+        if (
+          endpointIdx + 1 < endpointChain.length &&
+          (consecutiveNetworkErrors >= 2 || endpointAttempt >= maxRetries)
+        ) {
+          const notice = switchToNextFallbackEndpoint(`Network error (${reason.slice(0, 60)})`, totalAttempt + 1)
+          endpointAttempt = 0
+          retryOptions?.onRetry?.(notice)
+          yield ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "provider_retry",
+            summary: `Network error (${reason.slice(0, 60)}); failing over to fallback model ${endpoint.model}`,
+            latencyMs: 0,
+            fallback: true
+          })
+          continue
         }
-        retryOptions?.onRetry?.(notice)
-        yield ChatTurnEvent.cases.SystemOneNotice.make({
-          component: "provider_retry",
-          summary: `Network error (${reason.slice(0, 60)}); retrying ${attempt + 1}/${maxRetries} in ${delayMs}ms`,
-          latencyMs: delayMs,
-          fallback: false
-        })
-        await sleepAbortable(delayMs, signal)
-        continue
+        if (endpointAttempt < maxRetries) {
+          const delayMs = computeRetryDelayMs(endpointAttempt, { baseDelayMs, maxDelayMs })
+          endpointAttempt += 1
+          const notice: ProviderRetryNotice = {
+            attempt: endpointAttempt,
+            maxRetries,
+            delayMs,
+            reason,
+            model: endpoint.model
+          }
+          retryOptions?.onRetry?.(notice)
+          yield ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "provider_retry",
+            summary: `Network error (${reason.slice(0, 60)}); retrying ${endpointAttempt}/${maxRetries} in ${delayMs}ms`,
+            latencyMs: delayMs,
+            fallback: false
+          })
+          await sleepAbortable(delayMs, signal)
+          continue
+        }
       }
       signal.removeEventListener("abort", onParentAbort)
       const reason = err instanceof Error ? err.message : String(err)
@@ -2696,6 +3456,7 @@ async function* iterateSseEvents(
       }
     }
 
+    consecutiveNetworkErrors = 0
     if (OVERLOAD_HTTP_STATUSES.has(status)) {
       consecutiveOverloads += 1
     } else {
@@ -2707,35 +3468,10 @@ async function* iterateSseEvents(
       isRetryableHttpStatus(status) &&
       !signal.aborted &&
       endpointIdx + 1 < endpointChain.length &&
-      (consecutiveOverloads >= 2 || attempt >= maxRetries)
+      (consecutiveOverloads >= 2 || endpointAttempt >= maxRetries)
     ) {
-      endpointIdx += 1
-      endpoint = endpointChain[endpointIdx]!
-      refreshedAuthForEndpoint = false
-      consecutiveOverloads = 0
-      abortInFlightPsionicPrewarm(endpoint.baseUrl)
-      spec = buildProviderRequestSpec(
-        endpoint,
-        messages,
-        tools,
-        toolChoice,
-        decoderHarness,
-        reasoningEffort,
-        workspaceSnippets,
-        true,
-        sessionId
-      )
-      isAnthropic = spec.isAnthropic
-      systemMessages = spec.systemMessages
-      const notice: ProviderRetryNotice = {
-        attempt: attempt + 1,
-        maxRetries,
-        delayMs: 0,
-        status,
-        reason: `HTTP ${status} failover to ${endpoint.model}`,
-        model: endpoint.model,
-        switchedEndpoint: true
-      }
+      const notice = switchToNextFallbackEndpoint(`HTTP ${status}`, totalAttempt + 1, status)
+      endpointAttempt = 0
       retryOptions?.onRetry?.(notice)
       yield ChatTurnEvent.cases.SystemOneNotice.make({
         component: "provider_retry",
@@ -2746,11 +3482,12 @@ async function* iterateSseEvents(
       continue
     }
 
-    if (isRetryableHttpStatus(status) && !signal.aborted && attempt < maxRetries) {
+    if (isRetryableHttpStatus(status) && !signal.aborted && endpointAttempt < maxRetries) {
       const retryAfterMs = parseRetryAfterMs(retryAfterHeader)
-      const delayMs = computeRetryDelayMs(attempt, { retryAfterMs, baseDelayMs, maxDelayMs })
+      const delayMs = computeRetryDelayMs(endpointAttempt, { retryAfterMs, baseDelayMs, maxDelayMs })
+      endpointAttempt += 1
       const notice: ProviderRetryNotice = {
-        attempt: attempt + 1,
+        attempt: endpointAttempt,
         maxRetries,
         delayMs,
         status,
@@ -2760,13 +3497,42 @@ async function* iterateSseEvents(
       retryOptions?.onRetry?.(notice)
       yield ChatTurnEvent.cases.SystemOneNotice.make({
         component: "provider_retry",
-        summary: `HTTP ${status} from ${endpoint.provider}; retrying ${attempt + 1}/${maxRetries} in ${delayMs}ms`,
+        summary: `HTTP ${status} from ${endpoint.provider}; retrying ${endpointAttempt}/${maxRetries} in ${delayMs}ms`,
         latencyMs: delayMs,
         fallback: false
       })
       if (idleTimer !== undefined) clearTimeout(idleTimer)
       await sleepAbortable(delayMs, signal)
       continue
+    }
+
+    // Optional non-streaming fallback on terminal HTTP 529 / overload when streaming failed
+    if (
+      status === 529 &&
+      !signal.aborted &&
+      retryOptions?.nonStreamingFallbackOnOverload === true
+    ) {
+      if (idleTimer !== undefined) clearTimeout(idleTimer)
+      yield ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "provider_retry",
+        summary: `HTTP 529 overload on stream; attempting non-streaming fallback on ${endpoint.model}`,
+        latencyMs: 0,
+        fallback: true
+      })
+      const nonStreamAttempt = await runNonStreamingFallback([endpoint])
+      if (nonStreamAttempt) {
+        signal.removeEventListener("abort", onParentAbort)
+        if (isLocalPsionicQwen4Endpoint(nonStreamAttempt.endpoint)) {
+          markPsionicPrefixWarmed(
+            nonStreamAttempt.endpoint.baseUrl,
+            nonStreamAttempt.endpoint.model,
+            systemMessages,
+            tools
+          )
+        }
+        yield* yieldNonStreamingTurnEvents(nonStreamAttempt.result)
+        return
+      }
     }
 
     if (idleTimer !== undefined) clearTimeout(idleTimer)
@@ -2846,6 +3612,38 @@ async function* iterateSseEvents(
         if (!line.startsWith("data:")) continue
         const chunk = parseSseDataPayload(endpoint.protocol, line.slice(5))
         if (!chunk) continue
+
+        if (chunk.streamError) {
+          const noOutputYet =
+            fullText.length === 0 &&
+            fullReasoning.length === 0 &&
+            toolCallAccumulators.size === 0
+          if (
+            chunk.streamError.overloaded &&
+            noOutputYet &&
+            !signal.aborted &&
+            retryOptions?.nonStreamingFallbackOnOverload !== false
+          ) {
+            yield ChatTurnEvent.cases.SystemOneNotice.make({
+              component: "provider_retry",
+              summary: `Mid-stream overload (${chunk.streamError.status ?? 529}); falling back to non-streaming completion`,
+              latencyMs: 0,
+              fallback: true
+            })
+            const candidates = endpointChain.slice(endpointIdx)
+            const recovered = await runNonStreamingFallback(candidates)
+            if (recovered) {
+              streamFinishedCleanly = true
+              yield* yieldNonStreamingTurnEvents(recovered.result)
+              return
+            }
+          }
+          throw new ChatProviderError({
+            provider: endpoint.provider,
+            ...(chunk.streamError.status !== undefined ? { status: chunk.streamError.status } : {}),
+            message: `${endpoint.provider} stream error: ${chunk.streamError.message}`
+          })
+        }
 
         if (chunk.usage) {
           const prevInput = latestUsage?.inputTokens ?? 0

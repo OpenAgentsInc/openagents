@@ -5,6 +5,8 @@
  * structured summary preserving active goals, files touched, key decisions, and open items.
  */
 import crypto from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
 import * as Effect from "effect/Effect"
 import { tbenchCapabilities } from "#capabilities/tbench"
 import * as Option from "effect/Option"
@@ -1609,4 +1611,524 @@ export function compactMidTurnMessages(
     filesEdited: filesEditedList,
     spillLogRefs: spillLogRefsList
   }
+}
+
+// ---------------------------------------------------------------------------
+// Post-Compaction Working-State Restoration (`R2-01` / `S6-40`)
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_POST_COMPACTION_MAX_FILES = 5
+export const DEFAULT_POST_COMPACTION_MAX_CHARS = 50_000
+export const DEFAULT_POST_COMPACTION_MAX_TOKENS = 50_000
+export const DEFAULT_POST_COMPACTION_PER_FILE_MAX_CHARS = 12_000
+const POST_COMPACTION_PLAN_MAX_CHARS = 12_000
+const POST_COMPACTION_MCP_MAX_CHARS = 8_000
+const POST_COMPACTION_SKILLS_MAX_CHARS = 16_000
+const POST_COMPACTION_REACTIVE_RETRY_PLAN_MAX_CHARS = 2_000
+const POST_COMPACTION_REACTIVE_RETRY_MCP_MAX_CHARS = 1_500
+const POST_COMPACTION_REACTIVE_RETRY_SKILLS_MAX_CHARS = 4_000
+
+export type PostCompactionMode = "manual" | "auto" | "reactive"
+
+export interface PostCompactionFileEntry {
+  readonly path: string
+  readonly content: string
+  readonly readAtMs?: number | undefined
+  readonly lastOp?: "read" | "write" | "edit" | undefined
+  readonly offset?: number | undefined
+  readonly limit?: number | undefined
+  readonly isPartialView?: boolean | undefined
+}
+
+export interface PostCompactionTodoItem {
+  readonly id: string
+  readonly content: string
+  readonly status: "pending" | "in_progress" | "completed" | "cancelled"
+  readonly priority?: "high" | "medium" | "low" | undefined
+}
+
+export interface PostCompactionPlanState {
+  readonly path?: string | undefined
+  readonly content: string
+  readonly active?: boolean | undefined
+  readonly status?: string | undefined
+}
+
+export interface PostCompactionInvokedSkill {
+  readonly name: string
+  readonly skillPath: string
+  readonly source: string
+  readonly content: string
+  readonly matchedPath?: string | undefined
+}
+
+export interface PostCompactionMcpInstruction {
+  readonly serverName: string
+  readonly instructions: string
+}
+
+export interface PostCompactionRestorationInput {
+  readonly mode: PostCompactionMode
+  /** Reactive overflow attempt number (attempt >= 2 skips heavy file re-reads). */
+  readonly overflowAttempt?: number | undefined
+  /** Existing compacted messages inspected to avoid duplicating `<invoked_skills>`. */
+  readonly existingMessages?: ReadonlyArray<ChatMessage> | undefined
+  readonly recentFiles?: ReadonlyArray<PostCompactionFileEntry> | undefined
+  readonly todos?: ReadonlyArray<PostCompactionTodoItem> | undefined
+  readonly plan?: PostCompactionPlanState | undefined
+  readonly invokedSkills?: ReadonlyArray<PostCompactionInvokedSkill> | undefined
+  /** Optional pre-formatted `<invoked_skills>...</invoked_skills>` block. */
+  readonly invokedSkillsBlock?: string | undefined
+  readonly mcpInstructions?: ReadonlyArray<PostCompactionMcpInstruction> | undefined
+  readonly maxFiles?: number | undefined
+  readonly maxTotalChars?: number | undefined
+  readonly maxTotalTokens?: number | undefined
+  readonly maxPerFileChars?: number | undefined
+}
+
+export interface PostCompactionRestorationOutput {
+  readonly messages: ReadonlyArray<ChatMessage>
+  readonly restoredFiles: ReadonlyArray<string>
+  readonly restoredTodoCount: number
+  readonly restoredPlan: boolean
+  readonly restoredSkillCount: number
+  readonly restoredMcpServerCount: number
+  readonly skippedHeavyFiles: boolean
+  readonly totalChars: number
+  readonly estimatedTokens: number
+}
+
+function escapeXmlAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
+function formatRestoredTodosXml(todos: ReadonlyArray<PostCompactionTodoItem>): {
+  readonly xml: string
+  readonly count: number
+} {
+  const activeCount = todos.filter(
+    (item) => item.status === "pending" || item.status === "in_progress"
+  ).length
+  if (activeCount === 0) {
+    return { xml: "", count: 0 }
+  }
+  const completedCount = todos.filter((item) => item.status === "completed").length
+  const lines: Array<string> = [
+    `<restored_todos active="${activeCount}" completed="${completedCount}" total="${todos.length}">`
+  ]
+  for (const item of todos) {
+    const icon =
+      item.status === "completed"
+        ? "✓"
+        : item.status === "in_progress"
+          ? "◐"
+          : item.status === "cancelled"
+            ? "✕"
+            : "○"
+    const prio = item.priority ? ` [${item.priority}]` : ""
+    lines.push(`- ${icon} (${item.status}) ${item.content}${prio} [id:${item.id}]`)
+  }
+  lines.push("</restored_todos>")
+  return { xml: lines.join("\n"), count: todos.length }
+}
+
+function formatRestoredPlanXml(
+  plan: PostCompactionPlanState | undefined,
+  maxChars: number
+): string {
+  if (!plan || plan.active === false) return ""
+  const trimmed = plan.content.trim()
+  if (trimmed.length === 0 || maxChars <= 0) return ""
+  const clipped = trimmed.length > maxChars ? truncateHeadTail(trimmed, maxChars) : trimmed
+  const attrs: Array<string> = []
+  if (plan.path && plan.path.trim().length > 0) {
+    attrs.push(`path="${escapeXmlAttr(plan.path.trim())}"`)
+  }
+  if (plan.status && plan.status.trim().length > 0) {
+    attrs.push(`status="${escapeXmlAttr(plan.status.trim())}"`)
+  }
+  const attrSuffix = attrs.length > 0 ? ` ${attrs.join(" ")}` : ""
+  return `<restored_plan${attrSuffix}>\n${clipped}\n</restored_plan>`
+}
+
+function formatRestoredMcpInstructionsXml(
+  entries: ReadonlyArray<PostCompactionMcpInstruction> | undefined,
+  maxChars: number
+): { readonly xml: string; readonly serverCount: number } {
+  if (!entries || entries.length === 0 || maxChars <= 0) {
+    return { xml: "", serverCount: 0 }
+  }
+  const seen = new Set<string>()
+  const blocks: Array<string> = []
+  let usedChars = "<restored_mcp_instructions>\n\n</restored_mcp_instructions>".length
+  const deduped: Array<PostCompactionMcpInstruction> = []
+  for (const item of entries) {
+    const name = item.serverName.trim()
+    const body = item.instructions.trim()
+    if (name.length === 0 || body.length === 0 || seen.has(name)) continue
+    seen.add(name)
+    deduped.push({ serverName: name, instructions: body })
+  }
+  if (deduped.length === 0) return { xml: "", serverCount: 0 }
+
+  const perServerCap = Math.max(400, Math.floor(maxChars / Math.max(1, deduped.length)))
+  for (const item of deduped) {
+    const remaining = maxChars - usedChars
+    if (remaining < 120) break
+    const bodyCap = Math.min(perServerCap, Math.max(80, remaining - 80))
+    const body =
+      item.instructions.length > bodyCap
+        ? truncateHeadTail(item.instructions, bodyCap)
+        : item.instructions
+    const block = `<mcp_server name="${escapeXmlAttr(item.serverName)}">\n${body}\n</mcp_server>`
+    if (blocks.length > 0 && usedChars + block.length + 1 > maxChars) break
+    blocks.push(block)
+    usedChars += block.length + 1
+  }
+  if (blocks.length === 0) return { xml: "", serverCount: 0 }
+  return {
+    xml: `<restored_mcp_instructions>\n${blocks.join("\n")}\n</restored_mcp_instructions>`,
+    serverCount: blocks.length
+  }
+}
+
+function formatRestoredInvokedSkillsBlock(
+  input: PostCompactionRestorationInput,
+  maxChars: number
+): { readonly block: string; readonly count: number } {
+  if (maxChars <= 0) return { block: "", count: 0 }
+  const alreadyPresent =
+    input.existingMessages?.some((m) => m.content.includes("<invoked_skills>")) ?? false
+  if (alreadyPresent) return { block: "", count: 0 }
+
+  if (input.invokedSkillsBlock && input.invokedSkillsBlock.trim().length > 0) {
+    const raw = input.invokedSkillsBlock.trim()
+    const wrapped = raw.includes("<invoked_skills>")
+      ? raw
+      : `<invoked_skills>\n${raw}\n</invoked_skills>`
+    const clipped =
+      wrapped.length > maxChars
+        ? `<invoked_skills>\n${truncateHeadTail(
+            wrapped.replace(/^<invoked_skills>\s*/i, "").replace(/\s*<\/invoked_skills>$/i, ""),
+            Math.max(120, maxChars - 40)
+          )}\n</invoked_skills>`
+        : wrapped
+    const skillTagMatches = clipped.match(/<skill\b/g)
+    return {
+      block: clipped,
+      count: Math.max(1, skillTagMatches?.length ?? input.invokedSkills?.length ?? 1)
+    }
+  }
+
+  const skills = input.invokedSkills ?? []
+  if (skills.length === 0) return { block: "", count: 0 }
+
+  const seen = new Set<string>()
+  const uniqueSkills: Array<PostCompactionInvokedSkill> = []
+  for (const s of skills) {
+    const key = `${s.name}:${s.skillPath}`
+    if (seen.has(key) || s.content.trim().length === 0) continue
+    seen.add(key)
+    uniqueSkills.push(s)
+  }
+  if (uniqueSkills.length === 0) return { block: "", count: 0 }
+
+  const perSkillBudget = Math.max(400, Math.floor(maxChars / Math.max(1, uniqueSkills.length)))
+  const blocks: Array<string> = []
+  let total = "<invoked_skills>\n\n</invoked_skills>".length
+  for (const item of uniqueSkills) {
+    const remaining = maxChars - total
+    if (remaining < 120) break
+    const bodyCap = Math.min(perSkillBudget, Math.max(80, remaining - 100))
+    const clipped =
+      item.content.length > bodyCap
+        ? `${item.content.slice(0, bodyCap)}\n…[trimmed for compaction survival]`
+        : item.content
+    const matchedAttr = item.matchedPath
+      ? ` matched_path="${escapeXmlAttr(item.matchedPath)}"`
+      : ""
+    const block = `<skill name="${escapeXmlAttr(item.name)}" path="${escapeXmlAttr(item.skillPath)}" source="${escapeXmlAttr(item.source)}"${matchedAttr}>\n${clipped}\n</skill>`
+    if (blocks.length > 0 && total + block.length + 1 > maxChars) break
+    blocks.push(block)
+    total += block.length + 1
+  }
+  if (blocks.length === 0) return { block: "", count: 0 }
+  return {
+    block: `<invoked_skills>\n${blocks.join("\n")}\n</invoked_skills>`,
+    count: blocks.length
+  }
+}
+
+/**
+ * Pure post-compaction working-state restoration builder (`R2-01` / `S6-40`).
+ *
+ * Shared by BOTH manual compaction (`applyCompaction`) and auto/reactive compaction
+ * (`runTurnCompaction`). Restores:
+ * 1. Top-5 most recently read/edited files (capped at `50K` chars / `50K` tokens; skipped on
+ *    reactive overflow attempt `>= 2` so emergency recovery stays minimal).
+ * 2. Active `TodoStore` items (when any `pending` or `in_progress` items exist).
+ * 3. Active plan file content.
+ * 4. Compaction-immune `<invoked_skills>` block (deduplicated against `existingMessages`).
+ * 5. Connected MCP server instructions.
+ */
+export function buildPostCompactionRestoration(
+  input: PostCompactionRestorationInput
+): PostCompactionRestorationOutput {
+  const attempt = Math.max(1, Math.floor(input.overflowAttempt ?? 1))
+  const isEmergencyReactive = input.mode === "reactive" && attempt >= 2
+  const isExtremeReactive = input.mode === "reactive" && attempt >= 3
+
+  const maxFiles = Math.max(
+    0,
+    Math.floor(input.maxFiles ?? DEFAULT_POST_COMPACTION_MAX_FILES)
+  )
+  const requestedMaxChars =
+    input.maxTotalChars !== undefined && Number.isFinite(input.maxTotalChars)
+      ? Math.max(0, Math.floor(input.maxTotalChars))
+      : DEFAULT_POST_COMPACTION_MAX_CHARS
+  const requestedMaxTokens =
+    input.maxTotalTokens !== undefined && Number.isFinite(input.maxTotalTokens)
+      ? Math.max(0, Math.floor(input.maxTotalTokens))
+      : DEFAULT_POST_COMPACTION_MAX_TOKENS
+  // Enforce BOTH char and token caps simultaneously (`tokens ≈ chars / 4`).
+  const effectiveMaxChars = Math.min(requestedMaxChars, requestedMaxTokens * 4)
+  const perFileCap = Math.min(
+    effectiveMaxChars,
+    Math.max(
+      256,
+      Math.floor(input.maxPerFileChars ?? DEFAULT_POST_COMPACTION_PER_FILE_MAX_CHARS)
+    )
+  )
+
+  let remainingChars = effectiveMaxChars
+  const sections: Array<string> = []
+  const restoredFiles: Array<string> = []
+  let restoredTodoCount = 0
+  let restoredPlan = false
+  let restoredMcpServerCount = 0
+
+  // 1. Active todos (lightweight, highest continuation value — restored even in reactive retries)
+  if (input.todos && input.todos.length > 0 && remainingChars >= 120) {
+    const todoFormatted = formatRestoredTodosXml(input.todos)
+    if (todoFormatted.xml.length > 0) {
+      const boundedTodo =
+        todoFormatted.xml.length > remainingChars
+          ? truncateHeadTail(todoFormatted.xml, remainingChars)
+          : todoFormatted.xml
+      sections.push(boundedTodo)
+      remainingChars = Math.max(0, remainingChars - boundedTodo.length - 2)
+      restoredTodoCount = todoFormatted.count
+    }
+  }
+
+  // 2. Active plan (compact cap on emergency reactive retries)
+  if (input.plan && remainingChars >= 160) {
+    const planBudget = Math.min(
+      remainingChars,
+      isEmergencyReactive ? POST_COMPACTION_REACTIVE_RETRY_PLAN_MAX_CHARS : POST_COMPACTION_PLAN_MAX_CHARS
+    )
+    const planXml = formatRestoredPlanXml(input.plan, planBudget)
+    if (planXml.length > 0) {
+      sections.push(planXml)
+      remainingChars = Math.max(0, remainingChars - planXml.length - 2)
+      restoredPlan = true
+    }
+  }
+
+  // 3. MCP server instructions
+  if (!isExtremeReactive && input.mcpInstructions && input.mcpInstructions.length > 0 && remainingChars >= 160) {
+    const mcpBudget = Math.min(
+      remainingChars,
+      isEmergencyReactive ? POST_COMPACTION_REACTIVE_RETRY_MCP_MAX_CHARS : POST_COMPACTION_MCP_MAX_CHARS
+    )
+    const mcpFormatted = formatRestoredMcpInstructionsXml(input.mcpInstructions, mcpBudget)
+    if (mcpFormatted.xml.length > 0) {
+      sections.push(mcpFormatted.xml)
+      remainingChars = Math.max(0, remainingChars - mcpFormatted.xml.length - 2)
+      restoredMcpServerCount = mcpFormatted.serverCount
+    }
+  }
+
+  // 4. Reserve budget for `<invoked_skills>` before heavy file re-reads so skills are never starved
+  const skillsBudget = isExtremeReactive
+    ? 0
+    : Math.min(
+        remainingChars,
+        isEmergencyReactive
+          ? POST_COMPACTION_REACTIVE_RETRY_SKILLS_MAX_CHARS
+          : POST_COMPACTION_SKILLS_MAX_CHARS
+      )
+  const skillsFormatted = formatRestoredInvokedSkillsBlock(input, skillsBudget)
+  if (skillsFormatted.block.length > 0) {
+    remainingChars = Math.max(0, remainingChars - skillsFormatted.block.length - 2)
+  }
+
+  // 5. Top-N recently read/edited files (skipped on reactive overflow attempt >= 2)
+  const skippedHeavyFiles =
+    isEmergencyReactive && (input.recentFiles?.length ?? 0) > 0
+  if (!isEmergencyReactive && maxFiles > 0 && input.recentFiles && input.recentFiles.length > 0 && remainingChars >= 200) {
+    // Deduplicate by normalized path keeping highest `readAtMs`
+    const byPath = new Map<string, PostCompactionFileEntry>()
+    for (const entry of input.recentFiles) {
+      const normalized = entry.path.trim()
+      if (normalized.length === 0 || entry.content.length === 0) continue
+      const existing = byPath.get(normalized)
+      if (!existing || (entry.readAtMs ?? 0) >= (existing.readAtMs ?? 0)) {
+        byPath.set(normalized, { ...entry, path: normalized })
+      }
+    }
+
+    const sorted = [...byPath.values()]
+      .sort((a, b) => (b.readAtMs ?? 0) - (a.readAtMs ?? 0))
+      .slice(0, maxFiles)
+
+    const fileBlocks: Array<string> = []
+    const wrapperOverhead = "<restored_files>\n\n</restored_files>".length
+    let filesBudget = Math.max(0, remainingChars - wrapperOverhead)
+
+    for (const file of sorted) {
+      if (filesBudget < 160) break
+      const attrs: Array<string> = [`path="${escapeXmlAttr(file.path)}"`]
+      if (file.lastOp) attrs.push(`op="${file.lastOp}"`)
+      if (file.offset !== undefined) attrs.push(`offset="${file.offset}"`)
+      if (file.limit !== undefined) attrs.push(`limit="${file.limit}"`)
+      const openTag = `<restored_file ${attrs.join(" ")}>`
+      const closeTag = "</restored_file>"
+      const tagOverhead = openTag.length + closeTag.length + 3
+      const bodyLimit = Math.min(perFileCap, filesBudget - tagOverhead)
+      if (bodyLimit < 80) break
+      const body =
+        file.content.length > bodyLimit
+          ? truncateHeadTail(file.content, bodyLimit)
+          : file.content
+      const block = `${openTag}\n${body}\n${closeTag}`
+      fileBlocks.push(block)
+      restoredFiles.push(file.path)
+      filesBudget = Math.max(0, filesBudget - block.length - 1)
+    }
+
+    if (fileBlocks.length > 0) {
+      const filesXml = `<restored_files count="${fileBlocks.length}">\n${fileBlocks.join("\n")}\n</restored_files>`
+      sections.push(filesXml)
+      remainingChars = Math.max(0, remainingChars - filesXml.length - 2)
+    }
+  }
+
+  const messages: Array<ChatMessage> = []
+  if (sections.length > 0) {
+    messages.push({
+      role: "user",
+      content: `<post_compaction_restoration mode="${input.mode}">\nWorking state restored after context compaction:\n${sections.join("\n\n")}\n</post_compaction_restoration>`
+    })
+  }
+  if (skillsFormatted.block.length > 0) {
+    messages.push({
+      role: "user",
+      content: skillsFormatted.block
+    })
+  }
+
+  const totalChars = messages.reduce((sum, m) => sum + m.content.length, 0)
+  const estimatedTokens = estimateHistoryTokens(messages)
+
+  return {
+    messages,
+    restoredFiles,
+    restoredTodoCount,
+    restoredPlan,
+    restoredSkillCount: skillsFormatted.count,
+    restoredMcpServerCount,
+    skippedHeavyFiles,
+    totalChars,
+    estimatedTokens
+  }
+}
+
+/**
+ * Pure convenience wrapper returning only the restored `ChatMessage` array for direct
+ * injection after manual, auto, or reactive compaction.
+ */
+export function buildPostCompactionRestorationMessages(
+  input: PostCompactionRestorationInput
+): ReadonlyArray<ChatMessage> {
+  return buildPostCompactionRestoration(input).messages
+}
+
+export interface FileStateEntrySnapshotLike {
+  readonly path: string
+  readonly readAtMs: number
+  readonly lastOp?: "read" | "write" | "edit" | undefined
+  readonly offset?: number | undefined
+  readonly limit?: number | undefined
+  readonly isPartialView?: boolean | undefined
+}
+
+export interface FileStateCacheValuesLike {
+  values(): ReadonlyArray<FileStateEntrySnapshotLike>
+}
+
+/**
+ * Collect up to `maxFiles` most-recently accessed text files from a `FileStateCache`
+ * for `buildPostCompactionRestorationMessages()`, skipping missing, binary (NUL byte),
+ * or unreadable files safely.
+ */
+export function collectRecentFilesForRestoration(
+  cache: FileStateCacheValuesLike,
+  options: {
+    readonly cwd?: string | undefined
+    readonly maxFiles?: number | undefined
+    readonly maxPerFileBytes?: number | undefined
+    readonly readFileBuffer?: ((filePath: string) => Buffer) | undefined
+  } = {}
+): ReadonlyArray<PostCompactionFileEntry> {
+  const maxFiles = Math.max(0, Math.floor(options.maxFiles ?? DEFAULT_POST_COMPACTION_MAX_FILES))
+  if (maxFiles === 0) return []
+  const maxBytes = Math.max(1_024, Math.floor(options.maxPerFileBytes ?? 256 * 1024))
+  const readBuf = options.readFileBuffer ?? ((p: string) => fs.readFileSync(p))
+  const cwd = options.cwd
+    ? (() => {
+        try {
+          return fs.realpathSync(options.cwd)
+        } catch {
+          return options.cwd
+        }
+      })()
+    : undefined
+
+  const entries = [...cache.values()].sort((a, b) => b.readAtMs - a.readAtMs)
+  const out: Array<PostCompactionFileEntry> = []
+
+  for (const entry of entries) {
+    if (out.length >= maxFiles) break
+    let buf: Buffer
+    try {
+      buf = readBuf(entry.path)
+    } catch {
+      continue
+    }
+    if (buf.byteLength === 0 || buf.byteLength > maxBytes) continue
+    // Skip binary files (NUL byte in first 8 KiB)
+    const probeLen = Math.min(buf.byteLength, 8_192)
+    if (buf.subarray(0, probeLen).includes(0)) continue
+    const text = buf.toString("utf8")
+    const displayPath =
+      cwd && path.isAbsolute(entry.path)
+        ? (() => {
+            const rel = path.relative(cwd, entry.path)
+            return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)
+              ? rel
+              : entry.path
+          })()
+        : entry.path
+    out.push({
+      path: displayPath,
+      content: text,
+      readAtMs: entry.readAtMs,
+      lastOp: entry.lastOp,
+      offset: entry.offset,
+      limit: entry.limit,
+      isPartialView: entry.isPartialView
+    })
+  }
+  return out
 }
