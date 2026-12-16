@@ -129,6 +129,12 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "tui",
+    kind: "local-tui",
+    description: "Switch TUI screen mode (fullscreen alternate-screen or classic split-footer)",
+    argumentHint: "[fullscreen|classic|split-footer]"
+  },
+  {
     name: "harness",
     kind: "local",
     description: "Inspect or switch PQ4A in-decoder harness profile",

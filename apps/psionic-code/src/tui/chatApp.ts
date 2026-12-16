@@ -30,6 +30,7 @@ import {
   type KeyEvent,
   type MarkdownRenderable,
   type PasteEvent,
+  type Renderable,
   type SyntaxStyle
 } from "@opentui/core"
 import {
@@ -80,6 +81,7 @@ import {
   saveStoredPreferences,
   type DecoderHarnessProfile,
   type EditorMode,
+  type PreferenceTuiScreenMode,
   type ReasoningEffortProfile,
   type ScreenModePreference
 } from "../chat/preferences.ts"
@@ -89,6 +91,7 @@ import {
   resolveChatSelection,
   type ChatEndpoint,
   type ChatImageAttachment,
+  type ChatTurnMetrics,
   type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
@@ -157,9 +160,19 @@ import {
 import {
   SUBAGENT_FADE_TICK_MS,
   SubagentFadeTracker,
+  SubagentViewController,
   renderSubagentChat,
   renderSubagentPanel
 } from "./subagentView.ts"
+import {
+  DEFAULT_SPLIT_FOOTER_HEIGHT,
+  StderrInterceptor,
+  preferenceToOpenTuiScreenMode,
+  resolveTuiScreenMode,
+  shouldEnableMouseCapture,
+  writeOsc52Clipboard,
+  type ResolvedTuiScreenMode
+} from "./terminalProtocol.ts"
 import { createPsionicThinkingBlock, type ThinkingBlockHandle } from "./thinkingBlock.ts"
 import {
   ComposerUndoStack,
@@ -189,6 +202,12 @@ import {
   type ThemePickerPayload
 } from "./interactivePickers.ts"
 import { KeymapDispatcher } from "./keymap.ts"
+import {
+  AdaptiveFlushScheduler,
+  VirtualizedTranscriptWindow,
+  formatEarlierItemsIndicator,
+  formatLaterItemsIndicator
+} from "./transcriptWindow.ts"
 import {
   createPsionicSyntaxStyle,
   createPsionicThinkingSyntaxStyle,
@@ -221,6 +240,8 @@ export interface LaunchChatTuiOptions {
   readonly resume?: string | undefined
   readonly themeName?: ThemePreferenceName | undefined
   readonly theme?: PsionicThemeTokens | undefined
+  readonly tuiScreenMode?: PreferenceTuiScreenMode | undefined
+  readonly maxMountedTranscriptItems?: number | undefined
   readonly goal?: string | undefined
   readonly goalBudget?: number | undefined
   readonly rsi?: string | undefined
@@ -375,13 +396,44 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const persisted = options.subagentEffort === "inherit" ? "" : options.subagentEffort
     saveStoredPreferences({ subagentEffort: persisted })
   }
+  if (options.tuiScreenMode !== undefined) {
+    saveStoredPreferences({ tuiScreenMode: options.tuiScreenMode })
+  }
+  let resolvedScreenMode: ResolvedTuiScreenMode = resolveTuiScreenMode({
+    cliMode: options.tuiScreenMode,
+    preferenceMode: initialSavedPrefs?.tuiScreenMode,
+    env: process.env,
+    columns: process.stdout.isTTY ? process.stdout.columns : undefined
+  })
 
-  const renderer = await createCliRenderer({
-    screenMode: "alternate-screen",
-    backgroundColor: theme.surface.ground,
-    exitOnCtrlC: false,
-    useKittyKeyboard: { disambiguate: true, alternateKeys: true },
-    useMouse: true
+  const stderrInterceptor = new StderrInterceptor()
+  stderrInterceptor.install()
+  let renderer: CliRenderer
+  try {
+    renderer = await createCliRenderer({
+      screenMode: resolvedScreenMode.screenMode,
+      ...(resolvedScreenMode.screenMode === "split-footer"
+        ? { footerHeight: DEFAULT_SPLIT_FOOTER_HEIGHT }
+        : {}),
+      backgroundColor: theme.surface.ground,
+      exitOnCtrlC: false,
+      useKittyKeyboard: { disambiguate: true, alternateKeys: true },
+      useMouse: shouldEnableMouseCapture()
+    })
+  } catch (err) {
+    stderrInterceptor.dispose()
+    throw err
+  }
+
+  let terminalFocused = true
+  let activeFlushScheduler: AdaptiveFlushScheduler | undefined
+  renderer.on("focus", () => {
+    terminalFocused = true
+    activeFlushScheduler?.setTerminalFocused(true)
+  })
+  renderer.on("blur", () => {
+    terminalFocused = false
+    activeFlushScheduler?.setTerminalFocused(false)
   })
 
   let syntaxStyle: SyntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
@@ -490,10 +542,97 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   viewportBox.add(scrollBox)
 
-  // --- Condensed Welcome Header at Top of Transcript (LogoV2/CondensedLogo.tsx) ---
+  let transcriptItemSeq = 0
+  const nextTranscriptItemId = (prefix: string): string => {
+    transcriptItemSeq += 1
+    return `${prefix}-${transcriptItemSeq}`
+  }
+
+  const transcriptWindow = new VirtualizedTranscriptWindow<Renderable>({
+    maxMountedItems: options.maxMountedTranscriptItems,
+    container: {
+      add: (node, index) => {
+        scrollBox.add(node, index)
+      },
+      remove: (node) => {
+        scrollBox.remove(node)
+      },
+      insertBefore: (node, anchor) => {
+        scrollBox.insertBefore(node, anchor)
+      },
+      destroyNode: (node) => {
+        node.destroyRecursively()
+      }
+    },
+    spacer: {
+      createSpacer: (hiddenCount, direction) => {
+        const spacerBox = new BoxRenderable(renderer, {
+          width: "100%",
+          height: 1,
+          paddingLeft: 2,
+          paddingRight: 1
+        })
+        spacerBox.add(
+          new TextRenderable(renderer, {
+            content:
+              direction === "top"
+                ? formatEarlierItemsIndicator(hiddenCount)
+                : formatLaterItemsIndicator(hiddenCount),
+            fg: theme.text.muted,
+            width: "100%",
+            height: 1,
+            truncate: true
+          })
+        )
+        return spacerBox
+      },
+      updateSpacer: (node, hiddenCount, direction) => {
+        if (node instanceof BoxRenderable) {
+          const child = node.getChildren()[0]
+          if (child instanceof TextRenderable) {
+            child.content =
+              direction === "top"
+                ? formatEarlierItemsIndicator(hiddenCount)
+                : formatLaterItemsIndicator(hiddenCount)
+          }
+        }
+      }
+    }
+  })
+
+  const checkTranscriptScrollVirtualization = (): void => {
+    if (closing) return
+    const viewportHeight =
+      typeof scrollBox.viewport.height === "number" && scrollBox.viewport.height > 0
+        ? scrollBox.viewport.height
+        : Math.max(10, (renderer.height || 30) - 8)
+    const res = transcriptWindow.onScrollPosition({
+      scrollTop: scrollBox.scrollTop,
+      scrollHeight: scrollBox.scrollHeight,
+      viewportHeight
+    })
+    if (res.loadedEarlier > 0 || res.loadedLater > 0) {
+      renderer.requestRender()
+    }
+  }
+  scrollBox.verticalScrollBar.onChange = () => {
+    checkTranscriptScrollVirtualization()
+  }
+
+  const subagentViewController = new SubagentViewController<Renderable>({
+    add: (node) => {
+      subagentScrollBox.add(node)
+    },
+    remove: (node) => {
+      subagentScrollBox.remove(node)
+    },
+    getChildren: () => subagentScrollBox.getChildren()
+  })
+
+  // --- Condensed Welcome Header at Top of Transcript ---
   let welcomeSubtitleText: TextRenderable | undefined
 
-  const appendWelcomeHeader = (): void => {
+  const buildWelcomeHeaderNode = (): BoxRenderable => {
     const welcomeRow = new BoxRenderable(renderer, {
       id: `psionic-welcome-${turnCounter}`,
       width: "100%",
@@ -557,7 +696,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     metaBox.add(cwdLine)
     welcomeRow.add(emblemBox)
     welcomeRow.add(metaBox)
-    scrollBox.add(welcomeRow)
+    return welcomeRow
+  }
+
+  const appendWelcomeHeader = (): void => {
+    transcriptWindow.push({
+      id: nextTranscriptItemId("welcome"),
+      kind: "welcome",
+      estimatedLines: 4,
+      createNode: buildWelcomeHeaderNode,
+      onUnmount: () => {
+        welcomeSubtitleText = undefined
+      }
+    })
   }
 
   // --- Bottom Pinned Dock: Spinner Row + Horizontal-Rule Composer + Split Two-Side Footer ---
@@ -1203,7 +1354,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           syntaxStyle,
           theme,
           record,
-          thinkingSyntaxStyle
+          thinkingSyntaxStyle,
+          subagentViewController
         )
         input.placeholder = `Message ${record.subagentType} subagent… (Esc to return to main)`
       } else {
@@ -1363,7 +1515,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
-  const appendNotice = (text: string, color: string = theme.text.secondary): void => {
+  const createNoticeNode = (text: string, color: string): BoxRenderable => {
     const lines = text.split("\n")
     const box = new BoxRenderable(renderer, {
       width: "100%",
@@ -1381,11 +1533,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         })
       )
     }
-    scrollBox.add(box)
+    return box
+  }
+
+  const appendNotice = (text: string, color: string = theme.text.secondary): void => {
+    transcriptWindow.push({
+      id: nextTranscriptItemId("notice"),
+      kind: "notice",
+      estimatedLines: Math.max(1, text.split("\n").length),
+      createNode: () => createNoticeNode(text, color)
+    })
     renderer.requestRender()
   }
 
-  const appendMarkdownBlock = (markdown: string): void => {
+  const createMarkdownBlockNode = (markdown: string): BoxRenderable => {
     const row = new BoxRenderable(renderer, {
       width: "100%",
       flexDirection: "row",
@@ -1410,7 +1571,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       })
     )
     row.add(bodyCol)
-    scrollBox.add(row)
+    return row
+  }
+
+  const appendMarkdownBlock = (markdown: string): void => {
+    transcriptWindow.push({
+      id: nextTranscriptItemId("md"),
+      kind: "markdown",
+      estimatedLines: Math.max(2, markdown.split("\n").length),
+      createNode: () => createMarkdownBlockNode(markdown)
+    })
     renderer.requestRender()
   }
 
@@ -1504,7 +1674,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         box.add(resultRow)
         const row: ToolTreeRow = { box, dot, result }
         stepRows.set(stepId, row)
-        scrollBox.add(row.box)
+        transcriptWindow.push({
+          id: nextTranscriptItemId("tbench-step"),
+          kind: "tool",
+          estimatedLines: 2,
+          initialNode: row.box,
+          createNode: () => createNoticeNode(`${commandLabel}: ${String(row.result.content)}`, theme.text.secondary)
+        })
         renderer.requestRender()
       },
       onStepOutput: (stepId, line) => {
@@ -1551,9 +1727,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
-  // UserPromptMessage.tsx + HighlightedThinkingText.tsx: full-width subtle band, subtle `❯` gutter, white text.
-  const appendUserMessage = (text: string): void => {
-    const displayText = formatUserMessageForDisplay(text)
+  const createUserMessageNode = (displayText: string): BoxRenderable => {
     const row = new BoxRenderable(renderer, {
       width: "100%",
       marginTop: 1,
@@ -1578,7 +1752,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     })
     row.add(gutter)
     row.add(body)
-    scrollBox.add(row)
+    return row
+  }
+
+  const appendUserMessage = (text: string): void => {
+    const displayText = formatUserMessageForDisplay(text)
+    if (!transcriptWindow.isFollowingTail()) {
+      transcriptWindow.jumpToBottom()
+    }
+    transcriptWindow.push({
+      id: nextTranscriptItemId("prompt"),
+      kind: "prompt",
+      estimatedLines: Math.max(2, displayText.split("\n").length + 1),
+      createNode: () => createUserMessageNode(displayText)
+    })
     renderer.requestRender()
   }
 
@@ -1594,7 +1781,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     removeSignalHandlers?.()
     removeSignalHandlers = undefined
     stopSpinner()
+    activeFlushScheduler?.dispose()
+    activeFlushScheduler = undefined
     disposeThinkingBlocks()
+    subagentViewController.dispose()
+    transcriptWindow.clear()
     if (panelTickTimer) {
       clearInterval(panelTickTimer)
       panelTickTimer = undefined
@@ -1610,6 +1801,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     activeAbort?.abort()
     await tbenchController.stopActiveSession().catch(() => {})
     await shutdownRenderer(renderer)
+    stderrInterceptor.dispose()
     resolveExit()
   }
 
@@ -1622,14 +1814,148 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   )
 
+  interface StaticTurnSnapshot {
+    readonly reasoning: string
+    readonly tools: ReadonlyArray<{
+      readonly name: string
+      readonly summary: string
+      readonly preview: string
+      readonly ok: boolean
+      readonly durationMs: number
+    }>
+    readonly reply: string
+    readonly metrics?: ChatTurnMetrics | undefined
+  }
+
+  const buildStaticTurnBox = (turn: StaticTurnSnapshot): BoxRenderable => {
+    const turnBox = new BoxRenderable(renderer, {
+      width: "100%",
+      marginTop: 1,
+      flexDirection: "column",
+      gap: 1
+    })
+    if (turn.reasoning.trim().length > 0) {
+      const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
+        content: turn.reasoning.trim(),
+        streaming: false,
+        finalized: true,
+        initialOpen: false
+      })
+      thinkingBlocks.push(block)
+      turnBox.add(block.box)
+    }
+    for (const tool of turn.tools) {
+      const toolBox = new BoxRenderable(renderer, {
+        width: "100%",
+        flexDirection: "column",
+        paddingLeft: 1,
+        paddingRight: 1
+      })
+      const hRow = new BoxRenderable(renderer, {
+        width: "100%",
+        flexDirection: "row",
+        alignItems: "flex-start"
+      })
+      hRow.add(
+        new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.bullet,
+          fg: tool.ok ? theme.feedback.success : theme.feedback.error,
+          width: 2,
+          flexShrink: 0,
+          height: 1
+        })
+      )
+      const argsPart = tool.summary.length > 0 ? `(${tool.summary})` : "()"
+      hRow.add(
+        new TextRenderable(renderer, {
+          content: t`${bold(fg(theme.text.primary)(tool.name))}${fg(theme.text.secondary)(argsPart)}`,
+          flexGrow: 1,
+          wrapMode: "word"
+        })
+      )
+      const rRow = new BoxRenderable(renderer, {
+        width: "100%",
+        flexDirection: "row",
+        alignItems: "flex-start"
+      })
+      rRow.add(
+        new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.resultConnector,
+          fg: theme.text.subtle,
+          width: 5,
+          flexShrink: 0,
+          height: 1
+        })
+      )
+      const timing =
+        tool.durationMs >= 1000 ? formatElapsedSeconds(tool.durationMs) : `${tool.durationMs}ms`
+      rRow.add(
+        new TextRenderable(renderer, {
+          content: `${tool.preview} · ${timing}`,
+          fg: tool.ok ? theme.text.secondary : theme.feedback.error,
+          flexGrow: 1,
+          wrapMode: "word"
+        })
+      )
+      toolBox.add(hRow)
+      toolBox.add(rRow)
+      turnBox.add(toolBox)
+    }
+    if (turn.reply.trim().length > 0) {
+      const replyRow = new BoxRenderable(renderer, {
+        width: "100%",
+        flexDirection: "row",
+        alignItems: "flex-start",
+        paddingLeft: 1,
+        paddingRight: 1
+      })
+      replyRow.add(
+        new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.bullet,
+          fg: theme.text.primary,
+          width: 2,
+          flexShrink: 0,
+          height: 1
+        })
+      )
+      const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
+      bodyCol.add(
+        createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
+          content: turn.reply,
+          streaming: false
+        })
+      )
+      replyRow.add(bodyCol)
+      turnBox.add(replyRow)
+    }
+    if (turn.metrics) {
+      const fRow = new BoxRenderable(renderer, {
+        width: "100%",
+        height: 1,
+        flexDirection: "row",
+        justifyContent: "flex-end",
+        paddingLeft: 1,
+        paddingRight: 2
+      })
+      fRow.add(
+        new TextRenderable(renderer, {
+          content: formatTurnMetrics(turn.metrics),
+          fg: theme.text.muted,
+          height: 1
+        })
+      )
+      turnBox.add(fRow)
+    }
+    return turnBox
+  }
+
   const replayRestoredSession = (loaded: LoadedSession): void => {
     viewingSubagentId = undefined
     panelSelectedIndex = undefined
+    subagentViewController.dispose()
     syncActiveViewport()
     disposeThinkingBlocks()
-    for (const child of [...scrollBox.getChildren()]) {
-      scrollBox.remove(child)
-    }
+    transcriptWindow.clear()
     appendWelcomeHeader()
     appendNotice(
       `Resumed session ${loaded.summary.sessionId} (${loaded.summary.turns} turn${loaded.summary.turns === 1 ? "" : "s"} · ${loaded.summary.model}).`,
@@ -1637,125 +1963,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     )
     for (const turn of loaded.restoredTurns) {
       appendUserMessage(turn.prompt)
-      const turnBox = new BoxRenderable(renderer, {
-        width: "100%",
-        marginTop: 1,
-        flexDirection: "column",
-        gap: 1
+      const snapshot: StaticTurnSnapshot = {
+        reasoning: turn.reasoning,
+        tools: turn.tools,
+        reply: turn.reply,
+        metrics: turn.metrics
+      }
+      transcriptWindow.push({
+        id: nextTranscriptItemId("turn"),
+        kind: "turn",
+        estimatedLines: Math.max(3, turn.tools.length * 2 + turn.reply.split("\n").length),
+        createNode: () => buildStaticTurnBox(snapshot)
       })
-      if (turn.reasoning.trim().length > 0) {
-        const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
-          content: turn.reasoning.trim(),
-          streaming: false,
-          finalized: true,
-          initialOpen: false
-        })
-        thinkingBlocks.push(block)
-        turnBox.add(block.box)
-      }
-      for (const tool of turn.tools) {
-        const toolBox = new BoxRenderable(renderer, {
-          width: "100%",
-          flexDirection: "column",
-          paddingLeft: 1,
-          paddingRight: 1
-        })
-        const hRow = new BoxRenderable(renderer, {
-          width: "100%",
-          flexDirection: "row",
-          alignItems: "flex-start"
-        })
-        hRow.add(
-          new TextRenderable(renderer, {
-            content: PSIONIC_GLYPHS.bullet,
-            fg: tool.ok ? theme.feedback.success : theme.feedback.error,
-            width: 2,
-            flexShrink: 0,
-            height: 1
-          })
-        )
-        const argsPart = tool.summary.length > 0 ? `(${tool.summary})` : "()"
-        hRow.add(
-          new TextRenderable(renderer, {
-            content: t`${bold(fg(theme.text.primary)(tool.name))}${fg(theme.text.secondary)(argsPart)}`,
-            flexGrow: 1,
-            wrapMode: "word"
-          })
-        )
-        const rRow = new BoxRenderable(renderer, {
-          width: "100%",
-          flexDirection: "row",
-          alignItems: "flex-start"
-        })
-        rRow.add(
-          new TextRenderable(renderer, {
-            content: PSIONIC_GLYPHS.resultConnector,
-            fg: theme.text.subtle,
-            width: 5,
-            flexShrink: 0,
-            height: 1
-          })
-        )
-        const timing =
-          tool.durationMs >= 1000 ? formatElapsedSeconds(tool.durationMs) : `${tool.durationMs}ms`
-        rRow.add(
-          new TextRenderable(renderer, {
-            content: `${tool.preview} · ${timing}`,
-            fg: tool.ok ? theme.text.secondary : theme.feedback.error,
-            flexGrow: 1,
-            wrapMode: "word"
-          })
-        )
-        toolBox.add(hRow)
-        toolBox.add(rRow)
-        turnBox.add(toolBox)
-      }
-      if (turn.reply.trim().length > 0) {
-        const replyRow = new BoxRenderable(renderer, {
-          width: "100%",
-          flexDirection: "row",
-          alignItems: "flex-start",
-          paddingLeft: 1,
-          paddingRight: 1
-        })
-        replyRow.add(
-          new TextRenderable(renderer, {
-            content: PSIONIC_GLYPHS.bullet,
-            fg: theme.text.primary,
-            width: 2,
-            flexShrink: 0,
-            height: 1
-          })
-        )
-        const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
-        bodyCol.add(
-          createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
-            content: turn.reply,
-            streaming: false
-          })
-        )
-        replyRow.add(bodyCol)
-        turnBox.add(replyRow)
-      }
-      if (turn.metrics) {
-        const fRow = new BoxRenderable(renderer, {
-          width: "100%",
-          height: 1,
-          flexDirection: "row",
-          justifyContent: "flex-end",
-          paddingLeft: 1,
-          paddingRight: 2
-        })
-        fRow.add(
-          new TextRenderable(renderer, {
-            content: formatTurnMetrics(turn.metrics),
-            fg: theme.text.muted,
-            height: 1
-          })
-        )
-        turnBox.add(fRow)
-      }
-      scrollBox.add(turnBox)
     }
     updateChrome()
     renderer.requestRender()
@@ -1846,7 +2065,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           syntaxStyle,
           theme,
           record,
-          thinkingSyntaxStyle
+          thinkingSyntaxStyle,
+          subagentViewController
         )
               renderer.requestRender()
             }
@@ -2136,6 +2356,43 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       await finishAndExit()
       return
     }
+    if (action.kind === "tui-mode") {
+      if (!action.mode) {
+        const fallbackNote = resolvedScreenMode.fallbackReason
+          ? ` (auto-fallback: ${resolvedScreenMode.fallbackReason})`
+          : ""
+        appendNotice(
+          `TUI screen mode: ${resolvedScreenMode.preference} (${resolvedScreenMode.screenMode})${fallbackNote}\nUsage: /tui fullscreen | classic | split-footer`,
+          theme.text.secondary
+        )
+        return
+      }
+      const nextScreenMode = preferenceToOpenTuiScreenMode(action.mode)
+      saveStoredPreferences({ tuiScreenMode: action.mode })
+      resolvedScreenMode = {
+        preference: action.mode,
+        screenMode: nextScreenMode,
+        source: "preference"
+      }
+      let switchedLive = false
+      try {
+        if (nextScreenMode === "split-footer") {
+          renderer.footerHeight = DEFAULT_SPLIT_FOOTER_HEIGHT
+        }
+        renderer.screenMode = nextScreenMode
+        switchedLive = true
+      } catch {
+        switchedLive = false
+      }
+      appendNotice(
+        switchedLive
+          ? `Switched TUI screen mode to ${action.mode} (${nextScreenMode}) and saved preference.`
+          : `Saved TUI screen mode preference '${action.mode}' (${nextScreenMode}) for next launch.`,
+        theme.feedback.success
+      )
+      renderer.requestRender()
+      return
+    }
     if (await handleAuthAndModeAction(action)) {
       return
     }
@@ -2162,11 +2419,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       session.getSubagentRegistry().clearAll()
       viewingSubagentId = undefined
       panelSelectedIndex = undefined
+      subagentViewController.dispose()
       syncActiveViewport()
       disposeThinkingBlocks()
-      for (const child of [...scrollBox.getChildren()]) {
-        scrollBox.remove(child)
-      }
+      transcriptWindow.clear()
       appendWelcomeHeader()
       refreshAgentPanel()
       stopSpinner()
@@ -2337,7 +2593,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             redact: action.redact,
             force: action.force
           })
-          const copied = copyPathToClipboard(exported.filePath)
+          const copied =
+            copyPathToClipboard(exported.filePath) || writeOsc52Clipboard(exported.filePath)
           appendNotice(
             formatExportNotice(exported, {
               copied,
@@ -2369,7 +2626,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             redact: action.redact,
             force: action.force
           })
-          const copied = copyPathToClipboard(exported.filePath)
+          const copied =
+            copyPathToClipboard(exported.filePath) || writeOsc52Clipboard(exported.filePath)
           appendNotice(formatExportNotice(exported, { copied }), theme.feedback.success)
         }
       } catch (error) {
@@ -2637,7 +2895,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const diffResult = await readWorkspaceGitDiff(process.cwd(), { staged: action.staged })
       appendNotice(diffResult.summary, diffResult.ok ? theme.text.secondary : theme.feedback.error)
       if (diffResult.lines.length > 0) {
-        scrollBox.add(createDiffBlockRenderable(renderer, theme, diffResult.lines))
+        transcriptWindow.push({
+          id: nextTranscriptItemId("diff"),
+          kind: "diff",
+          estimatedLines: Math.max(2, diffResult.lines.length),
+          createNode: () => createDiffBlockRenderable(renderer, theme, diffResult.lines)
+        })
         renderer.requestRender()
       }
       return
@@ -2820,7 +3083,33 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       turnFooter.add(metricsText)
       turnBox.add(turnContent)
       turnBox.add(turnFooter)
-      scrollBox.add(turnBox)
+      if (!transcriptWindow.isFollowingTail()) {
+        transcriptWindow.jumpToBottom()
+      }
+      const turnItemId = nextTranscriptItemId(`turn-${turnId}`)
+      const completedToolSnapshots: Array<{
+        readonly name: string
+        readonly summary: string
+        readonly preview: string
+        readonly ok: boolean
+        readonly durationMs: number
+      }> = []
+      let finalizedReasoningSnapshot = ""
+      let finalizedMetricsSnapshot: ChatTurnMetrics | undefined
+      transcriptWindow.push({
+        id: turnItemId,
+        kind: "turn",
+        estimatedLines: 4,
+        initialNode: turnBox,
+        pinned: true,
+        createNode: () =>
+          buildStaticTurnBox({
+            reasoning: finalizedReasoningSnapshot,
+            tools: completedToolSnapshots,
+            reply: turnFinalText,
+            metrics: finalizedMetricsSnapshot
+          })
+      })
       renderer.requestRender()
 
       let thinkingBlock: ThinkingBlockHandle | undefined
@@ -2982,20 +3271,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       let reasoningStartedAt: number | undefined
       let reasoningFinalized = false
       let enteredResponse = false
-      let lastRenderAt = 0
       let lastMetricsAt = 0
-      let streamFlushTimer: ReturnType<typeof setTimeout> | undefined
       let reasoningDirty = false
       let replyDirty = false
       const draftToolCalls = new Map<number, string>()
-      const STREAM_FLUSH_INTERVAL_MS = 32
-
-      const clearStreamFlushTimer = (): void => {
-        if (streamFlushTimer !== undefined) {
-          clearTimeout(streamFlushTimer)
-          streamFlushTimer = undefined
-        }
-      }
 
       const updateLiveMetrics = (now: number): void => {
         if (now - lastMetricsAt < 120) return
@@ -3005,8 +3284,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         metricsText.content = liveText
       }
 
-      const flushStreamBuffers = (): void => {
-        clearStreamFlushTimer()
+      const paintStreamBuffers = (): void => {
         if (closing) return
         const now = Date.now()
         let didUpdate = false
@@ -3021,25 +3299,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           didUpdate = true
         }
         if (didUpdate) {
-          lastRenderAt = now
           updateLiveMetrics(now)
           renderer.requestRender()
         }
       }
 
-      const scheduleStreamFlush = (immediate: boolean = false): void => {
-        const now = Date.now()
-        const elapsed = now - lastRenderAt
-        if (immediate || elapsed >= STREAM_FLUSH_INTERVAL_MS) {
-          flushStreamBuffers()
-          return
-        }
-        if (streamFlushTimer === undefined) {
-          streamFlushTimer = setTimeout(() => {
-            streamFlushTimer = undefined
-            flushStreamBuffers()
-          }, STREAM_FLUSH_INTERVAL_MS - elapsed)
-        }
+      const streamFlushScheduler = new AdaptiveFlushScheduler({
+        onFlush: paintStreamBuffers,
+        baseIntervalMs: 32,
+        burstIntervalMs: 80,
+        heavyBurstIntervalMs: 120,
+        blurredIntervalMs: 120
+      })
+      streamFlushScheduler.setTerminalFocused(terminalFocused)
+      activeFlushScheduler = streamFlushScheduler
+
+      const clearStreamFlushTimer = (): void => {
+        streamFlushScheduler.cancel()
+      }
+
+      const flushStreamBuffers = (): void => {
+        streamFlushScheduler.flushNow()
+        paintStreamBuffers()
+      }
+
+      const scheduleStreamFlush = (deltaChars: number, immediate: boolean = false): void => {
+        streamFlushScheduler.notifyChunk(deltaChars, immediate)
       }
 
       const finalizeThinkingHeader = (): void => {
@@ -3115,7 +3400,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       accumulatedReasoning += text
                       throughputTracker.recordChunk(text.length, now)
                       reasoningDirty = true
-                      scheduleStreamFlush(firstChunk)
+                      scheduleStreamFlush(text.length, firstChunk)
                     },
                     Delta: ({ text }) => {
                       const now = Date.now()
@@ -3130,7 +3415,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       accumulated += text
                       throughputTracker.recordChunk(text.length, now)
                       replyDirty = true
-                      scheduleStreamFlush(firstReplyChunk)
+                      scheduleStreamFlush(text.length, firstReplyChunk)
                     },
                     ToolCallDraft: ({ index, name, deltaChars }) => {
                       const now = Date.now()
@@ -3204,6 +3489,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                         durationMs >= 1000 ? formatElapsedSeconds(durationMs) : `${durationMs}ms`
                       const resultLabel = `${preview} · ${timing}`
                       const existing = toolRowMap.get(id)
+                      completedToolSnapshots.push({ name, summary, preview, ok, durationMs })
                       const targetRow = existing
                         ? existing
                         : appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
@@ -3238,6 +3524,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                           (!thinkingBlock && toolRowMap.size === 0))
                       ) {
                         accumulatedReasoning = reasoning
+                        finalizedReasoningSnapshot = reasoning.trim()
                         const block = ensureThinkingBlock()
                         block.setContent(accumulatedReasoning.trim())
                         finalizeThinkingHeader()
@@ -3248,8 +3535,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       md.content = accumulated.length > 0 ? accumulated : "(empty response)"
                       md.streaming = false
                       if (metrics) {
+                        finalizedMetricsSnapshot = metrics
                         metricsText.content = formatTurnMetrics(metrics)
                       }
+                      transcriptWindow.updateItem(turnItemId, {
+                        pinned: false,
+                        estimatedLines: Math.max(
+                          3,
+                          completedToolSnapshots.length * 2 + turnFinalText.split("\n").length
+                        )
+                      })
                       stopSpinner()
                       updateChrome()
                     }
@@ -3264,12 +3559,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (signal.aborted) {
           wasInterrupted = true
           if (thinkingBlock && accumulatedReasoning.length > 0) {
+            finalizedReasoningSnapshot = accumulatedReasoning.trim()
             thinkingBlock.setContent(accumulatedReasoning.trim())
             finalizeThinkingHeader()
           }
           const md = ensureReplyBlock()
-          md.content = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
+          turnFinalText = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
+          md.content = turnFinalText
           md.streaming = false
+          transcriptWindow.updateItem(turnItemId, { pinned: false })
           stopSpinner("Interrupted.", theme.feedback.warning)
           updateChrome()
         } else {
@@ -3279,9 +3577,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             accumulatedReasoning.length === 0 &&
             toolRowMap.size === 0
           ) {
-            scrollBox.remove(turnBox)
-          } else if (replyBox && accumulated.length === 0) {
-            turnContent.remove(replyBox)
+            transcriptWindow.removeById(turnItemId)
+          } else {
+            if (replyBox && accumulated.length === 0) {
+              turnContent.remove(replyBox)
+            }
+            turnFinalText = accumulated
+            transcriptWindow.updateItem(turnItemId, { pinned: false })
           }
           const message = error instanceof Error ? error.message : String(error)
           appendNotice(`Error: ${message}`, theme.feedback.error)
@@ -3289,6 +3591,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           updateChrome()
         }
       } finally {
+        streamFlushScheduler.dispose()
+        if (activeFlushScheduler === streamFlushScheduler) {
+          activeFlushScheduler = undefined
+        }
         activeAbort = undefined
         if (spinnerTimer) {
           stopSpinner()
@@ -3772,11 +4078,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (command === "global.scrollUp") {
       activeScroll.scrollBy(-PAGE_SCROLL_LINES)
+      if (activeScroll === scrollBox) {
+        checkTranscriptScrollVirtualization()
+      }
       renderer.requestRender()
       return true
     }
     if (command === "global.scrollDown") {
       activeScroll.scrollBy(PAGE_SCROLL_LINES)
+      if (activeScroll === scrollBox) {
+        checkTranscriptScrollVirtualization()
+      }
       renderer.requestRender()
       return true
     }

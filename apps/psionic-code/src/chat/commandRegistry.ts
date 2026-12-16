@@ -136,6 +136,7 @@ export type SlashActionResult =
       readonly force: boolean
     }
   | { readonly kind: "theme"; readonly name: "dark" | "light" | "none" | "auto" }
+  | { readonly kind: "tui-mode"; readonly mode?: "fullscreen" | "classic" | undefined }
   | {
       readonly kind: "config"
       readonly action: "open" | "set"
@@ -719,6 +720,35 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: "Usage: /vim [on|off|status]"
+    }
+  },
+
+  tui: (args) => {
+    const target = args.trim().toLowerCase()
+    if (target.length === 0 || target === "status") {
+      return { kind: "tui-mode" }
+    }
+    if (
+      target === "fullscreen" ||
+      target === "full" ||
+      target === "alt" ||
+      target === "alternate" ||
+      target === "alternate-screen"
+    ) {
+      return { kind: "tui-mode", mode: "fullscreen" }
+    }
+    if (
+      target === "classic" ||
+      target === "split-footer" ||
+      target === "split" ||
+      target === "inline" ||
+      target === "scrollback"
+    ) {
+      return { kind: "tui-mode", mode: "classic" }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /tui [fullscreen | classic | split-footer]"
     }
   },
 

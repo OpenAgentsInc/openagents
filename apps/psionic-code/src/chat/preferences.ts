@@ -32,6 +32,9 @@ export type EditorMode = typeof EditorMode.Type
 export const ScreenModePreference = Schema.Literals(["alternate-screen", "inline"])
 export type ScreenModePreference = typeof ScreenModePreference.Type
 
+export const PreferenceTuiScreenMode = Schema.Literals(["fullscreen", "classic"])
+export type PreferenceTuiScreenMode = typeof PreferenceTuiScreenMode.Type
+
 export const DEFAULT_DECODER_HARNESS_PROFILE: DecoderHarnessProfile = "auto"
 
 export const ReasoningEffortProfile = Schema.Literals([
@@ -57,6 +60,7 @@ export const PsionicPreferences = Schema.Struct({
   theme: Schema.optionalKey(PreferenceThemeName),
   editorMode: Schema.optionalKey(EditorMode),
   screenMode: Schema.optionalKey(ScreenModePreference),
+  tuiScreenMode: Schema.optionalKey(PreferenceTuiScreenMode),
   reasoningEffort: Schema.optionalKey(ReasoningEffortProfile),
   onboardingCompleted: Schema.optionalKey(Schema.Boolean),
   swarmSeeding: Schema.optionalKey(Schema.Boolean)
@@ -223,6 +227,7 @@ interface MutablePreferencesDraft {
   theme?: PreferenceThemeName
   editorMode?: EditorMode
   screenMode?: ScreenModePreference
+  tuiScreenMode?: PreferenceTuiScreenMode
   reasoningEffort?: ReasoningEffortProfile
   onboardingCompleted?: boolean
   swarmSeeding?: boolean
@@ -244,6 +249,7 @@ function buildMergedPreferences(
   const theme = patch.theme ?? existing.theme
   const editorMode = patch.editorMode ?? existing.editorMode
   const screenMode = patch.screenMode ?? existing.screenMode
+  const tuiScreenMode = patch.tuiScreenMode ?? existing.tuiScreenMode
   const reasoningEffort = patch.reasoningEffort ?? existing.reasoningEffort
   const onboardingCompleted = patch.onboardingCompleted ?? existing.onboardingCompleted
   const swarmSeeding = patch.swarmSeeding ?? existing.swarmSeeding
@@ -263,6 +269,7 @@ function buildMergedPreferences(
   if (theme !== undefined) raw.theme = theme
   if (editorMode !== undefined) raw.editorMode = editorMode
   if (screenMode !== undefined) raw.screenMode = screenMode
+  if (tuiScreenMode !== undefined) raw.tuiScreenMode = tuiScreenMode
   if (reasoningEffort !== undefined) raw.reasoningEffort = reasoningEffort
   if (onboardingCompleted !== undefined) raw.onboardingCompleted = onboardingCompleted
   if (swarmSeeding !== undefined) raw.swarmSeeding = swarmSeeding

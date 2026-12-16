@@ -13,6 +13,7 @@ import { parseUsdCapMicros } from "./chat/rsiMode.ts"
 import type {
   DecoderHarnessProfile,
   PreferenceThemeName,
+  PreferenceTuiScreenMode,
   ReasoningEffortProfile
 } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
@@ -73,6 +74,7 @@ export interface ParsedCliArgs {
   readonly exportRedact?: boolean | undefined
   readonly exportForce?: boolean | undefined
   readonly themeName?: PreferenceThemeName | undefined
+  readonly tuiScreenMode?: PreferenceTuiScreenMode | undefined
   readonly goal?: string | undefined
   readonly goalBudget?: number | undefined
   readonly rsi?: string | undefined
@@ -129,6 +131,8 @@ export function formatHelp(): string {
     "  --effort LEVEL          Reasoning level (cloud & local): off, low, medium, high, xhigh, auto",
     "  --subagent-effort LEVEL Default subagent reasoning level: off, low, medium, high, xhigh, auto, inherit",
     "  --theme NAME            Color theme: dark (default), light, none, or auto",
+    "  --fullscreen            Run TUI in alternate-screen fullscreen mode",
+    "  --classic, --split-footer Run TUI in classic split-footer mode (native scrollback)",
     "  --goal OBJECTIVE        Start an autonomous multi-turn thread goal (Codex /goal parity)",
     "  --goal-budget TOKENS    Optional token budget for --goal / --rsi (e.g. 200k, 1m)",
     "  --rsi OBJECTIVE         Start an autonomous OpenAgents RSI recursive self-improvement loop",
@@ -200,6 +204,7 @@ export function parseCliArgs(
   let exportRedact = true
   let exportForce = false
   let themeName: PreferenceThemeName | undefined
+  let tuiScreenMode: PreferenceTuiScreenMode | undefined
   let goal: string | undefined
   let goalBudget: number | undefined
   let rsi: string | undefined
@@ -353,7 +358,11 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--fullscreen") {
-      // Fullscreen is now the only interactive TUI mode; accept silently as a no-op alias.
+      tuiScreenMode = "fullscreen"
+      continue
+    }
+    if (arg === "--classic" || arg === "--split-footer") {
+      tuiScreenMode = "classic"
       continue
     }
     if (arg === "--atif") {
@@ -1064,6 +1073,7 @@ export function parseCliArgs(
     subagentEffort,
     resume,
     themeName,
+    tuiScreenMode,
     goal,
     goalBudget,
     rsi,
@@ -1328,6 +1338,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     subagentEffort: parsed.subagentEffort,
     resume: parsed.resume,
     themeName: parsed.themeName,
+    tuiScreenMode: parsed.tuiScreenMode,
     goal: parsed.goal,
     goalBudget: parsed.goalBudget,
     rsi: parsed.rsi,
