@@ -25,17 +25,58 @@ export type PreferenceExecutionMode = typeof PreferenceExecutionMode.Type
 export const DecoderHarnessProfile = Schema.Literals(["off", "fast", "balanced", "peak", "auto"])
 export type DecoderHarnessProfile = typeof DecoderHarnessProfile.Type
 
-export const PreferenceThemeName = Schema.Literals(["dark", "light", "none", "auto"])
+export const PreferenceThemeName = Schema.Literals([
+  "dark",
+  "light",
+  "none",
+  "auto",
+  "dark-daltonized",
+  "light-daltonized",
+  "dark-ansi",
+  "light-ansi"
+])
 export type PreferenceThemeName = typeof PreferenceThemeName.Type
 
 export const EditorMode = Schema.Literals(["normal", "vim"])
 export type EditorMode = typeof EditorMode.Type
 
+/**
+ * @deprecated Legacy screen-mode key (`alternate-screen` | `inline`).
+ * Canonical key is `tuiScreenMode` (`fullscreen` | `classic`).
+ * Preserved for backward read/write compatibility with older configs.
+ */
 export const ScreenModePreference = Schema.Literals(["alternate-screen", "inline"])
 export type ScreenModePreference = typeof ScreenModePreference.Type
 
 export const PreferenceTuiScreenMode = Schema.Literals(["fullscreen", "classic"])
 export type PreferenceTuiScreenMode = typeof PreferenceTuiScreenMode.Type
+
+export function legacyScreenModeToTuiScreenMode(
+  mode: ScreenModePreference
+): PreferenceTuiScreenMode {
+  return mode === "inline" ? "classic" : "fullscreen"
+}
+
+export function tuiScreenModeToLegacyScreenMode(
+  mode: PreferenceTuiScreenMode
+): ScreenModePreference {
+  return mode === "classic" ? "inline" : "alternate-screen"
+}
+
+/**
+ * Resolve the canonical `tuiScreenMode` preference, falling back seamlessly
+ * to legacy `screenMode` when reading older `preferences.json` files.
+ */
+export function resolvePreferenceTuiScreenMode(
+  prefs?: Pick<PsionicPreferences, "tuiScreenMode" | "screenMode"> | undefined
+): PreferenceTuiScreenMode | undefined {
+  if (!prefs) return undefined
+  if (prefs.tuiScreenMode !== undefined) return prefs.tuiScreenMode
+  if (prefs.screenMode !== undefined) {
+    return legacyScreenModeToTuiScreenMode(prefs.screenMode)
+  }
+  return undefined
+}
 
 export const DEFAULT_DECODER_HARNESS_PROFILE: DecoderHarnessProfile = "auto"
 
@@ -175,6 +216,16 @@ export function sanitizePreferencesForLocalProfile(
   return Schema.decodeSync(PsionicPreferences)(next)
 }
 
+function normalizeReadPreferences(prefs: PsionicPreferences): PsionicPreferences {
+  if (prefs.tuiScreenMode === undefined && prefs.screenMode !== undefined) {
+    return Schema.decodeSync(PsionicPreferences)({
+      ...prefs,
+      tuiScreenMode: legacyScreenModeToTuiScreenMode(prefs.screenMode)
+    })
+  }
+  return prefs
+}
+
 export function readStoredPreferencesResult(
   homeDir: string = os.homedir()
 ): ReadPreferencesResult {
@@ -199,9 +250,10 @@ export function readStoredPreferencesResult(
 
   const decoded = Schema.decodeOption(PsionicPreferencesJson)(raw)
   if (Option.isSome(decoded)) {
+    const normalized = normalizeReadPreferences(decoded.value)
     const prefs = cloudCapabilities.cloudEnabled
-      ? decoded.value
-      : sanitizePreferencesForLocalProfile(decoded.value)
+      ? normalized
+      : sanitizePreferencesForLocalProfile(normalized)
     return { preferences: prefs }
   }
 
@@ -318,8 +370,25 @@ function buildMergedPreferences(
   const decoderHarness = patch.decoderHarness ?? existing.decoderHarness
   const theme = patch.theme ?? existing.theme
   const editorMode = patch.editorMode ?? existing.editorMode
-  const screenMode = patch.screenMode ?? existing.screenMode
-  const tuiScreenMode = patch.tuiScreenMode ?? existing.tuiScreenMode
+  // Consolidate legacy `screenMode` onto canonical `tuiScreenMode`:
+  // - Canonical `patch.tuiScreenMode` wins and clears stale legacy `screenMode` unless explicitly provided.
+  // - Legacy `patch.screenMode` updates canonical `tuiScreenMode` too so `/config` and launch stay in sync.
+  let tuiScreenMode: PreferenceTuiScreenMode | undefined
+  let screenMode: ScreenModePreference | undefined
+  if (patch.tuiScreenMode !== undefined) {
+    tuiScreenMode = patch.tuiScreenMode
+    screenMode = patch.screenMode
+  } else if (patch.screenMode !== undefined) {
+    screenMode = patch.screenMode
+    tuiScreenMode = legacyScreenModeToTuiScreenMode(patch.screenMode)
+  } else {
+    tuiScreenMode =
+      existing.tuiScreenMode ??
+      (existing.screenMode !== undefined
+        ? legacyScreenModeToTuiScreenMode(existing.screenMode)
+        : undefined)
+    screenMode = existing.screenMode
+  }
   const reasoningEffort = patch.reasoningEffort ?? existing.reasoningEffort
   const onboardingCompleted = patch.onboardingCompleted ?? existing.onboardingCompleted
   const swarmSeeding = patch.swarmSeeding ?? existing.swarmSeeding

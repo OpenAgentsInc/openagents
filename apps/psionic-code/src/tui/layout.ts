@@ -2,13 +2,20 @@
  * Layer 7 — Pure layout geometry constants and text formatters for Psionic Code's
  * Claude Code-structured fullscreen TUI.
  */
-import type { KeyBinding } from "@opentui/core"
+import {
+  StyledText,
+  bold,
+  fg,
+  type KeyBinding,
+  type TextChunk
+} from "@opentui/core"
 import type {
   ChatEndpoint,
   ChatHarnessMetrics,
   ChatTurnMetrics,
   ExecutionMode
 } from "../chat/provider.ts"
+import type { PsionicThemeTokens } from "./theme.ts"
 
 export const MIN_COMPOSER_LINES = 1
 export const MAX_COMPOSER_LINES = 8
@@ -39,6 +46,11 @@ export const PSIONIC_GLYPHS = {
   circle: "○",
   play: "▶",
   pause: "⏸",
+  fastForward: "⏵⏵",
+  coordinator: "◈",
+  branch: "⎇",
+  gear: "⚙",
+  bash: "!",
   arrowDown: "↓",
   thinking: "∴",
   resultConnector: "  ⎿  ",
@@ -54,6 +66,52 @@ export const PSIONIC_EMBLEM_LINES = ["▐▌ █ ▐▌", "▝▜███▛▘
 export function formatElapsedSeconds(ms: number): string {
   const seconds = Math.max(0.1, ms / 1000)
   return `${seconds.toFixed(1)}s`
+}
+
+/**
+ * Human-readable duration formatter matching `Xm Ys` once `>= 60s`:
+ * - `< 10s`: `X.Ys` (e.g. `1.9s`)
+ * - `10s..59s`: `Xs` (e.g. `42s`)
+ * - `60s..3599s`: `Xm Ys` (e.g. `2m 5s`)
+ * - `>= 3600s`: `Xh Ym Zs` (e.g. `1h 2m 5s`)
+ */
+export function formatDurationHuman(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "0.0s"
+  if (ms < 10_000) {
+    return `${Math.max(0.1, ms / 1000).toFixed(1)}s`
+  }
+  const totalSeconds = Math.floor(ms / 1000)
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`
+  }
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s`
+  }
+  return `${minutes}m ${seconds}s`
+}
+
+export function formatCompactTokenCount(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0"
+  const rounded = Math.round(tokens)
+  if (rounded < 1_000) return String(rounded)
+  if (rounded < 10_000) return `${(rounded / 1_000).toFixed(1)}k`
+  if (rounded < 1_000_000) return `${Math.round(rounded / 1_000)}k`
+  return `${(rounded / 1_000_000).toFixed(1)}M`
+}
+
+export function formatTurnDurationSummary(options: {
+  readonly elapsedMs: number
+  readonly verb?: string | undefined
+  readonly activeBackgroundTasks?: number | undefined
+}): string {
+  const verb = options.verb?.trim() || "Worked"
+  const base = `✻ ${verb} for ${formatDurationHuman(options.elapsedMs)}`
+  const bg = Math.max(0, Math.floor(options.activeBackgroundTasks ?? 0))
+  if (bg <= 0) return base
+  return `${base} · ${bg} background ${bg === 1 ? "task" : "tasks"} still running`
 }
 
 export function formatHarnessBadge(harness: ChatHarnessMetrics): string {
@@ -229,12 +287,18 @@ export function formatFooterLeft(options: {
   if (options.tbenchBadge) {
     parts.push(options.tbenchBadge)
   }
-  if (
-    options.permissionMode &&
-    options.permissionMode !== "bypassPermissions" &&
-    options.permissionMode !== "auto"
-  ) {
-    parts.push(`perm:${options.permissionMode}`)
+  if (options.permissionMode && options.permissionMode !== "auto" && options.permissionMode !== "default") {
+    if (options.permissionMode === "bypassPermissions" || options.permissionMode === "bypass-permissions") {
+      parts.push(`${PSIONIC_GLYPHS.fastForward} bypass permissions`)
+    } else if (options.permissionMode === "plan") {
+      parts.push(`${PSIONIC_GLYPHS.pause} plan`)
+    } else if (options.permissionMode === "acceptEdits" || options.permissionMode === "accept-edits") {
+      parts.push(`${PSIONIC_GLYPHS.fastForward} accept edits`)
+    } else if (options.permissionMode === "dontAsk" || options.permissionMode === "dont-ask") {
+      parts.push(`${PSIONIC_GLYPHS.fastForward} don't ask`)
+    } else {
+      parts.push(`perm:${options.permissionMode}`)
+    }
   }
   if (options.todoSummary) {
     parts.push(options.todoSummary)
@@ -503,5 +567,494 @@ export class LiveThroughputTracker {
     const tps = this.getLiveTokensPerSecond()
     if (tps === undefined) return undefined
     return `~${tps.toFixed(1)} tok/s`
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Color-coded Mode Pills, Live Context-Window Meter, Responsive Footer & !bash
+// ---------------------------------------------------------------------------
+
+export const EFFORT_GLYPHS: Readonly<Record<string, string>> = {
+  off: "○",
+  low: "○",
+  medium: "◐",
+  high: "●",
+  xhigh: "◉",
+  auto: ""
+}
+
+export function formatEffortGlyph(effort?: string): string {
+  if (!effort) return ""
+  return EFFORT_GLYPHS[effort.trim().toLowerCase()] ?? ""
+}
+
+export interface ModePillInfo {
+  readonly kind: string
+  readonly text: string
+  readonly color: string
+  readonly bold: boolean
+  readonly hint?: string | undefined
+}
+
+/**
+ * Resolve a color-coded permission mode pill for the HUD footer.
+ * Never hides `bypassPermissions` — renders it in bold bright error red so
+ * elevated safety modes are always unmistakably visible.
+ */
+export function formatPermissionModePill(
+  permissionMode: string | undefined,
+  theme: PsionicThemeTokens
+): ModePillInfo | undefined {
+  if (!permissionMode) return undefined
+  const normalized = permissionMode.trim()
+  if (normalized.length === 0 || normalized === "default") return undefined
+
+  if (normalized === "plan") {
+    return {
+      kind: "plan",
+      text: `${PSIONIC_GLYPHS.pause} plan mode on`,
+      color: theme.syntax.type,
+      bold: false,
+      hint: "(shift+tab to cycle)"
+    }
+  }
+  if (normalized === "acceptEdits" || normalized === "accept-edits") {
+    return {
+      kind: "acceptEdits",
+      text: `${PSIONIC_GLYPHS.fastForward} accept edits on`,
+      color: theme.syntax.fn,
+      bold: false,
+      hint: "(shift+tab to cycle)"
+    }
+  }
+  if (
+    normalized === "bypassPermissions" ||
+    normalized === "bypass-permissions" ||
+    normalized === "bypass"
+  ) {
+    return {
+      kind: "bypassPermissions",
+      text: `${PSIONIC_GLYPHS.fastForward} bypass permissions on`,
+      color: theme.feedback.error,
+      bold: true,
+      hint: "(shift+tab to cycle)"
+    }
+  }
+  if (normalized === "dontAsk" || normalized === "dont-ask") {
+    return {
+      kind: "dontAsk",
+      text: `${PSIONIC_GLYPHS.fastForward} don't ask on`,
+      color: theme.feedback.error,
+      bold: true,
+      hint: "(shift+tab to cycle)"
+    }
+  }
+  if (normalized === "auto") {
+    return {
+      kind: "auto",
+      text: `${PSIONIC_GLYPHS.fastForward} auto mode on`,
+      color: theme.feedback.warning,
+      bold: false,
+      hint: "(shift+tab to cycle)"
+    }
+  }
+  return {
+    kind: normalized,
+    text: `perm:${normalized}`,
+    color: theme.text.secondary,
+    bold: false
+  }
+}
+
+export function buildPermissionModePillStyledText(
+  permissionMode: string | undefined,
+  theme: PsionicThemeTokens,
+  options: { readonly includeHint?: boolean | undefined } = {}
+): StyledText | undefined {
+  const pill = formatPermissionModePill(permissionMode, theme)
+  if (!pill) return undefined
+  const chunks: Array<TextChunk> = [
+    pill.bold ? bold(fg(pill.color)(pill.text)) : fg(pill.color)(pill.text)
+  ]
+  if (options.includeHint && pill.hint) {
+    chunks.push(fg(theme.text.muted)(` ${pill.hint}`))
+  }
+  return new StyledText(chunks)
+}
+
+export type ContextWindowSeverity = "normal" | "warning" | "critical"
+
+export interface ContextWindowMeterInput {
+  readonly usedTokens: number
+  readonly contextWindow: number
+  /** Ratio (`0..1`) at which auto-compaction triggers (default: `0.8`). */
+  readonly autoCompactThresholdRatio?: number | undefined
+  /** Ratio (`0..1`) at which `X% until auto-compact` warning begins (default: `0.6`). */
+  readonly warningStartRatio?: number | undefined
+}
+
+export interface ContextWindowMeter {
+  readonly usedRatio: number
+  readonly usedPercent: number
+  readonly remainingPercent: number
+  readonly untilAutoCompactPercent: number
+  readonly severity: ContextWindowSeverity
+  readonly colorRole: "muted" | "warning" | "error"
+  readonly label: string
+}
+
+/**
+ * Compute live context-window meter state and transitions:
+ *   `< 60%`                -> muted `ctx X%`
+ *   `60% .. < threshold`   -> amber warning `Y% until auto-compact`
+ *   `>= threshold` (80%+)  -> red critical `Context low (Z% left) · /compact`
+ */
+export function formatContextWindowMeter(
+  input: ContextWindowMeterInput
+): ContextWindowMeter | undefined {
+  if (
+    !Number.isFinite(input.contextWindow) ||
+    input.contextWindow <= 0 ||
+    !Number.isFinite(input.usedTokens) ||
+    input.usedTokens < 0
+  ) {
+    return undefined
+  }
+  const threshold = Math.max(
+    0.2,
+    Math.min(0.98, input.autoCompactThresholdRatio ?? 0.8)
+  )
+  const warnStart = Math.max(
+    0.1,
+    Math.min(threshold - 0.05, input.warningStartRatio ?? 0.6)
+  )
+  const usedRatio = Math.max(0, Math.min(1, input.usedTokens / input.contextWindow))
+  const usedPercent = Math.round(usedRatio * 100)
+  const remainingPercent = Math.max(0, 100 - usedPercent)
+  const untilAutoCompactPercent = Math.max(
+    0,
+    Math.round((threshold - usedRatio) * 100)
+  )
+
+  if (usedRatio >= threshold) {
+    return {
+      usedRatio,
+      usedPercent,
+      remainingPercent,
+      untilAutoCompactPercent: 0,
+      severity: "critical",
+      colorRole: "error",
+      label: `Context low (${remainingPercent}% left) · /compact`
+    }
+  }
+  if (usedRatio >= warnStart) {
+    const pctUntil = Math.max(1, untilAutoCompactPercent)
+    return {
+      usedRatio,
+      usedPercent,
+      remainingPercent,
+      untilAutoCompactPercent: pctUntil,
+      severity: "warning",
+      colorRole: "warning",
+      label: `${pctUntil}% until auto-compact`
+    }
+  }
+  return {
+    usedRatio,
+    usedPercent,
+    remainingPercent,
+    untilAutoCompactPercent,
+    severity: "normal",
+    colorRole: "muted",
+    label: `ctx ${usedPercent}%`
+  }
+}
+
+export function buildContextWindowMeterStyledText(
+  meter: ContextWindowMeter,
+  theme: PsionicThemeTokens
+): StyledText {
+  const color =
+    meter.colorRole === "error"
+      ? theme.feedback.error
+      : meter.colorRole === "warning"
+        ? theme.feedback.warning
+        : theme.text.muted
+  const chunk =
+    meter.severity === "critical" ? bold(fg(color)(meter.label)) : fg(color)(meter.label)
+  return new StyledText([chunk])
+}
+
+export interface FooterLeftStyledOptions {
+  readonly endpoint?: ChatEndpoint | undefined
+  readonly mode: ExecutionMode
+  readonly permissionMode?: string | undefined
+  readonly showPermissionCycleHint?: boolean | undefined
+  readonly bashMode?: boolean | undefined
+  readonly coordinatorMode?: boolean | undefined
+  readonly teamName?: string | undefined
+  readonly gitBranch?: string | undefined
+  readonly worktreeName?: string | undefined
+  readonly backgroundBashCount?: number | undefined
+  readonly mcpConnectedCount?: number | undefined
+  readonly mcpFailedCount?: number | undefined
+  readonly untrustedWorkspace?: boolean | undefined
+  readonly contextMeter?: ContextWindowMeter | undefined
+  readonly reasoningEffort?: string | undefined
+  readonly persistentMode?: boolean | undefined
+  readonly goalBadge?: string | undefined
+  readonly rsiBadge?: string | undefined
+  readonly todoSummary?: string | undefined
+  readonly vimBadge?: string | undefined
+  readonly usageBadge?: string | undefined
+}
+
+/**
+ * Build a color-coded `StyledText` representation of the footer left HUD
+ * combining model, semantic mode pills (never hiding `bypassPermissions`),
+ * `!bash` indicator, git/worktree, background shells, MCP health, trust warning,
+ * context-window meter, and effort/vim/usage cues.
+ */
+export function buildFooterLeftStyledText(
+  options: FooterLeftStyledOptions,
+  theme: PsionicThemeTokens
+): StyledText {
+  if (!options.endpoint) {
+    return new StyledText([fg(theme.text.muted)("connecting…")])
+  }
+
+  const chunks: Array<TextChunk> = []
+  const pushSep = (): void => {
+    if (chunks.length > 0) {
+      chunks.push(fg(theme.text.subtle)(" · "))
+    }
+  }
+
+  // Model + optional effort glyph
+  const modelName = formatModelDisplayName(options.endpoint)
+  const effortGlyph = formatEffortGlyph(options.reasoningEffort)
+  chunks.push(fg(theme.text.primary)(effortGlyph ? `${modelName} ${effortGlyph}` : modelName))
+
+  if (options.mode !== "auto") {
+    pushSep()
+    chunks.push(fg(theme.text.muted)(options.mode))
+  }
+
+  // Bash immediate escape mode pill
+  if (options.bashMode) {
+    pushSep()
+    chunks.push(bold(fg(theme.feedback.warning)(`${PSIONIC_GLYPHS.bash} bash mode`)))
+  }
+
+  // Color-coded permission mode pill (never hides bypassPermissions!)
+  const permPill = formatPermissionModePill(options.permissionMode, theme)
+  if (permPill && permPill.kind !== "auto") {
+    pushSep()
+    chunks.push(
+      permPill.bold
+        ? bold(fg(permPill.color)(permPill.text))
+        : fg(permPill.color)(permPill.text)
+    )
+    if (options.showPermissionCycleHint && permPill.hint) {
+      chunks.push(fg(theme.text.muted)(` ${permPill.hint}`))
+    }
+  }
+
+  // Coordinator / Team badge
+  if (options.teamName && options.teamName.trim().length > 0) {
+    pushSep()
+    chunks.push(fg(theme.text.accent)(`${PSIONIC_GLYPHS.coordinator} team:${options.teamName.trim()}`))
+  } else if (options.coordinatorMode) {
+    pushSep()
+    chunks.push(fg(theme.text.accent)(`${PSIONIC_GLYPHS.coordinator} coordinator`))
+  }
+
+  // Untrusted workspace warning
+  if (options.untrustedWorkspace) {
+    pushSep()
+    chunks.push(bold(fg(theme.feedback.warning)("untrusted · /trust")))
+  }
+
+  // Git branch / worktree badge
+  if (options.gitBranch && options.gitBranch.trim().length > 0) {
+    pushSep()
+    const wtPrefix =
+      options.worktreeName && options.worktreeName.trim().length > 0
+        ? `${options.worktreeName.trim()}/`
+        : ""
+    chunks.push(fg(theme.text.secondary)(`${PSIONIC_GLYPHS.branch} ${wtPrefix}${options.gitBranch.trim()}`))
+  }
+
+  // Background bash tasks badge
+  const bgCount = Math.max(0, Math.floor(options.backgroundBashCount ?? 0))
+  if (bgCount > 0) {
+    pushSep()
+    chunks.push(fg(theme.text.accent)(`${PSIONIC_GLYPHS.gear} ${bgCount} bg`))
+  }
+
+  // MCP connectivity / failure badge
+  const mcpFailed = Math.max(0, Math.floor(options.mcpFailedCount ?? 0))
+  const mcpConnected = Math.max(0, Math.floor(options.mcpConnectedCount ?? 0))
+  if (mcpFailed > 0) {
+    pushSep()
+    chunks.push(
+      bold(
+        fg(theme.feedback.error)(
+          `${mcpFailed} MCP ${mcpFailed === 1 ? "server" : "servers"} failed · /mcp`
+        )
+      )
+    )
+  } else if (mcpConnected > 0) {
+    pushSep()
+    chunks.push(fg(theme.text.muted)(`mcp:${mcpConnected}`))
+  }
+
+  // Context-window meter
+  if (options.contextMeter) {
+    pushSep()
+    const meterColor =
+      options.contextMeter.colorRole === "error"
+        ? theme.feedback.error
+        : options.contextMeter.colorRole === "warning"
+          ? theme.feedback.warning
+          : theme.text.muted
+    chunks.push(
+      options.contextMeter.severity === "critical"
+        ? bold(fg(meterColor)(options.contextMeter.label))
+        : fg(meterColor)(options.contextMeter.label)
+    )
+  }
+
+  if (options.persistentMode) {
+    pushSep()
+    chunks.push(fg(theme.text.accent)("persistent"))
+  }
+  if (options.goalBadge) {
+    pushSep()
+    chunks.push(fg(theme.text.secondary)(options.goalBadge))
+  }
+  if (options.rsiBadge) {
+    pushSep()
+    chunks.push(fg(theme.text.secondary)(options.rsiBadge))
+  }
+  if (options.todoSummary) {
+    pushSep()
+    chunks.push(fg(theme.text.secondary)(options.todoSummary))
+  }
+  if (options.vimBadge) {
+    pushSep()
+    chunks.push(bold(fg(theme.text.accent)(options.vimBadge)))
+  }
+  if (options.usageBadge) {
+    pushSep()
+    chunks.push(fg(theme.text.muted)(options.usageBadge))
+  }
+
+  return new StyledText(chunks)
+}
+
+export const NARROW_FOOTER_COLUMNS = 80
+export const SHORT_TERMINAL_ROWS = 24
+
+export interface ResponsiveFooterLayout {
+  readonly mode: "row" | "column"
+  readonly flexDirection: "row" | "column"
+  readonly height: 1 | 2
+  readonly hideOptionalStatusLine: boolean
+  readonly leftText: string
+  readonly rightText: string
+  readonly showRightHint: boolean
+}
+
+/**
+ * Compute responsive footer layout geometry for narrow (`<80` col) and short
+ * (`<24` row) terminals so right-side hints never crush left-side HUD pills.
+ */
+export function computeResponsiveFooterLayout(options: {
+  readonly columns: number
+  readonly rows?: number | undefined
+  readonly leftText: string
+  readonly rightText: string
+}): ResponsiveFooterLayout {
+  const cols = Math.max(16, Math.floor(Number.isFinite(options.columns) ? options.columns : 80))
+  const hideOptionalStatusLine =
+    options.rows !== undefined && Number.isFinite(options.rows) && options.rows < SHORT_TERMINAL_ROWS
+
+  if (cols < NARROW_FOOTER_COLUMNS) {
+    const leftText = truncateLineEnd(options.leftText, cols)
+    const rightText = truncateLineEnd(options.rightText, cols)
+    const showRightHint = rightText.trim().length > 0
+    return {
+      mode: "column",
+      flexDirection: "column",
+      height: showRightHint ? 2 : 1,
+      hideOptionalStatusLine,
+      leftText,
+      rightText,
+      showRightHint
+    }
+  }
+
+  const rightMax = Math.min(options.rightText.length, Math.floor(cols * 0.48))
+  const rightText = truncateLineEnd(options.rightText, rightMax)
+  const gap = rightText.length > 0 ? 2 : 0
+  const leftMax = Math.max(8, cols - rightText.length - gap)
+  const leftText = truncateLineEnd(options.leftText, leftMax)
+
+  return {
+    mode: "row",
+    flexDirection: "row",
+    height: 1,
+    hideOptionalStatusLine,
+    leftText,
+    rightText,
+    showRightHint: rightText.length > 0
+  }
+}
+
+// --- `!bash` Immediate Shell Escape Mode Helpers ---
+
+export type ComposerMode = "prompt" | "bash"
+
+export function detectComposerMode(input: string): ComposerMode {
+  return input.startsWith("!") ? "bash" : "prompt"
+}
+
+export function stripBashEscapePrefix(input: string): string {
+  if (!input.startsWith("!")) return input
+  const rest = input.slice(1)
+  return rest.startsWith(" ") ? rest.slice(1) : rest
+}
+
+export interface ComposerChromeStyle {
+  readonly mode: ComposerMode
+  readonly promptGlyph: string
+  readonly glyphColor: string
+  readonly borderColor: string
+  readonly placeholder: string
+  readonly badgeText?: string | undefined
+}
+
+export function getComposerChromeStyle(
+  mode: ComposerMode,
+  theme: PsionicThemeTokens,
+  options: { readonly focused?: boolean | undefined } = {}
+): ComposerChromeStyle {
+  if (mode === "bash") {
+    return {
+      mode: "bash",
+      promptGlyph: PSIONIC_GLYPHS.bash,
+      glyphColor: theme.feedback.warning,
+      borderColor: theme.feedback.warning,
+      placeholder: "Run shell command (output added to context)…",
+      badgeText: `${PSIONIC_GLYPHS.bash} bash mode`
+    }
+  }
+  return {
+    mode: "prompt",
+    promptGlyph: PSIONIC_GLYPHS.pointer,
+    glyphColor: theme.text.accent,
+    borderColor: options.focused ? theme.border.promptActive : theme.border.prompt,
+    placeholder: "Ask anything…"
   }
 }

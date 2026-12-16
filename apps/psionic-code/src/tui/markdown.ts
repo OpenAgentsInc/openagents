@@ -7,6 +7,8 @@
  * labels, renders headings synchronously with zero leaked `#` markers, and tones down
  * horizontal rules to quiet Darklit v2 hairlines.
  */
+import path from "node:path"
+import { pathToFileURL } from "node:url"
 import {
   BoxRenderable,
   CodeRenderable,
@@ -16,15 +18,19 @@ import {
   bg,
   bold,
   fg,
+  link,
+  underline,
   type BoxOptions,
   type CliRenderer,
   type CodeOptions,
   type MarkdownOptions,
   type MarkdownTableOptions,
   type Renderable,
-  type SyntaxStyle
+  type SyntaxStyle,
+  type TextChunk
 } from "@opentui/core"
 import * as Match from "effect/Match"
+import { isOsc8Enabled, sanitizeOsc8Url } from "./terminalProtocol.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 const LANGUAGE_ALIASES = new Map<string, string>([
@@ -120,6 +126,455 @@ export function stripTrailingPartialCodeFence(codeText: string, raw?: string): s
   return lastNewline === -1 ? "" : codeText.slice(0, lastNewline)
 }
 
+export const DEFAULT_TABLE_MAX_ROW_LINES = 4
+export const DEFAULT_TABLE_MIN_COLUMN_WIDTH = 10
+
+const INTERNAL_PROMPT_XML_TAGS = [
+  "system-reminder",
+  "local-command-caveat",
+  "command-name",
+  "command-message",
+  "command-args",
+  "local-command-stdout",
+  "invoked_skills",
+  "ide_opened_file",
+  "ide_selection",
+  "ide_diagnostics",
+  "task-notification",
+  "antml:thinking"
+] as const
+
+const INTERNAL_XML_TAG_GROUP = INTERNAL_PROMPT_XML_TAGS.map((t) =>
+  t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+).join("|")
+
+const INTERNAL_XML_BLOCK_RE = new RegExp(
+  `<(${INTERNAL_XML_TAG_GROUP})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`,
+  "gi"
+)
+const INTERNAL_XML_ORPHAN_RE = new RegExp(
+  `<\\/?(?:${INTERNAL_XML_TAG_GROUP})(?:\\s[^>]*)?>`,
+  "gi"
+)
+
+/**
+ * Strip internal system/prompt XML wrapper tags (e.g. `<system-reminder>`,
+ * `<invoked_skills>`, `<ide_selection>`) before Markdown lexing while keeping
+ * fenced code blocks (` ``` ` / `~~~`) and regular HTML/JSX untouched.
+ */
+export function stripPromptXmlTags(markdown: string): string {
+  if (markdown.length === 0 || !markdown.includes("<")) return markdown
+  const lines = markdown.split("\n")
+  const segments: Array<{ readonly code: boolean; readonly text: string }> = []
+  let inFence = false
+  let fenceChar = ""
+  let fenceLen = 0
+  let current: Array<string> = []
+
+  const flush = (isCode: boolean): void => {
+    if (current.length > 0) {
+      segments.push({ code: isCode, text: current.join("\n") })
+      current = []
+    }
+  }
+
+  for (const line of lines) {
+    const trimmed = line.trimStart()
+    if (!inFence) {
+      const open = /^(`{3,}|~{3,})/.exec(trimmed)
+      if (open) {
+        flush(false)
+        inFence = true
+        fenceChar = open[1]![0]!
+        fenceLen = open[1]!.length
+        current.push(line)
+        continue
+      }
+      current.push(line)
+    } else {
+      current.push(line)
+      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`)
+      if (closeRe.test(trimmed)) {
+        flush(true)
+        inFence = false
+      }
+    }
+  }
+  flush(inFence)
+
+  const cleaned = segments
+    .map((seg) => {
+      if (seg.code) return seg.text
+      // Preserve inline backtick code spans untouched while stripping internal XML tags around them.
+      const parts = seg.text.split(/(`[^`\n]+`)/g)
+      return parts
+        .map((part, idx) => {
+          if (idx % 2 === 1) return part
+          return part
+            .replace(INTERNAL_XML_BLOCK_RE, "")
+            .replace(INTERNAL_XML_ORPHAN_RE, "")
+        })
+        .join("")
+    })
+    .join("\n")
+
+  return cleaned.replace(/\n{3,}/g, "\n\n").trim()
+}
+
+export function prepareMarkdownForDisplay(
+  raw: string,
+  options: { readonly stripXmlTags?: boolean | undefined } = {}
+): string {
+  if (options.stripXmlTags === false) return raw
+  return stripPromptXmlTags(raw)
+}
+
+// --- Native OpenTUI TextChunk.link OSC 8 Hyperlink Builder ---
+
+export interface MarkdownLinkOptions {
+  readonly cwd?: string | undefined
+  readonly enabled?: boolean | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly baseFg?: string | undefined
+  readonly baseBold?: boolean | undefined
+}
+
+function resolveLinkTargetUrl(rawTarget: string, cwd?: string): string | undefined {
+  const trimmed = rawTarget.trim()
+  if (trimmed.length === 0) return undefined
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return sanitizeOsc8Url(trimmed)
+  }
+  if (!cwd) return undefined
+  const fileOnly = trimmed.replace(/:(\d+)(?::(\d+))?$/, "")
+  if (fileOnly.length === 0 || fileOnly.startsWith("#")) return undefined
+  try {
+    const resolved = path.resolve(cwd, fileOnly)
+    return sanitizeOsc8Url(pathToFileURL(resolved).href)
+  } catch {
+    return undefined
+  }
+}
+
+function trimUrlTrailingPunctuation(raw: string): readonly [string, string] {
+  let url = raw
+  let trailing = ""
+  while (url.length > 0) {
+    const last = url[url.length - 1]!
+    if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?") {
+      trailing = last + trailing
+      url = url.slice(0, -1)
+      continue
+    }
+    if (last === ")") {
+      const opens = (url.match(/\(/g) ?? []).length
+      const closes = (url.match(/\)/g) ?? []).length
+      if (closes > opens) {
+        trailing = last + trailing
+        url = url.slice(0, -1)
+        continue
+      }
+    }
+    break
+  }
+  return [url, trailing]
+}
+
+const INLINE_TOKEN_RE =
+  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[([^\]]+)\]\(([^)\n]+)\))|(\b(?:https?|file):\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)|(\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+\b)|((?:\.\.?\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?)/g
+
+export function containsLinkableTarget(text: string, cwd?: string): boolean {
+  if (text.length === 0) return false
+  if (/\[[^\]]+\]\([^)\n]+\)/.test(text)) return true
+  if (/\b(?:https?|file):\/\//.test(text)) return true
+  if (/\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+\b/.test(text)) return true
+  if (
+    cwd &&
+    /(?:^|[\s(`"'[])(?:\.\.?\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?/.test(
+      text
+    )
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Convert inline prose into OpenTUI `TextChunk[]` with native `TextChunk.link`
+ * OSC 8 hyperlink metadata for Markdown links `[label](url)`, bare `http(s)://` /
+ * `file://` URLs, `owner/repo#N` GitHub references, and workspace file paths
+ * (when `cwd` is provided). Rejects unsafe URLs via `sanitizeOsc8Url()` and
+ * leaves inline backtick code spans untouched.
+ */
+export function buildLinkedStyledChunks(
+  text: string,
+  theme: PsionicThemeTokens,
+  options: MarkdownLinkOptions = {}
+): Array<TextChunk> {
+  const baseFg = options.baseFg ?? theme.text.primary
+  const linksEnabled = options.enabled ?? isOsc8Enabled(options.env)
+  const makePlain = (value: string): TextChunk =>
+    options.baseBold ? bold(fg(baseFg)(value)) : fg(baseFg)(value)
+  const makeLinkChunk = (label: string, safeUrl: string): TextChunk => {
+    const styled = options.baseBold
+      ? bold(underline(fg(theme.syntax.link)(label)))
+      : underline(fg(theme.syntax.link)(label))
+    return linksEnabled ? link(safeUrl)(styled) : styled
+  }
+
+  const chunks: Array<TextChunk> = []
+  let lastIndex = 0
+  INLINE_TOKEN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
+    const full = match[0]!
+    const idx = match.index
+    if (idx > lastIndex) {
+      chunks.push(makePlain(text.slice(lastIndex, idx)))
+    }
+
+    const codeSpan = match[1]
+    const boldSpan = match[2]
+    const mdLinkFull = match[3]
+    const mdLabel = match[4]
+    const mdTarget = match[5]
+    const bareUrl = match[6]
+    const ghRef = match[7]
+    const fileRef = match[8]
+
+    if (codeSpan) {
+      const inner = codeSpan.slice(1, -1)
+      const styledCode = bg(theme.surface.inlineCode)(fg(theme.syntax.code)(inner))
+      chunks.push(options.baseBold ? bold(styledCode) : styledCode)
+    } else if (boldSpan) {
+      chunks.push(bold(fg(theme.syntax.heading)(boldSpan.slice(2, -2))))
+    } else if (mdLinkFull && mdLabel !== undefined && mdTarget !== undefined) {
+      const resolvedUrl = resolveLinkTargetUrl(mdTarget, options.cwd)
+      if (resolvedUrl) {
+        chunks.push(makeLinkChunk(mdLabel, resolvedUrl))
+      } else {
+        chunks.push(makePlain(mdLabel))
+      }
+    } else if (bareUrl) {
+      const [url, trailing] = trimUrlTrailingPunctuation(bareUrl)
+      const safeUrl = sanitizeOsc8Url(url)
+      if (safeUrl) {
+        chunks.push(makeLinkChunk(url, safeUrl))
+        if (trailing.length > 0) chunks.push(makePlain(trailing))
+      } else {
+        chunks.push(makePlain(bareUrl))
+      }
+    } else if (ghRef) {
+      const [repoPart, numPart] = ghRef.split("#")
+      const safeUrl =
+        repoPart && numPart
+          ? sanitizeOsc8Url(`https://github.com/${repoPart}/issues/${numPart}`)
+          : undefined
+      if (safeUrl) {
+        chunks.push(makeLinkChunk(ghRef, safeUrl))
+      } else {
+        chunks.push(makePlain(ghRef))
+      }
+    } else if (fileRef && options.cwd) {
+      const resolvedUrl = resolveLinkTargetUrl(fileRef, options.cwd)
+      if (resolvedUrl) {
+        chunks.push(makeLinkChunk(fileRef, resolvedUrl))
+      } else {
+        chunks.push(makePlain(fileRef))
+      }
+    } else {
+      chunks.push(makePlain(full))
+    }
+
+    lastIndex = idx + full.length
+  }
+
+  if (lastIndex < text.length) {
+    chunks.push(makePlain(text.slice(lastIndex)))
+  }
+  if (chunks.length === 0) {
+    chunks.push(makePlain(""))
+  }
+  return chunks
+}
+
+export function buildLinkedStyledText(
+  text: string,
+  theme: PsionicThemeTokens,
+  options: MarkdownLinkOptions = {}
+): StyledText {
+  return new StyledText(buildLinkedStyledChunks(text, theme, options))
+}
+
+// --- Narrow Terminal Vertical Key-Value Table Fallback ---
+
+export interface MarkdownTableTokenLike {
+  readonly type: "table"
+  readonly header?: ReadonlyArray<string | { readonly text?: string | undefined }> | undefined
+  readonly rows?: ReadonlyArray<ReadonlyArray<string | { readonly text?: string | undefined }>> | undefined
+}
+
+function cellText(cell: string | { readonly text?: string | undefined } | undefined): string {
+  if (cell === undefined) return ""
+  if (typeof cell === "string") return cell.trim()
+  return typeof cell.text === "string" ? cell.text.trim() : ""
+}
+
+export function extractMarkdownTableData(
+  token: MarkdownTableTokenLike
+): { readonly headers: ReadonlyArray<string>; readonly rows: ReadonlyArray<ReadonlyArray<string>> } | undefined {
+  if (!Array.isArray(token.header) || token.header.length === 0) return undefined
+  const headers = token.header.map((c) => cellText(c))
+  const rows = Array.isArray(token.rows)
+    ? token.rows.map((row) => (Array.isArray(row) ? row.map((c) => cellText(c)) : []))
+    : []
+  return { headers, rows }
+}
+
+/**
+ * Determine whether a Markdown table should automatically fall back from a
+ * horizontal box-drawn grid to stacked vertical key-value cards on narrow
+ * terminals or when cell wrapping would exceed `maxRowLines` (default: 4).
+ */
+export function shouldUseVerticalTableFallback(options: {
+  readonly headers: ReadonlyArray<string>
+  readonly rows: ReadonlyArray<ReadonlyArray<string>>
+  readonly terminalWidth: number
+  readonly maxRowLines?: number | undefined
+  readonly minColumnWidth?: number | undefined
+}): boolean {
+  const cols = options.headers.length
+  if (cols < 2 || !Number.isFinite(options.terminalWidth) || options.terminalWidth <= 0) {
+    return false
+  }
+  const width = Math.floor(options.terminalWidth)
+  const maxRowLines = Math.max(1, Math.floor(options.maxRowLines ?? DEFAULT_TABLE_MAX_ROW_LINES))
+  const minColWidth = Math.max(4, Math.floor(options.minColumnWidth ?? DEFAULT_TABLE_MIN_COLUMN_WIDTH))
+
+  if (width < 60 && cols >= 3) return true
+
+  // Grid borders (`cols + 1`) + horizontal cell padding (`cols * 2`).
+  const overhead = cols + 1 + cols * 2
+  const available = width - overhead
+  if (available < cols * minColWidth) {
+    return true
+  }
+
+  // Compute intrinsic max length per column and allocate proportional widths.
+  const intrinsic = new Array<number>(cols).fill(1)
+  for (let c = 0; c < cols; c += 1) {
+    intrinsic[c] = Math.max(intrinsic[c]!, options.headers[c]?.length ?? 1)
+  }
+  for (const row of options.rows) {
+    for (let c = 0; c < cols; c += 1) {
+      intrinsic[c] = Math.max(intrinsic[c]!, row[c]?.length ?? 0)
+    }
+  }
+  const totalIntrinsic = intrinsic.reduce((sum, n) => sum + n, 0)
+  if (totalIntrinsic <= available) {
+    return false
+  }
+
+  const colWidths = intrinsic.map((len) =>
+    Math.max(minColWidth, Math.floor((len / totalIntrinsic) * available))
+  )
+
+  for (const row of options.rows) {
+    for (let c = 0; c < cols; c += 1) {
+      const value = row[c] ?? ""
+      const colW = Math.max(1, colWidths[c]!)
+      const wrappedLines = value
+        .split("\n")
+        .reduce((acc, line) => acc + Math.max(1, Math.ceil(line.length / colW)), 0)
+      if (wrappedLines > maxRowLines) {
+        return true
+      }
+    }
+  }
+
+  return false
+}
+
+/**
+ * Format a Markdown table as stacked vertical `Key: Value` cards separated by
+ * quiet hairlines (`───`) for narrow panes.
+ */
+export function formatVerticalKeyValueTable(
+  headers: ReadonlyArray<string>,
+  rows: ReadonlyArray<ReadonlyArray<string>>
+): string {
+  if (headers.length === 0 || rows.length === 0) return ""
+  const maxKeyLen = Math.min(
+    24,
+    headers.reduce((max, h) => Math.max(max, h.length), 0)
+  )
+  const blocks: Array<string> = []
+  for (const row of rows) {
+    const lines: Array<string> = []
+    for (let c = 0; c < headers.length; c += 1) {
+      const key = headers[c] ?? `Col ${c + 1}`
+      const val = row[c] ?? ""
+      const paddedKey = `${key}:`.padEnd(maxKeyLen + 2, " ")
+      lines.push(`${paddedKey}${val}`)
+    }
+    blocks.push(lines.join("\n"))
+  }
+  return blocks.join("\n───\n")
+}
+
+export function buildVerticalKeyValueTableRenderable(
+  renderer: CliRenderer,
+  theme: PsionicThemeTokens,
+  headers: ReadonlyArray<string>,
+  rows: ReadonlyArray<ReadonlyArray<string>>,
+  options: MarkdownLinkOptions = {}
+): BoxRenderable {
+  const container = new BoxRenderable(renderer, {
+    width: "100%",
+    flexDirection: "column",
+    marginTop: 0,
+    border: ["left"],
+    borderStyle: "single",
+    borderColor: theme.border.subtle,
+    paddingLeft: 1
+  })
+  const maxKeyLen = Math.min(
+    24,
+    headers.reduce((max, h) => Math.max(max, h.length), 0)
+  )
+  for (let r = 0; r < rows.length; r += 1) {
+    const row = rows[r]!
+    for (let c = 0; c < headers.length; c += 1) {
+      const key = headers[c] ?? `Col ${c + 1}`
+      const val = row[c] ?? ""
+      const keyLabel = `${key}:`.padEnd(maxKeyLen + 2, " ")
+      const valueChunks = buildLinkedStyledChunks(val, theme, {
+        ...options,
+        baseFg: theme.text.primary
+      })
+      container.add(
+        new TextRenderable(renderer, {
+          content: new StyledText([bold(fg(theme.text.muted)(keyLabel)), ...valueChunks]),
+          width: "100%",
+          wrapMode: "word"
+        })
+      )
+    }
+    if (r < rows.length - 1) {
+      container.add(
+        new TextRenderable(renderer, {
+          content: "───",
+          fg: theme.border.subtle,
+          width: "100%",
+          height: 1
+        })
+      )
+    }
+  }
+  return container
+}
+
 export function createPsionicTableOptions(theme: PsionicThemeTokens): MarkdownTableOptions {
   return {
     style: "grid",
@@ -148,10 +603,18 @@ function headingColorForDepth(depth: number, theme: PsionicThemeTokens): string 
 function buildHeadingStyledText(
   rawText: string,
   color: string,
-  theme: PsionicThemeTokens
+  theme: PsionicThemeTokens,
+  linkOptions?: MarkdownLinkOptions
 ): StyledText {
-  // Strip outer bold wrappers if a model wrote `## **Heading**` and highlight inline `code`.
+  // Strip outer bold wrappers if a model wrote `## **Heading**` and highlight inline `code` & OSC 8 links.
   const cleaned = rawText.replace(/^\*\*(.+)\*\*$/, "$1").trim()
+  if (linkOptions && containsLinkableTarget(cleaned, linkOptions.cwd)) {
+    return buildLinkedStyledText(cleaned, theme, {
+      ...linkOptions,
+      baseFg: color,
+      baseBold: true
+    })
+  }
   const parts = cleaned.split(/(`[^`]+`)/g).filter((part) => part.length > 0)
   const chunks = parts.map((part) => {
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
@@ -293,11 +756,27 @@ function updateCodeCardRenderable(
   }
 }
 
+export interface PsionicMarkdownNodeRendererOptions {
+  readonly cwd?: string | undefined
+  readonly enableLinks?: boolean | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly fg?: string | undefined
+  readonly narrowTableMaxRowLines?: number | undefined
+  readonly narrowTableMinColumnWidth?: number | undefined
+}
+
 export function createPsionicMarkdownNodeRenderer(
   renderer: CliRenderer,
   _syntaxStyle: SyntaxStyle,
-  theme: PsionicThemeTokens
+  theme: PsionicThemeTokens,
+  options: PsionicMarkdownNodeRendererOptions = {}
 ): NonNullable<MarkdownOptions["renderNode"]> {
+  const linkOptions: MarkdownLinkOptions = {
+    cwd: options.cwd,
+    enabled: options.enableLinks,
+    env: options.env,
+    baseFg: options.fg ?? theme.text.primary
+  }
   // Used with `internalBlockMode: "top-level"` so OpenTUI freezes each completed
   // top-level block (zero re-highlight flash on headings/paragraphs while streaming)
   // AND computes exact 1-line `marginTop` / `0` `marginBottom` between every block.
@@ -323,11 +802,54 @@ export function createPsionicMarkdownNodeRenderer(
       const color = headingColorForDepth(depth, theme)
 
       return new TextRenderable(renderer, {
-        content: buildHeadingStyledText(headingText, color, theme),
+        content: buildHeadingStyledText(headingText, color, theme, linkOptions),
         marginTop: 0,
         width: "100%",
         wrapMode: "word"
       })
+    }
+
+    if (token.type === "table") {
+      const tableData = extractMarkdownTableData(token as MarkdownTableTokenLike)
+      const termWidth = typeof renderer.width === "number" ? renderer.width : 0
+      if (
+        tableData &&
+        termWidth > 0 &&
+        shouldUseVerticalTableFallback({
+          headers: tableData.headers,
+          rows: tableData.rows,
+          terminalWidth: termWidth,
+          maxRowLines: options.narrowTableMaxRowLines,
+          minColumnWidth: options.narrowTableMinColumnWidth
+        })
+      ) {
+        return buildVerticalKeyValueTableRenderable(
+          renderer,
+          theme,
+          tableData.headers,
+          tableData.rows,
+          linkOptions
+        )
+      }
+      return undefined
+    }
+
+    if (token.type === "paragraph") {
+      const linksActive = options.enableLinks ?? isOsc8Enabled(options.env)
+      const paragraphText =
+        "text" in token && typeof token.text === "string"
+          ? token.text
+          : typeof token.raw === "string"
+            ? token.raw
+            : ""
+      if (linksActive && containsLinkableTarget(paragraphText, options.cwd)) {
+        return new TextRenderable(renderer, {
+          content: buildLinkedStyledText(paragraphText, theme, linkOptions),
+          marginTop: 0,
+          width: "100%",
+          wrapMode: "word"
+        })
+      }
     }
 
     return undefined
@@ -343,9 +865,16 @@ export function createPsionicMarkdownRenderable(
     readonly content?: string | undefined
     readonly streaming?: boolean | undefined
     readonly fg?: string | undefined
+    readonly cwd?: string | undefined
+    readonly enableLinks?: boolean | undefined
+    readonly stripXmlTags?: boolean | undefined
+    readonly narrowTableMaxRowLines?: number | undefined
+    readonly narrowTableMinColumnWidth?: number | undefined
   } = {}
 ): MarkdownRenderable {
-  const initialContent = options.content ?? ""
+  const initialContent = prepareMarkdownForDisplay(options.content ?? "", {
+    stripXmlTags: options.stripXmlTags
+  })
   const mdOptions: MarkdownOptions = {
     content: "",
     syntaxStyle,
@@ -355,7 +884,13 @@ export function createPsionicMarkdownRenderable(
     streaming: options.streaming ?? true,
     internalBlockMode: "top-level",
     tableOptions: createPsionicTableOptions(theme),
-    renderNode: createPsionicMarkdownNodeRenderer(renderer, syntaxStyle, theme),
+    renderNode: createPsionicMarkdownNodeRenderer(renderer, syntaxStyle, theme, {
+      cwd: options.cwd,
+      enableLinks: options.enableLinks,
+      fg: options.fg ?? theme.text.primary,
+      narrowTableMaxRowLines: options.narrowTableMaxRowLines,
+      narrowTableMinColumnWidth: options.narrowTableMinColumnWidth
+    }),
     width: "100%"
   }
   if (options.id !== undefined) {

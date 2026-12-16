@@ -20,14 +20,18 @@ import {
   type CliRenderer,
   type SyntaxStyle
 } from "@opentui/core"
-import { PSIONIC_GLYPHS } from "./layout.ts"
+import {
+  PSIONIC_GLYPHS,
+  formatCompactTokenCount,
+  formatDurationHuman
+} from "./layout.ts"
 import { createPsionicThinkingMarkdownRenderable } from "./markdown.ts"
-import { formatElapsedSeconds } from "./metrics.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export const THINKING_AUTO_COLLAPSE_DELAY_MS = 2_000
 export const THINKING_ANIMATION_FRAME_MS = 18
 export const THINKING_ANIMATION_STEPS = 6
+export const THINKING_LIVE_TIMER_INTERVAL_MS = 250
 const MAX_ANIMATED_LINES = 24
 
 export const THINKING_CHEVRON_OPEN = "▾"
@@ -105,19 +109,54 @@ export function estimateThinkingBodyLines(markdown: string, wrapWidth: number = 
   return Math.max(1, Math.min(MAX_ANIMATED_LINES, total))
 }
 
+/**
+ * Estimate reasoning token count from a Markdown thinking trace when the
+ * inference server does not emit explicit reasoning-token accounting.
+ */
+export function estimateReasoningTokens(markdown: string): number {
+  const trimmed = markdown.trim()
+  if (trimmed.length === 0) return 0
+  return Math.max(1, Math.ceil(trimmed.length / 4))
+}
+
 export function formatThinkingHeaderLabel(options: {
   readonly finalized: boolean
   readonly open: boolean
   readonly elapsedMs?: number | undefined
+  readonly reasoningTokens?: number | undefined
+  readonly redacted?: boolean | undefined
 }): string {
+  const hasElapsed =
+    options.elapsedMs !== undefined && Number.isFinite(options.elapsedMs) && options.elapsedMs > 0
+  const hasTokens =
+    options.reasoningTokens !== undefined &&
+    Number.isFinite(options.reasoningTokens) &&
+    options.reasoningTokens > 0
+  const tokenPart = hasTokens ? ` · ~${formatCompactTokenCount(options.reasoningTokens!)} tok` : ""
+
+  if (options.redacted) {
+    if (!options.finalized) {
+      return hasElapsed
+        ? `${PSIONIC_GLYPHS.thinking} Thinking (redacted) · ${formatDurationHuman(options.elapsedMs!)}`
+        : `${PSIONIC_GLYPHS.thinking} Thinking (redacted)`
+    }
+    if (hasElapsed) {
+      return `${PSIONIC_GLYPHS.thinking} Thought (redacted · ${formatDurationHuman(options.elapsedMs!)}${tokenPart})`
+    }
+    return hasTokens
+      ? `${PSIONIC_GLYPHS.thinking} Thought (redacted${tokenPart})`
+      : `${PSIONIC_GLYPHS.thinking} Thought (redacted)`
+  }
+
   const chevron = options.open ? THINKING_CHEVRON_OPEN : THINKING_CHEVRON_CLOSED
   if (!options.finalized) {
-    return `${PSIONIC_GLYPHS.thinking} Thinking… ${chevron}`
+    const elapsedPart = hasElapsed ? ` ${formatDurationHuman(options.elapsedMs!)}` : ""
+    return `${PSIONIC_GLYPHS.thinking} Thinking…${elapsedPart}${tokenPart} ${chevron}`
   }
-  if (options.elapsedMs !== undefined && options.elapsedMs > 0) {
-    return `${PSIONIC_GLYPHS.thinking} Thought for ${formatElapsedSeconds(options.elapsedMs)} ${chevron}`
+  if (hasElapsed) {
+    return `${PSIONIC_GLYPHS.thinking} Thought for ${formatDurationHuman(options.elapsedMs!)}${tokenPart} ${chevron}`
   }
-  return `${PSIONIC_GLYPHS.thinking} Thought ${chevron}`
+  return `${PSIONIC_GLYPHS.thinking} Thought${tokenPart} ${chevron}`
 }
 
 export interface ThinkingBlockOptions {
@@ -126,10 +165,20 @@ export interface ThinkingBlockOptions {
   readonly streaming?: boolean | undefined
   readonly finalized?: boolean | undefined
   readonly elapsedMs?: number | undefined
+  readonly reasoningTokens?: number | undefined
+  readonly redacted?: boolean | undefined
   readonly initialOpen?: boolean | undefined
   readonly marginTop?: number | undefined
   readonly autoCollapseDelayMs?: number | undefined
   readonly animationFrameMs?: number | undefined
+  /** Live elapsed timer interval while streaming (default: `250ms`; `0` disables). */
+  readonly liveTimerIntervalMs?: number | undefined
+  /** Optional wall-clock start timestamp (`ms`) for live elapsed timer. */
+  readonly startedAt?: number | undefined
+  /** Injectable clock for deterministic testing (defaults to `Date.now`). */
+  readonly now?: (() => number) | undefined
+  /** Automatically estimate reasoning tokens from markdown length when not explicitly supplied. */
+  readonly autoEstimateTokens?: boolean | undefined
 }
 
 export interface ThinkingBlockHandle {
@@ -139,8 +188,13 @@ export interface ThinkingBlockHandle {
   readonly markdown: MarkdownRenderable
   readonly isOpen: () => boolean
   readonly isFinalized: () => boolean
-  readonly setContent: (markdown: string) => void
-  readonly finalize: (elapsedMs?: number, finalMarkdown?: string) => void
+  readonly isRedacted: () => boolean
+  readonly getElapsedMs: () => number | undefined
+  readonly getReasoningTokens: () => number | undefined
+  readonly setContent: (markdown: string, reasoningTokens?: number) => void
+  readonly setReasoningTokens: (tokens: number | undefined) => void
+  readonly setFocused: (focused: boolean) => void
+  readonly finalize: (elapsedMs?: number, finalMarkdown?: string, reasoningTokens?: number) => void
   readonly setOpen: (open: boolean, animate?: boolean) => void
   readonly toggle: () => void
   readonly dispose: () => void
@@ -154,16 +208,37 @@ export function createPsionicThinkingBlock(
 ): ThinkingBlockHandle {
   const autoCollapseDelayMs = options.autoCollapseDelayMs ?? THINKING_AUTO_COLLAPSE_DELAY_MS
   const animationFrameMs = options.animationFrameMs ?? THINKING_ANIMATION_FRAME_MS
+  const liveTimerIntervalMs = Math.max(
+    0,
+    Math.floor(options.liveTimerIntervalMs ?? THINKING_LIVE_TIMER_INTERVAL_MS)
+  )
+  const clock = options.now ?? Date.now
+  const redacted = Boolean(options.redacted)
+  const autoEstimateTokens = options.autoEstimateTokens ?? false
 
   let finalized = options.finalized ?? options.streaming === false
   let elapsedMs = options.elapsedMs
-  let open = options.initialOpen ?? !finalized
+  let explicitTokens = options.reasoningTokens !== undefined
+  let reasoningTokens =
+    options.reasoningTokens ??
+    (autoEstimateTokens && options.content ? estimateReasoningTokens(options.content) : undefined)
+  let open = redacted ? false : (options.initialOpen ?? !finalized)
   let userToggled = false
   let disposed = false
-  let currentContent = options.content ?? ""
+  let focused = true
+  let currentContent = redacted ? "" : (options.content ?? "")
+  const startedAt = options.startedAt ?? clock()
 
   let holdTimer: ReturnType<typeof setTimeout> | undefined
   let animTimer: ReturnType<typeof setTimeout> | undefined
+  let liveTimer: ReturnType<typeof setInterval> | undefined
+
+  const clearLiveTimer = (): void => {
+    if (liveTimer !== undefined) {
+      clearInterval(liveTimer)
+      liveTimer = undefined
+    }
+  }
 
   const clearTimers = (): void => {
     if (holdTimer !== undefined) {
@@ -174,6 +249,7 @@ export function createPsionicThinkingBlock(
       clearTimeout(animTimer)
       animTimer = undefined
     }
+    clearLiveTimer()
   }
 
   const box = new BoxRenderable(renderer, {
@@ -187,7 +263,13 @@ export function createPsionicThinkingBlock(
 
   const header = new TextRenderable(renderer, {
     ...(options.idPrefix ? { id: `${options.idPrefix}-header` } : {}),
-    content: formatThinkingHeaderLabel({ finalized, open, elapsedMs }),
+    content: formatThinkingHeaderLabel({
+      finalized,
+      open,
+      elapsedMs,
+      reasoningTokens,
+      redacted
+    }),
     fg: theme.text.muted,
     attributes: TextAttributes.ITALIC,
     width: "100%",
@@ -213,8 +295,34 @@ export function createPsionicThinkingBlock(
   box.add(bodyWrap)
 
   const syncHeader = (): void => {
-    header.content = formatThinkingHeaderLabel({ finalized, open, elapsedMs })
+    header.content = formatThinkingHeaderLabel({
+      finalized,
+      open,
+      elapsedMs,
+      reasoningTokens,
+      redacted
+    })
   }
+
+  const syncLiveTimer = (): void => {
+    const shouldTick = !disposed && !finalized && focused && liveTimerIntervalMs > 0
+    if (shouldTick && liveTimer === undefined) {
+      liveTimer = setInterval(() => {
+        if (disposed || finalized || !focused) {
+          clearLiveTimer()
+          return
+        }
+        elapsedMs = Math.max(0, clock() - startedAt)
+        syncHeader()
+        renderer.requestRender()
+      }, liveTimerIntervalMs)
+      liveTimer.unref?.()
+    } else if (!shouldTick && liveTimer !== undefined) {
+      clearLiveTimer()
+    }
+  }
+
+  syncLiveTimer()
 
   const measureBodyHeight = (): number => {
     const measured = typeof bodyWrap.height === "number" && bodyWrap.height > 0 ? bodyWrap.height : 0
@@ -303,11 +411,13 @@ export function createPsionicThinkingBlock(
   }
 
   const setOpen = (nextOpen: boolean, animate: boolean = true): void => {
+    if (redacted) return
     userToggled = true
     applyOpenState(nextOpen, animate)
   }
 
   const toggle = (): void => {
+    if (redacted) return
     setOpen(!open, true)
   }
 
@@ -315,29 +425,73 @@ export function createPsionicThinkingBlock(
     toggle()
   }
 
-  const setContent = (nextMarkdown: string): void => {
-    currentContent = nextMarkdown
-    markdown.content = nextMarkdown
+  const setReasoningTokens = (tokens: number | undefined): void => {
+    explicitTokens = tokens !== undefined
+    reasoningTokens = tokens
+    syncHeader()
+    renderer.requestRender()
   }
 
-  const finalize = (nextElapsedMs?: number, finalMarkdown?: string): void => {
+  const setFocused = (nextFocused: boolean): void => {
+    focused = nextFocused
+    syncLiveTimer()
+  }
+
+  const setContent = (nextMarkdown: string, nextTokens?: number): void => {
+    if (redacted) {
+      if (nextTokens !== undefined) {
+        explicitTokens = true
+        reasoningTokens = nextTokens
+        syncHeader()
+      }
+      return
+    }
+    currentContent = nextMarkdown
+    markdown.content = nextMarkdown
+    if (nextTokens !== undefined) {
+      explicitTokens = true
+      reasoningTokens = nextTokens
+      syncHeader()
+    } else if (!explicitTokens && autoEstimateTokens) {
+      reasoningTokens = estimateReasoningTokens(nextMarkdown)
+      syncHeader()
+    }
+  }
+
+  const finalize = (
+    nextElapsedMs?: number,
+    finalMarkdown?: string,
+    nextReasoningTokens?: number
+  ): void => {
     if (disposed || finalized) return
     finalized = true
+    clearLiveTimer()
     if (nextElapsedMs !== undefined) {
       elapsedMs = nextElapsedMs
+    } else if (elapsedMs === undefined) {
+      const measured = clock() - startedAt
+      if (measured > 0) elapsedMs = measured
     }
-    if (finalMarkdown !== undefined) {
-      currentContent = finalMarkdown.trim()
-      markdown.content = currentContent
-    } else if (currentContent.length > 0) {
-      currentContent = currentContent.trim()
-      markdown.content = currentContent
+    if (!redacted) {
+      if (finalMarkdown !== undefined) {
+        currentContent = finalMarkdown.trim()
+        markdown.content = currentContent
+      } else if (currentContent.length > 0) {
+        currentContent = currentContent.trim()
+        markdown.content = currentContent
+      }
+    }
+    if (nextReasoningTokens !== undefined) {
+      explicitTokens = true
+      reasoningTokens = nextReasoningTokens
+    } else if (!explicitTokens && autoEstimateTokens && currentContent.length > 0) {
+      reasoningTokens = estimateReasoningTokens(currentContent)
     }
     markdown.streaming = false
     syncHeader()
     renderer.requestRender()
 
-    if (userToggled || !open) return
+    if (redacted || userToggled || !open) return
     clearTimers()
     if (autoCollapseDelayMs <= 0) {
       applyOpenState(false, animationFrameMs > 0)
@@ -362,10 +516,31 @@ export function createPsionicThinkingBlock(
     markdown,
     isOpen: () => open,
     isFinalized: () => finalized,
+    isRedacted: () => redacted,
+    getElapsedMs: () => elapsedMs,
+    getReasoningTokens: () => reasoningTokens,
     setContent,
+    setReasoningTokens,
+    setFocused,
     finalize,
     setOpen,
     toggle,
     dispose
   }
+}
+
+/**
+ * Convenience factory for non-expandable `redacted_thinking` placeholders.
+ */
+export function createPsionicRedactedThinkingBlock(
+  renderer: CliRenderer,
+  thinkingSyntaxStyle: SyntaxStyle,
+  theme: PsionicThemeTokens,
+  options: Omit<ThinkingBlockOptions, "redacted" | "content" | "initialOpen"> = {}
+): ThinkingBlockHandle {
+  return createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
+    ...options,
+    redacted: true,
+    initialOpen: false
+  })
 }
