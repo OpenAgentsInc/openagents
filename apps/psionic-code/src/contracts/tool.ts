@@ -8,7 +8,12 @@
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { FileStateCache } from "@openagentsinc/agent/tools/fileStateCache.ts"
-import type { WorkspaceToolSandboxOptions } from "@openagentsinc/agent/tools/workspaceTools.ts"
+import type {
+  BackgroundBashLaunchResult,
+  BackgroundBashRequest,
+  ForegroundBashHandle,
+  WorkspaceToolSandboxOptions
+} from "@openagentsinc/agent/tools/workspaceTools.ts"
 import type { AgentId, SessionId } from "./ids.ts"
 
 export const ToolOrigin = Schema.Literals(["builtin", "mcp", "plugin"])
@@ -35,6 +40,10 @@ export interface ToolExecutionContext {
   readonly fileStateCache?: FileStateCache | undefined
   readonly scrubEnv?: boolean | undefined
   readonly envAllowlist?: ReadonlyArray<string> | undefined
+  readonly backgroundBash?:
+    | ((request: BackgroundBashRequest) => Promise<BackgroundBashLaunchResult>)
+    | undefined
+  readonly registerForegroundBash?: ((handle: ForegroundBashHandle) => () => void) | undefined
 }
 
 export interface ToolContract<

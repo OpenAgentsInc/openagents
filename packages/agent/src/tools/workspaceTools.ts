@@ -166,6 +166,49 @@ function resolveMaxShellOutputBytes(options?: WorkspaceToolSandboxOptions): numb
   return DEFAULT_MAX_SHELL_OUTPUT_BYTES
 }
 
+export interface BackgroundBashRequest {
+  readonly command: string
+  readonly shell: string
+  readonly shellFlag: string
+  readonly cwd: string
+  readonly env: Readonly<Record<string, string | undefined>>
+  readonly timeoutMs: number
+  readonly rawCommand: string
+  readonly mutated: boolean
+  readonly cleanupFilesOnExit?: ReadonlyArray<string> | undefined
+}
+
+export interface BackgroundBashLaunchResult {
+  readonly taskId: string
+  readonly outputFile: string
+  readonly status: "running"
+  readonly pid?: number | undefined
+}
+
+export interface ForegroundBashPromotionTarget {
+  readonly taskId: string
+  readonly outputFile: string
+  readonly appendOutput: (chunk: Buffer | string) => void
+  readonly registerProcessControl: (control: {
+    readonly pid: number | undefined
+    readonly terminate: () => void
+  }) => void
+  readonly onProcessComplete: (result: {
+    readonly exitCode: number | null
+    readonly signal: NodeJS.Signals | null
+    readonly error?: string | undefined
+    readonly watchdogTriggered?: boolean | undefined
+  }) => void
+}
+
+export interface ForegroundBashHandle {
+  readonly command: string
+  readonly cwd: string
+  readonly getPid: () => number | undefined
+  readonly cleanupFilesOnExit?: ReadonlyArray<string> | undefined
+  readonly promote: (target: ForegroundBashPromotionTarget) => void
+}
+
 export interface WorkspaceToolContext {
   readonly cwd: string
   readonly sessionId: string
@@ -189,6 +232,12 @@ export interface WorkspaceToolContext {
   readonly scrubEnv?: boolean | undefined
   /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
   readonly envAllowlist?: ReadonlyArray<string> | undefined
+  /** Optional session hook launching a background `bash` task when `run_in_background: true`. */
+  readonly backgroundBash?:
+    | ((request: BackgroundBashRequest) => Promise<BackgroundBashLaunchResult>)
+    | undefined
+  /** Optional session hook registering an in-flight foreground `bash` subprocess for `Ctrl+B` promotion. */
+  readonly registerForegroundBash?: ((handle: ForegroundBashHandle) => () => void) | undefined
 }
 
 export interface WorkspaceToolOutput {
@@ -466,6 +515,9 @@ interface SpawnProcessGroupOptions {
   readonly signal?: AbortSignal | undefined
   readonly onSpawn?: ((pid: number) => void) | undefined
   readonly onOutputChunk?: ((chunk: Buffer) => void) | undefined
+  readonly onPromotionReady?:
+    | ((promote: (target: ForegroundBashPromotionTarget) => void) => void)
+    | undefined
 }
 
 interface SpawnProcessGroupResult {
@@ -476,6 +528,7 @@ interface SpawnProcessGroupResult {
   readonly timedOut: boolean
   readonly aborted: boolean
   readonly maxBufferExceeded: boolean
+  readonly promoted?: boolean | undefined
   readonly error?: Error | undefined
 }
 
@@ -510,6 +563,9 @@ function spawnWithProcessGroup(
     const stderrChunks: Array<Buffer> = []
     let collectedBytes = 0
     let settled = false
+    let promoted = false
+    let promotedTarget: ForegroundBashPromotionTarget | undefined
+    let childExited = false
     let timedOut = false
     let aborted = false
     let maxBufferExceeded = false
@@ -545,17 +601,21 @@ function spawnWithProcessGroup(
       }
     }
 
-    const cleanup = (): void => {
+    const clearForegroundListeners = (): void => {
       if (timeoutTimer) {
         clearTimeout(timeoutTimer)
         timeoutTimer = undefined
       }
+      if (options.signal) {
+        options.signal.removeEventListener("abort", onAbort)
+      }
+    }
+
+    const cleanup = (): void => {
+      clearForegroundListeners()
       if (killEscalationTimer) {
         clearTimeout(killEscalationTimer)
         killEscalationTimer = undefined
-      }
-      if (options.signal) {
-        options.signal.removeEventListener("abort", onAbort)
       }
     }
 
@@ -564,6 +624,19 @@ function spawnWithProcessGroup(
       exitSignal: NodeJS.Signals | null,
       error?: Error
     ): void => {
+      childExited = true
+      if (promoted && promotedTarget) {
+        if (killEscalationTimer) {
+          clearTimeout(killEscalationTimer)
+          killEscalationTimer = undefined
+        }
+        promotedTarget.onProcessComplete({
+          exitCode,
+          signal: exitSignal,
+          ...(error ? { error: error.message } : {})
+        })
+        return
+      }
       if (settled) return
       settled = true
       cleanup()
@@ -580,12 +653,50 @@ function spawnWithProcessGroup(
     }
 
     const onAbort = (): void => {
-      if (settled || aborted) return
+      if (settled || promoted || aborted) return
       aborted = true
       terminateProcessGroup()
     }
 
+    const promoteToBackground = (target: ForegroundBashPromotionTarget): void => {
+      if (settled || promoted || childExited) return
+      promoted = true
+      settled = true
+      promotedTarget = target
+      clearForegroundListeners()
+      const bufferedOut = Buffer.concat(stdoutChunks)
+      const bufferedErr = Buffer.concat(stderrChunks)
+      stdoutChunks.length = 0
+      stderrChunks.length = 0
+      if (bufferedOut.byteLength > 0) {
+        target.appendOutput(bufferedOut)
+      }
+      if (bufferedErr.byteLength > 0) {
+        target.appendOutput(bufferedErr)
+      }
+      target.registerProcessControl({
+        pid: child.pid,
+        terminate: terminateProcessGroup
+      })
+      resolve({
+        stdout: "",
+        stderr: "",
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        aborted: false,
+        maxBufferExceeded: false,
+        promoted: true
+      })
+    }
+
+    options.onPromotionReady?.(promoteToBackground)
+
     const appendChunk = (target: Array<Buffer>, chunk: Buffer): void => {
+      if (promoted && promotedTarget) {
+        promotedTarget.appendOutput(chunk)
+        return
+      }
       options.onOutputChunk?.(chunk)
       if (maxBufferExceeded) return
       const remaining = options.maxBufferBytes - collectedBytes
@@ -618,7 +729,7 @@ function spawnWithProcessGroup(
     }
 
     timeoutTimer = setTimeout(() => {
-      if (settled) return
+      if (settled || promoted) return
       timedOut = true
       terminateProcessGroup()
     }, options.timeoutMs)
@@ -949,7 +1060,8 @@ const BashInput = Schema.Struct({
   command: Schema.NonEmptyString,
   workdir: Schema.optionalKey(Schema.String),
   timeoutMs: Schema.optionalKey(Schema.Number),
-  dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean)
+  dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean),
+  run_in_background: Schema.optionalKey(Schema.Boolean)
 })
 
 // --- Read-Only Tools ---
@@ -1599,6 +1711,11 @@ const bashTool = makeWorkspaceTool({
         type: "boolean",
         description:
           "Explicitly disable the host OS shell sandbox for this invocation (audited; requires explicit approval and never bypasses permissions)"
+      },
+      run_in_background: {
+        type: "boolean",
+        description:
+          "Run the command asynchronously as a background task and return immediately with { taskId, outputFile, status: 'running' }"
       }
     },
     required: ["command"]
@@ -1617,7 +1734,10 @@ const bashTool = makeWorkspaceTool({
   summarize: (i) => {
     const compact = i.command.replace(/\s+/g, " ").trim()
     const base = compact.length > 64 ? `${compact.slice(0, 61)}…` : compact
-    return i.dangerouslyDisableSandbox === true ? `${base} [unsandboxed]` : base
+    const tags: Array<string> = []
+    if (i.run_in_background === true) tags.push("bg")
+    if (i.dangerouslyDisableSandbox === true) tags.push("unsandboxed")
+    return tags.length > 0 ? `${base} [${tags.join(", ")}]` : base
   },
   run: async (input, ctx) => {
     const workdir = resolveToolPath(ctx.cwd, input.workdir, isWorkspaceConfined(ctx))
@@ -1689,6 +1809,58 @@ const bashTool = makeWorkspaceTool({
           ? "Host OS shell sandbox unavailable on this platform (backend=unsupported)."
           : undefined
 
+    const sandboxTempFiles = [receipt.pidFilePath, receipt.profilePath].filter(
+      (f): f is string => typeof f === "string" && f.length > 0
+    )
+
+    if (input.run_in_background === true) {
+      if (!ctx.backgroundBash) {
+        for (const tempArtifact of sandboxTempFiles) {
+          try {
+            fs.rmSync(tempArtifact, { force: true })
+          } catch {
+            // Best-effort cleanup
+          }
+        }
+        return {
+          ok: false,
+          preview: "background unavailable",
+          content: "Error: background bash execution is not configured in this session."
+        }
+      }
+      const launched = await ctx.backgroundBash({
+        command: invocation.command,
+        shell: invocation.shell,
+        shellFlag,
+        cwd: invocation.cwd,
+        env: invocation.env,
+        timeoutMs: timeout,
+        rawCommand: input.command,
+        mutated,
+        cleanupFilesOnExit: sandboxTempFiles
+      })
+      const bgAudit: HostShellSandboxAuditReceipt = {
+        receipt,
+        status: effectiveStatus,
+        dangerouslyDisableSandbox: requestedBypass,
+        ...(auditNote !== undefined ? { auditNote } : {}),
+        watchdogTriggered: false,
+        bareGitScrubbed: false
+      }
+      sandboxOpts?.onReceipt?.(bgAudit)
+      return {
+        ok: true,
+        mutated,
+        preview: `backgrounded (${launched.taskId})`,
+        content: JSON.stringify({
+          taskId: launched.taskId,
+          outputFile: launched.outputFile,
+          status: launched.status
+        }),
+        sandboxAudit: bgAudit
+      }
+    }
+
     const ownsWatchdog = sandboxOpts?.watchdog === undefined
     const watchdog =
       sandboxOpts?.watchdog ??
@@ -1709,6 +1881,9 @@ const bashTool = makeWorkspaceTool({
     let writtenOutBytes = 0
     let watchdogTriggered = false
     let watchdogBytesObserved = 0
+    let childPid: number | undefined
+    let promotedTarget: ForegroundBashPromotionTarget | undefined
+    let unregisterForeground: (() => void) | undefined
 
     try {
       outFd = fs.openSync(outFilePath, "w", 0o600)
@@ -1726,9 +1901,23 @@ const bashTool = makeWorkspaceTool({
         env: invocation.env,
         signal: ctx.signal,
         onSpawn: (pid) => {
+          childPid = pid
           watchdog.registerOutputFile(outFilePath, pid, (ev) => {
             watchdogTriggered = true
             watchdogBytesObserved = ev.bytesObserved
+          })
+        },
+        onPromotionReady: (promoteFn) => {
+          if (!ctx.registerForegroundBash) return
+          unregisterForeground = ctx.registerForegroundBash({
+            command: input.command,
+            cwd: workdir,
+            getPid: () => childPid,
+            cleanupFilesOnExit: sandboxTempFiles,
+            promote: (target) => {
+              promotedTarget = target
+              promoteFn(target)
+            }
           })
         },
         onOutputChunk: (chunk) => {
@@ -1744,6 +1933,30 @@ const bashTool = makeWorkspaceTool({
           }
         }
       })
+
+      if (res.promoted && promotedTarget) {
+        const promotedAudit: HostShellSandboxAuditReceipt = {
+          receipt,
+          status: effectiveStatus,
+          dangerouslyDisableSandbox: requestedBypass,
+          ...(auditNote !== undefined ? { auditNote } : {}),
+          watchdogTriggered: false,
+          bareGitScrubbed: false
+        }
+        sandboxOpts?.onReceipt?.(promotedAudit)
+        return {
+          ok: true,
+          mutated,
+          preview: `backgrounded (${promotedTarget.taskId})`,
+          content: JSON.stringify({
+            taskId: promotedTarget.taskId,
+            outputFile: promotedTarget.outputFile,
+            status: "running",
+            promoted: true
+          }),
+          sandboxAudit: promotedAudit
+        }
+      }
 
       const scrubRes = scrubPlantedBareGitEscape(bareGitSnapshot)
       const sandboxAudit: HostShellSandboxAuditReceipt = {
@@ -1854,6 +2067,7 @@ const bashTool = makeWorkspaceTool({
         sandboxAudit
       }
     } finally {
+      unregisterForeground?.()
       if (outFd !== null) {
         try {
           fs.closeSync(outFd)
@@ -1862,13 +2076,16 @@ const bashTool = makeWorkspaceTool({
         }
       }
       watchdog.unregisterOutputFile(outFilePath)
-      if (receipt.pidFilePath) {
+      if (!promotedTarget && receipt.pidFilePath) {
         watchdog.unregisterPidFile(receipt.pidFilePath)
       }
       if (ownsWatchdog) {
         watchdog.dispose()
       }
-      for (const tempArtifact of [outFilePath, receipt.pidFilePath, receipt.profilePath]) {
+      const artifactsToDelete = promotedTarget
+        ? [outFilePath]
+        : [outFilePath, receipt.pidFilePath, receipt.profilePath]
+      for (const tempArtifact of artifactsToDelete) {
         if (tempArtifact) {
           try {
             fs.rmSync(tempArtifact, { force: true })

@@ -1315,6 +1315,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     unsubscribeSubagents = undefined
     mcpManager.disconnectAll()
     session?.disposeLsp()
+    if (session) {
+      await session.disposeTasks().catch(() => {})
+    }
     activeAbort?.abort()
     await tbenchController.stopActiveSession().catch(() => {})
     await shutdownRenderer(renderer)
@@ -1529,6 +1532,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           }
         )
         session.prewarmPrefix()
+        mcpManager.setTaskRuntime(session.getTaskRuntime())
         if (
           !process.env["OA_PSIONIC_DECISION_URL"]?.trim() &&
           !process.env["PSIONIC_DECISION_URL"]?.trim()
@@ -1885,6 +1889,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           baseUrl: action.switchedEndpoint.baseUrl
         })
         session.prewarmPrefix()
+        mcpManager.setTaskRuntime(session.getTaskRuntime())
       }
       if (action.switchedSubagentModel !== undefined) {
         activeSubagentModel =
@@ -3103,6 +3108,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           : "Thinking traces collapsed (Ctrl+O to expand)",
         theme.text.muted
       )
+      return
+    }
+
+    if (key.ctrl && key.name === "b" && session && isStreaming) {
+      key.preventDefault()
+      void session.promoteForegroundTask().then((promoted) => {
+        if (promoted) {
+          stopSpinner(
+            `Backgrounded ${promoted.kind} (${promoted.taskId}) — run /tasks to inspect or task_stop to stop.`,
+            theme.feedback.info
+          )
+        } else {
+          stopSpinner("No foreground bash or subagent task to background.", theme.text.muted)
+        }
+        updateChrome()
+      })
       return
     }
 

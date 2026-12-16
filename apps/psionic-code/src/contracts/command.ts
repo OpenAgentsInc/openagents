@@ -189,6 +189,13 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "tasks",
+    kind: "local",
+    description: "List, tail, or stop background tasks (Ctrl+B to background)",
+    argumentHint: "[list|tail <id>|stop <id>]",
+    submitImmediately: true
+  },
+  {
     name: "permissions",
     kind: "local-tui",
     description: "Inspect or change permission mode and rules (Shift+Tab)",

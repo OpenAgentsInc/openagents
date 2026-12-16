@@ -1,6 +1,7 @@
 /**
  * Layer 2 — In-memory chat session state and Cloud + Local slash-command controller.
  */
+import { execFileSync } from "node:child_process"
 import crypto from "node:crypto"
 import path from "node:path"
 import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBreaker.ts"
@@ -27,6 +28,11 @@ import {
   type TurnId
 } from "../contracts/ids.ts"
 import { assembleToolPool, type ToolExecutionContext } from "../contracts/tool.ts"
+import {
+  TaskRuntime,
+  formatTaskNotificationsBlock,
+  type PromotedForegroundTaskResult
+} from "../runtime/taskRuntime.ts"
 import {
   buildDynamicSlashDescriptors,
   createSkillTool,
@@ -56,6 +62,7 @@ import {
   createReadPdfWorkspaceTool,
   type CreateReadPdfToolOptions
 } from "../tools/pdfTool.ts"
+import { TASK_STOP_TOOL_NAME, createTaskStopTool } from "../tools/taskTools.ts"
 import {
   WEBSEARCH_TOOL_NAME,
   createWebSearchWorkspaceTool,
@@ -110,6 +117,10 @@ import {
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import {
+  harvestGotchaCandidate,
+  runBackgroundDiffRiskReview
+} from "../systemone/background.ts"
 import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
 import {
   DEFAULT_CONTAINER_TACTIC_PROFILE,
@@ -483,6 +494,9 @@ export interface ChatSessionOptions {
   readonly scrubEnv?: boolean | undefined
   /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
   readonly envAllowlist?: ReadonlyArray<string> | undefined
+  readonly tasksDir?: string | undefined
+  readonly taskRuntime?: TaskRuntime | undefined
+  readonly enableBackgroundReviews?: boolean | undefined
 }
 
 function parseJsonArgsStrict(
@@ -531,6 +545,8 @@ export class ChatSession {
   private readonly depth: number
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
+  private readonly taskRuntime: TaskRuntime
+  private readonly enableBackgroundReviews: boolean | undefined
   private readonly todoStore: TodoStore
   private readonly lspBridge: SessionLspBridge
   private readonly memoryStore: PsionicMemoryStore
@@ -655,6 +671,16 @@ export class ChatSession {
         : DEFAULT_MAX_TOOL_ROUNDS
     this.contextWindowTokensOverride = sessionOptions?.contextWindowTokens
     this.subagents = new SubagentRegistry()
+    this.enableBackgroundReviews = sessionOptions?.enableBackgroundReviews
+    this.taskRuntime =
+      sessionOptions?.taskRuntime ??
+      new TaskRuntime({
+        sessionId: this.spillSessionId,
+        defaultOwnerAgentId: this.agentId,
+        homeDir: sessionOptions?.homeDir,
+        tasksDir: sessionOptions?.tasksDir,
+        maxOutputBytes: sessionOptions?.sandbox?.maxOutputBytes
+      })
     this.todoStore = new TodoStore()
     this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
     this.memoryStore = new PsionicMemoryStore({
@@ -803,6 +829,9 @@ export class ChatSession {
       if (!tools.some((t) => t.name === LSP_TOOL_NAME)) {
         extraBuiltins.push(createLspTool(this.lspBridge))
       }
+      if (!tools.some((t) => t.name === TASK_STOP_TOOL_NAME)) {
+        extraBuiltins.push(createTaskStopTool(this.taskRuntime))
+      }
       if (!tools.some((t) => t.name === "get_goal")) {
         extraBuiltins.push(...createGoalTools(this.goalStore, () => this.persistentMode))
       }
@@ -862,6 +891,7 @@ export class ChatSession {
           return parts.length > 0 ? parts.join("\n\n") : undefined
         },
         registry: this.subagents,
+        taskRuntime: this.taskRuntime,
         createChildSession: (input) =>
           new ChatSession(
             input.endpoint,
@@ -1314,6 +1344,18 @@ export class ChatSession {
     return this.subagents
   }
 
+  getTaskRuntime(): TaskRuntime {
+    return this.taskRuntime
+  }
+
+  promoteForegroundTask(): Promise<PromotedForegroundTaskResult | undefined> {
+    return this.taskRuntime.promoteForegroundTask()
+  }
+
+  disposeTasks(): Promise<void> {
+    return this.taskRuntime.dispose()
+  }
+
   getTodoStore(): TodoStore {
     return this.todoStore
   }
@@ -1326,6 +1368,7 @@ export class ChatSession {
     this.lspBridge.dispose()
     this.disposeSandboxWatchdog()
     this.disposeSettingsWatcher()
+    this.taskRuntime.disposeSync()
   }
 
   disposeSettingsWatcher(): void {
@@ -2307,6 +2350,7 @@ export class ChatSession {
       getGoalStore: () => this.goalStore,
       getRsiStore: () => this.rsiStore,
       getTodoStore: () => this.todoStore,
+      getTaskRuntime: () => this.taskRuntime,
       getDecisionStore: () => this.decisionStore,
       getDecisionSettings: () => this.decisionSettings,
       setDecisionSettings: (patch) => this.setDecisionSettings(patch),
@@ -2359,7 +2403,61 @@ export class ChatSession {
       sandbox: this.buildActiveSandboxOptions(),
       fileStateCache: this.fileStateCache,
       scrubEnv: this.scrubEnvEnabled,
-      envAllowlist: this.envAllowlist
+      envAllowlist: this.envAllowlist,
+      backgroundBash: async (req) => {
+        const launched = this.taskRuntime.launchLocalBash({
+          command: req.command,
+          shell: req.shell,
+          shellFlag: req.shellFlag,
+          cwd: req.cwd,
+          env: req.env,
+          label: req.rawCommand,
+          ownerAgentId: this.agentId,
+          maxOutputBytes: this.sandboxConfig?.maxOutputBytes,
+          watchdog: this.getOrCreateShellOutputWatchdog(),
+          cleanupFilesOnExit: req.cleanupFilesOnExit
+        })
+        return {
+          taskId: launched.id,
+          outputFile: launched.outputFile,
+          status: "running" as const,
+          ...(launched.pid !== undefined ? { pid: launched.pid } : {})
+        }
+      },
+      registerForegroundBash: (handle) =>
+        this.taskRuntime.registerForegroundTask({
+          id: `fg-bash-${crypto.randomBytes(4).toString("hex")}`,
+          kind: "local_bash",
+          label: handle.command.replace(/\s+/g, " ").trim().slice(0, 80) || "bash",
+          ownerAgentId: this.agentId,
+          promote: () => {
+            const attached = this.taskRuntime.attachPromotedLocalBash({
+              label: handle.command.replace(/\s+/g, " ").trim().slice(0, 80) || "bash",
+              command: handle.command,
+              cwd: handle.cwd,
+              ownerAgentId: this.agentId,
+              pid: handle.getPid(),
+              maxOutputBytes: this.sandboxConfig?.maxOutputBytes,
+              watchdog: this.getOrCreateShellOutputWatchdog(),
+              cleanupFilesOnExit: handle.cleanupFilesOnExit
+            })
+            handle.promote({
+              taskId: attached.task.id,
+              outputFile: attached.task.outputFile,
+              appendOutput: attached.appendOutput,
+              registerProcessControl: attached.registerProcessControl,
+              onProcessComplete: attached.complete
+            })
+            return {
+              taskId: attached.task.id,
+              kind: "local_bash",
+              label: attached.task.label,
+              outputFile: attached.task.outputFile,
+              status: "running",
+              ...(attached.task.pid !== undefined ? { pid: attached.task.pid } : {})
+            }
+          }
+        })
     }
 
     return this.streamMultiStepTurn(
@@ -2408,14 +2506,20 @@ export class ChatSession {
       this.turnSnapshots.setUserPromptUuid(turnNumber, this.transcript?.getLastUuid?.())
     }
     const expanded = expandPromptFileMentions(userPrompt, this.cwd)
+    const preTurnNotifications = this.taskRuntime.drainPendingNotifications(this.agentId)
+    const preTurnNotificationBlock = formatTaskNotificationsBlock(preTurnNotifications)
+    const initialUserPromptForModel =
+      preTurnNotificationBlock.length > 0
+        ? `${preTurnNotificationBlock}\n\n${expanded.promptForModel}`
+        : expanded.promptForModel
 
     const turnMessages: Array<ChatMessage> = [
       { role: "system", content: this.getSystemPrompt() },
       ...this.history,
-      { role: "user", content: expanded.promptForModel }
+      { role: "user", content: initialUserPromptForModel }
     ]
     const newHistoryEntries: Array<ChatMessage> = [
-      { role: "user", content: expanded.promptForModel }
+      { role: "user", content: initialUserPromptForModel }
     ]
     const executedCalls = new Set<string>()
     const zeroMatchQueries = new Map<string, number>()
@@ -2453,6 +2557,8 @@ export class ChatSession {
     let hybridEscalated = false
     let hasRunSelfTest = false
     let latestTestOutput = ""
+    let hadToolErrorThisTurn = false
+    let lastToolErrorSummary = ""
     const editedFilesSet = new Set<string>()
     const editCountsByFile: Record<string, number> = {}
     const recentToolLabels: Array<string> = []
@@ -3186,6 +3292,75 @@ export class ChatSession {
             metrics: finalDone.metrics,
             harness: finalDone.metrics?.harness
           })
+          const shouldScheduleSystemOneReview =
+            this.depth === 0 &&
+            this.containerBinding === null &&
+            !this.taskRuntime.isDisposed() &&
+            (editedFilesSet.size > 0 || containerFileWrites > 0) &&
+            (this.enableBackgroundReviews === true ||
+              (this.enableBackgroundReviews !== false && this.decisionSettings.enabled))
+          if (shouldScheduleSystemOneReview) {
+            const changedFiles = [...editedFilesSet]
+            const reviewCwd = this.cwd
+            const reviewDecisionEndpoint = activeDecisionEndpointForTurn
+            const reviewDecisionSettings = this.decisionSettings
+            const reviewDecisionStore = this.decisionStore
+            const reviewBriefing = this.lastTurnBriefing
+            const turnErrorSummary = hadToolErrorThisTurn ? lastToolErrorSummary : ""
+            const turnFixSummary = finalText.slice(0, 180) || "Resolved via workspace edits"
+            this.taskRuntime.launchEffectTask({
+              kind: "systemone_review",
+              label: `Diff risk review (${changedFiles.length} file${changedFiles.length === 1 ? "" : "s"})`,
+              ownerAgentId: this.agentId,
+              run: ({ appendOutput }) =>
+                Effect.gen(function* () {
+                  let diffText = ""
+                  try {
+                    const args =
+                      changedFiles.length > 0
+                        ? ["diff", "--", ...changedFiles.slice(0, 12)]
+                        : ["diff"]
+                    diffText = execFileSync("git", args, {
+                      cwd: reviewCwd,
+                      encoding: "utf8",
+                      timeout: 2_000,
+                      stdio: ["ignore", "pipe", "ignore"]
+                    }).slice(0, 4_000)
+                  } catch {
+                    // Workspace may not be a git repository; fall back to changed file manifest
+                  }
+                  if (diffText.trim().length === 0) {
+                    diffText = `Changed files: ${changedFiles.join(", ") || "(workspace mutation)"}`
+                  }
+                  const review = yield* runBackgroundDiffRiskReview(
+                    reviewDecisionEndpoint,
+                    {
+                      diffText,
+                      changedFiles,
+                      briefing: reviewBriefing
+                    },
+                    reviewDecisionSettings,
+                    reviewDecisionStore
+                  )
+                  appendOutput(`${review.summary}\n`)
+                  const gotcha =
+                    turnErrorSummary.length > 0
+                      ? harvestGotchaCandidate({
+                          failureSummary: turnErrorSummary,
+                          fixSummary: turnFixSummary,
+                          targetFiles: changedFiles
+                        })
+                      : undefined
+                  if (gotcha) {
+                    appendOutput(`Gotcha candidate:\n${gotcha.markdownEntry}\n`)
+                  }
+                  return {
+                    ok: true,
+                    suppressNotification: !review.flagged && gotcha === undefined
+                  }
+                })
+            })
+          }
           return Stream.make(ChatTurnEvent.cases.Done.make(finalDone))
         }
 
@@ -4085,6 +4260,8 @@ export class ChatSession {
                     }
                   } else {
                     consecutiveToolErrors += 1
+                    hadToolErrorThisTurn = true
+                    lastToolErrorSummary = `${r.call.name}(${r.summary}): ${r.preview}`.slice(0, 140)
                     if (consecutiveToolErrors >= 2) {
                       resultContent += TWO_CONSECUTIVE_TOOL_ERRORS_NOTE
                       if (decisionSettings.enabled && activeDecisionEndpoint) {
@@ -4399,14 +4576,32 @@ export class ChatSession {
                     )
                   }
                 }
-                if (nextSynthesisMode === "notice") {
-                  limitNoticeSent = true
-                  turnMessages.push({
+                const midTurnNotifications = sessionSelf.taskRuntime.drainPendingNotifications(
+                  sessionSelf.agentId
+                )
+                const midTurnNotificationBlock =
+                  formatTaskNotificationsBlock(midTurnNotifications)
+                if (nextSynthesisMode === "notice" || midTurnNotificationBlock.length > 0) {
+                  const userParts: Array<string> = []
+                  if (midTurnNotificationBlock.length > 0) {
+                    userParts.push(midTurnNotificationBlock)
+                  }
+                  if (nextSynthesisMode === "notice") {
+                    limitNoticeSent = true
+                    userParts.push(
+                      allDeduped
+                        ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now without calling more tools."
+                        : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
+                    )
+                  }
+                  const injectedMsg: ChatMessage = {
                     role: "user",
-                    content: allDeduped
-                      ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now without calling more tools."
-                      : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
-                  })
+                    content: userParts.join("\n\n")
+                  }
+                  turnMessages.push(injectedMsg)
+                  if (midTurnNotificationBlock.length > 0) {
+                    newHistoryEntries.push(injectedMsg)
+                  }
                 }
                 Queue.endUnsafe(queue)
               })

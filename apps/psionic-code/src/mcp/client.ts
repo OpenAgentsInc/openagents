@@ -32,6 +32,7 @@ import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import type {
   WorkspaceTool,
   WorkspaceToolJsonProperty,
@@ -43,6 +44,7 @@ import { PSIONIC_CODE_VERSION } from "../version.ts"
 
 const MCP_PROTOCOL_VERSION = "2024-11-05"
 const DEFAULT_MCP_TIMEOUT_MS = 15_000
+export const DEFAULT_MCP_AUTO_BACKGROUND_MS = 120_000
 const MAX_MCP_OUTPUT_CHARS = 8_000
 const MAX_SCHEMA_DEPTH = 12
 const MAX_STDERR_CHARS = 4_096
@@ -1255,6 +1257,9 @@ export interface McpManagerOptions {
   readonly scrubEnv?: boolean | undefined
   /** Explicit parent env variable names allowed through stdio MCP secret scrubbing. */
   readonly envAllowlist?: ReadonlyArray<string> | undefined
+  readonly taskRuntime?: TaskRuntime | undefined
+  readonly autoBackgroundThresholdMs?: number | undefined
+  readonly toolCallTimeoutMs?: number | undefined
 }
 
 export class McpManager {
@@ -1269,6 +1274,9 @@ export class McpManager {
   private trustedWorkspace: boolean
   private readonly scrubEnv: boolean
   private readonly envAllowlist: ReadonlyArray<string> | undefined
+  private taskRuntime?: TaskRuntime | undefined
+  private autoBackgroundThresholdMs: number
+  private readonly toolCallTimeoutMs?: number | undefined
   private readonly states = new Map<string, McpServerState>()
   private readonly connections = new Map<string, McpTransportConnection>()
   private readonly reconnectAttempts = new Map<string, number>()
@@ -1288,6 +1296,12 @@ export class McpManager {
     this.trustedWorkspace = options.trustedWorkspace ?? true
     this.scrubEnv = options.scrubEnv ?? true
     this.envAllowlist = options.envAllowlist
+    this.taskRuntime = options.taskRuntime
+    this.autoBackgroundThresholdMs = Math.max(
+      0,
+      options.autoBackgroundThresholdMs ?? DEFAULT_MCP_AUTO_BACKGROUND_MS
+    )
+    this.toolCallTimeoutMs = options.toolCallTimeoutMs
     this.refreshDiscovery()
   }
 
@@ -1309,6 +1323,19 @@ export class McpManager {
       }
     }
     return this.refreshDiscovery()
+  }
+
+  setTaskRuntime(taskRuntime: TaskRuntime | undefined, autoBackgroundThresholdMs?: number): void {
+    this.taskRuntime = taskRuntime
+    if (autoBackgroundThresholdMs !== undefined && Number.isFinite(autoBackgroundThresholdMs)) {
+      this.autoBackgroundThresholdMs = Math.max(0, autoBackgroundThresholdMs)
+    }
+  }
+
+  setAutoBackgroundThresholdMs(thresholdMs: number): void {
+    if (Number.isFinite(thresholdMs)) {
+      this.autoBackgroundThresholdMs = Math.max(0, thresholdMs)
+    }
   }
 
   refreshDiscovery(): ReadonlyArray<McpServerState> {
@@ -1587,18 +1614,27 @@ export class McpManager {
           isReadOnly: () => isReadOnly,
           isDestructive: () => isDestructive,
           summarizeArgs: (raw) => raw.trim().slice(0, 60),
-          executeRaw: (rawArgs) =>
+          executeRaw: (rawArgs, toolCtx) =>
             Effect.tryPromise({
               try: async () => {
                 const decoded = Schema.decodeOption(JsonObjectFromString)(rawArgs.trim() || "{}")
                 const args: JsonObject = Option.isSome(decoded) ? decoded.value : {}
+                const rpcTimeoutMs =
+                  this.toolCallTimeoutMs ??
+                  (this.taskRuntime
+                    ? Math.max(DEFAULT_MCP_TIMEOUT_MS, this.autoBackgroundThresholdMs + 60_000)
+                    : DEFAULT_MCP_TIMEOUT_MS)
                 const invokeOn = async (
                   activeConn: McpTransportConnection
                 ): Promise<Schema.Json | undefined> =>
-                  activeConn.request("tools/call", {
-                    name: toolSchema.name,
-                    arguments: args
-                  })
+                  activeConn.request(
+                    "tools/call",
+                    {
+                      name: toolSchema.name,
+                      arguments: args
+                    },
+                    rpcTimeoutMs
+                  )
 
                 let activeConn = this.connections.get(key)
                 if (!activeConn || activeConn.isClosed()) {
@@ -1608,32 +1644,102 @@ export class McpManager {
                   throw new Error(`MCP server '${state.spec.name}' is not connected`)
                 }
 
-                let result: Schema.Json | undefined
-                try {
-                  result = await invokeOn(activeConn)
-                } catch (err) {
-                  if (isTransientTransportError(err)) {
-                    const reconnected = await this.tryBoundedReconnect(key)
-                    if (reconnected) {
-                      result = await invokeOn(reconnected)
-                    } else {
-                      throw err
+                const executeCall = async (): Promise<Schema.Json | undefined> => {
+                  try {
+                    return await invokeOn(activeConn!)
+                  } catch (err) {
+                    if (isTransientTransportError(err)) {
+                      const reconnected = await this.tryBoundedReconnect(key)
+                      if (reconnected) {
+                        return await invokeOn(reconnected)
+                      }
                     }
-                  } else {
                     throw err
                   }
                 }
 
-                const extracted = extractMcpToolCallText(result)
-                const clipped =
-                  extracted.text.length > MAX_MCP_OUTPUT_CHARS
-                    ? `${extracted.text.slice(0, MAX_MCP_OUTPUT_CHARS)}\n…[truncated]`
-                    : extracted.text
-                return {
-                  ok: extracted.ok,
-                  preview: extracted.ok ? `${clipped.split("\n").length} lines` : "mcp error",
-                  content: clipped
+                const formatResult = (result: Schema.Json | undefined) => {
+                  const extracted = extractMcpToolCallText(result)
+                  const clipped =
+                    extracted.text.length > MAX_MCP_OUTPUT_CHARS
+                      ? `${extracted.text.slice(0, MAX_MCP_OUTPUT_CHARS)}\n…[truncated]`
+                      : extracted.text
+                  return {
+                    ok: extracted.ok,
+                    preview: extracted.ok ? `${clipped.split("\n").length} lines` : "mcp error",
+                    content: clipped
+                  }
                 }
+
+                const callPromise = executeCall()
+                const activeTaskRuntime = this.taskRuntime
+                const bgThresholdMs = this.autoBackgroundThresholdMs
+
+                if (activeTaskRuntime && bgThresholdMs > 0) {
+                  const sentinel = Symbol("mcp-auto-background")
+                  let bgTimer: ReturnType<typeof setTimeout> | undefined
+                  const raced = await Promise.race([
+                    callPromise.then(
+                      (value) => ({ kind: "settled" as const, ok: true as const, value }),
+                      (err) => ({ kind: "settled" as const, ok: false as const, err })
+                    ),
+                    new Promise<{ readonly kind: typeof sentinel }>((resolve) => {
+                      bgTimer = setTimeout(() => resolve({ kind: sentinel }), bgThresholdMs)
+                      bgTimer.unref?.()
+                    })
+                  ])
+                  if (bgTimer !== undefined) clearTimeout(bgTimer)
+
+                  if (raced.kind === sentinel) {
+                    // Prevent unhandled rejection if the underlying MCP promise fails after stop/dispose
+                    callPromise.catch(() => {})
+                    const task = activeTaskRuntime.launchEffectTask({
+                      kind: "mcp_task",
+                      label: `${state.spec.name}/${toolSchema.name}`,
+                      ownerAgentId: toolCtx.agentId,
+                      serverName: state.spec.name,
+                      toolName: toolSchema.name,
+                      run: ({ appendOutput }) =>
+                        Effect.promise(() =>
+                          callPromise.then(
+                            (value) => {
+                              const formatted = formatResult(value)
+                              appendOutput(formatted.content)
+                              return {
+                                ok: formatted.ok,
+                                ...(formatted.ok ? {} : { error: formatted.content })
+                              }
+                            },
+                            (err) => {
+                              const msg = err instanceof Error ? err.message : String(err)
+                              appendOutput(`Error: ${msg}\n`)
+                              return { ok: false, error: msg }
+                            }
+                          )
+                        )
+                    })
+                    return {
+                      ok: true,
+                      preview: `backgrounded (${task.id})`,
+                      content: JSON.stringify({
+                        taskId: task.id,
+                        outputFile: task.outputFile,
+                        status: "running",
+                        kind: "mcp_task",
+                        server: state.spec.name,
+                        tool: toolSchema.name
+                      })
+                    }
+                  }
+
+                  if (!raced.ok) {
+                    throw raced.err
+                  }
+                  return formatResult(raced.value)
+                }
+
+                const result = await callPromise
+                return formatResult(result)
               },
               catch: (err) => (err instanceof Error ? err.message : String(err))
             }).pipe(

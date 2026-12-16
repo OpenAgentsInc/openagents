@@ -171,6 +171,14 @@ function lexicalToolMatchScore(tool: WorkspaceTool, promptLower: string): number
   if (nameLow === "skill" && /\bskill\b/.test(promptLower)) {
     return 0.75
   }
+  if (
+    nameLow === "task_stop" &&
+    /\b(task_stop|stop\s+(background\s+)?task|cancel\s+task|kill\s+task|background\s+task)\b/.test(
+      promptLower
+    )
+  ) {
+    return 0.85
+  }
   if (nameLow === "env_info" && /\b(which model|what model|provider|environment|runtime)\b/.test(promptLower)) {
     return 0.75
   }

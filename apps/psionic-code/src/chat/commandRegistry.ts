@@ -6,6 +6,7 @@
  * runtime handlers, merges discovered `.md` custom commands and `SKILL.md` skills, and
  * disambiguates POSIX paths (`/tmp`, `/etc`, `/usr/local/bin`) as normal prompts.
  */
+import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
@@ -15,6 +16,7 @@ import {
   parseSlashCommand,
   type CommandDescriptor
 } from "../contracts/command.ts"
+import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import {
   expandCustomCommandPrompt,
   expandSkillPrompt,
@@ -235,6 +237,7 @@ export interface CommandSessionAdapter {
   readonly getGoalStore: () => GoalStore
   readonly getRsiStore: () => RsiLoopStore
   readonly getTodoStore: () => TodoStore
+  readonly getTaskRuntime: () => TaskRuntime
   readonly getDecisionStore: () => DecisionAuditStore
   readonly getDecisionSettings: () => DecisionGateSettings
   readonly setDecisionSettings: (patch: Partial<DecisionGateSettings>) => DecisionGateSettings
@@ -1079,6 +1082,55 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     kind: "output",
     text: ctx.getTodoStore().formatList()
   }),
+
+  tasks: (args, _raw, ctx) => {
+    const runtime = ctx.getTaskRuntime()
+    const parts = args
+      .trim()
+      .split(/\s+/)
+      .filter((p) => p.length > 0)
+    const sub = parts[0]?.toLowerCase()
+    if (!sub || sub === "list" || sub === "ls" || sub === "status") {
+      return { kind: "output", text: runtime.formatTaskList() }
+    }
+    if (sub === "tail" || sub === "log" || sub === "output") {
+      const targetId = parts[1]?.trim()
+      if (!targetId) {
+        return { kind: "output", text: "Usage: /tasks tail <taskId>" }
+      }
+      const delta = runtime.readTaskOutputDelta(targetId)
+      if (!delta) {
+        return { kind: "output", text: `Unknown background task '${targetId}'.` }
+      }
+      const body =
+        delta.content.trim().length > 0
+          ? delta.content.trimEnd()
+          : `(no new output since offset ${delta.offset}; status=${delta.status}, size=${delta.totalSize}B)`
+      return {
+        kind: "output",
+        text: [`Task ${delta.taskId} [${delta.status}] (${delta.outputFile}):`, body].join("\n")
+      }
+    }
+    if (sub === "stop" || sub === "kill" || sub === "cancel") {
+      const targetId = parts[1]?.trim()
+      if (!targetId) {
+        return { kind: "output", text: "Usage: /tasks stop <taskId>" }
+      }
+      const existing = runtime.getTask(targetId)
+      if (!existing) {
+        return { kind: "output", text: `Unknown background task '${targetId}'.` }
+      }
+      void Effect.runPromise(runtime.stopTask(targetId))
+      return {
+        kind: "output",
+        text: `Stopping background task ${existing.id} (${existing.kind}: ${existing.label}).`
+      }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /tasks [list | tail <taskId> | stop <taskId>]"
+    }
+  },
 
   decision: (args, _raw, ctx) => {
     const raw = args.trim()

@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { makeAgentId, type AgentId, type TaskId, type ToolCallId } from "../contracts/ids.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
+import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import type { DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type {
   WorkspaceTool,
@@ -124,7 +125,7 @@ export type SubagentTranscriptEntry =
 
 export interface SubagentRecord {
   readonly id: AgentId
-  readonly taskId?: TaskId | undefined
+  taskId?: TaskId | undefined
   readonly subagentType: SubagentType
   readonly description: string
   /** Persistent <= 5-word explanation of why this subagent was created. */
@@ -290,7 +291,8 @@ const AgentToolArgsSchema = Schema.Struct({
   reasoning_effort: Schema.optionalKey(SubagentReasoningEffortArg),
   max_turns: Schema.optionalKey(Schema.Number),
   isolation: Schema.optionalKey(SubagentIsolation),
-  fork_turns: Schema.optionalKey(Schema.Number)
+  fork_turns: Schema.optionalKey(Schema.Number),
+  run_in_background: Schema.optionalKey(Schema.Boolean)
 })
 export type AgentToolArgs = typeof AgentToolArgsSchema.Type
 
@@ -376,6 +378,7 @@ export interface SubagentToolDeps {
   readonly getDepth: () => number
   readonly getEvidenceBriefing?: (() => string | undefined) | undefined
   readonly registry?: SubagentRegistry | undefined
+  readonly taskRuntime?: TaskRuntime | undefined
   readonly createChildSession: (input: SubagentSessionFactoryInput) => SubagentSessionLike
 }
 
@@ -1311,87 +1314,277 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             summarySingleSlot: selectedSummary.singleSlotLocal
           }
 
-      const runResult = yield* streamIntoSubagentRecord(record, childPrompt, deps.registry, hooks)
-      const durationMs = Date.now() - startedAt
+      const finalizeSubagentResult = (runResult: {
+        readonly ok: boolean
+        readonly error?: string | undefined
+        readonly finalText: string
+        readonly mutated: boolean
+        readonly turnTools: number
+        readonly turnTokens: number
+      }): WorkspaceToolOutput => {
+        const durationMs = Date.now() - startedAt
 
-      let worktreeSummary: IsolatedWorktreeFinalizeResult | undefined
-      if (worktreeHandle) {
-        worktreeSummary = finalizeIsolatedWorktree(worktreeHandle)
-        record.worktreeRemoved = worktreeSummary.removed
-        if (worktreeSummary.removed) {
-          record.worktreePath = undefined
+        let worktreeSummary: IsolatedWorktreeFinalizeResult | undefined
+        if (worktreeHandle) {
+          worktreeSummary = finalizeIsolatedWorktree(worktreeHandle)
+          record.worktreeRemoved = worktreeSummary.removed
+          if (worktreeSummary.removed) {
+            record.worktreePath = undefined
+          }
         }
-      }
 
-      sidechain?.writeMeta({
-        status: record.status,
-        endedAt: new Date(record.endTime ?? Date.now()).toISOString(),
-        durationMs,
-        toolCount: runResult.turnTools,
-        tokenCount: runResult.turnTokens,
-        worktreePath: worktreeSummary?.removed ? undefined : worktreeHandle?.worktreePath,
-        worktreeRemoved: worktreeSummary?.removed,
-        ...(runResult.error ? { error: runResult.error } : {})
-      })
+        sidechain?.writeMeta({
+          status: record.status,
+          endedAt: new Date(record.endTime ?? Date.now()).toISOString(),
+          durationMs,
+          toolCount: runResult.turnTools,
+          tokenCount: runResult.turnTokens,
+          worktreePath: worktreeSummary?.removed ? undefined : worktreeHandle?.worktreePath,
+          worktreeRemoved: worktreeSummary?.removed,
+          ...(runResult.error ? { error: runResult.error } : {})
+        })
 
-      if (!runResult.ok) {
-        return {
-          ok: false,
-          mutated: worktreeHandle ? false : runResult.mutated,
-          preview: `${record.status === "stopped" ? "stopped" : "failed"} after ${formatToolCount(runResult.turnTools)}`,
-          content: `Subagent ${subagentId} (${subagentType}: ${args.description}) ${record.status}: ${runResult.error ?? "interrupted"}`
+        if (!runResult.ok) {
+          return {
+            ok: false,
+            mutated: worktreeHandle ? false : runResult.mutated,
+            preview: `${record.status === "stopped" ? "stopped" : "failed"} after ${formatToolCount(runResult.turnTools)}`,
+            content: `Subagent ${subagentId} (${subagentType}: ${args.description}) ${record.status}: ${runResult.error ?? "interrupted"}`
+          }
         }
-      }
 
-      let boundedReport: string
-      if (runResult.finalText.length > MAX_SUBAGENT_RESULT_CHARS) {
-        boundedReport = `${runResult.finalText.slice(0, MAX_SUBAGENT_RESULT_CHARS)}\n…[truncated ${runResult.finalText.length - MAX_SUBAGENT_RESULT_CHARS} chars]`
-      } else if (runResult.finalText.length > 0) {
-        boundedReport = runResult.finalText
-      } else {
-        boundedReport = "(subagent returned an empty response)"
-      }
-
-      const extraBlocks: Array<string> = []
-      if (worktreeSummary) {
-        if (worktreeSummary.changed) {
-          extraBlocks.push(
-            [
-              `<worktree_changes path="${worktreeSummary.worktreePath}" branch="${worktreeSummary.branchLabel}" head="${worktreeSummary.headSha}">`,
-              worktreeSummary.diffSummary,
-              "</worktree_changes>"
-            ].join("\n")
-          )
+        let boundedReport: string
+        if (runResult.finalText.length > MAX_SUBAGENT_RESULT_CHARS) {
+          boundedReport = `${runResult.finalText.slice(0, MAX_SUBAGENT_RESULT_CHARS)}\n…[truncated ${runResult.finalText.length - MAX_SUBAGENT_RESULT_CHARS} chars]`
+        } else if (runResult.finalText.length > 0) {
+          boundedReport = runResult.finalText
         } else {
-          extraBlocks.push(
-            `<worktree_cleanup removed="${worktreeSummary.removed}" reason="no_changes"/>`
-          )
+          boundedReport = "(subagent returned an empty response)"
+        }
+
+        const extraBlocks: Array<string> = []
+        if (worktreeSummary) {
+          if (worktreeSummary.changed) {
+            extraBlocks.push(
+              [
+                `<worktree_changes path="${worktreeSummary.worktreePath}" branch="${worktreeSummary.branchLabel}" head="${worktreeSummary.headSha}">`,
+                worktreeSummary.diffSummary,
+                "</worktree_changes>"
+              ].join("\n")
+            )
+          } else {
+            extraBlocks.push(
+              `<worktree_cleanup removed="${worktreeSummary.removed}" reason="no_changes"/>`
+            )
+          }
+        }
+        if (worktreeGateNote) {
+          extraBlocks.push(`<worktree_setup_gate>${worktreeGateNote}</worktree_setup_gate>`)
+        }
+
+        const tokenPart =
+          runResult.turnTokens > 0 ? ` · ${runResult.turnTokens.toLocaleString("en-US")} tok` : ""
+        const wtPart = worktreeSummary?.changed ? " · worktree" : ""
+        const preview = `${formatToolCount(runResult.turnTools)}${tokenPart}${wtPart}`
+        const worktreeAttr =
+          worktreeSummary?.changed ? ` worktree_path="${worktreeSummary.worktreePath}"` : ""
+        const forkAttr = forkMode ? ` fork_mode="${forkMode}"` : ""
+        const content = [
+          `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}" model="${resolvedEndpoint.endpoint.model}" reasoning_effort="${effectiveEffort}" permission_mode="${childPermissionMode}"${forkAttr}${worktreeAttr} tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
+          boundedReport,
+          ...extraBlocks,
+          "</subagent_result>"
+        ].join("\n")
+
+        return {
+          ok: true,
+          mutated: worktreeHandle ? false : runResult.mutated,
+          preview,
+          content
         }
       }
-      if (worktreeGateNote) {
-        extraBlocks.push(`<worktree_setup_gate>${worktreeGateNote}</worktree_setup_gate>`)
+
+      if (args.run_in_background === true) {
+        if (!deps.taskRuntime) {
+          if (worktreeHandle) {
+            finalizeIsolatedWorktree(worktreeHandle)
+          }
+          return {
+            ok: false,
+            preview: "background unavailable",
+            content: "Error: background subagent execution is not configured in this session."
+          }
+        }
+        const task = deps.taskRuntime.launchEffectTask({
+          kind: "local_agent",
+          label: `${subagentType}: ${args.description}`,
+          ownerAgentId: _context.agentId,
+          subagentId,
+          onStop: () => {
+            record.abortController.abort()
+          },
+          run: ({ appendOutput, signal }) =>
+            Effect.gen(function* () {
+              appendOutput(`[subagent ${subagentId}] started (${subagentType}: ${args.description})\n`)
+              const bgHooks: SubagentRuntimeHooks = {
+                signal,
+                fetchImpl: hooks.fetchImpl,
+                onApprovalRequest: hooks.onApprovalRequest,
+                onProgress: (detail) => {
+                  appendOutput(`[progress] ${detail}\n`)
+                  hooks.onProgress?.(detail)
+                }
+              }
+              const bgRun = yield* streamIntoSubagentRecord(record, childPrompt, deps.registry, bgHooks)
+              const finalized = finalizeSubagentResult(bgRun)
+              appendOutput(`${finalized.content}\n`)
+              return {
+                ok: finalized.ok,
+                ...(finalized.ok ? {} : { error: bgRun.error ?? finalized.content })
+              }
+            })
+        })
+        record.taskId = task.id
+        deps.registry?.notify()
+        return {
+          ok: true,
+          preview: `backgrounded (${task.id})`,
+          content: JSON.stringify({
+            taskId: task.id,
+            agentId: subagentId,
+            outputFile: task.outputFile,
+            status: "running"
+          })
+        }
       }
 
-      const tokenPart =
-        runResult.turnTokens > 0 ? ` · ${runResult.turnTokens.toLocaleString("en-US")} tok` : ""
-      const wtPart = worktreeSummary?.changed ? " · worktree" : ""
-      const preview = `${formatToolCount(runResult.turnTools)}${tokenPart}${wtPart}`
-      const worktreeAttr =
-        worktreeSummary?.changed ? ` worktree_path="${worktreeSummary.worktreePath}"` : ""
-      const forkAttr = forkMode ? ` fork_mode="${forkMode}"` : ""
-      const content = [
-        `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}" model="${resolvedEndpoint.endpoint.model}" reasoning_effort="${effectiveEffort}" permission_mode="${childPermissionMode}"${forkAttr}${worktreeAttr} tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
-        boundedReport,
-        ...extraBlocks,
-        "</subagent_result>"
-      ].join("\n")
+      if (deps.taskRuntime) {
+        const taskRuntime = deps.taskRuntime
+        const bridgedAbort = new AbortController()
+        let promoted = false
+        let settled = false
+        let resolvePromotion: ((output: WorkspaceToolOutput) => void) | undefined
+        const promotionPromise = new Promise<WorkspaceToolOutput>((resolve) => {
+          resolvePromotion = resolve
+        })
 
-      return {
-        ok: true,
-        mutated: worktreeHandle ? false : runResult.mutated,
-        preview,
-        content
+        const onParentAbort = (): void => {
+          if (!promoted) {
+            bridgedAbort.abort()
+          }
+        }
+        if (hooks.signal) {
+          if (hooks.signal.aborted) {
+            bridgedAbort.abort()
+          } else {
+            hooks.signal.addEventListener("abort", onParentAbort, { once: true })
+          }
+        }
+
+        const progressLogBuffer: Array<string> = []
+        let liveAppendOutput: ((text: string) => void) | undefined
+
+        const fgHooks: SubagentRuntimeHooks = {
+          ...hooks,
+          signal: bridgedAbort.signal,
+          onProgress: (detail) => {
+            const line = `[progress] ${detail}\n`
+            if (liveAppendOutput) {
+              liveAppendOutput(line)
+            } else if (progressLogBuffer.length < 128) {
+              progressLogBuffer.push(line)
+            }
+            hooks.onProgress?.(detail)
+          }
+        }
+
+        const runPromise = Effect.runPromise(
+          streamIntoSubagentRecord(record, childPrompt, deps.registry, fgHooks)
+        )
+
+        const unregisterFg = taskRuntime.registerForegroundTask({
+          id: `fg-agent-${subagentId}`,
+          kind: "local_agent",
+          label: `${subagentType}: ${args.description}`,
+          ownerAgentId: makeAgentId(_context.agentId),
+          promote: () => {
+            if (settled || promoted) return undefined
+            promoted = true
+            if (hooks.signal) {
+              hooks.signal.removeEventListener("abort", onParentAbort)
+            }
+            const bgTask = taskRuntime.launchEffectTask({
+              kind: "local_agent",
+              label: `${subagentType}: ${args.description}`,
+              ownerAgentId: _context.agentId,
+              subagentId,
+              onStop: () => {
+                bridgedAbort.abort()
+                record.abortController.abort()
+              },
+              run: ({ appendOutput }) => {
+                liveAppendOutput = appendOutput
+                appendOutput(
+                  `[subagent ${subagentId}] promoted to background (${subagentType}: ${args.description})\n`
+                )
+                for (const buffered of progressLogBuffer) {
+                  appendOutput(buffered)
+                }
+                progressLogBuffer.length = 0
+                return Effect.promise(() =>
+                  runPromise.then((bgRun) => {
+                    const finalized = finalizeSubagentResult(bgRun)
+                    appendOutput(`${finalized.content}\n`)
+                    return {
+                      ok: finalized.ok,
+                      ...(finalized.ok ? {} : { error: bgRun.error ?? finalized.content })
+                    }
+                  })
+                )
+              }
+            })
+            record.taskId = bgTask.id
+            deps.registry?.notify()
+            resolvePromotion?.({
+              ok: true,
+              preview: `backgrounded (${bgTask.id})`,
+              content: JSON.stringify({
+                taskId: bgTask.id,
+                agentId: subagentId,
+                outputFile: bgTask.outputFile,
+                status: "running",
+                promoted: true
+              })
+            })
+            return {
+              taskId: bgTask.id,
+              kind: "local_agent",
+              label: bgTask.label,
+              outputFile: bgTask.outputFile,
+              status: "running"
+            }
+          }
+        })
+
+        const outcome = yield* Effect.promise(() =>
+          Promise.race([
+            runPromise.then((res) => ({ promoted: false as const, res })),
+            promotionPromise.then((output) => ({ promoted: true as const, output }))
+          ])
+        )
+        settled = true
+        unregisterFg()
+        if (hooks.signal) {
+          hooks.signal.removeEventListener("abort", onParentAbort)
+        }
+        if (outcome.promoted) {
+          return outcome.output
+        }
+        return finalizeSubagentResult(outcome.res)
       }
+
+      const runResult = yield* streamIntoSubagentRecord(record, childPrompt, deps.registry, hooks)
+      return finalizeSubagentResult(runResult)
     })
 
   return {
@@ -1443,6 +1636,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           type: "number",
           description:
             "Optional max trailing parent messages to include when `subagent_type` is `'fork'`."
+        },
+        run_in_background: {
+          type: "boolean",
+          description:
+            "Optional: launch the subagent asynchronously as a background task and return immediately with { taskId, agentId, outputFile, status: 'running' }."
         }
       },
       required: ["description", "prompt"]
