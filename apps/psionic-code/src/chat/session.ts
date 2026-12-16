@@ -42,7 +42,10 @@ import {
   type DiscoveredSkillEntry
 } from "../skills/discovery.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
-import { wrapWorkspaceToolsForContainer } from "../tools/containerTools.ts"
+import {
+  resetContainerBashSpillCounter,
+  wrapWorkspaceToolsForContainer
+} from "../tools/containerTools.ts"
 import {
   TodoStore,
   createTodoTools,
@@ -110,15 +113,25 @@ import {
   AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
   AUTO_COMPACT_RAPID_REFILL_LIMIT,
   AUTO_COMPACT_THRESHOLD_RATIO,
+  MID_TURN_COMPACT_COOLDOWN_ROUNDS,
+  MID_TURN_COMPACT_HIGH_WATER_RATIO,
+  MID_TURN_COMPACT_KEEP_RECENT_ROUNDS,
   compactConversationHistory,
   compactConversationWithDecision,
   compactForOverflowRecovery,
+  compactMidTurnMessages,
+  estimateConservativeTokensFromChars,
+  estimateHistoryChars,
   estimateHistoryTokens,
+  estimateTurnPromptTokensConservative,
+  formatMidTurnCompactionNoticeSummary,
   isContextOverflowError,
   repairToolPairInvariants,
+  resolveMidTurnContextBudgetTokens,
   resolveModelContextWindowTokens,
   type CompactionResult,
-  type DecisionCompactionResult
+  type DecisionCompactionResult,
+  type MidTurnCompactionOptions
 } from "./compaction.ts"
 import {
   DEFAULT_DECISION_GATE_SETTINGS,
@@ -495,6 +508,7 @@ export interface ChatSessionOptions {
   readonly fileStateCache?: FileStateCache | undefined
   readonly snapshotDir?: string | undefined
   readonly speculativeCompaction?: PsionicSpeculativeCompactionOptions | undefined
+  readonly midTurnCompaction?: MidTurnCompactionOptions | undefined
   readonly memoryDir?: string | undefined
   readonly enableMemory?: boolean | undefined
   readonly readPdfOptions?: CreateReadPdfToolOptions | undefined
@@ -585,6 +599,7 @@ export class ChatSession {
   private readonly lspBridge: SessionLspBridge
   private readonly memoryStore: PsionicMemoryStore
   private readonly speculativeCompaction: PsionicSpeculativeCompactionController
+  private readonly midTurnCompactionOptions: MidTurnCompactionOptions
   private readonly goalStore: GoalStore
   private readonly rsiStore: RsiLoopStore
   private readonly decisionStore: DecisionAuditStore
@@ -733,6 +748,7 @@ export class ChatSession {
     this.speculativeCompaction = new PsionicSpeculativeCompactionController(
       sessionOptions?.speculativeCompaction
     )
+    this.midTurnCompactionOptions = sessionOptions?.midTurnCompaction ?? {}
     this.codeModeEnabled =
       sessionOptions?.enableCodeMode !== undefined
         ? sessionOptions.enableCodeMode
@@ -1157,6 +1173,9 @@ export class ChatSession {
   }
 
   unbindContainer(): void {
+    if (this.containerBinding) {
+      resetContainerBashSpillCounter(this.containerBinding.containerName)
+    }
     this.containerBinding = null
   }
 
@@ -2871,6 +2890,10 @@ export class ChatSession {
     let lengthContinuations = 0
     let stopHookActive = false
     let autoCompactsThisTurn = 0
+    let midTurnCompactsThisTurn = 0
+    let lastMidTurnCompactRound = Number.NEGATIVE_INFINITY
+    let lastReportedPromptTokens: number | undefined
+    let charsAtLastUsageReport = 0
     let reactiveCompactionAttempts = 0
     let zeroWriteContinuations = 0
     let containerFileWrites = 0
@@ -3113,6 +3136,89 @@ export class ChatSession {
         return { compacted: true, notice }
       })
 
+    const runMidTurnCompaction = (
+      round: number,
+      reportedBeforeTokens: number,
+      keepRecentRounds: number
+    ): Effect.Effect<{ readonly compacted: boolean; readonly notice?: ChatTurnEvent | undefined }> =>
+      Effect.gen(function* () {
+        const systemMsg = turnMessages[0]
+        if (!systemMsg || systemMsg.role !== "system" || turnMessages.length <= 3) {
+          return { compacted: false }
+        }
+        const candidate = compactMidTurnMessages(turnMessages, {
+          keepRecentRounds,
+          editCountsByFile,
+          reportedBeforeTokens
+        })
+        if (!candidate.compacted) {
+          return { compacted: false }
+        }
+        const preCompactHook = yield* sessionSelf.dispatchHook(
+          {
+            ...sessionSelf.buildHookBaseFields(turnId),
+            event: "PreCompact",
+            kind: "auto_compact",
+            beforeMessages: turnMessages.length - 1,
+            beforeTokens: candidate.beforeTokens,
+            focus: userPrompt.slice(0, 400)
+          },
+          { endpoint: activeTurnEndpoint, fetchImpl: options.fetchImpl, signal: options.signal }
+        )
+        if (preCompactHook.composed.decision === "deny" || !preCompactHook.composed.continue) {
+          return { compacted: false }
+        }
+
+        const beforeNonSystemCount = turnMessages.length - 1
+        turnMessages.length = 0
+        turnMessages.push(systemMsg, ...candidate.compactedMessages)
+        sessionSelf.history = [...candidate.compactedMessages]
+        newHistoryEntries.length = 0
+        executedCalls.clear()
+        zeroMatchQueries.clear()
+        exhaustiveUnfilteredGreps.clear()
+        lastReportedPromptTokens = undefined
+        charsAtLastUsageReport = 0
+        lastMidTurnCompactRound = round
+        midTurnCompactsThisTurn += 1
+        sessionSelf.consecutiveCompactionFailures = 0
+        sessionSelf.speculativeCompaction.clearSession(sessionSelf.workspaceSessionId)
+
+        const noticeSummary = formatMidTurnCompactionNoticeSummary({
+          beforeTokens: candidate.beforeTokens,
+          afterTokens: candidate.afterTokens,
+          archivedToolOutputs: candidate.archivedToolOutputs
+        })
+        sessionSelf.transcript?.recordCompaction?.({
+          beforeMessages: beforeNonSystemCount,
+          afterMessages: candidate.compactedMessages.length,
+          beforeTokens: candidate.beforeTokens,
+          afterTokens: candidate.afterTokens,
+          summary: noticeSummary
+        })
+
+        const notice = ChatTurnEvent.cases.SystemOneNotice.make({
+          component: "mid_turn_compact",
+          summary: noticeSummary,
+          latencyMs: 0,
+          fallback: false
+        })
+        yield* sessionSelf.dispatchHook(
+          {
+            ...sessionSelf.buildHookBaseFields(turnId),
+            event: "PostCompact",
+            kind: "auto_compact",
+            beforeMessages: beforeNonSystemCount,
+            afterMessages: candidate.compactedMessages.length,
+            beforeTokens: candidate.beforeTokens,
+            afterTokens: candidate.afterTokens,
+            summary: noticeSummary
+          },
+          { endpoint: activeTurnEndpoint, fetchImpl: options.fetchImpl, signal: options.signal }
+        )
+        return { compacted: true, notice }
+      })
+
     const runRound = (
       round: number,
       synthesisMode: "normal" | "notice" | "hard-none"
@@ -3128,6 +3234,45 @@ export class ChatSession {
           : configuredContextWindow
       const estimatedToolSchemaTokens = wireTools.length * 140
       const estimatedTurnTokens = estimateHistoryTokens(turnMessages) + estimatedToolSchemaTokens
+      const currentTurnChars = estimateHistoryChars(turnMessages)
+      const conservativeTurnTokens =
+        estimateTurnPromptTokensConservative(turnMessages) + estimatedToolSchemaTokens
+      const activeMidTurnPromptTokens =
+        lastReportedPromptTokens !== undefined
+          ? lastReportedPromptTokens +
+            estimateConservativeTokensFromChars(
+              Math.max(0, currentTurnChars - charsAtLastUsageReport)
+            )
+          : conservativeTurnTokens
+      const midTurnEnabled = this.midTurnCompactionOptions.enabled !== false
+      const midTurnHighWaterRatio =
+        this.midTurnCompactionOptions.highWaterRatio ?? MID_TURN_COMPACT_HIGH_WATER_RATIO
+      const midTurnKeepRecentRounds = Math.max(
+        1,
+        Math.floor(
+          this.midTurnCompactionOptions.keepRecentRounds ?? MID_TURN_COMPACT_KEEP_RECENT_ROUNDS
+        )
+      )
+      const midTurnCooldownRounds = Math.max(
+        1,
+        Math.floor(
+          this.midTurnCompactionOptions.cooldownRounds ?? MID_TURN_COMPACT_COOLDOWN_ROUNDS
+        )
+      )
+      const midTurnContextBudget = resolveMidTurnContextBudgetTokens(activeTurnEndpoint, {
+        contextWindowOverride: this.contextWindowTokensOverride,
+        learnedContextWindow: this.learnedContextWindowTokens,
+        softBudgetOverride: this.midTurnCompactionOptions.softBudgetTokens
+      })
+      const midTurnThreshold = Math.floor(midTurnContextBudget * midTurnHighWaterRatio)
+      const midTurnCooldownReady = round - lastMidTurnCompactRound >= midTurnCooldownRounds
+      const shouldAttemptMidTurnCompact =
+        midTurnEnabled &&
+        round > 0 &&
+        midTurnCooldownReady &&
+        midTurnCompactsThisTurn < 12 &&
+        activeMidTurnPromptTokens >= midTurnThreshold &&
+        turnMessages.length > 3
       const canProactivelyCompact =
         turnMessages.length > 3 &&
         this.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
@@ -3141,7 +3286,7 @@ export class ChatSession {
       )
       let speculativeCutoverNotice: ChatTurnEvent | undefined
       let speculativeCutoverApplied = false
-      if (this.speculativeCompaction.enabled && turnMessages.length > 2) {
+      if (!shouldAttemptMidTurnCompact && this.speculativeCompaction.enabled && turnMessages.length > 2) {
         const nonSystem = turnMessages.slice(1)
         const specOutcome = this.speculativeCompaction.evaluateStep({
           sessionId: this.workspaceSessionId,
@@ -4405,6 +4550,10 @@ export class ChatSession {
           sawUsage = true
           totalInput += done.usage.inputTokens
           totalOutput += done.usage.outputTokens
+          if (done.usage.inputTokens > 0) {
+            lastReportedPromptTokens = done.usage.inputTokens
+            charsAtLastUsageReport = estimateHistoryChars(turnMessages)
+          }
           if (done.usage.cachedInputTokens !== undefined) {
             sawCachedInput = true
             totalCachedInput += done.usage.cachedInputTokens
@@ -5043,7 +5192,16 @@ export class ChatSession {
                         "Stop repeating this search and report what you found (or that it is absent from this checkout)."
                     }
                   }
-                  if (!r.deduped) {
+                  const isContainerHandledOutput =
+                    sessionSelf.containerBinding !== null &&
+                    (r.call.name === "bash" ||
+                      r.call.name === "read" ||
+                      r.call.name === "grep" ||
+                      r.call.name === "glob" ||
+                      r.call.name === "list" ||
+                      r.call.name === "write" ||
+                      r.call.name === "edit")
+                  if (!r.deduped && !isContainerHandledOutput) {
                     const spillSource =
                       r.rawOutput !== undefined && resultContent === r.content
                         ? r.rawOutput
@@ -5560,6 +5718,31 @@ export class ChatSession {
       return rawRoundStream
       }
 
+      if (shouldAttemptMidTurnCompact) {
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            const midRes = yield* runMidTurnCompaction(
+              round,
+              activeMidTurnPromptTokens,
+              midTurnKeepRecentRounds
+            )
+            if (midRes.compacted) {
+              const body = executeRoundBody()
+              return midRes.notice ? Stream.concat(Stream.make(midRes.notice), body) : body
+            }
+            if (shouldProactivelyCompact) {
+              sessionSelf.speculativeCompaction.clearSession(sessionSelf.workspaceSessionId)
+              autoCompactsThisTurn += 1
+              const fallbackRes = yield* runTurnCompaction("auto_compact", false)
+              const body = executeRoundBody()
+              return fallbackRes.notice
+                ? Stream.concat(Stream.make(fallbackRes.notice), body)
+                : body
+            }
+            return executeRoundBody()
+          })
+        )
+      }
       if (speculativeCutoverNotice) {
         return Stream.concat(Stream.make(speculativeCutoverNotice), executeRoundBody())
       }

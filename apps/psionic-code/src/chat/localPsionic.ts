@@ -64,7 +64,15 @@ const PsionicServerPropsSchema = Schema.Struct({
   active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   decoder_harness: Schema.optionalKey(Schema.Boolean),
   dflash_ready: Schema.optionalKey(Schema.Boolean),
-  draft_k: Schema.optionalKey(Schema.Number)
+  draft_k: Schema.optionalKey(Schema.Number),
+  n_ctx: Schema.optionalKey(Schema.Number),
+  max_seq: Schema.optionalKey(Schema.Number),
+  context_length: Schema.optionalKey(Schema.Number),
+  default_generation_settings: Schema.optionalKey(
+    Schema.Struct({
+      n_ctx: Schema.optionalKey(Schema.Number)
+    })
+  )
 })
 
 const PsionicServerPropsJson = Schema.fromJsonString(PsionicServerPropsSchema)
@@ -76,6 +84,7 @@ export interface PsionicServerProps {
   readonly decoderHarness: boolean
   readonly dflashReady: boolean
   readonly draftK: number | undefined
+  readonly contextWindowTokens?: number | undefined
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -361,13 +370,23 @@ export async function probePsionicServerProps(
     const text = await res.text()
     const decoded = Schema.decodeOption(PsionicServerPropsJson)(text)
     if (Option.isNone(decoded)) return undefined
+    const rawCtx =
+      decoded.value.n_ctx ??
+      decoded.value.max_seq ??
+      decoded.value.context_length ??
+      decoded.value.default_generation_settings?.n_ctx
+    const contextWindowTokens =
+      rawCtx !== undefined && Number.isFinite(rawCtx) && rawCtx >= 4_096
+        ? Math.floor(rawCtx)
+        : undefined
     return {
       modelId: decoded.value.model_id ?? undefined,
       activeLoraId: decoded.value.active_lora_id ?? undefined,
       activeLoraPath: decoded.value.active_lora_path ?? undefined,
       decoderHarness: decoded.value.decoder_harness === true,
       dflashReady: decoded.value.dflash_ready === true,
-      draftK: decoded.value.draft_k
+      draftK: decoded.value.draft_k,
+      ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {})
     }
   } catch {
     return undefined

@@ -3,7 +3,14 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import {
   ChatSession,
+  CONTAINER_BASH_PREVIEW_HEAD_BYTES,
+  CONTAINER_BASH_PREVIEW_TAIL_BYTES,
+  DEFAULT_CONTAINER_READ_MAX_BYTES,
+  DEFAULT_CONTAINER_READ_MAX_LINES,
+  EXPLICIT_CONTAINER_READ_MAX_BYTES,
+  EXPLICIT_CONTAINER_READ_MAX_LINES,
   PsionicTBenchController,
+  cleanupContainerBashSpillFiles,
   computeAutocompleteItems,
   createDefaultWorkspaceTools,
   evaluateContainerPhaseTactic,
@@ -11,11 +18,16 @@ import {
   formatFooterLeft,
   isLikelyReadOnlyContainerBash,
   judgeContainerRequirementsDecision,
+  paginateContainerReadContent,
   parseContainerTacticProfile,
   parseTBenchSlashCommand,
+  resetContainerBashSpillCounter,
+  runContainerBash,
+  runContainerRead,
   wrapWorkspaceToolsForContainer,
   type ChatEndpoint,
-  type ChatTurnEvent
+  type ChatTurnEvent,
+  type ContainerExecFn
 } from "../src/index.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 
@@ -353,5 +365,251 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
 
     const all = filterTBenchTasks(tasks, { suite: "tb4", includeSealedHoldouts: true })
     expect(all.map((t) => t.slug)).toEqual(["dev-one", "confirm-one", "vault-one"])
+  })
+
+  it("enforces strict container read pagination (250 lines / 16 KB default, 500 lines / 32 KB explicit) with continuation hints", async () => {
+    const binding: SessionContainerBinding = {
+      containerName: "oa-tbench-test-read-page",
+      dockerBin: "docker",
+      dockerHost: null,
+      containerWorkdir: "/app",
+      hostMirrorDir: "/tmp/oa-tbench-read-mirror",
+      launcherDir: "/tmp/oa-tbench-read-launcher",
+      taskSlug: "vllm-deepseek-streaming"
+    }
+
+    const files = new Map<string, string>()
+    const lines1420 = Array.from({ length: 1_420 }, (_, i) => `line_${i + 1}: payload_value_${i + 1}`)
+    files.set("/app/vllm/engine.py", `${lines1420.join("\n")}\n`)
+
+    const longLines = Array.from({ length: 240 }, (_, i) => `row_${i + 1}:${"x".repeat(220)}`)
+    files.set("/app/vllm/wide.py", `${longLines.join("\n")}\n`)
+
+    files.set("/app/vllm/minified.json", `{"blob":"${"a".repeat(40_000)}"}`)
+
+    const mockExec: ContainerExecFn = async ({ args }) => {
+      const targetPath = args[args.length - 1] ?? ""
+      const content = files.get(targetPath)
+      if (content === undefined) {
+        return { exitCode: 44, stdout: Buffer.alloc(0), stderr: "", timedOut: false }
+      }
+      return { exitCode: 0, stdout: Buffer.from(content, "utf8"), stderr: "", timedOut: false }
+    }
+
+    // 1. Default read (limit omitted) caps at 250 lines and appends exact continuation footer
+    const page1 = await runContainerRead(
+      JSON.stringify({ path: "/app/vllm/engine.py" }),
+      binding,
+      mockExec
+    )
+    expect(page1.ok).toBe(true)
+    expect(page1.content).toContain("/app/vllm/engine.py (lines 1-250 of 1420)")
+    expect(page1.content).toContain("  250| line_250: payload_value_250")
+    expect(page1.content).not.toContain("  251| line_251:")
+    expect(page1.content).toContain(
+      `[showing lines 1–250 of 1,420 — use read("/app/vllm/engine.py", offset=251, limit=${DEFAULT_CONTAINER_READ_MAX_LINES}) or grep() to inspect specific sections]`
+    )
+
+    // 2. Continuation page with explicit limit > 500 clamps strictly to 500 lines
+    const page2 = await runContainerRead(
+      JSON.stringify({ path: "/app/vllm/engine.py", offset: 251, limit: 2_000 }),
+      binding,
+      mockExec
+    )
+    expect(page2.ok).toBe(true)
+    expect(page2.content).toContain(
+      `/app/vllm/engine.py (lines 251-${250 + EXPLICIT_CONTAINER_READ_MAX_LINES} of 1420)`
+    )
+    expect(page2.content).toContain("offset=751, limit=250")
+
+    // 3. Final page has no continuation footer
+    const finalPage = await runContainerRead(
+      JSON.stringify({ path: "/app/vllm/engine.py", offset: 1_201, limit: 250 }),
+      binding,
+      mockExec
+    )
+    expect(finalPage.ok).toBe(true)
+    expect(finalPage.content).toContain("/app/vllm/engine.py (lines 1201-1420 of 1420)")
+    expect(finalPage.content).not.toContain("[showing lines ")
+
+    // 4. Default byte cap (16 KB) clips before 250 lines when lines are wide, and explicit limit caps at 32 KB
+    const wideDefault = await runContainerRead(
+      JSON.stringify({ path: "/app/vllm/wide.py" }),
+      binding,
+      mockExec
+    )
+    expect(wideDefault.ok).toBe(true)
+    const wideDefaultPage = paginateContainerReadContent("/app/vllm/wide.py", files.get("/app/vllm/wide.py")!)
+    expect(wideDefaultPage.clippedByBytes).toBe(true)
+    expect(wideDefaultPage.endLine).toBeLessThan(DEFAULT_CONTAINER_READ_MAX_LINES)
+    expect(Buffer.byteLength(wideDefault.content, "utf8")).toBeLessThanOrEqual(
+      DEFAULT_CONTAINER_READ_MAX_BYTES + 512
+    )
+    expect(wideDefault.content).toContain(`offset=${wideDefaultPage.endLine + 1}, limit=250`)
+
+    const wideExplicit = paginateContainerReadContent("/app/vllm/wide.py", files.get("/app/vllm/wide.py")!, {
+      limit: 500
+    })
+    expect(wideExplicit.clippedByBytes).toBe(true)
+    expect(wideExplicit.endLine).toBeGreaterThan(wideDefaultPage.endLine)
+    expect(Buffer.byteLength(wideExplicit.content, "utf8")).toBeLessThanOrEqual(
+      EXPLICIT_CONTAINER_READ_MAX_BYTES + 512
+    )
+
+    // 5. Oversized single-line file stays strictly bounded within 16 KB
+    const minified = await runContainerRead(
+      JSON.stringify({ path: "/app/vllm/minified.json" }),
+      binding,
+      mockExec
+    )
+    expect(minified.ok).toBe(true)
+    expect(minified.content).toContain("[line truncated]")
+    expect(Buffer.byteLength(minified.content, "utf8")).toBeLessThanOrEqual(
+      DEFAULT_CONTAINER_READ_MAX_BYTES + 512
+    )
+
+    // 6. Container tool descriptions advise grep / line-ranged read when bound and stay clean when unbound
+    let activeBinding: SessionContainerBinding | null = null
+    const baseTools = createDefaultWorkspaceTools()
+    const origReadDesc = baseTools.find((t) => t.name === "read")!.description
+    const wrapped = wrapWorkspaceToolsForContainer(baseTools, () => activeBinding, {
+      execInContainer: mockExec
+    })
+    const wrappedRead = wrapped.find((t) => t.name === "read")!
+    const wrappedBash = wrapped.find((t) => t.name === "bash")!
+    expect(wrappedRead.description).toBe(origReadDesc)
+    activeBinding = binding
+    expect(wrappedRead.description).toContain("250 lines / 16 KB")
+    expect(wrappedRead.description).toContain("grep()")
+    expect(wrappedBash.description).toContain("/tmp/oa-out-N.log")
+  })
+
+  it("spills oversized container bash output (> 12 KB or > 200 lines) to /tmp/oa-out-N.log without touching /app", async () => {
+    const binding: SessionContainerBinding = {
+      containerName: "oa-tbench-test-bash-spill",
+      dockerBin: "docker",
+      dockerHost: null,
+      containerWorkdir: "/app",
+      hostMirrorDir: "/tmp/oa-tbench-spill-mirror",
+      launcherDir: "/tmp/oa-tbench-spill-launcher",
+      taskSlug: "vf2-speedup-networkx"
+    }
+    resetContainerBashSpillCounter(binding.containerName)
+
+    const containerFiles = new Map<string, string>()
+    const writtenPaths: Array<string> = []
+    let cleanedUp = false
+
+    const bigLogLines = Array.from(
+      { length: 1_840 },
+      (_, i) =>
+        `[${String(i + 1).padStart(4, "0")}] ${
+          i === 0
+            ? "TOP_COMPILER_DIAGNOSTIC: error[E0308] mismatched types in src/vf2.rs:42"
+            : i === 1_839
+              ? "BOTTOM_TEST_SUMMARY: FAILED tests/test_vf2.py::test_digraph_iso (59 passed, 1 failed)"
+              : `build_log_detail_entry_${i + 1}_payload_padding_for_size`
+        }`
+    )
+    const bigLogText = bigLogLines.join("\n")
+    expect(Buffer.byteLength(bigLogText, "utf8")).toBeGreaterThan(80 * 1024)
+
+    const shortManyLines = Array.from({ length: 260 }, (_, i) => `item_${i + 1}`).join("\n")
+    expect(Buffer.byteLength(shortManyLines, "utf8")).toBeLessThan(12 * 1024)
+
+    const mockExec: ContainerExecFn = async ({ args, stdinBuffer }) => {
+      const joined = args.join(" ")
+      if (joined.includes('cat > "$1"')) {
+        const dest = args[args.length - 1] ?? ""
+        writtenPaths.push(dest)
+        containerFiles.set(dest, stdinBuffer ? stdinBuffer.toString("utf8") : "")
+        return { exitCode: 0, stdout: Buffer.alloc(0), stderr: "", timedOut: false }
+      }
+      if (joined.includes("rm -f /tmp/oa-out-*.log")) {
+        cleanedUp = true
+        for (const key of [...containerFiles.keys()]) {
+          if (key.startsWith("/tmp/oa-out-")) containerFiles.delete(key)
+        }
+        return { exitCode: 0, stdout: Buffer.alloc(0), stderr: "", timedOut: false }
+      }
+      if (joined.includes('if [ ! -e "$1" ]')) {
+        const targetPath = args[args.length - 1] ?? ""
+        const content = containerFiles.get(targetPath)
+        if (content === undefined) {
+          return { exitCode: 44, stdout: Buffer.alloc(0), stderr: "", timedOut: false }
+        }
+        return { exitCode: 0, stdout: Buffer.from(content, "utf8"), stderr: "", timedOut: false }
+      }
+      const cmd = args[args.length - 1] ?? ""
+      if (cmd === "echo small") {
+        return { exitCode: 0, stdout: Buffer.from("small ok\n", "utf8"), stderr: "", timedOut: false }
+      }
+      if (cmd === "cargo test --verbose") {
+        return { exitCode: 1, stdout: Buffer.from(bigLogText, "utf8"), stderr: "", timedOut: false }
+      }
+      if (cmd === "seq 1 260") {
+        return { exitCode: 0, stdout: Buffer.from(shortManyLines, "utf8"), stderr: "", timedOut: false }
+      }
+      return { exitCode: 0, stdout: Buffer.alloc(0), stderr: "", timedOut: false }
+    }
+
+    // 1. Small output stays inline without spilling
+    const smallRes = await runContainerBash(JSON.stringify({ command: "echo small" }), binding, mockExec)
+    expect(smallRes.ok).toBe(true)
+    expect(smallRes.content).toContain("small ok")
+    expect(writtenPaths).toHaveLength(0)
+
+    // 2. Oversized > 12 KB output spills to /tmp/oa-out-1.log, never touches /app, keeps head (<=4KB) + tail (<=6KB)
+    const bigRes = await runContainerBash(
+      JSON.stringify({ command: "cargo test --verbose" }),
+      binding,
+      mockExec
+    )
+    expect(bigRes.ok).toBe(false)
+    expect(writtenPaths).toEqual(["/tmp/oa-out-1.log"])
+    expect(writtenPaths.every((p) => p.startsWith("/tmp/oa-out-") && !p.startsWith("/app"))).toBe(true)
+    expect(containerFiles.get("/tmp/oa-out-1.log")).toBe(bigLogText)
+    expect(bigRes.content).toContain("TOP_COMPILER_DIAGNOSTIC: error[E0308]")
+    expect(bigRes.content).toContain("BOTTOM_TEST_SUMMARY: FAILED tests/test_vf2.py::test_digraph_iso")
+    expect(bigRes.content).toContain("1,840 lines saved to /tmp/oa-out-1.log — inspect with read or grep]")
+    expect(Buffer.byteLength(bigRes.content, "utf8")).toBeLessThanOrEqual(
+      CONTAINER_BASH_PREVIEW_HEAD_BYTES + CONTAINER_BASH_PREVIEW_TAIL_BYTES + 1024
+    )
+
+    // 3. Spilled file can be retrieved with strict pagination via runContainerRead
+    const readSpill = await runContainerRead(
+      JSON.stringify({ path: "/tmp/oa-out-1.log", offset: 900, limit: 25 }),
+      binding,
+      mockExec
+    )
+    expect(readSpill.ok).toBe(true)
+    expect(readSpill.content).toContain("/tmp/oa-out-1.log (lines 900-924 of 1840)")
+    expect(readSpill.content).toContain("build_log_detail_entry_900")
+
+    // 4. Output exceeding 200 lines (even under 12 KB) spills to /tmp/oa-out-2.log with bounded lines
+    const lineSpillRes = await runContainerBash(
+      JSON.stringify({ command: "seq 1 260" }),
+      binding,
+      mockExec
+    )
+    expect(lineSpillRes.ok).toBe(true)
+    expect(writtenPaths).toEqual(["/tmp/oa-out-1.log", "/tmp/oa-out-2.log"])
+    expect(lineSpillRes.content).toContain("260 lines saved to /tmp/oa-out-2.log — inspect with read or grep]")
+    expect(lineSpillRes.content).toContain("item_1")
+    expect(lineSpillRes.content).toContain("item_260")
+    expect(lineSpillRes.content).not.toContain("item_120\n")
+
+    // 5. Cleanup removes /tmp/oa-out-*.log and resets counter back to 1
+    const cleanRes = await cleanupContainerBashSpillFiles(binding, mockExec)
+    expect(cleanRes.ok).toBe(true)
+    expect(cleanedUp).toBe(true)
+    expect(containerFiles.size).toBe(0)
+
+    const afterCleanupRes = await runContainerBash(
+      JSON.stringify({ command: "seq 1 260" }),
+      binding,
+      mockExec
+    )
+    expect(afterCleanupRes.content).toContain("/tmp/oa-out-1.log")
   })
 })
