@@ -717,7 +717,7 @@ export function renderQuestionModal(
         new TextRenderable(renderer, {
           content: answered
             ? t`  ${fg(theme.feedback.success)("✓")} ${bold(fg(theme.text.primary)(`${q.header}:`))} ${fg(theme.text.secondary)(formatted.value)}`
-            : t`  ${fg(theme.feedback.warning)("⚠")} ${bold(fg(theme.text.primary)(`${q.header}:`))} ${fg(theme.feedback.warning)("(unanswered)")}`,
+            : t`  ${fg(theme.feedback.warning)("!")} ${bold(fg(theme.text.primary)(`${q.header}:`))} ${fg(theme.feedback.warning)("(unanswered)")}`,
           width: "100%",
           wrapMode: "word"
         })
@@ -780,8 +780,8 @@ export function renderQuestionModal(
     const pointer = isFocused ? `${PSIONIC_GLYPHS.pointer} ` : "  "
     const glyph = question.multiSelect
       ? isSelected
-        ? "☑"
-        : "☐"
+        ? "[×]"
+        : "[ ]"
       : isSelected
         ? "●"
         : "○"
@@ -813,8 +813,8 @@ export function renderQuestionModal(
   const otherPointer = otherFocused ? `${PSIONIC_GLYPHS.pointer} ` : "  "
   const otherGlyph = question.multiSelect
     ? draft.otherSelected
-      ? "☑"
-      : "☐"
+      ? "[×]"
+      : "[ ]"
     : draft.otherSelected
       ? "●"
       : "○"

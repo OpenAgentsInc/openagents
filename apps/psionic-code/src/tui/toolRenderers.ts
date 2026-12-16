@@ -2105,7 +2105,7 @@ export function renderMcpTool(input: ToolRenderInput, ctx: ToolRenderContext): T
     lines.push(
       makeLine(
         PSIONIC_GLYPHS.resultConnector,
-        `⚠ Large MCP response (~${formatCompactTokens(estimatedTokens)} tokens)`,
+        `! Large MCP response (~${formatCompactTokens(estimatedTokens)} tokens)`,
         "warning"
       )
     )

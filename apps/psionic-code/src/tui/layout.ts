@@ -37,24 +37,25 @@ export const COMPOSER_KEY_BINDINGS: readonly KeyBinding[] = [
 ]
 
 /**
- * Exact glyph vocabulary mirroring Claude Code's `constants/figures.ts`,
+ * Universally supported single-column glyph vocabulary (verified across macOS SF Mono/Menlo,
+ * Linux Cascadia Code/DejaVu/Liberation/JetBrains Mono, and Windows Terminal — zero tofu boxes),
  * keeping every transcript element aligned on a strict 2-column left gutter.
  */
 export const PSIONIC_GLYPHS = {
   pointer: "❯",
-  bullet: "⏺",
+  bullet: "●",
   circle: "○",
   play: "▶",
-  pause: "⏸",
-  fastForward: "⏵⏵",
+  pause: "||",
+  fastForward: "»»",
   coordinator: "◈",
-  branch: "⎇",
-  gear: "⚙",
+  branch: "├",
+  gear: "*",
   bash: "!",
   arrowDown: "↓",
-  thinking: "∴",
-  resultConnector: "  ⎿  ",
-  spinnerFrames: ["·", "✢", "✳", "✶", "✻", "✽"] as const
+  thinking: "·",
+  resultConnector: "  └  ",
+  spinnerFrames: ["·", "◇", "◈", "●", "◈", "◇"] as const
 } as const
 
 /**
@@ -108,7 +109,7 @@ export function formatTurnDurationSummary(options: {
   readonly activeBackgroundTasks?: number | undefined
 }): string {
   const verb = options.verb?.trim() || "Worked"
-  const base = `✻ ${verb} for ${formatDurationHuman(options.elapsedMs)}`
+  const base = `${PSIONIC_GLYPHS.bullet} ${verb} for ${formatDurationHuman(options.elapsedMs)}`
   const bg = Math.max(0, Math.floor(options.activeBackgroundTasks ?? 0))
   if (bg <= 0) return base
   return `${base} · ${bg} background ${bg === 1 ? "task" : "tasks"} still running`

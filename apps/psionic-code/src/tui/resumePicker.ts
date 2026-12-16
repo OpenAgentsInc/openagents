@@ -36,7 +36,7 @@ import type {
 } from "./modalPrimitives.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
-export const RESUME_SEARCH_GLYPH = "⌕"
+export const RESUME_SEARCH_GLYPH = "/"
 export const RESUME_ROW_STRIDE = 3
 
 export type ResumePickerMode = "list" | "preview" | "rename"

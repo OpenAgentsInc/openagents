@@ -624,7 +624,7 @@ export function renderBtwModal(
     if (state.showReasoning && state.reasoning.length > 0) {
       container.add(
         new TextRenderable(renderer, {
-          content: t`${fg(theme.text.subtle)(`∴ ${state.reasoning}`)}`,
+          content: t`${fg(theme.text.subtle)(`· ${state.reasoning}`)}`,
           width: "100%",
           wrapMode: "word"
         })

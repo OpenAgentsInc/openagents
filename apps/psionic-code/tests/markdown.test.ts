@@ -77,16 +77,16 @@ describe("Psionic Code Markdown helpers", () => {
 
   it("formats collapsible thinking trace header labels with open/closed chevrons matching web parity", () => {
     expect(formatThinkingHeaderLabel({ finalized: false, open: true })).toBe(
-      `∴ Thinking… ${THINKING_CHEVRON_OPEN}`
+      `· Thinking… ${THINKING_CHEVRON_OPEN}`
     )
     expect(formatThinkingHeaderLabel({ finalized: true, open: true, elapsedMs: 1900 })).toBe(
-      `∴ Thought for 1.9s ${THINKING_CHEVRON_OPEN}`
+      `· Thought for 1.9s ${THINKING_CHEVRON_OPEN}`
     )
     expect(formatThinkingHeaderLabel({ finalized: true, open: false, elapsedMs: 1900 })).toBe(
-      `∴ Thought for 1.9s ${THINKING_CHEVRON_CLOSED}`
+      `· Thought for 1.9s ${THINKING_CHEVRON_CLOSED}`
     )
     expect(formatThinkingHeaderLabel({ finalized: true, open: false })).toBe(
-      `∴ Thought ${THINKING_CHEVRON_CLOSED}`
+      `· Thought ${THINKING_CHEVRON_CLOSED}`
     )
   })
 

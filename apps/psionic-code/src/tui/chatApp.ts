@@ -3374,6 +3374,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   // --- Condensed Welcome Header at Top of Transcript ---
   let welcomeSubtitleText: TextRenderable | undefined
+  let welcomeCardModelText: TextRenderable | undefined
+  let welcomeCardEndpointText: TextRenderable | undefined
 
   const buildWelcomeHeaderNode = (): BoxRenderable => {
     const cols = typeof renderer.width === "number" && renderer.width > 0 ? renderer.width : 100
@@ -3392,7 +3394,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         width: "100%",
         flexDirection: "column"
       })
-      renderWelcomeCard(
+      const renderedCard = renderWelcomeCard(
         renderer,
         cardBox,
         theme,
@@ -3410,6 +3412,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         cols
       )
       welcomeSubtitleText = undefined
+      welcomeCardModelText = renderedCard.modelText
+      welcomeCardEndpointText = renderedCard.endpointText
       return cardBox
     }
     const welcomeRow = new BoxRenderable(renderer, {
@@ -3461,6 +3465,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       truncate: true
     })
     welcomeSubtitleText = subtitle
+    welcomeCardModelText = undefined
+    welcomeCardEndpointText = undefined
 
     const cwdLine = new TextRenderable(renderer, {
       content: displayCwd,
@@ -4619,6 +4625,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       welcomeSubtitleText.content = active
         ? t`${bold(fg(theme.text.secondary)(formatModelDisplayName(active)))} ${fg(theme.text.muted)(`· ${formatEndpointBackend(active)}`)}`
         : t`${fg(theme.text.muted)("Connecting…")}`
+    }
+    if (welcomeCardModelText) {
+      const effortNow = session?.getReasoningEffort() ?? activeEffort
+      const effortSuffix = effortNow ? ` · effort:${effortNow}` : ""
+      const nextModelLine = active
+        ? `${formatModelDisplayName(active)} · local Psionic${effortSuffix}`
+        : `Connecting… · local Psionic${effortSuffix}`
+      welcomeCardModelText.content = t`${bold(fg(theme.text.accent)(nextModelLine))}`
+    }
+    if (welcomeCardEndpointText) {
+      welcomeCardEndpointText.content = active ? formatEndpointBackend(active) : "local Psionic"
     }
     renderer.requestRender()
   }

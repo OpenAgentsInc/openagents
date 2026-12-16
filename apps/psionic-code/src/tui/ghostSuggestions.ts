@@ -164,7 +164,7 @@ export function computeGhostRenderMetadata(
     options.theme?.text.subtle ??
     options.theme?.text.muted ??
     DEFAULT_GHOST_DIM_COLOR
-  const singleLine = suffix.replace(/\r?\n/g, " ↵ ")
+  const singleLine = suffix.replace(/\r?\n/g, " ← ")
   const badge = source === "next-prompt" ? "Tab" : "→"
   const columnOffset = prefix.length
   const maxWidth = options.maxWidth

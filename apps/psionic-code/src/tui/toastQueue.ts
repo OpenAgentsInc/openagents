@@ -515,12 +515,12 @@ export function getToastTierIcon(tier: ToastTier): string {
     case "success":
       return "✓"
     case "warning":
-      return "⚠"
+      return "!"
     case "error":
-      return "✕"
+      return "×"
     case "info":
     default:
-      return "ℹ"
+      return "i"
   }
 }
 

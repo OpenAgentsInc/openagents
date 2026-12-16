@@ -316,6 +316,11 @@ function getNoticeColor(severity: WelcomeNoticeSeverity, theme: PsionicThemeToke
   }
 }
 
+export interface WelcomeCardRenderedResult extends WelcomeCardComputedLayout {
+  readonly modelText: TextRenderable
+  readonly endpointText: TextRenderable
+}
+
 /**
  * Render the responsive OpenTUI `<WelcomeCard>` inside `container`.
  */
@@ -325,7 +330,7 @@ export function renderWelcomeCard(
   theme: PsionicThemeTokens,
   input: WelcomeCardInput,
   cols: number = renderer.width || 100
-): WelcomeCardComputedLayout {
+): WelcomeCardRenderedResult {
   for (const child of [...container.getChildren()]) {
     container.remove(child)
   }
@@ -373,23 +378,21 @@ export function renderWelcomeCard(
     }
   }
 
-  leftCol.add(
-    new TextRenderable(renderer, {
-      content: t`${bold(fg(theme.text.accent)(layout.modelLine))}`,
-      width: "100%",
-      height: 1,
-      truncate: true
-    })
-  )
-  leftCol.add(
-    new TextRenderable(renderer, {
-      content: layout.endpointLine,
-      fg: theme.text.muted,
-      width: "100%",
-      height: 1,
-      truncate: true
-    })
-  )
+  const modelText = new TextRenderable(renderer, {
+    content: t`${bold(fg(theme.text.accent)(layout.modelLine))}`,
+    width: "100%",
+    height: 1,
+    truncate: true
+  })
+  leftCol.add(modelText)
+  const endpointText = new TextRenderable(renderer, {
+    content: layout.endpointLine,
+    fg: theme.text.muted,
+    width: "100%",
+    height: 1,
+    truncate: true
+  })
+  leftCol.add(endpointText)
   leftCol.add(
     new TextRenderable(renderer, {
       content: layout.workspaceLine,
@@ -493,5 +496,5 @@ export function renderWelcomeCard(
     container.add(noticeBox)
   }
 
-  return layout
+  return Object.assign(layout, { modelText, endpointText })
 }

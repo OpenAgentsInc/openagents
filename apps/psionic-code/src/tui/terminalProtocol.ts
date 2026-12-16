@@ -897,8 +897,8 @@ export function wrapForMultiplexer(
 export type TerminalTitleState = "idle" | "busy" | "waiting-approval" | "error"
 
 export const TERMINAL_TITLE_BUSY_GLYPHS = ["⠂", "⠐"] as const
-export const TERMINAL_TITLE_IDLE_GLYPH = "✳"
-export const TERMINAL_TITLE_APPROVAL_GLYPH = "⏸"
+export const TERMINAL_TITLE_IDLE_GLYPH = "●"
+export const TERMINAL_TITLE_APPROVAL_GLYPH = "||"
 export const DEFAULT_TERMINAL_TITLE_INTERVAL_MS = 960
 
 export function formatDynamicTerminalTitle(options: {

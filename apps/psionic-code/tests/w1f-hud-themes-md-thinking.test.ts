@@ -51,11 +51,11 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
     expect(bypass?.bold).toBe(true)
 
     const plan = formatPermissionModePill("plan", PSIONIC_DARK_THEME)
-    expect(plan?.text).toContain("⏸ plan mode on")
+    expect(plan?.text).toContain("|| plan mode on")
     expect(plan?.color).toBe(PSIONIC_DARK_THEME.syntax.type)
 
     const edits = formatPermissionModePill("acceptEdits", PSIONIC_DARK_THEME)
-    expect(edits?.text).toContain("⏵⏵ accept edits on")
+    expect(edits?.text).toContain("»» accept edits on")
     expect(edits?.color).toBe(PSIONIC_DARK_THEME.syntax.fn)
 
     const pillStyled = buildPermissionModePillStyledText(
@@ -64,7 +64,7 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
       { includeHint: true }
     )
     expect(pillStyled?.chunks.map((c) => c.text).join("")).toBe(
-      "⏵⏵ bypass permissions on (shift+tab to cycle)"
+      "»» bypass permissions on (shift+tab to cycle)"
     )
 
     // Plain formatFooterLeft also surfaces bypassPermissions instead of hiding it!
@@ -107,11 +107,11 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
     const rendered = styledFooter.chunks.map((c) => c.text).join("")
     expect(rendered).toContain("PQ4A ●")
     expect(rendered).toContain("! bash mode")
-    expect(rendered).toContain("⏵⏵ bypass permissions on")
+    expect(rendered).toContain("»» bypass permissions on")
     expect(rendered).toContain("◈ coordinator")
     expect(rendered).toContain("untrusted · /trust")
-    expect(rendered).toContain("⎇ wt-1/main")
-    expect(rendered).toContain("⚙ 2 bg")
+    expect(rendered).toContain("├ wt-1/main")
+    expect(rendered).toContain("* 2 bg")
     expect(rendered).toContain("1 MCP server failed · /mcp")
     expect(rendered).toContain("10% until auto-compact")
   })
@@ -150,7 +150,7 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
 
     expect(
       formatTurnDurationSummary({ elapsedMs: 83_000, verb: "Baked", activeBackgroundTasks: 2 })
-    ).toBe("✻ Baked for 1m 23s · 2 background tasks still running")
+    ).toBe("● Baked for 1m 23s · 2 background tasks still running")
 
     expect(formatEffortGlyph("low")).toBe("○")
     expect(formatEffortGlyph("medium")).toBe("◐")
@@ -369,7 +369,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
         elapsedMs: 3_200,
         reasoningTokens: 420
       })
-    ).toBe("∴ Thinking… 3.2s · ~420 tok ▾")
+    ).toBe("· Thinking… 3.2s · ~420 tok ▾")
 
     expect(
       formatThinkingHeaderLabel({
@@ -378,7 +378,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
         elapsedMs: 125_000,
         reasoningTokens: 1_240
       })
-    ).toBe("∴ Thought for 2m 5s · ~1.2k tok ▸")
+    ).toBe("· Thought for 2m 5s · ~1.2k tok ▸")
 
     // Redacted thinking has zero chevron and indicates redacted state
     expect(
@@ -387,7 +387,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
         open: false,
         redacted: true
       })
-    ).toBe("∴ Thinking (redacted)")
+    ).toBe("· Thinking (redacted)")
     expect(
       formatThinkingHeaderLabel({
         finalized: true,
@@ -395,7 +395,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
         elapsedMs: 1_900,
         redacted: true
       })
-    ).toBe("∴ Thought (redacted · 1.9s)")
+    ).toBe("· Thought (redacted · 1.9s)")
 
     // Real OpenTUI renderable verification in Bun
     const pkgDir = path.resolve(import.meta.dirname, "..")
@@ -478,7 +478,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
         }
         redacted.finalize(2_400)
         const redactedHeader = textOf(redacted.header)
-        if (redactedHeader !== "∴ Thought (redacted · 2.4s)") {
+        if (redactedHeader !== "· Thought (redacted · 2.4s)") {
           throw new Error("unexpected redacted header: " + redactedHeader)
         }
         redacted.dispose()

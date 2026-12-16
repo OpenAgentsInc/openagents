@@ -272,12 +272,14 @@ async function runPublish(): Promise<void> {
     await waitForAllTarballsLive(existingPlatform)
   }
 
-  // Phase 3: publish scoped meta-package and unscoped alias.
+  // Phase 3: publish meta-packages sequentially in dependency order so the unscoped
+  // `psionic-code` wrapper is NEVER published until `@openagentsinc/psionic-code`
+  // is already HTTP 200 live on npm (prevents ETARGET races on fresh `npx` runs).
   for (const target of existingMeta) {
     publishOne(target)
-  }
-  if (!dryRun && existingMeta.length > 0) {
-    await waitForAllTarballsLive(existingMeta, 12 * 60_000)
+    if (!dryRun) {
+      await waitForAllTarballsLive([target], 12 * 60_000)
+    }
   }
 
   const installHint = tag === "latest" ? "npx psionic-code" : `npx psionic-code@${tag}`

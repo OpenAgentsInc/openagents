@@ -255,7 +255,7 @@ describe("Wave 3B — DoctorModal (/doctor pass/warn/fail screen)", () => {
     expect(cycleDoctorFilter("all", -1)).toBe("fail")
     expect(getDoctorStatusGlyph("pass")).toBe("✓")
     expect(getDoctorStatusGlyph("warn")).toBe("!")
-    expect(getDoctorStatusGlyph("fail")).toBe("✕")
+    expect(getDoctorStatusGlyph("fail")).toBe("×")
     expect(getDoctorStatusColor("fail", PSIONIC_DARK_THEME)).toBe(
       PSIONIC_DARK_THEME.feedback.error
     )

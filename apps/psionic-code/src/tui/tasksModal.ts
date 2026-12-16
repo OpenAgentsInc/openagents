@@ -654,7 +654,7 @@ function statusGlyph(status: BackgroundTaskStatus): string {
     case "completed":
       return "✓"
     case "failed":
-      return "✕"
+      return "×"
     case "stopped":
       return "■"
   }

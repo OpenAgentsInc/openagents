@@ -179,7 +179,7 @@ describe("Wave 1G — ToastQueueController 4-tier priority, key dedupe/fold & au
 
     clock.advance(60_000)
     expect(queue.getActive()?.id).toBe(sticky.id)
-    expect(formatToastDisplay(queue.getActive()!)).toBe("⚠ Untrusted workspace · /trust")
+    expect(formatToastDisplay(queue.getActive()!)).toBe("! Untrusted workspace · /trust")
 
     // Dismiss by key promotes queued toast
     queue.info("Second toast", { key: "second", durationMs: 5_000 })

@@ -1267,6 +1267,21 @@ function parseJsonArgsStrict(
   }
 }
 
+const MALFORMED_TOOL_CALL_TAG_RE =
+  /<\/?(?:tool_call|function|parameter)\b[^>]*>|<function=[^\s>]+/i
+
+export function hasMalformedToolCallLeak(text: string): boolean {
+  return MALFORMED_TOOL_CALL_TAG_RE.test(text)
+}
+
+export function stripMalformedToolCallTags(text: string): string {
+  return text
+    .replace(/<\/?(?:tool_call|function|parameter)\b[^>]*>/gi, "")
+    .replace(/<function=[^\s>]+>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
 export class ChatSession {
   private endpoint: ChatEndpoint
   private readonly explicitSystemPrompt: string | undefined
@@ -5721,6 +5736,7 @@ export class ChatSession {
     let activeTurnEndpoint = this.endpoint
     let routedEffortOverride: ReasoningEffortProfile | undefined
     let truncatedRetries = 0
+    let emptyOrMalformedRetries = 0
     let midStreamToolRetries = 0
     let lengthContinuations = 0
     let stopHookActive = false
@@ -7970,6 +7986,32 @@ export class ChatSession {
             })
             return Stream.suspend(() => runRound(round + 1, "normal"))
           }
+          // Malformed / empty post-tool round recovery: when a local model emits a
+          // truncated XML tool-call fragment (`</parameter></function></tool_call>`) inside
+          // reasoning or text with zero executable tool calls, or returns an empty reply
+          // immediately after a tool result, nudge and retry up to 2x instead of ending
+          // the turn on stale `lastNonEmptyText`.
+          const leakedInReasoning = hasMalformedToolCallLeak(done.reasoning)
+          const leakedInText = hasMalformedToolCallLeak(done.text)
+          const emptyAfterToolRound =
+            done.text.trim().length === 0 && (round > 0 || leakedInReasoning)
+          if (
+            done.toolCalls.length === 0 &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            emptyOrMalformedRetries < 2 &&
+            (emptyAfterToolRound || leakedInText)
+          ) {
+            emptyOrMalformedRetries += 1
+            turnMessages.push({
+              role: "user",
+              content:
+                leakedInReasoning || leakedInText
+                  ? "Your previous response emitted a malformed or truncated tool-call fragment with no executable tool call. Do not emit raw XML tool tags in thinking or prose; invoke the next complete tool call immediately to finish the user's request, or give a concise final answer if all requested work is complete."
+                  : "Your previous response was empty after the tool result. Continue the user's request by invoking the next needed tool immediately, or provide a clear final summary if the work is complete."
+            })
+            return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
           // Output-length continuation: if the model stopped mid-response due to `length` / `max_tokens`
           // with partial prose and no tool calls, issue up to 2 clean continuations.
           if (
@@ -8246,12 +8288,18 @@ export class ChatSession {
             )
           }
 
-          const finalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
+          const rawFinalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
+          const finalText = hasMalformedToolCallLeak(rawFinalText)
+            ? stripMalformedToolCallTags(rawFinalText)
+            : rawFinalText
+          const cleanFinalReasoning = hasMalformedToolCallLeak(done.reasoning)
+            ? stripMalformedToolCallTags(done.reasoning)
+            : done.reasoning
           const finalizeTurnAndEmitDone = (): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
             const assistantEntry: ChatMessage = {
               role: "assistant",
               content: finalText,
-              ...(done.reasoning.length > 0 ? { reasoningContent: done.reasoning } : {}),
+              ...(cleanFinalReasoning.length > 0 ? { reasoningContent: cleanFinalReasoning } : {}),
               ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
               ...(done.thoughtSignatureModelId
                 ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
@@ -8316,7 +8364,7 @@ export class ChatSession {
             const finalDone: FinalDoneFields = {
               turnId,
               text: finalText,
-              reasoning: done.reasoning
+              reasoning: cleanFinalReasoning
             }
             if (sawUsage) {
               finalDone.usage = sawCachedInput
@@ -8334,7 +8382,7 @@ export class ChatSession {
               turn: turnNumber,
               turnId,
               text: finalText,
-              reasoning: done.reasoning,
+              reasoning: cleanFinalReasoning,
               rounds: round + 1,
               forcedSynthesis: synthesisMode !== "normal",
               ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),

@@ -272,9 +272,9 @@ export function getMcpStatusGlyph(status: McpServerStatus): string {
     case "disconnected":
       return "○"
     case "error":
-      return "✕"
+      return "×"
     case "disabled":
-      return "⊘"
+      return "○"
   }
 }
 

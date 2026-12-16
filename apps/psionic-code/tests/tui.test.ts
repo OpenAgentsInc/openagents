@@ -50,9 +50,9 @@ describe("Psionic Code TUI layout & hierarchy", () => {
 
   it("matches Claude Code glyph vocabulary and 3-line emblem geometry", () => {
     expect(PSIONIC_GLYPHS.pointer).toBe("❯")
-    expect(PSIONIC_GLYPHS.bullet).toBe("⏺")
-    expect(PSIONIC_GLYPHS.thinking).toBe("∴")
-    expect(PSIONIC_GLYPHS.resultConnector).toBe("  ⎿  ")
+    expect(PSIONIC_GLYPHS.bullet).toBe("●")
+    expect(PSIONIC_GLYPHS.thinking).toBe("·")
+    expect(PSIONIC_GLYPHS.resultConnector).toBe("  └  ")
     expect(PSIONIC_GLYPHS.spinnerFrames.length).toBeGreaterThanOrEqual(6)
     expect(PSIONIC_EMBLEM_LINES).toHaveLength(3)
     for (const line of PSIONIC_EMBLEM_LINES) {
@@ -177,11 +177,11 @@ describe("Psionic Code TUI layout & hierarchy", () => {
 
     const barAnsi = renderPsionicConduitBar(50, 2, 20, true)
     expect(barAnsi).toContain("\x1b[")
-    expect(barAnsi).toContain("⟨")
-    expect(barAnsi).toContain("⟩")
+    expect(barAnsi).toContain("‹")
+    expect(barAnsi).toContain("›")
 
     const barPlain = renderPsionicConduitBar(50, 2, 20, false)
-    expect(barPlain).toBe("⟨━━━━━━━━━━··········⟩")
+    expect(barPlain).toBe("‹━━━━━━━━━━··········›")
 
     // Every inline spinner frame must be strictly 1 narrow column wide (zero horizontal jitter)
     for (const f of PSIONIC_INLINE_WARP_FRAMES) {

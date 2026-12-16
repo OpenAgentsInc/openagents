@@ -39,56 +39,56 @@ export const PSIONIC_PYLON_FRAMES: readonly (readonly [string, string, string, s
   [
     "         ·   ╱▲╲   ·         ",
     "       ·   ╱ ╱◇╲ ╲   ·       ",
-    "      ·   ‹ ⟨─Ψ─⟩ ›   ·      ",
+    "      ·   ‹ ‹─Ψ─› ›   ·      ",
     "       ·   ╲ ╲◇╱ ╱   ·       ",
     "         ·   ╲▼╱   ·         "
   ],
   [
     "        ·  · ╱▲╲ ·  ·        ",
     "      ·  ╱  ╱◈Ψ◈╲  ╲  ·      ",
-    "      · ‹« ⟨══╬══⟩ »› ·      ",
+    "      · ‹« ‹══╬══› »› ·      ",
     "      ·  ╲  ╲◈Ψ◈╱  ╱  ·      ",
     "        ·  · ╲▼╱ ·  ·        "
   ],
   [
-    "       ·  ✦ ╱╱▲╲╲ ✦  ·       ",
-    "     · ╱  ╱╱◈✦Ψ✦◈╲╲  ╲ ·     ",
-    "     ═‹ «⟨═══◈╬◈═══⟩» ›═     ",
-    "     · ╲  ╲╲◈✦Ψ✦◈╱╱  ╱ ·     ",
-    "       ·  ✦ ╲╲▼╱╱ ✦  ·       "
+    "       ·  ◈ ╱╱▲╲╲ ◈  ·       ",
+    "     · ╱  ╱╱◈●Ψ●◈╲╲  ╲ ·     ",
+    "     ═‹ «‹═══◈╬◈═══›» ›═     ",
+    "     · ╲  ╲╲◈●Ψ●◈╱╱  ╱ ·     ",
+    "       ·  ◈ ╲╲▼╱╱ ◈  ·       "
   ],
   [
-    "     · ✧ ╱ ╱╱▲✦▲╲╲ ╲ ✧ ·     ",
-    "   · ╱ ╱ ╱╱◈✧Ψ╬Ψ✧◈╲╲ ╲ ╲ ·   ",
-    "   ═«═‹═⟨═══✦◈╬◈✦═══⟩═›═»═   ",
-    "   · ╲ ╲ ╲╲◈✧Ψ╬Ψ✧◈╱╱ ╱ ╱ ·   ",
-    "     · ✧ ╲ ╲╲▼✦▼╱╱ ╱ ✧ ·     "
+    "     · ◇ ╱ ╱╱▲◈▲╲╲ ╲ ◇ ·     ",
+    "   · ╱ ╱ ╱╱◈◇Ψ╬Ψ◇◈╲╲ ╲ ╲ ·   ",
+    "   ═«═‹═‹═══●◈╬◈●═══›═›═»═   ",
+    "   · ╲ ╲ ╲╲◈◇Ψ╬Ψ◇◈╱╱ ╱ ╱ ·   ",
+    "     · ◇ ╲ ╲╲▼◈▼╱╱ ╱ ◇ ·     "
   ],
   [
-    "       ✧ · ╱╱▲◈▲╲╲ · ✧       ",
-    "     ╱ · ╱╱✦◈ΨΨΨ◈✦╲╲ · ╲     ",
-    "    ═‹═«⟨════◈╬◈════⟩»═›═    ",
-    "     ╲ · ╲╲✦◈ΨΨΨ◈✦╱╱ · ╱     ",
-    "       ✧ · ╲╲▼◈▼╱╱ · ✧       "
+    "       ◇ · ╱╱▲◈▲╲╲ · ◇       ",
+    "     ╱ · ╱╱●◈ΨΨΨ◈●╲╲ · ╲     ",
+    "    ═‹═«‹════◈╬◈════›»═›═    ",
+    "     ╲ · ╲╲●◈ΨΨΨ◈●╱╱ · ╱     ",
+    "       ◇ · ╲╲▼◈▼╱╱ · ◇       "
   ],
   [
-    "        · ✦ ╱╱▲╲╲ ✦ ·        ",
-    "       · ╱ ╱◈✦Ψ✦◈╲ ╲ ·       ",
-    "     ═‹ ‹«⟨═══╬═══⟩»› ›═     ",
-    "       · ╲ ╲◈✦Ψ✦◈╱ ╱ ·       ",
-    "        · ✦ ╲╲▼╱╱ ✦ ·        "
+    "        · ◈ ╱╱▲╲╲ ◈ ·        ",
+    "       · ╱ ╱◈●Ψ●◈╲ ╲ ·       ",
+    "     ═‹ ‹«‹═══╬═══›»› ›═     ",
+    "       · ╲ ╲◈●Ψ●◈╱ ╱ ·       ",
+    "        · ◈ ╲╲▼╱╱ ◈ ·        "
   ],
   [
     "          ·  ╱▲╲  ·          ",
     "        · ╱ ╱◈Ψ◈╲ ╲ ·        ",
-    "       · ‹ ⟨══╬══⟩ › ·       ",
+    "       · ‹ ‹══╬══› › ·       ",
     "        · ╲ ╲◈Ψ◈╱ ╱ ·        ",
     "          ·  ╲▼╱  ·          "
   ],
   [
     "           · ╱▲╲ ·           ",
     "         · ╱ ╱◇╲ ╲ ·         ",
-    "        · ‹ ⟨═Ψ═⟩ › ·        ",
+    "        · ‹ ‹═Ψ═› › ·        ",
     "         · ╲ ╲◇╱ ╱ ·         ",
     "           · ╲▼╱ ·           "
   ]
@@ -96,18 +96,18 @@ export const PSIONIC_PYLON_FRAMES: readonly (readonly [string, string, string, s
 
 /**
  * 8-frame compact single-cell spinner for inline status & composer rows.
- * Strictly 1 terminal column wide on every frame (zero CJK/ambiguous wide glyphs)
- * so the verb text never shifts horizontally and stays locked to the 2-column rail.
+ * Strictly 1 terminal column wide on every frame (zero CJK/ambiguous wide glyphs
+ * and zero Linux missing-font dingbats) so the verb text never shifts horizontally.
  */
 export const PSIONIC_INLINE_WARP_FRAMES: readonly string[] = [
   "·",
-  "✢",
-  "✳",
-  "✶",
-  "✻",
-  "✽",
-  "✻",
-  "✶"
+  "○",
+  "◇",
+  "◈",
+  "●",
+  "◈",
+  "◇",
+  "○"
 ] as const
 
 export interface PsionicStyledSegment {
@@ -155,7 +155,7 @@ function colorForPylonCell(
   if (ch === "Ψ" || ch === "╬") {
     return { color: PSIONIC_BLUE_SPECTRUM.core, bold: true }
   }
-  if (ch === "✦" || ch === "✧" || ch === "◈") {
+  if (ch === "●" || ch === "◈") {
     const pulse = (frameIndex + row + col) % 2 === 0
     return {
       color: pulse ? PSIONIC_BLUE_SPECTRUM.core : PSIONIC_BLUE_SPECTRUM.plasma,
@@ -279,7 +279,7 @@ export function renderPsionicConduitBar(
   const filled = Math.round((clamped / 100) * width)
 
   if (!useColor) {
-    return `⟨${"━".repeat(filled)}${"·".repeat(width - filled)}⟩`
+    return `‹${"━".repeat(filled)}${"·".repeat(width - filled)}›`
   }
 
   // Fixed-period sweep so the plasma wave glides smoothly across the filled span
@@ -288,7 +288,7 @@ export function renderPsionicConduitBar(
   const norm = ((frameIndex % period) + period) % period
   const pulsePos = filled > 0 ? norm - 2 : -10
 
-  let body = ansiFgHex(PSIONIC_BLUE_SPECTRUM.cyan, "⟨", true)
+  let body = ansiFgHex(PSIONIC_BLUE_SPECTRUM.cyan, "‹", true)
   for (let i = 0; i < width; i += 1) {
     if (i < filled) {
       const dist = Math.abs(i - pulsePos)
@@ -308,7 +308,7 @@ export function renderPsionicConduitBar(
       body += ansiFgHex(PSIONIC_BLUE_SPECTRUM.void, "·", false)
     }
   }
-  body += ansiFgHex(PSIONIC_BLUE_SPECTRUM.cyan, "⟩", true)
+  body += ansiFgHex(PSIONIC_BLUE_SPECTRUM.cyan, "›", true)
   return body
 }
 

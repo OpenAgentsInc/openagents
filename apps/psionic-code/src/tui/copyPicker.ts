@@ -624,7 +624,7 @@ export function renderCopyPickerModal(
   if (state.searchMode || state.searchQuery.length > 0) {
     container.add(
       new TextRenderable(renderer, {
-        content: t`${fg(theme.text.accent)("  ⌕ ")}${fg(theme.text.primary)(state.searchQuery)}${state.searchMode ? fg(theme.text.accent)("▏") : ""}`,
+        content: t`${fg(theme.text.accent)("  / ")}${fg(theme.text.primary)(state.searchQuery)}${state.searchMode ? fg(theme.text.accent)("▏") : ""}`,
         width: "100%",
         height: 1,
         flexShrink: 0

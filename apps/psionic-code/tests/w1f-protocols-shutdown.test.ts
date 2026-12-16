@@ -197,7 +197,7 @@ describe("Wave 1F — OSC 0 Title, OSC 9/99/777/BEL Notifier, OSC 9;4 Progress &
 
   it("drives OSC 0 dynamic terminal titles with control-char stripping, busy animation, focus pause & reset", () => {
     expect(formatDynamicTerminalTitle({ state: "idle", sessionTitle: "Refactor auth" })).toBe(
-      "✳ Refactor auth"
+      "● Refactor auth"
     )
     expect(formatDynamicTerminalTitle({ state: "busy", sessionTitle: "Refactor", spinnerIndex: 0 })).toBe(
       "⠂ Refactor"
@@ -207,7 +207,7 @@ describe("Wave 1F — OSC 0 Title, OSC 9/99/777/BEL Notifier, OSC 9;4 Progress &
     )
     expect(
       formatDynamicTerminalTitle({ state: "waiting-approval", toolName: "bash", sessionTitle: "Demo" })
-    ).toBe("⏸ Approve bash · Demo")
+    ).toBe("|| Approve bash · Demo")
 
     // Control characters injected in title are stripped
     const safeSeq = buildOsc0TitleSequence("Hello\x1b]52;c;bad\x07\nWorld", { env: {} })
@@ -236,7 +236,7 @@ describe("Wave 1F — OSC 0 Title, OSC 9/99/777/BEL Notifier, OSC 9;4 Progress &
 
       // Waiting for approval updates immediately
       ctrl.setState("waiting-approval", { toolName: "edit" })
-      expect(emitted[emitted.length - 1]).toBe("⏸ Approve edit · Psionic Code")
+      expect(emitted[emitted.length - 1]).toBe("|| Approve edit · Psionic Code")
 
       // Dispose resets title to empty string
       ctrl.dispose()

@@ -109,7 +109,7 @@ export function getDoctorStatusGlyph(status: DoctorCheckStatus): string {
     case "warn":
       return "!"
     case "fail":
-      return "✕"
+      return "×"
   }
 }
 
@@ -494,7 +494,7 @@ export function renderDoctorModal(
   const runningBadge = state.isRunning ? "  (running…)" : ""
   container.add(
     new TextRenderable(renderer, {
-      content: t`${bold(fg(theme.text.accent)("Doctor"))} ${fg(theme.text.muted)(`· Psionic Code v${report.version}`)}  ${fg(theme.feedback.success)(`✓ ${report.counts.pass}`)}  ${fg(theme.feedback.warning)(`! ${report.counts.warn}`)}  ${fg(theme.feedback.error)(`✕ ${report.counts.fail}`)}${fg(theme.text.accent)(runningBadge)}`,
+      content: t`${bold(fg(theme.text.accent)("Doctor"))} ${fg(theme.text.muted)(`· Psionic Code v${report.version}`)}  ${fg(theme.feedback.success)(`✓ ${report.counts.pass}`)}  ${fg(theme.feedback.warning)(`! ${report.counts.warn}`)}  ${fg(theme.feedback.error)(`× ${report.counts.fail}`)}${fg(theme.text.accent)(runningBadge)}`,
       width: "100%",
       height: 1,
       truncate: true

@@ -965,8 +965,8 @@ export function renderInteractivePicker<T>(
   searchBox.add(
     new TextRenderable(renderer, {
       content: hasQuery
-        ? t`${fg(theme.text.accent)("⌕ ")}${fg(theme.text.primary)(state.searchQuery)}${fg(theme.text.accent)("▏")}`
-        : t`${fg(theme.text.muted)("⌕ Filter…")}`,
+        ? t`${fg(theme.text.accent)("/ ")}${fg(theme.text.primary)(state.searchQuery)}${fg(theme.text.accent)("▏")}`
+        : t`${fg(theme.text.muted)("/ Filter…")}`,
       width: "100%",
       height: 1,
       truncate: true
@@ -1367,8 +1367,8 @@ export function renderTranscriptSearchOverlay(
     new TextRenderable(renderer, {
       content:
         state.query.length > 0
-          ? t`${fg(theme.text.accent)("⌕ ")}${fg(theme.text.primary)(state.query)}${fg(theme.text.accent)("▏")}`
-          : t`${fg(theme.text.muted)("⌕ Type text to search transcript…")}`,
+          ? t`${fg(theme.text.accent)("/ ")}${fg(theme.text.primary)(state.query)}${fg(theme.text.accent)("▏")}`
+          : t`${fg(theme.text.muted)("/ Type text to search transcript…")}`,
       width: "100%",
       height: 1,
       truncate: true
@@ -2675,7 +2675,7 @@ export function renderConfigModal(
     if (state.searchMode || state.searchQuery.length > 0) {
       bodyBox.add(
         new TextRenderable(renderer, {
-          content: t`${fg(theme.text.accent)("⌕ ")}${fg(theme.text.primary)(state.searchQuery)}${state.searchMode ? fg(theme.text.accent)("▏") : fg(theme.text.muted)(" (/ to edit)")}`,
+          content: t`${fg(theme.text.accent)("/ ")}${fg(theme.text.primary)(state.searchQuery)}${state.searchMode ? fg(theme.text.accent)("▏") : fg(theme.text.muted)(" (/ to edit)")}`,
           width: "100%",
           height: 1,
           marginBottom: 1

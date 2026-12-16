@@ -37,6 +37,15 @@ const MAX_ANIMATED_LINES = 24
 export const THINKING_CHEVRON_OPEN = "▾"
 export const THINKING_CHEVRON_CLOSED = "▸"
 
+const STRAY_THINKING_PROTOCOL_TAG_RE =
+  /<\/?(?:think|thinking|tool_call|function|parameter)\b[^>]*>|<function=[^\s>]+/gi
+
+export function sanitizeThinkingDisplayContent(text: string): string {
+  if (!STRAY_THINKING_PROTOCOL_TAG_RE.test(text)) return text
+  STRAY_THINKING_PROTOCOL_TAG_RE.lastIndex = 0
+  return text.replace(STRAY_THINKING_PROTOCOL_TAG_RE, "").replace(/\n{3,}/g, "\n\n")
+}
+
 /**
  * Pure ease-out height sequence for smoothly collapsing a thinking block from `startHeight` to `0`.
  * Always deduplicates consecutive equal heights and terminates at `0`.
@@ -226,7 +235,7 @@ export function createPsionicThinkingBlock(
   let userToggled = false
   let disposed = false
   let focused = true
-  let currentContent = redacted ? "" : (options.content ?? "")
+  let currentContent = redacted ? "" : sanitizeThinkingDisplayContent(options.content ?? "")
   const startedAt = options.startedAt ?? clock()
 
   let holdTimer: ReturnType<typeof setTimeout> | undefined
@@ -470,14 +479,15 @@ export function createPsionicThinkingBlock(
       }
       return
     }
-    currentContent = nextMarkdown
-    markdown.content = nextMarkdown
+    const cleanMarkdown = sanitizeThinkingDisplayContent(nextMarkdown)
+    currentContent = cleanMarkdown
+    markdown.content = cleanMarkdown
     if (nextTokens !== undefined) {
       explicitTokens = true
       reasoningTokens = nextTokens
       syncHeader()
     } else if (!explicitTokens && autoEstimateTokens) {
-      reasoningTokens = estimateReasoningTokens(nextMarkdown)
+      reasoningTokens = estimateReasoningTokens(cleanMarkdown)
       syncHeader()
     }
   }
@@ -498,10 +508,10 @@ export function createPsionicThinkingBlock(
     }
     if (!redacted) {
       if (finalMarkdown !== undefined) {
-        currentContent = finalMarkdown.trim()
+        currentContent = sanitizeThinkingDisplayContent(finalMarkdown).trim()
         markdown.content = currentContent
       } else if (currentContent.length > 0) {
-        currentContent = currentContent.trim()
+        currentContent = sanitizeThinkingDisplayContent(currentContent).trim()
         markdown.content = currentContent
       }
     }

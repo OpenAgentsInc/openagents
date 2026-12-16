@@ -799,7 +799,7 @@ export function formatApprovalPreview(
     lines.push({ kind: "meta", text: `Reason: ${reason}` })
   }
   if (sandboxBypassWarning) {
-    lines.push({ kind: "warning", text: `⚠ ${sandboxBypassWarning}` })
+    lines.push({ kind: "warning", text: `! ${sandboxBypassWarning}` })
   }
 
   let bashAnalysis: BashApprovalAnalysis | undefined
@@ -820,7 +820,7 @@ export function formatApprovalPreview(
       for (const warn of destructiveWarnings) {
         lines.push({
           kind: "warning",
-          text: `⚠ [${warn.category}] ${warn.message}`
+          text: `! [${warn.category}] ${warn.message}`
         })
       }
       const cmdLines = truncateCommandPreview(command, Math.min(6, maxPreviewLines), maxCommandChars)

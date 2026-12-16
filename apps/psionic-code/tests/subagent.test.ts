@@ -345,7 +345,7 @@ describe("Psionic Code subagent delegation", () => {
   })
 
   it("formats Claude Code-style under-input panel rows and footer navigation hints", () => {
-    expect(formatMainPanelLine({ isSelected: false, isViewed: true })).toBe("  ⏺ main")
+    expect(formatMainPanelLine({ isSelected: false, isViewed: true })).toBe("  ● main")
     expect(formatMainPanelLine({ isSelected: true, isViewed: false })).toBe("❯ ○ main")
 
     const runningRow = formatSubagentPanelLine({
@@ -390,7 +390,7 @@ describe("Psionic Code subagent delegation", () => {
       maxWidth: 100
     })
     expect(doneRow.rightModel).toBe("")
-    expect(doneRow.suffix).toBe(" ⏸ 1m 4s")
+    expect(doneRow.suffix).toBe(" || 1m 4s")
     expect(doneRow.hint).toBe(" · x to clear")
     expect(formatPanelDuration(500)).toBe("0.5s")
     expect(formatPanelDuration(15_000)).toBe("15s")
