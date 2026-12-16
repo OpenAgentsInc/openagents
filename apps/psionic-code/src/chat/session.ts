@@ -45,8 +45,10 @@ import {
   extractMutatedFilePath
 } from "../tools/lspTools.ts"
 import {
+  FileStateCache,
   createDefaultWorkspaceTools,
   resolveHostShellSandboxStatus,
+  resolveToolPath,
   toWireToolDefinitions,
   validateToolParameters,
   type HostShellSandboxAuditReceipt,
@@ -59,6 +61,13 @@ import {
   type CommandSessionAdapter,
   type SlashActionResult
 } from "./commandRegistry.ts"
+import {
+  TurnSnapshotStore,
+  type PendingPreEditSnapshot,
+  type RewindMode,
+  type RewindSelector,
+  type TurnRewindResult
+} from "./turnSnapshots.ts"
 import {
   AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
   AUTO_COMPACT_RAPID_REFILL_LIMIT,
@@ -405,6 +414,8 @@ export interface ChatSessionOptions {
   readonly initialHistory?: ReadonlyArray<ChatMessage> | undefined
   readonly worktreeRoot?: string | undefined
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
+  readonly fileStateCache?: FileStateCache | undefined
+  readonly snapshotDir?: string | undefined
 }
 
 export class ChatSession {
@@ -465,6 +476,8 @@ export class ChatSession {
   private activeTurnId: TurnId | undefined
   private readonly spillBaseTmpDir: string | undefined
   private readonly contentReplacementState: ContentReplacementState
+  private readonly fileStateCache: FileStateCache
+  private readonly turnSnapshots: TurnSnapshotStore
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -522,6 +535,12 @@ export class ChatSession {
     this.spillBaseTmpDir = sessionOptions?.spillBaseTmpDir
     this.contentReplacementState =
       sessionOptions?.contentReplacementState ?? new ContentReplacementState()
+    this.fileStateCache = sessionOptions?.fileStateCache ?? new FileStateCache()
+    this.turnSnapshots = new TurnSnapshotStore({
+      sessionId: this.spillSessionId,
+      homeDir: sessionOptions?.homeDir,
+      snapshotDir: sessionOptions?.snapshotDir
+    })
     this.depth = sessionOptions?.depth ?? 0
     this.agentId = makeAgentId(
       sessionOptions?.agentId?.trim() ||
@@ -688,6 +707,10 @@ export class ChatSession {
               enableSubagents: false,
               reasoningEffort: input.reasoningEffort,
               contentReplacementState: this.contentReplacementState.clone(),
+              fileStateCache:
+                input.subagentType === "fork"
+                  ? this.fileStateCache.clone()
+                  : new FileStateCache(),
               spillBaseTmpDir: this.spillBaseTmpDir,
               lspBridge: this.lspBridge,
               permissionMode: input.permissionMode,
@@ -1497,7 +1520,63 @@ export class ChatSession {
     this.history = []
     this.workspaceContext.clearSession(this.workspaceSessionId)
     this.contentReplacementState.clear()
+    this.fileStateCache.clear()
+    this.turnSnapshots.clear()
     this.lspBridge.clearDiagnosticCache()
+  }
+
+  getCwd(): string {
+    return this.cwd
+  }
+
+  getFileStateCache(): FileStateCache {
+    return this.fileStateCache
+  }
+
+  getTurnSnapshots(): TurnSnapshotStore {
+    return this.turnSnapshots
+  }
+
+  rewind(
+    options: {
+      readonly selector?: RewindSelector | undefined
+      readonly mode?: RewindMode | undefined
+    } = {}
+  ): TurnRewindResult {
+    const mode: RewindMode = options.mode ?? "both"
+    const selector: RewindSelector = options.selector ?? { kind: "steps", steps: 1 }
+    const result = this.turnSnapshots.rewind({
+      selector,
+      mode,
+      fileStateCache: this.fileStateCache,
+      cwd: this.cwd
+    })
+    if (result.rewoundTurns > 0) {
+      if (mode === "both" || mode === "conversation-only") {
+        if (result.targetHistorySnapshot !== undefined) {
+          this.history = [...result.targetHistorySnapshot]
+        } else if (result.targetHistoryLength !== undefined) {
+          this.history = this.history.slice(
+            0,
+            Math.max(0, Math.min(this.history.length, result.targetHistoryLength))
+          )
+        }
+        this.turns = result.targetTurnsCount ?? Math.max(0, this.turns - result.rewoundTurns)
+        this.workspaceContext.clearSession(this.workspaceSessionId)
+        this.lspBridge.clearDiagnosticCache()
+      } else {
+        this.lspBridge.clearDiagnosticCache()
+      }
+      this.transcript?.recordRewind?.({
+        targetTurn: result.targetTurn ?? this.turns,
+        targetUuid: result.targetTranscriptHeadUuid ?? null,
+        mode,
+        rewoundTurns: result.rewoundTurns,
+        restoredFiles: result.restoredFiles.length,
+        removedFiles: result.removedFiles.length
+      })
+    }
+    return result
   }
 
   getContentReplacementState(): ContentReplacementState {
@@ -1517,12 +1596,16 @@ export class ChatSession {
     this.turns = loaded.summary.turns
     this.totalInputTokens = loaded.totalInputTokens
     this.totalOutputTokens = loaded.totalOutputTokens
+    this.fileStateCache.clear()
     if (nextTranscript) {
       this.transcript = nextTranscript
+      this.turnSnapshots.rebindSession(nextTranscript.sessionId)
       this.goalStore.rebindSession(nextTranscript.sessionId, true)
       if (this.goalStore.getGoal()?.status === "active") {
         this.persistentMode = true
       }
+    } else {
+      this.turnSnapshots.clear()
     }
   }
 
@@ -1756,6 +1839,8 @@ export class ChatSession {
       formatModelList: () => this.formatModelList(),
       formatSavedSessionsList: () => this.formatSavedSessionsList(),
       searchTranscript: (q) => this.searchTranscript(q),
+      getTurnSnapshots: () => this.turnSnapshots,
+      rewind: (opts) => this.rewind(opts),
       clear: () => this.clear(),
       disposeLsp: () => this.disposeLsp()
     }
@@ -1786,7 +1871,8 @@ export class ChatSession {
       mode: this.mode,
       endpointBaseUrl: this.endpoint.baseUrl,
       signal: options.signal,
-      sandbox: this.buildActiveSandboxOptions()
+      sandbox: this.buildActiveSandboxOptions(),
+      fileStateCache: this.fileStateCache
     }
 
     return this.streamMultiStepTurn(
@@ -1818,7 +1904,22 @@ export class ChatSession {
     const turnId = formatTurnId(this.getSessionId(), turnNumber)
     this.activeTurnId = turnId
     this.decisionStore.setTurnNumber(turnNumber)
+    const preTurnTranscriptHeadUuid = this.transcript?.getLastUuid?.() ?? null
+    if (this.depth === 0) {
+      this.turnSnapshots.beginTurn({
+        turn: turnNumber,
+        historyLengthBefore: this.history.length,
+        historyBefore: [...this.history],
+        turnsBefore: this.turns,
+        transcriptHeadUuid: preTurnTranscriptHeadUuid,
+        promptPreview: userPrompt,
+        fileStateCacheBefore: this.fileStateCache.clone()
+      })
+    }
     this.transcript?.recordUserPrompt(turnNumber, userPrompt, turnId)
+    if (this.depth === 0) {
+      this.turnSnapshots.setUserPromptUuid(turnNumber, this.transcript?.getLastUuid?.())
+    }
     const expanded = expandPromptFileMentions(userPrompt, this.cwd)
 
     const turnMessages: Array<ChatMessage> = [
@@ -2408,6 +2509,9 @@ export class ChatSession {
                 newHistoryEntries.push(assistantEntry)
                 sessionSelf.history.push(...newHistoryEntries)
                 sessionSelf.turns += 1
+                if (sessionSelf.depth === 0) {
+                  sessionSelf.turnSnapshots.finishTurn(turnNumber)
+                }
                 if (sawUsage) {
                   sessionSelf.totalInputTokens += totalInput
                   sessionSelf.totalOutputTokens += totalOutput
@@ -2465,6 +2569,9 @@ export class ChatSession {
           newHistoryEntries.push(assistantEntry)
           this.history.push(...newHistoryEntries)
           this.turns += 1
+          if (this.depth === 0) {
+            this.turnSnapshots.finishTurn(turnNumber)
+          }
           if (sawUsage) {
             this.totalInputTokens += totalInput
             this.totalOutputTokens += totalOutput
@@ -2755,7 +2862,31 @@ export class ChatSession {
                     }
 
                     const isDedupeEligible = Boolean(tool?.isReadOnly())
-                    if (isDedupeEligible && executedCalls.has(dedupeKey)) {
+                    let bypassIntraTurnDedupe = false
+                    if (
+                      isDedupeEligible &&
+                      executedCalls.has(dedupeKey) &&
+                      call.name === "read" &&
+                      sessionSelf.containerBinding === null
+                    ) {
+                      const readTarget = extractMutatedFilePath(call.arguments)
+                      if (readTarget) {
+                        try {
+                          const resolvedRead = resolveToolPath(
+                            effectiveToolContext.cwd,
+                            readTarget,
+                            process.env["OA_AGENT_CONFINE_CWD"] === "1"
+                          )
+                          if (sessionSelf.fileStateCache.isStaleOnDisk(resolvedRead)) {
+                            bypassIntraTurnDedupe = true
+                          }
+                        } catch {
+                          // Fall through to standard dedupe
+                        }
+                      }
+                    }
+
+                    if (isDedupeEligible && executedCalls.has(dedupeKey) && !bypassIntraTurnDedupe) {
                       const durationMs = Date.now() - started
                       const event = ChatTurnEvent.cases.ToolCallResult.make({
                         id: callId,
@@ -3180,6 +3311,30 @@ export class ChatSession {
                       }
                     }
 
+                    let pendingTurnSnapshot: PendingPreEditSnapshot | undefined
+                    if (
+                      sessionSelf.depth === 0 &&
+                      sessionSelf.containerBinding === null &&
+                      (call.name === "write" || call.name === "edit")
+                    ) {
+                      const targetPath = extractMutatedFilePath(call.arguments)
+                      if (targetPath) {
+                        try {
+                          const resolvedTarget = resolveToolPath(
+                            effectiveToolContext.cwd,
+                            targetPath,
+                            process.env["OA_AGENT_CONFINE_CWD"] === "1"
+                          )
+                          pendingTurnSnapshot = sessionSelf.turnSnapshots.preparePreEditSnapshot(
+                            turnNumber,
+                            resolvedTarget
+                          )
+                        } catch {
+                          // Path errors are reported directly by the tool
+                        }
+                      }
+                    }
+
                     const output = isSubagentTool(tool)
                       ? yield* tool.executeWithHooks(call.arguments, effectiveToolContext, {
                           signal: options.signal,
@@ -3199,6 +3354,13 @@ export class ChatSession {
                           }
                         })
                       : yield* tool.executeRaw(call.arguments, effectiveToolContext)
+
+                    if (pendingTurnSnapshot && output.ok && output.mutated) {
+                      sessionSelf.turnSnapshots.commitPreEditSnapshot(
+                        turnNumber,
+                        pendingTurnSnapshot
+                      )
+                    }
 
                     const durationMs = Date.now() - started
                     let content = output.content
@@ -3936,6 +4098,9 @@ export class ChatSession {
     return monitoredStream.pipe(
       Stream.tapError((error) =>
         Effect.sync(() => {
+          if (this.depth === 0) {
+            this.turnSnapshots.discardIfEmptyAndUncommitted(turnNumber)
+          }
           this.transcript?.recordError(turnNumber, error.message, turnId)
         })
       )

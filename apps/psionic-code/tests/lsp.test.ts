@@ -460,7 +460,33 @@ describe("Psionic Code LSP tool & passive post-edit diagnostics (#14750)", () =>
           ])
         }
         if (requestIndex === 2) {
-          // Turn 2 Round 1: edit src/checkout.ts introducing a TS2322 error
+          // Turn 2 Round 1: read src/checkout.ts before editing (read-before-edit invariant)
+          return createMockSseResponse([
+            `data: ${JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "call_read_checkout",
+                        type: "function",
+                        function: {
+                          name: "read",
+                          arguments: JSON.stringify({ filePath: "src/checkout.ts" })
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            })}`,
+            `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`,
+            "data: [DONE]"
+          ])
+        }
+        if (requestIndex === 3) {
+          // Turn 2 Round 2: edit src/checkout.ts introducing a TS2322 error
           return createMockSseResponse([
             `data: ${JSON.stringify({
               choices: [
@@ -489,8 +515,8 @@ describe("Psionic Code LSP tool & passive post-edit diagnostics (#14750)", () =>
             "data: [DONE]"
           ])
         }
-        if (requestIndex === 3) {
-          // Turn 2 Round 2: edit a trailing comment without changing the TS2322 diagnostic
+        if (requestIndex === 4) {
+          // Turn 2 Round 3: edit a trailing comment without changing the TS2322 diagnostic
           return createMockSseResponse([
             `data: ${JSON.stringify({
               choices: [

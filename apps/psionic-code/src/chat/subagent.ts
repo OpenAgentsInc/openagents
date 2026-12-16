@@ -340,6 +340,7 @@ export interface SubagentSessionFactoryInput {
   readonly initialHistory?: ReadonlyArray<ChatMessage> | undefined
   readonly transcript?: SessionTranscriptWriter | undefined
   readonly worktreeRoot?: string | undefined
+  readonly subagentType?: SubagentType | undefined
   readonly cwd: string
   readonly maxToolRounds: number
   readonly depth: number
@@ -1247,6 +1248,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         initialHistory,
         transcript: sidechain?.writer,
         worktreeRoot: worktreeHandle?.worktreePath,
+        subagentType,
         cwd: effectiveCwd,
         maxToolRounds: maxTurns,
         depth: deps.getDepth() + 1

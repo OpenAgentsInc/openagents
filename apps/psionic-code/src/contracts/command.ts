@@ -198,8 +198,8 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "rewind",
     kind: "local-tui",
-    description: "Rewind workspace files from a saved git checkpoint",
-    argumentHint: "[id]",
+    description: "Rewind workspace files and conversation (--code-only|--conversation-only|--both)",
+    argumentHint: "[n|id] [--code-only|--conversation-only|--both]",
     aliases: ["undo"]
   },
   {

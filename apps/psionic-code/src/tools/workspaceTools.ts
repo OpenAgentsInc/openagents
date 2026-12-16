@@ -6,9 +6,15 @@
  * ordered through Layer 1 `assembleToolPool()`.
  */
 import {
+  FileStateCache,
+  type FileStateCacheOptions,
+  type FileStateEntry
+} from "@openagentsinc/agent/tools/fileStateCache.ts"
+import {
   createWorkspaceTools,
   isReadOnlyShellCommand,
   resolveHostShellSandboxStatus,
+  resolveToolPath,
   resolveWorkspacePath,
   toWireToolDefinitions,
   validateToolParameters,
@@ -29,12 +35,19 @@ import {
 import { assembleToolPool } from "../contracts/tool.ts"
 
 export {
+<<<<<<< HEAD
   isReadOnlyShellCommand,
   resolveHostShellSandboxStatus,
+=======
+  FileStateCache,
+  resolveToolPath,
+>>>>>>> 6e50f86334 (feat(psionic-code): add LRU FileStateCache, read-before-edit guards, and coherent /rewind rollback)
   resolveWorkspacePath,
   toWireToolDefinitions,
   validateToolParameters,
   type CreateWorkspaceToolsOptions,
+  type FileStateCacheOptions,
+  type FileStateEntry,
   type HostShellSandboxAuditReceipt,
   type HostShellSandboxStatus,
   type ToolWireDefinition,

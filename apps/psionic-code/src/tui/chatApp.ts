@@ -2079,21 +2079,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       return
     }
+    if (action.kind === "rewind") {
+      appendNotice(action.text, action.ok ? theme.feedback.success : theme.feedback.warning)
+      updateChrome()
+      return
+    }
     if (action.kind === "checkpoint-undo") {
-      const list = await listGitCheckpoints(process.cwd())
+      const targetCwd = session.getCwd()
+      const list = await listGitCheckpoints(targetCwd)
       const targetId = action.checkpointId ?? list[0]?.checkpointId
       if (!targetId) {
-        appendNotice("No git checkpoints available to undo to.", theme.feedback.warning)
+        appendNotice(
+          "No turn snapshots or git checkpoints available to rewind.",
+          theme.feedback.warning
+        )
         return
       }
-      const restored = await restoreGitCheckpoint({ cwd: process.cwd(), checkpointId: targetId })
+      const restored = await restoreGitCheckpoint({ cwd: targetCwd, checkpointId: targetId })
       if (restored.ok) {
+        session.getFileStateCache().clear()
         appendNotice(
-          `Restored workspace to checkpoint '${restored.checkpointId}'.`,
+          `Restored workspace to git checkpoint '${restored.checkpointId}'.`,
           theme.feedback.success
         )
+        updateChrome()
       } else {
-        appendNotice(`Undo failed: ${restored.error ?? "unknown error"}`, theme.feedback.error)
+        appendNotice(`Rewind failed: ${restored.error ?? "unknown error"}`, theme.feedback.error)
       }
       return
     }

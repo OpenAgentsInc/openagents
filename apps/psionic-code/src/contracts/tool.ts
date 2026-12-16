@@ -7,6 +7,7 @@
  */
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import type { FileStateCache } from "@openagentsinc/agent/tools/fileStateCache.ts"
 import type { WorkspaceToolSandboxOptions } from "@openagentsinc/agent/tools/workspaceTools.ts"
 import type { AgentId, SessionId } from "./ids.ts"
 
@@ -31,6 +32,7 @@ export interface ToolExecutionContext {
   readonly endpointBaseUrl?: string | undefined
   readonly signal?: AbortSignal | undefined
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
+  readonly fileStateCache?: FileStateCache | undefined
 }
 
 export interface ToolContract<

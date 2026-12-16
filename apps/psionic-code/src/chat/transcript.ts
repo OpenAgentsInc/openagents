@@ -86,6 +86,15 @@ export interface SessionTranscriptWriter {
     readonly afterTokens: number
     readonly summary: string
   }) => void
+  readonly recordRewind?: (entry: {
+    readonly targetTurn: number
+    readonly targetUuid: string | null
+    readonly mode: "both" | "code-only" | "conversation-only"
+    readonly rewoundTurns: number
+    readonly restoredFiles: number
+    readonly removedFiles: number
+  }) => void
+  readonly getLastUuid?: () => string | null
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
@@ -210,6 +219,16 @@ type TranscriptRecord =
       readonly beforeTokens: number
       readonly afterTokens: number
       readonly summary: string
+    })
+  | (DagFields & {
+      readonly type: "rewind"
+      readonly ts: string
+      readonly targetTurn: number
+      readonly targetUuid: string | null
+      readonly mode: "both" | "code-only" | "conversation-only"
+      readonly rewoundTurns: number
+      readonly restoredFiles: number
+      readonly removedFiles: number
     })
   | (DagFields & {
       readonly type: "turn_error"
@@ -423,6 +442,24 @@ function makeTranscriptWriter(
         },
         { materialize: true, syncFlush: true }
       )
+    },
+    recordRewind(entry) {
+      const uuid = randomUUID()
+      const parentUuid = entry.targetUuid ?? lastUuid
+      lastUuid = uuid
+      enqueueRecord(
+        {
+          type: "rewind",
+          uuid,
+          parentUuid,
+          ts: new Date().toISOString(),
+          ...entry
+        },
+        { materialize: true, syncFlush: true }
+      )
+    },
+    getLastUuid() {
+      return lastUuid
     },
     recordError(turn, message, turnId) {
       if (!materialized) return
@@ -738,6 +775,18 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       summary: Schema.String
     }),
     Schema.Struct({
+      type: Schema.Literal("rewind"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      targetTurn: Schema.Number,
+      targetUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      mode: Schema.Literals(["both", "code-only", "conversation-only"]),
+      rewoundTurns: Schema.optionalKey(Schema.Number),
+      restoredFiles: Schema.optionalKey(Schema.Number),
+      removedFiles: Schema.optionalKey(Schema.Number)
+    }),
+    Schema.Struct({
       type: Schema.Literal("turn_error"),
       uuid: Schema.optionalKey(Schema.String),
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -791,6 +840,12 @@ const SummaryLineSchema = Schema.fromJsonString(
       type: Schema.Literal("compaction"),
       uuid: Schema.optionalKey(Schema.String),
       ts: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("rewind"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      targetTurn: Schema.optionalKey(Schema.Number)
     }),
     Schema.Struct({
       type: Schema.Literal("turn_error"),
@@ -1101,6 +1156,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   let lastUuid: string | undefined
 
   const history: Array<ChatMessage> = []
+  const historyEndByTurn = new Map<number, number>([[0, 0]])
   const turnMap = new Map<
     number,
     {
@@ -1162,6 +1218,9 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     if (rec.type === "user_prompt") {
       flushPendingToolRound()
       activeAssistantToolCallIds.clear()
+      if (rec.turn > 1 && !historyEndByTurn.has(rec.turn - 1)) {
+        historyEndByTurn.set(rec.turn - 1, history.length)
+      }
       if (firstPrompt.length === 0) {
         firstPrompt = normalizePromptPreview(rec.prompt)
       }
@@ -1305,8 +1364,46 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
           bucket.reasoning = reasoning.length > 0 ? reasoning : bucket.reasoning
           bucket.reply = rec.text
           bucket.metrics = rec.metrics
+          historyEndByTurn.set(rec.turn, history.length)
         } else if (reasoning.length > 0 && bucket.reasoning.length === 0) {
           bucket.reasoning = reasoning
+        }
+      }
+      continue
+    }
+
+    if (rec.type === "rewind") {
+      flushPendingToolRound()
+      activeAssistantToolCallIds.clear()
+      if (rec.mode !== "code-only") {
+        let cutLen = 0
+        if (rec.targetTurn > 0) {
+          const exact = historyEndByTurn.get(rec.targetTurn)
+          if (exact !== undefined) {
+            cutLen = exact
+          } else {
+            let bestTurn = 0
+            for (const [turnKey, endLen] of historyEndByTurn) {
+              if (turnKey <= rec.targetTurn && turnKey >= bestTurn) {
+                bestTurn = turnKey
+                cutLen = endLen
+              }
+            }
+          }
+        }
+        history.length = Math.min(history.length, cutLen)
+        for (const turnKey of [...turnMap.keys()]) {
+          if (turnKey > rec.targetTurn) {
+            turnMap.delete(turnKey)
+          }
+        }
+        for (const turnKey of [...historyEndByTurn.keys()]) {
+          if (turnKey > rec.targetTurn) {
+            historyEndByTurn.delete(turnKey)
+          }
+        }
+        if (turnMap.size === 0) {
+          firstPrompt = ""
         }
       }
       continue

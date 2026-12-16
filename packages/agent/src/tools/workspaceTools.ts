@@ -31,6 +31,7 @@ import {
 } from "../sandbox/hostShellSandbox.ts"
 import { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
 import { resolveOpenAgentsSessionsRoot } from "../sessionArtifacts.ts"
+import { computeFileContentHash, type FileStateCache } from "./fileStateCache.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -181,6 +182,8 @@ export interface WorkspaceToolContext {
   readonly signal?: AbortSignal | undefined
   /** Optional host shell sandbox & output watchdog settings. */
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
+  /** Optional session FileStateCache for read-before-edit, staleness checks, and unchanged-read dedup. */
+  readonly fileStateCache?: FileStateCache | undefined
 }
 
 export interface WorkspaceToolOutput {
@@ -1002,14 +1005,53 @@ const readTool = makeWorkspaceTool({
         }
       }
     }
-    const allLines = rawBuf.toString("utf8").split(/\r?\n/)
     const start = Math.max(1, Math.floor(input.offset ?? 1))
     const count = Math.max(1, Math.min(MAX_READ_LINES, Math.floor(input.limit ?? MAX_READ_LINES)))
+    const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
+
+    if (ctx.fileStateCache) {
+      const contentHash = computeFileContentHash(rawBuf)
+      if (ctx.fileStateCache.isUnchangedRead(resolved, start, count, stat, contentHash)) {
+        const prev = ctx.fileStateCache.peek(resolved)
+        ctx.fileStateCache.touch(resolved, Date.now())
+        const totalLines = prev?.lineCount ?? rawBuf.toString("utf8").split(/\r?\n/).length
+        const endLine = Math.min(totalLines, start + count - 1)
+        return {
+          content: `[File unchanged since last read: ${displayPath} (${totalLines} lines, ${formatByteSize(stat.size)}, lines ${start}-${endLine}). Refer to earlier read output.]`,
+          preview: "unchanged (cached)",
+          ok: true
+        }
+      }
+
+      const allLines = rawBuf.toString("utf8").split(/\r?\n/)
+      const end = Math.min(allLines.length, start + count - 1)
+      const slice = allLines.slice(start - 1, end)
+      const numbered = slice.map((line, idx) => `${String(start + idx).padStart(4, " ")} | ${line}`)
+      const body = truncateOutput(numbered.join("\n"), MAX_READ_BYTES)
+      ctx.fileStateCache.recordRead({
+        path: resolved,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        offset: start,
+        limit: count,
+        isPartialView: start > 1 || end < allLines.length,
+        contentHash,
+        byteLength: rawBuf.byteLength,
+        readAtMs: Date.now(),
+        lineCount: allLines.length
+      })
+      return {
+        content: `File: ${displayPath} (lines ${start}-${end} of ${allLines.length})\n${body}`,
+        preview: `${slice.length} lines`,
+        ok: true
+      }
+    }
+
+    const allLines = rawBuf.toString("utf8").split(/\r?\n/)
     const end = Math.min(allLines.length, start + count - 1)
     const slice = allLines.slice(start - 1, end)
     const numbered = slice.map((line, idx) => `${String(start + idx).padStart(4, " ")} | ${line}`)
     const body = truncateOutput(numbered.join("\n"), MAX_READ_BYTES)
-    const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
     return {
       content: `File: ${displayPath} (lines ${start}-${end} of ${allLines.length})\n${body}`,
       preview: `${slice.length} lines`,
@@ -1355,17 +1397,56 @@ const writeTool = makeWorkspaceTool({
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
     const resolved = resolveToolPath(ctx.cwd, rawPath, isWorkspaceConfined(ctx))
+    if (ctx.fileStateCache && fs.existsSync(resolved)) {
+      const existingStat = fs.statSync(resolved)
+      if (!existingStat.isFile()) {
+        return {
+          content: `Error: '${rawPath}' is not a regular file.`,
+          preview: "not a file",
+          ok: false
+        }
+      }
+      const freshness = ctx.fileStateCache.checkFreshness(resolved, existingStat)
+      if (freshness.status === "unread") {
+        return {
+          content: `Error: File must be read before editing; call read first on '${rawPath}' before overwriting an existing file.`,
+          preview: "read required before write",
+          ok: false
+        }
+      }
+      if (freshness.status === "stale") {
+        return {
+          content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).`,
+          preview: "file modified on disk",
+          ok: false
+        }
+      }
+    }
     fs.mkdirSync(path.dirname(resolved), { recursive: true })
     const tmpPath = `${resolved}.${process.pid}.tmp`
     fs.writeFileSync(tmpPath, input.content, "utf8")
     fs.renameSync(tmpPath, resolved)
 
     const lineCount = input.content.length === 0 ? 0 : input.content.split(/\r?\n/).length
+    const postBuf = Buffer.from(input.content, "utf8")
+    if (ctx.fileStateCache) {
+      const postStat = fs.statSync(resolved)
+      ctx.fileStateCache.recordWrite({
+        path: resolved,
+        mtimeMs: postStat.mtimeMs,
+        size: postStat.size,
+        contentHash: computeFileContentHash(postBuf),
+        byteLength: postBuf.byteLength,
+        readAtMs: Date.now(),
+        lastOp: "write",
+        lineCount
+      })
+    }
     const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
     const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
     const message = integrityWarning
-      ? `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(Buffer.byteLength(input.content, "utf8"))}).\n${integrityWarning}`
-      : `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(Buffer.byteLength(input.content, "utf8"))}).`
+      ? `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(postBuf.byteLength)}).\n${integrityWarning}`
+      : `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(postBuf.byteLength)}).`
     return {
       content: message,
       preview: integrityWarning ? `${lineCount} lines · syntax warning` : `${lineCount} lines`,
@@ -1415,7 +1496,25 @@ const editTool = makeWorkspaceTool({
         ok: false
       }
     }
-    const original = fs.readFileSync(resolved, "utf8")
+    const rawBuf = fs.readFileSync(resolved)
+    if (ctx.fileStateCache) {
+      const freshness = ctx.fileStateCache.checkFreshness(resolved, stat, rawBuf)
+      if (freshness.status === "unread") {
+        return {
+          content: `Error: File must be read before editing; call read first on '${rawPath}'.`,
+          preview: "read required before edit",
+          ok: false
+        }
+      }
+      if (freshness.status === "stale") {
+        return {
+          content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).`,
+          preview: "file modified on disk",
+          ok: false
+        }
+      }
+    }
+    const original = rawBuf.toString("utf8")
     const occurrences = original.split(input.oldString).length - 1
     if (occurrences === 0) {
       return {
@@ -1439,6 +1538,22 @@ const editTool = makeWorkspaceTool({
     const tmpPath = `${resolved}.${process.pid}.tmp`
     fs.writeFileSync(tmpPath, updated, "utf8")
     fs.renameSync(tmpPath, resolved)
+
+    if (ctx.fileStateCache) {
+      const postStat = fs.statSync(resolved)
+      const postBuf = Buffer.from(updated, "utf8")
+      const lineCount = updated.length === 0 ? 0 : updated.split(/\r?\n/).length
+      ctx.fileStateCache.recordWrite({
+        path: resolved,
+        mtimeMs: postStat.mtimeMs,
+        size: postStat.size,
+        contentHash: computeFileContentHash(postBuf),
+        byteLength: postBuf.byteLength,
+        readAtMs: Date.now(),
+        lastOp: "edit",
+        lineCount
+      })
+    }
 
     const rel = path.relative(fs.realpathSync(ctx.cwd), resolved)
     const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)

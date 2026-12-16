@@ -1370,8 +1370,23 @@ export {
 } from "./tools/githubTools.ts"
 
 export {
+  computeFileContentHash,
+  DEFAULT_FILE_STATE_MAX_BYTES,
+  DEFAULT_FILE_STATE_MAX_ENTRIES,
+  FileStateCache,
+  normalizeFileStatePath,
+  type FileStateCacheOptions,
+  type FileStateEntry,
+  type FileStateFreshnessResult,
+  type FileStateLastOp,
+  type RecordReadInput,
+  type RecordWriteInput
+} from "./tools/fileStateCache.ts"
+
+export {
   createWorkspaceTools,
   resolveHostShellSandboxStatus,
+  resolveToolPath,
   resolveWorkspacePath,
   toWireToolDefinitions,
   type CreateWorkspaceToolsOptions,

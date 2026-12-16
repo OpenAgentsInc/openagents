@@ -81,6 +81,14 @@ import {
 } from "./rsiMode.ts"
 import { resolveSubagentEndpoint } from "./subagent.ts"
 import type { SessionTranscriptWriter } from "./transcript.ts"
+import {
+  REWIND_USAGE,
+  parseRewindArgs,
+  type RewindMode,
+  type RewindSelector,
+  type TurnRewindResult,
+  type TurnSnapshotStore
+} from "./turnSnapshots.ts"
 
 export type SlashActionResult =
   | {
@@ -126,7 +134,21 @@ export type SlashActionResult =
     }
   | { readonly kind: "checkpoint-save"; readonly label?: string | undefined }
   | { readonly kind: "checkpoint-list" }
-  | { readonly kind: "checkpoint-undo"; readonly checkpointId?: string | undefined }
+  | {
+      readonly kind: "checkpoint-undo"
+      readonly checkpointId?: string | undefined
+      readonly mode?: RewindMode | undefined
+    }
+  | {
+      readonly kind: "rewind"
+      readonly mode: RewindMode
+      readonly ok: boolean
+      readonly text: string
+      readonly targetTurn?: number | undefined
+      readonly rewoundTurns?: number | undefined
+      readonly restoredFiles?: ReadonlyArray<string> | undefined
+      readonly removedFiles?: ReadonlyArray<string> | undefined
+    }
   | {
       readonly kind: "permission-changed"
       readonly mode: AgentPermissionMode
@@ -212,6 +234,11 @@ export interface CommandSessionAdapter {
   readonly formatModelList: () => string
   readonly formatSavedSessionsList: () => string
   readonly searchTranscript: (query: string) => string
+  readonly getTurnSnapshots: () => TurnSnapshotStore
+  readonly rewind: (options?: {
+    readonly selector?: RewindSelector | undefined
+    readonly mode?: RewindMode | undefined
+  }) => TurnRewindResult
   readonly clear: () => void
   readonly disposeLsp: () => void
 }
@@ -1133,9 +1160,42 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
 
   checkpoints: () => ({ kind: "checkpoint-list" }),
 
-  rewind: (args) => {
-    const id = args.trim()
-    return { kind: "checkpoint-undo", checkpointId: id.length > 0 ? id : undefined }
+  rewind: (args, _raw, ctx) => {
+    const cmd = parseRewindArgs(args)
+    if (cmd.kind === "help") {
+      return { kind: "output", text: REWIND_USAGE }
+    }
+    if (cmd.kind === "error") {
+      return { kind: "output", text: cmd.message }
+    }
+    if (cmd.kind === "list") {
+      return { kind: "output", text: ctx.getTurnSnapshots().formatTurnList(ctx.cwd) }
+    }
+    if (cmd.kind === "checkpoint") {
+      return {
+        kind: "checkpoint-undo",
+        checkpointId: cmd.checkpointId,
+        mode: cmd.mode
+      }
+    }
+    if (
+      ctx.getTurnSnapshots().count() === 0 &&
+      !cmd.explicitTarget &&
+      cmd.mode !== "conversation-only"
+    ) {
+      return { kind: "checkpoint-undo", checkpointId: undefined, mode: cmd.mode }
+    }
+    const res = ctx.rewind({ selector: cmd.selector, mode: cmd.mode })
+    return {
+      kind: "rewind",
+      mode: res.mode,
+      ok: res.ok,
+      text: res.message,
+      targetTurn: res.targetTurn,
+      rewoundTurns: res.rewoundTurns,
+      restoredFiles: res.restoredFiles,
+      removedFiles: res.removedFiles
+    }
   },
 
   skills: (_args, _raw, ctx) => ({
