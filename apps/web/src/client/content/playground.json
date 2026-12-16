@@ -56,14 +56,40 @@
       "supportsReasoning": true
     },
     {
+      "id": "openagents/psionic-deepseek-v41-1214-confidential",
+      "name": "openagents/psionic-deepseek-v41-1214-confidential",
+      "source": "base",
+      "mode": "chat",
+      "provider": "Confidential Cloud",
+      "subtitle": "128K · PP=4 TEE",
+      "context": "128K",
+      "price": "$0.095 / $0.38",
+      "inputs": "Text",
+      "speed": "121 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "openagents/psionic-deepseek-v41-1214-maya-confidential",
+      "name": "openagents/psionic-deepseek-v41-1214-maya-confidential",
+      "source": "base",
+      "mode": "chat",
+      "provider": "Confidential Cloud",
+      "subtitle": "128K · Maya-S TEE",
+      "context": "128K",
+      "price": "$0.092 / $0.368",
+      "inputs": "Text",
+      "speed": "Maya-S TEE",
+      "supportsReasoning": true
+    },
+    {
       "id": "openagents/psionic-deepseek-v41-1214",
       "name": "openagents/psionic-deepseek-v41-1214",
       "source": "base",
       "mode": "chat",
-      "provider": "OpenAgents Cloud TPU",
-      "subtitle": "128K · DeepSeek V4.1 Flash 1214",
+      "provider": "Cloud TPU",
+      "subtitle": "128K · DSpark TPU",
       "context": "128K",
-      "price": "$0.40 / $1.60",
+      "price": "$0.09 / $0.36",
       "inputs": "Text",
       "speed": "DSpark TPU",
       "supportsReasoning": true

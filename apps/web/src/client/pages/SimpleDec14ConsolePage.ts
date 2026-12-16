@@ -240,6 +240,7 @@ const SimpleDec14ConsoleModel = Schema.Struct({
   checkoutBusy: Schema.Boolean,
   language: LanguageSchema,
   selectedModel: CloudModelIdSchema,
+  modelsAdvancedOpen: Schema.Boolean,
   telemetry: Schema.NullOr(LiveTelemetrySchema),
   chatMessages: Schema.Array(SimpleDec14ChatTurnSchema),
   chatDraft: Schema.String,
@@ -288,11 +289,26 @@ const SimpleDec14ConsoleMessage = UiSchema.TaggedEnum({
   SubmittedChat: {},
   ClickedStopChat: {},
   ClickedClearChat: {},
+  ToggledModelsAdvanced: { open: Schema.Boolean },
   ReceivedChatEvent: { runId: Schema.Number, event: ChatStreamEventSchema }
 })
 
 const resolveSimpleDec14UrlModel = (raw: string): typeof CloudModelIdSchema.Type | null => {
   const clean = raw.trim().toLowerCase()
+  if (
+    clean === "openagents/psionic-deepseek-v41-1214-confidential" ||
+    clean === "psionic-deepseek-v41-1214-confidential" ||
+    clean === "confidential/psionic-deepseek-v41-1214"
+  ) {
+    return "openagents/psionic-deepseek-v41-1214-confidential"
+  }
+  if (
+    clean === "openagents/psionic-deepseek-v41-1214-maya-confidential" ||
+    clean === "psionic-deepseek-v41-1214-maya-confidential" ||
+    clean === "confidential/psionic-deepseek-v41-1214-maya"
+  ) {
+    return "openagents/psionic-deepseek-v41-1214-maya-confidential"
+  }
   if (
     clean === "openagents/psionic-deepseek-v41-1214" ||
     clean === "psionic-deepseek-v41-1214" ||
@@ -476,6 +492,7 @@ export const SimpleDec14ConsolePage = Html.component({
     checkoutBusy: false,
     language: "curl" as const,
     selectedModel: "openagents/pq4a-confidential" as const,
+    modelsAdvancedOpen: false,
     telemetry: null,
     chatMessages: [],
     chatDraft: "",
@@ -666,6 +683,7 @@ export const SimpleDec14ConsolePage = Html.component({
 
     SelectedLanguage: ($, { language }) => $.evolve({ language }),
     SelectedModel: ($, { model }) => $.evolve({ selectedModel: model }),
+    ToggledModelsAdvanced: ($, { open }) => $.evolve({ modelsAdvancedOpen: open }),
 
     ToggledAddFunds: ($, { open }) => $.evolve({ addFundsOpen: open, error: null }),
     SelectedTopUpUsd: ($, { amount }) =>
@@ -893,6 +911,7 @@ export const SimpleDec14ConsolePage = Html.component({
       alreadyClaimed: showAlreadyClaimed,
       language: model.language,
       selectedModel: model.selectedModel,
+      modelsAdvancedOpen: model.modelsAdvancedOpen,
       addFundsOpen: model.addFundsOpen,
       selectedTopUpUsd: model.selectedTopUpUsd,
       customTopUpDraft: model.customTopUpDraft,
@@ -951,6 +970,7 @@ export const SimpleDec14ConsolePage = Html.component({
       onToggleAlreadyClaimed: () => SimpleDec14ConsoleMessage.Noop(),
       onSelectLanguage: (language) => SimpleDec14ConsoleMessage.SelectedLanguage({ language }),
       onSelectModel: (selected) => SimpleDec14ConsoleMessage.SelectedModel({ model: selected }),
+      onToggleModelsAdvanced: (open) => SimpleDec14ConsoleMessage.ToggledModelsAdvanced({ open }),
       onToggleAddFunds: (open) => SimpleDec14ConsoleMessage.ToggledAddFunds({ open }),
       onSelectTopUpUsd: (amount) => SimpleDec14ConsoleMessage.SelectedTopUpUsd({ amount }),
       onChangeCustomTopUp: (value) => SimpleDec14ConsoleMessage.ChangedCustomTopUp({ value }),

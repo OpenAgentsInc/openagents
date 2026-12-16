@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html"
+import { Advanced } from "./Advanced.ts"
 import { Alert } from "./Alert.ts"
 import { AuthProviderDivider } from "./AuthScreen.ts"
 import { Button, ButtonLink, CopyButton } from "./Button.ts"
@@ -41,6 +42,8 @@ export type SimpleDec14Language = (typeof simpleDec14Languages)[number]
 export const simpleDec14Models = [
   "openagents/pq4a-confidential",
   "openagents/pq4a",
+  "openagents/psionic-deepseek-v41-1214-confidential",
+  "openagents/psionic-deepseek-v41-1214-maya-confidential",
   "openagents/psionic-deepseek-v41-1214",
   "openagents/inkling-2-mini-64k"
 ] as const
@@ -57,10 +60,15 @@ interface CloudModelSpec {
   readonly rate?: string | undefined
 }
 
-const CLOUD_MODELS: ReadonlyArray<CloudModelSpec> = [
+const PRIMARY_CLOUD_MODELS: ReadonlyArray<CloudModelSpec> = [
   { id: "openagents/pq4a-confidential", rate: "$0.027/$0.162" },
+  { id: "openagents/psionic-deepseek-v41-1214-confidential", rate: "$0.095/$0.38" },
+  { id: "openagents/psionic-deepseek-v41-1214", rate: "$0.09/$0.36" }
+]
+
+const ADVANCED_CLOUD_MODELS: ReadonlyArray<CloudModelSpec> = [
   { id: "openagents/pq4a", rate: "$0.0216/$0.1296" },
-  { id: "openagents/psionic-deepseek-v41-1214", rate: "$0.40/$1.60" },
+  { id: "openagents/psionic-deepseek-v41-1214-maya-confidential", rate: "$0.092/$0.368" },
   { id: "openagents/inkling-2-mini-64k" }
 ]
 
@@ -159,6 +167,7 @@ export interface SimpleDec14LaunchMockupOptions<Msg> {
   readonly chatDraft?: string | undefined
   readonly chatStreaming?: boolean | undefined
   readonly chatError?: string | null | undefined
+  readonly modelsAdvancedOpen?: boolean | undefined
   readonly rootTestId?: string | undefined
   readonly keyPrefix?: string | undefined
   readonly onSelectStage: (stage: SimpleDec14Stage) => Msg
@@ -166,6 +175,7 @@ export interface SimpleDec14LaunchMockupOptions<Msg> {
   readonly onToggleAlreadyClaimed: (claimed: boolean) => Msg
   readonly onSelectLanguage: (lang: SimpleDec14Language) => Msg
   readonly onSelectModel: (model: SimpleDec14ModelId) => Msg
+  readonly onToggleModelsAdvanced?: ((open: boolean) => Msg) | undefined
   readonly onToggleAddFunds: (open: boolean) => Msg
   readonly onSelectTopUpUsd: (amount: SimpleDec14TopUpPreset) => Msg
   readonly onChangeCustomTopUp: (value: string) => Msg
@@ -922,6 +932,24 @@ export const SimpleDec14LaunchMockup = <Msg>(
       )
     )
 
+  const renderCloudModelRow = (model: CloudModelSpec) => {
+    const selected = options.selectedModel === model.id
+    return Row(h, {
+      key: model.id,
+      size: "nav",
+      selected,
+      ring: selected
+        ? { state: "semantic", tone: "ok", size: 10 }
+        : { state: "idle", size: 10 },
+      pair:
+        model.rate !== undefined
+          ? { primary: model.id, muted: `${model.rate}/1M`, separator: "·" }
+          : { primary: model.id },
+      onSelect: options.onSelectModel(model.id),
+      testId: `s14-model-${model.id.replace(/[^a-z0-9]+/g, "-")}`
+    })
+  }
+
   const modelsBlock = h.div
     .class("oa-s14-block")
     .attrs({ "data-testid": "s14-models-section" })
@@ -930,22 +958,18 @@ export const SimpleDec14LaunchMockup = <Msg>(
       RowList(h, {
         label: "Cloud models",
         testId: "s14-models-list",
-        children: CLOUD_MODELS.map((model) => {
-          const selected = options.selectedModel === model.id
-          return Row(h, {
-            key: model.id,
-            size: "nav",
-            selected,
-            ring: selected
-              ? { state: "semantic", tone: "ok", size: 10 }
-              : { state: "idle", size: 10 },
-            pair:
-              model.rate !== undefined
-                ? { primary: model.id, muted: `${model.rate} /1M`, separator: "·" }
-                : { primary: model.id },
-            onSelect: options.onSelectModel(model.id),
-            testId: `s14-model-${model.id.replace(/[^a-z0-9]+/g, "-")}`
-          })
+        children: PRIMARY_CLOUD_MODELS.map(renderCloudModelRow)
+      }),
+      Advanced(h, {
+        key: `${keyPrefix}-models-more`,
+        label: "More",
+        open: options.modelsAdvancedOpen === true,
+        onOpenChange: (open) => options.onToggleModelsAdvanced?.(open),
+        testId: "s14-models-more",
+        children: RowList(h, {
+          label: "More models",
+          testId: "s14-models-more-list",
+          children: ADVANCED_CLOUD_MODELS.map(renderCloudModelRow)
         })
       })
     )

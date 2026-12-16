@@ -1,5 +1,5 @@
 {
-  "routeCount": 704,
+  "routeCount": 705,
   "tags": [
     {
       "name": "Action Bus",
@@ -43,7 +43,7 @@
     },
     {
       "name": "Platform",
-      "count": 191
+      "count": 192
     },
     {
       "name": "Platform v1",
@@ -1618,6 +1618,14 @@
       "tag": "Platform",
       "summary": "GET /api/openapi.json",
       "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/playground/opencode/chat/completions",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Stateless Playground streaming proxy forwarding the caller's own x-opencode-api-key to https://opencode.ai/inference/openai/v1/chat/completions (zero server key storage or OpenAgents credit usage)",
+      "source": "apps/web/src/server/routes/inferenceRoutes.ts"
     },
     {
       "method": "POST",
