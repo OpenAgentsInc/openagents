@@ -1,19 +1,33 @@
 /**
  * Layer 8 — Headless streaming print mode (`psionic-code -p "..." [--output-format=text|json|stream-json]`)
- * with piped stdin support, strict NDJSON wire hygiene (`ndjsonSafeStringify` + `installStdoutGuard`),
- * versioned Effect `Schema` NDJSON events, `--json-schema` validation & bounded repair retries,
- * general `--max-turns` / `--max-budget-usd` caps, and autonomous `/goal` & `/persistent` loops.
+ * with piped stdin & non-TTY auto-print support, bidirectional `--input-format=stream-json`
+ * multi-turn & `control_request`/`control_response` protocol, strict NDJSON wire hygiene
+ * (`ndjsonSafeStringify` + `installStdoutGuard`), versioned Effect `Schema` NDJSON events
+ * (including `hook_*`, `compact_boundary`, `task_*`, `api_retry`, `rate_limit`),
+ * headless `-p "/..."` slash command & skill dispatch, `--json-schema` validation & bounded
+ * repair retries, general `--max-turns` / `--max-budget-usd` caps, and autonomous `/goal` & `/rsi` loops.
  *
  * Runs cleanly under both Node 24+ and Bun 1.4+ without importing `@opentui/core`.
  */
+import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { StringDecoder } from "node:string_decoder"
 import util from "node:util"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
-import type { AgentPermissionMode } from "../chat/permissions.ts"
+import type { CompactionResult } from "../chat/compaction.ts"
+import type { SlashActionResult } from "../chat/commandRegistry.ts"
+import type { DecisionGateSettings } from "../chat/decisionGate.ts"
+import {
+  parseAgentPermissionMode,
+  type AgentPermissionMode,
+  type ToolApprovalDecision,
+  type ToolApprovalRequest
+} from "../chat/permissions.ts"
 import {
   DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
@@ -21,16 +35,32 @@ import {
   readStoredPreferences,
   type DecoderHarnessProfile
 } from "../chat/preferences.ts"
-import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat/provider.ts"
-import type { DecisionGateSettings } from "../chat/decisionGate.ts"
+import {
+  ChatTurnEvent,
+  computeRetryDelayMs,
+  isRetryableHttpStatus,
+  isRetryableNetworkError,
+  parseRetryAfterMs,
+  resolveChatSelection,
+  type ExecutionMode
+} from "../chat/provider.ts"
 import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
+import { loadSavedSession } from "../chat/transcript.ts"
+import type { RewindMode, RewindSelector } from "../chat/turnSnapshots.ts"
+import {
+  matchesHookSpec,
+  type HookDefinition,
+  type HookEventPayload,
+  type HookExecutionResult
+} from "../hooks/schema.ts"
 import { McpManager } from "../mcp/client.ts"
 import {
   SIGNAL_EXIT_CODES,
   ShutdownCoordinator,
   type ShutdownSignal
 } from "../runtime/shutdown.ts"
+import type { TaskState } from "../runtime/taskRuntime.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
 import { WORKFLOW_TOOL_NAME } from "../tools/workflowTool.ts"
@@ -40,6 +70,19 @@ export const HEADLESS_SCHEMA_VERSION = "psionic.headless.v1" as const
 
 export const HeadlessOutputFormatSchema = Schema.Literals(["text", "json", "stream-json"])
 export type HeadlessOutputFormat = typeof HeadlessOutputFormatSchema.Type
+
+export const HeadlessInputFormatSchema = Schema.Literals(["text", "stream-json"])
+export type HeadlessInputFormat = typeof HeadlessInputFormatSchema.Type
+
+export const HeadlessControlSubtypeSchema = Schema.Literals([
+  "interrupt",
+  "can_use_tool",
+  "set_model",
+  "set_permission_mode",
+  "mcp_status",
+  "rewind_files"
+])
+export type HeadlessControlSubtype = typeof HeadlessControlSubtypeSchema.Type
 
 export const HeadlessUsageSchema = Schema.Struct({
   inputTokens: Schema.Number,
@@ -84,6 +127,9 @@ export const HeadlessNdjsonEvent = Schema.Union([
     reasoningEffort: Schema.String,
     policyManifestDigest: Schema.String,
     workspaceTrusted: Schema.Boolean,
+    inputFormat: Schema.optionalKey(HeadlessInputFormatSchema),
+    includePartialMessages: Schema.optionalKey(Schema.Boolean),
+    includeHookEvents: Schema.optionalKey(Schema.Boolean),
     mcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
     mcpToolCount: Schema.optionalKey(Schema.Number)
   }),
@@ -253,6 +299,135 @@ export const HeadlessNdjsonEvent = Schema.Union([
   }),
   Schema.Struct({
     schemaVersion: SchemaVersionField,
+    type: Schema.Literal("hook_started"),
+    hookId: Schema.String,
+    hookName: Schema.String,
+    hookEvent: Schema.String,
+    backend: Schema.optionalKey(Schema.String),
+    matcher: Schema.optionalKey(Schema.String)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("hook_progress"),
+    hookId: Schema.String,
+    hookName: Schema.String,
+    hookEvent: Schema.String,
+    stdout: Schema.optionalKey(Schema.String),
+    stderr: Schema.optionalKey(Schema.String),
+    output: Schema.optionalKey(Schema.String)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("hook_response"),
+    hookId: Schema.String,
+    hookName: Schema.String,
+    hookEvent: Schema.String,
+    backend: Schema.optionalKey(Schema.String),
+    ok: Schema.Boolean,
+    outcome: Schema.Literals(["success", "error", "cancelled"]),
+    durationMs: Schema.Number,
+    exitCode: Schema.optionalKey(Schema.Number),
+    decision: Schema.optionalKey(Schema.String),
+    reason: Schema.optionalKey(Schema.String),
+    error: Schema.optionalKey(Schema.String)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("compact_boundary"),
+    trigger: Schema.Literals(["manual", "auto"]),
+    preTokens: Schema.Number,
+    postTokens: Schema.optionalKey(Schema.Number),
+    beforeMessages: Schema.optionalKey(Schema.Number),
+    afterMessages: Schema.optionalKey(Schema.Number),
+    summary: Schema.optionalKey(Schema.String)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("task_started"),
+    taskId: Schema.String,
+    kind: Schema.String,
+    label: Schema.String,
+    outputFile: Schema.optionalKey(Schema.String),
+    startedAt: Schema.Number
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("task_progress"),
+    taskId: Schema.String,
+    kind: Schema.String,
+    label: Schema.String,
+    status: Schema.String,
+    outputOffset: Schema.optionalKey(Schema.Number),
+    detail: Schema.optionalKey(Schema.String)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("task_notification"),
+    taskId: Schema.String,
+    kind: Schema.String,
+    status: Schema.Literals(["completed", "failed", "stopped"]),
+    label: Schema.String,
+    outputFile: Schema.optionalKey(Schema.String),
+    exitCode: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+    error: Schema.optionalKey(Schema.String),
+    tailPreview: Schema.optionalKey(Schema.String),
+    durationMs: Schema.optionalKey(Schema.Number)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("api_retry"),
+    attempt: Schema.Number,
+    maxRetries: Schema.Number,
+    delayMs: Schema.Number,
+    status: Schema.optionalKey(Schema.Number),
+    reason: Schema.String,
+    provider: Schema.optionalKey(Schema.String),
+    model: Schema.optionalKey(Schema.String)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("rate_limit"),
+    status: Schema.Literals(["allowed", "allowed_warning", "rejected"]),
+    retryAfterMs: Schema.optionalKey(Schema.Number),
+    resetsAt: Schema.optionalKey(Schema.Number),
+    message: Schema.optionalKey(Schema.String),
+    provider: Schema.optionalKey(Schema.String),
+    model: Schema.optionalKey(Schema.String)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("control_request"),
+    request_id: Schema.String,
+    request: Schema.Unknown
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("control_response"),
+    request_id: Schema.String,
+    response: Schema.Union([
+      Schema.Struct({
+        subtype: Schema.Literal("success"),
+        request_id: Schema.String,
+        response: Schema.optionalKey(Schema.Unknown)
+      }),
+      Schema.Struct({
+        subtype: Schema.Literal("error"),
+        request_id: Schema.String,
+        error: Schema.String
+      })
+    ])
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("slash_command"),
+    command: Schema.String,
+    args: Schema.String,
+    kind: Schema.String,
+    handled: Schema.Boolean,
+    text: Schema.optionalKey(Schema.String)
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
     type: Schema.Literal("policy_trace"),
     policyManifestDigest: Schema.String,
     componentSpans: Schema.Unknown
@@ -403,9 +578,10 @@ export function installStdoutGuard(options: StdoutGuardOptions = {}): StdoutGuar
   return { writeProtocol, restore }
 }
 
-// --- Piped Stdin Support ---
+// --- Piped Stdin & Non-TTY Auto-Print Support ---
 
 export const DEFAULT_STDIN_READINESS_TIMEOUT_MS = 200
+export const DEFAULT_AUTO_PRINT_STDIN_PEEK_TIMEOUT_MS = 3_000
 export const DEFAULT_MAX_STDIN_BYTES = 4 * 1024 * 1024
 
 export interface ReadPipedStdinOptions {
@@ -413,6 +589,9 @@ export interface ReadPipedStdinOptions {
   readonly isTTY?: boolean | undefined
   readonly readinessTimeoutMs?: number | undefined
   readonly maxBytes?: number | undefined
+  readonly slowPipeNoticeMs?: number | undefined
+  readonly onSlowPipeNotice?: (() => void) | undefined
+  readonly onTimeout?: (() => void) | undefined
 }
 
 /**
@@ -439,6 +618,13 @@ export async function readPipedStdin(
     options.readinessTimeoutMs ?? DEFAULT_STDIN_READINESS_TIMEOUT_MS
   )
   const maxBytes = Math.max(1, options.maxBytes ?? DEFAULT_MAX_STDIN_BYTES)
+  const slowPipeNoticeMs =
+    options.onSlowPipeNotice !== undefined &&
+    options.slowPipeNoticeMs !== undefined &&
+    options.slowPipeNoticeMs > 0 &&
+    options.slowPipeNoticeMs < readinessTimeoutMs
+      ? options.slowPipeNoticeMs
+      : undefined
 
   return new Promise<string | undefined>((resolve) => {
     const chunks: Array<Buffer> = []
@@ -446,11 +632,16 @@ export async function readPipedStdin(
     let receivedData = false
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let slowTimer: ReturnType<typeof setTimeout> | undefined
 
     const cleanup = (): void => {
       if (timer !== undefined) {
         clearTimeout(timer)
         timer = undefined
+      }
+      if (slowTimer !== undefined) {
+        clearTimeout(slowTimer)
+        slowTimer = undefined
       }
       stream.removeListener("data", onData)
       stream.removeListener("end", onEnd)
@@ -473,6 +664,10 @@ export async function readPipedStdin(
         if (timer !== undefined) {
           clearTimeout(timer)
           timer = undefined
+        }
+        if (slowTimer !== undefined) {
+          clearTimeout(slowTimer)
+          slowTimer = undefined
         }
       }
       const remaining = maxBytes - totalBytes
@@ -503,9 +698,19 @@ export async function readPipedStdin(
       finish(Buffer.concat(chunks).toString("utf8"))
     }
 
+    if (slowPipeNoticeMs !== undefined) {
+      slowTimer = setTimeout(() => {
+        if (!receivedData && !settled) {
+          options.onSlowPipeNotice?.()
+        }
+      }, slowPipeNoticeMs)
+      slowTimer.unref?.()
+    }
+
     timer = setTimeout(() => {
       if (!receivedData) {
         ;(stream as Partial<NodeJS.ReadStream>).pause?.()
+        options.onTimeout?.()
         finish(undefined)
       }
     }, readinessTimeoutMs)
@@ -529,6 +734,155 @@ export function combinePromptWithStdin(
   if (trimmedPositional.length === 0) return trimmedStdin
   if (trimmedStdin.length === 0) return trimmedPositional
   return `${trimmedPositional}\n\n<stdin>\n${stdinText!.trimEnd()}\n</stdin>`
+}
+
+export type AutoPrintReason =
+  | "explicit-print"
+  | "stream-json-input"
+  | "non-tty-stdout"
+  | "piped-stdin"
+  | "interactive-tty"
+
+export interface AutoPrintStdinOptions {
+  readonly stdin?: NodeJS.ReadableStream | undefined
+  readonly stdout?: Pick<NodeJS.WriteStream, "isTTY"> | undefined
+  readonly stdinIsTTY?: boolean | undefined
+  readonly stdoutIsTTY?: boolean | undefined
+  readonly hasPositionalPrompt?: boolean | undefined
+  readonly explicitPrintFlag?: boolean | undefined
+  readonly inputFormat?: HeadlessInputFormat | undefined
+  /** Bounded peek timeout waiting for the first byte from piped stdin (default: `3000`ms). */
+  readonly peekTimeoutMs?: number | undefined
+  /** Optional delay in ms before printing a slow-pipe notice to stderr (default: `1000`ms). */
+  readonly slowPipeNoticeMs?: number | undefined
+  readonly maxBytes?: number | undefined
+  readonly writeStderr?: ((chunk: string) => void) | undefined
+}
+
+export interface AutoPrintDetectionResult {
+  readonly shouldAutoPrint: boolean
+  readonly reason: AutoPrintReason
+  readonly stdinText?: string | undefined
+  readonly timedOut: boolean
+}
+
+/**
+ * Synchronous predicate determining whether CLI invocation should auto-enter non-interactive
+ * print mode before peeking stdin (e.g., `-p`, `--input-format=stream-json`, or `!stdout.isTTY`).
+ */
+export function shouldAutoEnterPrintMode(options: {
+  readonly stdinIsTTY?: boolean | undefined
+  readonly stdoutIsTTY?: boolean | undefined
+  readonly explicitPrintFlag?: boolean | undefined
+  readonly inputFormat?: HeadlessInputFormat | undefined
+}): { readonly shouldAutoPrint: boolean; readonly reason: AutoPrintReason } {
+  if (options.explicitPrintFlag) {
+    return { shouldAutoPrint: true, reason: "explicit-print" }
+  }
+  if (options.inputFormat === "stream-json") {
+    return { shouldAutoPrint: true, reason: "stream-json-input" }
+  }
+  const stdoutIsTTY = options.stdoutIsTTY ?? process.stdout.isTTY === true
+  if (!stdoutIsTTY) {
+    return { shouldAutoPrint: true, reason: "non-tty-stdout" }
+  }
+  const stdinIsTTY = options.stdinIsTTY ?? process.stdin.isTTY === true
+  if (!stdinIsTTY) {
+    return { shouldAutoPrint: true, reason: "piped-stdin" }
+  }
+  return { shouldAutoPrint: false, reason: "interactive-tty" }
+}
+
+/**
+ * Non-TTY piped stdin auto-print helper for CLI entry (`cli.ts` Wave `2A`):
+ * - When `inputFormat === "stream-json"`, returns `{ shouldAutoPrint: true, reason: "stream-json-input" }`
+ *   immediately WITHOUT draining stdin so `StreamJsonInputReader` retains the full NDJSON stream.
+ * - When `stdin` is piped (non-TTY), peeks stdin with a `3000ms` default readiness timeout (emitting
+ *   a brief stderr hint on slow pipes) and returns the buffered `stdinText` when bytes arrive.
+ * - Auto-enters print mode when `-p` is explicit, `!stdout.isTTY`, or piped stdin delivered text.
+ */
+export async function detectNonTtyAutoPrint(
+  options: AutoPrintStdinOptions = {}
+): Promise<AutoPrintDetectionResult> {
+  const stdinStream = options.stdin ?? process.stdin
+  const stdinIsTTY =
+    options.stdinIsTTY !== undefined
+      ? options.stdinIsTTY
+      : (stdinStream as Partial<NodeJS.ReadStream>).isTTY === true
+  const stdoutIsTTY =
+    options.stdoutIsTTY !== undefined
+      ? options.stdoutIsTTY
+      : (options.stdout ?? process.stdout).isTTY === true
+
+  if (options.inputFormat === "stream-json") {
+    return {
+      shouldAutoPrint: true,
+      reason: "stream-json-input",
+      timedOut: false
+    }
+  }
+
+  const peekTimeoutMs = Math.max(
+    1,
+    options.peekTimeoutMs ?? DEFAULT_AUTO_PRINT_STDIN_PEEK_TIMEOUT_MS
+  )
+  const slowPipeNoticeMs =
+    options.slowPipeNoticeMs !== undefined
+      ? options.slowPipeNoticeMs
+      : Math.min(1_000, Math.floor(peekTimeoutMs / 2))
+
+  let timedOut = false
+  let stdinText: string | undefined
+  if (!stdinIsTTY) {
+    stdinText = await readPipedStdin({
+      stream: stdinStream,
+      isTTY: false,
+      readinessTimeoutMs: peekTimeoutMs,
+      maxBytes: options.maxBytes,
+      slowPipeNoticeMs: options.writeStderr ? slowPipeNoticeMs : undefined,
+      onSlowPipeNotice: options.writeStderr
+        ? () => {
+            options.writeStderr?.(
+              `[psionic-code] Waiting for piped stdin (timeout ${peekTimeoutMs}ms)...\n`
+            )
+          }
+        : undefined,
+      onTimeout: () => {
+        timedOut = true
+      }
+    })
+  }
+
+  if (options.explicitPrintFlag) {
+    return {
+      shouldAutoPrint: true,
+      reason: "explicit-print",
+      ...(stdinText !== undefined ? { stdinText } : {}),
+      timedOut
+    }
+  }
+  if (!stdoutIsTTY) {
+    return {
+      shouldAutoPrint: true,
+      reason: "non-tty-stdout",
+      ...(stdinText !== undefined ? { stdinText } : {}),
+      timedOut
+    }
+  }
+  if (stdinText !== undefined && stdinText.trim().length > 0) {
+    return {
+      shouldAutoPrint: true,
+      reason: "piped-stdin",
+      stdinText,
+      timedOut
+    }
+  }
+  return {
+    shouldAutoPrint: false,
+    reason: "interactive-tty",
+    ...(stdinText !== undefined ? { stdinText } : {}),
+    timedOut
+  }
 }
 
 // --- JSON Schema Loading, Extraction & Validation ---
@@ -873,10 +1227,22 @@ export function estimateUsageCostUsd(
 
 // --- Turn Event -> Versioned NDJSON Mapping ---
 
+export function isPartialChatTurnEvent(event: ChatTurnEvent): boolean {
+  return (
+    event._tag === "Delta" ||
+    event._tag === "ReasoningDelta" ||
+    event._tag === "ToolCallDraft"
+  )
+}
+
 function emitChatTurnEventNdjson(
   event: ChatTurnEvent,
-  emit: (payload: HeadlessNdjsonEvent) => void
+  emit: (payload: HeadlessNdjsonEvent) => void,
+  options: { readonly includePartialMessages?: boolean | undefined } = {}
 ): void {
+  if (options.includePartialMessages === false && isPartialChatTurnEvent(event)) {
+    return
+  }
   emit(chatTurnEventToNdjson(event))
   if (ChatTurnEvent.guards.ToolCallProgress(event) && event.name === WORKFLOW_TOOL_NAME) {
     const parsedPhase = parseWorkflowPhaseProgressDetail(event.detail)
@@ -996,11 +1362,1627 @@ function chatTurnEventToNdjson(event: ChatTurnEvent): HeadlessNdjsonEvent {
   }
 }
 
-export interface HeadlessRunOptions {
+// --- Extended NDJSON Event Emitter (`hook_*`, `compact_boundary`, `task_*`, `api_retry`, `rate_limit`) ---
+
+export interface HeadlessEventEmitterOptions {
+  readonly emit: (event: HeadlessNdjsonEvent) => void
+  readonly includePartialMessages?: boolean | undefined
+  readonly includeHookEvents?: boolean | undefined
+}
+
+export interface HeadlessEventEmitter {
+  readonly includePartialMessages: boolean
+  readonly includeHookEvents: boolean
+  readonly emitTurnEvent: (event: ChatTurnEvent) => void
+  readonly emitHookStarted: (input: {
+    readonly hookId: string
+    readonly hookName: string
+    readonly hookEvent: string
+    readonly backend?: string | undefined
+    readonly matcher?: string | undefined
+  }) => void
+  readonly emitHookProgress: (input: {
+    readonly hookId: string
+    readonly hookName: string
+    readonly hookEvent: string
+    readonly stdout?: string | undefined
+    readonly stderr?: string | undefined
+    readonly output?: string | undefined
+  }) => void
+  readonly emitHookResponse: (input: {
+    readonly hookId: string
+    readonly hookName: string
+    readonly hookEvent: string
+    readonly backend?: string | undefined
+    readonly ok: boolean
+    readonly outcome?: "success" | "error" | "cancelled" | undefined
+    readonly durationMs: number
+    readonly exitCode?: number | undefined
+    readonly decision?: string | undefined
+    readonly reason?: string | undefined
+    readonly error?: string | undefined
+  }) => void
+  readonly emitCompactBoundary: (input: {
+    readonly trigger: "manual" | "auto"
+    readonly preTokens: number
+    readonly postTokens?: number | undefined
+    readonly beforeMessages?: number | undefined
+    readonly afterMessages?: number | undefined
+    readonly summary?: string | undefined
+  }) => void
+  readonly emitTaskStarted: (input: {
+    readonly taskId: string
+    readonly kind: string
+    readonly label: string
+    readonly outputFile?: string | undefined
+    readonly startedAt: number
+  }) => void
+  readonly emitTaskProgress: (input: {
+    readonly taskId: string
+    readonly kind: string
+    readonly label: string
+    readonly status: string
+    readonly outputOffset?: number | undefined
+    readonly detail?: string | undefined
+  }) => void
+  readonly emitTaskNotification: (input: {
+    readonly taskId: string
+    readonly kind: string
+    readonly status: "completed" | "failed" | "stopped"
+    readonly label: string
+    readonly outputFile?: string | undefined
+    readonly exitCode?: number | null | undefined
+    readonly error?: string | undefined
+    readonly tailPreview?: string | undefined
+    readonly durationMs?: number | undefined
+  }) => void
+  readonly emitApiRetry: (input: {
+    readonly attempt: number
+    readonly maxRetries: number
+    readonly delayMs: number
+    readonly status?: number | undefined
+    readonly reason: string
+    readonly provider?: string | undefined
+    readonly model?: string | undefined
+  }) => void
+  readonly emitRateLimit: (input: {
+    readonly status: "allowed" | "allowed_warning" | "rejected"
+    readonly retryAfterMs?: number | undefined
+    readonly resetsAt?: number | undefined
+    readonly message?: string | undefined
+    readonly provider?: string | undefined
+    readonly model?: string | undefined
+  }) => void
+  readonly emitControlRequest: (requestId: string, request: unknown) => void
+  readonly emitControlResponse: (
+    requestId: string,
+    response:
+      | { readonly subtype: "success"; readonly request_id: string; readonly response?: unknown }
+      | { readonly subtype: "error"; readonly request_id: string; readonly error: string }
+  ) => void
+  readonly emitSlashCommand: (input: {
+    readonly command: string
+    readonly args: string
+    readonly kind: string
+    readonly handled: boolean
+    readonly text?: string | undefined
+  }) => void
+}
+
+export function createHeadlessEventEmitter(
+  options: HeadlessEventEmitterOptions
+): HeadlessEventEmitter {
+  const includePartialMessages = options.includePartialMessages !== false
+  const includeHookEvents = options.includeHookEvents === true
+  const emit = options.emit
+
+  return {
+    includePartialMessages,
+    includeHookEvents,
+    emitTurnEvent: (event) => {
+      emitChatTurnEventNdjson(event, emit, { includePartialMessages })
+    },
+    emitHookStarted: (input) => {
+      if (!includeHookEvents) return
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "hook_started",
+        hookId: input.hookId,
+        hookName: input.hookName,
+        hookEvent: input.hookEvent,
+        ...(input.backend !== undefined ? { backend: input.backend } : {}),
+        ...(input.matcher !== undefined ? { matcher: input.matcher } : {})
+      })
+    },
+    emitHookProgress: (input) => {
+      if (!includeHookEvents) return
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "hook_progress",
+        hookId: input.hookId,
+        hookName: input.hookName,
+        hookEvent: input.hookEvent,
+        ...(input.stdout !== undefined ? { stdout: input.stdout } : {}),
+        ...(input.stderr !== undefined ? { stderr: input.stderr } : {}),
+        ...(input.output !== undefined ? { output: input.output } : {})
+      })
+    },
+    emitHookResponse: (input) => {
+      if (!includeHookEvents) return
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "hook_response",
+        hookId: input.hookId,
+        hookName: input.hookName,
+        hookEvent: input.hookEvent,
+        ...(input.backend !== undefined ? { backend: input.backend } : {}),
+        ok: input.ok,
+        outcome: input.outcome ?? (input.ok ? "success" : "error"),
+        durationMs: input.durationMs,
+        ...(input.exitCode !== undefined ? { exitCode: input.exitCode } : {}),
+        ...(input.decision !== undefined ? { decision: input.decision } : {}),
+        ...(input.reason !== undefined ? { reason: input.reason } : {}),
+        ...(input.error !== undefined ? { error: input.error } : {})
+      })
+    },
+    emitCompactBoundary: (input) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "compact_boundary",
+        trigger: input.trigger,
+        preTokens: input.preTokens,
+        ...(input.postTokens !== undefined ? { postTokens: input.postTokens } : {}),
+        ...(input.beforeMessages !== undefined ? { beforeMessages: input.beforeMessages } : {}),
+        ...(input.afterMessages !== undefined ? { afterMessages: input.afterMessages } : {}),
+        ...(input.summary !== undefined ? { summary: input.summary } : {})
+      })
+    },
+    emitTaskStarted: (input) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "task_started",
+        taskId: input.taskId,
+        kind: input.kind,
+        label: input.label,
+        ...(input.outputFile !== undefined ? { outputFile: input.outputFile } : {}),
+        startedAt: input.startedAt
+      })
+    },
+    emitTaskProgress: (input) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "task_progress",
+        taskId: input.taskId,
+        kind: input.kind,
+        label: input.label,
+        status: input.status,
+        ...(input.outputOffset !== undefined ? { outputOffset: input.outputOffset } : {}),
+        ...(input.detail !== undefined ? { detail: input.detail } : {})
+      })
+    },
+    emitTaskNotification: (input) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "task_notification",
+        taskId: input.taskId,
+        kind: input.kind,
+        status: input.status,
+        label: input.label,
+        ...(input.outputFile !== undefined ? { outputFile: input.outputFile } : {}),
+        ...(input.exitCode !== undefined ? { exitCode: input.exitCode } : {}),
+        ...(input.error !== undefined ? { error: input.error } : {}),
+        ...(input.tailPreview !== undefined ? { tailPreview: input.tailPreview } : {}),
+        ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {})
+      })
+    },
+    emitApiRetry: (input) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "api_retry",
+        attempt: input.attempt,
+        maxRetries: input.maxRetries,
+        delayMs: input.delayMs,
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        reason: input.reason,
+        ...(input.provider !== undefined ? { provider: input.provider } : {}),
+        ...(input.model !== undefined ? { model: input.model } : {})
+      })
+    },
+    emitRateLimit: (input) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "rate_limit",
+        status: input.status,
+        ...(input.retryAfterMs !== undefined ? { retryAfterMs: input.retryAfterMs } : {}),
+        ...(input.resetsAt !== undefined ? { resetsAt: input.resetsAt } : {}),
+        ...(input.message !== undefined ? { message: input.message } : {}),
+        ...(input.provider !== undefined ? { provider: input.provider } : {}),
+        ...(input.model !== undefined ? { model: input.model } : {})
+      })
+    },
+    emitControlRequest: (requestId, request) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "control_request",
+        request_id: requestId,
+        request
+      })
+    },
+    emitControlResponse: (requestId, response) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "control_response",
+        request_id: requestId,
+        response
+      })
+    },
+    emitSlashCommand: (input) => {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "slash_command",
+        command: input.command,
+        args: input.args,
+        kind: input.kind,
+        handled: input.handled,
+        ...(input.text !== undefined ? { text: input.text } : {})
+      })
+    }
+  }
+}
+
+// --- Bidirectional `--input-format=stream-json` NDJSON Reader & Control Protocol ---
+
+export const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 30_000
+
+export interface HeadlessUserInputMessage {
+  readonly type: "user"
   readonly prompt: string
+  readonly uuid?: string | undefined
+  readonly sessionId?: string | undefined
+  readonly raw: Record<string, unknown>
+}
+
+export type HeadlessControlRequestBody =
+  | { readonly subtype: "interrupt" }
+  | {
+      readonly subtype: "can_use_tool"
+      readonly tool_name: string
+      readonly input?: Record<string, unknown> | undefined
+      readonly raw_args?: string | undefined
+      readonly tool_use_id?: string | undefined
+      readonly summary?: string | undefined
+      readonly reason?: string | undefined
+      readonly read_only?: boolean | undefined
+    }
+  | { readonly subtype: "set_model"; readonly model: string }
+  | { readonly subtype: "set_permission_mode"; readonly mode: string }
+  | { readonly subtype: "mcp_status" }
+  | {
+      readonly subtype: "rewind_files"
+      readonly user_message_id?: string | undefined
+      readonly turn?: number | undefined
+      readonly steps?: number | undefined
+      readonly mode?: RewindMode | undefined
+      readonly dry_run?: boolean | undefined
+    }
+
+export interface HeadlessControlRequestEnvelope {
+  readonly type: "control_request"
+  readonly request_id: string
+  readonly request: HeadlessControlRequestBody
+}
+
+export type HeadlessControlResponseBody =
+  | {
+      readonly subtype: "success"
+      readonly request_id: string
+      readonly response?: Record<string, unknown> | undefined
+    }
+  | {
+      readonly subtype: "error"
+      readonly request_id: string
+      readonly error: string
+    }
+
+export interface HeadlessControlResponseEnvelope {
+  readonly type: "control_response"
+  readonly request_id: string
+  readonly response: HeadlessControlResponseBody
+}
+
+export type HeadlessStreamInputMessage =
+  | HeadlessUserInputMessage
+  | HeadlessControlRequestEnvelope
+  | HeadlessControlResponseEnvelope
+  | { readonly type: "keep_alive" }
+
+export type ParsedStreamInputLineResult =
+  | { readonly ok: true; readonly message: HeadlessStreamInputMessage }
+  | { readonly ok: false; readonly error: string; readonly requestId?: string | undefined }
+
+/**
+ * Extracts prompt text from a `{ type: "user", ... }` stream-json frame.
+ * Accepts `{ message: { role: "user", content: string | ContentBlock[] } }`,
+ * `{ content: string | ContentBlock[] }`, `{ prompt: string }`, or `{ text: string }`.
+ */
+export function extractUserMessageText(raw: Record<string, unknown>): string | undefined {
+  const fromContent = (content: unknown): string | undefined => {
+    if (typeof content === "string") return content
+    if (Array.isArray(content)) {
+      const parts: Array<string> = []
+      for (const block of content) {
+        if (typeof block === "string") {
+          parts.push(block)
+        } else if (isPlainRecord(block)) {
+          if (typeof block.text === "string") {
+            parts.push(block.text)
+          } else if (typeof block.content === "string") {
+            parts.push(block.content)
+          }
+        }
+      }
+      if (parts.length > 0) return parts.join("\n")
+    }
+    return undefined
+  }
+
+  if (isPlainRecord(raw.message)) {
+    const text = fromContent(raw.message.content)
+    if (text !== undefined) return text
+  }
+  if (typeof raw.prompt === "string") return raw.prompt
+  if (typeof raw.text === "string") return raw.text
+  if ("content" in raw) {
+    const text = fromContent(raw.content)
+    if (text !== undefined) return text
+  }
+  return undefined
+}
+
+const VALID_CONTROL_SUBTYPES = new Set<string>([
+  "interrupt",
+  "can_use_tool",
+  "set_model",
+  "set_permission_mode",
+  "mcp_status",
+  "rewind_files"
+])
+
+export function parseHeadlessStreamInputLine(line: string): ParsedStreamInputLineResult {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(line)
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    return { ok: false, error: `Invalid JSON in stream-json input: ${detail}` }
+  }
+  if (!isPlainRecord(parsed)) {
+    return { ok: false, error: "stream-json input line must be a JSON object." }
+  }
+  const msgType = typeof parsed.type === "string" ? parsed.type : ""
+
+  if (msgType === "keep_alive") {
+    return { ok: true, message: { type: "keep_alive" } }
+  }
+
+  if (msgType === "user") {
+    const prompt = extractUserMessageText(parsed)
+    if (prompt === undefined) {
+      return {
+        ok: false,
+        error: "stream-json 'user' message missing prompt/text/message.content."
+      }
+    }
+    return {
+      ok: true,
+      message: {
+        type: "user",
+        prompt,
+        ...(typeof parsed.uuid === "string" ? { uuid: parsed.uuid } : {}),
+        ...(typeof parsed.session_id === "string" ? { sessionId: parsed.session_id } : {}),
+        raw: parsed
+      }
+    }
+  }
+
+  if (msgType === "control_request") {
+    const requestId =
+      typeof parsed.request_id === "string" && parsed.request_id.trim().length > 0
+        ? parsed.request_id.trim()
+        : undefined
+    if (!requestId) {
+      return { ok: false, error: "control_request missing non-empty string 'request_id'." }
+    }
+    if (!isPlainRecord(parsed.request)) {
+      return {
+        ok: false,
+        requestId,
+        error: "control_request missing object 'request' payload."
+      }
+    }
+    const req = parsed.request
+    const subtype = typeof req.subtype === "string" ? req.subtype : ""
+    if (!VALID_CONTROL_SUBTYPES.has(subtype)) {
+      return {
+        ok: false,
+        requestId,
+        error: `Unsupported control_request subtype '${subtype}'.`
+      }
+    }
+    switch (subtype as HeadlessControlSubtype) {
+      case "interrupt":
+        return {
+          ok: true,
+          message: {
+            type: "control_request",
+            request_id: requestId,
+            request: { subtype: "interrupt" }
+          }
+        }
+      case "mcp_status":
+        return {
+          ok: true,
+          message: {
+            type: "control_request",
+            request_id: requestId,
+            request: { subtype: "mcp_status" }
+          }
+        }
+      case "set_model": {
+        const model = typeof req.model === "string" ? req.model.trim() : ""
+        if (model.length === 0) {
+          return {
+            ok: false,
+            requestId,
+            error: "control_request 'set_model' requires a non-empty string 'model'."
+          }
+        }
+        return {
+          ok: true,
+          message: {
+            type: "control_request",
+            request_id: requestId,
+            request: { subtype: "set_model", model }
+          }
+        }
+      }
+      case "set_permission_mode": {
+        const mode = typeof req.mode === "string" ? req.mode.trim() : ""
+        if (mode.length === 0) {
+          return {
+            ok: false,
+            requestId,
+            error: "control_request 'set_permission_mode' requires a non-empty string 'mode'."
+          }
+        }
+        return {
+          ok: true,
+          message: {
+            type: "control_request",
+            request_id: requestId,
+            request: { subtype: "set_permission_mode", mode }
+          }
+        }
+      }
+      case "can_use_tool": {
+        const toolName =
+          typeof req.tool_name === "string"
+            ? req.tool_name.trim()
+            : typeof req.toolName === "string"
+              ? req.toolName.trim()
+              : ""
+        if (toolName.length === 0) {
+          return {
+            ok: false,
+            requestId,
+            error: "control_request 'can_use_tool' requires a non-empty string 'tool_name'."
+          }
+        }
+        return {
+          ok: true,
+          message: {
+            type: "control_request",
+            request_id: requestId,
+            request: {
+              subtype: "can_use_tool",
+              tool_name: toolName,
+              ...(isPlainRecord(req.input) ? { input: req.input } : {}),
+              ...(typeof req.raw_args === "string" ? { raw_args: req.raw_args } : {}),
+              ...(typeof req.tool_use_id === "string" ? { tool_use_id: req.tool_use_id } : {}),
+              ...(typeof req.summary === "string" ? { summary: req.summary } : {}),
+              ...(typeof req.reason === "string" ? { reason: req.reason } : {}),
+              ...(typeof req.read_only === "boolean" ? { read_only: req.read_only } : {})
+            }
+          }
+        }
+      }
+      case "rewind_files": {
+        const rawMode = typeof req.mode === "string" ? req.mode.trim() : undefined
+        const mode: RewindMode | undefined =
+          rawMode === "both" || rawMode === "code-only" || rawMode === "conversation-only"
+            ? rawMode
+            : undefined
+        return {
+          ok: true,
+          message: {
+            type: "control_request",
+            request_id: requestId,
+            request: {
+              subtype: "rewind_files",
+              ...(typeof req.user_message_id === "string"
+                ? { user_message_id: req.user_message_id }
+                : {}),
+              ...(typeof req.turn === "number" && Number.isFinite(req.turn) ? { turn: req.turn } : {}),
+              ...(typeof req.steps === "number" && Number.isFinite(req.steps)
+                ? { steps: req.steps }
+                : {}),
+              ...(mode !== undefined ? { mode } : {}),
+              ...(typeof req.dry_run === "boolean" ? { dry_run: req.dry_run } : {})
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (msgType === "control_response") {
+    const inner = isPlainRecord(parsed.response) ? parsed.response : parsed
+    const requestId =
+      typeof inner.request_id === "string" && inner.request_id.trim().length > 0
+        ? inner.request_id.trim()
+        : typeof parsed.request_id === "string" && parsed.request_id.trim().length > 0
+          ? parsed.request_id.trim()
+          : undefined
+    if (!requestId) {
+      return { ok: false, error: "control_response missing non-empty string 'request_id'." }
+    }
+    const subtype = typeof inner.subtype === "string" ? inner.subtype : "success"
+    if (subtype === "error") {
+      const errMsg =
+        typeof inner.error === "string" && inner.error.length > 0
+          ? inner.error
+          : "Control request rejected by controller."
+      return {
+        ok: true,
+        message: {
+          type: "control_response",
+          request_id: requestId,
+          response: {
+            subtype: "error",
+            request_id: requestId,
+            error: errMsg
+          }
+        }
+      }
+    }
+    const payload = isPlainRecord(inner.response)
+      ? inner.response
+      : isPlainRecord(parsed.response) && inner === parsed
+        ? parsed.response
+        : undefined
+    return {
+      ok: true,
+      message: {
+        type: "control_response",
+        request_id: requestId,
+        response: {
+          subtype: "success",
+          request_id: requestId,
+          ...(payload !== undefined ? { response: payload } : {})
+        }
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    error: `Unsupported stream-json input message type '${msgType || "(missing)"}'.`
+  }
+}
+
+export interface StreamJsonInputReaderOptions {
+  readonly stream: NodeJS.ReadableStream
+  readonly onControlRequest?: (envelope: HeadlessControlRequestEnvelope) => void
+  readonly onControlResponse?: (envelope: HeadlessControlResponseEnvelope) => void
+  readonly onParseError?: (error: string, requestId?: string) => void
+  readonly onClose?: () => void
+}
+
+/**
+ * Line-buffered NDJSON reader for `--input-format=stream-json`.
+ * Delivers `control_request` and `control_response` frames immediately as they arrive
+ * (even mid-turn while the model or a tool is executing), while queueing `user` prompts
+ * in FIFO order for multi-turn execution via `nextUserMessage()`.
+ */
+export class StreamJsonInputReader {
+  private readonly stream: NodeJS.ReadableStream
+  private readonly options: StreamJsonInputReaderOptions
+  private readonly decoder = new StringDecoder("utf8")
+  private readonly userQueue: Array<HeadlessUserInputMessage> = []
+  private readonly waiters: Array<{
+    readonly resolve: (value: HeadlessUserInputMessage | undefined) => void
+    readonly cleanup: () => void
+  }> = []
+  private buffer = ""
+  private ended = false
+  private closed = false
+
+  constructor(options: StreamJsonInputReaderOptions) {
+    this.stream = options.stream
+    this.options = options
+    this.stream.on("data", this.onData)
+    this.stream.once("end", this.onEnd)
+    this.stream.once("close", this.onEnd)
+    this.stream.once("error", this.onError)
+    ;(this.stream as Partial<NodeJS.ReadStream>).resume?.()
+  }
+
+  isEnded(): boolean {
+    return this.ended || this.closed
+  }
+
+  enqueueUserPrompt(prompt: string): void {
+    if (this.closed) return
+    this.pushUserMessage({
+      type: "user",
+      prompt,
+      raw: { type: "user", prompt }
+    })
+  }
+
+  private pushUserMessage(msg: HeadlessUserInputMessage): void {
+    const waiter = this.waiters.shift()
+    if (waiter) {
+      waiter.cleanup()
+      waiter.resolve(msg)
+      return
+    }
+    this.userQueue.push(msg)
+  }
+
+  private processLine(rawLine: string): void {
+    const line = rawLine.trim()
+    if (line.length === 0) return
+    const parsed = parseHeadlessStreamInputLine(line)
+    if (!parsed.ok) {
+      this.options.onParseError?.(parsed.error, parsed.requestId)
+      return
+    }
+    const msg = parsed.message
+    switch (msg.type) {
+      case "keep_alive":
+        return
+      case "user":
+        this.pushUserMessage(msg)
+        return
+      case "control_request":
+        this.options.onControlRequest?.(msg)
+        return
+      case "control_response":
+        this.options.onControlResponse?.(msg)
+        return
+    }
+  }
+
+  private readonly onData = (chunk: Buffer | string): void => {
+    if (this.closed) return
+    const text = typeof chunk === "string" ? chunk : this.decoder.write(chunk)
+    if (text.length === 0) return
+    this.buffer += text
+    let newlineIdx = this.buffer.indexOf("\n")
+    while (newlineIdx !== -1) {
+      const line = this.buffer.slice(0, newlineIdx)
+      this.buffer = this.buffer.slice(newlineIdx + 1)
+      this.processLine(line)
+      newlineIdx = this.buffer.indexOf("\n")
+    }
+  }
+
+  private readonly onEnd = (): void => {
+    if (this.ended) return
+    this.ended = true
+    const remainder = this.buffer + this.decoder.end()
+    this.buffer = ""
+    if (remainder.trim().length > 0) {
+      this.processLine(remainder)
+    }
+    this.flushWaitersWithEof()
+    this.options.onClose?.()
+  }
+
+  private readonly onError = (): void => {
+    this.onEnd()
+  }
+
+  private flushWaitersWithEof(): void {
+    while (this.waiters.length > 0) {
+      const waiter = this.waiters.shift()!
+      waiter.cleanup()
+      waiter.resolve(undefined)
+    }
+  }
+
+  nextUserMessage(signal?: AbortSignal): Promise<HeadlessUserInputMessage | undefined> {
+    if (this.userQueue.length > 0) {
+      return Promise.resolve(this.userQueue.shift()!)
+    }
+    if (this.ended || this.closed || signal?.aborted) {
+      return Promise.resolve(undefined)
+    }
+    return new Promise<HeadlessUserInputMessage | undefined>((resolve) => {
+      const onAbort = (): void => {
+        const idx = this.waiters.indexOf(entry)
+        if (idx !== -1) this.waiters.splice(idx, 1)
+        entry.cleanup()
+        resolve(undefined)
+      }
+      const entry = {
+        resolve,
+        cleanup: () => {
+          signal?.removeEventListener("abort", onAbort)
+        }
+      }
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true })
+      }
+      this.waiters.push(entry)
+    })
+  }
+
+  dispose(): void {
+    if (this.closed) return
+    this.closed = true
+    this.ended = true
+    this.stream.removeListener("data", this.onData)
+    this.stream.removeListener("end", this.onEnd)
+    this.stream.removeListener("close", this.onEnd)
+    this.stream.removeListener("error", this.onError)
+    this.flushWaitersWithEof()
+  }
+}
+
+export interface HeadlessControlHandlers {
+  readonly onInterrupt: () => Promise<Record<string, unknown>> | Record<string, unknown>
+  readonly onCanUseTool: (
+    request: Extract<HeadlessControlRequestBody, { readonly subtype: "can_use_tool" }>
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>
+  readonly onSetModel: (
+    model: string
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>
+  readonly onSetPermissionMode: (
+    mode: string
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>
+  readonly onMcpStatus: () => Promise<Record<string, unknown>> | Record<string, unknown>
+  readonly onRewindFiles: (
+    request: Extract<HeadlessControlRequestBody, { readonly subtype: "rewind_files" }>
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>
+}
+
+export interface HeadlessControlChannelOptions {
+  readonly emitControlRequest: (requestId: string, request: unknown) => void
+  readonly emitControlResponse: (
+    requestId: string,
+    response: HeadlessControlResponseBody
+  ) => void
+  readonly handlers: HeadlessControlHandlers
+  readonly defaultTimeoutMs?: number | undefined
+}
+
+interface PendingControlRequest {
+  readonly resolve: (value: HeadlessControlResponseBody) => void
+  readonly reject: (err: Error) => void
+  readonly cleanup: () => void
+}
+
+/**
+ * Bidirectional `control_request` / `control_response` dispatcher correlated by `request_id`
+ * with bounded timeout & abort safety.
+ */
+export class HeadlessControlChannel {
+  private readonly options: HeadlessControlChannelOptions
+  private readonly pending = new Map<string, PendingControlRequest>()
+  private readonly defaultTimeoutMs: number
+  private seq = 0
+  private disposed = false
+
+  constructor(options: HeadlessControlChannelOptions) {
+    this.options = options
+    this.defaultTimeoutMs = Math.max(
+      10,
+      options.defaultTimeoutMs ?? DEFAULT_CONTROL_REQUEST_TIMEOUT_MS
+    )
+  }
+
+  private nextRequestId(): string {
+    this.seq += 1
+    return `ctl_${this.seq}_${crypto.randomBytes(4).toString("hex")}`
+  }
+
+  pendingCount(): number {
+    return this.pending.size
+  }
+
+  sendControlRequest(
+    request: Record<string, unknown>,
+    options: {
+      readonly requestId?: string | undefined
+      readonly timeoutMs?: number | undefined
+      readonly signal?: AbortSignal | undefined
+    } = {}
+  ): Promise<HeadlessControlResponseBody> {
+    if (this.disposed) {
+      return Promise.reject(new Error("Control channel is closed."))
+    }
+    if (options.signal?.aborted) {
+      return Promise.reject(new Error("Control request aborted before send."))
+    }
+
+    const requestId = options.requestId ?? this.nextRequestId()
+    const timeoutMs = Math.max(10, options.timeoutMs ?? this.defaultTimeoutMs)
+
+    return new Promise<HeadlessControlResponseBody>((resolve, reject) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+
+      const onAbort = (): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        this.pending.delete(requestId)
+        reject(new Error(`Control request '${requestId}' aborted.`))
+      }
+
+      const cleanup = (): void => {
+        if (timer !== undefined) {
+          clearTimeout(timer)
+          timer = undefined
+        }
+        options.signal?.removeEventListener("abort", onAbort)
+      }
+
+      timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        cleanup()
+        this.pending.delete(requestId)
+        reject(new Error(`Control request '${requestId}' timed out after ${timeoutMs}ms.`))
+      }, timeoutMs)
+      timer.unref?.()
+
+      if (options.signal) {
+        options.signal.addEventListener("abort", onAbort, { once: true })
+      }
+
+      this.pending.set(requestId, {
+        resolve: (value) => {
+          if (settled) return
+          settled = true
+          cleanup()
+          resolve(value)
+        },
+        reject: (err) => {
+          if (settled) return
+          settled = true
+          cleanup()
+          reject(err)
+        },
+        cleanup
+      })
+
+      this.options.emitControlRequest(requestId, request)
+    })
+  }
+
+  handleControlResponse(envelope: HeadlessControlResponseEnvelope): boolean {
+    const entry = this.pending.get(envelope.request_id)
+    if (!entry) return false
+    this.pending.delete(envelope.request_id)
+    entry.resolve(envelope.response)
+    return true
+  }
+
+  async handleControlRequest(envelope: HeadlessControlRequestEnvelope): Promise<void> {
+    if (this.disposed) return
+    const { request_id: requestId, request } = envelope
+    try {
+      let result: Record<string, unknown>
+      switch (request.subtype) {
+        case "interrupt":
+          result = await this.options.handlers.onInterrupt()
+          break
+        case "can_use_tool":
+          result = await this.options.handlers.onCanUseTool(request)
+          break
+        case "set_model":
+          result = await this.options.handlers.onSetModel(request.model)
+          break
+        case "set_permission_mode":
+          result = await this.options.handlers.onSetPermissionMode(request.mode)
+          break
+        case "mcp_status":
+          result = await this.options.handlers.onMcpStatus()
+          break
+        case "rewind_files":
+          result = await this.options.handlers.onRewindFiles(request)
+          break
+      }
+      if (!this.disposed) {
+        this.options.emitControlResponse(requestId, {
+          subtype: "success",
+          request_id: requestId,
+          response: result
+        })
+      }
+    } catch (err) {
+      if (!this.disposed) {
+        const message = err instanceof Error ? err.message : String(err)
+        this.options.emitControlResponse(requestId, {
+          subtype: "error",
+          request_id: requestId,
+          error: message
+        })
+      }
+    }
+  }
+
+  emitParseErrorResponse(requestId: string, error: string): void {
+    if (this.disposed) return
+    this.options.emitControlResponse(requestId, {
+      subtype: "error",
+      request_id: requestId,
+      error
+    })
+  }
+
+  dispose(reason: string = "Control channel closed before response arrived."): void {
+    if (this.disposed) return
+    this.disposed = true
+    const err = new Error(reason)
+    for (const [id, entry] of this.pending) {
+      this.pending.delete(id)
+      entry.reject(err)
+    }
+  }
+}
+
+export function parseCanUseToolControlResponse(
+  response: HeadlessControlResponseBody
+): ToolApprovalDecision {
+  if (response.subtype === "error") {
+    return "deny"
+  }
+  const payload = response.response
+  if (!payload) return "deny"
+  const raw =
+    typeof payload.behavior === "string"
+      ? payload.behavior
+      : typeof payload.decision === "string"
+        ? payload.decision
+        : undefined
+  if (raw !== undefined) {
+    const lower = raw.trim().toLowerCase()
+    if (lower === "allow-session" || lower === "allow_session" || lower === "allow_always") {
+      return "allow-session"
+    }
+    if (lower === "allow" || lower === "allow_once" || lower === "approve") {
+      return "allow"
+    }
+    if (lower === "deny" || lower === "reject" || lower === "reject_once" || lower === "block") {
+      return "deny"
+    }
+  }
+  if (typeof payload.allowed === "boolean") {
+    return payload.allowed ? "allow" : "deny"
+  }
+  return "deny"
+}
+
+// --- Headless `-p "/..."` Non-Interactive Slash Command & Skill Dispatch ---
+
+export type HeadlessSlashDispatchResult =
+  | { readonly kind: "not-slash"; readonly prompt: string }
+  | {
+      readonly kind: "prompt"
+      readonly command: string
+      readonly args: string
+      readonly prompt: string
+    }
+  | {
+      readonly kind: "output"
+      readonly command: string
+      readonly args: string
+      readonly actionKind: SlashActionResult["kind"]
+      readonly text: string
+      readonly ok: boolean
+      readonly exitCode: number
+    }
+  | { readonly kind: "exit"; readonly command: string; readonly args: string }
+
+/**
+ * Dispatches a non-interactive headless slash command or skill (`-p "/..."`).
+ * - Local non-interactive commands (`/help`, `/status`, `/skills`, `/tools`, `/todos`, `/hooks`,
+ *   `/permissions`, `/sessions`, `/diff`, `/find`, `/memory`, `/usage`, `/compact`, `/clear`,
+ *   `/rewind`, `/mode`, `/mcp status`, etc.) execute directly without burning an LLM turn.
+ * - Prompt commands & inline skills expand to `{ kind: "prompt", prompt }` for normal turn execution.
+ * - Forked skills (`context: "fork"`) execute via `session.runForkedSkill(...)`.
+ * - Interactive-only TUI pickers/modals fail cleanly with an informative message (`ok: false`).
+ */
+export async function dispatchHeadlessSlashCommand(
+  session: ChatSession,
+  rawInput: string,
+  options: {
+    readonly cwd?: string | undefined
+    readonly mcpManager?: McpManager | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly signal?: AbortSignal | undefined
+    readonly onApprovalRequest?:
+      | ((request: ToolApprovalRequest) => Promise<ToolApprovalDecision>)
+      | undefined
+    readonly onCompactBoundary?:
+      | ((info: {
+          readonly trigger: "manual" | "auto"
+          readonly preTokens: number
+          readonly postTokens: number
+          readonly beforeMessages: number
+          readonly afterMessages: number
+          readonly summary: string
+        }) => void)
+      | undefined
+  } = {}
+): Promise<HeadlessSlashDispatchResult> {
+  const trimmed = rawInput.trim()
+  if (!trimmed.startsWith("/")) {
+    return { kind: "not-slash", prompt: rawInput }
+  }
+
+  const spaceIdx = trimmed.search(/\s/)
+  const commandToken = (spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx)).trim()
+  const rawArgs = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx).trim()
+
+  // Only intercept slash inputs whose leading token looks like a slash command name
+  // (avoid misinterpreting file paths like `/Users/foo/bar.ts explain this`).
+  if (commandToken.length === 0 || commandToken.includes("/")) {
+    return { kind: "not-slash", prompt: rawInput }
+  }
+
+  const known = session.getCommandRegistry().resolve(commandToken)
+  if (!known) {
+    // Unknown single-word slash command: let CommandRegistry return its standard error
+    // unless it contains file-extension dots or path characters.
+    if (commandToken.includes(".")) {
+      return { kind: "not-slash", prompt: rawInput }
+    }
+  }
+
+  const action = session.handleInput(trimmed)
+  switch (action.kind) {
+    case "prompt":
+      return {
+        kind: "prompt",
+        command: commandToken,
+        args: rawArgs,
+        prompt: action.prompt
+      }
+
+    case "goal-run":
+      return {
+        kind: "prompt",
+        command: commandToken,
+        args: rawArgs,
+        prompt: action.prompt
+      }
+
+    case "rsi-run":
+      return {
+        kind: "prompt",
+        command: commandToken,
+        args: rawArgs,
+        prompt: action.prompt
+      }
+
+    case "skill-fork": {
+      const forked = await Effect.runPromise(
+        session.runForkedSkill(action.skillName, action.args, {
+          signal: options.signal,
+          fetchImpl: options.fetchImpl,
+          onApprovalRequest: options.onApprovalRequest
+        })
+      )
+      return {
+        kind: "output",
+        command: commandToken,
+        args: rawArgs,
+        actionKind: "skill-fork",
+        text: forked.content,
+        ok: forked.ok,
+        exitCode: forked.ok ? 0 : 1
+      }
+    }
+
+    case "output": {
+      if (action.openPicker && action.text.trim().length === 0) {
+        return {
+          kind: "output",
+          command: commandToken,
+          args: rawArgs,
+          actionKind: "output",
+          text: `Command '/${commandToken}' opens an interactive picker and requires a TTY.`,
+          ok: false,
+          exitCode: 2
+        }
+      }
+      const isUnknown = action.text.startsWith(`Unknown command '/`)
+      return {
+        kind: "output",
+        command: commandToken,
+        args: rawArgs,
+        actionKind: "output",
+        text: action.text,
+        ok: !isUnknown,
+        exitCode: isUnknown ? 2 : 0
+      }
+    }
+
+    case "clear":
+      session.clear()
+      return {
+        kind: "output",
+        command: commandToken,
+        args: rawArgs,
+        actionKind: "clear",
+        text: action.text,
+        ok: true,
+        exitCode: 0
+      }
+
+    case "compact": {
+      const res = await Effect.runPromise(
+        session.compactHistoryWithDecision(action.focus, {
+          signal: options.signal,
+          fetchImpl: options.fetchImpl
+        })
+      )
+      options.onCompactBoundary?.({
+        trigger: "manual",
+        preTokens: res.beforeTokens,
+        postTokens: res.afterTokens,
+        beforeMessages: res.beforeMessages,
+        afterMessages: res.afterMessages,
+        summary: res.summary
+      })
+      const text =
+        res.beforeMessages === 0
+          ? "Nothing to compact (conversation history is empty)."
+          : `Compacted ${res.beforeMessages} -> ${res.afterMessages} messages (${res.beforeTokens} -> ${res.afterTokens} tokens).`
+      return {
+        kind: "output",
+        command: commandToken,
+        args: rawArgs,
+        actionKind: "compact",
+        text,
+        ok: true,
+        exitCode: 0
+      }
+    }
+
+    case "diff": {
+      const cwd = options.cwd ?? session.getCwd()
+      try {
+        const diffArgs = action.staged ? ["diff", "--staged"] : ["diff"]
+        const stdout = execFileSync("git", diffArgs, {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 15_000,
+          maxBuffer: 4 * 1024 * 1024
+        })
+        return {
+          kind: "output",
+          command: commandToken,
+          args: rawArgs,
+          actionKind: "diff",
+          text: stdout.trim().length > 0 ? stdout.trimEnd() : "(no git diff)",
+          ok: true,
+          exitCode: 0
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        return {
+          kind: "output",
+          command: commandToken,
+          args: rawArgs,
+          actionKind: "diff",
+          text: `Failed to run git diff: ${msg}`,
+          ok: false,
+          exitCode: 1
+        }
+      }
+    }
+
+    case "rewind":
+      return {
+        kind: "output",
+        command: commandToken,
+        args: rawArgs,
+        actionKind: "rewind",
+        text: action.text,
+        ok: action.ok,
+        exitCode: action.ok ? 0 : 1
+      }
+
+    case "permission-changed":
+    case "persistent-changed":
+    case "coordinator-changed":
+    case "trust-changed":
+    case "provider-updated":
+      return {
+        kind: "output",
+        command: commandToken,
+        args: rawArgs,
+        actionKind: action.kind,
+        text: action.text,
+        ok: true,
+        exitCode: 0
+      }
+
+    case "mcp": {
+      const mgr = options.mcpManager
+      if (!mgr) {
+        return {
+          kind: "output",
+          command: commandToken,
+          args: rawArgs,
+          actionKind: "mcp",
+          text: "No MCP manager configured for this headless session.",
+          ok: action.action === "status",
+          exitCode: action.action === "status" ? 0 : 1
+        }
+      }
+      if (action.action === "status") {
+        return {
+          kind: "output",
+          command: commandToken,
+          args: rawArgs,
+          actionKind: "mcp",
+          text: mgr.formatStatus(),
+          ok: true,
+          exitCode: 0
+        }
+      }
+      if (action.action === "connect" && action.target) {
+        const res = await mgr.connectServer(action.target)
+        session.setDynamicTools(mgr.getWorkspaceTools())
+        return {
+          kind: "output",
+          command: commandToken,
+          args: rawArgs,
+          actionKind: "mcp",
+          text: res.message,
+          ok: res.ok,
+          exitCode: res.ok ? 0 : 1
+        }
+      }
+      if (action.action === "disconnect" && action.target) {
+        const removed = mgr.disconnectServer(action.target)
+        session.setDynamicTools(mgr.getWorkspaceTools())
+        return {
+          kind: "output",
+          command: commandToken,
+          args: rawArgs,
+          actionKind: "mcp",
+          text: removed
+            ? `Disconnected MCP server '${action.target}'.`
+            : `MCP server '${action.target}' was not connected.`,
+          ok: removed,
+          exitCode: removed ? 0 : 1
+        }
+      }
+      return {
+        kind: "output",
+        command: commandToken,
+        args: rawArgs,
+        actionKind: "mcp",
+        text: mgr.formatStatus(),
+        ok: true,
+        exitCode: 0
+      }
+    }
+
+    case "exit":
+      return { kind: "exit", command: commandToken, args: rawArgs }
+
+    default:
+      return {
+        kind: "output",
+        command: commandToken,
+        args: rawArgs,
+        actionKind: action.kind,
+        text: `Command '/${commandToken}' (${action.kind}) is interactive-only and not supported in headless -p mode.`,
+        ok: false,
+        exitCode: 2
+      }
+  }
+}
+
+// --- Session Observers for Extended NDJSON Events ---
+
+function attachHeadlessSessionObservers(
+  session: ChatSession,
+  emitter: HeadlessEventEmitter
+): () => void {
+  const cleanups: Array<() => void> = []
+
+  // 1. TaskRuntime observer (`task_started` / `task_progress` / `task_notification`)
+  const taskRuntime = session.getTaskRuntime()
+  const seenTasks = new Map<
+    string,
+    { status: TaskState["status"]; outputOffset: number }
+  >()
+  for (const existing of taskRuntime.listTasks()) {
+    seenTasks.set(String(existing.id), {
+      status: existing.status,
+      outputOffset: existing.outputOffset
+    })
+  }
+  const unsubTasks = taskRuntime.subscribe(() => {
+    for (const task of taskRuntime.listTasks()) {
+      const id = String(task.id)
+      const prev = seenTasks.get(id)
+      if (!prev) {
+        seenTasks.set(id, { status: task.status, outputOffset: task.outputOffset })
+        emitter.emitTaskStarted({
+          taskId: id,
+          kind: task.kind,
+          label: task.label,
+          outputFile: task.outputFile,
+          startedAt: task.startedAt
+        })
+        if (task.status !== "running") {
+          emitter.emitTaskNotification({
+            taskId: id,
+            kind: task.kind,
+            status: task.status,
+            label: task.label,
+            outputFile: task.outputFile,
+            exitCode: task.exitCode,
+            error: task.error,
+            durationMs:
+              task.finishedAt !== undefined
+                ? Math.max(0, task.finishedAt - task.startedAt)
+                : undefined
+          })
+        }
+        continue
+      }
+
+      if (task.status === "running" && task.outputOffset > prev.outputOffset) {
+        prev.outputOffset = task.outputOffset
+        emitter.emitTaskProgress({
+          taskId: id,
+          kind: task.kind,
+          label: task.label,
+          status: task.status,
+          outputOffset: task.outputOffset
+        })
+      } else if (prev.status === "running" && task.status !== "running") {
+        prev.status = task.status
+        prev.outputOffset = task.outputOffset
+        emitter.emitTaskNotification({
+          taskId: id,
+          kind: task.kind,
+          status: task.status,
+          label: task.label,
+          outputFile: task.outputFile,
+          exitCode: task.exitCode,
+          error: task.error,
+          durationMs:
+            task.finishedAt !== undefined
+              ? Math.max(0, task.finishedAt - task.startedAt)
+              : undefined
+        })
+      }
+    }
+  })
+  cleanups.push(unsubTasks)
+
+  // 2. HookRunner observer (`hook_started` / `hook_progress` / `hook_response`), gated by `includeHookEvents`
+  if (emitter.includeHookEvents) {
+    const hookRunner = session.getHookRunner()
+    const origDispatch = hookRunner.dispatch.bind(hookRunner)
+    let hookSeq = 0
+    hookRunner.dispatch = ((
+      payload: HookEventPayload,
+      overrides?: Parameters<typeof hookRunner.dispatch>[1]
+    ) => {
+      const snapshot = hookRunner.getSnapshot()
+      const matched: Array<{ readonly hook: HookDefinition; readonly hookId: string }> = []
+      for (let i = 0; i < snapshot.length; i += 1) {
+        const hook = snapshot[i]!
+        if (matchesHookSpec(hook, payload)) {
+          hookSeq += 1
+          const hookId = `hook_${hookSeq}_${i}`
+          matched.push({ hook, hookId })
+          emitter.emitHookStarted({
+            hookId,
+            hookName: hook.name ?? `${hook.event}[${i}]`,
+            hookEvent: payload.event,
+            backend: hook.type,
+            matcher: hook.matcher
+          })
+        }
+      }
+      return origDispatch(payload, overrides).pipe(
+        Effect.tap((dispatchResult) =>
+          Effect.sync(() => {
+            dispatchResult.results.forEach((res: HookExecutionResult, idx: number) => {
+              const hookId = matched[idx]?.hookId ?? `hook_${++hookSeq}`
+              if (res.additionalContext !== undefined && res.additionalContext.length > 0) {
+                emitter.emitHookProgress({
+                  hookId,
+                  hookName: res.hookName,
+                  hookEvent: res.event,
+                  output: res.additionalContext
+                })
+              }
+              emitter.emitHookResponse({
+                hookId,
+                hookName: res.hookName,
+                hookEvent: res.event,
+                backend: res.backend,
+                ok: res.ok,
+                outcome: res.ok ? "success" : "error",
+                durationMs: res.durationMs,
+                exitCode: res.exitCode,
+                decision: res.decision,
+                reason: res.reason,
+                error: res.error
+              })
+            })
+          })
+        )
+      )
+    }) as typeof hookRunner.dispatch
+    cleanups.push(() => {
+      hookRunner.dispatch = origDispatch
+    })
+  }
+
+  // 3. Compaction observer (`compact_boundary`)
+  const origApplyCompaction = session.applyCompaction.bind(session)
+  let inManualSlashCompact = false
+  session.applyCompaction = ((result: CompactionResult) => {
+    origApplyCompaction(result)
+    if (!inManualSlashCompact) {
+      emitter.emitCompactBoundary({
+        trigger: "auto",
+        preTokens: result.beforeTokens,
+        postTokens: result.afterTokens,
+        beforeMessages: result.beforeMessages,
+        afterMessages: result.afterMessages,
+        summary: result.summary
+      })
+    }
+  }) as typeof session.applyCompaction
+  cleanups.push(() => {
+    session.applyCompaction = origApplyCompaction
+  })
+
+  // Expose helper to mark manual compaction without changing ChatSession's public API
+  ;(session as unknown as Record<symbol, unknown>)[MANUAL_COMPACT_FLAG] = (active: boolean) => {
+    inManualSlashCompact = active
+  }
+  cleanups.push(() => {
+    delete (session as unknown as Record<symbol, unknown>)[MANUAL_COMPACT_FLAG]
+  })
+
+  return () => {
+    for (let i = cleanups.length - 1; i >= 0; i -= 1) {
+      try {
+        cleanups[i]!()
+      } catch {
+        // Best-effort observer cleanup
+      }
+    }
+  }
+}
+
+const MANUAL_COMPACT_FLAG = Symbol("psionic.headless.manualCompact")
+
+function createObservingFetch(
+  baseFetch: typeof fetch,
+  emitter: HeadlessEventEmitter,
+  getMeta: () => { readonly provider: string; readonly model: string }
+): typeof fetch {
+  let retryAttempt = 0
+  return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    const isModelProbe = url.endsWith("/models")
+    try {
+      const response = await baseFetch(input, init)
+      if (!isModelProbe) {
+        const { provider, model } = getMeta()
+        const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"))
+        const remainingRaw = response.headers.get("x-ratelimit-remaining")
+        const resetRaw = response.headers.get("x-ratelimit-reset")
+        const resetsAt =
+          resetRaw !== null && Number.isFinite(Number(resetRaw)) ? Number(resetRaw) : undefined
+
+        if (response.status === 429) {
+          emitter.emitRateLimit({
+            status: "rejected",
+            retryAfterMs,
+            resetsAt,
+            message: `HTTP 429 rate limited by ${provider}`,
+            provider,
+            model
+          })
+        } else if (remainingRaw !== null && Number(remainingRaw) === 0 && response.ok) {
+          emitter.emitRateLimit({
+            status: "allowed_warning",
+            retryAfterMs,
+            resetsAt,
+            message: "Rate limit remaining reached 0",
+            provider,
+            model
+          })
+        }
+
+        if (isRetryableHttpStatus(response.status)) {
+          retryAttempt += 1
+          const delayMs = computeRetryDelayMs(retryAttempt - 1, { retryAfterMs })
+          emitter.emitApiRetry({
+            attempt: retryAttempt,
+            maxRetries: 3,
+            delayMs,
+            status: response.status,
+            reason: `HTTP ${response.status}`,
+            provider,
+            model
+          })
+        } else if (response.ok) {
+          retryAttempt = 0
+        }
+      }
+      return response
+    } catch (err) {
+      if (!isModelProbe && isRetryableNetworkError(err)) {
+        const { provider, model } = getMeta()
+        retryAttempt += 1
+        const delayMs = computeRetryDelayMs(retryAttempt - 1)
+        emitter.emitApiRetry({
+          attempt: retryAttempt,
+          maxRetries: 3,
+          delayMs,
+          reason: err instanceof Error ? err.message : String(err),
+          provider,
+          model
+        })
+      }
+      throw err
+    }
+  }) as typeof fetch
+}
+
+export interface HeadlessRunOptions {
+  /** Initial user prompt text (optional when using `inputFormat: "stream-json"` or piped stdin). */
+  readonly prompt?: string | undefined
+  /** Input mode: `"text"` (default single/piped prompt) or `"stream-json"` (bidirectional NDJSON stdin). */
+  readonly inputFormat?: HeadlessInputFormat | undefined
+  /** Include partial streaming deltas (`delta`, `reasoning_delta`, `tool_call_draft`) in `stream-json` (default: `true`). */
+  readonly includePartialMessages?: boolean | undefined
+  /** Include hook lifecycle NDJSON events (`hook_started`, `hook_progress`, `hook_response`) in `stream-json` (default: `false`). */
+  readonly includeHookEvents?: boolean | undefined
+  /** Timeout in ms for outbound `control_request` RPCs such as `can_use_tool` (default: `30000`). */
+  readonly controlRequestTimeoutMs?: number | undefined
+  /** Allow headless `-p "/..."` slash command & skill dispatch (default: `true`). */
+  readonly allowSlashCommands?: boolean | undefined
+  /** Optional saved session ID to resume before running headless turns. */
+  readonly resumeSessionId?: string | undefined
+  /** Optional session hook definitions (forwarded to `ChatSession`). */
+  readonly hooks?: ReadonlyArray<HookDefinition> | undefined
   /** Optional piped stdin text to combine with `prompt`. */
   readonly stdinText?: string | undefined
-  /** Optional readable stream to read piped stdin from when `stdinText` is not supplied. */
+  /** Optional readable stream to read piped stdin (or NDJSON messages in `inputFormat: "stream-json"`). */
   readonly stdinStream?: NodeJS.ReadableStream | undefined
   /** Bounded readiness peek timeout in ms for `stdinStream` (default: 200ms). */
   readonly stdinReadinessTimeoutMs?: number | undefined
@@ -1072,11 +3054,15 @@ export interface HeadlessRunOptions {
 }
 
 export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<number> {
+  const inputFormat: HeadlessInputFormat = options.inputFormat ?? "text"
+  const isBidirectional = inputFormat === "stream-json"
   const outputFormat: HeadlessOutputFormat =
-    options.outputFormat ?? (options.json ? "stream-json" : "text")
+    options.outputFormat ?? (options.json || isBidirectional ? "stream-json" : "text")
   const isStreamJson = outputFormat === "stream-json"
   const isJsonEnvelope = outputFormat === "json"
   const isMachineOutput = isStreamJson || isJsonEnvelope
+  const includePartialMessages = options.includePartialMessages !== false
+  const includeHookEvents = options.includeHookEvents === true
 
   const rawWriteStderr = options.writeStderr ?? ((chunk: string) => process.stderr.write(chunk))
   const stdoutGuard =
@@ -1096,6 +3082,12 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     writeStdout(`${ndjsonSafeStringify(event)}\n`)
   }
 
+  const eventEmitter = createHeadlessEventEmitter({
+    emit: emitNdjson,
+    includePartialMessages,
+    includeHookEvents
+  })
+
   const emitJsonEnvelope = (envelope: HeadlessJsonResult): void => {
     writeStdout(`${ndjsonSafeStringify(envelope)}\n`)
   }
@@ -1104,7 +3096,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     const effectiveCwd = options.cwd ?? process.cwd()
 
     let stdinText = options.stdinText
-    if (stdinText === undefined && options.stdinStream !== undefined) {
+    if (!isBidirectional && stdinText === undefined && options.stdinStream !== undefined) {
       stdinText = await readPipedStdin({
         stream: options.stdinStream,
         isTTY: false,
@@ -1300,18 +3292,31 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         managedSettingsPath: options.managedSettingsPath,
         scrubEnv: options.scrubEnv,
         envAllowlist: options.envAllowlist,
+        hooks: options.hooks,
         headless: true
       }
     )
 
-    const computeCostUsd = (inputTokens: number, outputTokens: number): number =>
-      options.estimateCostUsd
+    if (options.resumeSessionId && options.resumeSessionId.trim().length > 0) {
+      const loaded = loadSavedSession(options.resumeSessionId.trim(), {
+        cwd: effectiveCwd,
+        homeDir: options.homeDir
+      })
+      if (loaded) {
+        session.restoreLoadedSession(loaded)
+      }
+    }
+
+    const computeCostUsd = (inputTokens: number, outputTokens: number): number => {
+      const activeModel = session.getEndpoint().model
+      return options.estimateCostUsd
         ? options.estimateCostUsd({
             inputTokens,
             outputTokens,
-            model: endpoint.model
+            model: activeModel
           })
-        : estimateUsageCostUsd(inputTokens, outputTokens, endpoint.model)
+        : estimateUsageCostUsd(inputTokens, outputTokens, activeModel)
+    }
 
     const getCurrentUsageAndCost = (): {
       readonly usage: HeadlessUsage
@@ -1348,6 +3353,11 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           })
         : undefined)
 
+    const formatPromptWithSchema = (prompt: string): string =>
+      loadedJsonSchema
+        ? `${prompt}\n\nRespond ONLY with a single valid JSON value conforming strictly to this JSON Schema (no markdown fences or commentary):\n${loadedJsonSchema.rawSchemaJson}`
+        : prompt
+
     let initialPrompt = combinedPrompt
     if (options.goal) {
       const created = session.getGoalStore().createGoal(options.goal, options.goalBudget)
@@ -1366,25 +3376,38 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       initialPrompt = buildRsiStartPrompt(created)
     }
 
-    if (loadedJsonSchema) {
-      initialPrompt = `${initialPrompt}\n\nRespond ONLY with a single valid JSON value conforming strictly to this JSON Schema (no markdown fences or commentary):\n${loadedJsonSchema.rawSchemaJson}`
+    if (loadedJsonSchema && initialPrompt.trim().length > 0) {
+      initialPrompt = formatPromptWithSchema(initialPrompt)
     }
 
-    const turnAbort = new AbortController()
+    const turnFetch: typeof fetch | undefined = isStreamJson
+      ? createObservingFetch(options.fetchImpl ?? globalThis.fetch, eventEmitter, () => {
+          const ep = session.getEndpoint()
+          return { provider: ep.provider, model: ep.model }
+        })
+      : options.fetchImpl
+
+    const processAbort = new AbortController()
+    let activeTurnAbort: AbortController | undefined
+    let activeTurnInterruptedByControl = false
     let receivedSignal: ShutdownSignal | undefined
+    const abortAll = (): void => {
+      processAbort.abort()
+      activeTurnAbort?.abort()
+    }
     const onExternalAbort = (): void => {
-      turnAbort.abort()
+      abortAll()
     }
     if (options.signal) {
       if (options.signal.aborted) {
-        turnAbort.abort()
+        abortAll()
       } else {
         options.signal.addEventListener("abort", onExternalAbort, { once: true })
       }
     }
     const shutdownCoordinator = new ShutdownCoordinator({ timeoutMs: 2_500 })
     shutdownCoordinator.register("headless-abort", () => {
-      turnAbort.abort()
+      abortAll()
     })
     if (mcpManager) {
       shutdownCoordinator.register("headless-mcp-disconnect", () => {
@@ -1395,11 +3418,17 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       options.installSignalHandlers !== false
         ? shutdownCoordinator.installSignalHandlers(["SIGINT", "SIGTERM", "SIGHUP"], (_code, sig) => {
             receivedSignal = sig
-            turnAbort.abort()
+            abortAll()
           })
         : undefined
 
-    let currentPrompt: string | undefined = initialPrompt
+    let detachObservers: (() => void) | undefined
+    let controlChannel: HeadlessControlChannel | undefined
+    let streamReader: StreamJsonInputReader | undefined
+    const inFlightControlTasks = new Set<Promise<void>>()
+
+    let currentPrompt: string | undefined =
+      isBidirectional ? undefined : initialPrompt
     let wroteText = false
     let turnsExecuted = 0
     let lastTurnText = ""
@@ -1410,6 +3439,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     try {
       const connectedMcpServers: Array<string> = []
       if (mcpManager) {
+        session.attachMcpManager(mcpManager)
         const connectAll = requestedMcpServers.some(
           (s) => s.toLowerCase() === "all" || s === "*"
         )
@@ -1444,6 +3474,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
 
       if (isStreamJson) {
+        detachObservers = attachHeadlessSessionObservers(session, eventEmitter)
         const activeGoal = session.getGoalStore().getGoal()
         const activeRsi = session.getRsiStore().getLoop()
         emitNdjson({
@@ -1462,6 +3493,9 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           reasoningEffort,
           policyManifestDigest: session.getPolicyManifest().manifestDigest,
           workspaceTrusted: effectiveTrustedWorkspace,
+          ...(isBidirectional ? { inputFormat } : {}),
+          ...(options.includePartialMessages !== undefined ? { includePartialMessages } : {}),
+          ...(includeHookEvents ? { includeHookEvents } : {}),
           ...(mcpManager
             ? {
                 mcpServers: connectedMcpServers,
@@ -1469,6 +3503,171 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
               }
             : {})
         })
+      }
+
+      if (isBidirectional) {
+        controlChannel = new HeadlessControlChannel({
+          defaultTimeoutMs: options.controlRequestTimeoutMs,
+          emitControlRequest: (requestId, request) => {
+            eventEmitter.emitControlRequest(requestId, request)
+          },
+          emitControlResponse: (requestId, response) => {
+            eventEmitter.emitControlResponse(requestId, response)
+          },
+          handlers: {
+            onInterrupt: () => {
+              const hadActiveTurn = activeTurnAbort !== undefined && !activeTurnAbort.signal.aborted
+              if (hadActiveTurn) {
+                activeTurnInterruptedByControl = true
+                activeTurnAbort!.abort()
+              }
+              return { interrupted: true, hadActiveTurn }
+            },
+            onCanUseTool: (req) => {
+              const rawArgs =
+                req.raw_args ?? (req.input !== undefined ? JSON.stringify(req.input) : "{}")
+              const decision = session.evaluateToolPermission(req.tool_name, {
+                isReadOnly: req.read_only === true,
+                rawArgs,
+                parsedInput: req.input
+              })
+              return {
+                behavior: decision.behavior,
+                allowed: decision.behavior === "allow",
+                ...(decision.reason !== undefined ? { reason: decision.reason } : {}),
+                mode: session.getPermissionMode()
+              }
+            },
+            onSetModel: (nextModel) => {
+              const previousModel = session.getEndpoint().model
+              session.setModel(nextModel)
+              return {
+                model: session.getEndpoint().model,
+                previousModel
+              }
+            },
+            onSetPermissionMode: (rawMode) => {
+              const parsedMode = parseAgentPermissionMode(rawMode)
+              if (!parsedMode) {
+                throw new Error(
+                  `Invalid permission mode '${rawMode}'. Expected auto, plan, ask, manual, acceptEdits, dontAsk, or bypassPermissions.`
+                )
+              }
+              const previousMode = session.getPermissionMode()
+              session.setPermissionMode(parsedMode)
+              return {
+                mode: session.getPermissionMode(),
+                previousMode
+              }
+            },
+            onMcpStatus: () => {
+              const servers = (mcpManager?.listServers() ?? []).map((s) => ({
+                name: s.spec.name,
+                status: s.status,
+                transport: s.spec.transport,
+                toolCount: s.tools.length,
+                ...(s.error !== undefined ? { error: s.error } : {})
+              }))
+              return {
+                servers,
+                toolCount: mcpManager ? mcpManager.getWorkspaceTools().length : 0
+              }
+            },
+            onRewindFiles: (req) => {
+              const mode: RewindMode = req.mode ?? "code-only"
+              const snapshots = session.getTurnSnapshots().listTurns()
+              if (req.dry_run) {
+                const filesChanged = Array.from(
+                  new Set(snapshots.flatMap((snap) => Object.keys(snap.files)))
+                )
+                return {
+                  canRewind: snapshots.length > 0,
+                  dryRun: true,
+                  mode,
+                  availableTurns: snapshots.length,
+                  filesChanged,
+                  message:
+                    snapshots.length > 0
+                      ? `${snapshots.length} turn snapshot(s) available for rewind.`
+                      : "No turn snapshots available to rewind."
+                }
+              }
+
+              let selector: RewindSelector = {
+                kind: "steps",
+                steps: req.steps !== undefined && req.steps > 0 ? Math.floor(req.steps) : 1
+              }
+              if (req.user_message_id !== undefined && req.user_message_id.trim().length > 0) {
+                const targetId = req.user_message_id.trim()
+                const matchedSnap = snapshots.find(
+                  (snap) =>
+                    snap.id === targetId ||
+                    snap.userPromptUuid === targetId ||
+                    `turn-${snap.turn}` === targetId
+                )
+                if (matchedSnap) {
+                  selector = { kind: "turn-id", id: matchedSnap.id, turn: matchedSnap.turn }
+                } else {
+                  const turnMatch = /^turn[-_]?(\d+)$/i.exec(targetId)
+                  if (turnMatch && turnMatch[1]) {
+                    const parsedTurn = Number.parseInt(turnMatch[1], 10)
+                    selector = { kind: "turn-id", id: targetId, turn: parsedTurn }
+                  }
+                }
+              } else if (req.turn !== undefined && req.turn >= 0) {
+                selector = { kind: "to-turn", turn: Math.floor(req.turn) }
+              }
+
+              const res = session.rewind({ selector, mode })
+              return {
+                ok: res.ok,
+                canRewind: res.ok,
+                mode: res.mode,
+                rewoundTurns: res.rewoundTurns,
+                restoredFiles: [...res.restoredFiles],
+                removedFiles: [...res.removedFiles],
+                filesChanged: [...res.restoredFiles, ...res.removedFiles],
+                message: res.message,
+                warnings: [...res.warnings]
+              }
+            }
+          }
+        })
+
+        const inputStream = options.stdinStream ?? process.stdin
+        streamReader = new StreamJsonInputReader({
+          stream: inputStream,
+          onControlRequest: (envelope) => {
+            if (!controlChannel) return
+            const task = controlChannel.handleControlRequest(envelope).finally(() => {
+              inFlightControlTasks.delete(task)
+            })
+            inFlightControlTasks.add(task)
+          },
+          onControlResponse: (envelope) => {
+            controlChannel?.handleControlResponse(envelope)
+          },
+          onParseError: (errorMsg, requestId) => {
+            if (requestId && controlChannel) {
+              controlChannel.emitParseErrorResponse(requestId, errorMsg)
+            } else if (isStreamJson) {
+              emitNdjson({
+                schemaVersion: HEADLESS_SCHEMA_VERSION,
+                type: "error",
+                message: errorMsg,
+                exitCode: 1
+              })
+            } else {
+              writeStderr(`${errorMsg}\n`)
+            }
+          }
+        })
+
+        if (initialPrompt.trim().length > 0) {
+          streamReader.enqueueUserPrompt(initialPrompt)
+        }
+        const firstUser = await streamReader.nextUserMessage(processAbort.signal)
+        currentPrompt = firstUser?.prompt
       }
 
       const emitBudgetExceededAndReturn = (
@@ -1523,10 +3722,169 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         return 1
       }
 
+      const buildBidirectionalApprovalHandler = (
+        turnSignal: AbortSignal
+      ): ((request: ToolApprovalRequest) => Promise<ToolApprovalDecision>) | undefined => {
+        if (!isBidirectional || !controlChannel) return undefined
+        const channel = controlChannel
+        return async (request: ToolApprovalRequest): Promise<ToolApprovalDecision> => {
+          let parsedInput: unknown
+          try {
+            parsedInput = request.rawArgs.trim().length > 0 ? JSON.parse(request.rawArgs) : {}
+          } catch {
+            parsedInput = { rawArgs: request.rawArgs }
+          }
+          try {
+            const response = await channel.sendControlRequest(
+              {
+                subtype: "can_use_tool",
+                tool_name: request.toolName,
+                input: parsedInput,
+                raw_args: request.rawArgs,
+                summary: request.summary,
+                reason: request.reason
+              },
+              {
+                timeoutMs: options.controlRequestTimeoutMs,
+                signal: turnSignal
+              }
+            )
+            return parseCanUseToolControlResponse(response)
+          } catch {
+            return "deny"
+          }
+        }
+      }
+
+      const pullNextBidirectionalPrompt = async (): Promise<string | undefined> => {
+        if (!isBidirectional || !streamReader || processAbort.signal.aborted) {
+          return undefined
+        }
+        const nextMsg = await streamReader.nextUserMessage(processAbort.signal)
+        if (!nextMsg) return undefined
+        return loadedJsonSchema ? formatPromptWithSchema(nextMsg.prompt) : nextMsg.prompt
+      }
+
       while (currentPrompt !== undefined) {
-        if (turnAbort.signal.aborted) {
+        if (processAbort.signal.aborted) {
           break
         }
+
+        // Non-interactive headless slash command & skill dispatch (`-p "/..."` or stream-json `user` "/...")
+        if (
+          options.allowSlashCommands !== false &&
+          !options.goal &&
+          !options.rsi &&
+          currentPrompt.trim().startsWith("/")
+        ) {
+          const slashController = new AbortController()
+          const onProcessAbortDuringSlash = (): void => slashController.abort()
+          processAbort.signal.addEventListener("abort", onProcessAbortDuringSlash, { once: true })
+          activeTurnAbort = slashController
+          activeTurnInterruptedByControl = false
+
+          const setManualCompactFlag = (
+            session as unknown as Record<symbol, ((active: boolean) => void) | undefined>
+          )[MANUAL_COMPACT_FLAG]
+
+          let slashRes: HeadlessSlashDispatchResult
+          try {
+            setManualCompactFlag?.(true)
+            slashRes = await dispatchHeadlessSlashCommand(session, currentPrompt, {
+              cwd: effectiveCwd,
+              mcpManager,
+              fetchImpl: turnFetch,
+              signal: slashController.signal,
+              onApprovalRequest: buildBidirectionalApprovalHandler(slashController.signal),
+              onCompactBoundary: (info) => {
+                if (isStreamJson) {
+                  eventEmitter.emitCompactBoundary(info)
+                }
+              }
+            })
+          } finally {
+            setManualCompactFlag?.(false)
+            activeTurnAbort = undefined
+            processAbort.signal.removeEventListener("abort", onProcessAbortDuringSlash)
+          }
+
+          if (slashRes.kind === "prompt") {
+            if (isStreamJson) {
+              eventEmitter.emitSlashCommand({
+                command: slashRes.command,
+                args: slashRes.args,
+                kind: "prompt",
+                handled: true
+              })
+            }
+            currentPrompt = loadedJsonSchema
+              ? formatPromptWithSchema(slashRes.prompt)
+              : slashRes.prompt
+          } else if (slashRes.kind === "exit") {
+            if (isStreamJson) {
+              eventEmitter.emitSlashCommand({
+                command: slashRes.command,
+                args: slashRes.args,
+                kind: "exit",
+                handled: true
+              })
+            }
+            currentPrompt = undefined
+            break
+          } else if (slashRes.kind === "output") {
+            lastTurnText = slashRes.text
+            if (isStreamJson) {
+              eventEmitter.emitSlashCommand({
+                command: slashRes.command,
+                args: slashRes.args,
+                kind: slashRes.actionKind,
+                handled: slashRes.ok,
+                text: slashRes.text
+              })
+            } else if (outputFormat === "text") {
+              const stream = slashRes.ok ? writeStdout : writeStderr
+              stream(slashRes.text.endsWith("\n") ? slashRes.text : `${slashRes.text}\n`)
+            }
+            if (isBidirectional) {
+              currentPrompt = await pullNextBidirectionalPrompt()
+              continue
+            }
+            const { usage, estimatedCostUsd } = getCurrentUsageAndCost()
+            const activeEp = session.getEndpoint()
+            if (isJsonEnvelope) {
+              emitJsonEnvelope({
+                schemaVersion: HEADLESS_SCHEMA_VERSION,
+                ok: slashRes.ok,
+                exitCode: slashRes.exitCode,
+                sessionId: String(session.getSessionId()),
+                provider: activeEp.provider,
+                model: activeEp.model,
+                text: slashRes.text,
+                turns: turnsExecuted,
+                usage,
+                estimatedCostUsd,
+                stopReason: slashRes.ok ? "slash_command" : "slash_command_error",
+                ...(!slashRes.ok ? { error: slashRes.text } : {})
+              })
+            } else if (isStreamJson) {
+              emitNdjson({
+                schemaVersion: HEADLESS_SCHEMA_VERSION,
+                type: "result",
+                ok: slashRes.ok,
+                exitCode: slashRes.exitCode,
+                sessionId: String(session.getSessionId()),
+                text: slashRes.text,
+                turns: turnsExecuted,
+                usage,
+                estimatedCostUsd,
+                stopReason: slashRes.ok ? "slash_command" : "slash_command_error",
+                ...(!slashRes.ok ? { error: slashRes.text } : {})
+              })
+            }
+            return slashRes.exitCode
+          }
+        }
+
         if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
           return emitBudgetExceededAndReturn("max_turns")
         }
@@ -1536,11 +3894,22 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         let turnText = ""
         turnsExecuted += 1
 
+        const perTurnAbort = new AbortController()
+        const onProcessAbort = (): void => perTurnAbort.abort()
+        if (processAbort.signal.aborted) {
+          perTurnAbort.abort()
+        } else {
+          processAbort.signal.addEventListener("abort", onProcessAbort, { once: true })
+        }
+        activeTurnAbort = perTurnAbort
+        activeTurnInterruptedByControl = false
+
         const exit = await Effect.runPromise(
           session
             .streamTurn(currentPrompt, {
-              fetchImpl: options.fetchImpl,
-              signal: turnAbort.signal
+              fetchImpl: turnFetch,
+              signal: perTurnAbort.signal,
+              onApprovalRequest: buildBidirectionalApprovalHandler(perTurnAbort.signal)
             })
             .pipe(
               Stream.runForEach((event: ChatTurnEvent) =>
@@ -1551,7 +3920,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                     turnText = event.text
                   }
                   if (isStreamJson) {
-                    emitChatTurnEventNdjson(event, emitNdjson)
+                    eventEmitter.emitTurnEvent(event)
                     return
                   }
                   if (outputFormat === "text" && ChatTurnEvent.guards.Delta(event)) {
@@ -1567,11 +3936,30 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             )
         )
 
+        activeTurnAbort = undefined
+        processAbort.signal.removeEventListener("abort", onProcessAbort)
         lastTurnText = turnText
 
-        if (receivedSignal !== undefined || turnAbort.signal.aborted) {
+        // In bidirectional mode, a control_request `interrupt` aborts only the active turn
+        // and keeps the session open for subsequent user prompts / control requests.
+        if (isBidirectional && activeTurnInterruptedByControl && !processAbort.signal.aborted) {
+          activeTurnInterruptedByControl = false
+          if (isStreamJson) {
+            emitNdjson({
+              schemaVersion: HEADLESS_SCHEMA_VERSION,
+              type: "aborted",
+              signal: "INTERRUPT",
+              exitCode: 0
+            })
+          }
+          currentPrompt = await pullNextBidirectionalPrompt()
+          continue
+        }
+
+        if (receivedSignal !== undefined || processAbort.signal.aborted) {
           const code = receivedSignal ? SIGNAL_EXIT_CODES[receivedSignal] : 130
           const { usage, estimatedCostUsd } = getCurrentUsageAndCost()
+          const activeEp = session.getEndpoint()
           if (isStreamJson) {
             emitNdjson({
               schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1585,8 +3973,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
               ok: false,
               exitCode: code,
               sessionId: String(session.getSessionId()),
-              provider: endpoint.provider,
-              model: endpoint.model,
+              provider: activeEp.provider,
+              model: activeEp.model,
               text: lastTurnText,
               turns: turnsExecuted,
               usage,
@@ -1694,14 +4082,14 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             writeStderr(`[goal budget_limited — running wrap-up summary]\n`)
           }
           await Effect.runPromise(
-            session.streamTurn(nextStep.prompt, { fetchImpl: options.fetchImpl }).pipe(
+            session.streamTurn(nextStep.prompt, { fetchImpl: turnFetch }).pipe(
               Stream.runForEach((event: ChatTurnEvent) =>
                 Effect.sync(() => {
                   if (ChatTurnEvent.guards.Done(event)) {
                     lastTurnText = event.text
                   }
                   if (isStreamJson) {
-                    emitChatTurnEventNdjson(event, emitNdjson)
+                    eventEmitter.emitTurnEvent(event)
                     return
                   }
                   if (outputFormat === "text" && ChatTurnEvent.guards.Delta(event)) {
@@ -1713,7 +4101,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             )
           )
           if (outputFormat === "text") writeStdout("\n")
-          currentPrompt = undefined
+          currentPrompt = await pullNextBidirectionalPrompt()
           continue
         }
 
@@ -1749,14 +4137,14 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             writeStderr(`[rsi budget_limited — running wrap-up scorecard]\n`)
           }
           await Effect.runPromise(
-            session.streamTurn(nextStep.prompt, { fetchImpl: options.fetchImpl }).pipe(
+            session.streamTurn(nextStep.prompt, { fetchImpl: turnFetch }).pipe(
               Stream.runForEach((event: ChatTurnEvent) =>
                 Effect.sync(() => {
                   if (ChatTurnEvent.guards.Done(event)) {
                     lastTurnText = event.text
                   }
                   if (isStreamJson) {
-                    emitChatTurnEventNdjson(event, emitNdjson)
+                    eventEmitter.emitTurnEvent(event)
                     return
                   }
                   if (outputFormat === "text" && ChatTurnEvent.guards.Delta(event)) {
@@ -1768,7 +4156,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             )
           )
           if (outputFormat === "text") writeStdout("\n")
-          currentPrompt = undefined
+          currentPrompt = await pullNextBidirectionalPrompt()
           continue
         }
 
@@ -1921,7 +4309,11 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             scorecard: formatRsiScorecard(finalLoop)
           })
         }
-        currentPrompt = undefined
+        currentPrompt = await pullNextBidirectionalPrompt()
+      }
+
+      if (inFlightControlTasks.size > 0) {
+        await Promise.allSettled([...inFlightControlTasks])
       }
 
       if (isStreamJson) {
@@ -1936,9 +4328,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         }
       }
 
-      if (receivedSignal !== undefined || turnAbort.signal.aborted) {
+      if (receivedSignal !== undefined || processAbort.signal.aborted) {
         const code = receivedSignal ? SIGNAL_EXIT_CODES[receivedSignal] : 130
         const { usage, estimatedCostUsd } = getCurrentUsageAndCost()
+        const activeEp = session.getEndpoint()
         if (isStreamJson) {
           emitNdjson({
             schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1952,8 +4345,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             ok: false,
             exitCode: code,
             sessionId: String(session.getSessionId()),
-            provider: endpoint.provider,
-            model: endpoint.model,
+            provider: activeEp.provider,
+            model: activeEp.model,
             text: lastTurnText,
             turns: turnsExecuted,
             usage,
@@ -1968,14 +4361,15 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
 
       const { usage, estimatedCostUsd } = getCurrentUsageAndCost()
+      const activeEp = session.getEndpoint()
       if (isJsonEnvelope) {
         emitJsonEnvelope({
           schemaVersion: HEADLESS_SCHEMA_VERSION,
           ok: true,
           exitCode: 0,
           sessionId: String(session.getSessionId()),
-          provider: endpoint.provider,
-          model: endpoint.model,
+          provider: activeEp.provider,
+          model: activeEp.model,
           text: lastTurnText,
           ...(structuredOutput !== undefined ? { structuredOutput } : {}),
           turns: turnsExecuted,
@@ -2001,6 +4395,9 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
 
       return 0
     } finally {
+      streamReader?.dispose()
+      controlChannel?.dispose()
+      detachObservers?.()
       session.disposeLsp()
       try {
         mcpManager?.disconnectAll()
