@@ -155,6 +155,12 @@ export interface TBenchActiveContainerSession {
   readonly composeEnvFilePath?: string | undefined
   readonly composeServices?: ReadonlyArray<string> | undefined
   readonly primaryService?: string | undefined
+  readonly vnc?:
+    | {
+        readonly host: string
+        readonly port: number
+      }
+    | undefined
   lastVerification: TBenchVerificationResult | null
 }
 

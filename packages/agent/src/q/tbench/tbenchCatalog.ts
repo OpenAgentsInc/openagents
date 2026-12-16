@@ -18,6 +18,7 @@ import type {
   TBenchArtifactSpec,
   TBenchCatalogOptions,
   TBenchCh247SplitId,
+  TBenchComposeServiceStatus,
   TBenchProgressCallbacks,
   TBenchSplitsManifest,
   TBenchSuiteId,
@@ -327,19 +328,59 @@ export interface ParsedDockerComposeServiceMeta {
   readonly hasWorkingDir: boolean
   readonly hasCommand: boolean
   readonly hasHealthcheck: boolean
+  readonly exposedPorts?: ReadonlyArray<number> | undefined
+}
+
+export interface ParsedDockerComposeVncEndpoint {
+  readonly host: string
+  readonly port: number
 }
 
 export interface ParsedDockerComposeManifest {
   readonly services: ReadonlyArray<string>
   readonly primaryService: string | undefined
   readonly serviceMeta: Readonly<Record<string, ParsedDockerComposeServiceMeta>>
+  readonly vncEndpoint?: ParsedDockerComposeVncEndpoint | undefined
+}
+
+function extractComposeContainerPorts(rawSpec: string): ReadonlyArray<number> {
+  const cleaned = rawSpec
+    .replace(/#.*$/, "")
+    .trim()
+    .replace(/^-\s*/, "")
+    .replace(/^["']|["']$/g, "")
+    .trim()
+  if (cleaned.length === 0) return []
+  const targetMatch = cleaned.match(/^target\s*:\s*(\d{1,5})(?:\s|$)/)
+  if (targetMatch?.[1]) {
+    const port = Number.parseInt(targetMatch[1], 10)
+    return Number.isFinite(port) && port >= 1 && port <= 65535 ? [port] : []
+  }
+  const strippedProto = cleaned.replace(/\/(?:tcp|udp)$/i, "")
+  const arrowParts = strippedProto.split("->")
+  const rhs = (arrowParts.length > 1 ? arrowParts[arrowParts.length - 1] : strippedProto) ?? ""
+  const colonParts = rhs.split(":")
+  const portToken = (colonParts[colonParts.length - 1] ?? "").trim()
+  const rangeMatch = portToken.match(/^(\d{1,5})-(\d{1,5})$/)
+  if (rangeMatch?.[1] && rangeMatch[2]) {
+    const start = Number.parseInt(rangeMatch[1], 10)
+    const end = Number.parseInt(rangeMatch[2], 10)
+    if (start <= 5900 && end >= 5900) return [5900]
+    return Number.isFinite(start) && start >= 1 && start <= 65535 ? [start] : []
+  }
+  if (/^\d{1,5}$/.test(portToken)) {
+    const port = Number.parseInt(portToken, 10)
+    return Number.isFinite(port) && port >= 1 && port <= 65535 ? [port] : []
+  }
+  return []
 }
 
 /**
  * Zero-dependency parser for the top-level `services:` section of `docker-compose.yaml` / `.yml`.
  * Identifies service names, per-service metadata (`build`, `image`, `working_dir`, `command`,
- * `healthcheck`), and selects the primary agent service (`main`, else `client`, else first service
- * with `working_dir`, else first service with `build`, else first declared service).
+ * `healthcheck`, `ports`/`expose`), selects the primary agent service (`main`, else `client`,
+ * else first service with `working_dir`, else first service with `build`, else first declared
+ * service), and detects any VNC workstation endpoint exposing port `5900`.
  */
 export const parseDockerComposeServices = (yamlText: string): ParsedDockerComposeManifest => {
   const lines = yamlText.split(/\r?\n/)
@@ -352,6 +393,7 @@ export const parseDockerComposeServices = (yamlText: string): ParsedDockerCompos
       hasWorkingDir: boolean
       hasCommand: boolean
       hasHealthcheck: boolean
+      exposedPorts: Array<number>
     }
   > = {}
 
@@ -359,6 +401,7 @@ export const parseDockerComposeServices = (yamlText: string): ParsedDockerCompos
   let serviceIndent: number | null = null
   let currentService: string | null = null
   let propIndent: number | null = null
+  let currentProp: string | null = null
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim()
@@ -387,6 +430,7 @@ export const parseDockerComposeServices = (yamlText: string): ParsedDockerCompos
       if (svcName.length > 0) {
         currentService = svcName
         propIndent = null
+        currentProp = null
         if (!meta[svcName]) {
           services.push(svcName)
           meta[svcName] = {
@@ -394,7 +438,8 @@ export const parseDockerComposeServices = (yamlText: string): ParsedDockerCompos
             hasImage: false,
             hasWorkingDir: false,
             hasCommand: false,
-            hasHealthcheck: false
+            hasHealthcheck: false,
+            exposedPorts: []
           }
         }
       }
@@ -406,8 +451,10 @@ export const parseDockerComposeServices = (yamlText: string): ParsedDockerCompos
         propIndent = indent
       }
       if (indent === propIndent) {
-        const propMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\s*:/)
-        const prop = propMatch?.[1]
+        const propMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\s*:(.*)$/)
+        const prop = propMatch?.[1] ?? null
+        const inlineRest = (propMatch?.[2] ?? "").trim()
+        currentProp = prop
         const entry = meta[currentService]
         if (entry && prop) {
           if (prop === "build") entry.hasBuild = true
@@ -415,6 +462,25 @@ export const parseDockerComposeServices = (yamlText: string): ParsedDockerCompos
           else if (prop === "working_dir") entry.hasWorkingDir = true
           else if (prop === "command") entry.hasCommand = true
           else if (prop === "healthcheck") entry.hasHealthcheck = true
+          else if ((prop === "ports" || prop === "expose") && inlineRest.startsWith("[")) {
+            const inner = inlineRest.replace(/^\[|\]$/g, "")
+            for (const tok of inner.split(",")) {
+              for (const port of extractComposeContainerPorts(tok)) {
+                if (!entry.exposedPorts.includes(port)) entry.exposedPorts.push(port)
+              }
+            }
+          }
+        }
+      } else if (
+        propIndent !== null &&
+        indent > propIndent &&
+        (currentProp === "ports" || currentProp === "expose")
+      ) {
+        const entry = meta[currentService]
+        if (entry) {
+          for (const port of extractComposeContainerPorts(trimmed)) {
+            if (!entry.exposedPorts.includes(port)) entry.exposedPorts.push(port)
+          }
         }
       }
     }
@@ -432,11 +498,60 @@ export const parseDockerComposeServices = (yamlText: string): ParsedDockerCompos
       services[0]
   }
 
+  const vncCandidates = services.filter((s) => meta[s]?.exposedPorts.includes(5900))
+  const vncHost = vncCandidates.find((s) => s !== primaryService) ?? vncCandidates[0]
+  const vncEndpoint = vncHost ? { host: vncHost, port: 5900 } : undefined
+
+  const finalizedMeta: Record<string, ParsedDockerComposeServiceMeta> = {}
+  for (const svc of services) {
+    const m = meta[svc]!
+    finalizedMeta[svc] = {
+      hasBuild: m.hasBuild,
+      hasImage: m.hasImage,
+      hasWorkingDir: m.hasWorkingDir,
+      hasCommand: m.hasCommand,
+      hasHealthcheck: m.hasHealthcheck,
+      ...(m.exposedPorts.length > 0 ? { exposedPorts: m.exposedPorts } : {})
+    }
+  }
+
   return {
     services,
     primaryService,
-    serviceMeta: meta
+    serviceMeta: finalizedMeta,
+    ...(vncEndpoint ? { vncEndpoint } : {})
   }
+}
+
+/**
+ * Detects whether a docker-compose stack exposes VNC port `5900` (from either parsed
+ * `docker-compose.yaml` `ports:`/`expose:` declarations or live `docker compose ps` status),
+ * preferring a non-primary sibling service (e.g. `legacy-workstation`) when available.
+ */
+export const detectComposeVncEndpoint = (
+  yamlText: string,
+  runtimeServices?: ReadonlyArray<TBenchComposeServiceStatus>,
+  primaryService?: string
+): ParsedDockerComposeVncEndpoint | undefined => {
+  if (runtimeServices && runtimeServices.length > 0) {
+    const runtimeMatches = runtimeServices.filter(
+      (svc) => typeof svc.ports === "string" && /(?:^|[^\d])5900(?:\/tcp)?(?:$|[^\d])/.test(svc.ports)
+    )
+    const preferredRuntime =
+      runtimeMatches.find((s) => s.service !== primaryService) ?? runtimeMatches[0]
+    if (preferredRuntime) {
+      return { host: preferredRuntime.service, port: 5900 }
+    }
+  }
+  const parsed = parseDockerComposeServices(yamlText)
+  if (!parsed.vncEndpoint) return undefined
+  if (primaryService && parsed.vncEndpoint.host === primaryService) {
+    const sibling = parsed.services.find(
+      (s) => s !== primaryService && parsed.serviceMeta[s]?.exposedPorts?.includes(5900)
+    )
+    if (sibling) return { host: sibling, port: 5900 }
+  }
+  return parsed.vncEndpoint
 }
 
 /**

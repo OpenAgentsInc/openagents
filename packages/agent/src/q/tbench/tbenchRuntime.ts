@@ -9,6 +9,7 @@ import { ByteSize, Duration, Effect, Fiber, FileSystem, Layer, Option, Path, Pla
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import {
+  detectComposeVncEndpoint,
   parseDockerComposeServices,
   resolveExecutableOnSystem,
   resolveOpenAgentsHomeDir
@@ -1975,12 +1976,15 @@ export const startTBenchTaskContainer = async (options: {
             ? parsedCompose.services
             : [primaryService]
 
+      const vncEndpoint = detectComposeVncEndpoint(taskComposeRaw, latestServices, primaryService)
+
       const bootSummary = [
         `Compose Project: ${composeProjectName} (${composeCommand.version})`,
         `Primary Container: ${resolvedContainerName} (${resolvedContainerId}, service: ${primaryService})`,
         `Services (${serviceNames.length}): ${latestServices.length > 0 ? latestServices.map((s) => `${s.service}[${s.health ?? s.state}]`).join(", ") : serviceNames.join(", ")}`,
+        ...(vncEndpoint ? [`VNC Bridge: ${vncEndpoint.host}:${vncEndpoint.port}`] : []),
         `Workdir: ${containerWorkdir}`,
-        `Agent Tools: shell, read, write, edit, glob, grep -> ${resolvedContainerName} · container_logs -> host compose`,
+        `Agent Tools: shell, read, read_image, write, edit, glob, grep -> ${resolvedContainerName} · container_logs -> host compose${vncEndpoint ? ` · vnc_screenshot/vnc_action -> ${vncEndpoint.host}:${vncEndpoint.port}` : ""}`,
         probeRes.stdout.trim().length > 0 ? `\nInitial ${containerWorkdir} listing:\n${probeRes.stdout.trim()}` : ""
       ]
         .filter(Boolean)
@@ -2013,6 +2017,7 @@ export const startTBenchTaskContainer = async (options: {
         composeEnvFilePath,
         composeServices: serviceNames,
         primaryService,
+        ...(vncEndpoint ? { vnc: vncEndpoint } : {}),
         lastVerification: null
       }
     } catch (err) {

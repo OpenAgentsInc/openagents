@@ -85,7 +85,13 @@ import {
 } from "../skills/discovery.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import {
+  READ_IMAGE_TOOL_NAME,
+  VNC_ACTION_TOOL_NAME,
+  VNC_SCREENSHOT_TOOL_NAME,
   createContainerLogsTool,
+  createContainerReadImageTool,
+  createContainerVncActionTool,
+  createContainerVncScreenshotTool,
   resetContainerBashSpillCounter,
   wrapWorkspaceToolsForContainer
 } from "../tools/containerTools.ts"
@@ -163,6 +169,7 @@ import {
   type HostShellSandboxStatus,
   type WorkspaceTool,
   type WorkspaceToolContext,
+  type WorkspaceToolImageAttachment,
   type WorkspaceToolSandboxOptions
 } from "../tools/workspaceTools.ts"
 import {
@@ -740,6 +747,9 @@ export class ChatSession {
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private containerBinding: SessionContainerBinding | null = null
   private readonly containerLogsTool: WorkspaceTool
+  private readonly containerReadImageTool: WorkspaceTool
+  private readonly containerVncScreenshotTool: WorkspaceTool
+  private readonly containerVncActionTool: WorkspaceTool
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
   private tools: ReadonlyArray<WorkspaceTool>
@@ -903,6 +913,9 @@ export class ChatSession {
     this.cloudAuth = cloudAuth
     const wrappedTools = wrapWorkspaceToolsForContainer(tools, () => this.containerBinding)
     this.containerLogsTool = createContainerLogsTool(() => this.containerBinding)
+    this.containerReadImageTool = createContainerReadImageTool(() => this.containerBinding)
+    this.containerVncScreenshotTool = createContainerVncScreenshotTool(() => this.containerBinding)
+    this.containerVncActionTool = createContainerVncActionTool(() => this.containerBinding)
     this.baseTools = wrappedTools
     this.transcript = transcript
     this.workspaceSessionId = transcript?.sessionId ?? makeSessionId("psionic-session")
@@ -1707,7 +1720,12 @@ export class ChatSession {
                 "- Use read-only `container_logs({ service, tail, since })` to inspect sibling compose service logs."
               ]
             : []),
-          "- All workspace tools (`bash`, `read`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container.",
+          ...(this.containerBinding.vnc
+            ? [
+                `- VNC Bridge: ${this.containerBinding.vnc.host}:${this.containerBinding.vnc.port} — use \`vnc_screenshot\` and \`vnc_action({ kind: "click" | "double_click" | "type" | "key" | "drag", ... })\` to inspect and operate the live GUI workstation.`
+              ]
+            : []),
+          "- All workspace tools (`bash`, `read`, `read_image`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container.",
           "- The official verifier tests are NOT mounted inside this container — do not search `/` for hidden test files. Move promptly from inspection to writing/editing target files, and verify with a reusable self-test script under `/tmp` (leave `/app` clean of temporary files)."
         ].join("\n")
       )
@@ -2079,16 +2097,30 @@ export class ChatSession {
     })
   }
 
+  private getActiveContainerExtraTools(): ReadonlyArray<WorkspaceTool> {
+    if (!this.containerBinding) return []
+    const extras: Array<WorkspaceTool> = [this.containerReadImageTool]
+    if (this.containerBinding.composeProjectName) {
+      extras.push(this.containerLogsTool)
+    }
+    if (this.containerBinding.vnc) {
+      extras.push(this.containerVncScreenshotTool, this.containerVncActionTool)
+    }
+    return extras
+  }
+
   getTools(): ReadonlyArray<WorkspaceTool> {
     const baseWithBatch =
       this.codeModeEnabled && this.executeBatchTool
         ? [...this.tools, this.executeBatchTool]
         : this.tools
-    const withComposeLogs = this.containerBinding?.composeProjectName
-      ? [...baseWithBatch, this.containerLogsTool]
-      : baseWithBatch
+    const containerExtras = this.getActiveContainerExtraTools()
+    const withContainerExtras =
+      containerExtras.length > 0 ? [...baseWithBatch, ...containerExtras] : baseWithBatch
     const combined =
-      this.dynamicTools.length === 0 ? withComposeLogs : [...withComposeLogs, ...this.dynamicTools]
+      this.dynamicTools.length === 0
+        ? withContainerExtras
+        : [...withContainerExtras, ...this.dynamicTools]
     return assembleToolPool(combined, this.getBlanketDeniedToolNames(combined))
   }
 
@@ -2108,11 +2140,13 @@ export class ChatSession {
       this.codeModeEnabled && this.executeBatchTool
         ? [...this.tools, this.executeBatchTool]
         : this.tools
-    const withComposeLogs = this.containerBinding?.composeProjectName
-      ? [...baseWithBatch, this.containerLogsTool]
-      : baseWithBatch
+    const containerExtras = this.getActiveContainerExtraTools()
+    const withContainerExtras =
+      containerExtras.length > 0 ? [...baseWithBatch, ...containerExtras] : baseWithBatch
     const allRegistered = assembleToolPool(
-      this.dynamicTools.length === 0 ? withComposeLogs : [...withComposeLogs, ...this.dynamicTools]
+      this.dynamicTools.length === 0
+        ? withContainerExtras
+        : [...withContainerExtras, ...this.dynamicTools]
     )
     const blanketDenied = this.getBlanketDeniedToolNames(allRegistered)
     const allActive = assembleToolPool(allRegistered, blanketDenied)
@@ -2147,11 +2181,14 @@ export class ChatSession {
       return filtered
     }
     const visibleBaseList = filterForSession(partition.alwaysVisible)
+    const activeVisibleExtras = filterForSession(containerExtras).filter(
+      (extra) =>
+        !blanketDenied.has(extra.name) &&
+        !visibleBaseList.some((existing) => existing.name === extra.name)
+    )
     const visibleBase =
-      this.containerBinding?.composeProjectName &&
-      !blanketDenied.has(this.containerLogsTool.name) &&
-      !visibleBaseList.some((t) => t.name === this.containerLogsTool.name)
-        ? [...visibleBaseList, this.containerLogsTool]
+      activeVisibleExtras.length > 0
+        ? [...visibleBaseList, ...activeVisibleExtras]
         : visibleBaseList
     // Keep full dynamic candidates in `deferredCandidatePool` (excluding only container/coordinator
     // exclusions) so `call_dynamic_tool` can unwrap mutating MCP tools and return explicit
@@ -4636,6 +4673,7 @@ export class ChatSession {
         readonly content: string
         readonly rawOutput?: string | undefined
         readonly grepZeroMatchQuery?: string | undefined
+        readonly images?: ReadonlyArray<WorkspaceToolImageAttachment> | undefined
       }
 
       let roundDecisionEndpoint: DecisionEndpoint | undefined
@@ -5129,7 +5167,8 @@ export class ChatSession {
 
         // Synchronous intra-turn dedupe check BEFORE yielding to Effect fibers so two
         // identical parallel calls in the same round deterministically dedupe the second.
-        const isDedupeEligible = Boolean(tool?.isReadOnly())
+        const isDedupeEligible =
+          Boolean(tool?.isReadOnly()) && call.name !== VNC_SCREENSHOT_TOOL_NAME
         const alreadySeen = executedCalls.has(dedupeKey) || roundExecutedCalls.has(dedupeKey)
         let bypassIntraTurnDedupe = false
         if (
@@ -5724,7 +5763,8 @@ export class ChatSession {
               durationMs,
               content,
               ...(effectiveRawOutput !== undefined ? { rawOutput: effectiveRawOutput } : {}),
-              ...(grepZeroMatchQuery !== undefined ? { grepZeroMatchQuery } : {})
+              ...(grepZeroMatchQuery !== undefined ? { grepZeroMatchQuery } : {}),
+              ...(output.images && output.images.length > 0 ? { images: output.images } : {})
             }
           }
         })
@@ -6585,6 +6625,9 @@ export class ChatSession {
                     sessionSelf.containerBinding !== null &&
                     (r.call.name === "bash" ||
                       r.call.name === "read" ||
+                      r.call.name === READ_IMAGE_TOOL_NAME ||
+                      r.call.name === VNC_SCREENSHOT_TOOL_NAME ||
+                      r.call.name === VNC_ACTION_TOOL_NAME ||
                       r.call.name === "grep" ||
                       r.call.name === "glob" ||
                       r.call.name === "list" ||
@@ -6613,6 +6656,8 @@ export class ChatSession {
                   }
                   if (
                     r.call.name === "read" ||
+                    r.call.name === READ_IMAGE_TOOL_NAME ||
+                    r.call.name === VNC_SCREENSHOT_TOOL_NAME ||
                     r.call.name === "grep" ||
                     r.call.name === "glob" ||
                     r.call.name === "list" ||
@@ -6711,11 +6756,20 @@ export class ChatSession {
                       ? { callThoughtSignatureModelId: r.call.thoughtSignatureModelId }
                       : {})
                   })
+                  const toolMsgImages =
+                    r.images && r.images.length > 0
+                      ? r.images.map((img) => ({
+                          mediaType: img.mediaType,
+                          dataBase64: img.dataBase64,
+                          ...(img.label !== undefined ? { label: img.label } : {})
+                        }))
+                      : undefined
                   const toolMsg: ChatMessage = {
                     role: "tool",
                     content: resultContent,
                     toolCallId: r.call.id,
-                    toolName: r.call.name
+                    toolName: r.call.name,
+                    ...(toolMsgImages ? { images: toolMsgImages } : {})
                   }
                   turnMessages.push(toolMsg)
                   newHistoryEntries.push(toolMsg)

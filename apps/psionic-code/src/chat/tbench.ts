@@ -216,13 +216,19 @@ export function buildPsionicTBenchPrompt(
         "- Use read-only `container_logs({ service, tail, since })` to inspect logs from sibling compose services (the `docker` CLI is not installed inside this container)."
       ]
     : []
+  const vncLines = session.vnc
+    ? [
+        `- VNC Bridge: \`${session.vnc.host}:${session.vnc.port}\` — use \`vnc_screenshot\` and \`vnc_action({ kind: "click" | "double_click" | "type" | "key" | "drag", ... })\` to inspect and operate the live GUI workstation.`
+      ]
+    : []
   const blocks = [
     "[Terminal-Bench Practice Environment]",
     `- Task: \`${session.task.name}\` (${session.task.suiteLabel} · ${session.task.category} · ${session.task.difficulty})`,
     `- Container: \`${session.containerName}\` (\`${session.imageTag}\`)`,
     `- Working directory inside container: \`${session.containerWorkdir}\``,
     ...composeLines,
-    "- All workspace tools (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep`) execute directly inside this Linux container.",
+    ...vncLines,
+    "- All workspace tools (`bash`, `read`, `read_image`, `list`, `write`, `edit`, `glob`, `grep`) execute directly inside this Linux container.",
     "- Official verifier tests are NOT mounted in this container (do not search `/` for tests). Write a reusable self-test script under `/tmp` to verify all requirements and edge cases, keep `/app` clean of stray temp files, and move promptly from reading to writing/editing target files.",
     "",
     "Task Instruction:",
@@ -772,7 +778,8 @@ export class PsionicTBenchController {
               composeBin: containerSession.runtime.composeCommand?.bin,
               composePrefixArgs: containerSession.runtime.composeCommand?.prefixArgs
             }
-          : {})
+          : {}),
+        ...(containerSession.vnc ? { vnc: containerSession.vnc } : {})
       }
       this.onBindContainer(binding)
 
@@ -801,10 +808,15 @@ export class PsionicTBenchController {
                   `- **Compose Project:** \`${containerSession.composeProjectName}\` (primary: \`${containerSession.primaryService ?? "main"}\`, services: ${(containerSession.composeServices ?? []).map((s) => `\`${s}\``).join(", ")})`
                 ]
               : []),
+            ...(containerSession.vnc
+              ? [
+                  `- **VNC Bridge:** \`${containerSession.vnc.host}:${containerSession.vnc.port}\` (\`vnc_screenshot\`, \`vnc_action\`)`
+                ]
+              : []),
             `- **Workdir:** \`${containerSession.containerWorkdir}\` · **Initial files:** ${initialList}`,
             containerSession.composeProjectName
-              ? "- **Container Tool Routing:** Active (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep` inside primary container + `container_logs` for sibling services)."
-              : "- **Container Tool Routing:** Active (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep` execute inside `/app`).",
+              ? `- **Container Tool Routing:** Active (\`bash\`, \`read\`, \`read_image\`, \`list\`, \`write\`, \`edit\`, \`glob\`, \`grep\` inside primary container + \`container_logs\` for sibling services${containerSession.vnc ? " + `vnc_screenshot`/`vnc_action`" : ""}).`
+              : "- **Container Tool Routing:** Active (`bash`, `read`, `read_image`, `list`, `write`, `edit`, `glob`, `grep` execute inside `/app`).",
             ...(stepZeroLoadBriefing
               ? ["", "#### Step-0 Container Snapshot", "```", stepZeroLoadBriefing, "```"]
               : []),
