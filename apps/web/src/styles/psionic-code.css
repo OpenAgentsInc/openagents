@@ -104,25 +104,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--oa-radius-full, 9999px);
-  border: 1px solid color-mix(in oklab, var(--oa-psionic-electric) 55%, transparent);
-  background: var(--oa-void);
+  color: var(--oa-ink-primary);
 }
 
 .oa-psi-emblem-svg {
   display: block;
-  width: 24px;
-  height: 24px;
-}
-
-.oa-psi-emblem-outer {
-  stroke: var(--oa-psionic-electric);
-}
-
-.oa-psi-emblem-inner {
-  stroke: var(--oa-psionic-core);
 }
 
 .oa-psi-title {
@@ -265,14 +251,6 @@
   align-items: center;
   text-align: center;
   gap: 16px;
-}
-
-.oa-psi-min-ring {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
 }
 
 .oa-psi-min-title {

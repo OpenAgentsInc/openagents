@@ -16,7 +16,13 @@ import {
   iconPathData,
   isIconSize
 } from "../src/Icon.ts"
-import { OpenAgentsMark, type OpenAgentsMarkOptions } from "../src/icons/brand-marks.ts"
+import {
+  OpenAgentsMark,
+  PsionicCodeMark,
+  type OpenAgentsMarkOptions,
+  type PsionicCodeMarkOptions
+} from "../src/icons/brand-marks.ts"
+import { PSIONIC_MARK, psionicStrokePaths } from "../src/icons/psionic-code-mark.ts"
 import {
   DERIVED,
   MARK,
@@ -141,6 +147,27 @@ describe("OpenAgentsMark (@openagentsinc/ui, #14435)", () => {
     const html = await mark({ variant: "glyph", size: 16, color: "var(--oa-ink-primary)", stroke: strokeForPx(1.5, 16) })
     expect(attrValues(html, "stroke")).toEqual(["var(--oa-ink-primary)", "var(--oa-ink-primary)"])
     expect(attrValues(html, "stroke-width")).toEqual(["6", "6"])
+  })
+})
+
+describe("PsionicCodeMark (@openagentsinc/ui)", () => {
+  const psiMark = (options?: PsionicCodeMarkOptions) => render((h) => PsionicCodeMark(h, options))
+
+  it("derives from OpenAgents MARK geometry with light-blue Psi prongs beside the vertical bar", async () => {
+    expect(PSIONIC_MARK.box).toBe(MARK.box)
+    expect(PSIONIC_MARK.cx).toBe(MARK.cx)
+    expect(PSIONIC_MARK.ringRadius).toBe(MARK.ringRadius)
+    expect(PSIONIC_MARK.stroke).toBe(MARK.stroke)
+
+    const paths = psionicStrokePaths()
+    const html = await psiMark({ variant: "glyph", size: 48 })
+    expect(html).not.toContain("<rect")
+    expect(attrValues(html, "d")).toEqual([paths.ring, paths.prongs, paths.bar])
+    expect(attrValues(html, "stroke")).toEqual([
+      "currentColor",
+      "var(--oa-psionic-plasma)",
+      "currentColor"
+    ])
   })
 })
 

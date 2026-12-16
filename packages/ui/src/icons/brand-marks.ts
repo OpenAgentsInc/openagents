@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { MARK, outlinePaths, strokePaths } from "./openagents-mark.ts"
+import { PSIONIC_MARK, psionicStrokePaths } from "./psionic-code-mark.ts"
 
 export interface BrandMarkOptions {
   readonly className?: string | undefined
@@ -87,6 +88,88 @@ export const OpenAgentsMark = <Msg>(
       "stroke-linecap": "round"
     })
   )
+}
+
+export interface PsionicCodeMarkOptions extends BrandMarkOptions {
+  /**
+   * `tile` (default): white OpenAgents mark + light-blue Psi prongs on black rounded square.
+   * `glyph`: the symbol alone (white/currentColor ring + stem, light-blue Psi prongs).
+   */
+  readonly variant?: "tile" | "glyph" | undefined
+  /** Primary ring & vertical bar color (defaults to white on tile, currentColor on glyph). */
+  readonly color?: string | undefined
+  /** Light-blue Psi prongs color (defaults to `var(--oa-psionic-plasma)`). */
+  readonly accentColor?: string | undefined
+  /** Stroke width in the 64-unit square. */
+  readonly stroke?: number | undefined
+}
+
+/**
+ * The Psionic Code logo: the OpenAgents power symbol with light-blue Psi (`Ψ`)
+ * prongs flanking the vertical bar. Geometry comes from `./psionic-code-mark.ts`.
+ */
+export const PsionicCodeMark = <Msg>(
+  h: Html.H<Msg>,
+  options?: PsionicCodeMarkOptions | undefined
+) => {
+  const size = String(options?.size ?? 32)
+  const variant = options?.variant ?? "tile"
+  const ink = options?.color ?? (variant === "tile" ? TILE_INK : "currentColor")
+  const accent = options?.accentColor ?? "var(--oa-psionic-plasma)"
+  const strokeWidth = options?.stroke ?? PSIONIC_MARK.stroke
+  const prongStrokeWidth =
+    options?.stroke !== undefined
+      ? (options.stroke * PSIONIC_MARK.prongStroke) / PSIONIC_MARK.stroke
+      : PSIONIC_MARK.prongStroke
+  const box = String(PSIONIC_MARK.box)
+  const paths = psionicStrokePaths()
+
+  const tile =
+    variant === "tile"
+      ? [
+          h.rect.attrs({
+            width: box,
+            height: box,
+            rx: String(PSIONIC_MARK.tileRadius),
+            fill: MARK.tileFill
+          })
+        ]
+      : []
+
+  return h.svg
+    .class(options?.className ?? "lw-mark")
+    .attrs({
+      viewBox: `0 0 ${box} ${box}`,
+      width: size,
+      height: size,
+      fill: "none",
+      "aria-hidden": "true",
+      "data-no-autosize": "true"
+    })
+    .children(
+      ...tile,
+      h.path.attrs({
+        d: paths.ring,
+        fill: "none",
+        stroke: ink,
+        "stroke-width": String(strokeWidth),
+        "stroke-linecap": "round"
+      }),
+      h.path.attrs({
+        d: paths.prongs,
+        fill: "none",
+        stroke: accent,
+        "stroke-width": String(Math.round(prongStrokeWidth * 100) / 100),
+        "stroke-linecap": "round"
+      }),
+      h.path.attrs({
+        d: paths.bar,
+        fill: "none",
+        stroke: ink,
+        "stroke-width": String(strokeWidth),
+        "stroke-linecap": "round"
+      })
+    )
 }
 
 export const GoogleMark = <Msg>(

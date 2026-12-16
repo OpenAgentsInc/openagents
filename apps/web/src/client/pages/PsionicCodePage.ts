@@ -6,7 +6,7 @@ import {
   SciFiFrame,
   styleFrameClipOctagon
 } from "@openagentsinc/ui"
-import { OpenAgentsMark, strokeForPx } from "@openagentsinc/ui/icons"
+import { OpenAgentsMark, PsionicCodeMark, strokeForPx } from "@openagentsinc/ui/icons"
 import { SITE_MARK_SIZE, SITE_MARK_STROKE_PX, SITE_NAME } from "@openagentsinc/shared/site-chrome.ts"
 import { AttachPsionicCodeMatrix } from "./psionicCodeMatrix.ts"
 
@@ -20,31 +20,13 @@ const CTA_OCTAGON_CLIP = styleFrameClipOctagon({
   leftBottom: false
 })
 
-const PsionicEmblem = <Msg>(h: Html.H<Msg>) =>
-  h.span.class("oa-psi-emblem").attrs({ "aria-hidden": "true" }).children(
-    h.svg
-      .class("oa-psi-emblem-svg")
-      .attrs({ viewBox: "0 0 24 24", fill: "none" })
-      .children(
-        h.circle
-          .class("oa-psi-emblem-outer")
-          .attrs({
-            cx: "12",
-            cy: "12",
-            r: "9.25",
-            "stroke-width": "1.5",
-            "stroke-dasharray": "42 16",
-            "stroke-linecap": "round"
-          }),
-        h.circle
-          .class("oa-psi-emblem-inner")
-          .attrs({
-            cx: "12",
-            cy: "12",
-            r: "4",
-            "stroke-width": "1.5"
-          })
-      )
+const PsionicEmblem = <Msg>(h: Html.H<Msg>, size: number) =>
+  h.span.class("oa-psi-emblem").attrs({ "data-testid": "psi-logo-mark" }).children(
+    PsionicCodeMark(h, {
+      variant: "glyph",
+      size,
+      className: "oa-psi-emblem-svg"
+    })
   )
 
 /**
@@ -108,7 +90,7 @@ export const PsionicCodePage = Html.component({
                 durationMs: 680
               }),
               h.div.class("oa-psi-hero-body").children(
-                PsionicEmblem(h),
+                PsionicEmblem(h, 52),
                 h.h1
                   .class("oa-psi-title")
                   .attrs({ id: "psionic-code-title", "data-testid": "psi-title" })
@@ -251,31 +233,7 @@ export const PsionicCodeMinimalPage = Html.component({
                 durationMs: 480
               }),
               h.div.class("oa-psi-min-body").children(
-                h.span.class("oa-psi-min-ring").attrs({ "aria-hidden": "true" }).children(
-                  h.svg
-                    .class("oa-psi-emblem-svg")
-                    .attrs({ viewBox: "0 0 24 24", fill: "none" })
-                    .children(
-                      h.circle
-                        .class("oa-psi-emblem-outer")
-                        .attrs({
-                          cx: "12",
-                          cy: "12",
-                          r: "9.25",
-                          "stroke-width": "1.5",
-                          "stroke-dasharray": "42 16",
-                          "stroke-linecap": "round"
-                        }),
-                      h.circle
-                        .class("oa-psi-emblem-inner")
-                        .attrs({
-                          cx: "12",
-                          cy: "12",
-                          r: "3.5",
-                          "stroke-width": "1.5"
-                        })
-                    )
-                ),
+                PsionicEmblem(h, 44),
                 h.h1
                   .class("oa-psi-min-title")
                   .attrs({ id: "psionic-code-min-title", "data-testid": "psi-min-title" })
