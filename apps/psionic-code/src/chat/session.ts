@@ -180,7 +180,7 @@ import {
   type SessionTranscriptWriter
 } from "./transcript.ts"
 
-const MAX_TOOL_ROUNDS = 8
+const DEFAULT_MAX_TOOL_ROUNDS = Number.POSITIVE_INFINITY
 const ZERO_MATCH_WARN_THRESHOLD = 3
 const TWO_CONSECUTIVE_TOOL_ERRORS_NOTE =
   "\nNote: Two consecutive tool calls failed. Stop retrying the same failing approach — diagnose the underlying error from the output above and try a different step."
@@ -534,7 +534,12 @@ export class ChatSession {
     this.transcript = transcript
     this.workspaceSessionId = transcript?.sessionId ?? "psionic-session"
     this.depth = sessionOptions?.depth ?? 0
-    this.maxToolRounds = sessionOptions?.maxToolRounds ?? MAX_TOOL_ROUNDS
+    this.maxToolRounds =
+      sessionOptions?.maxToolRounds !== undefined &&
+      Number.isFinite(sessionOptions.maxToolRounds) &&
+      sessionOptions.maxToolRounds > 0
+        ? Math.round(sessionOptions.maxToolRounds)
+        : DEFAULT_MAX_TOOL_ROUNDS
     this.contextWindowTokensOverride = sessionOptions?.contextWindowTokens
     this.subagents = new SubagentRegistry()
     this.todoStore = new TodoStore()
@@ -2812,7 +2817,6 @@ export class ChatSession {
                       undefined,
                       {
                         depth: 1,
-                        maxToolRounds: 8,
                         enableSubagents: false,
                         reasoningEffort: "low",
                         decisionSettings: { enabled: false },
@@ -2975,14 +2979,9 @@ export class ChatSession {
 
         // Clear one-shot retry effort step-down once a round successfully emits tool calls.
         retryEffortOverride = undefined
-        // Guard: if the model still returned tool calls after the native budget notice (or at max rounds),
-        // do NOT execute more tools — run one final fallback round with `toolChoice: "none"`.
-        const effectiveMaxRounds =
-          this.containerBinding !== null
-            ? Math.max(this.maxToolRounds, 60)
-            : this.rsiStore.getLoop()?.status === "active"
-              ? Math.max(this.maxToolRounds, 24)
-              : this.maxToolRounds
+        // Only enforce a round ceiling if an explicit finite `maxToolRounds` was configured.
+        // By default (`Number.POSITIVE_INFINITY`), both main sessions and subagents run until completion.
+        const effectiveMaxRounds = this.maxToolRounds
         if (limitNoticeSent || round >= effectiveMaxRounds) {
           const fallbackReminder =
             "Tool calls are disabled for this final response. Write your concise final answer now using only the evidence gathered above."
@@ -3638,7 +3637,6 @@ export class ChatSession {
                         undefined,
                         {
                           depth: 1,
-                          maxToolRounds: 8,
                           enableSubagents: false,
                           reasoningEffort: "low",
                           decisionSettings: { enabled: false },
@@ -3710,8 +3708,9 @@ export class ChatSession {
                   limitNoticeSent = true
                   turnMessages.push({
                     role: "user",
-                    content:
-                      "Tool budget reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
+                    content: allDeduped
+                      ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now without calling more tools."
+                      : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
                   })
                 }
                 Queue.endUnsafe(queue)

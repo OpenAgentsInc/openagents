@@ -46,9 +46,9 @@ import {
 } from "./subagentSummary.ts"
 
 export const AGENT_TOOL_NAME = "agent" as const
-export const DEFAULT_SUBAGENT_MAX_TURNS = 6
+export const DEFAULT_SUBAGENT_MAX_TURNS = Number.POSITIVE_INFINITY
 export const MIN_SUBAGENT_MAX_TURNS = 1
-export const MAX_SUBAGENT_MAX_TURNS = 12
+export const MAX_SUBAGENT_MAX_TURNS = Number.POSITIVE_INFINITY
 const MAX_SUBAGENT_RESULT_CHARS = 12_000
 
 export const SubagentType = Schema.Literals(["general", "explore", "plan"])
@@ -425,10 +425,10 @@ export function resolveSubagentEndpoint(
 }
 
 function clampMaxTurns(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value)) {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) {
     return DEFAULT_SUBAGENT_MAX_TURNS
   }
-  return Math.max(MIN_SUBAGENT_MAX_TURNS, Math.min(MAX_SUBAGENT_MAX_TURNS, Math.round(value)))
+  return Math.max(MIN_SUBAGENT_MAX_TURNS, Math.round(value))
 }
 
 function formatToolCount(count: number): string {
@@ -771,7 +771,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           ok: false,
           preview: "invalid arguments",
           content:
-            "Invalid `agent` tool arguments. Required: `description` (non-empty string) and `prompt` (non-empty string). Optional: `subagent_type` ('explore' | 'plan' | 'general'), `model` (string), `max_turns` (number 1..12)."
+            "Invalid `agent` tool arguments. Required: `description` (non-empty string) and `prompt` (non-empty string). Optional: `subagent_type` ('explore' | 'plan' | 'general'), `model` (string), `max_turns` (optional positive number; omit for unlimited)."
         }
       }
 
@@ -951,7 +951,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         },
         max_turns: {
           type: "number",
-          description: "Optional maximum tool rounds for the subagent (1-12, default 6)."
+          description:
+            "Optional maximum tool rounds for the subagent. Omit for unlimited rounds (recommended so the subagent finishes its full task)."
         }
       },
       required: ["description", "prompt"]
