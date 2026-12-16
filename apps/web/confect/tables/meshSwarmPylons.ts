@@ -6,6 +6,7 @@ export const SwarmPylonModeSchema = Schema.Literals(["S1_whole", "S2_split", "S3
 export const SwarmPylonModelFamilySchema = Schema.Literals([
   "qwen4",
   "deepseek_v41",
+  "deepseek_v41_maya",
   "inkling2_mini",
   "inkling2_mini_base",
 ]);

@@ -203,9 +203,25 @@ const DEFAULT_PLATFORM_MODELS = [
     max_output_tokens: 32_768
   },
   {
+    id: "openagents/psionic-deepseek-v41-1214-confidential",
+    type: "model",
+    display_name: "DeepSeek V4.1 Flash 1214 Confidential (PP=4 TEE)",
+    created_at: "2026-12-15T00:00:00Z",
+    max_input_tokens: 131_072,
+    max_output_tokens: 16_384
+  },
+  {
+    id: "openagents/psionic-deepseek-v41-1214-maya-confidential",
+    type: "model",
+    display_name: "DeepSeek V4.1 Flash 1214 Maya-S Confidential (TEE)",
+    created_at: "2026-12-15T00:00:00Z",
+    max_input_tokens: 131_072,
+    max_output_tokens: 16_384
+  },
+  {
     id: "openagents/psionic-deepseek-v41-1214",
     type: "model",
-    display_name: "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
+    display_name: "DeepSeek V4.1 Flash 1214",
     created_at: "2026-12-14T00:00:00Z",
     max_input_tokens: 131_072,
     max_output_tokens: 16_384

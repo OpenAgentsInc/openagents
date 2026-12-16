@@ -191,6 +191,11 @@ const probeBackendMetricsEffect = (
 
 const estimateBackendTotalVramBytes = (backend: FleetBackendConfig): number | null => {
   if (backend.modelFamily === "deepseek_v41") {
+    if (backend.tier === "tee_gpu") {
+      return backend.gpuProfile === "g4-sev"
+        ? 4 * 96 * 1024 * 1024 * 1024
+        : 4 * 80 * 1024 * 1024 * 1024
+    }
     const lower = backend.id.toLowerCase()
     if (lower.includes("v5litepod-64") || lower.includes("v5e-64")) return 1024 * 1024 * 1024 * 1024
     if (lower.includes("v7x") || lower.includes("ironwood")) return 768 * 1024 * 1024 * 1024
@@ -365,6 +370,7 @@ const classifyBackendPlaneAndHardware = (
 }
 
 const mapRawModelFamily = (raw: string | undefined): StatusModelFamily | null => {
+  if (raw === "deepseek_v41_maya") return "deepseek_v41"
   if (
     raw === "qwen4" ||
     raw === "deepseek_v41" ||

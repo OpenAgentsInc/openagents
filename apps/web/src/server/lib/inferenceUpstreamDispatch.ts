@@ -81,7 +81,7 @@ export type FleetAtLevel = 1 | 2 | 3 | 4
 export type FleetSwarmMode = "S1_whole" | "S2_split" | "S3_moa"
 export type FleetBackendTier = "owned" | "tee_gpu" | "tpu_us" | "tpu_asia" | "pylon_swarm"
 export type FleetGpuProfile = "h100-tdx" | "g4-sev"
-export type FleetModelFamily = "qwen4" | "deepseek_v41" | "inkling2_mini" | "inkling2_mini_base"
+export type FleetModelFamily = "qwen4" | "deepseek_v41" | "deepseek_v41_maya" | "inkling2_mini" | "inkling2_mini_base"
 export const DEFAULT_FLEET_MODEL_FAMILY: FleetModelFamily = "qwen4"
 export type AsiaSupervisorMode = "TRAIN_PRIMARY" | "WAKING_SPILLOVER" | "SERVE_SPILLOVER"
 
@@ -90,7 +90,19 @@ export const parseFleetModelFamily = (raw: unknown): FleetModelFamily | undefine
   const norm = raw.trim().toLowerCase()
   if (norm === "qwen4" || norm === "qwen4_35b" || norm === "qwen4-35b-a3b") return "qwen4"
   if (
+    norm === "deepseek_v41_maya" ||
+    norm === "deepseek-v41-maya" ||
+    norm === "openagents/psionic-deepseek-v41-1214-maya-confidential" ||
+    norm === "psionic-deepseek-v41-1214-maya-confidential" ||
+    norm === "confidential/psionic-deepseek-v41-1214-maya"
+  ) {
+    return "deepseek_v41_maya"
+  }
+  if (
     norm === "deepseek_v41" ||
+    norm === "openagents/psionic-deepseek-v41-1214-confidential" ||
+    norm === "psionic-deepseek-v41-1214-confidential" ||
+    norm === "confidential/psionic-deepseek-v41-1214" ||
     norm === "deepseek-v41" ||
     norm === "deepseek-v41-flash" ||
     norm === "deepseek-v4.1" ||
@@ -683,7 +695,7 @@ export const parseFleetReplicaSpecs = (input: {
             if (maxCtxTokens === undefined) maxCtxTokens = FLEET_INKLING_BASE_MAX_CTX_TOKENS
           } else if (parsedFam === "inkling2_mini") {
             supportsVision = true
-          } else if (parsedFam === "deepseek_v41") {
+          } else if (parsedFam === "deepseek_v41" || parsedFam === "deepseek_v41_maya") {
             supportsCompletions = false
             supportsVision = false
             supportsDynamicLora = false
@@ -733,6 +745,10 @@ export const buildFleetBackendsFromEnv = (
     env["OA_CONFIDENTIAL_INKLING_TOKEN"] ??
     confToken
   ).trim()
+  const confDeepseekToken = (env["OA_CONFIDENTIAL_DEEPSEEK_TOKEN"] ?? confToken).trim()
+  const confDeepseekMayaToken = (
+    env["OA_CONFIDENTIAL_DEEPSEEK_MAYA_TOKEN"] ?? confDeepseekToken
+  ).trim()
   const tpuUsToken = (env["OA_TPU_US_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
   const tpuAsiaToken = (env["OA_TPU_ASIA_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
   const tpuDeepseekToken = (env["OA_TPU_DEEPSEEK_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
@@ -756,6 +772,38 @@ export const buildFleetBackendsFromEnv = (
       defaultSupportsCompletions: true,
       defaultSupportsVision: false,
       defaultSupportsDynamicLora: true
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_DEEPSEEK_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_DEEPSEEK_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-ds41-h100-0",
+      defaultToken: confDeepseekToken,
+      defaultZone: "us-east5-a",
+      defaultMaxSlots: 16,
+      defaultMaxCtxTokens: 131_072,
+      defaultPrefillTps: 3_600,
+      defaultGpuProfile: "h100-tdx",
+      defaultModelFamily: "deepseek_v41",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-ds41-maya-0",
+      defaultToken: confDeepseekMayaToken,
+      defaultZone: "us-east5-a",
+      defaultMaxSlots: 8,
+      defaultMaxCtxTokens: 131_072,
+      defaultPrefillTps: 1_800,
+      defaultGpuProfile: "h100-tdx",
+      defaultModelFamily: "deepseek_v41_maya",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
     }),
     ...parseFleetReplicaSpecs({
       rawList:
@@ -799,6 +847,38 @@ export const buildFleetBackendsFromEnv = (
       defaultSupportsDynamicLora: true
     }),
     ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_DEEPSEEK_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_DEEPSEEK_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-ds41-h100-0",
+      defaultToken: confDeepseekToken,
+      defaultZone: "us-east5-a",
+      defaultMaxSlots: 16,
+      defaultMaxCtxTokens: 131_072,
+      defaultPrefillTps: 3_600,
+      defaultGpuProfile: "h100-tdx",
+      defaultModelFamily: "deepseek_v41",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-ds41-maya-0",
+      defaultToken: confDeepseekMayaToken,
+      defaultZone: "us-east5-a",
+      defaultMaxSlots: 8,
+      defaultMaxCtxTokens: 131_072,
+      defaultPrefillTps: 1_800,
+      defaultGpuProfile: "h100-tdx",
+      defaultModelFamily: "deepseek_v41_maya",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
       rawList: env["PSIONIC_INKLING_FLEET_REPLICAS"] ?? env["OA_INKLING_FLEET_REPLICAS"],
       tier: "tee_gpu",
       defaultIdPrefix: "oa-inkling-replica",
@@ -827,6 +907,38 @@ export const buildFleetBackendsFromEnv = (
       defaultSupportsCompletions: true,
       defaultSupportsVision: false,
       defaultSupportsDynamicLora: true
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_DEEPSEEK_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_DEEPSEEK_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-ds41-h100-0",
+      defaultToken: confDeepseekToken,
+      defaultZone: "us-east5-a",
+      defaultMaxSlots: 16,
+      defaultMaxCtxTokens: 131_072,
+      defaultPrefillTps: 3_600,
+      defaultGpuProfile: "h100-tdx",
+      defaultModelFamily: "deepseek_v41",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-ds41-maya-0",
+      defaultToken: confDeepseekMayaToken,
+      defaultZone: "us-east5-a",
+      defaultMaxSlots: 8,
+      defaultMaxCtxTokens: 131_072,
+      defaultPrefillTps: 1_800,
+      defaultGpuProfile: "h100-tdx",
+      defaultModelFamily: "deepseek_v41_maya",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
     }),
     ...parseFleetReplicaSpecs({
       rawList: env["OA_TPU_DEEPSEEK_URLS"],

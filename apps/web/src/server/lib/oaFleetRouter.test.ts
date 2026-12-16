@@ -2151,11 +2151,76 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
       outputTokens: 5_000
     })
     expect(expectedPq4a).toBe(2_430) // 50k*$0.0216 + 50k*$0.00108 + 10k*$0.1296 = 1080 + 54 + 1296 = 2430 micros
-    expect(expectedDeepSeek).toBe(28_000) // 50k*$0.40 + 5k*$1.60 = 20000 + 8000 = 28000 micros
+    expect(expectedDeepSeek).toBe(6_300) // 50k*$0.09 + 5k*$0.36 = 4500 + 1800 = 6300 micros
     expect(expectedConf).toBe(3_510) // 100k*$0.027 + 5k*$0.162 = 2700 + 810 = 3510 micros
-    expect(summary.totalInferenceCostUsdMicros).toBe(33_940)
+    expect(summary.totalInferenceCostUsdMicros).toBe(12_240)
     expect(summary.totalInputTokens).toBe(250_000)
     expect(summary.totalOutputTokens).toBe(20_000)
     expect(summary.totalCachedInputTokens).toBe(50_000)
+  })
+
+  it("routes Confidential DeepSeek-V4.1-Flash-1214 PP=4 Exact and Maya-S TEE tiers with strict Zero Downgrade (#14713, #14714)", () => {
+    const backends = buildFleetBackendsFromEnv({
+      OA_CONFIDENTIAL_DEEPSEEK_URL: "https://136-79-149-96.sslip.io",
+      OA_CONFIDENTIAL_DEEPSEEK_TOKEN: "tok-pp4",
+      OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL: "https://136-79-162-42.sslip.io",
+      OA_CONFIDENTIAL_DEEPSEEK_MAYA_TOKEN: "tok-maya",
+      OA_TPU_DEEPSEEK_URL: "http://10.142.0.10:8080",
+      OA_TPU_DEEPSEEK_TOKEN: "tok-tpu"
+    })
+
+    const pp4 = backends.find((b) => b.id === "oa-conf-ds41-h100-0")
+    const maya = backends.find((b) => b.id === "oa-conf-ds41-maya-0")
+    const tpu = backends.find((b) => b.modelFamily === "deepseek_v41" && b.tier === "tpu_us")
+    expect(pp4?.tier).toBe("tee_gpu")
+    expect(pp4?.modelFamily).toBe("deepseek_v41")
+    expect(pp4?.token).toBe("tok-pp4")
+    expect(maya?.tier).toBe("tee_gpu")
+    expect(maya?.modelFamily).toBe("deepseek_v41_maya")
+    expect(maya?.token).toBe("tok-maya")
+    expect(tpu?.tier).toBe("tpu_us")
+
+    const router = new OaFleetRouter({ backends })
+
+    // 1. Default non-TEE DeepSeek-V4.1 routes to Plane 2 TPU
+    const openPlan = router.selectRoutePlan({
+      modelFamily: "deepseek_v41",
+      requireTee: false,
+      effectiveMinTier: "auto",
+      estimatedPromptTokens: 512,
+      affinityKey: "ds-open"
+    })
+    expect(openPlan.ok).toBe(true)
+    if (openPlan.ok) {
+      expect(openPlan.candidates[0]?.backend.tier).toBe("tpu_us")
+    }
+
+    // 2. DeepSeek-V4.1 with zdr:true / @tier:tee routes strictly to Plane 1 PP=4 Exact TEE (never TPU or lossy Maya-S)
+    const exactTeePlan = router.selectRoutePlan({
+      modelFamily: "deepseek_v41",
+      requireTee: true,
+      requireZdr: true,
+      effectiveMinTier: "tee",
+      estimatedPromptTokens: 2048,
+      affinityKey: "ds-tee-exact"
+    })
+    expect(exactTeePlan.ok).toBe(true)
+    if (exactTeePlan.ok) {
+      expect(exactTeePlan.candidates.map((c) => c.backend.id)).toEqual(["oa-conf-ds41-h100-0"])
+    }
+
+    // 3. Explicit Maya-S Confidential model routes strictly to Plane 1 Maya-S TEE
+    const mayaTeePlan = router.selectRoutePlan({
+      modelFamily: "deepseek_v41_maya",
+      requireTee: true,
+      requireZdr: true,
+      effectiveMinTier: "tee",
+      estimatedPromptTokens: 2048,
+      affinityKey: "ds-tee-maya"
+    })
+    expect(mayaTeePlan.ok).toBe(true)
+    if (mayaTeePlan.ok) {
+      expect(mayaTeePlan.candidates.map((c) => c.backend.id)).toEqual(["oa-conf-ds41-maya-0"])
+    }
   })
 })

@@ -252,9 +252,27 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
       ? ["openagents/inkling-2-mini-base"]
       : backend.modelFamily === "inkling2_mini"
         ? ["openagents/inkling-2-mini-64k", "openagents/inkling-2-mini-1m"]
-        : backend.modelFamily === "deepseek_v41"
-          ? ["openagents/psionic-deepseek-v41-1214", "psionic-deepseek-v41-1214", "openagents/psionic-deepseek-v41", "psionic-deepseek-v41"]
-          : plane === 1
+        : backend.modelFamily === "deepseek_v41_maya"
+          ? [
+              "openagents/psionic-deepseek-v41-1214-maya-confidential",
+              "psionic-deepseek-v41-1214-maya-confidential",
+              "confidential/psionic-deepseek-v41-1214-maya"
+            ]
+          : backend.modelFamily === "deepseek_v41"
+            ? plane === 1
+              ? [
+                  "openagents/psionic-deepseek-v41-1214-confidential",
+                  "psionic-deepseek-v41-1214-confidential",
+                  "openagents/psionic-deepseek-v41-1214",
+                  "psionic-deepseek-v41-1214"
+                ]
+              : [
+                  "openagents/psionic-deepseek-v41-1214",
+                  "psionic-deepseek-v41-1214",
+                  "openagents/psionic-deepseek-v41",
+                  "psionic-deepseek-v41"
+                ]
+            : plane === 1
             ? ["openagents/pq4a-confidential", "openagents/pq4a"]
             : ["openagents/pq4a", "openagents"]
   const label =
@@ -279,6 +297,12 @@ const FLEET_ENV_CONFIG_KEYS: ReadonlyArray<string> = [
   "OA_CONFIDENTIAL_QWEN4_URLS",
   "OA_CONFIDENTIAL_QWEN4_URL",
   "OA_CONFIDENTIAL_QWEN4_TOKEN",
+  "OA_CONFIDENTIAL_DEEPSEEK_URLS",
+  "OA_CONFIDENTIAL_DEEPSEEK_URL",
+  "OA_CONFIDENTIAL_DEEPSEEK_TOKEN",
+  "OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS",
+  "OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL",
+  "OA_CONFIDENTIAL_DEEPSEEK_MAYA_TOKEN",
   "PSIONIC_INKLING_MINI_URLS",
   "PSIONIC_INKLING_MINI_URL",
   "PSIONIC_INKLING_URLS",

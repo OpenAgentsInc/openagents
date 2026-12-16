@@ -561,3 +561,92 @@ fr_admit_rsi_idle_eval :: (
     peer_strikes
   );
 }
+
+// DeepSeek-V4.1-Flash-1214 dual-plane & lossy/exact namespace isolation (#14713, #14714):
+//   - FR_DS_FAMILY_EXACT (1): lossless FP4_UE8M0/FP8 (`deepseek_v41`). Admits on PLANE_1_CLOUD_TEE
+//     (PP=4 Confidential GPU TEE) and, when !zdr && min_at_level == 1, on PLANE_2_CLOUD_TPU (`oa-serve-deepseek`).
+//   - FR_DS_FAMILY_MAYA (2): lossy Maya-S (`deepseek_v41_maya`, `workstation-lossy-maya-s`).
+//     Admits STRICTLY on PLANE_1_CLOUD_TEE (`oa-conf-ds41-maya-*`) with zdr_capable && cc_attested;
+//     NEVER cross-routes with FR_DS_FAMILY_EXACT and NEVER admits onto PLANE_2_CLOUD_TPU.
+FR_DS_FAMILY_EXACT :: 1;
+FR_DS_FAMILY_MAYA :: 2;
+FR_DS_MAX_CTX :: 131072;
+FR_REFUSE_FAMILY_MISMATCH :: 10;
+
+#test "DeepSeek 1214 exact vs Maya-S family isolation, Plane 1 TEE upgrade, and Plane 2 TPU fail-closed ZDR" {
+  // Invalid family codes (including matching invalid pairs 0==0 and 3==3)
+  #assert fr_deepseek_plane_admits(0, 0, FR_PLANE_1_CLOUD_TEE, true, false, true, 4, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_FAMILY_MISMATCH;
+  #assert fr_deepseek_plane_admits(3, 3, FR_PLANE_1_CLOUD_TEE, true, false, true, 4, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_FAMILY_MISMATCH;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_MAYA, FR_PLANE_1_CLOUD_TEE, true, false, true, 4, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_FAMILY_MISMATCH;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_MAYA, FR_DS_FAMILY_EXACT, FR_PLANE_1_CLOUD_TEE, true, false, true, 4, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_FAMILY_MISMATCH;
+
+  // Non-cloud planes (PLANE_0_OWNED, PLANE_3_PYLON_SWARM, out-of-range) are refused for DeepSeek 1214 cloud fleet
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_0_OWNED, true, false, false, 1, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_INVALID_PLANE;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_3_PYLON_SWARM, true, false, false, 1, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_INVALID_PLANE;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, -1, true, false, false, 1, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_INVALID_PLANE;
+
+  // Option B (#14714): exact_fp4_fp8 admits on PLANE_1_CLOUD_TEE (when tee_attested) up to 131,072, and on PLANE_2_CLOUD_TPU* when !zdr && min_at_level == 1
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_1_CLOUD_TEE, true, false, true, 4, FR_DS_MAX_CTX, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_ADMIT_OK;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_1_CLOUD_TEE, true, false, true, 4, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_1_CLOUD_TEE, true, false, false, 1, FR_DS_MAX_CTX + 1, FR_GPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_CONTEXT;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_2_CLOUD_TPU, true, false, false, 1, 32768, 65536, FR_PRIO_P0_INTERACTIVE, false) == FR_ADMIT_OK;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_2_CLOUD_TPU_ASIA, true, false, false, 1, 32768, 65536, FR_PRIO_P1_SPILLOVER, false) == FR_ADMIT_OK;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_2_CLOUD_TPU, true, false, true, 1, 4096, 65536, FR_PRIO_P0_INTERACTIVE, false) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_EXACT, FR_DS_FAMILY_EXACT, FR_PLANE_2_CLOUD_TPU, true, false, false, 4, 4096, 65536, FR_PRIO_P0_INTERACTIVE, false) == FR_REFUSE_ZDR_OR_TIER;
+
+  // Option A (#14713): Maya-S admits ONLY on PLANE_1_CLOUD_TEE with tee_attested == true
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_MAYA, FR_DS_FAMILY_MAYA, FR_PLANE_1_CLOUD_TEE, true, false, true, 4, FR_DS_MAX_CTX, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true) == FR_ADMIT_OK;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_MAYA, FR_DS_FAMILY_MAYA, FR_PLANE_1_CLOUD_TEE, true, false, false, 1, 4096, FR_DS_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_MAYA, FR_DS_FAMILY_MAYA, FR_PLANE_2_CLOUD_TPU, true, false, false, 1, 4096, 65536, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_deepseek_plane_admits(FR_DS_FAMILY_MAYA, FR_DS_FAMILY_MAYA, FR_PLANE_2_CLOUD_TPU_ASIA, true, false, false, 1, 4096, 65536, FR_PRIO_P0_INTERACTIVE, true) == FR_REFUSE_ZDR_OR_TIER;
+}
+
+#forall "DeepSeek Maya-S never leaks to non-TEE planes and never cross-routes with exact_fp4_fp8" rf: 1..<3, nf: 1..<3, pl: 0..<5, zdr: bool, att: bool {
+  v := fr_deepseek_plane_admits(rf, nf, pl, true, false, zdr, ifx zdr then 4 else 1, 4096, 65536, FR_PRIO_P0_INTERACTIVE, att);
+  if rf != nf { #assert v == FR_REFUSE_FAMILY_MISMATCH; }
+  if rf == FR_DS_FAMILY_MAYA && (pl != FR_PLANE_1_CLOUD_TEE || !att) { #assert v != FR_ADMIT_OK; }
+  if pl == FR_PLANE_1_CLOUD_TEE && !att && rf == nf { #assert v != FR_ADMIT_OK; }
+  if (pl == FR_PLANE_2_CLOUD_TPU || pl == FR_PLANE_2_CLOUD_TPU_ASIA) && zdr { #assert v != FR_ADMIT_OK; }
+}
+
+fr_deepseek_plane_admits :: (
+  req_family: int,
+  node_family: int,
+  node_plane: int,
+  healthy: bool,
+  req_is_private: bool,
+  req_require_zdr: bool,
+  req_min_at_level: int,
+  estimated_ctx: int,
+  node_max_ctx: int,
+  priority: int,
+  node_tee_attested: bool
+) -> int #export_c #effects(all) {
+  if req_family != node_family || req_family < FR_DS_FAMILY_EXACT || req_family > FR_DS_FAMILY_MAYA {
+    return FR_REFUSE_FAMILY_MISMATCH;
+  }
+  if node_plane < FR_PLANE_1_CLOUD_TEE || node_plane > FR_PLANE_2_CLOUD_TPU_ASIA {
+    return FR_REFUSE_INVALID_PLANE;
+  }
+  if estimated_ctx > FR_DS_MAX_CTX { return FR_REFUSE_CONTEXT; }
+  if req_family == FR_DS_FAMILY_MAYA && node_plane != FR_PLANE_1_CLOUD_TEE {
+    return FR_REFUSE_ZDR_OR_TIER;
+  }
+  if node_plane == FR_PLANE_1_CLOUD_TEE && !node_tee_attested {
+    return FR_REFUSE_ZDR_OR_TIER;
+  }
+  return fr_plane_admits_v2(
+    node_plane,
+    healthy,
+    req_is_private,
+    req_require_zdr,
+    req_min_at_level,
+    estimated_ctx,
+    node_max_ctx,
+    priority,
+    false, // mutant: equivalent // node_plane is in 1..3 so PLANE_0 owner_allowlisted is unused
+    FR_AT_LEVEL_OPEN, // mutant: equivalent // node_plane is in 1..3 so PLANE_3 peer_at_level is unused
+    false, // mutant: equivalent // node_plane is in 1..3 so PLANE_3 peer_zdr_capable is unused
+    0 // mutant: equivalent // node_plane is in 1..3 so PLANE_3 peer_strikes is unused
+  );
+}

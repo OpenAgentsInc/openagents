@@ -48,7 +48,34 @@ export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "openagents/pq4a-confidential
 export const PSIONIC_QWEN4_FLEET_MODEL_ID = "openagents/pq4a" as const
 export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
 export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214" as const
+export const CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214-confidential" as const
+export const CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID = "openagents/psionic-deepseek-v41-1214-maya-confidential" as const
 export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1214" as const
+
+export const isConfidentialPsionicDeepseekExactModel = (model: string): boolean => {
+  const clean = model.trim().toLowerCase()
+  return (
+    clean === CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID ||
+    clean === "psionic-deepseek-v41-1214-confidential" ||
+    clean === "confidential/psionic-deepseek-v41-1214" ||
+    clean === "openagents/psionic-deepseek-v41-confidential" ||
+    clean === "psionic-deepseek-v41-confidential" ||
+    clean === "deepseek-v4.1-flash-1214-confidential"
+  )
+}
+
+export const isConfidentialPsionicDeepseekMayaModel = (model: string): boolean => {
+  const clean = model.trim().toLowerCase()
+  return (
+    clean === CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID ||
+    clean === "psionic-deepseek-v41-1214-maya-confidential" ||
+    clean === "confidential/psionic-deepseek-v41-1214-maya" ||
+    clean === "openagents/psionic-deepseek-v41-maya-confidential" ||
+    clean === "psionic-deepseek-v41-maya-confidential" ||
+    clean === "deepseek-v4.1-flash-1214-maya-confidential" ||
+    clean === "deepseek-v4.1-flash-1214-maya"
+  )
+}
 
 export const isConfidentialPsionicModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
@@ -65,6 +92,8 @@ export const isConfidentialPsionicModel = (model: string): boolean => {
 export const isPsionicDeepseekModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
   return (
+    isConfidentialPsionicDeepseekExactModel(clean) ||
+    isConfidentialPsionicDeepseekMayaModel(clean) ||
     clean === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
     clean === "psionic-deepseek-v41-1214" ||
     clean === "cloud/psionic-deepseek-v41-1214" ||
@@ -186,6 +215,19 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "openagents/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "psionic/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "openagents/psionic-deepseek-v41-1214-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "psionic-deepseek-v41-1214-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "confidential/psionic-deepseek-v41-1214": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "openagents/psionic-deepseek-v41-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "psionic-deepseek-v41-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "deepseek-v4.1-flash-1214-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "openagents/psionic-deepseek-v41-1214-maya-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
+  "psionic-deepseek-v41-1214-maya-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
+  "confidential/psionic-deepseek-v41-1214-maya": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
+  "openagents/psionic-deepseek-v41-maya-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
+  "psionic-deepseek-v41-maya-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
+  "deepseek-v4.1-flash-1214-maya-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
+  "deepseek-v4.1-flash-1214-maya": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
   "openagents/psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "cloud/psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
@@ -510,6 +552,32 @@ const resolveModelDescriptor = (input: {
       upstreamModelName: INKLING_2_MINI_BASE_MODEL_ID,
       modelFamily: "inkling2_mini_base",
       maxCtxTokens: FLEET_INKLING_BASE_MAX_CTX_TOKENS,
+      maxOutputTokens: 16_384,
+      isFreeTier: false,
+      forceZdr: true,
+      supportsVision: false
+    }
+  }
+
+  if (
+    mapped === CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID ||
+    mapped === CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID
+  ) {
+    if (input.endpointKind === "completions") {
+      return {
+        ok: false,
+        status: 400,
+        code: "unsupported_model",
+        error: `Model "${mapped}" does not support raw /api/v1/completions.`
+      }
+    }
+    const isMaya = mapped === CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID
+    return {
+      ok: true,
+      canonicalModel: mapped,
+      upstreamModelName: mapped,
+      modelFamily: isMaya ? "deepseek_v41_maya" : "deepseek_v41",
+      maxCtxTokens: 131_072,
       maxOutputTokens: 16_384,
       isFreeTier: false,
       forceZdr: true,
