@@ -119,6 +119,7 @@ import {
 } from "./diff.ts"
 import {
   COMPOSER_KEY_BINDINGS,
+  LiveThroughputTracker,
   MAX_COMPOSER_LINES,
   MIN_COMPOSER_LINES,
   PSIONIC_EMBLEM_LINES,
@@ -2509,8 +2510,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
       let accumulated = ""
       let accumulatedReasoning = ""
-      let totalStreamedChars = 0
-      let firstTokenAt: number | undefined
+      const throughputTracker = new LiveThroughputTracker()
       let reasoningStartedAt: number | undefined
       let reasoningFinalized = false
       let enteredResponse = false
@@ -2530,14 +2530,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
 
       const updateLiveMetrics = (now: number): void => {
-        if (firstTokenAt === undefined) return
         if (now - lastMetricsAt < 120) return
-        const decodeMs = now - firstTokenAt
-        if (decodeMs < 80) return
-        const estTokens = Math.max(1, Math.round(totalStreamedChars / 4))
-        const tps = estTokens / (decodeMs / 1000)
+        const liveText = throughputTracker.formatLive()
+        if (!liveText) return
         lastMetricsAt = now
-        metricsText.content = `~${tps.toFixed(1)} tok/s`
+        metricsText.content = liveText
       }
 
       const flushStreamBuffers = (): void => {
@@ -2604,6 +2601,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         reasoningStartedAt = undefined
         reasoningFinalized = false
         enteredResponse = false
+        throughputTracker.pauseForTools()
+        lastMetricsAt = 0
+        metricsText.content = ""
       }
 
       const requestToolApproval = (request: ToolApprovalRequest): Promise<ToolApprovalDecision> =>
@@ -2632,7 +2632,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   ChatTurnEvent.match(event, {
                     ReasoningDelta: ({ text }) => {
                       const now = Date.now()
-                      if (firstTokenAt === undefined) firstTokenAt = now
                       const firstChunk = reasoningStartedAt === undefined
                       if (firstChunk) {
                         reasoningStartedAt = now
@@ -2642,13 +2641,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                         ensureThinkingBlock()
                       }
                       accumulatedReasoning += text
-                      totalStreamedChars += text.length
+                      throughputTracker.recordChunk(text.length, now)
                       reasoningDirty = true
                       scheduleStreamFlush(firstChunk)
                     },
                     Delta: ({ text }) => {
                       const now = Date.now()
-                      if (firstTokenAt === undefined) firstTokenAt = now
                       const firstReplyChunk = !enteredResponse
                       if (firstReplyChunk) {
                         enteredResponse = true
@@ -2658,13 +2656,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       }
                       ensureReplyBlock()
                       accumulated += text
-                      totalStreamedChars += text.length
+                      throughputTracker.recordChunk(text.length, now)
                       replyDirty = true
                       scheduleStreamFlush(firstReplyChunk)
                     },
                     ToolCallDraft: ({ index, name, deltaChars }) => {
                       const now = Date.now()
-                      if (firstTokenAt === undefined) firstTokenAt = now
                       // Flush any remaining prose tokens immediately so the last words
                       // never sit invisible while multi-tool JSON arguments stream in.
                       flushStreamBuffers()
@@ -2674,7 +2671,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       }
                       const isNewCall = !draftToolCalls.has(index)
                       draftToolCalls.set(index, name)
-                      totalStreamedChars += deltaChars
+                      throughputTracker.recordChunk(deltaChars, now)
                       if (isNewCall) {
                         const count = draftToolCalls.size
                         const allSameName =

@@ -366,3 +366,76 @@ export function formatUserMessageForDisplay(text: string): string {
   }
   return text
 }
+
+/**
+ * Tracks live token-streaming throughput strictly over active decode bursts.
+ * Never counts tool execution wait time or inter-round prefill pauses in the
+ * denominator, and resets cleanly whenever a round hands off to tools or hits
+ * an idle gap (> 1.5s between token chunks).
+ */
+export class LiveThroughputTracker {
+  private readonly idleResetMs: number
+  private readonly minSampleMs: number
+  private readonly minSampleChars: number
+  private active = false
+  private burstStartedAt: number | undefined
+  private lastChunkAt: number | undefined
+  private burstChars = 0
+
+  constructor(options?: {
+    readonly idleResetMs?: number | undefined
+    readonly minSampleMs?: number | undefined
+    readonly minSampleChars?: number | undefined
+  }) {
+    this.idleResetMs = options?.idleResetMs ?? 1_500
+    this.minSampleMs = options?.minSampleMs ?? 120
+    this.minSampleChars = options?.minSampleChars ?? 12
+  }
+
+  recordChunk(chars: number, now: number): void {
+    if (chars <= 0) return
+    const idleExpired =
+      this.lastChunkAt !== undefined && now - this.lastChunkAt > this.idleResetMs
+    if (!this.active || this.burstStartedAt === undefined || idleExpired) {
+      this.active = true
+      this.burstStartedAt = now
+      this.lastChunkAt = now
+      this.burstChars = chars
+      return
+    }
+    this.burstChars += chars
+    this.lastChunkAt = now
+  }
+
+  /** Pause & clear current burst when entering tool execution or resetting a round. */
+  pauseForTools(): void {
+    this.active = false
+    this.burstStartedAt = undefined
+    this.lastChunkAt = undefined
+    this.burstChars = 0
+  }
+
+  /** Current live decode rate in tokens/sec strictly for the active streaming burst. */
+  getLiveTokensPerSecond(): number | undefined {
+    if (
+      !this.active ||
+      this.burstStartedAt === undefined ||
+      this.lastChunkAt === undefined ||
+      this.burstChars < this.minSampleChars
+    ) {
+      return undefined
+    }
+    const decodeMs = this.lastChunkAt - this.burstStartedAt
+    if (decodeMs < this.minSampleMs) {
+      return undefined
+    }
+    const estTokens = Math.max(1, this.burstChars / 4)
+    return estTokens / (decodeMs / 1000)
+  }
+
+  formatLive(): string | undefined {
+    const tps = this.getLiveTokensPerSecond()
+    if (tps === undefined) return undefined
+    return `~${tps.toFixed(1)} tok/s`
+  }
+}

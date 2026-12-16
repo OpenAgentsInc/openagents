@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   COMPOSER_KEY_BINDINGS,
   DARKLIT_PSIONIC_THEME,
+  LiveThroughputTracker,
   MAX_COMPOSER_LINES,
   MIN_COMPOSER_LINES,
   PSIONIC_BLUE_SPECTRUM,
@@ -211,5 +212,38 @@ describe("Psionic Code TUI layout & hierarchy", () => {
       "/bench session-window-debug (TB 4.1 · software · medium)"
     )
     expect(formatUserMessageForDisplay("explain this codebase")).toBe("explain this codebase")
+  })
+
+  it("measures live tok/s strictly over active streaming bursts without counting tool wait time", () => {
+    const tracker = new LiveThroughputTracker()
+
+    // Round 1: stream 720 chars (~180 tokens) over 1.0s => ~180.0 tok/s
+    for (let i = 0; i <= 10; i += 1) {
+      tracker.recordChunk(i === 0 ? 40 : 68, 1_000 + i * 100)
+    }
+    const round1Tps = tracker.getLiveTokensPerSecond()
+    expect(round1Tps).toBeDefined()
+    expect(round1Tps!).toBeGreaterThan(170)
+    expect(round1Tps!).toBeLessThan(190)
+
+    // Tool execution runs for 25 seconds — live tok/s MUST pause and hide while tools run
+    tracker.pauseForTools()
+    expect(tracker.formatLive()).toBeUndefined()
+
+    // Round 2 (25s later): stream another ~180 tokens over 1.0s => MUST report ~180 tok/s, NOT ~14 tok/s!
+    for (let i = 0; i <= 10; i += 1) {
+      tracker.recordChunk(i === 0 ? 40 : 68, 27_000 + i * 100)
+    }
+    const round2Tps = tracker.getLiveTokensPerSecond()
+    expect(round2Tps).toBeDefined()
+    expect(round2Tps!).toBeGreaterThan(170)
+    expect(round2Tps!).toBeLessThan(190)
+    expect(tracker.formatLive()).toMatch(/^~180\.0 tok\/s$/)
+
+    // Inter-round prefill pause (> 1.5s) automatically resets burst cleanly
+    tracker.recordChunk(40, 35_000)
+    expect(tracker.formatLive()).toBeUndefined()
+    tracker.recordChunk(320, 35_500)
+    expect(tracker.getLiveTokensPerSecond()!).toBeGreaterThan(170)
   })
 })
