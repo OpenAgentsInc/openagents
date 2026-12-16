@@ -4,6 +4,7 @@ import path from "node:path"
 import { parseAndValidateAtif, scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import { describe, expect, it } from "vitest"
 import { parseCliArgs } from "../src/cli.ts"
+import { makeAgentId } from "../src/contracts/ids.ts"
 import {
   ATIF_SCHEMA_VERSION,
   ChatSession,
@@ -32,7 +33,7 @@ const mockEndpoint: ChatEndpoint = {
 function makeSampleSubagent(): SubagentRecord {
   const startTime = Date.UTC(2026, 11, 15, 14, 0, 0)
   return {
-    id: "sub-explore-01",
+    id: makeAgentId("sub-explore-01"),
     subagentType: "explore",
     description: "Inspect auth token refresh",
     prompt: "Find where refreshToken is defined",

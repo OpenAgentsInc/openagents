@@ -109,6 +109,10 @@ export interface WorkspaceToolOutput {
   readonly rawOutput?: string | undefined
 }
 
+export type WorkspaceToolValidationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string }
+
 export interface WorkspaceTool {
   readonly name: string
   readonly description: string
@@ -118,14 +122,211 @@ export interface WorkspaceTool {
   readonly concurrencySafe: boolean
   readonly destructive: boolean
   readonly isEnabled: () => boolean
-  readonly isReadOnly: () => boolean
-  readonly isConcurrencySafe: () => boolean
-  readonly isDestructive: () => boolean
+  readonly isReadOnly: (input?: unknown) => boolean
+  readonly isConcurrencySafe: (input?: unknown) => boolean
+  readonly isDestructive: (input?: unknown) => boolean
+  readonly validateInput?: (
+    input: unknown,
+    context: WorkspaceToolContext
+  ) => WorkspaceToolValidationResult
   readonly summarizeArgs: (rawArgs: string) => string
   readonly executeRaw: (
     rawArgs: string,
     context: WorkspaceToolContext
   ) => Effect.Effect<WorkspaceToolOutput>
+}
+
+function matchesJsonSchemaType(value: unknown, expected: WorkspaceToolJsonSchemaType): boolean {
+  switch (expected) {
+    case "string":
+      return typeof value === "string"
+    case "number":
+      return typeof value === "number" && Number.isFinite(value)
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value)
+    case "boolean":
+      return typeof value === "boolean"
+    case "array":
+      return Array.isArray(value)
+    case "object":
+      return typeof value === "object" && value !== null && !Array.isArray(value)
+    case "null":
+      return value === null
+  }
+}
+
+function validateJsonProperty(
+  keyPath: string,
+  value: unknown,
+  schema: WorkspaceToolJsonProperty
+): WorkspaceToolValidationResult {
+  const allowedTypes = Array.isArray(schema.type) ? schema.type : [schema.type]
+  const typeOk = allowedTypes.some((t) => matchesJsonSchemaType(value, t))
+  if (!typeOk) {
+    return {
+      ok: false,
+      error: `Invalid parameter '${keyPath}': expected ${allowedTypes.join(" | ")}.`
+    }
+  }
+  if (schema.enum && !schema.enum.includes(value as string | number | boolean | null)) {
+    return {
+      ok: false,
+      error: `Invalid parameter '${keyPath}': must be one of ${schema.enum.map(String).join(", ")}.`
+    }
+  }
+  if (Array.isArray(value) && schema.items) {
+    for (let i = 0; i < value.length; i += 1) {
+      const itemRes = validateJsonProperty(`${keyPath}[${i}]`, value[i], schema.items)
+      if (!itemRes.ok) return itemRes
+    }
+  }
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    schema.properties
+  ) {
+    const rec = value as Record<string, unknown>
+    if (schema.required) {
+      for (const req of schema.required) {
+        if (!(req in rec) || rec[req] === undefined) {
+          return { ok: false, error: `Missing required parameter '${keyPath}.${req}'.` }
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(rec)) {
+      if (v === undefined) continue
+      const propSchema = schema.properties[k]
+      if (propSchema) {
+        const sub = validateJsonProperty(`${keyPath}.${k}`, v, propSchema)
+        if (!sub.ok) return sub
+      } else if (schema.additionalProperties === false) {
+        return { ok: false, error: `Unexpected parameter '${keyPath}.${k}'.` }
+      }
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * Deterministic JSON-Schema validator for tool parameters (runs pre-permission so
+ * invalid arguments fail fast without triggering user approval prompts).
+ */
+export function validateToolParameters(
+  parameters: WorkspaceToolParameters,
+  input: unknown
+): WorkspaceToolValidationResult {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return { ok: false, error: "Expected a JSON object for tool arguments." }
+  }
+  const rec = input as Record<string, unknown>
+  for (const req of parameters.required) {
+    if (!(req in rec) || rec[req] === undefined) {
+      return { ok: false, error: `Missing required parameter '${req}'.` }
+    }
+  }
+  for (const [key, value] of Object.entries(rec)) {
+    if (value === undefined) continue
+    const propSchema = parameters.properties[key]
+    if (propSchema) {
+      const propRes = validateJsonProperty(key, value, propSchema)
+      if (!propRes.ok) return propRes
+    } else if (parameters.additionalProperties === false) {
+      return { ok: false, error: `Unexpected parameter '${key}'.` }
+    }
+  }
+  return { ok: true }
+}
+
+const SAFE_READ_ONLY_SHELL_BINS = new Set([
+  "ls",
+  "pwd",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "which",
+  "uname",
+  "whoami",
+  "date",
+  "echo",
+  "printf",
+  "env",
+  "stat",
+  "file",
+  "rg",
+  "grep",
+  "tree",
+  "dirname",
+  "basename",
+  "realpath"
+])
+
+const SAFE_READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  "status",
+  "log",
+  "diff",
+  "show",
+  "rev-parse",
+  "describe",
+  "ls-files",
+  "ls-tree",
+  "cat-file",
+  "blame",
+  "shortlog",
+  "grep"
+])
+
+/**
+ * Conservative, fail-closed classifier identifying strictly read-only shell commands
+ * (no shell chaining, piping, substitution, or redirection) safe for parallel execution
+ * and read-only classification.
+ */
+export function isReadOnlyShellCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return false
+  if (/[\n\r;|&`><]|\$\(/.test(trimmed)) return false
+  if (isPotentiallyMutatingShellCommand(trimmed)) return false
+
+  const tokens = trimmed.split(/\s+/)
+  const bin = tokens[0]
+  if (!bin) return false
+  if (SAFE_READ_ONLY_SHELL_BINS.has(bin)) return true
+
+  if (bin === "find") {
+    return !/\s-(?:exec|execdir|ok|okdir|delete|fls|fprint|fprintf)\b/.test(trimmed)
+  }
+
+  if (bin === "git") {
+    // Skip leading `-C <dir>` or `--no-pager` flags before the subcommand
+    let idx = 1
+    while (idx < tokens.length) {
+      const tok = tokens[idx]!
+      if (tok === "-C" || tok === "--git-dir" || tok === "--work-tree") {
+        idx += 2
+        continue
+      }
+      if (tok.startsWith("-")) {
+        idx += 1
+        continue
+      }
+      break
+    }
+    const sub = tokens[idx]
+    if (!sub) return false
+    if (SAFE_READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return true
+    if (sub === "branch") {
+      const rest = tokens.slice(idx + 1)
+      return !rest.some((t) => /^-(?:[dDmMcC]|-delete|-move|-copy|-force|-edit-description)$/.test(t))
+    }
+    if (sub === "remote") {
+      const rest = tokens.slice(idx + 1)
+      return rest.length === 0 || (rest.length === 1 && (rest[0] === "-v" || rest[0] === "--verbose"))
+    }
+    return false
+  }
+
+  return false
 }
 
 export interface CreateWorkspaceToolsOptions {
@@ -467,10 +668,16 @@ function makeWorkspaceTool<S extends PureInputSchema>(config: {
   readonly readOnly: boolean
   readonly concurrencySafe: boolean
   readonly destructive: boolean
+  readonly isReadOnly?: (input?: S["Type"]) => boolean
+  readonly isConcurrencySafe?: (input?: S["Type"]) => boolean
+  readonly isDestructive?: (input?: S["Type"]) => boolean
+  readonly validate?: (input: S["Type"], ctx: WorkspaceToolContext) => WorkspaceToolValidationResult
   readonly summarize: (input: S["Type"]) => string
   readonly run: (input: S["Type"], ctx: WorkspaceToolContext) => Promise<WorkspaceToolOutput>
 }): WorkspaceTool {
   const inputJsonSchema = Schema.fromJsonString(config.inputSchema)
+  const decodeInput = (input: unknown): Option.Option<S["Type"]> =>
+    Schema.decodeUnknownOption(config.inputSchema)(input)
 
   return {
     name: config.name,
@@ -481,9 +688,55 @@ function makeWorkspaceTool<S extends PureInputSchema>(config: {
     concurrencySafe: config.concurrencySafe,
     destructive: config.destructive,
     isEnabled: () => true,
-    isReadOnly: () => config.readOnly,
-    isConcurrencySafe: () => config.concurrencySafe,
-    isDestructive: () => config.destructive,
+    isReadOnly: (input?: unknown) => {
+      if (input !== undefined && config.isReadOnly) {
+        const decoded = decodeInput(input)
+        return Option.isSome(decoded) ? config.isReadOnly(decoded.value) : config.readOnly
+      }
+      return config.readOnly
+    },
+    isConcurrencySafe: (input?: unknown) => {
+      if (input !== undefined && config.isConcurrencySafe) {
+        const decoded = decodeInput(input)
+        return Option.isSome(decoded)
+          ? config.isConcurrencySafe(decoded.value)
+          : config.concurrencySafe
+      }
+      return config.concurrencySafe
+    },
+    isDestructive: (input?: unknown) => {
+      if (input !== undefined && config.isDestructive) {
+        const decoded = decodeInput(input)
+        return Option.isSome(decoded) ? config.isDestructive(decoded.value) : config.destructive
+      }
+      return config.destructive
+    },
+    validateInput(input: unknown, ctx: WorkspaceToolContext): WorkspaceToolValidationResult {
+      if (typeof input !== "object" || input === null || Array.isArray(input)) {
+        return {
+          ok: false,
+          error: `Invalid arguments for ${config.name}: expected a JSON object.`
+        }
+      }
+      const decoded = decodeInput(input)
+      if (Option.isNone(decoded)) {
+        const schemaCheck = validateToolParameters(config.parameters, input)
+        if (!schemaCheck.ok) {
+          return {
+            ok: false,
+            error: `Invalid arguments for ${config.name}: ${schemaCheck.error}`
+          }
+        }
+        return {
+          ok: false,
+          error: `Invalid arguments for ${config.name}: arguments did not match expected schema.`
+        }
+      }
+      if (config.validate) {
+        return config.validate(decoded.value, ctx)
+      }
+      return { ok: true }
+    },
     summarizeArgs(rawArgs: string): string {
       const normalized = rawArgs.trim().length > 0 ? rawArgs : "{}"
       const decoded = Schema.decodeOption(inputJsonSchema)(normalized)
@@ -609,6 +862,10 @@ const readTool = makeWorkspaceTool({
   readOnly: true,
   concurrencySafe: true,
   destructive: false,
+  validate: (i) =>
+    i.filePath?.trim() || i.path?.trim()
+      ? { ok: true }
+      : { ok: false, error: "Invalid arguments for read: Missing required parameter 'filePath'." },
   summarize: (i) => {
     const target = i.filePath?.trim() || i.path?.trim() || ""
     if (i.offset !== undefined) {
@@ -807,6 +1064,10 @@ const grepTool = makeWorkspaceTool({
   readOnly: true,
   concurrencySafe: true,
   destructive: false,
+  validate: (i) =>
+    i.pattern?.trim() || i.query?.trim()
+      ? { ok: true }
+      : { ok: false, error: "Invalid arguments for grep: Missing required parameter 'pattern'." },
   summarize: (i) => {
     const q = i.pattern?.trim() || i.query?.trim() || ""
     const filter = i.include?.trim() || i.glob?.trim()
@@ -978,6 +1239,10 @@ const writeTool = makeWorkspaceTool({
   readOnly: false,
   concurrencySafe: false,
   destructive: true,
+  validate: (i) =>
+    i.filePath?.trim() || i.path?.trim()
+      ? { ok: true }
+      : { ok: false, error: "Invalid arguments for write: Missing required parameter 'filePath'." },
   summarize: (i) => i.filePath?.trim() || i.path?.trim() || "",
   run: async (input, ctx) => {
     const rawPath = input.filePath?.trim() || input.path?.trim()
@@ -1026,6 +1291,10 @@ const editTool = makeWorkspaceTool({
   readOnly: false,
   concurrencySafe: false,
   destructive: true,
+  validate: (i) =>
+    i.filePath?.trim() || i.path?.trim()
+      ? { ok: true }
+      : { ok: false, error: "Invalid arguments for edit: Missing required parameter 'filePath'." },
   summarize: (i) => i.filePath?.trim() || i.path?.trim() || "",
   run: async (input, ctx) => {
     const rawPath = input.filePath?.trim() || input.path?.trim()
@@ -1104,6 +1373,13 @@ const bashTool = makeWorkspaceTool({
   readOnly: false,
   concurrencySafe: false,
   destructive: true,
+  isReadOnly: (i) => (i !== undefined ? isReadOnlyShellCommand(i.command) : false),
+  isConcurrencySafe: (i) => (i !== undefined ? isReadOnlyShellCommand(i.command) : false),
+  isDestructive: (i) => (i !== undefined ? !isReadOnlyShellCommand(i.command) : true),
+  validate: (i) =>
+    i.command.trim().length > 0
+      ? { ok: true }
+      : { ok: false, error: "Invalid arguments for bash: 'command' must be a non-empty string." },
   summarize: (i) => {
     const compact = i.command.replace(/\s+/g, " ").trim()
     return compact.length > 64 ? `${compact.slice(0, 61)}…` : compact

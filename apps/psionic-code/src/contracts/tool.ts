@@ -7,6 +7,7 @@
  */
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import type { AgentId, SessionId } from "./ids.ts"
 
 export const ToolOrigin = Schema.Literals(["builtin", "mcp", "plugin"])
 export type ToolOrigin = typeof ToolOrigin.Type
@@ -14,10 +15,14 @@ export type ToolOrigin = typeof ToolOrigin.Type
 export const ToolBackgrounding = Schema.Literals(["never", "optional", "default"])
 export type ToolBackgrounding = typeof ToolBackgrounding.Type
 
+export type ToolValidationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string }
+
 export interface ToolExecutionContext {
   readonly cwd: string
-  readonly sessionId: string
-  readonly agentId: string
+  readonly sessionId: SessionId
+  readonly agentId: AgentId
   readonly model?: string | undefined
   readonly modelLabel?: string | undefined
   readonly provider?: string | undefined
@@ -40,9 +45,13 @@ export interface ToolContract<
   readonly backgrounding: ToolBackgrounding
   readonly remoteExecution: boolean
   readonly isEnabled: () => boolean
-  readonly isConcurrencySafe: (input: InputSchema["Type"]) => boolean
-  readonly isReadOnly: (input: InputSchema["Type"]) => boolean
-  readonly isDestructive: (input: InputSchema["Type"]) => boolean
+  readonly isConcurrencySafe: (input?: InputSchema["Type"]) => boolean
+  readonly isReadOnly: (input?: InputSchema["Type"]) => boolean
+  readonly isDestructive: (input?: InputSchema["Type"]) => boolean
+  readonly validateInput?: (
+    input: unknown,
+    context: ToolExecutionContext
+  ) => ToolValidationResult
   readonly userFacingName: (input?: InputSchema["Type"]) => string
   readonly execute: (
     input: InputSchema["Type"],
@@ -59,9 +68,13 @@ export interface DefineToolOptions<InputSchema extends Schema.Top, Output, E = n
   readonly backgrounding?: ToolBackgrounding
   readonly remoteExecution?: boolean
   readonly isEnabled?: () => boolean
-  readonly isConcurrencySafe?: (input: InputSchema["Type"]) => boolean
-  readonly isReadOnly?: (input: InputSchema["Type"]) => boolean
-  readonly isDestructive?: (input: InputSchema["Type"]) => boolean
+  readonly isConcurrencySafe?: (input?: InputSchema["Type"]) => boolean
+  readonly isReadOnly?: (input?: InputSchema["Type"]) => boolean
+  readonly isDestructive?: (input?: InputSchema["Type"]) => boolean
+  readonly validateInput?: (
+    input: unknown,
+    context: ToolExecutionContext
+  ) => ToolValidationResult
   readonly userFacingName?: (input?: InputSchema["Type"]) => string
   readonly execute: (
     input: InputSchema["Type"],
@@ -100,6 +113,7 @@ export function defineTool<InputSchema extends Schema.Top, Output, E = never, R 
     isConcurrencySafe: options.isConcurrencySafe ?? TOOL_CONTRACT_DEFAULTS.isConcurrencySafe,
     isReadOnly: options.isReadOnly ?? TOOL_CONTRACT_DEFAULTS.isReadOnly,
     isDestructive: options.isDestructive ?? TOOL_CONTRACT_DEFAULTS.isDestructive,
+    ...(options.validateInput !== undefined ? { validateInput: options.validateInput } : {}),
     userFacingName: options.userFacingName ?? (() => options.name),
     execute: options.execute
   }
@@ -109,12 +123,14 @@ const compareByName = (a: { readonly name: string }, b: { readonly name: string 
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0
 
 /**
- * Assemble the active tool pool in deterministic, prompt-cache-preserving order:
- * 1. Enabled built-in tools sorted lexicographically by name.
- * 2. Enabled dynamic (MCP/plugin) tools sorted lexicographically by name.
+ * Assemble the active tool pool in deterministic, prompt-cache-preserving order with
+ * `uniqBy("name")` collision protection:
+ * 1. Enabled built-in tools sorted lexicographically by name (built-ins ALWAYS win on collision).
+ * 2. Enabled dynamic (MCP/plugin) tools sorted lexicographically by name (deduplicated against
+ *    built-ins and earlier dynamic entries).
  *
  * Keeping the two partitions disjoint guarantees that dynamic servers never shift
- * built-in tool bytes inside the cached prompt prefix.
+ * built-in tool bytes inside the cached prompt prefix and can never shadow a built-in tool.
  */
 export function assembleToolPool<T extends Pick<ToolContract, "name" | "origin" | "isEnabled">>(
   tools: ReadonlyArray<T>,
@@ -122,14 +138,22 @@ export function assembleToolPool<T extends Pick<ToolContract, "name" | "origin" 
 ): ReadonlyArray<T> {
   const builtins: Array<T> = []
   const dynamic: Array<T> = []
+  const seenNames = new Set<string>()
 
+  // Pass 1: built-ins always claim their names first so MCP/plugin tools can never shadow them.
   for (const tool of tools) {
-    if (!tool.isEnabled() || deniedToolNames.has(tool.name)) continue
-    if (tool.origin === "builtin") {
-      builtins.push(tool)
-    } else {
-      dynamic.push(tool)
-    }
+    if (tool.origin !== "builtin") continue
+    if (!tool.isEnabled() || deniedToolNames.has(tool.name) || seenNames.has(tool.name)) continue
+    seenNames.add(tool.name)
+    builtins.push(tool)
+  }
+
+  // Pass 2: dynamic (MCP/plugin) tools deduplicated by name.
+  for (const tool of tools) {
+    if (tool.origin === "builtin") continue
+    if (!tool.isEnabled() || deniedToolNames.has(tool.name) || seenNames.has(tool.name)) continue
+    seenNames.add(tool.name)
+    dynamic.push(tool)
   }
 
   builtins.sort(compareByName)

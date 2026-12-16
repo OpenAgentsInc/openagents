@@ -10,6 +10,7 @@ import {
   detectTBenchArgTrigger,
   type ComposerTBenchTaskOption
 } from "@openagentsinc/shared/composer-tbench.ts"
+import { BUILTIN_COMMANDS, type CommandDescriptor } from "../contracts/command.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
@@ -17,99 +18,22 @@ export interface SlashCommandDescriptor {
   readonly name: string
   readonly argsHint?: string | undefined
   readonly description: string
+  readonly aliases?: ReadonlyArray<string> | undefined
   readonly submitImmediately?: boolean | undefined
 }
 
-export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
-  { name: "help", description: "Show all available commands", submitImmediately: true },
-  { name: "model", argsHint: "[id|#]", description: "List or switch Cloud & Local models" },
-  { name: "mode", argsHint: "[auto|cloud|local]", description: "Switch execution mode" },
-  {
-    name: "resume",
-    argsHint: "[id|#]",
-    description: "Open interactive session picker or resume by ID",
-    submitImmediately: true
-  },
-  { name: "sessions", description: "List saved sessions for this folder", submitImmediately: true },
-  { name: "fork", description: "Fork conversation into a new session", submitImmediately: true },
-  { name: "compact", argsHint: "[focus]", description: "Condense conversation history" },
-  { name: "find", argsHint: "<text>", description: "Search lines in current transcript" },
-  {
-    name: "diff",
-    argsHint: "[--staged]",
-    description: "Show colored workspace git diff",
-    submitImmediately: true
-  },
-  {
-    name: "bench",
-    argsHint: "[task|list|random|load|verify|status|reset|stop|sync]",
-    description: "Run Terminal-Bench tasks live in Docker (alias: /tbench)"
-  },
-  {
-    name: "tbench",
-    argsHint: "[task|list|random|load|verify|status|reset|stop|sync]",
-    description: "Run Terminal-Bench tasks live in Docker (TB 4.1 & TB 2.0)"
-  },
-  {
-    name: "rsi",
-    argsHint: "[objective|status|scorecard|run-shift|pause|resume|cap|mine|clear]",
-    description: "Recursively self-improve a repo, agent, operator, or workflow"
-  },
-  {
-    name: "export",
-    argsHint: "[path] [--atif|--jsonl|--md]",
-    description: "Export session as ATIF-v1.8 (or JSONL / Markdown)"
-  },
-  { name: "theme", argsHint: "<dark|light|none>", description: "Switch TUI color theme" },
-  { name: "harness", argsHint: "[profile]", description: "Switch PQ4A decoder harness profile" },
-  {
-    name: "decision",
-    argsHint: "[status|on|off|layout|url|receipts]",
-    description: "Configure Nemotron-3.5-Decision safety & routing gate"
-  },
-  {
-    name: "effort",
-    argsHint: "[off|low|medium|high|xhigh|auto]",
-    description: "Set reasoning level for cloud & local models"
-  },
-  { name: "tools", description: "List active workspace tools", submitImmediately: true },
-  {
-    name: "agents",
-    argsHint: "[model|effort <value>]",
-    description: "List subagents or set default subagent model/effort",
-    submitImmediately: true
-  },
-  { name: "mcp", argsHint: "[connect|disconnect]", description: "Manage MCP servers & tools" },
-  {
-    name: "skills",
-    description: "List discovered skills & custom commands",
-    submitImmediately: true
-  },
-  {
-    name: "goal",
-    argsHint: "[<objective>|edit|pause|resume|clear]",
-    description: "Run an autonomous multi-turn thread goal (Codex parity)"
-  },
-  {
-    name: "persistent",
-    argsHint: "[on|off|status]",
-    description: "Toggle persistent proactivity & continuation mode",
-    submitImmediately: true
-  },
-  { name: "todos", description: "Show current session todo checklist", submitImmediately: true },
-  { name: "perm", argsHint: "[auto|plan|ask]", description: "Switch permission mode (Shift+Tab)" },
-  { name: "checkpoint", argsHint: "[label]", description: "Save a git workspace checkpoint" },
-  { name: "checkpoints", description: "List saved git checkpoints", submitImmediately: true },
-  { name: "undo", argsHint: "[id]", description: "Restore workspace to latest git checkpoint" },
-  { name: "login", argsHint: "[email|key]", description: "Log in to OpenAgents Cloud" },
-  { name: "logout", description: "Log out of OpenAgents Cloud", submitImmediately: true },
-  { name: "whoami", description: "Show account and credits", submitImmediately: true },
-  { name: "status", description: "Show active mode, model, and endpoint", submitImmediately: true },
-  { name: "usage", description: "Show token & context counts", submitImmediately: true },
-  { name: "log", description: "Show session JSONL log path", submitImmediately: true },
-  { name: "clear", description: "Clear conversation history", submitImmediately: true },
-  { name: "exit", description: "Quit Psionic Code", submitImmediately: true }
-]
+function toSlashCommandDescriptor(cmd: CommandDescriptor): SlashCommandDescriptor {
+  return {
+    name: cmd.name,
+    ...(cmd.argumentHint ? { argsHint: cmd.argumentHint } : {}),
+    description: cmd.description,
+    ...(cmd.aliases && cmd.aliases.length > 0 ? { aliases: cmd.aliases } : {}),
+    ...(cmd.submitImmediately === true ? { submitImmediately: true } : {})
+  }
+}
+
+export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> =
+  BUILTIN_COMMANDS.map(toSlashCommandDescriptor)
 
 export interface AutocompleteItem {
   readonly kind: "slash" | "file"
@@ -244,9 +168,15 @@ export function computeAutocompleteItems(
     const query = inputText.slice(1)
     const scored: Array<{ readonly score: number; readonly cmd: SlashCommandDescriptor }> = []
     for (const cmd of commands) {
-      const score = fuzzyScore(cmd.name, query)
-      if (score > 0) {
-        scored.push({ score, cmd })
+      let bestScore = fuzzyScore(cmd.name, query)
+      if (cmd.aliases) {
+        for (const alias of cmd.aliases) {
+          const aliasScore = fuzzyScore(alias, query)
+          if (aliasScore > bestScore) bestScore = aliasScore
+        }
+      }
+      if (bestScore > 0) {
+        scored.push({ score: bestScore, cmd })
       }
     }
     scored.sort((a, b) => b.score - a.score || a.cmd.name.localeCompare(b.cmd.name))

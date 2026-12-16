@@ -653,21 +653,21 @@ export type LspOperation = typeof LspOperationSchema.Type
 
 const StringArrayFromJson = Schema.fromJsonString(Schema.Array(Schema.String))
 
-const LspToolArgsJson = Schema.fromJsonString(
-  Schema.Struct({
-    operation: LspOperationSchema,
-    filePath: Schema.optionalKey(Schema.String),
-    path: Schema.optionalKey(Schema.String),
-    paths: Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.String])),
-    line: Schema.optionalKey(Schema.Number),
-    character: Schema.optionalKey(Schema.Number),
-    symbol: Schema.optionalKey(Schema.String),
-    query: Schema.optionalKey(Schema.String),
-    severity: Schema.optionalKey(Schema.Literals(["error", "warning"])),
-    includeDeclaration: Schema.optionalKey(Schema.Boolean),
-    maxResults: Schema.optionalKey(Schema.Number)
-  })
-)
+const LspToolArgsSchema = Schema.Struct({
+  operation: LspOperationSchema,
+  filePath: Schema.optionalKey(Schema.String),
+  path: Schema.optionalKey(Schema.String),
+  paths: Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.String])),
+  line: Schema.optionalKey(Schema.Number),
+  character: Schema.optionalKey(Schema.Number),
+  symbol: Schema.optionalKey(Schema.String),
+  query: Schema.optionalKey(Schema.String),
+  severity: Schema.optionalKey(Schema.Literals(["error", "warning"])),
+  includeDeclaration: Schema.optionalKey(Schema.Boolean),
+  maxResults: Schema.optionalKey(Schema.Number)
+})
+
+const LspToolArgsJson = Schema.fromJsonString(LspToolArgsSchema)
 
 const MutatedFilePathArgsJson = Schema.fromJsonString(
   Schema.Struct({
@@ -780,6 +780,34 @@ export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
     isReadOnly: () => true,
     isConcurrencySafe: () => true,
     isDestructive: () => false,
+    validateInput: (input) => {
+      const decoded = Schema.decodeUnknownOption(LspToolArgsSchema)(input)
+      if (Option.isNone(decoded)) {
+        return {
+          ok: false,
+          error:
+            "Invalid `lsp` arguments. Expected `{ operation: 'diagnostics'|'definition'|'references'|'symbols', ... }`."
+        }
+      }
+      const args = decoded.value
+      const filePath = args.filePath?.trim() || args.path?.trim()
+      if (
+        (args.operation === "definition" || args.operation === "references") &&
+        (!filePath || args.line === undefined || !Number.isFinite(args.line))
+      ) {
+        return {
+          ok: false,
+          error: `\`lsp\` operation \`${args.operation}\` requires \`filePath\` and 1-based \`line\`.`
+        }
+      }
+      if (args.operation === "symbols" && !filePath && (!args.query || args.query.trim().length === 0)) {
+        return {
+          ok: false,
+          error: "`lsp` operation `symbols` requires either `filePath` or `query`."
+        }
+      }
+      return { ok: true }
+    },
     summarizeArgs: (rawArgs) => {
       const decoded = Schema.decodeOption(LspToolArgsJson)(rawArgs.trim() || "{}")
       if (Option.isNone(decoded)) return ""

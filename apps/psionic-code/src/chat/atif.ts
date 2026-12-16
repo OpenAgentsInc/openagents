@@ -26,6 +26,7 @@ import {
   redactAtifContent,
   type ParsedAtifTrace
 } from "@openagentsinc/shared/atif-traces.ts"
+import { makeSessionId, makeToolCallId } from "../contracts/ids.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import type { DecisionAuditReceipt } from "./decisionGate.ts"
 import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
@@ -1285,7 +1286,7 @@ export function importAtifFile(filePath: string): LoadedSession {
           ...(matchingCall ? { toolName: matchingCall.name } : {})
         })
         currentTools.push({
-          id: callId || `tool-${currentTools.length + 1}`,
+          id: makeToolCallId(callId || `tool-${currentTools.length + 1}`),
           name: matchingCall?.name ?? "tool",
           summary: matchingCall?.arguments.slice(0, 80) ?? "",
           ok: !isError,
@@ -1300,7 +1301,9 @@ export function importAtifFile(filePath: string): LoadedSession {
   const nowIso = new Date().toISOString()
   return {
     summary: {
-      sessionId: parsed.externalSessionId,
+      sessionId: makeSessionId(
+        parsed.externalSessionId.trim().length > 0 ? parsed.externalSessionId : "atif-session"
+      ),
       filePath,
       cwd: parsed.cwd ?? process.cwd(),
       provider: parsed.sourceHarness,

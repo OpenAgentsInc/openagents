@@ -7,6 +7,7 @@ import {
   filterResumeSessions,
   formatRelativeTimeAgo,
   formatResumeSessionMetadata,
+  makeSessionId,
   reduceResumePickerKey,
   type ChatEndpoint,
   type SavedSessionSummary
@@ -21,7 +22,7 @@ const mockEndpoint: ChatEndpoint = {
 
 function makeSession(overrides: Partial<SavedSessionSummary> & { id: string }): SavedSessionSummary {
   return {
-    sessionId: overrides.id,
+    sessionId: makeSessionId(overrides.id),
     filePath: `/tmp/${overrides.id}.jsonl`,
     cwd: overrides.cwd ?? "/Users/dev/work/openagents",
     provider: overrides.provider ?? "psionic-pq4a",

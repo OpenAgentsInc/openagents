@@ -1,11 +1,47 @@
 /**
- * Layer 2 — Agent permission modes (`auto`, `plan`, `ask`) & approval policy
- * matching old Coder (`approvals.coax`), Claude Code (`Shift+Tab`), and OpenCode.
+ * Layer 2 — Unified agent permission modes, persisted rule loader, and Layer 4
+ * `evaluatePermission()` runtime bridge.
+ *
+ * Accepts `"ask"` as an ergonomic alias for `"manual"` alongside all canonical Layer 4
+ * `PermissionMode` values (`auto`, `plan`, `manual`, `acceptEdits`, `dontAsk`,
+ * `bypassPermissions`).
  */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import * as Match from "effect/Match"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  PermissionBehavior,
+  evaluatePermission,
+  extractBlanketDeniedToolNames,
+  normalizePermissionMode,
+  type PermissionDecision,
+  type PermissionMode,
+  type PermissionRule,
+  type PermissionRuleSource
+} from "../contracts/permission.ts"
 
-export const AgentPermissionMode = Schema.Literals(["auto", "plan", "ask"])
+export {
+  evaluatePermission,
+  extractBlanketDeniedToolNames,
+  normalizePermissionMode,
+  type PermissionDecision,
+  type PermissionMode,
+  type PermissionRule,
+  type PermissionRuleSource
+}
+
+export const AgentPermissionMode = Schema.Literals([
+  "auto",
+  "plan",
+  "ask",
+  "manual",
+  "acceptEdits",
+  "dontAsk",
+  "bypassPermissions"
+])
 export type AgentPermissionMode = typeof AgentPermissionMode.Type
 
 export type ToolApprovalDecision = "allow" | "allow-session" | "deny"
@@ -18,11 +54,56 @@ export interface ToolApprovalRequest {
 
 export type ToolApprovalHandler = (request: ToolApprovalRequest) => Promise<ToolApprovalDecision>
 
+/**
+ * Parse a user-entered permission mode string (case-insensitive), preserving `"ask"`
+ * when entered as `"ask"` and returning canonical camelCase for `"acceptEdits"`,
+ * `"dontAsk"`, and `"bypassPermissions"`.
+ */
+export function parseAgentPermissionMode(raw: string): AgentPermissionMode | undefined {
+  const lower = raw.trim().toLowerCase()
+  switch (lower) {
+    case "auto":
+      return "auto"
+    case "plan":
+      return "plan"
+    case "ask":
+      return "ask"
+    case "manual":
+      return "manual"
+    case "acceptedits":
+    case "accept-edits":
+    case "accept_edits":
+      return "acceptEdits"
+    case "dontask":
+    case "dont-ask":
+    case "dont_ask":
+      return "dontAsk"
+    case "bypasspermissions":
+    case "bypass-permissions":
+    case "bypass_permissions":
+      return "bypassPermissions"
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Convert an `AgentPermissionMode` (including the `"ask"` alias) into the canonical
+ * Layer 4 `PermissionMode` consumed by `evaluatePermission()`.
+ */
+export function toContractPermissionMode(mode: AgentPermissionMode): PermissionMode {
+  return mode === "ask" ? "manual" : mode
+}
+
 export function nextPermissionMode(current: AgentPermissionMode): AgentPermissionMode {
   return Match.value(current).pipe(
     Match.when("auto", () => "plan" as const),
     Match.when("plan", () => "ask" as const),
     Match.when("ask", () => "auto" as const),
+    Match.when("manual", () => "auto" as const),
+    Match.when("acceptEdits", () => "plan" as const),
+    Match.when("dontAsk", () => "auto" as const),
+    Match.when("bypassPermissions", () => "plan" as const),
     Match.exhaustive
   )
 }
@@ -32,22 +113,31 @@ export function formatPermissionModeLabel(mode: AgentPermissionMode): string {
     Match.when("auto", () => "auto"),
     Match.when("plan", () => "plan (read-only)"),
     Match.when("ask", () => "ask before edits"),
+    Match.when("manual", () => "manual (ask before edits)"),
+    Match.when("acceptEdits", () => "acceptEdits (auto file edits)"),
+    Match.when("dontAsk", () => "dontAsk (deny unapproved)"),
+    Match.when("bypassPermissions", () => "bypassPermissions (rules only)"),
     Match.exhaustive
   )
 }
 
 export function permissionModeRank(mode: AgentPermissionMode): number {
   return Match.value(mode).pipe(
+    Match.when("bypassPermissions", () => -1),
     Match.when("auto", () => 0),
-    Match.when("ask", () => 1),
-    Match.when("plan", () => 2),
+    Match.when("acceptEdits", () => 1),
+    Match.when("ask", () => 2),
+    Match.when("manual", () => 2),
+    Match.when("dontAsk", () => 3),
+    Match.when("plan", () => 4),
     Match.exhaustive
   )
 }
 
 /**
  * Enforces a strict security floor: a child session can only be equal to or MORE restrictive
- * than its parent (`plan` > `ask` > `auto`), never silently escalating toward `auto`.
+ * than its parent (`plan` > `dontAsk` > `ask`/`manual` > `acceptEdits` > `auto` > `bypassPermissions`),
+ * never silently escalating toward less restrictive modes.
  */
 export function enforcePermissionFloor(
   floor: AgentPermissionMode,
@@ -57,7 +147,158 @@ export function enforcePermissionFloor(
   return permissionModeRank(requested) >= permissionModeRank(floor) ? requested : floor
 }
 
+export function isFileEditToolName(name: string): boolean {
+  return name === "write" || name === "edit" || name === "patch"
+}
+
 export function isMutatingToolName(name: string, readOnly: boolean): boolean {
   if (readOnly) return false
   return name === "write" || name === "edit" || name === "bash" || name.startsWith("mcp__")
+}
+
+/**
+ * Parse a compact shorthand permission rule string into a `PermissionRule`:
+ * - `"bash"` -> `{ toolName: "bash", behavior, source }`
+ * - `"bash:git *"` -> `{ toolName: "bash", behavior, source, pattern: "git *" }`
+ * - `"bash(git status*)"` -> `{ toolName: "bash", behavior, source, pattern: "git status*" }`
+ */
+export function parsePermissionRuleSpec(
+  spec: string,
+  behavior: PermissionBehavior,
+  source: PermissionRuleSource
+): PermissionRule | undefined {
+  const trimmed = spec.trim()
+  if (trimmed.length === 0) return undefined
+
+  const parenMatch = /^([a-zA-Z0-9_*?-]+)\(([\s\S]+)\)$/.exec(trimmed)
+  if (parenMatch) {
+    const toolName = parenMatch[1]!.trim()
+    const pattern = parenMatch[2]!.trim()
+    if (toolName.length === 0) return undefined
+    return pattern.length > 0
+      ? { toolName, behavior, source, pattern }
+      : { toolName, behavior, source }
+  }
+
+  const colonIdx = trimmed.indexOf(":")
+  if (colonIdx > 0) {
+    const toolName = trimmed.slice(0, colonIdx).trim()
+    const pattern = trimmed.slice(colonIdx + 1).trim()
+    if (toolName.length > 0 && /^[a-zA-Z0-9_*?-]+$/.test(toolName)) {
+      return pattern.length > 0
+        ? { toolName, behavior, source, pattern }
+        : { toolName, behavior, source }
+    }
+  }
+
+  return { toolName: trimmed, behavior, source }
+}
+
+const RawRuleObjectSchema = Schema.Struct({
+  toolName: Schema.NonEmptyString,
+  behavior: PermissionBehavior,
+  pattern: Schema.optionalKey(Schema.String)
+})
+
+const SettingsPermissionsSchema = Schema.Struct({
+  permissions: Schema.optionalKey(
+    Schema.Struct({
+      rules: Schema.optionalKey(Schema.Array(RawRuleObjectSchema)),
+      allow: Schema.optionalKey(Schema.Array(Schema.String)),
+      ask: Schema.optionalKey(Schema.Array(Schema.String)),
+      deny: Schema.optionalKey(Schema.Array(Schema.String))
+    })
+  )
+})
+
+const SettingsPermissionsFromJson = Schema.fromJsonString(SettingsPermissionsSchema)
+
+export function parsePermissionRulesFromSettingsJson(
+  rawJson: string,
+  source: PermissionRuleSource
+): ReadonlyArray<PermissionRule> {
+  const decoded = Schema.decodeOption(SettingsPermissionsFromJson)(rawJson)
+  if (Option.isNone(decoded)) return []
+  const perms = decoded.value.permissions
+  if (!perms) return []
+
+  const rules: Array<PermissionRule> = []
+  if (perms.rules) {
+    for (const r of perms.rules) {
+      rules.push(
+        r.pattern !== undefined
+          ? { toolName: r.toolName, behavior: r.behavior, source, pattern: r.pattern }
+          : { toolName: r.toolName, behavior: r.behavior, source }
+      )
+    }
+  }
+  const addShorthand = (
+    list: ReadonlyArray<string> | undefined,
+    behavior: PermissionBehavior
+  ): void => {
+    if (!list) return
+    for (const item of list) {
+      const parsed = parsePermissionRuleSpec(item, behavior, source)
+      if (parsed) rules.push(parsed)
+    }
+  }
+  addShorthand(perms.deny, "deny")
+  addShorthand(perms.ask, "ask")
+  addShorthand(perms.allow, "allow")
+  return rules
+}
+
+/**
+ * Load persisted permission rules from:
+ * 1. `<cwd>/.psionic/settings.local.json` (`source: "localSettings"`)
+ * 2. `<cwd>/.psionic/settings.json` (`source: "projectSettings"`)
+ * 3. `<homeDir>/.openagents/psionic-code/settings.json` (`source: "userSettings"`)
+ *
+ * Missing or malformed files are silently ignored so startup never fails.
+ */
+export function loadPersistedPermissionRules(options: {
+  readonly cwd: string
+  readonly homeDir?: string | undefined
+}): ReadonlyArray<PermissionRule> {
+  const home = options.homeDir ?? os.homedir()
+  const sources: ReadonlyArray<{ readonly filePath: string; readonly source: PermissionRuleSource }> =
+    [
+      {
+        filePath: path.join(options.cwd, ".psionic", "settings.local.json"),
+        source: "localSettings"
+      },
+      {
+        filePath: path.join(options.cwd, ".psionic", "settings.json"),
+        source: "projectSettings"
+      },
+      {
+        filePath: path.join(home, ".openagents", "psionic-code", "settings.json"),
+        source: "userSettings"
+      }
+    ]
+
+  const collected: Array<PermissionRule> = []
+  for (const entry of sources) {
+    try {
+      if (!fs.existsSync(entry.filePath)) continue
+      const raw = fs.readFileSync(entry.filePath, "utf8")
+      collected.push(...parsePermissionRulesFromSettingsJson(raw, entry.source))
+    } catch {
+      // Ignore unreadable settings file
+    }
+  }
+  return collected
+}
+
+export function formatPermissionRulesSummary(rules: ReadonlyArray<PermissionRule>): string {
+  if (rules.length === 0) return "Active rules: (none)"
+  const lines = [`Active rules (${rules.length}):`]
+  for (const r of rules.slice(0, 20)) {
+    const pat = r.pattern ? `(${r.pattern})` : ""
+    lines.push(`  • [${r.source}] ${r.behavior} ${r.toolName}${pat}`)
+  }
+  if (rules.length > 20) {
+    lines.push(`  … (+${rules.length - 20} more)`)
+  }
+  return lines.join("\n")
 }

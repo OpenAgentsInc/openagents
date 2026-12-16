@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
 import { parseCliArgs } from "../src/cli.ts"
+import { makeAgentId } from "../src/contracts/ids.ts"
 import {
   AGENT_TOOL_NAME,
   ChatSession,
@@ -1100,7 +1101,7 @@ describe("Psionic Code subagent delegation", () => {
     // Live side-inference summarizer refines >5-word purpose once and refreshes activity on thinking/tool boundaries
     const abortController = new AbortController()
     const record: SubagentRecord = {
-      id: "sub-sum-1",
+      id: makeAgentId("sub-sum-1"),
       subagentType: "explore",
       description: "Inspect every single workspace package and report dependency graph issues",
       purposeSummary: condensePurposeSummary(

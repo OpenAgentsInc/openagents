@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { buildAtifDocument } from "../src/chat/atif.ts"
 import { DecisionAuditStore } from "../src/chat/decisionGate.ts"
 import { ChatTurnEvent } from "../src/chat/provider.ts"
+import { makeToolCallId } from "../src/contracts/ids.ts"
 import { main as runCliMain, parseCliArgs } from "../src/cli.ts"
 import {
   harvestGotchaCandidate,
@@ -79,7 +80,7 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
     const store = new DecisionAuditStore()
     const source = Stream.fromIterable([
       ChatTurnEvent.cases.ToolCallResult.make({
-        id: "t1",
+        id: makeToolCallId("t1"),
         name: "bash",
         summary: "run build",
         preview: "error 1",
@@ -87,7 +88,7 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
         durationMs: 12
       }),
       ChatTurnEvent.cases.ToolCallResult.make({
-        id: "t2",
+        id: makeToolCallId("t2"),
         name: "bash",
         summary: "run build",
         preview: "error 2",
@@ -95,7 +96,7 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
         durationMs: 14
       }),
       ChatTurnEvent.cases.ToolCallResult.make({
-        id: "t3",
+        id: makeToolCallId("t3"),
         name: "bash",
         summary: "run build",
         preview: "error 3",

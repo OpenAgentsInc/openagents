@@ -17,3 +17,35 @@ export type ToolCallId = typeof ToolCallId.Type
 
 export const TaskId = Schema.NonEmptyString.pipe(Schema.brand("TaskId"))
 export type TaskId = typeof TaskId.Type
+
+export const isSessionId = Schema.is(SessionId)
+export const isTurnId = Schema.is(TurnId)
+export const isAgentId = Schema.is(AgentId)
+export const isToolCallId = Schema.is(ToolCallId)
+export const isTaskId = Schema.is(TaskId)
+
+export function makeSessionId(value: string): SessionId {
+  return Schema.decodeUnknownSync(SessionId)(value)
+}
+
+export function makeTurnId(value: string): TurnId {
+  return Schema.decodeUnknownSync(TurnId)(value)
+}
+
+export function makeAgentId(value: string): AgentId {
+  return Schema.decodeUnknownSync(AgentId)(value)
+}
+
+export function makeToolCallId(value: string): ToolCallId {
+  return Schema.decodeUnknownSync(ToolCallId)(value)
+}
+
+export function makeTaskId(value: string): TaskId {
+  return Schema.decodeUnknownSync(TaskId)(value)
+}
+
+export function formatTurnId(sessionId: SessionId | string, turnNumber: number): TurnId {
+  const safeSession = sessionId.trim().length > 0 ? sessionId.trim() : "psionic-session"
+  const safeTurn = Math.max(1, Math.floor(turnNumber))
+  return makeTurnId(`${safeSession}:turn_${safeTurn}`)
+}

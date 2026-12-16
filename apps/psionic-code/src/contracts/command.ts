@@ -1,6 +1,7 @@
 /**
- * Layer 1 — Slash command contract unifying built-in commands, skills, and MCP prompts.
+ * Layer 1 — Slash command contract unifying built-in commands, skills, and custom `.md` commands.
  */
+import fs from "node:fs"
 import * as Schema from "effect/Schema"
 
 export const CommandKind = Schema.Literals(["prompt", "local", "local-tui"])
@@ -11,7 +12,8 @@ export const CommandDescriptor = Schema.Struct({
   kind: CommandKind,
   description: Schema.NonEmptyString,
   argumentHint: Schema.optionalKey(Schema.String),
-  aliases: Schema.optionalKey(Schema.Array(Schema.NonEmptyString))
+  aliases: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  submitImmediately: Schema.optionalKey(Schema.Boolean)
 })
 export type CommandDescriptor = typeof CommandDescriptor.Type
 
@@ -21,26 +23,89 @@ export const ParsedSlashCommand = Schema.Struct({
 })
 export type ParsedSlashCommand = typeof ParsedSlashCommand.Type
 
-/**
- * Parse a raw user input line into a slash command if it starts with `/<name>`.
- * Returns `undefined` for ordinary prompts or bare `/` inputs.
- */
-export function parseSlashCommand(input: string): ParsedSlashCommand | undefined {
-  const trimmed = input.trim()
-  if (!trimmed.startsWith("/")) return undefined
-  const match = /^\/([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?:\s+([\s\S]*))?$/.exec(trimmed)
-  if (!match) return undefined
-  const name = match[1]
-  if (!name) return undefined
-  return {
-    name,
-    args: (match[2] ?? "").trim()
-  }
-}
-
 export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
-  { name: "help", kind: "local", description: "Show available slash commands and keybindings" },
-  { name: "model", kind: "local-tui", description: "Select active Psionic or cloud model" },
+  {
+    name: "help",
+    kind: "local",
+    description: "Show available slash commands and keybindings",
+    submitImmediately: true
+  },
+  {
+    name: "model",
+    kind: "local-tui",
+    description: "List or switch across Cloud and Local Psionic models",
+    argumentHint: "[id|#]",
+    aliases: ["models"]
+  },
+  {
+    name: "mode",
+    kind: "local",
+    description: "Switch execution mode (auto|cloud|local) or permission mode",
+    argumentHint: "[auto|cloud|local|plan|ask]"
+  },
+  {
+    name: "resume",
+    kind: "local-tui",
+    description: "Open interactive session picker or resume a saved session by ID",
+    argumentHint: "[id|#]",
+    submitImmediately: true
+  },
+  {
+    name: "sessions",
+    kind: "local",
+    description: "List saved sessions for this workspace",
+    submitImmediately: true
+  },
+  {
+    name: "fork",
+    kind: "local",
+    description: "Fork the current conversation into a new session file",
+    submitImmediately: true
+  },
+  {
+    name: "compact",
+    kind: "local",
+    description: "Condense conversation history into a summary to save context tokens",
+    argumentHint: "[focus]"
+  },
+  {
+    name: "find",
+    kind: "local",
+    description: "Search lines in the current session transcript",
+    argumentHint: "<text>"
+  },
+  {
+    name: "diff",
+    kind: "local",
+    description: "Show colored git diff for the current workspace",
+    argumentHint: "[--staged]",
+    submitImmediately: true
+  },
+  {
+    name: "bench",
+    kind: "local",
+    description: "Load & run Terminal-Bench tasks live in Docker (alias: /tbench)",
+    argumentHint: "[task|list|random|load|verify|status|reset|stop|sync]",
+    aliases: ["tbench", "tb", "terminal-bench"]
+  },
+  {
+    name: "rsi",
+    kind: "local",
+    description: "Recursively self-improve a repo, agent, operator, or workflow",
+    argumentHint: "[objective|status|scorecard|run-shift|pause|resume|cap|mine|clear]"
+  },
+  {
+    name: "export",
+    kind: "local",
+    description: "Export session as ATIF-v1.8 (--atif|--jsonl|--md, --no-redact)",
+    argumentHint: "[path] [--atif|--jsonl|--md]"
+  },
+  {
+    name: "theme",
+    kind: "local-tui",
+    description: "Switch TUI color theme (dark, light, or none)",
+    argumentHint: "<dark|light|none>"
+  },
   {
     name: "harness",
     kind: "local",
@@ -51,30 +116,229 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "decision",
     kind: "local",
     description: "Inspect or configure Nemotron-3.5-Decision safety & routing gate",
-    argumentHint: "status|on|off|layout|url|receipts"
+    argumentHint: "status|on|off|layout|url|receipts|trace|manifest"
   },
-  { name: "compact", kind: "local", description: "Compact conversation history into a summary" },
   {
-    name: "permissions",
-    kind: "local-tui",
-    description: "Inspect or change permission mode and rules"
+    name: "effort",
+    kind: "local",
+    description: "Set reasoning level for cloud and local models",
+    argumentHint: "[off|low|medium|high|xhigh|auto]"
   },
-  { name: "resume", kind: "local-tui", description: "Resume a previous session transcript" },
   {
-    name: "rewind",
-    kind: "local-tui",
-    description: "Rewind conversation and file checkpoints",
-    aliases: ["undo"]
+    name: "tools",
+    kind: "local",
+    description: "List active workspace tools or switch tool surface (lean|all)",
+    argumentHint: "[lean|all]",
+    submitImmediately: true
+  },
+  {
+    name: "agents",
+    kind: "local",
+    description: "List built-in subagent profiles or set default subagent model/effort",
+    argumentHint: "[model|effort <value>]",
+    submitImmediately: true
   },
   {
     name: "mcp",
     kind: "local-tui",
-    description: "Inspect connected MCP servers and deferred tools"
+    description: "Inspect, connect, or disconnect MCP servers and deferred tools",
+    argumentHint: "[status|connect|disconnect|refresh]"
   },
-  { name: "usage", kind: "local", description: "Show token, prompt-cache, and USD credit usage" },
+  {
+    name: "skills",
+    kind: "local",
+    description: "List discovered skills and custom slash commands",
+    submitImmediately: true
+  },
+  {
+    name: "goal",
+    kind: "local",
+    description: "Run an autonomous multi-turn thread goal",
+    argumentHint: "[<objective>|edit|pause|resume|clear]"
+  },
+  {
+    name: "persistent",
+    kind: "local",
+    description: "Toggle persistent multi-turn execution mode",
+    argumentHint: "[on|off|status]",
+    submitImmediately: true
+  },
+  {
+    name: "todos",
+    kind: "local",
+    description: "Show current session todo checklist",
+    submitImmediately: true
+  },
+  {
+    name: "permissions",
+    kind: "local-tui",
+    description: "Inspect or change permission mode and rules (Shift+Tab)",
+    argumentHint: "[auto|plan|ask|manual|acceptEdits|dontAsk|bypassPermissions]",
+    aliases: ["perm", "permission"]
+  },
+  {
+    name: "checkpoint",
+    kind: "local",
+    description: "Save a git workspace checkpoint",
+    argumentHint: "[label]"
+  },
+  {
+    name: "checkpoints",
+    kind: "local",
+    description: "List saved git workspace checkpoints",
+    submitImmediately: true
+  },
+  {
+    name: "rewind",
+    kind: "local-tui",
+    description: "Rewind workspace files from a saved git checkpoint",
+    argumentHint: "[id]",
+    aliases: ["undo"]
+  },
+  {
+    name: "login",
+    kind: "local",
+    description: "Log in to OpenAgents Cloud (browser, email code, or API key)",
+    argumentHint: "[email|key]"
+  },
+  {
+    name: "logout",
+    kind: "local",
+    description: "Log out of OpenAgents Cloud",
+    submitImmediately: true
+  },
+  {
+    name: "whoami",
+    kind: "local",
+    description: "Show logged-in OpenAgents account and USD credits",
+    submitImmediately: true
+  },
   {
     name: "status",
     kind: "local",
-    description: "Show active provider, sandbox, and workspace state"
+    description: "Show active mode, account, provider, sandbox, and workspace state",
+    submitImmediately: true
+  },
+  {
+    name: "usage",
+    kind: "local",
+    description: "Show token, prompt-cache, and USD credit usage",
+    submitImmediately: true
+  },
+  {
+    name: "log",
+    kind: "local",
+    description: "Show path to this session's JSONL transcript",
+    aliases: ["transcript"],
+    submitImmediately: true
+  },
+  {
+    name: "clear",
+    kind: "local",
+    description: "Clear conversation history",
+    submitImmediately: true
+  },
+  {
+    name: "exit",
+    kind: "local",
+    description: "Quit Psionic Code",
+    aliases: ["quit", "q"],
+    submitImmediately: true
   }
 ]
+
+const DEFAULT_KNOWN_COMMAND_NAMES: ReadonlySet<string> = (() => {
+  const names = new Set<string>()
+  for (const cmd of BUILTIN_COMMANDS) {
+    names.add(cmd.name.toLowerCase())
+    if (cmd.aliases) {
+      for (const alias of cmd.aliases) {
+        names.add(alias.toLowerCase())
+      }
+    }
+  }
+  return names
+})()
+
+const COMMON_POSIX_ROOT_PATHS = new Set([
+  "/tmp",
+  "/etc",
+  "/var",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/opt",
+  "/dev",
+  "/proc",
+  "/sys",
+  "/lib",
+  "/lib64",
+  "/home",
+  "/Users",
+  "/Applications",
+  "/Library",
+  "/Volumes",
+  "/System",
+  "/private",
+  "/root",
+  "/mnt",
+  "/srv",
+  "/run"
+])
+
+export interface ParseSlashCommandOptions {
+  /** Lowercase canonical names and aliases of all registered commands (built-ins + skills + custom). */
+  readonly knownCommandNames?: ReadonlySet<string> | undefined
+  /** Optional override for filesystem existence checks when disambiguating POSIX root paths. */
+  readonly pathExists?: ((candidatePath: string) => boolean) | undefined
+}
+
+function isLikelyPosixPathToken(
+  token: string,
+  pathExists: (candidatePath: string) => boolean
+): boolean {
+  if (token.indexOf("/", 1) !== -1) {
+    // Multi-segment POSIX path like `/usr/local/bin` or `/tmp/foo.txt`
+    return true
+  }
+  if (COMMON_POSIX_ROOT_PATHS.has(token) || COMMON_POSIX_ROOT_PATHS.has(token.toLowerCase())) {
+    return true
+  }
+  try {
+    return pathExists(token)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Parse a raw user input line into a slash command if it starts with `/<name>`.
+ * Returns `undefined` for ordinary prompts, bare `/`, or POSIX filesystem paths
+ * (e.g. `/tmp`, `/etc`, `/usr/local/bin`) that do not match a registered command or alias.
+ */
+export function parseSlashCommand(
+  input: string,
+  options: ParseSlashCommandOptions = {}
+): ParsedSlashCommand | undefined {
+  const trimmed = input.trim()
+  if (!trimmed.startsWith("/")) return undefined
+  const match = /^\/([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?:\s+([\s\S]*))?$/.exec(trimmed)
+  if (!match) return undefined
+  const name = match[1]
+  if (!name) return undefined
+
+  const knownNames = options.knownCommandNames ?? DEFAULT_KNOWN_COMMAND_NAMES
+  const lowerName = name.toLowerCase()
+  if (!knownNames.has(lowerName)) {
+    const firstToken = `/${name}`
+    const pathExists = options.pathExists ?? fs.existsSync
+    if (isLikelyPosixPathToken(firstToken, pathExists)) {
+      return undefined
+    }
+  }
+
+  return {
+    name: lowerName,
+    args: (match[2] ?? "").trim()
+  }
+}

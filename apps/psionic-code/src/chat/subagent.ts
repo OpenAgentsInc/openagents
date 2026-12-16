@@ -28,6 +28,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import { makeAgentId, type AgentId, type TaskId, type ToolCallId } from "../contracts/ids.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 import type { DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type {
@@ -111,7 +112,7 @@ export type SubagentTranscriptEntry =
     }
   | {
       readonly kind: "tool"
-      readonly id: string
+      readonly id: ToolCallId | string
       readonly name: string
       readonly summary: string
       status: "running" | "ok" | "error"
@@ -122,7 +123,8 @@ export type SubagentTranscriptEntry =
   | { readonly kind: "error"; readonly text: string }
 
 export interface SubagentRecord {
-  readonly id: string
+  readonly id: AgentId
+  readonly taskId?: TaskId | undefined
   readonly subagentType: SubagentType
   readonly description: string
   /** Persistent <= 5-word explanation of why this subagent was created. */
@@ -169,7 +171,7 @@ export function appendBoundedSubagentEntry(
 }
 
 export class SubagentRegistry {
-  private readonly records = new Map<string, SubagentRecord>()
+  private readonly records = new Map<AgentId, SubagentRecord>()
   private readonly listeners = new Set<() => void>()
 
   register(record: SubagentRecord): void {
@@ -177,8 +179,10 @@ export class SubagentRegistry {
     this.notify()
   }
 
-  get(id: string): SubagentRecord | undefined {
-    return this.records.get(id)
+  get(id: AgentId | string): SubagentRecord | undefined {
+    const trimmed = id.trim()
+    if (trimmed.length === 0) return undefined
+    return this.records.get(makeAgentId(trimmed))
   }
 
   listVisible(): ReadonlyArray<SubagentRecord> {
@@ -200,8 +204,8 @@ export class SubagentRegistry {
     return false
   }
 
-  stopOrDismiss(id: string): "stopped" | "dismissed" | "missing" {
-    const record = this.records.get(id)
+  stopOrDismiss(id: AgentId | string): "stopped" | "dismissed" | "missing" {
+    const record = this.get(id)
     if (!record) return "missing"
     if (record.status === "running") {
       record.status = "stopped"
@@ -236,11 +240,12 @@ export class SubagentRegistry {
   createRecord(
     input: Omit<
       SubagentRecord,
-      "abortController" | "dismissed" | "entries" | "toolCount" | "tokenCount"
-    >
+      "id" | "abortController" | "dismissed" | "entries" | "toolCount" | "tokenCount"
+    > & { readonly id: AgentId | string }
   ): SubagentRecord {
     const record: SubagentRecord = {
       ...input,
+      id: makeAgentId(input.id),
       purposeSummary: input.purposeSummary ?? condensePurposeSummary(input.description, input.prompt),
       toolCount: 0,
       tokenCount: 0,
@@ -1105,7 +1110,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       }
 
       subagentSequence += 1
-      const subagentId = `subagent-${subagentSequence}`
+      const subagentId = makeAgentId(`subagent-${subagentSequence}`)
       const parentCwd = deps.getCwd()
       const mode = deps.getMode()
       const parentPermissionMode = deps.getPermissionMode?.() ?? "auto"
@@ -1445,8 +1450,25 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
     destructive: false,
     isEnabled: () => deps.getDepth() < 1,
     isConcurrencySafe: () => true,
-    isReadOnly: () => false,
+    isReadOnly: (input) => {
+      if (typeof input === "object" && input !== null && "subagent_type" in input) {
+        const t = (input as { readonly subagent_type?: unknown }).subagent_type
+        return t === "explore" || t === "plan" || t === "past_chat"
+      }
+      return false
+    },
     isDestructive: () => false,
+    validateInput: (input) => {
+      const decoded = Schema.decodeUnknownOption(AgentToolArgsSchema)(input)
+      if (Option.isNone(decoded)) {
+        return {
+          ok: false,
+          error:
+            "Invalid `agent` tool arguments. Required: `description` (non-empty string) and `prompt` (non-empty string). Optional: `subagent_type`, `model`, `reasoning_effort`, `max_turns`, `isolation` ('worktree')."
+        }
+      }
+      return { ok: true }
+    },
     summarizeArgs: formatSubagentSummary,
     executeRaw: (rawArgs, context) => executeWithHooks(rawArgs, context),
     executeWithHooks

@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { TaskId } from "../contracts/ids.ts"
 import type { WorkspaceTool } from "./workspaceTools.ts"
 
 export const TodoItemStatus = Schema.Literals(["pending", "in_progress", "completed", "cancelled"])
@@ -17,7 +18,7 @@ export const TodoItemPriority = Schema.Literals(["high", "medium", "low"])
 export type TodoItemPriority = typeof TodoItemPriority.Type
 
 export const TodoItemSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
+  id: TaskId,
   content: Schema.NonEmptyString,
   status: TodoItemStatus,
   priority: Schema.optionalKey(TodoItemPriority)
@@ -27,18 +28,16 @@ export type TodoItem = typeof TodoItemSchema.Type
 const TodoListSchema = Schema.Array(TodoItemSchema)
 const TodoListFromJsonString = Schema.fromJsonString(TodoListSchema)
 
-const TodoWriteArgsJson = Schema.fromJsonString(
-  Schema.Struct({
-    todos: Schema.Union([TodoListSchema, TodoListFromJsonString])
-  })
-)
+const TodoWriteArgsSchema = Schema.Struct({
+  todos: Schema.Union([TodoListSchema, TodoListFromJsonString])
+})
+const TodoWriteArgsJson = Schema.fromJsonString(TodoWriteArgsSchema)
 
-const WebFetchArgsJson = Schema.fromJsonString(
-  Schema.Struct({
-    url: Schema.NonEmptyString,
-    max_chars: Schema.optionalKey(Schema.Number)
-  })
-)
+const WebFetchArgsSchema = Schema.Struct({
+  url: Schema.NonEmptyString,
+  max_chars: Schema.optionalKey(Schema.Number)
+})
+const WebFetchArgsJson = Schema.fromJsonString(WebFetchArgsSchema)
 
 export interface TodoSummaryCounts {
   readonly completed: number
@@ -124,6 +123,17 @@ export function createTodoTools(store: TodoStore): ReadonlyArray<WorkspaceTool> 
     isConcurrencySafe: () => false,
     isReadOnly: () => false,
     isDestructive: () => false,
+    validateInput: (input) => {
+      const decoded = Schema.decodeUnknownOption(TodoWriteArgsSchema)(input)
+      if (Option.isNone(decoded)) {
+        return {
+          ok: false,
+          error:
+            "Invalid `todowrite` arguments. Expected `{ todos: [{ id, content, status: 'pending'|'in_progress'|'completed'|'cancelled' }] }`."
+        }
+      }
+      return { ok: true }
+    },
     summarizeArgs: (raw) => {
       const decoded = Schema.decodeOption(TodoWriteArgsJson)(raw.trim() || "{}")
       return Option.isSome(decoded) ? `${decoded.value.todos.length} items` : ""
@@ -520,6 +530,16 @@ export function createWebFetchTool(
     isConcurrencySafe: () => true,
     isReadOnly: () => true,
     isDestructive: () => false,
+    validateInput: (input) => {
+      const decoded = Schema.decodeUnknownOption(WebFetchArgsSchema)(input)
+      if (Option.isNone(decoded)) {
+        return {
+          ok: false,
+          error: "Invalid `webfetch` arguments. Expected `{ url: string }`."
+        }
+      }
+      return { ok: true }
+    },
     summarizeArgs: (raw) => {
       const decoded = Schema.decodeOption(WebFetchArgsJson)(raw.trim() || "{}")
       return Option.isSome(decoded) ? decoded.value.url.slice(0, 64) : ""

@@ -14,16 +14,21 @@ import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
-import { parseSlashCommand } from "../contracts/command.ts"
+import {
+  formatTurnId,
+  makeAgentId,
+  makeSessionId,
+  makeToolCallId,
+  type AgentId,
+  type SessionId,
+  type TurnId
+} from "../contracts/ids.ts"
 import { assembleToolPool, type ToolExecutionContext } from "../contracts/tool.ts"
 import {
   buildDynamicSlashDescriptors,
   createSkillTool,
   discoverAllSkills,
   discoverCustomSlashCommands,
-  expandCustomCommandPrompt,
-  expandSkillPrompt,
-  formatSkillsAndCommandsList,
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry
 } from "../skills/discovery.ts"
@@ -39,9 +44,14 @@ import {
 import {
   createDefaultWorkspaceTools,
   toWireToolDefinitions,
+  validateToolParameters,
   type WorkspaceTool
 } from "../tools/workspaceTools.ts"
-import { parseExportArgs, type ExportFormat } from "./atif.ts"
+import {
+  CommandRegistry,
+  type CommandSessionAdapter,
+  type SlashActionResult
+} from "./commandRegistry.ts"
 import {
   AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
   AUTO_COMPACT_RAPID_REFILL_LIMIT,
@@ -57,23 +67,16 @@ import {
   type DecisionCompactionResult
 } from "./compaction.ts"
 import {
-  DECISION_USAGE,
   DEFAULT_DECISION_GATE_SETTINGS,
   DecisionAuditStore,
   evaluateEscalationDecision,
   evaluateToolSafetyDecision,
-  formatDecisionStatus,
   resolveActiveDecisionEndpoint,
   type DecisionAuditReceipt,
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
-import {
-  formatPolicyManifestSummary,
-  formatPolicyTraceTable,
-  type ComponentTraceSpan,
-  type PolicyManifest
-} from "../systemone/manifest.ts"
+import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
 import {
   DEFAULT_CONTAINER_TACTIC_PROFILE,
   collectContainerVerificationEvidence,
@@ -112,32 +115,20 @@ import {
   buildActiveGoalSystemContext,
   buildGoalBudgetLimitPrompt,
   buildGoalContinuationPrompt,
-  buildGoalObjectiveUpdatedPrompt,
   buildPersistentFollowUpPrompt,
   buildPersistentModeInstructions,
   createGoalTools,
   DEFAULT_MAX_GOAL_CONTINUATIONS,
   formatGoalStatusLabel,
-  formatGoalSummary,
-  GOAL_USAGE,
   GoalStore,
-  parseGoalBudget,
   type ThreadGoal
 } from "./goalMode.ts"
 import {
   buildActiveRsiSystemContext,
   buildRsiBudgetLimitPrompt,
   buildRsiContinuationPrompt,
-  buildRsiMinePrompt,
-  buildRsiSingleShiftPrompt,
-  buildRsiStartPrompt,
   createRsiTools,
-  formatRsiScorecard,
-  formatRsiSummary,
-  parseRsiCommand,
-  RSI_USAGE,
   RsiLoopStore,
-  type RsiCloudVerb,
   type RsiSessionLoop
 } from "./rsiMode.ts"
 import {
@@ -146,31 +137,32 @@ import {
   formatWorkspaceInstructionsBlock,
   type DiscoveredInstructionFile
 } from "./instructions.ts"
-import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import {
   AgentPermissionMode,
   enforcePermissionFloor,
-  formatPermissionModeLabel,
+  evaluatePermission,
+  extractBlanketDeniedToolNames,
+  isFileEditToolName,
   isMutatingToolName,
+  loadPersistedPermissionRules,
+  toContractPermissionMode,
+  type PermissionDecision,
+  type PermissionRule,
   type ToolApprovalHandler
 } from "./permissions.ts"
 import {
   buildDefaultSystemPrompt,
-  buildOpenAgentsCloudEndpoint,
   ChatProviderError,
   ChatTurnEvent,
   DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
   DecoderHarnessProfile,
   isLocalPsionicQwen4Endpoint,
-  matchCatalogModel,
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
-  optionToEndpoint,
   prewarmPsionicQwen4Prefix,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   ReasoningEffortProfile,
-  resolveKnownCloudModel,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatHarnessMetrics,
@@ -186,7 +178,6 @@ import {
   SubagentRegistry,
   createSubagentTool,
   isSubagentTool,
-  resolveSubagentEndpoint,
   type PsionicParentForkSnapshot
 } from "./subagent.ts"
 import { checkWorktreeToolConfinement } from "./worktreeIsolation.ts"
@@ -209,6 +200,7 @@ export {
   MAX_TOOL_CONCURRENCY,
   partitionToolCalls,
   spillToolOutputIfNeeded,
+  type SlashActionResult,
   type ToolCallBatch
 }
 
@@ -331,83 +323,6 @@ export interface ChatSessionStats {
   readonly totalOutputTokens: number
 }
 
-export type SlashActionResult =
-  | {
-      readonly kind: "output"
-      readonly text: string
-      readonly switchedEndpoint?: ChatEndpoint | undefined
-      readonly switchedSubagentModel?: string | undefined
-      readonly switchedSubagentEffort?: string | undefined
-      readonly switchedHarness?: DecoderHarnessProfile | undefined
-      readonly switchedEffort?: ReasoningEffortProfile | undefined
-    }
-  | { readonly kind: "clear"; readonly text: string }
-  | {
-      readonly kind: "boot-local-psionic"
-      readonly option: AvailableModelOption
-      readonly spec: InstalledLocalPsionicModel
-    }
-  | { readonly kind: "login-browser"; readonly provider?: string | undefined }
-  | { readonly kind: "login-email-start"; readonly email: string }
-  | { readonly kind: "login-email-verify"; readonly email: string; readonly code: string }
-  | { readonly kind: "login-api-key"; readonly apiKey: string }
-  | { readonly kind: "logout" }
-  | { readonly kind: "whoami" }
-  | { readonly kind: "switch-mode"; readonly mode: ExecutionMode }
-  | { readonly kind: "resume"; readonly selector?: string | undefined }
-  | { readonly kind: "tbench"; readonly rawCommand: string }
-  | { readonly kind: "compact"; readonly focus?: string | undefined }
-  | { readonly kind: "diff"; readonly staged: boolean }
-  | { readonly kind: "fork" }
-  | {
-      readonly kind: "export"
-      readonly outputPath?: string | undefined
-      readonly format?: ExportFormat | undefined
-      readonly redact: boolean
-      readonly allSubagents: boolean
-      readonly force: boolean
-    }
-  | { readonly kind: "theme"; readonly name: "dark" | "light" | "none" }
-  | {
-      readonly kind: "mcp"
-      readonly action: "status" | "connect" | "disconnect" | "refresh"
-      readonly target?: string | undefined
-    }
-  | { readonly kind: "checkpoint-save"; readonly label?: string | undefined }
-  | { readonly kind: "checkpoint-list" }
-  | { readonly kind: "checkpoint-undo"; readonly checkpointId?: string | undefined }
-  | {
-      readonly kind: "permission-changed"
-      readonly mode: AgentPermissionMode
-      readonly text: string
-    }
-  | {
-      readonly kind: "goal-run"
-      readonly prompt: string
-      readonly goal: ThreadGoal
-      readonly notice: string
-    }
-  | {
-      readonly kind: "rsi-run"
-      readonly prompt: string
-      readonly loop?: RsiSessionLoop | undefined
-      readonly notice: string
-    }
-  | {
-      readonly kind: "rsi-cloud-action"
-      readonly verb: RsiCloudVerb
-      readonly loopRef?: string | undefined
-      readonly capUsdMicros?: number | undefined
-      readonly capFormatted?: string | undefined
-    }
-  | {
-      readonly kind: "persistent-changed"
-      readonly enabled: boolean
-      readonly text: string
-    }
-  | { readonly kind: "exit" }
-  | { readonly kind: "prompt"; readonly prompt: string }
-
 export type AutonomousContinuationStep =
   | { readonly kind: "stop"; readonly reason: string }
   | { readonly kind: "goal-continuation"; readonly prompt: string; readonly goal: ThreadGoal }
@@ -475,6 +390,9 @@ export interface ChatSessionOptions {
   readonly inheritedSkills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly permissionModeFloor?: AgentPermissionMode | undefined
+  readonly permissionRules?: ReadonlyArray<PermissionRule> | undefined
+  readonly loadSettingsPermissions?: boolean | undefined
+  readonly agentId?: AgentId | string | undefined
   readonly initialHistory?: ReadonlyArray<ChatMessage> | undefined
   readonly worktreeRoot?: string | undefined
 }
@@ -518,15 +436,19 @@ export class ChatSession {
   private pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile> = []
   private permissionMode: AgentPermissionMode = "auto"
   private readonly permissionModeFloor: AgentPermissionMode | undefined
+  private readonly configuredPermissionRules: Array<PermissionRule>
+  private readonly sessionAllowRules: Array<PermissionRule> = []
   private readonly worktreeRoot: string | undefined
   private readonly homeDir: string | undefined
-  private readonly sessionApprovedTools = new Set<string>()
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
   private readonly skills: ReadonlyArray<DiscoveredSkillEntry>
   private readonly customCommands: ReadonlyArray<DiscoveredCustomCommand>
+  private readonly commandRegistry: CommandRegistry
   private readonly workspaceContext = createQwen4WorkspaceContextTracker()
-  private readonly workspaceSessionId: string
-  private readonly spillSessionId: string
+  private readonly workspaceSessionId: SessionId
+  private readonly spillSessionId: SessionId
+  private readonly agentId: AgentId
+  private activeTurnId: TurnId | undefined
   private readonly spillBaseTmpDir: string | undefined
   private readonly contentReplacementState: ContentReplacementState
   private history: Array<ChatMessage> = []
@@ -580,12 +502,17 @@ export class ChatSession {
     const wrappedTools = wrapWorkspaceToolsForContainer(tools, () => this.containerBinding)
     this.baseTools = wrappedTools
     this.transcript = transcript
-    this.workspaceSessionId = transcript?.sessionId ?? "psionic-session"
-    this.spillSessionId = transcript?.sessionId ?? `psionic-${crypto.randomBytes(6).toString("hex")}`
+    this.workspaceSessionId = transcript?.sessionId ?? makeSessionId("psionic-session")
+    this.spillSessionId =
+      transcript?.sessionId ?? makeSessionId(`psionic-${crypto.randomBytes(6).toString("hex")}`)
     this.spillBaseTmpDir = sessionOptions?.spillBaseTmpDir
     this.contentReplacementState =
       sessionOptions?.contentReplacementState ?? new ContentReplacementState()
     this.depth = sessionOptions?.depth ?? 0
+    this.agentId = makeAgentId(
+      sessionOptions?.agentId?.trim() ||
+        (this.depth === 0 ? "psionic-main" : `psionic-subagent-${this.depth}`)
+    )
     this.maxToolRounds =
       sessionOptions?.maxToolRounds !== undefined &&
       Number.isFinite(sessionOptions.maxToolRounds) &&
@@ -626,6 +553,14 @@ export class ChatSession {
       this.permissionModeFloor ?? "auto",
       sessionOptions?.permissionMode ?? this.permissionModeFloor ?? "auto"
     )
+    const persistedRules =
+      sessionOptions?.loadSettingsPermissions === false
+        ? []
+        : loadPersistedPermissionRules({ cwd: this.cwd, homeDir: this.homeDir })
+    this.configuredPermissionRules = [
+      ...(sessionOptions?.permissionRules ?? []),
+      ...persistedRules
+    ]
     if (sessionOptions?.initialHistory && sessionOptions.initialHistory.length > 0) {
       this.history = sessionOptions.initialHistory.map((m) => ({
         ...m,
@@ -645,6 +580,10 @@ export class ChatSession {
         ? sessionOptions.inheritedSkills
         : discoverAllSkills(this.cwd, { homeDir: sessionOptions?.homeDir })
     this.customCommands = this.depth === 0 ? discoverCustomSlashCommands(this.cwd) : []
+    this.commandRegistry = new CommandRegistry({
+      customCommands: this.customCommands,
+      skills: this.skills
+    })
 
     const extraBuiltins: Array<WorkspaceTool> = []
     if (this.depth === 0) {
@@ -736,6 +675,8 @@ export class ChatSession {
               lspBridge: this.lspBridge,
               permissionMode: input.permissionMode,
               permissionModeFloor: input.permissionMode,
+              permissionRules: this.configuredPermissionRules,
+              loadSettingsPermissions: false,
               inheritedSkills: input.skills,
               initialHistory: input.initialHistory,
               worktreeRoot: input.worktreeRoot,
@@ -845,8 +786,16 @@ export class ChatSession {
     return this.transcript?.filePath
   }
 
-  getTranscriptSessionId(): string | undefined {
+  getTranscriptSessionId(): SessionId | undefined {
     return this.transcript?.sessionId
+  }
+
+  getAgentId(): AgentId {
+    return this.agentId
+  }
+
+  getActiveTurnId(): TurnId | undefined {
+    return this.activeTurnId
   }
 
   bindContainer(binding: SessionContainerBinding): void {
@@ -861,23 +810,24 @@ export class ChatSession {
     return this.containerBinding
   }
 
+  private getBlanketDeniedToolNames(tools: ReadonlyArray<WorkspaceTool>): ReadonlySet<string> {
+    return extractBlanketDeniedToolNames(
+      tools.map((t) => t.name),
+      this.getPermissionRules()
+    )
+  }
+
   getTools(): ReadonlyArray<WorkspaceTool> {
-    if (this.dynamicTools.length === 0) return this.tools
-    return [...this.tools, ...this.dynamicTools]
+    const combined =
+      this.dynamicTools.length === 0 ? this.tools : [...this.tools, ...this.dynamicTools]
+    return assembleToolPool(combined, this.getBlanketDeniedToolNames(combined))
   }
 
   /**
    * Tools actually sent on the wire (system prompt + tool definitions) for a turn.
    *
-   * Filters out ONLY inactive goal tools (get_goal/create_goal/update_goal when
-   * neither persistent mode nor an active goal) and inactive RSI tools
-   * (rsi_loop_state/rsi_record_experiment/rsi_update_loop/rsi_cloud when no loop
-   * is active). All core tools (read, list, glob, grep, write, edit, bash,
-   * env_info, agent, todowrite, todoread, webfetch, skill) stay always visible.
-   *
-   * This cuts ~5,641 chars (~1,500 tokens ≈ 25% of every prompt & KV cache) on
-   * sessions without an active goal/RSI loop, while `getTools()` still returns
-   * ALL tools so every unit test and toolMap lookup keeps working.
+   * Strips blanket-denied tools (from explicit deny permission rules) and inactive
+   * goal/RSI tools, while enforcing built-in precedence via `assembleToolPool()`.
    */
   private resolveTurnToolSurface(): {
     readonly visibleTools: ReadonlyArray<WorkspaceTool>
@@ -885,7 +835,11 @@ export class ChatSession {
     readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
     readonly toolMap: ReadonlyMap<string, WorkspaceTool>
   } {
-    const allActive = this.getTools()
+    const allRegistered = assembleToolPool(
+      this.dynamicTools.length === 0 ? this.tools : [...this.tools, ...this.dynamicTools]
+    )
+    const blanketDenied = this.getBlanketDeniedToolNames(allRegistered)
+    const allActive = assembleToolPool(allRegistered, blanketDenied)
     const partition = partitionToolSurface(allActive, {
       surfaceMode: this.toolSurfaceMode,
       goalActive: this.goalStore.getGoal() !== undefined,
@@ -909,7 +863,9 @@ export class ChatSession {
         ? partition.dynamicCandidates.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
         : partition.dynamicCandidates
     const dynamicToolCandidates = filterForSession(partition.dynamicCandidates)
-    const toolMap = new Map<string, WorkspaceTool>(allActive.map((t) => [t.name, t]))
+    // Include registered (even blanket-denied) tools in toolMap so hallucinated calls
+    // hit `evaluatePermission()` and return an explicit permission-rule denial.
+    const toolMap = new Map<string, WorkspaceTool>(allRegistered.map((t) => [t.name, t]))
 
     let visibleTools: ReadonlyArray<WorkspaceTool> = visibleBase
     if (this.depth === 0 && this.dynamicTools.length > 0 && deferredCandidatePool.length > 0) {
@@ -927,7 +883,7 @@ export class ChatSession {
     }
 
     return {
-      visibleTools,
+      visibleTools: assembleToolPool(visibleTools, blanketDenied),
       dynamicToolCandidates,
       deferredCandidatePool,
       toolMap
@@ -952,7 +908,15 @@ export class ChatSession {
   }
 
   setDynamicTools(tools: ReadonlyArray<WorkspaceTool>): void {
-    this.dynamicTools = [...tools].sort((a, b) => a.name.localeCompare(b.name))
+    this.dynamicTools = assembleToolPool(tools)
+  }
+
+  getCommandRegistry(): CommandRegistry {
+    return this.commandRegistry
+  }
+
+  getSlashCommandDescriptors() {
+    return this.commandRegistry.toAutocompleteDescriptors()
   }
 
   getDynamicSlashCommands() {
@@ -1263,9 +1227,55 @@ export class ChatSession {
       ? enforcePermissionFloor(this.permissionModeFloor, mode)
       : mode
     this.permissionMode = nextMode
-    if (nextMode !== "ask") {
-      this.sessionApprovedTools.clear()
+    if (nextMode !== "ask" && nextMode !== "manual") {
+      this.sessionAllowRules.length = 0
     }
+  }
+
+  getPermissionRules(): ReadonlyArray<PermissionRule> {
+    return [...this.configuredPermissionRules, ...this.sessionAllowRules]
+  }
+
+  addPermissionRule(rule: PermissionRule): void {
+    if (rule.source === "session") {
+      this.sessionAllowRules.push(rule)
+    } else {
+      this.configuredPermissionRules.push(rule)
+    }
+  }
+
+  private addSessionAllowRule(toolName: string): void {
+    if (
+      this.sessionAllowRules.some(
+        (r) => r.toolName === toolName && r.behavior === "allow" && r.pattern === undefined
+      )
+    ) {
+      return
+    }
+    this.sessionAllowRules.push({
+      toolName,
+      behavior: "allow",
+      source: "session"
+    })
+  }
+
+  evaluateToolPermission(
+    toolName: string,
+    opts: {
+      readonly isReadOnly: boolean
+      readonly rawArgs?: string | undefined
+      readonly parsedInput?: unknown
+    }
+  ): PermissionDecision {
+    return evaluatePermission({
+      toolName,
+      isReadOnly: opts.isReadOnly,
+      isFileEdit: isFileEditToolName(toolName),
+      mode: toContractPermissionMode(this.permissionMode),
+      rules: this.getPermissionRules(),
+      rawArgs: opts.rawArgs,
+      input: opts.parsedInput
+    })
   }
 
   getEndpoint(): ChatEndpoint {
@@ -1380,8 +1390,8 @@ export class ChatSession {
     return estimateHistoryTokens(this.history)
   }
 
-  getSessionId(): string {
-    return this.transcript?.sessionId ?? "psionic-session"
+  getSessionId(): SessionId {
+    return this.transcript?.sessionId ?? this.workspaceSessionId
   }
 
   restoreLoadedSession(loaded: LoadedSession, nextTranscript?: SessionTranscriptWriter): void {
@@ -1579,928 +1589,59 @@ export class ChatSession {
     return lines.join("\n")
   }
 
+  private createCommandAdapter(): CommandSessionAdapter {
+    return {
+      cwd: this.cwd,
+      getEndpoint: () => this.endpoint,
+      setEndpoint: (ep) => this.setEndpoint(ep),
+      setModel: (m) => this.setModel(m),
+      getCatalog: () => this.catalog,
+      getMode: () => this.mode,
+      getCloudAuth: () => this.cloudAuth,
+      getDecoderHarness: () => this.decoderHarness,
+      setDecoderHarness: (profile) => this.setDecoderHarness(profile),
+      getReasoningEffort: () => this.reasoningEffort,
+      setReasoningEffort: (effort) => this.setReasoningEffort(effort),
+      getSubagentModel: () => this.subagentModel,
+      setSubagentModel: (model) => this.setSubagentModel(model),
+      getSubagentEffort: () => this.subagentEffort,
+      setSubagentEffort: (effort) => this.setSubagentEffort(effort),
+      getAvailableCloudSubagentModels: () => this.getAvailableCloudSubagentModels(),
+      getToolSurfaceMode: () => this.toolSurfaceMode,
+      setToolSurfaceMode: (mode) => {
+        this.toolSurfaceMode = mode
+      },
+      getTools: () => this.getTools(),
+      getVisibleTools: () => this.getVisibleTools(),
+      getTranscript: () => this.transcript,
+      getHistoryLength: () => this.history.length,
+      getStats: () => this.getStats(),
+      getEstimatedContextTokens: () => this.getEstimatedContextTokens(),
+      isPersistentMode: () => this.persistentMode,
+      enablePersistentMode: () => this.enablePersistentMode(),
+      disablePersistentMode: () => this.disablePersistentMode(),
+      getPermissionMode: () => this.permissionMode,
+      setPermissionMode: (mode) => this.setPermissionMode(mode),
+      getPermissionRules: () => this.getPermissionRules(),
+      getGoalStore: () => this.goalStore,
+      getRsiStore: () => this.rsiStore,
+      getTodoStore: () => this.todoStore,
+      getDecisionStore: () => this.decisionStore,
+      getDecisionSettings: () => this.decisionSettings,
+      setDecisionSettings: (patch) => this.setDecisionSettings(patch),
+      getLastDecisionEndpoint: () => this.lastDecisionEndpoint,
+      getSkills: () => this.skills,
+      getCustomCommands: () => this.customCommands,
+      formatModelList: () => this.formatModelList(),
+      formatSavedSessionsList: () => this.formatSavedSessionsList(),
+      searchTranscript: (q) => this.searchTranscript(q),
+      clear: () => this.clear(),
+      disposeLsp: () => this.disposeLsp()
+    }
+  }
+
   handleInput(raw: string): SlashActionResult {
-    const parsed = parseSlashCommand(raw)
-    if (!parsed) {
-      return { kind: "prompt", prompt: raw.trim() }
-    }
-
-    switch (parsed.name) {
-      case "exit":
-      case "quit":
-      case "q":
-        this.disposeLsp()
-        return { kind: "exit" }
-
-      case "clear":
-        this.clear()
-        return { kind: "clear", text: "Cleared conversation history." }
-
-      case "login": {
-        const parts = parsed.args.split(/\s+/).filter((p) => p.length > 0)
-        const sub = parts[0]?.toLowerCase()
-        if (!sub) {
-          return { kind: "login-browser" }
-        }
-        if (sub === "google" || sub === "apple" || sub === "authkit") {
-          return { kind: "login-browser", provider: sub }
-        }
-        if (sub === "email" && parts[1]) {
-          return { kind: "login-email-start", email: parts[1] }
-        }
-        if (sub === "code" && parts[1] && parts[2]) {
-          return { kind: "login-email-verify", email: parts[1], code: parts[2] }
-        }
-        if ((sub === "key" || sub === "token") && parts[1]) {
-          return { kind: "login-api-key", apiKey: parts[1] }
-        }
-        return {
-          kind: "output",
-          text: [
-            "Login usage:",
-            "  /login                          Open browser to log in to OpenAgents",
-            "  /login google | apple           Open Google or Apple WorkOS login",
-            "  /login email <you@domain.com>   Send a 6-digit email login code",
-            "  /login code <email> <6-digits>  Verify your 6-digit email login code",
-            "  /login key <oa_live_...>        Save an OpenAgents API key"
-          ].join("\n")
-        }
-      }
-
-      case "logout":
-        return { kind: "logout" }
-
-      case "whoami":
-        return { kind: "whoami" }
-
-      case "mode": {
-        const target = parsed.args.trim().toLowerCase()
-        if (target.length === 0) {
-          return {
-            kind: "output",
-            text: `Current mode: ${this.mode}\nUsage: /mode auto | cloud | local`
-          }
-        }
-        if (target === "auto" || target === "cloud" || target === "local") {
-          return { kind: "switch-mode", mode: target }
-        }
-        return {
-          kind: "output",
-          text: `Invalid mode '${target}'. Use: /mode auto | cloud | local`
-        }
-      }
-
-      case "harness": {
-        const target = parsed.args.trim().toLowerCase()
-        if (target.length === 0) {
-          return {
-            kind: "output",
-            text: [
-              `Decoder harness profile: ${this.decoderHarness}`,
-              "Applies to local Psionic Qwen4 / PQ4A endpoints.",
-              "  off       Disable in-decoder harness interventions",
-              "  fast      Loop detection, auto-rewind, and close-token nudges",
-              "  balanced  Fast + indentation/structure masks and adaptive min-p",
-              "  peak      Full GDN rank/oscillation monitors and aggressive recovery",
-              "  auto      Let psionic-qwen4-serve select the optimal profile (default)",
-              "Usage: /harness <off|fast|balanced|peak|auto>"
-            ].join("\n")
-          }
-        }
-        const decoded = Schema.decodeUnknownOption(DecoderHarnessProfile)(target)
-        if (Option.isSome(decoded)) {
-          this.setDecoderHarness(decoded.value)
-          return {
-            kind: "output",
-            text: `Switched decoder harness profile to ${decoded.value}.`,
-            switchedHarness: decoded.value
-          }
-        }
-        return {
-          kind: "output",
-          text: `Invalid harness profile '${target}'. Usage: /harness off | fast | balanced | peak | auto`
-        }
-      }
-
-      case "effort": {
-        const target = parsed.args.trim().toLowerCase()
-        if (target.length === 0) {
-          return {
-            kind: "output",
-            text: [
-              `Reasoning effort: ${this.reasoningEffort}`,
-              "Applies to local Psionic Qwen4 / PQ4A endpoints (preserves KV prefix via IR6).",
-              "  off     No <think> tokens (fastest direct coding)",
-              "  low     256-token concise thinking (default for fast coding)",
-              "  medium  1024-token balanced thinking",
-              "  high    4096-token deep reasoning",
-              "  xhigh   8192-token maximum reasoning",
-              "  auto    Server-routed effort (escalates on tool errors)",
-              "Usage: /effort <off|low|medium|high|xhigh|auto>"
-            ].join("\n")
-          }
-        }
-        const decoded = Schema.decodeUnknownOption(ReasoningEffortProfile)(target)
-        if (Option.isSome(decoded)) {
-          this.setReasoningEffort(decoded.value)
-          return {
-            kind: "output",
-            text: `Switched reasoning effort to ${decoded.value}.`,
-            switchedEffort: decoded.value
-          }
-        }
-        return {
-          kind: "output",
-          text: `Invalid reasoning effort '${target}'. Usage: /effort off | low | medium | high | xhigh | auto`
-        }
-      }
-
-      case "model":
-      case "models": {
-        if (parsed.args.length === 0) {
-          return { kind: "output", text: this.formatModelList() }
-        }
-        const matched = matchCatalogModel(this.catalog, parsed.args)
-        if (matched) {
-          if (matched.localPsionic && matched.status === "local-installed") {
-            return {
-              kind: "boot-local-psionic",
-              option: matched,
-              spec: matched.localPsionic
-            }
-          }
-          const nextEndpoint = optionToEndpoint(matched)
-          this.setEndpoint(nextEndpoint)
-          return {
-            kind: "output",
-            text: `Switched to ${matched.id} (${matched.provider} · ${matched.baseUrl}).`,
-            switchedEndpoint: nextEndpoint
-          }
-        }
-        const knownCloud = resolveKnownCloudModel(parsed.args)
-        if (knownCloud) {
-          if (this.cloudAuth && this.mode !== "local") {
-            const nextEndpoint = buildOpenAgentsCloudEndpoint(this.cloudAuth, knownCloud.id)
-            this.setEndpoint(nextEndpoint)
-            return {
-              kind: "output",
-              text: `Switched to ${knownCloud.id} (${knownCloud.label} · openagents · ${nextEndpoint.baseUrl}).`,
-              switchedEndpoint: nextEndpoint
-            }
-          }
-          return {
-            kind: "output",
-            text:
-              this.mode === "local"
-                ? `Model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in local mode. Switch with /mode auto or /mode cloud first.`
-                : `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Neon or Carbon via OpenAgents Cloud.`
-          }
-        }
-        this.setModel(parsed.args)
-        return {
-          kind: "output",
-          text: `Switched active model to ${this.endpoint.model} (${this.endpoint.provider}).`,
-          switchedEndpoint: this.endpoint
-        }
-      }
-
-      case "tools": {
-        const sub = parsed.args.trim().toLowerCase()
-        if (sub === "lean") {
-          this.toolSurfaceMode = "lean"
-          return {
-            kind: "output",
-            text: "Tool surface set to lean (core 6: bash, read, edit, write, glob, grep + dynamic MCP/extra selection)."
-          }
-        }
-        if (sub === "all") {
-          this.toolSurfaceMode = "all"
-          return {
-            kind: "output",
-            text: "Tool surface set to all (attaching full active tool registry on the wire)."
-          }
-        }
-        const all = this.getTools()
-        if (all.length === 0) {
-          return { kind: "output", text: "No tools enabled in this session." }
-        }
-        const visibleSet = new Set(this.getVisibleTools().map((t) => t.name))
-        const rows = all.map(
-          (t) =>
-            `  • ${t.name} [${visibleSet.has(t.name) ? "wire" : "dynamic"}] (${t.isReadOnly() ? "read-only" : "write/shell"}) — ${t.description}`
-        )
-        return {
-          kind: "output",
-          text: [
-            `Workspace tools (${this.cwd}, surface=${this.toolSurfaceMode}; use /tools lean|all):`,
-            ...rows
-          ].join("\n")
-        }
-      }
-
-      case "log":
-      case "transcript": {
-        return {
-          kind: "output",
-          text: this.transcript
-            ? `Session transcript: ${this.transcript.filePath}`
-            : "Transcript recording is not enabled for this session."
-        }
-      }
-
-      case "status": {
-        const accountLine = this.cloudAuth
-          ? `${this.cloudAuth.email || this.cloudAuth.label} (${this.cloudAuth.origin})`
-          : "not logged in (/login)"
-        const activeGoal = this.goalStore.getGoal()
-        const goalLine = activeGoal
-          ? `${formatGoalStatusLabel(activeGoal.status)} — ${activeGoal.objective}`
-          : "none (/goal <objective>)"
-        const lines = [
-          `Mode:       ${this.mode}`,
-          `Persistent: ${this.persistentMode ? "on" : "off"} (/persistent)`,
-          `Goal:       ${goalLine}`,
-          `Account:    ${accountLine}`,
-          `Provider:   ${this.endpoint.provider} (${this.endpoint.protocol})`,
-          `Endpoint:   ${this.endpoint.baseUrl}`,
-          `Model:      ${this.endpoint.model}`,
-          `Subagents:  ${this.subagentModel ? `${this.subagentModel}` : `inherit (${this.endpoint.model})`}${this.subagentEffort ? ` · effort: ${this.subagentEffort}` : ""}`,
-          `Harness:    ${this.decoderHarness}`,
-          `Effort:     ${this.reasoningEffort}`,
-          `Catalog:    ${this.catalog.length} chat model(s) (/model)`,
-          `Messages:   ${this.history.length}`
-        ]
-        if (this.transcript) {
-          lines.push(`Log:      ${this.transcript.filePath}`)
-        }
-        return {
-          kind: "output",
-          text: lines.join("\n")
-        }
-      }
-
-      case "sessions":
-        return { kind: "output", text: this.formatSavedSessionsList() }
-
-      case "resume": {
-        const selector = parsed.args.trim()
-        return { kind: "resume", selector: selector.length > 0 ? selector : undefined }
-      }
-
-      case "bench":
-      case "tbench":
-      case "tb":
-      case "terminal-bench":
-        return { kind: "tbench", rawCommand: raw.trim() }
-
-      case "fork":
-        return { kind: "fork" }
-
-      case "export": {
-        const exportArgs = parseExportArgs(parsed.args)
-        if (exportArgs.error) {
-          return { kind: "output", text: exportArgs.error }
-        }
-        return {
-          kind: "export",
-          outputPath: exportArgs.outputPath,
-          format: exportArgs.format,
-          redact: exportArgs.redact,
-          allSubagents: exportArgs.allSubagents,
-          force: exportArgs.force
-        }
-      }
-
-      case "compact": {
-        const focus = parsed.args.trim()
-        return { kind: "compact", focus: focus.length > 0 ? focus : undefined }
-      }
-
-      case "find":
-        return { kind: "output", text: this.searchTranscript(parsed.args) }
-
-      case "theme": {
-        const target = parsed.args.trim().toLowerCase()
-        if (target === "dark" || target === "light" || target === "none") {
-          return { kind: "theme", name: target }
-        }
-        return {
-          kind: "output",
-          text: "Usage: /theme dark | light | none"
-        }
-      }
-
-      case "diff": {
-        const staged = parsed.args.trim() === "--staged" || parsed.args.trim() === "staged"
-        return { kind: "diff", staged }
-      }
-
-      case "usage":
-        return {
-          kind: "output",
-          text: [
-            `Turns:           ${this.turns}`,
-            `Messages:        ${this.history.length} (~${this.getEstimatedContextTokens().toLocaleString("en-US")} est. context tok)`,
-            `Input tokens:    ${this.totalInputTokens.toLocaleString("en-US")}`,
-            `Output tokens:   ${this.totalOutputTokens.toLocaleString("en-US")}`
-          ].join("\n")
-        }
-
-      case "agents": {
-        const parts = parsed.args
-          .trim()
-          .split(/\s+/)
-          .filter((p) => p.length > 0)
-        const sub = parts[0]?.toLowerCase()
-        if (sub === "model" || sub === "models") {
-          const target = parts.slice(1).join(" ").trim()
-          if (target.length === 0) {
-            return {
-              kind: "output",
-              text: [
-                `Default subagent model: ${this.subagentModel ?? `inherit (${this.endpoint.model})`}`,
-                "Usage: /agents model <neon | carbon | model-id | inherit>"
-              ].join("\n")
-            }
-          }
-          if (target.toLowerCase() === "inherit" || target.toLowerCase() === "default") {
-            this.setSubagentModel(undefined)
-            return {
-              kind: "output",
-              text: `Subagents now inherit the active main model (${this.endpoint.model}).`,
-              switchedSubagentModel: ""
-            }
-          }
-          const check = resolveSubagentEndpoint(target, this.endpoint, this.catalog, {
-            cloudAuth: this.cloudAuth,
-            mode: this.mode
-          })
-          if (!check.ok) {
-            return { kind: "output", text: check.error }
-          }
-          this.setSubagentModel(check.endpoint.model)
-          return {
-            kind: "output",
-            text: `Default subagent model set to ${check.endpoint.model} (${check.endpoint.provider} · ${check.endpoint.baseUrl}).`,
-            switchedSubagentModel: check.endpoint.model
-          }
-        }
-        if (sub === "effort" || sub === "reasoning") {
-          const target = parts.slice(1).join(" ").trim().toLowerCase()
-          if (target.length === 0) {
-            return {
-              kind: "output",
-              text: [
-                `Default subagent reasoning effort: ${this.subagentEffort ?? `inherit (${this.reasoningEffort})`}`,
-                "Usage: /agents effort <off | low | medium | high | xhigh | auto | inherit>"
-              ].join("\n")
-            }
-          }
-          if (target === "inherit" || target === "default") {
-            this.setSubagentEffort(undefined)
-            return {
-              kind: "output",
-              text: `Subagents now inherit the active main reasoning effort (${this.reasoningEffort}).`,
-              switchedSubagentEffort: ""
-            }
-          }
-          const decoded = Schema.decodeUnknownOption(ReasoningEffortProfile)(target)
-          if (Option.isSome(decoded)) {
-            this.setSubagentEffort(decoded.value)
-            return {
-              kind: "output",
-              text: `Default subagent reasoning effort set to ${decoded.value}.`,
-              switchedSubagentEffort: decoded.value
-            }
-          }
-          return {
-            kind: "output",
-            text: `Invalid subagent reasoning effort '${target}'. Usage: /agents effort off | low | medium | high | xhigh | auto | inherit`
-          }
-        }
-        const cloudSubModels = this.getAvailableCloudSubagentModels()
-        const cloudLine =
-          cloudSubModels.length > 0
-            ? `Cloud models ready for subagents: ${cloudSubModels.join(", ")}`
-            : "Cloud subagent models (Neon & Carbon): run /login to unlock via OpenAgents Cloud"
-        return {
-          kind: "output",
-          text: [
-            "Built-in subagent profiles (via the `agent` tool, parallelizable, optional `isolation: \"worktree\"`):",
-            "  explore    Read-only codebase researcher (`read`, `list`, `glob`, `grep`, `env_info`, read-only MCP)",
-            "  plan       Read-only architecture & implementation planner",
-            "  general    Autonomous worker with full read/write/shell + MCP workspace tools",
-            "  fork       Cache-exact context fork inheriting parent prompt & conversation history",
-            "  verify     Independent clean-room verifier (`read`, `glob`, `grep`, `bash`, MCP — no edits)",
-            "  past_chat  Read-only session transcript archaeologist",
-            "",
-            `Default subagent model:  ${this.subagentModel ?? `inherit (${this.endpoint.model})`}`,
-            `Default subagent effort: ${this.subagentEffort ?? `inherit (${this.reasoningEffort})`}`,
-            cloudLine,
-            "Configure with: /agents model <neon|carbon|id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
-          ].join("\n")
-        }
-      }
-
-      case "persistent": {
-        const arg = parsed.args.trim().toLowerCase()
-        if (arg === "status") {
-          return {
-            kind: "output",
-            text: `Persistent mode is ${this.persistentMode ? "ON" : "OFF"}. Toggle with /persistent.`
-          }
-        }
-        const shouldEnable =
-          arg === "on" || arg === "enable"
-            ? true
-            : arg === "off" || arg === "disable"
-              ? false
-              : !this.persistentMode
-        if (shouldEnable) {
-          this.enablePersistentMode()
-          return {
-            kind: "persistent-changed",
-            enabled: true,
-            text: "Persistent mode enabled — agent will proactively close open loops, verify results, and continue across turns. Run /persistent again to disable."
-          }
-        }
-        const res = this.disablePersistentMode()
-        const restoredSuffix =
-          res.restoredEffort !== undefined ? ` (restored effort: ${res.restoredEffort})` : ""
-        return {
-          kind: "persistent-changed",
-          enabled: false,
-          text: `Persistent mode disabled${restoredSuffix}.`
-        }
-      }
-
-      case "rsi": {
-        const cmd = parseRsiCommand(parsed.args)
-        if (cmd.kind === "help") {
-          return { kind: "output", text: RSI_USAGE }
-        }
-        if (cmd.kind === "invalid") {
-          return { kind: "output", text: cmd.message }
-        }
-        if (cmd.kind === "clear") {
-          const existed = this.rsiStore.getLoop() !== undefined
-          this.rsiStore.clear()
-          return {
-            kind: "output",
-            text: existed ? "Cleared session RSI loop." : "No active RSI loop to clear."
-          }
-        }
-        if (cmd.kind === "status-or-onboard") {
-          const existing = this.rsiStore.getLoop()
-          if (existing) {
-            return { kind: "output", text: formatRsiSummary(existing) }
-          }
-          return {
-            kind: "rsi-run",
-            prompt:
-              "Start guided OpenAgents RSI onboarding for this workspace: inspect the repository, propose a 3-split Dev/Confirm/Vault benchmark and reproducible verification command, explain the Cloud USD credit cap ($25.00 default, $5.00 reserve floor), and ask me to confirm the objective or run `/rsi <objective>`.",
-            notice: "Starting guided OpenAgents RSI onboarding…"
-          }
-        }
-        if (cmd.kind === "status") {
-          const existing = this.rsiStore.getLoop()
-          const cloudRef = cmd.loopRef ?? existing?.cloudLoopId
-          if (cmd.loopRef || existing?.mode === "cloud") {
-            return { kind: "rsi-cloud-action", verb: "status", loopRef: cloudRef }
-          }
-          return { kind: "output", text: formatRsiSummary(existing) }
-        }
-        if (cmd.kind === "scorecard") {
-          const existing = this.rsiStore.getLoop()
-          const cloudRef = cmd.loopRef ?? existing?.cloudLoopId
-          if (cmd.loopRef || existing?.mode === "cloud") {
-            return { kind: "rsi-cloud-action", verb: "scorecard", loopRef: cloudRef }
-          }
-          return { kind: "output", text: formatRsiScorecard(existing) }
-        }
-        if (cmd.kind === "pause") {
-          const existing = this.rsiStore.getLoop()
-          if (cmd.loopRef || existing?.mode === "cloud") {
-            if (existing) this.rsiStore.setStatus("paused")
-            return {
-              kind: "rsi-cloud-action",
-              verb: "pause",
-              loopRef: cmd.loopRef ?? existing?.cloudLoopId
-            }
-          }
-          if (!existing) {
-            return { kind: "output", text: "No active RSI loop to pause." }
-          }
-          this.rsiStore.setStatus("paused")
-          return { kind: "output", text: `Paused RSI loop (${existing.loopId}): ${existing.objective}` }
-        }
-        if (cmd.kind === "resume") {
-          const existing = this.rsiStore.getLoop()
-          if (cmd.loopRef || existing?.mode === "cloud") {
-            if (existing) this.rsiStore.setStatus("active")
-            return {
-              kind: "rsi-cloud-action",
-              verb: "resume",
-              loopRef: cmd.loopRef ?? existing?.cloudLoopId
-            }
-          }
-          if (!existing) {
-            return {
-              kind: "output",
-              text: "No RSI loop to resume. Start one with `/rsi <objective>`."
-            }
-          }
-          this.enablePersistentMode()
-          const resumed = this.rsiStore.setStatus("active") ?? existing
-          return {
-            kind: "rsi-run",
-            prompt: buildRsiContinuationPrompt(resumed),
-            loop: resumed,
-            notice: `Resumed RSI loop (${resumed.loopId}): ${resumed.objective}`
-          }
-        }
-        if (cmd.kind === "run-shift") {
-          const existing = this.rsiStore.getLoop()
-          if (cmd.loopRef || existing?.mode === "cloud") {
-            return {
-              kind: "rsi-cloud-action",
-              verb: "run_shift",
-              loopRef: cmd.loopRef ?? existing?.cloudLoopId
-            }
-          }
-          if (!existing) {
-            return {
-              kind: "output",
-              text: "No active RSI loop. Start one with `/rsi <objective>` or pass a Cloud loop ID (`/rsi run-shift <loop-id>`)."
-            }
-          }
-          return {
-            kind: "rsi-run",
-            prompt: buildRsiSingleShiftPrompt(existing),
-            loop: existing,
-            notice: `Running bounded 5-stage RSI shift on ${existing.loopId}…`
-          }
-        }
-        if (cmd.kind === "cap") {
-          const existing = this.rsiStore.getLoop()
-          if (existing) {
-            this.rsiStore.setCapUsdMicros(cmd.capUsdMicros)
-          }
-          if (cmd.loopRef || existing?.cloudLoopId) {
-            return {
-              kind: "rsi-cloud-action",
-              verb: "set_cap",
-              loopRef: cmd.loopRef ?? existing?.cloudLoopId,
-              capUsdMicros: cmd.capUsdMicros,
-              capFormatted: cmd.capFormatted
-            }
-          }
-          return {
-            kind: "output",
-            text: existing
-              ? `Updated RSI loop (${existing.loopId}) USD credit cap to ${cmd.capFormatted} ($5.00 reserve floor preserved).`
-              : `No active RSI loop yet. Pass a Cloud loop ref (\`/rsi cap ${cmd.capFormatted} <loop-id>\`) or start a loop with \`/rsi --cap ${cmd.capFormatted} <objective>\`.`
-          }
-        }
-        if (cmd.kind === "mine") {
-          return {
-            kind: "rsi-run",
-            prompt: buildRsiMinePrompt(cmd.source, cmd.sourcePath, cmd.cloud),
-            notice: `Mining 3-split Dev/Confirm/Vault RSI benchmark from ${cmd.source}${cmd.cloud ? " (Cloud)" : " (local)"}…`
-          }
-        }
-        // cmd.kind === "start-loop"
-        this.enablePersistentMode()
-        const created = this.rsiStore.createLoop({
-          objective: cmd.objective,
-          mode: cmd.cloud ? "cloud" : "local",
-          benchmarkCmd: cmd.benchmarkCmd,
-          direction: cmd.direction,
-          capUsdMicros: cmd.capUsdMicros,
-          tokenBudget: cmd.tokenBudget,
-          activeLever: cmd.lever
-        })
-        return {
-          kind: "rsi-run",
-          prompt: buildRsiStartPrompt(created),
-          loop: created,
-          notice: `Started RSI loop (${created.loopId} · ${created.mode} · lever ${created.activeLever}): ${created.objective}`
-        }
-      }
-
-      case "goal": {
-        const rawArgs = parsed.args.trim()
-        if (rawArgs.length === 0 || rawArgs.toLowerCase() === "status") {
-          const existing = this.goalStore.getGoal()
-          return {
-            kind: "output",
-            text: existing ? formatGoalSummary(existing) : `No active goal.\n${GOAL_USAGE}`
-          }
-        }
-        const lower = rawArgs.toLowerCase()
-        if (lower === "clear") {
-          const cleared = this.goalStore.clearGoal()
-          return {
-            kind: "output",
-            text: cleared ? "Cleared thread goal." : "No thread goal to clear."
-          }
-        }
-        if (lower === "pause") {
-          const existing = this.goalStore.getGoal()
-          if (!existing) {
-            return { kind: "output", text: "No active goal to pause." }
-          }
-          if (existing.status === "budget_limited") {
-            return {
-              kind: "output",
-              text: "Goal is already budget_limited (takes precedence over paused)."
-            }
-          }
-          this.goalStore.setStatus("paused")
-          return { kind: "output", text: `Paused goal: ${existing.objective}` }
-        }
-        if (lower === "resume") {
-          const existing = this.goalStore.getGoal()
-          if (!existing) {
-            return { kind: "output", text: "No goal to resume. Start one with /goal <objective>." }
-          }
-          this.enablePersistentMode()
-          const resumed = this.goalStore.setStatus("active") ?? existing
-          return {
-            kind: "goal-run",
-            prompt: buildGoalContinuationPrompt(resumed),
-            goal: resumed,
-            notice: `Resumed goal (${resumed.goalId}): ${resumed.objective}`
-          }
-        }
-        if (lower === "edit" || lower.startsWith("edit ")) {
-          const nextObjective = rawArgs.slice(4).trim()
-          if (nextObjective.length === 0) {
-            return { kind: "output", text: "Usage: /goal edit <new objective>" }
-          }
-          const updated = this.goalStore.editObjective(nextObjective)
-          if (!updated) {
-            return {
-              kind: "output",
-              text: "No goal exists to edit. Start one with /goal <objective>."
-            }
-          }
-          if (updated.status === "active") {
-            this.enablePersistentMode()
-            return {
-              kind: "goal-run",
-              prompt: buildGoalObjectiveUpdatedPrompt(updated),
-              goal: updated,
-              notice: `Updated goal objective: ${updated.objective}`
-            }
-          }
-          return { kind: "output", text: `Updated goal objective: ${updated.objective}` }
-        }
-
-        // Parse optional leading `--budget <tokens>` flag before objective text
-        let tokenBudget: number | undefined
-        let objectiveText = rawArgs
-        const budgetMatch = /^--budget\s+(\S+)\s+([\s\S]+)$/.exec(rawArgs)
-        if (budgetMatch) {
-          const parsedBudget = parseGoalBudget(budgetMatch[1])
-          if (parsedBudget === undefined) {
-            return {
-              kind: "output",
-              text: `Invalid goal token budget '${budgetMatch[1]}'. Example: /goal --budget 200k Fix failing tests`
-            }
-          }
-          tokenBudget = parsedBudget
-          objectiveText = (budgetMatch[2] ?? "").trim()
-        }
-
-        // Match Codex: `/goal` enables persistent mode, while only `/persistent` turns it off.
-        this.enablePersistentMode()
-        const created = this.goalStore.createGoal(objectiveText, tokenBudget)
-        const budgetSuffix =
-          created.tokenBudget !== undefined
-            ? ` · budget: ${created.tokenBudget.toLocaleString("en-US")} tok`
-            : ""
-        return {
-          kind: "goal-run",
-          prompt: `Pursue and verify the following thread goal until every requirement is proven complete, then call \`update_goal({ status: "complete" })\`:\n\n<goal_objective>\n${created.objective}\n</goal_objective>`,
-          goal: created,
-          notice: `Goal started (${created.goalId}${budgetSuffix}): ${created.objective}`
-        }
-      }
-
-      case "mcp": {
-        const parts = parsed.args
-          .trim()
-          .split(/\s+/)
-          .filter((p) => p.length > 0)
-        const sub = parts[0]?.toLowerCase()
-        if (!sub || sub === "status" || sub === "list") {
-          return { kind: "mcp", action: "status" }
-        }
-        if (sub === "connect" || sub === "reconnect") {
-          return { kind: "mcp", action: "connect", target: parts[1] ?? "all" }
-        }
-        if (sub === "disconnect" || sub === "stop") {
-          return { kind: "mcp", action: "disconnect", target: parts[1] ?? "all" }
-        }
-        if (sub === "refresh" || sub === "reload") {
-          return { kind: "mcp", action: "refresh" }
-        }
-        return {
-          kind: "output",
-          text: "Usage: /mcp [status | connect <name|all> | disconnect <name|all> | refresh]"
-        }
-      }
-
-      case "todos":
-        return { kind: "output", text: this.todoStore.formatList() }
-
-      case "decision": {
-        const raw = parsed.args.trim()
-        const parts = raw.length > 0 ? raw.split(/\s+/) : []
-        const sub = (parts[0] ?? "status").toLowerCase()
-        if (sub === "status") {
-          return {
-            kind: "output",
-            text: formatDecisionStatus(
-              this.decisionSettings,
-              this.lastDecisionEndpoint,
-              this.decisionStore.getReceipts()
-            )
-          }
-        }
-        if (sub === "on" || sub === "enable") {
-          this.decisionSettings = { ...this.decisionSettings, enabled: true }
-          return { kind: "output", text: "Nemotron-3.5-Decision gate enabled." }
-        }
-        if (sub === "off" || sub === "disable") {
-          this.decisionSettings = { ...this.decisionSettings, enabled: false }
-          return { kind: "output", text: "Nemotron-3.5-Decision gate disabled." }
-        }
-        if (sub === "layout") {
-          const arg = (parts[1] ?? "").toLowerCase()
-          if (arg === "accuracy" || arg === "state_sees_own_question") {
-            this.decisionSettings = { ...this.decisionSettings, layout: "state_sees_own_question" }
-            return { kind: "output", text: "Decision layout set to accuracy (state_sees_own_question)." }
-          }
-          if (arg === "throughput" || arg === "packed" || arg === "state_sees_no_questions") {
-            this.decisionSettings = { ...this.decisionSettings, layout: "state_sees_no_questions" }
-            return { kind: "output", text: "Decision layout set to throughput (state_sees_no_questions)." }
-          }
-          if (arg === "all" || arg === "state_sees_all_questions") {
-            this.decisionSettings = { ...this.decisionSettings, layout: "state_sees_all_questions" }
-            return { kind: "output", text: "Decision layout set to all (state_sees_all_questions)." }
-          }
-          return { kind: "output", text: DECISION_USAGE }
-        }
-        if (sub === "url") {
-          const targetUrl = parts[1]?.trim()
-          if (!targetUrl) return { kind: "output", text: DECISION_USAGE }
-          if (targetUrl.toLowerCase() === "clear" || targetUrl.toLowerCase() === "auto") {
-            this.decisionSettings = { ...this.decisionSettings, explicitBaseUrl: undefined }
-            this.lastDecisionEndpoint = undefined
-            return { kind: "output", text: "Cleared explicit decision URL (will auto-discover)." }
-          }
-          this.decisionSettings = { ...this.decisionSettings, explicitBaseUrl: targetUrl }
-          this.lastDecisionEndpoint = undefined
-          return { kind: "output", text: `Decision endpoint URL set to ${targetUrl}.` }
-        }
-        if (sub === "receipts") {
-          const receipts = this.decisionStore.getReceipts()
-          if (receipts.length === 0) {
-            return { kind: "output", text: "No decision receipts recorded in this session yet." }
-          }
-          const lines = receipts
-            .slice(-12)
-            .map(
-              (r) =>
-                `${r.id} · ${r.kind} -> ${r.verdict} (${r.fallback ? "fallback" : `${r.model} · ${r.layout} · ${Math.round(r.latencyMs)}ms`})`
-            )
-          return { kind: "output", text: lines.join("\n") }
-        }
-        if (sub === "trace") {
-          return {
-            kind: "output",
-            text: formatPolicyTraceTable(
-              this.decisionStore.getManifest(),
-              this.decisionStore.getSpans()
-            )
-          }
-        }
-        if (sub === "manifest") {
-          return {
-            kind: "output",
-            text: formatPolicyManifestSummary(this.decisionStore.getManifest())
-          }
-        }
-        return { kind: "output", text: DECISION_USAGE }
-      }
-
-      case "perm":
-      case "permission":
-      case "permissions": {
-        const target = parsed.args.trim().toLowerCase()
-        if (target.length === 0) {
-          return {
-            kind: "output",
-            text: `Permission mode: ${formatPermissionModeLabel(this.permissionMode)}\nUsage: /perm auto | plan | ask   (or press Shift+Tab)`
-          }
-        }
-        const decoded = Schema.decodeUnknownOption(AgentPermissionMode)(target)
-        if (Option.isSome(decoded)) {
-          this.setPermissionMode(decoded.value)
-          return {
-            kind: "permission-changed",
-            mode: decoded.value,
-            text: `Permission mode set to ${formatPermissionModeLabel(decoded.value)}.`
-          }
-        }
-        return {
-          kind: "output",
-          text: `Invalid permission mode '${target}'. Use: /perm auto | plan | ask`
-        }
-      }
-
-      case "checkpoint": {
-        const label = parsed.args.trim()
-        return { kind: "checkpoint-save", label: label.length > 0 ? label : undefined }
-      }
-
-      case "checkpoints":
-        return { kind: "checkpoint-list" }
-
-      case "undo": {
-        const id = parsed.args.trim()
-        return { kind: "checkpoint-undo", checkpointId: id.length > 0 ? id : undefined }
-      }
-
-      case "skills":
-        return {
-          kind: "output",
-          text: formatSkillsAndCommandsList(this.skills, this.customCommands)
-        }
-
-      case "help":
-        return {
-          kind: "output",
-          text: [
-            "Available commands:",
-            "  /resume [id|#]     List or resume saved sessions for this workspace",
-            "  /sessions          List saved sessions for this workspace",
-            "  /fork              Fork the current conversation into a new session file",
-            "  /compact [focus]   Condense conversation history to save context tokens",
-            "  /find <text>       Search lines in the current session transcript",
-            "  /diff [--staged]   Show colored git diff for the current workspace",
-            "  /export [path]     Export the current session as ATIF-v1.8 (--atif|--jsonl|--md, --no-redact)",
-            "  /rsi [objective]   Recursive Self-Improvement loop (status|scorecard|run-shift|pause|resume|cap|mine)",
-            "  /bench [task|cmd]  Load & run Terminal-Bench tasks live in Docker (list|random|load|verify|status|reset|stop|sync)",
-            "  /goal [objective]  Autonomous multi-turn thread goal (--budget <n>|edit|pause|resume|clear)",
-            "  /persistent [mode] Toggle persistent multi-turn execution mode (on|off|status)",
-            "  /theme <name>      Switch color theme (dark, light, or none)",
-            "  /mcp [action]      Inspect, connect, or disconnect MCP servers & tools",
-            "  /skills            List discovered skills and custom slash commands",
-            "  /todos             Show current session todo checklist",
-            "  /perm [mode]       Switch permission mode: auto, plan (read-only), or ask (Shift+Tab)",
-            "  /checkpoint [lbl]  Save a git workspace checkpoint (/checkpoints to list)",
-            "  /undo [id]         Restore workspace files from a saved git checkpoint",
-            "  /model [id|#]      List or switch across Cloud and Local Psionic models",
-            "  /mode [mode]       Switch between auto, cloud, and local modes",
-            "  /harness [profile] Inspect or switch PQ4A decoder harness (off|fast|balanced|peak|auto)",
-            "  /effort [level]    Inspect or switch PQ4A reasoning effort (off|low|medium|high|xhigh|auto)",
-            "  /tools             List active workspace tools (read, write, edit, bash, agent, mcp)",
-            "  /agents            List built-in subagent profiles (explore, plan, general, fork, verify, past_chat)",
-            "  /login [email|key] Log in to OpenAgents Cloud (unlocks all remote models)",
-            "  /logout            Log out of OpenAgents Cloud",
-            "  /whoami            Show logged-in OpenAgents account and credits",
-            "  /log               Show path to this session's JSONL transcript",
-            "  /status            Show active mode, account, provider, and endpoint",
-            "  /usage             Show session & estimated context token counts",
-            "  /clear             Clear conversation history",
-            "  /exit              Quit Psionic Code"
-          ].join("\n")
-        }
-
-      default: {
-        const customCmd = this.customCommands.find((c) => c.name === parsed.name)
-        if (customCmd) {
-          const expanded = expandCustomCommandPrompt(customCmd, parsed.args)
-          if (expanded) {
-            return { kind: "prompt", prompt: expanded }
-          }
-        }
-        const matchedSkill = this.skills.find((s) => s.name.toLowerCase() === parsed.name)
-        if (matchedSkill) {
-          const expanded = expandSkillPrompt(matchedSkill, parsed.args)
-          if (expanded) {
-            return { kind: "prompt", prompt: expanded }
-          }
-        }
-        return {
-          kind: "output",
-          text: `Unknown command '/${parsed.name}'. Type /help for available commands.`
-        }
-      }
-    }
+    return this.commandRegistry.dispatch(raw, this.createCommandAdapter())
   }
 
   streamTurn(
@@ -2516,8 +1657,8 @@ export class ChatSession {
     const wireTools = toWireToolDefinitions(visibleTools)
     const toolContext: ToolExecutionContext = {
       cwd: this.cwd,
-      sessionId: this.transcript?.sessionId ?? "psionic-session",
-      agentId: "psionic-main",
+      sessionId: this.getSessionId(),
+      agentId: this.agentId,
       model: this.endpoint.model,
       modelLabel: this.getActiveModelLabel(),
       provider: this.endpoint.provider,
@@ -2552,8 +1693,10 @@ export class ChatSession {
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]> = [...baseWireTools]
     const turnNumber = this.turns + 1
+    const turnId = formatTurnId(this.getSessionId(), turnNumber)
+    this.activeTurnId = turnId
     this.decisionStore.setTurnNumber(turnNumber)
-    this.transcript?.recordUserPrompt(turnNumber, userPrompt)
+    this.transcript?.recordUserPrompt(turnNumber, userPrompt, turnId)
     const expanded = expandPromptFileMentions(userPrompt, this.cwd)
 
     const turnMessages: Array<ChatMessage> = [
@@ -3148,11 +2291,12 @@ export class ChatSession {
                   sessionSelf.totalOutputTokens += totalOutput
                 }
                 const finalDone: {
+                  turnId: TurnId
                   text: string
                   reasoning: string
                   usage?: ChatUsage
                   metrics?: ChatTurnMetrics
-                } = { text: finalText, reasoning: done.reasoning }
+                } = { turnId, text: finalText, reasoning: done.reasoning }
                 if (sawUsage) {
                   finalDone.usage = sawCachedInput
                     ? {
@@ -3165,6 +2309,7 @@ export class ChatSession {
                 if (latestMetrics) finalDone.metrics = latestMetrics
                 sessionSelf.transcript?.recordAssistantTurn({
                   turn: turnNumber,
+                  turnId,
                   text: finalText,
                   reasoning: done.reasoning,
                   rounds: round + 1,
@@ -3203,12 +2348,14 @@ export class ChatSession {
             this.totalOutputTokens += totalOutput
           }
           interface FinalDoneFields {
+            turnId: TurnId
             text: string
             reasoning: string
             usage?: ChatUsage
             metrics?: ChatTurnMetrics
           }
           const finalDone: FinalDoneFields = {
+            turnId,
             text: finalText,
             reasoning: done.reasoning
           }
@@ -3226,6 +2373,7 @@ export class ChatSession {
           }
           this.transcript?.recordAssistantTurn({
             turn: turnNumber,
+            turnId,
             text: finalText,
             reasoning: done.reasoning,
             rounds: round + 1,
@@ -3274,11 +2422,36 @@ export class ChatSession {
         turnMessages.push(assistantWithCalls)
         newHistoryEntries.push(assistantWithCalls)
 
-        const startEvents: ReadonlyArray<ChatTurnEvent> = done.toolCalls.map((call) => {
+        const parseJsonArgsStrict = (
+          rawArgs: string
+        ):
+          | { readonly ok: true; readonly value: Record<string, unknown> }
+          | { readonly ok: false; readonly error: string } => {
+          const trimmed = rawArgs.trim()
+          if (trimmed.length === 0) {
+            return { ok: true, value: {} }
+          }
+          try {
+            const parsed: unknown = JSON.parse(trimmed)
+            if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+              return { ok: false, error: "Expected a JSON object for tool arguments." }
+            }
+            return { ok: true, value: parsed as Record<string, unknown> }
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err)
+            return { ok: false, error: `Malformed JSON arguments: ${detail}` }
+          }
+        }
+
+        const startEvents: ReadonlyArray<ChatTurnEvent> = done.toolCalls.map((call, idx) => {
           const tool = toolMap.get(call.name)
           const summary = tool ? tool.summarizeArgs(call.arguments) : ""
+          const callId = makeToolCallId(
+            call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}_${idx}`
+          )
           return ChatTurnEvent.cases.ToolCallStart.make({
-            id: call.id,
+            id: callId,
+            turnId,
             name: call.name,
             summary,
             rawArgs: call.arguments
@@ -3323,12 +2496,19 @@ export class ChatSession {
           (call) => {
             const tool = toolMap.get(call.name)
             if (!tool) return false
-            const resolved = resolvePermissionTarget(call, tool).effectiveTool
-            if (!resolved.isConcurrencySafe()) return false
-            if (
-              this.permissionMode === "ask" &&
-              isMutatingToolName(resolved.name, resolved.readOnly)
-            ) {
+            const permTarget = resolvePermissionTarget(call, tool)
+            const parsedArgs = parseJsonArgsStrict(permTarget.effectiveRawArgs)
+            const parsedInput = parsedArgs.ok ? parsedArgs.value : undefined
+            if (!permTarget.effectiveTool.isConcurrencySafe(parsedInput)) return false
+            const inputReadOnly = permTarget.effectiveTool.isReadOnly(parsedInput)
+            const modeCheckReadOnly =
+              inputReadOnly || permTarget.effectiveName === AGENT_TOOL_NAME
+            const permDecision = this.evaluateToolPermission(permTarget.effectiveName, {
+              isReadOnly: modeCheckReadOnly,
+              rawArgs: permTarget.effectiveRawArgs,
+              parsedInput
+            })
+            if (permDecision.behavior === "ask") {
               return false
             }
             return true
@@ -3340,7 +2520,6 @@ export class ChatSession {
           round + 1 >= effectiveMaxRounds ? "notice" : "normal"
         const transcript = this.transcript
         const currentPermMode = this.permissionMode
-        const approvedForSession = this.sessionApprovedTools
         const workspaceContext = this.workspaceContext
         const workspaceSessionId = this.workspaceSessionId
         const spillSessionId = this.transcript?.sessionId ?? this.spillSessionId
@@ -3387,7 +2566,11 @@ export class ChatSession {
                   const t = toolMap.get(call.name)
                   if (!t) return false
                   const permTarget = resolvePermissionTarget(call, t)
-                  return isMutatingToolName(permTarget.effectiveName, permTarget.effectiveTool.readOnly)
+                  const parsed = parseJsonArgsStrict(permTarget.effectiveRawArgs)
+                  const inputReadOnly = permTarget.effectiveTool.isReadOnly(
+                    parsed.ok ? parsed.value : undefined
+                  )
+                  return isMutatingToolName(permTarget.effectiveName, inputReadOnly)
                 })
                 const activeDecisionEndpoint =
                   decisionSettings.enabled && (hasMutatingCall || consecutiveToolErrors >= 1)
@@ -3416,6 +2599,9 @@ export class ChatSession {
                 ): Effect.Effect<ExecutedToolCallRecord> =>
                   Effect.gen(function* () {
                     const started = Date.now()
+                    const callId = makeToolCallId(
+                      call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}`
+                    )
                     const tool = toolMap.get(call.name)
                     const summary = tool ? tool.summarizeArgs(call.arguments) : ""
                     const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
@@ -3425,7 +2611,8 @@ export class ChatSession {
                     if (options.signal?.aborted) {
                       const durationMs = Date.now() - started
                       const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: call.id,
+                        id: callId,
+                        turnId,
                         name: call.name,
                         summary,
                         preview: "aborted",
@@ -3449,7 +2636,8 @@ export class ChatSession {
                     if (isDedupeEligible && executedCalls.has(dedupeKey)) {
                       const durationMs = Date.now() - started
                       const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: call.id,
+                        id: callId,
+                        turnId,
                         name: call.name,
                         summary,
                         preview: "duplicate skipped",
@@ -3478,7 +2666,8 @@ export class ChatSession {
                       if (priorSummary !== undefined) {
                         const durationMs = Date.now() - started
                         const event = ChatTurnEvent.cases.ToolCallResult.make({
-                          id: call.id,
+                          id: callId,
+                          turnId,
                           name: call.name,
                           summary,
                           preview: "already searched all files",
@@ -3509,7 +2698,8 @@ export class ChatSession {
                       const msg = `Unknown tool '${call.name}'.`
                       const durationMs = Date.now() - started
                       const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: call.id,
+                        id: callId,
+                        turnId,
                         name: call.name,
                         summary,
                         preview: "unknown tool",
@@ -3529,23 +2719,48 @@ export class ChatSession {
                       }
                     }
 
-                    // Enforce permission modes (`plan` read-only / `ask` interactive approval),
-                    // unwrapping `call_dynamic_tool` to the resolved target tool so deferred
-                    // MCP/dynamic tools never bypass permission, worktree, or decision-gate policies.
-                    const permTarget = resolvePermissionTarget(call, tool)
-                    if (
-                      isMutatingToolName(
-                        permTarget.effectiveName,
-                        permTarget.effectiveTool.readOnly
+                    // Step 1 (Pre-permission validation): parse & validate tool input BEFORE
+                    // evaluating permissions or prompting the user, so malformed JSON / missing
+                    // required fields / wrong types fail fast without ever triggering approval UI.
+                    const outerParsed = parseJsonArgsStrict(call.arguments)
+                    if (!outerParsed.ok) {
+                      const durationMs = Date.now() - started
+                      const errorText = `Invalid arguments for '${call.name}': ${outerParsed.error}`
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: callId,
+                        turnId,
+                        name: call.name,
+                        summary,
+                        preview: "invalid arguments",
+                        ok: false,
+                        durationMs
+                      })
+                      Queue.offerUnsafe(queue, event)
+                      return {
+                        call,
+                        summary,
+                        deduped: false,
+                        mutated: false,
+                        ok: false,
+                        preview: "invalid arguments",
+                        durationMs,
+                        content: errorText
+                      }
+                    }
+
+                    if (tool.name === CALL_DYNAMIC_TOOL_NAME && tool.validateInput) {
+                      const outerValidation = tool.validateInput(
+                        outerParsed.value,
+                        effectiveToolContext
                       )
-                    ) {
-                      if (currentPermMode === "plan") {
+                      if (!outerValidation.ok) {
                         const durationMs = Date.now() - started
                         const event = ChatTurnEvent.cases.ToolCallResult.make({
-                          id: call.id,
+                          id: callId,
+                          turnId,
                           name: call.name,
                           summary,
-                          preview: "blocked (plan mode)",
+                          preview: "invalid arguments",
                           ok: false,
                           durationMs
                         })
@@ -3556,129 +2771,266 @@ export class ChatSession {
                           deduped: false,
                           mutated: false,
                           ok: false,
-                          preview: "blocked (plan mode)",
+                          preview: "invalid arguments",
                           durationMs,
-                          content: `Blocked '${permTarget.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+                          content: outerValidation.error
                         }
                       }
-                      // Inside an isolated disposable Terminal-Bench container, containerTools.ts
-                      // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
-                      // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
-                      const safetyDecision =
-                        sessionSelf.containerBinding !== null
-                          ? { action: "allow" as const, reason: "isolated container sandbox" }
-                          : yield* evaluateToolSafetyDecision(
-                              activeDecisionEndpoint,
-                              {
-                                cwd: decisionCwd,
-                                permissionMode: currentPermMode,
-                                toolName: permTarget.effectiveName,
-                                summary: permTarget.effectiveSummary,
-                                rawArgs: permTarget.effectiveRawArgs,
-                                recentUserPrompt
-                              },
-                              decisionSettings,
-                              decisionStore
-                            )
-                      if (safetyDecision.action === "block") {
-                        const durationMs = Date.now() - started
-                        const event = ChatTurnEvent.cases.ToolCallResult.make({
-                          id: call.id,
-                          name: call.name,
-                          summary,
-                          preview: "blocked (decision gate)",
-                          ok: false,
-                          durationMs
-                        })
-                        Queue.offerUnsafe(queue, event)
-                        return {
-                          call,
-                          summary,
-                          deduped: false,
-                          mutated: false,
-                          ok: false,
-                          preview: "blocked (decision gate)",
-                          durationMs,
-                          content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
-                        }
-                      }
+                    }
 
-                      const worktreeCheck =
-                        sessionSelf.worktreeRoot !== undefined
-                          ? checkWorktreeToolConfinement({
+                    const permTarget = resolvePermissionTarget(call, tool)
+                    const effectiveParsed =
+                      permTarget.effectiveTool === tool
+                        ? outerParsed
+                        : parseJsonArgsStrict(permTarget.effectiveRawArgs)
+                    if (!effectiveParsed.ok) {
+                      const durationMs = Date.now() - started
+                      const errorText = `Invalid arguments for '${permTarget.effectiveName}': ${effectiveParsed.error}`
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: callId,
+                        turnId,
+                        name: call.name,
+                        summary,
+                        preview: "invalid arguments",
+                        ok: false,
+                        durationMs
+                      })
+                      Queue.offerUnsafe(queue, event)
+                      return {
+                        call,
+                        summary,
+                        deduped: false,
+                        mutated: false,
+                        ok: false,
+                        preview: "invalid arguments",
+                        durationMs,
+                        content: errorText
+                      }
+                    }
+
+                    const parsedInput = effectiveParsed.value
+                    const validationResult = permTarget.effectiveTool.validateInput
+                      ? permTarget.effectiveTool.validateInput(parsedInput, effectiveToolContext)
+                      : validateToolParameters(permTarget.effectiveTool.parameters, parsedInput)
+                    if (!validationResult.ok) {
+                      const durationMs = Date.now() - started
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: callId,
+                        turnId,
+                        name: call.name,
+                        summary,
+                        preview: "invalid arguments",
+                        ok: false,
+                        durationMs
+                      })
+                      Queue.offerUnsafe(queue, event)
+                      return {
+                        call,
+                        summary,
+                        deduped: false,
+                        mutated: false,
+                        ok: false,
+                        preview: "invalid arguments",
+                        durationMs,
+                        content: validationResult.error
+                      }
+                    }
+
+                    // Step 2: Enforce Layer 4 `evaluatePermission()` (`deny > ask > allow > mode`)
+                    // across all rule sources (`policy`, `cli`, `localSettings`, `projectSettings`,
+                    // `userSettings`, `session`), unwrapping `call_dynamic_tool` to the resolved
+                    // target tool so deferred MCP/dynamic tools never bypass permission policies.
+                    const inputReadOnly = permTarget.effectiveTool.isReadOnly(parsedInput)
+                    // `agent` itself delegates into a child session enforcing strict parent
+                    // `permissionModeFloor` + `permissionRules`, so mode-level read-only checks
+                    // allow delegation while explicit `deny`/`ask` rules on `agent` still apply.
+                    const modeCheckReadOnly =
+                      inputReadOnly || permTarget.effectiveName === AGENT_TOOL_NAME
+                    const permDecision = sessionSelf.evaluateToolPermission(
+                      permTarget.effectiveName,
+                      {
+                        isReadOnly: modeCheckReadOnly,
+                        rawArgs: permTarget.effectiveRawArgs,
+                        parsedInput
+                      }
+                    )
+
+                    if (permDecision.behavior === "deny") {
+                      const durationMs = Date.now() - started
+                      let preview = "blocked (permission rule)"
+                      let denyContent: string
+                      if (permDecision.reason._tag === "Mode" && permDecision.reason.mode === "plan") {
+                        preview = "blocked (plan mode)"
+                        denyContent = `Blocked '${permTarget.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+                      } else if (
+                        permDecision.reason._tag === "Mode" &&
+                        permDecision.reason.mode === "dontAsk"
+                      ) {
+                        preview = "blocked (dontAsk mode)"
+                        denyContent = `Blocked '${permTarget.effectiveName}' because Psionic Code is in non-interactive dontAsk mode and no explicit allow rule matched.`
+                      } else if (permDecision.reason._tag === "Rule") {
+                        const r = permDecision.reason.rule
+                        const patLabel = r.pattern ? ` matching '${r.pattern}'` : ""
+                        denyContent = `Blocked '${permTarget.effectiveName}' by ${r.source} deny rule (${r.toolName}${patLabel}).`
+                      } else {
+                        denyContent = `Blocked '${permTarget.effectiveName}' by active permission policy.`
+                      }
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: callId,
+                        turnId,
+                        name: call.name,
+                        summary,
+                        preview,
+                        ok: false,
+                        durationMs
+                      })
+                      Queue.offerUnsafe(queue, event)
+                      return {
+                        call,
+                        summary,
+                        deduped: false,
+                        mutated: false,
+                        ok: false,
+                        preview,
+                        durationMs,
+                        content: denyContent
+                      }
+                    }
+
+                    const isMutatingCall = isMutatingToolName(
+                      permTarget.effectiveName,
+                      inputReadOnly
+                    )
+
+                    // Inside an isolated disposable Terminal-Bench container, containerTools.ts
+                    // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
+                    // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
+                    const safetyDecision =
+                      !isMutatingCall ||
+                      sessionSelf.containerBinding !== null ||
+                      currentPermMode === "bypassPermissions"
+                        ? { action: "allow" as const, reason: "permission allowed" }
+                        : yield* evaluateToolSafetyDecision(
+                            activeDecisionEndpoint,
+                            {
+                              cwd: decisionCwd,
+                              permissionMode: currentPermMode,
                               toolName: permTarget.effectiveName,
+                              summary: permTarget.effectiveSummary,
                               rawArgs: permTarget.effectiveRawArgs,
-                              worktreeRoot: sessionSelf.worktreeRoot,
-                              readOnlyMode: false
-                            })
-                          : { safe: true as const }
+                              recentUserPrompt
+                            },
+                            decisionSettings,
+                            decisionStore
+                          )
 
-                      const approvalRequest = options.onApprovalRequest
-                      const needsApproval =
-                        !worktreeCheck.safe ||
-                        (currentPermMode === "ask" &&
-                          !approvedForSession.has(permTarget.effectiveName)) ||
-                        safetyDecision.action === "prompt_user"
-                      if (needsApproval) {
-                        const approvalReason = !worktreeCheck.safe
-                          ? (worktreeCheck.reason ?? "worktree confinement violation")
-                          : safetyDecision.reason
-                        if (!approvalRequest) {
-                          const durationMs = Date.now() - started
-                          const event = ChatTurnEvent.cases.ToolCallResult.make({
-                            id: call.id,
-                            name: call.name,
-                            summary,
-                            preview: !worktreeCheck.safe
-                              ? "blocked (worktree confinement)"
-                              : "denied (non-interactive)",
-                            ok: false,
-                            durationMs
-                          })
-                          Queue.offerUnsafe(queue, event)
-                          return {
-                            call,
-                            summary,
-                            deduped: false,
-                            mutated: false,
-                            ok: false,
-                            preview: !worktreeCheck.safe
-                              ? "blocked (worktree confinement)"
-                              : "denied (non-interactive)",
-                            durationMs,
-                            content: `Blocked '${permTarget.effectiveName}(${permTarget.effectiveSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
-                          }
-                        }
-                        const decision = yield* Effect.promise(() =>
-                          approvalRequest({
+                    if (safetyDecision.action === "block") {
+                      const durationMs = Date.now() - started
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: callId,
+                        turnId,
+                        name: call.name,
+                        summary,
+                        preview: "blocked (decision gate)",
+                        ok: false,
+                        durationMs
+                      })
+                      Queue.offerUnsafe(queue, event)
+                      return {
+                        call,
+                        summary,
+                        deduped: false,
+                        mutated: false,
+                        ok: false,
+                        preview: "blocked (decision gate)",
+                        durationMs,
+                        content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
+                      }
+                    }
+
+                    const worktreeCheck =
+                      isMutatingCall && sessionSelf.worktreeRoot !== undefined
+                        ? checkWorktreeToolConfinement({
                             toolName: permTarget.effectiveName,
-                            summary: permTarget.effectiveSummary,
-                            rawArgs: permTarget.effectiveRawArgs
+                            rawArgs: permTarget.effectiveRawArgs,
+                            worktreeRoot: sessionSelf.worktreeRoot,
+                            readOnlyMode: false
                           })
-                        )
-                        if (decision === "allow-session" && worktreeCheck.safe) {
-                          approvedForSession.add(permTarget.effectiveName)
-                        } else if (decision === "deny") {
-                          const durationMs = Date.now() - started
-                          const event = ChatTurnEvent.cases.ToolCallResult.make({
-                            id: call.id,
-                            name: call.name,
-                            summary,
-                            preview: "denied by user",
-                            ok: false,
-                            durationMs
-                          })
-                          Queue.offerUnsafe(queue, event)
-                          return {
-                            call,
-                            summary,
-                            deduped: false,
-                            mutated: false,
-                            ok: false,
-                            preview: "denied by user",
-                            durationMs,
-                            content: `User denied execution of '${permTarget.effectiveName}(${permTarget.effectiveSummary})'. Do not retry this call unless asked.`
-                          }
+                        : { safe: true as const }
+
+                    const approvalRequest = options.onApprovalRequest
+                    const needsApproval =
+                      !worktreeCheck.safe ||
+                      permDecision.behavior === "ask" ||
+                      safetyDecision.action === "prompt_user"
+                    if (needsApproval) {
+                      const approvalReason = !worktreeCheck.safe
+                        ? (worktreeCheck.reason ?? "worktree confinement violation")
+                        : permDecision.reason._tag === "Rule"
+                          ? `${permDecision.reason.rule.source} ask rule (${permDecision.reason.rule.toolName}${permDecision.reason.rule.pattern ? `:${permDecision.reason.rule.pattern}` : ""})`
+                          : permDecision.behavior === "ask"
+                            ? `permission mode '${currentPermMode}' requires approval`
+                            : safetyDecision.reason
+                      if (!approvalRequest) {
+                        const durationMs = Date.now() - started
+                        const event = ChatTurnEvent.cases.ToolCallResult.make({
+                          id: callId,
+                          turnId,
+                          name: call.name,
+                          summary,
+                          preview: !worktreeCheck.safe
+                            ? "blocked (worktree confinement)"
+                            : "denied (non-interactive)",
+                          ok: false,
+                          durationMs
+                        })
+                        Queue.offerUnsafe(queue, event)
+                        return {
+                          call,
+                          summary,
+                          deduped: false,
+                          mutated: false,
+                          ok: false,
+                          preview: !worktreeCheck.safe
+                            ? "blocked (worktree confinement)"
+                            : "denied (non-interactive)",
+                          durationMs,
+                          content: `Blocked '${permTarget.effectiveName}(${permTarget.effectiveSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
+                        }
+                      }
+                      const decision = yield* Effect.promise(() =>
+                        approvalRequest({
+                          toolName: permTarget.effectiveName,
+                          summary: permTarget.effectiveSummary,
+                          rawArgs: permTarget.effectiveRawArgs
+                        })
+                      )
+                      const isExplicitAskRule =
+                        permDecision.reason._tag === "Rule" &&
+                        permDecision.reason.rule.behavior === "ask"
+                      if (decision === "allow-session" && worktreeCheck.safe && !isExplicitAskRule) {
+                        sessionSelf.addSessionAllowRule(permTarget.effectiveName)
+                      } else if (decision === "deny") {
+                        const durationMs = Date.now() - started
+                        const event = ChatTurnEvent.cases.ToolCallResult.make({
+                          id: callId,
+                          turnId,
+                          name: call.name,
+                          summary,
+                          preview: "denied by user",
+                          ok: false,
+                          durationMs
+                        })
+                        Queue.offerUnsafe(queue, event)
+                        return {
+                          call,
+                          summary,
+                          deduped: false,
+                          mutated: false,
+                          ok: false,
+                          preview: "denied by user",
+                          durationMs,
+                          content: `User denied execution of '${permTarget.effectiveName}(${permTarget.effectiveSummary})'. Do not retry this call unless asked.`
                         }
                       }
                     }
@@ -3693,7 +3045,8 @@ export class ChatSession {
                             Queue.offerUnsafe(
                               queue,
                               ChatTurnEvent.cases.ToolCallProgress.make({
-                                id: call.id,
+                                id: callId,
+                                turnId,
                                 name: call.name,
                                 detail
                               })
@@ -3752,7 +3105,8 @@ export class ChatSession {
                     }
 
                     const event = ChatTurnEvent.cases.ToolCallResult.make({
-                      id: call.id,
+                      id: callId,
+                      turnId,
                       name: call.name,
                       summary,
                       preview: output.preview,
@@ -3880,6 +3234,7 @@ export class ChatSession {
                   }
                   transcript?.recordToolCall({
                     turn: turnNumber,
+                    turnId,
                     round: round + 1,
                     id: r.call.id,
                     name: r.call.name,
@@ -4436,7 +3791,7 @@ export class ChatSession {
     return monitoredStream.pipe(
       Stream.tapError((error) =>
         Effect.sync(() => {
-          this.transcript?.recordError(turnNumber, error.message)
+          this.transcript?.recordError(turnNumber, error.message, turnId)
         })
       )
     )

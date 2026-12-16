@@ -13,6 +13,15 @@ import os from "node:os"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  makeAgentId,
+  makeSessionId,
+  makeToolCallId,
+  type AgentId,
+  type SessionId,
+  type ToolCallId,
+  type TurnId
+} from "../contracts/ids.ts"
 import { repairToolPairInvariants } from "./compaction.ts"
 import {
   ChatToolCall,
@@ -33,13 +42,14 @@ export interface ExportedMarkdownResult {
 }
 
 export interface SessionTranscriptWriter {
-  readonly sessionId: string
+  readonly sessionId: SessionId
   readonly filePath: string
-  readonly recordUserPrompt: (turn: number, prompt: string) => void
+  readonly recordUserPrompt: (turn: number, prompt: string, turnId?: TurnId) => void
   readonly recordToolCall: (entry: {
     readonly turn: number
+    readonly turnId?: TurnId | undefined
     readonly round: number
-    readonly id: string
+    readonly id: ToolCallId | string
     readonly name: string
     readonly arguments: string
     readonly summary: string
@@ -57,6 +67,7 @@ export interface SessionTranscriptWriter {
   }) => void
   readonly recordAssistantTurn: (entry: {
     readonly turn: number
+    readonly turnId?: TurnId | undefined
     readonly text: string
     readonly reasoning: string
     readonly rounds: number
@@ -75,13 +86,13 @@ export interface SessionTranscriptWriter {
     readonly afterTokens: number
     readonly summary: string
   }) => void
-  readonly recordError: (turn: number, message: string) => void
+  readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
 }
 
 export interface SavedSessionSummary {
-  readonly sessionId: string
+  readonly sessionId: SessionId
   readonly filePath: string
   readonly cwd: string
   readonly provider: string
@@ -94,7 +105,7 @@ export interface SavedSessionSummary {
 }
 
 export interface RestoredToolCall {
-  readonly id: string
+  readonly id: ToolCallId
   readonly name: string
   readonly summary: string
   readonly ok: boolean
@@ -149,14 +160,16 @@ type TranscriptRecord =
       readonly type: "user_prompt"
       readonly ts: string
       readonly turn: number
+      readonly turnId?: TurnId | undefined
       readonly prompt: string
     })
   | (DagFields & {
       readonly type: "tool_call"
       readonly ts: string
       readonly turn: number
+      readonly turnId?: TurnId | undefined
       readonly round: number
-      readonly id: string
+      readonly id: ToolCallId
       readonly name: string
       readonly arguments: string
       readonly summary: string
@@ -176,6 +189,7 @@ type TranscriptRecord =
       readonly type: "assistant_turn"
       readonly ts: string
       readonly turn: number
+      readonly turnId?: TurnId | undefined
       readonly text: string
       readonly reasoning: string
       readonly rounds: number
@@ -201,6 +215,7 @@ type TranscriptRecord =
       readonly type: "turn_error"
       readonly ts: string
       readonly turn: number
+      readonly turnId?: TurnId | undefined
       readonly message: string
     })
 
@@ -234,7 +249,7 @@ interface TranscriptWriterInit {
 function makeTranscriptWriter(
   dir: string,
   filePath: string,
-  sessionId: string,
+  sessionId: SessionId,
   init: TranscriptWriterInit
 ): SessionTranscriptWriter {
   let materialized = init.materialized
@@ -351,9 +366,9 @@ function makeTranscriptWriter(
   }
 
   return {
-    sessionId,
+    sessionId: makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session"),
     filePath,
-    recordUserPrompt(turn, prompt) {
+    recordUserPrompt(turn, prompt, turnId) {
       const dag = nextDagFields()
       enqueueRecord(
         {
@@ -361,6 +376,7 @@ function makeTranscriptWriter(
           ...dag,
           ts: new Date().toISOString(),
           turn,
+          ...(turnId !== undefined ? { turnId } : {}),
           prompt
         },
         { materialize: true, syncFlush: false }
@@ -368,12 +384,14 @@ function makeTranscriptWriter(
     },
     recordToolCall(entry) {
       const dag = nextDagFields()
+      const brandedId = makeToolCallId(entry.id.trim().length > 0 ? entry.id : `call_${entry.turn}_${entry.round}`)
       enqueueRecord(
         {
           type: "tool_call",
           ...dag,
           ts: new Date().toISOString(),
-          ...entry
+          ...entry,
+          id: brandedId
         },
         { materialize: true, syncFlush: false }
       )
@@ -406,7 +424,7 @@ function makeTranscriptWriter(
         { materialize: true, syncFlush: true }
       )
     },
-    recordError(turn, message) {
+    recordError(turn, message, turnId) {
       if (!materialized) return
       const dag = nextDagFields()
       enqueueRecord(
@@ -415,6 +433,7 @@ function makeTranscriptWriter(
           ...dag,
           ts: new Date().toISOString(),
           turn,
+          ...(turnId !== undefined ? { turnId } : {}),
           message
         },
         { materialize: false, syncFlush: true }
@@ -436,7 +455,7 @@ export function createSessionTranscript(options: {
 
   const now = new Date()
   const shortId = randomBytes(4).toString("hex")
-  const sessionId = `${formatFileStamp(now)}-${shortId}`
+  const sessionId = makeSessionId(`${formatFileStamp(now)}-${shortId}`)
   const dir = resolveSessionsDir(options.homeDir)
   const filePath = path.join(dir, `${sessionId}.jsonl`)
 
@@ -476,10 +495,11 @@ export function createSessionTranscript(options: {
 
 export function openExistingSessionTranscript(
   filePath: string,
-  sessionId: string
+  sessionId: SessionId | string
 ): SessionTranscriptWriter {
+  const brandedId = makeSessionId(sessionId)
   const tailMeta = readTailResumeMetadata(filePath)
-  return makeTranscriptWriter(path.dirname(filePath), filePath, sessionId, {
+  return makeTranscriptWriter(path.dirname(filePath), filePath, brandedId, {
     materialized: true,
     initialLastUuid: tailMeta.lastUuid,
     initialCumulativeTokens: tailMeta.cumulativeTokens
@@ -488,9 +508,9 @@ export function openExistingSessionTranscript(
 
 export interface SubagentSidechainMeta {
   readonly schema: "openagents.psionic.subagent-sidechain.v1"
-  readonly parentSessionId: string
+  readonly parentSessionId: SessionId
   readonly parentTranscriptPath: string
-  readonly subagentId: string
+  readonly subagentId: AgentId
   readonly subagentType: string
   readonly description: string
   readonly cwd: string
@@ -544,8 +564,8 @@ export function resolveSubagentSidechainPaths(
 
 export function createSubagentSidechainTranscript(options: {
   readonly parentTranscriptFilePath: string
-  readonly parentSessionId: string
-  readonly subagentId: string
+  readonly parentSessionId: SessionId | string
+  readonly subagentId: AgentId | string
   readonly subagentType: string
   readonly description: string
   readonly cwd: string
@@ -555,17 +575,20 @@ export function createSubagentSidechainTranscript(options: {
   readonly forkMode?: string | undefined
   readonly worktreePath?: string | undefined
 }): SubagentSidechainTranscript {
+  const brandedParentSessionId = makeSessionId(options.parentSessionId)
+  const brandedSubagentId = makeAgentId(options.subagentId)
+  const sidechainSessionId = makeSessionId(brandedSubagentId)
   const { dir, jsonlPath, metaPath } = resolveSubagentSidechainPaths(
     options.parentTranscriptFilePath,
-    options.parentSessionId,
-    options.subagentId
+    brandedParentSessionId,
+    brandedSubagentId
   )
   const startedAt = new Date().toISOString()
 
   const startRecord: TranscriptRecord = {
     type: "session_start",
     ts: startedAt,
-    sessionId: options.subagentId,
+    sessionId: sidechainSessionId,
     cwd: options.cwd,
     provider: options.endpoint.provider,
     model: options.endpoint.model,
@@ -574,9 +597,9 @@ export function createSubagentSidechainTranscript(options: {
 
   let currentMeta: SubagentSidechainMeta = {
     schema: "openagents.psionic.subagent-sidechain.v1",
-    parentSessionId: options.parentSessionId,
+    parentSessionId: brandedParentSessionId,
     parentTranscriptPath: options.parentTranscriptFilePath,
-    subagentId: options.subagentId,
+    subagentId: brandedSubagentId,
     subagentType: options.subagentType,
     description: options.description,
     cwd: options.cwd,
@@ -612,7 +635,7 @@ export function createSubagentSidechainTranscript(options: {
   flushMeta()
 
   return {
-    writer: makeTranscriptWriter(dir, jsonlPath, options.subagentId, {
+    writer: makeTranscriptWriter(dir, jsonlPath, sidechainSessionId, {
       materialized: true,
       initialLastUuid: startRecord.uuid ?? null
     }),
@@ -1017,7 +1040,7 @@ function readSessionSummaryFast(
     isLargeFile && !sawTailTimestamp ? mtimeIso : updatedAt || finalStartedAt || mtimeIso
 
   return {
-    sessionId,
+    sessionId: makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session"),
     filePath,
     cwd,
     provider,
@@ -1182,7 +1205,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       const bucket = turnMap.get(rec.turn)
       if (bucket) {
         bucket.tools.push({
-          id: rec.id,
+          id: makeToolCallId(rec.id.trim().length > 0 ? rec.id : `call_${rec.turn}_${bucket.tools.length + 1}`),
           name: rec.name,
           summary: rec.summary ?? "",
           ok: rec.ok ?? true,
@@ -1325,7 +1348,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
 
   return {
     summary: {
-      sessionId,
+      sessionId: makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session"),
       filePath,
       cwd,
       provider,

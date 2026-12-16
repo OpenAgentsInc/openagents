@@ -644,9 +644,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     const text = input.plainText
-    const dynamicCommands = session ? session.getDynamicSlashCommands() : []
+    const commands = session ? session.getSlashCommandDescriptors() : BUILTIN_SLASH_COMMANDS
     const next = computeAutocompleteItems(text, {
-      commands: [...BUILTIN_SLASH_COMMANDS, ...dynamicCommands],
+      commands,
       workspaceFiles: text.includes("@") ? workspaceFileIndex.getFiles() : undefined,
       tbenchTasks: tbenchAutocompleteTasks
     })

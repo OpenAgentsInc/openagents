@@ -7,8 +7,10 @@
  */
 import {
   createWorkspaceTools,
+  isReadOnlyShellCommand,
   resolveWorkspacePath,
   toWireToolDefinitions,
+  validateToolParameters,
   type CreateWorkspaceToolsOptions,
   type ToolWireDefinition,
   type WorkspaceTool,
@@ -17,13 +19,16 @@ import {
   type WorkspaceToolJsonSchemaType,
   type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
-  type WorkspaceToolParameters
+  type WorkspaceToolParameters,
+  type WorkspaceToolValidationResult
 } from "@openagentsinc/agent/tools/workspaceTools.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 
 export {
+  isReadOnlyShellCommand,
   resolveWorkspacePath,
   toWireToolDefinitions,
+  validateToolParameters,
   type CreateWorkspaceToolsOptions,
   type ToolWireDefinition,
   type WorkspaceTool,
@@ -32,7 +37,8 @@ export {
   type WorkspaceToolJsonSchemaType,
   type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
-  type WorkspaceToolParameters
+  type WorkspaceToolParameters,
+  type WorkspaceToolValidationResult
 }
 
 /**

@@ -81,14 +81,18 @@ export class SubagentFadeTracker {
   }
 
   evaluate(
-    records: ReadonlyArray<Pick<SubagentRecord, "id" | "status" | "endTime">>,
+    records: ReadonlyArray<{
+      readonly id: string
+      readonly status: SubagentRecord["status"]
+      readonly endTime?: number | undefined
+    }>,
     selection: {
       readonly viewingSubagentId: string | undefined
       readonly selectedIndex: number | undefined
     },
     now: number = Date.now()
   ): SubagentFadeEvaluation {
-    const activeIds = new Set(records.map((r) => r.id))
+    const activeIds = new Set<string>(records.map((r) => r.id))
     for (const id of this.fadeStartedAt.keys()) {
       if (!activeIds.has(id)) this.fadeStartedAt.delete(id)
     }

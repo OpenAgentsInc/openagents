@@ -870,6 +870,19 @@ export function createDeferredDynamicTools(
     isReadOnly: () => false,
     isConcurrencySafe: () => false,
     isDestructive: () => false,
+    validateInput: (input) => {
+      if (typeof input !== "object" || input === null || Array.isArray(input)) {
+        return {
+          ok: false,
+          error: `Invalid arguments for ${CALL_DYNAMIC_TOOL_NAME}: expected JSON object with 'name' and optional 'arguments'.`
+        }
+      }
+      const resolved = parseDeferredToolInvocation(JSON.stringify(input), getCandidates())
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error }
+      }
+      return { ok: true }
+    },
     summarizeArgs: (raw) => {
       const resolved = parseDeferredToolInvocation(raw, getCandidates())
       return resolved.ok ? resolved.summary : raw.trim().slice(0, 60)

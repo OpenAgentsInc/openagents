@@ -47,6 +47,7 @@ import {
   readStoredPreferences
 } from "./preferences.ts"
 import type { ToolWireDefinition } from "../tools/workspaceTools.ts"
+import { ToolCallId, TurnId } from "../contracts/ids.ts"
 
 export {
   DEFAULT_DECODER_HARNESS_PROFILE,
@@ -204,18 +205,21 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     deltaChars: Schema.Number
   },
   ToolCallStart: {
-    id: Schema.String,
+    id: ToolCallId,
+    turnId: Schema.optionalKey(TurnId),
     name: Schema.String,
     summary: Schema.String,
     rawArgs: Schema.optionalKey(Schema.String)
   },
   ToolCallProgress: {
-    id: Schema.String,
+    id: ToolCallId,
+    turnId: Schema.optionalKey(TurnId),
     name: Schema.String,
     detail: Schema.String
   },
   ToolCallResult: {
-    id: Schema.String,
+    id: ToolCallId,
+    turnId: Schema.optionalKey(TurnId),
     name: Schema.String,
     summary: Schema.String,
     preview: Schema.String,
@@ -230,6 +234,7 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     fallback: Schema.Boolean
   },
   Done: {
+    turnId: Schema.optionalKey(TurnId),
     text: Schema.String,
     reasoning: Schema.String,
     usage: Schema.optionalKey(ChatUsage),
