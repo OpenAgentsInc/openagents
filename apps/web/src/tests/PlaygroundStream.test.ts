@@ -653,6 +653,7 @@ describe("playgroundStream", () => {
         m.id === "inkling-2-mini-base" ||
         m.id === "openagents/psionic-deepseek-v41-1214" ||
         m.id === "openagents/psionic-deepseek-v41-1214-confidential" ||
+        m.id === "openagents/psionic-deepseek-v41-1214-maya-confidential" ||
         m.id === "psionic-deepseek-v41-1214" ||
         m.id === "openagents/psionic-deepseek-v41" ||
         m.id === "psionic-deepseek-v41"

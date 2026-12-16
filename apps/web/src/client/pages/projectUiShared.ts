@@ -7,11 +7,13 @@ import { StatusSnapshotSchema, type StatusSnapshot } from "@openagentsinc/shared
 export const PSIONIC_QWEN4_TEE_MODEL = "openagents/pq4a-confidential"
 export const PSIONIC_QWEN4_TPU_MODEL = "openagents/pq4a"
 export const PSIONIC_DEEPSEEK_V41_TEE_MODEL = "openagents/psionic-deepseek-v41-1214-confidential"
+export const PSIONIC_DEEPSEEK_V41_MAYA_TEE_MODEL = "openagents/psionic-deepseek-v41-1214-maya-confidential"
 export const PSIONIC_DEEPSEEK_V41_TPU_MODEL = "openagents/psionic-deepseek-v41-1214"
 export const PSIONIC_INKLING_2_MINI_MODEL = "inkling-2-mini"
 
 const QWEN4_LABEL = "Qwen 4"
 const DEEPSEEK_V41_LABEL = "DeepSeek V4.1"
+const DEEPSEEK_V41_MAYA_LABEL = "DeepSeek Maya"
 const INKLING_2_MINI_LABEL = "Inkling 2 Mini"
 
 export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
@@ -38,6 +40,14 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     provider: "Confidential",
     providerIcon: "lock",
     badge: "TEE · 128K"
+  },
+  {
+    id: PSIONIC_DEEPSEEK_V41_MAYA_TEE_MODEL,
+    label: DEEPSEEK_V41_MAYA_LABEL,
+    shortLabel: "DS Maya",
+    provider: "Confidential",
+    providerIcon: "lock",
+    badge: "Maya · 128K"
   },
   {
     id: PSIONIC_DEEPSEEK_V41_TPU_MODEL,
@@ -89,6 +99,16 @@ export const computeReadyHostedModelIds = (snapshot: StatusSnapshot): ReadonlyAr
   )
   if (hasDeepseekV41Tee) {
     ready.push(PSIONIC_DEEPSEEK_V41_TEE_MODEL)
+  }
+
+  const hasDeepseekV41MayaTee = onlineDevices.some(
+    (d) =>
+      d.modelFamily === "deepseek_v41" &&
+      d.nodeId.includes("maya") &&
+      (d.plane === 1 || d.privacyTier === "tee")
+  )
+  if (hasDeepseekV41MayaTee) {
+    ready.push(PSIONIC_DEEPSEEK_V41_MAYA_TEE_MODEL)
   }
 
   const hasDeepseekV41Tpu = onlineDevices.some(

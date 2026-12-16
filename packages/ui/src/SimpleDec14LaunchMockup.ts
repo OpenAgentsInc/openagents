@@ -43,6 +43,7 @@ export const simpleDec14Models = [
   "openagents/pq4a-confidential",
   "openagents/pq4a",
   "openagents/psionic-deepseek-v41-1214-confidential",
+  "openagents/psionic-deepseek-v41-1214-maya-confidential",
   "openagents/psionic-deepseek-v41-1214",
   "openagents/inkling-2-mini-64k"
 ] as const
@@ -67,6 +68,7 @@ const PRIMARY_CLOUD_MODELS: ReadonlyArray<CloudModelSpec> = [
 
 const ADVANCED_CLOUD_MODELS: ReadonlyArray<CloudModelSpec> = [
   { id: "openagents/pq4a", rate: "$0.0216/$0.1296" },
+  { id: "openagents/psionic-deepseek-v41-1214-maya-confidential", rate: "$0.092/$0.368" },
   { id: "openagents/inkling-2-mini-64k" }
 ]
 

@@ -766,6 +766,7 @@ Wants=nvidia-cc-ready.service
 [Service]
 Type=simple
 User=${USER}
+Environment="GOMP_SPINCOUNT=300000"
 ExecStartPre=+/bin/sh -c '/usr/bin/nvidia-smi -pm 1 >/dev/null 2>&1 || true; /usr/bin/nvidia-smi conf-compute -srs 1 >/dev/null 2>&1 || true; mkdir -p /sys/kernel/config/tsm/report/oa_ds41_stage_0 && chown -R ${USER}:${USER} /sys/kernel/config/tsm/report/oa_ds41_stage_0 && chmod 0777 /sys/kernel/config/tsm/report || true'
 ExecStart=${NVME_ROOT}/bin/psionic-deepseek-serve \\
   --model ${MAYA_DIR} \\
