@@ -722,4 +722,67 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it("never deduplicates bash commands so re-running tests/checks after shell actions always executes", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-bash-nodedupe-"))
+    try {
+      const endpoint: ChatEndpoint = {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      }
+      let step = 0
+      const mockFetch: typeof fetch = async (input) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (!url.endsWith("/chat/completions")) {
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        step += 1
+        if (step === 1 || step === 2) {
+          return createMockSseResponse([
+            `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_bash_${step}","type":"function","function":{"name":"bash","arguments":"{\\"command\\":\\"echo tick\\"}"}}]}}]}`,
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        return createMockSseResponse([
+          'data: {"choices":[{"delta":{"content":"Both bash checks ran cleanly."}}]}',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+          "data: [DONE]"
+        ])
+      }
+
+      const session = new ChatSession(
+        endpoint,
+        undefined,
+        [],
+        "local",
+        undefined,
+        createDefaultWorkspaceTools(),
+        tmpDir,
+        undefined,
+        { decisionSettings: { enabled: false } }
+      )
+      const events = Array.from(
+        await Effect.runPromise(
+          Stream.runCollect(session.streamTurn("Run echo tick twice", { fetchImpl: mockFetch }))
+        )
+      ) as Array<ChatTurnEvent>
+
+      expect(step).toBe(3)
+      const bashResults = events.filter((e) => e._tag === "ToolCallResult" && e.name === "bash")
+      expect(bashResults).toHaveLength(2)
+      expect(bashResults.every((e) => e._tag === "ToolCallResult" && e.ok && e.preview !== "duplicate skipped")).toBe(
+        true
+      )
+      const done = events.find((e) => e._tag === "Done")
+      expect(done?._tag === "Done" && done.text).toBe("Both bash checks ran cleanly.")
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

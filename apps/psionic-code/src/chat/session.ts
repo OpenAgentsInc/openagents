@@ -2666,6 +2666,9 @@ export class ChatSession {
           turnMessages.length = 0
           turnMessages.push(nextSystemMsg, ...recovered.compactedMessages)
           sessionSelf.history = [...recovered.compactedMessages]
+          executedCalls.clear()
+          zeroMatchQueries.clear()
+          exhaustiveUnfilteredGreps.clear()
           sessionSelf.consecutiveCompactionFailures = 0
           sessionSelf.lastCompactedAtTurn = sessionSelf.turns
           sessionSelf.transcript?.recordCompaction?.({
@@ -2750,6 +2753,9 @@ export class ChatSession {
         turnMessages.length = 0
         turnMessages.push(systemMsg, ...nextMessages)
         sessionSelf.history = [...nextMessages]
+        executedCalls.clear()
+        zeroMatchQueries.clear()
+        exhaustiveUnfilteredGreps.clear()
         sessionSelf.consecutiveCompactionFailures = 0
         if (sessionSelf.turns - sessionSelf.lastCompactedAtTurn <= 1) {
           sessionSelf.rapidCompactionCount += 1
@@ -3439,7 +3445,8 @@ export class ChatSession {
                       }
                     }
 
-                    if (executedCalls.has(dedupeKey)) {
+                    const isDedupeEligible = Boolean(tool?.isReadOnly())
+                    if (isDedupeEligible && executedCalls.has(dedupeKey)) {
                       const durationMs = Date.now() - started
                       const event = ChatTurnEvent.cases.ToolCallResult.make({
                         id: call.id,
@@ -3494,7 +3501,9 @@ export class ChatSession {
                       }
                     }
 
-                    executedCalls.add(dedupeKey)
+                    if (isDedupeEligible) {
+                      executedCalls.add(dedupeKey)
+                    }
 
                     if (!tool) {
                       const msg = `Unknown tool '${call.name}'.`
