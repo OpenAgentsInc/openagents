@@ -2,17 +2,25 @@ import { describe, expect, it } from "vitest"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import {
+  CONTAINER_LOGS_MAX_CHARS,
+  CONTAINER_LOGS_TOOL_NAME,
   ChatSession,
   PsionicTBenchController,
+  buildPsionicTBenchPrompt,
+  collectStepZeroContainerBriefing,
   computeAutocompleteItems,
+  createContainerLogsTool,
   createDefaultWorkspaceTools,
   evaluateContainerPhaseTactic,
   extractContainerRequirements,
+  formatComposeServicesSummary,
   formatFooterLeft,
+  formatPsionicTBenchTaskListMarkdown,
   isLikelyReadOnlyContainerBash,
   judgeContainerRequirementsDecision,
   parseContainerTacticProfile,
   parseTBenchSlashCommand,
+  runContainerLogs,
   wrapWorkspaceToolsForContainer,
   type ChatEndpoint,
   type ChatTurnEvent
@@ -353,5 +361,315 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
 
     const all = filterTBenchTasks(tasks, { suite: "tb4", includeSealedHoldouts: true })
     expect(all.map((t) => t.slug)).toEqual(["dev-one", "confirm-one", "vault-one"])
+  })
+
+  it("validates container_logs arguments, enforces 12 KB output cap, and exposes container_logs only on compose sessions (#14738)", async () => {
+    const composeBinding: SessionContainerBinding = {
+      containerName: "oa-tb-heat-pump-warranty-abc123-main-1",
+      dockerBin: "/usr/local/bin/docker",
+      dockerHost: "unix:///tmp/colima.sock",
+      containerWorkdir: "/workspace",
+      hostMirrorDir: "/tmp/oa-tb-hpw-mirror",
+      launcherDir: "/tmp/oa-tb-hpw-launcher",
+      taskSlug: "heat-pump-warranty",
+      composeProjectName: "oa-tb-heat-pump-warranty-abc123",
+      composeFilePath: "/tmp/hpw/environment/docker-compose.yaml",
+      composeBaseFilePath: "/tmp/trials/hpw/docker-compose.base.yaml",
+      composeEnvFilePath: "/tmp/trials/hpw/.env",
+      composeServices: [
+        "main",
+        "warranty-portal",
+        "asset-ledger",
+        "document-vault",
+        "returns-ledger",
+        "compliance-ledger",
+        "warranty-inbox"
+      ],
+      primaryService: "main",
+      composeBin: "/usr/local/bin/docker",
+      composePrefixArgs: ["compose"]
+    }
+
+    const singleBinding: SessionContainerBinding = {
+      containerName: "oa-tb-single",
+      dockerBin: "/usr/local/bin/docker",
+      dockerHost: null,
+      containerWorkdir: "/app",
+      hostMirrorDir: "/tmp/oa-tb-single-mirror",
+      launcherDir: "/tmp/oa-tb-single-launcher",
+      taskSlug: "fix-git"
+    }
+
+    // Rejects non-compose binding
+    const nonComposeRes = await runContainerLogs(
+      JSON.stringify({ service: "main" }),
+      singleBinding
+    )
+    expect(nonComposeRes.ok).toBe(false)
+    expect(nonComposeRes.content).toContain("docker-compose")
+
+    // Rejects missing / invalid / unknown service, out-of-range tail, and unsafe since
+    expect((await runContainerLogs("{}", composeBinding)).ok).toBe(false)
+    expect((await runContainerLogs(JSON.stringify({ service: "../evil" }), composeBinding)).ok).toBe(false)
+    const unknownSvc = await runContainerLogs(JSON.stringify({ service: "nonexistent" }), composeBinding)
+    expect(unknownSvc.ok).toBe(false)
+    expect(unknownSvc.content).toContain("warranty-portal")
+    expect(
+      (await runContainerLogs(JSON.stringify({ service: "warranty-portal", tail: 5000 }), composeBinding)).ok
+    ).toBe(false)
+    expect(
+      (await runContainerLogs(JSON.stringify({ service: "warranty-portal", since: "--follow" }), composeBinding)).ok
+    ).toBe(false)
+
+    // Executes docker compose logs with exact flags and caps output strictly at 12 KB
+    const seenCalls: Array<{ bin: string; args: ReadonlyArray<string> }> = []
+    const hugeLog = `${"OLD_LOG_LINE\n".repeat(1200)}FINAL_SENTINEL_LINE`
+    const tool = createContainerLogsTool(
+      () => composeBinding,
+      async (opts) => {
+        seenCalls.push({ bin: opts.binding.dockerBin, args: opts.args })
+        return {
+          exitCode: 0,
+          timedOut: false,
+          stdout: Buffer.from(hugeLog, "utf8"),
+          stderr: ""
+        }
+      }
+    )
+
+    const logOut = await Effect.runPromise(
+      tool.executeRaw(JSON.stringify({ service: "warranty-portal", tail: 50, since: "5m" }), {
+        cwd: "/tmp",
+        sessionId: "s1",
+        agentId: "a1"
+      })
+    )
+    expect(logOut.ok).toBe(true)
+    expect(logOut.content.length).toBeLessThanOrEqual(CONTAINER_LOGS_MAX_CHARS)
+    expect(logOut.content).toContain("FINAL_SENTINEL_LINE")
+    expect(logOut.preview).toContain("capped")
+    expect(seenCalls).toHaveLength(1)
+    expect(seenCalls[0]?.args).toEqual([
+      "compose",
+      "-p",
+      "oa-tb-heat-pump-warranty-abc123",
+      "--project-directory",
+      "/tmp/hpw/environment",
+      "--env-file",
+      "/tmp/trials/hpw/.env",
+      "-f",
+      "/tmp/trials/hpw/docker-compose.base.yaml",
+      "-f",
+      "/tmp/hpw/environment/docker-compose.yaml",
+      "logs",
+      "--no-color",
+      "--tail",
+      "50",
+      "--since",
+      "5m",
+      "warranty-portal"
+    ])
+
+    // ChatSession exposes `container_logs` ONLY when composeProjectName is bound
+    const session = new ChatSession(mockEndpoint, undefined, [], "local")
+    expect(session.getTools().some((t) => t.name === CONTAINER_LOGS_TOOL_NAME)).toBe(false)
+    session.bindContainer(singleBinding)
+    expect(session.getTools().some((t) => t.name === CONTAINER_LOGS_TOOL_NAME)).toBe(false)
+    session.bindContainer(composeBinding)
+    expect(session.getTools().some((t) => t.name === CONTAINER_LOGS_TOOL_NAME)).toBe(true)
+    expect(session.getResolvedSystemPrompt()).toContain("container_logs")
+    session.unbindContainer()
+    expect(session.getTools().some((t) => t.name === CONTAINER_LOGS_TOOL_NAME)).toBe(false)
+  })
+
+  it("includes compose service health, state, and ports in Step-0 briefing, prompt, and catalog table (#14738)", async () => {
+    const composeBinding: SessionContainerBinding = {
+      containerName: "oa-tb-hpw-main-1",
+      dockerBin: "/usr/local/bin/docker",
+      dockerHost: null,
+      containerWorkdir: "/workspace",
+      hostMirrorDir: "/tmp/mirror",
+      launcherDir: "/tmp/launcher",
+      taskSlug: "heat-pump-warranty",
+      composeProjectName: "oa-tb-hpw-123456",
+      composeFilePath: "/tmp/hpw/environment/docker-compose.yaml",
+      composeServices: ["main", "warranty-portal", "asset-ledger"],
+      primaryService: "main",
+      composeBin: "/usr/local/bin/docker",
+      composePrefixArgs: ["compose"]
+    }
+
+    const briefing = await collectStepZeroContainerBriefing(composeBinding, {
+      runCommand: async () => ({
+        exitCode: 0,
+        timedOut: false,
+        stdout: [
+          JSON.stringify({ Service: "main", State: "running", Health: "healthy" }),
+          JSON.stringify({
+            Service: "warranty-portal",
+            State: "running",
+            Health: "healthy",
+            Publishers: [{ TargetPort: 8000, PublishedPort: 0, Protocol: "tcp" }]
+          }),
+          JSON.stringify({
+            Service: "asset-ledger",
+            State: "running",
+            Health: "healthy",
+            Publishers: [{ TargetPort: 8001, PublishedPort: 0, Protocol: "tcp" }]
+          })
+        ].join("\n"),
+        stderr: "",
+        combined: ""
+      }),
+      execImpl: async () => ({
+        exitCode: 0,
+        timedOut: false,
+        stdout: Buffer.from("=== RUNTIMES ===\npython3: Python 3.13.0\n", "utf8"),
+        stderr: ""
+      })
+    })
+    expect(briefing).toBeDefined()
+    expect(briefing).toContain("=== COMPOSE_SERVICES (project=oa-tb-hpw-123456) ===")
+    expect(briefing).toContain("main [primary] (state=running, health=healthy)")
+    expect(briefing).toContain("warranty-portal (state=running, health=healthy, ports=8000/tcp)")
+    expect(briefing).toContain("asset-ledger (state=running, health=healthy, ports=8001/tcp)")
+    expect(briefing).toContain("python3: Python 3.13.0")
+
+    expect(formatComposeServicesSummary([], ["main", "kafka"], "main")).toContain("main [primary]")
+
+    const prompt = buildPsionicTBenchPrompt(
+      {
+        trialId: "t1",
+        conversationId: "c1",
+        task: {
+          id: "tb4/heat-pump-warranty",
+          slug: "heat-pump-warranty",
+          suite: "tb4",
+          suiteLabel: "TB 4.1",
+          taskDir: "/tmp/hpw",
+          name: "terminal-bench/heat-pump-warranty",
+          version: "4.1.0",
+          description: "",
+          category: "Operations",
+          subcategory: "Claims",
+          difficulty: "tb4.1",
+          tags: [],
+          artifacts: [],
+          dockerImage: null,
+          hasEnvironmentDockerfile: true,
+          composeFilePath: "/tmp/hpw/environment/docker-compose.yaml",
+          composeServices: ["main", "warranty-portal", "asset-ledger"],
+          primaryService: "main",
+          verifierEnvironmentMode: "separate",
+          hasSeparateVerifierDockerfile: true,
+          hasVerifyScript: true,
+          cpus: 2,
+          gpus: 0,
+          gpuTypes: [],
+          memoryMb: 4096,
+          buildTimeoutSec: 600,
+          agentTimeoutSec: 900,
+          verifierTimeoutSec: 300,
+          instruction: "Process warranty claims."
+        },
+        runtime: {
+          dockerBin: "docker",
+          dockerHost: null,
+          endpointLabel: "Colima",
+          serverVersion: "27.1",
+          osArch: "linux/arm64",
+          startedColimaProfile: null
+        },
+        imageTag: "oa-tbench/heat-pump-warranty:abc",
+        imageSource: "built",
+        containerName: "oa-tb-hpw-main-1",
+        containerId: "abc123",
+        containerWorkdir: "/workspace",
+        hostMirrorDir: "/tmp/mirror",
+        launcherDir: "/tmp/launcher",
+        initialFiles: [],
+        startedAtMs: Date.now(),
+        composeProjectName: "oa-tb-hpw-123456",
+        composeServices: ["main", "warranty-portal", "asset-ledger"],
+        primaryService: "main",
+        lastVerification: null
+      },
+      undefined,
+      briefing
+    )
+    expect(prompt).toContain("Compose Project: `oa-tb-hpw-123456`")
+    expect(prompt).toContain("container_logs")
+    expect(prompt).toContain("warranty-portal (state=running, health=healthy, ports=8000/tcp)")
+
+    const listMd = formatPsionicTBenchTaskListMarkdown(
+      [
+        {
+          id: "tb4/heat-pump-warranty",
+          slug: "heat-pump-warranty",
+          suite: "tb4",
+          suiteLabel: "TB 4.1",
+          taskDir: "/tmp/hpw",
+          name: "heat-pump-warranty",
+          version: "4.1",
+          description: "",
+          category: "Operations",
+          subcategory: "",
+          difficulty: "tb4.1",
+          tags: [],
+          artifacts: [],
+          dockerImage: null,
+          hasEnvironmentDockerfile: true,
+          composeFilePath: "/tmp/hpw/environment/docker-compose.yaml",
+          composeServices: ["main", "warranty-portal", "asset-ledger"],
+          primaryService: "main",
+          verifierEnvironmentMode: "separate",
+          hasSeparateVerifierDockerfile: true,
+          hasVerifyScript: true,
+          cpus: 2,
+          gpus: 0,
+          gpuTypes: [],
+          memoryMb: 4096,
+          buildTimeoutSec: 600,
+          agentTimeoutSec: 900,
+          verifierTimeoutSec: 300,
+          instruction: "Work queue."
+        }
+      ],
+      [
+        {
+          id: "tb4/heat-pump-warranty",
+          slug: "heat-pump-warranty",
+          suite: "tb4",
+          suiteLabel: "TB 4.1",
+          taskDir: "/tmp/hpw",
+          name: "heat-pump-warranty",
+          version: "4.1",
+          description: "",
+          category: "Operations",
+          subcategory: "",
+          difficulty: "tb4.1",
+          tags: [],
+          artifacts: [],
+          dockerImage: null,
+          hasEnvironmentDockerfile: true,
+          composeFilePath: "/tmp/hpw/environment/docker-compose.yaml",
+          composeServices: ["main", "warranty-portal", "asset-ledger"],
+          primaryService: "main",
+          verifierEnvironmentMode: "separate",
+          hasSeparateVerifierDockerfile: true,
+          hasVerifyScript: true,
+          cpus: 2,
+          gpus: 0,
+          gpuTypes: [],
+          memoryMb: 4096,
+          buildTimeoutSec: 600,
+          agentTimeoutSec: 900,
+          verifierTimeoutSec: 300,
+          instruction: "Work queue."
+        }
+      ],
+      ""
+    )
+    expect(listMd).toContain("compose (3 svc)")
   })
 })

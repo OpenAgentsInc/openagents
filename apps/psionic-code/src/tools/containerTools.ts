@@ -535,6 +535,225 @@ async function runContainerBash(
   }
 }
 
+export const CONTAINER_LOGS_TOOL_NAME = "container_logs"
+export const CONTAINER_LOGS_MAX_CHARS = 12_288
+const CONTAINER_LOGS_DEFAULT_TAIL = 80
+const CONTAINER_LOGS_MAX_TAIL = 1_000
+const CONTAINER_LOGS_TIMEOUT_MS = 10_000
+const SAFE_COMPOSE_SERVICE_RE = /^[A-Za-z0-9_.-]+$/
+const SAFE_COMPOSE_SINCE_RE = /^[A-Za-z0-9:._+-]+$/
+
+function capLogsTail(text: string, maxChars: number = CONTAINER_LOGS_MAX_CHARS): {
+  readonly text: string
+  readonly truncated: boolean
+} {
+  if (text.length <= maxChars) return { text, truncated: false }
+  const prefix = `[output capped at ${maxChars} bytes; showing most recent logs]\n`
+  const budget = Math.max(0, maxChars - prefix.length)
+  return {
+    text: `${prefix}${text.slice(text.length - budget)}`,
+    truncated: true
+  }
+}
+
+export async function runContainerLogs(
+  rawArgs: string,
+  binding: SessionContainerBinding,
+  execImpl: typeof execInContainer = execInContainer
+): Promise<WorkspaceToolOutput> {
+  if (!binding.composeProjectName || binding.composeProjectName.trim().length === 0) {
+    return {
+      ok: false,
+      preview: "not a compose session",
+      content: "container_logs is only available when a multi-container docker-compose session is active."
+    }
+  }
+
+  const args = parseArgsRecord(rawArgs)
+  const service = pickStr(args, "service")
+  if (!service) {
+    const known =
+      binding.composeServices && binding.composeServices.length > 0
+        ? ` Available services: ${binding.composeServices.join(", ")}.`
+        : ""
+    return {
+      ok: false,
+      preview: "missing service",
+      content: `container_logs requires a non-empty \`service\` name.${known}`
+    }
+  }
+  if (!SAFE_COMPOSE_SERVICE_RE.test(service)) {
+    return {
+      ok: false,
+      preview: "invalid service",
+      content: `Invalid service name "${service}". Must match ${SAFE_COMPOSE_SERVICE_RE.source}.`
+    }
+  }
+  if (
+    binding.composeServices &&
+    binding.composeServices.length > 0 &&
+    !binding.composeServices.includes(service)
+  ) {
+    return {
+      ok: false,
+      preview: "unknown service",
+      content: `Unknown compose service "${service}". Available services: ${binding.composeServices.join(", ")}.`
+    }
+  }
+
+  const rawTail = pickNum(args, "tail")
+  if (rawTail !== undefined && (rawTail < 1 || rawTail > CONTAINER_LOGS_MAX_TAIL)) {
+    return {
+      ok: false,
+      preview: "invalid tail",
+      content: `Invalid \`tail\` value (${rawTail}). Must be between 1 and ${CONTAINER_LOGS_MAX_TAIL}.`
+    }
+  }
+  const tail = Math.max(
+    1,
+    Math.min(CONTAINER_LOGS_MAX_TAIL, Math.floor(rawTail ?? CONTAINER_LOGS_DEFAULT_TAIL))
+  )
+
+  const since = pickStr(args, "since")
+  if (since && !SAFE_COMPOSE_SINCE_RE.test(since)) {
+    return {
+      ok: false,
+      preview: "invalid since",
+      content: `Invalid \`since\` value "${since}". Use a relative duration like "5m" or ISO-8601 timestamp.`
+    }
+  }
+
+  const composePrefix = binding.composePrefixArgs ?? ["compose"]
+  const composeArgs: Array<string> = [
+    ...composePrefix,
+    "-p",
+    binding.composeProjectName
+  ]
+  if (binding.composeFilePath) {
+    composeArgs.push("--project-directory", path.dirname(binding.composeFilePath))
+  }
+  if (binding.composeEnvFilePath) {
+    composeArgs.push("--env-file", binding.composeEnvFilePath)
+  }
+  if (binding.composeBaseFilePath) {
+    composeArgs.push("-f", binding.composeBaseFilePath)
+  }
+  if (binding.composeFilePath) {
+    composeArgs.push("-f", binding.composeFilePath)
+  }
+  composeArgs.push("logs", "--no-color", "--tail", String(tail))
+  if (since) {
+    composeArgs.push("--since", since)
+  }
+  composeArgs.push(service)
+
+  const effectiveBinding: SessionContainerBinding =
+    binding.composeBin && binding.composeBin !== binding.dockerBin
+      ? { ...binding, dockerBin: binding.composeBin }
+      : binding
+
+  const res = await execImpl({
+    binding: effectiveBinding,
+    args: composeArgs,
+    timeoutMs: CONTAINER_LOGS_TIMEOUT_MS
+  })
+
+  const stdoutText = res.stdout.toString("utf8")
+  const stderrText = res.stderr
+  const combined = [stdoutText, stderrText]
+    .filter((s) => s.length > 0)
+    .join(stdoutText.endsWith("\n") ? "" : "\n")
+    .trimEnd()
+
+  if (res.timedOut) {
+    return {
+      ok: false,
+      preview: `timed out (${service})`,
+      content: `container_logs(${service}) timed out after ${CONTAINER_LOGS_TIMEOUT_MS}ms.`
+    }
+  }
+  if (res.exitCode !== 0) {
+    const cappedErr = capLogsTail(combined || `exit ${res.exitCode}`, CONTAINER_LOGS_MAX_CHARS)
+    return {
+      ok: false,
+      preview: `exit ${res.exitCode}`,
+      content: `container_logs(${service}) failed (exit ${res.exitCode}):\n${cappedErr.text}`
+    }
+  }
+  if (combined.length === 0) {
+    return {
+      ok: true,
+      preview: `${service} · 0 lines`,
+      content: `(no log output for service "${service}")`
+    }
+  }
+  const capped = capLogsTail(combined, CONTAINER_LOGS_MAX_CHARS)
+  const lineCount = capped.text.split(/\r?\n/).length
+  return {
+    ok: true,
+    preview: `${service} · ${lineCount} ${lineCount === 1 ? "line" : "lines"}${capped.truncated ? " (capped)" : ""}`,
+    content: capped.text
+  }
+}
+
+export function createContainerLogsTool(
+  getBinding: () => SessionContainerBinding | null,
+  execImpl: typeof execInContainer = execInContainer
+): WorkspaceTool {
+  return {
+    name: CONTAINER_LOGS_TOOL_NAME,
+    description:
+      "Read recent logs from a sibling service in the active docker-compose stack (read-only, executed via host `docker compose logs`, output capped at 12 KB).",
+    readOnly: true,
+    concurrencySafe: true,
+    destructive: false,
+    isEnabled: () => Boolean(getBinding()?.composeProjectName),
+    isReadOnly: () => true,
+    isConcurrencySafe: () => true,
+    isDestructive: () => false,
+    summarizeArgs: (raw) => {
+      const rec = parseArgsRecord(raw)
+      const svc = pickStr(rec, "service")
+      const tail = pickNum(rec, "tail")
+      const since = pickStr(rec, "since")
+      return [svc, tail !== undefined ? `tail=${tail}` : "", since ? `since=${since}` : ""]
+        .filter(Boolean)
+        .join(" ")
+    },
+    origin: "builtin",
+    parameters: {
+      type: "object",
+      properties: {
+        service: {
+          type: "string",
+          description: "Compose service name (e.g. kafka, customer, warehouse-api, warranty-portal)."
+        },
+        tail: {
+          type: "number",
+          description: "Number of trailing log lines to fetch (default 80, max 1000)."
+        },
+        since: {
+          type: "string",
+          description: "Optional relative duration (e.g. '5m', '30s') or ISO-8601 timestamp."
+        }
+      },
+      required: ["service"]
+    },
+    executeRaw: (rawArgs) => {
+      const binding = getBinding()
+      if (!binding || !binding.composeProjectName) {
+        return Effect.succeed({
+          ok: false,
+          preview: "not a compose session",
+          content:
+            "container_logs is only available when a multi-container docker-compose session is active."
+        })
+      }
+      return Effect.promise(() => runContainerLogs(rawArgs, binding, execImpl))
+    }
+  }
+}
+
 function runContainerEnvInfo(
   ctx: WorkspaceToolContext,
   binding: SessionContainerBinding
@@ -544,6 +763,15 @@ function runContainerEnvInfo(
     `Container: ${binding.containerName}`,
     `Task: ${binding.taskSlug ?? "(attached)"}`,
     `Container workdir: ${binding.containerWorkdir}`,
+    ...(binding.composeProjectName
+      ? [
+          `Compose project: ${binding.composeProjectName}`,
+          ...(binding.primaryService ? [`Primary service: ${binding.primaryService}`] : []),
+          ...(binding.composeServices && binding.composeServices.length > 0
+            ? [`Compose services: ${binding.composeServices.join(", ")}`]
+            : [])
+        ]
+      : []),
     `Sandbox: container (${binding.containerName}; host sandbox skipped)`,
     ...(ctx.model ? [`Active model: ${ctx.model}`] : []),
     ...(ctx.provider ? [`Provider: ${ctx.provider} (mode: ${ctx.mode ?? "auto"})`] : [])

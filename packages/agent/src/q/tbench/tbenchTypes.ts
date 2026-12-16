@@ -40,6 +40,33 @@ export interface TBenchSplitsManifest {
   readonly tasks: Readonly<Record<string, TBenchSplitsTaskMeta>>
 }
 
+export interface TBenchArtifactSpec {
+  readonly source: string
+  readonly service?: string | undefined
+  readonly target?: string | undefined
+}
+
+export interface TBenchVerifierCollectSpec {
+  readonly service: string
+  readonly command: string
+  readonly timeoutSec?: number | undefined
+}
+
+export interface TBenchComposeCommandSpec {
+  readonly bin: string
+  readonly prefixArgs: ReadonlyArray<string>
+  readonly version: "v2" | "v1"
+}
+
+export interface TBenchComposeServiceStatus {
+  readonly service: string
+  readonly containerId?: string | undefined
+  readonly name?: string | undefined
+  readonly state: string
+  readonly health?: string | undefined
+  readonly ports?: string | undefined
+}
+
 export interface TBenchTaskDescriptor {
   readonly id: string
   readonly slug: string
@@ -54,8 +81,14 @@ export interface TBenchTaskDescriptor {
   readonly difficulty: string
   readonly tags: ReadonlyArray<string>
   readonly artifacts: ReadonlyArray<string>
+  readonly serviceArtifacts?: ReadonlyArray<TBenchArtifactSpec> | undefined
+  readonly verifierEnv?: Readonly<Record<string, string>> | undefined
+  readonly verifierCollect?: ReadonlyArray<TBenchVerifierCollectSpec> | undefined
   readonly dockerImage: string | null
   readonly hasEnvironmentDockerfile: boolean
+  readonly composeFilePath?: string | undefined
+  readonly composeServices?: ReadonlyArray<string> | undefined
+  readonly primaryService?: string | undefined
   readonly verifierEnvironmentMode: "same" | "separate"
   readonly hasSeparateVerifierDockerfile: boolean
   readonly hasVerifyScript: boolean
@@ -78,6 +111,7 @@ export interface TBenchRuntimeInfo {
   readonly osArch: string
   readonly startedColimaProfile: string | null
   readonly hasNvidiaGpu?: boolean | undefined
+  readonly composeCommand?: TBenchComposeCommandSpec | undefined
 }
 
 export interface TBenchTestCriterionResult {
@@ -115,6 +149,12 @@ export interface TBenchActiveContainerSession {
   readonly launcherDir: string
   readonly initialFiles: ReadonlyArray<string>
   readonly startedAtMs: number
+  readonly composeProjectName?: string | undefined
+  readonly composeFilePath?: string | undefined
+  readonly composeBaseFilePath?: string | undefined
+  readonly composeEnvFilePath?: string | undefined
+  readonly composeServices?: ReadonlyArray<string> | undefined
+  readonly primaryService?: string | undefined
   lastVerification: TBenchVerificationResult | null
 }
 

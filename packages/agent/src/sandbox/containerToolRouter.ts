@@ -22,6 +22,14 @@ export interface SessionContainerBinding {
   readonly hostMirrorDir: string
   readonly launcherDir: string
   readonly taskSlug?: string | undefined
+  readonly composeProjectName?: string | undefined
+  readonly composeFilePath?: string | undefined
+  readonly composeBaseFilePath?: string | undefined
+  readonly composeEnvFilePath?: string | undefined
+  readonly composeServices?: ReadonlyArray<string> | undefined
+  readonly primaryService?: string | undefined
+  readonly composeBin?: string | undefined
+  readonly composePrefixArgs?: ReadonlyArray<string> | undefined
 }
 
 export const isInternalContainerToolName = (name: string): boolean =>

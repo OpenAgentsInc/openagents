@@ -8,7 +8,11 @@ import path from "node:path"
 import { ByteSize, Duration, Effect, Fiber, FileSystem, Layer, Option, Path, PlatformError } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
-import { resolveExecutableOnSystem, resolveOpenAgentsHomeDir } from "./tbenchCatalog.ts"
+import {
+  parseDockerComposeServices,
+  resolveExecutableOnSystem,
+  resolveOpenAgentsHomeDir
+} from "./tbenchCatalog.ts"
 import {
   buildAgentChildEnv,
   getAgentProcessEnv,
@@ -17,6 +21,9 @@ import {
 } from "../../agentEnvConfig.ts"
 import type {
   TBenchActiveContainerSession,
+  TBenchArtifactSpec,
+  TBenchComposeCommandSpec,
+  TBenchComposeServiceStatus,
   TBenchProgressCallbacks,
   TBenchRuntimeInfo,
   TBenchTaskDescriptor,
@@ -304,11 +311,624 @@ export const runStreamingCommand = (options: {
   readonly onLine?: ((line: string) => void) | undefined
 }): Promise<SpawnCommandResult> => Effect.runPromise(runStreamingCommandEffect(options))
 
+export type TBenchCommandRunner = typeof runStreamingCommand
+
 export const resolveDockerBinary = (env?: NodeJS.ProcessEnv): string | null =>
   resolveExecutableOnSystem("docker", getAgentProcessEnv(env), [
     "/Applications/Docker.app/Contents/Resources/bin",
     path.join(os.homedir(), ".rd", "bin")
   ])
+
+export const resolveDockerComposeBinary = (env?: NodeJS.ProcessEnv): string | null =>
+  resolveExecutableOnSystem("docker-compose", getAgentProcessEnv(env), [
+    "/Applications/Docker.app/Contents/Resources/bin",
+    path.join(os.homedir(), ".rd", "bin")
+  ])
+
+/**
+ * Detects whether `docker compose` (v2 plugin) or standalone `docker-compose` (v1)
+ * is available for the active `DOCKER_HOST`.
+ */
+export const detectDockerComposeCommand = async (options: {
+  readonly dockerBin: string
+  readonly dockerHost: string | null
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly runCommand?: TBenchCommandRunner | undefined
+  readonly resolveComposeBin?: ((env?: NodeJS.ProcessEnv) => string | null) | undefined
+}): Promise<TBenchComposeCommandSpec | null> => {
+  const runner = options.runCommand ?? runStreamingCommand
+  const dockerEnv = buildDockerEnv(options.dockerHost)
+
+  const v2Res = await runner({
+    bin: options.dockerBin,
+    args: ["compose", "version"],
+    env: dockerEnv,
+    timeoutMs: 5_000
+  })
+  if (v2Res.exitCode === 0) {
+    return {
+      bin: options.dockerBin,
+      prefixArgs: ["compose"],
+      version: "v2"
+    }
+  }
+
+  const composeBin = (options.resolveComposeBin ?? resolveDockerComposeBinary)(options.env)
+  if (composeBin) {
+    const v1Res = await runner({
+      bin: composeBin,
+      args: ["version"],
+      env: dockerEnv,
+      timeoutMs: 5_000
+    })
+    if (v1Res.exitCode === 0) {
+      return {
+        bin: composeBin,
+        prefixArgs: [],
+        version: "v1"
+      }
+    }
+  }
+
+  return null
+}
+
+export interface TBenchComposeEnvOptions {
+  readonly task: Pick<TBenchTaskDescriptor, "slug" | "taskDir" | "cpus" | "memoryMb">
+  readonly projectName: string
+  readonly imageTag: string
+  readonly containerName: string
+  readonly trialDir: string
+  readonly containerLogsPath?: string | undefined
+  readonly taskLogsPath?: string | undefined
+  readonly agentLogsPath?: string | undefined
+  readonly verifierLogsPath?: string | undefined
+}
+
+/**
+ * Builds the Harbor / Terminal-Bench 4.1 variable substitution map written to a
+ * per-trial `.env` file and passed to `docker compose --env-file`.
+ */
+export const buildTBenchComposeEnvVars = (
+  options: TBenchComposeEnvOptions
+): Readonly<Record<string, string>> => {
+  const taskLogsPath = options.taskLogsPath ?? path.join(options.trialDir, "logs")
+  const agentLogsPath = options.agentLogsPath ?? path.join(taskLogsPath, "agent")
+  const verifierLogsPath = options.verifierLogsPath ?? path.join(taskLogsPath, "verifier")
+  return {
+    COMPOSE_PROJECT_NAME: options.projectName,
+    T_BENCH_TASK_DOCKER_CLIENT_IMAGE_NAME: options.imageTag,
+    T_BENCH_TASK_DOCKER_CLIENT_CONTAINER_NAME: options.containerName,
+    T_BENCH_TASK_DOCKER_NAME_PREFIX: options.projectName,
+    T_BENCH_CONTAINER_LOGS_PATH: options.containerLogsPath ?? "/logs",
+    T_BENCH_TASK_LOGS_PATH: taskLogsPath,
+    T_BENCH_CONTAINER_AGENT_LOGS_PATH: "/logs/agent",
+    T_BENCH_TASK_AGENT_LOGS_PATH: agentLogsPath,
+    T_BENCH_CONTAINER_VERIFIER_LOGS_PATH: "/logs/verifier",
+    T_BENCH_TASK_VERIFIER_LOGS_PATH: verifierLogsPath,
+    T_BENCH_TEST_DIR: "/tests",
+    HARBOR_TASK_DIR: options.task.taskDir,
+    HARBOR_ENVIRONMENT_DIR: path.join(options.task.taskDir, "environment"),
+    HARBOR_TRIAL_DIR: options.trialDir,
+    HARBOR_MAIN_IMAGE: options.imageTag,
+    HARBOR_CPUS: String(options.task.cpus),
+    HARBOR_MEMORY_MB: String(options.task.memoryMb)
+  }
+}
+
+export const formatDotEnvFile = (vars: Readonly<Record<string, string>>): string =>
+  Object.entries(vars)
+    .map(([key, value]) => {
+      const cleanVal = value.replace(/\r?\n/g, " ")
+      const needsQuotes = /[\s#"'`$]/.test(cleanVal)
+      const encoded = needsQuotes
+        ? `"${cleanVal.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+        : cleanVal
+      return `${key}=${encoded}`
+    })
+    .join("\n") + "\n"
+
+/**
+ * Generates Harbor's base `docker-compose.yaml` overlay merged underneath the task's
+ * `environment/docker-compose.yaml` (`-f <base> -f <taskCompose>`).
+ *
+ * Supplies default `image` / `build` (when the task compose omits them for `main`) and
+ * default `command: ["sh", "-c", "sleep infinity"]` so images without a CMD stay alive
+ * while Dockerfile `ENTRYPOINT` scripts or task-specified `command:` overrides still run.
+ */
+export const buildHarborBaseComposeYaml = (options: {
+  readonly primaryService: string
+  readonly taskSlug: string
+  readonly projectName: string
+  readonly conversationId: string
+  readonly envDir: string
+  readonly hasEnvironmentDockerfile: boolean
+  readonly primaryHasBuildInTaskCompose: boolean
+  readonly primaryHasImageInTaskCompose: boolean
+  readonly usePrebuiltImageOnly?: boolean | undefined
+}): string => {
+  const lines: Array<string> = [
+    "services:",
+    `  ${options.primaryService}:`
+  ]
+  if (!options.primaryHasImageInTaskCompose) {
+    lines.push("    image: ${T_BENCH_TASK_DOCKER_CLIENT_IMAGE_NAME}")
+  }
+  if (
+    !options.primaryHasBuildInTaskCompose &&
+    !options.primaryHasImageInTaskCompose &&
+    options.hasEnvironmentDockerfile &&
+    !options.usePrebuiltImageOnly
+  ) {
+    lines.push("    build:")
+    lines.push(`      context: ${JSON.stringify(options.envDir)}`)
+    lines.push('      dockerfile: "Dockerfile"')
+  }
+  lines.push('    command: ["sh", "-c", "sleep infinity"]')
+  lines.push("    labels:")
+  lines.push('      openagents.tbench: "1"')
+  lines.push(`      openagents.task: ${JSON.stringify(options.taskSlug)}`)
+  lines.push(`      openagents.project: ${JSON.stringify(options.projectName)}`)
+  lines.push(`      openagents.conversation: ${JSON.stringify(options.conversationId || "default")}`)
+  return `${lines.join("\n")}\n`
+}
+
+export interface ComposeInvocationBaseOptions {
+  readonly composeCommand: TBenchComposeCommandSpec
+  readonly projectName: string
+  readonly projectDir?: string | undefined
+  readonly envFilePath?: string | undefined
+  readonly composeFiles: ReadonlyArray<string>
+}
+
+export const buildComposeCommonArgs = (options: ComposeInvocationBaseOptions): Array<string> => {
+  const args: Array<string> = [
+    ...options.composeCommand.prefixArgs,
+    "-p",
+    options.projectName
+  ]
+  if (options.projectDir && options.projectDir.trim().length > 0) {
+    args.push("--project-directory", options.projectDir)
+  }
+  if (options.envFilePath && options.envFilePath.trim().length > 0) {
+    args.push("--env-file", options.envFilePath)
+  }
+  for (const file of options.composeFiles) {
+    if (file && file.trim().length > 0) {
+      args.push("-f", file)
+    }
+  }
+  return args
+}
+
+export const buildComposeUpArgs = (
+  options: ComposeInvocationBaseOptions & {
+    readonly build?: boolean | undefined
+    readonly wait?: boolean | undefined
+    readonly waitTimeoutSec?: number | undefined
+    readonly forceRecreate?: boolean | undefined
+  }
+): Array<string> => {
+  const args = [...buildComposeCommonArgs(options), "up", "-d"]
+  if (options.build !== false) {
+    args.push("--build")
+  }
+  if (options.forceRecreate) {
+    args.push("--force-recreate")
+  }
+  if (options.wait && options.composeCommand.version === "v2") {
+    args.push("--wait")
+    if (options.waitTimeoutSec && options.waitTimeoutSec > 0) {
+      args.push("--wait-timeout", String(Math.round(options.waitTimeoutSec)))
+    }
+  }
+  return args
+}
+
+export const buildComposeDownArgs = (
+  options: ComposeInvocationBaseOptions & {
+    readonly timeoutSec?: number | undefined
+  }
+): Array<string> => [
+  ...buildComposeCommonArgs(options),
+  "down",
+  "-v",
+  "--remove-orphans",
+  "--timeout",
+  String(Math.max(1, Math.round(options.timeoutSec ?? 10)))
+]
+
+export const buildComposePsArgs = (
+  options: ComposeInvocationBaseOptions & {
+    readonly service?: string | undefined
+    readonly quiet?: boolean | undefined
+    readonly formatJson?: boolean | undefined
+  }
+): Array<string> => {
+  const args = [...buildComposeCommonArgs(options), "ps"]
+  if (options.quiet) {
+    args.push("-q")
+  } else if (options.formatJson && options.composeCommand.version === "v2") {
+    args.push("--format", "json")
+  }
+  if (options.service && options.service.trim().length > 0) {
+    args.push(options.service.trim())
+  }
+  return args
+}
+
+export const buildComposeLogsArgs = (
+  options: ComposeInvocationBaseOptions & {
+    readonly service: string
+    readonly tail?: number | undefined
+    readonly since?: string | undefined
+  }
+): Array<string> => {
+  const tail = Math.max(1, Math.min(1_000, Math.round(options.tail ?? 80)))
+  const args = [
+    ...buildComposeCommonArgs(options),
+    "logs",
+    "--no-color",
+    "--tail",
+    String(tail)
+  ]
+  if (options.since && options.since.trim().length > 0) {
+    args.push("--since", options.since.trim())
+  }
+  args.push(options.service.trim())
+  return args
+}
+
+const normalizeComposePsRecord = (rec: Record<string, unknown>): TBenchComposeServiceStatus | null => {
+  const service =
+    typeof rec["Service"] === "string"
+      ? rec["Service"].trim()
+      : typeof rec["service"] === "string"
+        ? rec["service"].trim()
+        : ""
+  if (!service) return null
+  const idRaw = rec["ID"] ?? rec["Id"] ?? rec["id"]
+  const nameRaw = rec["Name"] ?? rec["Names"] ?? rec["name"]
+  const stateRaw = rec["State"] ?? rec["state"] ?? rec["Status"] ?? "unknown"
+  const healthRaw = rec["Health"] ?? rec["health"]
+  const portsRaw = rec["Ports"] ?? rec["Publishers"] ?? rec["ports"]
+  let portsStr: string | undefined
+  if (typeof portsRaw === "string" && portsRaw.trim().length > 0) {
+    portsStr = portsRaw.trim()
+  } else if (Array.isArray(portsRaw) && portsRaw.length > 0) {
+    const formatted = portsRaw
+      .map((p) => {
+        if (typeof p === "string") return p
+        if (typeof p === "object" && p !== null) {
+          const pr = p as Record<string, unknown>
+          const target = pr["TargetPort"] ?? pr["target"]
+          const pub = pr["PublishedPort"] ?? pr["published"]
+          const proto = pr["Protocol"] ?? "tcp"
+          if (pub && Number(pub) > 0 && target) return `${pub}->${target}/${proto}`
+          if (target) return `${target}/${proto}`
+        }
+        return ""
+      })
+      .filter(Boolean)
+    if (formatted.length > 0) portsStr = formatted.join(", ")
+  }
+  const health =
+    typeof healthRaw === "string" && healthRaw.trim().length > 0
+      ? healthRaw.trim().toLowerCase()
+      : undefined
+  return {
+    service,
+    ...(typeof idRaw === "string" && idRaw.trim().length > 0 ? { containerId: idRaw.trim().slice(0, 12) } : {}),
+    ...(typeof nameRaw === "string" && nameRaw.trim().length > 0 ? { name: nameRaw.trim() } : {}),
+    state: String(stateRaw).trim().toLowerCase() || "unknown",
+    ...(health ? { health } : {}),
+    ...(portsStr ? { ports: portsStr } : {})
+  }
+}
+
+/**
+ * Parses `docker compose ps --format json` (both Compose v2.21+ NDJSON and v2.0-v2.20 JSON arrays)
+ * as well as legacy `docker-compose ps` text output.
+ */
+export const parseComposePsOutput = (rawOutput: string): ReadonlyArray<TBenchComposeServiceStatus> => {
+  const trimmed = rawOutput.trim()
+  if (trimmed.length === 0) return []
+
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+          .map(normalizeComposePsRecord)
+          .filter((s): s is TBenchComposeServiceStatus => s !== null)
+      }
+    } catch {
+      // fall through to line-by-line parsing
+    }
+  }
+
+  const out: Array<TBenchComposeServiceStatus> = []
+  for (const line of trimmed.split(/\r?\n/)) {
+    const clean = line.trim()
+    if (!clean) continue
+    if (clean.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(clean) as Record<string, unknown>
+        const normalized = normalizeComposePsRecord(parsed)
+        if (normalized) out.push(normalized)
+      } catch {
+        // ignore malformed json line
+      }
+    }
+  }
+  if (out.length > 0) return out
+
+  // Fallback for compose v1 text table (`Name   Command   State   Ports`)
+  const lines = trimmed.split(/\r?\n/)
+  const sepIdx = lines.findIndex((l) => /^-{3,}/.test(l.trim()))
+  const bodyLines = sepIdx >= 0 ? lines.slice(sepIdx + 1) : lines.slice(1)
+  for (const line of bodyLines) {
+    const cols = line.trim().split(/\s{2,}/)
+    if (cols.length < 3) continue
+    const rawName = cols[0] ?? ""
+    const stateCol = cols[2] ?? "unknown"
+    const portsCol = cols[3]
+    const svcMatch = rawName.match(/_([a-z0-9_.-]+)_\d+$/i) ?? rawName.match(/-([a-z0-9_.-]+)-\d+$/i)
+    const service = svcMatch?.[1] ?? rawName
+    const healthMatch = stateCol.match(/\((healthy|unhealthy|starting)\)/i)
+    out.push({
+      service,
+      name: rawName,
+      state: stateCol.toLowerCase().includes("up") ? "running" : stateCol.toLowerCase(),
+      ...(healthMatch?.[1] ? { health: healthMatch[1].toLowerCase() } : {}),
+      ...(portsCol && portsCol.trim().length > 0 ? { ports: portsCol.trim() } : {})
+    })
+  }
+  return out
+}
+
+export const parseDockerSizeToBytes = (rawSize: string): number => {
+  const m = rawSize.trim().match(/^(\d+(?:\.\d+)?)\s*([KMGT]?i?B|B)\b/i)
+  if (!m) return 0
+  const val = Number(m[1])
+  if (!Number.isFinite(val) || val < 0) return 0
+  const unit = (m[2] ?? "B").toUpperCase()
+  const mult: Record<string, number> = {
+    B: 1,
+    KB: 1_000,
+    KIB: 1_024,
+    MB: 1_000_000,
+    MIB: 1_048_576,
+    GB: 1_000_000_000,
+    GIB: 1_073_741_824,
+    TB: 1_000_000_000_000,
+    TIB: 1_099_511_627_776
+  }
+  return Math.round(val * (mult[unit] ?? 1))
+}
+
+export const DEFAULT_DOCKER_RECLAIMABLE_THRESHOLD_BYTES = 4 * 1_073_741_824 // 4 GiB
+export const DEFAULT_DOCKER_FOOTPRINT_THRESHOLD_BYTES = 14 * 1_073_741_824 // 14 GiB
+
+export interface DockerDiskHeadroomResult {
+  readonly checked: boolean
+  readonly pruned: boolean
+  readonly totalBytes: number
+  readonly reclaimableBytes: number
+  readonly prunedImages: ReadonlyArray<string>
+}
+
+/**
+ * Checks Docker daemon disk footprint via `docker system df --format "{{json .}}"`
+ * before compose builds and automatically prunes stale `oa-tbench/*` images, stopped
+ * tbench containers, and dangling build cache when above threshold.
+ */
+export const ensureDockerDiskHeadroom = async (options: {
+  readonly runtime: Pick<TBenchRuntimeInfo, "dockerBin" | "dockerHost">
+  readonly keepImageTag?: string | undefined
+  readonly reclaimableThresholdBytes?: number | undefined
+  readonly totalThresholdBytes?: number | undefined
+  readonly progress?: TBenchProgressCallbacks | undefined
+  readonly stepId?: string | undefined
+  readonly runCommand?: TBenchCommandRunner | undefined
+}): Promise<DockerDiskHeadroomResult> => {
+  const runner = options.runCommand ?? runStreamingCommand
+  const env = buildDockerEnv(options.runtime.dockerHost)
+  const dfRes = await runner({
+    bin: options.runtime.dockerBin,
+    args: ["system", "df", "--format", "{{json .}}"],
+    env,
+    timeoutMs: 8_000
+  })
+  if (dfRes.exitCode !== 0 || dfRes.timedOut) {
+    return { checked: false, pruned: false, totalBytes: 0, reclaimableBytes: 0, prunedImages: [] }
+  }
+
+  let totalBytes = 0
+  let reclaimableBytes = 0
+  for (const line of dfRes.stdout.split(/\r?\n/)) {
+    const clean = line.trim()
+    if (!clean.startsWith("{")) continue
+    try {
+      const rec = JSON.parse(clean) as Record<string, unknown>
+      const type = typeof rec["Type"] === "string" ? rec["Type"].toLowerCase() : ""
+      if (type === "images" || type === "build cache") {
+        totalBytes += parseDockerSizeToBytes(String(rec["Size"] ?? "0B"))
+        reclaimableBytes += parseDockerSizeToBytes(String(rec["Reclaimable"] ?? "0B"))
+      }
+    } catch {
+      // ignore unparseable df line
+    }
+  }
+
+  const reclaimThreshold = options.reclaimableThresholdBytes ?? DEFAULT_DOCKER_RECLAIMABLE_THRESHOLD_BYTES
+  const totalThreshold = options.totalThresholdBytes ?? DEFAULT_DOCKER_FOOTPRINT_THRESHOLD_BYTES
+  if (reclaimableBytes < reclaimThreshold && totalBytes < totalThreshold) {
+    return { checked: true, pruned: false, totalBytes, reclaimableBytes, prunedImages: [] }
+  }
+
+  options.progress?.onStatus?.(
+    "Pruning stale Terminal-Bench Docker cache…",
+    `${(reclaimableBytes / 1_073_741_824).toFixed(1)} GB reclaimable`
+  )
+  if (options.stepId) {
+    options.progress?.onStepOutput?.(
+      options.stepId,
+      `[disk-hygiene] Docker footprint ${(totalBytes / 1_073_741_824).toFixed(1)} GB (${(reclaimableBytes / 1_073_741_824).toFixed(1)} GB reclaimable) — pruning dangling build cache & stale oa-tbench/* images…`
+    )
+  }
+
+  await runner({
+    bin: options.runtime.dockerBin,
+    args: ["container", "prune", "-f", "--filter", "label=openagents.tbench=1"],
+    env,
+    timeoutMs: 15_000
+  })
+
+  const imgListRes = await runner({
+    bin: options.runtime.dockerBin,
+    args: ["images", "--format", "{{.Repository}}:{{.Tag}}"],
+    env,
+    timeoutMs: 8_000
+  })
+  const prunedImages: Array<string> = []
+  if (imgListRes.exitCode === 0) {
+    const staleTags = imgListRes.stdout
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(
+        (tag) =>
+          tag.length > 0 &&
+          !tag.endsWith(":<none>") &&
+          tag !== options.keepImageTag &&
+          (tag.startsWith("oa-tbench-snap/") ||
+            tag.startsWith("oa-tbench-verifier/") ||
+            tag.startsWith("oa-tbench/"))
+      )
+    if (staleTags.length > 0) {
+      const rmiRes = await runner({
+        bin: options.runtime.dockerBin,
+        args: ["rmi", "-f", ...staleTags],
+        env,
+        timeoutMs: 25_000
+      })
+      if (rmiRes.exitCode === 0) {
+        prunedImages.push(...staleTags)
+      }
+    }
+  }
+
+  await runner({
+    bin: options.runtime.dockerBin,
+    args: ["builder", "prune", "-f"],
+    env,
+    timeoutMs: 30_000
+  })
+
+  return {
+    checked: true,
+    pruned: true,
+    totalBytes,
+    reclaimableBytes,
+    prunedImages
+  }
+}
+
+export const inspectComposeServices = async (options: {
+  readonly runtime: Pick<TBenchRuntimeInfo, "dockerBin" | "dockerHost" | "composeCommand">
+  readonly projectName: string
+  readonly composeFiles: ReadonlyArray<string>
+  readonly projectDir?: string | undefined
+  readonly envFilePath?: string | undefined
+  readonly runCommand?: TBenchCommandRunner | undefined
+}): Promise<ReadonlyArray<TBenchComposeServiceStatus>> => {
+  const runner = options.runCommand ?? runStreamingCommand
+  const composeCommand =
+    options.runtime.composeCommand ??
+    (await detectDockerComposeCommand({
+      dockerBin: options.runtime.dockerBin,
+      dockerHost: options.runtime.dockerHost,
+      runCommand: runner
+    }))
+  if (!composeCommand) return []
+  const args = buildComposePsArgs({
+    composeCommand,
+    projectName: options.projectName,
+    projectDir: options.projectDir,
+    envFilePath: options.envFilePath,
+    composeFiles: options.composeFiles,
+    formatJson: true
+  })
+  const res = await runner({
+    bin: composeCommand.bin,
+    args,
+    env: buildDockerEnv(options.runtime.dockerHost),
+    timeoutMs: 10_000
+  })
+  if (res.exitCode !== 0 || res.timedOut) return []
+  return parseComposePsOutput(res.stdout)
+}
+
+export const COMPOSE_LOGS_MAX_CHARS = 12_288
+
+export const readComposeServiceLogs = async (options: {
+  readonly runtime: Pick<TBenchRuntimeInfo, "dockerBin" | "dockerHost" | "composeCommand">
+  readonly projectName: string
+  readonly composeFiles: ReadonlyArray<string>
+  readonly projectDir?: string | undefined
+  readonly envFilePath?: string | undefined
+  readonly service: string
+  readonly tail?: number | undefined
+  readonly since?: string | undefined
+  readonly maxChars?: number | undefined
+  readonly runCommand?: TBenchCommandRunner | undefined
+}): Promise<{ readonly ok: boolean; readonly exitCode: number; readonly output: string; readonly truncated: boolean }> => {
+  const runner = options.runCommand ?? runStreamingCommand
+  const composeCommand =
+    options.runtime.composeCommand ??
+    (await detectDockerComposeCommand({
+      dockerBin: options.runtime.dockerBin,
+      dockerHost: options.runtime.dockerHost,
+      runCommand: runner
+    }))
+  if (!composeCommand) {
+    return {
+      ok: false,
+      exitCode: 127,
+      output: "Docker Compose CLI (`docker compose` or `docker-compose`) is not installed.",
+      truncated: false
+    }
+  }
+  const args = buildComposeLogsArgs({
+    composeCommand,
+    projectName: options.projectName,
+    projectDir: options.projectDir,
+    envFilePath: options.envFilePath,
+    composeFiles: options.composeFiles,
+    service: options.service,
+    tail: options.tail,
+    since: options.since
+  })
+  const res = await runner({
+    bin: composeCommand.bin,
+    args,
+    env: buildDockerEnv(options.runtime.dockerHost),
+    timeoutMs: 10_000
+  })
+  const maxChars = options.maxChars ?? COMPOSE_LOGS_MAX_CHARS
+  const raw = res.combined.trimEnd()
+  const truncated = raw.length > maxChars
+  const output = truncated
+    ? `[truncated to last ${maxChars} chars]\n${raw.slice(raw.length - maxChars)}`
+    : raw
+  return {
+    ok: !res.timedOut && res.exitCode === 0,
+    exitCode: res.exitCode,
+    output,
+    truncated
+  }
+}
 
 const resolveColimaBinary = (env?: NodeJS.ProcessEnv): string | null =>
   resolveExecutableOnSystem("colima", getAgentProcessEnv(env))
@@ -708,14 +1328,47 @@ export const ensureTBenchTaskImage = async (options: {
   readonly rebuild?: boolean | undefined
   readonly pullImage?: boolean | undefined
   readonly progress?: TBenchProgressCallbacks | undefined
+  readonly runCommand?: TBenchCommandRunner | undefined
 }): Promise<{ readonly imageTag: string; readonly source: "cached" | "pulled" | "built" }> => {
   const { task, runtime, progress } = options
+  const runner = options.runCommand ?? runStreamingCommand
   const stepId = "tbench-image"
   const envDir = path.join(task.taskDir, "environment")
-  const localHash = task.hasEnvironmentDockerfile
-    ? await runWithNodeFs(computeDirectoryHash12Effect(envDir))
-    : "prebuilt"
+  const localHash =
+    task.hasEnvironmentDockerfile || Boolean(task.composeFilePath)
+      ? await runWithNodeFs(computeDirectoryHash12Effect(envDir))
+      : "prebuilt"
   const builtTag = `oa-tbench/${task.slug}:${localHash}`
+
+  // Multi-container docker-compose tasks build all services together via `docker compose up -d --build`
+  // during container boot so custom service Dockerfiles (e.g. `Dockerfile.agent`, sidecars) and `.env`
+  // substitutions are honored in one pass.
+  if (task.composeFilePath) {
+    const svcCount = task.composeServices?.length ?? 1
+    const targetTag = task.dockerImage ?? builtTag
+    const label = `[tbench 3/5] Prepare docker-compose stack (${svcCount} service${svcCount === 1 ? "" : "s"})`
+    progress?.onStatus?.(`Preparing docker-compose stack (${task.slug})…`, `${svcCount} services`)
+    progress?.onStepStart?.(stepId, label)
+    const cachedRes = await runner({
+      bin: runtime.dockerBin,
+      args: ["image", "inspect", "--format", "{{.Id}} ({{.Architecture}})", targetTag],
+      env: buildDockerEnv(runtime.dockerHost),
+      timeoutMs: 8_000
+    })
+    const isCached = !options.rebuild && cachedRes.exitCode === 0 && cachedRes.stdout.trim().length > 0
+    progress?.onStepFinish?.(stepId, {
+      commandLabel: label,
+      exitCode: 0,
+      output: [
+        `Compose manifest: ${path.basename(task.composeFilePath)}`,
+        `Primary service: ${task.primaryService ?? "main"}`,
+        `Services (${svcCount}): ${(task.composeServices ?? [task.primaryService ?? "main"]).join(", ")}`,
+        `Main image tag: ${targetTag} (${isCached ? "cached" : "will build via docker compose"})`
+      ].join("\n")
+    })
+    return { imageTag: targetTag, source: isCached ? "cached" : "built" }
+  }
+
   const arPrefix = process.env["OA_TBENCH_AR_PREFIX"]?.trim().replace(/\/+$/, "") || ""
   const arEnvTag = arPrefix.length > 0 ? `${arPrefix}/env-${task.slug}:v4.1.0` : null
 
@@ -881,18 +1534,128 @@ const sanitizeDockerToken = (raw: string): string =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 28) || "default"
 
+const teardownComposeProject = async (options: {
+  readonly runtime: Pick<TBenchRuntimeInfo, "dockerBin" | "dockerHost" | "composeCommand">
+  readonly composeProjectName: string
+  readonly composeFilePath?: string | undefined
+  readonly composeBaseFilePath?: string | undefined
+  readonly composeEnvFilePath?: string | undefined
+  readonly timeoutSec?: number | undefined
+  readonly runCommand?: TBenchCommandRunner | undefined
+}): Promise<void> => {
+  const runner = options.runCommand ?? runStreamingCommand
+  const env = buildDockerEnv(options.runtime.dockerHost)
+  const composeCommand =
+    options.runtime.composeCommand ??
+    (await detectDockerComposeCommand({
+      dockerBin: options.runtime.dockerBin,
+      dockerHost: options.runtime.dockerHost,
+      runCommand: runner
+    }))
+  const composeFiles = [options.composeBaseFilePath, options.composeFilePath].filter(
+    (f): f is string => Boolean(f && f.trim().length > 0 && fs.existsSync(f))
+  )
+  const projectDir = options.composeFilePath ? path.dirname(options.composeFilePath) : undefined
+  let downSucceeded = false
+
+  if (composeCommand) {
+    const downArgs = buildComposeDownArgs({
+      composeCommand,
+      projectName: options.composeProjectName,
+      projectDir,
+      envFilePath:
+        options.composeEnvFilePath && fs.existsSync(options.composeEnvFilePath)
+          ? options.composeEnvFilePath
+          : undefined,
+      composeFiles,
+      timeoutSec: options.timeoutSec ?? 10
+    })
+    const downRes = await runner({
+      bin: composeCommand.bin,
+      args: downArgs,
+      env,
+      timeoutMs: 30_000
+    }).catch((err) => {
+      recordNonFatalError("tbenchRuntime.composeDown", err, options.composeProjectName)
+      return { exitCode: 1, timedOut: false, stdout: "", stderr: String(err), combined: String(err) }
+    })
+    downSucceeded = downRes.exitCode === 0 && !downRes.timedOut
+  }
+
+  // Belt-and-suspenders cleanup if `docker compose down` failed or CLI was unavailable:
+  // force-remove any containers labeled with this compose project and prune the default network.
+  if (!downSucceeded) {
+    const psRes = await runner({
+      bin: options.runtime.dockerBin,
+      args: [
+        "ps",
+        "-aq",
+        "--filter",
+        `label=com.docker.compose.project=${options.composeProjectName}`
+      ],
+      env,
+      timeoutMs: 8_000
+    }).catch(() => ({ exitCode: 1, timedOut: false, stdout: "", stderr: "", combined: "" }))
+    const leftoverIds = psRes.stdout
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (leftoverIds.length > 0) {
+      await runner({
+        bin: options.runtime.dockerBin,
+        args: ["rm", "-f", "-v", ...leftoverIds],
+        env,
+        timeoutMs: 15_000
+      }).catch((err) => {
+        recordNonFatalError("tbenchRuntime.composeFallbackRm", err, options.composeProjectName)
+      })
+    }
+    await runner({
+      bin: options.runtime.dockerBin,
+      args: ["network", "rm", `${options.composeProjectName}_default`],
+      env,
+      timeoutMs: 8_000
+    }).catch(() => undefined)
+  }
+}
+
 export const stopTBenchContainerSession = async (
-  session: Pick<TBenchActiveContainerSession, "containerName" | "runtime" | "trialDir">,
-  options?: { readonly cleanupTrialDir?: boolean | undefined }
+  session: Pick<
+    TBenchActiveContainerSession,
+    | "containerName"
+    | "runtime"
+    | "trialDir"
+    | "composeProjectName"
+    | "composeFilePath"
+    | "composeBaseFilePath"
+    | "composeEnvFilePath"
+  >,
+  options?: {
+    readonly cleanupTrialDir?: boolean | undefined
+    readonly runCommand?: TBenchCommandRunner | undefined
+  }
 ): Promise<void> => {
-  await runStreamingCommand({
-    bin: session.runtime.dockerBin,
-    args: ["rm", "-f", session.containerName],
-    env: buildDockerEnv(session.runtime.dockerHost),
-    timeoutMs: 12_000
-  }).catch((err) => {
-    recordNonFatalError("tbenchRuntime.stopContainerSession", err, session.containerName)
-  })
+  const runner = options?.runCommand ?? runStreamingCommand
+  if (session.composeProjectName && session.composeProjectName.trim().length > 0) {
+    await teardownComposeProject({
+      runtime: session.runtime,
+      composeProjectName: session.composeProjectName,
+      composeFilePath: session.composeFilePath,
+      composeBaseFilePath: session.composeBaseFilePath,
+      composeEnvFilePath: session.composeEnvFilePath,
+      timeoutSec: 10,
+      runCommand: runner
+    })
+  } else {
+    await runner({
+      bin: session.runtime.dockerBin,
+      args: ["rm", "-f", session.containerName],
+      env: buildDockerEnv(session.runtime.dockerHost),
+      timeoutMs: 12_000
+    }).catch((err) => {
+      recordNonFatalError("tbenchRuntime.stopContainerSession", err, session.containerName)
+    })
+  }
   if (options?.cleanupTrialDir !== false && session.trialDir && session.trialDir.trim().length > 0) {
     const resolvedTrialDir = path.resolve(session.trialDir)
     if (resolvedTrialDir.includes(`${path.sep}trials${path.sep}`)) {
@@ -919,8 +1682,13 @@ export const startTBenchTaskContainer = async (options: {
   readonly imageSource: "cached" | "pulled" | "built"
   readonly trialsRootDir?: string | undefined
   readonly progress?: TBenchProgressCallbacks | undefined
+  readonly rebuild?: boolean | undefined
+  readonly healthWaitTimeoutSec?: number | undefined
+  readonly healthPollIntervalMs?: number | undefined
+  readonly runCommand?: TBenchCommandRunner | undefined
 }): Promise<TBenchActiveContainerSession> => {
   const { task, runtime, imageTag, imageSource, progress } = options
+  const runner = options.runCommand ?? runStreamingCommand
   const stepId = "tbench-boot"
   const trialId = `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`
   const convShort = sanitizeDockerToken(options.conversationId.slice(0, 12) || "ui")
@@ -941,19 +1709,6 @@ export const startTBenchTaskContainer = async (options: {
     })
   )
 
-  progress?.onStatus?.(`Starting container ${containerName}…`, `${task.cpus} CPU · ${task.memoryMb} MB RAM`)
-  progress?.onStepStart?.(stepId, `[tbench 4/5] Start isolated container ${containerName}`)
-
-  // Inspect image WORKDIR so `/app` (or task-specific WORKDIR) is preserved accurately.
-  const inspectWd = await runStreamingCommand({
-    bin: runtime.dockerBin,
-    args: ["image", "inspect", "--format", "{{.Config.WorkingDir}}", imageTag],
-    env: buildDockerEnv(runtime.dockerHost),
-    timeoutMs: 6_000
-  })
-  const rawWorkdir = inspectWd.exitCode === 0 ? inspectWd.stdout.trim() : ""
-  const containerWorkdir = rawWorkdir.length > 0 ? rawWorkdir : "/app"
-
   if (task.gpus > 0 && runtime.hasNvidiaGpu !== true) {
     const gpuErr = new TBenchGpuRequiredError(task)
     progress?.onStepFinish?.(stepId, {
@@ -963,6 +1718,329 @@ export const startTBenchTaskContainer = async (options: {
     })
     throw gpuErr
   }
+
+  // Multi-container docker-compose.yaml orchestration path
+  if (task.composeFilePath) {
+    const composeProjectName = `oa-tb-${slugShort}-${trialId.slice(-6)}`
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+    const primaryService = task.primaryService ?? "main"
+    const envDir = path.dirname(task.composeFilePath)
+    const logsDir = path.join(trialDir, "logs")
+    const agentLogsDir = path.join(logsDir, "agent")
+    const verifierLogsDir = path.join(logsDir, "verifier")
+    await runWithNodeFs(
+      Effect.gen(function*() {
+        const fileSys = yield* FileSystem.FileSystem
+        yield* fileSys.makeDirectory(agentLogsDir, { recursive: true })
+        yield* fileSys.makeDirectory(verifierLogsDir, { recursive: true })
+      })
+    )
+
+    const composeCommand =
+      runtime.composeCommand ??
+      (await detectDockerComposeCommand({
+        dockerBin: runtime.dockerBin,
+        dockerHost: runtime.dockerHost,
+        runCommand: runner
+      }))
+    if (!composeCommand) {
+      const errMsg =
+        "Docker Compose (`docker compose` v2 plugin or `docker-compose` v1) is required to run multi-container Terminal-Bench tasks, but neither was found on PATH."
+      progress?.onStepFinish?.(stepId, {
+        commandLabel: `[tbench 4/5] Start compose stack ${composeProjectName}`,
+        exitCode: 1,
+        output: errMsg
+      })
+      throw new Error(errMsg)
+    }
+
+    const runtimeWithCompose: TBenchRuntimeInfo = {
+      ...runtime,
+      composeCommand
+    }
+
+    const composeEnvVars = buildTBenchComposeEnvVars({
+      task,
+      projectName: composeProjectName,
+      imageTag,
+      containerName,
+      trialDir,
+      taskLogsPath: logsDir,
+      agentLogsPath: agentLogsDir,
+      verifierLogsPath: verifierLogsDir
+    })
+    const composeEnvFilePath = path.join(trialDir, ".env")
+    await fsp.writeFile(composeEnvFilePath, formatDotEnvFile(composeEnvVars), "utf8")
+
+    const taskComposeRaw = await fsp.readFile(task.composeFilePath, "utf8").catch(() => "")
+    const parsedCompose = parseDockerComposeServices(taskComposeRaw)
+    const primaryMeta = parsedCompose.serviceMeta[primaryService]
+    const composeBaseFilePath = path.join(trialDir, "docker-compose.base.yaml")
+    const baseYaml = buildHarborBaseComposeYaml({
+      primaryService,
+      taskSlug: task.slug,
+      projectName: composeProjectName,
+      conversationId: options.conversationId,
+      envDir,
+      hasEnvironmentDockerfile: task.hasEnvironmentDockerfile,
+      primaryHasBuildInTaskCompose: primaryMeta?.hasBuild === true,
+      primaryHasImageInTaskCompose: primaryMeta?.hasImage === true,
+      usePrebuiltImageOnly: Boolean(task.dockerImage && !options.rebuild)
+    })
+    await fsp.writeFile(composeBaseFilePath, baseYaml, "utf8")
+
+    const composeFiles = [composeBaseFilePath, task.composeFilePath]
+    const waitTimeoutSec = Math.max(15, Math.min(300, Math.round(options.healthWaitTimeoutSec ?? 90)))
+    const dockerEnv = buildDockerEnv(runtime.dockerHost)
+    const stepLabel = `[tbench 4/5] docker compose -p ${composeProjectName} up -d --build`
+    progress?.onStatus?.(
+      `Booting compose stack ${composeProjectName}…`,
+      `${(task.composeServices ?? [primaryService]).length} services`
+    )
+    progress?.onStepStart?.(stepId, stepLabel)
+
+    await ensureDockerDiskHeadroom({
+      runtime: runtimeWithCompose,
+      keepImageTag: imageTag,
+      progress,
+      stepId,
+      runCommand: runner
+    }).catch((err) => {
+      recordNonFatalError("tbenchRuntime.composeDiskHeadroom", err, composeProjectName)
+    })
+
+    const runComposeUp = (useWaitFlag: boolean) =>
+      runner({
+        bin: composeCommand.bin,
+        args: buildComposeUpArgs({
+          composeCommand,
+          projectName: composeProjectName,
+          projectDir: envDir,
+          envFilePath: composeEnvFilePath,
+          composeFiles,
+          build: true,
+          wait: useWaitFlag,
+          waitTimeoutSec,
+          forceRecreate: options.rebuild
+        }),
+        env: dockerEnv,
+        timeoutMs: Math.max(180, task.buildTimeoutSec + waitTimeoutSec) * 1000,
+        onLine: (line) => {
+          progress?.onStepOutput?.(stepId, line)
+          progress?.onStatus?.(`Booting ${task.slug} stack…`, line.slice(0, 110))
+        }
+      })
+
+    try {
+      let upRes = await runComposeUp(composeCommand.version === "v2")
+      if (upRes.exitCode !== 0 && /unknown flag.*--wait/i.test(upRes.combined)) {
+        upRes = await runComposeUp(false)
+      }
+      if (upRes.exitCode !== 0 && isDockerDiskExhaustionError(upRes.combined)) {
+        await reclaimDockerBuildDiskSpace(runtime.dockerBin, dockerEnv, progress, stepId, task.slug)
+        upRes = await runComposeUp(composeCommand.version === "v2")
+      }
+      if (upRes.exitCode !== 0) {
+        progress?.onStepFinish?.(stepId, {
+          commandLabel: stepLabel,
+          exitCode: upRes.exitCode || 1,
+          timedOut: upRes.timedOut,
+          output: upRes.combined.trim().slice(-2500)
+        })
+        throw new Error(
+          `docker compose up failed for ${task.slug} (exit ${upRes.exitCode}):\n${upRes.combined.trim().slice(-900)}`
+        )
+      }
+
+      // Resolve primary service container ID via `docker compose -p <project> ps -q <primaryService>`
+      const psPrimaryRes = await runner({
+        bin: composeCommand.bin,
+        args: buildComposePsArgs({
+          composeCommand,
+          projectName: composeProjectName,
+          projectDir: envDir,
+          envFilePath: composeEnvFilePath,
+          composeFiles,
+          service: primaryService,
+          quiet: true
+        }),
+        env: dockerEnv,
+        timeoutMs: 10_000
+      })
+      const rawContainerId = psPrimaryRes.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .find((s) => s.length > 0)
+      if (psPrimaryRes.exitCode !== 0 || !rawContainerId) {
+        throw new Error(
+          `Failed to resolve container ID for primary compose service "${primaryService}" in project ${composeProjectName}: ${psPrimaryRes.combined.trim()}`
+        )
+      }
+      const resolvedContainerId = rawContainerId.slice(0, 12)
+
+      // Inspect exact container name and WORKDIR
+      const inspectPrimary = await runner({
+        bin: runtime.dockerBin,
+        args: ["inspect", "--format", "{{.Name}}|{{.Config.WorkingDir}}", rawContainerId],
+        env: dockerEnv,
+        timeoutMs: 8_000
+      })
+      const inspectParts =
+        inspectPrimary.exitCode === 0 ? inspectPrimary.stdout.trim().split("|") : []
+      const inspectedName = (inspectParts[0] ?? "").trim().replace(/^\/+/, "")
+      const inspectedWorkdir = (inspectParts[1] ?? "").trim()
+      const resolvedContainerName = inspectedName.length > 0 ? inspectedName : rawContainerId
+      const containerWorkdir = inspectedWorkdir.length > 0 ? inspectedWorkdir : "/app"
+
+      // Verify declared compose service healthchecks up to bounded waitTimeoutSec (0ms delay if already healthy).
+      const healthDeadlineMs = Date.now() + waitTimeoutSec * 1000
+      const pollIntervalMs = Math.max(50, options.healthPollIntervalMs ?? 1_500)
+      let latestServices: ReadonlyArray<TBenchComposeServiceStatus> = []
+      while (true) {
+        latestServices = await inspectComposeServices({
+          runtime: runtimeWithCompose,
+          projectName: composeProjectName,
+          projectDir: envDir,
+          envFilePath: composeEnvFilePath,
+          composeFiles,
+          runCommand: runner
+        })
+        const unhealthy = latestServices.find((s) => s.health === "unhealthy")
+        if (unhealthy) {
+          const logTail = await readComposeServiceLogs({
+            runtime: runtimeWithCompose,
+            projectName: composeProjectName,
+            projectDir: envDir,
+            envFilePath: composeEnvFilePath,
+            composeFiles,
+            service: unhealthy.service,
+            tail: 40,
+            maxChars: 2_000,
+            runCommand: runner
+          })
+          throw new Error(
+            `Compose service "${unhealthy.service}" reported unhealthy during boot:\n${logTail.output}`
+          )
+        }
+        const stillStarting = latestServices.filter((s) => s.health === "starting")
+        if (stillStarting.length === 0) break
+        if (Date.now() >= healthDeadlineMs) {
+          throw new Error(
+            `Timed out after ${waitTimeoutSec}s waiting for compose services to become healthy: ${stillStarting.map((s) => s.service).join(", ")}`
+          )
+        }
+        await Effect.runPromise(Effect.sleep(Duration.millis(pollIntervalMs)))
+      }
+
+      const probeRes = await runner({
+        bin: runtime.dockerBin,
+        args: [
+          "exec",
+          resolvedContainerName,
+          "/bin/sh",
+          "-c",
+          `mkdir -p "${containerWorkdir}" && rm -rf /tests /solution && cd "${containerWorkdir}" && ls -la`
+        ],
+        env: dockerEnv,
+        timeoutMs: 10_000
+      })
+
+      await runner({
+        bin: runtime.dockerBin,
+        args: ["cp", `${resolvedContainerName}:${containerWorkdir}/.`, hostMirrorDir],
+        env: dockerEnv,
+        timeoutMs: 15_000
+      }).catch((err) => {
+        recordNonFatalError("tbenchRuntime.copyInitialWorkspace", err, resolvedContainerName)
+      })
+
+      const initialFiles = await runWithNodeFs(
+        Effect.gen(function*() {
+          const fileSys = yield* FileSystem.FileSystem
+          const names = yield* fileSys.readDirectory(hostMirrorDir)
+          return names.filter((n) => n !== "." && n !== "..").sort()
+        }).pipe(
+          Effect.catch((err) => {
+            recordNonFatalError("tbenchRuntime.readHostMirrorDir", err, hostMirrorDir)
+            return Effect.succeed([] as Array<string>)
+          })
+        )
+      )
+
+      const serviceNames =
+        task.composeServices && task.composeServices.length > 0
+          ? task.composeServices
+          : parsedCompose.services.length > 0
+            ? parsedCompose.services
+            : [primaryService]
+
+      const bootSummary = [
+        `Compose Project: ${composeProjectName} (${composeCommand.version})`,
+        `Primary Container: ${resolvedContainerName} (${resolvedContainerId}, service: ${primaryService})`,
+        `Services (${serviceNames.length}): ${latestServices.length > 0 ? latestServices.map((s) => `${s.service}[${s.health ?? s.state}]`).join(", ") : serviceNames.join(", ")}`,
+        `Workdir: ${containerWorkdir}`,
+        `Agent Tools: shell, read, write, edit, glob, grep -> ${resolvedContainerName} · container_logs -> host compose`,
+        probeRes.stdout.trim().length > 0 ? `\nInitial ${containerWorkdir} listing:\n${probeRes.stdout.trim()}` : ""
+      ]
+        .filter(Boolean)
+        .join("\n")
+
+      progress?.onStepFinish?.(stepId, {
+        commandLabel: stepLabel,
+        exitCode: 0,
+        output: bootSummary
+      })
+
+      return {
+        trialId,
+        conversationId: options.conversationId,
+        task,
+        runtime: runtimeWithCompose,
+        imageTag,
+        imageSource,
+        containerName: resolvedContainerName,
+        containerId: resolvedContainerId,
+        containerWorkdir,
+        trialDir,
+        hostMirrorDir,
+        launcherDir,
+        initialFiles,
+        startedAtMs: Date.now(),
+        composeProjectName,
+        composeFilePath: task.composeFilePath,
+        composeBaseFilePath,
+        composeEnvFilePath,
+        composeServices: serviceNames,
+        primaryService,
+        lastVerification: null
+      }
+    } catch (err) {
+      await teardownComposeProject({
+        runtime: runtimeWithCompose,
+        composeProjectName,
+        composeFilePath: task.composeFilePath,
+        composeBaseFilePath,
+        composeEnvFilePath,
+        timeoutSec: 10,
+        runCommand: runner
+      })
+      throw err
+    }
+  }
+
+  progress?.onStatus?.(`Starting container ${containerName}…`, `${task.cpus} CPU · ${task.memoryMb} MB RAM`)
+  progress?.onStepStart?.(stepId, `[tbench 4/5] Start isolated container ${containerName}`)
+
+  // Inspect image WORKDIR so `/app` (or task-specific WORKDIR) is preserved accurately.
+  const inspectWd = await runner({
+    bin: runtime.dockerBin,
+    args: ["image", "inspect", "--format", "{{.Config.WorkingDir}}", imageTag],
+    env: buildDockerEnv(runtime.dockerHost),
+    timeoutMs: 6_000
+  })
+  const rawWorkdir = inspectWd.exitCode === 0 ? inspectWd.stdout.trim() : ""
+  const containerWorkdir = rawWorkdir.length > 0 ? rawWorkdir : "/app"
 
   const runArgs = [
     "run",
@@ -987,7 +2065,7 @@ export const startTBenchTaskContainer = async (options: {
     "infinity"
   ]
 
-  const runRes = await runStreamingCommand({
+  const runRes = await runner({
     bin: runtime.dockerBin,
     args: runArgs,
     env: buildDockerEnv(runtime.dockerHost),
@@ -1006,7 +2084,7 @@ export const startTBenchTaskContainer = async (options: {
 
   // Ensure workdir exists inside container, remove any stray `/tests` or `/solution` if an upstream image bundled them,
   // and list initial files in `containerWorkdir`.
-  const probeRes = await runStreamingCommand({
+  const probeRes = await runner({
     bin: runtime.dockerBin,
     args: [
       "exec",
@@ -1020,7 +2098,7 @@ export const startTBenchTaskContainer = async (options: {
   })
 
   // Copy initial `containerWorkdir` snapshot to `hostMirrorDir` so Agent Q's Step-0 workspace index sees initial `/app` files.
-  await runStreamingCommand({
+  await runner({
     bin: runtime.dockerBin,
     args: ["cp", `${containerName}:${containerWorkdir}/.`, hostMirrorDir],
     env: buildDockerEnv(runtime.dockerHost),
@@ -1185,11 +2263,92 @@ export const resolveSeparateVerifierArtifactCopySpec = (
   }
 }
 
+const resolveComposeServiceContainerId = async (options: {
+  readonly session: TBenchActiveContainerSession
+  readonly service: string
+  readonly env: NodeJS.ProcessEnv
+  readonly runCommand: TBenchCommandRunner
+}): Promise<string | null> => {
+  const { session, service, env, runCommand } = options
+  if (!session.composeProjectName) return null
+  if (service === (session.primaryService ?? "main")) {
+    return session.containerName
+  }
+  const composeCommand =
+    session.runtime.composeCommand ??
+    (await detectDockerComposeCommand({
+      dockerBin: session.runtime.dockerBin,
+      dockerHost: session.runtime.dockerHost,
+      runCommand
+    }))
+  if (!composeCommand) return null
+  const composeFiles = [session.composeBaseFilePath, session.composeFilePath].filter(
+    (f): f is string => Boolean(f && f.trim().length > 0)
+  )
+  const psRes = await runCommand({
+    bin: composeCommand.bin,
+    args: buildComposePsArgs({
+      composeCommand,
+      projectName: session.composeProjectName,
+      projectDir: session.composeFilePath ? path.dirname(session.composeFilePath) : undefined,
+      envFilePath: session.composeEnvFilePath,
+      composeFiles,
+      service,
+      quiet: true
+    }),
+    env,
+    timeoutMs: 10_000
+  })
+  if (psRes.exitCode !== 0) return null
+  const id = psRes.stdout
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .find((s) => s.length > 0)
+  return id ?? null
+}
+
+const resolveComposeVerifierNetwork = async (options: {
+  readonly session: TBenchActiveContainerSession
+  readonly env: NodeJS.ProcessEnv
+  readonly runCommand: TBenchCommandRunner
+}): Promise<string | null> => {
+  const { session, env, runCommand } = options
+  if (!session.composeProjectName) return null
+  const inspectRes = await runCommand({
+    bin: session.runtime.dockerBin,
+    args: [
+      "inspect",
+      "--format",
+      "{{.HostConfig.NetworkMode}}|{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}",
+      session.containerName
+    ],
+    env,
+    timeoutMs: 8_000
+  })
+  if (inspectRes.exitCode === 0) {
+    const [rawMode = "", rawNets = ""] = inspectRes.stdout.trim().split("|")
+    const mode = rawMode.trim()
+    if (mode.startsWith("container:")) {
+      return mode
+    }
+    const firstNet = rawNets
+      .trim()
+      .split(/\s+/)
+      .find((n) => n.length > 0 && n !== "none")
+    if (firstNet) {
+      return firstNet
+    }
+  }
+  return `${session.composeProjectName}_default`
+}
+
 export const verifyTBenchContainerSession = async (
   session: TBenchActiveContainerSession,
-  progress?: TBenchProgressCallbacks
+  progress?: TBenchProgressCallbacks,
+  options?: { readonly runCommand?: TBenchCommandRunner | undefined }
 ): Promise<TBenchVerificationResult> => {
   const { task, runtime } = session
+  const runner = options?.runCommand ?? runStreamingCommand
   const stepId = `tbench-verify-${Date.now()}`
   const startedMs = Date.now()
   const verifyTag = `${session.containerName}-verify-${crypto.randomBytes(2).toString("hex")}`
@@ -1217,8 +2376,38 @@ export const verifyTBenchContainerSession = async (
   try {
     let verifierImage = ""
     let verifierWorkdir = session.containerWorkdir
+    const composeNetwork = session.composeProjectName
+      ? await resolveComposeVerifierNetwork({ session, env, runCommand: runner })
+      : null
+    const verifierEnvArgs: Array<string> = []
+    if (task.verifierEnv) {
+      for (const [k, v] of Object.entries(task.verifierEnv)) {
+        verifierEnvArgs.push("-e", `${k}=${v}`)
+      }
+    }
 
     if (task.verifierEnvironmentMode === "separate" && task.hasSeparateVerifierDockerfile) {
+      // Run any declared `[[verifier.collect]]` hooks inside their target compose service containers
+      // before staging artifacts (e.g. snapshotting Kafka logs in `payments-pipeline-fix`).
+      if (session.composeProjectName && task.verifierCollect && task.verifierCollect.length > 0) {
+        for (const collect of task.verifierCollect) {
+          const targetContainer = await resolveComposeServiceContainerId({
+            session,
+            service: collect.service,
+            env,
+            runCommand: runner
+          })
+          if (!targetContainer) continue
+          const collectTimeoutMs = Math.min(Math.max(10, collect.timeoutSec ?? 120), 300) * 1000
+          await runner({
+            bin: runtime.dockerBin,
+            args: ["exec", targetContainer, "/bin/sh", "-c", collect.command],
+            env,
+            timeoutMs: collectTimeoutMs
+          })
+        }
+      }
+
       const arPrefix = process.env["OA_TBENCH_AR_PREFIX"]?.trim().replace(/\/+$/, "") || ""
       const arVerTag = arPrefix.length > 0 ? `${arPrefix}/verifier-${task.slug}:v4.1.0` : null
       let resolvedVerImage = ""
@@ -1228,7 +2417,7 @@ export const verifyTBenchContainerSession = async (
         if (cachedArVer) {
           resolvedVerImage = arVerTag
         } else {
-          const pullArVer = await runStreamingCommand({
+          const pullArVer = await runner({
             bin: runtime.dockerBin,
             args: ["pull", arVerTag],
             env,
@@ -1243,11 +2432,16 @@ export const verifyTBenchContainerSession = async (
       if (!resolvedVerImage) {
         const verHash = await runWithNodeFs(computeDirectoryHash12Effect(testsDir))
         resolvedVerImage = `oa-tbench-verifier/${sanitizeDockerToken(task.slug)}:${verHash}`
-        const cachedVer = await imageExistsLocally(runtime, resolvedVerImage)
-        if (!cachedVer) {
+        const cachedVer = await runner({
+          bin: runtime.dockerBin,
+          args: ["image", "inspect", "--format", "{{.Id}} ({{.Architecture}})", resolvedVerImage],
+          env,
+          timeoutMs: 8_000
+        })
+        if (cachedVer.exitCode !== 0) {
           progress?.onStatus?.(`Building verifier sandbox image (${task.slug})…`, "tests/Dockerfile")
           const runVerifierBuild = () =>
-            runStreamingCommand({
+            runner({
               bin: runtime.dockerBin,
               args: ["build", "-t", resolvedVerImage, testsDir],
               env,
@@ -1278,9 +2472,20 @@ export const verifyTBenchContainerSession = async (
       verifierImage = resolvedVerImage
       verifierWorkdir = "/tests"
 
-      const bootVer = await runStreamingCommand({
+      const bootVerArgs = [
+        "run",
+        "-d",
+        "--name",
+        verifyTag,
+        ...(composeNetwork ? ["--network", composeNetwork] : []),
+        ...verifierEnvArgs,
+        verifierImage,
+        "sleep",
+        "infinity"
+      ]
+      const bootVer = await runner({
         bin: runtime.dockerBin,
-        args: ["run", "-d", "--name", verifyTag, verifierImage, "sleep", "infinity"],
+        args: bootVerArgs,
         env,
         timeoutMs: 25_000
       })
@@ -1288,13 +2493,31 @@ export const verifyTBenchContainerSession = async (
         throw new Error(`Failed to boot separate verifier container: ${bootVer.combined.trim()}`)
       }
 
-      // Stage declared artifacts (or `/app/.` fallback) from live container into separate verifier container.
+      // Stage declared artifacts (supporting both plain main paths and compose service-scoped artifacts)
+      // from live container(s) into the separate verifier container.
       stageArtifactsDir = await fsp.mkdtemp(path.join(os.tmpdir(), "oa-tb-artifacts-"))
-      const artifactPaths =
-        task.artifacts.length > 0 ? task.artifacts : [`${session.containerWorkdir}/.`]
-      for (let idx = 0; idx < artifactPaths.length; idx += 1) {
-        const art = artifactPaths[idx]!
-        const copySpec = resolveSeparateVerifierArtifactCopySpec(art)
+      const artifactSpecs: ReadonlyArray<TBenchArtifactSpec> =
+        task.serviceArtifacts && task.serviceArtifacts.length > 0
+          ? task.serviceArtifacts
+          : task.artifacts.length > 0
+            ? task.artifacts.map((source) => ({ source }))
+            : [{ source: `${session.containerWorkdir}/.` }]
+
+      for (let idx = 0; idx < artifactSpecs.length; idx += 1) {
+        const art = artifactSpecs[idx]!
+        const sourceContainer =
+          art.service && session.composeProjectName
+            ? (await resolveComposeServiceContainerId({
+                session,
+                service: art.service,
+                env,
+                runCommand: runner
+              })) ?? session.containerName
+            : session.containerName
+        const copySpec = resolveSeparateVerifierArtifactCopySpec(art.source)
+        const targetContainerDir = art.target
+          ? resolveSeparateVerifierArtifactCopySpec(art.target).targetContainerDir
+          : copySpec.targetContainerDir
         const localSlot = path.join(stageArtifactsDir, `art-${idx}`)
         await runWithNodeFs(
           Effect.gen(function*() {
@@ -1302,22 +2525,22 @@ export const verifyTBenchContainerSession = async (
             yield* fileSys.makeDirectory(localSlot, { recursive: true })
           })
         )
-        const cpOut = await runStreamingCommand({
+        const cpOut = await runner({
           bin: runtime.dockerBin,
-          args: ["cp", `${session.containerName}:${copySpec.sourceContainerPath}`, localSlot],
+          args: ["cp", `${sourceContainer}:${copySpec.sourceContainerPath}`, localSlot],
           env,
           timeoutMs: 30_000
         })
         if (cpOut.exitCode === 0) {
-          await runStreamingCommand({
+          await runner({
             bin: runtime.dockerBin,
-            args: ["exec", verifyTag, "mkdir", "-p", copySpec.targetContainerDir],
+            args: ["exec", verifyTag, "mkdir", "-p", targetContainerDir],
             env,
             timeoutMs: 8_000
           })
-          await runStreamingCommand({
+          await runner({
             bin: runtime.dockerBin,
-            args: ["cp", `${localSlot}/.`, `${verifyTag}:${copySpec.targetContainerDir}`],
+            args: ["cp", `${localSlot}/.`, `${verifyTag}:${targetContainerDir}`],
             env,
             timeoutMs: 30_000
           })
@@ -1325,7 +2548,7 @@ export const verifyTBenchContainerSession = async (
       }
     } else {
       // `same` mode: commit live container into an ephemeral snapshot image so `/tests` never touches Agent Q's container.
-      const commitRes = await runStreamingCommand({
+      const commitRes = await runner({
         bin: runtime.dockerBin,
         args: ["commit", session.containerName, snapshotImage],
         env,
@@ -1336,13 +2559,15 @@ export const verifyTBenchContainerSession = async (
       }
       createdSnapshotImage = true
 
-      const bootVer = await runStreamingCommand({
+      const bootVer = await runner({
         bin: runtime.dockerBin,
         args: [
           "run",
           "-d",
           "--name",
           verifyTag,
+          ...(composeNetwork ? ["--network", composeNetwork] : []),
+          ...verifierEnvArgs,
           "-w",
           verifierWorkdir,
           snapshotImage,
@@ -1356,13 +2581,13 @@ export const verifyTBenchContainerSession = async (
         throw new Error(`Failed to start snapshot verifier container: ${bootVer.combined.trim()}`)
       }
 
-      await runStreamingCommand({
+      await runner({
         bin: runtime.dockerBin,
         args: ["exec", verifyTag, "mkdir", "-p", "/tests", "/logs/verifier"],
         env,
         timeoutMs: 8_000
       })
-      const cpTests = await runStreamingCommand({
+      const cpTests = await runner({
         bin: runtime.dockerBin,
         args: ["cp", `${testsDir}/.`, `${verifyTag}:/tests/`],
         env,
@@ -1374,7 +2599,7 @@ export const verifyTBenchContainerSession = async (
     }
 
     const timeoutMs = Math.min(Math.max(60, task.verifierTimeoutSec), 3_600) * 1000
-    const execVer = await runStreamingCommand({
+    const execVer = await runner({
       bin: runtime.dockerBin,
       args: [
         "exec",
@@ -1392,7 +2617,7 @@ export const verifyTBenchContainerSession = async (
       }
     })
 
-    const rewardProbe = await runStreamingCommand({
+    const rewardProbe = await runner({
       bin: runtime.dockerBin,
       args: [
         "exec",
@@ -1404,7 +2629,7 @@ export const verifyTBenchContainerSession = async (
       env,
       timeoutMs: 8_000
     })
-    const ctrfProbe = await runStreamingCommand({
+    const ctrfProbe = await runner({
       bin: runtime.dockerBin,
       args: [
         "exec",
@@ -1453,7 +2678,7 @@ export const verifyTBenchContainerSession = async (
     session.lastVerification = verification
     return verification
   } finally {
-    await runStreamingCommand({
+    await runner({
       bin: runtime.dockerBin,
       args: ["rm", "-f", verifyTag],
       env,
@@ -1462,7 +2687,7 @@ export const verifyTBenchContainerSession = async (
       recordNonFatalError("tbenchRuntime.cleanupVerifyContainer", err, verifyTag)
     })
     if (createdSnapshotImage) {
-      await runStreamingCommand({
+      await runner({
         bin: runtime.dockerBin,
         args: ["rmi", "-f", snapshotImage],
         env,
