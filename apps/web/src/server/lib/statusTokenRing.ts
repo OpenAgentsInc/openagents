@@ -107,7 +107,7 @@ export const inferStatusModelFamily = (rawModel: string | undefined | null): Sta
     norm.includes("deepseek_v41") ||
     norm.includes("psionic-deepseek")
   ) {
-    return "deepseek_v41"
+    return norm.includes("maya") ? "deepseek_v41_maya" : "deepseek_v41"
   }
   if (norm.includes("qwen") || norm.includes("psionic")) return "qwen4"
   return "routed_external"

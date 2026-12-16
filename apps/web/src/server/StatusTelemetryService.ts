@@ -370,10 +370,10 @@ const classifyBackendPlaneAndHardware = (
 }
 
 const mapRawModelFamily = (raw: string | undefined): StatusModelFamily | null => {
-  if (raw === "deepseek_v41_maya") return "deepseek_v41"
   if (
     raw === "qwen4" ||
     raw === "deepseek_v41" ||
+    raw === "deepseek_v41_maya" ||
     raw === "inkling2_mini" ||
     raw === "inkling2_mini_base"
   ) {
@@ -425,6 +425,7 @@ const aggregateBucketsIntoTelemetry = (
   const modelTokens: Record<StatusModelFamily, number> = {
     qwen4: 0,
     deepseek_v41: 0,
+    deepseek_v41_maya: 0,
     inkling2_mini: 0,
     inkling2_mini_base: 0,
     routed_external: 0
@@ -513,6 +514,7 @@ const aggregateBucketsIntoTelemetry = (
   const modelTps: Record<StatusModelFamily, number> = {
     qwen4: Math.round(modelTokens.qwen4 / liveWindowSec),
     deepseek_v41: Math.round(modelTokens.deepseek_v41 / liveWindowSec),
+    deepseek_v41_maya: Math.round(modelTokens.deepseek_v41_maya / liveWindowSec),
     inkling2_mini: Math.round(modelTokens.inkling2_mini / liveWindowSec),
     inkling2_mini_base: Math.round(modelTokens.inkling2_mini_base / liveWindowSec),
     routed_external: Math.round(modelTokens.routed_external / liveWindowSec)

@@ -103,8 +103,8 @@ export const computeReadyHostedModelIds = (snapshot: StatusSnapshot): ReadonlyAr
 
   const hasDeepseekV41MayaTee = onlineDevices.some(
     (d) =>
-      d.modelFamily === "deepseek_v41" &&
-      d.nodeId.includes("maya") &&
+      (d.modelFamily === "deepseek_v41_maya" ||
+        (d.modelFamily === "deepseek_v41" && d.nodeId.includes("maya"))) &&
       (d.plane === 1 || d.privacyTier === "tee")
   )
   if (hasDeepseekV41MayaTee) {
