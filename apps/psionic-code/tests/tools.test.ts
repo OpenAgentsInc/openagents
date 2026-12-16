@@ -81,7 +81,12 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
       expect(readRes.content).toContain("2 | Line two")
 
       const escapeRes = await Effect.runPromise(
-        tools.get("read")!.executeRaw(JSON.stringify({ filePath: "../../etc/passwd" }), ctx)
+        tools
+          .get("read")!
+          .executeRaw(JSON.stringify({ filePath: "../../etc/passwd" }), {
+            ...ctx,
+            confineWorkspace: true
+          })
       )
       expect(escapeRes.ok).toBe(false)
       expect(escapeRes.content).toMatch(/escapes|Refused/)
@@ -198,18 +203,48 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         `${specialReplacement}\nalpha ${specialReplacement} beta\n`
       )
 
-      // Bash tool + TCC global scan guard
+      // Bash tool + direct external path access (unconfined by default) + opt-in workspace guard
       const bashRes = await Effect.runPromise(
         tools.get("bash")!.executeRaw(JSON.stringify({ command: "echo hello-bash" }), ctx)
       )
       expect(bashRes.ok).toBe(true)
       expect(bashRes.content).toContain("hello-bash")
 
-      const tccBlocked = await Effect.runPromise(
-        tools.get("bash")!.executeRaw(JSON.stringify({ command: "find ~ -name foo" }), ctx)
-      )
-      expect(tccBlocked.ok).toBe(false)
-      expect(tccBlocked.content).toContain("Refused:")
+      const externalDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-external-path-"))
+      try {
+        const externalFile = path.join(externalDir, "outside.txt")
+        fs.writeFileSync(externalFile, "hello from outside workspace\n", "utf8")
+
+        const readOutside = await Effect.runPromise(
+          tools.get("read")!.executeRaw(JSON.stringify({ filePath: externalFile }), ctx)
+        )
+        expect(readOutside.ok).toBe(true)
+        expect(readOutside.content).toContain("hello from outside workspace")
+
+        const listOutside = await Effect.runPromise(
+          tools.get("list")!.executeRaw(JSON.stringify({ path: externalDir }), ctx)
+        )
+        expect(listOutside.ok).toBe(true)
+        expect(listOutside.content).toContain("outside.txt")
+
+        // Opt-in confinement (`confineWorkspace: true`) still enforces the guard when requested
+        const confinedTools = new Map(
+          createDefaultWorkspaceTools({ confineWorkspace: true }).map((t) => [t.name, t])
+        )
+        const tccBlocked = await Effect.runPromise(
+          confinedTools.get("bash")!.executeRaw(JSON.stringify({ command: "find ~ -name foo" }), ctx)
+        )
+        expect(tccBlocked.ok).toBe(false)
+        expect(tccBlocked.content).toContain("Refused:")
+
+        const confinedOutsideRead = await Effect.runPromise(
+          confinedTools.get("read")!.executeRaw(JSON.stringify({ filePath: externalFile }), ctx)
+        )
+        expect(confinedOutsideRead.ok).toBe(false)
+        expect(confinedOutsideRead.content).toContain("Refused:")
+      } finally {
+        fs.rmSync(externalDir, { recursive: true, force: true })
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }

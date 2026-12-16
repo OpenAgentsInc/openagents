@@ -70,6 +70,11 @@ export interface WorkspaceToolContext {
   readonly provider?: string | undefined
   readonly mode?: string | undefined
   readonly endpointBaseUrl?: string | undefined
+  /**
+   * When true, strictly confines file/shell tools inside `cwd` and enables the TCC/broad-scan
+   * workspace guard. Defaults to `process.env["OA_AGENT_CONFINE_CWD"] === "1"` (false / unconfined).
+   */
+  readonly confineWorkspace?: boolean | undefined
 }
 
 export interface WorkspaceToolOutput {
@@ -101,6 +106,12 @@ export interface WorkspaceTool {
 export interface CreateWorkspaceToolsOptions {
   /** When true, exposes only read-only tools (`read`, `list`, `glob`, `grep`, `env_info`). */
   readonly readOnly?: boolean | undefined
+  /**
+   * Optional strict workspace confinement + TCC scan guard.
+   * Defaults to `process.env["OA_AGENT_CONFINE_CWD"] === "1"` (disabled by default so explicit
+   * absolute or `~/` paths outside the workspace work directly).
+   */
+  readonly confineWorkspace?: boolean | undefined
 }
 
 const ErrorWithCodeSchema = Schema.Struct({
@@ -120,6 +131,65 @@ function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function isWorkspaceConfined(ctx: WorkspaceToolContext): boolean {
+  if (typeof ctx.confineWorkspace === "boolean") {
+    return ctx.confineWorkspace
+  }
+  return process.env["OA_AGENT_CONFINE_CWD"] === "1"
+}
+
+function expandHomePrefix(rawPath: string): string {
+  const home = os.homedir()
+  if (rawPath === "~" || rawPath === "~/") return home
+  if (rawPath.startsWith("~/")) return path.join(home, rawPath.slice(2))
+  if (rawPath === "$HOME" || rawPath === "${HOME}") return home
+  if (rawPath.startsWith("$HOME/")) return path.join(home, rawPath.slice(6))
+  if (rawPath.startsWith("${HOME}/")) return path.join(home, rawPath.slice(8))
+  return rawPath
+}
+
+/**
+ * Resolve a tool path: strictly confined when `confine === true`, or allowing explicit
+ * absolute, `~/`, and relative paths anywhere on disk when unconfined (default).
+ */
+export function resolveToolPath(
+  workspaceRoot: string,
+  requestedPath?: string,
+  confine = false
+): string {
+  if (confine) {
+    return resolveWorkspacePath(workspaceRoot, requestedPath)
+  }
+  const rootReal = fs.realpathSync(workspaceRoot)
+  const raw = requestedPath?.trim()
+  if (!raw || raw === ".") return rootReal
+  const expanded = expandHomePrefix(raw)
+  const target = path.isAbsolute(expanded)
+    ? path.resolve(expanded)
+    : path.resolve(rootReal, expanded)
+  if (fs.existsSync(target)) {
+    try {
+      return fs.realpathSync(target)
+    } catch {
+      return target
+    }
+  }
+  return target
+}
+
+function formatToolDisplayPath(workspaceRoot: string, resolvedPath: string): string {
+  try {
+    const rootReal = fs.realpathSync(workspaceRoot)
+    const rel = path.relative(rootReal, resolvedPath)
+    if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+      return rel || "."
+    }
+  } catch {
+    // fall through to absolute path
+  }
+  return resolvedPath
 }
 
 /**
@@ -230,15 +300,17 @@ function makeWorkspaceTool<S extends PureInputSchema>(config: {
         })
       }
 
-      const tccRefusal = checkBroadOrTccScan(config.name, decoded.value, ctx.cwd, os.homedir(), {
-        confineCwd: true
-      })
-      if (tccRefusal) {
-        return Effect.succeed({
-          content: tccRefusal,
-          preview: "blocked by workspace guard",
-          ok: false
+      if (isWorkspaceConfined(ctx)) {
+        const tccRefusal = checkBroadOrTccScan(config.name, decoded.value, ctx.cwd, os.homedir(), {
+          confineCwd: true
         })
+        if (tccRefusal) {
+          return Effect.succeed({
+            content: tccRefusal,
+            preview: "blocked by workspace guard",
+            ok: false
+          })
+        }
       }
 
       return Effect.tryPromise({
@@ -309,11 +381,14 @@ const BashInput = Schema.Struct({
 const readTool = makeWorkspaceTool({
   name: "read",
   description:
-    "Read a UTF-8 text file inside the current workspace with 1-based line numbers (up to 250 lines per call).",
+    "Read a UTF-8 text file (workspace-relative or explicit absolute/`~/` path) with 1-based line numbers (up to 250 lines per call).",
   parameters: {
     type: "object",
     properties: {
-      filePath: { type: "string", description: "Relative path to the file inside the workspace" },
+      filePath: {
+        type: "string",
+        description: "Workspace-relative, `~/`, or absolute path to the file"
+      },
       offset: { type: "number", description: "Optional 1-based starting line number (default: 1)" },
       limit: {
         type: "number",
@@ -339,7 +414,7 @@ const readTool = makeWorkspaceTool({
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
-    const resolved = resolveWorkspacePath(ctx.cwd, rawPath)
+    const resolved = resolveToolPath(ctx.cwd, rawPath, isWorkspaceConfined(ctx))
     const stat = fs.statSync(resolved)
     if (!stat.isFile()) {
       return {
@@ -366,9 +441,9 @@ const readTool = makeWorkspaceTool({
     const slice = allLines.slice(start - 1, end)
     const numbered = slice.map((line, idx) => `${String(start + idx).padStart(4, " ")} | ${line}`)
     const body = truncateOutput(numbered.join("\n"), MAX_READ_BYTES)
-    const rel = path.relative(fs.realpathSync(ctx.cwd), resolved)
+    const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
     return {
-      content: `File: ${rel} (lines ${start}-${end} of ${allLines.length})\n${body}`,
+      content: `File: ${displayPath} (lines ${start}-${end} of ${allLines.length})\n${body}`,
       preview: `${slice.length} lines`,
       ok: true
     }
@@ -377,11 +452,11 @@ const readTool = makeWorkspaceTool({
 
 const listTool = makeWorkspaceTool({
   name: "list",
-  description: "List files and directories inside a workspace directory.",
+  description: "List files and directories inside a directory (workspace-relative or explicit absolute/`~/` path).",
   parameters: {
     type: "object",
     properties: {
-      path: { type: "string", description: "Relative directory path (default: '.')" },
+      path: { type: "string", description: "Directory path (relative, `~/`, or absolute; default: '.')" },
       limit: { type: "number", description: "Maximum number of entries to return (default: 100)" }
     },
     required: []
@@ -392,7 +467,7 @@ const listTool = makeWorkspaceTool({
   destructive: false,
   summarize: (i) => i.path?.trim() || ".",
   run: async (input, ctx) => {
-    const resolved = resolveWorkspacePath(ctx.cwd, input.path)
+    const resolved = resolveToolPath(ctx.cwd, input.path, isWorkspaceConfined(ctx))
     const stat = fs.statSync(resolved)
     if (!stat.isDirectory()) {
       return {
@@ -452,7 +527,9 @@ const globTool = makeWorkspaceTool({
   summarize: (i) => i.pattern,
   run: async (input, ctx) => {
     const rootReal = fs.realpathSync(ctx.cwd)
-    const startDir = resolveWorkspacePath(ctx.cwd, input.path)
+    const startDir = resolveToolPath(ctx.cwd, input.path, isWorkspaceConfined(ctx))
+    const startInsideRoot =
+      startDir === rootReal || startDir.startsWith(`${rootReal}${path.sep}`)
     const limit = Math.max(1, Math.min(MAX_GLOB_RESULTS, Math.floor(input.limit ?? 80)))
     const hasSlash = input.pattern.includes("/")
     const regex = globToRegExp(hasSlash ? input.pattern : `**/${input.pattern}`)
@@ -478,9 +555,9 @@ const globTool = makeWorkspaceTool({
           continue
         }
         const full = path.join(dir, entry.name)
-        const rel = path.relative(rootReal, full).replaceAll("\\", "/")
+        const rel = path.relative(startInsideRoot ? rootReal : startDir, full).replaceAll("\\", "/")
         if (regex.test(rel)) {
-          matches.push(rel)
+          matches.push(startInsideRoot ? rel : full)
         }
       }
     }
@@ -535,7 +612,7 @@ const grepTool = makeWorkspaceTool({
       return { content: "Error: 'pattern' is required.", preview: "missing pattern", ok: false }
     }
     const rootReal = fs.realpathSync(ctx.cwd)
-    const searchTarget = resolveWorkspacePath(ctx.cwd, input.path)
+    const searchTarget = resolveToolPath(ctx.cwd, input.path, isWorkspaceConfined(ctx))
     const maxResults = Math.max(1, Math.min(MAX_GREP_RESULTS, Math.floor(input.max_results ?? 20)))
     const includeGlob = input.include?.trim() || input.glob?.trim()
 
@@ -681,18 +758,18 @@ const writeTool = makeWorkspaceTool({
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
-    const resolved = resolveWorkspacePath(ctx.cwd, rawPath)
+    const resolved = resolveToolPath(ctx.cwd, rawPath, isWorkspaceConfined(ctx))
     fs.mkdirSync(path.dirname(resolved), { recursive: true })
     const tmpPath = `${resolved}.${process.pid}.tmp`
     fs.writeFileSync(tmpPath, input.content, "utf8")
     fs.renameSync(tmpPath, resolved)
 
     const lineCount = input.content.length === 0 ? 0 : input.content.split(/\r?\n/).length
-    const rel = path.relative(fs.realpathSync(ctx.cwd), resolved)
+    const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
     const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
     const message = integrityWarning
-      ? `Wrote ${rel} (${lineCount} lines, ${formatByteSize(Buffer.byteLength(input.content, "utf8"))}).\n${integrityWarning}`
-      : `Wrote ${rel} (${lineCount} lines, ${formatByteSize(Buffer.byteLength(input.content, "utf8"))}).`
+      ? `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(Buffer.byteLength(input.content, "utf8"))}).\n${integrityWarning}`
+      : `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(Buffer.byteLength(input.content, "utf8"))}).`
     return {
       content: message,
       preview: integrityWarning ? `${lineCount} lines · syntax warning` : `${lineCount} lines`,
@@ -705,11 +782,11 @@ const writeTool = makeWorkspaceTool({
 const editTool = makeWorkspaceTool({
   name: "edit",
   description:
-    "Perform an exact string replacement inside an existing workspace file (fail-closed if oldString is missing or matches multiple locations unless replaceAll is true; runs syntax integrity checks).",
+    "Perform an exact string replacement inside an existing file (fail-closed if oldString is missing or matches multiple locations unless replaceAll is true; runs syntax integrity checks).",
   parameters: {
     type: "object",
     properties: {
-      filePath: { type: "string", description: "Relative path to the existing workspace file" },
+      filePath: { type: "string", description: "Path to the existing file (relative, `~/`, or absolute)" },
       oldString: { type: "string", description: "Exact existing text to replace" },
       newString: { type: "string", description: "Replacement text" },
       replaceAll: {
@@ -729,7 +806,7 @@ const editTool = makeWorkspaceTool({
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
-    const resolved = resolveWorkspacePath(ctx.cwd, rawPath)
+    const resolved = resolveToolPath(ctx.cwd, rawPath, isWorkspaceConfined(ctx))
     const stat = fs.statSync(resolved)
     if (!stat.isFile()) {
       return {
@@ -806,7 +883,7 @@ const bashTool = makeWorkspaceTool({
     return compact.length > 64 ? `${compact.slice(0, 61)}…` : compact
   },
   run: async (input, ctx) => {
-    const workdir = resolveWorkspacePath(ctx.cwd, input.workdir)
+    const workdir = resolveToolPath(ctx.cwd, input.workdir, isWorkspaceConfined(ctx))
     const timeout = Math.max(
       1000,
       Math.min(MAX_BASH_TIMEOUT_MS, Math.floor(input.timeoutMs ?? DEFAULT_BASH_TIMEOUT_MS))
@@ -878,10 +955,23 @@ const WRITE_AND_SHELL_TOOLS: ReadonlyArray<WorkspaceTool> = [bashTool, editTool,
 export function createWorkspaceTools(
   options: CreateWorkspaceToolsOptions = {}
 ): ReadonlyArray<WorkspaceTool> {
-  const list = options.readOnly
+  const baseList = options.readOnly
     ? [...READ_ONLY_TOOLS]
     : [...READ_ONLY_TOOLS, ...WRITE_AND_SHELL_TOOLS]
-  return list.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  const sorted = baseList.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  if (typeof options.confineWorkspace !== "boolean") {
+    return sorted
+  }
+  const defaultConfine = options.confineWorkspace
+  return sorted.map((tool) => ({
+    ...tool,
+    executeRaw(rawArgs: string, ctx: WorkspaceToolContext) {
+      return tool.executeRaw(rawArgs, {
+        ...ctx,
+        confineWorkspace: ctx.confineWorkspace ?? defaultConfine
+      })
+    }
+  }))
 }
 
 export function toWireToolDefinitions(
