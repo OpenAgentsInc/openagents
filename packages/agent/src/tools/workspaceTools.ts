@@ -757,8 +757,8 @@ const editTool = makeWorkspaceTool({
 
     const updated =
       input.replaceAll === true
-        ? original.replaceAll(input.oldString, input.newString)
-        : original.replace(input.oldString, input.newString)
+        ? original.replaceAll(input.oldString, () => input.newString)
+        : original.replace(input.oldString, () => input.newString)
     const tmpPath = `${resolved}.${process.pid}.tmp`
     fs.writeFileSync(tmpPath, updated, "utf8")
     fs.renameSync(tmpPath, resolved)

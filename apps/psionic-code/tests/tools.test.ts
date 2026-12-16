@@ -163,6 +163,41 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         "export const ok = 2\n"
       )
 
+      // #14744: Literal preservation of JS String.prototype.replace special patterns ($&, $1, $$, $`, $')
+      const specialFile = path.join(tmpDir, "src", "special.sh")
+      fs.writeFileSync(specialFile, "alpha TOKEN beta\nalpha TOKEN beta\n", "utf8")
+      const specialReplacement = "pid=$$ match=$& grp=$1 pre=$` post=$'"
+      const singleSpecial = await Effect.runPromise(
+        tools.get("edit")!.executeRaw(
+          JSON.stringify({
+            filePath: "src/special.sh",
+            oldString: "alpha TOKEN beta\nalpha",
+            newString: `${specialReplacement}\nalpha`
+          }),
+          ctx
+        )
+      )
+      expect(singleSpecial.ok).toBe(true)
+      expect(fs.readFileSync(specialFile, "utf8")).toBe(
+        `${specialReplacement}\nalpha TOKEN beta\n`
+      )
+
+      const allSpecial = await Effect.runPromise(
+        tools.get("edit")!.executeRaw(
+          JSON.stringify({
+            filePath: "src/special.sh",
+            oldString: "TOKEN",
+            newString: specialReplacement,
+            replaceAll: true
+          }),
+          ctx
+        )
+      )
+      expect(allSpecial.ok).toBe(true)
+      expect(fs.readFileSync(specialFile, "utf8")).toBe(
+        `${specialReplacement}\nalpha ${specialReplacement} beta\n`
+      )
+
       // Bash tool + TCC global scan guard
       const bashRes = await Effect.runPromise(
         tools.get("bash")!.executeRaw(JSON.stringify({ command: "echo hello-bash" }), ctx)

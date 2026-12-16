@@ -438,7 +438,7 @@ async function runContainerEdit(
   }
   const updated = replaceAll
     ? original.split(oldString).join(newString)
-    : original.replace(oldString, newString)
+    : original.replace(oldString, () => newString)
   const buf = Buffer.from(updated, "utf8")
   const writeRes = await execInContainer({
     binding,
