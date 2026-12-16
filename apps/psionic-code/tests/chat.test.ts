@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import { probePsionicServerProps } from "../src/chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import {
+  PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   abortInFlightPsionicPrewarm,
   buildDefaultSystemPrompt,
   createThinkTagSplitter,
@@ -16,6 +17,10 @@ import {
   prewarmPsionicQwen4Prefix,
   resolveChatEndpoint,
   resolveChatSelection,
+  serializeAnthropicMessages,
+  serializeAnthropicSystemBlocks,
+  serializeOpenAiMessages,
+  splitSystemPromptAtDynamicBoundary,
   streamChatTurn,
   type AvailableModelOption,
   type ChatEndpoint,
@@ -984,5 +989,132 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
       (e): e is Extract<ChatTurnEvent, { readonly _tag: "ToolCallDraft" }> => e._tag === "ToolCallDraft"
     )
     expect(drafts.map((d) => `${d.index}:${d.name}`)).toEqual(["0:agent", "1:agent"])
+  })
+
+  it("splits prompt cache boundaries, merges Anthropic parallel tool_results, and parses message_start + message_delta usage (#14745)", async () => {
+    const rawSystem = `Static core rules.\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\nDynamic cwd=/tmp`
+    const split = splitSystemPromptAtDynamicBoundary(rawSystem)
+    expect(split.staticPart).toBe("Static core rules.")
+    expect(split.dynamicPart).toBe("Dynamic cwd=/tmp")
+
+    // OpenAI wire strips literal sentinel
+    const openAiWire = serializeOpenAiMessages(
+      [{ role: "system", content: rawSystem }],
+      false
+    ) as ReadonlyArray<{ role: string; content: string }>
+    expect(openAiWire[0]?.content).not.toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+    expect(openAiWire[0]?.content).toContain("Static core rules.")
+    expect(openAiWire[0]?.content).toContain("Dynamic cwd=/tmp")
+
+    // Anthropic system blocks put cache_control strictly on static prefix
+    const sysBlocks = serializeAnthropicSystemBlocks(rawSystem)
+    expect(sysBlocks).toEqual([
+      { type: "text", text: "Static core rules.", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "Dynamic cwd=/tmp" }
+    ])
+
+    // Anthropic multi-tool results coalesce into ONE user message
+    const mergedAnthropic = serializeAnthropicMessages(
+      [
+        { role: "user", content: "Inspect two files" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            { id: "toolu_1", name: "read", arguments: '{"filePath":"a.ts"}' },
+            { id: "toolu_2", name: "read", arguments: '{"filePath":"b.ts"}' }
+          ]
+        },
+        { role: "tool", toolCallId: "toolu_1", toolName: "read", content: "contents of a" },
+        { role: "tool", toolCallId: "toolu_2", toolName: "read", content: "contents of b" }
+      ],
+      "claude-sonnet-4-6"
+    ) as ReadonlyArray<{ role: string; content: ReadonlyArray<Record<string, unknown>> }>
+    expect(mergedAnthropic).toHaveLength(3)
+    expect(mergedAnthropic[2]?.role).toBe("user")
+    expect(mergedAnthropic[2]?.content).toHaveLength(2)
+    expect(mergedAnthropic[2]?.content[0]?.type).toBe("tool_result")
+    expect(mergedAnthropic[2]?.content[0]?.tool_use_id).toBe("toolu_1")
+    expect(mergedAnthropic[2]?.content[1]?.type).toBe("tool_result")
+    expect(mergedAnthropic[2]?.content[1]?.tool_use_id).toBe("toolu_2")
+    expect(mergedAnthropic[2]?.content[1]?.cache_control).toEqual({ type: "ephemeral" })
+
+    // End-to-end Anthropic stream: verifies max_tokens > 4096, thinking budget, system blocks, message_start + message_delta usage merge
+    const anthropicEndpoint: ChatEndpoint = {
+      provider: "anthropic",
+      protocol: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude-sonnet-4-6",
+      apiKey: "sk-ant-test"
+    }
+    let capturedBody: Record<string, unknown> = {}
+    const sseLines = [
+      `data: ${JSON.stringify({
+        type: "message_start",
+        message: {
+          id: "msg_1",
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 120, cache_read_input_tokens: 800, cache_creation_input_tokens: 80 }
+        }
+      })}`,
+      `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Step 1." } })}`,
+      `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig_abc" } })}`,
+      `data: ${JSON.stringify({ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Done." } })}`,
+      `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 42 } })}`,
+      `data: ${JSON.stringify({ type: "message_stop" })}`
+    ]
+    const mockFetch: typeof fetch = async (_input, init) => {
+      capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      return createMockSseResponse(sseLines)
+    }
+
+    const events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          streamChatTurn(
+            anthropicEndpoint,
+            [
+              { role: "system", content: rawSystem },
+              { role: "user", content: "hello" }
+            ],
+            {
+              fetchImpl: mockFetch,
+              reasoningEffort: "medium",
+              tools: [
+                {
+                  name: "read",
+                  description: "Read file",
+                  parameters: {
+                    type: "object",
+                    properties: { filePath: { type: "string", description: "path" } },
+                    required: ["filePath"]
+                  }
+                }
+              ]
+            }
+          )
+        )
+      )
+    ) as Array<ChatTurnEvent>
+
+    expect(Number(capturedBody.max_tokens)).toBeGreaterThanOrEqual(16384)
+    expect(capturedBody.thinking).toEqual({ type: "enabled", budget_tokens: 10000 })
+    expect(capturedBody.system).toEqual(sysBlocks)
+    expect(JSON.stringify(capturedBody)).not.toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+    const wireTools = capturedBody.tools as ReadonlyArray<Record<string, unknown>>
+    expect(wireTools[0]?.cache_control).toEqual({ type: "ephemeral" })
+
+    const doneEvent = events.find(
+      (e): e is Extract<ChatTurnEvent, { readonly _tag: "Done" }> => e._tag === "Done"
+    )
+    expect(doneEvent?.text).toBe("Done.")
+    expect(doneEvent?.reasoning).toBe("Step 1.")
+    expect(doneEvent?.thoughtSignature).toBe("sig_abc")
+    expect(doneEvent?.finishReason).toBe("end_turn")
+    expect(doneEvent?.usage).toEqual({
+      inputTokens: 1000,
+      outputTokens: 42,
+      cachedInputTokens: 800
+    })
   })
 })

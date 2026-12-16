@@ -239,12 +239,9 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
     )
     const noticesOn = [...eventsOn].filter((e) => ChatTurnEvent.guards.SystemOneNotice(e))
     expect(noticesOn).toHaveLength(1)
-    expect(capturedSystemPrompts[0]).toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-    const [staticPrefixOn, dynamicSuffixOn] = (capturedSystemPrompts[0] ?? "").split(
-      PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
-    )
-    expect(staticPrefixOn).not.toContain("Preloaded File:")
-    expect(dynamicSuffixOn).toContain("Preloaded File: src/authToken.ts")
+    // Wire payload must NOT leak the literal boundary sentinel
+    expect(capturedSystemPrompts[0]).not.toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+    expect(capturedSystemPrompts[0]).toContain("Preloaded File: src/authToken.ts")
     expect(sessionOn.getDecisionReceipts().some((r) => r.kind === "turn_briefing")).toBe(true)
 
     // 2. /decision off
@@ -257,12 +254,12 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
     )
     const noticesOff = [...eventsOff].filter((e) => ChatTurnEvent.guards.SystemOneNotice(e))
     expect(noticesOff).toHaveLength(0)
-    const [staticPrefixOff, dynamicSuffixOff] = (capturedSystemPrompts[1] ?? "").split(
-      PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
-    )
-    // Static prefix before boundary must be byte-for-byte identical between /decision on and /decision off!
-    expect(staticPrefixOn).toBe(staticPrefixOff)
-    expect(dynamicSuffixOff).not.toContain("Preloaded File:")
+    expect(capturedSystemPrompts[1]).not.toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+    expect(capturedSystemPrompts[1]).not.toContain("Preloaded File:")
+    // Static prefix before dynamic briefing must be byte-for-byte identical between /decision on and /decision off!
+    const staticBase = capturedSystemPrompts[1] ?? ""
+    expect(staticBase.length).toBeGreaterThan(50)
+    expect((capturedSystemPrompts[0] ?? "").startsWith(staticBase)).toBe(true)
   })
 
   it("degrades gracefully with heuristic fallback when no decision endpoint is available", async () => {

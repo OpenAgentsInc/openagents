@@ -519,9 +519,23 @@ const OpenAiSsePayload = Schema.Struct({
   )
 })
 
+const AnthropicUsageSchema = Schema.Struct({
+  input_tokens: Schema.optionalKey(Schema.Number),
+  output_tokens: Schema.optionalKey(Schema.Number),
+  cache_read_input_tokens: Schema.optionalKey(Schema.Number),
+  cache_creation_input_tokens: Schema.optionalKey(Schema.Number)
+})
+
 const AnthropicSsePayload = Schema.Struct({
   type: Schema.optionalKey(Schema.String),
   index: Schema.optionalKey(Schema.Number),
+  message: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.optionalKey(Schema.String),
+      model: Schema.optionalKey(Schema.String),
+      usage: Schema.optionalKey(AnthropicUsageSchema)
+    })
+  ),
   content_block: Schema.optionalKey(
     Schema.Struct({
       type: Schema.optionalKey(Schema.String),
@@ -534,15 +548,12 @@ const AnthropicSsePayload = Schema.Struct({
       type: Schema.optionalKey(Schema.String),
       text: Schema.optionalKey(Schema.String),
       thinking: Schema.optionalKey(Schema.String),
-      partial_json: Schema.optionalKey(Schema.String)
+      signature: Schema.optionalKey(Schema.String),
+      partial_json: Schema.optionalKey(Schema.String),
+      stop_reason: Schema.optionalKey(Schema.NullOr(Schema.String))
     })
   ),
-  usage: Schema.optionalKey(
-    Schema.Struct({
-      input_tokens: Schema.optionalKey(Schema.Number),
-      output_tokens: Schema.optionalKey(Schema.Number)
-    })
-  )
+  usage: Schema.optionalKey(AnthropicUsageSchema)
 })
 
 /**
@@ -1267,6 +1278,24 @@ export function parseSseDataPayload(
     const decoded = Schema.decodeUnknownOption(AnthropicSsePayload)(rawJson)
     if (Option.isNone(decoded)) return undefined
     const payload = decoded.value
+    if (payload.type === "message_start" && payload.message?.usage) {
+      const u = payload.message.usage
+      const cached = u.cache_read_input_tokens ?? 0
+      const created = u.cache_creation_input_tokens ?? 0
+      const totalInput = (u.input_tokens ?? 0) + cached + created
+      const outUsage: ChatUsage =
+        cached > 0
+          ? {
+              inputTokens: totalInput,
+              outputTokens: u.output_tokens ?? 0,
+              cachedInputTokens: cached
+            }
+          : {
+              inputTokens: totalInput,
+              outputTokens: u.output_tokens ?? 0
+            }
+      return { usage: outUsage }
+    }
     if (
       payload.type === "content_block_start" &&
       payload.content_block?.type === "tool_use" &&
@@ -1290,6 +1319,9 @@ export function parseSseDataPayload(
       if (payload.delta?.type === "thinking_delta" && payload.delta.thinking !== undefined) {
         return { reasoningDelta: payload.delta.thinking }
       }
+      if (payload.delta?.type === "signature_delta" && payload.delta.signature !== undefined) {
+        return { thoughtSignature: payload.delta.signature }
+      }
       if (payload.delta?.type === "input_json_delta" && payload.delta.partial_json !== undefined) {
         return {
           toolCallDeltas: [
@@ -1301,13 +1333,33 @@ export function parseSseDataPayload(
         }
       }
     }
-    if (payload.type === "message_delta" && payload.usage?.output_tokens !== undefined) {
-      return {
-        usage: {
-          inputTokens: payload.usage.input_tokens ?? 0,
-          outputTokens: payload.usage.output_tokens
-        }
+    if (payload.type === "message_delta") {
+      const finishReason = nonEmptyString(payload.delta?.stop_reason)
+      const u = payload.usage
+      const out: {
+        usage?: ChatUsage
+        finishReason?: string
+      } = {}
+      if (u && (u.output_tokens !== undefined || u.input_tokens !== undefined)) {
+        const cached = u.cache_read_input_tokens ?? 0
+        const created = u.cache_creation_input_tokens ?? 0
+        const totalInput = (u.input_tokens ?? 0) + cached + created
+        out.usage =
+          cached > 0
+            ? {
+                inputTokens: totalInput,
+                outputTokens: u.output_tokens ?? 0,
+                cachedInputTokens: cached
+              }
+            : {
+                inputTokens: totalInput,
+                outputTokens: u.output_tokens ?? 0
+              }
       }
+      if (finishReason !== undefined) {
+        out.finishReason = finishReason
+      }
+      return out.usage !== undefined || out.finishReason !== undefined ? out : undefined
     }
     if (payload.type === "message_stop") return { done: true }
     return undefined
@@ -1579,6 +1631,31 @@ function shouldReplayThoughtSignature(
   return normalizedSigModel === targetModelId
 }
 
+export function splitSystemPromptAtDynamicBoundary(systemPrompt: string): {
+  readonly staticPart: string
+  readonly dynamicPart: string
+} {
+  const idx = systemPrompt.indexOf(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+  if (idx === -1) {
+    return { staticPart: systemPrompt.trim(), dynamicPart: "" }
+  }
+  const staticPart = systemPrompt.slice(0, idx).trim()
+  const dynamicPart = systemPrompt
+    .slice(idx + PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY.length)
+    .split(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .join("\n\n")
+  return { staticPart, dynamicPart }
+}
+
+export function stripSystemPromptDynamicBoundary(systemPrompt: string): string {
+  const { staticPart, dynamicPart } = splitSystemPromptAtDynamicBoundary(systemPrompt)
+  if (staticPart.length === 0) return dynamicPart
+  if (dynamicPart.length === 0) return staticPart
+  return `${staticPart}\n\n${dynamicPart}`
+}
+
 export function serializeOpenAiMessages(
   messages: ReadonlyArray<ChatMessage>,
   preserveReasoning: boolean,
@@ -1677,6 +1754,9 @@ export function serializeOpenAiMessages(
         content: m.content
       }
     }
+    if (m.role === "system") {
+      return { role: "system", content: stripSystemPromptDynamicBoundary(m.content) }
+    }
     return { role: m.role, content: m.content }
   })
 }
@@ -1688,10 +1768,21 @@ function parseToolInputRecord(raw: string): Readonly<Record<string, Schema.Json>
   return Option.isSome(decoded) ? decoded.value : {}
 }
 
+interface AnthropicCacheControl {
+  readonly type: "ephemeral"
+}
+
+interface AnthropicSystemBlock {
+  readonly type: "text"
+  readonly text: string
+  readonly cache_control?: AnthropicCacheControl | undefined
+}
+
 interface AnthropicWireTool {
   readonly name: string
   readonly description: string
   readonly input_schema: ToolWireDefinition["parameters"]
+  readonly cache_control?: AnthropicCacheControl | undefined
 }
 
 interface AnthropicRequestBody {
@@ -1699,9 +1790,10 @@ interface AnthropicRequestBody {
   readonly max_tokens: number
   readonly stream: boolean
   readonly messages: ReadonlyArray<object>
-  system?: string
+  system?: ReadonlyArray<AnthropicSystemBlock>
   tools?: ReadonlyArray<AnthropicWireTool>
   tool_choice?: { readonly type: "none" | "auto" }
+  thinking?: { readonly type: "enabled"; readonly budget_tokens: number }
 }
 
 interface OpenAiWireTool {
@@ -1736,42 +1828,144 @@ interface OpenAiRequestBody {
   decoder_harness?: DecoderHarnessProfile
 }
 
-function serializeAnthropicMessages(messages: ReadonlyArray<ChatMessage>): ReadonlyArray<object> {
-  const out: Array<object> = []
+export function serializeAnthropicSystemBlocks(
+  systemPrompt: string
+): ReadonlyArray<AnthropicSystemBlock> {
+  const { staticPart, dynamicPart } = splitSystemPromptAtDynamicBoundary(systemPrompt)
+  const blocks: Array<AnthropicSystemBlock> = []
+  if (staticPart.length > 0) {
+    blocks.push({
+      type: "text",
+      text: staticPart,
+      cache_control: { type: "ephemeral" }
+    })
+  }
+  if (dynamicPart.length > 0) {
+    blocks.push({
+      type: "text",
+      text: dynamicPart
+    })
+  }
+  return blocks
+}
+
+interface AnthropicContentBlock {
+  readonly type: string
+  [key: string]: unknown
+}
+
+interface AnthropicWireMessage {
+  readonly role: "user" | "assistant"
+  readonly content: Array<AnthropicContentBlock>
+}
+
+export function serializeAnthropicMessages(
+  messages: ReadonlyArray<ChatMessage>,
+  targetModel?: string | undefined
+): ReadonlyArray<object> {
+  const normalizedTargetModel = targetModel ? normalizeThoughtSignatureModelId(targetModel) : ""
+  const out: Array<AnthropicWireMessage> = []
+
+  const pushUserBlocks = (blocks: ReadonlyArray<AnthropicContentBlock>): void => {
+    if (blocks.length === 0) return
+    const prev = out[out.length - 1]
+    if (prev && prev.role === "user") {
+      // Keep tool_result blocks ahead of trailing text blocks when merging adjacent user turns
+      const isToolResult = (b: AnthropicContentBlock): boolean => b.type === "tool_result"
+      const merged = [...prev.content, ...blocks]
+      const toolResults = merged.filter(isToolResult)
+      const nonToolResults = merged.filter((b) => !isToolResult(b))
+      prev.content.length = 0
+      prev.content.push(...toolResults, ...nonToolResults)
+      return
+    }
+    out.push({ role: "user", content: [...blocks] })
+  }
+
   for (const m of messages) {
     if (m.role === "system") continue
-    if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
-      const blocks: Array<object> = []
+    if (m.role === "assistant") {
+      const blocks: Array<AnthropicContentBlock> = []
+      const sigMatchesModel =
+        m.thoughtSignature !== undefined &&
+        m.thoughtSignature.length > 0 &&
+        normalizedTargetModel.length > 0 &&
+        normalizeThoughtSignatureModelId(m.thoughtSignatureModelId ?? "") === normalizedTargetModel
+      if (sigMatchesModel && m.reasoningContent && m.reasoningContent.length > 0) {
+        blocks.push({
+          type: "thinking",
+          thinking: m.reasoningContent,
+          signature: m.thoughtSignature
+        })
+      }
       if (m.content.length > 0) {
         blocks.push({ type: "text", text: m.content })
       }
-      for (const tc of m.toolCalls) {
-        blocks.push({
-          type: "tool_use",
-          id: tc.id,
-          name: tc.name,
-          input: parseToolInputRecord(tc.arguments)
-        })
+      if (m.toolCalls && m.toolCalls.length > 0) {
+        for (const tc of m.toolCalls) {
+          blocks.push({
+            type: "tool_use",
+            id: tc.id,
+            name: tc.name,
+            input: parseToolInputRecord(tc.arguments)
+          })
+        }
       }
-      out.push({ role: "assistant", content: blocks })
+      if (blocks.length === 0) {
+        blocks.push({ type: "text", text: " " })
+      }
+      const prev = out[out.length - 1]
+      if (prev && prev.role === "assistant") {
+        prev.content.push(...blocks)
+      } else {
+        out.push({ role: "assistant", content: blocks })
+      }
       continue
     }
     if (m.role === "tool") {
-      out.push({
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: m.toolCallId ?? "call_0",
-            content: m.content
-          }
-        ]
-      })
+      pushUserBlocks([
+        {
+          type: "tool_result",
+          tool_use_id: m.toolCallId ?? "call_0",
+          content: m.content
+        }
+      ])
       continue
     }
-    out.push({ role: m.role, content: m.content })
+    pushUserBlocks([{ type: "text", text: m.content.length > 0 ? m.content : " " }])
   }
+
+  // Attach an ephemeral prompt-cache breakpoint on the final user message block
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    const msg = out[i]
+    if (msg && msg.role === "user" && msg.content.length > 0) {
+      const lastBlock = msg.content[msg.content.length - 1]!
+      msg.content[msg.content.length - 1] = {
+        ...lastBlock,
+        cache_control: { type: "ephemeral" }
+      }
+      break
+    }
+  }
+
   return out
+}
+
+function resolveAnthropicThinkingBudget(
+  effort: ReasoningEffortProfile | undefined
+): number | undefined {
+  switch (effort) {
+    case "low":
+      return 4096
+    case "medium":
+      return 10000
+    case "high":
+      return 16000
+    case "xhigh":
+      return 24000
+    default:
+      return undefined
+  }
 }
 
 interface MutableToolCallAccumulator {
@@ -1822,19 +2016,35 @@ async function* iterateSseEvents(
 
   let body: string
   if (isAnthropic) {
-    const anthropicMessages = serializeAnthropicMessages(messages)
-    const anthropicTools: ReadonlyArray<AnthropicWireTool> = tools.map((t) => ({
-      name: t.name,
-      description: t.description,
-      input_schema: t.parameters
-    }))
+    const anthropicMessages = serializeAnthropicMessages(messages, endpoint.model)
+    const anthropicSystemBlocks = serializeAnthropicSystemBlocks(systemMessages)
+    const anthropicTools: ReadonlyArray<AnthropicWireTool> = tools.map((t, idx) =>
+      idx === tools.length - 1
+        ? {
+            name: t.name,
+            description: t.description,
+            input_schema: t.parameters,
+            cache_control: { type: "ephemeral" }
+          }
+        : {
+            name: t.name,
+            description: t.description,
+            input_schema: t.parameters
+          }
+    )
+    const thinkingBudget = resolveAnthropicThinkingBudget(reasoningEffort)
+    const maxTokens =
+      thinkingBudget !== undefined ? Math.max(16384, thinkingBudget + 4096) : 16384
     const payload: AnthropicRequestBody = {
       model: endpoint.model,
-      max_tokens: 4096,
+      max_tokens: maxTokens,
       stream: true,
       messages: anthropicMessages
     }
-    if (systemMessages.length > 0) payload.system = systemMessages
+    if (anthropicSystemBlocks.length > 0) payload.system = anthropicSystemBlocks
+    if (thinkingBudget !== undefined) {
+      payload.thinking = { type: "enabled", budget_tokens: thinkingBudget }
+    }
     if (anthropicTools.length > 0) {
       payload.tools = anthropicTools
       if (toolChoice === "none") payload.tool_choice = { type: "none" }
@@ -1986,6 +2196,7 @@ async function* iterateSseEvents(
     }
   }
 
+  let streamFinishedCleanly = false
   try {
     while (true) {
       resetIdleTimer()
@@ -1999,7 +2210,10 @@ async function* iterateSseEvents(
         throw err
       }
       const { value, done } = readRes
-      if (done) break
+      if (done) {
+        streamFinishedCleanly = true
+        break
+      }
       if (!value) continue
       buffer += decoder.decode(value, { stream: true })
 
@@ -2013,7 +2227,21 @@ async function* iterateSseEvents(
         const chunk = parseSseDataPayload(endpoint.protocol, line.slice(5))
         if (!chunk) continue
 
-        if (chunk.usage) latestUsage = chunk.usage
+        if (chunk.usage) {
+          const prevInput = latestUsage?.inputTokens ?? 0
+          const prevOutput = latestUsage?.outputTokens ?? 0
+          const prevCached = latestUsage?.cachedInputTokens
+          const nextInput = chunk.usage.inputTokens > 0 ? chunk.usage.inputTokens : prevInput
+          const nextOutput = chunk.usage.outputTokens > 0 ? chunk.usage.outputTokens : prevOutput
+          const nextCached =
+            chunk.usage.cachedInputTokens !== undefined && chunk.usage.cachedInputTokens > 0
+              ? chunk.usage.cachedInputTokens
+              : prevCached
+          latestUsage =
+            nextCached !== undefined
+              ? { inputTokens: nextInput, outputTokens: nextOutput, cachedInputTokens: nextCached }
+              : { inputTokens: nextInput, outputTokens: nextOutput }
+        }
         if (chunk.finishReason) {
           latestFinishReason = chunk.finishReason
           sawTerminalSignal = true
@@ -2022,9 +2250,14 @@ async function* iterateSseEvents(
           sawTerminalSignal = true
         }
         if (chunk.thoughtSignature) {
-          turnThoughtSignature = chunk.thoughtSignature
+          turnThoughtSignature =
+            isAnthropic && turnThoughtSignature !== undefined
+              ? `${turnThoughtSignature}${chunk.thoughtSignature}`
+              : chunk.thoughtSignature
           if (chunk.thoughtSignatureModelId) {
             turnThoughtSignatureModelId = chunk.thoughtSignatureModelId
+          } else if (isAnthropic) {
+            turnThoughtSignatureModelId = normalizeThoughtSignatureModelId(endpoint.model) || endpoint.model
           }
         }
         if (chunk.serverTokPerSec !== undefined) serverTokPerSec = chunk.serverTokPerSec
@@ -2100,7 +2333,10 @@ async function* iterateSseEvents(
             }
           }
         }
-        if (chunk.done) break
+        if (chunk.done) {
+          streamFinishedCleanly = true
+          break
+        }
       }
     }
     for (const part of thinkSplitter.flush()) {
@@ -2116,6 +2352,9 @@ async function* iterateSseEvents(
   } finally {
     if (idleTimer !== undefined) clearTimeout(idleTimer)
     signal.removeEventListener("abort", onParentAbort)
+    if (!streamFinishedCleanly) {
+      void reader.cancel().catch(() => {})
+    }
     reader.releaseLock()
     // The real turn itself warms the server KV cache; record it so redundant
     // prewarm HTTP calls within the 60s TTL are skipped for followup turns.

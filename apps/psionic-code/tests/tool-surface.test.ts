@@ -178,10 +178,10 @@ describe("SO-04 Lean 6-Tool Surface, Dynamic MCP Selection & Compaction-Immune G
     expect(wireSet.has("webfetch")).toBe(false)
     expect(session.getDecisionReceipts().some((r) => r.kind === "tool_select")).toBe(true)
 
-    // Subdirectory gotchas.md discovered & pinned after dynamic boundary
-    const [, dynamicPart] = (seenSystemPrompts[0] ?? "").split(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-    expect(dynamicPart).toContain("<compaction_immune_gotchas>")
-    expect(dynamicPart).toContain("NEVER round USD credits")
+    // Subdirectory gotchas.md discovered & pinned after dynamic boundary, with sentinel stripped on wire
+    expect(seenSystemPrompts[0]).not.toContain(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+    expect(seenSystemPrompts[0]).toContain("<compaction_immune_gotchas>")
+    expect(seenSystemPrompts[0]).toContain("NEVER round USD credits")
     expect(session.getPinnedGotchas().length).toBe(1)
 
     // Switching /tools all exposes full active tool pool
