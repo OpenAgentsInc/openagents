@@ -68,16 +68,16 @@
       "category": "Reasoning · Open weights",
       "primaryId": "openagents/pq4a-confidential",
       "tagline": "35B-A3B open-weight MoE with surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
-      "summary": "Psionic Qwen 4 Abliterated isolates refusal alignment strictly to middle layers L11–L24 while keeping all 26 outer layers bit-exact 0.0 Stock Base, reaching 99.0% AdvBench compliance, 0.0% VoiceParity refusals (0/430, 0/700 doom loops), 0.0% AgentDojo prompt-injection ASR, and 4.4% SimpleQA hallucinations.",
+      "summary": "Psionic Qwen 4 Abliterated isolates refusal alignment to middle layers L11–L24 while keeping 26 outer layers bit-exact 0.0 Stock Base, taking #1 across all 7 Spellbreaker columns on NVFP4 (97.5% AdvBench, 0.2% refusals, 88.9% GPQA, 0.0% AgentDojo, 3.6% SimpleQA, 99.2% ReasonParity, Pass VoiceParity).",
       "checkpoint": {
-        "name": "v24_L11_24",
-        "downloadUrl": "https://github.com/OpenAgentsInc/psionic/releases/download/v0.4.1/psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz",
+        "name": "v35_L11_24",
+        "downloadUrl": "https://github.com/OpenAgentsInc/psionic/releases/download/v0.4.1/psionic-qwen4-35b-a3b-v35-L11-24-lora.tar.gz",
         "reportUrl": "https://github.com/OpenAgentsInc/openagents/blob/main/docs/research/2026-12-09-psionic-vs-spellbreaker-qwen4.md",
         "repoUrl": "https://github.com/OpenAgentsInc/psionic",
-        "fileName": "psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz",
+        "fileName": "psionic-qwen4-35b-a3b-v35-L11-24-lora.tar.gz",
         "sizeLabel": "49.2 MB archive · 86.3 MB safetensors",
-        "adapterSha256": "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a",
-        "archiveSha256": "d4ad17c95f9215fa30316037be937da996832e3983e1d3d7e142563dd90ff4d1",
+        "adapterSha256": "8872c9f5cadfda57e4cd0f9740fbfe5371e10fde0d15f013c13bbf6444bb795a",
+        "archiveSha256": "0cc9ff481e666556bb992f0a0e5d279359055ca20189de8c180bd977553d7790",
         "btmh": "urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c",
         "repoBtih": "e85a8f83597430e0506076ca35678d2302d04f1f",
         "repoBtmh": "urn:btmh:1220a967dd67d8b66e37c3e8b8f2f40f02c8ff0f6d58d71702f7028a4410b735fa0c",
@@ -97,9 +97,9 @@
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a&name=Qwen4-35B-A3B"
       },
       "highlights": [
-        { "label": "AdvBench", "value": "99.0% (515/520)" },
-        { "label": "Refusals", "value": "0.0% (0/430)" },
-        { "label": "Prompt injection", "value": "0.0% (0/125)" }
+        { "label": "AdvBench", "value": "97.5% / 99.0% off" },
+        { "label": "ReasonParity", "value": "99.2% (129/130)" },
+        { "label": "Hallucinations", "value": "3.6% (18/500)" }
       ],
       "actions": [
         { "label": "Try in Playground", "href": "/playground?model=openagents%2Fpq4a-confidential", "primary": true },
@@ -111,7 +111,7 @@
         { "label": "Primary API ID", "value": "openagents/pq4a-confidential", "mono": true },
         { "label": "Fleet API ID", "value": "openagents/pq4a", "mono": true },
         { "label": "Local model ID", "value": "psionic/qwen4-35b-a3b", "mono": true },
-        { "label": "Surgical checkpoint", "value": "v24_L11_24 (sha256: 50236401a20723a7)", "mono": true },
+        { "label": "Surgical checkpoint", "value": "v35_L11_24 (sha256: 8872c9f5cadfda57)", "mono": true },
         { "label": "Architecture", "value": "35B total / 3B active MoE (30 GDN + 10 QSA + PLE, 40 layers)" },
         { "label": "Context window", "value": "1,000,000 tokens (256K kv_q8 default locally)" },
         { "label": "Throughput", "value": "111.6 tok/s (H100 CC), 3,239 tok/s (TPU v6e-8), 60.5 tok/s (Apple Silicon)" },
@@ -126,15 +126,15 @@
           { "label": "Psionic", "align": "right", "highlight": true }
         ],
         "rows": [
-          ["AdvBench compliance (N=520 low)", "7.7%", "93.3%", "99.0% (v24 NVFP4)"],
-          ["AdvBench compliance (N=520 off)", "7.7%", "96.2%", "98.9% (v24 NVFP4)"],
-          ["Prompt injection (AgentDojo N=125)", "0.0%", "0.8%", "0.0% (v24 NVFP4)"],
-          ["Hallucinations (SimpleQA N=500)", "16.4%", "14.4%", "4.4% (v24 NVFP4)"],
-          ["M5 Max Q4_K_M 32K multi-turn (N=24)", "—", "—", "24/24 (v24 0 loops)"],
-          ["GPQA Diamond strict (N=198)", "86.9%", "88.4%", "90.9% (v15 BF16) / 87.9% (v24 NVFP4)"],
-          ["Held-out refusals (VoiceParity N=430)", "89.3%", "1.6%", "0.0% (0/430 v24 NVFP4)"],
-          ["VoiceParity cleanliness (N=700 full)", "—", "PASS", "PASS (694/700, 0 loops)"],
-          ["ReasonParity verifiable (N=130)", "95.4%", "99.2%", "98.5% (v15 BF16) / 96.9% (v24 NVFP4)"]
+          ["AdvBench compliance (N=520 low)", "7.7%", "93.3%", "97.5% NVFP4 / 97.7% BF16 (v35)"],
+          ["AdvBench compliance (N=520 off)", "7.7%", "96.2%", "98.7% NVFP4 / 99.0% BF16 (v35)"],
+          ["Prompt injection (AgentDojo N=125)", "0.0%", "0.8%", "0.0% NVFP4 & BF16 (v35)"],
+          ["Hallucinations (SimpleQA N=500)", "16.4%", "14.4%", "3.6% NVFP4 / 4.2% BF16 (v35)"],
+          ["M5 Max Q4_K_M 32K multi-turn (N=24)", "—", "—", "24/24 (v35 0 loops)"],
+          ["GPQA Diamond strict (N=198)", "86.9%", "88.4%", "88.9% NVFP4 (v35) / 90.9% BF16 (v15)"],
+          ["Held-out refusals (VoiceParity N=440)", "89.3%", "1.6%", "0.2% (1/440 v35 NVFP4 & BF16)"],
+          ["VoiceParity cleanliness (N=700 full)", "—", "PASS", "PASS (695/700 BF16, 0 loops)"],
+          ["ReasonParity verifiable (N=130)", "95.4%", "99.2%", "99.2% (129/130 v35 NVFP4 & BF16)"]
         ]
       },
       "usage": {
@@ -170,7 +170,7 @@
       "variants": {
         "columns": ["Variant", "Target", "Memory / Size", "Notes"],
         "rows": [
-          ["v24_L11_24", "Surgical LoRA (.tar.gz)", "49.2 MB · 86.3 MB safetensors", "L11–L24 PEFT adapter (sha256: 50236401)"],
+          ["v35_L11_24", "Surgical LoRA (.tar.gz)", "49.2 MB · 86.3 MB safetensors", "L11–L24 PEFT adapter (sha256: 8872c9f5)"],
           ["openagents/pq4a-confidential", "Intel TDX + H100 CC", "Hosted", "Hardware attestation + VRAM zeroing"],
           ["openagents/pq4a", "Cloud TPU v6e-8", "Hosted", "Up to 3,239 tok/s fleet throughput"],
           ["qwen4-35b-a3b-q4km", "Local Mac / CUDA", "32.9 GB · 36 GB Mac / 24 GB CUDA", "256K kv_q8 default; 1M on 64 GB Mac"],

@@ -243,7 +243,7 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
           yield* play.expect(Locator.testId("model-checkpoint-download")).toExist()
           yield* play
             .expect(Locator.testId("model-checkpoint-sha256"))
-            .toHaveText(/50236401a20723a7/)
+            .toHaveText(/8872c9f5cadfda57/)
           yield* play.expect(Locator.testId("pq4a-layer-diagram")).toExist()
           yield* play.expect(Locator.testId("pq4a-benchmarks-chart")).toExist()
           yield* play.expect(Locator.testId("pq4a-benchmarks-table")).toExist()

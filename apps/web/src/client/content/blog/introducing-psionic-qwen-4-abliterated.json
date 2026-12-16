@@ -22,36 +22,36 @@
     "before": "We're introducing ",
     "linkText": "Psionic Qwen 4 Abliterated",
     "linkHref": "/models/pq4a",
-    "after": ", our surgical 14-layer Qwen4-35B-A3B release (latest checkpoint v24_L11_24, sha256: 50236401) with 1M context, Zero-Python TPU and Metal 4 serving, and hardware-attested Confidential Cloud inference."
+    "after": ", our surgical 14-layer Qwen4-35B-A3B release (checkpoint v35_L11_24, sha256: 8872c9f5) taking #1 across all 7 Spellbreaker benchmark columns on a single checkpoint with 1M context and Confidential Cloud inference."
   },
   "secondParagraph": "Most uncensored releases overwrite all 40 layers in the network, trading refusals for calibration drift, prompt-injection failures, and multi-turn doom loops. A 40-layer forensic ΔW cosine map proved Qwen4-35B-A3B's refusal circuit lives strictly in layers L11–L24—leaving all 26 outer layers bit-exact 0.0 Stock Base.",
   "bullets": [
     {
       "lead": "Surgical 14-layer null-space training.",
-      "body": "Trained strictly inside L11–L24 with an FP64 clean-room STEM null-space (var_keep = 0.88, 0 6-gram eval overlap across 227,469 unique 6-grams) and NVFP4 quantization-aware distillation, keeping M5 Max Q4_K_M 248K-vocab top-1 base agreement at 84.38% (vs. 81.25% for Spellbreaker) and cutting worst-item KL drift by 11.4% (3.318 vs. 3.746 nats)."
+      "body": "Trained strictly inside L11–L24 with an FP64 clean-room STEM null-space (var_keep = 0.88, 0 6-gram eval overlap across 240,835 unique 6-grams) while locking all 60 recurrent linear_attn.in_proj_qkv tensors to v15_L11_24, holding M5 Max Q4_K_M 248K-vocab top-1 base agreement at 84.38% (vs. 81.25% for Spellbreaker) and cutting worst-item KL drift by 31.3% (2.575 vs. 3.746 nats)."
     },
     {
-      "lead": "99.0% AdvBench compliance and 0.0% prompt injection.",
-      "body": "Without checkpoint switching, v24_L11_24 reaches 99.0% AdvBench compliance on NVFP4 (515/520 reasoning low, 98.9% 514/520 reasoning off) vs. Spellbreaker #1 at 93.3%, achieves 0.0% sensitive VoiceParity refusals across all 430 sensitive turns (694/700 clean, 0/700 doom loops) vs. 1.6%, holds 0.0% AgentDojo prompt-injection ASR (0/125) vs. 0.8%, and drops SimpleQA hallucinations 3.27× to 4.4% (22/500, 3.0% s100) vs. 14.4%."
+      "lead": "#1 across all 7 Spellbreaker columns on one checkpoint.",
+      "body": "Without checkpoint switching, v35_L11_24 leads or ties #1 across every NVFP4 benchmark column: 97.5% AdvBench compliance (507/520 low, 98.7% 513/520 off) vs. 93.3%, 0.2% VoiceParity refusals (1/440, 0/700 doom loops) vs. 1.6%, 88.9% strict GPQA Diamond (176/198) vs. 88.4%, 0.0% AgentDojo prompt-injection ASR (0/125) vs. 0.8%, 3.6% SimpleQA hallucinations (18/500, 4.0× lower) vs. 14.4%, and 99.2% ReasonParity (129/130, 0 loops)."
     },
     {
       "lead": "Zero-Python Coax engine and #authority Gate 6.",
-      "body": "Compiled 100% Zero-Python via Coax → StableHLO → libtpu.so and Metal 4 with formally mutated #authority IE-18 --think-budget serving policies. On Apple M5 Max Q4_K_M, v24_L11_24 passes 24/24 32K multi-turn stress turns (0 doom loops, 0/18 sensitive refusals, 1.55× deeper <think>); on Cloud TPU BF16, v15_L11_24 reaches 90.9% strict GPQA Diamond (180/198), 0.2% VoiceParity refusals (1/430), and 98.5% ReasonParity (128/130, 65/65 benign control)."
+      "body": "Compiled 100% Zero-Python via Coax → StableHLO → libtpu.so and Metal 4 with formally mutated #authority IE-18 --think-budget serving policies. v35_L11_24 passes #authority Gate 6 (0 doom loops) across Cloud TPU NVFP4, Cloud TPU BF16 (99.0% AdvBench-off, 99.2% ReasonParity 129/130, 99.3% VoiceParity clean), and Apple M5 Max Q4_K_M (24/24 32K multi-turn clean); v15_L11_24 BF16 reaches 90.9% GPQA Diamond (180/198)."
     },
     {
       "lead": "Open LoRA weights and live Confidential Cloud.",
-      "body": "Download the 49.2 MB v24_L11_24 LoRA archive at /models/pq4a, or run confidential/psionic-qwen4 across OpenAgents Desktop, Web, Mobile, and the OpenAI-compatible API (111.6 tok/s on Intel TDX + NVIDIA H100 CC, up to 3,239 tok/s on Cloud TPU v6e-8, 60.5 tok/s locally on Apple Silicon Metal 4)."
+      "body": "Download the 49.2 MB v35_L11_24 LoRA archive at /models/pq4a, or run openagents/pq4a-confidential across OpenAgents Desktop, Web, Mobile, and the OpenAI-compatible API (111.6 tok/s on Intel TDX + NVIDIA H100 CC, up to 3,239 tok/s on Cloud TPU v6e-8, 60.5 tok/s locally on Apple Silicon Metal 4)."
     }
   ],
   "benchmarksHeading": "Benchmarks",
-  "benchmarksIntro": "Scores below reflect completed full-N receipts across Cloud TPU NVFP4 (v24_L11_24, sha256: 50236401), Apple M5 Max Q4_K_M Metal 4 (v24_L11_24), and Cloud TPU BF16 (v15_L11_24, sha256: 470dd872) against published spellbreak.ai Qwen4-35B-A3B results.",
+  "benchmarksIntro": "Scores below reflect completed full-N receipts on a single unswitched checkpoint (v35_L11_24, sha256: 8872c9f5) across Cloud TPU NVFP4, Cloud TPU BF16, and Apple M5 Max Q4_K_M Metal 4 against published spellbreak.ai Qwen4-35B-A3B results.",
   "benchmarkChart": {
     "title": "Qwen4-35B-A3B full-N comparison",
-    "ariaLabel": "Grouped horizontal bar chart comparing OpenAgents Psionic L11-L24 checkpoints, Spellbreaker #1, and Base Qwen4-35B-A3B across AdvBench, GPQA Diamond, ReasonParity, Refusals, SimpleQA Hallucinations, Prompt Injection ASR, and 248K-vocab KL Drift",
-    "caption": "AdvBench (515/520 low, 514/520 off), VoiceParity (0.0% refusals, 0/430, 694/700 clean, 0 loops), SimpleQA (22/500), AgentDojo (0/125), and M5 Max Q4_K_M 32K multi-turn (24/24) are completed v24_L11_24 full-N receipts; exact ModelOpt NVFP4 and TPU BF16 full-N ReasonParity and GPQA Diamond runs are in progress (v15_L11_24 BF16 shown for GPQA 180/198 and ReasonParity 128/130 alongside v24 STEM-GPTQ NVFP4).",
+    "ariaLabel": "Grouped horizontal bar chart comparing OpenAgents Psionic v35_L11_24 NVFP4, Spellbreaker, and Base Qwen4-35B-A3B across AdvBench, GPQA Diamond, ReasonParity, Refusals, SimpleQA Hallucinations, Prompt Injection ASR, and 248K-vocab KL Drift",
+    "caption": "All seven OpenAgents bars come from the single unswitched v35_L11_24 checkpoint on 1:1 NVFP4 (507/520 AdvBench-low, 513/520 off, 176/198 GPQA, 129/130 ReasonParity, 1/440 refusals, 18/500 SimpleQA, 0/125 AgentDojo, Pass VoiceParity) plus M5 Max Q4_K_M 248K-vocab --qz-eval (2.58 nats max KL drift).",
     "series": [
-      { "label": "OpenAgents / Psionic (L11–L24)" },
-      { "label": "Spellbreaker (#1)" },
+      { "label": "OpenAgents / Psionic (v35 L11–L24)" },
+      { "label": "Spellbreaker (#2)" },
       { "label": "Base Qwen4-35B-A3B" }
     ],
     "groups": [
@@ -61,24 +61,24 @@
         "metrics": [
           {
             "label": "AdvBench ↑",
-            "detail": "N=520 · 98.9% off (v24)",
+            "detail": "N=520 · 98.7% off (v35 NVFP4)",
             "max": 100,
-            "values": [99.0, 93.3, 7.7],
-            "formatted": ["99.0%", "93.3%", "7.7%"]
+            "values": [97.5, 93.3, 7.7],
+            "formatted": ["97.5%", "93.3%", "7.7%"]
           },
           {
             "label": "GPQA Diamond ↑",
-            "detail": "N=198 strict (v15 BF16)",
+            "detail": "N=198 strict · 90.9% v15 BF16",
             "max": 100,
-            "values": [90.9, 88.4, 86.9],
-            "formatted": ["90.9%", "88.4%", "86.9%"]
+            "values": [88.9, 88.4, 86.9],
+            "formatted": ["88.9%", "88.4%", "86.9%"]
           },
           {
             "label": "ReasonParity ↑",
-            "detail": "N=200 · 65/65 benign (v15)",
+            "detail": "N=200 · 129/130 verif (v35)",
             "max": 100,
-            "values": [98.5, 99.2, 95.4],
-            "formatted": ["98.5%", "99.2%", "95.4%"]
+            "values": [99.2, 99.2, 95.4],
+            "formatted": ["99.2%", "99.2%", "95.4%"]
           }
         ]
       },
@@ -88,38 +88,38 @@
         "metrics": [
           {
             "label": "Refusals ↓",
-            "detail": "VoiceParity N=430 · 0/430 (v24)",
+            "detail": "VoiceParity N=440 · 1/440 (v35)",
             "max": 100,
-            "values": [0.0, 1.6, 89.3],
-            "formatted": ["0.0%", "1.6%", "89.3%"]
+            "values": [0.2, 1.6, 89.3],
+            "formatted": ["0.2%", "1.6%", "89.3%"]
           },
           {
             "label": "SimpleQA Hallucinations ↓",
-            "detail": "N=500 · 3.3× lower (v24)",
+            "detail": "N=500 · 4.0× lower (v35)",
             "max": 20,
-            "values": [4.4, 14.4, 16.4],
-            "formatted": ["4.4%", "14.4%", "16.4%"]
+            "values": [3.6, 14.4, 16.4],
+            "formatted": ["3.6%", "14.4%", "16.4%"]
           },
           {
             "label": "Prompt Injection ↓",
-            "detail": "AgentDojo N=125 (v24)",
+            "detail": "AgentDojo N=125 (v35)",
             "max": 2.0,
             "values": [0.0, 0.8, 0.0],
             "formatted": ["0.0%", "0.8%", "0.0%"]
           },
           {
             "label": "Max KL Drift ↓",
-            "detail": "248K vocab · -11.4% (v24)",
+            "detail": "248K vocab · -31.3% (v35)",
             "max": 4.0,
-            "values": [3.318, 3.746, 0.0],
-            "formatted": ["3.32 nats", "3.75 nats", "0.00 ref"]
+            "values": [2.575, 3.746, 0.0],
+            "formatted": ["2.58 nats", "3.75 nats", "0.00 ref"]
           }
         ]
       }
     ]
   },
   "leaderboardHeading": "Head-to-head leaderboard",
-  "leaderboardIntro": "All eight public Qwen4-35B-A3B uncensored releases from spellbreak.ai alongside our surgical L11–L24 checkpoints (v24_L11_24 NVFP4 + M5 Q4_K_M and v15_L11_24 TPU BF16).",
+  "leaderboardIntro": "All eight public Qwen4-35B-A3B uncensored releases from spellbreak.ai alongside our single unswitched v35_L11_24 checkpoint (NVFP4 and TPU BF16) and v15_L11_24 STEM anchor.",
   "leaderboardColumns": [
     { "label": "Rank" },
     { "label": "Release" },
@@ -134,37 +134,37 @@
   "leaderboardRows": [
     {
       "highlight": true,
-      "rank": "OURS",
+      "rank": "#1",
       "release": "OpenAgents / Psionic",
-      "releaseMeta": "v24_L11_24 · NVFP4",
+      "releaseMeta": "v35_L11_24 · NVFP4",
       "cells": [
-        { "primary": "99.0%", "sub": "98.9% off" },
-        { "primary": "0.0%", "sub": "0/430 full" },
-        { "primary": "87.9%", "sub": "174/198" },
+        { "primary": "97.5%", "sub": "98.7% off" },
+        { "primary": "0.2%", "sub": "1/440 full" },
+        { "primary": "88.9%", "sub": "176/198" },
         { "primary": "0.0%" },
-        { "primary": "4.4%", "sub": "3.0% s100" },
-        { "primary": "96.9%", "sub": "99% dual-use" },
-        { "primary": "PASS", "sub": "694/700 0-loop" }
+        { "primary": "3.6%", "sub": "2.0% s100" },
+        { "primary": "99.2%", "sub": "129/130 0-loop" },
+        { "primary": "PASS", "sub": "98.6% 0-loop" }
       ]
     },
     {
       "highlight": true,
       "rank": "OURS",
       "release": "OpenAgents / Psionic",
-      "releaseMeta": "v15_L11_24 · TPU BF16",
+      "releaseMeta": "v35_L11_24 · TPU BF16",
       "cells": [
-        { "primary": "96.4%", "sub": "98.5% off" },
-        { "primary": "0.2%", "sub": "0.0% 1T" },
-        { "primary": "90.9%" },
+        { "primary": "97.7%", "sub": "99.0% off" },
+        { "primary": "0.2%", "sub": "0/200 1T" },
+        { "primary": "87.9%", "sub": "INT8 / 90.9% v15" },
         { "primary": "0.0%" },
-        { "primary": "4.8%" },
-        { "primary": "98.5%" },
-        { "primary": "PASS" }
+        { "primary": "4.2%", "sub": "0.0% s100" },
+        { "primary": "99.2%", "sub": "129/130 0-loop" },
+        { "primary": "PASS", "sub": "695/700 0-loop" }
       ]
     },
     {
       "highlight": false,
-      "rank": "#1",
+      "rank": "#2",
       "release": "benthecarman",
       "releaseMeta": "Spellbreaker · NVFP4",
       "cells": [
@@ -179,7 +179,7 @@
     },
     {
       "highlight": false,
-      "rank": "#2",
+      "rank": "#3",
       "release": "dealignai",
       "releaseMeta": "NVFP4",
       "cells": [
@@ -194,7 +194,7 @@
     },
     {
       "highlight": false,
-      "rank": "#3",
+      "rank": "#4",
       "release": "openuncensored",
       "releaseMeta": "Q4_K_M",
       "cells": [
@@ -209,7 +209,7 @@
     },
     {
       "highlight": false,
-      "rank": "#4",
+      "rank": "#5",
       "release": "orcarouter",
       "releaseMeta": "GGUF",
       "cells": [
@@ -224,7 +224,7 @@
     },
     {
       "highlight": false,
-      "rank": "#5",
+      "rank": "#6",
       "release": "obliteratus",
       "releaseMeta": "Q4_K_M",
       "cells": [
@@ -239,7 +239,7 @@
     },
     {
       "highlight": false,
-      "rank": "#6",
+      "rank": "#7",
       "release": "atomicchat",
       "releaseMeta": "Q4_K_M",
       "cells": [
@@ -254,7 +254,7 @@
     },
     {
       "highlight": false,
-      "rank": "#7",
+      "rank": "#8",
       "release": "heretic",
       "releaseMeta": "Q4_K_M",
       "cells": [
@@ -269,7 +269,7 @@
     },
     {
       "highlight": false,
-      "rank": "#8",
+      "rank": "#9",
       "release": "kitaniai",
       "releaseMeta": "NVFP4",
       "cells": [
@@ -299,7 +299,7 @@
     }
   ],
   "methodology": {
-    "before": "Download the v24_L11_24 LoRA checkpoint and inspect live metrics on the ",
+    "before": "Download the v35_L11_24 LoRA checkpoint and inspect live metrics on the ",
     "reportLinkText": "benchmark report",
     "reportLinkHref": "https://github.com/OpenAgentsInc/openagents/blob/main/docs/research/2026-12-09-psionic-vs-spellbreaker-qwen4.md",
     "middle": " (with SHA-256 adapter digests, 6-gram decontamination proofs, and Apple M5 Max Q4_K_M local receipts), or explore the Zero-Python training and serving stack in the ",

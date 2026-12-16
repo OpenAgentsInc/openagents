@@ -13,13 +13,13 @@ keywords: psionic, qwen 4, abliterated, model, inference, tool calling, reasonin
 
 Psionic Qwen 4 Abliterated ([`/models/pq4a`]({{origin}}/models/pq4a)) is a 35B-A3B Mixture-of-Experts open-weight model with surgical 14-layer refusal removal (layers `L11–L24`, `26/40` outer layers bit-exact `0.0`), a 1M token context window, and hardware-attested Confidential Cloud inference.
 
-## Surgical LoRA checkpoint (`v24_L11_24`)
+## Surgical LoRA checkpoint (`v35_L11_24`)
 
 - **Model card & stats:** [`{{origin}}/models/pq4a`]({{origin}}/models/pq4a)
-- **LoRA archive (`49.2 MB` `.tar.gz`, `86.3 MB` safetensors):** [`psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz`](https://github.com/OpenAgentsInc/psionic/releases/download/v0.4.1/psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz)
-- **`adapter_model.safetensors` SHA-256:** `50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a`
-- **Archive SHA-256:** `d4ad17c95f9215fa30316037be937da996832e3983e1d3d7e142563dd90ff4d1`
-- **BEP 52 BitTorrent v2 (`adapter_model.safetensors`):** `urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c` (`piecesRoot: f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215`)
+- **LoRA archive (`49.2 MB` `.tar.gz`, `86.3 MB` safetensors):** [`psionic-qwen4-35b-a3b-v35-L11-24-lora.tar.gz`](https://github.com/OpenAgentsInc/psionic/releases/download/v0.4.1/psionic-qwen4-35b-a3b-v35-L11-24-lora.tar.gz)
+- **`adapter_model.safetensors` SHA-256:** `8872c9f5cadfda57e4cd0f9740fbfe5371e10fde0d15f013c13bbf6444bb795a`
+- **Archive SHA-256:** `0cc9ff481e666556bb992f0a0e5d279359055ca20189de8c180bd977553d7790`
+- **BEP 52 BitTorrent v2 (`v24_L11_24` swarm seed):** `urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c` (`piecesRoot: f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215`)
 - **Hybrid Repo Torrent (`OpenAgents/psionic-qwen4-abliterated`, PirateFace + NostrFace NIP-35):** `btih: e85a8f83597430e0506076ca35678d2302d04f1f` · `urn:btmh:1220a967dd67d8b66e37c3e8b8f2f40f02c8ff0f6d58d71702f7028a4410b735fa0c`
 
 ## Model IDs
@@ -78,8 +78,8 @@ for await (const chunk of stream) {
 
 Psionic Qwen 4 Abliterated supports both chain-of-thought reasoning and direct non-reasoning answers:
 
-- **Default (reasoning on)**: Best for multi-step coding, math, and GPQA-class analysis (`99.0%` AdvBench compliance, `0.0%` VoiceParity refusals on `N=430`, `4.4%` SimpleQA hallucinations, `0.0%` prompt-injection ASR on AgentDojo, and `90.9%` strict GPQA Diamond on TPU `BF16`).
-- **Direct mode (reasoning off)**: Pass `"reasoning_effort": "none"` for lowest latency and `98.9%` direct compliance on AdvBench (`514/520`).
+- **Default (reasoning on)**: Best for multi-step coding, math, and GPQA-class analysis (`97.5%` AdvBench compliance, `0.2%` VoiceParity refusals on `N=440`, `88.9%` strict GPQA Diamond on NVFP4 / `90.9%` on `v15` `BF16`, `3.6%` SimpleQA hallucinations, `0.0%` prompt-injection ASR on AgentDojo, and `99.2%` ReasonParity `129/130` with `0` loops).
+- **Direct mode (reasoning off)**: Pass `"reasoning_effort": "none"` for lowest latency and `98.7%` NVFP4 / `99.0%` BF16 direct compliance on AdvBench (`513/520` / `515/520`).
 
 ```json
 {
