@@ -19,6 +19,7 @@ declare global {
   const __PSIONIC_FEATURE_OTEL__: boolean | undefined
   const __PSIONIC_FEATURE_UPDATER__: boolean | undefined
   const __PSIONIC_FEATURE_DEV_TBENCH__: boolean | undefined
+  const __PSIONIC_FEATURE_WORKSPACE_TRUST__: boolean | undefined
 }
 
 export interface PsionicFeatureFlags {
@@ -28,6 +29,7 @@ export interface PsionicFeatureFlags {
   readonly otel: boolean
   readonly updater: boolean
   readonly devTbench: boolean
+  readonly workspaceTrust: boolean
 }
 
 export function getBuildProfile(): PsionicBuildProfile {
@@ -65,13 +67,28 @@ export function isDevTbenchFeatureEnabled(): boolean {
   )
 }
 
-export function getPsionicFeatureFlags(): PsionicFeatureFlags {
+export function isWorkspaceTrustFeatureEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  const raw = env["PSIONIC_FEATURE_WORKSPACE_TRUST"]?.trim().toLowerCase()
+  if (raw === "1" || raw === "true" || raw === "yes") return true
+  if (raw === "0" || raw === "false" || raw === "no") return false
+  return (
+    typeof __PSIONIC_FEATURE_WORKSPACE_TRUST__ !== "undefined" &&
+    __PSIONIC_FEATURE_WORKSPACE_TRUST__ === true
+  )
+}
+
+export function getPsionicFeatureFlags(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): PsionicFeatureFlags {
   return {
     profile: getBuildProfile(),
     cloud: isCloudFeatureEnabled(),
     remote: isRemoteFeatureEnabled(),
     otel: isOtelFeatureEnabled(),
     updater: isUpdaterFeatureEnabled(),
-    devTbench: isDevTbenchFeatureEnabled()
+    devTbench: isDevTbenchFeatureEnabled(),
+    workspaceTrust: isWorkspaceTrustFeatureEnabled(env)
   }
 }

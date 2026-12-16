@@ -49,7 +49,9 @@ export const LOCAL_PSIONIC_DEFINE_ARGS: readonly string[] = [
   "--define",
   "__PSIONIC_FEATURE_UPDATER__=false",
   "--define",
-  "__PSIONIC_FEATURE_DEV_TBENCH__=false"
+  "__PSIONIC_FEATURE_DEV_TBENCH__=false",
+  "--define",
+  "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
 ]
 
 export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
@@ -112,7 +114,8 @@ const FORBIDDEN_HELP_TOKENS: readonly string[] = [
   "update",
   "self-hosted-runner",
   "provider",
-  "tbench"
+  "tbench",
+  "--trust-workspace"
 ]
 
 export interface SmokeTestCheck {

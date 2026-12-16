@@ -5,6 +5,7 @@ import fs from "node:fs"
 import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { tbenchCapabilities } from "#capabilities/tbench"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 
 export const CommandKind = Schema.Literals(["prompt", "local", "local-tui"])
 export type CommandKind = typeof CommandKind.Type
@@ -52,6 +53,13 @@ export const ParsedSlashCommand = Schema.Struct({
   args: Schema.String
 })
 export type ParsedSlashCommand = typeof ParsedSlashCommand.Type
+
+export const TRUST_COMMAND_DESCRIPTOR: CommandDescriptor = {
+  name: "trust",
+  kind: "local",
+  description: "Inspect, grant, or revoke workspace trust for repo settings and MCP servers",
+  argumentHint: "[status|grant|revoke]"
+}
 
 const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
@@ -329,12 +337,7 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     argumentHint: "[status|on|off]",
     submitImmediately: true
   },
-  {
-    name: "trust",
-    kind: "local",
-    description: "Inspect, grant, or revoke workspace trust for repo settings and MCP servers",
-    argumentHint: "[status|grant|revoke]"
-  },
+  ...(isWorkspaceTrustFeatureEnabled() ? ([TRUST_COMMAND_DESCRIPTOR] as const) : []),
   ...(cloudCapabilities.remoteEnabled
     ? ([
         {

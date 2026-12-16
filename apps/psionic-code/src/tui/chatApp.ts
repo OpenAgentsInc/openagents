@@ -116,6 +116,7 @@ import {
   type SavedSessionSummary
 } from "../chat/transcript.ts"
 import { McpManager } from "../mcp/client.ts"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import { ensureLoopbackNoProxy } from "../runtime/network.ts"
 import { resolveWorkspaceTrustGate, trustWorkspace } from "../runtime/trust.ts"
 import type {
@@ -1589,12 +1590,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     | undefined
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
+  const workspaceTrustEnabled = isWorkspaceTrustFeatureEnabled()
   let trustGate = await resolveWorkspaceTrustGate(process.cwd(), {
     trustWorkspaceFlag: options.trustWorkspace,
     headless: false,
-    promptForTrust: options.promptForWorkspaceTrust
-      ? (req) => options.promptForWorkspaceTrust!({ cwd: req.cwd, canonicalPath: req.canonicalPath })
-      : undefined
+    workspaceTrustEnabled,
+    promptForTrust:
+      workspaceTrustEnabled && options.promptForWorkspaceTrust
+        ? (req) => options.promptForWorkspaceTrust!({ cwd: req.cwd, canonicalPath: req.canonicalPath })
+        : undefined
   })
   const workspaceFileIndex = new WorkspaceFileIndex(process.cwd())
   void workspaceFileIndex.warmAsync()
@@ -3299,7 +3303,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       permissionMode: session?.getPermissionMode(),
       bashMode: activeComposerMode === "bash",
       coordinatorMode: session?.isCoordinatorMode(),
-      untrustedWorkspace: !trustGate.trusted,
+      untrustedWorkspace: workspaceTrustEnabled && !trustGate.trusted,
       gitBranch: cachedGitBranch,
       worktreeName,
       backgroundBashCount,
@@ -4166,6 +4170,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   // Present blocking OpenTUI TrustDialog when untrusted repo artifacts are present
   // and no external trust prompter was already executed by the CLI caller.
   if (
+    workspaceTrustEnabled &&
     !options.promptForWorkspaceTrust &&
     !trustGate.trusted &&
     (trustGate.artifacts.hasRepoMcpConfig ||

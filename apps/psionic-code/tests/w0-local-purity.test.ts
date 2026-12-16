@@ -300,5 +300,10 @@ describe("W0 — Active Build Profile Contract", () => {
     } else {
       expect(commandNames.has("bench")).toBe(true)
     }
+    if (!flags.workspaceTrust) {
+      expect(commandNames.has("trust")).toBe(false)
+    } else {
+      expect(commandNames.has("trust")).toBe(true)
+    }
   })
 })

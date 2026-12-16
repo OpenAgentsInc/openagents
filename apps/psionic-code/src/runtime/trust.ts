@@ -12,6 +12,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 
 export const SAFE_ENV_VARS: ReadonlySet<string> = new Set([
   "PATH",
@@ -58,6 +59,7 @@ export const SAFE_ENV_VARS: ReadonlySet<string> = new Set([
   "PSIONIC_CLIENT_CERT",
   "PSIONIC_CLIENT_KEY",
   "OA_TRUST_WORKSPACE",
+  "PSIONIC_FEATURE_WORKSPACE_TRUST",
   "CI",
   "SSH_CONNECTION"
 ])
@@ -382,10 +384,12 @@ export interface WorkspaceTrustCheckOptions {
   readonly homeDir?: string | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly trustWorkspaceFlag?: boolean | undefined
+  readonly workspaceTrustEnabled?: boolean | undefined
 }
 
 /**
  * Returns `true` when `cwd` (canonicalized via `realpathSync`) is trusted via:
+ * 0. workspace trust feature flag disabled (default `false`),
  * 1. explicit `--trust-workspace` CLI flag (`trustWorkspaceFlag: true`),
  * 2. `OA_TRUST_WORKSPACE=1`, or
  * 3. a persisted trusted workspace root (exact match or parent directory) in
@@ -395,8 +399,11 @@ export function isWorkspaceTrusted(
   cwd: string,
   options: WorkspaceTrustCheckOptions = {}
 ): boolean {
-  if (options.trustWorkspaceFlag === true) return true
   const env = options.env ?? process.env
+  const featureEnabled =
+    options.workspaceTrustEnabled ?? isWorkspaceTrustFeatureEnabled(env)
+  if (!featureEnabled) return true
+  if (options.trustWorkspaceFlag === true) return true
   if (isTrustEnvFlagEnabled(env)) return true
 
   const canonical = canonicalizeWorkspacePath(cwd)
@@ -533,12 +540,13 @@ export interface ResolveWorkspaceTrustGateOptions {
   readonly headless?: boolean | undefined
   readonly promptForTrust?: ((request: WorkspaceTrustPromptRequest) => Promise<boolean>) | undefined
   readonly persistInteractiveTrust?: boolean | undefined
+  readonly workspaceTrustEnabled?: boolean | undefined
 }
 
 export interface WorkspaceTrustGateResult {
   readonly trusted: boolean
   readonly canonicalPath: string
-  readonly source: "cli-flag" | "env" | "persisted" | "interactive" | "untrusted"
+  readonly source: "cli-flag" | "env" | "persisted" | "interactive" | "untrusted" | "disabled"
   /** Phase 1 = pre-trust (`SAFE_ENV_VARS` only); Phase 2 = trusted (full env + repo settings/MCP). */
   readonly phase: 1 | 2
   readonly activeEnv: Readonly<Record<string, string | undefined>>
@@ -548,6 +556,8 @@ export interface WorkspaceTrustGateResult {
 
 /**
  * Resolve the 2-phase workspace trust gate for `cwd`:
+ * - When the workspace trust feature flag is disabled (default `false`), returns
+ *   trusted Phase 2 immediately with full env and zero prompts.
  * - Phase 1 (untrusted): exposes only `SAFE_ENV_VARS` and blocks repo `.mcp.json`,
  *   repo `project` settings, and repo hooks.
  * - Phase 2 (trusted): unlocks repo-local settings, `.mcp.json`, and full env loading.
@@ -558,6 +568,23 @@ export async function resolveWorkspaceTrustGate(
 ): Promise<WorkspaceTrustGateResult> {
   const env = options.env ?? process.env
   const canonicalPath = canonicalizeWorkspacePath(cwd)
+  const featureEnabled =
+    options.workspaceTrustEnabled ?? isWorkspaceTrustFeatureEnabled(env)
+  if (!featureEnabled) {
+    return {
+      trusted: true,
+      canonicalPath,
+      source: "disabled",
+      phase: 2,
+      activeEnv: { ...env },
+      artifacts: {
+        hasRepoMcpConfig: false,
+        hasRepoSettings: false,
+        hasRepoHooks: false,
+        detectedPaths: []
+      }
+    }
+  }
   const artifacts = inspectWorkspaceUntrustedArtifacts(canonicalPath)
 
   if (options.trustWorkspaceFlag === true) {
@@ -582,7 +609,13 @@ export async function resolveWorkspaceTrustGate(
     }
   }
 
-  if (isWorkspaceTrusted(canonicalPath, { homeDir: options.homeDir, env: {} })) {
+  if (
+    isWorkspaceTrusted(canonicalPath, {
+      homeDir: options.homeDir,
+      env: {},
+      workspaceTrustEnabled: true
+    })
+  ) {
     return {
       trusted: true,
       canonicalPath,

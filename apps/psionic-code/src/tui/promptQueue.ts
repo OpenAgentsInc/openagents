@@ -6,6 +6,7 @@
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { ChatImageAttachment } from "../chat/provider.ts"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export type TurnLifecycleState = "idle" | "dispatching" | "running"
@@ -381,7 +382,6 @@ const STATUS_OR_LIST_ONLY_COMMANDS = new Set(["hooks", "mcp", "output-style"])
 
 const STATUS_SUBCOMMAND_ONLY_COMMANDS = new Set([
   "sandbox",
-  "trust",
   ...(cloudCapabilities.remoteEnabled ? ["remote-control"] : [])
 ])
 
@@ -466,6 +466,13 @@ export function isSafeImmediateSlashCommand(raw: string): boolean {
     return (
       restTokens.length === 0 ||
       (restTokens.length === 1 && (restTokens[0] === "status" || restTokens[0] === "list"))
+    )
+  }
+
+  if (name === "trust") {
+    return (
+      isWorkspaceTrustFeatureEnabled() &&
+      (restTokens.length === 0 || (restTokens.length === 1 && restTokens[0] === "status"))
     )
   }
 

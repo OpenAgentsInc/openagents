@@ -255,7 +255,9 @@ function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
       "--define",
       "__PSIONIC_FEATURE_UPDATER__=true",
       "--define",
-      "__PSIONIC_FEATURE_DEV_TBENCH__=true"
+      "__PSIONIC_FEATURE_DEV_TBENCH__=true",
+      "--define",
+      "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
     ]
   }
   if (profile === "dev") {
@@ -272,7 +274,9 @@ function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
       "--define",
       "__PSIONIC_FEATURE_UPDATER__=false",
       "--define",
-      "__PSIONIC_FEATURE_DEV_TBENCH__=true"
+      "__PSIONIC_FEATURE_DEV_TBENCH__=true",
+      "--define",
+      "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
     ]
   }
   return LOCAL_PSIONIC_DEFINE_ARGS

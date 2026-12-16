@@ -13,6 +13,7 @@ declare global {
   const __PSIONIC_FEATURE_OTEL__: boolean | undefined
   const __PSIONIC_FEATURE_UPDATER__: boolean | undefined
   const __PSIONIC_FEATURE_DEV_TBENCH__: boolean | undefined
+  const __PSIONIC_FEATURE_WORKSPACE_TRUST__: boolean | undefined
 }
 
 export {}

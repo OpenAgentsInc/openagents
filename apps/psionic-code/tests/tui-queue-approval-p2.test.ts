@@ -5,7 +5,11 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
-import { isCloudFeatureEnabled, isRemoteFeatureEnabled } from "../src/features.ts"
+import {
+  isCloudFeatureEnabled,
+  isRemoteFeatureEnabled,
+  isWorkspaceTrustFeatureEnabled
+} from "../src/features.ts"
 import {
   ApprovalQueueController,
   ChatSession,
@@ -196,8 +200,7 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "/hooks",
       "/hooks status",
       "/hooks list",
-      "/trust",
-      "/trust status",
+      ...(isWorkspaceTrustFeatureEnabled() ? ["/trust", "/trust status"] : []),
       "/mcp",
       "/mcp status",
       "/mcp list",
@@ -265,6 +268,7 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "/provider add custom https://example.com/v1",
       "/mcp connect github",
       "/reload-plugins",
+      ...(!isWorkspaceTrustFeatureEnabled() ? ["/trust", "/trust status"] : []),
       "/trust grant",
       "/trust revoke",
       "/hooks reload",

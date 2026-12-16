@@ -411,6 +411,7 @@ import {
   type SettingsCascadeWatcherHandle,
   type SettingsWarning
 } from "../runtime/settingsCascade.ts"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import {
   canonicalizeWorkspacePath,
   inspectWorkspaceUntrustedArtifacts,
@@ -1503,7 +1504,7 @@ export class ChatSession {
     this.explicitPermissionRules = sessionOptions?.permissionRules ?? []
     this.workspaceTrusted =
       sessionOptions?.trustedWorkspace ??
-      (sessionOptions?.enforceWorkspaceTrust === true
+      (sessionOptions?.enforceWorkspaceTrust === true && isWorkspaceTrustFeatureEnabled()
         ? isWorkspaceTrusted(this.cwd, { homeDir: this.homeDir })
         : true)
     this.settingsCascade = loadSettingsCascade({

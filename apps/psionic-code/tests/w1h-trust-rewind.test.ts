@@ -125,6 +125,7 @@ describe("Wave 1H — Blocking OpenTUI TrustDialog", () => {
       const gate = await resolveWorkspaceTrustGate(tmpDir, {
         homeDir: tmpHome,
         env: {},
+        workspaceTrustEnabled: true,
         promptForTrust: prompter
       })
       expect(gate.trusted).toBe(true)

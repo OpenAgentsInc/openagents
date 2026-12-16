@@ -22,6 +22,7 @@ import {
   type PermissionRule,
   type ToolApprovalHandler
 } from "../chat/permissions.ts"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import {
   FileStateCache,
@@ -142,7 +143,8 @@ export function createPsionicMcpServer(
   const sessionId = options.sessionId ?? `mcp_${crypto.randomUUID()}`
   const fileStateCache = options.fileStateCache ?? new FileStateCache()
   let permissionMode: AgentPermissionMode = options.permissionMode ?? "auto"
-  const trustedWorkspace = options.trustWorkspace ?? false
+  const trustedWorkspace =
+    !isWorkspaceTrustFeatureEnabled() || (options.trustWorkspace ?? false)
   const persistedRules: ReadonlyArray<PermissionRule> =
     options.loadSettingsPermissions !== false
       ? loadPersistedPermissionRules({

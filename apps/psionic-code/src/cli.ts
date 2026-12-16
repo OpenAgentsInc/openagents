@@ -15,6 +15,7 @@ import type {
   ReasoningEffortProfile
 } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
+import { isWorkspaceTrustFeatureEnabled } from "./features.ts"
 import type { HeadlessInputFormat, HeadlessOutputFormat } from "./modes/headless.ts"
 import type { RunnerExecutionMode } from "./remote/runner.ts"
 import { isStrictLoopbackUrl } from "./runtime/loopback.ts"
@@ -394,7 +395,11 @@ export function formatHelp(): string {
     "  --setting-sources LIST  Restrict settings layers: comma-separated user,project,local",
     "  -w, --worktree [NAME]   Start session in an isolated git worktree",
     "  --tmux[=classic]        Launch worktree session in a tmux pane",
-    "  --trust-workspace       Explicitly trust the current workspace (enables repo settings & .mcp.json)",
+    ...(isWorkspaceTrustFeatureEnabled()
+      ? [
+          "  --trust-workspace       Explicitly trust the current workspace (enables repo settings & .mcp.json)"
+        ]
+      : []),
     "",
     "Session & Prompt Options:",
     "  -c, --continue          Continue the most recent session in the current directory",
@@ -3095,7 +3100,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       const { McpManager } = await import("./mcp/client.ts")
       customMcpManager = new McpManager({
         cwd: effectiveCwd,
-        trustedWorkspace: parsed.trustWorkspace ?? false,
+        trustedWorkspace: !isWorkspaceTrustFeatureEnabled() || (parsed.trustWorkspace ?? false),
         ephemeralServers: resolvedMcp.ephemeralServers,
         strictMcpConfig: resolvedMcp.strictMcpConfig
       })
@@ -3252,7 +3257,11 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
 
   let trustDialogRequestedExit = false
   const promptForWorkspaceTrust =
-    !stdinIsPiped && stdoutIsTTY && !parsed.trustWorkspace && !parsed.bare
+    isWorkspaceTrustFeatureEnabled() &&
+    !stdinIsPiped &&
+    stdoutIsTTY &&
+    !parsed.trustWorkspace &&
+    !parsed.bare
       ? createCliWorkspaceTrustPrompter({
           onDecision: (decision) => {
             if (decision.action === "exit") {

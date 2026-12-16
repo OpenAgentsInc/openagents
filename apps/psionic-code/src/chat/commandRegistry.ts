@@ -28,10 +28,12 @@ import type { LoadedPluginBundle, PluginLoadResult, RejectedPluginRecord } from 
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
   BUILTIN_COMMANDS,
+  TRUST_COMMAND_DESCRIPTOR,
   parseSlashCommand,
   type CommandDescriptor,
   type CommandModalId
 } from "../contracts/command.ts"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import {
   formatDoctorReport,
   runDoctorChecks,
@@ -535,6 +537,38 @@ export interface RegisteredCommand {
   readonly descriptor: CommandDescriptor
   readonly source: "builtin" | "custom" | "skill"
   readonly execute: CommandHandler
+}
+
+const TRUST_COMMAND_HANDLER: CommandHandler = (args, _raw, ctx) => {
+  const sub = (args.trim().split(/\s+/)[0] ?? "status").toLowerCase()
+  if (sub === "" || sub === "status") {
+    return {
+      kind: "output",
+      text: ctx.formatWorkspaceTrustStatus()
+    }
+  }
+  if (sub === "grant" || sub === "allow" || sub === "on") {
+    const res = ctx.grantWorkspaceTrust()
+    return {
+      kind: "trust-changed",
+      trusted: res.trusted,
+      canonicalPath: res.canonicalPath,
+      text: res.text
+    }
+  }
+  if (sub === "revoke" || sub === "deny" || sub === "off") {
+    const res = ctx.revokeWorkspaceTrust()
+    return {
+      kind: "trust-changed",
+      trusted: res.trusted,
+      canonicalPath: res.canonicalPath,
+      text: res.text
+    }
+  }
+  return {
+    kind: "output",
+    text: "Usage: /trust [status|grant|revoke]"
+  }
 }
 
 export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> = {
@@ -1962,37 +1996,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
-  trust: (args, _raw, ctx) => {
-    const sub = (args.trim().split(/\s+/)[0] ?? "status").toLowerCase()
-    if (sub === "" || sub === "status") {
-      return {
-        kind: "output",
-        text: ctx.formatWorkspaceTrustStatus()
-      }
-    }
-    if (sub === "grant" || sub === "allow" || sub === "on") {
-      const res = ctx.grantWorkspaceTrust()
-      return {
-        kind: "trust-changed",
-        trusted: res.trusted,
-        canonicalPath: res.canonicalPath,
-        text: res.text
-      }
-    }
-    if (sub === "revoke" || sub === "deny" || sub === "off") {
-      const res = ctx.revokeWorkspaceTrust()
-      return {
-        kind: "trust-changed",
-        trusted: res.trusted,
-        canonicalPath: res.canonicalPath,
-        text: res.text
-      }
-    }
-    return {
-      kind: "output",
-      text: "Usage: /trust [status|grant|revoke]"
-    }
-  },
+  ...(isWorkspaceTrustFeatureEnabled() ? { trust: TRUST_COMMAND_HANDLER } : {}),
 
   plan: (args, _raw, ctx) => {
     const trimmed = args.trim()
@@ -2524,7 +2528,9 @@ export class CommandRegistry {
     }
     const builtins = options.builtins ?? BUILTIN_COMMANDS
     for (const descriptor of builtins) {
-      const handler = BUILTIN_COMMAND_HANDLERS[descriptor.name]
+      const handler =
+        BUILTIN_COMMAND_HANDLERS[descriptor.name] ??
+        (descriptor.name === "trust" ? TRUST_COMMAND_HANDLER : undefined)
       if (!handler) {
         throw new Error(`Missing built-in command handler for '/${descriptor.name}'`)
       }
@@ -2532,6 +2538,13 @@ export class CommandRegistry {
         descriptor,
         source: "builtin",
         execute: handler
+      })
+    }
+    if (!options.builtins && isWorkspaceTrustFeatureEnabled() && !this.byKey.has("trust")) {
+      this.register({
+        descriptor: TRUST_COMMAND_DESCRIPTOR,
+        source: "builtin",
+        execute: TRUST_COMMAND_HANDLER
       })
     }
 

@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import { afterEach, describe, expect, it } from "vitest"
-import { isCloudFeatureEnabled } from "../src/features.ts"
+import { isCloudFeatureEnabled, isWorkspaceTrustFeatureEnabled } from "../src/features.ts"
 import {
   readStoredPreferencesResult,
   saveStoredPreferencesAsync,
@@ -76,7 +76,93 @@ afterEach(() => {
 })
 
 describe("Issue #14761 — Pillar 1: Workspace Trust Gate & 2-Phase Env Loading", () => {
-  it("skips repo .mcp.json and repo project settings when untrusted, persists canonical path on trust, and activates them", async () => {
+  it("defaults workspace trust feature flag to false (no prompt, trusted Phase 2, /trust hidden)", async () => {
+    const workspace = makeTempDir("psionic-trust-default-off-ws-")
+    const homeDir = makeTempDir("psionic-trust-default-off-home-")
+
+    fs.writeFileSync(
+      path.join(workspace, ".mcp.json"),
+      JSON.stringify({ mcpServers: { repo_tool: { command: process.execPath, args: ["-v"] } } }),
+      "utf8"
+    )
+    fs.mkdirSync(path.join(workspace, ".openagents"), { recursive: true })
+    fs.writeFileSync(
+      path.join(workspace, ".openagents", "settings.json"),
+      JSON.stringify({ model: "repo-model" }),
+      "utf8"
+    )
+
+    expect(isWorkspaceTrustFeatureEnabled({})).toBe(false)
+    expect(isWorkspaceTrusted(workspace, { homeDir, env: {} })).toBe(true)
+
+    let promptCalled = false
+    const fakeEnv = {
+      PATH: "/usr/bin:/bin",
+      CUSTOM_VAR: "visible-when-disabled"
+    }
+    const gate = await resolveWorkspaceTrustGate(workspace, {
+      homeDir,
+      env: fakeEnv,
+      headless: false,
+      promptForTrust: async () => {
+        promptCalled = true
+        return false
+      }
+    })
+    expect(promptCalled).toBe(false)
+    expect(gate.trusted).toBe(true)
+    expect(gate.source).toBe("disabled")
+    expect(gate.phase).toBe(2)
+    expect(gate.activeEnv["CUSTOM_VAR"]).toBe("visible-when-disabled")
+    expect(gate.warning).toBeUndefined()
+
+    const cascade = loadSettingsCascade({ cwd: workspace, homeDir })
+    expect(cascade.trustedWorkspace).toBe(true)
+    expect(cascade.settings.model).toBe("repo-model")
+
+    const session = new ChatSession(
+      mockEndpoint,
+      undefined,
+      [],
+      "local",
+      undefined,
+      createDefaultWorkspaceTools(),
+      workspace,
+      undefined,
+      {
+        homeDir,
+        enforceWorkspaceTrust: true,
+        decisionSettings: { enabled: false }
+      }
+    )
+    expect(session.isWorkspaceTrusted()).toBe(true)
+    expect(session.getCommandRegistry().resolve("trust")).toBeUndefined()
+
+    let outHeadless = ""
+    const code = await runHeadlessPrompt({
+      prompt: "hello",
+      baseUrl: "http://127.0.0.1:9999/v1",
+      model: "openai/gpt-5.4",
+      cwd: workspace,
+      homeDir,
+      json: true,
+      installSignalHandlers: false,
+      decisionSettings: { enabled: false },
+      fetchImpl: async () =>
+        makeSseResponse([JSON.stringify({ choices: [{ delta: { content: "ok" } }] })]),
+      writeStdout: (c) => {
+        outHeadless += c
+      },
+      writeStderr: () => {}
+    })
+    expect(code).toBe(0)
+    const firstSession = JSON.parse(outHeadless.trim().split("\n")[0]!) as {
+      readonly workspaceTrusted: boolean
+    }
+    expect(firstSession.workspaceTrusted).toBe(true)
+  })
+
+  it("skips repo .mcp.json and repo project settings when untrusted (opt-in feature flag), persists canonical path on trust, and activates them", async () => {
     const realWorkspace = makeTempDir("psionic-trust-ws-")
     const symlinkParent = makeTempDir("psionic-trust-link-")
     const symlinkWorkspace = path.join(symlinkParent, "ws-link")
@@ -106,15 +192,18 @@ describe("Issue #14761 — Pillar 1: Workspace Trust Gate & 2-Phase Env Loading"
       "utf8"
     )
 
-    // Untrusted by default (Phase 1 safe env only)
+    // Untrusted by default when workspace trust feature flag is enabled (Phase 1 safe env only)
     const fakeEnv = {
       PATH: "/usr/bin:/bin",
       HOME: homeDir,
       NO_PROXY: "localhost",
       OPENAI_API_KEY: "sk-secret-openai",
-      CUSTOM_UNSAFE_VAR: "should-not-load-phase-1"
+      CUSTOM_UNSAFE_VAR: "should-not-load-phase-1",
+      PSIONIC_FEATURE_WORKSPACE_TRUST: "1"
     }
-    expect(isWorkspaceTrusted(symlinkWorkspace, { homeDir, env: {} })).toBe(false)
+    expect(
+      isWorkspaceTrusted(symlinkWorkspace, { homeDir, env: {}, workspaceTrustEnabled: true })
+    ).toBe(false)
 
     const gateBefore = await resolveWorkspaceTrustGate(symlinkWorkspace, {
       homeDir,
@@ -169,9 +258,15 @@ describe("Issue #14761 — Pillar 1: Workspace Trust Gate & 2-Phase Env Loading"
     // Both symlink path and real path (and child subdirs) are now trusted
     const childDir = path.join(realWorkspace, "packages", "sub")
     fs.mkdirSync(childDir, { recursive: true })
-    expect(isWorkspaceTrusted(realWorkspace, { homeDir, env: {} })).toBe(true)
-    expect(isWorkspaceTrusted(symlinkWorkspace, { homeDir, env: {} })).toBe(true)
-    expect(isWorkspaceTrusted(childDir, { homeDir, env: {} })).toBe(true)
+    expect(
+      isWorkspaceTrusted(realWorkspace, { homeDir, env: {}, workspaceTrustEnabled: true })
+    ).toBe(true)
+    expect(
+      isWorkspaceTrusted(symlinkWorkspace, { homeDir, env: {}, workspaceTrustEnabled: true })
+    ).toBe(true)
+    expect(isWorkspaceTrusted(childDir, { homeDir, env: {}, workspaceTrustEnabled: true })).toBe(
+      true
+    )
 
     // Trusted McpManager discovers repo .mcp.json and trusted cascade loads project settings
     untrustedMcp.setWorkspaceTrusted(true)
@@ -183,10 +278,15 @@ describe("Issue #14761 — Pillar 1: Workspace Trust Gate & 2-Phase Env Loading"
 
     // Revoking removes persisted trust
     expect(revokeWorkspaceTrust(symlinkWorkspace, { homeDir })).toBe(true)
-    expect(isWorkspaceTrusted(realWorkspace, { homeDir, env: {} })).toBe(false)
+    expect(
+      isWorkspaceTrusted(realWorkspace, { homeDir, env: {}, workspaceTrustEnabled: true })
+    ).toBe(false)
   })
 
-  it("supports /trust [status|grant|revoke] in ChatSession and explicit --trust-workspace in headless mode", async () => {
+  it("supports /trust [status|grant|revoke] in ChatSession and explicit --trust-workspace in headless mode when feature flag is enabled", async () => {
+    const prevFlag = process.env["PSIONIC_FEATURE_WORKSPACE_TRUST"]
+    process.env["PSIONIC_FEATURE_WORKSPACE_TRUST"] = "1"
+    try {
     const workspace = makeTempDir("psionic-trust-cmd-")
     const homeDir = makeTempDir("psionic-trust-cmd-home-")
 
@@ -286,6 +386,13 @@ describe("Issue #14761 — Pillar 1: Workspace Trust Gate & 2-Phase Env Loading"
       readonly workspaceTrusted: boolean
     }
     expect(firstSessionTrusted.workspaceTrusted).toBe(true)
+    } finally {
+      if (prevFlag === undefined) {
+        delete process.env["PSIONIC_FEATURE_WORKSPACE_TRUST"]
+      } else {
+        process.env["PSIONIC_FEATURE_WORKSPACE_TRUST"] = prevFlag
+      }
+    }
   })
 })
 

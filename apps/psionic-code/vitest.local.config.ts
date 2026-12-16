@@ -18,7 +18,8 @@ export default defineConfig({
     __PSIONIC_FEATURE_REMOTE__: "false",
     __PSIONIC_FEATURE_OTEL__: "false",
     __PSIONIC_FEATURE_UPDATER__: "false",
-    __PSIONIC_FEATURE_DEV_TBENCH__: "false"
+    __PSIONIC_FEATURE_DEV_TBENCH__: "false",
+    __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false"
   },
   test: {
     maxWorkers: 1,

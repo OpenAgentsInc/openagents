@@ -18,6 +18,7 @@ import {
   type KeyEvent
 } from "@opentui/core"
 import { cloudCapabilities } from "#capabilities/cloud"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { AvailableModelOption, ChatMessage, ExecutionMode } from "../chat/provider.ts"
 import type { AgentPermissionMode } from "../chat/permissions.ts"
@@ -2579,7 +2580,14 @@ export function renderConfigModal(
       ...(info.gitBranch ? [["Git Branch", info.gitBranch] as const] : []),
       ...(info.worktreeName ? [["Worktree", info.worktreeName] as const] : []),
       ["Permissions", info.permissionMode],
-      ["Workspace Trust", info.workspaceTrusted === false ? "untrusted (restricted)" : "trusted"],
+      ...(isWorkspaceTrustFeatureEnabled()
+        ? ([
+            [
+              "Workspace Trust",
+              info.workspaceTrusted === false ? "untrusted (restricted)" : "trusted"
+            ]
+          ] as const)
+        : []),
       [
         "MCP Servers",
         info.mcpTotalCount !== undefined

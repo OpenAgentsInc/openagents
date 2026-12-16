@@ -147,6 +147,7 @@ describe("W2A — Verified CLI Wiring Bug Fixes", () => {
       homeDir,
       env: {},
       headless: false,
+      workspaceTrustEnabled: true,
       promptForTrust: (req) => safePrompter({ cwd: req.cwd, canonicalPath: req.canonicalPath })
     })
     expect(gateSafe.trusted).toBe(false)
@@ -165,6 +166,7 @@ describe("W2A — Verified CLI Wiring Bug Fixes", () => {
       homeDir,
       env: {},
       headless: false,
+      workspaceTrustEnabled: true,
       promptForTrust: (req) => trustPrompter({ cwd: req.cwd, canonicalPath: req.canonicalPath })
     })
     expect(gateTrusted.trusted).toBe(true)
