@@ -122,6 +122,91 @@ describe("Round 4 parity — todos, webfetch, permission modes, and git checkpoi
     )
     expect(okRes.ok).toBe(true)
     expect(okRes.content).toContain("# Live")
+
+    // #14743: Extended SSRF IP ranges, non-canonical IPv4 encodings, credentials, DNS rebinding, and redirect blocking
+    for (const blockedHost of [
+      "::ffff:127.0.0.1",
+      "::ffff:169.254.169.254",
+      "::ffff:7f00:1",
+      "fc00::1",
+      "fd12:3456::1",
+      "fe80::1",
+      "100.64.0.1",
+      "100.127.255.254",
+      "0.0.0.0",
+      "127.1",
+      "2130706433",
+      "0x7f000001",
+      "0177.0.0.1",
+      "sub.localhost"
+    ]) {
+      expect(isBlockedWebFetchHost(blockedHost), `should block ${blockedHost}`).toBe(true)
+    }
+
+    // Embedded credentials rejected
+    const credBlocked = await Effect.runPromise(
+      tool.executeRaw(JSON.stringify({ url: "https://user:pass@example.com/secret" }), ctx)
+    )
+    expect(credBlocked.ok).toBe(false)
+    expect(credBlocked.preview).toBe("credentials in url blocked")
+
+    // DNS resolving public hostname to private/metadata IP must be blocked before fetch
+    let fetchCalled = false
+    const dnsRebindTool = createWebFetchTool(
+      async () => {
+        fetchCalled = true
+        return new Response("secret", { status: 200 })
+      },
+      {
+        lookupImpl: async (host) =>
+          host === "rebind.public.test"
+            ? [{ address: "93.184.216.34" }, { address: "169.254.169.254" }]
+            : [{ address: "93.184.216.34" }]
+      }
+    )
+    const dnsBlocked = await Effect.runPromise(
+      dnsRebindTool.executeRaw(JSON.stringify({ url: "https://rebind.public.test/latest" }), ctx)
+    )
+    expect(dnsBlocked.ok).toBe(false)
+    expect(dnsBlocked.preview).toBe("private ip blocked")
+    expect(fetchCalled).toBe(false)
+
+    // HTTP 302 redirect from public URL to cloud metadata or loopback must be blocked
+    const visited: Array<string> = []
+    const redirectTool = createWebFetchTool(
+      async (input) => {
+        const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        visited.push(u)
+        if (u === "https://public.example/go-meta") {
+          return new Response("", {
+            status: 302,
+            headers: { location: "http://169.254.169.254/latest/meta-data/" }
+          })
+        }
+        if (u === "https://public.example/go-ok") {
+          return new Response("", {
+            status: 302,
+            headers: { location: "https://public.example/final" }
+          })
+        }
+        return new Response("ok-body", { status: 200, headers: { "content-type": "text/plain" } })
+      },
+      {
+        lookupImpl: async () => [{ address: "93.184.216.34" }]
+      }
+    )
+    const redirBlocked = await Effect.runPromise(
+      redirectTool.executeRaw(JSON.stringify({ url: "https://public.example/go-meta" }), ctx)
+    )
+    expect(redirBlocked.ok).toBe(false)
+    expect(redirBlocked.preview).toBe("private host blocked")
+    expect(visited).toEqual(["https://public.example/go-meta"])
+
+    const redirAllowed = await Effect.runPromise(
+      redirectTool.executeRaw(JSON.stringify({ url: "https://public.example/go-ok" }), ctx)
+    )
+    expect(redirAllowed.ok).toBe(true)
+    expect(redirAllowed.content).toContain("ok-body")
   })
 
   it("cycles permission modes and enforces read-only plan mode + interactive ask denial", async () => {

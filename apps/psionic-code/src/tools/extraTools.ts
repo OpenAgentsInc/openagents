@@ -3,6 +3,7 @@
  * - `todowrite` / `todoread` + `TodoStore` for structured session task tracking
  * - `webfetch` with SSRF host checks, bounded timeout, and HTML-to-Markdown conversion
  */
+import dns from "node:dns/promises"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -179,31 +180,281 @@ export function createTodoTools(store: TodoStore): ReadonlyArray<WorkspaceTool> 
   return [todoread, todowrite]
 }
 
+function isBlockedIpv4Int(ipv4: number): boolean {
+  const a = (ipv4 >>> 24) & 0xff
+  const b = (ipv4 >>> 16) & 0xff
+  const c = (ipv4 >>> 8) & 0xff
+  // 0.0.0.0/8 (unspecified / current network)
+  if (a === 0) return true
+  // 10.0.0.0/8 (RFC 1918)
+  if (a === 10) return true
+  // 100.64.0.0/10 (CGNAT, RFC 6598)
+  if (a === 100 && b >= 64 && b <= 127) return true
+  // 127.0.0.0/8 (loopback)
+  if (a === 127) return true
+  // 169.254.0.0/16 (link-local & cloud metadata)
+  if (a === 169 && b === 254) return true
+  // 172.16.0.0/12 (RFC 1918)
+  if (a === 172 && b >= 16 && b <= 31) return true
+  // 192.0.0.0/24 (IETF protocol assignments) & 192.0.2.0/24 (TEST-NET-1)
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
+  // 192.168.0.0/16 (RFC 1918)
+  if (a === 192 && b === 168) return true
+  // 198.18.0.0/15 (benchmarking)
+  if (a === 198 && (b === 18 || b === 19)) return true
+  // 198.51.100.0/24 (TEST-NET-2) & 203.0.113.0/24 (TEST-NET-3)
+  if ((a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return true
+  // 224.0.0.0/4 (multicast) & 240.0.0.0/4 (reserved / broadcast)
+  if (a >= 224) return true
+  return false
+}
+
+function parseIpv4Part(part: string): number | undefined {
+  if (part.length === 0) return undefined
+  if (/^0x[0-9a-f]+$/i.test(part)) {
+    const val = Number.parseInt(part.slice(2), 16)
+    return Number.isSafeInteger(val) && val >= 0 ? val : undefined
+  }
+  if (/^0[0-7]+$/.test(part)) {
+    const val = Number.parseInt(part, 8)
+    return Number.isSafeInteger(val) && val >= 0 ? val : undefined
+  }
+  if (/^\d+$/.test(part)) {
+    const val = Number.parseInt(part, 10)
+    return Number.isSafeInteger(val) && val >= 0 ? val : undefined
+  }
+  return undefined
+}
+
+/**
+ * Parse canonical dotted-quad IPv4 as well as non-canonical encodings accepted by
+ * URL/OS resolvers (decimal integer `2130706433`, hex `0x7f000001`, octal `0177.0.0.1`,
+ * shorthand `127.1`). Returns unsigned 32-bit integer or `undefined` if not an IPv4 literal.
+ */
+function parseIpv4Literal(host: string): number | undefined {
+  const parts = host.split(".")
+  if (parts.length < 1 || parts.length > 4) return undefined
+  const nums: Array<number> = []
+  for (const p of parts) {
+    const parsed = parseIpv4Part(p)
+    if (parsed === undefined) return undefined
+    nums.push(parsed)
+  }
+  if (nums.length === 1) {
+    const n = nums[0]!
+    return n <= 0xffffffff ? n >>> 0 : undefined
+  }
+  if (nums.length === 2) {
+    const [a, b] = nums as [number, number]
+    if (a > 0xff || b > 0xffffff) return undefined
+    return ((a << 24) | b) >>> 0
+  }
+  if (nums.length === 3) {
+    const [a, b, c] = nums as [number, number, number]
+    if (a > 0xff || b > 0xff || c > 0xffff) return undefined
+    return ((a << 24) | (b << 16) | c) >>> 0
+  }
+  const [a, b, c, d] = nums as [number, number, number, number]
+  if (a > 0xff || b > 0xff || c > 0xff || d > 0xff) return undefined
+  return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0
+}
+
+function parseIpv6Groups(raw: string): ReadonlyArray<number> | undefined {
+  // Strip optional zone ID (e.g. `fe80::1%en0`)
+  const zoneIdx = raw.indexOf("%")
+  const addr = zoneIdx >= 0 ? raw.slice(0, zoneIdx) : raw
+  if (!addr.includes(":")) return undefined
+
+  let working = addr
+  // Handle embedded dotted-quad IPv4 tail (e.g. `::ffff:127.0.0.1`)
+  const lastColon = working.lastIndexOf(":")
+  const tail = working.slice(lastColon + 1)
+  if (tail.includes(".")) {
+    const ipv4 = parseIpv4Literal(tail)
+    if (ipv4 === undefined) return undefined
+    const hi = ((ipv4 >>> 16) & 0xffff).toString(16)
+    const lo = (ipv4 & 0xffff).toString(16)
+    working = `${working.slice(0, lastColon)}:${hi}:${lo}`
+  }
+
+  const halves = working.split("::")
+  if (halves.length > 2) return undefined
+  const left = halves[0] && halves[0].length > 0 ? halves[0].split(":") : []
+  const right = halves.length === 2 && halves[1] && halves[1].length > 0 ? halves[1].split(":") : []
+
+  const parseSide = (items: ReadonlyArray<string>): Array<number> | undefined => {
+    const out: Array<number> = []
+    for (const item of items) {
+      if (!/^[0-9a-f]{1,4}$/i.test(item)) return undefined
+      out.push(Number.parseInt(item, 16))
+    }
+    return out
+  }
+
+  const leftNums = parseSide(left)
+  const rightNums = parseSide(right)
+  if (!leftNums || !rightNums) return undefined
+
+  if (halves.length === 1) {
+    return leftNums.length === 8 ? leftNums : undefined
+  }
+  const missing = 8 - (leftNums.length + rightNums.length)
+  if (missing < 1) return undefined
+  return [...leftNums, ...Array<number>(missing).fill(0), ...rightNums]
+}
+
+export function isBlockedIpAddress(rawIp: string): boolean {
+  const clean = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "")
+  if (clean.length === 0) return true
+
+  const ipv4 = parseIpv4Literal(clean)
+  if (ipv4 !== undefined) {
+    return isBlockedIpv4Int(ipv4)
+  }
+
+  const v6 = parseIpv6Groups(clean)
+  if (v6 !== undefined) {
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = v6 as [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number
+    ]
+    // Unspecified `::` or loopback `::1`
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 && g6 === 0) {
+      if (g7 === 0 || g7 === 1) return true
+    }
+    // IPv4-mapped IPv6 `::ffff:0:0/96` or IPv4-compatible `::/96`
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
+      const mapped = ((g6 << 16) | g7) >>> 0
+      return isBlockedIpv4Int(mapped)
+    }
+    // NAT64 well-known prefix `64:ff9b::/96` or local `64:ff9b:1::/48`
+    if (g0 === 0x0064 && g1 === 0xff9b && ((g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) || g2 === 1)) {
+      const mapped = ((g6 << 16) | g7) >>> 0
+      return isBlockedIpv4Int(mapped)
+    }
+    // Unique local addresses `fc00::/7`
+    if ((g0 & 0xfe00) === 0xfc00) return true
+    // Link-local `fe80::/10`
+    if ((g0 & 0xffc0) === 0xfe80) return true
+    // Site-local deprecated `fec0::/10`
+    if ((g0 & 0xffc0) === 0xfec0) return true
+    // Multicast `ff00::/8`
+    if ((g0 & 0xff00) === 0xff00) return true
+    // Documentation `2001:db8::/32`
+    if (g0 === 0x2001 && g1 === 0x0db8) return true
+    return false
+  }
+
+  return false
+}
+
 export function isBlockedWebFetchHost(hostname: string): boolean {
   const lower = hostname
     .trim()
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
   if (
+    lower.length === 0 ||
     lower === "localhost" ||
-    lower === "127.0.0.1" ||
-    lower === "0.0.0.0" ||
-    lower === "::1" ||
-    lower === "169.254.169.254" ||
+    lower.endsWith(".localhost") ||
     lower.endsWith(".local") ||
-    lower.endsWith(".internal")
+    lower.endsWith(".internal") ||
+    lower === "metadata.google.internal"
   ) {
     return true
   }
-  if (/^10\./.test(lower) || /^192\.168\./.test(lower) || /^169\.254\./.test(lower)) {
-    return true
+  return isBlockedIpAddress(lower)
+}
+
+export type WebFetchDnsLookup = (
+  hostname: string
+) => Promise<ReadonlyArray<{ readonly address: string }>>
+
+export interface CreateWebFetchToolOptions {
+  readonly lookupImpl?: WebFetchDnsLookup | undefined
+  readonly maxRedirects?: number | undefined
+}
+
+const defaultWebFetchLookup: WebFetchDnsLookup = (hostname) =>
+  dns.lookup(hostname, { all: true })
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+async function validateWebFetchUrlTarget(
+  rawUrl: string,
+  lookupImpl: WebFetchDnsLookup
+): Promise<{ readonly ok: true; readonly url: URL } | { readonly ok: false; readonly preview: string; readonly content: string }> {
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(rawUrl.trim())
+  } catch {
+    return {
+      ok: false,
+      preview: "malformed url",
+      content: `Invalid URL: '${rawUrl}'.`
+    }
   }
-  const m172 = /^172\.(\d+)\./.exec(lower)
-  if (m172) {
-    const second = Number.parseInt(m172[1] ?? "0", 10)
-    if (second >= 16 && second <= 31) return true
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return {
+      ok: false,
+      preview: "unsupported protocol",
+      content: `Blocked protocol '${parsedUrl.protocol}'. Only http:// and https:// are allowed.`
+    }
   }
-  return false
+  if (parsedUrl.username.length > 0 || parsedUrl.password.length > 0) {
+    return {
+      ok: false,
+      preview: "credentials in url blocked",
+      content: "Blocked URL containing embedded userinfo credentials."
+    }
+  }
+  if (isBlockedWebFetchHost(parsedUrl.hostname)) {
+    return {
+      ok: false,
+      preview: "private host blocked",
+      content: `Blocked private/loopback host '${parsedUrl.hostname}'.`
+    }
+  }
+  // Resolve DNS records before connecting so hostnames pointing to loopback/private/metadata IPs are rejected.
+  const bareHost = parsedUrl.hostname.replace(/^\[|\]$/g, "")
+  const isLiteralIp = parseIpv4Literal(bareHost) !== undefined || parseIpv6Groups(bareHost) !== undefined
+  if (!isLiteralIp) {
+    let records: ReadonlyArray<{ readonly address: string }>
+    try {
+      records = await lookupImpl(bareHost)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        preview: "dns resolution failed",
+        content: `DNS resolution failed for '${parsedUrl.hostname}': ${msg}`
+      }
+    }
+    if (records.length === 0) {
+      return {
+        ok: false,
+        preview: "dns resolution failed",
+        content: `DNS resolution returned no addresses for '${parsedUrl.hostname}'.`
+      }
+    }
+    for (const rec of records) {
+      if (isBlockedIpAddress(rec.address)) {
+        return {
+          ok: false,
+          preview: "private ip blocked",
+          content: `Blocked host '${parsedUrl.hostname}' resolving to private/loopback IP '${rec.address}'.`
+        }
+      }
+    }
+  }
+  return { ok: true, url: parsedUrl }
 }
 
 export function htmlToReadableMarkdown(html: string): string {
@@ -237,7 +488,12 @@ export function htmlToReadableMarkdown(html: string): string {
   return text
 }
 
-export function createWebFetchTool(fetchImpl: typeof fetch = fetch): WorkspaceTool {
+export function createWebFetchTool(
+  fetchImpl: typeof fetch = fetch,
+  options: CreateWebFetchToolOptions = {}
+): WorkspaceTool {
+  const lookupImpl = options.lookupImpl ?? defaultWebFetchLookup
+  const maxRedirects = Math.max(0, Math.min(10, options.maxRedirects ?? 5))
   return {
     name: "webfetch",
     description:
@@ -279,47 +535,67 @@ export function createWebFetchTool(fetchImpl: typeof fetch = fetch): WorkspaceTo
               content: "Invalid `webfetch` arguments. Expected `{ url: string }`."
             }
           }
-          let parsedUrl: URL
-          try {
-            parsedUrl = new URL(decoded.value.url.trim())
-          } catch {
-            return {
-              ok: false,
-              preview: "malformed url",
-              content: `Invalid URL: '${decoded.value.url}'.`
-            }
-          }
-          if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-            return {
-              ok: false,
-              preview: "unsupported protocol",
-              content: `Blocked protocol '${parsedUrl.protocol}'. Only http:// and https:// are allowed.`
-            }
-          }
-          if (isBlockedWebFetchHost(parsedUrl.hostname)) {
-            return {
-              ok: false,
-              preview: "private host blocked",
-              content: `Blocked private/loopback host '${parsedUrl.hostname}'.`
-            }
+          const initialCheck = await validateWebFetchUrlTarget(decoded.value.url, lookupImpl)
+          if (!initialCheck.ok) {
+            return initialCheck
           }
           const maxChars = Math.max(
             500,
             Math.min(12_000, Math.round(decoded.value.max_chars ?? 8_000))
           )
-          const res = await fetchImpl(parsedUrl.toString(), {
-            method: "GET",
-            headers: {
-              "user-agent": "PsionicCode/0.1 (+https://openagents.com)",
-              accept: "text/markdown, text/html, text/plain, application/json;q=0.9"
-            },
-            signal: AbortSignal.timeout(15_000)
-          })
-          if (!res.ok) {
+          let currentUrl = initialCheck.url
+          let res: Response | undefined
+          for (let hop = 0; hop <= maxRedirects; hop += 1) {
+            res = await fetchImpl(currentUrl.toString(), {
+              method: "GET",
+              redirect: "manual",
+              headers: {
+                "user-agent": "PsionicCode/0.1 (+https://openagents.com)",
+                accept: "text/markdown, text/html, text/plain, application/json;q=0.9"
+              },
+              signal: AbortSignal.timeout(15_000)
+            })
+            if (REDIRECT_STATUSES.has(res.status)) {
+              const location = res.headers.get("location")
+              if (!location) {
+                return {
+                  ok: false,
+                  preview: `HTTP ${res.status}`,
+                  content: `Redirect response (${res.status}) missing Location header.`
+                }
+              }
+              if (hop === maxRedirects) {
+                return {
+                  ok: false,
+                  preview: "too many redirects",
+                  content: `Aborted after exceeding ${maxRedirects} redirects.`
+                }
+              }
+              let nextUrlStr: string
+              try {
+                nextUrlStr = new URL(location, currentUrl).toString()
+              } catch {
+                return {
+                  ok: false,
+                  preview: "malformed redirect",
+                  content: `Invalid redirect Location '${location}'.`
+                }
+              }
+              const hopCheck = await validateWebFetchUrlTarget(nextUrlStr, lookupImpl)
+              if (!hopCheck.ok) {
+                return hopCheck
+              }
+              currentUrl = hopCheck.url
+              continue
+            }
+            break
+          }
+          if (!res || !res.ok) {
+            const status = res?.status ?? 0
             return {
               ok: false,
-              preview: `HTTP ${res.status}`,
-              content: `GET ${parsedUrl.toString()} failed with HTTP ${res.status}.`
+              preview: `HTTP ${status}`,
+              content: `GET ${currentUrl.toString()} failed with HTTP ${status}.`
             }
           }
           const ct = (res.headers.get("content-type") ?? "").toLowerCase()
