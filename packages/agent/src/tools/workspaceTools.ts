@@ -38,26 +38,20 @@ const execFileAsync = promisify(execFile)
 
 const MAX_READ_LINES = 250
 const MAX_READ_BYTES = 12 * 1024
+export const MAX_READ_IMAGE_BYTES = 5_000_000
+export const MAX_READ_IMAGE_DIMENSION = 2_000
 const MAX_LIST_ENTRIES = 120
-const MAX_GLOB_RESULTS = 80
-const MAX_GREP_RESULTS = 20
+const DEFAULT_GLOB_RESULTS = 100
+const MAX_GLOB_RESULTS = 500
+export const DEFAULT_GREP_HEAD_LIMIT = 250
+const MAX_GREP_HEAD_LIMIT = 1_000
 const MAX_TOOL_OUTPUT_CHARS = 4_500
 const MAX_BASH_OUTPUT_CHARS = 6_000
 const MAX_RAW_OUTPUT_CHARS = 256_000
-const DEFAULT_BASH_TIMEOUT_MS = 30_000
-const MAX_BASH_TIMEOUT_MS = 120_000
+export const DEFAULT_BASH_TIMEOUT_MS = 30_000
+export const MAX_BASH_TIMEOUT_MS = 600_000
 const PROCESS_GROUP_SIGKILL_DELAY_MS = 250
-
-const SKIP_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "dist",
-  "build",
-  "target",
-  ".next",
-  ".turbo",
-  ".cache"
-])
+const SESSION_BASH_CWD_MAX_ENTRIES = 256
 
 export type WorkspaceToolOrigin = "builtin" | "mcp" | "plugin"
 
@@ -238,6 +232,19 @@ export interface WorkspaceToolContext {
     | undefined
   /** Optional session hook registering an in-flight foreground `bash` subprocess for `Ctrl+B` promotion. */
   readonly registerForegroundBash?: ((handle: ForegroundBashHandle) => () => void) | undefined
+  /**
+   * Persist session working directory across foreground `bash` calls via an atomic `O_NOFOLLOW`
+   * pwd capture file (default: `true`).
+   */
+  readonly persistBashCwd?: boolean | undefined
+  /** Optional callback notified whenever a foreground `bash` call changes the session working directory. */
+  readonly onBashCwdChange?: ((nextCwd: string, prevCwd: string) => void) | undefined
+  /** Optional pre-captured login-shell environment snapshot merged beneath `process.env` for `bash`. */
+  readonly loginShellEnvSnapshot?: Readonly<Record<string, string>> | undefined
+  /** Opt-in automatic startup login-shell environment snapshot capture for `bash` (default: `false`). */
+  readonly captureLoginShellEnv?: boolean | undefined
+  /** Force the pure-JS `.gitignore`-aware fallback walker in `glob` instead of `rg --files`. */
+  readonly disableRipgrepForGlob?: boolean | undefined
 }
 
 export interface WorkspaceToolImageAttachment {
@@ -864,7 +871,7 @@ export function resolveWorkspacePath(workspaceRoot: string, requestedPath?: stri
 }
 
 function globToRegExp(pattern: string): RegExp {
-  const normalized = pattern.trim().replaceAll("\\", "/")
+  const normalized = pattern.trim().replaceAll("\\", "/").replace(/^\.\//, "")
   let out = "^"
   for (let i = 0; i < normalized.length; i += 1) {
     const ch = normalized[i]
@@ -881,6 +888,20 @@ function globToRegExp(pattern: string): RegExp {
       out += "[^/]*"
     } else if (ch === "?") {
       out += "[^/]"
+    } else if (ch === "{") {
+      const closeIdx = normalized.indexOf("}", i + 1)
+      if (closeIdx > i + 1) {
+        const inner = normalized.slice(i + 1, closeIdx)
+        if (!inner.includes("{") && !inner.includes("/")) {
+          const alts = inner
+            .split(",")
+            .map((part) => part.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*").replaceAll("?", "[^/]"))
+          out += `(?:${alts.join("|")})`
+          i = closeIdx
+          continue
+        }
+      }
+      out += "\\{"
     } else if (ch && /[.+^${}()|[\]\\]/.test(ch)) {
       out += `\\${ch}`
     } else if (ch) {
@@ -889,6 +910,687 @@ function globToRegExp(pattern: string): RegExp {
   }
   out += "$"
   return new RegExp(out, "i")
+}
+
+// --- Persistent Session Bash CWD & Optional Startup Login-Shell Env Snapshot ---
+
+const sessionBashCwds = new Map<string, string>()
+
+function makeSessionBashCwdKey(sessionId: string, initialCwd: string): string {
+  let canonical = initialCwd
+  try {
+    canonical = fs.realpathSync(initialCwd)
+  } catch {
+    canonical = path.resolve(initialCwd)
+  }
+  return `${sessionId}::${canonical}`
+}
+
+export function getSessionBashCwd(sessionId: string, initialCwd: string): string {
+  const key = makeSessionBashCwdKey(sessionId, initialCwd)
+  const stored = sessionBashCwds.get(key)
+  if (stored !== undefined) {
+    try {
+      if (fs.statSync(stored).isDirectory()) {
+        // Refresh LRU order
+        sessionBashCwds.delete(key)
+        sessionBashCwds.set(key, stored)
+        return stored
+      }
+    } catch {
+      sessionBashCwds.delete(key)
+    }
+  }
+  try {
+    return fs.realpathSync(initialCwd)
+  } catch {
+    return path.resolve(initialCwd)
+  }
+}
+
+export function setSessionBashCwd(sessionId: string, initialCwd: string, nextCwd: string): void {
+  const key = makeSessionBashCwdKey(sessionId, initialCwd)
+  let resolved = nextCwd
+  try {
+    resolved = fs.realpathSync(nextCwd)
+  } catch {
+    resolved = path.resolve(nextCwd)
+  }
+  if (sessionBashCwds.has(key)) {
+    sessionBashCwds.delete(key)
+  } else if (sessionBashCwds.size >= SESSION_BASH_CWD_MAX_ENTRIES) {
+    const oldestKey = sessionBashCwds.keys().next().value
+    if (oldestKey !== undefined) {
+      sessionBashCwds.delete(oldestKey)
+    }
+  }
+  sessionBashCwds.set(key, resolved)
+}
+
+export function resetSessionBashCwd(sessionId: string, initialCwd?: string): void {
+  if (initialCwd !== undefined) {
+    sessionBashCwds.delete(makeSessionBashCwdKey(sessionId, initialCwd))
+    return
+  }
+  const prefix = `${sessionId}::`
+  for (const key of [...sessionBashCwds.keys()]) {
+    if (key.startsWith(prefix)) {
+      sessionBashCwds.delete(key)
+    }
+  }
+}
+
+/**
+ * Safely read a session pwd-capture file using `O_NOFOLLOW` to defeat symlink-swap attacks,
+ * falling back cleanly to an `lstatSync().isSymbolicLink()` check on platforms lacking `O_NOFOLLOW`.
+ */
+export function readPwdFileNoFollow(filePath: string): string | undefined {
+  let fd: number | undefined
+  try {
+    const oNoFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0
+    try {
+      fd = fs.openSync(filePath, fs.constants.O_RDONLY | oNoFollow)
+    } catch (err) {
+      const code =
+        err && typeof err === "object" && "code" in err
+          ? String((err as { readonly code?: unknown }).code)
+          : ""
+      if (code === "ELOOP" || code === "EMLINK") {
+        return undefined
+      }
+      if (oNoFollow !== 0 && (code === "EINVAL" || code === "ENOSYS")) {
+        const lstat = fs.lstatSync(filePath)
+        if (lstat.isSymbolicLink() || !lstat.isFile()) return undefined
+        fd = fs.openSync(filePath, fs.constants.O_RDONLY)
+      } else {
+        return undefined
+      }
+    }
+    const stat = fs.fstatSync(fd)
+    if (!stat.isFile() || stat.size <= 0 || stat.size > 4096) {
+      return undefined
+    }
+    const buf = Buffer.alloc(stat.size)
+    const bytesRead = fs.readSync(fd, buf, 0, stat.size, 0)
+    const raw = buf.subarray(0, bytesRead).toString("utf8").trim()
+    return raw.length > 0 ? raw : undefined
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+function wrapCommandWithPwdCapture(command: string, pwdFilePath: string): string {
+  const partFilePath = `${pwdFilePath}.part`
+  const qPart = shellSingleQuote(partFilePath)
+  const qTarget = shellSingleQuote(pwdFilePath)
+  const trapBody = `__oa_ec=$?; trap - EXIT; (pwd -P >| ${qPart} && /bin/mv -f ${qPart} ${qTarget}) 2>/dev/null || pwd -P >| ${qTarget} 2>/dev/null || true; exit $__oa_ec`
+  return `trap ${shellSingleQuote(trapBody)} EXIT\n${command}`
+}
+
+export interface LoginShellEnvSnapshotOptions {
+  /** Override shell binary (defaults to `$SHELL` or `/bin/zsh` on macOS / `/bin/sh` on Linux). */
+  readonly shell?: string | undefined
+  /** Timeout in milliseconds for capturing the login shell env (default: `3000`). */
+  readonly timeoutMs?: number | undefined
+}
+
+const TRANSIENT_LOGIN_ENV_KEYS = new Set([
+  "_",
+  "SHLVL",
+  "PWD",
+  "OLDPWD",
+  "PS1",
+  "PS2",
+  "PROMPT",
+  "RPROMPT",
+  "RANDOM",
+  "SECONDS",
+  "LINENO"
+])
+
+function parseNullDelimitedEnv(raw: string): Record<string, string> {
+  const result: Record<string, string> = {}
+  const entries = raw.includes("\0") ? raw.split("\0") : raw.split(/\r?\n/)
+  for (const entry of entries) {
+    if (!entry) continue
+    const eqIdx = entry.indexOf("=")
+    if (eqIdx <= 0) continue
+    const key = entry.slice(0, eqIdx)
+    const val = entry.slice(eqIdx + 1)
+    if (
+      TRANSIENT_LOGIN_ENV_KEYS.has(key) ||
+      key.startsWith("BASH_FUNC_") ||
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)
+    ) {
+      continue
+    }
+    result[key] = val
+  }
+  return result
+}
+
+let cachedLoginShellEnvSnapshot: Readonly<Record<string, string>> | undefined
+
+/**
+ * Capture a one-time snapshot of the user's login-shell environment (PATH, Homebrew, nvm, cargo,
+ * etc.) with a bounded timeout and fail-safe empty fallback.
+ */
+export async function captureLoginShellEnvSnapshot(
+  options?: LoginShellEnvSnapshotOptions
+): Promise<Readonly<Record<string, string>>> {
+  if (process.platform === "win32") return {}
+  const shell =
+    options?.shell?.trim() ||
+    process.env["SHELL"]?.trim() ||
+    (process.platform === "darwin" ? "/bin/zsh" : "/bin/sh")
+  const timeoutMs = Math.max(500, Math.min(10_000, Math.floor(options?.timeoutMs ?? 3_000)))
+  try {
+    const { stdout } = await execFileAsync(shell, ["-l", "-c", "env -0 2>/dev/null || env"], {
+      timeout: timeoutMs,
+      maxBuffer: 512 * 1024,
+      env: { ...process.env, TERM: process.env["TERM"] ?? "dumb" }
+    })
+    return parseNullDelimitedEnv(stdout)
+  } catch {
+    return {}
+  }
+}
+
+export async function getCachedLoginShellEnvSnapshot(
+  options?: LoginShellEnvSnapshotOptions
+): Promise<Readonly<Record<string, string>>> {
+  if (cachedLoginShellEnvSnapshot !== undefined && !options?.shell) {
+    return cachedLoginShellEnvSnapshot
+  }
+  const captured = await captureLoginShellEnvSnapshot(options)
+  if (!options?.shell) {
+    cachedLoginShellEnvSnapshot = captured
+  }
+  return captured
+}
+
+export function clearLoginShellEnvSnapshotCache(): void {
+  cachedLoginShellEnvSnapshot = undefined
+}
+
+function mergeLoginShellEnv(
+  snapshot: Readonly<Record<string, string>>,
+  baseEnv: NodeJS.ProcessEnv
+): NodeJS.ProcessEnv {
+  const merged: NodeJS.ProcessEnv = { ...snapshot, ...baseEnv }
+  const basePath = baseEnv["PATH"] ?? ""
+  const snapPath = snapshot["PATH"] ?? ""
+  if (basePath && snapPath && basePath !== snapPath) {
+    const sep = path.delimiter
+    const seen = new Set<string>()
+    const combined: Array<string> = []
+    for (const seg of [...basePath.split(sep), ...snapPath.split(sep)]) {
+      if (seg && !seen.has(seg)) {
+        seen.add(seg)
+        combined.push(seg)
+      }
+    }
+    merged["PATH"] = combined.join(sep)
+  }
+  return merged
+}
+
+// --- Multimodal Image Read Helpers (PNG / JPEG / GIF / WebP) ---
+
+export type SupportedImageMediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+
+export interface ImageDimensions {
+  readonly width: number
+  readonly height: number
+}
+
+const IMAGE_EXTENSION_TO_MEDIA_TYPE: Readonly<Record<string, SupportedImageMediaType>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp"
+}
+
+/**
+ * Detect PNG, JPEG, GIF, or WebP from magic bytes (preferring magic bytes over file extension).
+ */
+export function detectImageMediaType(
+  bytes: Buffer,
+  filePath?: string
+): SupportedImageMediaType | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png"
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg"
+  }
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return "image/gif"
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp"
+  }
+  // Never misclassify arbitrary non-image files merely by extension if magic bytes don't match
+  void filePath
+  return null
+}
+
+/**
+ * Pure-JS binary header parser extracting pixel dimensions for PNG, JPEG, GIF, and WebP.
+ */
+export function readImageDimensionsFromBuffer(
+  bytes: Buffer,
+  mediaType: SupportedImageMediaType
+): ImageDimensions | undefined {
+  if (mediaType === "image/png" && bytes.length >= 24) {
+    const width = bytes.readUInt32BE(16)
+    const height = bytes.readUInt32BE(20)
+    if (width > 0 && height > 0) return { width, height }
+    return undefined
+  }
+  if (mediaType === "image/gif" && bytes.length >= 10) {
+    const width = bytes.readUInt16LE(6)
+    const height = bytes.readUInt16LE(8)
+    if (width > 0 && height > 0) return { width, height }
+    return undefined
+  }
+  if (mediaType === "image/jpeg" && bytes.length >= 4) {
+    let offset = 2
+    while (offset + 4 < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        offset += 1
+        continue
+      }
+      while (offset < bytes.length && bytes[offset] === 0xff) {
+        offset += 1
+      }
+      if (offset >= bytes.length) break
+      const marker = bytes[offset]!
+      offset += 1
+      // Standalone markers without length field (SOI, EOI, RST0..RST7, TEM)
+      if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        continue
+      }
+      if (offset + 2 > bytes.length) break
+      const segmentLen = bytes.readUInt16BE(offset)
+      if (segmentLen < 2 || offset + segmentLen > bytes.length) break
+      // SOF markers carrying image height & width
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf)
+      if (isSof && offset + 7 <= bytes.length) {
+        const height = bytes.readUInt16BE(offset + 3)
+        const width = bytes.readUInt16BE(offset + 5)
+        if (width > 0 && height > 0) return { width, height }
+      }
+      offset += segmentLen
+    }
+    return undefined
+  }
+  if (mediaType === "image/webp" && bytes.length >= 30) {
+    const chunk = bytes.subarray(12, 16).toString("ascii")
+    if (chunk === "VP8 " && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+      const width = bytes.readUInt16LE(26) & 0x3fff
+      const height = bytes.readUInt16LE(28) & 0x3fff
+      if (width > 0 && height > 0) return { width, height }
+    } else if (chunk === "VP8L" && bytes[20] === 0x2f) {
+      const bits = bytes.readUInt32LE(21)
+      const width = (bits & 0x3fff) + 1
+      const height = ((bits >> 14) & 0x3fff) + 1
+      if (width > 0 && height > 0) return { width, height }
+    } else if (chunk === "VP8X") {
+      const width = (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16)) + 1
+      const height = (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16)) + 1
+      if (width > 0 && height > 0) return { width, height }
+    }
+  }
+  return undefined
+}
+
+interface DownscaleImageResult {
+  readonly ok: true
+  readonly bytes: Buffer
+  readonly mediaType: SupportedImageMediaType
+  readonly dimensions?: ImageDimensions | undefined
+  readonly downscaled: boolean
+}
+
+async function tryDownscaleImageWithPlatformTool(
+  sourcePath: string,
+  targetFormat: "png" | "jpeg",
+  maxDim: number,
+  jpegQuality: number,
+  tmpDir: string
+): Promise<Buffer | undefined> {
+  const outExt = targetFormat === "png" ? "png" : "jpg"
+  const outPath = path.join(tmpDir, `scaled-${maxDim}-${jpegQuality}-${crypto.randomBytes(3).toString("hex")}.${outExt}`)
+  const candidates: Array<{ readonly cmd: string; readonly args: ReadonlyArray<string> }> = []
+
+  if (process.platform === "darwin") {
+    const sipsArgs =
+      targetFormat === "jpeg"
+        ? ["-Z", String(maxDim), "-s", "format", "jpeg", "-s", "formatOptions", String(jpegQuality), sourcePath, "--out", outPath]
+        : ["-Z", String(maxDim), "-s", "format", "png", sourcePath, "--out", outPath]
+    candidates.push({ cmd: "/usr/bin/sips", args: sipsArgs })
+  }
+  candidates.push(
+    {
+      cmd: "magick",
+      args: [
+        `${sourcePath}[0]`,
+        "-resize",
+        `${maxDim}x${maxDim}>`,
+        "-strip",
+        ...(targetFormat === "jpeg" ? ["-quality", String(jpegQuality)] : []),
+        outPath
+      ]
+    },
+    {
+      cmd: "convert",
+      args: [
+        `${sourcePath}[0]`,
+        "-resize",
+        `${maxDim}x${maxDim}>`,
+        "-strip",
+        ...(targetFormat === "jpeg" ? ["-quality", String(jpegQuality)] : []),
+        outPath
+      ]
+    },
+    {
+      cmd: "ffmpeg",
+      args: [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        sourcePath,
+        "-vf",
+        `scale='min(${maxDim},iw)':'min(${maxDim},ih)':force_original_aspect_ratio=decrease`,
+        ...(targetFormat === "jpeg" ? ["-q:v", String(Math.max(2, Math.round((100 - jpegQuality) / 3)))] : []),
+        outPath
+      ]
+    }
+  )
+
+  for (const cand of candidates) {
+    try {
+      await execFileAsync(cand.cmd, [...cand.args], { timeout: 10_000 })
+      if (fs.existsSync(outPath)) {
+        const buf = fs.readFileSync(outPath)
+        if (buf.byteLength > 0 && detectImageMediaType(buf) !== null) {
+          return buf
+        }
+      }
+    } catch {
+      // Try next downscaler
+    } finally {
+      try {
+        fs.rmSync(outPath, { force: true })
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+  }
+  return undefined
+}
+
+async function ensureImageWithinMultimodalBudget(
+  rawBuf: Buffer,
+  mediaType: SupportedImageMediaType,
+  sourcePath: string,
+  originalDims: ImageDimensions | undefined
+): Promise<DownscaleImageResult | { readonly ok: false; readonly error: string }> {
+  const exceedsBytes = rawBuf.byteLength >= MAX_READ_IMAGE_BYTES
+  const exceedsDims =
+    originalDims !== undefined &&
+    (originalDims.width > MAX_READ_IMAGE_DIMENSION || originalDims.height > MAX_READ_IMAGE_DIMENSION)
+
+  if (!exceedsBytes && !exceedsDims) {
+    return {
+      ok: true,
+      bytes: rawBuf,
+      mediaType,
+      ...(originalDims ? { dimensions: originalDims } : {}),
+      downscaled: false
+    }
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-img-scale-"))
+  try {
+    const attempts: ReadonlyArray<{
+      readonly format: "png" | "jpeg"
+      readonly maxDim: number
+      readonly quality: number
+    }> = [
+      ...(mediaType === "image/png" && !exceedsBytes
+        ? [{ format: "png" as const, maxDim: MAX_READ_IMAGE_DIMENSION, quality: 90 }]
+        : []),
+      { format: "jpeg", maxDim: MAX_READ_IMAGE_DIMENSION, quality: 85 },
+      { format: "jpeg", maxDim: 1600, quality: 75 },
+      { format: "jpeg", maxDim: 1200, quality: 65 },
+      { format: "jpeg", maxDim: 800, quality: 55 }
+    ]
+
+    for (const attempt of attempts) {
+      const scaled = await tryDownscaleImageWithPlatformTool(
+        sourcePath,
+        attempt.format,
+        attempt.maxDim,
+        attempt.quality,
+        tmpDir
+      )
+      if (!scaled) continue
+      const scaledMime = detectImageMediaType(scaled)
+      if (!scaledMime) continue
+      const scaledDims = readImageDimensionsFromBuffer(scaled, scaledMime)
+      const dimsOk =
+        !scaledDims ||
+        (scaledDims.width <= MAX_READ_IMAGE_DIMENSION &&
+          scaledDims.height <= MAX_READ_IMAGE_DIMENSION)
+      if (scaled.byteLength < MAX_READ_IMAGE_BYTES && dimsOk) {
+        return {
+          ok: true,
+          bytes: scaled,
+          mediaType: scaledMime,
+          ...(scaledDims ? { dimensions: scaledDims } : {}),
+          downscaled: true
+        }
+      }
+    }
+
+    const dimLabel = originalDims ? `${originalDims.width}x${originalDims.height}, ` : ""
+    return {
+      ok: false,
+      error: `Image (${dimLabel}${formatByteSize(rawBuf.byteLength)}) exceeds multimodal limits (< ${formatByteSize(MAX_READ_IMAGE_BYTES)} and <= ${MAX_READ_IMAGE_DIMENSION}px) and could not be downscaled automatically.`
+    }
+  } finally {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+}
+
+// --- `.gitignore`-Aware Pure-JS Fallback Walker for `glob` ---
+
+interface GitignoreRule {
+  readonly negated: boolean
+  readonly dirOnly: boolean
+  readonly regex: RegExp
+}
+
+function compileGitignoreLine(rawLine: string, baseRelDir: string): GitignoreRule | undefined {
+  let line = rawLine.trim()
+  if (!line || line.startsWith("#")) return undefined
+  let negated = false
+  if (line.startsWith("!")) {
+    negated = true
+    line = line.slice(1)
+  }
+  let dirOnly = false
+  if (line.endsWith("/")) {
+    dirOnly = true
+    line = line.slice(0, -1)
+  }
+  if (!line) return undefined
+  const anchored = line.startsWith("/")
+  if (anchored) line = line.slice(1)
+  const hasSlash = line.includes("/")
+  const prefix = baseRelDir ? `${baseRelDir}/` : ""
+  const fullPattern =
+    anchored || hasSlash ? `${prefix}${line}` : `${prefix}**/${line}`
+  return {
+    negated,
+    dirOnly,
+    regex: globToRegExp(fullPattern)
+  }
+}
+
+function loadGitignoreRules(dir: string, baseRelDir: string): Array<GitignoreRule> {
+  const giPath = path.join(dir, ".gitignore")
+  if (!fs.existsSync(giPath)) return []
+  try {
+    const text = fs.readFileSync(giPath, "utf8")
+    const out: Array<GitignoreRule> = []
+    for (const line of text.split(/\r?\n/)) {
+      const compiled = compileGitignoreLine(line, baseRelDir)
+      if (compiled) out.push(compiled)
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+function isIgnoredByGitignoreRules(
+  relPath: string,
+  isDir: boolean,
+  rules: ReadonlyArray<GitignoreRule>
+): boolean {
+  let ignored = false
+  for (const rule of rules) {
+    if (rule.dirOnly && !isDir) continue
+    if (rule.regex.test(relPath)) {
+      ignored = !rule.negated
+    }
+  }
+  return ignored
+}
+
+function walkGlobFallback(
+  startDir: string,
+  rootReal: string,
+  startInsideRoot: boolean,
+  regex: RegExp
+): Array<{ readonly fullPath: string; readonly displayPath: string }> {
+  const collected: Array<{ readonly fullPath: string; readonly displayPath: string }> = []
+  let visited = 0
+  const MAX_WALK_NODES = 50_000
+
+  // Load ancestor .gitignore files from rootReal down to startDir when inside workspace
+  const initialRules: Array<GitignoreRule> = []
+  if (startInsideRoot && startDir !== rootReal) {
+    const relParts = path.relative(rootReal, startDir).split(path.sep).filter(Boolean)
+    let cur = rootReal
+    initialRules.push(...loadGitignoreRules(cur, ""))
+    let relAccum = ""
+    for (const part of relParts.slice(0, -1)) {
+      cur = path.join(cur, part)
+      relAccum = relAccum ? `${relAccum}/${part}` : part
+      initialRules.push(...loadGitignoreRules(cur, relAccum))
+    }
+  }
+
+  const walk = (dir: string, inheritedRules: ReadonlyArray<GitignoreRule>): void => {
+    if (visited >= MAX_WALK_NODES) return
+    const relDirFromStart = path.relative(startDir, dir).replaceAll("\\", "/")
+    const relDirForGi = startInsideRoot
+      ? path.relative(rootReal, dir).replaceAll("\\", "/")
+      : relDirFromStart
+    const localRules = loadGitignoreRules(dir, relDirForGi === "." ? "" : relDirForGi)
+    const activeRules = localRules.length > 0 ? [...inheritedRules, ...localRules] : inheritedRules
+
+    let entries: Array<fs.Dirent>
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (visited >= MAX_WALK_NODES) return
+      visited += 1
+      if (entry.name === ".git" || entry.name === "node_modules") continue
+      const full = path.join(dir, entry.name)
+      const relForGi = path
+        .relative(startInsideRoot ? rootReal : startDir, full)
+        .replaceAll("\\", "/")
+      const isDir = entry.isDirectory()
+      if (isIgnoredByGitignoreRules(relForGi, isDir, activeRules)) {
+        continue
+      }
+      if (isDir) {
+        walk(full, activeRules)
+        continue
+      }
+      const relForPattern = path.relative(startDir, full).replaceAll("\\", "/")
+      const relFromRoot = startInsideRoot
+        ? path.relative(rootReal, full).replaceAll("\\", "/")
+        : relForPattern
+      if (regex.test(relForPattern) || regex.test(relFromRoot)) {
+        collected.push({
+          fullPath: full,
+          displayPath: startInsideRoot ? relFromRoot : full
+        })
+      }
+    }
+  }
+
+  walk(startDir, initialRules)
+  return collected
 }
 
 type PureInputSchema = Schema.Top & { readonly DecodingServices: never }
@@ -1038,13 +1740,28 @@ const GlobInput = Schema.Struct({
   limit: Schema.optionalKey(Schema.Number)
 })
 
+const GrepOutputMode = Schema.Literals(["files_with_matches", "content", "count"])
+
 const GrepInput = Schema.Struct({
   pattern: Schema.optionalKey(Schema.String),
   query: Schema.optionalKey(Schema.String),
   path: Schema.optionalKey(Schema.String),
   include: Schema.optionalKey(Schema.String),
   glob: Schema.optionalKey(Schema.String),
+  type: Schema.optionalKey(Schema.String),
+  output_mode: Schema.optionalKey(GrepOutputMode),
+  "-A": Schema.optionalKey(Schema.Number),
+  "-B": Schema.optionalKey(Schema.Number),
+  "-C": Schema.optionalKey(Schema.Number),
+  after_context: Schema.optionalKey(Schema.Number),
+  before_context: Schema.optionalKey(Schema.Number),
+  context: Schema.optionalKey(Schema.Number),
+  "-n": Schema.optionalKey(Schema.Boolean),
+  "-i": Schema.optionalKey(Schema.Boolean),
   case_sensitive: Schema.optionalKey(Schema.Boolean),
+  multiline: Schema.optionalKey(Schema.Boolean),
+  head_limit: Schema.optionalKey(Schema.Number),
+  offset: Schema.optionalKey(Schema.Number),
   max_results: Schema.optionalKey(Schema.Number)
 })
 
@@ -1077,13 +1794,13 @@ const BashInput = Schema.Struct({
 const readTool = makeWorkspaceTool({
   name: "read",
   description:
-    "Read a UTF-8 text file (workspace-relative or explicit absolute/`~/` path) with 1-based line numbers (up to 250 lines per call).",
+    "Read a UTF-8 text file (workspace-relative or explicit absolute/`~/` path) with 1-based line numbers (up to 250 lines per call), or read a PNG/JPEG/GIF/WebP image returning a multimodal image attachment (auto-downscaled to <5MB and <=2000px).",
   parameters: {
     type: "object",
     properties: {
       filePath: {
         type: "string",
-        description: "Workspace-relative, `~/`, or absolute path to the file"
+        description: "Workspace-relative, `~/`, or absolute path to the file or image"
       },
       offset: { type: "number", description: "Optional 1-based starting line number (default: 1)" },
       limit: {
@@ -1124,9 +1841,63 @@ const readTool = makeWorkspaceTool({
       }
     }
     const rawBuf = fs.readFileSync(resolved)
+    const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
+
+    // Detect PNG/JPEG/GIF/WebP images before rejecting NUL bytes as binary
+    const detectedImageType = detectImageMediaType(rawBuf, resolved)
+    if (detectedImageType !== null) {
+      const origDims = readImageDimensionsFromBuffer(rawBuf, detectedImageType)
+      const prepared = await ensureImageWithinMultimodalBudget(
+        rawBuf,
+        detectedImageType,
+        resolved,
+        origDims
+      )
+      if (!prepared.ok) {
+        return {
+          content: `Error reading image '${rawPath}': ${prepared.error}`,
+          preview: "image too large",
+          ok: false
+        }
+      }
+      const dims = prepared.dimensions
+      const dimLabel = dims ? ` ${dims.width}x${dims.height}` : ""
+      const formatLabel = prepared.mediaType.replace("image/", "").toUpperCase()
+      const attachment: WorkspaceToolImageAttachment = {
+        mediaType: prepared.mediaType,
+        dataBase64: prepared.bytes.toString("base64"),
+        label: displayPath
+      }
+      const detailLines = [
+        `Image: ${displayPath} (${prepared.mediaType}${dimLabel}, ${formatByteSize(prepared.bytes.byteLength)})`
+      ]
+      if (prepared.downscaled) {
+        const origDimStr = origDims ? `${origDims.width}x${origDims.height}, ` : ""
+        detailLines.push(
+          `Downscaled from ${origDimStr}${formatByteSize(rawBuf.byteLength)} to fit multimodal budget (<5MB, <=2000px).`
+        )
+      }
+      detailLines.push("Image attached for multimodal inspection.")
+      return {
+        content: detailLines.join("\n"),
+        preview: `${formatLabel}${dimLabel} · ${formatByteSize(prepared.bytes.byteLength)}${prepared.downscaled ? " (downscaled)" : ""}`,
+        ok: true,
+        images: [attachment]
+      }
+    }
+
     const probeLen = Math.min(rawBuf.length, 4096)
     for (let i = 0; i < probeLen; i += 1) {
       if (rawBuf[i] === 0) {
+        const ext = path.extname(resolved).toLowerCase()
+        const expectedImageType = IMAGE_EXTENSION_TO_MEDIA_TYPE[ext]
+        if (expectedImageType) {
+          return {
+            content: `Error: '${rawPath}' has image extension '${ext}' (${expectedImageType}) but invalid or unsupported image header (${formatByteSize(stat.size)}).`,
+            preview: "invalid image",
+            ok: false
+          }
+        }
         return {
           content: `Error: '${rawPath}' appears to be a binary file (${formatByteSize(stat.size)}).`,
           preview: "binary file",
@@ -1136,7 +1907,6 @@ const readTool = makeWorkspaceTool({
     }
     const start = Math.max(1, Math.floor(input.offset ?? 1))
     const count = Math.max(1, Math.min(MAX_READ_LINES, Math.floor(input.limit ?? MAX_READ_LINES)))
-    const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
 
     if (ctx.fileStateCache) {
       const contentHash = computeFileContentHash(rawBuf)
@@ -1249,13 +2019,13 @@ const listTool = makeWorkspaceTool({
 const globTool = makeWorkspaceTool({
   name: "glob",
   description:
-    "Find files inside the workspace whose relative path matches a glob pattern (e.g. '**/*.ts', 'apps/*/package.json').",
+    "Find files matching a glob pattern (e.g. '**/*.ts', 'apps/*/package.json') using ripgrep `--files` honoring `.gitignore`, sorted by modification time descending.",
   parameters: {
     type: "object",
     properties: {
       pattern: { type: "string", description: "Glob pattern to match against relative file paths" },
       path: { type: "string", description: "Optional subdirectory to search (default: '.')" },
-      limit: { type: "number", description: "Maximum number of matches (default: 80)" }
+      limit: { type: "number", description: "Maximum number of matches (default: 100)" }
     },
     required: ["pattern"]
   },
@@ -1269,42 +2039,83 @@ const globTool = makeWorkspaceTool({
     const startDir = resolveToolPath(ctx.cwd, input.path, isWorkspaceConfined(ctx))
     const startInsideRoot =
       startDir === rootReal || startDir.startsWith(`${rootReal}${path.sep}`)
-    const limit = Math.max(1, Math.min(MAX_GLOB_RESULTS, Math.floor(input.limit ?? 80)))
-    const hasSlash = input.pattern.includes("/")
-    const regex = globToRegExp(hasSlash ? input.pattern : `**/${input.pattern}`)
-    const matches: Array<string> = []
-    let visited = 0
-    const MAX_WALK_NODES = 15_000
+    const limit = Math.max(
+      1,
+      Math.min(MAX_GLOB_RESULTS, Math.floor(input.limit ?? DEFAULT_GLOB_RESULTS))
+    )
+    const normalizedPattern = input.pattern.trim().replaceAll("\\", "/").replace(/^\.\//, "")
+    const hasSlash = normalizedPattern.includes("/")
+    const regex = globToRegExp(hasSlash ? normalizedPattern : `**/${normalizedPattern}`)
 
-    const walk = (dir: string): void => {
-      if (matches.length >= limit || visited >= MAX_WALK_NODES) return
-      let entries: Array<fs.Dirent>
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true })
-      } catch {
-        return
+    let candidates: Array<{ readonly fullPath: string; readonly displayPath: string }> | undefined
+
+    if (ctx.disableRipgrepForGlob !== true) {
+      const rgRes = await spawnWithProcessGroup({
+        command: "rg",
+        args: [
+          "--files",
+          "--no-require-git",
+          "--color",
+          "never",
+          "--glob",
+          "!.git",
+          "--glob",
+          "!node_modules"
+        ],
+        cwd: startDir,
+        timeoutMs: 15_000,
+        maxBufferBytes: 4 * 1024 * 1024,
+        signal: ctx.signal
+      })
+
+      if (rgRes.aborted) {
+        return { content: "Glob search aborted.", preview: "aborted", ok: false }
       }
-      entries.sort((a, b) => a.name.localeCompare(b.name))
-      for (const entry of entries) {
-        if (matches.length >= limit || visited >= MAX_WALK_NODES) return
-        visited += 1
-        if (entry.isDirectory()) {
-          if (SKIP_DIRS.has(entry.name)) continue
-          walk(path.join(dir, entry.name))
-          continue
+
+      if (!rgRes.error && !rgRes.timedOut && (rgRes.exitCode === 0 || rgRes.exitCode === 1 || rgRes.maxBufferExceeded)) {
+        const matched: Array<{ readonly fullPath: string; readonly displayPath: string }> = []
+        for (const rawLine of rgRes.stdout.split(/\r?\n/)) {
+          const line = rawLine.trim()
+          if (!line) continue
+          const relFromStart = line.replaceAll("\\", "/").replace(/^\.\//, "")
+          const fullPath = path.resolve(startDir, relFromStart)
+          const relFromRoot = startInsideRoot
+            ? path.relative(rootReal, fullPath).replaceAll("\\", "/")
+            : relFromStart
+          if (regex.test(relFromStart) || regex.test(relFromRoot)) {
+            matched.push({
+              fullPath,
+              displayPath: startInsideRoot ? relFromRoot : fullPath
+            })
+          }
         }
-        const full = path.join(dir, entry.name)
-        const rel = path.relative(startInsideRoot ? rootReal : startDir, full).replaceAll("\\", "/")
-        if (regex.test(rel)) {
-          matches.push(startInsideRoot ? rel : full)
-        }
+        candidates = matched
       }
     }
 
-    walk(startDir)
+    if (candidates === undefined) {
+      candidates = walkGlobFallback(startDir, rootReal, startInsideRoot, regex)
+    }
+
+    const withMtime = candidates.map((item) => {
+      let mtimeMs = 0
+      try {
+        mtimeMs = fs.statSync(item.fullPath).mtimeMs
+      } catch {
+        mtimeMs = 0
+      }
+      return { displayPath: item.displayPath, mtimeMs }
+    })
+
+    withMtime.sort((a, b) => {
+      if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs
+      return a.displayPath.localeCompare(b.displayPath)
+    })
+
+    const matches = withMtime.slice(0, limit).map((m) => m.displayPath)
     const content =
       matches.length > 0
-        ? `Matches for '${input.pattern}' (${matches.length}):\n${matches.join("\n")}`
+        ? `Matches for '${input.pattern}' (${matches.length}${withMtime.length > matches.length ? ` of ${withMtime.length}` : ""}):\n${matches.join("\n")}`
         : `No files matched '${input.pattern}'.`
     const rawOutput = captureRawOutput(content, MAX_TOOL_OUTPUT_CHARS)
     return {
@@ -1319,18 +2130,45 @@ const globTool = makeWorkspaceTool({
 const grepTool = makeWorkspaceTool({
   name: "grep",
   description:
-    "Search text across workspace files using ripgrep (returns file:line:text matches, bounded to 20 matches).",
+    "Search text across workspace files using ripgrep. Supports output_mode ('content' | 'files_with_matches' | 'count'), -A/-B/-C context lines, multiline (-U --multiline-dotall), --type, glob filters, head_limit (default 250), and offset pagination.",
   parameters: {
     type: "object",
     properties: {
       pattern: { type: "string", description: "Search string or regular expression" },
-      path: { type: "string", description: "Optional relative file or directory to search" },
+      path: { type: "string", description: "Optional file or directory to search" },
       include: { type: "string", description: "Optional file glob filter (e.g. '*.ts')" },
+      glob: { type: "string", description: "Optional file glob filter alias (e.g. '*.tsx')" },
+      type: { type: "string", description: "Optional ripgrep file type filter (e.g. 'ts', 'rust', 'py')" },
+      output_mode: {
+        type: "string",
+        enum: ["content", "files_with_matches", "count"],
+        description: "Output mode: 'content' (default), 'files_with_matches', or 'count'"
+      },
+      "-A": { type: "number", description: "Number of lines to show after each match (content mode)" },
+      "-B": { type: "number", description: "Number of lines to show before each match (content mode)" },
+      "-C": { type: "number", description: "Number of context lines before and after each match (content mode)" },
+      "-n": { type: "boolean", description: "Show line numbers in content mode (default: true)" },
+      "-i": { type: "boolean", description: "Case-insensitive search (overrides case_sensitive)" },
       case_sensitive: {
         type: "boolean",
         description: "Whether search is case-sensitive (default: false)"
       },
-      max_results: { type: "number", description: "Maximum number of matching lines (default: 20)" }
+      multiline: {
+        type: "boolean",
+        description: "Enable multiline matching (-U --multiline-dotall) where '.' matches newlines"
+      },
+      head_limit: {
+        type: "number",
+        description: "Maximum number of result lines/entries to return after offset (default: 250, 0 for max)"
+      },
+      offset: {
+        type: "number",
+        description: "Skip the first N result lines/entries before applying head_limit (default: 0)"
+      },
+      max_results: {
+        type: "number",
+        description: "Backward-compatible alias for head_limit"
+      }
     },
     required: ["pattern"]
   },
@@ -1344,7 +2182,7 @@ const grepTool = makeWorkspaceTool({
       : { ok: false, error: "Invalid arguments for grep: Missing required parameter 'pattern'." },
   summarize: (i) => {
     const q = i.pattern?.trim() || i.query?.trim() || ""
-    const filter = i.include?.trim() || i.glob?.trim()
+    const filter = i.include?.trim() || i.glob?.trim() || (i.type?.trim() ? `type:${i.type.trim()}` : undefined)
     const parts = [`"${q}"`]
     if (filter) parts.push(filter)
     if (i.path && i.path.trim().length > 0 && i.path.trim() !== ".")
@@ -1358,26 +2196,65 @@ const grepTool = makeWorkspaceTool({
     }
     const rootReal = fs.realpathSync(ctx.cwd)
     const searchTarget = resolveToolPath(ctx.cwd, input.path, isWorkspaceConfined(ctx))
-    const maxResults = Math.max(1, Math.min(MAX_GREP_RESULTS, Math.floor(input.max_results ?? 20)))
+    const outputMode = input.output_mode ?? "content"
+    const rawLimit =
+      input.head_limit !== undefined
+        ? input.head_limit === 0
+          ? MAX_GREP_HEAD_LIMIT
+          : input.head_limit
+        : input.max_results !== undefined
+          ? input.max_results
+          : DEFAULT_GREP_HEAD_LIMIT
+    const headLimit = Math.max(1, Math.min(MAX_GREP_HEAD_LIMIT, Math.floor(rawLimit)))
+    const offset = Math.max(0, Math.floor(input.offset ?? 0))
     const includeGlob = input.include?.trim() || input.glob?.trim()
+    const fileType = input.type?.trim()
+    const caseInsensitive =
+      input["-i"] !== undefined ? input["-i"] === true : input.case_sensitive !== true
 
     const args: Array<string> = [
-      "--line-number",
-      "--no-heading",
       "--color",
       "never",
-      "--max-columns",
-      "200",
-      "--max-columns-preview",
-      "--max-count",
-      "5",
       "--glob",
       "!.git",
       "--glob",
       "!node_modules"
     ]
-    if (!input.case_sensitive) {
+
+    if (outputMode === "files_with_matches") {
+      args.push("--files-with-matches")
+    } else if (outputMode === "count") {
+      args.push("--count")
+    } else {
+      args.push(
+        input["-n"] === false ? "--no-line-number" : "--line-number",
+        "--no-heading",
+        "--max-columns",
+        "200",
+        "--max-columns-preview"
+      )
+      const ctxBoth = input["-C"] ?? input.context
+      const ctxBefore = input["-B"] ?? input.before_context
+      const ctxAfter = input["-A"] ?? input.after_context
+      if (typeof ctxBoth === "number" && Number.isFinite(ctxBoth) && ctxBoth > 0) {
+        args.push("-C", String(Math.floor(ctxBoth)))
+      }
+      if (typeof ctxBefore === "number" && Number.isFinite(ctxBefore) && ctxBefore > 0) {
+        args.push("-B", String(Math.floor(ctxBefore)))
+      }
+      if (typeof ctxAfter === "number" && Number.isFinite(ctxAfter) && ctxAfter > 0) {
+        args.push("-A", String(Math.floor(ctxAfter)))
+      }
+    }
+
+    if (caseInsensitive) {
       args.push("--ignore-case")
+    }
+    if (input.multiline === true) {
+      args.push("-U", "--multiline-dotall")
+    }
+    if (fileType) {
+      args.push("--type", fileType)
     }
     if (includeGlob) {
       args.push("--glob", includeGlob)
@@ -1388,8 +2265,8 @@ const grepTool = makeWorkspaceTool({
       command: "rg",
       args,
       cwd: rootReal,
-      timeoutMs: 10_000,
-      maxBufferBytes: 512 * 1024,
+      timeoutMs: 20_000,
+      maxBufferBytes: 4 * 1024 * 1024,
       signal: ctx.signal
     })
     if (res.aborted) {
@@ -1400,7 +2277,7 @@ const grepTool = makeWorkspaceTool({
     }
     if (res.timedOut) {
       return {
-        content: "grep failed: timed out after 10000ms",
+        content: "grep failed: timed out after 20000ms",
         preview: "search error",
         ok: false
       }
@@ -1412,20 +2289,39 @@ const grepTool = makeWorkspaceTool({
       const detail = res.stderr.trim() || `exit ${res.exitCode ?? res.signal ?? "error"}`
       return { content: `grep failed: ${detail}`, preview: "search error", ok: false }
     }
-    const lines = res.stdout
+
+    const rootPrefix = `${rootReal}${path.sep}`
+    const allLines = res.stdout
       .split(/\r?\n/)
       .filter((l) => l.length > 0)
-      .slice(0, maxResults)
-      .map((line) => (line.startsWith(`${rootReal}/`) ? line.slice(rootReal.length + 1) : line))
-    const fullText =
-      lines.length > 0
-        ? `Matches for '${query}' (${lines.length}):\n${lines.join("\n")}`
-        : `No matches for '${query}'.`
+      .map((line) => {
+        if (line.startsWith(rootPrefix)) return line.slice(rootPrefix.length)
+        if (line.startsWith(`${rootReal}/`)) return line.slice(rootReal.length + 1)
+        return line
+      })
+
+    const shown = allLines.slice(offset, offset + headLimit)
+    const hasMore = offset + shown.length < allLines.length
+    const unitLabel = outputMode === "content" ? "matches" : "files"
+
+    if (shown.length === 0) {
+      const emptyMsg =
+        offset > 0 && allLines.length > 0
+          ? `No matches for '${query}' at offset ${offset} (${allLines.length} total).`
+          : `No matches for '${query}'.`
+      return { content: emptyMsg, preview: `0 ${unitLabel}`, ok: true }
+    }
+
+    const rangeSuffix =
+      offset > 0 || hasMore
+        ? ` (showing ${offset + 1}-${offset + shown.length} of ${allLines.length})`
+        : ` (${shown.length})`
+    const fullText = `Matches for '${query}'${rangeSuffix}:\n${shown.join("\n")}`
     const rawOutput = captureRawOutput(fullText, MAX_TOOL_OUTPUT_CHARS)
     return {
       content: truncateOutput(fullText),
       ...(rawOutput !== undefined ? { rawOutput } : {}),
-      preview: `${lines.length} matches`,
+      preview: `${shown.length} ${unitLabel}`,
       ok: true
     }
   }
@@ -1702,18 +2598,18 @@ const editTool = makeWorkspaceTool({
 const bashTool = makeWorkspaceTool({
   name: "bash",
   description:
-    "Run a shell command inside the workspace (confined by the host OS sandbox on macOS/Linux by default; e.g. git status/pull/stash, pnpm test, build scripts). Bounded timeout (default 30s, max 120s) and output watchdog enforced.",
+    "Run a shell command with persistent session working directory across calls (unsandboxed / full-access by default; optional host OS sandbox when enabled). Bounded timeout (default 30s, max 600s) and output watchdog enforced.",
   parameters: {
     type: "object",
     properties: {
       command: { type: "string", description: "Shell command to execute" },
       workdir: {
         type: "string",
-        description: "Optional relative working directory inside the workspace"
+        description: "Optional one-shot working directory override (relative, `~/`, or absolute)"
       },
       timeoutMs: {
         type: "number",
-        description: "Optional timeout in milliseconds (default: 30000, max: 120000)"
+        description: "Optional timeout in milliseconds (default: 30000, max: 600000)"
       },
       dangerouslyDisableSandbox: {
         type: "boolean",
@@ -1748,7 +2644,24 @@ const bashTool = makeWorkspaceTool({
     return tags.length > 0 ? `${base} [${tags.join(", ")}]` : base
   },
   run: async (input, ctx) => {
-    const workdir = resolveToolPath(ctx.cwd, input.workdir, isWorkspaceConfined(ctx))
+    const confine = isWorkspaceConfined(ctx)
+    const shouldPersistCwd =
+      input.run_in_background !== true &&
+      ctx.persistBashCwd !== false &&
+      input.workdir === undefined &&
+      process.platform !== "win32"
+
+    const prevSessionCwd = shouldPersistCwd
+      ? getSessionBashCwd(ctx.sessionId, ctx.cwd)
+      : resolveToolPath(ctx.cwd, undefined, confine)
+
+    const workdir =
+      input.workdir !== undefined
+        ? resolveToolPath(ctx.cwd, input.workdir, confine)
+        : confine
+          ? resolveToolPath(ctx.cwd, prevSessionCwd, true)
+          : prevSessionCwd
+
     const timeout = Math.max(
       1000,
       Math.min(MAX_BASH_TIMEOUT_MS, Math.floor(input.timeoutMs ?? DEFAULT_BASH_TIMEOUT_MS))
@@ -1763,7 +2676,14 @@ const bashTool = makeWorkspaceTool({
 
     const sandboxOpts = ctx.sandbox
     const requestedBypass = input.dangerouslyDisableSandbox === true
-    const defaultEnabled = sandboxOpts?.enabled ?? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+    // Unsandboxed / full-access by default when no explicit `ctx.sandbox` config is provided
+    const defaultEnabled =
+      sandboxOpts?.enabled !== undefined
+        ? sandboxOpts.enabled
+        : sandboxOpts !== undefined
+          ? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+          : process.env["OA_ENABLE_HOST_SANDBOX"] === "1" &&
+            process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
     const sandboxEnabled = !requestedBypass && defaultEnabled
     const maxOutputBytes = resolveMaxShellOutputBytes(sandboxOpts)
     const sessionsRoot =
@@ -1774,7 +2694,20 @@ const bashTool = makeWorkspaceTool({
 
     const bareGitSnapshot = captureBareGitPreSnapshot(workdir)
 
-    const childEnv = scrubSubprocessEnv(process.env, {
+    let effectiveParentEnv: NodeJS.ProcessEnv = process.env
+    if (ctx.loginShellEnvSnapshot) {
+      effectiveParentEnv = mergeLoginShellEnv(ctx.loginShellEnvSnapshot, process.env)
+    } else if (
+      ctx.captureLoginShellEnv === true ||
+      process.env["OA_BASH_LOGIN_ENV_SNAPSHOT"] === "1"
+    ) {
+      const snapshot = await getCachedLoginShellEnvSnapshot()
+      if (Object.keys(snapshot).length > 0) {
+        effectiveParentEnv = mergeLoginShellEnv(snapshot, process.env)
+      }
+    }
+
+    const childEnv = scrubSubprocessEnv(effectiveParentEnv, {
       scrubEnv: ctx.scrubEnv !== false,
       envAllowlist: ctx.envAllowlist,
       extraEnv: { PAGER: "cat", GIT_TERMINAL_PROMPT: "0" }
@@ -1807,6 +2740,22 @@ const bashTool = makeWorkspaceTool({
       sandboxExecPath: sandboxOpts?.sandboxExecPath,
       bwrapPath: sandboxOpts?.bwrapPath
     })
+
+    let pwdFilePath: string | undefined
+    if (shouldPersistCwd) {
+      try {
+        fs.mkdirSync(receipt.sessionScopedTmpDir, { recursive: true, mode: 0o700 })
+        pwdFilePath = path.join(
+          receipt.sessionScopedTmpDir,
+          `pwd-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
+        )
+        fs.rmSync(pwdFilePath, { force: true })
+        fs.rmSync(`${pwdFilePath}.part`, { force: true })
+        invocation.command = wrapCommandWithPwdCapture(invocation.command, pwdFilePath)
+      } catch {
+        pwdFilePath = undefined
+      }
+    }
 
     const effectiveStatus: HostShellSandboxStatus = sandboxEnabled ? receipt.backend : "off"
     const auditNote = requestedBypass
@@ -1921,7 +2870,10 @@ const bashTool = makeWorkspaceTool({
             command: input.command,
             cwd: workdir,
             getPid: () => childPid,
-            cleanupFilesOnExit: sandboxTempFiles,
+            cleanupFilesOnExit: [
+              ...sandboxTempFiles,
+              ...(pwdFilePath ? [pwdFilePath, `${pwdFilePath}.part`] : [])
+            ],
             promote: (target) => {
               promotedTarget = target
               promoteFn(target)
@@ -1963,6 +2915,26 @@ const bashTool = makeWorkspaceTool({
             promoted: true
           }),
           sandboxAudit: promotedAudit
+        }
+      }
+
+      // Persist updated working directory from atomic O_NOFOLLOW-safe pwd file
+      if (shouldPersistCwd && pwdFilePath) {
+        const capturedPwd = readPwdFileNoFollow(pwdFilePath)
+        if (capturedPwd) {
+          try {
+            const candidateDir = confine
+              ? resolveWorkspacePath(ctx.cwd, capturedPwd)
+              : fs.realpathSync(capturedPwd)
+            if (fs.statSync(candidateDir).isDirectory()) {
+              setSessionBashCwd(ctx.sessionId, ctx.cwd, candidateDir)
+              if (candidateDir !== prevSessionCwd) {
+                ctx.onBashCwdChange?.(candidateDir, prevSessionCwd)
+              }
+            }
+          } catch {
+            // Ignore invalid, vanished, or out-of-workspace pwd captures
+          }
         }
       }
 
@@ -2092,7 +3064,13 @@ const bashTool = makeWorkspaceTool({
       }
       const artifactsToDelete = promotedTarget
         ? [outFilePath]
-        : [outFilePath, receipt.pidFilePath, receipt.profilePath]
+        : [
+            outFilePath,
+            receipt.pidFilePath,
+            receipt.profilePath,
+            pwdFilePath,
+            ...(pwdFilePath ? [`${pwdFilePath}.part`] : [])
+          ]
       for (const tempArtifact of artifactsToDelete) {
         if (tempArtifact) {
           try {
