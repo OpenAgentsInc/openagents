@@ -7,13 +7,15 @@
  * be resumed (`psi resume [ID]` / `/resume`), forked (`/fork`), searched (`/find`),
  * or exported (`/export`).
  */
-import { randomBytes } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { repairToolPairInvariants } from "./compaction.ts"
 import {
+  ChatToolCall,
   ChatTurnMetrics,
   ChatUsage,
   type ChatEndpoint,
@@ -21,6 +23,9 @@ import {
   type ChatMessage,
   type DecoderHarnessProfile
 } from "./provider.ts"
+
+const ASYNC_FLUSH_DELAY_MS = 50
+export const TRANSCRIPT_SUMMARY_CHUNK_BYTES = 32 * 1024
 
 export interface ExportedMarkdownResult {
   readonly filePath: string
@@ -42,6 +47,13 @@ export interface SessionTranscriptWriter {
     readonly ok: boolean
     readonly preview: string
     readonly durationMs: number
+    readonly content?: string | undefined
+    readonly assistantContent?: string | undefined
+    readonly assistantReasoning?: string | undefined
+    readonly assistantThoughtSignature?: string | undefined
+    readonly assistantThoughtSignatureModelId?: string | undefined
+    readonly callThoughtSignature?: string | undefined
+    readonly callThoughtSignatureModelId?: string | undefined
   }) => void
   readonly recordAssistantTurn: (entry: {
     readonly turn: number
@@ -49,6 +61,9 @@ export interface SessionTranscriptWriter {
     readonly reasoning: string
     readonly rounds: number
     readonly forcedSynthesis: boolean
+    readonly toolCalls?: ReadonlyArray<ChatToolCall> | undefined
+    readonly thoughtSignature?: string | undefined
+    readonly thoughtSignatureModelId?: string | undefined
     readonly usage?: ChatUsage | undefined
     readonly metrics?: ChatTurnMetrics | undefined
     readonly harness?: ChatHarnessMetrics | undefined
@@ -61,6 +76,8 @@ export interface SessionTranscriptWriter {
     readonly summary: string
   }) => void
   readonly recordError: (turn: number, message: string) => void
+  readonly flushSync: () => void
+  readonly flush: () => Promise<void>
 }
 
 export interface SavedSessionSummary {
@@ -100,6 +117,7 @@ export interface LoadedSession {
   readonly restoredTurns: ReadonlyArray<RestoredSessionTurn>
   readonly totalInputTokens: number
   readonly totalOutputTokens: number
+  readonly lastUuid?: string | undefined
 }
 
 function formatFileStamp(date: Date): string {
@@ -111,8 +129,13 @@ export function resolveSessionsDir(homeDir: string = os.homedir()): string {
   return path.join(homeDir, ".openagents", "psionic-code", "sessions")
 }
 
+interface DagFields {
+  readonly uuid?: string | undefined
+  readonly parentUuid?: string | null | undefined
+}
+
 type TranscriptRecord =
-  | {
+  | (DagFields & {
       readonly type: "session_start"
       readonly ts: string
       readonly sessionId: string
@@ -121,14 +144,14 @@ type TranscriptRecord =
       readonly model: string
       readonly baseUrl: string
       readonly decoderHarness?: DecoderHarnessProfile | undefined
-    }
-  | {
+    })
+  | (DagFields & {
       readonly type: "user_prompt"
       readonly ts: string
       readonly turn: number
       readonly prompt: string
-    }
-  | {
+    })
+  | (DagFields & {
       readonly type: "tool_call"
       readonly ts: string
       readonly turn: number
@@ -141,8 +164,15 @@ type TranscriptRecord =
       readonly ok: boolean
       readonly preview: string
       readonly durationMs: number
-    }
-  | {
+      readonly content?: string | undefined
+      readonly assistantContent?: string | undefined
+      readonly assistantReasoning?: string | undefined
+      readonly assistantThoughtSignature?: string | undefined
+      readonly assistantThoughtSignatureModelId?: string | undefined
+      readonly callThoughtSignature?: string | undefined
+      readonly callThoughtSignatureModelId?: string | undefined
+    })
+  | (DagFields & {
       readonly type: "assistant_turn"
       readonly ts: string
       readonly turn: number
@@ -150,11 +180,15 @@ type TranscriptRecord =
       readonly reasoning: string
       readonly rounds: number
       readonly forcedSynthesis: boolean
+      readonly toolCalls?: ReadonlyArray<ChatToolCall> | undefined
+      readonly thoughtSignature?: string | undefined
+      readonly thoughtSignatureModelId?: string | undefined
       readonly usage?: ChatUsage | undefined
       readonly metrics?: ChatTurnMetrics | undefined
       readonly harness?: ChatHarnessMetrics | undefined
-    }
-  | {
+      readonly cumulativeTokens?: number | undefined
+    })
+  | (DagFields & {
       readonly type: "compaction"
       readonly ts: string
       readonly beforeMessages: number
@@ -162,25 +196,157 @@ type TranscriptRecord =
       readonly beforeTokens: number
       readonly afterTokens: number
       readonly summary: string
-    }
-  | {
+    })
+  | (DagFields & {
       readonly type: "turn_error"
       readonly ts: string
       readonly turn: number
       readonly message: string
+    })
+
+const pendingWriterFlushes = new Set<() => void>()
+let exitHooksRegistered = false
+
+function registerGlobalExitHooks(): void {
+  if (exitHooksRegistered) return
+  exitHooksRegistered = true
+  const flushAll = (): void => {
+    for (const flushFn of [...pendingWriterFlushes]) {
+      try {
+        flushFn()
+      } catch {
+        // Ignore shutdown flush errors
+      }
     }
+    pendingWriterFlushes.clear()
+  }
+  process.on("beforeExit", flushAll)
+  process.on("exit", flushAll)
+}
+
+interface TranscriptWriterInit {
+  readonly pendingStartRecord?: TranscriptRecord | undefined
+  readonly materialized: boolean
+  readonly initialLastUuid?: string | null | undefined
+  readonly initialCumulativeTokens?: number | undefined
+}
 
 function makeTranscriptWriter(
   dir: string,
   filePath: string,
-  sessionId: string
+  sessionId: string,
+  init: TranscriptWriterInit
 ): SessionTranscriptWriter {
-  const appendRecord = (record: TranscriptRecord): void => {
+  let materialized = init.materialized
+  let pendingStartRecord = init.pendingStartRecord
+  let lastUuid: string | null =
+    init.initialLastUuid !== undefined
+      ? init.initialLastUuid
+      : (init.pendingStartRecord?.uuid ?? null)
+  let cumulativeTokens = init.initialCumulativeTokens ?? 0
+  let dirCreated = init.materialized
+  let flushTimer: ReturnType<typeof setTimeout> | undefined
+  let activeFlushPromise: Promise<void> | undefined
+  const pendingChunks: Array<string> = []
+
+  const flushSync = (): void => {
+    if (flushTimer !== undefined) {
+      clearTimeout(flushTimer)
+      flushTimer = undefined
+    }
+    if (pendingChunks.length === 0) {
+      pendingWriterFlushes.delete(flushSync)
+      return
+    }
+    const payload = pendingChunks.splice(0, pendingChunks.length).join("")
+    pendingWriterFlushes.delete(flushSync)
     try {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-      fs.appendFileSync(filePath, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+      if (!dirCreated) {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+        dirCreated = true
+      }
+      fs.appendFileSync(filePath, payload, { mode: 0o600 })
     } catch {
       // Never crash chat on transcript I/O failure
+    }
+  }
+
+  const scheduleAsyncFlush = (): void => {
+    if (flushTimer !== undefined || activeFlushPromise !== undefined) return
+    flushTimer = setTimeout(() => {
+      flushTimer = undefined
+      void drainAsync()
+    }, ASYNC_FLUSH_DELAY_MS)
+    flushTimer.unref?.()
+  }
+
+  const drainAsync = (): Promise<void> => {
+    if (activeFlushPromise !== undefined) return activeFlushPromise
+    if (pendingChunks.length === 0) {
+      pendingWriterFlushes.delete(flushSync)
+      return Promise.resolve()
+    }
+    activeFlushPromise = (async () => {
+      try {
+        while (pendingChunks.length > 0) {
+          const payload = pendingChunks.splice(0, pendingChunks.length).join("")
+          if (!dirCreated) {
+            await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 })
+            dirCreated = true
+          }
+          await fs.promises.appendFile(filePath, payload, { mode: 0o600 })
+        }
+      } catch {
+        // Never crash chat on transcript I/O failure
+      } finally {
+        activeFlushPromise = undefined
+        if (pendingChunks.length === 0) {
+          pendingWriterFlushes.delete(flushSync)
+        } else if (flushTimer === undefined) {
+          scheduleAsyncFlush()
+        }
+      }
+    })()
+    return activeFlushPromise
+  }
+
+  const flush = async (): Promise<void> => {
+    if (flushTimer !== undefined) {
+      clearTimeout(flushTimer)
+      flushTimer = undefined
+    }
+    if (activeFlushPromise !== undefined) {
+      await activeFlushPromise
+    }
+    await drainAsync()
+  }
+
+  const nextDagFields = (): { readonly uuid: string; readonly parentUuid: string | null } => {
+    const uuid = randomUUID()
+    const parentUuid = lastUuid
+    lastUuid = uuid
+    return { uuid, parentUuid }
+  }
+
+  const enqueueRecord = (
+    record: TranscriptRecord,
+    options: { readonly materialize: boolean; readonly syncFlush: boolean }
+  ): void => {
+    if (!materialized) {
+      if (!options.materialize) return
+      materialized = true
+      if (pendingStartRecord !== undefined) {
+        pendingChunks.push(`${JSON.stringify(pendingStartRecord)}\n`)
+        pendingStartRecord = undefined
+      }
+    }
+    pendingChunks.push(`${JSON.stringify(record)}\n`)
+    pendingWriterFlushes.add(flushSync)
+    registerGlobalExitHooks()
+    if (options.syncFlush) {
+      flushSync()
+    } else {
+      scheduleAsyncFlush()
     }
   }
 
@@ -188,25 +354,74 @@ function makeTranscriptWriter(
     sessionId,
     filePath,
     recordUserPrompt(turn, prompt) {
-      appendRecord({ type: "user_prompt", ts: new Date().toISOString(), turn, prompt })
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "user_prompt",
+          ...dag,
+          ts: new Date().toISOString(),
+          turn,
+          prompt
+        },
+        { materialize: true, syncFlush: false }
+      )
     },
     recordToolCall(entry) {
-      appendRecord({ type: "tool_call", ts: new Date().toISOString(), ...entry })
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "tool_call",
+          ...dag,
+          ts: new Date().toISOString(),
+          ...entry
+        },
+        { materialize: true, syncFlush: false }
+      )
     },
     recordAssistantTurn(entry) {
+      const dag = nextDagFields()
+      if (entry.usage) {
+        cumulativeTokens += entry.usage.inputTokens + entry.usage.outputTokens
+      }
       const harness = entry.harness ?? entry.metrics?.harness
-      const turnRecord: TranscriptRecord =
-        harness !== undefined
-          ? { type: "assistant_turn", ts: new Date().toISOString(), ...entry, harness }
-          : { type: "assistant_turn", ts: new Date().toISOString(), ...entry }
-      appendRecord(turnRecord)
+      const turnRecord: TranscriptRecord = {
+        type: "assistant_turn",
+        ...dag,
+        ts: new Date().toISOString(),
+        ...entry,
+        ...(harness !== undefined ? { harness } : {}),
+        ...(cumulativeTokens > 0 ? { cumulativeTokens } : {})
+      }
+      enqueueRecord(turnRecord, { materialize: true, syncFlush: true })
     },
     recordCompaction(entry) {
-      appendRecord({ type: "compaction", ts: new Date().toISOString(), ...entry })
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "compaction",
+          ...dag,
+          ts: new Date().toISOString(),
+          ...entry
+        },
+        { materialize: true, syncFlush: true }
+      )
     },
     recordError(turn, message) {
-      appendRecord({ type: "turn_error", ts: new Date().toISOString(), turn, message })
-    }
+      if (!materialized) return
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "turn_error",
+          ...dag,
+          ts: new Date().toISOString(),
+          turn,
+          message
+        },
+        { materialize: false, syncFlush: true }
+      )
+    },
+    flushSync,
+    flush
   }
 }
 
@@ -225,10 +440,13 @@ export function createSessionTranscript(options: {
   const dir = resolveSessionsDir(options.homeDir)
   const filePath = path.join(dir, `${sessionId}.jsonl`)
 
+  const startUuid = randomUUID()
   const startRecord: TranscriptRecord =
     options.decoderHarness !== undefined
       ? {
           type: "session_start",
+          uuid: startUuid,
+          parentUuid: null,
           ts: now.toISOString(),
           sessionId,
           cwd: options.cwd,
@@ -239,6 +457,8 @@ export function createSessionTranscript(options: {
         }
       : {
           type: "session_start",
+          uuid: startUuid,
+          parentUuid: null,
           ts: now.toISOString(),
           sessionId,
           cwd: options.cwd,
@@ -246,27 +466,32 @@ export function createSessionTranscript(options: {
           model: options.endpoint.model,
           baseUrl: options.endpoint.baseUrl
         }
-  try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    fs.appendFileSync(filePath, `${JSON.stringify(startRecord)}\n`, { mode: 0o600 })
-  } catch {
-    // Ignore write failure; writer methods remain resilient
-  }
 
-  return makeTranscriptWriter(dir, filePath, sessionId)
+  return makeTranscriptWriter(dir, filePath, sessionId, {
+    pendingStartRecord: startRecord,
+    materialized: false,
+    initialLastUuid: startUuid
+  })
 }
 
 export function openExistingSessionTranscript(
   filePath: string,
   sessionId: string
 ): SessionTranscriptWriter {
-  return makeTranscriptWriter(path.dirname(filePath), filePath, sessionId)
+  const tailMeta = readTailResumeMetadata(filePath)
+  return makeTranscriptWriter(path.dirname(filePath), filePath, sessionId, {
+    materialized: true,
+    initialLastUuid: tailMeta.lastUuid,
+    initialCumulativeTokens: tailMeta.cumulativeTokens
+  })
 }
 
 const ParsedTranscriptLineSchema = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
       type: Schema.Literal("session_start"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
       ts: Schema.optionalKey(Schema.String),
       sessionId: Schema.optionalKey(Schema.String),
       cwd: Schema.optionalKey(Schema.String),
@@ -276,37 +501,69 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
     }),
     Schema.Struct({
       type: Schema.Literal("user_prompt"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
       ts: Schema.optionalKey(Schema.String),
       turn: Schema.Number,
       prompt: Schema.String
     }),
     Schema.Struct({
-      type: Schema.Literal("tool_call"),
+      type: Schema.Literal("assistant_tool_calls"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
       ts: Schema.optionalKey(Schema.String),
       turn: Schema.Number,
-      round: Schema.Number,
+      round: Schema.optionalKey(Schema.Number),
+      text: Schema.optionalKey(Schema.String),
+      reasoning: Schema.optionalKey(Schema.String),
+      toolCalls: Schema.Array(ChatToolCall),
+      thoughtSignature: Schema.optionalKey(Schema.String),
+      thoughtSignatureModelId: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("tool_call"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.Number,
+      round: Schema.optionalKey(Schema.Number),
       id: Schema.String,
       name: Schema.String,
-      arguments: Schema.String,
-      summary: Schema.String,
-      deduped: Schema.Boolean,
-      ok: Schema.Boolean,
-      preview: Schema.String,
-      durationMs: Schema.Number
+      arguments: Schema.optionalKey(Schema.String),
+      summary: Schema.optionalKey(Schema.String),
+      deduped: Schema.optionalKey(Schema.Boolean),
+      ok: Schema.optionalKey(Schema.Boolean),
+      preview: Schema.optionalKey(Schema.String),
+      durationMs: Schema.optionalKey(Schema.Number),
+      content: Schema.optionalKey(Schema.String),
+      assistantContent: Schema.optionalKey(Schema.String),
+      assistantReasoning: Schema.optionalKey(Schema.String),
+      assistantThoughtSignature: Schema.optionalKey(Schema.String),
+      assistantThoughtSignatureModelId: Schema.optionalKey(Schema.String),
+      callThoughtSignature: Schema.optionalKey(Schema.String),
+      callThoughtSignatureModelId: Schema.optionalKey(Schema.String)
     }),
     Schema.Struct({
       type: Schema.Literal("assistant_turn"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
       ts: Schema.optionalKey(Schema.String),
       turn: Schema.Number,
       text: Schema.String,
-      reasoning: Schema.String,
-      rounds: Schema.Number,
-      forcedSynthesis: Schema.Boolean,
+      reasoning: Schema.optionalKey(Schema.String),
+      rounds: Schema.optionalKey(Schema.Number),
+      forcedSynthesis: Schema.optionalKey(Schema.Boolean),
+      toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
+      thoughtSignature: Schema.optionalKey(Schema.String),
+      thoughtSignatureModelId: Schema.optionalKey(Schema.String),
       usage: Schema.optionalKey(ChatUsage),
-      metrics: Schema.optionalKey(ChatTurnMetrics)
+      metrics: Schema.optionalKey(ChatTurnMetrics),
+      cumulativeTokens: Schema.optionalKey(Schema.Number)
     }),
     Schema.Struct({
       type: Schema.Literal("compaction"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
       ts: Schema.optionalKey(Schema.String),
       beforeMessages: Schema.Number,
       afterMessages: Schema.Number,
@@ -316,6 +573,8 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
     }),
     Schema.Struct({
       type: Schema.Literal("turn_error"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
       ts: Schema.optionalKey(Schema.String),
       turn: Schema.Number,
       message: Schema.String
@@ -323,6 +582,310 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
   ])
 )
 type ParsedTranscriptLine = typeof ParsedTranscriptLineSchema.Type
+
+const SummaryLineSchema = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({
+      type: Schema.Literal("session_start"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      sessionId: Schema.optionalKey(Schema.String),
+      cwd: Schema.optionalKey(Schema.String),
+      provider: Schema.optionalKey(Schema.String),
+      model: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("user_prompt"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.Number,
+      prompt: Schema.String
+    }),
+    Schema.Struct({
+      type: Schema.Literal("assistant_turn"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.Number,
+      usage: Schema.optionalKey(ChatUsage),
+      cumulativeTokens: Schema.optionalKey(Schema.Number)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("assistant_tool_calls"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.optionalKey(Schema.Number)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("tool_call"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.optionalKey(Schema.Number)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("compaction"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("turn_error"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      turn: Schema.optionalKey(Schema.Number)
+    })
+  ])
+)
+
+function readFdChunk(fd: number, offset: number, length: number): string {
+  if (length <= 0) return ""
+  const buf = Buffer.allocUnsafe(length)
+  let totalRead = 0
+  while (totalRead < length) {
+    const n = fs.readSync(fd, buf, totalRead, length - totalRead, offset + totalRead)
+    if (n <= 0) break
+    totalRead += n
+  }
+  return buf.toString("utf8", 0, totalRead)
+}
+
+function sliceAfterFirstNewline(text: string): string {
+  const nl = text.indexOf("\n")
+  return nl >= 0 ? text.slice(nl + 1) : ""
+}
+
+function readTailResumeMetadata(filePath: string): {
+  readonly lastUuid: string | null
+  readonly cumulativeTokens: number
+} {
+  let fd: number | undefined
+  try {
+    const stat = fs.statSync(filePath)
+    if (stat.size <= 0) return { lastUuid: null, cumulativeTokens: 0 }
+    fd = fs.openSync(filePath, "r")
+    const readLen = Math.min(stat.size, TRANSCRIPT_SUMMARY_CHUNK_BYTES)
+    const offset = stat.size - readLen
+    const chunk = readFdChunk(fd, offset, readLen)
+    const text = offset > 0 ? sliceAfterFirstNewline(chunk) : chunk
+    let lastUuid: string | null = null
+    let cumulativeTokens = 0
+    for (const rawLine of text.split("\n")) {
+      const line = rawLine.trim()
+      if (line.length === 0) continue
+      const decoded = Schema.decodeOption(SummaryLineSchema)(line)
+      if (Option.isNone(decoded)) continue
+      const rec = decoded.value
+      if (rec.uuid) lastUuid = rec.uuid
+      if (rec.type === "assistant_turn") {
+        if (rec.cumulativeTokens !== undefined) {
+          cumulativeTokens = rec.cumulativeTokens
+        } else if (rec.usage) {
+          cumulativeTokens += rec.usage.inputTokens + rec.usage.outputTokens
+        }
+      }
+    }
+    return { lastUuid, cumulativeTokens }
+  } catch {
+    return { lastUuid: null, cumulativeTokens: 0 }
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function normalizePromptPreview(prompt: string): string {
+  return prompt.replace(/\s+/g, " ").trim().slice(0, 80)
+}
+
+function extractTruncatedUserPromptFallback(fragment: string): {
+  readonly prompt?: string | undefined
+  readonly turn?: number | undefined
+} {
+  if (!fragment.includes('"user_prompt"')) return {}
+  let turn: number | undefined
+  const turnMatch = /"turn"\s*:\s*(\d+)/.exec(fragment)
+  if (turnMatch && turnMatch[1]) {
+    const parsed = Number.parseInt(turnMatch[1], 10)
+    if (Number.isInteger(parsed) && parsed >= 1) turn = parsed
+  }
+  const promptKeyIdx = fragment.indexOf('"prompt"')
+  if (promptKeyIdx < 0) return { turn }
+  const colonIdx = fragment.indexOf(":", promptKeyIdx + 8)
+  if (colonIdx < 0) return { turn }
+  const quoteIdx = fragment.indexOf('"', colonIdx + 1)
+  if (quoteIdx < 0) return { turn }
+  let raw = ""
+  for (let i = quoteIdx + 1; i < fragment.length && raw.length < 240; i += 1) {
+    const ch = fragment[i]!
+    if (ch === "\\" && i + 1 < fragment.length) {
+      const next = fragment[i + 1]!
+      if (next === "n" || next === "r" || next === "t") {
+        raw += " "
+      } else {
+        raw += next
+      }
+      i += 1
+      continue
+    }
+    if (ch === '"') break
+    raw += ch
+  }
+  const normalized = normalizePromptPreview(raw)
+  return {
+    ...(normalized.length > 0 ? { prompt: normalized } : {}),
+    ...(turn !== undefined ? { turn } : {})
+  }
+}
+
+function readSessionSummaryFast(
+  filePath: string,
+  stat: fs.Stats,
+  cwdFilter?: string
+): SavedSessionSummary | undefined {
+  if (stat.size <= 0) return undefined
+
+  const fallbackId = path.basename(filePath, ".jsonl")
+  let sessionId = fallbackId
+  let cwd = ""
+  let provider = "unknown"
+  let model = "unknown"
+  let startedAt = ""
+  let updatedAt = ""
+  let firstPrompt = ""
+  let sawSessionStart = false
+  let validRecords = 0
+  let headTokens = 0
+  let tailTokens = 0
+  let latestCumulativeTokens: number | undefined
+  let maxTurn = 0
+  const turnSet = new Set<number>()
+
+  const applySummaryLine = (line: string, source: "head" | "tail"): boolean => {
+    const trimmed = line.trim()
+    if (trimmed.length === 0) return false
+    const decoded = Schema.decodeOption(SummaryLineSchema)(trimmed)
+    if (Option.isNone(decoded)) return false
+    const rec = decoded.value
+    validRecords += 1
+    if (rec.ts) updatedAt = rec.ts
+    if (rec.type === "session_start") {
+      sawSessionStart = true
+      sessionId = rec.sessionId || fallbackId
+      cwd = rec.cwd || ""
+      provider = rec.provider || provider
+      model = rec.model || model
+      startedAt = rec.ts || startedAt
+      return true
+    }
+    if (rec.type === "user_prompt") {
+      if (firstPrompt.length === 0) {
+        firstPrompt = normalizePromptPreview(rec.prompt)
+      }
+      turnSet.add(rec.turn)
+      if (rec.turn > maxTurn) maxTurn = rec.turn
+      return true
+    }
+    if (rec.type === "assistant_turn") {
+      if (rec.turn > maxTurn) maxTurn = rec.turn
+      if (rec.cumulativeTokens !== undefined) {
+        latestCumulativeTokens = rec.cumulativeTokens
+      }
+      if (rec.usage) {
+        const delta = rec.usage.inputTokens + rec.usage.outputTokens
+        if (source === "head") headTokens += delta
+        else tailTokens += delta
+      }
+      return true
+    }
+    if (
+      (rec.type === "tool_call" ||
+        rec.type === "assistant_tool_calls" ||
+        rec.type === "turn_error") &&
+      rec.turn !== undefined &&
+      rec.turn > maxTurn
+    ) {
+      maxTurn = rec.turn
+    }
+    return true
+  }
+
+  let fd: number | undefined
+  const isLargeFile = stat.size > TRANSCRIPT_SUMMARY_CHUNK_BYTES * 2
+  let sawTailTimestamp = false
+
+  try {
+    fd = fs.openSync(filePath, "r")
+    if (!isLargeFile) {
+      const content = readFdChunk(fd, 0, stat.size)
+      for (const rawLine of content.split("\n")) {
+        applySummaryLine(rawLine, "head")
+      }
+    } else {
+      const headChunk = readFdChunk(fd, 0, TRANSCRIPT_SUMMARY_CHUNK_BYTES)
+      const headLines = headChunk.split("\n")
+      const truncatedTail = headLines.pop() ?? ""
+      for (const rawLine of headLines) {
+        applySummaryLine(rawLine, "head")
+      }
+      if (cwdFilter !== undefined && sawSessionStart && cwd !== cwdFilter) {
+        return undefined
+      }
+      if (firstPrompt.length === 0 && truncatedTail.length > 0) {
+        const fallback = extractTruncatedUserPromptFallback(truncatedTail)
+        if (fallback.prompt) firstPrompt = fallback.prompt
+        if (fallback.turn !== undefined) {
+          turnSet.add(fallback.turn)
+          if (fallback.turn > maxTurn) maxTurn = fallback.turn
+        }
+      }
+
+      const tailOffset = stat.size - TRANSCRIPT_SUMMARY_CHUNK_BYTES
+      const tailChunk = readFdChunk(fd, tailOffset, TRANSCRIPT_SUMMARY_CHUNK_BYTES)
+      const tailBody = sliceAfterFirstNewline(tailChunk)
+      const beforeTailUpdatedAt = updatedAt
+      for (const rawLine of tailBody.split("\n")) {
+        applySummaryLine(rawLine, "tail")
+      }
+      sawTailTimestamp = updatedAt !== beforeTailUpdatedAt
+    }
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (validRecords === 0) return undefined
+
+  const mtimeIso = new Date(stat.mtimeMs).toISOString()
+  const turns = isLargeFile ? Math.max(turnSet.size, maxTurn) : turnSet.size
+  const totalTokens =
+    latestCumulativeTokens !== undefined ? latestCumulativeTokens : headTokens + tailTokens
+  const finalStartedAt = startedAt || updatedAt || mtimeIso
+  const finalUpdatedAt =
+    isLargeFile && !sawTailTimestamp ? mtimeIso : updatedAt || finalStartedAt || mtimeIso
+
+  return {
+    sessionId,
+    filePath,
+    cwd,
+    provider,
+    model,
+    startedAt: finalStartedAt,
+    updatedAt: finalUpdatedAt,
+    turns,
+    firstPrompt,
+    totalTokens
+  }
+}
 
 function parseJsonlRecords(filePath: string): ReadonlyArray<ParsedTranscriptLine> {
   try {
@@ -342,6 +905,19 @@ function parseJsonlRecords(filePath: string): ReadonlyArray<ParsedTranscriptLine
   }
 }
 
+interface PendingToolRoundBuffer {
+  readonly turn: number
+  readonly round: number
+  assistantContent: string
+  assistantReasoning: string
+  assistantThoughtSignature?: string | undefined
+  assistantThoughtSignatureModelId?: string | undefined
+  readonly calls: Array<{
+    readonly call: ChatToolCall
+    readonly content: string
+  }>
+}
+
 export function parseSessionFile(filePath: string): LoadedSession | undefined {
   const records = parseJsonlRecords(filePath)
   if (records.length === 0) return undefined
@@ -356,6 +932,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   let firstPrompt = ""
   let totalInputTokens = 0
   let totalOutputTokens = 0
+  let lastUuid: string | undefined
 
   const history: Array<ChatMessage> = []
   const turnMap = new Map<
@@ -369,8 +946,44 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     }
   >()
 
+  let pendingToolRound: PendingToolRoundBuffer | undefined
+  const activeAssistantToolCallIds = new Set<string>()
+
+  const flushPendingToolRound = (): void => {
+    if (!pendingToolRound || pendingToolRound.calls.length === 0) {
+      pendingToolRound = undefined
+      return
+    }
+    const assistantMsg: ChatMessage = {
+      role: "assistant",
+      content: pendingToolRound.assistantContent,
+      toolCalls: pendingToolRound.calls.map((c) => c.call),
+      ...(pendingToolRound.assistantReasoning.length > 0
+        ? { reasoningContent: pendingToolRound.assistantReasoning }
+        : {}),
+      ...(pendingToolRound.assistantThoughtSignature
+        ? { thoughtSignature: pendingToolRound.assistantThoughtSignature }
+        : {}),
+      ...(pendingToolRound.assistantThoughtSignatureModelId
+        ? { thoughtSignatureModelId: pendingToolRound.assistantThoughtSignatureModelId }
+        : {})
+    }
+    history.push(assistantMsg)
+    for (const item of pendingToolRound.calls) {
+      history.push({
+        role: "tool",
+        content: item.content,
+        toolCallId: item.call.id,
+        toolName: item.call.name
+      })
+    }
+    pendingToolRound = undefined
+  }
+
   for (const rec of records) {
     if (rec.ts) updatedAt = rec.ts
+    if (rec.uuid) lastUuid = rec.uuid
+
     if (rec.type === "session_start") {
       sessionId = rec.sessionId || fallbackId
       cwd = rec.cwd || ""
@@ -379,9 +992,12 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       startedAt = rec.ts || startedAt
       continue
     }
+
     if (rec.type === "user_prompt") {
+      flushPendingToolRound()
+      activeAssistantToolCallIds.clear()
       if (firstPrompt.length === 0) {
-        firstPrompt = rec.prompt.replace(/\s+/g, " ").trim().slice(0, 80)
+        firstPrompt = normalizePromptPreview(rec.prompt)
       }
       history.push({ role: "user", content: rec.prompt })
       turnMap.set(rec.turn, {
@@ -392,35 +1008,147 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       })
       continue
     }
+
+    if (rec.type === "assistant_tool_calls") {
+      flushPendingToolRound()
+      activeAssistantToolCallIds.clear()
+      if (rec.toolCalls.length > 0) {
+        const assistantMsg: ChatMessage = {
+          role: "assistant",
+          content: rec.text ?? "",
+          toolCalls: rec.toolCalls,
+          ...(rec.reasoning && rec.reasoning.length > 0 ? { reasoningContent: rec.reasoning } : {}),
+          ...(rec.thoughtSignature ? { thoughtSignature: rec.thoughtSignature } : {}),
+          ...(rec.thoughtSignatureModelId
+            ? { thoughtSignatureModelId: rec.thoughtSignatureModelId }
+            : {})
+        }
+        history.push(assistantMsg)
+        for (const call of rec.toolCalls) {
+          activeAssistantToolCallIds.add(call.id)
+        }
+      }
+      const bucket = turnMap.get(rec.turn)
+      if (bucket && rec.reasoning && rec.reasoning.length > 0 && bucket.reasoning.length === 0) {
+        bucket.reasoning = rec.reasoning
+      }
+      continue
+    }
+
     if (rec.type === "tool_call") {
       const bucket = turnMap.get(rec.turn)
       if (bucket) {
         bucket.tools.push({
           id: rec.id,
           name: rec.name,
-          summary: rec.summary,
-          ok: rec.ok,
-          preview: rec.preview,
-          durationMs: rec.durationMs
+          summary: rec.summary ?? "",
+          ok: rec.ok ?? true,
+          preview: rec.preview ?? "",
+          durationMs: rec.durationMs ?? 0
         })
+      }
+      if (rec.content !== undefined) {
+        if (activeAssistantToolCallIds.has(rec.id)) {
+          flushPendingToolRound()
+          history.push({
+            role: "tool",
+            content: rec.content,
+            toolCallId: rec.id,
+            toolName: rec.name
+          })
+        } else {
+          activeAssistantToolCallIds.clear()
+          const roundNum = rec.round ?? 1
+          if (
+            pendingToolRound &&
+            (pendingToolRound.turn !== rec.turn || pendingToolRound.round !== roundNum)
+          ) {
+            flushPendingToolRound()
+          }
+          if (!pendingToolRound) {
+            pendingToolRound = {
+              turn: rec.turn,
+              round: roundNum,
+              assistantContent: rec.assistantContent ?? "",
+              assistantReasoning: rec.assistantReasoning ?? "",
+              assistantThoughtSignature: rec.assistantThoughtSignature,
+              assistantThoughtSignatureModelId: rec.assistantThoughtSignatureModelId,
+              calls: []
+            }
+          } else {
+            if (pendingToolRound.assistantContent.length === 0 && rec.assistantContent) {
+              pendingToolRound.assistantContent = rec.assistantContent
+            }
+            if (pendingToolRound.assistantReasoning.length === 0 && rec.assistantReasoning) {
+              pendingToolRound.assistantReasoning = rec.assistantReasoning
+            }
+            if (!pendingToolRound.assistantThoughtSignature && rec.assistantThoughtSignature) {
+              pendingToolRound.assistantThoughtSignature = rec.assistantThoughtSignature
+            }
+            if (
+              !pendingToolRound.assistantThoughtSignatureModelId &&
+              rec.assistantThoughtSignatureModelId
+            ) {
+              pendingToolRound.assistantThoughtSignatureModelId =
+                rec.assistantThoughtSignatureModelId
+            }
+          }
+          const call: ChatToolCall = {
+            id: rec.id,
+            name: rec.name,
+            arguments: rec.arguments ?? "{}",
+            ...(rec.callThoughtSignature ? { thoughtSignature: rec.callThoughtSignature } : {}),
+            ...(rec.callThoughtSignatureModelId
+              ? { thoughtSignatureModelId: rec.callThoughtSignatureModelId }
+              : {})
+          }
+          pendingToolRound.calls.push({ call, content: rec.content })
+        }
       }
       continue
     }
+
     if (rec.type === "assistant_turn") {
-      history.push({ role: "assistant", content: rec.text })
+      flushPendingToolRound()
+      activeAssistantToolCallIds.clear()
+      const hasToolCalls = rec.toolCalls !== undefined && rec.toolCalls.length > 0
+      const reasoning = rec.reasoning ?? ""
+      const assistantMsg: ChatMessage = {
+        role: "assistant",
+        content: rec.text,
+        ...(reasoning.length > 0 ? { reasoningContent: reasoning } : {}),
+        ...(rec.thoughtSignature ? { thoughtSignature: rec.thoughtSignature } : {}),
+        ...(rec.thoughtSignatureModelId
+          ? { thoughtSignatureModelId: rec.thoughtSignatureModelId }
+          : {}),
+        ...(hasToolCalls && rec.toolCalls ? { toolCalls: rec.toolCalls } : {})
+      }
+      history.push(assistantMsg)
+      if (hasToolCalls && rec.toolCalls) {
+        for (const call of rec.toolCalls) {
+          activeAssistantToolCallIds.add(call.id)
+        }
+      }
       if (rec.usage) {
         totalInputTokens += rec.usage.inputTokens
         totalOutputTokens += rec.usage.outputTokens
       }
       const bucket = turnMap.get(rec.turn)
       if (bucket) {
-        bucket.reasoning = rec.reasoning
-        bucket.reply = rec.text
-        bucket.metrics = rec.metrics
+        if (!hasToolCalls) {
+          bucket.reasoning = reasoning.length > 0 ? reasoning : bucket.reasoning
+          bucket.reply = rec.text
+          bucket.metrics = rec.metrics
+        } else if (reasoning.length > 0 && bucket.reasoning.length === 0) {
+          bucket.reasoning = reasoning
+        }
       }
       continue
     }
+
     if (rec.type === "compaction") {
+      flushPendingToolRound()
+      activeAssistantToolCallIds.clear()
       history.length = 0
       history.push(
         { role: "user", content: `<compacted_context>\n${rec.summary}\n</compacted_context>` },
@@ -429,8 +1157,17 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
           content: "Context compacted. Continuing with the preserved state above."
         }
       )
+      continue
+    }
+
+    if (rec.type === "turn_error") {
+      flushPendingToolRound()
+      activeAssistantToolCallIds.clear()
     }
   }
+
+  flushPendingToolRound()
+  const repairedHistory = repairToolPairInvariants(history)
 
   const restoredTurns: Array<RestoredSessionTurn> = [...turnMap.entries()]
     .sort((a, b) => a[0] - b[0])
@@ -456,10 +1193,11 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       firstPrompt,
       totalTokens: totalInputTokens + totalOutputTokens
     },
-    history,
+    history: repairedHistory,
     restoredTurns,
     totalInputTokens,
-    totalOutputTokens
+    totalOutputTokens,
+    ...(lastUuid !== undefined ? { lastUuid } : {})
   }
 }
 
@@ -474,27 +1212,41 @@ export function listSavedSessions(
   const dir = resolveSessionsDir(options.homeDir)
   if (!fs.existsSync(dir)) return []
 
-  let files: Array<string>
+  let names: Array<string>
   try {
-    files = fs
-      .readdirSync(dir)
-      .filter((name) => name.endsWith(".jsonl"))
-      .sort()
-      .reverse()
+    names = fs.readdirSync(dir).filter((name) => name.endsWith(".jsonl"))
   } catch {
     return []
   }
 
+  const candidates: Array<{
+    readonly name: string
+    readonly filePath: string
+    readonly stat: fs.Stats
+  }> = []
+
+  for (const name of names) {
+    const filePath = path.join(dir, name)
+    try {
+      const stat = fs.statSync(filePath)
+      if (!stat.isFile() || stat.size <= 0) continue
+      candidates.push({ name, filePath, stat })
+    } catch {
+      // Skip vanished or unreadable files
+    }
+  }
+
+  candidates.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs || b.name.localeCompare(a.name))
+
   const results: Array<SavedSessionSummary> = []
   const maxItems = options.limit ?? 20
 
-  for (const name of files) {
-    if (results.length >= maxItems * 3) break
-    const loaded = parseSessionFile(path.join(dir, name))
-    if (!loaded) continue
-    if (!options.includeEmpty && loaded.summary.turns === 0) continue
-    if (options.cwd && loaded.summary.cwd !== options.cwd) continue
-    results.push(loaded.summary)
+  for (const candidate of candidates) {
+    const summary = readSessionSummaryFast(candidate.filePath, candidate.stat, options.cwd)
+    if (!summary) continue
+    if (!options.includeEmpty && summary.turns === 0) continue
+    if (options.cwd && summary.cwd !== options.cwd) continue
+    results.push(summary)
     if (results.length >= maxItems) break
   }
 

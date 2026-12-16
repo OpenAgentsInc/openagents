@@ -1263,7 +1263,7 @@ export class ChatSession {
   }
 
   restoreLoadedSession(loaded: LoadedSession, nextTranscript?: SessionTranscriptWriter): void {
-    this.history = [...loaded.history]
+    this.history = repairToolPairInvariants(loaded.history)
     this.turns = loaded.summary.turns
     this.totalInputTokens = loaded.totalInputTokens
     this.totalOutputTokens = loaded.totalOutputTokens
@@ -1281,20 +1281,56 @@ export class ChatSession {
     if (!nextTranscript) return
     this.goalStore.rebindSession(nextTranscript.sessionId, false)
     let turnNum = 0
+    let roundNum = 0
+    const pendingToolCalls = new Map<string, ChatToolCall>()
     for (const msg of this.history) {
       if (msg.role === "user") {
         turnNum += 1
+        roundNum = 0
+        pendingToolCalls.clear()
         nextTranscript.recordUserPrompt(turnNum, msg.content)
       } else if (msg.role === "assistant") {
+        roundNum += 1
+        const hasToolCalls = msg.toolCalls !== undefined && msg.toolCalls.length > 0
+        pendingToolCalls.clear()
+        if (hasToolCalls && msg.toolCalls) {
+          for (const call of msg.toolCalls) {
+            pendingToolCalls.set(call.id, call)
+          }
+        }
         nextTranscript.recordAssistantTurn({
           turn: Math.max(1, turnNum),
           text: msg.content,
-          reasoning: "",
-          rounds: 1,
-          forcedSynthesis: false
+          reasoning: msg.reasoningContent ?? "",
+          rounds: roundNum,
+          forcedSynthesis: false,
+          ...(hasToolCalls && msg.toolCalls ? { toolCalls: msg.toolCalls } : {}),
+          ...(msg.thoughtSignature ? { thoughtSignature: msg.thoughtSignature } : {}),
+          ...(msg.thoughtSignatureModelId
+            ? { thoughtSignatureModelId: msg.thoughtSignatureModelId }
+            : {})
+        })
+      } else if (msg.role === "tool") {
+        const call = msg.toolCallId ? pendingToolCalls.get(msg.toolCallId) : undefined
+        const toolName = msg.toolName ?? call?.name ?? "tool"
+        const toolId = msg.toolCallId ?? call?.id ?? `tool_${Math.max(1, turnNum)}_${Math.max(1, roundNum)}`
+        const firstLine = msg.content.split("\n")[0]?.trim().slice(0, 120) ?? ""
+        nextTranscript.recordToolCall({
+          turn: Math.max(1, turnNum),
+          round: Math.max(1, roundNum),
+          id: toolId,
+          name: toolName,
+          arguments: call?.arguments ?? "{}",
+          summary: "",
+          deduped: false,
+          ok: !msg.content.startsWith("Error:"),
+          preview: firstLine,
+          durationMs: 0,
+          content: msg.content
         })
       }
     }
+    nextTranscript.flushSync()
   }
 
   applyCompaction(result: CompactionResult): void {
@@ -2970,6 +3006,10 @@ export class ChatSession {
                   reasoning: done.reasoning,
                   rounds: round + 1,
                   forcedSynthesis: false,
+                  ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+                  ...(done.thoughtSignatureModelId
+                    ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+                    : {}),
                   usage: finalDone.usage,
                   metrics: finalDone.metrics,
                   harness: finalDone.metrics?.harness
@@ -3027,6 +3067,10 @@ export class ChatSession {
             reasoning: done.reasoning,
             rounds: round + 1,
             forcedSynthesis: synthesisMode !== "normal",
+            ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+            ...(done.thoughtSignatureModelId
+              ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+              : {}),
             usage: finalDone.usage,
             metrics: finalDone.metrics,
             harness: finalDone.metrics?.harness
@@ -3505,7 +3549,8 @@ export class ChatSession {
                 let roundMutated = false
                 let roundBashFailed = false
                 let roundRemainingChars = DEFAULT_ROUND_AGGREGATE_OUTPUT_CHARS
-                for (const r of results) {
+                for (let resultIdx = 0; resultIdx < results.length; resultIdx += 1) {
+                  const r = results[resultIdx]!
                   let resultContent = r.content
                   if (!r.deduped) {
                     const spillSource = r.rawOutput ?? r.content
@@ -3600,7 +3645,26 @@ export class ChatSession {
                     deduped: r.deduped,
                     ok: r.ok,
                     preview: r.preview,
-                    durationMs: r.durationMs
+                    durationMs: r.durationMs,
+                    content: resultContent,
+                    ...(resultIdx === 0 && done.text.length > 0
+                      ? { assistantContent: done.text }
+                      : {}),
+                    ...(resultIdx === 0 && done.reasoning.length > 0
+                      ? { assistantReasoning: done.reasoning }
+                      : {}),
+                    ...(resultIdx === 0 && done.thoughtSignature
+                      ? { assistantThoughtSignature: done.thoughtSignature }
+                      : {}),
+                    ...(resultIdx === 0 && done.thoughtSignatureModelId
+                      ? { assistantThoughtSignatureModelId: done.thoughtSignatureModelId }
+                      : {}),
+                    ...(r.call.thoughtSignature
+                      ? { callThoughtSignature: r.call.thoughtSignature }
+                      : {}),
+                    ...(r.call.thoughtSignatureModelId
+                      ? { callThoughtSignatureModelId: r.call.thoughtSignatureModelId }
+                      : {})
                   })
                   const toolMsg: ChatMessage = {
                     role: "tool",
