@@ -223,9 +223,9 @@ export function formatFooterRight(isStreaming: boolean, options: FooterRightOpti
     return "↓ main · esc back · shift+enter newline"
   }
   if (options.hasSubagents) {
-    return "↓ agents · shift+enter newline · /help"
+    return "↓ agents · shift+enter newline"
   }
-  return "shift+enter newline · /help · ctrl+c ×2 exit"
+  return "shift+enter newline · ctrl+c ×2 exit"
 }
 
 export function formatPanelDuration(ms: number): string {

@@ -120,7 +120,8 @@ describe("Psionic Code TUI layout & hierarchy", () => {
     ).toBe("PQ4A")
 
     expect(formatFooterRight(false)).toContain("shift+enter")
-    expect(formatFooterRight(false)).toContain("/help")
+    expect(formatFooterRight(false)).not.toContain("/help")
+    expect(formatFooterRight(false, { hasSubagents: true })).not.toContain("/help")
     expect(formatFooterRight(true)).toContain("esc interrupt")
 
     expect(
