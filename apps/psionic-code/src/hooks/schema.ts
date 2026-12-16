@@ -41,6 +41,7 @@ export type HookDecision = typeof HookDecision.Type
 
 export const HookConfigSource = Schema.Literals([
   "session",
+  "plugin",
   "localSettings",
   "projectSettings",
   "userSettings"

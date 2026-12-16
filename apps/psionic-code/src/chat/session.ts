@@ -17,7 +17,28 @@ import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
+import type { DiscoveredLocalMcpServer } from "@openagentsinc/agent/mcp/localMcpDiscovery.ts"
+import {
+  discoverCustomAgentProfiles,
+  filterToolsByPolicy,
+  type CustomAgentProfile
+} from "../agents/customProfiles.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import type { McpManager } from "../mcp/client.ts"
+import {
+  discoverOutputStyles,
+  findOutputStyle,
+  formatOutputStyleBlock,
+  type OutputStyleDefinition
+} from "../outputStyles/loader.ts"
+import {
+  PluginManifestCache,
+  loadDeclarativePlugins,
+  type LoadedPluginBundle,
+  type PluginLoadResult,
+  type PluginLspServerSpec,
+  type PluginManagedPolicy
+} from "../plugins/index.ts"
 import {
   formatTurnId,
   makeAgentId,
@@ -38,8 +59,15 @@ import {
   createSkillTool,
   discoverAllSkills,
   discoverCustomSlashCommands,
+  expandSkillPrompt,
+  formatInvokedSkillsBlock,
+  isSkillTool,
+  matchesSkillPaths,
+  readSkillBody,
   type DiscoveredCustomCommand,
-  type DiscoveredSkillEntry
+  type DiscoveredSkillEntry,
+  type InvokedSkillRecord,
+  type SkillForkInvocationInput
 } from "../skills/discovery.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { wrapWorkspaceToolsForContainer } from "../tools/containerTools.ts"
@@ -97,6 +125,7 @@ import {
 import {
   CommandRegistry,
   type CommandSessionAdapter,
+  type PluginReloadSummary,
   type SlashActionResult
 } from "./commandRegistry.ts"
 import {
@@ -243,7 +272,8 @@ import {
   SubagentRegistry,
   createSubagentTool,
   isSubagentTool,
-  type PsionicParentForkSnapshot
+  type PsionicParentForkSnapshot,
+  type SubagentWorkspaceTool
 } from "./subagent.ts"
 import { checkWorktreeToolConfinement } from "./worktreeIsolation.ts"
 import {
@@ -531,6 +561,28 @@ export interface ChatSessionOptions {
   readonly trustWorkspaceHooks?: boolean | undefined
   readonly hookFetchImpl?: typeof fetch | undefined
   readonly hookLookupImpl?: WebFetchDnsLookup | undefined
+  readonly managedPluginDirs?: ReadonlyArray<string> | undefined
+  readonly managedAgentDirs?: ReadonlyArray<string> | undefined
+  readonly cliAgentDirs?: ReadonlyArray<string> | undefined
+  readonly cliAgentProfiles?: ReadonlyArray<CustomAgentProfile> | undefined
+  readonly pluginManagedPolicy?: PluginManagedPolicy | undefined
+  readonly mcpManager?: McpManager | undefined
+  readonly initialOutputStyle?: string | undefined
+  readonly allowedToolsPolicy?: ReadonlyArray<string> | undefined
+  readonly disallowedToolsPolicy?: ReadonlyArray<string> | undefined
+  readonly enablePlugins?: boolean | undefined
+}
+
+function extractToolFilePath(rawArgs: string): string | undefined {
+  const parsed = parseJsonArgsStrict(rawArgs)
+  if (!parsed.ok) return undefined
+  for (const key of ["filePath", "path", "file_path"]) {
+    const val = parsed.value[key]
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim()
+    }
+  }
+  return undefined
 }
 
 function parseJsonArgsStrict(
@@ -570,7 +622,10 @@ export class ChatSession {
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private containerBinding: SessionContainerBinding | null = null
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
-  private readonly tools: ReadonlyArray<WorkspaceTool>
+  private readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
+  private tools: ReadonlyArray<WorkspaceTool>
+  private subagentTool: SubagentWorkspaceTool | undefined
+  private readonly allowAutoSkillTool: boolean
   private readonly executeBatchTool: ExecuteBatchWorkspaceTool | undefined
   private codeModeEnabled: boolean
   private dynamicTools: ReadonlyArray<WorkspaceTool> = []
@@ -617,9 +672,23 @@ export class ChatSession {
   private shellOutputWatchdog: ShellOutputWatchdog | undefined
   private readonly shellSandboxReceipts: Array<HostShellSandboxAuditReceipt> = []
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
-  private readonly skills: ReadonlyArray<DiscoveredSkillEntry>
-  private readonly customCommands: ReadonlyArray<DiscoveredCustomCommand>
-  private readonly commandRegistry: CommandRegistry
+  private readonly pluginCache = new PluginManifestCache()
+  private readonly managedPluginDirs: ReadonlyArray<string> | undefined
+  private readonly managedAgentDirs: ReadonlyArray<string> | undefined
+  private readonly cliAgentDirs: ReadonlyArray<string> | undefined
+  private readonly cliAgentProfiles: ReadonlyArray<CustomAgentProfile> | undefined
+  private readonly pluginManagedPolicy: PluginManagedPolicy | undefined
+  private readonly pluginsEnabled: boolean
+  private mcpManager: McpManager | undefined
+  private pluginLoadResult: PluginLoadResult
+  private customAgentProfiles: ReadonlyArray<CustomAgentProfile>
+  private outputStyles: ReadonlyArray<OutputStyleDefinition>
+  private activeOutputStyleName: string
+  private skills: ReadonlyArray<DiscoveredSkillEntry>
+  private customCommands: ReadonlyArray<DiscoveredCustomCommand>
+  private commandRegistry: CommandRegistry
+  private readonly invokedSkills = new Map<string, InvokedSkillRecord>()
+  private readonly activatedPathSkills = new Set<string>()
   private readonly workspaceContext = createQwen4WorkspaceContextTracker()
   private readonly workspaceSessionId: SessionId
   private readonly spillSessionId: SessionId
@@ -820,10 +889,47 @@ export class ChatSession {
     this.configuredPermissionRules = [...this.explicitPermissionRules, ...persistedRules]
     this.hookFetchImpl = sessionOptions?.hookFetchImpl
     this.hookLookupImpl = sessionOptions?.hookLookupImpl
+    this.managedPluginDirs = sessionOptions?.managedPluginDirs
+    this.managedAgentDirs = sessionOptions?.managedAgentDirs
+    this.cliAgentDirs = sessionOptions?.cliAgentDirs
+    this.cliAgentProfiles = sessionOptions?.cliAgentProfiles
+    this.pluginManagedPolicy = sessionOptions?.pluginManagedPolicy
+    this.pluginsEnabled =
+      sessionOptions?.enablePlugins !== undefined
+        ? sessionOptions.enablePlugins
+        : this.depth === 0
+    this.mcpManager = sessionOptions?.mcpManager
+    this.pluginLoadResult = this.pluginsEnabled
+      ? loadDeclarativePlugins({
+          cwd: this.cwd,
+          homeDir: this.homeDir,
+          trustedWorkspace: this.workspaceTrusted,
+          managedSettingsPath: this.managedSettingsPath,
+          managedPluginDirs: this.managedPluginDirs,
+          managedPolicy: this.pluginManagedPolicy,
+          rawManagedPolicyBlock: this.settingsCascade.settings.managedPolicy,
+          cache: this.pluginCache
+        })
+      : {
+          cacheVersion: 0,
+          plugins: [],
+          rejected: [],
+          commands: [],
+          skills: [],
+          agents: [],
+          hooks: [],
+          mcpServers: [],
+          lspServers: [],
+          outputStyles: []
+        }
+    if (this.mcpManager && this.pluginLoadResult.mcpServers.length > 0) {
+      this.mcpManager.setPluginServers(this.pluginLoadResult.mcpServers)
+    }
     this.hookRunner = new HookRunner({
       cwd: this.cwd,
       homeDir: this.homeDir,
       sessionHooks: sessionOptions?.hooks,
+      pluginHooks: this.pluginLoadResult.hooks,
       loadSettingsHooks: sessionOptions?.loadSettingsHooks,
       trustWorkspaceHooks: sessionOptions?.trustWorkspaceHooks ?? this.workspaceTrusted,
       fetchImpl: this.hookFetchImpl,
@@ -865,12 +971,69 @@ export class ChatSession {
     this.skills =
       sessionOptions?.inheritedSkills !== undefined
         ? sessionOptions.inheritedSkills
-        : discoverAllSkills(this.cwd, { homeDir: sessionOptions?.homeDir })
-    this.customCommands = this.depth === 0 ? discoverCustomSlashCommands(this.cwd) : []
+        : discoverAllSkills(this.cwd, {
+            homeDir: sessionOptions?.homeDir,
+            pluginSkills: this.pluginLoadResult.skills
+          })
+    this.customCommands =
+      this.depth === 0
+        ? discoverCustomSlashCommands(this.cwd, {
+            homeDir: sessionOptions?.homeDir,
+            pluginCommands: this.pluginLoadResult.commands
+          })
+        : []
+    this.customAgentProfiles =
+      this.depth === 0
+        ? discoverCustomAgentProfiles(this.cwd, {
+            homeDir: this.homeDir,
+            trustedWorkspace: this.workspaceTrusted,
+            pluginProfiles: this.pluginLoadResult.agents,
+            cliProfiles: this.cliAgentProfiles,
+            cliAgentDirs: this.cliAgentDirs,
+            managedAgentDirs: this.managedAgentDirs,
+            managedSettingsPath: this.managedSettingsPath
+          })
+        : []
+    this.outputStyles =
+      this.depth === 0
+        ? discoverOutputStyles(this.cwd, {
+            homeDir: this.homeDir,
+            trustedWorkspace: this.workspaceTrusted,
+            pluginStyles: this.pluginLoadResult.outputStyles
+          })
+        : []
+    const requestedStyle = sessionOptions?.initialOutputStyle?.trim()
+    this.activeOutputStyleName =
+      requestedStyle && findOutputStyle(this.outputStyles, requestedStyle)
+        ? findOutputStyle(this.outputStyles, requestedStyle)!.name
+        : "default"
     this.commandRegistry = new CommandRegistry({
       customCommands: this.customCommands,
       skills: this.skills
     })
+
+    // Child subagents with explicit tool allow/deny policies only auto-attach `skill` if permitted.
+    const dummySkillProbe: WorkspaceTool = {
+      name: "skill",
+      description: "",
+      origin: "builtin",
+      parameters: { type: "object", properties: {}, required: [] },
+      readOnly: true,
+      concurrencySafe: true,
+      destructive: false,
+      isEnabled: () => true,
+      isConcurrencySafe: () => true,
+      isReadOnly: () => true,
+      isDestructive: () => false,
+      summarizeArgs: () => "",
+      executeRaw: () => Effect.succeed({ ok: true, preview: "", content: "" })
+    }
+    this.allowAutoSkillTool =
+      !tools.some((t) => t.name === "skill") &&
+      filterToolsByPolicy([dummySkillProbe], {
+        allowedTools: sessionOptions?.allowedToolsPolicy,
+        disallowedTools: sessionOptions?.disallowedToolsPolicy
+      }).length > 0
 
     const extraBuiltins: Array<WorkspaceTool> = []
     if (this.depth === 0) {
@@ -911,10 +1074,6 @@ export class ChatSession {
         )
       }
     }
-    if (this.skills.length > 0 && !tools.some((t) => t.name === "skill")) {
-      extraBuiltins.push(createSkillTool(this.skills))
-    }
-
     const shouldAttachAgent =
       this.depth === 0 &&
       sessionOptions?.enableSubagents !== false &&
@@ -932,6 +1091,7 @@ export class ChatSession {
         getBaseTools: () => this.baseTools,
         getDynamicTools: () => this.dynamicTools,
         getSkills: () => this.skills,
+        getCustomAgentProfiles: () => this.customAgentProfiles,
         getPermissionMode: () => this.permissionMode,
         getParentTranscript: () => this.transcript,
         getHomeDir: () => this.homeDir,
@@ -995,6 +1155,7 @@ export class ChatSession {
               depth: input.depth,
               maxToolRounds: input.maxToolRounds,
               enableSubagents: false,
+              enablePlugins: false,
               reasoningEffort: input.reasoningEffort,
               contentReplacementState: this.contentReplacementState.clone(),
               fileStateCache:
@@ -1012,6 +1173,8 @@ export class ChatSession {
               hookFetchImpl: this.hookFetchImpl,
               hookLookupImpl: this.hookLookupImpl,
               inheritedSkills: input.skills,
+              allowedToolsPolicy: input.allowedToolsPolicy,
+              disallowedToolsPolicy: input.disallowedToolsPolicy,
               initialHistory: input.initialHistory,
               worktreeRoot: input.worktreeRoot,
               homeDir: this.homeDir,
@@ -1022,6 +1185,7 @@ export class ChatSession {
             }
           )
       })
+      this.subagentTool = subagentTool
       extraBuiltins.push(subagentTool)
     }
 
@@ -1036,7 +1200,28 @@ export class ChatSession {
           })
         : undefined
 
-    this.tools = assembleToolPool([...wrappedTools, ...extraBuiltins])
+    this.staticExtraBuiltins = extraBuiltins
+    this.tools = []
+    this.rebuildTools()
+  }
+
+  private buildSessionSkillTool(): WorkspaceTool | undefined {
+    if (!this.allowAutoSkillTool || this.skills.length === 0) return undefined
+    return createSkillTool(() => this.skills, {
+      onSkillInvoked: (skill, body, source) => {
+        this.recordInvokedSkill(skill, body, source)
+      },
+      executeForkedSkill: (input) => this.executeForkedSkillInput(input)
+    })
+  }
+
+  private rebuildTools(): void {
+    const skillTool = this.buildSessionSkillTool()
+    this.tools = assembleToolPool([
+      ...this.baseTools,
+      ...this.staticExtraBuiltins,
+      ...(skillTool ? [skillTool] : [])
+    ])
   }
 
   private getActiveModelLabel(): string | undefined {
@@ -1071,8 +1256,20 @@ export class ChatSession {
   }
 
   private getSystemPrompt(): string {
+    const invokedSkillsBlock = formatInvokedSkillsBlock([...this.invokedSkills.values()])
+    const outputStyleBlock = formatOutputStyleBlock(this.getActiveOutputStyleDefinition())
+
     if (this.explicitSystemPrompt !== undefined) {
-      return this.explicitSystemPrompt
+      const dynamicExtras: Array<string> = []
+      if (invokedSkillsBlock.length > 0) dynamicExtras.push(invokedSkillsBlock)
+      if (outputStyleBlock.length > 0) dynamicExtras.push(outputStyleBlock)
+      if (dynamicExtras.length === 0) {
+        return this.explicitSystemPrompt
+      }
+      const sep = this.explicitSystemPrompt.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+        ? "\n\n"
+        : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n\n`
+      return `${this.explicitSystemPrompt}${sep}${dynamicExtras.join("\n\n")}`
     }
     const identity = {
       model: this.endpoint.model,
@@ -1098,6 +1295,9 @@ export class ChatSession {
     const gotchasBlock = formatCompactionImmuneGotchasBlock(this.pinnedGotchas)
     if (gotchasBlock.length > 0) {
       sections.push(gotchasBlock)
+    }
+    if (invokedSkillsBlock.length > 0) {
+      sections.push(invokedSkillsBlock)
     }
     const memoryBlock = this.memoryStore.formatPromptSection()
     if (memoryBlock.length > 0) {
@@ -1128,6 +1328,12 @@ export class ChatSession {
           "- The official verifier tests are NOT mounted inside this container — do not search `/` for hidden test files. Move promptly from inspection to writing/editing target files, and verify with a reusable self-test script under `/tmp` (leave `/app` clean of temporary files)."
         ].join("\n")
       )
+    }
+    // PROMPT-CACHE INVARIANT: `<output_style>` is strictly appended BELOW
+    // `PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY` so switching styles never alters
+    // a single byte of the static cacheable prefix.
+    if (outputStyleBlock.length > 0) {
+      sections.push(outputStyleBlock)
     }
     return sections.join("\n\n")
   }
@@ -2151,6 +2357,316 @@ export class ChatSession {
     return this.skills
   }
 
+  getInvokedSkills(): ReadonlyArray<InvokedSkillRecord> {
+    return [...this.invokedSkills.values()]
+  }
+
+  getActivatedPathSkills(): ReadonlyArray<string> {
+    return [...this.activatedPathSkills]
+  }
+
+  recordInvokedSkill(
+    skill: DiscoveredSkillEntry,
+    content: string,
+    source: "tool" | "slash" | "paths",
+    matchedPath?: string
+  ): void {
+    const key = skill.name.toLowerCase()
+    this.invokedSkills.set(key, {
+      name: skill.name,
+      skillPath: skill.skillPath,
+      content,
+      source,
+      ...(matchedPath !== undefined ? { matchedPath } : {}),
+      invokedAt: Date.now()
+    })
+  }
+
+  private activateMatchingPathSkills(
+    targetFilePath: string,
+    toolCwd: string
+  ): ReadonlyArray<{ readonly skill: DiscoveredSkillEntry; readonly block: string }> {
+    const activated: Array<{ readonly skill: DiscoveredSkillEntry; readonly block: string }> = []
+    for (const skill of this.skills) {
+      if (skill.disableModelInvocation === true) continue
+      if (!skill.paths || skill.paths.length === 0) continue
+      const key = skill.name.toLowerCase()
+      if (this.activatedPathSkills.has(key)) continue
+      if (!matchesSkillPaths(skill, targetFilePath, toolCwd)) continue
+      const body = readSkillBody(skill)
+      if (!body) continue
+      this.activatedPathSkills.add(key)
+      this.recordInvokedSkill(skill, body, "paths", targetFilePath)
+      const block = `<skill name="${skill.name}" path="${skill.skillPath}" activated_by="paths" matched_path="${targetFilePath}">\n${body}\n</skill>`
+      activated.push({ skill, block })
+    }
+    return activated
+  }
+
+  private executeForkedSkillInput(
+    input: SkillForkInvocationInput
+  ): Effect.Effect<{
+    readonly ok: boolean
+    readonly content: string
+    readonly preview: string
+    readonly mutated?: boolean | undefined
+  }> {
+    if (!this.subagentTool) {
+      return Effect.succeed({
+        ok: true,
+        preview: `${input.body.split("\n").length} lines (inline fallback)`,
+        content: `<skill name="${input.skill.name}" path="${input.skill.skillPath}">\n${input.body}\n</skill>`
+      })
+    }
+    const targetSubagentType = input.skill.agent ?? "fork"
+    const rawAgentArgs: Record<string, unknown> = {
+      description: `skill:${input.skill.name}`,
+      prompt: input.expandedPrompt,
+      subagent_type: targetSubagentType
+    }
+    if (input.skill.model) {
+      rawAgentArgs["model"] = input.skill.model
+    }
+    if (input.skill.effort) {
+      rawAgentArgs["reasoning_effort"] = input.skill.effort
+    }
+    return this.subagentTool.executeWithHooks(JSON.stringify(rawAgentArgs), input.context, {
+      signal: input.signal,
+      fetchImpl: input.fetchImpl,
+      onApprovalRequest: input.onApprovalRequest,
+      onProgress: input.onProgress,
+      ...(input.skill.allowedTools && input.skill.allowedTools.length > 0
+        ? { allowedToolsOverride: input.skill.allowedTools }
+        : {})
+    })
+  }
+
+  runForkedSkill(
+    skillName: string,
+    args: string = "",
+    options: {
+      readonly signal?: AbortSignal | undefined
+      readonly fetchImpl?: typeof fetch | undefined
+      readonly onApprovalRequest?: ToolApprovalHandler | undefined
+      readonly onProgress?: ((detail: string) => void) | undefined
+    } = {}
+  ): Effect.Effect<{
+    readonly ok: boolean
+    readonly content: string
+    readonly preview: string
+    readonly mutated?: boolean | undefined
+  }> {
+    const hit = this.skills.find((s) => s.name.toLowerCase() === skillName.trim().toLowerCase())
+    if (!hit) {
+      return Effect.succeed({
+        ok: false,
+        preview: "skill not found",
+        content: `Skill '${skillName}' not found.`
+      })
+    }
+    const body = readSkillBody(hit)
+    const expanded = expandSkillPrompt(hit, args)
+    if (!body || !expanded) {
+      return Effect.succeed({
+        ok: false,
+        preview: "read failed",
+        content: `Failed to read skill '${hit.name}' at ${hit.skillPath}.`
+      })
+    }
+    this.recordInvokedSkill(hit, body, "slash")
+    const context: WorkspaceToolContext = {
+      cwd: this.cwd,
+      sessionId: this.getSessionId(),
+      agentId: this.agentId,
+      model: this.endpoint.model,
+      provider: this.endpoint.provider,
+      mode: this.mode,
+      endpointBaseUrl: this.endpoint.baseUrl,
+      signal: options.signal,
+      sandbox: this.buildActiveSandboxOptions(),
+      fileStateCache: this.fileStateCache,
+      scrubEnv: this.scrubEnvEnabled,
+      envAllowlist: this.envAllowlist
+    }
+    return this.executeForkedSkillInput({
+      skill: hit,
+      args,
+      expandedPrompt: expanded,
+      body,
+      context,
+      signal: options.signal,
+      fetchImpl: options.fetchImpl,
+      onApprovalRequest: options.onApprovalRequest,
+      onProgress: options.onProgress
+    })
+  }
+
+  getCustomAgentProfiles(): ReadonlyArray<CustomAgentProfile> {
+    return this.customAgentProfiles
+  }
+
+  getOutputStyles(): ReadonlyArray<OutputStyleDefinition> {
+    return this.outputStyles
+  }
+
+  getActiveOutputStyle(): string {
+    return this.activeOutputStyleName
+  }
+
+  getActiveOutputStyleDefinition(): OutputStyleDefinition | undefined {
+    return findOutputStyle(this.outputStyles, this.activeOutputStyleName)
+  }
+
+  setOutputStyle(name: string): {
+    readonly ok: boolean
+    readonly style?: OutputStyleDefinition | undefined
+    readonly message: string
+  } {
+    const match = findOutputStyle(this.outputStyles, name)
+    if (!match) {
+      const available = this.outputStyles.map((s) => s.name).join(", ") || "default"
+      return {
+        ok: false,
+        message: `Unknown output style '${name}'. Available styles: ${available}.`
+      }
+    }
+    const prev = this.activeOutputStyleName
+    this.activeOutputStyleName = match.name
+    if (prev !== match.name) {
+      this.scheduleConfigChange("outputStyle", prev, match.name, "session")
+    }
+    return {
+      ok: true,
+      style: match,
+      message:
+        match.name === "default"
+          ? "Output style reset to default (cache prefix preserved)."
+          : `Switched output style to '${match.name}' [${match.pluginName ? `plugin:${match.pluginName}` : match.source}] (injected below dynamic boundary; static prompt cache preserved).`
+    }
+  }
+
+  getLoadedPlugins(): ReadonlyArray<LoadedPluginBundle> {
+    return this.pluginLoadResult.plugins
+  }
+
+  getPluginLoadResult(): PluginLoadResult {
+    return this.pluginLoadResult
+  }
+
+  getPluginMcpServers(): ReadonlyArray<DiscoveredLocalMcpServer> {
+    return this.pluginLoadResult.mcpServers
+  }
+
+  getPluginLspServers(): ReadonlyArray<PluginLspServerSpec> {
+    return this.pluginLoadResult.lspServers
+  }
+
+  attachMcpManager(manager: McpManager | undefined): void {
+    this.mcpManager = manager
+    if (manager) {
+      manager.setPluginServers(this.pluginLoadResult.mcpServers)
+    }
+  }
+
+  /**
+   * Atomically reload declarative plugins from disk and hot-swap commands, skills,
+   * custom agent profiles, lifecycle hooks, MCP servers, LSP servers, and output styles
+   * on the live session without restarting.
+   */
+  reloadPlugins(): PluginReloadSummary {
+    const prevCount = this.pluginLoadResult.plugins.length
+    this.pluginCache.invalidate()
+    const nextPlugins = this.pluginsEnabled
+      ? loadDeclarativePlugins({
+          cwd: this.cwd,
+          homeDir: this.homeDir,
+          trustedWorkspace: this.workspaceTrusted,
+          managedSettingsPath: this.managedSettingsPath,
+          managedPluginDirs: this.managedPluginDirs,
+          managedPolicy: this.pluginManagedPolicy,
+          rawManagedPolicyBlock: this.settingsCascade.settings.managedPolicy,
+          cache: this.pluginCache,
+          bypassCache: true
+        })
+      : {
+          cacheVersion: this.pluginCache.getVersion(),
+          plugins: [],
+          rejected: [],
+          commands: [],
+          skills: [],
+          agents: [],
+          hooks: [],
+          mcpServers: [],
+          lspServers: [],
+          outputStyles: []
+        }
+
+    const nextSkills = discoverAllSkills(this.cwd, {
+      homeDir: this.homeDir,
+      pluginSkills: nextPlugins.skills
+    })
+    const nextCommands = discoverCustomSlashCommands(this.cwd, {
+      homeDir: this.homeDir,
+      pluginCommands: nextPlugins.commands
+    })
+    const nextAgents = discoverCustomAgentProfiles(this.cwd, {
+      homeDir: this.homeDir,
+      trustedWorkspace: this.workspaceTrusted,
+      pluginProfiles: nextPlugins.agents,
+      cliProfiles: this.cliAgentProfiles,
+      cliAgentDirs: this.cliAgentDirs,
+      managedAgentDirs: this.managedAgentDirs,
+      managedSettingsPath: this.managedSettingsPath
+    })
+    const nextStyles = discoverOutputStyles(this.cwd, {
+      homeDir: this.homeDir,
+      trustedWorkspace: this.workspaceTrusted,
+      pluginStyles: nextPlugins.outputStyles
+    })
+    const nextRegistry = new CommandRegistry({
+      customCommands: nextCommands,
+      skills: nextSkills
+    })
+
+    // Atomic swap across all live session subsystems
+    this.pluginLoadResult = nextPlugins
+    this.skills = nextSkills
+    this.customCommands = nextCommands
+    this.customAgentProfiles = nextAgents
+    this.outputStyles = nextStyles
+    if (!findOutputStyle(this.outputStyles, this.activeOutputStyleName)) {
+      this.activeOutputStyleName = "default"
+    }
+    this.commandRegistry = nextRegistry
+    this.hookRunner.setPluginHooks(nextPlugins.hooks)
+    if (this.mcpManager) {
+      this.mcpManager.setPluginServers(nextPlugins.mcpServers)
+    }
+    this.rebuildTools()
+
+    this.scheduleConfigChange(
+      "plugins",
+      String(prevCount),
+      String(nextPlugins.plugins.length),
+      "reloadPlugins"
+    )
+
+    return {
+      version: nextPlugins.cacheVersion,
+      plugins: nextPlugins.plugins,
+      rejected: nextPlugins.rejected,
+      counts: {
+        commands: nextPlugins.commands.length,
+        skills: nextPlugins.skills.length,
+        agents: nextPlugins.agents.length,
+        hooks: nextPlugins.hooks.length,
+        mcpServers: nextPlugins.mcpServers.length,
+        lspServers: nextPlugins.lspServers.length,
+        outputStyles: nextPlugins.outputStyles.length
+      }
+    }
+  }
+
   getWorktreeRoot(): string | undefined {
     return this.worktreeRoot
   }
@@ -2355,6 +2871,8 @@ export class ChatSession {
 
   clear(): void {
     this.history = []
+    this.invokedSkills.clear()
+    this.activatedPathSkills.clear()
     this.workspaceContext.clearSession(this.workspaceSessionId)
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.contentReplacementState.clear()
@@ -2506,11 +3024,24 @@ export class ChatSession {
   }
 
   applyCompaction(result: CompactionResult): void {
-    this.history = [...result.compactedMessages]
+    const nextHistory: Array<ChatMessage> = [...result.compactedMessages]
+    if (this.invokedSkills.size > 0) {
+      const hasInvokedSkillsMsg = nextHistory.some((m) => m.content.includes("<invoked_skills>"))
+      if (!hasInvokedSkillsMsg) {
+        const block = formatInvokedSkillsBlock([...this.invokedSkills.values()])
+        if (block.length > 0) {
+          nextHistory.push({
+            role: "user",
+            content: block
+          })
+        }
+      }
+    }
+    this.history = nextHistory
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.transcript?.recordCompaction?.({
       beforeMessages: result.beforeMessages,
-      afterMessages: result.afterMessages,
+      afterMessages: nextHistory.length,
       beforeTokens: result.beforeTokens,
       afterTokens: result.afterTokens,
       summary: result.summary
@@ -2679,6 +3210,12 @@ export class ChatSession {
       getLastDecisionEndpoint: () => this.lastDecisionEndpoint,
       getSkills: () => this.skills,
       getCustomCommands: () => this.customCommands,
+      getCustomAgentProfiles: () => this.customAgentProfiles,
+      reloadPlugins: () => this.reloadPlugins(),
+      getOutputStyles: () => this.outputStyles,
+      getActiveOutputStyle: () => this.activeOutputStyleName,
+      setOutputStyle: (name) => this.setOutputStyle(name),
+      recordInvokedSkill: (skill, body, source) => this.recordInvokedSkill(skill, body, source),
       formatModelList: () => this.formatModelList(),
       formatSavedSessionsList: () => this.formatSavedSessionsList(),
       searchTranscript: (q) => this.searchTranscript(q),
@@ -4132,33 +4669,42 @@ export class ChatSession {
                   emitProgress(detail)
                 }
               })
-            : isExecuteBatchTool(permTarget.effectiveTool)
-              ? yield* permTarget.effectiveTool.executeWithGate(
-                  executedEffectiveRawArgs,
-                  callToolContext,
-                  ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
-                    Effect.gen(function* () {
-                      const innerSummary = innerTool.summarizeArgs(innerRawArgs)
-                      const innerAuth = yield* authorizeToolTarget(
-                        {
-                          effectiveTool: innerTool,
-                          effectiveName: innerTool.name,
-                          effectiveSummary: innerSummary,
-                          effectiveRawArgs: innerRawArgs
-                        },
-                        innerCtx
-                      )
-                      if (!innerAuth.allowed) {
-                        return {
-                          ok: false,
-                          preview: innerAuth.preview,
-                          content: innerAuth.content
+            : isSkillTool(tool)
+              ? yield* tool.executeWithHooks(executedCallArgs, callToolContext, {
+                  signal: toolSignal,
+                  fetchImpl: options.fetchImpl,
+                  onApprovalRequest: options.onApprovalRequest,
+                  onProgress: (detail) => {
+                    emitProgress(detail)
+                  }
+                })
+              : isExecuteBatchTool(permTarget.effectiveTool)
+                ? yield* permTarget.effectiveTool.executeWithGate(
+                    executedEffectiveRawArgs,
+                    callToolContext,
+                    ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
+                      Effect.gen(function* () {
+                        const innerSummary = innerTool.summarizeArgs(innerRawArgs)
+                        const innerAuth = yield* authorizeToolTarget(
+                          {
+                            effectiveTool: innerTool,
+                            effectiveName: innerTool.name,
+                            effectiveSummary: innerSummary,
+                            effectiveRawArgs: innerRawArgs
+                          },
+                          innerCtx
+                        )
+                        if (!innerAuth.allowed) {
+                          return {
+                            ok: false,
+                            preview: innerAuth.preview,
+                            content: innerAuth.content
+                          }
                         }
-                      }
-                      return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
-                    })
-                )
-              : yield* tool.executeRaw(executedCallArgs, callToolContext)
+                        return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
+                      })
+                  )
+                : yield* tool.executeRaw(executedCallArgs, callToolContext)
 
           if (pendingTurnSnapshot && output.ok && output.mutated) {
             sessionSelf.turnSnapshots.commitPreEditSnapshot(turnNumber, pendingTurnSnapshot)
@@ -4175,6 +4721,25 @@ export class ChatSession {
             zeroMatchQueries.clear()
             exhaustiveUnfilteredGreps.clear()
             roundExhaustiveUnfilteredGreps.clear()
+          }
+
+          // Conditional `paths:` skill auto-activation (once per session when touching matching files)
+          if (
+            output.ok &&
+            (call.name === "read" || call.name === "edit" || call.name === "write")
+          ) {
+            const touchedFilePath = extractToolFilePath(executedCallArgs)
+            if (touchedFilePath) {
+              const newlyActivated = sessionSelf.activateMatchingPathSkills(
+                touchedFilePath,
+                callToolContext.cwd
+              )
+              if (newlyActivated.length > 0) {
+                const skillBlocks = newlyActivated.map((a) => a.block).join("\n\n")
+                content = `${content}\n\n${skillBlocks}`
+                effectiveRawOutput = undefined
+              }
+            }
           }
 
           // Passive post-edit LSP diagnostics (host workspace only, lazy & deduplicated)

@@ -860,6 +860,7 @@ export interface HookRunnerOptions {
   readonly cwd: string
   readonly homeDir?: string | undefined
   readonly sessionHooks?: ReadonlyArray<HookDefinition> | undefined
+  readonly pluginHooks?: ReadonlyArray<HookDefinition> | undefined
   readonly loadSettingsHooks?: boolean | undefined
   readonly trustWorkspaceHooks?: boolean | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -899,6 +900,7 @@ export class HookRunner {
   private readonly cwd: string
   private readonly homeDir: string | undefined
   private readonly sessionHooks: ReadonlyArray<HookDefinition>
+  private pluginHooks: ReadonlyArray<HookDefinition>
   private readonly loadSettingsHooks: boolean
   private readonly trustWorkspaceHooks: boolean
   private readonly defaultFetchImpl: typeof fetch | undefined
@@ -916,6 +918,9 @@ export class HookRunner {
     this.homeDir = options.homeDir
     this.sessionHooks = Object.freeze(
       (options.sessionHooks ?? []).map((h) => Object.freeze({ ...h, source: h.source ?? "session" }))
+    )
+    this.pluginHooks = Object.freeze(
+      (options.pluginHooks ?? []).map((h) => Object.freeze({ ...h, source: h.source ?? "plugin" }))
     )
     this.loadSettingsHooks = options.loadSettingsHooks !== false
     this.trustWorkspaceHooks = options.trustWorkspaceHooks !== false
@@ -937,6 +942,7 @@ export class HookRunner {
 
     const combined: Array<HookDefinition> = [
       ...this.sessionHooks,
+      ...this.pluginHooks,
       ...persisted.hooks.map((h) => Object.freeze({ ...h }))
     ]
 
@@ -958,6 +964,16 @@ export class HookRunner {
    * Explicitly reload hook definitions from disk into a fresh immutable snapshot.
    */
   reload(): HookReloadResult {
+    return this.captureSnapshot()
+  }
+
+  /**
+   * Atomically swap plugin-contributed hook definitions and recapture the snapshot.
+   */
+  setPluginHooks(hooks: ReadonlyArray<HookDefinition>): HookReloadResult {
+    this.pluginHooks = Object.freeze(
+      hooks.map((h) => Object.freeze({ ...h, source: h.source ?? "plugin" }))
+    )
     return this.captureSnapshot()
   }
 

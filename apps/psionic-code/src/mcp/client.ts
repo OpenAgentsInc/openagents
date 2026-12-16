@@ -1260,6 +1260,7 @@ export interface McpManagerOptions {
   readonly taskRuntime?: TaskRuntime | undefined
   readonly autoBackgroundThresholdMs?: number | undefined
   readonly toolCallTimeoutMs?: number | undefined
+  readonly pluginServers?: ReadonlyArray<DiscoveredLocalMcpServer> | undefined
 }
 
 export class McpManager {
@@ -1277,6 +1278,7 @@ export class McpManager {
   private taskRuntime?: TaskRuntime | undefined
   private autoBackgroundThresholdMs: number
   private readonly toolCallTimeoutMs?: number | undefined
+  private pluginServers: ReadonlyArray<DiscoveredLocalMcpServer>
   private readonly states = new Map<string, McpServerState>()
   private readonly connections = new Map<string, McpTransportConnection>()
   private readonly reconnectAttempts = new Map<string, number>()
@@ -1302,7 +1304,19 @@ export class McpManager {
       options.autoBackgroundThresholdMs ?? DEFAULT_MCP_AUTO_BACKGROUND_MS
     )
     this.toolCallTimeoutMs = options.toolCallTimeoutMs
+    this.pluginServers = options.pluginServers ? [...options.pluginServers] : []
     this.refreshDiscovery()
+  }
+
+  /**
+   * Atomically replace plugin-contributed MCP server specs and refresh discovery
+   * (closing connections to removed plugin servers while preserving surviving ones).
+   */
+  setPluginServers(
+    servers: ReadonlyArray<DiscoveredLocalMcpServer>
+  ): ReadonlyArray<McpServerState> {
+    this.pluginServers = [...servers]
+    return this.refreshDiscovery()
   }
 
   isWorkspaceTrusted(): boolean {
@@ -1347,7 +1361,7 @@ export class McpManager {
     })
 
     const merged = new Map<string, DiscoveredLocalMcpServer>()
-    for (const s of [...psionicServers, ...discovered]) {
+    for (const s of [...psionicServers, ...discovered, ...this.pluginServers]) {
       const k = normalizeServerKey(s.name)
       if (!merged.has(k)) {
         merged.set(k, s)

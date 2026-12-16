@@ -27,11 +27,17 @@ import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
+import {
+  filterToolsByPolicy,
+  isCustomAgentProfileReadOnly,
+  type AgentMemoryScope,
+  type CustomAgentProfile
+} from "../agents/customProfiles.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { makeAgentId, type AgentId, type TaskId, type ToolCallId } from "../contracts/ids.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
-import type { DiscoveredSkillEntry } from "../skills/discovery.ts"
+import { discoverAllSkills, type DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type {
   WorkspaceTool,
   WorkspaceToolContext,
@@ -85,15 +91,26 @@ export const MAX_SUBAGENT_MEMORY_ENTRIES = 200
 const MAX_SUBAGENT_RESULT_CHARS = 12_000
 const MAX_CROSS_MODEL_RELAY_MSG_CHARS = 1_600
 
-export const SubagentType = Schema.Literals([
+export const BUILTIN_SUBAGENT_TYPES = [
   "general",
   "explore",
   "plan",
   "fork",
   "verify",
   "past_chat"
-])
-export type SubagentType = typeof SubagentType.Type
+] as const
+
+export const BuiltInSubagentType = Schema.Literals(BUILTIN_SUBAGENT_TYPES)
+export type BuiltInSubagentType = typeof BuiltInSubagentType.Type
+
+const BUILTIN_SUBAGENT_TYPE_SET = new Set<string>(BUILTIN_SUBAGENT_TYPES)
+
+export function isBuiltInSubagentType(value: string): value is BuiltInSubagentType {
+  return BUILTIN_SUBAGENT_TYPE_SET.has(value)
+}
+
+export const SubagentType = Schema.NonEmptyString
+export type SubagentType = BuiltInSubagentType | (string & {})
 
 export const SubagentIsolation = Schema.Literals(["worktree"])
 export type SubagentIsolation = typeof SubagentIsolation.Type
@@ -328,6 +345,7 @@ export interface SubagentRuntimeHooks {
   readonly onProgress?: ((detail: string) => void) | undefined
   readonly onApprovalRequest?: ToolApprovalHandler | undefined
   readonly parentForkSnapshot?: PsionicParentForkSnapshot | undefined
+  readonly allowedToolsOverride?: ReadonlyArray<string> | undefined
 }
 
 export interface SubagentSessionFactoryInput {
@@ -343,6 +361,9 @@ export interface SubagentSessionFactoryInput {
   readonly transcript?: SessionTranscriptWriter | undefined
   readonly worktreeRoot?: string | undefined
   readonly subagentType?: SubagentType | undefined
+  readonly allowedToolsPolicy?: ReadonlyArray<string> | undefined
+  readonly disallowedToolsPolicy?: ReadonlyArray<string> | undefined
+  readonly memoryScope?: AgentMemoryScope | undefined
   readonly cwd: string
   readonly maxToolRounds: number
   readonly depth: number
@@ -370,6 +391,7 @@ export interface SubagentToolDeps {
   readonly getBaseTools: () => ReadonlyArray<WorkspaceTool>
   readonly getDynamicTools?: (() => ReadonlyArray<WorkspaceTool>) | undefined
   readonly getSkills?: (() => ReadonlyArray<DiscoveredSkillEntry>) | undefined
+  readonly getCustomAgentProfiles?: (() => ReadonlyArray<CustomAgentProfile>) | undefined
   readonly getPermissionMode?: (() => AgentPermissionMode) | undefined
   readonly getParentTranscript?: (() => SessionTranscriptWriter | undefined) | undefined
   readonly getParentForkSnapshot?: (() => PsionicParentForkSnapshot) | undefined
@@ -414,7 +436,11 @@ export interface SubagentWorkspaceTool extends WorkspaceTool {
 export function selectSubagentTools(
   allTools: ReadonlyArray<WorkspaceTool>,
   subagentType: SubagentType,
-  dynamicTools: ReadonlyArray<WorkspaceTool> = []
+  dynamicTools: ReadonlyArray<WorkspaceTool> = [],
+  options: {
+    readonly customProfile?: CustomAgentProfile | undefined
+    readonly allowedToolsOverride?: ReadonlyArray<string> | undefined
+  } = {}
 ): ReadonlyArray<WorkspaceTool> {
   const seen = new Set<string>()
   const combined: Array<WorkspaceTool> = []
@@ -424,19 +450,36 @@ export function selectSubagentTools(
     combined.push(tool)
   }
 
-  const filtered = Match.value(subagentType).pipe(
-    Match.when("general", () => combined),
-    Match.when("fork", () => combined),
-    Match.when("verify", () =>
-      combined.filter(
-        (tool) => tool.name !== "write" && tool.name !== "edit" && tool.name !== "patch"
-      )
-    ),
-    Match.when("explore", () => combined.filter((tool) => tool.readOnly)),
-    Match.when("plan", () => combined.filter((tool) => tool.readOnly)),
-    Match.when("past_chat", () => combined.filter((tool) => tool.readOnly)),
-    Match.exhaustive
-  )
+  let filtered: ReadonlyArray<WorkspaceTool>
+  if (options.customProfile) {
+    filtered = filterToolsByPolicy(combined, {
+      allowedTools: options.customProfile.allowedTools,
+      disallowedTools: options.customProfile.disallowedTools,
+      mcpServers: options.customProfile.mcpServers
+    })
+  } else if (isBuiltInSubagentType(subagentType)) {
+    filtered = Match.value(subagentType).pipe(
+      Match.when("general", () => combined),
+      Match.when("fork", () => combined),
+      Match.when("verify", () =>
+        combined.filter(
+          (tool) => tool.name !== "write" && tool.name !== "edit" && tool.name !== "patch"
+        )
+      ),
+      Match.when("explore", () => combined.filter((tool) => tool.readOnly)),
+      Match.when("plan", () => combined.filter((tool) => tool.readOnly)),
+      Match.when("past_chat", () => combined.filter((tool) => tool.readOnly)),
+      Match.exhaustive
+    )
+  } else {
+    filtered = combined
+  }
+
+  if (options.allowedToolsOverride && options.allowedToolsOverride.length > 0) {
+    filtered = filterToolsByPolicy(filtered, {
+      allowedTools: options.allowedToolsOverride
+    })
+  }
 
   return assembleToolPool(filtered)
 }
@@ -586,6 +629,7 @@ export function buildPsionicForkContext(options: {
 
 export function buildSubagentSystemPrompt(options: {
   readonly subagentType: SubagentType
+  readonly customProfile?: CustomAgentProfile | undefined
   readonly description: string
   readonly cwd: string
   readonly endpoint: ChatEndpoint
@@ -596,39 +640,43 @@ export function buildSubagentSystemPrompt(options: {
   readonly sessionsDir?: string | undefined
   readonly worktreeNotice?: string | undefined
 }): string {
-  const roleDirective = Match.value(options.subagentType).pipe(
-    Match.when(
-      "explore",
-      () =>
-        "You are a read-only Explore subagent spawned by Psionic Code. Thoroughly inspect files, search code, and return exact file paths, line numbers, symbols, and concise evidence. Do not attempt to modify files."
-    ),
-    Match.when(
-      "plan",
-      () =>
-        "You are a read-only Plan subagent spawned by Psionic Code. Inspect the codebase carefully and return a concrete, step-by-step engineering plan naming exact files, interfaces, invariants, and verification commands."
-    ),
-    Match.when(
-      "general",
-      () =>
-        "You are a General-Purpose worker subagent spawned by Psionic Code. Execute the assigned task autonomously using your read/write/shell tools, verify your changes, and return a concise summary of exact files touched and checks run."
-    ),
-    Match.when(
-      "verify",
-      () =>
-        `${buildVerifySubagentSystemPrompt({ cwd: options.cwd })}\n- Use \`bash\` for shell verification commands.`
-    ),
-    Match.when("past_chat", () =>
-      buildPastChatSubagentSystemPrompt({
-        projectsDir: options.sessionsDir ?? resolveSessionsDir()
-      })
-    ),
-    Match.when(
-      "fork",
-      () =>
-        "You are a Forked subagent spawned by Psionic Code with relayed parent context. Follow the `<fork_directive>` autonomously using your workspace tools and return a concise, verified report."
-    ),
-    Match.exhaustive
-  )
+  const roleDirective = options.customProfile
+    ? options.customProfile.systemPrompt
+    : isBuiltInSubagentType(options.subagentType)
+      ? Match.value(options.subagentType).pipe(
+          Match.when(
+            "explore",
+            () =>
+              "You are a read-only Explore subagent spawned by Psionic Code. Thoroughly inspect files, search code, and return exact file paths, line numbers, symbols, and concise evidence. Do not attempt to modify files."
+          ),
+          Match.when(
+            "plan",
+            () =>
+              "You are a read-only Plan subagent spawned by Psionic Code. Inspect the codebase carefully and return a concrete, step-by-step engineering plan naming exact files, interfaces, invariants, and verification commands."
+          ),
+          Match.when(
+            "general",
+            () =>
+              "You are a General-Purpose worker subagent spawned by Psionic Code. Execute the assigned task autonomously using your read/write/shell tools, verify your changes, and return a concise summary of exact files touched and checks run."
+          ),
+          Match.when(
+            "verify",
+            () =>
+              `${buildVerifySubagentSystemPrompt({ cwd: options.cwd })}\n- Use \`bash\` for shell verification commands.`
+          ),
+          Match.when("past_chat", () =>
+            buildPastChatSubagentSystemPrompt({
+              projectsDir: options.sessionsDir ?? resolveSessionsDir()
+            })
+          ),
+          Match.when(
+            "fork",
+            () =>
+              "You are a Forked subagent spawned by Psionic Code with relayed parent context. Follow the `<fork_directive>` autonomously using your workspace tools and return a concise, verified report."
+          ),
+          Match.exhaustive
+        )
+      : `You are the '${options.subagentType}' specialized subagent spawned by Psionic Code.`
 
   const toolNames = options.tools.map((t) => t.name).join(", ")
   const lines = [
@@ -642,6 +690,9 @@ export function buildSubagentSystemPrompt(options: {
     `Provider: ${options.endpoint.provider} (mode: ${options.mode})`,
     `Reasoning effort: ${options.reasoningEffort ?? DEFAULT_REASONING_EFFORT}`
   ]
+  if (options.customProfile?.memoryScope) {
+    lines.push(`Memory scope: ${options.customProfile.memoryScope}`)
+  }
   if (options.worktreeNotice && options.worktreeNotice.trim().length > 0) {
     lines.push(options.worktreeNotice.trim())
   }
@@ -1097,7 +1148,23 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       }
 
       const args = parsed.value
-      const subagentType: SubagentType = args.subagent_type ?? "general"
+      const requestedType = (args.subagent_type ?? "general").trim()
+      const customProfiles = deps.getCustomAgentProfiles?.() ?? []
+      const customProfile = customProfiles.find(
+        (p) => p.name.toLowerCase() === requestedType.toLowerCase()
+      )
+      if (!customProfile && !isBuiltInSubagentType(requestedType)) {
+        const available = [
+          ...BUILTIN_SUBAGENT_TYPES,
+          ...customProfiles.map((p) => p.name)
+        ].join(", ")
+        return {
+          ok: false,
+          preview: "unknown subagent_type",
+          content: `Unknown subagent_type '${requestedType}'. Available profiles: ${available}.`
+        }
+      }
+      const subagentType: SubagentType = customProfile ? customProfile.name : requestedType
       const maxTurns = clampMaxTurns(args.max_turns)
       const parentEndpoint = deps.getEndpoint()
 
@@ -1118,7 +1185,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       }
 
       const resolvedEndpoint = resolveSubagentEndpoint(
-        args.model,
+        args.model ?? customProfile?.model,
         parentEndpoint,
         deps.getCatalog(),
         {
@@ -1140,9 +1207,12 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       const parentCwd = deps.getCwd()
       const mode = deps.getMode()
       const parentPermissionMode = deps.getPermissionMode?.() ?? "auto"
-      const childPermissionMode = enforcePermissionFloor(parentPermissionMode)
+      const childPermissionMode = enforcePermissionFloor(
+        parentPermissionMode,
+        customProfile?.permissionMode
+      )
       const effectiveEffort = resolveSubagentReasoningEffort(
-        args.reasoning_effort,
+        args.reasoning_effort ?? customProfile?.effort,
         deps.getParentReasoningEffort?.() ?? DEFAULT_REASONING_EFFORT,
         deps.getDefaultSubagentEffort?.()
       )
@@ -1190,12 +1260,16 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
 
       const effectiveCwd = worktreeHandle?.childCwd ?? parentCwd
       const dynamicTools = deps.getDynamicTools?.() ?? []
-      let childTools = selectSubagentTools(deps.getBaseTools(), subagentType, dynamicTools)
+      let childTools = selectSubagentTools(deps.getBaseTools(), subagentType, dynamicTools, {
+        customProfile,
+        allowedToolsOverride: hooks.allowedToolsOverride
+      })
       if (childPermissionMode === "plan") {
         childTools = assembleToolPool(childTools.filter((tool) => tool.readOnly))
       }
 
-      const inheritedSkills = deps.getSkills?.()
+      const inheritedSkills =
+        deps.getSkills?.() ?? discoverAllSkills(effectiveCwd, { homeDir: deps.getHomeDir?.() })
       const sessionsDir = resolveSessionsDir(deps.getHomeDir?.())
 
       let systemPrompt: string
@@ -1203,7 +1277,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       let childPrompt = args.prompt
       let forkMode: ForkContextMode | undefined
 
-      if (subagentType === "fork" && parentForkSnapshot) {
+      if (subagentType === "fork" && !customProfile && parentForkSnapshot) {
         const builtFork = buildPsionicForkContext({
           parentSnapshot: parentForkSnapshot,
           childEndpoint: resolvedEndpoint.endpoint,
@@ -1219,6 +1293,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             ? builtFork.systemPrompt
             : buildSubagentSystemPrompt({
                 subagentType,
+                customProfile,
                 description: args.description,
                 cwd: effectiveCwd,
                 endpoint: resolvedEndpoint.endpoint,
@@ -1232,6 +1307,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       } else {
         systemPrompt = buildSubagentSystemPrompt({
           subagentType,
+          customProfile,
           description: args.description,
           cwd: effectiveCwd,
           endpoint: resolvedEndpoint.endpoint,
@@ -1261,6 +1337,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           })
         : undefined
 
+      const combinedAllowedPolicy =
+        hooks.allowedToolsOverride && hooks.allowedToolsOverride.length > 0
+          ? hooks.allowedToolsOverride
+          : customProfile?.allowedTools
+
       const childSession = deps.createChildSession({
         endpoint: resolvedEndpoint.endpoint,
         systemPrompt,
@@ -1274,6 +1355,15 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         transcript: sidechain?.writer,
         worktreeRoot: worktreeHandle?.worktreePath,
         subagentType,
+        ...(combinedAllowedPolicy !== undefined
+          ? { allowedToolsPolicy: combinedAllowedPolicy }
+          : {}),
+        ...(customProfile?.disallowedTools !== undefined
+          ? { disallowedToolsPolicy: customProfile.disallowedTools }
+          : {}),
+        ...(customProfile?.memoryScope !== undefined
+          ? { memoryScope: customProfile.memoryScope }
+          : {}),
         cwd: effectiveCwd,
         maxToolRounds: maxTurns,
         depth: deps.getDepth() + 1
@@ -1653,8 +1743,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         subagent_type: {
           type: "string",
           description:
-            "Specialized subagent profile: 'explore' (read-only research), 'plan' (read-only architecture), 'general' (full read/write/shell worker), 'fork' (cache-exact parent context fork), 'verify' (independent read+shell verification), or 'past_chat' (read-only transcript search). Defaults to 'general'.",
-          enum: ["general", "explore", "plan", "fork", "verify", "past_chat"]
+            "Subagent profile: built-in ('explore', 'plan', 'general', 'fork', 'verify', 'past_chat') or any custom profile discovered in .agents/agents/*.md or loaded plugins (see /agents). Defaults to 'general'."
         },
         model: {
           type: "string",
@@ -1698,8 +1787,16 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
     isConcurrencySafe: () => true,
     isReadOnly: (input) => {
       if (typeof input === "object" && input !== null && "subagent_type" in input) {
-        const t = (input as { readonly subagent_type?: unknown }).subagent_type
-        return t === "explore" || t === "plan" || t === "past_chat"
+        const raw = (input as { readonly subagent_type?: unknown }).subagent_type
+        if (typeof raw === "string") {
+          const custom = deps
+            .getCustomAgentProfiles?.()
+            .find((p) => p.name.toLowerCase() === raw.trim().toLowerCase())
+          if (custom) {
+            return isCustomAgentProfileReadOnly(custom)
+          }
+          return raw === "explore" || raw === "plan" || raw === "past_chat"
+        }
       }
       return false
     },
@@ -1711,6 +1808,23 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           ok: false,
           error:
             "Invalid `agent` tool arguments. Required: `description` (non-empty string) and `prompt` (non-empty string). Optional: `subagent_type`, `model`, `reasoning_effort`, `max_turns`, `isolation` ('worktree')."
+        }
+      }
+      const requested = decoded.value.subagent_type?.trim()
+      if (requested) {
+        const customProfiles = deps.getCustomAgentProfiles?.() ?? []
+        const hasCustom = customProfiles.some(
+          (p) => p.name.toLowerCase() === requested.toLowerCase()
+        )
+        if (!hasCustom && !isBuiltInSubagentType(requested)) {
+          const available = [
+            ...BUILTIN_SUBAGENT_TYPES,
+            ...customProfiles.map((p) => p.name)
+          ].join(", ")
+          return {
+            ok: false,
+            error: `Unknown subagent_type '${requested}'. Available profiles: ${available}.`
+          }
         }
       }
       return { ok: true }

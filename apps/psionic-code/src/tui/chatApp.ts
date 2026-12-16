@@ -3214,6 +3214,33 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       return
     }
+    if (action.kind === "skill-fork") {
+      setComposerBusy(true)
+      activeAbort = new AbortController()
+      startSpinner(`Running forked skill /${action.skillName}…`, true)
+      try {
+        const res = await Effect.runPromise(
+          session.runForkedSkill(action.skillName, action.args, {
+            signal: activeAbort.signal,
+            onProgress: (detail) => {
+              updateSpinnerVerb(`/${action.skillName} · ${detail}`)
+            }
+          })
+        )
+        appendNotice(res.content, res.ok ? theme.text.primary : theme.feedback.error)
+        stopSpinner()
+      } finally {
+        activeAbort = undefined
+        if (spinnerTimer) {
+          stopSpinner()
+        }
+        setComposerBusy(false)
+        updateChrome()
+        input.focus()
+        renderer.requestRender()
+      }
+      return
+    }
     if (action.kind === "goal-run" || action.kind === "rsi-run") {
       appendNotice(action.notice, theme.feedback.info)
       updateChrome()

@@ -191,6 +191,19 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "reload-plugins",
+    kind: "local",
+    description:
+      "Reload declarative plugins and hot-swap commands, skills, agents, hooks, MCP, and output styles",
+    submitImmediately: true
+  },
+  {
+    name: "output-style",
+    kind: "local",
+    description: "List or switch cache-safe Markdown output styles",
+    argumentHint: "[list|default|<name>]"
+  },
+  {
     name: "goal",
     kind: "local",
     description: "Run an autonomous multi-turn thread goal",

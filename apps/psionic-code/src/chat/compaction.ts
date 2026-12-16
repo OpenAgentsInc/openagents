@@ -181,6 +181,7 @@ export function compactConversationHistory(
       ? modelSummary
       : buildExtractiveFallbackSummary(history, options.focus)
 
+    const immuneMessages = history.filter((m) => isCompactionImmuneMessage(m) && m.role !== "tool")
     const compactedMessages: ReadonlyArray<ChatMessage> = [
       {
         role: "user",
@@ -189,7 +190,8 @@ export function compactConversationHistory(
       {
         role: "assistant",
         content: "Context compacted. Continuing with the preserved state above."
-      }
+      },
+      ...immuneMessages
     ]
 
     const afterTokens = estimateHistoryTokens(compactedMessages)
@@ -439,6 +441,14 @@ export function compactForOverflowRecovery(
       content: `<compacted_context>\nContext compacted after server max_seq/context limit (attempt ${attempt}). Continue seamlessly from the latest state below:\n${digestBody}\n</compacted_context>`
     })
   }
+  // Preserve compaction-immune `<invoked_skills>` blocks from older rounds.
+  for (const grp of headGroups) {
+    for (const msg of grp) {
+      if (msg.role !== "tool" && msg.content.includes("<invoked_skills>")) {
+        candidateMessages.push(stripReasoningFromMessage(msg))
+      }
+    }
+  }
   // Avoid duplicate user prompt if tailGroup is already the only user message
   if (
     sanitizedTail.length === 1 &&
@@ -539,9 +549,10 @@ function alignSplitIndexToApiRound(history: ReadonlyArray<ChatMessage>, splitIdx
   return idx
 }
 
-function isCompactionImmuneMessage(msg: ChatMessage): boolean {
+export function isCompactionImmuneMessage(msg: ChatMessage): boolean {
   return (
     msg.content.includes("<compaction_immune_gotchas>") ||
+    msg.content.includes("<invoked_skills>") ||
     msg.content.includes("<verified_memory>") ||
     msg.content.includes("<goal_objective>") ||
     msg.content.includes("<rsi_loop>")

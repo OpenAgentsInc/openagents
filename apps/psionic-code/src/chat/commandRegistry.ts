@@ -10,6 +10,15 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import {
+  formatCustomAgentProfilesSection,
+  type CustomAgentProfile
+} from "../agents/customProfiles.ts"
+import {
+  formatOutputStylesList,
+  type OutputStyleDefinition
+} from "../outputStyles/loader.ts"
+import type { LoadedPluginBundle, RejectedPluginRecord } from "../plugins/loader.ts"
 import { executeCustomProviderCommand } from "./customProviders.ts"
 import {
   BUILTIN_COMMANDS,
@@ -21,6 +30,7 @@ import {
   expandCustomCommandPrompt,
   expandSkillPrompt,
   formatSkillsAndCommandsList,
+  readSkillBody,
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry
 } from "../skills/discovery.ts"
@@ -95,6 +105,21 @@ import {
   type TurnRewindResult,
   type TurnSnapshotStore
 } from "./turnSnapshots.ts"
+
+export interface PluginReloadSummary {
+  readonly version: number
+  readonly plugins: ReadonlyArray<LoadedPluginBundle>
+  readonly rejected: ReadonlyArray<RejectedPluginRecord>
+  readonly counts: {
+    readonly commands: number
+    readonly skills: number
+    readonly agents: number
+    readonly hooks: number
+    readonly mcpServers: number
+    readonly lspServers: number
+    readonly outputStyles: number
+  }
+}
 
 export type SlashActionResult =
   | {
@@ -205,6 +230,13 @@ export type SlashActionResult =
       readonly canonicalPath: string
       readonly text: string
     }
+  | {
+      readonly kind: "skill-fork"
+      readonly skillName: string
+      readonly args: string
+      readonly prompt: string
+      readonly skill: DiscoveredSkillEntry
+    }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
@@ -261,6 +293,20 @@ export interface CommandSessionAdapter {
   readonly getLastDecisionEndpoint: () => DecisionEndpoint | undefined
   readonly getSkills: () => ReadonlyArray<DiscoveredSkillEntry>
   readonly getCustomCommands: () => ReadonlyArray<DiscoveredCustomCommand>
+  readonly getCustomAgentProfiles?: (() => ReadonlyArray<CustomAgentProfile>) | undefined
+  readonly reloadPlugins?: (() => PluginReloadSummary) | undefined
+  readonly getOutputStyles?: (() => ReadonlyArray<OutputStyleDefinition>) | undefined
+  readonly getActiveOutputStyle?: (() => string) | undefined
+  readonly setOutputStyle?:
+    | ((name: string) => {
+        readonly ok: boolean
+        readonly style?: OutputStyleDefinition | undefined
+        readonly message: string
+      })
+    | undefined
+  readonly recordInvokedSkill?:
+    | ((skill: DiscoveredSkillEntry, body: string, source: "tool" | "slash" | "paths") => void)
+    | undefined
   readonly formatModelList: () => string
   readonly formatSavedSessionsList: () => string
   readonly searchTranscript: (query: string) => string
@@ -848,22 +894,30 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       cloudSubModels.length > 0
         ? `Cloud models ready for subagents: ${cloudSubModels.join(", ")}`
         : "Cloud subagent models (Neon & Carbon): run /login to unlock via OpenAgents Cloud"
+    const customProfiles = ctx.getCustomAgentProfiles?.() ?? []
+    const customSection = formatCustomAgentProfilesSection(customProfiles)
+    const lines = [
+      'Built-in subagent profiles (via the `agent` tool, parallelizable, optional `isolation: "worktree"`):',
+      "  explore    Read-only codebase researcher (`read`, `list`, `glob`, `grep`, `env_info`, read-only MCP)",
+      "  plan       Read-only architecture & implementation planner",
+      "  general    Autonomous worker with full read/write/shell + MCP workspace tools",
+      "  fork       Cache-exact context fork inheriting parent prompt & conversation history",
+      "  verify     Independent clean-room verifier (`read`, `glob`, `grep`, `bash`, MCP — no edits)",
+      "  past_chat  Read-only session transcript archaeologist"
+    ]
+    if (customSection.length > 0) {
+      lines.push("", customSection)
+    }
+    lines.push(
+      "",
+      `Default subagent model:  ${ctx.getSubagentModel() ?? `inherit (${ep.model})`}`,
+      `Default subagent effort: ${ctx.getSubagentEffort() ?? `inherit (${ctx.getReasoningEffort()})`}`,
+      cloudLine,
+      "Configure with: /agents model <neon|carbon|id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
+    )
     return {
       kind: "output",
-      text: [
-        'Built-in subagent profiles (via the `agent` tool, parallelizable, optional `isolation: "worktree"`):',
-        "  explore    Read-only codebase researcher (`read`, `list`, `glob`, `grep`, `env_info`, read-only MCP)",
-        "  plan       Read-only architecture & implementation planner",
-        "  general    Autonomous worker with full read/write/shell + MCP workspace tools",
-        "  fork       Cache-exact context fork inheriting parent prompt & conversation history",
-        "  verify     Independent clean-room verifier (`read`, `glob`, `grep`, `bash`, MCP — no edits)",
-        "  past_chat  Read-only session transcript archaeologist",
-        "",
-        `Default subagent model:  ${ctx.getSubagentModel() ?? `inherit (${ep.model})`}`,
-        `Default subagent effort: ${ctx.getSubagentEffort() ?? `inherit (${ctx.getReasoningEffort()})`}`,
-        cloudLine,
-        "Configure with: /agents model <neon|carbon|id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
-      ].join("\n")
+      text: lines.join("\n")
     }
   },
 
@@ -1416,6 +1470,49 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     text: formatSkillsAndCommandsList(ctx.getSkills(), ctx.getCustomCommands())
   }),
 
+  "reload-plugins": (_args, _raw, ctx) => {
+    if (!ctx.reloadPlugins) {
+      return { kind: "output", text: "Plugin reloading is not available in this session." }
+    }
+    const summary = ctx.reloadPlugins()
+    const lines: Array<string> = [
+      `Reloaded plugins (v${summary.version}): ${summary.plugins.length} active, ${summary.rejected.length} rejected.`,
+      `Hot-swapped: ${summary.counts.commands} command(s), ${summary.counts.skills} skill(s), ${summary.counts.agents} agent(s), ${summary.counts.hooks} hook(s), ${summary.counts.mcpServers} MCP server(s), ${summary.counts.lspServers} LSP server(s), ${summary.counts.outputStyles} output style(s).`
+    ]
+    if (summary.plugins.length > 0) {
+      lines.push("Loaded plugins:")
+      for (const p of summary.plugins) {
+        lines.push(`  • ${p.name}@${p.version} [${p.layer}]${p.description ? ` — ${p.description}` : ""}`)
+      }
+    }
+    if (summary.rejected.length > 0) {
+      lines.push("Rejected plugins:")
+      for (const r of summary.rejected) {
+        lines.push(`  • ${r.name} [${r.layer} · ${r.code}] — ${r.reason}`)
+      }
+    }
+    return { kind: "output", text: lines.join("\n") }
+  },
+
+  "output-style": (args, _raw, ctx) => {
+    const styles = ctx.getOutputStyles?.() ?? []
+    const active = ctx.getActiveOutputStyle?.() ?? "default"
+    const target = args.trim()
+    const lower = target.toLowerCase()
+    if (lower.length === 0 || lower === "list" || lower === "status") {
+      return {
+        kind: "output",
+        text: formatOutputStylesList(styles, active)
+      }
+    }
+    if (!ctx.setOutputStyle) {
+      return { kind: "output", text: "Output style switching is not available in this session." }
+    }
+    const normalized = lower === "reset" || lower === "off" ? "default" : target
+    const res = ctx.setOutputStyle(normalized)
+    return { kind: "output", text: res.message }
+  },
+
   memory: (args, _raw, ctx) => ({
     kind: "output",
     text: handleMemorySlashCommand(ctx.getMemoryStore(), args, ctx.getWorkspaceSessionId())
@@ -1515,12 +1612,13 @@ export class CommandRegistry {
     for (const cmd of options.customCommands ?? []) {
       const key = cmd.name.toLowerCase()
       if (this.byKey.has(key)) continue
+      const scopeTag = cmd.pluginName ? `plugin:${cmd.pluginName}` : `custom:${cmd.scope}`
       this.register({
         descriptor: {
           name: cmd.name,
           kind: "prompt",
-          description: `${cmd.description} [custom:${cmd.scope}]`,
-          argumentHint: "[args]"
+          description: `${cmd.description} [${scopeTag}]`,
+          argumentHint: cmd.argumentHint ?? "[args]"
         },
         source: "custom",
         execute: (args) => {
@@ -1533,21 +1631,38 @@ export class CommandRegistry {
     }
 
     for (const skill of options.skills ?? []) {
+      if (skill.userInvocable === false) continue
       const key = skill.name.toLowerCase()
       if (this.byKey.has(key)) continue
+      const scopeTag = skill.pluginName
+        ? `plugin:${skill.pluginName}`
+        : `skill:${skill.scope}`
+      const forkSuffix = skill.context === "fork" ? " · fork" : ""
       this.register({
         descriptor: {
           name: skill.name,
           kind: "prompt",
-          description: `${(skill.description || skill.name).slice(0, 64)} [skill:${skill.scope}]`,
-          argumentHint: "[prompt]"
+          description: `${(skill.description || skill.name).slice(0, 64)} [${scopeTag}${forkSuffix}]`,
+          argumentHint: skill.argumentHint ?? "[prompt]"
         },
         source: "skill",
-        execute: (args) => {
+        execute: (args, _raw, ctx) => {
+          const body = readSkillBody(skill)
           const expanded = expandSkillPrompt(skill, args)
-          return expanded
-            ? { kind: "prompt", prompt: expanded }
-            : { kind: "output", text: `Skill '/${skill.name}' could not be loaded.` }
+          if (!expanded || !body) {
+            return { kind: "output", text: `Skill '/${skill.name}' could not be loaded.` }
+          }
+          ctx.recordInvokedSkill?.(skill, body, "slash")
+          if (skill.context === "fork") {
+            return {
+              kind: "skill-fork",
+              skillName: skill.name,
+              args,
+              prompt: expanded,
+              skill
+            }
+          }
+          return { kind: "prompt", prompt: expanded }
         }
       })
     }
