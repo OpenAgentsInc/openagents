@@ -66,6 +66,11 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
     pathname.startsWith("/models/") ||
     pathname === "/status" ||
     pathname.startsWith("/status/") ||
+    pathname === "/changelog" ||
+    pathname === "/changelog.md" ||
+    pathname.startsWith("/changelog/") ||
+    pathname === "/psionic-code/changelog" ||
+    pathname === "/psionic-code/changelog.md" ||
     pathname === "/terms" ||
     pathname === "/terms.md" ||
     pathname === "/privacy" ||
