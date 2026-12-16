@@ -8,6 +8,7 @@
 import { pathToFileURL } from "node:url"
 import type { ExportFormat } from "./chat/atif.ts"
 import { parseGoalBudget } from "./chat/goalMode.ts"
+import { parseAgentPermissionMode, type AgentPermissionMode } from "./chat/permissions.ts"
 import { parseUsdCapMicros } from "./chat/rsiMode.ts"
 import type {
   DecoderHarnessProfile,
@@ -15,6 +16,7 @@ import type {
   ReasoningEffortProfile
 } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
+import type { HeadlessOutputFormat } from "./modes/headless.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
 export interface CliResult {
@@ -23,12 +25,19 @@ export interface CliResult {
   readonly stderr: string
 }
 
+export interface ParseCliArgsOptions {
+  /** Set to `true` when `process.stdin` is piped (non-TTY) so `-p` without positional text is accepted. */
+  readonly stdinIsPiped?: boolean | undefined
+}
+
 export interface ParsedCliArgs {
   readonly mode:
     | "version"
     | "help"
     | "print"
     | "tui"
+    | "acp"
+    | "mcp-serve"
     | "login"
     | "logout"
     | "whoami"
@@ -51,6 +60,12 @@ export interface ParsedCliArgs {
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly cwd?: string | undefined
+  readonly outputFormat?: HeadlessOutputFormat | undefined
+  readonly jsonSchema?: string | undefined
+  readonly maxTurns?: number | undefined
+  readonly maxBudgetUsd?: number | undefined
   readonly resume?: string | undefined
   readonly exportSelector?: string | undefined
   readonly exportOutput?: string | undefined
@@ -99,7 +114,9 @@ export function formatHelp(): string {
     `  ${PSIONIC_CODE_BIN} login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)`,
     `  ${PSIONIC_CODE_BIN} logout                         Log out of OpenAgents Cloud`,
     `  ${PSIONIC_CODE_BIN} whoami                         Show logged-in OpenAgents account & credits`,
-    `  ${PSIONIC_CODE_BIN} -p "your prompt" [--json]      Run headless streaming chat turn`,
+    `  ${PSIONIC_CODE_BIN} acp [options]                  Run bidirectional ACP JSON-RPC 2.0 server over stdio`,
+    `  ${PSIONIC_CODE_BIN} mcp serve [options]            Run MCP stdio JSON-RPC 2.0 server exposing workspace tools`,
+    `  ${PSIONIC_CODE_BIN} -p "your prompt" [options]     Run headless streaming chat turn (supports piped stdin)`,
     "",
     "Mode & Model Options:",
     "  --cloud                 Force Cloud mode (OpenAgents Gateway / BYOK providers only)",
@@ -126,8 +143,14 @@ export function formatHelp(): string {
     "  --system TEXT           Override system prompt",
     "",
     "Output & Export Options:",
-    "  -p, --print TEXT        Run a non-interactive streaming prompt to stdout",
-    "  --json                  Emit NDJSON events in -p headless mode (or JSON metadata in export)",
+    "  -p, --print [TEXT]      Run a non-interactive prompt to stdout (reads piped stdin when non-TTY)",
+    "  --output-format FMT     Headless output format: text (default), json (envelope), or stream-json (NDJSON)",
+    "  --json                  Alias for --output-format=stream-json (or JSON metadata in export)",
+    "  --json-schema SPEC      Inline JSON Schema or .json file path for validated structured final output",
+    "  --max-turns N           Maximum turn cap in headless mode",
+    "  --max-budget-usd USD    Maximum estimated USD spend cap in headless mode (e.g. 0.50 or $1.00)",
+    "  --cwd DIR               Working directory override for headless, acp, or mcp serve",
+    "  --perm, --permission-mode MODE  Permission mode: auto, plan, ask, manual, acceptEdits, dontAsk, bypassPermissions",
     "  -o, --output PATH       Output file path for `psionic-code export`",
     "  -f, --format FMT        Export format: atif (default .atif.json), jsonl (.atif.jsonl), or md",
     "  --atif | --jsonl | --md Export format shorthand flags",
@@ -149,7 +172,10 @@ export function formatHelp(): string {
   ].join("\n")
 }
 
-export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
+export function parseCliArgs(
+  argv: ReadonlyArray<string>,
+  options: ParseCliArgsOptions = {}
+): ParsedCliArgs {
   const args = argv[0] === "--" ? argv.slice(1) : argv
   let executionMode: ExecutionMode = "auto"
   let explicitMode = false
@@ -161,6 +187,12 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let decoderHarness: DecoderHarnessProfile | undefined
   let reasoningEffort: ReasoningEffortProfile | undefined
   let subagentEffort: ReasoningEffortProfile | "inherit" | undefined
+  let permissionMode: AgentPermissionMode | undefined
+  let cwd: string | undefined
+  let outputFormat: HeadlessOutputFormat | undefined
+  let jsonSchema: string | undefined
+  let maxTurns: number | undefined
+  let maxBudgetUsd: number | undefined
   let resume: string | undefined
   let exportSelector: string | undefined
   let exportOutput: string | undefined
@@ -189,6 +221,8 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let json = false
   let printRequested = false
   let subcommand:
+    | "acp"
+    | "mcp-serve"
     | "login"
     | "logout"
     | "whoami"
@@ -213,7 +247,25 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   }
 
   let startIndex = 0
-  if (
+  if (args[0] === "mcp") {
+    const mcpSub = args[1]
+    if (mcpSub === "serve") {
+      subcommand = "mcp-serve"
+      startIndex = 2
+    } else if (mcpSub === "--help" || mcpSub === "-h") {
+      return { mode: "help", executionMode, explicitMode: false, noBrowser: false, json: false }
+    } else {
+      return {
+        mode: "error",
+        executionMode,
+        explicitMode: false,
+        noBrowser: false,
+        json: false,
+        error: `Unknown mcp subcommand '${mcpSub ?? ""}'. Usage: psionic-code mcp serve [--cwd DIR] [--perm MODE] [--trust-workspace]`
+      }
+    }
+  } else if (
+    args[0] === "acp" ||
     args[0] === "login" ||
     args[0] === "logout" ||
     args[0] === "whoami" ||
@@ -363,6 +415,121 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     }
     if (arg === "--json") {
       json = true
+      continue
+    }
+    if (arg === "--output-format" || arg.startsWith("--output-format=")) {
+      const rawFmt = arg.startsWith("--output-format=")
+        ? arg.slice("--output-format=".length)
+        : args[i + 1]
+      const lower = rawFmt?.trim().toLowerCase()
+      if (lower !== "text" && lower !== "json" && lower !== "stream-json") {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --output-format value '${rawFmt ?? ""}'. Expected: text, json, or stream-json.`
+        }
+      }
+      outputFormat = lower
+      if (!arg.startsWith("--output-format=")) i += 1
+      continue
+    }
+    if (arg === "--json-schema" || arg.startsWith("--json-schema=")) {
+      const val = arg.startsWith("--json-schema=")
+        ? arg.slice("--json-schema=".length)
+        : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing schema JSON or file path for --json-schema"
+        }
+      }
+      jsonSchema = val
+      if (!arg.startsWith("--json-schema=")) i += 1
+      continue
+    }
+    if (arg === "--max-turns" || arg.startsWith("--max-turns=")) {
+      const rawVal = arg.startsWith("--max-turns=")
+        ? arg.slice("--max-turns=".length)
+        : args[i + 1]
+      const n = rawVal ? Number.parseInt(rawVal, 10) : Number.NaN
+      if (!Number.isFinite(n) || !/^\d+$/.test(rawVal?.trim() ?? "") || n < 1) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --max-turns value '${rawVal ?? ""}'. Expected positive integer >= 1.`
+        }
+      }
+      maxTurns = n
+      if (!arg.startsWith("--max-turns=")) i += 1
+      continue
+    }
+    if (arg === "--max-budget-usd" || arg.startsWith("--max-budget-usd=")) {
+      const rawVal = arg.startsWith("--max-budget-usd=")
+        ? arg.slice("--max-budget-usd=".length)
+        : args[i + 1]
+      const cleaned = rawVal?.trim().replace(/^\$/, "") ?? ""
+      const amount = Number.parseFloat(cleaned)
+      if (cleaned.length === 0 || !Number.isFinite(amount) || amount <= 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --max-budget-usd value '${rawVal ?? ""}'. Expected positive USD number (e.g. 0.50 or $2).`
+        }
+      }
+      maxBudgetUsd = amount
+      if (!arg.startsWith("--max-budget-usd=")) i += 1
+      continue
+    }
+    if (arg === "--cwd" || arg.startsWith("--cwd=")) {
+      const val = arg.startsWith("--cwd=") ? arg.slice("--cwd=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing directory path for --cwd"
+        }
+      }
+      cwd = val
+      if (!arg.startsWith("--cwd=")) i += 1
+      continue
+    }
+    if (
+      arg === "--perm" ||
+      arg === "--permission-mode" ||
+      arg.startsWith("--perm=") ||
+      arg.startsWith("--permission-mode=")
+    ) {
+      const hasEq = arg.includes("=")
+      const rawVal = hasEq ? arg.slice(arg.indexOf("=") + 1) : args[i + 1]
+      const parsedPerm = rawVal ? parseAgentPermissionMode(rawVal) : undefined
+      if (!parsedPerm) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid permission mode '${rawVal ?? ""}'. Expected: auto, plan, ask, manual, acceptEdits, dontAsk, or bypassPermissions.`
+        }
+      }
+      permissionMode = parsedPerm
+      if (!hasEq) i += 1
       continue
     }
     if (arg === "--headless") {
@@ -810,6 +977,14 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       explicitMode,
       modelsSubcommand,
       modelsPackId,
+      model,
+      baseUrl,
+      systemPrompt,
+      decoderHarness,
+      reasoningEffort,
+      permissionMode,
+      cwd,
+      trustWorkspace,
       email,
       oauthProvider,
       apiKey,
@@ -830,13 +1005,15 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   if (printRequested || (json && (goal !== undefined || rsi !== undefined))) {
     const effectivePrompt = prompt && prompt.trim().length > 0 ? prompt : (goal ?? rsi)
     if (!effectivePrompt || effectivePrompt.trim().length === 0) {
-      return {
-        mode: "error",
-        executionMode,
-        explicitMode,
-        noBrowser,
-        json,
-        error: 'Missing prompt text for -p/--print. Example: psionic-code -p "hello"'
+      if (!options.stdinIsPiped) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: 'Missing prompt text for -p/--print. Example: psionic-code -p "hello"'
+        }
       }
     }
     return {
@@ -851,6 +1028,12 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       decoderHarness,
       reasoningEffort,
       subagentEffort,
+      permissionMode,
+      cwd,
+      outputFormat,
+      jsonSchema,
+      maxTurns,
+      maxBudgetUsd,
       goal,
       goalBudget,
       rsi,
@@ -923,7 +1106,8 @@ function isOpenTuiRuntimeSupported(): boolean {
 }
 
 export async function main(argv: ReadonlyArray<string>): Promise<number> {
-  const parsed = parseCliArgs(argv)
+  const stdinIsPiped = process.stdin.isTTY !== true
+  const parsed = parseCliArgs(argv, { stdinIsPiped })
   if (parsed.mode === "version") {
     process.stdout.write(`${formatVersion()}\n`)
     return 0
@@ -1033,11 +1217,42 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     stream.write(`${result.output}\n`)
     return result.ok ? 0 : 2
   }
+  if (parsed.mode === "acp") {
+    const { runAcpServer } = await import("./modes/acp.ts")
+    return runAcpServer({
+      cwd: parsed.cwd,
+      mode: parsed.explicitMode ? parsed.executionMode : undefined,
+      baseUrl: parsed.baseUrl,
+      model: parsed.model,
+      systemPrompt: parsed.systemPrompt,
+      decoderHarness: parsed.decoderHarness,
+      reasoningEffort: parsed.reasoningEffort,
+      permissionMode: parsed.permissionMode,
+      trustWorkspace: parsed.trustWorkspace
+    })
+  }
+  if (parsed.mode === "mcp-serve") {
+    const { runMcpStdioServer } = await import("./modes/mcpServer.ts")
+    return runMcpStdioServer({
+      cwd: parsed.cwd,
+      permissionMode: parsed.permissionMode,
+      trustWorkspace: parsed.trustWorkspace
+    })
+  }
   if (parsed.mode === "print") {
-    const { runHeadlessPrompt } = await import("./modes/headless.ts")
+    const { combinePromptWithStdin, readPipedStdin, runHeadlessPrompt } = await import(
+      "./modes/headless.ts"
+    )
+    const stdinText = stdinIsPiped ? await readPipedStdin() : undefined
+    const effectivePrompt = combinePromptWithStdin(parsed.prompt, stdinText)
+    if (effectivePrompt.trim().length === 0 && !parsed.goal && !parsed.rsi) {
+      process.stderr.write('Missing prompt text for -p/--print. Example: psionic-code -p "hello"\n')
+      return 2
+    }
     return runHeadlessPrompt({
       mode: parsed.explicitMode ? parsed.executionMode : undefined,
-      prompt: parsed.prompt ?? "",
+      prompt: effectivePrompt,
+      cwd: parsed.cwd,
       baseUrl: parsed.baseUrl,
       model: parsed.model,
       subagentModel: parsed.subagentModel,
@@ -1045,6 +1260,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       decoderHarness: parsed.decoderHarness,
       reasoningEffort: parsed.reasoningEffort,
       subagentEffort: parsed.subagentEffort,
+      permissionMode: parsed.permissionMode,
       goal: parsed.goal,
       goalBudget: parsed.goalBudget,
       rsi: parsed.rsi,
@@ -1052,6 +1268,10 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       rsiCapUsdMicros: parsed.rsiCapUsdMicros,
       rsiCloud: parsed.rsiCloud,
       maxContinuations: parsed.maxContinuations,
+      maxTurns: parsed.maxTurns,
+      maxBudgetUsd: parsed.maxBudgetUsd,
+      jsonSchema: parsed.jsonSchema,
+      outputFormat: parsed.outputFormat,
       persistent: parsed.persistent,
       policyPath: parsed.policyPath,
       mcpServers: parsed.mcpServers,
