@@ -5,7 +5,7 @@ import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ChangelogPage } from "../client/pages/ChangelogPage.ts"
-import { PsionicCodePage } from "../client/pages/PsionicCodePage.ts"
+import { PsionicCodeMinimalPage, PsionicCodePage } from "../client/pages/PsionicCodePage.ts"
 import { PUBLIC_PAGES, buildPublicPageHtml } from "../server/AgentReadyData.ts"
 import { isSimpleDec14AllowedPath } from "../server/chatAuthGuard.ts"
 
@@ -16,6 +16,12 @@ describe("PsionicCodePage (/psionic-code) & /psionic-code/changelog", () => {
     assert.strictEqual(AppRoute.print(AppRoute.PsionicCode()), "/psionic-code")
     assert.isTrue(isSimpleDec14AllowedPath("/psionic-code"))
     assert.isTrue(isSimpleDec14AllowedPath("/psionic-code/"))
+
+    const minimal = Option.getOrThrow(AppRoute.parse("/psionic-code/minimal"))
+    assert.strictEqual(minimal._tag, "PsionicCodeMinimal")
+    assert.strictEqual(AppRoute.print(AppRoute.PsionicCodeMinimal()), "/psionic-code/minimal")
+    assert.isTrue(isSimpleDec14AllowedPath("/psionic-code/minimal"))
+    assert.isTrue(isSimpleDec14AllowedPath("/psionic-code/minimal/"))
 
     const psiChangelog = Option.getOrThrow(AppRoute.parse("/psionic-code/changelog"))
     assert.strictEqual(psiChangelog._tag, "PsionicCodeChangelog")
@@ -71,6 +77,26 @@ describe("PsionicCodePage (/psionic-code) & /psionic-code/changelog", () => {
       yield* play
         .expect(Locator.testId("psi-github-link"))
         .toHaveAttribute("href", "https://github.com/OpenAgentsInc/openagents/tree/main/apps/psionic-code")
+    }).pipe(Effect.provide(TestHost.layer()))
+  )
+
+  it.effect("renders /psionic-code/minimal with pure void (no Matrix backdrop), corner brackets, and minimal links", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(PsionicCodeMinimalPage, {})
+      yield* TestHost.settle
+
+      yield* play.expect(Locator.testId("psionic-code-minimal-page")).toExist()
+      yield* play.expect(Locator.testId("psionic-code-matrix")).toBeAbsent()
+      yield* play.expect(Locator.testId("psi-min-frame-corners")).toExist()
+      yield* play.expect(Locator.testId("psi-min-title")).toHaveText("Psionic Code")
+      yield* play
+        .expect(Locator.testId("psi-min-teaser"))
+        .toHaveText("Cloud and local terminal coding agent.")
+      yield* play.expect(Locator.testId("psi-min-download-link")).toHaveAttribute("href", "/download")
+      yield* play.expect(Locator.testId("psi-min-docs-link")).toHaveAttribute("href", "/docs/psionic-code")
+      yield* play
+        .expect(Locator.testId("psi-min-changelog-link"))
+        .toHaveAttribute("href", "/psionic-code/changelog")
     }).pipe(Effect.provide(TestHost.layer()))
   )
 

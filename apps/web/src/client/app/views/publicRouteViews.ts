@@ -5,7 +5,7 @@ import { BlogPostPage } from "../../pages/BlogPostPage.ts"
 import { ChangelogPage } from "../../pages/ChangelogPage.ts"
 import { DownloadPage } from "../../pages/DownloadPage.ts"
 import { LanderPage } from "../../pages/LanderPage.ts"
-import { PsionicCodePage } from "../../pages/PsionicCodePage.ts"
+import { PsionicCodeMinimalPage, PsionicCodePage } from "../../pages/PsionicCodePage.ts"
 import { MarketsPage } from "../../pages/MarketsPage.ts"
 import { ModelDetailPage } from "../../pages/ModelDetailPage.ts"
 import { ModelsPage } from "../../pages/ModelsPage.ts"
@@ -44,6 +44,12 @@ export const renderPublicRouteIfMatched = <Msg>(
         theme: "dark",
         className: "fixed inset-0 h-dvh w-full overflow-hidden bg-surface"
       }).children(PsionicCodePage(h, { key: "psionic-code", props: {} }))
+
+    case "PsionicCodeMinimal":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "fixed inset-0 h-dvh w-full overflow-hidden bg-surface"
+      }).children(PsionicCodeMinimalPage(h, { key: "psionic-code-minimal", props: {} }))
 
     case "Models":
       return ThemeProvider(h, {

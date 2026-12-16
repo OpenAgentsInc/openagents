@@ -245,6 +245,76 @@
   outline: none;
 }
 
+/* Ultra-minimal variant (`/psionic-code/minimal`): pure void + subtle corner brackets. */
+.oa-psi-min-hero {
+  position: relative;
+  width: 100%;
+  max-width: 500px;
+  padding: 44px 44px 36px;
+}
+
+.oa-psi-min-corners {
+  --_frame-line: color-mix(in oklab, var(--oa-psionic-electric) 68%, var(--oa-hairline-strong));
+}
+
+.oa-psi-min-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+}
+
+.oa-psi-min-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+}
+
+.oa-psi-min-title {
+  margin: 0;
+  color: var(--oa-ink-primary);
+  font-size: 32px;
+  line-height: 38px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.oa-psi-min-teaser {
+  margin: 0;
+  color: var(--oa-ink-muted);
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+}
+
+.oa-psi-min-rule {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 140px;
+  margin: 4px 0 2px;
+}
+
+.oa-psi-min-rule-line {
+  flex: 1 1 0;
+  height: 1px;
+  background: var(--oa-hairline-strong);
+}
+
+.oa-psi-min-rule-node {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--oa-radius-full, 9999px);
+  border: 1px solid var(--oa-psionic-cyan);
+}
+
 @media (max-width: 640px) {
   .oa-psi-topbar {
     padding: 20px 24px 0;
@@ -252,6 +322,15 @@
 
   .oa-psi-hero {
     padding: 36px 28px 30px;
+  }
+
+  .oa-psi-min-hero {
+    padding: 32px 24px 28px;
+  }
+
+  .oa-psi-min-title {
+    font-size: 28px;
+    line-height: 34px;
   }
 
   .oa-psi-hero-body {

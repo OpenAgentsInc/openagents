@@ -5,6 +5,7 @@ export const AppRoute = Route.union({
   Home: Route.make("/"),
   Lander: Route.make("/lander"),
   PsionicCode: Route.make("/psionic-code"),
+  PsionicCodeMinimal: Route.make("/psionic-code/minimal"),
   PsionicCodeChangelog: Route.make("/psionic-code/changelog"),
   Dashboard: Route.make("/dashboard"),
   Console: Route.make("/console"),
