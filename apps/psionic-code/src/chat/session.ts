@@ -3,6 +3,7 @@
  */
 import { execFileSync } from "node:child_process"
 import crypto from "node:crypto"
+import fs from "node:fs"
 import path from "node:path"
 import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBreaker.ts"
 import {
@@ -34,6 +35,7 @@ import {
 import {
   PluginManifestCache,
   loadDeclarativePlugins,
+  registerPluginLspBackends,
   type LoadedPluginBundle,
   type PluginLoadResult,
   type PluginLspServerSpec,
@@ -138,7 +140,41 @@ import {
   SleepWakeupBus,
   createSchedulerTools
 } from "../tools/schedulerTools.ts"
-import { TASK_STOP_TOOL_NAME, createTaskStopTool } from "../tools/taskTools.ts"
+import {
+  TASK_OUTPUT_TOOL_NAME,
+  TASK_STOP_TOOL_NAME,
+  createTaskOutputTool,
+  createTaskStopTool
+} from "../tools/taskTools.ts"
+import {
+  ENTER_PLAN_MODE_TOOL_NAME,
+  EXIT_PLAN_MODE_TOOL_NAME,
+  createPlanTools,
+  type PlanApprovalHandler
+} from "../tools/planTools.ts"
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  createAskUserQuestionTool,
+  type AskUserQuestionHandler
+} from "../tools/askUserQuestionTool.ts"
+import {
+  ENTER_WORKTREE_TOOL_NAME,
+  EXIT_WORKTREE_TOOL_NAME,
+  MainSessionWorktreeManager,
+  createWorktreeTools
+} from "../tools/worktreeTools.ts"
+import {
+  LIST_MCP_RESOURCES_TOOL_NAME,
+  READ_MCP_RESOURCE_TOOL_NAME,
+  createMcpResourceTools
+} from "../tools/mcpResourceTools.ts"
+import {
+  formatDoctorReport,
+  runDoctorChecks,
+  type DoctorReport,
+  type RunDoctorChecksOptions
+} from "../modes/doctorCli.ts"
+import type { CommandModalId } from "../contracts/command.ts"
 import {
   WEBSEARCH_TOOL_NAME,
   createWebSearchWorkspaceTool,
@@ -166,10 +202,27 @@ import {
 } from "../tools/workspaceTools.ts"
 import {
   CommandRegistry,
+  type CommandModalDispatcher,
   type CommandSessionAdapter,
   type PluginReloadSummary,
   type SlashActionResult
 } from "./commandRegistry.ts"
+import {
+  TurnAttachmentTracker,
+  type AttachmentMcpServerState,
+  type TurnStartAttachmentResult
+} from "./attachments.ts"
+import {
+  calculateContextBreakdown,
+  formatContextBreakdownText,
+  type ContextBreakdownReport
+} from "./contextBreakdown.ts"
+import {
+  MicroCompactState,
+  decideMicroCompactMode,
+  type MicroCompactResult
+} from "./microCompact.ts"
+import { PlanStore, isPlanFilePath } from "./planStore.ts"
 import {
   TurnSnapshotStore,
   type PendingPreEditSnapshot,
@@ -184,6 +237,8 @@ import {
   MID_TURN_COMPACT_COOLDOWN_ROUNDS,
   MID_TURN_COMPACT_HIGH_WATER_RATIO,
   MID_TURN_COMPACT_KEEP_RECENT_ROUNDS,
+  buildPostCompactionRestorationMessages,
+  collectRecentFilesForRestoration,
   compactConversationHistory,
   compactConversationWithDecision,
   compactForOverflowRecovery,
@@ -200,7 +255,9 @@ import {
   resolveModelContextWindowTokens,
   type CompactionResult,
   type DecisionCompactionResult,
-  type MidTurnCompactionOptions
+  type MidTurnCompactionOptions,
+  type PostCompactionMcpInstruction,
+  type PostCompactionMode
 } from "./compaction.ts"
 import {
   DEFAULT_DECISION_GATE_SETTINGS,
@@ -285,17 +342,25 @@ import {
   evaluatePermission,
   extractBlanketDeniedToolNames,
   extractDangerouslyDisableSandbox,
+  formatApprovalFeedbackForModel,
   isFileEditToolName,
   isMutatingToolName,
   loadPersistedPermissionRules,
+  normalizeToolApprovalDecision,
+  persistPermissionRuleToSettings,
   toContractPermissionMode,
+  toLegacyToolApprovalDecision,
   type PermissionDecision,
   type PermissionRule,
+  type StructuredToolApprovalHandler,
   type ToolApprovalHandler
 } from "./permissions.ts"
 import {
   abortInFlightPsionicPrewarm,
+  BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+  buildAbortedTurnHistoryCommit,
   buildDefaultSystemPrompt,
+  buildSessionRetryOptions,
   ChatProviderError,
   ChatTurnEvent,
   DEFAULT_DECODER_HARNESS_PROFILE,
@@ -307,6 +372,8 @@ import {
   prewarmPsionicQwen4Prefix,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   ReasoningEffortProfile,
+  resolveLocalPsionicFallbackEndpoints,
+  type AbortedTurnCommitResult,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatHarnessMetrics,
@@ -315,6 +382,8 @@ import {
   type ChatTurnMetrics,
   type ChatUsage,
   type ExecutionMode,
+  type ProviderRetryNotice,
+  type ProviderRetryOptions,
   streamChatTurn
 } from "./provider.ts"
 import {
@@ -359,8 +428,11 @@ import {
   type StreamingToolStatus
 } from "./streamingToolExecutor.ts"
 import {
+  extractPersistedToolDiffMetadata,
   listSavedSessions,
+  type CompactionTrigger,
   type LoadedSession,
+  type PersistedToolDiffMetadata,
   type SessionTranscriptWriter
 } from "./transcript.ts"
 import {
@@ -379,6 +451,87 @@ import { PromptCacheTracker } from "../telemetry/cacheForensics.ts"
 import { CostLedger } from "../telemetry/costLedger.ts"
 import type { LazyOtlpExporter } from "../telemetry/otel.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
+
+export interface RichToolCallResultMetadata {
+  readonly fullOutput?: string | undefined
+  readonly exitCode?: number | undefined
+  readonly stderr?: string | undefined
+  readonly diff?: PersistedToolDiffMetadata | undefined
+}
+
+export function parseBashToolResultMetadata(
+  content: string,
+  preview: string,
+  ok: boolean,
+  rawOutput?: string | undefined
+): RichToolCallResultMetadata {
+  const source = rawOutput ?? content
+  const lines = source.split(/\r?\n/)
+  const firstLine = lines[0]?.trim() ?? ""
+  const exitMatch =
+    /^exit\s+(\d+)\b/i.exec(preview.trim()) ?? /^exit\s+(\d+)\b/i.exec(firstLine)
+  const exitCode = exitMatch?.[1] !== undefined ? Number.parseInt(exitMatch[1], 10) : ok ? 0 : undefined
+  const body =
+    /^exit\s+(?:\d+|error)\b/i.test(firstLine) || /^timed out after/i.test(firstLine)
+      ? lines.slice(1).join("\n")
+      : source
+  const fullOutput = body.length > 0 ? body : source
+  let stderr: string | undefined
+  const stderrIdx = fullOutput.indexOf("\nstderr:\n")
+  if (stderrIdx >= 0) {
+    const tail = fullOutput.slice(stderrIdx + "\nstderr:\n".length).trim()
+    if (tail.length > 0) stderr = tail
+  } else if (!ok && exitCode !== undefined && exitCode !== 0 && body.trim().length > 0) {
+    stderr = body.trim()
+  }
+  return {
+    ...(fullOutput.length > 0 ? { fullOutput } : {}),
+    ...(exitCode !== undefined && Number.isFinite(exitCode) ? { exitCode } : {}),
+    ...(stderr !== undefined ? { stderr } : {})
+  }
+}
+
+export function extractRichToolCallResultMetadata(
+  event: ChatTurnEvent
+): RichToolCallResultMetadata | undefined {
+  if (!ChatTurnEvent.guards.ToolCallResult(event)) return undefined
+  const rec = event as unknown as Record<string, unknown>
+  const fullOutput = typeof rec["fullOutput"] === "string" ? rec["fullOutput"] : undefined
+  const exitCode = typeof rec["exitCode"] === "number" ? rec["exitCode"] : undefined
+  const stderr = typeof rec["stderr"] === "string" ? rec["stderr"] : undefined
+  const diff =
+    typeof rec["diff"] === "object" && rec["diff"] !== null
+      ? (rec["diff"] as PersistedToolDiffMetadata)
+      : undefined
+  if (
+    fullOutput === undefined &&
+    exitCode === undefined &&
+    stderr === undefined &&
+    diff === undefined
+  ) {
+    return undefined
+  }
+  return {
+    ...(fullOutput !== undefined ? { fullOutput } : {}),
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(stderr !== undefined ? { stderr } : {}),
+    ...(diff !== undefined ? { diff } : {})
+  }
+}
+
+function attachRichToolResultMetadata(
+  event: ChatTurnEvent,
+  meta: RichToolCallResultMetadata | undefined
+): ChatTurnEvent {
+  if (!meta) return event
+  const extra: Record<string, unknown> = {}
+  if (meta.fullOutput !== undefined) extra["fullOutput"] = meta.fullOutput
+  if (meta.exitCode !== undefined) extra["exitCode"] = meta.exitCode
+  if (meta.stderr !== undefined) extra["stderr"] = meta.stderr
+  if (meta.diff !== undefined) extra["diff"] = meta.diff
+  if (Object.keys(extra).length === 0) return event
+  return Object.assign({}, event, extra) as ChatTurnEvent
+}
 
 export {
   ContentReplacementState,
@@ -902,6 +1055,41 @@ export interface ChatSessionOptions {
   readonly promptCacheTracker?: PromptCacheTracker | undefined
   /** Optional post-trust lazy OTLP exporter. */
   readonly otelExporter?: CloudOtelExporterLike | LazyOtlpExporter | undefined
+  /** Optional fallback local Psionic model ID for overload failover (`R2-01`). */
+  readonly fallbackModel?: string | undefined
+  /** Optional explicit local Psionic fallback endpoints for overload failover (`R2-01`). */
+  readonly fallbackEndpoints?: ReadonlyArray<ChatEndpoint> | undefined
+  /** Optional custom provider retry options (merged with local Psionic failover defaults). */
+  readonly retryOptions?: ProviderRetryOptions | undefined
+  /** Optional callback notified when provider retry or failover triggers. */
+  readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
+  /**
+   * When `true`, commit structurally valid partial aborted-turn messages (with synthetic
+   * interrupted `tool_result` blocks for dangling `tool_use`) directly into `this.history`.
+   * Defaults to `false` so `49a3b82066` post-abort `/export` behavior stays backward-compatible
+   * while `getExportHistory()` and `getLastAbortedTurnCommit()` always preserve the valid commit.
+   */
+  readonly commitAbortedTurns?: boolean | undefined
+  /** Enable Layer-1 prefix-preserving microcompaction across turns (default: `true`). */
+  readonly microCompactEnabled?: boolean | undefined
+  /** Enable turn-start `<system-reminder>` attachments (default: `true` for root sessions). */
+  readonly enableTurnAttachments?: boolean | undefined
+  /** Optional Plan Mode store override (`R2-10`). */
+  readonly planStore?: PlanStore | undefined
+  /** Optional directory for persisted Plan Mode files. */
+  readonly plansDir?: string | undefined
+  /** Optional interactive approval handler for `exit_plan_mode`. */
+  readonly onPlanApprovalRequest?: PlanApprovalHandler | undefined
+  /** Optional interactive handler for `ask_user_question`. */
+  readonly onAskUserQuestion?: AskUserQuestionHandler | undefined
+  /** Optional worktree manager override for `enter_worktree`/`exit_worktree`. */
+  readonly worktreeManager?: MainSessionWorktreeManager | undefined
+  /** Optional base directory where session worktrees are created. */
+  readonly worktreesBaseDir?: string | undefined
+  /** Optional secondary workspace directories authorized on startup (`--add-dir`). */
+  readonly additionalDirs?: ReadonlyArray<string> | undefined
+  /** Optional custom human-readable session title (`/rename` / `--name`). */
+  readonly sessionName?: string | undefined
 }
 
 function extractToolFilePath(rawArgs: string): string | undefined {
@@ -964,7 +1152,30 @@ export class ChatSession {
   private readonly executeBatchTool: ExecuteBatchWorkspaceTool | undefined
   private codeModeEnabled: boolean
   private dynamicTools: ReadonlyArray<WorkspaceTool> = []
-  private readonly cwd: string
+  private cwd: string
+  private readonly additionalDirs: Array<string> = []
+  private sessionTitle: string | undefined
+  private readonly planStore: PlanStore
+  private planApprovalHandler: PlanApprovalHandler | undefined
+  private askUserQuestionHandler: AskUserQuestionHandler | undefined
+  private readonly worktreeManager: MainSessionWorktreeManager
+  private readonly microCompactState = new MicroCompactState()
+  private readonly microCompactEnabled: boolean
+  private lastMicroCompactResult: MicroCompactResult | undefined
+  private readonly turnAttachmentTracker = new TurnAttachmentTracker()
+  private readonly turnAttachmentsEnabled: boolean
+  private lastTurnAttachments: TurnStartAttachmentResult | undefined
+  private todoUpdatedSinceLastTurn = false
+  private readonly cachedFileContents = new Map<string, string>()
+  private readonly fallbackModel: string | undefined
+  private readonly fallbackEndpoints: ReadonlyArray<ChatEndpoint> | undefined
+  private readonly retryOptionsOverride: ProviderRetryOptions | undefined
+  private readonly onRetryCallback: ((info: ProviderRetryNotice) => void) | undefined
+  private readonly commitAbortedTurns: boolean
+  private lastAbortedTurnCommit: AbortedTurnCommitResult | undefined
+  private lastDoctorReport: DoctorReport | undefined
+  private readonly toolCallResultMeta = new Map<string, RichToolCallResultMetadata>()
+  private readonly sessionCreatedAtMs = Date.now()
   private transcript: SessionTranscriptWriter | undefined
   private readonly depth: number
   private readonly maxToolRounds: number
@@ -1109,6 +1320,22 @@ export class ChatSession {
       sessionOptions?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
     this.endpoint = endpoint
     this.cwd = cwd
+    this.sessionTitle = sessionOptions?.sessionName?.trim() || undefined
+    for (const rawDir of sessionOptions?.additionalDirs ?? []) {
+      const trimmedDir = rawDir.trim()
+      if (trimmedDir.length > 0) {
+        const resolved = path.resolve(this.cwd, trimmedDir)
+        if (!this.additionalDirs.includes(resolved)) {
+          this.additionalDirs.push(resolved)
+        }
+      }
+    }
+    this.fallbackModel = sessionOptions?.fallbackModel?.trim() || undefined
+    this.fallbackEndpoints = sessionOptions?.fallbackEndpoints
+    this.retryOptionsOverride = sessionOptions?.retryOptions
+    this.onRetryCallback = sessionOptions?.onRetry
+    this.commitAbortedTurns = sessionOptions?.commitAbortedTurns === true
+    this.microCompactEnabled = sessionOptions?.microCompactEnabled !== false
     this.explicitSystemPrompt = systemPrompt
     this.catalog = catalog
     this.mode = cloudCapabilities.cloudEnabled ? mode : "local"
@@ -1180,6 +1407,27 @@ export class ChatSession {
       homeDir: sessionOptions?.homeDir
     })
     this.todoStore = new TodoStore()
+    this.planStore =
+      sessionOptions?.planStore ??
+      new PlanStore({
+        sessionId: this.spillSessionId,
+        homeDir: sessionOptions?.homeDir,
+        plansDir: sessionOptions?.plansDir
+      })
+    this.planApprovalHandler = sessionOptions?.onPlanApprovalRequest
+    this.askUserQuestionHandler = sessionOptions?.onAskUserQuestion
+    this.worktreeManager =
+      sessionOptions?.worktreeManager ??
+      new MainSessionWorktreeManager({
+        initialCwd: this.cwd,
+        getCwd: () => this.cwd,
+        worktreesBaseDir: sessionOptions?.worktreesBaseDir,
+        onCwdChange: (nextCwd) => {
+          this.cwd = nextCwd
+        }
+      })
+    this.turnAttachmentsEnabled =
+      this.depth === 0 && sessionOptions?.enableTurnAttachments !== false
     this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
     this.memoryStore = new PsionicMemoryStore({
       cwd: this.cwd,
@@ -1367,6 +1615,12 @@ export class ChatSession {
         })
       }
     }
+    if (this.pluginLoadResult.lspServers.length > 0) {
+      registerPluginLspBackends(this.lspBridge, this.pluginLoadResult.lspServers, {
+        scrubEnv: this.scrubEnvEnabled,
+        envAllowlist: this.envAllowlist
+      })
+    }
     this.hookRunner = new HookRunner({
       cwd: this.cwd,
       homeDir: this.homeDir,
@@ -1518,6 +1772,15 @@ export class ChatSession {
       }
       if (!tools.some((t) => t.name === TASK_STOP_TOOL_NAME)) {
         extraBuiltins.push(createTaskStopTool(this.taskRuntime))
+      }
+      if (!tools.some((t) => t.name === TASK_OUTPUT_TOOL_NAME)) {
+        extraBuiltins.push(createTaskOutputTool(this.taskRuntime))
+      }
+      if (
+        !tools.some((t) => t.name === ENTER_WORKTREE_TOOL_NAME) &&
+        !tools.some((t) => t.name === EXIT_WORKTREE_TOOL_NAME)
+      ) {
+        extraBuiltins.push(...createWorktreeTools(this.worktreeManager).tools)
       }
       if (
         !tools.some((t) => t.name === CRON_CREATE_TOOL_NAME) &&
@@ -1806,11 +2069,64 @@ export class ChatSession {
     })
   }
 
+  private buildInteractiveAndMcpTools(): ReadonlyArray<WorkspaceTool> {
+    if (this.depth !== 0) return []
+    const dynamicBuiltins: Array<WorkspaceTool> = []
+    const baseAndStaticNames = new Set([
+      ...this.baseTools.map((t) => t.name),
+      ...this.staticExtraBuiltins.map((t) => t.name)
+    ])
+    if (
+      !baseAndStaticNames.has(ENTER_PLAN_MODE_TOOL_NAME) &&
+      !baseAndStaticNames.has(EXIT_PLAN_MODE_TOOL_NAME)
+    ) {
+      dynamicBuiltins.push(
+        ...createPlanTools({
+          planStore: this.planStore,
+          getPermissionMode: () => this.permissionMode,
+          onEnterPlanMode: () => {
+            this.setPermissionMode("plan")
+          },
+          getContextUsedPercent: () => {
+            const win = Math.max(1, this.getEffectiveContextWindowTokens())
+            return Math.min(100, Math.round((this.getEstimatedContextTokens() / win) * 100))
+          },
+          onPlanApprovalRequest: this.planApprovalHandler,
+          onPlanApproved: (decision) => {
+            if (decision.clearContext) {
+              this.clear()
+            }
+            if (decision.nextPermissionMode) {
+              this.setPermissionMode(decision.nextPermissionMode)
+            }
+          }
+        })
+      )
+    }
+    if (!baseAndStaticNames.has(ASK_USER_QUESTION_TOOL_NAME)) {
+      dynamicBuiltins.push(
+        createAskUserQuestionTool({
+          onAskUserQuestion: this.askUserQuestionHandler
+        })
+      )
+    }
+    if (
+      this.mcpManager &&
+      !baseAndStaticNames.has(LIST_MCP_RESOURCES_TOOL_NAME) &&
+      !baseAndStaticNames.has(READ_MCP_RESOURCE_TOOL_NAME)
+    ) {
+      dynamicBuiltins.push(...createMcpResourceTools(this.mcpManager))
+    }
+    return dynamicBuiltins
+  }
+
   private rebuildTools(): void {
     const skillTool = this.buildSessionSkillTool()
+    const interactiveAndMcp = this.buildInteractiveAndMcpTools()
     this.tools = assembleToolPool([
       ...this.baseTools,
       ...this.staticExtraBuiltins,
+      ...interactiveAndMcp,
       ...(skillTool ? [skillTool] : [])
     ])
   }
@@ -3336,6 +3652,7 @@ export class ChatSession {
         })
       }
     }
+    this.rebuildTools()
   }
 
   /**
@@ -3395,7 +3712,8 @@ export class ChatSession {
     })
     const nextRegistry = new CommandRegistry({
       customCommands: nextCommands,
-      skills: nextSkills
+      skills: nextSkills,
+      modalHandlers: this.commandRegistry.getModalHandlersSnapshot()
     })
 
     // Atomic swap across all live session subsystems
@@ -3411,6 +3729,12 @@ export class ChatSession {
     this.hookRunner.setPluginHooks(nextPlugins.hooks)
     if (this.mcpManager) {
       this.mcpManager.setPluginServers(nextPlugins.mcpServers)
+    }
+    if (nextPlugins.lspServers.length > 0) {
+      registerPluginLspBackends(this.lspBridge, nextPlugins.lspServers, {
+        scrubEnv: this.scrubEnvEnabled,
+        envAllowlist: this.envAllowlist
+      })
     }
     this.rebuildTools()
 
@@ -3519,6 +3843,26 @@ export class ChatSession {
       readonly dangerouslyDisableSandbox?: boolean | undefined
     }
   ): PermissionDecision {
+    // Allow writing/editing strictly the active session's Markdown plan file while in read-only plan mode.
+    if (
+      this.permissionMode === "plan" &&
+      this.planStore.isActive() &&
+      (toolName === "write" || toolName === "edit") &&
+      opts.rawArgs
+    ) {
+      const targetPath = extractToolFilePath(opts.rawArgs)
+      if (targetPath) {
+        const resolved = path.isAbsolute(targetPath)
+          ? targetPath
+          : path.resolve(this.cwd, targetPath)
+        if (isPlanFilePath(resolved, this.planStore.getPlanPath())) {
+          return {
+            behavior: "allow",
+            reason: { _tag: "Other", detail: "Active session plan file write permitted in plan mode." }
+          }
+        }
+      }
+    }
     return evaluatePermission({
       toolName,
       isReadOnly: opts.isReadOnly,
@@ -3743,6 +4087,14 @@ export class ChatSession {
     this.activeTurnUsageReader = undefined
     this.lastIncompleteTurnMessages = undefined
     this.lastIncompleteTurnUsage = undefined
+    this.lastAbortedTurnCommit = undefined
+    this.lastMicroCompactResult = undefined
+    this.lastTurnAttachments = undefined
+    this.todoUpdatedSinceLastTurn = false
+    this.microCompactState.reset()
+    this.turnAttachmentTracker.reset()
+    this.cachedFileContents.clear()
+    this.toolCallResultMeta.clear()
     this.invokedSkills.clear()
     this.activatedPathSkills.clear()
     this.workspaceContext.clearSession(this.workspaceSessionId)
@@ -3752,6 +4104,387 @@ export class ChatSession {
     this.turnSnapshots.clear()
     this.lspBridge.clearDiagnosticCache()
     this.refreshMemoryPromptSection()
+  }
+
+  getPlanStore(): PlanStore {
+    return this.planStore
+  }
+
+  setPlanApprovalHandler(handler: PlanApprovalHandler | undefined): void {
+    this.planApprovalHandler = handler
+    this.rebuildTools()
+  }
+
+  setAskUserQuestionHandler(handler: AskUserQuestionHandler | undefined): void {
+    this.askUserQuestionHandler = handler
+    this.rebuildTools()
+  }
+
+  getWorktreeManager(): MainSessionWorktreeManager {
+    return this.worktreeManager
+  }
+
+  getMicroCompactState(): MicroCompactState {
+    return this.microCompactState
+  }
+
+  getLastMicroCompactResult(): MicroCompactResult | undefined {
+    return this.lastMicroCompactResult
+  }
+
+  getTurnAttachmentTracker(): TurnAttachmentTracker {
+    return this.turnAttachmentTracker
+  }
+
+  getLastTurnAttachments(): TurnStartAttachmentResult | undefined {
+    return this.lastTurnAttachments
+  }
+
+  getLastAbortedTurnCommit(): AbortedTurnCommitResult | undefined {
+    return this.lastAbortedTurnCommit
+  }
+
+  commitLastAbortedTurn(): AbortedTurnCommitResult | undefined {
+    const pending = this.lastAbortedTurnCommit
+    if (!pending || pending.committedMessages.length === 0) return undefined
+    if (this.lastIncompleteTurnMessages !== undefined) {
+      this.history.push(...pending.committedMessages)
+      this.turns += 1
+      if (this.lastIncompleteTurnUsage) {
+        this.totalInputTokens += this.lastIncompleteTurnUsage.inputTokens
+        this.totalOutputTokens += this.lastIncompleteTurnUsage.outputTokens
+      }
+      this.lastIncompleteTurnMessages = undefined
+      this.lastIncompleteTurnUsage = undefined
+    }
+    return pending
+  }
+
+  getToolCallResultMeta(toolCallId: string): RichToolCallResultMetadata | undefined {
+    return this.toolCallResultMeta.get(toolCallId)
+  }
+
+  private recordToolCallResultMeta(
+    toolCallId: string,
+    meta: RichToolCallResultMetadata
+  ): void {
+    if (this.toolCallResultMeta.size >= 256) {
+      const oldest = this.toolCallResultMeta.keys().next().value
+      if (oldest !== undefined) this.toolCallResultMeta.delete(oldest)
+    }
+    this.toolCallResultMeta.set(toolCallId, meta)
+  }
+
+  private recordCachedFileContent(filePath: string, content: string): void {
+    if (content.length === 0 || content.length > 256 * 1024) return
+    if (this.cachedFileContents.size >= 16 && !this.cachedFileContents.has(filePath)) {
+      const oldest = this.cachedFileContents.keys().next().value
+      if (oldest !== undefined) this.cachedFileContents.delete(oldest)
+    }
+    this.cachedFileContents.delete(filePath)
+    this.cachedFileContents.set(filePath, content)
+  }
+
+  getSessionName(): string | undefined {
+    return this.sessionTitle
+  }
+
+  setSessionName(name: string | undefined): string | undefined {
+    const cleaned = name?.trim()
+    this.sessionTitle = cleaned && cleaned.length > 0 ? cleaned.slice(0, 120) : undefined
+    return this.sessionTitle
+  }
+
+  getAdditionalDirs(): ReadonlyArray<string> {
+    return [...this.additionalDirs]
+  }
+
+  addDirectory(dirPath: string): {
+    readonly ok: boolean
+    readonly path?: string | undefined
+    readonly alreadyAdded?: boolean | undefined
+    readonly error?: string | undefined
+  } {
+    const trimmed = dirPath.trim()
+    if (trimmed.length === 0) {
+      return { ok: false, error: "Directory path must not be empty." }
+    }
+    const resolved = path.resolve(this.cwd, trimmed)
+    let canonical = resolved
+    try {
+      const stat = fs.statSync(resolved)
+      if (!stat.isDirectory()) {
+        return { ok: false, error: `Not a directory: ${resolved}` }
+      }
+      canonical = fs.realpathSync(resolved)
+    } catch {
+      return { ok: false, error: `Directory does not exist or is unreadable: ${resolved}` }
+    }
+    if (this.additionalDirs.includes(canonical)) {
+      return { ok: true, path: canonical, alreadyAdded: true }
+    }
+    this.additionalDirs.push(canonical)
+    return { ok: true, path: canonical, alreadyAdded: false }
+  }
+
+  getLastAssistantResponse(): string | undefined {
+    for (let i = this.history.length - 1; i >= 0; i -= 1) {
+      const msg = this.history[i]
+      if (msg && msg.role === "assistant" && msg.content.trim().length > 0) {
+        return msg.content
+      }
+    }
+    return undefined
+  }
+
+  getSessionDurationMs(): number {
+    return Math.max(0, Date.now() - this.sessionCreatedAtMs)
+  }
+
+  getEffectiveContextWindowTokens(): number {
+    const configured =
+      this.contextWindowTokensOverride ?? resolveModelContextWindowTokens(this.endpoint)
+    return this.learnedContextWindowTokens !== undefined
+      ? Math.min(configured, this.learnedContextWindowTokens)
+      : configured
+  }
+
+  getContextBreakdown(): ContextBreakdownReport {
+    const visibleTools = this.getVisibleTools()
+    const builtinTools = visibleTools
+      .filter((t) => t.origin !== "mcp")
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+        origin: t.origin
+      }))
+    const mcpTools = [
+      ...visibleTools.filter((t) => t.origin === "mcp"),
+      ...this.dynamicTools.filter((t) => t.origin === "mcp")
+    ].map((t) => ({
+      name: t.name,
+      description: t.description,
+      parameters: t.parameters,
+      origin: t.origin
+    }))
+    const memoryInstructions = [
+      ...this.workspaceInstructions.map((inst) => ({
+        label: inst.relativePath || path.basename(inst.filePath),
+        path: inst.filePath,
+        content: inst.content
+      })),
+      ...(this.memoryPromptSectionSnapshot.trim().length > 0
+        ? [
+            {
+              label: "Verified memory",
+              path: "memory://verified",
+              content: this.memoryPromptSectionSnapshot
+            }
+          ]
+        : [])
+    ]
+    const skills = this.skills.map((s) => ({
+      name: s.name,
+      description: s.description,
+      content: this.invokedSkills.get(s.name)?.content
+    }))
+    return calculateContextBreakdown({
+      contextWindowTokens: this.getEffectiveContextWindowTokens(),
+      model: this.endpoint.model,
+      provider: this.endpoint.provider,
+      systemPrompt: this.getSystemPrompt(),
+      toolDefinitions: builtinTools,
+      mcpTools,
+      memoryInstructions,
+      skills,
+      messages: this.history
+    })
+  }
+
+  formatContextBreakdown(): string {
+    return formatContextBreakdownText(this.getContextBreakdown())
+  }
+
+  getLastDoctorReport(): DoctorReport | undefined {
+    return this.lastDoctorReport
+  }
+
+  async runDoctorDiagnostics(
+    options: RunDoctorChecksOptions = {}
+  ): Promise<{ readonly report: DoctorReport; readonly formatted: string }> {
+    const report = await runDoctorChecks({
+      cwd: this.cwd,
+      homeDir: this.homeDir,
+      trustWorkspace: this.workspaceTrusted,
+      mcpServers: this.mcpManager?.listServers(),
+      ...options
+    })
+    this.lastDoctorReport = report
+    return {
+      report,
+      formatted: formatDoctorReport(report)
+    }
+  }
+
+  getBackgroundRetryOptions(): ProviderRetryOptions {
+    return BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS
+  }
+
+  getRetryOptionsForEndpoint(
+    endpoint: ChatEndpoint = this.endpoint
+  ): ProviderRetryOptions {
+    const useLocalCatalogFailover =
+      !cloudCapabilities.cloudEnabled ||
+      this.mode === "local" ||
+      endpoint.provider === "local" ||
+      endpoint.provider.startsWith("psionic-")
+    const catalogForFailover = useLocalCatalogFailover ? this.catalog : []
+    const base = buildSessionRetryOptions({
+      primaryEndpoint: endpoint,
+      catalog: catalogForFailover,
+      explicitFallbackModel: this.fallbackModel,
+      explicitFallbackEndpoints: this.fallbackEndpoints,
+      ...(this.retryOptionsOverride?.maxRetries !== undefined
+        ? { maxRetries: this.retryOptionsOverride.maxRetries }
+        : {}),
+      ...(this.retryOptionsOverride?.baseDelayMs !== undefined
+        ? { baseDelayMs: this.retryOptionsOverride.baseDelayMs }
+        : {}),
+      ...(this.retryOptionsOverride?.maxDelayMs !== undefined
+        ? { maxDelayMs: this.retryOptionsOverride.maxDelayMs }
+        : {}),
+      ...(this.retryOptionsOverride?.nonStreamingFallbackOnOverload !== undefined
+        ? {
+            nonStreamingFallbackOnOverload:
+              this.retryOptionsOverride.nonStreamingFallbackOnOverload
+          }
+        : {}),
+      onRetry: (info) => {
+        this.retryOptionsOverride?.onRetry?.(info)
+        this.onRetryCallback?.(info)
+      }
+    })
+    // Ensure `resolveLocalPsionicFallbackEndpoints` is also respected when explicit overrides omit it
+    if (
+      useLocalCatalogFailover &&
+      (!base.fallbackEndpoints || base.fallbackEndpoints.length === 0) &&
+      catalogForFailover.length > 0
+    ) {
+      const discovered = resolveLocalPsionicFallbackEndpoints(endpoint, catalogForFailover, {
+        explicitFallbackModel: this.fallbackModel
+      })
+      if (discovered.length > 0) {
+        return { ...base, fallbackEndpoints: discovered }
+      }
+    }
+    return base
+  }
+
+  /**
+   * Execute an ephemeral `/btw` side question against current conversation context
+   * using 0-retry `BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS` and `toolChoice: "none"`,
+   * without mutating `this.history` or session counters.
+   */
+  runEphemeralSideQuery(
+    question: string,
+    options: {
+      readonly signal?: AbortSignal | undefined
+      readonly fetchImpl?: typeof fetch | undefined
+    } = {}
+  ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
+    const trimmed = question.trim()
+    const messages: ReadonlyArray<ChatMessage> = [
+      {
+        role: "system",
+        content: `${this.getSystemPrompt()}\n\nAnswer the user's ephemeral side question concisely from existing context without calling tools.`
+      },
+      ...this.history,
+      { role: "user", content: trimmed }
+    ]
+    return streamChatTurn(this.endpoint, messages, {
+      toolChoice: "none",
+      decoderHarness: this.decoderHarness,
+      reasoningEffort: "low",
+      retry: BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+      signal: options.signal,
+      fetchImpl: options.fetchImpl
+    })
+  }
+
+  registerModalHandler(
+    modalId: CommandModalId | string,
+    handler: CommandModalDispatcher
+  ): () => void {
+    const key = modalId.trim().toLowerCase()
+    this.commandRegistry.registerModalHandler(key, handler)
+    return () => {
+      if (this.commandRegistry.getModalHandlersSnapshot().get(key) === handler) {
+        this.commandRegistry.unregisterModalHandler(key)
+      }
+    }
+  }
+
+  private collectMcpServerAttachments(): ReadonlyArray<AttachmentMcpServerState> {
+    if (!this.mcpManager) return []
+    return this.mcpManager.listServers().map((s) => ({
+      name: s.spec.name,
+      status: s.status,
+      toolNames: s.tools.map((t) => t.name),
+      ...(s.instructions !== undefined ? { instructions: s.instructions } : {}),
+      ...(s.error !== undefined ? { error: s.error } : {})
+    }))
+  }
+
+  private buildPostCompactionMessages(
+    mode: PostCompactionMode,
+    existingMessages: ReadonlyArray<ChatMessage>,
+    overflowAttempt = 1
+  ): ReadonlyArray<ChatMessage> {
+    const recentFiles = collectRecentFilesForRestoration(this.fileStateCache, {
+      cwd: this.cwd
+    })
+    const todos = this.todoStore.list().map((item) => ({
+      id: item.id,
+      content: item.content,
+      status: item.status,
+      priority: item.priority
+    }))
+    const planState = this.planStore.getState()
+    const plan =
+      planState.active && planState.content.trim().length > 0
+        ? {
+            path: planState.planPath,
+            content: planState.content,
+            active: planState.active,
+            status: planState.status
+          }
+        : undefined
+    const invokedSkillsBlock =
+      this.invokedSkills.size > 0
+        ? formatInvokedSkillsBlock([...this.invokedSkills.values()])
+        : undefined
+    const mcpInstructions: Array<PostCompactionMcpInstruction> = []
+    if (this.mcpManager) {
+      for (const srv of this.mcpManager.listServers()) {
+        if (srv.status === "connected" && srv.instructions && srv.instructions.trim().length > 0) {
+          mcpInstructions.push({
+            serverName: srv.spec.name,
+            instructions: srv.instructions
+          })
+        }
+      }
+    }
+    return buildPostCompactionRestorationMessages({
+      mode,
+      overflowAttempt,
+      existingMessages,
+      recentFiles,
+      todos,
+      ...(plan !== undefined ? { plan } : {}),
+      ...(invokedSkillsBlock && invokedSkillsBlock.length > 0 ? { invokedSkillsBlock } : {}),
+      ...(mcpInstructions.length > 0 ? { mcpInstructions } : {})
+    })
   }
 
   getCwd(): string {
@@ -3833,6 +4566,7 @@ export class ChatSession {
     if (nextTranscript) {
       this.transcript = nextTranscript
       this.turnSnapshots.rebindSession(nextTranscript.sessionId)
+      this.planStore.rebindSession(nextTranscript.sessionId)
       this.goalStore.rebindSession(nextTranscript.sessionId, true)
       if (this.goalStore.getGoal()?.status === "active") {
         this.persistentMode = true
@@ -3899,28 +4633,24 @@ export class ChatSession {
     nextTranscript.flushSync()
   }
 
-  applyCompaction(result: CompactionResult): void {
-    const nextHistory: Array<ChatMessage> = [...result.compactedMessages]
-    if (this.invokedSkills.size > 0) {
-      const hasInvokedSkillsMsg = nextHistory.some((m) => m.content.includes("<invoked_skills>"))
-      if (!hasInvokedSkillsMsg) {
-        const block = formatInvokedSkillsBlock([...this.invokedSkills.values()])
-        if (block.length > 0) {
-          nextHistory.push({
-            role: "user",
-            content: block
-          })
-        }
-      }
-    }
+  applyCompaction(
+    result: CompactionResult,
+    options: { readonly trigger?: CompactionTrigger | undefined } = {}
+  ): void {
+    const trigger: CompactionTrigger = options.trigger ?? "manual"
+    const restored = this.buildPostCompactionMessages(trigger, result.compactedMessages)
+    const nextHistory: Array<ChatMessage> = [...result.compactedMessages, ...restored]
     this.history = nextHistory
+    this.microCompactState.clear()
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.transcript?.recordCompaction?.({
       beforeMessages: result.beforeMessages,
       afterMessages: nextHistory.length,
       beforeTokens: result.beforeTokens,
-      afterTokens: result.afterTokens,
-      summary: result.summary
+      afterTokens: estimateHistoryTokens(nextHistory),
+      summary: result.summary,
+      trigger,
+      afterTurn: this.turns
     })
   }
 
@@ -4123,6 +4853,35 @@ export class ChatSession {
         const status = this.stopRemoteControl()
         return `Remote control bridge stopped for session ${status.sessionId}.\n${this.formatRemoteControlStatus()}`
       },
+      getHomeDir: () => this.homeDir,
+      getPlanStore: () => this.planStore,
+      enterPlanMode: (opts) => {
+        const entered = this.planStore.enterPlanMode({
+          ...(opts?.title !== undefined ? { title: opts.title } : {}),
+          previousPermissionMode: this.permissionMode
+        })
+        this.setPermissionMode("plan")
+        return entered
+      },
+      exitPlanMode: () => {
+        const exited = this.planStore.exitPlanMode()
+        if (exited.previousPermissionMode && exited.previousPermissionMode !== "plan") {
+          this.setPermissionMode(exited.previousPermissionMode)
+        }
+        return exited
+      },
+      getContextBreakdown: () => this.getContextBreakdown(),
+      getLastDoctorReport: () => this.lastDoctorReport,
+      runDoctorDiagnostics: (opts) => this.runDoctorDiagnostics(opts),
+      getCachedInputTokens: () => this.totalCachedInputTokens,
+      getSessionDurationMs: () => this.getSessionDurationMs(),
+      getFileStateCache: () => this.fileStateCache,
+      getSessionName: () => this.sessionTitle,
+      setSessionName: (name) => this.setSessionName(name),
+      getAdditionalDirs: () => this.getAdditionalDirs(),
+      addDirectory: (dirPath) => this.addDirectory(dirPath),
+      getLastAssistantResponse: () => this.getLastAssistantResponse(),
+      getPluginLoadResult: () => this.pluginLoadResult,
       clear: () => this.clear(),
       disposeLsp: () => this.disposeLsp()
     }
@@ -4211,9 +4970,10 @@ export class ChatSession {
     options: {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
-      readonly onApprovalRequest?: ToolApprovalHandler | undefined
+      readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
       readonly images?: ReadonlyArray<import("./provider.ts").ChatImageAttachment> | undefined
       readonly turnBudgetMs?: number | undefined
+      readonly commitPartialOnAbort?: boolean | undefined
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     if (this.enterprisePolicy) {
@@ -4329,9 +5089,10 @@ export class ChatSession {
     options: {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
-      readonly onApprovalRequest?: ToolApprovalHandler | undefined
+      readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
       readonly images?: ReadonlyArray<import("./provider.ts").ChatImageAttachment> | undefined
       readonly turnBudgetMs?: number | undefined
+      readonly commitPartialOnAbort?: boolean | undefined
     }
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]> = [...baseWireTools]
@@ -4366,21 +5127,65 @@ export class ChatSession {
         : undefined
     const preTurnNotifications = this.taskRuntime.drainPendingNotifications(this.agentId)
     const preTurnNotificationBlock = formatTaskNotificationsBlock(preTurnNotifications)
+    let turnAttachmentBlock = ""
+    if (this.turnAttachmentsEnabled) {
+      const attachmentRes = this.turnAttachmentTracker.collect({
+        cwd: this.cwd,
+        fileStateCache: this.fileStateCache,
+        previousFileContents: this.cachedFileContents,
+        todos: this.todoStore.list().map((t) => ({
+          id: t.id,
+          content: t.content,
+          status: t.status,
+          priority: t.priority
+        })),
+        todoUpdatedThisTurn: this.todoUpdatedSinceLastTurn,
+        planMode: this.planStore.toAttachmentPlanModeState(),
+        mcpServers: this.collectMcpServerAttachments()
+      })
+      this.todoUpdatedSinceLastTurn = false
+      this.lastTurnAttachments = attachmentRes
+      turnAttachmentBlock = attachmentRes.formattedBlock
+    }
+    const preTurnBlocks = [preTurnNotificationBlock, turnAttachmentBlock].filter(
+      (b) => b.length > 0
+    )
     const initialUserPromptForModel =
-      preTurnNotificationBlock.length > 0
-        ? `${preTurnNotificationBlock}\n\n${expanded.promptForModel}`
+      preTurnBlocks.length > 0
+        ? `${preTurnBlocks.join("\n\n")}\n\n${expanded.promptForModel}`
         : expanded.promptForModel
 
     const initialUserMsg: ChatMessage =
       options.images && options.images.length > 0
         ? { role: "user", content: initialUserPromptForModel, images: [...options.images] }
         : { role: "user", content: initialUserPromptForModel }
+    let historyForTurn: ReadonlyArray<ChatMessage> = this.history
+    if (this.microCompactEnabled && this.history.length > 0) {
+      const mcDecision = decideMicroCompactMode({
+        currentTokens: estimateHistoryTokens(this.history),
+        contextWindowTokens: this.getEffectiveContextWindowTokens(),
+        lastTurnCompletedAtMs: this.microCompactState.lastTurnCompletedAtMs
+      })
+      const mcResult = this.microCompactState.apply(this.history, {
+        mode: mcDecision.mode
+      })
+      this.lastMicroCompactResult = mcResult
+      if (mcResult.changed) {
+        historyForTurn = mcResult.messages
+        if (mcResult.mutatedPrefix) {
+          this.history = [...mcResult.messages]
+        }
+      }
+    }
     const turnMessages: Array<ChatMessage> = [
       { role: "system", content: this.getSystemPrompt() },
-      ...this.history,
+      ...historyForTurn,
       initialUserMsg
     ]
     const newHistoryEntries: Array<ChatMessage> = [initialUserMsg]
+    let inFlightPartialText = ""
+    let inFlightPartialReasoning = ""
+    let inFlightPartialToolCalls: Array<ChatToolCall> = []
     const executedCalls = new Set<string>()
     const repeatedToolCalls = new Map<
       string,
@@ -4554,9 +5359,23 @@ export class ChatSession {
           const nextSystemMsg: ChatMessage = recovered.trimmedSystem
             ? { role: "system", content: recovered.systemContent }
             : systemMsg
+          const restoredReactive = sessionSelf.buildPostCompactionMessages(
+            "reactive",
+            recovered.compactedMessages,
+            overflowAttempt
+          )
+          const reactiveWithRestoration: ReadonlyArray<ChatMessage> =
+            restoredReactive.length > 0 &&
+            (estimateHistoryTokens([...recovered.compactedMessages, ...restoredReactive]) <
+              recovered.beforeTokens ||
+              recovered.trimmedSystem)
+              ? [...recovered.compactedMessages, ...restoredReactive]
+              : recovered.compactedMessages
+          const reactiveAfterTokens = estimateHistoryTokens(reactiveWithRestoration)
           turnMessages.length = 0
-          turnMessages.push(nextSystemMsg, ...recovered.compactedMessages)
-          sessionSelf.history = [...recovered.compactedMessages]
+          turnMessages.push(nextSystemMsg, ...reactiveWithRestoration)
+          sessionSelf.history = [...reactiveWithRestoration]
+          sessionSelf.microCompactState.clear()
           newHistoryEntries.length = 0
           lastReportedPromptTokens = undefined
           charsAtLastUsageReport = 0
@@ -4568,14 +5387,16 @@ export class ChatSession {
           sessionSelf.speculativeCompaction.clearSession(sessionSelf.workspaceSessionId)
           sessionSelf.transcript?.recordCompaction?.({
             beforeMessages: nonSystem.length,
-            afterMessages: recovered.compactedMessages.length,
+            afterMessages: reactiveWithRestoration.length,
             beforeTokens: recovered.beforeTokens,
-            afterTokens: recovered.afterTokens,
-            summary: recovered.summary
+            afterTokens: reactiveAfterTokens,
+            summary: recovered.summary,
+            trigger: "reactive",
+            afterTurn: sessionSelf.turns
           })
           const notice = ChatTurnEvent.cases.SystemOneNotice.make({
             component: "reactive_compact",
-            summary: `Recovered context overflow: ${nonSystem.length} → ${recovered.compactedMessages.length} msgs (~${recovered.beforeTokens} → ~${recovered.afterTokens} tok${recovered.trimmedSystem ? ", trimmed workspace instructions" : ""})`,
+            summary: `Recovered context overflow: ${nonSystem.length} → ${reactiveWithRestoration.length} msgs (~${recovered.beforeTokens} → ~${reactiveAfterTokens} tok${recovered.trimmedSystem ? ", trimmed workspace instructions" : ""})`,
             latencyMs: 0,
             fallback: false
           })
@@ -4585,9 +5406,9 @@ export class ChatSession {
               event: "PostCompact",
               kind,
               beforeMessages: nonSystem.length,
-              afterMessages: recovered.compactedMessages.length,
+              afterMessages: reactiveWithRestoration.length,
               beforeTokens: recovered.beforeTokens,
-              afterTokens: recovered.afterTokens,
+              afterTokens: reactiveAfterTokens,
               summary: recovered.summary
             },
             { endpoint: activeTurnEndpoint, fetchImpl: options.fetchImpl, signal: options.signal }
@@ -4658,9 +5479,30 @@ export class ChatSession {
           return { compacted: false }
         }
 
+        const restoredAuto = sessionSelf.buildPostCompactionMessages("auto", nextMessages)
+        if (restoredAuto.length > 0) {
+          const withRestored = [...nextMessages, ...restoredAuto]
+          const withRestoredTokens = estimateHistoryTokens(withRestored)
+          if (withRestoredTokens < beforeTokens) {
+            nextMessages = withRestored
+            afterTokens = withRestoredTokens
+          } else {
+            // Still preserve lightweight non-file restoration (todos, plan, skills, MCP instructions)
+            const lightRestored = sessionSelf.buildPostCompactionMessages("reactive", nextMessages, 2)
+            if (
+              lightRestored.length > 0 &&
+              estimateHistoryTokens([...nextMessages, ...lightRestored]) < beforeTokens
+            ) {
+              nextMessages = [...nextMessages, ...lightRestored]
+              afterTokens = estimateHistoryTokens(nextMessages)
+            }
+          }
+        }
+
         turnMessages.length = 0
         turnMessages.push(systemMsg, ...nextMessages)
         sessionSelf.history = [...nextMessages]
+        sessionSelf.microCompactState.clear()
         newHistoryEntries.length = 0
         lastReportedPromptTokens = undefined
         charsAtLastUsageReport = 0
@@ -4680,7 +5522,9 @@ export class ChatSession {
           afterMessages: nextMessages.length,
           beforeTokens,
           afterTokens,
-          summary: summaryText
+          summary: summaryText,
+          trigger: "auto",
+          afterTurn: sessionSelf.turns
         })
 
         const notice = ChatTurnEvent.cases.SystemOneNotice.make({
@@ -4763,7 +5607,9 @@ export class ChatSession {
           afterMessages: candidate.compactedMessages.length,
           beforeTokens: candidate.beforeTokens,
           afterTokens: candidate.afterTokens,
-          summary: noticeSummary
+          summary: noticeSummary,
+          trigger: "auto",
+          afterTurn: sessionSelf.turns
         })
 
         const notice = ChatTurnEvent.cases.SystemOneNotice.make({
@@ -4899,7 +5745,9 @@ export class ChatSession {
             afterMessages: specOutcome.afterMessages,
             beforeTokens: specOutcome.beforeTokens,
             afterTokens: specOutcome.afterTokens,
-            summary: specOutcome.summary
+            summary: specOutcome.summary,
+            trigger: "auto",
+            afterTurn: this.turns
           })
           speculativeCutoverNotice = ChatTurnEvent.cases.SystemOneNotice.make({
             component: "auto_compact",
@@ -5028,6 +5876,7 @@ export class ChatSession {
         readonly rawOutput?: string | undefined
         readonly grepZeroMatchQuery?: string | undefined
         readonly images?: ReadonlyArray<WorkspaceToolImageAttachment> | undefined
+        readonly diff?: PersistedToolDiffMetadata | undefined
       }
 
       let roundDecisionEndpoint: DecisionEndpoint | undefined
@@ -5145,6 +5994,7 @@ export class ChatSession {
             readonly effectiveSummary: string
             readonly parsedInput: Record<string, unknown>
             readonly additionalContext?: string | undefined
+            readonly approvalFeedback?: string | undefined
           }
         | {
             readonly allowed: false
@@ -5373,6 +6223,7 @@ export class ChatSession {
             }
           }
 
+          let approvalFeedbackForModel: string | undefined
           if (arbitrated.behavior === "ask") {
             const approvalReason = arbitrated.detail
             const permReqHook = yield* sessionSelf.dispatchHook(
@@ -5458,7 +6309,7 @@ export class ChatSession {
                 parsedInput: currentInput
               }
             }
-            const decision = yield* Effect.promise(() =>
+            const rawDecision = yield* Effect.promise(() =>
               approvalRequest({
                 toolName: target.effectiveName,
                 summary: currentSummary,
@@ -5466,22 +6317,87 @@ export class ChatSession {
                 reason: approvalReason
               })
             )
+            const decision = normalizeToolApprovalDecision(rawDecision)
+            approvalFeedbackForModel = formatApprovalFeedbackForModel(
+              decision,
+              target.effectiveName
+            )
+
+            if (decision.switchToMode) {
+              sessionSelf.setPermissionMode(decision.switchToMode)
+            }
+
+            // Apply structured permission updates (session or persisted settings scopes)
+            let appliedExplicitAllowRule = false
+            for (const update of decision.permissionUpdates ?? []) {
+              if (update.action === "setMode" && update.mode) {
+                sessionSelf.setPermissionMode(update.mode)
+              } else if (update.action === "addRule" && update.rule) {
+                sessionSelf.addPermissionRule(update.rule)
+                if (update.rule.behavior === "allow") {
+                  appliedExplicitAllowRule = true
+                }
+                if (update.scope && update.scope !== "session") {
+                  try {
+                    persistPermissionRuleToSettings({
+                      cwd: sessionSelf.cwd,
+                      homeDir: sessionSelf.homeDir,
+                      scope: update.scope,
+                      rule: update.rule
+                    })
+                  } catch {
+                    // Never fail approval if settings persistence encounters an I/O error
+                  }
+                }
+              } else if (update.action === "removeRule" && update.rule) {
+                const targetRule = update.rule
+                const matchesTarget = (r: PermissionRule): boolean =>
+                  r.toolName === targetRule.toolName &&
+                  r.behavior === targetRule.behavior &&
+                  r.pattern === targetRule.pattern
+                sessionSelf.configuredPermissionRules =
+                  sessionSelf.configuredPermissionRules.filter((r) => !matchesTarget(r))
+                for (let idx = sessionSelf.sessionAllowRules.length - 1; idx >= 0; idx -= 1) {
+                  if (matchesTarget(sessionSelf.sessionAllowRules[idx]!)) {
+                    sessionSelf.sessionAllowRules.splice(idx, 1)
+                  }
+                }
+              }
+            }
+
+            if (decision.kind !== "deny" && decision.updatedInput !== undefined) {
+              const amendedInput = { ...decision.updatedInput }
+              const reval = validateToolInputStrict(
+                target.effectiveTool,
+                amendedInput,
+                callToolContext
+              )
+              if (reval.ok) {
+                currentInput = amendedInput
+                currentRawArgs = JSON.stringify(amendedInput)
+                currentSummary = target.effectiveTool.summarizeArgs(currentRawArgs)
+              }
+            }
+
             const isExplicitAskRule =
               permDecision.reason._tag === "Rule" &&
               permDecision.reason.rule.behavior === "ask"
             if (
-              decision === "allow-session" &&
+              decision.kind === "allow-session" &&
+              !appliedExplicitAllowRule &&
               worktreeCheck.safe &&
               !sandboxBypassRequested &&
               !isExplicitAskRule
             ) {
               sessionSelf.addSessionAllowRule(target.effectiveName)
-            } else if (decision === "deny") {
-              const denyContent = `User denied execution of '${target.effectiveName}(${currentSummary})'. Do not retry this call unless asked.`
+            } else if (decision.kind === "deny") {
+              const denyContent = approvalFeedbackForModel
+                ? `User denied execution of '${target.effectiveName}(${currentSummary})'.\n${approvalFeedbackForModel}\nAdjust your approach according to the user's feedback.`
+                : `User denied execution of '${target.effectiveName}(${currentSummary})'. Do not retry this call unless asked.`
               yield* emitPermissionDenied(denyContent)
               return {
                 allowed: false as const,
-                preview: "denied by user",
+                preview: approvalFeedbackForModel ? "denied with feedback" : "denied by user",
                 content: denyContent,
                 effectiveRawArgs: currentRawArgs,
                 parsedInput: currentInput
@@ -5496,6 +6412,9 @@ export class ChatSession {
             parsedInput: currentInput,
             ...(preHookRes.composed.additionalContext !== undefined
               ? { additionalContext: preHookRes.composed.additionalContext }
+              : {}),
+            ...(approvalFeedbackForModel !== undefined
+              ? { approvalFeedback: approvalFeedbackForModel }
               : {})
           }
         })
@@ -5931,75 +6850,168 @@ export class ChatSession {
             }
           }
 
-          const output = isSubagentTool(tool)
-            ? yield* tool.executeWithHooks(executedCallArgs, callToolContext, {
-                signal: toolSignal,
-                fetchImpl: options.fetchImpl,
-                onApprovalRequest: options.onApprovalRequest,
-                parentForkSnapshot: roundForkSnapshot,
-                onProgress: (detail) => {
-                  emitProgress(detail)
+          const legacyApprovalHandler: ToolApprovalHandler | undefined = options.onApprovalRequest
+            ? async (req) => toLegacyToolApprovalDecision(await options.onApprovalRequest!(req))
+            : undefined
+
+          // Live streaming Bash output chunks (`ToolCallProgress`) via watchdog output-file tailing
+          let bashProgressChunksEmitted = 0
+          let bashTailTimer: ReturnType<typeof setInterval> | undefined
+          let bashTailFilePath: string | undefined
+          let bashTailOffset = 0
+          const flushBashOutputTail = (): void => {
+            if (!bashTailFilePath) return
+            try {
+              const stat = fs.statSync(bashTailFilePath)
+              if (stat.size <= bashTailOffset) return
+              const toRead = Math.min(8_192, stat.size - bashTailOffset)
+              const fd = fs.openSync(bashTailFilePath, "r")
+              try {
+                const buf = Buffer.allocUnsafe(toRead)
+                const bytesRead = fs.readSync(fd, buf, 0, toRead, bashTailOffset)
+                if (bytesRead > 0) {
+                  bashTailOffset += bytesRead
+                  const chunkText = buf.subarray(0, bytesRead).toString("utf8")
+                  if (chunkText.length > 0) {
+                    bashProgressChunksEmitted += 1
+                    emitProgress(chunkText)
+                  }
                 }
-              })
-            : isSkillTool(tool)
-              ? yield* tool.executeWithHooks(executedCallArgs, callToolContext, {
+              } finally {
+                fs.closeSync(fd)
+              }
+            } catch {
+              // File may not exist yet or was cleaned up after command exit
+            }
+          }
+          let executionToolContext: ToolExecutionContext = callToolContext
+          if (call.name === "bash" && callToolContext.sandbox?.watchdog) {
+            const realWatchdog = callToolContext.sandbox.watchdog
+            const streamingWatchdog = new Proxy(realWatchdog, {
+              get(target, prop, receiver) {
+                if (prop === "registerOutputFile") {
+                  return (
+                    filePath: string,
+                    pid: number | null,
+                    onCap?: Parameters<typeof realWatchdog.registerOutputFile>[2]
+                  ) => {
+                    bashTailFilePath = filePath
+                    bashTailOffset = 0
+                    if (!bashTailTimer) {
+                      bashTailTimer = setInterval(flushBashOutputTail, 75)
+                      bashTailTimer.unref?.()
+                    }
+                    return target.registerOutputFile(filePath, pid, onCap)
+                  }
+                }
+                const val = Reflect.get(target, prop, receiver)
+                return typeof val === "function" ? val.bind(target) : val
+              }
+            })
+            executionToolContext = {
+              ...callToolContext,
+              sandbox: {
+                ...callToolContext.sandbox,
+                watchdog: streamingWatchdog
+              }
+            }
+          }
+
+          let output: import("../tools/workspaceTools.ts").WorkspaceToolOutput
+          try {
+            output = isSubagentTool(tool)
+              ? yield* tool.executeWithHooks(executedCallArgs, executionToolContext, {
                   signal: toolSignal,
                   fetchImpl: options.fetchImpl,
-                  onApprovalRequest: options.onApprovalRequest,
+                  onApprovalRequest: legacyApprovalHandler,
+                  parentForkSnapshot: roundForkSnapshot,
                   onProgress: (detail) => {
                     emitProgress(detail)
                   }
                 })
-              : isSendMessageTool(tool)
-                ? yield* tool.executeWithHooks(executedCallArgs, callToolContext, {
+              : isSkillTool(tool)
+                ? yield* tool.executeWithHooks(executedCallArgs, executionToolContext, {
                     signal: toolSignal,
                     fetchImpl: options.fetchImpl,
-                    onApprovalRequest: options.onApprovalRequest,
+                    onApprovalRequest: legacyApprovalHandler,
                     onProgress: (detail) => {
                       emitProgress(detail)
                     }
                   })
-                : isWorkflowTool(permTarget.effectiveTool)
-                  ? yield* permTarget.effectiveTool.executeWithHooks(
-                      executedEffectiveRawArgs,
-                      callToolContext,
-                      {
-                        signal: toolSignal,
-                        fetchImpl: options.fetchImpl,
-                        onApprovalRequest: options.onApprovalRequest,
-                        parentForkSnapshot: roundForkSnapshot,
-                        onProgress: (detail) => {
-                          emitProgress(detail)
-                        }
+                : isSendMessageTool(tool)
+                  ? yield* tool.executeWithHooks(executedCallArgs, executionToolContext, {
+                      signal: toolSignal,
+                      fetchImpl: options.fetchImpl,
+                      onApprovalRequest: legacyApprovalHandler,
+                      onProgress: (detail) => {
+                        emitProgress(detail)
                       }
-                    )
-                : isExecuteBatchTool(permTarget.effectiveTool)
-                  ? yield* permTarget.effectiveTool.executeWithGate(
-                      executedEffectiveRawArgs,
-                      callToolContext,
-                      ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
-                        Effect.gen(function* () {
-                          const innerSummary = innerTool.summarizeArgs(innerRawArgs)
-                          const innerAuth = yield* authorizeToolTarget(
-                            {
-                              effectiveTool: innerTool,
-                              effectiveName: innerTool.name,
-                              effectiveSummary: innerSummary,
-                              effectiveRawArgs: innerRawArgs
-                            },
-                            innerCtx
-                          )
-                          if (!innerAuth.allowed) {
-                            return {
-                              ok: false,
-                              preview: innerAuth.preview,
-                              content: innerAuth.content
-                            }
+                    })
+                  : isWorkflowTool(permTarget.effectiveTool)
+                    ? yield* permTarget.effectiveTool.executeWithHooks(
+                        executedEffectiveRawArgs,
+                        executionToolContext,
+                        {
+                          signal: toolSignal,
+                          fetchImpl: options.fetchImpl,
+                          onApprovalRequest: legacyApprovalHandler,
+                          parentForkSnapshot: roundForkSnapshot,
+                          onProgress: (detail) => {
+                            emitProgress(detail)
                           }
-                          return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
-                        })
-                    )
-                  : yield* tool.executeRaw(executedCallArgs, callToolContext)
+                        }
+                      )
+                  : isExecuteBatchTool(permTarget.effectiveTool)
+                    ? yield* permTarget.effectiveTool.executeWithGate(
+                        executedEffectiveRawArgs,
+                        executionToolContext,
+                        ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
+                          Effect.gen(function* () {
+                            const innerSummary = innerTool.summarizeArgs(innerRawArgs)
+                            const innerAuth = yield* authorizeToolTarget(
+                              {
+                                effectiveTool: innerTool,
+                                effectiveName: innerTool.name,
+                                effectiveSummary: innerSummary,
+                                effectiveRawArgs: innerRawArgs
+                              },
+                              innerCtx
+                            )
+                            if (!innerAuth.allowed) {
+                              return {
+                                ok: false,
+                                preview: innerAuth.preview,
+                                content: innerAuth.content
+                              }
+                            }
+                            return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
+                          })
+                      )
+                    : yield* tool.executeRaw(executedCallArgs, executionToolContext)
+          } finally {
+            if (bashTailTimer) {
+              clearInterval(bashTailTimer)
+              bashTailTimer = undefined
+            }
+            flushBashOutputTail()
+          }
+
+          if (call.name === "bash" && bashProgressChunksEmitted === 0) {
+            const bashPreviewMeta = parseBashToolResultMetadata(
+              output.content,
+              output.preview,
+              output.ok,
+              output.rawOutput
+            )
+            if (bashPreviewMeta.fullOutput && bashPreviewMeta.fullOutput.trim().length > 0) {
+              emitProgress(bashPreviewMeta.fullOutput.slice(-4_096))
+            }
+          }
+
+          if (call.name === "todowrite" && output.ok) {
+            sessionSelf.todoUpdatedSinceLastTurn = true
+            sessionSelf.turnAttachmentTracker.recordTodoUpdated()
+          }
 
           if (pendingTurnSnapshot && output.ok && output.mutated) {
             sessionSelf.turnSnapshots.commitPreEditSnapshot(turnNumber, pendingTurnSnapshot)
@@ -6040,6 +7052,23 @@ export class ChatSession {
           ) {
             const touchedFilePath = extractToolFilePath(executedCallArgs)
             if (touchedFilePath) {
+              try {
+                const resolvedTouched = resolveToolPath(
+                  callToolContext.cwd,
+                  touchedFilePath,
+                  process.env["OA_AGENT_CONFINE_CWD"] === "1"
+                )
+                const rawDisk = fs.readFileSync(resolvedTouched)
+                if (
+                  rawDisk.byteLength > 0 &&
+                  rawDisk.byteLength <= 256 * 1024 &&
+                  !rawDisk.subarray(0, Math.min(rawDisk.byteLength, 8_192)).includes(0)
+                ) {
+                  sessionSelf.recordCachedFileContent(resolvedTouched, rawDisk.toString("utf8"))
+                }
+              } catch {
+                // Non-fatal: ignore unreadable or virtual paths
+              }
               const newlyActivated = sessionSelf.activateMatchingPathSkills(
                 touchedFilePath,
                 callToolContext.cwd
@@ -6145,22 +7174,55 @@ export class ChatSession {
                 signal: options.signal
               }
             )
+            if (authResult.approvalFeedback) {
+              content = `${content}\n\n${authResult.approvalFeedback}`
+              effectiveRawOutput = undefined
+            }
             if (postFailRes.composed.additionalContext) {
               content = `${content}\n\n${postFailRes.composed.additionalContext}`
               effectiveRawOutput = undefined
             }
           }
+          if (output.ok && authResult.approvalFeedback) {
+            content = `${content}\n\n${authResult.approvalFeedback}`
+            effectiveRawOutput = undefined
+          }
 
-          const event = ChatTurnEvent.cases.ToolCallResult.make({
-            id: callId,
-            turnId,
-            name: call.name,
-            summary: executedSummary,
-            preview: output.preview,
-            ok: output.ok,
-            durationMs,
-            mutated: output.mutated === true
-          })
+          const persistedDiff =
+            output.ok && (call.name === "edit" || call.name === "write")
+              ? extractPersistedToolDiffMetadata(call.name, executedCallArgs)
+              : undefined
+          const richMeta: RichToolCallResultMetadata =
+            call.name === "bash"
+              ? {
+                  ...parseBashToolResultMetadata(
+                    output.content,
+                    output.preview,
+                    output.ok,
+                    output.rawOutput
+                  )
+                }
+              : {
+                  ...((output.rawOutput ?? output.content).length > 0
+                    ? { fullOutput: output.rawOutput ?? output.content }
+                    : {}),
+                  ...(persistedDiff !== undefined ? { diff: persistedDiff } : {})
+                }
+          sessionSelf.recordToolCallResultMeta(callId, richMeta)
+
+          const event = attachRichToolResultMetadata(
+            ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary: executedSummary,
+              preview: output.preview,
+              ok: output.ok,
+              durationMs,
+              mutated: output.mutated === true
+            }),
+            richMeta
+          )
 
           return {
             events: [event],
@@ -6175,7 +7237,8 @@ export class ChatSession {
               content,
               ...(effectiveRawOutput !== undefined ? { rawOutput: effectiveRawOutput } : {}),
               ...(grepZeroMatchQuery !== undefined ? { grepZeroMatchQuery } : {}),
-              ...(output.images && output.images.length > 0 ? { images: output.images } : {})
+              ...(output.images && output.images.length > 0 ? { images: output.images } : {}),
+              ...(persistedDiff !== undefined ? { diff: persistedDiff } : {})
             }
           }
         })
@@ -6255,6 +7318,9 @@ export class ChatSession {
               ["bash", "read", "edit", "write", "glob", "grep"].includes(t.name)
             )
           : wireTools
+      inFlightPartialText = ""
+      inFlightPartialReasoning = ""
+      inFlightPartialToolCalls = []
       const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
         tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
         toolChoice,
@@ -6262,10 +7328,16 @@ export class ChatSession {
         reasoningEffort: effectiveEffort,
         workspaceSnippets,
         sessionId: this.transcript?.sessionId ?? this.workspaceSessionId,
+        retry: this.getRetryOptionsForEndpoint(activeTurnEndpoint),
         signal: options.signal,
         fetchImpl: options.fetchImpl
       }).pipe(
         Stream.flatMap((event): Stream.Stream<ChatTurnEvent> => {
+          if (ChatTurnEvent.guards.Delta(event)) {
+            inFlightPartialText += event.text
+          } else if (ChatTurnEvent.guards.ReasoningDelta(event)) {
+            inFlightPartialReasoning += event.text
+          }
           if (ChatTurnEvent.guards.Done(event)) {
             consecutiveRoundOverflowAttempts = 0
             roundDone = {
@@ -6282,6 +7354,7 @@ export class ChatSession {
             return Stream.empty
           }
           if (ChatTurnEvent.guards.ToolCallReady(event)) {
+            inFlightPartialToolCalls.push(event.call)
             if (canExecuteToolsThisRound) {
               const meta = classifyToolCallForExecutor(event.call, roundExecutor.size())
               roundExecutor.addTool(event.call, meta)
@@ -6675,7 +7748,11 @@ export class ChatSession {
                 : {})
             }
             newHistoryEntries.push(assistantEntry)
+            inFlightPartialText = ""
+            inFlightPartialReasoning = ""
+            inFlightPartialToolCalls = []
             this.history.push(...newHistoryEntries)
+            this.microCompactState.markTurnCompleted(Date.now())
             if (this.activeTurnMessages === turnMessages) {
               this.activeTurnMessages = undefined
               this.activeTurnUsageReader = undefined
@@ -6942,6 +8019,9 @@ export class ChatSession {
         }
         turnMessages.push(assistantWithCalls)
         newHistoryEntries.push(assistantWithCalls)
+        inFlightPartialText = ""
+        inFlightPartialReasoning = ""
+        inFlightPartialToolCalls = []
 
         let nextSynthesisMode: "normal" | "notice" =
           round + 1 >= effectiveMaxRounds ? "notice" : "normal"
@@ -7211,7 +8291,8 @@ export class ChatSession {
                       : {}),
                     ...(r.call.thoughtSignatureModelId
                       ? { callThoughtSignatureModelId: r.call.thoughtSignatureModelId }
-                      : {})
+                      : {}),
+                    ...(r.diff !== undefined ? { diff: r.diff } : {})
                   })
                   const toolMsgImages =
                     r.images && r.images.length > 0
@@ -8059,17 +9140,47 @@ export class ChatSession {
       Stream.ensuring(
         Effect.sync(() => {
           if (this.activeTurnMessages === turnMessages) {
-            // Turn ended via abort or provider error before normal commit: preserve
-            // the accumulated non-system messages and token usage so post-abort
-            // `/export` captures every completed round instead of dropping them.
-            const partial = turnMessages.filter((m) => m.role !== "system")
-            if (partial.length > 0) {
-              this.lastIncompleteTurnMessages = partial
-            }
-            if (totalInput > 0 || totalOutput > 0) {
-              this.lastIncompleteTurnUsage = {
-                inputTokens: totalInput,
-                outputTokens: totalOutput
+            // Turn ended via abort or provider error before normal commit: build a
+            // structurally valid partial commit (preserving completed rounds, streamed
+            // partial text, and synthetic `[Request interrupted by user for tool use]`
+            // tool_result blocks for every dangling tool_use).
+            const abortedCommit = buildAbortedTurnHistoryCommit({
+              turnEntries: newHistoryEntries,
+              ...(inFlightPartialText.length > 0
+                ? { partialAssistantText: inFlightPartialText }
+                : {}),
+              ...(inFlightPartialReasoning.length > 0
+                ? { partialAssistantReasoning: inFlightPartialReasoning }
+                : {}),
+              ...(inFlightPartialToolCalls.length > 0
+                ? { partialToolCalls: inFlightPartialToolCalls }
+                : {})
+            })
+            this.lastAbortedTurnCommit = abortedCommit
+            const shouldCommitDirectly =
+              this.commitAbortedTurns || options.commitPartialOnAbort === true
+            if (shouldCommitDirectly && abortedCommit.committedMessages.length > 0) {
+              this.history.push(...abortedCommit.committedMessages)
+              this.turns += 1
+              if (totalInput > 0 || totalOutput > 0) {
+                this.totalInputTokens += totalInput
+                this.totalOutputTokens += totalOutput
+              }
+              this.lastIncompleteTurnMessages = undefined
+              this.lastIncompleteTurnUsage = undefined
+            } else {
+              const partial =
+                abortedCommit.committedMessages.length > 0
+                  ? [...this.history, ...abortedCommit.committedMessages]
+                  : turnMessages.filter((m) => m.role !== "system")
+              if (partial.length > 0) {
+                this.lastIncompleteTurnMessages = partial
+              }
+              if (totalInput > 0 || totalOutput > 0) {
+                this.lastIncompleteTurnUsage = {
+                  inputTokens: totalInput,
+                  outputTokens: totalOutput
+                }
               }
             }
             this.activeTurnMessages = undefined

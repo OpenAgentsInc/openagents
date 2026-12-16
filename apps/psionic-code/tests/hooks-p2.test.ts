@@ -73,7 +73,7 @@ function sleepMs(ms: number): Promise<void> {
 
 describe("Issue #14760 — Pillar 1: Lifecycle Event Catalog, Effect Schemas & Matchers", () => {
   it("validates all 15 core lifecycle event schemas through Effect Schema", () => {
-    expect(HOOK_EVENT_NAMES).toHaveLength(15)
+    expect(HOOK_EVENT_NAMES).toHaveLength(27)
     const base = makeBaseFields()
     const samples: ReadonlyArray<HookEventPayload> = [
       { ...base, event: "SessionStart", mode: "local", model: "test-model", permissionMode: "auto", hookCount: 1 },

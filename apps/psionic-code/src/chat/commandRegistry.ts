@@ -6,6 +6,10 @@
  * runtime handlers, merges discovered `.md` custom commands and `SKILL.md` skills, and
  * disambiguates POSIX paths (`/tmp`, `/etc`, `/usr/local/bin`) as normal prompts.
  */
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -20,13 +24,33 @@ import {
   formatOutputStylesList,
   type OutputStyleDefinition
 } from "../outputStyles/loader.ts"
-import type { LoadedPluginBundle, RejectedPluginRecord } from "../plugins/loader.ts"
+import type { LoadedPluginBundle, PluginLoadResult, RejectedPluginRecord } from "../plugins/loader.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
   BUILTIN_COMMANDS,
   parseSlashCommand,
-  type CommandDescriptor
+  type CommandDescriptor,
+  type CommandModalId
 } from "../contracts/command.ts"
+import {
+  formatDoctorReport,
+  runDoctorChecks,
+  type DoctorReport,
+  type RunDoctorChecksOptions
+} from "../modes/doctorCli.ts"
+import {
+  getDefaultKeybindingsTemplate,
+  loadUserKeybindings,
+  resolveKeybindingsFilePath
+} from "../tui/keymap.ts"
+import {
+  calculateContextBreakdown,
+  formatContextBreakdownText,
+  type ContextBreakdownReport
+} from "./contextBreakdown.ts"
+import { resolveModelContextWindowTokens } from "./compaction.ts"
+import type { PlanSessionState, PlanStore } from "./planStore.ts"
+import type { FileStateCache } from "../tools/workspaceTools.ts"
 import type { CronScheduler } from "../runtime/scheduler.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import {
@@ -133,6 +157,108 @@ export interface PluginReloadSummary {
   }
 }
 
+export interface ModalOpenRequest {
+  readonly modalId: CommandModalId | string
+  readonly commandName: string
+  readonly args: string
+  readonly rawInput: string
+  readonly payload?: unknown | undefined
+}
+
+export type CommandModalDispatcher = (
+  request: ModalOpenRequest,
+  ctx: CommandSessionAdapter
+) => SlashActionResult | void
+
+export interface ExtractedCodeBlock {
+  readonly index: number
+  readonly language: string
+  readonly content: string
+  readonly lineCount: number
+}
+
+export function extractFencedCodeBlocks(markdown: string): ReadonlyArray<ExtractedCodeBlock> {
+  const blocks: Array<ExtractedCodeBlock> = []
+  const re = /```([a-zA-Z0-9_+-]*)\r?\n([\s\S]*?)```/g
+  let match: RegExpExecArray | null
+  let idx = 1
+  while ((match = re.exec(markdown)) !== null) {
+    const language = (match[1] ?? "").trim() || "text"
+    const content = (match[2] ?? "").replace(/\r?\n$/, "")
+    const lineCount = content.length === 0 ? 0 : content.split(/\r?\n/).length
+    blocks.push({ index: idx, language, content, lineCount })
+    idx += 1
+  }
+  return blocks
+}
+
+export async function executeDoctorSlashCommand(
+  ctx: CommandSessionAdapter,
+  args = "",
+  options: RunDoctorChecksOptions = {}
+): Promise<{ readonly report: DoctorReport; readonly formatted: string }> {
+  const tokens = args
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0)
+  const json = tokens.includes("--json")
+  const verbose = tokens.includes("--verbose") || tokens.includes("-v")
+  const report = ctx.runDoctorDiagnostics
+    ? (await ctx.runDoctorDiagnostics(options)).report
+    : await runDoctorChecks({
+        cwd: ctx.cwd,
+        homeDir: ctx.getHomeDir?.(),
+        trustWorkspace: ctx.isWorkspaceTrusted(),
+        ...options
+      })
+  return {
+    report,
+    formatted: formatDoctorReport(report, { json, verbose })
+  }
+}
+
+function formatDurationCompact(durationMs: number): string {
+  const totalSec = Math.max(0, Math.floor(durationMs / 1000))
+  const hours = Math.floor(totalSec / 3600)
+  const minutes = Math.floor((totalSec % 3600) / 60)
+  const seconds = totalSec % 60
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`
+  if (minutes > 0) return `${minutes}m ${seconds}s`
+  return `${seconds}s`
+}
+
+function collectLocalGitLocDelta(cwd: string): {
+  readonly added: number
+  readonly removed: number
+  readonly files: number
+} | undefined {
+  try {
+    const raw = execFileSync("git", ["diff", "--numstat", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 1_500,
+      stdio: ["ignore", "pipe", "ignore"]
+    })
+    let added = 0
+    let removed = 0
+    let files = 0
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (trimmed.length === 0) continue
+      const parts = trimmed.split("\t")
+      if (parts.length < 3) continue
+      files += 1
+      const a = Number.parseInt(parts[0] ?? "", 10)
+      const r = Number.parseInt(parts[1] ?? "", 10)
+      if (Number.isFinite(a)) added += a
+      if (Number.isFinite(r)) removed += r
+    }
+    return { added, removed, files }
+  } catch {
+    return undefined
+  }
+}
+
 export type SlashActionResult =
   | {
       readonly kind: "output"
@@ -143,6 +269,9 @@ export type SlashActionResult =
       readonly switchedHarness?: DecoderHarnessProfile | undefined
       readonly switchedEffort?: ReasoningEffortProfile | undefined
       readonly openPicker?: "model" | "theme" | "config" | "mcp" | "find" | undefined
+      readonly openModal?: CommandModalId | string | undefined
+      readonly modalArgs?: string | undefined
+      readonly modalPayload?: unknown | undefined
       readonly searchQuery?: string | undefined
     }
   | { readonly kind: "clear"; readonly text: string }
@@ -361,6 +490,36 @@ export interface CommandSessionAdapter {
   readonly formatRemoteControlStatus?: (() => string) | undefined
   readonly startRemoteControl?: (() => string) | undefined
   readonly stopRemoteControl?: (() => string) | undefined
+  readonly getHomeDir?: (() => string | undefined) | undefined
+  readonly getPlanStore?: (() => PlanStore) | undefined
+  readonly enterPlanMode?:
+    | ((options?: { readonly title?: string | undefined }) => PlanSessionState)
+    | undefined
+  readonly exitPlanMode?: (() => PlanSessionState) | undefined
+  readonly getContextBreakdown?: (() => ContextBreakdownReport) | undefined
+  readonly getLastDoctorReport?: (() => DoctorReport | undefined) | undefined
+  readonly runDoctorDiagnostics?:
+    | ((options?: RunDoctorChecksOptions) => Promise<{
+        readonly report: DoctorReport
+        readonly formatted: string
+      }>)
+    | undefined
+  readonly getCachedInputTokens?: (() => number) | undefined
+  readonly getSessionDurationMs?: (() => number) | undefined
+  readonly getFileStateCache?: (() => FileStateCache) | undefined
+  readonly getSessionName?: (() => string | undefined) | undefined
+  readonly setSessionName?: ((name: string | undefined) => string | undefined) | undefined
+  readonly getAdditionalDirs?: (() => ReadonlyArray<string>) | undefined
+  readonly addDirectory?:
+    | ((dirPath: string) => {
+        readonly ok: boolean
+        readonly path?: string | undefined
+        readonly alreadyAdded?: boolean | undefined
+        readonly error?: string | undefined
+      })
+    | undefined
+  readonly getLastAssistantResponse?: (() => string | undefined) | undefined
+  readonly getPluginLoadResult?: (() => PluginLoadResult) | undefined
   readonly clear: () => void
   readonly disposeLsp: () => void
 }
@@ -1418,7 +1577,11 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       .filter((p) => p.length > 0)
     const sub = parts[0]?.toLowerCase()
     if (!sub || sub === "list" || sub === "ls" || sub === "status") {
-      return { kind: "output", text: runtime.formatTaskList() }
+      return {
+        kind: "output",
+        text: runtime.formatTaskList(),
+        ...(args.trim().length === 0 ? { openModal: "tasks" as const } : {})
+      }
     }
     if (sub === "tail" || sub === "log" || sub === "output") {
       const targetId = parts[1]?.trim()
@@ -1626,7 +1789,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           `Permission mode: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
           formatPermissionRulesSummary(ctx.getPermissionRules()),
           "Usage: /permissions auto | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions   (alias: /perm, or Shift+Tab)"
-        ].join("\n")
+        ].join("\n"),
+        openModal: "permissions"
       }
     }
     const parsedMode = parseAgentPermissionMode(target)
@@ -1830,6 +1994,468 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
+  plan: (args, _raw, ctx) => {
+    const trimmed = args.trim()
+    const lower = trimmed.toLowerCase()
+    const store = ctx.getPlanStore?.()
+    if (lower === "off" || lower === "exit" || lower === "cancel") {
+      const next = ctx.exitPlanMode?.() ?? store?.exitPlanMode()
+      const restoreMode = next?.previousPermissionMode
+      if (restoreMode && restoreMode !== "plan") {
+        ctx.setPermissionMode(restoreMode)
+      }
+      return {
+        kind: "output",
+        text: next
+          ? `Exited Plan Mode (${next.planPath}). Permission mode: ${formatPermissionModeLabel(ctx.getPermissionMode())}.`
+          : "Plan Mode is not active."
+      }
+    }
+    if (trimmed.length === 0 || lower === "status") {
+      if (!store) {
+        return {
+          kind: "output",
+          text: `Plan Mode: ${ctx.getPermissionMode() === "plan" ? "active" : "inactive"}\nUsage: /plan [open|status|off|<description>]`,
+          openModal: "plan"
+        }
+      }
+      const state = store.reloadFromDisk()
+      const lineCount = state.content.trim().length > 0 ? state.content.split(/\r?\n/).length : 0
+      const lines = [
+        `Plan Mode: ${state.active ? `active (${state.status})` : `inactive (${state.status})`}`,
+        `Plan file: ${state.planPath}`,
+        ...(state.title ? [`Title:     ${state.title}`] : []),
+        `Lines:     ${lineCount}`,
+        "Usage:     /plan [open|status|off|<description>]"
+      ]
+      return {
+        kind: "output",
+        text: lines.join("\n"),
+        openModal: "plan",
+        modalPayload: state
+      }
+    }
+    if (lower === "open" || lower === "view") {
+      const state =
+        ctx.enterPlanMode?.() ??
+        store?.enterPlanMode({ previousPermissionMode: ctx.getPermissionMode() })
+      ctx.setPermissionMode("plan")
+      return {
+        kind: "output",
+        text: state
+          ? `Plan Mode active (${state.status}). Plan file: ${state.planPath}`
+          : "Entered Plan Mode (read-only).",
+        openModal: "plan",
+        modalPayload: state
+      }
+    }
+    const entered =
+      ctx.enterPlanMode?.({ title: trimmed }) ??
+      store?.enterPlanMode({ title: trimmed, previousPermissionMode: ctx.getPermissionMode() })
+    ctx.setPermissionMode("plan")
+    const planFileHint = entered
+      ? `Write your structured Markdown plan to '${entered.planPath}'`
+      : "Draft a structured Markdown implementation plan"
+    return {
+      kind: "prompt",
+      prompt: `Plan Mode is active (read-only workspace exploration). ${planFileHint} for the following task, then call exit_plan_mode for user approval before editing workspace code:\n\n${trimmed}`
+    }
+  },
+
+  context: (_args, _raw, ctx) => {
+    const endpoint = ctx.getEndpoint()
+    const report: ContextBreakdownReport = ctx.getContextBreakdown
+      ? ctx.getContextBreakdown()
+      : calculateContextBreakdown({
+          contextWindowTokens: resolveModelContextWindowTokens(endpoint),
+          model: endpoint.model,
+          provider: endpoint.provider,
+          toolDefinitions: ctx.getVisibleTools().map((t) => ({
+            name: t.name,
+            description: t.description,
+            parameters: t.parameters,
+            origin: t.origin
+          })),
+          skills: ctx.getSkills().map((s) => ({
+            name: s.name,
+            description: s.description
+          })),
+          messages: ctx.getEstimatedContextTokens()
+        })
+    return {
+      kind: "output",
+      text: formatContextBreakdownText(report),
+      openModal: "context",
+      modalPayload: report
+    }
+  },
+
+  doctor: (args, _raw, ctx) => {
+    const trimmed = args.trim()
+    const tokens = trimmed.split(/\s+/).filter((t) => t.length > 0)
+    const json = tokens.includes("--json")
+    const verbose = tokens.includes("--verbose") || tokens.includes("-v")
+    const cached = ctx.getLastDoctorReport?.()
+    const run = () => executeDoctorSlashCommand(ctx, trimmed)
+    if (cached) {
+      return {
+        kind: "output",
+        text: formatDoctorReport(cached, { json, verbose }),
+        openModal: "doctor",
+        ...(trimmed.length > 0 ? { modalArgs: trimmed } : {}),
+        modalPayload: { report: cached, json, verbose, run }
+      }
+    }
+    return {
+      kind: "output",
+      text: `Local Psionic diagnostics ready for ${ctx.cwd}. Run async check via modal or 'psionic-code doctor${verbose ? " --verbose" : ""}${json ? " --json" : ""}'.`,
+      openModal: "doctor",
+      ...(trimmed.length > 0 ? { modalArgs: trimmed } : {}),
+      modalPayload: { json, verbose, run }
+    }
+  },
+
+  init: (args, _raw, ctx) => {
+    const existingCandidates = ["AGENTS.md", "PSIONIC.md", "CLAUDE.md"]
+    const found = existingCandidates.filter((name) => fs.existsSync(path.join(ctx.cwd, name)))
+    const targetFile = found[0] ?? "AGENTS.md"
+    const extraGuidance = args.trim()
+    const actionClause =
+      found.length > 0
+        ? `Update the existing '${targetFile}' (found: ${found.join(", ")}) while preserving accurate team rules`
+        : `Create a crisp, practical 'AGENTS.md' at the workspace root (${ctx.cwd})`
+    const lines = [
+      `Analyze this repository (${ctx.cwd}) and ${actionClause}.`,
+      "Inspect package manifests, build scripts, test runners, linters, directory layout, and architectural conventions.",
+      "Include concise sections for: Project Overview, Build/Test/Check Commands, Key Directory Layout, and Coding Conventions/Invariants.",
+      ...(extraGuidance.length > 0 ? [`Additional focus: ${extraGuidance}`] : [])
+    ]
+    return {
+      kind: "prompt",
+      prompt: lines.join("\n")
+    }
+  },
+
+  btw: (args) => {
+    const question = args.trim()
+    if (question.length === 0) {
+      return {
+        kind: "output",
+        text: "Usage: /btw <question> — ask an ephemeral side question against current context without modifying conversation history.",
+        openModal: "btw"
+      }
+    }
+    return {
+      kind: "output",
+      text: `Ephemeral side question (/btw): ${question}`,
+      openModal: "btw",
+      modalArgs: question,
+      modalPayload: { question }
+    }
+  },
+
+  cost: (_args, _raw, ctx) => {
+    const stats = ctx.getStats()
+    const endpoint = ctx.getEndpoint()
+    const totalTokens = stats.totalInputTokens + stats.totalOutputTokens
+    const cachedTokens = ctx.getCachedInputTokens?.() ?? 0
+    const cacheTracker = ctx.getPromptCacheTracker?.()
+    const cacheSummary = cacheTracker?.getSummary()
+    const cachePct =
+      stats.totalInputTokens > 0
+        ? `${((cachedTokens / stats.totalInputTokens) * 100).toFixed(1)}%`
+        : "0.0%"
+    const durationMs = ctx.getSessionDurationMs?.() ?? 0
+    const loc = collectLocalGitLocDelta(ctx.cwd)
+    const lines: Array<string> = [
+      `Local session usage (${endpoint.model} · ${endpoint.provider}):`,
+      `  Turns:         ${stats.turns}`,
+      `  Input tokens:  ${stats.totalInputTokens.toLocaleString("en-US")}`,
+      `  Output tokens: ${stats.totalOutputTokens.toLocaleString("en-US")}`,
+      `  Total tokens:  ${totalTokens.toLocaleString("en-US")}`,
+      `  Cache hits:    ${cachedTokens.toLocaleString("en-US")} cached input tok (${cachePct})${
+        cacheSummary && cacheSummary.totalTurns > 0
+          ? ` · ${cacheSummary.cacheHits}/${cacheSummary.totalTurns} prefix hits`
+          : ""
+      }`,
+      `  Duration:      ${formatDurationCompact(durationMs)}`
+    ]
+    if (loc) {
+      lines.push(
+        `  Workspace LOC: +${loc.added} / -${loc.removed} across ${loc.files} modified file${loc.files === 1 ? "" : "s"}`
+      )
+    } else {
+      lines.push("  Workspace LOC: unavailable (not a git checkout)")
+    }
+    return {
+      kind: "output",
+      text: lines.join("\n")
+    }
+  },
+
+  files: (_args, _raw, ctx) => {
+    const cache = ctx.getFileStateCache?.()
+    if (!cache) {
+      return {
+        kind: "output",
+        text: "No files tracked in this session yet."
+      }
+    }
+    const entries = [...cache.values()].sort((a, b) => b.readAtMs - a.readAtMs)
+    if (entries.length === 0) {
+      return {
+        kind: "output",
+        text: "No files currently tracked in the session context cache."
+      }
+    }
+    const lines: Array<string> = [
+      `Tracked session files (${entries.length}):`
+    ]
+    for (const entry of entries) {
+      const rel = path.isAbsolute(entry.path) ? path.relative(ctx.cwd, entry.path) : entry.path
+      const displayPath = rel.length > 0 && !rel.startsWith("..") ? rel : entry.path
+      const op = entry.lastOp ?? "read"
+      const sizeStr =
+        entry.lineCount !== undefined
+          ? `${entry.lineCount} lines`
+          : `${entry.byteLength.toLocaleString("en-US")} B`
+      const stale = cache.isStaleOnDisk(entry.path) ? " [modified on disk]" : ""
+      lines.push(`  • ${displayPath}  (${op} · ${sizeStr})${stale}`)
+    }
+    return {
+      kind: "output",
+      text: lines.join("\n")
+    }
+  },
+
+  rename: (args, _raw, ctx) => {
+    const trimmed = args.trim()
+    if (trimmed.length === 0) {
+      const current = ctx.getSessionName?.()
+      return {
+        kind: "output",
+        text: current
+          ? `Session name: ${current}\nUsage: /rename <new-name>  (or '/rename clear' to unset)`
+          : "Session has no custom name.\nUsage: /rename <new-name>"
+      }
+    }
+    if (!ctx.setSessionName) {
+      return { kind: "output", text: "Session renaming is not available in this session." }
+    }
+    if (trimmed.toLowerCase() === "clear" || trimmed.toLowerCase() === "reset") {
+      ctx.setSessionName(undefined)
+      return { kind: "output", text: "Cleared custom session name." }
+    }
+    const updated = ctx.setSessionName(trimmed)
+    return {
+      kind: "output",
+      text: `Renamed session to "${updated ?? trimmed}".`
+    }
+  },
+
+  "add-dir": (args, _raw, ctx) => {
+    const target = args.trim()
+    if (target.length === 0) {
+      const dirs = ctx.getAdditionalDirs?.() ?? []
+      if (dirs.length === 0) {
+        return {
+          kind: "output",
+          text: `Primary workspace: ${ctx.cwd}\nAdditional directories: (none)\nUsage: /add-dir <directory-path>`
+        }
+      }
+      return {
+        kind: "output",
+        text: [
+          `Primary workspace: ${ctx.cwd}`,
+          `Additional directories (${dirs.length}):`,
+          ...dirs.map((d) => `  • ${d}`),
+          "Usage: /add-dir <directory-path>"
+        ].join("\n")
+      }
+    }
+    if (!ctx.addDirectory) {
+      return { kind: "output", text: "Adding secondary workspace directories is not available in this session." }
+    }
+    const res = ctx.addDirectory(target)
+    if (!res.ok) {
+      return { kind: "output", text: res.error ?? `Failed to add directory '${target}'.` }
+    }
+    if (res.alreadyAdded) {
+      return { kind: "output", text: `Directory already authorized: ${res.path}` }
+    }
+    return { kind: "output", text: `Authorized additional workspace directory: ${res.path}` }
+  },
+
+  review: (args, _raw, ctx) => {
+    const focus = args.trim()
+    const scopeLine =
+      focus.length > 0
+        ? `Review scope / focus: ${focus}`
+        : `Review uncommitted changes in ${ctx.cwd} (run \`git status\` and \`git diff\`; if working tree is clean, inspect \`git diff HEAD~1..HEAD\`).`
+    return {
+      kind: "prompt",
+      prompt: [
+        "Perform a thorough, concrete code review.",
+        scopeLine,
+        "Check for: correctness bugs, edge cases, race conditions, error-handling gaps, API/type regressions, and missing tests.",
+        "Report findings ordered by severity with exact file paths, line numbers, root cause, and concrete fix suggestions. Do not edit files unless asked."
+      ].join("\n")
+    }
+  },
+
+  "security-review": (args, _raw, ctx) => {
+    const focus = args.trim()
+    const scopeLine =
+      focus.length > 0
+        ? `Security audit scope / focus: ${focus}`
+        : `Audit uncommitted changes in ${ctx.cwd} (run \`git status\` and \`git diff\`; if working tree is clean, inspect recent commits or changed source files).`
+    return {
+      kind: "prompt",
+      prompt: [
+        "Perform a focused security review of the workspace changes.",
+        scopeLine,
+        "Inspect specifically for: command/shell injection, path traversal & symlink races, SSRF / untrusted URL redirects, auth/permission bypasses, credential/secret leaks in logs or commits, unsafe deserialization, and denial-of-service / resource exhaustion.",
+        "List concrete vulnerabilities with severity, file path, line numbers, exploit scenario, and remediation steps. Do not modify files unless requested."
+      ].join("\n")
+    }
+  },
+
+  copy: (args, _raw, ctx) => {
+    const response = ctx.getLastAssistantResponse?.()
+    if (!response || response.trim().length === 0) {
+      return {
+        kind: "output",
+        text: "No assistant response available to copy yet.",
+        openModal: "copy"
+      }
+    }
+    const blocks = extractFencedCodeBlocks(response)
+    const trimmed = args.trim()
+    const lower = trimmed.toLowerCase()
+    if (lower === "code" && blocks.length > 0) {
+      const first = blocks[0]!
+      return {
+        kind: "output",
+        text: `Ready to copy code block #1 (${first.language}, ${first.lineCount} lines, ${first.content.length} chars).`,
+        openModal: "copy",
+        modalArgs: trimmed,
+        modalPayload: { response, codeBlocks: blocks, selectedBlockIndex: 0 }
+      }
+    }
+    const numericIdx = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN
+    if (Number.isInteger(numericIdx) && numericIdx >= 1 && numericIdx <= blocks.length) {
+      const picked = blocks[numericIdx - 1]!
+      return {
+        kind: "output",
+        text: `Ready to copy code block #${picked.index} (${picked.language}, ${picked.lineCount} lines, ${picked.content.length} chars).`,
+        openModal: "copy",
+        modalArgs: trimmed,
+        modalPayload: { response, codeBlocks: blocks, selectedBlockIndex: numericIdx - 1 }
+      }
+    }
+    return {
+      kind: "output",
+      text: `Ready to copy last assistant response (${response.length} chars${
+        blocks.length > 0 ? `, ${blocks.length} fenced code block${blocks.length === 1 ? "" : "s"}` : ""
+      }).`,
+      openModal: "copy",
+      ...(trimmed.length > 0 ? { modalArgs: trimmed } : {}),
+      modalPayload: { response, codeBlocks: blocks }
+    }
+  },
+
+  keybindings: (args, _raw, ctx) => {
+    const homeDir = ctx.getHomeDir?.() ?? os.homedir()
+    const filePath = resolveKeybindingsFilePath(homeDir)
+    const sub = args.trim().toLowerCase()
+    if (sub === "path") {
+      return {
+        kind: "output",
+        text: filePath
+      }
+    }
+    if (sub === "init" || sub === "scaffold") {
+      if (fs.existsSync(filePath)) {
+        return {
+          kind: "output",
+          text: `Keybindings file already exists at ${filePath}.`,
+          openModal: "keybindings",
+          modalPayload: { filePath, existed: true }
+        }
+      }
+      fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
+      fs.writeFileSync(filePath, getDefaultKeybindingsTemplate(), { encoding: "utf8", mode: 0o600 })
+      return {
+        kind: "output",
+        text: `Created keybindings template at ${filePath}.`,
+        openModal: "keybindings",
+        modalPayload: { filePath, created: true }
+      }
+    }
+    const loaded = loadUserKeybindings(homeDir)
+    const exists = loaded.exists
+    const lines: Array<string> = [
+      `Keybindings file: ${filePath} (${exists ? "present" : "not created yet — run '/keybindings init' to scaffold"})`,
+      `Custom bindings:  ${loaded.overrides.length}`,
+      ...(loaded.warnings.length > 0
+        ? [
+            `Warnings (${loaded.warnings.length}):`,
+            ...loaded.warnings.slice(0, 6).map((w) => `  ! ${w.message}`)
+          ]
+        : ["Status:           OK (no keybinding conflicts)"])
+    ]
+    return {
+      kind: "output",
+      text: lines.join("\n"),
+      openModal: "keybindings",
+      modalPayload: {
+        filePath,
+        exists,
+        bindingCount: loaded.overrides.length,
+        warnings: loaded.warnings
+      }
+    }
+  },
+
+  plugin: (args, raw, ctx, registry) => {
+    const sub = args.trim().toLowerCase()
+    if (sub === "reload") {
+      return BUILTIN_COMMAND_HANDLERS["reload-plugins"]!(args, raw, ctx, registry)
+    }
+    const loaded = ctx.getPluginLoadResult?.()
+    if (!loaded) {
+      return {
+        kind: "output",
+        text: "No plugin state available in this session. Usage: /plugin [list|status|reload]",
+        openModal: "plugin"
+      }
+    }
+    const lines: Array<string> = [
+      `Plugins (v${loaded.cacheVersion}): ${loaded.plugins.length} active, ${loaded.rejected.length} rejected`,
+      `Contributions: ${loaded.commands.length} command(s), ${loaded.skills.length} skill(s), ${loaded.agents.length} agent(s), ${loaded.hooks.length} hook(s), ${loaded.mcpServers.length} MCP server(s), ${loaded.lspServers.length} LSP server(s), ${loaded.outputStyles.length} output style(s)`
+    ]
+    if (loaded.plugins.length > 0) {
+      lines.push("Loaded plugins:")
+      for (const p of loaded.plugins) {
+        lines.push(`  • ${p.name}@${p.version} [${p.layer}]${p.description ? ` — ${p.description}` : ""}`)
+      }
+    } else {
+      lines.push("  (no plugins loaded)")
+    }
+    if (loaded.rejected.length > 0) {
+      lines.push("Rejected plugins:")
+      for (const r of loaded.rejected) {
+        lines.push(`  • ${r.name} [${r.layer} · ${r.code}] — ${r.reason}`)
+      }
+    }
+    return {
+      kind: "output",
+      text: lines.join("\n"),
+      openModal: "plugin",
+      modalPayload: loaded
+    }
+  },
+
   ...(cloudCapabilities.remoteEnabled
     ? {
         "remote-control": (args: string, _raw: string, ctx: CommandSessionAdapter): SlashActionResult => {
@@ -1883,12 +2509,19 @@ export class CommandRegistry {
   private readonly entries: Array<RegisteredCommand> = []
   private readonly byKey = new Map<string, RegisteredCommand>()
   private readonly knownNames = new Set<string>()
+  private readonly modalHandlers = new Map<string, CommandModalDispatcher>()
 
   constructor(options: {
     readonly builtins?: ReadonlyArray<CommandDescriptor> | undefined
     readonly customCommands?: ReadonlyArray<DiscoveredCustomCommand> | undefined
     readonly skills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
+    readonly modalHandlers?: ReadonlyMap<string, CommandModalDispatcher> | undefined
   } = {}) {
+    if (options.modalHandlers) {
+      for (const [id, handler] of options.modalHandlers) {
+        this.modalHandlers.set(id, handler)
+      }
+    }
     const builtins = options.builtins ?? BUILTIN_COMMANDS
     for (const descriptor of builtins) {
       const handler = BUILTIN_COMMAND_HANDLERS[descriptor.name]
@@ -2027,6 +2660,36 @@ export class CommandRegistry {
     return lines.join("\n")
   }
 
+  registerModalHandler(
+    modalId: CommandModalId | string,
+    handler: CommandModalDispatcher
+  ): () => void {
+    const key = modalId.trim().toLowerCase()
+    this.modalHandlers.set(key, handler)
+    return () => {
+      if (this.modalHandlers.get(key) === handler) {
+        this.modalHandlers.delete(key)
+      }
+    }
+  }
+
+  unregisterModalHandler(modalId: CommandModalId | string): boolean {
+    return this.modalHandlers.delete(modalId.trim().toLowerCase())
+  }
+
+  hasModalHandler(modalId: CommandModalId | string): boolean {
+    const key = modalId.trim().toLowerCase()
+    return this.modalHandlers.has(key) || this.modalHandlers.has("*")
+  }
+
+  listRegisteredModals(): ReadonlyArray<string> {
+    return [...this.modalHandlers.keys()]
+  }
+
+  getModalHandlersSnapshot(): ReadonlyMap<string, CommandModalDispatcher> {
+    return new Map(this.modalHandlers)
+  }
+
   dispatch(rawInput: string, ctx: CommandSessionAdapter): SlashActionResult {
     const parsed = parseSlashCommand(rawInput, {
       knownCommandNames: this.knownNames
@@ -2041,6 +2704,32 @@ export class CommandRegistry {
         text: `Unknown command '/${parsed.name}'. Type /help for available commands.`
       }
     }
-    return entry.execute(parsed.args, rawInput, ctx, this)
+    const result = entry.execute(parsed.args, rawInput, ctx, this)
+    const modalId =
+      result.kind === "output" && result.openModal
+        ? result.openModal
+        : parsed.args.length === 0 && entry.descriptor.modal
+          ? entry.descriptor.modal
+          : undefined
+    if (modalId) {
+      const normalizedId = modalId.toLowerCase()
+      const dispatcher = this.modalHandlers.get(normalizedId) ?? this.modalHandlers.get("*")
+      if (dispatcher) {
+        const intercepted = dispatcher(
+          {
+            modalId: normalizedId,
+            commandName: entry.descriptor.name,
+            args: parsed.args,
+            rawInput,
+            payload: result.kind === "output" ? result.modalPayload : undefined
+          },
+          ctx
+        )
+        if (intercepted) {
+          return intercepted
+        }
+      }
+    }
+    return result
   }
 }

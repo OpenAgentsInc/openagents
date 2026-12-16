@@ -9,13 +9,41 @@ import { tbenchCapabilities } from "#capabilities/tbench"
 export const CommandKind = Schema.Literals(["prompt", "local", "local-tui"])
 export type CommandKind = typeof CommandKind.Type
 
+export const CommandModalId = Schema.Literals([
+  "model",
+  "theme",
+  "config",
+  "mcp",
+  "find",
+  "context",
+  "doctor",
+  "btw",
+  "copy",
+  "rewind",
+  "plan",
+  "permissions",
+  "tasks",
+  "diff",
+  "plugin",
+  "keybindings",
+  "resume",
+  "help",
+  "hooks",
+  "agents",
+  "skills",
+  "memory",
+  "sandbox"
+])
+export type CommandModalId = typeof CommandModalId.Type
+
 export const CommandDescriptor = Schema.Struct({
   name: Schema.NonEmptyString,
   kind: CommandKind,
   description: Schema.NonEmptyString,
   argumentHint: Schema.optionalKey(Schema.String),
   aliases: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
-  submitImmediately: Schema.optionalKey(Schema.Boolean)
+  submitImmediately: Schema.optionalKey(Schema.Boolean),
+  modal: Schema.optionalKey(CommandModalId)
 })
 export type CommandDescriptor = typeof CommandDescriptor.Type
 
@@ -39,7 +67,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
       ? "List or switch across Cloud, Custom, and Local Psionic models"
       : "List or switch active local Psionic models",
     argumentHint: "[id|#]",
-    aliases: ["models"]
+    aliases: ["models"],
+    modal: "model"
   },
   ...(cloudCapabilities.cloudEnabled
     ? ([
@@ -68,7 +97,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     kind: "local-tui",
     description: "Open interactive session picker or resume a saved session by ID",
     argumentHint: "[id|#]",
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "resume"
   },
   {
     name: "sessions",
@@ -92,14 +122,16 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "find",
     kind: "local",
     description: "Search lines in the current session transcript",
-    argumentHint: "<text>"
+    argumentHint: "<text>",
+    modal: "find"
   },
   {
     name: "diff",
     kind: "local",
     description: "Show colored git diff for the current workspace",
     argumentHint: "[--staged]",
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "diff"
   },
   ...(tbenchCapabilities.tbenchEnabled
     ? ([
@@ -130,7 +162,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "theme",
     kind: "local-tui",
     description: "Switch TUI color theme (dark, light, none, or auto)",
-    argumentHint: "[dark|light|none|auto]"
+    argumentHint: "[dark|light|none|auto]",
+    modal: "theme"
   },
   {
     name: "config",
@@ -138,7 +171,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     description: "Open interactive settings (editorMode, theme, screenMode, effort)",
     argumentHint: "[key value]",
     aliases: ["settings"],
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "config"
   },
   {
     name: "vim",
@@ -210,7 +244,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "mcp",
     kind: "local-tui",
     description: "Inspect, connect, or disconnect MCP servers and deferred tools",
-    argumentHint: "[status|connect|disconnect|refresh]"
+    argumentHint: "[status|connect|disconnect|refresh]",
+    modal: "mcp"
   },
   {
     name: "skills",
@@ -255,7 +290,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     kind: "local",
     description: "List, tail, or stop background tasks (Ctrl+B to background)",
     argumentHint: "[list|tail <id>|stop <id>]",
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "tasks"
   },
   {
     name: "cron",
@@ -276,7 +312,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     kind: "local-tui",
     description: "Inspect or change permission mode and rules (Shift+Tab)",
     argumentHint: "[auto|plan|ask|manual|acceptEdits|dontAsk|bypassPermissions]",
-    aliases: ["perm", "permission"]
+    aliases: ["perm", "permission"],
+    modal: "permissions"
   },
   {
     name: "hooks",
@@ -326,7 +363,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     kind: "local-tui",
     description: "Rewind workspace files and conversation (--code-only|--conversation-only|--both)",
     argumentHint: "[n|id] [--code-only|--conversation-only|--both]",
-    aliases: ["undo"]
+    aliases: ["undo"],
+    modal: "rewind"
   },
   ...(cloudCapabilities.cloudEnabled
     ? ([
@@ -365,6 +403,105 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
       ? "Show token, prompt-cache, and USD credit usage"
       : "Show token, prompt-cache, and local Psionic throughput usage",
     submitImmediately: true
+  },
+  {
+    name: "plan",
+    kind: "local-tui",
+    description: "Inspect, open, exit, or start a Plan Mode drafting session",
+    argumentHint: "[open|status|off|<description>]",
+    modal: "plan"
+  },
+  {
+    name: "context",
+    kind: "local-tui",
+    description: "Inspect context window token breakdown by category",
+    submitImmediately: true,
+    modal: "context"
+  },
+  {
+    name: "doctor",
+    kind: "local-tui",
+    description: "Run local Psionic environment and configuration health checks",
+    argumentHint: "[--verbose|--json]",
+    submitImmediately: true,
+    modal: "doctor"
+  },
+  {
+    name: "init",
+    kind: "prompt",
+    description: "Analyze this repository and scaffold or update AGENTS.md",
+    argumentHint: "[instructions]",
+    submitImmediately: true
+  },
+  {
+    name: "btw",
+    kind: "local-tui",
+    description: "Ask an ephemeral side question without mutating conversation history",
+    argumentHint: "<question>",
+    modal: "btw"
+  },
+  {
+    name: "cost",
+    kind: "local",
+    description: "Show local session tokens, prompt-cache hits, duration, and lines changed",
+    submitImmediately: true
+  },
+  {
+    name: "files",
+    kind: "local",
+    description: "List files currently tracked in the session context cache",
+    submitImmediately: true
+  },
+  {
+    name: "rename",
+    kind: "local",
+    description: "Rename the current session title",
+    argumentHint: "<name>"
+  },
+  {
+    name: "add-dir",
+    kind: "local",
+    description: "Authorize an additional workspace directory for this session",
+    argumentHint: "<path>"
+  },
+  {
+    name: "review",
+    kind: "prompt",
+    description: "Review uncommitted git changes or a branch diff for bugs and regressions",
+    argumentHint: "[target|focus]",
+    submitImmediately: true
+  },
+  {
+    name: "security-review",
+    kind: "prompt",
+    description: "Run a structured security audit on workspace changes",
+    argumentHint: "[target|focus]",
+    submitImmediately: true
+  },
+  {
+    name: "copy",
+    kind: "local-tui",
+    description: "Copy the last assistant response or pick a fenced code block",
+    argumentHint: "[code|<index>]",
+    submitImmediately: true,
+    modal: "copy"
+  },
+  {
+    name: "keybindings",
+    kind: "local-tui",
+    description: "Inspect or scaffold custom TUI keybindings",
+    argumentHint: "[status|init|path]",
+    submitImmediately: true,
+    modal: "keybindings"
+  },
+  {
+    name: "plugin",
+    kind: "local-tui",
+    description: "Inspect loaded plugins, LSP/MCP/command contributions, or reload plugins",
+    argumentHint: "[list|status|reload]",
+    aliases: ["plugins"],
+    submitImmediately: true,
+    modal: "plugin"
   },
   {
     name: "log",
