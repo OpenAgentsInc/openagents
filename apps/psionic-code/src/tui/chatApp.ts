@@ -1287,6 +1287,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     unsubscribeSubagents?.()
     unsubscribeSubagents = undefined
     mcpManager.disconnectAll()
+    session?.disposeLsp()
     activeAbort?.abort()
     await tbenchController.stopActiveSession().catch(() => {})
     await shutdownRenderer(renderer)

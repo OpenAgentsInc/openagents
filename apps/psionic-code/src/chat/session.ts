@@ -31,6 +31,12 @@ import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/conta
 import { wrapWorkspaceToolsForContainer } from "../tools/containerTools.ts"
 import { TodoStore, createTodoTools, createWebFetchTool } from "../tools/extraTools.ts"
 import {
+  LSP_TOOL_NAME,
+  SessionLspBridge,
+  createLspTool,
+  extractMutatedFilePath
+} from "../tools/lspTools.ts"
+import {
   createDefaultWorkspaceTools,
   toWireToolDefinitions,
   type WorkspaceTool
@@ -456,6 +462,7 @@ export interface ChatSessionOptions {
   readonly contextWindowTokens?: number | undefined
   readonly contentReplacementState?: ContentReplacementState | undefined
   readonly spillBaseTmpDir?: string | undefined
+  readonly lspBridge?: SessionLspBridge | undefined
 }
 
 export class ChatSession {
@@ -482,6 +489,7 @@ export class ChatSession {
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
   private readonly todoStore: TodoStore
+  private readonly lspBridge: SessionLspBridge
   private readonly goalStore: GoalStore
   private readonly rsiStore: RsiLoopStore
   private readonly decisionStore: DecisionAuditStore
@@ -569,6 +577,7 @@ export class ChatSession {
     this.contextWindowTokensOverride = sessionOptions?.contextWindowTokens
     this.subagents = new SubagentRegistry()
     this.todoStore = new TodoStore()
+    this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
     this.goalStore = new GoalStore({
       sessionId: this.workspaceSessionId,
       homeDir: sessionOptions?.homeDir,
@@ -610,6 +619,9 @@ export class ChatSession {
       }
       if (!tools.some((t) => t.name === "webfetch")) {
         extraBuiltins.push(createWebFetchTool())
+      }
+      if (!tools.some((t) => t.name === LSP_TOOL_NAME)) {
+        extraBuiltins.push(createLspTool(this.lspBridge))
       }
       if (!tools.some((t) => t.name === "get_goal")) {
         extraBuiltins.push(...createGoalTools(this.goalStore, () => this.persistentMode))
@@ -671,7 +683,8 @@ export class ChatSession {
               enableSubagents: false,
               reasoningEffort: input.reasoningEffort,
               contentReplacementState: this.contentReplacementState.clone(),
-              spillBaseTmpDir: this.spillBaseTmpDir
+              spillBaseTmpDir: this.spillBaseTmpDir,
+              lspBridge: this.lspBridge
             }
           )
       })
@@ -844,6 +857,14 @@ export class ChatSession {
 
   getTodoStore(): TodoStore {
     return this.todoStore
+  }
+
+  getLspBridge(): SessionLspBridge {
+    return this.lspBridge
+  }
+
+  disposeLsp(): void {
+    this.lspBridge.dispose()
   }
 
   getGoalStore(): GoalStore {
@@ -1226,6 +1247,7 @@ export class ChatSession {
     this.history = []
     this.workspaceContext.clearSession(this.workspaceSessionId)
     this.contentReplacementState.clear()
+    this.lspBridge.clearDiagnosticCache()
   }
 
   getContentReplacementState(): ContentReplacementState {
@@ -1409,6 +1431,7 @@ export class ChatSession {
       case "exit":
       case "quit":
       case "q":
+        this.disposeLsp()
         return { kind: "exit" }
 
       case "clear":
@@ -2338,7 +2361,7 @@ export class ChatSession {
     const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
       let filtered = this.permissionMode === "plan" ? list.filter((t) => t.readOnly) : list
       if (this.containerBinding !== null) {
-        filtered = filtered.filter((t) => t.name !== "web_fetch")
+        filtered = filtered.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
       }
       return filtered
     }
@@ -3402,6 +3425,27 @@ export class ChatSession {
                       exhaustiveUnfilteredGreps.clear()
                     }
 
+                    // Passive post-edit LSP diagnostics (host workspace only, lazy & deduplicated)
+                    if (
+                      output.ok &&
+                      (call.name === "write" || call.name === "edit") &&
+                      sessionSelf.containerBinding === null
+                    ) {
+                      const mutatedPath = extractMutatedFilePath(call.arguments)
+                      if (
+                        mutatedPath &&
+                        sessionSelf.lspBridge.supportsPassiveDiagnostics(mutatedPath)
+                      ) {
+                        const passive = yield* sessionSelf.lspBridge.collectPassivePostEditDiagnostics(
+                          mutatedPath,
+                          effectiveToolContext.cwd
+                        )
+                        if (passive.formattedBlock) {
+                          content = `${content}\n\n${passive.formattedBlock}`
+                        }
+                      }
+                    }
+
                     if (grepMeta) {
                       if (grepMeta.isUnfiltered && output.ok) {
                         const matchCount = Number.parseInt(output.preview, 10)
@@ -3485,7 +3529,8 @@ export class ChatSession {
                     r.call.name === "read" ||
                     r.call.name === "grep" ||
                     r.call.name === "glob" ||
-                    r.call.name === "list"
+                    r.call.name === "list" ||
+                    r.call.name === LSP_TOOL_NAME
                   ) {
                     roundHadReadOrSearch = true
                   }

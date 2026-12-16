@@ -479,6 +479,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
 
   return 0
   } finally {
+    session.disposeLsp()
     removeSignalHandlers?.()
     options.signal?.removeEventListener("abort", onExternalAbort)
   }

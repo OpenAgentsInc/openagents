@@ -145,6 +145,14 @@ function lexicalToolMatchScore(tool: WorkspaceTool, promptLower: string): number
   if (nameLow === "env_info" && /\b(which model|what model|provider|environment|runtime)\b/.test(promptLower)) {
     return 0.75
   }
+  if (
+    nameLow === "lsp" &&
+    /\b(lsp|diagnostics?|type\s*error|typecheck|go\s*to\s*definition|definition|references|call\s*sites?|symbols?|outline)\b/.test(
+      promptLower
+    )
+  ) {
+    return 0.85
+  }
   // MCP tool prefix `mcp__server__tool`
   if (nameLow.startsWith("mcp__")) {
     const parts = nameLow.split("__").filter((p) => p.length >= 3 && p !== "mcp")
