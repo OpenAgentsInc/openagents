@@ -140,6 +140,37 @@ export function computeAutocompleteItems(
   const modelMatch = /^\/models?\s+(.*)$/i.exec(inputText)
   if (modelMatch && !inputText.includes("\n") && options.models && options.models.length > 0) {
     const query = (modelMatch[1] ?? "").trim()
+    const formatModelItem = (model: AvailableModelOption, index: number): AutocompleteItem => {
+      const isActive =
+        options.activeModel !== undefined &&
+        options.activeModel.id === model.id &&
+        options.activeModel.baseUrl === model.baseUrl
+      const statusTag =
+        model.status === "local-installed" ? `${model.provider} · auto-boot` : model.provider
+      const detail =
+        model.label !== model.id ? `${model.label} [${statusTag}]` : `[${statusTag}]`
+      const hasDuplicateId = options.models!.filter((m) => m.id === model.id).length > 1
+      return {
+        kind: "slash" as const,
+        label: isActive ? `* ${index + 1}. ${model.id}` : `${index + 1}. ${model.id}`,
+        detail,
+        replacement: hasDuplicateId ? `/model ${index + 1}` : `/model ${model.id}`,
+        replaceStart: 0,
+        replaceEnd: inputText.length,
+        submitImmediately: true
+      }
+    }
+
+    // Pure numeric queries (e.g. `/model 4`) match `/model`'s 1-based catalog index
+    // verbatim instead of fuzzy-matching digits inside model IDs/aliases like `pq4a`.
+    if (/^\d+$/.test(query)) {
+      const idx = Number.parseInt(query, 10) - 1
+      if (idx >= 0 && idx < options.models.length) {
+        return [formatModelItem(options.models[idx]!, idx)]
+      }
+      return []
+    }
+
     const scored: Array<{
       readonly score: number
       readonly index: number
@@ -169,25 +200,7 @@ export function computeAutocompleteItems(
     }
     scored.sort((a, b) => b.score - a.score || a.index - b.index)
     const modelLimit = Math.max(limit, 10)
-    return scored.slice(0, modelLimit).map(({ model }) => {
-      const isActive =
-        options.activeModel !== undefined &&
-        options.activeModel.id === model.id &&
-        options.activeModel.baseUrl === model.baseUrl
-      const statusTag =
-        model.status === "local-installed" ? `${model.provider} · auto-boot` : model.provider
-      const detail =
-        model.label !== model.id ? `${model.label} [${statusTag}]` : `[${statusTag}]`
-      return {
-        kind: "slash" as const,
-        label: isActive ? `* ${model.id}` : model.id,
-        detail,
-        replacement: `/model ${model.id}`,
-        replaceStart: 0,
-        replaceEnd: inputText.length,
-        submitImmediately: true
-      }
-    })
+    return scored.slice(0, modelLimit).map(({ model, index }) => formatModelItem(model, index))
   }
 
   // Mode 0: Terminal-Bench task/subcommand argument completion (`/bench fix`, `/tbench load db`)
@@ -299,13 +312,14 @@ export function renderAutocompletePopup(
   popupBox.borderStyle = "single"
   popupBox.borderColor = theme.border.subtle
 
-  const maxLabel = Math.min(34, Math.max(14, ...items.map((item) => item.label.length + 2)))
+  const maxLabel = Math.min(38, Math.max(14, ...items.map((item) => item.label.length + 2)))
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]
     if (!item) continue
     const selected = i === selectedIndex
     const prefix = selected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
-    const paddedLabel = item.label.padEnd(maxLabel, " ")
+    const paddedLabel =
+      item.label.length >= maxLabel ? `${item.label}  ` : item.label.padEnd(maxLabel, " ")
     const prefixColor = selected ? theme.text.accent : theme.text.muted
     const labelColor = selected ? theme.text.primary : theme.text.secondary
     const detailColor = selected ? theme.text.secondary : theme.text.muted

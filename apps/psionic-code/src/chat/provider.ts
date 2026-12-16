@@ -680,9 +680,7 @@ export function matchCatalogModel(
 
   if (/^\d+$/.test(trimmed)) {
     const idx = Number.parseInt(trimmed, 10) - 1
-    if (idx >= 0 && idx < catalog.length) {
-      return catalog[idx]
-    }
+    return idx >= 0 && idx < catalog.length ? catalog[idx] : undefined
   }
 
   const lower = trimmed.toLowerCase()

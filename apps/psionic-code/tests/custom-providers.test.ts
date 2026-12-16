@@ -252,8 +252,8 @@ describe("customProviders store & catalog integration", () => {
       activeModel: { id: "openagents/pq4a", baseUrl: "https://openagents.com/api/v1" }
     })
     expect(all).toHaveLength(2)
-    expect(all[0]?.label).toBe("* openagents/pq4a")
-    expect(all[1]?.label).toBe("deepseek-v4.1-flash-ultra-fast")
+    expect(all[0]?.label).toBe("* 1. openagents/pq4a")
+    expect(all[1]?.label).toBe("2. deepseek-v4.1-flash-ultra-fast")
     expect(all[1]?.submitImmediately).toBe(true)
 
     const filtered = computeAutocompleteItems("/model ultra", { models })
@@ -263,5 +263,69 @@ describe("customProviders store & catalog integration", () => {
     const parsed = parseCliArgs(["provider", "add", "opencode", "oc_sk_abc"])
     expect(parsed.mode).toBe("provider")
     expect(parsed.providerArgs).toEqual(["add", "opencode", "oc_sk_abc"])
+  })
+
+  it("resolves numeric `/model <n>` autocomplete by 1-based catalog index instead of fuzzy-matching digits in aliases like pq4a", () => {
+    const models = [
+      {
+        id: "google/gemini-4-neon",
+        label: "Gemini 4 Neon",
+        provider: "openagents",
+        protocol: "openai" as const,
+        baseUrl: "https://openagents.com/api/v1",
+        status: "cloud" as const,
+        aliases: ["neon"]
+      },
+      {
+        id: "google/gemini-4-carbon",
+        label: "Gemini 4 Carbon",
+        provider: "openagents",
+        protocol: "openai" as const,
+        baseUrl: "https://openagents.com/api/v1",
+        status: "cloud" as const,
+        aliases: ["carbon"]
+      },
+      {
+        id: "openagents/pq4a",
+        label: "PQ4A (TPU & Swarm)",
+        provider: "openagents",
+        protocol: "openai" as const,
+        baseUrl: "https://openagents.com/api/v1",
+        status: "cloud" as const,
+        aliases: ["pq4a"]
+      },
+      {
+        id: "deepseek-v4.1-flash-ultra-fast",
+        label: "DeepSeek V4.1 Flash 1214 Ultra Fast",
+        provider: "opencode",
+        protocol: "openai" as const,
+        baseUrl: OPENCODE_INFERENCE_BASE_URL,
+        status: "cloud" as const,
+        aliases: ["opencode/deepseek-v4.1-flash-ultra-fast", "flash-ultra"]
+      }
+    ]
+
+    const pick4 = computeAutocompleteItems("/model 4", {
+      models,
+      activeModel: { id: "openagents/pq4a", baseUrl: "https://openagents.com/api/v1" }
+    })
+    expect(pick4).toHaveLength(1)
+    expect(pick4[0]?.label).toBe("4. deepseek-v4.1-flash-ultra-fast")
+    expect(pick4[0]?.replacement).toBe("/model deepseek-v4.1-flash-ultra-fast")
+    expect(pick4[0]?.submitImmediately).toBe(true)
+
+    const pick3 = computeAutocompleteItems("/model 3", {
+      models,
+      activeModel: { id: "openagents/pq4a", baseUrl: "https://openagents.com/api/v1" }
+    })
+    expect(pick3).toHaveLength(1)
+    expect(pick3[0]?.label).toBe("* 3. openagents/pq4a")
+    expect(pick3[0]?.replacement).toBe("/model openagents/pq4a")
+
+    expect(computeAutocompleteItems("/model 0", { models })).toEqual([])
+    expect(computeAutocompleteItems("/model 99", { models })).toEqual([])
+    expect(matchCatalogModel(models, "4")?.id).toBe("deepseek-v4.1-flash-ultra-fast")
+    expect(matchCatalogModel(models, "0")).toBeUndefined()
+    expect(matchCatalogModel(models, "99")).toBeUndefined()
   })
 })
