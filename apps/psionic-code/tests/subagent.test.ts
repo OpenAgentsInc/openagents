@@ -32,6 +32,7 @@ import {
   formatInstantToolActivity,
   formatMainPanelLine,
   formatPanelDuration,
+  formatSubagentModelBadge,
   formatSubagentPanelLine,
   isGeminiThoughtSignatureEndpoint,
   parseSseDataPayload,
@@ -349,18 +350,33 @@ describe("Psionic Code subagent delegation", () => {
     const runningRow = formatSubagentPanelLine({
       subagentType: "explore",
       description: "Read package.json name/version",
+      model: "google/gemini-4-neon",
+      reasoningEffort: "high",
       isRunning: true,
       elapsedMs: 2500,
       tokenCount: 1420,
       isSelected: true,
       isViewed: false,
-      maxWidth: 100
+      maxWidth: 120
     })
     expect(runningRow.prefix).toBe("❯ ")
     expect(runningRow.bullet).toBe("○")
     expect(runningRow.namePart).toBe("explore: ")
-    expect(runningRow.suffix).toContain("▶ 2.5s · ↓ 1,420 tokens")
+    expect(runningRow.rightModel).toBe("Gemini 4 Neon (high)")
+    expect(runningRow.rightMetrics).toBe("▶ 2.5s · ↓ 1,420 tokens")
+    expect(runningRow.suffix).toBe(" Gemini 4 Neon (high) · ▶ 2.5s · ↓ 1,420 tokens")
     expect(runningRow.hint).toBe(" · x to stop")
+
+    expect(formatSubagentModelBadge("local/pq4a", "medium")).toBe("PQ4A (medium)")
+    expect(formatSubagentModelBadge("google/gemini-4-carbon", "xhigh")).toBe(
+      "Gemini 4 Carbon (xhigh)"
+    )
+    expect(formatSubagentModelBadge("openagents/psionic-deepseek-v41-1214", "auto")).toBe(
+      "DeepSeek V4.1 Flash (auto)"
+    )
+    expect(formatSubagentModelBadge("local/pq4a")).toBe("PQ4A")
+    expect(formatSubagentModelBadge(undefined, "low")).toBe("low")
+    expect(formatSubagentModelBadge()).toBe("")
 
     const doneRow = formatSubagentPanelLine({
       subagentType: "general",
@@ -372,6 +388,7 @@ describe("Psionic Code subagent delegation", () => {
       isViewed: false,
       maxWidth: 100
     })
+    expect(doneRow.rightModel).toBe("")
     expect(doneRow.suffix).toBe(" ⏸ 1m 4s")
     expect(doneRow.hint).toBe(" · x to clear")
     expect(formatPanelDuration(500)).toBe("0.5s")
@@ -1032,21 +1049,24 @@ describe("Psionic Code subagent delegation", () => {
       activity: "Reading schema.ts and deploy scripts"
     })
 
-    // Right-aligned layout parts separate persistent purpose + live activity (left) from metrics + hint (right)
+    // Right-aligned layout parts separate persistent purpose + live activity (left) from model/effort + metrics + hint (right)
     const row = formatSubagentPanelLine({
       subagentType: "explore",
       description: "Map repo layout",
       activity: "Reading package.json and apps/",
+      model: "local/pq4a",
+      reasoningEffort: "high",
       isRunning: true,
       elapsedMs: 8400,
       tokenCount: 12480,
       isSelected: true,
       isViewed: false,
-      maxWidth: 110
+      maxWidth: 120
     })
     expect(row.purpose).toBe("Map repo layout")
     expect(row.activitySeparator).toBe(" — ")
     expect(row.activity).toBe("Reading package.json and apps/")
+    expect(row.rightModel).toBe("PQ4A (high)")
     expect(row.rightMetrics).toBe("▶ 8.4s · ↓ 12,480 tokens")
     expect(row.hint).toBe(" · x to stop")
 

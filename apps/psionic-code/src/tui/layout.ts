@@ -97,6 +97,9 @@ export function formatModelDisplayName(
   if (lower === "local/pq4a" || lower === "openagents/pq4a" || lower === "pq4a") {
     return "PQ4A"
   }
+  if (lower === "openagents/pq4a-confidential" || lower === "pq4a-confidential") {
+    return "PQ4A Confidential"
+  }
   if (lower.includes("qwen4-35b") || lower.includes("qwen-4-35b")) {
     return "Qwen 4 35B"
   }
@@ -109,6 +112,21 @@ export function formatModelDisplayName(
   if (lower === "google/gemini-4-carbon" || lower === "carbon") {
     return "Gemini 4 Carbon"
   }
+  if (lower === "google/gemini-4-hydrogen" || lower === "hydrogen") {
+    return "Gemini 4 Hydrogen"
+  }
+  if (lower === "google/gemini-3.8-flash") {
+    return "Gemini 3.8 Flash"
+  }
+  if (lower === "anthropic/claude-sonnet-5.5") {
+    return "Claude Sonnet 5.5"
+  }
+  if (lower === "anthropic/claude-opus-5.5") {
+    return "Claude Opus 5.5"
+  }
+  if (lower === "openai/gpt-5.4") {
+    return "GPT-5.4"
+  }
   if (
     lower.includes("deepseek-v4.1-flash-ultra-fast") ||
     lower.includes("deepseek-v4p1-flash-1017-ultrafast")
@@ -118,7 +136,7 @@ export function formatModelDisplayName(
   if (lower.includes("deepseek-v4.1-flash-fast")) {
     return "DeepSeek V4.1 Flash Fast"
   }
-  if (lower.includes("deepseek-v4.1-flash")) {
+  if (lower.includes("deepseek-v4.1-flash") || lower.includes("psionic-deepseek-v41")) {
     return "DeepSeek V4.1 Flash"
   }
   if (lower.includes("deepseek-v4-pro")) {
@@ -285,10 +303,27 @@ export interface SubagentPanelLineParts {
   readonly activitySeparator: string
   readonly activity: string
   readonly description: string
+  /** Right-aligned delegated model and reasoning level (`Gemini 4 Neon (high)`). */
+  readonly rightModel: string
   /** Right-aligned timing and token count (`▶ 2.5s · ↓ 1,420 tokens`). */
   readonly rightMetrics: string
   readonly suffix: string
   readonly hint: string
+}
+
+export function formatSubagentModelBadge(model?: string, reasoningEffort?: string): string {
+  const modelText =
+    model && model.trim().length > 0
+      ? formatModelDisplayName({ model: model.trim(), provider: "" })
+      : ""
+  const effortText = reasoningEffort?.trim() ?? ""
+  if (modelText.length > 0 && effortText.length > 0) {
+    return `${modelText} (${effortText})`
+  }
+  if (modelText.length > 0) {
+    return modelText
+  }
+  return effortText
 }
 
 function truncateLineEnd(text: string, maxLen: number): string {
@@ -302,6 +337,8 @@ export function formatSubagentPanelLine(options: {
   readonly subagentType: string
   readonly description: string
   readonly activity?: string | undefined
+  readonly model?: string | undefined
+  readonly reasoningEffort?: string | undefined
   readonly isRunning: boolean
   readonly elapsedMs: number
   readonly tokenCount: number
@@ -320,11 +357,13 @@ export function formatSubagentPanelLine(options: {
       : ""
   const hint =
     options.isSelected && !options.isViewed ? ` · x to ${options.isRunning ? "stop" : "clear"}` : ""
+  const rightModel = formatSubagentModelBadge(options.model, options.reasoningEffort)
   const rightMetrics = `${sep} ${elapsed}${tokenText}`
-  const suffix = ` ${rightMetrics}`
+  const suffix = rightModel.length > 0 ? ` ${rightModel} · ${rightMetrics}` : ` ${rightMetrics}`
 
   const leftFixed = prefix.length + bullet.length + 1 + namePart.length
-  const rightTotal = rightMetrics.length + hint.length
+  const rightModelWidth = rightModel.length > 0 ? rightModel.length + 3 : 0
+  const rightTotal = rightModelWidth + rightMetrics.length + hint.length
   const gapWidth = 2
   const available = Math.max(8, options.maxWidth - leftFixed - rightTotal - gapWidth)
 
@@ -362,6 +401,7 @@ export function formatSubagentPanelLine(options: {
     activitySeparator,
     activity,
     description,
+    rightModel,
     rightMetrics,
     suffix,
     hint

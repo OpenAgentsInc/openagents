@@ -25,6 +25,7 @@ import {
   formatElapsedSeconds,
   formatMainPanelLine,
   formatPanelDuration,
+  formatSubagentModelBadge,
   formatSubagentPanelLine
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
@@ -238,6 +239,8 @@ export function renderSubagentPanel(
       subagentType: record.subagentType,
       description: persistentPurpose,
       activity: liveActivity,
+      model: record.model,
+      reasoningEffort: record.reasoningEffort,
       isRunning,
       elapsedMs,
       tokenCount: record.tokenCount,
@@ -267,6 +270,8 @@ export function renderSubagentPanel(
     const purposeStyled = isViewed
       ? bold(fg(purposeColor)(parts.purpose))
       : fg(purposeColor)(parts.purpose)
+    const modelColor = fade(isSelected || isViewed ? theme.text.primary : theme.text.secondary)
+    const modelSepColor = fade(theme.text.subtle)
     const suffixColor = fade(isRunning ? theme.text.accent : theme.text.muted)
     const hintColor = fade(theme.text.muted)
 
@@ -289,9 +294,13 @@ export function renderSubagentPanel(
         truncate: true
       })
     )
+    const rightContent =
+      parts.rightModel.length > 0
+        ? t`${fg(modelColor)(parts.rightModel)}${fg(modelSepColor)(" · ")}${fg(suffixColor)(parts.rightMetrics)}${fg(hintColor)(parts.hint)}`
+        : t`${fg(suffixColor)(parts.rightMetrics)}${fg(hintColor)(parts.hint)}`
     row.add(
       new TextRenderable(renderer, {
-        content: t`${fg(suffixColor)(parts.rightMetrics)}${fg(hintColor)(parts.hint)}`,
+        content: rightContent,
         flexShrink: 0,
         height: 1
       })
@@ -584,7 +593,8 @@ function createOpenTuiSubagentNodeFactory(
         const toolLabel = record.toolCount === 1 ? "1 tool" : `${record.toolCount} tools`
         const tokenPart =
           record.tokenCount > 0 ? ` · ${record.tokenCount.toLocaleString("en-US")} tok` : ""
-        const meta = `${formatPanelDuration(elapsedMs)} · ${toolLabel}${tokenPart} · ${record.model}`
+        const modelMeta = formatSubagentModelBadge(record.model, record.reasoningEffort)
+        const meta = `${formatPanelDuration(elapsedMs)} · ${toolLabel}${tokenPart} · ${modelMeta}`
         const headerPurpose =
           record.purposeSummary && record.purposeSummary.trim().length > 0
             ? record.purposeSummary
