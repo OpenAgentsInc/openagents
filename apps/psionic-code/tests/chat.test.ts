@@ -8,7 +8,12 @@ import {
   MID_TURN_COMPACT_COOLDOWN_ROUNDS,
   MID_TURN_COMPACT_HIGH_WATER_RATIO,
   MID_TURN_COMPACT_KEEP_RECENT_ROUNDS,
+  compactConversationHistory,
+  compactConversationWithDecision,
+  compactForOverflowRecovery,
   compactMidTurnMessages,
+  estimateMessageChars,
+  estimateMessageTokens,
   estimateTurnPromptTokensConservative,
   formatMidTurnCompactionNoticeSummary,
   resolveMidTurnContextBudgetTokens
@@ -16,6 +21,8 @@ import {
 import { probePsionicServerProps } from "../src/chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import {
+  DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
+  DEFAULT_MAX_ACTIVE_IMAGES,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   abortInFlightPsionicPrewarm,
   buildDefaultSystemPrompt,
@@ -23,6 +30,7 @@ import {
   createThinkTagSplitter,
   isChatCapableModel,
   isRetryableHttpStatus,
+  isVisionCapableEndpoint,
   makeProviderRetrySchedule,
   markPsionicPrefixWarmed,
   parseRetryAfterMs,
@@ -34,10 +42,14 @@ import {
   serializeAnthropicSystemBlocks,
   serializeOpenAiMessages,
   splitSystemPromptAtDynamicBoundary,
+  stripImagesOutsideActiveWindow,
   stripSystemPromptDynamicBoundary,
   streamChatTurn,
+  summarizeStrippedImageAttachments,
   type AvailableModelOption,
   type ChatEndpoint,
+  type ChatImageAttachment,
+  type ChatMessage,
   type ChatTurnEvent
 } from "../src/chat/provider.ts"
 import { ChatSession, resolveRoundReasoningEffort } from "../src/chat/session.ts"
@@ -1912,5 +1924,569 @@ describe("Issue #14739 — Episodic Mid-Turn Auto-Compaction & Context Budget Tr
 
     const done = events.find((e) => e._tag === "Done")
     expect(done?._tag === "Done" && done.text).toBe("All 18 rounds completed cleanly.")
+  })
+})
+
+describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {
+  const sampleImage = (label: string, sizeBytes = 2048): ChatImageAttachment => ({
+    mediaType: "image/png",
+    dataBase64: "A".repeat(Math.ceil((sizeBytes * 4) / 3)),
+    label
+  })
+
+  it("classifies vision-capable vs text-only endpoints accurately", () => {
+    expect(
+      isVisionCapableEndpoint({
+        model: "google/gemini-4-neon",
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1"
+      })
+    ).toBe(true)
+    expect(
+      isVisionCapableEndpoint({
+        model: "google/gemini-4-carbon",
+        provider: "openagents",
+        protocol: "openai"
+      })
+    ).toBe(true)
+    expect(
+      isVisionCapableEndpoint({
+        model: "claude-sonnet-4-6",
+        provider: "anthropic",
+        protocol: "anthropic"
+      })
+    ).toBe(true)
+    expect(
+      isVisionCapableEndpoint({
+        model: "openai/gpt-4o",
+        provider: "openai",
+        protocol: "openai"
+      })
+    ).toBe(true)
+    expect(
+      isVisionCapableEndpoint({
+        model: "gpt-5",
+        provider: "openai",
+        protocol: "openai"
+      })
+    ).toBe(true)
+    expect(
+      isVisionCapableEndpoint({
+        model: "qwen2.5-vl-7b",
+        provider: "local",
+        protocol: "openai"
+      })
+    ).toBe(true)
+
+    expect(
+      isVisionCapableEndpoint({
+        model: "openagents/pq4a",
+        provider: "openagents",
+        protocol: "openai"
+      })
+    ).toBe(false)
+    expect(
+      isVisionCapableEndpoint({
+        model: "local/psionic-qwen4-35b-a3b",
+        provider: "psionic-pq4a",
+        protocol: "openai"
+      })
+    ).toBe(false)
+    expect(
+      isVisionCapableEndpoint({
+        model: "local/psionic-inkling-2-mini",
+        provider: "local",
+        protocol: "openai"
+      })
+    ).toBe(false)
+    expect(
+      isVisionCapableEndpoint({
+        model: "nvidia/nemotron-3-5-decision-8b",
+        provider: "local",
+        protocol: "openai"
+      })
+    ).toBe(false)
+    expect(
+      isVisionCapableEndpoint({
+        model: "deepseek/deepseek-r1",
+        provider: "openrouter",
+        protocol: "openai"
+      })
+    ).toBe(false)
+    expect(
+      isVisionCapableEndpoint({
+        model: "   ",
+        provider: "openai",
+        protocol: "openai"
+      })
+    ).toBe(false)
+  })
+
+  it("serializes OpenAI tool-result images as image_url parts while preserving thought_signature and contiguous tool results", () => {
+    const drawing = sampleImage("/app/drawing.png", 3072)
+    const diffImg = sampleImage("/app/diff.png", 2048)
+    const geminiEndpoint = {
+      model: "google/gemini-4-neon",
+      baseUrl: "https://openagents.com/api/v1",
+      provider: "openagents",
+      protocol: "openai" as const
+    }
+
+    const messages: ReadonlyArray<ChatMessage> = [
+      { role: "system", content: "You are a vision-enabled coding assistant." },
+      { role: "user", content: "Inspect the engineering drawing and layout diff." },
+      {
+        role: "assistant",
+        content: "",
+        thoughtSignature: "sig_msg_1",
+        thoughtSignatureModelId: "google/gemini-4-neon",
+        toolCalls: [
+          {
+            id: "call_img_1",
+            name: "read_image",
+            arguments: '{"path":"/app/drawing.png"}',
+            thoughtSignature: "sig_tc_1",
+            thoughtSignatureModelId: "google/gemini-4-neon"
+          },
+          {
+            id: "call_img_2",
+            name: "read_image",
+            arguments: '{"path":"/app/diff.png"}',
+            thoughtSignature: "sig_tc_2",
+            thoughtSignatureModelId: "google/gemini-4-neon"
+          }
+        ]
+      },
+      {
+        role: "tool",
+        toolCallId: "call_img_1",
+        toolName: "read_image",
+        content: "Loaded /app/drawing.png (800x600)",
+        images: [drawing]
+      },
+      {
+        role: "tool",
+        toolCallId: "call_img_2",
+        toolName: "read_image",
+        content: "Loaded /app/diff.png (640x480)",
+        images: [diffImg]
+      }
+    ]
+
+    const wire = serializeOpenAiMessages(messages, false, geminiEndpoint) as ReadonlyArray<
+      Record<string, unknown>
+    >
+    // system, user, assistant(tool_calls), tool#1, tool#2, trailing user(image_url parts)
+    expect(wire).toHaveLength(6)
+    expect(wire[2]?.role).toBe("assistant")
+    expect(wire[2]?.extra_content).toEqual({ google: { thought_signature: "sig_msg_1" } })
+    const wireToolCalls = wire[2]?.tool_calls as ReadonlyArray<Record<string, unknown>>
+    expect(wireToolCalls[0]?.extra_content).toEqual({ google: { thought_signature: "sig_tc_1" } })
+    expect(wireToolCalls[1]?.extra_content).toEqual({ google: { thought_signature: "sig_tc_2" } })
+
+    // Parallel tool results stay contiguous right after assistant tool_calls
+    expect(wire[3]).toEqual({
+      role: "tool",
+      tool_call_id: "call_img_1",
+      content: "Loaded /app/drawing.png (800x600)"
+    })
+    expect(wire[4]).toEqual({
+      role: "tool",
+      tool_call_id: "call_img_2",
+      content: "Loaded /app/diff.png (640x480)"
+    })
+
+    // Flushed trailing user message holds both attached images as image_url parts
+    expect(wire[5]?.role).toBe("user")
+    const parts = wire[5]?.content as ReadonlyArray<Record<string, unknown>>
+    expect(parts).toHaveLength(4)
+    expect(parts[0]).toEqual({
+      type: "text",
+      text: "[Attached image from read_image: /app/drawing.png]"
+    })
+    expect(parts[1]).toEqual({
+      type: "image_url",
+      image_url: { url: `data:image/png;base64,${drawing.dataBase64}` }
+    })
+    expect(parts[2]).toEqual({
+      type: "text",
+      text: "[Attached image from read_image: /app/diff.png]"
+    })
+    expect(parts[3]).toEqual({
+      type: "image_url",
+      image_url: { url: `data:image/png;base64,${diffImg.dataBase64}` }
+    })
+
+    // When a follow-up user turn immediately follows tool images, merge into one user message
+    const withFollowUp = serializeOpenAiMessages(
+      [...messages, { role: "user", content: "Measure the inner diameter." }],
+      false,
+      geminiEndpoint
+    ) as ReadonlyArray<Record<string, unknown>>
+    expect(withFollowUp).toHaveLength(6)
+    expect(withFollowUp[5]?.role).toBe("user")
+    const mergedParts = withFollowUp[5]?.content as ReadonlyArray<Record<string, unknown>>
+    expect(mergedParts).toHaveLength(5)
+    expect(mergedParts[4]).toEqual({ type: "text", text: "Measure the inner diameter." })
+
+    // Text-only endpoint strips all image_url blobs and summarizes them in-place
+    const textOnlyWire = serializeOpenAiMessages(messages, true, {
+      model: "openagents/pq4a",
+      baseUrl: "https://openagents.com/api/v1",
+      provider: "openagents",
+      protocol: "openai"
+    }) as ReadonlyArray<Record<string, unknown>>
+    expect(textOnlyWire).toHaveLength(5)
+    expect(String(textOnlyWire[3]?.content)).toContain(
+      "[image omitted for text-only model: /app/drawing.png (image/png, ~3 KB)]"
+    )
+    expect(JSON.stringify(textOnlyWire)).not.toContain(drawing.dataBase64)
+    expect(JSON.stringify(textOnlyWire)).not.toContain("image_url")
+  })
+
+  it("serializes Anthropic tool_result image blocks and enforces active-window image limits", () => {
+    const img1 = sampleImage("old.png", 1024)
+    const img2 = sampleImage("recent.png", 2048)
+
+    const wire = serializeAnthropicMessages(
+      [
+        { role: "user", content: "Check both frames." },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "toolu_1", name: "read_image", arguments: '{"path":"old.png"}' }]
+        },
+        {
+          role: "tool",
+          toolCallId: "toolu_1",
+          toolName: "read_image",
+          content: "First frame",
+          images: [img1]
+        },
+        { role: "assistant", content: "Got frame 1" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "toolu_2", name: "read_image", arguments: '{"path":"recent.png"}' }]
+        },
+        {
+          role: "tool",
+          toolCallId: "toolu_2",
+          toolName: "read_image",
+          content: "Second frame",
+          images: [img2]
+        }
+      ],
+      "claude-sonnet-4-6",
+      { maxActiveImageMessages: 2, maxActiveImages: 1 }
+    ) as ReadonlyArray<{ role: string; content: ReadonlyArray<Record<string, unknown>> }>
+
+    // Older frame is stripped to a text summary, newer frame keeps native Anthropic base64 image block
+    const firstToolMsg = wire.find(
+      (m) =>
+        m.role === "user" &&
+        m.content.some((b) => b.type === "tool_result" && b.tool_use_id === "toolu_1")
+    )
+    const firstToolBlock = firstToolMsg?.content.find((b) => b.tool_use_id === "toolu_1")
+    expect(typeof firstToolBlock?.content).toBe("string")
+    expect(String(firstToolBlock?.content)).toContain(
+      "[image omitted outside active window: old.png (image/png, ~1 KB)]"
+    )
+
+    const secondToolMsg = wire.find(
+      (m) =>
+        m.role === "user" &&
+        m.content.some((b) => b.type === "tool_result" && b.tool_use_id === "toolu_2")
+    )
+    const secondToolBlock = secondToolMsg?.content.find((b) => b.tool_use_id === "toolu_2")
+    const resultBlocks = secondToolBlock?.content as ReadonlyArray<Record<string, unknown>>
+    expect(Array.isArray(resultBlocks)).toBe(true)
+    expect(resultBlocks[0]).toEqual({ type: "text", text: "Second frame" })
+    expect(resultBlocks[1]).toEqual({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: "image/png",
+        data: img2.dataBase64
+      }
+    })
+  })
+
+  it("strips stale images outside the active message and image count windows while preserving metadata", () => {
+    expect(DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES).toBe(8)
+    expect(DEFAULT_MAX_ACTIVE_IMAGES).toBe(4)
+
+    const noImageMessages: ReadonlyArray<ChatMessage> = [
+      { role: "system", content: "sys" },
+      { role: "user", content: "hello" }
+    ]
+    expect(stripImagesOutsideActiveWindow(noImageMessages)).toBe(noImageMessages)
+
+    const imgA = sampleImage("frame-a.png", 1024)
+    const imgB = sampleImage("frame-b.png", 2048)
+    const imgC = sampleImage("frame-c.png", 3072)
+    const imgD = sampleImage("frame-d.png", 4096)
+
+    const history: ReadonlyArray<ChatMessage> = [
+      { role: "system", content: "System prompt" },
+      {
+        role: "tool",
+        toolCallId: "c1",
+        toolName: "read_image",
+        content: "Frame A",
+        thoughtSignature: "sig_keep",
+        thoughtSignatureModelId: "google/gemini-4-neon",
+        images: [imgA]
+      },
+      { role: "assistant", content: "Noted A" },
+      { role: "user", content: "Continue" },
+      {
+        role: "tool",
+        toolCallId: "c2",
+        toolName: "read_image",
+        content: "Frames B & C",
+        images: [imgB, imgC]
+      },
+      {
+        role: "tool",
+        toolCallId: "c3",
+        toolName: "read_image",
+        content: "Frame D",
+        images: [imgD]
+      }
+    ]
+
+    // Active window = last 3 non-system messages, max 2 active images -> keeps D and C, strips B and A
+    const stripped = stripImagesOutsideActiveWindow(history, {
+      maxRecentMessages: 3,
+      maxActiveImages: 2,
+      reason: "stale_window"
+    })
+    expect(stripped[1]?.images).toBeUndefined()
+    expect(stripped[1]?.thoughtSignature).toBe("sig_keep")
+    expect(stripped[1]?.toolCallId).toBe("c1")
+    expect(stripped[1]?.content).toContain(
+      "[image omitted outside active window: frame-a.png (image/png, ~1 KB)]"
+    )
+    // Message with [imgB, imgC] strips older imgB and retains newer imgC
+    expect(stripped[4]?.images).toEqual([imgC])
+    expect(stripped[4]?.content).toContain(
+      "[image omitted outside active window: frame-b.png (image/png, ~2 KB)]"
+    )
+    expect(stripped[5]?.images).toEqual([imgD])
+
+    expect(summarizeStrippedImageAttachments([], "compacted")).toBe("")
+    expect(summarizeStrippedImageAttachments([imgA], "compacted")).toBe(
+      "[image compacted: frame-a.png (image/png, ~1 KB)]"
+    )
+  })
+
+  it("embeds tool-result image_url parts in streamChatTurn for vision endpoints and strips them for text-only endpoints", async () => {
+    const img = sampleImage("/app/spec.png", 1024)
+    const turnMessages: ReadonlyArray<ChatMessage> = [
+      { role: "system", content: "System" },
+      { role: "user", content: "Read /app/spec.png" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          {
+            id: "call_1",
+            name: "read_image",
+            arguments: '{"path":"/app/spec.png"}',
+            thoughtSignature: "sig_neon_1",
+            thoughtSignatureModelId: "google/gemini-4-neon"
+          }
+        ]
+      },
+      {
+        role: "tool",
+        toolCallId: "call_1",
+        toolName: "read_image",
+        content: "Loaded /app/spec.png",
+        images: [img]
+      }
+    ]
+
+    let neonBody: Record<string, unknown> = {}
+    const neonEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: "google/gemini-4-neon",
+      apiKey: "tok"
+    }
+    await Effect.runPromise(
+      Stream.runCollect(
+        streamChatTurn(neonEndpoint, turnMessages, {
+          fetchImpl: async (_input, init) => {
+            neonBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+            return createMockSseResponse([
+              `data: ${JSON.stringify({ choices: [{ delta: { content: "Width is 42mm." }, finish_reason: "stop" }] })}`,
+              "data: [DONE]"
+            ])
+          }
+        })
+      )
+    )
+    const neonWireMessages = neonBody.messages as ReadonlyArray<Record<string, unknown>>
+    expect(JSON.stringify(neonWireMessages)).toContain(`data:image/png;base64,${img.dataBase64}`)
+    expect(JSON.stringify(neonWireMessages)).toContain("sig_neon_1")
+
+    let pq4aBody: Record<string, unknown> = {}
+    const pq4aEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: "openagents/pq4a",
+      apiKey: "tok"
+    }
+    await Effect.runPromise(
+      Stream.runCollect(
+        streamChatTurn(pq4aEndpoint, turnMessages, {
+          fetchImpl: async (_input, init) => {
+            pq4aBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+            return createMockSseResponse([
+              `data: ${JSON.stringify({ choices: [{ delta: { content: "Need vision summary." }, finish_reason: "stop" }] })}`,
+              "data: [DONE]"
+            ])
+          }
+        })
+      )
+    )
+    const pq4aJson = JSON.stringify(pq4aBody.messages)
+    expect(pq4aJson).not.toContain("image_url")
+    expect(pq4aJson).not.toContain(img.dataBase64)
+    expect(pq4aJson).toContain("image omitted for text-only model: /app/spec.png")
+  })
+
+  it("accounts for image tokens (~1200 each) and strips raw base64 blobs with summaries across compaction paths", async () => {
+    const img1 = sampleImage("/app/drawing.png", 4096)
+    const img2 = sampleImage("/app/poster.png", 2048)
+
+    const plainMsg: ChatMessage = { role: "tool", toolCallId: "t1", toolName: "read_image", content: "Loaded image" }
+    const oneImgMsg: ChatMessage = { ...plainMsg, images: [img1] }
+    const twoImgMsg: ChatMessage = { ...plainMsg, images: [img1, img2] }
+
+    expect(estimateMessageTokens(oneImgMsg) - estimateMessageTokens(plainMsg)).toBe(1_200)
+    expect(estimateMessageTokens(twoImgMsg) - estimateMessageTokens(plainMsg)).toBe(2_400)
+    expect(estimateMessageChars(oneImgMsg) - estimateMessageChars(plainMsg)).toBe(4_200)
+    expect(
+      estimateTurnPromptTokensConservative([oneImgMsg]) -
+        estimateTurnPromptTokensConservative([plainMsg])
+    ).toBe(1_200)
+
+    // 1. compactConversationHistory (extractive fallback + no raw base64 in compacted history)
+    const historyEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: "google/gemini-4-neon",
+      apiKey: "tok"
+    }
+    const historyWithImages: ReadonlyArray<ChatMessage> = [
+      { role: "user", content: "Inspect /app/drawing.png", images: [img1] },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "t1", name: "read_image", arguments: '{"path":"/app/poster.png"}' }]
+      },
+      { role: "tool", toolCallId: "t1", toolName: "read_image", content: "Loaded poster", images: [img2] },
+      { role: "assistant", content: "Extracted dimensions." }
+    ]
+    let capturedCompactionPrompt = ""
+    const histCompacted = await Effect.runPromise(
+      compactConversationHistory(historyEndpoint, historyWithImages, {
+        fetchImpl: async (_input, init) => {
+          capturedCompactionPrompt = String(init?.body ?? "")
+          return new Response("bad request", { status: 400 })
+        }
+      })
+    )
+    expect(capturedCompactionPrompt).toContain("[image compacted: /app/drawing.png (image/png, ~4 KB)]")
+    expect(capturedCompactionPrompt).toContain("[image compacted: /app/poster.png (image/png, ~2 KB)]")
+    expect(capturedCompactionPrompt).not.toContain(img1.dataBase64)
+    expect(histCompacted.afterTokens).toBeLessThan(histCompacted.beforeTokens)
+    expect(histCompacted.compactedMessages.every((m) => !m.images || m.images.length === 0)).toBe(true)
+    expect(JSON.stringify(histCompacted.compactedMessages)).not.toContain(img1.dataBase64)
+    expect(JSON.stringify(histCompacted.compactedMessages)).toContain("image compacted: /app/drawing.png")
+
+    // 2. compactForOverflowRecovery strips raw blobs from tailGroup
+    const overflow = compactForOverflowRecovery(historyWithImages, {
+      systemContent: "System prompt",
+      attempt: 1
+    })
+    expect(overflow.compactedMessages.every((m) => !m.images || m.images.length === 0)).toBe(true)
+    expect(JSON.stringify(overflow.compactedMessages)).not.toContain(img1.dataBase64)
+    expect(JSON.stringify(overflow.compactedMessages)).not.toContain(img2.dataBase64)
+
+    // 3. compactConversationWithDecision strips raw blobs from retained older messages
+    const decisionHistory: ReadonlyArray<ChatMessage> = [
+      { role: "user", content: "<invoked_skills>cad-helper</invoked_skills>", images: [img1] },
+      { role: "assistant", content: "Loaded skill" },
+      { role: "user", content: "Turn 2" },
+      { role: "assistant", content: "Reply 2" },
+      { role: "user", content: "Turn 3" },
+      { role: "assistant", content: "Reply 3" },
+      { role: "user", content: "Turn 4" },
+      { role: "assistant", content: "Reply 4" }
+    ]
+    const decisionRes = await Effect.runPromise(
+      compactConversationWithDecision(historyEndpoint, undefined, decisionHistory, {
+        keepRecentCount: 2,
+        fetchImpl: async () => new Response("bad request", { status: 400 })
+      })
+    )
+    const retainedSkillMsg = decisionRes.compactedMessages.find((m) =>
+      m.content.includes("<invoked_skills>")
+    )
+    expect(retainedSkillMsg).toBeDefined()
+    expect(retainedSkillMsg?.images).toBeUndefined()
+    expect(retainedSkillMsg?.content).toContain("[image compacted: /app/drawing.png (image/png, ~4 KB)]")
+    expect(JSON.stringify(decisionRes.compactedMessages)).not.toContain(img1.dataBase64)
+
+    // 4. compactMidTurnMessages strips Turn-1 user images and logs read_image & vnc tools in ledger
+    const midTurnMessages: Array<ChatMessage> = [
+      { role: "system", content: "System prompt" },
+      { role: "user", content: "Solve visual task", images: [img1] }
+    ]
+    for (let r = 1; r <= 8; r += 1) {
+      const toolName =
+        r === 1 ? "read_image" : r === 2 ? "vnc_screenshot" : r === 3 ? "vnc_action" : "read"
+      const args =
+        r === 1
+          ? '{"path":"/app/drawing.png"}'
+          : r === 2
+            ? '{"host":"legacy-workstation","port":5900}'
+            : r === 3
+              ? '{"kind":"click","x":120,"y":80}'
+              : JSON.stringify({ path: `/app/file_${r}.py` })
+      midTurnMessages.push(
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: `c_${r}`, name: toolName, arguments: args }]
+        },
+        {
+          role: "tool",
+          toolCallId: `c_${r}`,
+          toolName,
+          content: `Output ${r} ${"x".repeat(400)}`,
+          ...(r === 1 ? { images: [img2] } : {})
+        }
+      )
+    }
+    const midTurn = compactMidTurnMessages(midTurnMessages, { keepRecentRounds: 2 })
+    expect(midTurn.compacted).toBe(true)
+    expect(midTurn.compactedMessages[0]?.images).toBeUndefined()
+    expect(midTurn.compactedMessages[0]?.content).toContain(
+      "[image compacted: /app/drawing.png (image/png, ~4 KB)]"
+    )
+    expect(midTurn.ledger).toContain("/app/drawing.png")
+    expect(midTurn.ledger).toContain("vnc_screenshot()")
+    expect(midTurn.ledger).toContain("vnc_action(click)")
+    expect(JSON.stringify(midTurn.compactedMessages)).not.toContain(img1.dataBase64)
+    expect(JSON.stringify(midTurn.compactedMessages)).not.toContain(img2.dataBase64)
   })
 })
