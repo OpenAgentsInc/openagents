@@ -40,6 +40,12 @@ import {
 } from "../systemone/manifest.ts"
 import type { ToolSurfaceMode } from "../systemone/toolSurface.ts"
 import { EXECUTE_BATCH_TOOL_NAME } from "../tools/executeBatchTool.ts"
+import {
+  formatWorkflowRunInspection,
+  formatWorkflowRunsList,
+  inspectWorkflowRun,
+  listWorkflowRuns
+} from "../workflows/journal.ts"
 import type { HostShellSandboxAuditReceipt, WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { TodoStore } from "../tools/extraTools.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
@@ -287,6 +293,7 @@ export interface CommandSessionAdapter {
   readonly getRsiStore: () => RsiLoopStore
   readonly getTodoStore: () => TodoStore
   readonly getTaskRuntime: () => TaskRuntime
+  readonly getWorkflowsDir: () => string
   readonly getDecisionStore: () => DecisionAuditStore
   readonly getDecisionSettings: () => DecisionGateSettings
   readonly setDecisionSettings: (patch: Partial<DecisionGateSettings>) => DecisionGateSettings
@@ -1284,6 +1291,43 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: "Usage: /tasks [list | tail <taskId> | stop <taskId>]"
+    }
+  },
+
+  workflows: (args, _raw, ctx) => {
+    const workflowsDir = ctx.getWorkflowsDir()
+    const parts = args
+      .trim()
+      .split(/\s+/)
+      .filter((p) => p.length > 0)
+    const sub = parts[0]?.toLowerCase()
+    if (!sub || sub === "list" || sub === "ls" || sub === "status") {
+      return {
+        kind: "output",
+        text: formatWorkflowRunsList(listWorkflowRuns({ workflowsDir }))
+      }
+    }
+    if (sub === "inspect" || sub === "show" || sub === "view") {
+      const targetId = parts[1]?.trim()
+      if (!targetId) {
+        return { kind: "output", text: "Usage: /workflows inspect <runId>" }
+      }
+      const inspection = inspectWorkflowRun(targetId, { workflowsDir })
+      if (!inspection) {
+        return { kind: "output", text: `Workflow run '${targetId}' not found.` }
+      }
+      return { kind: "output", text: formatWorkflowRunInspection(inspection) }
+    }
+    if (sub.startsWith("wf_")) {
+      const inspection = inspectWorkflowRun(parts[0]!.trim(), { workflowsDir })
+      if (!inspection) {
+        return { kind: "output", text: `Workflow run '${parts[0]}' not found.` }
+      }
+      return { kind: "output", text: formatWorkflowRunInspection(inspection) }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /workflows [list | inspect <runId>]"
     }
   },
 

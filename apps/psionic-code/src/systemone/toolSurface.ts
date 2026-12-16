@@ -142,6 +142,14 @@ function lexicalToolMatchScore(tool: WorkspaceTool, promptLower: string): number
   if (nameLow === "agent" && /\b(subagent|delegate|parallel|explore agent|plan agent)\b/.test(promptLower)) {
     return 0.85
   }
+  if (
+    nameLow === "workflow" &&
+    /\b(workflow|workflows|pipeline|parallel\s+agents?|multi[- ]agent|fan[- ]?out|replay|journal\.jsonl|resumerunid)\b/.test(
+      promptLower
+    )
+  ) {
+    return 0.85
+  }
   if (nameLow === "webfetch" && /\b(https?:\/\/|fetch url|webpage|web page|docs url)\b/.test(promptLower)) {
     return 0.85
   }

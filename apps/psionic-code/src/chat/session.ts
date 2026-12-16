@@ -110,6 +110,12 @@ import {
   type CreateWebSearchToolOptions
 } from "../tools/webSearchTool.ts"
 import {
+  WORKFLOW_TOOL_NAME,
+  createWorkflowTool,
+  isWorkflowTool
+} from "../tools/workflowTool.ts"
+import { resolveWorkflowsRoot } from "../workflows/journal.ts"
+import {
   FileStateCache,
   createDefaultWorkspaceTools,
   resolveHostShellSandboxStatus,
@@ -555,6 +561,7 @@ export interface ChatSessionOptions {
   readonly envAllowlist?: ReadonlyArray<string> | undefined
   readonly tasksDir?: string | undefined
   readonly taskRuntime?: TaskRuntime | undefined
+  readonly workflowsDir?: string | undefined
   readonly enableBackgroundReviews?: boolean | undefined
   readonly hooks?: ReadonlyArray<HookDefinition> | undefined
   readonly loadSettingsHooks?: boolean | undefined
@@ -635,6 +642,7 @@ export class ChatSession {
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
   private readonly taskRuntime: TaskRuntime
+  private readonly workflowsDir: string
   private readonly enableBackgroundReviews: boolean | undefined
   private readonly todoStore: TodoStore
   private readonly lspBridge: SessionLspBridge
@@ -790,6 +798,10 @@ export class ChatSession {
         tasksDir: sessionOptions?.tasksDir,
         maxOutputBytes: sessionOptions?.sandbox?.maxOutputBytes
       })
+    this.workflowsDir = resolveWorkflowsRoot({
+      workflowsDir: sessionOptions?.workflowsDir,
+      homeDir: sessionOptions?.homeDir
+    })
     this.todoStore = new TodoStore()
     this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
     this.memoryStore = new PsionicMemoryStore({
@@ -1079,6 +1091,7 @@ export class ChatSession {
       sessionOptions?.enableSubagents !== false &&
       !tools.some((tool) => tool.name === AGENT_TOOL_NAME)
 
+    let attachedSubagentTool: import("./subagent.ts").SubagentWorkspaceTool | undefined
     if (shouldAttachAgent) {
       const subagentTool = createSubagentTool({
         getEndpoint: () => this.endpoint,
@@ -1186,7 +1199,23 @@ export class ChatSession {
           )
       })
       this.subagentTool = subagentTool
+      attachedSubagentTool = subagentTool
       extraBuiltins.push(subagentTool)
+    }
+
+    if (
+      this.depth === 0 &&
+      attachedSubagentTool &&
+      !tools.some((tool) => tool.name === WORKFLOW_TOOL_NAME)
+    ) {
+      extraBuiltins.push(
+        createWorkflowTool({
+          getDepth: () => this.depth,
+          getWorkflowsDir: () => this.workflowsDir,
+          getSubagentTool: () => attachedSubagentTool,
+          taskRuntime: this.taskRuntime
+        })
+      )
     }
 
     this.executeBatchTool =
@@ -1691,7 +1720,10 @@ export class ChatSession {
         this.permissionMode === "plan"
           ? list.filter(
               (t) =>
-                t.readOnly || t.name === AGENT_TOOL_NAME || t.name === EXECUTE_BATCH_TOOL_NAME
+                t.readOnly ||
+                t.name === AGENT_TOOL_NAME ||
+                t.name === EXECUTE_BATCH_TOOL_NAME ||
+                t.name === WORKFLOW_TOOL_NAME
             )
           : list
       if (this.containerBinding !== null) {
@@ -1775,6 +1807,10 @@ export class ChatSession {
 
   getTaskRuntime(): TaskRuntime {
     return this.taskRuntime
+  }
+
+  getWorkflowsDir(): string {
+    return this.workflowsDir
   }
 
   promoteForegroundTask(): Promise<PromotedForegroundTaskResult | undefined> {
@@ -3204,6 +3240,7 @@ export class ChatSession {
       getRsiStore: () => this.rsiStore,
       getTodoStore: () => this.todoStore,
       getTaskRuntime: () => this.taskRuntime,
+      getWorkflowsDir: () => this.workflowsDir,
       getDecisionStore: () => this.decisionStore,
       getDecisionSettings: () => this.decisionSettings,
       setDecisionSettings: (patch) => this.setDecisionSettings(patch),
@@ -4046,7 +4083,8 @@ export class ChatSession {
           const modeCheckReadOnly =
             inputReadOnly ||
             target.effectiveName === AGENT_TOOL_NAME ||
-            target.effectiveName === EXECUTE_BATCH_TOOL_NAME
+            target.effectiveName === EXECUTE_BATCH_TOOL_NAME ||
+            target.effectiveName === WORKFLOW_TOOL_NAME
           const permDecision = sessionSelf.evaluateToolPermission(target.effectiveName, {
             isReadOnly: modeCheckReadOnly,
             rawArgs: currentRawArgs,
@@ -4678,33 +4716,47 @@ export class ChatSession {
                     emitProgress(detail)
                   }
                 })
-              : isExecuteBatchTool(permTarget.effectiveTool)
-                ? yield* permTarget.effectiveTool.executeWithGate(
+              : isWorkflowTool(permTarget.effectiveTool)
+                ? yield* permTarget.effectiveTool.executeWithHooks(
                     executedEffectiveRawArgs,
                     callToolContext,
-                    ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
-                      Effect.gen(function* () {
-                        const innerSummary = innerTool.summarizeArgs(innerRawArgs)
-                        const innerAuth = yield* authorizeToolTarget(
-                          {
-                            effectiveTool: innerTool,
-                            effectiveName: innerTool.name,
-                            effectiveSummary: innerSummary,
-                            effectiveRawArgs: innerRawArgs
-                          },
-                          innerCtx
-                        )
-                        if (!innerAuth.allowed) {
-                          return {
-                            ok: false,
-                            preview: innerAuth.preview,
-                            content: innerAuth.content
-                          }
-                        }
-                        return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
-                      })
+                    {
+                      signal: toolSignal,
+                      fetchImpl: options.fetchImpl,
+                      onApprovalRequest: options.onApprovalRequest,
+                      parentForkSnapshot: roundForkSnapshot,
+                      onProgress: (detail) => {
+                        emitProgress(detail)
+                      }
+                    }
                   )
-                : yield* tool.executeRaw(executedCallArgs, callToolContext)
+                : isExecuteBatchTool(permTarget.effectiveTool)
+                  ? yield* permTarget.effectiveTool.executeWithGate(
+                      executedEffectiveRawArgs,
+                      callToolContext,
+                      ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
+                        Effect.gen(function* () {
+                          const innerSummary = innerTool.summarizeArgs(innerRawArgs)
+                          const innerAuth = yield* authorizeToolTarget(
+                            {
+                              effectiveTool: innerTool,
+                              effectiveName: innerTool.name,
+                              effectiveSummary: innerSummary,
+                              effectiveRawArgs: innerRawArgs
+                            },
+                            innerCtx
+                          )
+                          if (!innerAuth.allowed) {
+                            return {
+                              ok: false,
+                              preview: innerAuth.preview,
+                              content: innerAuth.content
+                            }
+                          }
+                          return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
+                        })
+                    )
+                  : yield* tool.executeRaw(executedCallArgs, callToolContext)
 
           if (pendingTurnSnapshot && output.ok && output.mutated) {
             sessionSelf.turnSnapshots.commitPreEditSnapshot(turnNumber, pendingTurnSnapshot)

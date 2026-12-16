@@ -30,6 +30,10 @@ import type {
   WorkspaceToolOutput
 } from "../tools/workspaceTools.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
+import {
+  getBundledWorkflowSkillContent,
+  getBundledWorkflowSkills
+} from "../workflows/authoringSkill.ts"
 
 export const DEFAULT_SKILL_LIST_BUDGET_CHARS = 6_000
 const MAX_SKILL_BODY_CHARS = 12_000
@@ -856,6 +860,10 @@ export function discoverAllSkills(
     tryPush(pluginSkill)
   }
 
+  for (const bundled of getBundledWorkflowSkills()) {
+    tryPush(bundled)
+  }
+
   return results
 }
 
@@ -965,7 +973,11 @@ export function expandCustomCommandPrompt(
 
 export function readSkillBody(skill: DiscoveredSkillEntry): string | undefined {
   try {
-    const raw = fs.readFileSync(skill.skillPath, "utf8").trim()
+    const bundled = getBundledWorkflowSkillContent(skill.skillPath)
+    const raw =
+      bundled !== undefined
+        ? bundled.trim()
+        : fs.readFileSync(skill.skillPath, "utf8").trim()
     if (raw.length === 0) return undefined
     return raw.length > MAX_SKILL_BODY_CHARS
       ? `${raw.slice(0, MAX_SKILL_BODY_CHARS)}\n…[truncated skill instructions]`

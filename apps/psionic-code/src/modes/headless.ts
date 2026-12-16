@@ -33,6 +33,8 @@ import {
 } from "../runtime/shutdown.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
+import { WORKFLOW_TOOL_NAME } from "../tools/workflowTool.ts"
+import { parseWorkflowPhaseProgressDetail } from "../workflows/runner.ts"
 
 export const HEADLESS_SCHEMA_VERSION = "psionic.headless.v1" as const
 
@@ -137,6 +139,17 @@ export const HeadlessNdjsonEvent = Schema.Union([
     id: Schema.String,
     turnId: Schema.optionalKey(Schema.String),
     name: Schema.String,
+    detail: Schema.String
+  }),
+  Schema.Struct({
+    schemaVersion: SchemaVersionField,
+    type: Schema.Literal("workflow_phase"),
+    id: Schema.String,
+    turnId: Schema.optionalKey(Schema.String),
+    runId: Schema.String,
+    phase: Schema.String,
+    status: Schema.Literals(["started", "completed", "failed", "budget_exhausted"]),
+    durationMs: Schema.optionalKey(Schema.Number),
     detail: Schema.String
   }),
   Schema.Struct({
@@ -860,6 +873,29 @@ export function estimateUsageCostUsd(
 
 // --- Turn Event -> Versioned NDJSON Mapping ---
 
+function emitChatTurnEventNdjson(
+  event: ChatTurnEvent,
+  emit: (payload: HeadlessNdjsonEvent) => void
+): void {
+  emit(chatTurnEventToNdjson(event))
+  if (ChatTurnEvent.guards.ToolCallProgress(event) && event.name === WORKFLOW_TOOL_NAME) {
+    const parsedPhase = parseWorkflowPhaseProgressDetail(event.detail)
+    if (parsedPhase) {
+      emit({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "workflow_phase",
+        id: String(event.id),
+        ...(event.turnId !== undefined ? { turnId: String(event.turnId) } : {}),
+        runId: parsedPhase.runId,
+        phase: parsedPhase.phase,
+        status: parsedPhase.status,
+        ...(parsedPhase.durationMs !== undefined ? { durationMs: parsedPhase.durationMs } : {}),
+        detail: event.detail
+      })
+    }
+  }
+}
+
 function chatTurnEventToNdjson(event: ChatTurnEvent): HeadlessNdjsonEvent {
   switch (event._tag) {
     case "Delta":
@@ -1513,7 +1549,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                     turnText = event.text
                   }
                   if (isStreamJson) {
-                    emitNdjson(chatTurnEventToNdjson(event))
+                    emitChatTurnEventNdjson(event, emitNdjson)
                     return
                   }
                   if (outputFormat === "text" && ChatTurnEvent.guards.Delta(event)) {
@@ -1663,7 +1699,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                     lastTurnText = event.text
                   }
                   if (isStreamJson) {
-                    emitNdjson(chatTurnEventToNdjson(event))
+                    emitChatTurnEventNdjson(event, emitNdjson)
                     return
                   }
                   if (outputFormat === "text" && ChatTurnEvent.guards.Delta(event)) {
@@ -1718,7 +1754,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                     lastTurnText = event.text
                   }
                   if (isStreamJson) {
-                    emitNdjson(chatTurnEventToNdjson(event))
+                    emitChatTurnEventNdjson(event, emitNdjson)
                     return
                   }
                   if (outputFormat === "text" && ChatTurnEvent.guards.Delta(event)) {

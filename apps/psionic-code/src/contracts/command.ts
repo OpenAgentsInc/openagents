@@ -230,6 +230,13 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "workflows",
+    kind: "local",
+    description: "List or inspect deterministic replayable workflow runs",
+    argumentHint: "[list|inspect <runId>]",
+    submitImmediately: true
+  },
+  {
     name: "permissions",
     kind: "local-tui",
     description: "Inspect or change permission mode and rules (Shift+Tab)",
