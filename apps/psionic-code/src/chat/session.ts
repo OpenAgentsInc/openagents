@@ -4230,7 +4230,24 @@ export class ChatSession {
                 })
               )
             }
-            activeTurnEndpoint = route.selectedEndpoint
+            // Never silently hijack an explicitly selected model (e.g. google/gemini-4-neon,
+            // google/gemini-4-carbon, local/pq4a) to a different endpoint/provider. Only swap
+            // endpoints when the fail-closed secrets_or_pii security wall fires OR the user
+            // explicitly selected the `openagents` Auto Router model.
+            const allowAutoEndpointSwap =
+              route.localOnlyWall || sessionSelf.endpoint.model === "openagents"
+            if (allowAutoEndpointSwap) {
+              const chosen = route.selectedEndpoint
+              const fallbackCloudKey =
+                chosen.provider === "openagents" && !chosen.apiKey
+                  ? (sessionSelf.cloudAuth?.accessToken ?? sessionSelf.endpoint.apiKey)
+                  : undefined
+              activeTurnEndpoint = fallbackCloudKey
+                ? { ...chosen, apiKey: fallbackCloudKey }
+                : chosen
+            } else {
+              activeTurnEndpoint = sessionSelf.endpoint
+            }
             if (sessionSelf.reasoningEffort === "auto" && !route.profile.fallback) {
               routedEffortOverride = route.recommendedEffort
             }

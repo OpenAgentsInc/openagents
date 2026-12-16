@@ -449,4 +449,78 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     ).toBe(true)
     expect(events413.some((e) => e._tag === "Done" && e.text === "Compacted & answered.")).toBe(true)
   })
+
+  it("never silently hijacks an explicitly chosen cloud model (e.g. Gemini 4 Neon) to local Pylon :18197 in auto mode", async () => {
+    const pylonOpt: AvailableModelOption = {
+      id: "Qwen3.5-0.8B-Q8_0.gguf",
+      label: "Qwen3.5-0.8B-Q8_0.gguf",
+      provider: "psionic-pylon",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:18197/v1",
+      status: "live"
+    }
+    const neonOpt: AvailableModelOption = {
+      id: "google/gemini-4-neon",
+      label: "Gemini 4 Neon",
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      status: "cloud"
+    }
+    const neonEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: "google/gemini-4-neon",
+      apiKey: "tok_test_neon"
+    }
+
+    const calledUrls: Array<string> = []
+    const calledModels: Array<string> = []
+    const sseOk = [
+      'data: {"choices":[{"delta":{"content":"Hi from Neon."}}]}',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+      "data: [DONE]"
+    ].join("\n\n")
+
+    const session = new ChatSession(
+      neonEndpoint,
+      undefined,
+      [pylonOpt, neonOpt],
+      "auto",
+      undefined,
+      [],
+      process.cwd(),
+      undefined,
+      { enableSubagents: false, decisionSettings: { enabled: false } }
+    )
+
+    const events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          session.streamTurn("go", {
+            fetchImpl: async (input, init) => {
+              const url =
+                typeof input === "string"
+                  ? input
+                  : input instanceof URL
+                    ? input.href
+                    : input.url
+              calledUrls.push(url)
+              const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string }
+              calledModels.push(body.model ?? "")
+              return new Response(`${sseOk}\n`, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" }
+              })
+            }
+          })
+        )
+      )
+    )
+
+    expect(calledUrls).toEqual(["https://openagents.com/api/v1/chat/completions"])
+    expect(calledModels).toEqual(["google/gemini-4-neon"])
+    expect(events.some((e) => e._tag === "Done" && e.text === "Hi from Neon.")).toBe(true)
+  })
 })

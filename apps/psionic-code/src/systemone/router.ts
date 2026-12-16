@@ -328,6 +328,23 @@ function effortForComplexity(complexity: TaskComplexity): ReasoningEffortProfile
   )
 }
 
+function isTinyFallbackLocalOption(opt: AvailableModelOption): boolean {
+  if (opt.provider === "psionic-pylon") return true
+  const hay = `${opt.id} ${opt.label}`.toLowerCase()
+  return /\b(?:0\.5b|0\.6b|0\.8b|1\.5b|1\.7b|2b|clef)\b/.test(hay)
+}
+
+function withPreservedApiKey(
+  candidate: ChatEndpoint,
+  current: ChatEndpoint
+): ChatEndpoint {
+  if (candidate.apiKey || !current.apiKey) return candidate
+  if (candidate.provider === current.provider || candidate.baseUrl === current.baseUrl) {
+    return { ...candidate, apiKey: current.apiKey }
+  }
+  return candidate
+}
+
 /**
  * Route a turn across available local/cloud endpoints using effective-cost scoring and
  * the hard `secrets_or_pii` zero-cloud-egress security wall.
@@ -368,9 +385,13 @@ export const routeTaskExecution = (
     const lambdaTime = input.lambdaTimeUsdPerSec ?? 0.0015
     const localOnlyWall = profile.sensitivity === "secrets_or_pii" || profile.secretsProb >= 0.55
 
-    const localCandidateOpt = input.catalog.find(
-      (opt) => opt.status === "live" && isLocalEndpoint(opt)
-    )
+    const localCandidateOpt =
+      input.catalog.find(
+        (opt) => opt.status === "live" && isLocalEndpoint(opt) && !isTinyFallbackLocalOption(opt)
+      ) ??
+      (localOnlyWall
+        ? input.catalog.find((opt) => opt.status === "live" && isLocalEndpoint(opt))
+        : undefined)
     const cloudCandidates = input.catalog.filter(
       (opt) => opt.status === "cloud" && !isLocalEndpoint(opt)
     )
@@ -417,10 +438,16 @@ export const routeTaskExecution = (
         options.push({ tier: "local_deep", endpoint: localEp })
       }
       if (cloudStandardOpt) {
-        options.push({ tier: "cloud_standard", endpoint: optionToEndpoint(cloudStandardOpt) })
+        options.push({
+          tier: "cloud_standard",
+          endpoint: withPreservedApiKey(optionToEndpoint(cloudStandardOpt), input.currentEndpoint)
+        })
       }
       if (cloudFrontierOpt && cloudFrontierOpt !== cloudStandardOpt) {
-        options.push({ tier: "cloud_frontier", endpoint: optionToEndpoint(cloudFrontierOpt) })
+        options.push({
+          tier: "cloud_frontier",
+          endpoint: withPreservedApiKey(optionToEndpoint(cloudFrontierOpt), input.currentEndpoint)
+        })
       }
       const firstOpt = options[0]
       if (firstOpt) {

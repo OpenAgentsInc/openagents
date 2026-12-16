@@ -2328,7 +2328,11 @@ async function* iterateSseEvents(
         continue
       }
       signal.removeEventListener("abort", onParentAbort)
-      throw err
+      const reason = err instanceof Error ? err.message : String(err)
+      throw new ChatProviderError({
+        message: `${reason} (${endpoint.model} @ ${spec.url})`,
+        provider: endpoint.provider
+      })
     }
 
     if (response.ok) {
