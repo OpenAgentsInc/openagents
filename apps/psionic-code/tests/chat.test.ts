@@ -182,7 +182,17 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
       baseUrl: "http://127.0.0.1:8090/v1",
       model: "clef:latest"
     }
-    const session = new ChatSession(endpoint)
+    const session = new ChatSession(
+      endpoint,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { decisionSettings: { enabled: false } }
+    )
 
     const mockFetch: typeof fetch = async () =>
       createMockSseResponse([
@@ -475,7 +485,17 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
         baseUrl: "http://127.0.0.1:8093/v1",
         model: "local/pq4a"
       }
-      const session = new ChatSession(endpoint)
+      const session = new ChatSession(
+      endpoint,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { decisionSettings: { enabled: false } }
+    )
       expect(session.getReasoningEffort()).toBe("auto")
 
       // Round-aware IR6 auto effort schedule
@@ -592,7 +612,17 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
         baseUrl: "http://127.0.0.1:8093/v1",
         model: "local/pq4a"
       }
-      const session = new ChatSession(endpoint)
+      const session = new ChatSession(
+      endpoint,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { decisionSettings: { enabled: false } }
+    )
       expect(session.getDecoderHarness()).toBe("auto")
 
       const showRes = session.handleInput("/harness")

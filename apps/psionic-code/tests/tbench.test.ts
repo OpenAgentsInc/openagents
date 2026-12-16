@@ -6,8 +6,12 @@ import {
   PsionicTBenchController,
   computeAutocompleteItems,
   createDefaultWorkspaceTools,
+  evaluateContainerPhaseTactic,
+  extractContainerRequirements,
   formatFooterLeft,
   isLikelyReadOnlyContainerBash,
+  judgeContainerRequirementsDecision,
+  parseContainerTacticProfile,
   parseTBenchSlashCommand,
   wrapWorkspaceToolsForContainer,
   type ChatEndpoint,
@@ -196,7 +200,7 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
       createDefaultWorkspaceTools(),
       "/tmp",
       undefined,
-      { reasoningEffort: "medium" }
+      { reasoningEffort: "medium", decisionSettings: { enabled: false } }
     )
     session.bindContainer({
       containerName: "oa-tbench-test-retry",
@@ -253,5 +257,69 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
     if (doneEvent && doneEvent._tag === "Done") {
       expect(doneEvent.text).toContain("Implemented and verified.")
     }
+  })
+
+  it("extracts atomic container requirements and evaluates Nemotron container tactics cleanly", async () => {
+    const reqs = extractContainerRequirements(
+      [
+        "[Terminal-Bench Practice Environment]",
+        "- Task: sample",
+        "",
+        "Task Instruction:",
+        "Fix the processor in /app/app/. Observed symptoms:",
+        "- Sessions that were recently active get prematurely garbage-collected.",
+        "- Merging two sessions fails to retract the previously fired aggregate.",
+        "",
+        "[Step-0 Container Snapshot]",
+        "```",
+        "=== FILES ===",
+        "```"
+      ].join("\n")
+    )
+    expect(reqs.length).toBeGreaterThanOrEqual(2)
+    expect(reqs[0]?.text).toContain("prematurely garbage-collected")
+    expect(reqs[1]?.text).toContain("retract the previously fired aggregate")
+
+    expect(parseContainerTacticProfile("phase-effort")).toBe("phase-effort")
+    expect(parseContainerTacticProfile("hybrid-delegate")).toBe("hybrid-delegate")
+    expect(parseContainerTacticProfile("invalid-value", "off")).toBe("off")
+
+    // Offline fallback check for Tactic A (edit thrash)
+    const thrashDecision = await Effect.runPromise(
+      evaluateContainerPhaseTactic(undefined, {
+        taskSummary: "Fix session window bugs",
+        round: 8,
+        stepZeroInlined: true,
+        filesEdited: ["/app/app/events.py"],
+        editCountsByFile: { "/app/app/events.py": 5 },
+        consecutiveReadOnlyRounds: 0,
+        consecutiveErrors: 0,
+        recentTools: ["edit(events.py)", "edit(events.py)"],
+        hasRunSelfTest: false,
+        lastToolOk: true
+      })
+    )
+    expect(thrashDecision.fallback).toBe(true)
+    expect(thrashDecision.editThrash).toBe(true)
+    expect(thrashDecision.deterministicCue).toContain("selftest")
+
+    // Syntax error deterministic gate for Tactic B
+    const syntaxJudge = await Effect.runPromise(
+      judgeContainerRequirementsDecision(undefined, {
+        rawPrompt: "Task Instruction:\n- Fix /app/filter.py to remove scripts",
+        assistantFinalText: "Done",
+        evidence: {
+          modifiedFiles: ["/app/filter.py"],
+          syntaxOk: false,
+          syntaxErrors: "SyntaxError: invalid syntax at line 12",
+          diffOrCodeExcerpt: "",
+          latestTestOutput: ""
+        },
+        repairPass: 0
+      })
+    )
+    expect(syntaxJudge.allSatisfied).toBe(false)
+    expect(syntaxJudge.shouldRepair).toBe(true)
+    expect(syntaxJudge.repairPrompt).toContain("SyntaxError")
   })
 })

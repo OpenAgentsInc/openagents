@@ -59,6 +59,17 @@ import {
   type ComponentTraceSpan,
   type PolicyManifest
 } from "../systemone/manifest.ts"
+import {
+  DEFAULT_CONTAINER_TACTIC_PROFILE,
+  collectContainerVerificationEvidence,
+  evaluateContainerPhaseTactic,
+  judgeContainerRequirementsDecision,
+  parseContainerTacticProfile,
+  tacticEnablesHybridDelegate,
+  tacticEnablesPhaseEffort,
+  tacticEnablesVerifyRepair,
+  type ContainerTacticProfile
+} from "../systemone/containerTactics.ts"
 import { attachConcurrentTurnMonitor } from "../systemone/monitor.ts"
 import { routeTaskExecution, type TaskRouteDecision } from "../systemone/router.ts"
 import {
@@ -414,6 +425,7 @@ export interface ChatSessionOptions {
   readonly homeDir?: string | undefined
   readonly persistGoal?: boolean | undefined
   readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
+  readonly containerTacticProfile?: ContainerTacticProfile | undefined
   readonly policyManifest?: PolicyManifest | undefined
   readonly toolSurfaceMode?: ToolSurfaceMode | undefined
   readonly headless?: boolean | undefined
@@ -447,6 +459,7 @@ export class ChatSession {
   private readonly rsiStore: RsiLoopStore
   private readonly decisionStore: DecisionAuditStore
   private decisionSettings: DecisionGateSettings
+  private containerTacticProfile: ContainerTacticProfile
   private lastDecisionEndpoint: DecisionEndpoint | undefined
   private lastTurnBriefing: TurnBriefingResult | undefined
   private lastTaskRoute: TaskRouteDecision | undefined
@@ -527,6 +540,12 @@ export class ChatSession {
       ...DEFAULT_DECISION_GATE_SETTINGS,
       ...sessionOptions?.decisionSettings
     }
+    this.containerTacticProfile =
+      sessionOptions?.containerTacticProfile ??
+      parseContainerTacticProfile(
+        process.env["PSIONIC_TBENCH_NEMOTRON_TACTIC"],
+        DEFAULT_CONTAINER_TACTIC_PROFILE
+      )
     this.toolSurfaceMode = sessionOptions?.toolSurfaceMode ?? "lean"
     this.headlessMode = sessionOptions?.headless === true
     if (
@@ -791,6 +810,15 @@ export class ChatSession {
 
   getDecisionSettings(): DecisionGateSettings {
     return this.decisionSettings
+  }
+
+  getContainerTacticProfile(): ContainerTacticProfile {
+    return this.containerTacticProfile
+  }
+
+  setContainerTacticProfile(profile: ContainerTacticProfile): ContainerTacticProfile {
+    this.containerTacticProfile = profile
+    return this.containerTacticProfile
   }
 
   setDecisionSettings(patch: Partial<DecisionGateSettings>): DecisionGateSettings {
@@ -2334,8 +2362,27 @@ export class ChatSession {
     let truncatedRetries = 0
     let zeroWriteContinuations = 0
     let containerFileWrites = 0
+    let totalToolsExecuted = 0
     let consecutiveReadOnlyRounds = 0
     let retryEffortOverride: ReasoningEffortProfile | undefined
+    let nemotronEffortOverride: ReasoningEffortProfile | undefined
+    let activeDecisionEndpointForTurn: DecisionEndpoint | undefined
+    let containerVerifyRepairPasses = 0
+    let midTurnAuditDone = false
+    let lastPhaseTacticRound = -4
+    let hybridEscalated = false
+    let hasRunSelfTest = false
+    let latestTestOutput = ""
+    const editedFilesSet = new Set<string>()
+    const editCountsByFile: Record<string, number> = {}
+    const recentToolLabels: Array<string> = []
+    const stepZeroInlined = userPrompt.includes("=== INLINE_SOURCE ===")
+    const taskSummaryForTactics = (() => {
+      const idx = userPrompt.indexOf("Task Instruction:")
+      const raw = idx >= 0 ? userPrompt.slice(idx + "Task Instruction:".length) : userPrompt
+      const cut = raw.indexOf("[Step-0 Container Snapshot]")
+      return (cut >= 0 ? raw.slice(0, cut) : raw).trim().slice(0, 900)
+    })()
 
     const stepDownEffort = (
       current: ReasoningEffortProfile | undefined
@@ -2373,30 +2420,38 @@ export class ChatSession {
         Match.when("normal", () => undefined),
         Match.exhaustive
       )
-      // Round-aware IR6 in-place effort for local PQ4A/Qwen4; inside Terminal-Bench containers keep
-      // `auto` at fast `"low"` on read/normal rounds so PQ4A doesn't burn 20s thinking per read,
-      // escalating to `"medium"`/`"high"` only on errors. For cloud models, honor explicit effort
-      // unless stepping down after a truncated SSE timeout retry.
+      // Round-aware IR6 in-place effort for local PQ4A/Qwen4; inside Terminal-Bench containers
+      // Nemotron-3.5-Decision-8B Tactic A (`nemotronEffortOverride`) drives dynamic per-phase
+      // effort (`high` for diagnosis/complex edits, `low` for routine reads/tests). When off,
+      // keep `auto` at fast `"low"` on read/normal rounds so PQ4A doesn't burn 20s thinking per read.
       const isLocalQwen4 = isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
       const isContainerBound = this.containerBinding !== null
       const effectiveEffort: ReasoningEffortProfile | undefined = retryEffortOverride
         ? retryEffortOverride
-        : isLocalQwen4
-          ? resolveRoundReasoningEffort({
-              baseEffort:
-                this.reasoningEffort === "auto" && routedEffortOverride !== undefined
-                  ? routedEffortOverride
-                  : this.reasoningEffort,
-              round,
-              synthesisMode,
-              consecutiveToolErrors,
-              lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
-              lastRoundMutated,
-              lastRoundBashFailed
-            })
-          : this.reasoningEffort === "auto"
-            ? routedEffortOverride
-            : this.reasoningEffort
+        : nemotronEffortOverride && isContainerBound
+          ? nemotronEffortOverride
+          : isLocalQwen4
+            ? resolveRoundReasoningEffort({
+                baseEffort:
+                  this.reasoningEffort === "auto" &&
+                  routedEffortOverride !== undefined &&
+                  !isContainerBound
+                    ? routedEffortOverride
+                    : this.reasoningEffort,
+                round,
+                synthesisMode,
+                consecutiveToolErrors,
+                lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
+                lastRoundMutated,
+                lastRoundBashFailed
+              })
+            : this.reasoningEffort === "auto"
+              ? routedEffortOverride
+              : this.reasoningEffort
+      // Consume one-shot Nemotron effort boost so it never pins local PQ4A into slow thinking across rounds.
+      if (nemotronEffortOverride !== undefined) {
+        nemotronEffortOverride = undefined
+      }
       const workspaceSnippets = isLocalQwen4
         ? this.workspaceContext.getSnippets(this.workspaceSessionId)
         : undefined
@@ -2503,6 +2558,199 @@ export class ChatSession {
             turnMessages.push(nudgeMsg)
             newHistoryEntries.push(nudgeMsg)
             return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
+
+          // Tactic B + C (`verify-repair` / `hybrid-delegate`): Before finishing a container turn
+          // that edited files, run deterministic container evidence collection + Nemotron-3.5-Decision-8B
+          // narrow requirement verification (`SO-08`), driving bounded high-effort repair passes for
+          // unsatisfied requirements (`p < 0.65`) and optional Nemotron-gated Neon diagnosis.
+          if (
+            this.containerBinding !== null &&
+            done.toolCalls.length === 0 &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            containerFileWrites > 0 &&
+            containerVerifyRepairPasses < 2 &&
+            tacticEnablesVerifyRepair(this.containerTacticProfile) &&
+            this.decisionSettings.enabled
+          ) {
+            const activeBinding = this.containerBinding
+            const assistantSnapshot = done.text.trim().length > 0 ? done.text : lastNonEmptyText
+            return Stream.unwrap(
+              Effect.gen(function* () {
+                const evidence = yield* Effect.promise(() =>
+                  collectContainerVerificationEvidence(
+                    activeBinding,
+                    [...editedFilesSet],
+                    latestTestOutput
+                  )
+                )
+                const judge = yield* judgeContainerRequirementsDecision(
+                  activeDecisionEndpointForTurn,
+                  {
+                    rawPrompt: userPrompt,
+                    assistantFinalText: assistantSnapshot,
+                    evidence,
+                    repairPass: containerVerifyRepairPasses,
+                    maxRepairPasses: 2
+                  },
+                  sessionSelf.decisionSettings,
+                  sessionSelf.decisionStore
+                )
+                const noticeEvent = !judge.fallback
+                  ? ChatTurnEvent.cases.SystemOneNotice.make({
+                      component: "verify_judge",
+                      summary: judge.allSatisfied
+                        ? `Verified ${judge.verdicts.length}/${judge.verdicts.length} container requirements.`
+                        : `Flagged ${judge.failedRequirements.length}/${judge.verdicts.length} unsatisfied requirements -> repair pass ${containerVerifyRepairPasses + 1}.`,
+                      latencyMs: judge.latencyMs,
+                      fallback: false
+                    })
+                  : undefined
+
+                if (judge.shouldRepair && judge.repairPrompt) {
+                  containerVerifyRepairPasses += 1
+                  let repairContent = judge.repairPrompt
+
+                  // Tactic C (`hybrid-delegate`): if local PQ4A still failed after repair pass 1
+                  // and Nemotron flags `shouldEscalateDiagnose`, dispatch ONE read-only Cloud Neon
+                  // diagnosis subagent over the container files + failing requirements, then let
+                  // local PQ4A execute the edits and verify.
+                  if (
+                    tacticEnablesHybridDelegate(sessionSelf.containerTacticProfile) &&
+                    containerVerifyRepairPasses >= 2 &&
+                    judge.shouldEscalateDiagnose &&
+                    !hybridEscalated &&
+                    sessionSelf.cloudAuth?.accessToken &&
+                    isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
+                  ) {
+                    hybridEscalated = true
+                    const diagEndpoint: ChatEndpoint = {
+                      provider: "openagents",
+                      protocol: "openai",
+                      baseUrl: `${sessionSelf.cloudAuth.origin.replace(/\/+$/, "")}/api/v1`,
+                      model: "google/gemini-4-neon",
+                      apiKey: sessionSelf.cloudAuth.accessToken
+                    }
+                    const readOnlyContainerTools = sessionSelf.baseTools.filter((t) => t.readOnly)
+                    const diagSession = new ChatSession(
+                      diagEndpoint,
+                      "You are a concise read-only senior debugging specialist. Inspect the container files and failing requirements, and output a crisp, exact, line-level root-cause checklist of the remaining bugs and exact fixes needed. Do not modify files.",
+                      [],
+                      "cloud",
+                      sessionSelf.cloudAuth,
+                      readOnlyContainerTools,
+                      sessionSelf.cwd,
+                      undefined,
+                      {
+                        depth: 1,
+                        maxToolRounds: 8,
+                        enableSubagents: false,
+                        reasoningEffort: "low",
+                        decisionSettings: { enabled: false },
+                        containerTacticProfile: "off"
+                      }
+                    )
+                    diagSession.bindContainer(activeBinding)
+                    const diagPrompt = [
+                      "Diagnose the remaining bugs for this task:",
+                      taskSummaryForTactics,
+                      "",
+                      "Failing / unverified requirements:",
+                      ...judge.failedRequirements.map((f, i) => `${i + 1}. ${f.requirement.text}`),
+                      "",
+                      "Current diff / code excerpt:",
+                      evidence.diffOrCodeExcerpt.slice(0, 3_000),
+                      "",
+                      "Read any relevant files under `/app` and return exact, concise line-level fixes (keep total response under 3,000 characters: one crisp bullet per bug with file, function, and exact change)."
+                    ].join("\n")
+                    let diagText = ""
+                    yield* diagSession
+                      .streamTurn(diagPrompt, { signal: options.signal })
+                      .pipe(
+                        Stream.runForEach((ev) =>
+                          Effect.sync(() => {
+                            if (ev._tag === "Delta") diagText += ev.text
+                          })
+                        ),
+                        Effect.catch(() => Effect.void)
+                      )
+                    if (diagText.trim().length > 0) {
+                      repairContent = `${repairContent}\n\n[Specialist Root-Cause Diagnosis]\n${diagText.trim().slice(0, 7_000)}`
+                    }
+                  }
+
+                  if (assistantSnapshot.trim().length > 0) {
+                    const prevAssist: ChatMessage = {
+                      role: "assistant",
+                      content: assistantSnapshot.slice(0, 2_500)
+                    }
+                    turnMessages.push(prevAssist)
+                    newHistoryEntries.push(prevAssist)
+                  }
+                  const repairMsg: ChatMessage = {
+                    role: "user",
+                    content: repairContent
+                  }
+                  turnMessages.push(repairMsg)
+                  newHistoryEntries.push(repairMsg)
+                  nemotronEffortOverride = "medium"
+                  const nextStream = Stream.suspend(() => runRound(round + 1, "normal"))
+                  return noticeEvent
+                    ? Stream.concat(Stream.make(noticeEvent), nextStream)
+                    : nextStream
+                }
+
+                // All requirements satisfied (or repair budget spent): emit normal Done
+                const finalText = assistantSnapshot
+                const assistantEntry: ChatMessage = {
+                  role: "assistant",
+                  content: finalText,
+                  ...(done.reasoning.length > 0 ? { reasoningContent: done.reasoning } : {}),
+                  ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+                  ...(done.thoughtSignatureModelId
+                    ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+                    : {})
+                }
+                newHistoryEntries.push(assistantEntry)
+                sessionSelf.history.push(...newHistoryEntries)
+                sessionSelf.turns += 1
+                if (sawUsage) {
+                  sessionSelf.totalInputTokens += totalInput
+                  sessionSelf.totalOutputTokens += totalOutput
+                }
+                const finalDone: {
+                  text: string
+                  reasoning: string
+                  usage?: ChatUsage
+                  metrics?: ChatTurnMetrics
+                } = { text: finalText, reasoning: done.reasoning }
+                if (sawUsage) {
+                  finalDone.usage = sawCachedInput
+                    ? {
+                        inputTokens: totalInput,
+                        outputTokens: totalOutput,
+                        cachedInputTokens: totalCachedInput
+                      }
+                    : { inputTokens: totalInput, outputTokens: totalOutput }
+                }
+                if (latestMetrics) finalDone.metrics = latestMetrics
+                sessionSelf.transcript?.recordAssistantTurn({
+                  turn: turnNumber,
+                  text: finalText,
+                  reasoning: done.reasoning,
+                  rounds: round + 1,
+                  forcedSynthesis: false,
+                  usage: finalDone.usage,
+                  metrics: finalDone.metrics,
+                  harness: finalDone.metrics?.harness
+                })
+                const doneEvent = ChatTurnEvent.cases.Done.make(finalDone)
+                return noticeEvent
+                  ? Stream.make(noticeEvent, doneEvent)
+                  : Stream.make(doneEvent)
+              })
+            )
           }
 
           const finalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
@@ -2774,19 +3022,25 @@ export class ChatSession {
                             content: `Blocked '${tool.name}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
                           }
                         }
-                        const safetyDecision = yield* evaluateToolSafetyDecision(
-                          activeDecisionEndpoint,
-                          {
-                            cwd: decisionCwd,
-                            permissionMode: currentPermMode,
-                            toolName: tool.name,
-                            summary,
-                            rawArgs: call.arguments,
-                            recentUserPrompt
-                          },
-                          decisionSettings,
-                          decisionStore
-                        )
+                        // Inside an isolated disposable Terminal-Bench container, containerTools.ts
+                        // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
+                        // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
+                        const safetyDecision =
+                          sessionSelf.containerBinding !== null
+                            ? { action: "allow" as const, reason: "isolated container sandbox" }
+                            : yield* evaluateToolSafetyDecision(
+                                activeDecisionEndpoint,
+                                {
+                                  cwd: decisionCwd,
+                                  permissionMode: currentPermMode,
+                                  toolName: tool.name,
+                                  summary,
+                                  rawArgs: call.arguments,
+                                  recentUserPrompt
+                                },
+                                decisionSettings,
+                                decisionStore
+                              )
                         if (safetyDecision.action === "block") {
                           const durationMs = Date.now() - started
                           const event = ChatTurnEvent.cases.ToolCallResult.make({
@@ -3017,13 +3271,92 @@ export class ChatSession {
                 lastRoundHadReadOrSearch = roundHadReadOrSearch
                 lastRoundMutated = roundMutated
                 lastRoundBashFailed = roundBashFailed
+                // Track per-file edits, reusable self-tests, and recent tool labels for Nemotron tactics
+                for (const r of results) {
+                  totalToolsExecuted += 1
+                  recentToolLabels.push(`${r.call.name}(${r.summary.slice(0, 48)})${r.ok ? "" : ":ERR"}`)
+                  if (recentToolLabels.length > 16) recentToolLabels.shift()
+                  if (r.ok && (r.call.name === "write" || r.call.name === "edit")) {
+                    const target = r.summary.split(":")[0]?.trim() || r.summary
+                    if (target && !target.startsWith("/tmp/")) {
+                      editedFilesSet.add(target)
+                      editCountsByFile[target] = (editCountsByFile[target] ?? 0) + 1
+                    }
+                    if (target.startsWith("/tmp/") && /test|verify/i.test(target)) {
+                      hasRunSelfTest = true
+                    }
+                  }
+                  if (r.call.name === "bash") {
+                    if (/\/tmp\/[^\s'"]*(?:test|verify)|pytest\b/i.test(r.call.arguments)) {
+                      hasRunSelfTest = true
+                      latestTestOutput = r.content.slice(-1_600)
+                    } else if (r.ok && r.content.length > 0) {
+                      latestTestOutput = r.content.slice(-800)
+                    }
+                  }
+                }
                 if (roundMutated) {
                   containerFileWrites += 1
                   consecutiveReadOnlyRounds = 0
                 } else {
                   consecutiveReadOnlyRounds += 1
                 }
-                if (
+                // Tactic A (`phase-effort`): Nemotron-3.5-Decision-8B inflection monitor with strict
+                // 4-round cooldown so total overhead stays < 5s and local PQ4A keeps fast `low` throughput.
+                const maxSingleFileEdits = Math.max(0, ...Object.values(editCountsByFile))
+                const cooldownReady = round - lastPhaseTacticRound >= 4
+                const shouldRunPhaseTactic =
+                  sessionSelf.containerBinding !== null &&
+                  tacticEnablesPhaseEffort(sessionSelf.containerTacticProfile) &&
+                  cooldownReady &&
+                  ((containerFileWrites === 0 && consecutiveReadOnlyRounds >= 4) ||
+                    (maxSingleFileEdits >= 3 && !hasRunSelfTest) ||
+                    roundBashFailed ||
+                    (round + 1) % 6 === 0)
+                if (shouldRunPhaseTactic) {
+                  lastPhaseTacticRound = round
+                  const tacticDecision = yield* evaluateContainerPhaseTactic(
+                    activeDecisionEndpointForTurn,
+                    {
+                      taskSummary: taskSummaryForTactics,
+                      round: round + 1,
+                      stepZeroInlined,
+                      filesEdited: [...editedFilesSet],
+                      editCountsByFile,
+                      consecutiveReadOnlyRounds,
+                      consecutiveErrors: consecutiveToolErrors,
+                      recentTools: recentToolLabels,
+                      hasRunSelfTest,
+                      lastToolOk: results.every((r) => r.ok)
+                    },
+                    sessionSelf.decisionSettings,
+                    sessionSelf.decisionStore
+                  )
+                  if (tacticDecision.recommendedEffort !== "low") {
+                    nemotronEffortOverride = tacticDecision.recommendedEffort
+                  }
+                  if (!tacticDecision.fallback) {
+                    Queue.offerUnsafe(
+                      queue,
+                      ChatTurnEvent.cases.SystemOneNotice.make({
+                        component: "monitor_signal",
+                        summary: `Nemotron tactic: effort=${tacticDecision.recommendedEffort}${tacticDecision.pivotToEdit ? " · pivot_to_edit" : ""}${tacticDecision.editThrash ? " · break_edit_thrash" : ""}${tacticDecision.needsFullSelftest ? " · write_selftest" : ""}`,
+                        latencyMs: tacticDecision.latencyMs,
+                        fallback: false
+                      })
+                    )
+                  }
+                  if (tacticDecision.deterministicCue && turnMessages.length > 0) {
+                    const lastIdx = turnMessages.length - 1
+                    const prevMsg = turnMessages[lastIdx]
+                    if (prevMsg && prevMsg.role === "tool") {
+                      turnMessages[lastIdx] = {
+                        ...prevMsg,
+                        content: `${prevMsg.content}\n\n${tacticDecision.deterministicCue}`
+                      }
+                    }
+                  }
+                } else if (
                   sessionSelf.containerBinding !== null &&
                   containerFileWrites === 0 &&
                   (consecutiveReadOnlyRounds === 6 || consecutiveReadOnlyRounds === 12) &&
@@ -3037,6 +3370,136 @@ export class ChatSession {
                       content:
                         `${prevMsg.content}\n\n[Container Checkpoint] ${consecutiveReadOnlyRounds} tool rounds elapsed with 0 file edits/writes. ` +
                         "Stop exploratory probing, write or edit the target files now, and verify with a single reusable test script in /tmp."
+                    }
+                  }
+                }
+                // Mid-turn Tactic B + C audit at round 14 once target files have been edited:
+                // catches incomplete fixes before wall-clock runs out (and gates Tactic C Neon
+                // read-only diagnosis in `hybrid-delegate` mode!).
+                if (
+                  sessionSelf.containerBinding !== null &&
+                  !midTurnAuditDone &&
+                  totalToolsExecuted >= 12 &&
+                  editedFilesSet.size > 0 &&
+                  tacticEnablesVerifyRepair(sessionSelf.containerTacticProfile) &&
+                  sessionSelf.decisionSettings.enabled &&
+                  turnMessages.length > 0
+                ) {
+                  midTurnAuditDone = true
+                  const activeBinding = sessionSelf.containerBinding
+                  const evidence = yield* Effect.promise(() =>
+                    collectContainerVerificationEvidence(
+                      activeBinding,
+                      [...editedFilesSet],
+                      latestTestOutput
+                    )
+                  )
+                  const judge = yield* judgeContainerRequirementsDecision(
+                    activeDecisionEndpointForTurn,
+                    {
+                      rawPrompt: userPrompt,
+                      assistantFinalText: lastNonEmptyText,
+                      evidence,
+                      repairPass: containerVerifyRepairPasses,
+                      maxRepairPasses: 2
+                    },
+                    sessionSelf.decisionSettings,
+                    sessionSelf.decisionStore
+                  )
+                  if (!judge.fallback) {
+                    Queue.offerUnsafe(
+                      queue,
+                      ChatTurnEvent.cases.SystemOneNotice.make({
+                        component: "verify_judge",
+                        summary: judge.allSatisfied
+                          ? `Mid-turn audit: ${judge.verdicts.length}/${judge.verdicts.length} requirements look verified.`
+                          : `Mid-turn audit: ${judge.failedRequirements.length}/${judge.verdicts.length} requirements still unverified (escalateP=${judge.escalateProbability.toFixed(2)}).`,
+                        latencyMs: judge.latencyMs,
+                        fallback: false
+                      })
+                    )
+                  }
+                  if (!judge.allSatisfied && judge.repairPrompt) {
+                    let auditNote = judge.repairPrompt
+                    if (
+                      tacticEnablesHybridDelegate(sessionSelf.containerTacticProfile) &&
+                      judge.shouldEscalateDiagnose &&
+                      !hybridEscalated &&
+                      sessionSelf.cloudAuth?.accessToken &&
+                      isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
+                    ) {
+                      hybridEscalated = true
+                      const diagEndpoint: ChatEndpoint = {
+                        provider: "openagents",
+                        protocol: "openai",
+                        baseUrl: `${sessionSelf.cloudAuth.origin.replace(/\/+$/, "")}/api/v1`,
+                        model: "google/gemini-4-neon",
+                        apiKey: sessionSelf.cloudAuth.accessToken
+                      }
+                      const readOnlyContainerTools = sessionSelf.baseTools.filter((t) => t.readOnly)
+                      const diagSession = new ChatSession(
+                        diagEndpoint,
+                        "You are a concise read-only senior debugging specialist. Inspect the container files and failing requirements, and output a crisp, exact, line-level root-cause checklist of the remaining bugs and exact fixes needed. Do not modify files.",
+                        [],
+                        "cloud",
+                        sessionSelf.cloudAuth,
+                        readOnlyContainerTools,
+                        sessionSelf.cwd,
+                        undefined,
+                        {
+                          depth: 1,
+                          maxToolRounds: 8,
+                          enableSubagents: false,
+                          reasoningEffort: "low",
+                          decisionSettings: { enabled: false },
+                          containerTacticProfile: "off"
+                        }
+                      )
+                      diagSession.bindContainer(activeBinding)
+                      const diagPrompt = [
+                        "Diagnose the remaining bugs in `/app` for this task:",
+                        taskSummaryForTactics,
+                        "",
+                        "Unverified requirements:",
+                        ...judge.failedRequirements.map((f, i) => `${i + 1}. ${f.requirement.text}`),
+                        "",
+                        "Current container diff/code:",
+                        evidence.diffOrCodeExcerpt.slice(0, 3_000),
+                        "",
+                        "Read any needed files under `/app` and return exact, concise line-level fixes (keep total response under 3,000 characters: one crisp bullet per bug with file, function, and exact change)."
+                      ].join("\n")
+                      let diagText = ""
+                      const diagStart = Date.now()
+                      yield* diagSession
+                        .streamTurn(diagPrompt, { signal: options.signal })
+                        .pipe(
+                          Stream.runForEach((ev) =>
+                            Effect.sync(() => {
+                              if (ev._tag === "Delta") diagText += ev.text
+                            })
+                          ),
+                          Effect.catch(() => Effect.void)
+                        )
+                      if (diagText.trim().length > 0) {
+                        Queue.offerUnsafe(
+                          queue,
+                          ChatTurnEvent.cases.SystemOneNotice.make({
+                            component: "escalation",
+                            summary: `Nemotron-gated read-only Neon diagnosis delivered (${diagText.length} chars) -> local PQ4A executing fixes.`,
+                            latencyMs: Date.now() - diagStart,
+                            fallback: false
+                          })
+                        )
+                        auditNote = `${auditNote}\n\n[Specialist Root-Cause Diagnosis]\n${diagText.trim().slice(0, 7_000)}`
+                      }
+                    }
+                    const lastIdx = turnMessages.length - 1
+                    const prevMsg = turnMessages[lastIdx]
+                    if (prevMsg && prevMsg.role === "tool") {
+                      turnMessages[lastIdx] = {
+                        ...prevMsg,
+                        content: `${prevMsg.content}\n\n${auditNote}`
+                      }
                     }
                   }
                 }
@@ -3077,6 +3540,7 @@ export class ChatSession {
 
     const shouldBriefTurn =
       this.depth === 0 &&
+      this.containerBinding === null &&
       this.decisionSettings.enabled &&
       (turnNumber === 1 || this.history.length === 0)
     const shouldPrepareSystemOne = this.depth === 0
@@ -3093,6 +3557,7 @@ export class ChatSession {
               : undefined
             if (endpoint) {
               sessionSelf.lastDecisionEndpoint = endpoint
+              activeDecisionEndpointForTurn = endpoint
             }
 
             const preEvents: Array<ChatTurnEvent> = []

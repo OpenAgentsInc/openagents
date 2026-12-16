@@ -68,7 +68,35 @@ All runs exercised real Colima `fire` (`linux/arm64`) containers and official Te
 | **`html-js-filter`** | Cloud **Neon** (`low`) | `0/2` FAIL (`0` writes, `69.8s` silent EOF) | `5` tools · `365`-line `/app/filter.py` + `104`-line `/tmp/test_filter.py` · `107.5s` · `114.2 tok/s` | Eliminated silent SSE EOF (`L1`) |
 | **`data-anonymization`** | Cloud **Neon** (`low`) | `0/8` FAIL (`0` writes, `240s` spin + Colima ENOSPC crash) | `10` tools · `449`-line `/app/anon.py` executed in `80.6s` (`90s` bash timeout) + `/tmp/verify_anon.py` · `118.2 tok/s` | Eliminated spin (`F7`), `30s` bash cutoff & ENOSPC (`L0`) |
 
-> **Next High-Leverage Finding from P0:** On `production-planning` (`19/20`), `html-js-filter`, and `data-anonymization`, the agent now cleanly writes and self-tests complete implementations within 2–5 minutes — the remaining gap to `100%` binary `reward = 1` on those tasks is **P2**: adding a structured **Judge Channel-Break self-audit pass** (independent subagent checking every spec edge case + adversarial XSS/CSV/date constraints before finishing) alongside **P1 `docker-compose.yaml`** support.
+> **Next High-Leverage Finding from P0:** On `production-planning` (`19/20`), `html-js-filter`, and `data-anonymization`, the agent now cleanly writes and self-tests complete implementations within 2–5 minutes — the remaining gap to `100%` binary `reward = 1` on those tasks is **P2**: adding a structured **Judge Channel-Break self-audit pass** (independent subagent or Nemotron verification judge checking every spec edge case + adversarial XSS/CSV/date constraints before finishing) alongside **P1 `docker-compose.yaml`** support.
+
+---
+
+## 2C. Nemotron-3.5-Decision-8B Container Tactics A/B Evaluation on Local PQ4A (`2026-12-15`)
+
+To test whether our local **NVIDIA-Nemotron-3.5-Decision-8B** (`psionic-decision-serve` Metal `q8_0` on `127.0.0.1:8094`) can measurably improve **local PQ4A** (`local/pq4a`, verified `psionic-surgical-lora/adapter_model.safetensors` + `dflash2 draft_k=7` + `decoder_harness=true` on `127.0.0.1:8093`, **never base Qwen**) on TB 4.1 without violating `LAW-TB-004` (zero prose injection) or `DEAD-TB-001` (heavy heuristic wrappers), we implemented four composable container tactics in `apps/psionic-code/src/systemone/containerTactics.ts` (`ContainerTacticProfile`: `off | phase-effort | verify-repair | full-local | hybrid-delegate`, overrideable via `PSIONIC_TBENCH_NEMOTRON_TACTIC`):
+
+1. **Tactic A (`evaluateContainerPhaseTactic`):** Compact packed `state_sees_no_questions` Nemotron `noul` monitor (`pivot_to_edit`, `edit_thrash`, `needs_full_selftest`, `stuck_needs_boost`) on a 4-round cooldown. Keeps local PQ4A at fast `low` effort by default and grants strictly **one-shot `medium`** boosts only on verified inflections (`edit_thrash`, `stuck_needs_boost >= 0.78`, `errors >= 2`).
+2. **Tactic B (`judgeContainerRequirementsDecision`):** Deterministic `<500ms` container evidence snapshot (`python3 -m py_compile` syntax gate + `git diff`/modified code excerpt + latest self-test output) paired with a compact (~2.8 KB) packed Nemotron `verify_judge` (`<= 4` core requirements + `needs_escalate_diagnose`, `20s` timeout) running mid-turn (`>= 12` tools with edits) and pre-finish.
+3. **Tactic C (`hybrid-delegate`):** Opt-in Nemotron-gated (`escalateP >= 0.55`) read-only Cloud Neon (`google/gemini-4-neon`, `effort="low"`, `<= 3,000`-char diagnosis prompt) specialist review handed back to local **PQ4A** to execute edits and verify.
+4. **Container Isolation & Safety Bypass (`session.ts`):** Skip host `buildTurnBriefing(this.cwd)` when `containerBinding !== null` (prevents host repo pollution in Linux containers) and bypass per-tool host `evaluateToolSafetyDecision` inside disposable `/bench` Docker containers.
+
+### Live A/B Results on `tb41_dev` (`session-window-debug`, Local `local/pq4a` + Live `Nemotron-3.5-Decision-8B`)
+
+| Arm | Tactic Config | Tool Speed & Volume | Nemotron Calls (Total Time) | Official Verifier (`session-window-debug`) | Empirical Finding |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| **Baseline (P0)** | `off` (Nemotron OFF, `360s`) | `~50ms` · `38` tools (`18` muts) | `0` (`0s`) | `5/9` (`55.6%`) | P0 local PQ4A baseline. |
+| **Falsified Arm 0** | Continuous `next_effort` (`choice: low\|medium\|high`) | `~4.5s` · `12` tools (`0` muts) | `6+` (`~23s`) | Aborted @ `300s` (`0` edits) | **FALSIFIED:** Nemotron rated hard task specs `effort=high` on *every* read round, cutting PQ4A throughput **`-68%`** (`12` vs `38` tools). Never let Nemotron continuously pick `high` effort. |
+| **Arm 1A (pre-bypass)** | `full-local` (`360s`, before safety bypass) | `4.5–7.8s` · `23` tools (`5` muts) | `26` (`121.7s`) | **`6/9` (`66.7%`, `+11.1 pp`)** | Uncovered **`121.7s` wasted** on host `evaluateToolSafetyDecision` inside disposable containers; `pivot_to_edit` fired accurately at Tool #6 (`2.16s`). |
+| **Arm 1B (pre-bypass, 100% local)** | `hybrid-delegate` (`360s`; Tactic C didn't fire -> 100% local PQ4A) | `4.2–8.0s` · `23` tools (`8` muts) | `19` (`91.2s`) | **`7/9` (`77.8%`, `+22.2 pp`)** | Nemotron `write_selftest` at Tool #16 triggered `/tmp/selftest.py` -> best 100% local PQ4A score (`7/9`, missed only 2 `gc.py` edge cases). |
+| **Arm 2A (post-bypass)** | `full-local` (`360s`, safety bypassed, `verify_judge` `20s`) | **`29–104ms`** · `37` tools (`9` muts) | `9` (`41.0s`) | `5/9` (`55.6%`) | Bypassing host safety checks sped up container tools **`~100×`** (`4.5–8s -> 29–64ms`); live `verify_judge` fired mid-turn (`6.14s`) and pre-finish (`8.21s`). |
+| **Arm 2B (Tactic C live)** | `hybrid-delegate` (`360s`, `verify_judge` -> Neon diag) | **`34–108ms`** · `23` tools (`7` muts) | `7` (`29.6s`) + `1` Neon diag (`73.2s`) | **`7/9` (`77.8%`, `+22.2 pp`)** | First-ever PQ4A pass on `test_unfired_session_not_reclaimed` (`gc.py`); initial diagnosis was clipped at 3.5 KB (fixed to `7 KB` cap + tighter prompt). |
+| **Arm 2C (420s)** | `hybrid-delegate` (`420s`, `7 KB` cap) | **`30–107ms`** · `40` tools (`17` muts) | `8` (`30.1s`) | **`6/9` (`66.7%`, `+11.1 pp`)** | `escalateP=0.50 < 0.55` stayed 100% local; `break_edit_thrash` (`effort=medium`) fired cleanly at Tool #24; PQ4A spent Tools #25–#40 writing 4 redundant `/tmp/*.py` test scripts instead of finishing into pre-finish `verify_judge`. |
+
+### Key Takeaways & Next Tactics to Build
+- **Keep (`default: full-local`):** Bypassing `evaluateToolSafetyDecision` inside disposable containers (**`+91–122s/task` reclaimed**), skipping host `buildTurnBriefing` in containers, one-shot `medium` inflection boosts (`pivot_to_edit`, `write_selftest`, `break_edit_thrash`), and compact `verify_judge` (`6.1–8.5s` warm Metal latency).
+- **Avoid (`DEAD-TB-009`):** Continuous per-round Nemotron `next_effort` selection (`low|medium|high`) — degrades local PQ4A throughput `-68%` by pinning `effort=high` on hard problem statements.
+- **Next Nemotron Tactic (`P2`):** Add a **wrap-up / stop-selftest-thrash signal** when `editedFiles > 0` and the agent has already run `>= 3` passing `/tmp` test scripts so local PQ4A exits into pre-finish `verify_judge` with `60–90s` left on the clock for a targeted repair pass instead of burning the final 2 minutes writing redundant `/tmp/test_*.py` variants.
 
 ---
 
