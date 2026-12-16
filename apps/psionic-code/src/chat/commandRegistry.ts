@@ -67,6 +67,21 @@ import {
   formatPolicyManifestSummary,
   formatPolicyTraceTable
 } from "../systemone/manifest.ts"
+import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
+import { ALLOWED_SESSION_COLORS, type SessionAccentColor } from "../tools/configTool.ts"
+import type { TaskDagStore } from "../tools/taskDagTools.ts"
+import {
+  createLocalTeamConfig,
+  listLocalTeams
+} from "../tools/teamTools.ts"
+import type { ImplicitTeamManager } from "../agents/team.ts"
+import { discoverIdeCompanions } from "../ide/lockfileDiscovery.ts"
+import type { IdeContextTracker } from "../ide/ideAttachments.ts"
+import { parseVoiceSlashArgs } from "../voice/pushToTalk.ts"
+import { aggregateLocalStats, buildStatsModalSummaryText } from "../tui/statsModal.ts"
+import { detectTerminalEnvironment } from "../tui/terminalSetupModal.ts"
+import type { LegacyMemoryEntry } from "../memory/extraction.ts"
+import type { PreferenceThemeName } from "./preferences.ts"
 import type { ToolSurfaceMode } from "../systemone/toolSurface.ts"
 import { EXECUTE_BATCH_TOOL_NAME } from "../tools/executeBatchTool.ts"
 import {
@@ -303,7 +318,7 @@ export type SlashActionResult =
       readonly allSubagents: boolean
       readonly force: boolean
     }
-  | { readonly kind: "theme"; readonly name: "dark" | "light" | "none" | "auto" }
+  | { readonly kind: "theme"; readonly name: PreferenceThemeName }
   | { readonly kind: "tui-mode"; readonly mode?: "fullscreen" | "classic" | undefined }
   | {
       readonly kind: "config"
@@ -522,6 +537,15 @@ export interface CommandSessionAdapter {
     | undefined
   readonly getLastAssistantResponse?: (() => string | undefined) | undefined
   readonly getPluginLoadResult?: (() => PluginLoadResult) | undefined
+  readonly getTaskDagStore?: (() => TaskDagStore) | undefined
+  readonly getTeamManager?: (() => ImplicitTeamManager | undefined) | undefined
+  readonly getSessionColor?: (() => SessionAccentColor) | undefined
+  readonly setSessionColor?: ((color: SessionAccentColor) => SessionAccentColor) | undefined
+  readonly getPrefersReducedMotion?: (() => boolean) | undefined
+  readonly setPrefersReducedMotion?: ((enabled: boolean) => boolean) | undefined
+  readonly getIdeContextTracker?: (() => IdeContextTracker) | undefined
+  readonly isIdeBridgeAttached?: (() => boolean) | undefined
+  readonly getLegacyMemoryEntries?: (() => ReadonlyArray<LegacyMemoryEntry>) | undefined
   readonly clear: () => void
   readonly disposeLsp: () => void
 }
@@ -574,7 +598,8 @@ const TRUST_COMMAND_HANDLER: CommandHandler = (args, _raw, ctx) => {
 export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> = {
   help: (_args, _raw, _ctx, registry) => ({
     kind: "output",
-    text: registry.formatHelp()
+    text: registry.formatHelp(),
+    openModal: "help"
   }),
 
   exit: (_args, _raw, ctx) => {
@@ -958,7 +983,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         `Sandbox:    ${ctx.formatSandboxStatusLine()}`,
         receiptLine,
         "Usage: /sandbox [status|on|off]"
-      ].join("\n")
+      ].join("\n"),
+      ...(sub.length === 0 ? { openModal: "sandbox" as const } : {})
     }
   },
 
@@ -1015,16 +1041,26 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     if (target.length === 0) {
       return {
         kind: "output",
-        text: "Usage: /theme dark | light | none | auto",
-        openPicker: "theme"
+        text: "Usage: /theme dark | light | dark-daltonized | light-daltonized | dark-ansi | light-ansi | none | auto",
+        openPicker: "theme",
+        openModal: "theme"
       }
     }
-    if (target === "dark" || target === "light" || target === "none" || target === "auto") {
+    if (
+      target === "dark" ||
+      target === "light" ||
+      target === "none" ||
+      target === "auto" ||
+      target === "dark-daltonized" ||
+      target === "light-daltonized" ||
+      target === "dark-ansi" ||
+      target === "light-ansi"
+    ) {
       return { kind: "theme", name: target }
     }
     return {
       kind: "output",
-      text: "Usage: /theme dark | light | none | auto"
+      text: "Usage: /theme dark | light | dark-daltonized | light-daltonized | dark-ansi | light-ansi | none | auto"
     }
   },
 
@@ -1234,7 +1270,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     )
     return {
       kind: "output",
-      text: lines.join("\n")
+      text: lines.join("\n"),
+      ...(args.trim().length === 0 ? { openModal: "agents" as const } : {})
     }
   },
 
@@ -1848,7 +1885,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     if (sub.length === 0 || sub === "status" || sub === "list") {
       return {
         kind: "output",
-        text: ctx.formatHooksStatus()
+        text: ctx.formatHooksStatus(),
+        ...(sub.length === 0 ? { openModal: "hooks" as const } : {})
       }
     }
     if (sub === "reload") {
@@ -1915,7 +1953,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
 
   skills: (_args, _raw, ctx) => ({
     kind: "output",
-    text: formatSkillsAndCommandsList(ctx.getSkills(), ctx.getCustomCommands())
+    text: formatSkillsAndCommandsList(ctx.getSkills(), ctx.getCustomCommands()),
+    openModal: "skills"
   }),
 
   "reload-plugins": (_args, _raw, ctx) => {
@@ -1950,7 +1989,13 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     if (lower.length === 0 || lower === "list" || lower === "status") {
       return {
         kind: "output",
-        text: formatOutputStylesList(styles, active)
+        text: formatOutputStylesList(styles, active),
+        ...(lower.length === 0
+          ? {
+              openModal: "output-style" as const,
+              modalPayload: { styles, activeStyle: active }
+            }
+          : {})
       }
     }
     if (!ctx.setOutputStyle) {
@@ -1969,7 +2014,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     return {
       kind: "output",
-      text
+      text,
+      ...(args.trim().length === 0 ? { openModal: "memory" as const } : {})
     }
   },
 
@@ -2457,6 +2503,240 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       text: lines.join("\n"),
       openModal: "plugin",
       modalPayload: loaded
+    }
+  },
+
+  team: (args, _raw, ctx) => {
+    const parts = args
+      .trim()
+      .split(/\s+/)
+      .filter((p) => p.length > 0)
+    const sub = parts[0]?.toLowerCase() ?? ""
+    const homeDir = ctx.getHomeDir?.()
+    if (sub === "create" && parts[1]) {
+      try {
+        const created = createLocalTeamConfig(
+          {
+            name: parts[1],
+            description: parts.slice(2).join(" ") || undefined
+          },
+          { homeDir }
+        )
+        return {
+          kind: "output",
+          text: `Created team '${created.config.name}' (${created.configPath}).`
+        }
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err)
+        return {
+          kind: "output",
+          text: `Failed to create team: ${detail}`
+        }
+      }
+    }
+    const teams = listLocalTeams({ homeDir })
+    const dagTasks = ctx.getTaskDagStore?.().list() ?? []
+    const lines: Array<string> = [
+      `Teams (${teams.length} local team${teams.length === 1 ? "" : "s"}, ${dagTasks.length} DAG task${dagTasks.length === 1 ? "" : "s"}):`
+    ]
+    if (teams.length === 0) {
+      lines.push("  (no local teams — create one with /team create <name> or the team_create tool)")
+    } else {
+      for (const team of teams) {
+        lines.push(
+          `  • ${team.name} (${team.members.length} member${team.members.length === 1 ? "" : "s"})${team.description ? ` — ${team.description}` : ""}`
+        )
+      }
+    }
+    return {
+      kind: "output",
+      text: lines.join("\n"),
+      ...(sub.length === 0 ? { openModal: "team" as const } : {})
+    }
+  },
+
+  voice: (args) => {
+    const parsed = parseVoiceSlashArgs(args)
+    const trimmed = args.trim()
+    let text: string
+    if (parsed.action === "enable") {
+      text = "Voice push-to-talk enabled (hold Space in empty composer to dictate via local Metal STT)."
+    } else if (parsed.action === "disable") {
+      text = "Voice push-to-talk disabled."
+    } else if (parsed.action === "set-language") {
+      text = `Voice dictation language set to '${parsed.language.name}' (${parsed.language.code}).`
+    } else if (parsed.action === "languages") {
+      text = "Supported local Metal STT languages: auto, en, es, fr, de, it, pt, nl, ru, zh, ja, ko, ar, hi, tr, pl, sv, da, no, fi, cs, uk, vi."
+    } else if (parsed.action === "invalid") {
+      text = parsed.message
+    } else {
+      text =
+        "Voice dictation (local Metal Whisper/Parakeet): hold Space in the TUI composer to record.\nUsage: /voice [on|off|status|lang <code>|languages]"
+    }
+    return {
+      kind: "output",
+      text,
+      openModal: "voice",
+      modalArgs: trimmed,
+      modalPayload: parsed
+    }
+  },
+
+  ide: (args, _raw, ctx) => {
+    const sub = args.trim().toLowerCase()
+    const discovered = discoverIdeCompanions({ cwd: ctx.cwd, homeDir: ctx.getHomeDir?.() })
+    const connected = ctx.isIdeBridgeAttached?.() === true
+    const lines: Array<string> = [
+      `IDE Bridge: ${connected ? "connected" : "disconnected"} · ${discovered.companions.length} local companion${discovered.companions.length === 1 ? "" : "s"} discovered`
+    ]
+    if (discovered.companions.length === 0) {
+      lines.push("  (no running local IDE companion lockfiles detected in ~/.openagents/ide/)")
+    } else {
+      for (const comp of discovered.companions) {
+        lines.push(
+          `  • ${comp.displayName} (${comp.host}:${comp.port}, pid ${comp.pid}) [${comp.workspaceMatchKind}]`
+        )
+      }
+    }
+    return {
+      kind: "output",
+      text: lines.join("\n"),
+      openModal: "ide",
+      modalArgs: sub,
+      modalPayload: discovered
+    }
+  },
+
+  stats: (_args, _raw, ctx) => {
+    const report = aggregateLocalStats({
+      homeDir: ctx.getHomeDir?.()
+    })
+    return {
+      kind: "output",
+      text: buildStatsModalSummaryText(report),
+      openModal: "stats",
+      modalPayload: report
+    }
+  },
+
+  "terminal-setup": () => {
+    const envInfo = detectTerminalEnvironment()
+    const lines = [
+      `Terminal detected: ${envInfo.displayName} (${envInfo.id})`,
+      `Kitty keyboard:    ${envInfo.supportsKittyKeyboard ? "supported" : "fallback"}`,
+      `Truecolor / OSC 8: ${envInfo.supportsTruecolor ? "truecolor" : "256/16"} · OSC 8 ${envInfo.supportsOsc8 ? "supported" : "limited"}`,
+      `Platform:          ${process.platform}`,
+      "Open in TUI to run the interactive /terminal-setup configuration wizard."
+    ]
+    return {
+      kind: "output",
+      text: lines.join("\n"),
+      openModal: "terminal-setup",
+      modalPayload: envInfo
+    }
+  },
+
+  version: (_args, _raw, ctx) => {
+    const ep = ctx.getEndpoint()
+    const bunGlobal = (globalThis as unknown as { readonly Bun?: { readonly version?: string } }).Bun
+    const runtime =
+      typeof bunGlobal?.version === "string"
+        ? `Bun ${bunGlobal.version}`
+        : `Node ${process.versions.node}`
+    const profile =
+      typeof __PSIONIC_BUILD_PROFILE__ !== "undefined" && __PSIONIC_BUILD_PROFILE__
+        ? __PSIONIC_BUILD_PROFILE__
+        : "local-psionic"
+    return {
+      kind: "output",
+      text: [
+        `${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION}`,
+        `Profile:  ${profile}`,
+        `Runtime:  ${runtime} (${process.platform}/${process.arch})`,
+        `Model:    ${ep.model} (${ep.provider})`
+      ].join("\n")
+    }
+  },
+
+  "release-notes": () => {
+    const lines = [
+      `Psionic Code v${PSIONIC_CODE_VERSION} — What's New`,
+      "────────────────────────────────────────",
+      "Highlights:",
+      "  • 100% Local Psionic Inference — zero external LLM endpoints; full internet access for bash, webfetch, websearch, MCP & HTTP hooks.",
+      "  • Interactive Modals — 3-tab /config, /model effort slider, 5-tab /permissions, /tasks, /diff, /copy, /resume, /context 10x10 grid, /doctor, ? shortcut overlay, /btw, /mcp, /plugins, /hooks, /agents, /skills, /memory, /sandbox, /team, /export, /stats, /terminal-setup.",
+      "  • Local Metal /voice — hold-spacebar push-to-talk dictation with 8-level live waveform HUD.",
+      "  • Local /ide Bridge — loopback IDE companion discovery, live selection & diagnostics attachments, and --ide auto-connect.",
+      "  • Power Tools & Workflows — Task DAG board, Jupyter notebook_read/notebook_edit, team_create/team_delete, bundled skills (verify, simplify, debug, batch, loop), SKILL.md hot-reload, shell completions, and config tool.",
+      "  • Accessibility & Polish — prefersReducedMotion support, CJK IME cursor parking, /color accent picker, /output-style (default/concise/explanatory/learning), and /feedback local issue generator."
+    ]
+    return {
+      kind: "output",
+      text: lines.join("\n")
+    }
+  },
+
+  feedback: (args, _raw, ctx) => {
+    const summary = args.trim()
+    const ep = ctx.getEndpoint()
+    const stats = ctx.getStats()
+    const title = encodeURIComponent(
+      summary.length > 0 ? `[psionic-code] ${summary}` : "[psionic-code] Feedback / Bug Report"
+    )
+    const body = encodeURIComponent(
+      [
+        "### Summary",
+        summary.length > 0 ? summary : "(describe the issue or feedback here)",
+        "",
+        "### Local Environment (Redacted — Zero Telemetry Sent)",
+        `- Version: ${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION}`,
+        `- Platform: ${process.platform} (${process.arch})`,
+        `- Model: ${ep.model} (${ep.provider})`,
+        `- Turns in session: ${stats.turns}`,
+        `- Permission mode: ${ctx.getPermissionMode()}`
+      ].join("\n")
+    )
+    const issueUrl = `https://github.com/OpenAgentsInc/openagents/issues/new?title=${title}&body=${body}`
+    return {
+      kind: "output",
+      text: [
+        "Local Feedback & Bug Report (zero automatic telemetry sent):",
+        `  Version:    ${PSIONIC_CODE_NAME} v${PSIONIC_CODE_VERSION}`,
+        `  Platform:   ${process.platform}/${process.arch}`,
+        `  Model:      ${ep.model} (${ep.provider})`,
+        ...(summary.length > 0 ? [`  Summary:    ${summary}`] : []),
+        "",
+        `Open GitHub issue: ${issueUrl}`
+      ].join("\n")
+    }
+  },
+
+  color: (args, _raw, ctx) => {
+    const target = args.trim().toLowerCase()
+    const current = ctx.getSessionColor?.() ?? "default"
+    if (target.length === 0 || target === "list" || target === "status") {
+      return {
+        kind: "output",
+        text: [
+          `Session accent color: ${current}`,
+          `Available: ${ALLOWED_SESSION_COLORS.join(", ")}`,
+          "Usage: /color <default|cyan|violet|emerald|amber|rose|blue>"
+        ].join("\n"),
+        openModal: "color",
+        modalPayload: { current, options: ALLOWED_SESSION_COLORS }
+      }
+    }
+    if ((ALLOWED_SESSION_COLORS as ReadonlyArray<string>).includes(target)) {
+      const next = (ctx.setSessionColor?.(target as SessionAccentColor) ?? target) as SessionAccentColor
+      return {
+        kind: "output",
+        text: `Session accent color set to '${next}'.`,
+        modalPayload: { current: next, options: ALLOWED_SESSION_COLORS }
+      }
+    }
+    return {
+      kind: "output",
+      text: `Invalid color '${target}'. Allowed: ${ALLOWED_SESSION_COLORS.join(", ")}.`
     }
   },
 

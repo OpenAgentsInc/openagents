@@ -26,14 +26,26 @@ export const CommandModalId = Schema.Literals([
   "tasks",
   "diff",
   "plugin",
+  "plugins",
   "keybindings",
   "resume",
   "help",
+  "shortcuts",
   "hooks",
   "agents",
   "skills",
   "memory",
-  "sandbox"
+  "sandbox",
+  "team",
+  "export",
+  "voice",
+  "ide",
+  "stats",
+  "terminal-setup",
+  "output-style",
+  "color",
+  "search",
+  "history-search"
 ])
 export type CommandModalId = typeof CommandModalId.Type
 
@@ -66,7 +78,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "help",
     kind: "local",
     description: "Show available slash commands and keybindings",
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "help"
   },
   {
     name: "model",
@@ -164,13 +177,14 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "export",
     kind: "local",
     description: "Export session as ATIF-v1.8 (--atif|--jsonl|--md, --no-redact)",
-    argumentHint: "[path] [--atif|--jsonl|--md]"
+    argumentHint: "[path] [--atif|--jsonl|--md]",
+    modal: "export"
   },
   {
     name: "theme",
     kind: "local-tui",
-    description: "Switch TUI color theme (dark, light, none, or auto)",
-    argumentHint: "[dark|light|none|auto]",
+    description: "Switch TUI color theme (dark, light, daltonized, ansi, none, or auto)",
+    argumentHint: "[dark|light|dark-daltonized|light-daltonized|dark-ansi|light-ansi|none|auto]",
     modal: "theme"
   },
   {
@@ -219,7 +233,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "memory",
     kind: "local",
     description: "Inspect, remember, revise, forget, or verify hash-chained persistent memory",
-    argumentHint: "list|remember|revise|forget|verify"
+    argumentHint: "list|remember|revise|forget|verify",
+    modal: "memory"
   },
   {
     name: "codemode",
@@ -239,7 +254,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     kind: "local",
     description: "List built-in subagent profiles or set default subagent model/effort",
     argumentHint: "[model|effort <value>]",
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "agents"
   },
   {
     name: "coordinator",
@@ -259,7 +275,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "skills",
     kind: "local",
     description: "List discovered skills and custom slash commands",
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "skills"
   },
   {
     name: "reload-plugins",
@@ -270,9 +287,10 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   },
   {
     name: "output-style",
-    kind: "local",
-    description: "List or switch cache-safe Markdown output styles",
-    argumentHint: "[list|default|<name>]"
+    kind: "local-tui",
+    description: "List or switch cache-safe Markdown output styles (default, concise, explanatory, learning)",
+    argumentHint: "[list|default|concise|explanatory|learning|<name>]",
+    modal: "output-style"
   },
   {
     name: "goal",
@@ -328,14 +346,16 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     kind: "local",
     description: "Inspect active lifecycle hook snapshot or reload from settings",
     argumentHint: "[status|reload]",
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "hooks"
   },
   {
     name: "sandbox",
     kind: "local",
     description: "Inspect or toggle host OS shell sandbox (status|on|off)",
     argumentHint: "[status|on|off]",
-    submitImmediately: true
+    submitImmediately: true,
+    modal: "sandbox"
   },
   ...(isWorkspaceTrustFeatureEnabled() ? ([TRUST_COMMAND_DESCRIPTOR] as const) : []),
   ...(cloudCapabilities.remoteEnabled
@@ -505,6 +525,71 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     aliases: ["plugins"],
     submitImmediately: true,
     modal: "plugin"
+  },
+  {
+    name: "team",
+    kind: "local-tui",
+    description: "Inspect or manage multi-agent team roster, mailbox, and shared tasks",
+    argumentHint: "[status|list|create <name>|delete <name>]",
+    submitImmediately: true,
+    modal: "team"
+  },
+  {
+    name: "voice",
+    kind: "local-tui",
+    description: "Configure local Metal push-to-talk voice dictation (hold spacebar)",
+    argumentHint: "[on|off|status|lang <code>]",
+    submitImmediately: true,
+    modal: "voice"
+  },
+  {
+    name: "ide",
+    kind: "local-tui",
+    description: "Discover and connect to a local IDE companion bridge",
+    argumentHint: "[connect|disconnect|status]",
+    submitImmediately: true,
+    modal: "ide"
+  },
+  {
+    name: "stats",
+    kind: "local-tui",
+    description: "View cross-session local usage heatmap, streaks, and sparklines",
+    submitImmediately: true,
+    modal: "stats"
+  },
+  {
+    name: "terminal-setup",
+    kind: "local-tui",
+    description: "Configure Shift+Enter, Kitty keyboard, and OSC notifications for your terminal",
+    submitImmediately: true,
+    modal: "terminal-setup"
+  },
+  {
+    name: "version",
+    kind: "local",
+    description: "Show Psionic Code version, build profile, and local runtime info",
+    submitImmediately: true
+  },
+  {
+    name: "release-notes",
+    kind: "local",
+    description: "Show Psionic Code release notes and What's New highlights",
+    aliases: ["whats-new", "changelog"],
+    submitImmediately: true
+  },
+  {
+    name: "feedback",
+    kind: "local",
+    description: "Generate a local redacted bug report and GitHub issue link (zero telemetry)",
+    aliases: ["bug"],
+    argumentHint: "[summary]"
+  },
+  {
+    name: "color",
+    kind: "local-tui",
+    description: "Pick session accent color (default, cyan, violet, emerald, amber, rose, blue)",
+    argumentHint: "[default|cyan|violet|emerald|amber|rose|blue]",
+    modal: "color"
   },
   {
     name: "log",

@@ -53,11 +53,17 @@ import {
 import { assembleToolPool, type ToolExecutionContext } from "../contracts/tool.ts"
 import {
   MemoryConsolidator,
+  planLocalLlmMemoryConsolidation,
   prefetchRelevantMemories,
+  readLegacyMemoryEntries,
   scheduleBackgroundConsolidation,
   scheduleTurnMemoryExtraction,
+  scheduleTurnMemoryExtractionWithLocalLlm,
+  type LegacyMemoryEntry,
+  type LocalLlmMemoryCaller,
   type MemoryConsolidatorOptions,
-  type MemoryPrefetchHandle
+  type MemoryPrefetchHandle,
+  type PlanLocalLlmConsolidationOutcome
 } from "../memory/index.ts"
 import { CronScheduler } from "../runtime/scheduler.ts"
 import {
@@ -75,9 +81,10 @@ import type {
 } from "../remote/remoteControl.ts"
 import {
   buildDynamicSlashDescriptors,
+  createSkillHotReloadWatcher,
   createSkillTool,
-  discoverAllSkills,
   discoverCustomSlashCommands,
+  discoverSkills,
   expandSkillPrompt,
   formatInvokedSkillsBlock,
   isSkillTool,
@@ -86,7 +93,8 @@ import {
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry,
   type InvokedSkillRecord,
-  type SkillForkInvocationInput
+  type SkillForkInvocationInput,
+  type SkillHotReloadWatcher
 } from "../skills/discovery.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import {
@@ -131,9 +139,33 @@ import {
 import {
   LIST_AGENTS_TOOL_NAME,
   SEND_MESSAGE_TOOL_NAME,
+  TEAM_CREATE_TOOL_NAME,
+  TEAM_DELETE_TOOL_NAME,
+  createTeamLifecycleTools,
   createTeamTools,
   isSendMessageTool
 } from "../tools/teamTools.ts"
+import {
+  SYNTHETIC_OUTPUT_TOOL_NAME,
+  TASK_CREATE_TOOL_NAME,
+  TaskDagStore,
+  createSyntheticOutputTool,
+  createTaskDagTools,
+  type JsonSchemaObject,
+  type SyntheticOutputWorkspaceTool
+} from "../tools/taskDagTools.ts"
+import {
+  NOTEBOOK_EDIT_TOOL_NAME,
+  NOTEBOOK_READ_TOOL_NAME,
+  createNotebookTools
+} from "../tools/notebookTool.ts"
+import {
+  CONFIG_TOOL_NAME,
+  createConfigTool,
+  type SessionAccentColor
+} from "../tools/configTool.ts"
+import { IdeContextTracker } from "../ide/ideAttachments.ts"
+import type { IdeBridgeClient } from "../ide/ideBridgeClient.ts"
 import {
   CRON_CREATE_TOOL_NAME,
   SLEEP_TOOL_NAME,
@@ -404,8 +436,10 @@ import {
   type ToolCallBatch
 } from "./toolOutputSpill.ts"
 import {
+  getActiveCliSettingsContext,
   loadSettingsCascade,
   watchSettingsCascade,
+  type BareIsolationPolicy,
   type PsionicSettings,
   type SettingsCascadeResult,
   type SettingsCascadeWatcherHandle,
@@ -1091,6 +1125,113 @@ export interface ChatSessionOptions {
   readonly additionalDirs?: ReadonlyArray<string> | undefined
   /** Optional custom human-readable session title (`/rename` / `--name`). */
   readonly sessionName?: string | undefined
+  /** Optional text appended below the default system prompt (`--append-system-prompt`). */
+  readonly appendSystemPrompt?: string | undefined
+  /** Explicit `--bare` isolation override (also read from active CLI settings context). */
+  readonly bare?: boolean | undefined
+  /** Extra session plugin directories (`--plugin-dir`). */
+  readonly pluginDirs?: ReadonlyArray<string> | undefined
+  /** HTTP request timeout in milliseconds (`PSIONIC_API_TIMEOUT_MS`). */
+  readonly apiTimeoutMs?: number | undefined
+  /** Explicit built-in tool name restriction (`--tools`). */
+  readonly toolsFilter?: ReadonlyArray<string> | undefined
+  /** Active named agent profile (`--agent`). */
+  readonly activeAgent?: string | undefined
+  /** Inline JSON custom agent definitions (`--agents`). */
+  readonly inlineAgents?: Readonly<Record<string, unknown>> | undefined
+  /** Optional JSON Schema for `synthetic_output` structured validation (`--json-schema`). */
+  readonly jsonSchema?: JsonSchemaObject | undefined
+  /** Enable `fs.watch` SKILL.md hot-reload watcher (defaults to `true` for root non-bare sessions). */
+  readonly watchSkills?: boolean | undefined
+  /** Enable optional local-LLM auto-memory extraction pass (defaults to `false`; heuristic runs always). */
+  readonly enableLocalLlmMemory?: boolean | undefined
+  /** Optional custom local-LLM caller for auto-memory extraction & consolidation tests. */
+  readonly localLlmMemoryCaller?: LocalLlmMemoryCaller | undefined
+  /** Optional IDE context tracker (`R2-25` / `3F`). */
+  readonly ideContextTracker?: IdeContextTracker | undefined
+  /** Optional override directory for persisted Task DAG board (`R2-28` / `3H`). */
+  readonly taskDagDir?: string | undefined
+  /** Optional pre-created `TaskDagStore` (`R2-28` / `3H`). */
+  readonly taskDagStore?: TaskDagStore | undefined
+  /** Optional session accent color (`R2-31`). */
+  readonly sessionColor?: SessionAccentColor | undefined
+  /** Optional reduced-motion accessibility preference (`R2-32`). */
+  readonly prefersReducedMotion?: boolean | undefined
+}
+
+const BUILTIN_LEARNING_OUTPUT_STYLE: OutputStyleDefinition = {
+  name: "learning",
+  description: "Collaborative learning style explaining trade-offs with occasional TODO(human) exercises",
+  instructions: [
+    "Adopt a collaborative, hands-on learning style.",
+    "- Explain key architecture, invariants, and trade-offs alongside code changes.",
+    "- For small meaningful decisions or short functions, offer concise `TODO(human)` prompts when helpful.",
+    "- Ground every explanation in exact file paths, symbols, and verification commands."
+  ].join("\n"),
+  keepCodingInstructions: true,
+  source: "built-in"
+}
+
+function mergeBuiltinLearningOutputStyle(
+  styles: ReadonlyArray<OutputStyleDefinition>
+): ReadonlyArray<OutputStyleDefinition> {
+  if (styles.some((s) => s.name.toLowerCase() === "learning")) {
+    return styles
+  }
+  const next = [...styles, BUILTIN_LEARNING_OUTPUT_STYLE]
+  return next.sort((a, b) => {
+    if (a.name.toLowerCase() === "default") return -1
+    if (b.name.toLowerCase() === "default") return 1
+    return a.name.localeCompare(b.name)
+  })
+}
+
+function parseInlineAgentProfiles(
+  raw: Readonly<Record<string, unknown>> | undefined
+): ReadonlyArray<CustomAgentProfile> {
+  if (!raw) return []
+  const profiles: Array<CustomAgentProfile> = []
+  for (const [rawName, rawSpec] of Object.entries(raw)) {
+    const name = rawName.trim()
+    if (!name || typeof rawSpec !== "object" || rawSpec === null || Array.isArray(rawSpec)) {
+      continue
+    }
+    const spec = rawSpec as Record<string, unknown>
+    const description =
+      typeof spec["description"] === "string" && spec["description"].trim().length > 0
+        ? spec["description"].trim()
+        : `Inline CLI agent '${name}'`
+    const systemPrompt =
+      typeof spec["prompt"] === "string"
+        ? spec["prompt"]
+        : typeof spec["systemPrompt"] === "string"
+          ? spec["systemPrompt"]
+          : ""
+    const rawTools = Array.isArray(spec["tools"])
+      ? spec["tools"].filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      : undefined
+    const rawDisallowed = Array.isArray(spec["disallowedTools"])
+      ? spec["disallowedTools"].filter(
+          (t): t is string => typeof t === "string" && t.trim().length > 0
+        )
+      : undefined
+    const model =
+      typeof spec["model"] === "string" && spec["model"].trim().length > 0
+        ? spec["model"].trim()
+        : undefined
+    profiles.push({
+      name,
+      description,
+      systemPrompt,
+      filePath: `<cli-agents>:${name}`,
+      realPath: `<cli-agents>:${name}`,
+      tier: "cli",
+      ...(rawTools && rawTools.length > 0 ? { allowedTools: rawTools } : {}),
+      ...(rawDisallowed && rawDisallowed.length > 0 ? { disallowedTools: rawDisallowed } : {}),
+      ...(model ? { model } : {})
+    })
+  }
+  return profiles
 }
 
 function extractToolFilePath(rawArgs: string): string | undefined {
@@ -1172,6 +1313,20 @@ export class ChatSession {
   private readonly fallbackEndpoints: ReadonlyArray<ChatEndpoint> | undefined
   private readonly retryOptionsOverride: ProviderRetryOptions | undefined
   private readonly onRetryCallback: ((info: ProviderRetryNotice) => void) | undefined
+  private readonly appendSystemPromptText: string | undefined
+  private readonly apiTimeoutMs: number | undefined
+  private readonly toolsFilter: ReadonlyArray<string> | undefined
+  private readonly activeAgentName: string | undefined
+  private readonly taskDagStore: TaskDagStore
+  private readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
+  private skillHotReloadWatcher: SkillHotReloadWatcher | undefined
+  private readonly ideContextTracker: IdeContextTracker
+  private ideBridgeAttached = false
+  private readonly enableLocalLlmMemory: boolean
+  private readonly localLlmMemoryCaller: LocalLlmMemoryCaller | undefined
+  private legacyMemoryEntries: ReadonlyArray<LegacyMemoryEntry> = []
+  private sessionColor: SessionAccentColor = "default"
+  private prefersReducedMotion: boolean = false
   private readonly commitAbortedTurns: boolean
   private lastAbortedTurnCommit: AbortedTurnCommitResult | undefined
   private lastDoctorReport: DoctorReport | undefined
@@ -1331,10 +1486,16 @@ export class ChatSession {
         }
       }
     }
-    this.fallbackModel = sessionOptions?.fallbackModel?.trim() || undefined
     this.fallbackEndpoints = sessionOptions?.fallbackEndpoints
     this.retryOptionsOverride = sessionOptions?.retryOptions
     this.onRetryCallback = sessionOptions?.onRetry
+    this.enableLocalLlmMemory = sessionOptions?.enableLocalLlmMemory === true
+    this.localLlmMemoryCaller = sessionOptions?.localLlmMemoryCaller
+    this.sessionColor = sessionOptions?.sessionColor ?? "default"
+    this.prefersReducedMotion =
+      sessionOptions?.prefersReducedMotion ??
+      (process.env["PSIONIC_REDUCED_MOTION"] === "1" || process.env["REDUCE_MOTION"] === "1")
+    this.ideContextTracker = sessionOptions?.ideContextTracker ?? new IdeContextTracker()
     this.commitAbortedTurns = sessionOptions?.commitAbortedTurns === true
     this.microCompactEnabled = sessionOptions?.microCompactEnabled !== false
     this.explicitSystemPrompt = systemPrompt
@@ -1507,14 +1668,59 @@ export class ChatSession {
       (sessionOptions?.enforceWorkspaceTrust === true && isWorkspaceTrustFeatureEnabled()
         ? isWorkspaceTrusted(this.cwd, { homeDir: this.homeDir })
         : true)
+    const activeCliContext = getActiveCliSettingsContext()
+    const mergedCliFlags: Partial<PsionicSettings> | undefined =
+      activeCliContext?.cliFlags || this.cliSettingsFlags
+        ? { ...activeCliContext?.cliFlags, ...this.cliSettingsFlags }
+        : undefined
     this.settingsCascade = loadSettingsCascade({
       cwd: this.cwd,
       homeDir: this.homeDir,
+      configDir: activeCliContext?.configDir,
       trustedWorkspace: this.workspaceTrusted,
-      cliFlags: this.cliSettingsFlags,
+      cliFlags: mergedCliFlags,
+      extraSettings: activeCliContext?.extraSettings,
+      settingSources: activeCliContext?.settingSources,
+      bare: sessionOptions?.bare ?? activeCliContext?.bare,
       managedSettingsPath: this.managedSettingsPath
     })
+    const bareIsolation = this.settingsCascade.bareIsolation
     const cascadedSettings = this.settingsCascade.settings
+    this.fallbackModel =
+      sessionOptions?.fallbackModel?.trim() || cascadedSettings.fallbackModel?.trim() || undefined
+    this.appendSystemPromptText =
+      sessionOptions?.appendSystemPrompt?.trim() ||
+      cascadedSettings.appendSystemPrompt?.trim() ||
+      undefined
+    this.apiTimeoutMs = sessionOptions?.apiTimeoutMs ?? cascadedSettings.apiTimeoutMs
+    this.toolsFilter = sessionOptions?.toolsFilter ?? cascadedSettings.tools
+    this.activeAgentName =
+      sessionOptions?.activeAgent?.trim() || cascadedSettings.agent?.trim() || undefined
+    for (const rawDir of cascadedSettings.additionalDirectories ?? []) {
+      const trimmedDir = rawDir.trim()
+      if (trimmedDir.length > 0) {
+        const resolved = path.resolve(this.cwd, trimmedDir)
+        if (!this.additionalDirs.includes(resolved)) {
+          this.additionalDirs.push(resolved)
+        }
+      }
+    }
+    this.taskDagStore =
+      sessionOptions?.taskDagStore ??
+      new TaskDagStore({
+        boardId: this.workspaceSessionId,
+        homeDir: this.homeDir,
+        ...(sessionOptions?.taskDagDir ? { boardDir: sessionOptions.taskDagDir } : {})
+      })
+    this.syntheticOutputTool =
+      this.depth === 0
+        ? createSyntheticOutputTool({
+            schema: sessionOptions?.jsonSchema ?? {
+              type: "object",
+              additionalProperties: true
+            }
+          })
+        : undefined
     const cascadeDisableSandbox =
       cascadedSettings.disableHostSandbox === true || cascadedSettings.sandbox?.enabled === false
     const cascadeEnableSandbox = cascadedSettings.sandbox?.enabled === true
@@ -1572,15 +1778,29 @@ export class ChatSession {
       })
     this.hookFetchImpl = sessionOptions?.hookFetchImpl
     this.hookLookupImpl = sessionOptions?.hookLookupImpl
-    this.managedPluginDirs = sessionOptions?.managedPluginDirs
+    const mergedPluginDirs = [
+      ...(sessionOptions?.managedPluginDirs ?? []),
+      ...(sessionOptions?.pluginDirs ?? []),
+      ...(cascadedSettings.pluginDirs ?? [])
+    ]
+    this.managedPluginDirs = mergedPluginDirs.length > 0 ? mergedPluginDirs : undefined
     this.managedAgentDirs = sessionOptions?.managedAgentDirs
     this.cliAgentDirs = sessionOptions?.cliAgentDirs
-    this.cliAgentProfiles = sessionOptions?.cliAgentProfiles
+    const inlineAgentsProfiles = parseInlineAgentProfiles(
+      sessionOptions?.inlineAgents ?? cascadedSettings.agents
+    )
+    const combinedCliProfiles = [
+      ...(sessionOptions?.cliAgentProfiles ?? []),
+      ...inlineAgentsProfiles
+    ]
+    this.cliAgentProfiles = combinedCliProfiles.length > 0 ? combinedCliProfiles : undefined
     this.pluginManagedPolicy = sessionOptions?.pluginManagedPolicy ?? this.enterprisePolicy?.pluginPolicy
     this.pluginsEnabled =
-      sessionOptions?.enablePlugins !== undefined
-        ? sessionOptions.enablePlugins
-        : this.depth === 0
+      bareIsolation.skipPlugins
+        ? false
+        : sessionOptions?.enablePlugins !== undefined
+          ? sessionOptions.enablePlugins
+          : this.depth === 0
     this.mcpManager = sessionOptions?.mcpManager
     this.pluginLoadResult = this.pluginsEnabled
       ? loadDeclarativePlugins({
@@ -1616,7 +1836,7 @@ export class ChatSession {
         })
       }
     }
-    if (this.pluginLoadResult.lspServers.length > 0) {
+    if (!bareIsolation.skipLsp && this.pluginLoadResult.lspServers.length > 0) {
       registerPluginLspBackends(this.lspBridge, this.pluginLoadResult.lspServers, {
         scrubEnv: this.scrubEnvEnabled,
         envAllowlist: this.envAllowlist
@@ -1626,10 +1846,10 @@ export class ChatSession {
       cwd: this.cwd,
       homeDir: this.homeDir,
       sessionHooks: sessionOptions?.hooks,
-      pluginHooks: this.pluginLoadResult.hooks,
+      pluginHooks: bareIsolation.skipHooks ? [] : this.pluginLoadResult.hooks,
       managedHooks: extractManagedHooks(this.enterprisePolicy),
       allowManagedHooksOnly: this.enterprisePolicy?.allowManagedHooksOnly === true,
-      loadSettingsHooks: sessionOptions?.loadSettingsHooks,
+      loadSettingsHooks: bareIsolation.skipHooks ? false : sessionOptions?.loadSettingsHooks,
       trustWorkspaceHooks: sessionOptions?.trustWorkspaceHooks ?? this.workspaceTrusted,
       fetchImpl: this.hookFetchImpl,
       lookupImpl: this.hookLookupImpl
@@ -1670,7 +1890,7 @@ export class ChatSession {
       this.persistentMode = true
     }
     this.workspaceInstructions =
-      this.depth === 0 && systemPrompt === undefined
+      this.depth === 0 && systemPrompt === undefined && !bareIsolation.skipInstructions
         ? discoverWorkspaceInstructions(this.cwd, {
             includeGlobalScopes: true,
             homeDir: this.homeDir,
@@ -1681,13 +1901,55 @@ export class ChatSession {
       cwd: this.cwd,
       initialInstructionPaths: this.workspaceInstructions.map((f) => f.filePath)
     })
+    if (bareIsolation.skipAutoMemory) {
+      this.memoryPromptSectionSnapshot = ""
+      this.legacyMemoryEntries = []
+    } else if (this.depth === 0 && this.memoryStore.enabled) {
+      this.legacyMemoryEntries = readLegacyMemoryEntries({
+        projectCwd: this.cwd,
+        homeDir: this.homeDir
+      })
+      if (this.legacyMemoryEntries.length > 0) {
+        const legacyLines = this.legacyMemoryEntries
+          .slice(0, 8)
+          .map((e) => `- [${e.source}] ${e.title}: ${e.content.slice(0, 240)}`)
+        const legacyBlock = `<legacy_memory read_only="true">\n${legacyLines.join("\n")}\n</legacy_memory>`
+        this.memoryPromptSectionSnapshot =
+          this.memoryPromptSectionSnapshot.length > 0
+            ? `${this.memoryPromptSectionSnapshot}\n\n${legacyBlock}`
+            : legacyBlock
+      }
+    }
     this.skills =
       sessionOptions?.inheritedSkills !== undefined
         ? sessionOptions.inheritedSkills
-        : discoverAllSkills(this.cwd, {
+        : discoverSkills(this.cwd, {
             homeDir: sessionOptions?.homeDir,
-            pluginSkills: this.pluginLoadResult.skills
+            pluginSkills: this.pluginLoadResult.skills,
+            includeBundled: true
           })
+    if (
+      this.depth === 0 &&
+      !bareIsolation.skipPlugins &&
+      sessionOptions?.inheritedSkills === undefined &&
+      sessionOptions?.watchSkills !== false
+    ) {
+      this.skillHotReloadWatcher = createSkillHotReloadWatcher({
+        cwd: this.cwd,
+        homeDir: sessionOptions?.homeDir,
+        pluginSkills: () => this.pluginLoadResult.skills,
+        includeBundled: true,
+        onReload: (event) => {
+          this.skills = event.skills
+          this.commandRegistry = new CommandRegistry({
+            customCommands: this.customCommands,
+            skills: this.skills,
+            modalHandlers: this.commandRegistry.getModalHandlersSnapshot()
+          })
+          this.rebuildTools()
+        }
+      })
+    }
     this.customCommands =
       this.depth === 0
         ? discoverCustomSlashCommands(this.cwd, {
@@ -1709,11 +1971,13 @@ export class ChatSession {
         : []
     this.outputStyles =
       this.depth === 0
-        ? discoverOutputStyles(this.cwd, {
-            homeDir: this.homeDir,
-            trustedWorkspace: this.workspaceTrusted,
-            pluginStyles: this.pluginLoadResult.outputStyles
-          })
+        ? mergeBuiltinLearningOutputStyle(
+            discoverOutputStyles(this.cwd, {
+              homeDir: this.homeDir,
+              trustedWorkspace: this.workspaceTrusted,
+              pluginStyles: this.pluginLoadResult.outputStyles
+            })
+          )
         : []
     const requestedStyle = sessionOptions?.initialOutputStyle?.trim()
     this.activeOutputStyleName =
@@ -1768,8 +2032,67 @@ export class ChatSession {
       if (!tools.some((t) => t.name === WEBSEARCH_TOOL_NAME)) {
         extraBuiltins.push(createWebSearchWorkspaceTool(sessionOptions?.webSearchOptions))
       }
-      if (!tools.some((t) => t.name === LSP_TOOL_NAME)) {
+      if (!bareIsolation.skipLsp && !tools.some((t) => t.name === LSP_TOOL_NAME)) {
         extraBuiltins.push(createLspTool(this.lspBridge))
+      }
+      if (!tools.some((t) => t.name === TASK_CREATE_TOOL_NAME)) {
+        extraBuiltins.push(...createTaskDagTools(this.taskDagStore))
+      }
+      if (this.syntheticOutputTool && !tools.some((t) => t.name === SYNTHETIC_OUTPUT_TOOL_NAME)) {
+        extraBuiltins.push(this.syntheticOutputTool)
+      }
+      if (
+        !tools.some((t) => t.name === NOTEBOOK_READ_TOOL_NAME) &&
+        !tools.some((t) => t.name === NOTEBOOK_EDIT_TOOL_NAME)
+      ) {
+        extraBuiltins.push(...createNotebookTools({ fileStateCache: this.fileStateCache }))
+      }
+      if (!tools.some((t) => t.name === CONFIG_TOOL_NAME)) {
+        extraBuiltins.push(
+          createConfigTool({
+            homeDir: this.homeDir,
+            getSnapshot: () => ({
+              reasoningEffort: this.reasoningEffort,
+              decoderHarness: this.decoderHarness,
+              outputStyle: this.activeOutputStyleName,
+              color: this.sessionColor,
+              prefersReducedMotion: this.prefersReducedMotion,
+              subagentEffort: this.subagentEffort ?? "inherit"
+            }),
+            getAvailableOutputStyles: () => this.outputStyles.map((s) => s.name),
+            onApplySetting: (key, value) => {
+              if (key === "reasoningEffort" && typeof value === "string") {
+                this.setReasoningEffort(value as ReasoningEffortProfile)
+                return { ok: true, value }
+              }
+              if (key === "decoderHarness" && typeof value === "string") {
+                this.setDecoderHarness(value as DecoderHarnessProfile)
+                return { ok: true, value }
+              }
+              if (key === "outputStyle" && typeof value === "string") {
+                const res = this.setOutputStyle(value)
+                return res.ok && res.style
+                  ? { ok: true, value: res.style.name }
+                  : { ok: false, error: res.message }
+              }
+              if (key === "color" && typeof value === "string") {
+                this.setSessionColor(value as SessionAccentColor)
+                return { ok: true, value }
+              }
+              if (key === "prefersReducedMotion" && typeof value === "boolean") {
+                this.setPrefersReducedMotion(value)
+                return { ok: true, value }
+              }
+              if (key === "subagentEffort" && typeof value === "string") {
+                this.setSubagentEffort(
+                  value === "inherit" ? undefined : (value as ReasoningEffortProfile)
+                )
+                return { ok: true, value }
+              }
+              return { ok: true, value }
+            }
+          })
+        )
       }
       if (!tools.some((t) => t.name === TASK_STOP_TOOL_NAME)) {
         extraBuiltins.push(createTaskStopTool(this.taskRuntime))
@@ -1912,12 +2235,33 @@ export class ChatSession {
     }
 
     if (this.depth === 0 && this.teamManager) {
-      const teamTools = createTeamTools(this.teamManager)
+      const teamTools = [
+        ...createTeamTools(this.teamManager),
+        ...createTeamLifecycleTools({
+          teamManager: this.teamManager,
+          homeDir: this.homeDir,
+          ...(sessionOptions?.teamsDir ? { teamsRootDir: sessionOptions.teamsDir } : {})
+        })
+      ]
       for (const teamTool of teamTools) {
-        if (!tools.some((t) => t.name === teamTool.name)) {
+        if (
+          !tools.some((t) => t.name === teamTool.name) &&
+          !extraBuiltins.some((t) => t.name === teamTool.name)
+        ) {
           extraBuiltins.push(teamTool)
         }
       }
+    } else if (
+      this.depth === 0 &&
+      !tools.some((t) => t.name === TEAM_CREATE_TOOL_NAME) &&
+      !tools.some((t) => t.name === TEAM_DELETE_TOOL_NAME)
+    ) {
+      extraBuiltins.push(
+        ...createTeamLifecycleTools({
+          homeDir: this.homeDir,
+          ...(sessionOptions?.teamsDir ? { teamsRootDir: sessionOptions.teamsDir } : {})
+        })
+      )
     }
     const shouldAttachAgent =
       this.depth === 0 &&
@@ -2124,12 +2468,21 @@ export class ChatSession {
   private rebuildTools(): void {
     const skillTool = this.buildSessionSkillTool()
     const interactiveAndMcp = this.buildInteractiveAndMcpTools()
-    this.tools = assembleToolPool([
+    let assembled = assembleToolPool([
       ...this.baseTools,
       ...this.staticExtraBuiltins,
       ...interactiveAndMcp,
       ...(skillTool ? [skillTool] : [])
     ])
+    if (this.toolsFilter !== undefined) {
+      const allowSet = new Set(this.toolsFilter.map((name) => name.trim().toLowerCase()))
+      if (allowSet.size === 0) {
+        assembled = []
+      } else if (!allowSet.has("default")) {
+        assembled = assembled.filter((tool) => allowSet.has(tool.name.toLowerCase()))
+      }
+    }
+    this.tools = assembled
   }
 
   private getActiveModelLabel(): string | undefined {
@@ -2176,6 +2529,15 @@ export class ChatSession {
             modelIdentity: this.getActiveModelLabel() ?? this.endpoint.model
           })
         )
+      }
+      const activeProfile = this.getActiveAgentProfile()
+      if (activeProfile && activeProfile.systemPrompt.trim().length > 0) {
+        dynamicExtras.push(
+          `<agent_profile name="${activeProfile.name}">\n${activeProfile.systemPrompt.trim()}\n</agent_profile>`
+        )
+      }
+      if (this.appendSystemPromptText && this.appendSystemPromptText.length > 0) {
+        dynamicExtras.push(this.appendSystemPromptText)
       }
       if (invokedSkillsBlock.length > 0) dynamicExtras.push(invokedSkillsBlock)
       if (outputStyleBlock.length > 0) dynamicExtras.push(outputStyleBlock)
@@ -2271,6 +2633,15 @@ export class ChatSession {
           "- The official verifier tests are NOT mounted inside this container — do not search `/` for hidden test files. Move promptly from inspection to writing/editing target files, and verify with a reusable self-test script under `/tmp` (leave `/app` clean of temporary files)."
         ].join("\n")
       )
+    }
+    const activeProfile = this.getActiveAgentProfile()
+    if (activeProfile && activeProfile.systemPrompt.trim().length > 0) {
+      sections.push(
+        `<agent_profile name="${activeProfile.name}">\n${activeProfile.systemPrompt.trim()}\n</agent_profile>`
+      )
+    }
+    if (this.appendSystemPromptText && this.appendSystemPromptText.length > 0) {
+      sections.push(this.appendSystemPromptText)
     }
     // PROMPT-CACHE INVARIANT: `<output_style>` is strictly appended BELOW
     // `PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY` so switching styles never alters
@@ -2878,9 +3249,129 @@ export class ChatSession {
     this.lspBridge.dispose()
     this.disposeSandboxWatchdog()
     this.disposeSettingsWatcher()
+    this.disposeSkillHotReloadWatcher()
+    this.ideContextTracker.detach()
+    this.ideBridgeAttached = false
     this.cronScheduler.dispose()
     this.teamManager?.disposeSync()
     this.taskRuntime.disposeSync()
+  }
+
+  close(): void {
+    this.disposeLsp()
+  }
+
+  disposeSkillHotReloadWatcher(): void {
+    if (this.skillHotReloadWatcher) {
+      this.skillHotReloadWatcher.dispose()
+      this.skillHotReloadWatcher = undefined
+    }
+  }
+
+  getTaskDagStore(): TaskDagStore {
+    return this.taskDagStore
+  }
+
+  getSyntheticOutputTool(): SyntheticOutputWorkspaceTool | undefined {
+    return this.syntheticOutputTool
+  }
+
+  getBareIsolation(): BareIsolationPolicy {
+    return this.settingsCascade.bareIsolation
+  }
+
+  getApiTimeoutMs(): number | undefined {
+    return this.apiTimeoutMs
+  }
+
+  getActiveAgentProfile(): CustomAgentProfile | undefined {
+    if (!this.activeAgentName) return undefined
+    const needle = this.activeAgentName.toLowerCase()
+    return this.customAgentProfiles.find((p) => p.name.toLowerCase() === needle)
+  }
+
+  getLegacyMemoryEntries(): ReadonlyArray<LegacyMemoryEntry> {
+    return this.legacyMemoryEntries
+  }
+
+  getSessionColor(): SessionAccentColor {
+    return this.sessionColor
+  }
+
+  setSessionColor(color: SessionAccentColor): SessionAccentColor {
+    this.sessionColor = color
+    return this.sessionColor
+  }
+
+  getPrefersReducedMotion(): boolean {
+    return this.prefersReducedMotion
+  }
+
+  setPrefersReducedMotion(enabled: boolean): boolean {
+    this.prefersReducedMotion = enabled
+    return this.prefersReducedMotion
+  }
+
+  getIdeContextTracker(): IdeContextTracker {
+    return this.ideContextTracker
+  }
+
+  attachIdeBridge(client: IdeBridgeClient): void {
+    this.ideContextTracker.attach(client)
+    this.ideBridgeAttached = true
+  }
+
+  detachIdeBridge(): void {
+    this.ideContextTracker.detach()
+    this.ideBridgeAttached = false
+  }
+
+  isIdeBridgeAttached(): boolean {
+    return this.ideBridgeAttached
+  }
+
+  /**
+   * Append a TUI `!bash` immediate shell escape result into conversation history
+   * (`<bash-input>/<bash-stdout>/<bash-stderr>`) so subsequent turns see the command output
+   * without spending a model round-trip.
+   */
+  appendBashEscapeContext(entry: {
+    readonly command: string
+    readonly stdout: string
+    readonly stderr: string
+    readonly exitCode: number
+    readonly timedOut?: boolean | undefined
+  }): ChatMessage {
+    const blocks: Array<string> = [
+      `<bash-input>${entry.command}</bash-input>`,
+      `<bash-stdout>${entry.stdout}</bash-stdout>`,
+      `<bash-stderr>${entry.stderr}</bash-stderr>`
+    ]
+    if (entry.exitCode !== 0 || entry.timedOut) {
+      blocks.push(
+        `<bash-status exit_code="${entry.exitCode}"${entry.timedOut ? ' timed_out="true"' : ""} />`
+      )
+    }
+    const content = blocks.join("\n")
+    const msg: ChatMessage = { role: "user", content }
+    this.history.push(msg)
+    this.transcript?.recordUserPrompt(this.turns, content)
+    return msg
+  }
+
+  async consolidateMemoriesWithLocalLlm(options?: {
+    readonly signal?: AbortSignal | undefined
+  }): Promise<PlanLocalLlmConsolidationOutcome> {
+    if (this.settingsCascade.bareIsolation.skipAutoMemory || !this.memoryStore.enabled) {
+      return { strategy: "deterministic" }
+    }
+    const facts = this.memoryStore.listActiveFacts()
+    return planLocalLlmMemoryConsolidation(facts, {
+      endpoint: this.localLlmMemoryCaller ? undefined : this.endpoint,
+      callLocalLlm: this.localLlmMemoryCaller,
+      retryOptions: this.getBackgroundRetryOptions(),
+      signal: options?.signal
+    })
   }
 
   disposeSettingsWatcher(): void {
@@ -3689,9 +4180,10 @@ export class ChatSession {
           outputStyles: []
         }
 
-    const nextSkills = discoverAllSkills(this.cwd, {
+    const nextSkills = discoverSkills(this.cwd, {
       homeDir: this.homeDir,
-      pluginSkills: nextPlugins.skills
+      pluginSkills: nextPlugins.skills,
+      includeBundled: true
     })
     const nextCommands = discoverCustomSlashCommands(this.cwd, {
       homeDir: this.homeDir,
@@ -3706,11 +4198,13 @@ export class ChatSession {
       managedAgentDirs: this.managedAgentDirs,
       managedSettingsPath: this.managedSettingsPath
     })
-    const nextStyles = discoverOutputStyles(this.cwd, {
-      homeDir: this.homeDir,
-      trustedWorkspace: this.workspaceTrusted,
-      pluginStyles: nextPlugins.outputStyles
-    })
+    const nextStyles = mergeBuiltinLearningOutputStyle(
+      discoverOutputStyles(this.cwd, {
+        homeDir: this.homeDir,
+        trustedWorkspace: this.workspaceTrusted,
+        pluginStyles: nextPlugins.outputStyles
+      })
+    )
     const nextRegistry = new CommandRegistry({
       customCommands: nextCommands,
       skills: nextSkills,
@@ -4883,6 +5377,15 @@ export class ChatSession {
       addDirectory: (dirPath) => this.addDirectory(dirPath),
       getLastAssistantResponse: () => this.getLastAssistantResponse(),
       getPluginLoadResult: () => this.pluginLoadResult,
+      getTaskDagStore: () => this.taskDagStore,
+      getTeamManager: () => this.teamManager,
+      getSessionColor: () => this.sessionColor,
+      setSessionColor: (color) => this.setSessionColor(color),
+      getPrefersReducedMotion: () => this.prefersReducedMotion,
+      setPrefersReducedMotion: (enabled) => this.setPrefersReducedMotion(enabled),
+      getIdeContextTracker: () => this.ideContextTracker,
+      isIdeBridgeAttached: () => this.ideBridgeAttached,
+      getLegacyMemoryEntries: () => this.legacyMemoryEntries,
       clear: () => this.clear(),
       disposeLsp: () => this.disposeLsp()
     }
@@ -7322,6 +7825,12 @@ export class ChatSession {
       inFlightPartialText = ""
       inFlightPartialReasoning = ""
       inFlightPartialToolCalls = []
+      const effectiveRoundSignal: AbortSignal | undefined =
+        this.apiTimeoutMs !== undefined && this.apiTimeoutMs > 0
+          ? options.signal
+            ? AbortSignal.any([options.signal, AbortSignal.timeout(this.apiTimeoutMs)])
+            : AbortSignal.timeout(this.apiTimeoutMs)
+          : options.signal
       const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
         tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
         toolChoice,
@@ -7330,7 +7839,7 @@ export class ChatSession {
         workspaceSnippets,
         sessionId: this.transcript?.sessionId ?? this.workspaceSessionId,
         retry: this.getRetryOptionsForEndpoint(activeTurnEndpoint),
-        signal: options.signal,
+        signal: effectiveRoundSignal,
         fetchImpl: options.fetchImpl
       }).pipe(
         Stream.flatMap((event): Stream.Stream<ChatTurnEvent> => {
@@ -7904,24 +8413,39 @@ export class ChatSession {
                   })
               })
             }
-            if (this.enableMemoryExtraction && !this.taskRuntime.isDisposed()) {
-              scheduleTurnMemoryExtraction(
-                this.taskRuntime,
-                {
-                  userPrompt,
-                  assistantResponse: finalText,
-                  sessionId: this.workspaceSessionId,
-                  turnNumber,
-                  editedFiles: [...selftestTelemetry.snapshot().filesEdited],
-                  hadToolError: hadToolErrorThisTurn
-                },
-                {
+            if (
+              this.enableMemoryExtraction &&
+              !this.settingsCascade.bareIsolation.skipAutoMemory &&
+              !this.taskRuntime.isDisposed()
+            ) {
+              const turnSummary = {
+                userPrompt,
+                assistantResponse: finalText,
+                sessionId: this.workspaceSessionId,
+                turnNumber,
+                editedFiles: [...selftestTelemetry.snapshot().filesEdited],
+                hadToolError: hadToolErrorThisTurn
+              }
+              if (this.enableLocalLlmMemory || this.localLlmMemoryCaller !== undefined) {
+                scheduleTurnMemoryExtractionWithLocalLlm(this.taskRuntime, turnSummary, {
+                  memoryStore: this.memoryStore,
+                  ownerAgentId: this.agentId,
+                  endpoint: this.localLlmMemoryCaller ? undefined : this.endpoint,
+                  callLocalLlm: this.localLlmMemoryCaller,
+                  retryOptions: this.getBackgroundRetryOptions()
+                })
+              } else {
+                scheduleTurnMemoryExtraction(this.taskRuntime, turnSummary, {
                   memoryStore: this.memoryStore,
                   ownerAgentId: this.agentId
-                }
-              )
+                })
+              }
             }
-            if (this.enableMemoryConsolidation && !this.taskRuntime.isDisposed()) {
+            if (
+              this.enableMemoryConsolidation &&
+              !this.settingsCascade.bareIsolation.skipAutoMemory &&
+              !this.taskRuntime.isDisposed()
+            ) {
               try {
                 if (
                   !this.recordedMemorySessionActivity &&
@@ -9047,6 +9571,26 @@ export class ChatSession {
 
     const hookWrappedTurnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.unwrap(
       Effect.gen(function* () {
+        if (sessionSelf.ideBridgeAttached && sessionSelf.turnAttachmentsEnabled) {
+          const ideRes = yield* Effect.promise(() =>
+            sessionSelf.ideContextTracker
+              .collectTurnAttachments({ poll: true, cwd: sessionSelf.cwd })
+              .catch(() => ({ attachments: [], formattedBlock: "" }))
+          )
+          if (ideRes.formattedBlock.length > 0) {
+            const idx = turnMessages.length - 1
+            if (idx >= 0 && turnMessages[idx]?.role === "user") {
+              const updatedUser: ChatMessage = {
+                ...turnMessages[idx]!,
+                content: `${ideRes.formattedBlock}\n\n${turnMessages[idx]!.content}`
+              }
+              turnMessages[idx] = updatedUser
+              if (newHistoryEntries.length > 0) {
+                newHistoryEntries[0] = updatedUser
+              }
+            }
+          }
+        }
         if (!sessionSelf.sessionStartHookFired) {
           sessionSelf.sessionStartHookFired = true
           const sessionStartRes = yield* sessionSelf.dispatchHook(

@@ -12,7 +12,7 @@
  *   user message bands, animated spinner row, edge-to-edge top/bottom `───` composer
  *   rules, and a split two-column bottom footer.
  */
-import { execFile, spawn } from "node:child_process"
+import { execFile, execFileSync, spawn } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -271,13 +271,16 @@ import {
 import {
   TranscriptSearchController,
   computePickerVisibleCount,
+  createConfigModalDescriptor,
   createConfigPickerState,
   createMcpPickerState,
+  createModelPickerModalDescriptor,
   createModelPickerState,
   createThemePickerState,
   formatFooterUsageMetrics,
   keyEventToPickerInput,
   reduceInteractivePickerKey,
+  renderConfigModal,
   renderInteractivePicker,
   renderTranscriptSearchOverlay,
   type ConfigItemPayload,
@@ -287,6 +290,167 @@ import {
   type McpPickerPayload,
   type ThemePickerPayload
 } from "./interactivePickers.ts"
+import {
+  createPermissionsModalDescriptor,
+  renderPermissionsModal
+} from "./permissionsModal.ts"
+import {
+  createTasksModalDescriptor,
+  renderTasksModal,
+  taskStateToModalEntry
+} from "./tasksModal.ts"
+import {
+  createDiffModalDescriptor,
+  parseGitDiffIntoFileEntries,
+  renderDiffModal
+} from "./diffModal.ts"
+import {
+  createCopyPickerModalDescriptor,
+  extractCopyableEntries,
+  renderCopyPickerModal
+} from "./copyPicker.ts"
+import {
+  createContextModalDescriptor,
+  renderContextModal,
+  type ContextModalState
+} from "./contextModal.ts"
+import {
+  createDoctorModalDescriptor,
+  renderDoctorModal,
+  type DoctorModalState
+} from "./doctorModal.ts"
+import {
+  createHelpModalDescriptor,
+  createShortcutOverlayDescriptor,
+  renderHelpModal,
+  renderShortcutOverlay,
+  type HelpModalState,
+  type ShortcutOverlayState
+} from "./helpOverlay.ts"
+import {
+  createBtwModalDescriptor,
+  createBtwStreamRunner,
+  renderBtwModal,
+  type BtwModalState
+} from "./btwModal.ts"
+import {
+  StatusLineController,
+  buildStatusLineSnapshot,
+  parseStatusLineConfig,
+  renderStatusLineSlot
+} from "./statusLine.ts"
+import {
+  createMcpManagerModalDescriptor,
+  renderMcpManagerModal,
+  type McpManagerModalState
+} from "./mcpManagerModal.ts"
+import {
+  createMcpElicitationHandler,
+  renderElicitationModal,
+  type ElicitationModalState
+} from "./elicitationModal.ts"
+import {
+  createPluginsModalDescriptor,
+  loadedBundleToInstalledItem,
+  renderPluginsModal,
+  type PluginsModalState
+} from "./modals/pluginsModal.ts"
+import {
+  createHooksModalDescriptor,
+  renderHooksModal,
+  type HooksModalState
+} from "./modals/hooksModal.ts"
+import {
+  createAgentsModalDescriptor,
+  renderAgentsModal,
+  type AgentsModalState
+} from "./modals/agentsModal.ts"
+import {
+  createSkillsModalDescriptor,
+  discoveredSkillToModalItem,
+  renderSkillsModal,
+  type SkillsModalState
+} from "./modals/skillsModal.ts"
+import {
+  createMemoryModalDescriptor,
+  renderMemoryModal,
+  type MemoryModalState
+} from "./modals/memoryModal.ts"
+import {
+  createSandboxModalDescriptor,
+  renderSandboxModal,
+  type SandboxModalState
+} from "./modals/sandboxModal.ts"
+import {
+  createTeamModalDescriptor,
+  renderTeamModal,
+  type TeamModalState
+} from "./modals/teamModal.ts"
+import {
+  createExportModalDescriptor,
+  renderExportModal,
+  type ExportModalState
+} from "./modals/exportModal.ts"
+import {
+  createBypassPermissionsDialogDescriptor,
+  createInvalidSettingsDialogDescriptor,
+  createMCPServerMultiselectDialogDescriptor,
+  createWorktreeExitDialogDescriptor,
+  renderBypassPermissionsDialog,
+  renderInvalidSettingsDialog,
+  renderMCPServerMultiselectDialog,
+  renderWorktreeExitDialog,
+  type BypassPermissionsDialogState,
+  type InvalidSettingsDialogState,
+  type MCPServerMultiselectState,
+  type WorktreeExitDialogState
+} from "./modals/safetyGuards.ts"
+import {
+  buildStartupStatusNotices,
+  renderWelcomeCard
+} from "./welcomeCard.ts"
+import {
+  PushToTalkController,
+  applyVoiceDraftUpdate,
+  parseVoiceSlashArgs
+} from "../voice/pushToTalk.ts"
+import { LocalMetalSttClient } from "../voice/streamStt.ts"
+import {
+  VoiceWaveformHudController,
+  resolvePrefersReducedMotion
+} from "../voice/waveformHud.ts"
+import {
+  discoverIdeCompanions,
+  type DiscoveredIdeCompanion
+} from "../ide/lockfileDiscovery.ts"
+import { IdeBridgeClient } from "../ide/ideBridgeClient.ts"
+import {
+  createIdePickerModalDescriptor,
+  renderIdePickerModal,
+  type IdePickerModalState
+} from "./idePickerModal.ts"
+import { GhostSuggestionController } from "./ghostSuggestions.ts"
+import {
+  createGlobalSearchModal,
+  renderGlobalSearchModal,
+  type GlobalSearchModalState
+} from "./globalSearchModal.ts"
+import {
+  createHistorySearchModal,
+  renderHistorySearchModal,
+  type HistorySearchModalState
+} from "./historySearchModal.ts"
+import {
+  StatsModalController,
+  mountStatsModal
+} from "./statsModal.ts"
+import {
+  TerminalSetupModalController,
+  mountTerminalSetupModal
+} from "./terminalSetupModal.ts"
+import { resolveMcpManagerConfigOptions } from "../modes/mcpCli.ts"
+import { ALLOWED_SESSION_COLORS } from "../tools/configTool.ts"
+import type { PromptHistoryRecord } from "../chat/history.ts"
 import { KeymapDispatcher } from "./keymap.ts"
 import {
   AdaptiveFlushScheduler,
@@ -356,13 +520,20 @@ export interface LaunchChatTuiOptions {
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
+  readonly fallbackModel?: string | undefined
   readonly subagentModel?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
+  readonly appendSystemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly resume?: string | undefined
+  readonly continueSession?: boolean | undefined
+  readonly forkSession?: boolean | undefined
+  readonly sessionId?: string | undefined
+  readonly sessionName?: string | undefined
+  readonly noSessionPersistence?: boolean | undefined
   readonly themeName?: ThemePreferenceName | undefined
   readonly theme?: PsionicThemeTokens | undefined
   readonly tuiScreenMode?: PreferenceTuiScreenMode | undefined
@@ -378,6 +549,21 @@ export interface LaunchChatTuiOptions {
   readonly coordinatorMode?: boolean | undefined
   readonly trustWorkspace?: boolean | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
+  readonly dangerouslySkipPermissions?: boolean | undefined
+  readonly allowDangerouslySkipPermissions?: boolean | undefined
+  readonly tools?: ReadonlyArray<string> | undefined
+  readonly additionalDirectories?: ReadonlyArray<string> | undefined
+  readonly agent?: string | undefined
+  readonly agents?: Readonly<Record<string, unknown>> | undefined
+  readonly pluginDirs?: ReadonlyArray<string> | undefined
+  readonly apiTimeoutMs?: number | undefined
+  readonly mcpServers?: ReadonlyArray<string> | undefined
+  readonly mcpConfigs?: ReadonlyArray<string> | undefined
+  readonly strictMcpConfig?: boolean | undefined
+  readonly bare?: boolean | undefined
+  readonly ide?: boolean | undefined
+  readonly preferredIdeCompanion?: DiscoveredIdeCompanion | undefined
+  readonly verbose?: boolean | undefined
   readonly prefersReducedMotion?: boolean | undefined
   readonly promptForWorkspaceTrust?:
     | ((request: {
@@ -1411,15 +1597,144 @@ export class ChatAppToolStreamManager {
 }
 
 /**
+ * Canonical Wave 3 + P3 modal IDs supported by `chatApp.ts` modal dispatch.
+ */
+export const WAVE3_MODAL_IDS = [
+  "config",
+  "model",
+  "permissions",
+  "tasks",
+  "diff",
+  "copy",
+  "resume",
+  "context",
+  "doctor",
+  "help",
+  "shortcuts",
+  "btw",
+  "mcp",
+  "plugin",
+  "plugins",
+  "hooks",
+  "agents",
+  "skills",
+  "memory",
+  "sandbox",
+  "team",
+  "export",
+  "voice",
+  "ide",
+  "stats",
+  "terminal-setup",
+  "search",
+  "history-search",
+  "output-style",
+  "color",
+  "bypass-permissions",
+  "invalid-settings",
+  "mcp-multiselect",
+  "worktree-exit"
+] as const
+
+export type Wave3ModalId = (typeof WAVE3_MODAL_IDS)[number]
+
+/**
+ * Resolve effective reduced-motion preference (`R2-32`) from explicit option or
+ * `PSIONIC_REDUCED_MOTION` / `REDUCED_MOTION` / `REDUCE_MOTION` / `PREFERS_REDUCED_MOTION`.
+ */
+export function resolveEffectiveReducedMotion(
+  explicit?: boolean | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  if (explicit !== undefined) return explicit
+  if (resolvePrefersReducedMotion(undefined, env)) return true
+  const alt = (env["REDUCE_MOTION"] ?? "").trim().toLowerCase()
+  return alt === "1" || alt === "true" || alt === "yes"
+}
+
+function isWideCjkOrEmojiCodePoint(codePoint: number): boolean {
+  return (
+    codePoint >= 0x1100 &&
+    (codePoint <= 0x115f ||
+      codePoint === 0x2329 ||
+      codePoint === 0x232a ||
+      (codePoint >= 0x2e80 && codePoint <= 0xa4cf && codePoint !== 0x303f) ||
+      (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
+      (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+      (codePoint >= 0xfe10 && codePoint <= 0xfe19) ||
+      (codePoint >= 0xfe30 && codePoint <= 0xfe6f) ||
+      (codePoint >= 0xff00 && codePoint <= 0xff60) ||
+      (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
+      (codePoint >= 0x1f300 && codePoint <= 0x1f9ff) ||
+      (codePoint >= 0x20000 && codePoint <= 0x3fffd))
+  )
+}
+
+export interface ImeCursorParkPosition {
+  readonly col: number
+  readonly row: number
+  readonly displayWidthOffset: number
+}
+
+/**
+ * Compute CJK/wide-glyph-aware physical cursor parking coordinates (`R2-31` / `S1-10`)
+ * so OS IME candidate popups (Japanese/Chinese/Korean) and screen magnifiers align
+ * accurately at the active composition point inside the composer or modal search box.
+ */
+export function computeImeCursorParkPosition(input: {
+  readonly text: string
+  readonly cursorOffset: number
+  readonly originCol: number
+  readonly originRow: number
+  readonly maxWidth: number
+}): ImeCursorParkPosition {
+  const safeMaxWidth = Math.max(1, Math.floor(input.maxWidth))
+  const clampedOffset = Math.max(0, Math.min(input.text.length, Math.floor(input.cursorOffset)))
+  const prefix = input.text.slice(0, clampedOffset)
+  let relRow = 0
+  let relCol = 0
+  let totalWidth = 0
+  for (const ch of prefix) {
+    if (ch === "\n") {
+      relRow += 1
+      relCol = 0
+      continue
+    }
+    const cp = ch.codePointAt(0) ?? 0
+    const w = isWideCjkOrEmojiCodePoint(cp) ? 2 : 1
+    if (relCol + w > safeMaxWidth) {
+      relRow += 1
+      relCol = w
+    } else {
+      relCol += w
+    }
+    totalWidth += w
+  }
+  return {
+    col: Math.max(1, Math.floor(input.originCol) + relCol),
+    row: Math.max(1, Math.floor(input.originRow) + relRow),
+    displayWidthOffset: totalWidth
+  }
+}
+
+export type ModalCustomRenderer = (
+  renderer: CliRenderer,
+  container: BoxRenderable,
+  theme: PsionicThemeTokens
+) => void
+
+/**
  * Unified modal stack coordinator wrapping `createModalStackController()` for
- * `TrustDialog`, `RewindModal`, `PlanApprovalModal`, and `QuestionModal`.
+ * all Wave 1 (`TrustDialog`, `RewindModal`, `PlanApprovalModal`, `QuestionModal`)
+ * and Wave 3 interactive modals & safety guards.
  */
 export interface ChatAppModalCoordinator {
   readonly stack: ModalStackController
   readonly isOpen: () => boolean
   readonly hasBlocking: () => boolean
   readonly pushDescriptor: <TState, TResult>(
-    descriptor: ModalOverlayDescriptor<TState, TResult>
+    descriptor: ModalOverlayDescriptor<TState, TResult>,
+    customRender?: ModalCustomRenderer | undefined
   ) => void
   readonly dispatchKey: (key: ModalKeyInput) => ModalKeyResult
   readonly notifyResize: (cols: number, rows: number) => void
@@ -1435,17 +1750,36 @@ export function createChatAppModalCoordinator(options?: {
   readonly onChange?: (() => void) | undefined
 }): ChatAppModalCoordinator {
   const stack = createModalStackController()
+  const customRenderers = new Map<string, ModalCustomRenderer>()
+
+  const pruneStaleRenderers = (): void => {
+    const activeIds = new Set(stack.list().map((entry) => entry.descriptor.id))
+    for (const id of [...customRenderers.keys()]) {
+      if (!activeIds.has(id)) {
+        customRenderers.delete(id)
+      }
+    }
+  }
 
   return {
     stack,
     isOpen: () => stack.isOpen(),
     hasBlocking: () => stack.hasBlocking(),
-    pushDescriptor<TState, TResult>(descriptor: ModalOverlayDescriptor<TState, TResult>): void {
+    pushDescriptor<TState, TResult>(
+      descriptor: ModalOverlayDescriptor<TState, TResult>,
+      customRender?: ModalCustomRenderer | undefined
+    ): void {
+      if (customRender) {
+        customRenderers.set(descriptor.id, customRender)
+      } else {
+        customRenderers.delete(descriptor.id)
+      }
       stack.push(descriptor)
       options?.onChange?.()
     },
     dispatchKey(key: ModalKeyInput): ModalKeyResult {
       const outcome = stack.dispatchKey(key)
+      pruneStaleRenderers()
       if (outcome.handled) {
         options?.onChange?.()
       }
@@ -1469,30 +1803,847 @@ export function createChatAppModalCoordinator(options?: {
         }
         return false
       }
+      const custom = customRenderers.get(top.descriptor.id)
+      if (custom) {
+        custom(renderer, container, theme)
+        return true
+      }
       const state = top.descriptor.getState()
-      if (top.descriptor.kind === "trust-dialog") {
-        renderTrustDialog(renderer, container, theme, state as TrustDialogState)
-        return true
+      switch (top.descriptor.kind) {
+        case "trust-dialog":
+          renderTrustDialog(renderer, container, theme, state as TrustDialogState)
+          return true
+        case "rewind-modal":
+          renderRewindModal(renderer, container, theme, state as RewindModalState)
+          return true
+        case "plan-approval-modal":
+          renderPlanApprovalModal(renderer, container, theme, state as PlanApprovalModalState)
+          return true
+        case "question-modal":
+          renderQuestionModal(renderer, container, theme, state as QuestionModalState)
+          return true
+        case "context":
+          renderContextModal(renderer, container, theme, state as ContextModalState)
+          return true
+        case "doctor":
+          renderDoctorModal(renderer, container, theme, state as DoctorModalState)
+          return true
+        case "shortcuts":
+          renderShortcutOverlay(renderer, container, theme, state as ShortcutOverlayState)
+          return true
+        case "help":
+          renderHelpModal(renderer, container, theme, state as HelpModalState)
+          return true
+        case "btw":
+          renderBtwModal(renderer, container, theme, state as BtwModalState)
+          return true
+        case "mcp":
+          renderMcpManagerModal(renderer, container, theme, state as McpManagerModalState)
+          return true
+        case "mcp-elicitation":
+          renderElicitationModal(renderer, container, theme, state as ElicitationModalState)
+          return true
+        case "ide":
+          renderIdePickerModal(renderer, container, theme, state as IdePickerModalState)
+          return true
+        case "plugins-modal":
+          renderPluginsModal(renderer, container, theme, state as PluginsModalState)
+          return true
+        case "hooks-modal":
+          renderHooksModal(renderer, container, theme, state as HooksModalState)
+          return true
+        case "agents-modal":
+          renderAgentsModal(renderer, container, theme, state as AgentsModalState)
+          return true
+        case "skills-modal":
+          renderSkillsModal(renderer, container, theme, state as SkillsModalState)
+          return true
+        case "memory-modal":
+          renderMemoryModal(renderer, container, theme, state as MemoryModalState)
+          return true
+        case "sandbox-modal":
+          renderSandboxModal(renderer, container, theme, state as SandboxModalState)
+          return true
+        case "team-modal":
+          renderTeamModal(renderer, container, theme, state as TeamModalState)
+          return true
+        case "export-modal":
+          renderExportModal(renderer, container, theme, state as ExportModalState)
+          return true
+        case "bypass-permissions-dialog":
+          renderBypassPermissionsDialog(renderer, container, theme, state as BypassPermissionsDialogState)
+          return true
+        case "invalid-settings-dialog":
+          renderInvalidSettingsDialog(renderer, container, theme, state as InvalidSettingsDialogState)
+          return true
+        case "mcp-server-multiselect-dialog":
+          renderMCPServerMultiselectDialog(renderer, container, theme, state as MCPServerMultiselectState)
+          return true
+        case "worktree-exit-dialog":
+          renderWorktreeExitDialog(renderer, container, theme, state as WorktreeExitDialogState)
+          return true
+        case "global-search": {
+          for (const child of [...container.getChildren()]) {
+            container.remove(child)
+          }
+          container.add(renderGlobalSearchModal(renderer, state as GlobalSearchModalState, theme))
+          return true
+        }
+        case "history-search": {
+          for (const child of [...container.getChildren()]) {
+            container.remove(child)
+          }
+          container.add(renderHistorySearchModal(renderer, state as HistorySearchModalState, theme))
+          return true
+        }
+        default:
+          return false
       }
-      if (top.descriptor.kind === "rewind-modal") {
-        renderRewindModal(renderer, container, theme, state as RewindModalState)
-        return true
-      }
-      if (top.descriptor.kind === "plan-approval-modal") {
-        renderPlanApprovalModal(renderer, container, theme, state as PlanApprovalModalState)
-        return true
-      }
-      if (top.descriptor.kind === "question-modal") {
-        renderQuestionModal(renderer, container, theme, state as QuestionModalState)
-        return true
-      }
-      return false
     },
     clear(): void {
+      customRenderers.clear()
       stack.clear()
       options?.onChange?.()
     }
   }
+}
+
+export interface Wave3ModalDispatcherDeps {
+  readonly modalCoordinator: ChatAppModalCoordinator
+  readonly getSession: () => ChatSession | undefined
+  readonly getMcpManager: () => McpManager
+  readonly getKeymapDispatcher: () => KeymapDispatcher
+  readonly getCwd: () => string
+  readonly getHomeDir?: (() => string | undefined) | undefined
+  readonly getThemeName: () => ThemePreferenceName
+  readonly getEditorMode: () => EditorMode
+  readonly getScreenMode: () => PreferenceTuiScreenMode
+  readonly getEffort: () => ReasoningEffortProfile
+  readonly getHarness: () => DecoderHarnessProfile
+  readonly getReducedMotion: () => boolean
+  readonly getConnectedIdeId?: (() => string | undefined) | undefined
+  readonly getPromptHistoryRecords?: (() => ReadonlyArray<PromptHistoryRecord>) | undefined
+  readonly getWorkspaceFiles?: (() => ReadonlyArray<string>) | undefined
+  readonly onConnectIde?: ((companion: DiscoveredIdeCompanion) => Promise<void> | void) | undefined
+  readonly onDisconnectIde?: ((companionId: string) => Promise<void> | void) | undefined
+  readonly onVoiceCommand?: ((rawArgs?: string) => void) | undefined
+  readonly onOpenResumePicker?: (() => void) | undefined
+  readonly onOpenThemePicker?: (() => void) | undefined
+  readonly onOpenOutputStylePicker?: (() => void) | undefined
+  readonly onOpenColorPicker?: (() => void) | undefined
+  readonly onOpenRewindModal?: (() => void) | undefined
+  readonly onApplyModelSelection?: ((modelId: string, effort?: ReasoningEffortProfile) => void) | undefined
+  readonly onApplyConfigChanges?: ((changes: Partial<Record<string, unknown>>) => void) | undefined
+  readonly onNotice?: ((text: string) => void) | undefined
+  readonly onInsertPrompt?: ((text: string, submit?: boolean) => void) | undefined
+  readonly onRedraw?: (() => void) | undefined
+}
+
+export interface Wave3ModalDispatcher {
+  readonly openModal: (
+    modalId: string,
+    options?: {
+      readonly args?: string | undefined
+      readonly payload?: unknown | undefined
+    }
+  ) => boolean
+  readonly openSafetyGuard: (
+    guard:
+      | "bypass-permissions"
+      | "invalid-settings"
+      | "mcp-multiselect"
+      | "worktree-exit",
+    payload?: unknown
+  ) => boolean
+}
+
+/**
+ * Pure, testable Wave 3 modal dispatcher mapping every `action.openModal` ID and
+ * blocking safety guard onto `ChatAppModalCoordinator`.
+ */
+export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave3ModalDispatcher {
+  const pushWithRedraw = <TState, TResult>(
+    descriptor: ModalOverlayDescriptor<TState, TResult>,
+    customRender?: ModalCustomRenderer | undefined
+  ): void => {
+    deps.modalCoordinator.pushDescriptor(descriptor, customRender)
+    deps.onRedraw?.()
+  }
+
+  const openSafetyGuard: Wave3ModalDispatcher["openSafetyGuard"] = (guard, payload) => {
+    const session = deps.getSession()
+    if (guard === "bypass-permissions") {
+      const { descriptor } = createBypassPermissionsDialogDescriptor({
+        currentMode: session?.getPermissionMode() ?? "ask",
+        cwd: deps.getCwd(),
+        onResolve: (res) => {
+          if (res.confirmed) {
+            session?.setPermissionMode("bypassPermissions")
+            deps.onNotice?.("Permission mode set to bypassPermissions.")
+          }
+          deps.onRedraw?.()
+        }
+      })
+      pushWithRedraw(descriptor)
+      return true
+    }
+    if (guard === "invalid-settings") {
+      const warnings =
+        (Array.isArray(payload) ? payload : session?.getSettingsWarnings()) ?? []
+      const { descriptor } = createInvalidSettingsDialogDescriptor({
+        warnings: warnings as ReadonlyArray<import("../runtime/settingsCascade.ts").SettingsWarning>,
+        onResolve: () => {
+          deps.onRedraw?.()
+        }
+      })
+      pushWithRedraw(descriptor)
+      return true
+    }
+    if (guard === "mcp-multiselect") {
+      const servers = deps.getMcpManager().listServers().map((s) => ({
+        name: s.spec.name,
+        transport: (s.spec.transport === "http" ? "http" : "stdio") as "stdio" | "http" | "sse",
+        target: s.spec.command ?? s.spec.url ?? s.spec.name,
+        sourcePath: s.spec.sources[0]?.filePath ?? deps.getCwd(),
+        preselected: s.status === "connected"
+      }))
+      const { descriptor } = createMCPServerMultiselectDialogDescriptor({
+        servers,
+        configPath: path.join(deps.getCwd(), ".mcp.json"),
+        onResolve: () => {
+          deps.onRedraw?.()
+        }
+      })
+      pushWithRedraw(descriptor)
+      return true
+    }
+    if (guard === "worktree-exit") {
+      const meta = (typeof payload === "object" && payload !== null
+        ? (payload as {
+            readonly branchName?: string | undefined
+            readonly worktreePath?: string | undefined
+            readonly statusLines?: ReadonlyArray<string> | undefined
+          })
+        : {})
+      const { descriptor } = createWorktreeExitDialogDescriptor({
+        branchLabel: meta.branchName ?? "worktree",
+        worktreePath: meta.worktreePath ?? deps.getCwd(),
+        statusLines: meta.statusLines ?? [],
+        onResolve: () => {
+          deps.onRedraw?.()
+        }
+      })
+      pushWithRedraw(descriptor)
+      return true
+    }
+    return false
+  }
+
+  const openModal: Wave3ModalDispatcher["openModal"] = (rawModalId, modalOpts = {}) => {
+    const id = rawModalId.trim().toLowerCase()
+    const session = deps.getSession()
+    const mcpManager = deps.getMcpManager()
+    const cwd = deps.getCwd()
+    const homeDir = deps.getHomeDir?.()
+
+    switch (id) {
+      case "config": {
+        const ep = session?.getEndpoint()
+        const stats = session?.getStats()
+        const cachedInput = session?.getCachedInputTokens() ?? 0
+        const { controller, descriptor } = createConfigModalDescriptor({
+          values: {
+            theme: deps.getThemeName(),
+            editorMode: deps.getEditorMode(),
+            tuiScreenMode: deps.getScreenMode(),
+            reasoningEffort: deps.getEffort(),
+            decoderHarness: deps.getHarness()
+          },
+          statusInfo: {
+            version: PSIONIC_CODE_VERSION,
+            sessionId: session?.getSessionId() ?? "session",
+            model: ep?.model ?? "local/pq4a",
+            provider: ep?.provider ?? "psionic-pq4a",
+            endpoint: ep?.baseUrl ?? "http://127.0.0.1:8093/v1",
+            cwd,
+            permissionMode: session?.getPermissionMode() ?? "ask",
+            mcpConnectedCount: mcpManager.listServers().filter((s) => s.status === "connected").length,
+            mcpTotalCount: mcpManager.listServers().length
+          },
+          usageInfo: {
+            turns: stats?.turns ?? 0,
+            toolCalls: 0,
+            inputTokens: stats?.totalInputTokens ?? 0,
+            outputTokens: stats?.totalOutputTokens ?? 0,
+            cachedInputTokens: cachedInput,
+            sessionDurationMs: session?.getSessionDurationMs() ?? 0,
+            models: ep
+              ? [
+                  {
+                    model: ep.model,
+                    provider: ep.provider,
+                    inputTokens: stats?.totalInputTokens ?? 0,
+                    outputTokens: stats?.totalOutputTokens ?? 0,
+                    cachedInputTokens: cachedInput,
+                    turns: stats?.turns ?? 0
+                  }
+                ]
+              : []
+          },
+          onResolve: (result) => {
+            if (result.applied && Object.keys(result.changes).length > 0) {
+              deps.onApplyConfigChanges?.(result.changes)
+            }
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor, (r, c, th) =>
+          renderConfigModal(r, c, th, {
+            controller,
+            viewportWidth: Math.max(40, r.width - 6),
+            viewportHeight: Math.max(10, r.height - 8)
+          })
+        )
+        return true
+      }
+
+      case "model": {
+        const models = session?.getCatalog() ?? []
+        const ep = session?.getEndpoint()
+        const { controller, descriptor } = createModelPickerModalDescriptor({
+          models,
+          activeModel: ep ? { id: ep.model, baseUrl: ep.baseUrl } : undefined,
+          reasoningEffort: deps.getEffort(),
+          onResolve: (result) => {
+            if (!result.cancelled && result.selectedModel) {
+              deps.onApplyModelSelection?.(result.selectedModel.id, result.reasoningEffort)
+            }
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor, (r, c, th) =>
+          renderInteractivePicker(r, c, th, {
+            state: controller.getState(),
+            viewportWidth: Math.max(40, r.width - 6),
+            viewportHeight: Math.max(10, r.height - 8),
+            onSelectItem: (item) => {
+              const opt = item.payload as { readonly id?: string } | undefined
+              if (opt?.id) {
+                deps.onApplyModelSelection?.(opt.id)
+              }
+            }
+          })
+        )
+        return true
+      }
+
+      case "permissions": {
+        const { controller, descriptor } = createPermissionsModalDescriptor({
+          cwd,
+          homeDir,
+          currentMode: session?.getPermissionMode() ?? "ask",
+          rules: session?.getPermissionRules() ?? [],
+          additionalDirectories: session?.getAdditionalDirs() ?? [],
+          onMutation: (mutation) => {
+            if (mutation.kind === "set-mode" && mutation.mode) {
+              session?.setPermissionMode(mutation.mode)
+            }
+          },
+          onResolve: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor, (r, c, th) =>
+          renderPermissionsModal(r, c, th, {
+            controller,
+            viewportWidth: Math.max(40, r.width - 6),
+            viewportHeight: Math.max(10, r.height - 8)
+          })
+        )
+        return true
+      }
+
+      case "tasks": {
+        const runtime = session?.getTaskRuntime()
+        const entries = (runtime?.listTasks() ?? []).map((task) => taskStateToModalEntry(task))
+        const { controller, descriptor } = createTasksModalDescriptor({
+          entries,
+          onKillTask: (entry) => {
+            runtime?.stopTask(entry.id)
+          },
+          onRefreshEntries: () =>
+            (runtime?.listTasks() ?? []).map((task) => taskStateToModalEntry(task)),
+          onResolve: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor, (r, c, th) =>
+          renderTasksModal(r, c, th, {
+            controller,
+            viewportWidth: Math.max(40, r.width - 6),
+            viewportHeight: Math.max(10, r.height - 8)
+          })
+        )
+        return true
+      }
+
+      case "diff": {
+        let diffText = ""
+        try {
+          const args = modalOpts.args?.includes("staged") ? ["diff", "--cached"] : ["diff"]
+          diffText = execFileSync("git", args, {
+            cwd,
+            encoding: "utf8",
+            timeout: 3_000,
+            stdio: ["ignore", "pipe", "pipe"]
+          })
+        } catch {
+          diffText = ""
+        }
+        const files = parseGitDiffIntoFileEntries(diffText)
+        const { controller, descriptor } = createDiffModalDescriptor({
+          sources: [
+            {
+              id: "uncommitted",
+              label: modalOpts.args?.includes("staged") ? "Staged" : "Uncommitted",
+              kind: modalOpts.args?.includes("staged") ? "staged" : "uncommitted",
+              files
+            }
+          ],
+          onResolve: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor, (r, c, th) =>
+          renderDiffModal(r, c, th, {
+            controller,
+            viewportWidth: Math.max(40, r.width - 6),
+            viewportHeight: Math.max(10, r.height - 8)
+          })
+        )
+        return true
+      }
+
+      case "copy": {
+        const history = session?.getExportHistory() ?? []
+        const entries = extractCopyableEntries(history)
+        const { controller, descriptor } = createCopyPickerModalDescriptor({
+          entries,
+          onResolve: (result) => {
+            if (result.copied && result.entry) {
+              deps.onNotice?.(`Copied ${result.entry.content.length} chars to clipboard.`)
+            }
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor, (r, c, th) =>
+          renderCopyPickerModal(r, c, th, {
+            controller,
+            viewportWidth: Math.max(40, r.width - 6),
+            viewportHeight: Math.max(10, r.height - 8)
+          })
+        )
+        return true
+      }
+
+      case "resume": {
+        if (deps.onOpenResumePicker) {
+          deps.onOpenResumePicker()
+          return true
+        }
+        return false
+      }
+
+      case "context": {
+        const report = session?.getContextBreakdown()
+        const { descriptor } = createContextModalDescriptor({
+          report,
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "doctor": {
+        const cached = session?.getLastDoctorReport() ?? {
+          ok: true,
+          version: PSIONIC_CODE_VERSION,
+          cwd,
+          generatedAt: new Date().toISOString(),
+          durationMs: 0,
+          counts: { pass: 0, warn: 0, fail: 0, total: 0 },
+          checks: []
+        }
+        const { descriptor } = createDoctorModalDescriptor({
+          initialReport: cached,
+          runChecks: async () => {
+            if (session) {
+              const res = await session.runDoctorDiagnostics()
+              return res.report
+            }
+            const { runDoctorChecks } = await import("../modes/doctorCli.ts")
+            return runDoctorChecks({ cwd })
+          },
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "shortcuts": {
+        const { descriptor } = createShortcutOverlayDescriptor({
+          dispatcher: deps.getKeymapDispatcher(),
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "help": {
+        const { descriptor } = createHelpModalDescriptor({
+          dispatcher: deps.getKeymapDispatcher(),
+          commands: session ? session.getCommandRegistry().listDescriptors() : [],
+          skills: session?.getSkills() ?? [],
+          onClose: (res) => {
+            if (res.action === "run-command" && res.commandName) {
+              deps.onInsertPrompt?.(`/${res.commandName.replace(/^\//, "")}`, false)
+            }
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "btw": {
+        const runner = session
+          ? createBtwStreamRunner((q, opts) =>
+              session.runEphemeralSideQuery(q, { signal: opts?.signal })
+            )
+          : async () => "No active session connected for /btw side query."
+        const { descriptor } = createBtwModalDescriptor({
+          initialQuestion: modalOpts.args?.trim() || undefined,
+          runQuery: runner,
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "mcp": {
+        const { descriptor } = createMcpManagerModalDescriptor({
+          manager: mcpManager,
+          cwd,
+          homeDir,
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "plugin":
+      case "plugins": {
+        const loaded = session?.getPluginLoadResult?.()
+        const emptyDisabled = new Set<string>()
+        const installed = (loaded?.plugins ?? []).map((b) =>
+          loadedBundleToInstalledItem(b, emptyDisabled)
+        )
+        const { descriptor } = createPluginsModalDescriptor({
+          installed,
+          errors: loaded?.rejected ?? [],
+          onReloadPlugins: () => {
+            session?.reloadPlugins()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "hooks": {
+        const { descriptor } = createHooksModalDescriptor({
+          hooks: session?.getHookRunner?.().getSnapshot() ?? [],
+          cwd,
+          sessionId: session?.getSessionId(),
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "agents": {
+        const { descriptor } = createAgentsModalDescriptor({
+          customProfiles: session?.getCustomAgentProfiles?.() ?? [],
+          cwd,
+          homeDir,
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "skills": {
+        const items = (session?.getSkills() ?? []).map((entry) => discoveredSkillToModalItem(entry))
+        const { descriptor } = createSkillsModalDescriptor({
+          skills: items,
+          onInvoke: (skill, args) => {
+            const suffix = args.trim().length > 0 ? ` ${args.trim()}` : " "
+            deps.onInsertPrompt?.(`/${skill.name}${suffix}`, false)
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "memory": {
+        const { descriptor } = createMemoryModalDescriptor({
+          cwd,
+          homeDir,
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "sandbox": {
+        const { descriptor } = createSandboxModalDescriptor({
+          hostShellSandboxEnabled: session?.isHostShellSandboxEnabled() ?? false,
+          cwd,
+          onToggleSandbox: (enabled) => {
+            session?.setHostShellSandboxEnabled(enabled)
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "team": {
+        const teamMgr = session?.getTeamManager?.()
+        const dagTasks = session?.getTaskDagStore().list() ?? []
+        const { descriptor } = createTeamModalDescriptor({
+          teamName: teamMgr?.teamId ?? session?.getSessionId() ?? "default",
+          tasks: dagTasks.map((t) => ({
+            id: t.id,
+            title: t.subject,
+            status:
+              t.status === "completed"
+                ? "completed"
+                : t.status === "in_progress"
+                  ? "in_progress"
+                  : "pending",
+            owner: t.owner
+          })),
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "export": {
+        const ep = session?.getEndpoint()
+        const { descriptor } = createExportModalDescriptor({
+          sessionId: session?.getSessionId() ?? "session",
+          cwd,
+          model: ep?.model ?? "local/pq4a",
+          provider: ep?.provider,
+          history: session?.getExportHistory() ?? [],
+          onExport: (res) => {
+            if (res.destination === "clipboard" && res.content) {
+              copyToClipboardUnified(res.content)
+              deps.onNotice?.("Copied exported session to clipboard.")
+            }
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "voice": {
+        deps.onVoiceCommand?.(modalOpts.args)
+        return true
+      }
+
+      case "ide": {
+        const discovery = discoverIdeCompanions({ cwd, homeDir })
+        const { descriptor } = createIdePickerModalDescriptor({
+          initialDiscovery: discovery,
+          discoveryOptions: { cwd, homeDir },
+          connectedIdeId: deps.getConnectedIdeId?.(),
+          onConnect: deps.onConnectIde,
+          onDisconnect: deps.onDisconnectIde,
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "stats": {
+        const controller = new StatsModalController({
+          aggregateOptions: { homeDir },
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        const descriptor = controller.toOverlayDescriptor()
+        pushWithRedraw(descriptor, (r, c, th) => {
+          for (const child of [...c.getChildren()]) {
+            c.remove(child)
+          }
+          const mounted = mountStatsModal(r, controller, th)
+          c.add(mounted.root)
+        })
+        return true
+      }
+
+      case "terminal-setup": {
+        const controller = new TerminalSetupModalController({
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        const descriptor = controller.toOverlayDescriptor()
+        pushWithRedraw(descriptor, (r, c, th) => {
+          for (const child of [...c.getChildren()]) {
+            c.remove(child)
+          }
+          const mounted = mountTerminalSetupModal(r, controller, th)
+          c.add(mounted.root)
+        })
+        return true
+      }
+
+      case "search": {
+        const controller = createGlobalSearchModal({
+          commands: session
+            ? session.getCommandRegistry().listDescriptors().map((desc) => ({
+                name: desc.name,
+                description: desc.description,
+                argsHint: desc.argumentHint
+              }))
+            : [],
+          files: deps.getWorkspaceFiles?.() ?? [],
+          skills: session?.getSkills() ?? [],
+          initialQuery: modalOpts.args ?? "",
+          onSelect: (item) => {
+            if (item.category === "commands") {
+              deps.onInsertPrompt?.(`/${item.title.replace(/^\//, "")}`, false)
+            } else if (item.category === "files") {
+              deps.onInsertPrompt?.(`@${item.title} `, false)
+            } else if (item.category === "skills") {
+              deps.onInsertPrompt?.(`/${item.title} `, false)
+            }
+          },
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(controller.toOverlayDescriptor())
+        return true
+      }
+
+      case "history-search": {
+        const records = deps.getPromptHistoryRecords?.() ?? []
+        const controller = createHistorySearchModal({
+          records,
+          initialQuery: modalOpts.args ?? "",
+          onAccept: (res) => {
+            deps.onInsertPrompt?.(res.text, res.acceptMode === "submit")
+          },
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(controller.toOverlayDescriptor())
+        return true
+      }
+
+      case "theme": {
+        deps.onOpenThemePicker?.()
+        return Boolean(deps.onOpenThemePicker)
+      }
+
+      case "output-style": {
+        deps.onOpenOutputStylePicker?.()
+        return Boolean(deps.onOpenOutputStylePicker)
+      }
+
+      case "color": {
+        deps.onOpenColorPicker?.()
+        return Boolean(deps.onOpenColorPicker)
+      }
+
+      case "rewind": {
+        deps.onOpenRewindModal?.()
+        return Boolean(deps.onOpenRewindModal)
+      }
+
+      case "bypass-permissions":
+      case "invalid-settings":
+      case "mcp-multiselect":
+      case "worktree-exit":
+        return openSafetyGuard(id, modalOpts.payload)
+
+      default:
+        return false
+    }
+  }
+
+  return { openModal, openSafetyGuard }
 }
 
 async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
@@ -1569,9 +2720,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const doubleEscDetector = new DoubleEscDetector()
   const toastQueue = new ToastQueueController()
   const stalledRetryTracker = new StalledRetryTracker()
+  const effectiveReducedMotion = resolveEffectiveReducedMotion(
+    options.prefersReducedMotion,
+    process.env
+  )
   const blinkController = new BlinkingIndicatorController({
-    prefersReducedMotion: options.prefersReducedMotion
+    prefersReducedMotion: effectiveReducedMotion
   })
+  const voiceHud = new VoiceWaveformHudController({
+    prefersReducedMotion: effectiveReducedMotion
+  })
+  const localSttClient = new LocalMetalSttClient()
+  let activeIdeClient: IdeBridgeClient | undefined
+  let activeIdeCompanionId: string | undefined
+  let statusLineController: StatusLineController | undefined
+  let voiceController: PushToTalkController | undefined
+  let ghostController: GhostSuggestionController | undefined
   let verboseTranscript = false
   let activeComposerMode: ComposerMode = "prompt"
   let cachedGitBranch: string | undefined
@@ -1602,9 +2766,23 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   })
   const workspaceFileIndex = new WorkspaceFileIndex(process.cwd())
   void workspaceFileIndex.warmAsync()
+  const resolvedMcpOpts =
+    (options.mcpConfigs && options.mcpConfigs.length > 0) || options.strictMcpConfig
+      ? resolveMcpManagerConfigOptions({
+          cwd: process.cwd(),
+          mcpConfigs: options.mcpConfigs,
+          strictMcpConfig: options.strictMcpConfig
+        })
+      : undefined
   const mcpManager = new McpManager({
     cwd: process.cwd(),
-    trustedWorkspace: trustGate.trusted
+    trustedWorkspace: trustGate.trusted,
+    ...(resolvedMcpOpts
+      ? {
+          ephemeralServers: resolvedMcpOpts.ephemeralServers,
+          strictMcpConfig: resolvedMcpOpts.strictMcpConfig
+        }
+      : {})
   })
   let showThinking = true
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
@@ -2163,6 +3341,42 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let welcomeSubtitleText: TextRenderable | undefined
 
   const buildWelcomeHeaderNode = (): BoxRenderable => {
+    const cols = typeof renderer.width === "number" && renderer.width > 0 ? renderer.width : 100
+    const ep = session?.getEndpoint()
+    if (!options.bare && cols >= 60) {
+      const recent = listSavedSessions({ cwd: process.cwd(), limit: 3 })
+      const notices = buildStartupStatusNotices({
+        cwd: process.cwd(),
+        homeDir: os.homedir(),
+        invalidSettingsCount: session?.getSettingsWarnings().length ?? 0,
+        untrustedWorkspaceWarning: trustGate.trusted ? undefined : trustGate.warning,
+        failedMcpServers: mcpManager.listServers().filter((s) => s.status === "error").length,
+        hostShellSandboxEnabled: session?.isHostShellSandboxEnabled() ?? false
+      })
+      const cardBox = new BoxRenderable(renderer, {
+        width: "100%",
+        flexDirection: "column"
+      })
+      renderWelcomeCard(
+        renderer,
+        cardBox,
+        theme,
+        {
+          version: PSIONIC_CODE_VERSION,
+          modelName: ep ? formatModelDisplayName(ep) : "Connecting…",
+          endpointUrl: ep ? formatEndpointBackend(ep) : "local Psionic",
+          reasoningEffort: activeEffort,
+          cwd: process.cwd(),
+          homeDir: os.homedir(),
+          gitBranch: cachedGitBranch,
+          recentSessions: recent,
+          statusNotices: notices
+        },
+        cols
+      )
+      welcomeSubtitleText = undefined
+      return cardBox
+    }
     const welcomeRow = new BoxRenderable(renderer, {
       id: `psionic-welcome-${turnCounter}`,
       width: "100%",
@@ -2307,12 +3521,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const applyVimCursorStyle = (): void => {
     try {
       const style = editorMode === "vim" ? getVimCursorStyle(vimState.mode) : "line"
-      renderer.setCursorStyle({ style, blinking: true })
+      renderer.setCursorStyle({ style, blinking: !effectiveReducedMotion })
     } catch {
       // ignore if renderer doesn't support DECSCUSR
     }
   }
   applyVimCursorStyle()
+
+  const parkImeCursor = (): void => {
+    try {
+      const cols = typeof renderer.width === "number" && renderer.width > 4 ? renderer.width : 80
+      const rows = typeof renderer.height === "number" && renderer.height > 4 ? renderer.height : 24
+      const pos = computeImeCursorParkPosition({
+        text: input.plainText,
+        cursorOffset: input.cursorOffset,
+        originCol: 4,
+        originRow: Math.max(1, rows - 3),
+        maxWidth: Math.max(10, cols - 6)
+      })
+      const cursorCapable = renderer as CliRenderer & {
+        setCursorPosition?: ((col: number, row: number) => void) | undefined
+      }
+      cursorCapable.setCursorPosition?.(pos.col, pos.row)
+    } catch {
+      // Best-effort CJK IME physical cursor parking
+    }
+  }
 
   inputBox.add(promptGlyph)
   inputBox.add(input)
@@ -2364,6 +3598,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   footerBar.add(footerLeftText)
   footerBar.add(footerRightText)
 
+  const statusLineBox = new BoxRenderable(renderer, {
+    id: "psionic-status-line",
+    width: "100%",
+    flexDirection: "row",
+    paddingLeft: 2,
+    paddingRight: 2
+  })
+
   const agentPanelBox = new BoxRenderable(renderer, {
     id: "psionic-agent-panel",
     width: "100%",
@@ -2405,6 +3647,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   bottomDock.add(autocompleteBox)
   bottomDock.add(inputBox)
   bottomDock.add(footerBar)
+  bottomDock.add(statusLineBox)
   bottomDock.add(agentPanelBox)
 
   shell.add(viewportBox)
@@ -2671,10 +3914,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       spinnerFrameIndex = 0
     }
     if (!spinnerTimer) {
+      const tickMs = effectiveReducedMotion ? 1_000 : SPINNER_INTERVAL_MS
       spinnerTimer = setInterval(() => {
-        spinnerFrameIndex += 1
+        if (!effectiveReducedMotion) {
+          spinnerFrameIndex += 1
+        }
         renderSpinnerFrame()
-      }, SPINNER_INTERVAL_MS)
+      }, tickMs)
     }
     renderSpinnerFrame()
   }
@@ -3710,6 +4956,268 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     modalCoordinator.pushDescriptor(descriptor)
   }
 
+  const connectIdeCompanion = async (companion: DiscoveredIdeCompanion): Promise<void> => {
+    try {
+      if (activeIdeClient) {
+        activeIdeClient.disconnect()
+        session?.detachIdeBridge()
+        activeIdeClient = undefined
+        activeIdeCompanionId = undefined
+      }
+      const client = new IdeBridgeClient({ target: companion })
+      await client.connect()
+      activeIdeClient = client
+      activeIdeCompanionId = companion.id
+      session?.attachIdeBridge(client)
+      pushToast({
+        key: "ide-connected",
+        tier: "success",
+        message: `Connected to ${companion.displayName} (${companion.host}:${companion.port}).`
+      })
+      updateChrome()
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      pushToast({
+        key: "ide-connect-err",
+        tier: "warning",
+        message: `Could not connect to ${companion.displayName}: ${msg}`
+      })
+    }
+  }
+
+  const disconnectIdeCompanion = async (): Promise<void> => {
+    if (!activeIdeClient) return
+    activeIdeClient.disconnect()
+    session?.detachIdeBridge()
+    activeIdeClient = undefined
+    activeIdeCompanionId = undefined
+    pushToast({
+      key: "ide-disconnected",
+      tier: "info",
+      message: "Disconnected from IDE companion."
+    })
+    updateChrome()
+  }
+
+  mcpManager.setElicitationHandler(
+    createMcpElicitationHandler({
+      pushModal: (descriptor) => {
+        modalCoordinator.pushDescriptor(descriptor)
+        syncActiveViewport()
+        renderer.requestRender()
+      },
+      onChange: () => {
+        if (!closing && modalCoordinator.isOpen()) {
+          modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+          renderer.requestRender()
+        }
+      }
+    })
+  )
+
+  voiceController = new PushToTalkController({
+    enabled: false,
+    sttClient: localSttClient,
+    hudController: voiceHud,
+    prefersReducedMotion: effectiveReducedMotion,
+    onStateChange: (snapshot) => {
+      if (closing) return
+      if (snapshot.hud.visible) {
+        stopSpinner(snapshot.hud.text, theme.text.accent)
+      } else if (snapshot.state === "idle") {
+        stopSpinner()
+      }
+      renderer.requestRender()
+    },
+    onTranscript: (ev) => {
+      if (closing || !ev.text.trim()) return
+      const offset = input.cursorOffset
+      const next = applyVoiceDraftUpdate(
+        {
+          baseBefore: input.plainText.slice(0, offset),
+          baseAfter: input.plainText.slice(offset),
+          active: true
+        },
+        ev.text
+      )
+      setComposerText(next.text, next.cursorOffset)
+      parkImeCursor()
+      renderer.requestRender()
+    },
+    onError: (msg) => {
+      pushToast({ key: "voice-err", tier: "warning", message: msg })
+    }
+  })
+
+  ghostController = new GhostSuggestionController({
+    commands: () =>
+      session
+        ? session.getCommandRegistry().listDescriptors().map((desc) => ({
+            name: desc.name,
+            description: desc.description,
+            argsHint: desc.argumentHint
+          }))
+        : [],
+    getHistoryRecords: () =>
+      promptHistory.getAll().map((display) => ({
+        display,
+        timestamp: Date.now()
+      })),
+    theme,
+    onChange: (ghostState) => {
+      if (closing) return
+      if (ghostState.active?.suffix && input.plainText.length === 0) {
+        input.placeholder = ghostState.active.fullText
+      } else if (input.plainText.length === 0) {
+        input.placeholder = 'Try "explain this codebase" or /help'
+      }
+      renderer.requestRender()
+    }
+  })
+
+  const openOutputStylePicker = (): void => {
+    const styles = session?.getOutputStyles() ?? []
+    const active = session?.getActiveOutputStyle() ?? "default"
+    if (styles.length === 0) {
+      appendNotice("No output styles available.", theme.text.muted)
+      return
+    }
+    const nextIdx =
+      (styles.findIndex((s) => s.name.toLowerCase() === active.toLowerCase()) + 1) % styles.length
+    const chosen = styles[nextIdx]
+    if (chosen && session) {
+      const res = session.setOutputStyle(chosen.name)
+      appendNotice(res.message, theme.feedback.info)
+      updateChrome()
+    }
+  }
+
+  const openColorPicker = (): void => {
+    if (!session) return
+    const current = session.getSessionColor()
+    const idx = ALLOWED_SESSION_COLORS.indexOf(current)
+    const nextColor = ALLOWED_SESSION_COLORS[(idx + 1) % ALLOWED_SESSION_COLORS.length]!
+    session.setSessionColor(nextColor)
+    appendNotice(`Session accent color switched to '${nextColor}'.`, theme.text.accent)
+    updateChrome()
+  }
+
+  const handleVoiceSlash = (rawArgs?: string): void => {
+    const parsed = parseVoiceSlashArgs(rawArgs)
+    if (!voiceController) return
+    if (parsed.action === "enable") {
+      voiceController.setEnabled(true)
+      pushToast({
+        key: "voice-on",
+        tier: "success",
+        message: "Voice push-to-talk armed (hold Space in empty composer)."
+      })
+    } else if (parsed.action === "disable") {
+      voiceController.setEnabled(false)
+      pushToast({ key: "voice-off", tier: "info", message: "Voice push-to-talk disabled." })
+    } else if (parsed.action === "toggle") {
+      const next = !voiceController.isEnabled()
+      voiceController.setEnabled(next)
+      pushToast({
+        key: "voice-toggle",
+        tier: next ? "success" : "info",
+        message: next
+          ? "Voice push-to-talk armed (hold Space in empty composer)."
+          : "Voice push-to-talk disabled."
+      })
+    } else if (parsed.action === "set-language") {
+      voiceController.setLanguage(parsed.language.code)
+      pushToast({
+        key: "voice-lang",
+        tier: "info",
+        message: `Voice language: ${parsed.language.name} (${parsed.language.code}).`
+      })
+    }
+  }
+
+  const wave3Modals = createWave3ModalDispatcher({
+    modalCoordinator,
+    getSession: () => session,
+    getMcpManager: () => mcpManager,
+    getKeymapDispatcher: () => keymapDispatcher,
+    getCwd: () => process.cwd(),
+    getHomeDir: () => os.homedir(),
+    getThemeName: () => activeThemePreference,
+    getEditorMode: () => editorMode,
+    getScreenMode: () =>
+      screenModePref === "inline" ? "classic" : "fullscreen",
+    getEffort: () => activeEffort,
+    getHarness: () => activeHarness,
+    getReducedMotion: () => effectiveReducedMotion,
+    getConnectedIdeId: () => activeIdeCompanionId,
+    getPromptHistoryRecords: () =>
+      promptHistory.getAll().map((display) => ({ display, timestamp: Date.now() })),
+    getWorkspaceFiles: () => workspaceFileIndex.getFiles().slice(0, 500),
+    onConnectIde: (companion) => connectIdeCompanion(companion),
+    onDisconnectIde: () => disconnectIdeCompanion(),
+    onVoiceCommand: (rawArgs) => handleVoiceSlash(rawArgs),
+    onOpenResumePicker: () => openResumePicker(),
+    onOpenThemePicker: () => openThemePicker(),
+    onOpenOutputStylePicker: () => openOutputStylePicker(),
+    onOpenColorPicker: () => openColorPicker(),
+    onOpenRewindModal: () => openRewindModal(),
+    onApplyModelSelection: (modelId, effort) => {
+      if (effort) {
+        activeEffort = effort
+        session?.setReasoningEffort(effort)
+        saveStoredPreferences({ reasoningEffort: effort })
+      }
+      void runPrompt(`/model ${modelId}`)
+    },
+    onApplyConfigChanges: (changes) => {
+      if (typeof changes["theme"] === "string") {
+        applyThemeTokensLive(changes["theme"] as ThemePreferenceName)
+        saveStoredPreferences({ theme: changes["theme"] as ThemePreferenceName })
+      }
+      if (typeof changes["editorMode"] === "string") {
+        editorMode = changes["editorMode"] as EditorMode
+        saveStoredPreferences({ editorMode })
+        applyVimCursorStyle()
+      }
+      if (typeof changes["reasoningEffort"] === "string") {
+        activeEffort = changes["reasoningEffort"] as ReasoningEffortProfile
+        session?.setReasoningEffort(activeEffort)
+        saveStoredPreferences({ reasoningEffort: activeEffort })
+      }
+      if (typeof changes["decoderHarness"] === "string") {
+        activeHarness = changes["decoderHarness"] as DecoderHarnessProfile
+        session?.setDecoderHarness(activeHarness)
+        saveStoredPreferences({ decoderHarness: activeHarness })
+      }
+      if (typeof changes["outputStyle"] === "string") {
+        session?.setOutputStyle(changes["outputStyle"])
+      }
+      updateChrome()
+    },
+    onNotice: (text) => {
+      appendNotice(text, theme.feedback.info)
+    },
+    onInsertPrompt: (text, submit) => {
+      setComposerText(text)
+      if (submit) {
+        void runPrompt(text)
+      } else {
+        input.focus()
+        renderer.requestRender()
+      }
+    },
+    onRedraw: () => {
+      if (closing) return
+      syncActiveViewport()
+      if (modalCoordinator.isOpen()) {
+        modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+      } else {
+        input.focus()
+      }
+      renderer.requestRender()
+    }
+  })
+
   const openPlanApprovalModal = (
     request: PlanApprovalRequest
   ): Promise<PlanApprovalDecision> =>
@@ -3968,6 +5476,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     unsubscribeSubagents?.()
     unsubscribeSubagents = undefined
     keymapDispatcher.dispose()
+    statusLineController?.dispose()
+    statusLineController = undefined
+    voiceController?.dispose()
+    voiceController = undefined
+    if (activeIdeClient) {
+      activeIdeClient.disconnect()
+      activeIdeClient = undefined
+      activeIdeCompanionId = undefined
+    }
     mcpManager.disconnectAll()
     session?.disposeLsp()
     if (session) {
@@ -4262,12 +5779,67 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             coordinatorMode: options.coordinatorMode === true,
             maxGoalContinuations: options.maxContinuations,
             ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
+            ...(options.fallbackModel ? { fallbackModel: options.fallbackModel } : {}),
+            ...(options.appendSystemPrompt ? { appendSystemPrompt: options.appendSystemPrompt } : {}),
+            ...(options.tools ? { toolsFilter: options.tools } : {}),
+            ...(options.additionalDirectories ? { additionalDirs: options.additionalDirectories } : {}),
+            ...(options.agent ? { activeAgent: options.agent } : {}),
+            ...(options.agents ? { inlineAgents: options.agents } : {}),
+            ...(options.pluginDirs ? { pluginDirs: options.pluginDirs } : {}),
+            ...(options.apiTimeoutMs !== undefined ? { apiTimeoutMs: options.apiTimeoutMs } : {}),
+            ...(options.bare !== undefined ? { bare: options.bare } : {}),
+            ...(options.sessionName ? { sessionName: options.sessionName } : {}),
+            prefersReducedMotion: effectiveReducedMotion,
+            mcpManager,
             trustedWorkspace: trustGate.trusted,
             registerInTeamDirectory: true,
             watchSettings: true
           }
         )
         bindWave2BSessionHandlers(session)
+        const parsedStatusLine = parseStatusLineConfig(
+          session.getSettingsCascade().settings.statusLine
+        )
+        if (parsedStatusLine && trustGate.trusted) {
+          statusLineController?.dispose()
+          statusLineController = new StatusLineController({
+            config: parsedStatusLine,
+            cwd: process.cwd(),
+            trustedWorkspace: trustGate.trusted,
+            onUpdate: (slState) => {
+              if (closing) return
+              renderStatusLineSlot(renderer, statusLineBox, theme, slState)
+              renderer.requestRender()
+            }
+          })
+          const epNow = session.getEndpoint()
+          const statsNow = session.getStats()
+          statusLineController.updateSnapshot(
+            buildStatusLineSnapshot({
+              sessionId: session.getSessionId(),
+              sessionName: session.getSessionName(),
+              modelId: epNow.model,
+              provider: epNow.provider,
+              cwd: process.cwd(),
+              permissionMode: session.getPermissionMode(),
+              usedTokens: session.getEstimatedContextTokens(),
+              totalTokens: session.getEffectiveContextWindowTokens(),
+              totalInputTokens: statsNow.totalInputTokens,
+              totalOutputTokens: statsNow.totalOutputTokens,
+              cacheReadTokens: session.getCachedInputTokens(),
+              gitBranch: cachedGitBranch
+            })
+          )
+        }
+        const malformedWarnings = session
+          .getSettingsWarnings()
+          .filter((w) => w.code === "malformed_json")
+        if (malformedWarnings.length > 0 && !options.bare) {
+          wave3Modals.openSafetyGuard("invalid-settings", malformedWarnings)
+        }
+        if (options.ide && options.preferredIdeCompanion) {
+          void connectIdeCompanion(options.preferredIdeCompanion)
+        }
         session.prewarmPrefix()
         mcpManager.setTaskRuntime(session.getTaskRuntime())
         if (
@@ -4814,7 +6386,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     action: Extract<SlashActionResult, { readonly kind: "config" }>
   ): void => {
     if (action.action === "open") {
-      openConfigPicker()
+      wave3Modals.openModal("config")
       return
     }
     const key = (action.key ?? "").trim().toLowerCase()
@@ -5080,8 +6652,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "output") {
+      if (
+        action.openModal &&
+        wave3Modals.openModal(action.openModal, {
+          args: action.modalArgs,
+          payload: action.modalPayload
+        })
+      ) {
+        return
+      }
       if (action.openPicker === "model") {
-        openModelPicker()
+        wave3Modals.openModal("model")
         return
       }
       if (action.openPicker === "theme") {
@@ -5089,11 +6670,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return
       }
       if (action.openPicker === "config") {
-        openConfigPicker()
+        wave3Modals.openModal("config")
         return
       }
       if (action.openPicker === "mcp") {
-        openMcpPicker()
+        wave3Modals.openModal("mcp")
         return
       }
       if (action.openPicker === "find") {
@@ -5105,6 +6686,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "diff") {
+      if (!action.staged && wave3Modals.openModal("diff")) {
+        return
+      }
       await executeDiffAction(action)
       return
     }
@@ -5134,7 +6718,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (action.kind === "mcp" && action.action === "status") {
       if (action.interactive) {
-        openMcpPicker()
+        wave3Modals.openModal("mcp")
       } else {
         appendNotice(mcpManager.formatStatus(), theme.text.secondary)
       }
@@ -5314,8 +6898,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "output") {
+      if (
+        action.openModal &&
+        wave3Modals.openModal(action.openModal, {
+          args: action.modalArgs,
+          payload: action.modalPayload
+        })
+      ) {
+        return
+      }
       if (action.openPicker === "model") {
-        openModelPicker()
+        wave3Modals.openModal("model")
         return
       }
       if (action.openPicker === "theme") {
@@ -5323,11 +6916,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return
       }
       if (action.openPicker === "config") {
-        openConfigPicker()
+        wave3Modals.openModal("config")
         return
       }
       if (action.openPicker === "mcp") {
-        openMcpPicker()
+        wave3Modals.openModal("mcp")
         return
       }
       if (action.openPicker === "find") {
@@ -5563,7 +7156,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (action.kind === "mcp") {
       if (action.action === "status" && action.interactive) {
-        openMcpPicker()
+        wave3Modals.openModal("mcp")
         return
       }
       if (action.action === "refresh") {
@@ -6546,7 +8139,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     approvalQueue.recordComposerKeystroke()
     pendingHistoryText = undefined
     promptHistory.resetCursor()
+    ghostController?.updateInput(input.plainText, input.cursorOffset)
     refreshAutocomplete()
+    parkImeCursor()
     renderer.requestRender()
   }
 
@@ -6913,6 +8508,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "composer.reverseHistorySearch") {
+      if (wave3Modals.openModal("history-search", { args: input.plainText })) {
+        return true
+      }
       if (reverseSearch.isActive()) {
         reverseSearch.nextMatch()
       } else {
@@ -7316,6 +8914,61 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (handled.handled) {
         key.preventDefault()
         return
+      }
+    }
+
+    // 2.6. Wave 3 global shortcuts: `?` quick shortcuts on empty input, `Ctrl+P` global search,
+    // hold-Spacebar `/voice` push-to-talk, and GhostSuggestion Tab/Right accept.
+    if (!resumePickerState && !activePickerState && !modalCoordinator.isOpen()) {
+      if (key.ctrl && !key.meta && key.name === "p") {
+        key.preventDefault()
+        wave3Modals.openModal("search", { args: input.plainText })
+        return
+      }
+      if (
+        !key.ctrl &&
+        !key.meta &&
+        key.sequence === "?" &&
+        input.plainText.length === 0 &&
+        autocompleteItems.length === 0
+      ) {
+        key.preventDefault()
+        wave3Modals.openModal("shortcuts")
+        return
+      }
+      if (
+        voiceController?.isEnabled() &&
+        !key.ctrl &&
+        !key.meta &&
+        (key.name === "space" || key.sequence === " ") &&
+        input.plainText.length === 0
+      ) {
+        const res = voiceController.handleKey({
+          eventType: key.repeated ? "repeat" : "press",
+          name: "space",
+          sequence: " "
+        })
+        if (res.consumed) {
+          key.preventDefault()
+          return
+        }
+      }
+      if (
+        autocompleteItems.length === 0 &&
+        !key.ctrl &&
+        !key.meta &&
+        (key.name === "tab" || key.name === "right") &&
+        input.cursorOffset === input.plainText.length
+      ) {
+        const trigger = key.name === "tab" ? "tab" : "right"
+        const accepted = ghostController?.accept(trigger, input.plainText, input.cursorOffset)
+        if (accepted && accepted.accepted) {
+          key.preventDefault()
+          setComposerText(accepted.nextText, accepted.cursorOffset)
+          parkImeCursor()
+          renderer.requestRender()
+          return
+        }
       }
     }
 

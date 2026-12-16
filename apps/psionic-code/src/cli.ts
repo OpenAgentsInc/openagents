@@ -156,6 +156,8 @@ export interface ParsedCliArgs {
     | "acp"
     | "mcp-serve"
     | "mcp-cli"
+    | "plugin"
+    | "completion"
     | "doctor"
     | "login"
     | "logout"
@@ -198,6 +200,9 @@ export interface ParsedCliArgs {
   readonly modelsPackId?: string | undefined
   readonly providerArgs?: ReadonlyArray<string> | undefined
   readonly mcpCliArgs?: ReadonlyArray<string> | undefined
+  readonly pluginArgs?: ReadonlyArray<string> | undefined
+  readonly completionArgs?: ReadonlyArray<string> | undefined
+  readonly ide?: boolean | undefined
   readonly prompt?: string | undefined
   readonly model?: string | undefined
   readonly fallbackModel?: string | undefined
@@ -312,6 +317,8 @@ export function formatHelp(): string {
     `  ${PSIONIC_CODE_BIN} acp [options]                  Run bidirectional ACP JSON-RPC 2.0 server over stdio`,
     `  ${PSIONIC_CODE_BIN} mcp serve [options]            Run MCP stdio JSON-RPC 2.0 server exposing workspace tools`,
     `  ${PSIONIC_CODE_BIN} mcp <add|add-json|remove|list|get|reset-project-choices>  Manage MCP servers`,
+    `  ${PSIONIC_CODE_BIN} plugin <validate|list|install|uninstall|enable|disable|marketplace>  Manage plugins`,
+    `  ${PSIONIC_CODE_BIN} completion <bash|zsh|fish>     Generate shell completion scripts`,
     `  ${PSIONIC_CODE_BIN} doctor [--json] [--verbose]    Run local Psionic runtime, tools, settings & MCP diagnostics`
   )
   if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__) {
@@ -391,6 +398,7 @@ export function formatHelp(): string {
     "  --agents JSON           Inline JSON object of custom subagent definitions",
     "  --agent NAME            Run main thread with a named agent profile",
     "  --plugin-dir DIR        Load session-only plugins from a directory (repeatable)",
+    "  --ide                   Auto-connect to a discovered local IDE companion bridge",
     "  --settings SPEC         Inject ephemeral settings JSON file or inline JSON (repeatable)",
     "  --setting-sources LIST  Restrict settings layers: comma-separated user,project,local",
     "  -w, --worktree [NAME]   Start session in an isolated git worktree",
@@ -541,6 +549,7 @@ export function parseCliArgs(
   let agents: Readonly<Record<string, unknown>> | undefined
   let agent: string | undefined
   let pluginDirs: Array<string> | undefined
+  let ide: boolean | undefined
   let settingsArgs: Array<string> | undefined
   let settingSources: ReadonlyArray<SettingSourceName> | undefined
   let worktree: string | true | undefined
@@ -621,6 +630,27 @@ export function parseCliArgs(
       noBrowser: false,
       json: false,
       error: `${args[0]} is not included in Psionic Code v0.2 (local Psionic build).`
+    }
+  }
+
+  if (args[0] === "plugin" || args[0] === "plugins") {
+    return {
+      mode: "plugin",
+      executionMode,
+      explicitMode: false,
+      pluginArgs: args.slice(1),
+      noBrowser: false,
+      json: false
+    }
+  }
+  if (args[0] === "completion" || args[0] === "completions") {
+    return {
+      mode: "completion",
+      executionMode,
+      explicitMode: false,
+      completionArgs: args.slice(1),
+      noBrowser: false,
+      json: false
     }
   }
 
@@ -1596,6 +1626,10 @@ export function parseCliArgs(
       if (!hasEq) i += 1
       continue
     }
+    if (arg === "--ide") {
+      ide = true
+      continue
+    }
     if (arg === "--settings" || arg.startsWith("--settings=")) {
       const hasEq = arg.includes("=")
       const val = hasEq ? arg.slice("--settings=".length) : args[i + 1]
@@ -2441,6 +2475,7 @@ export function parseCliArgs(
     agents,
     agent,
     pluginDirs,
+    ide,
     settingsArgs,
     settingSources,
     worktree,
@@ -2845,6 +2880,18 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
   if (parsed.mode === "mcp-cli") {
     const { runMcpCli } = await import("./modes/mcpCli.ts")
     return runMcpCli(parsed.mcpCliArgs ?? [], {
+      cwd: parsed.cwd
+    })
+  }
+  if (parsed.mode === "plugin") {
+    const { runPluginCli } = await import("./modes/pluginCli.ts")
+    return runPluginCli(parsed.pluginArgs ?? [], {
+      cwd: parsed.cwd
+    })
+  }
+  if (parsed.mode === "completion") {
+    const { runCompletionCli } = await import("./modes/completionCli.ts")
+    return runCompletionCli(parsed.completionArgs ?? [], {
       cwd: parsed.cwd
     })
   }
@@ -3271,6 +3318,15 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
         })
       : undefined
 
+  let preferredIdeCompanion: import("./ide/lockfileDiscovery.ts").DiscoveredIdeCompanion | undefined
+  if (parsed.ide) {
+    const { discoverIdeCompanions, selectPreferredIdeCompanion } = await import(
+      "./ide/lockfileDiscovery.ts"
+    )
+    const discovered = discoverIdeCompanions({ cwd: effectiveCwd })
+    preferredIdeCompanion = selectPreferredIdeCompanion(discovered)
+  }
+
   const { launchChatTui } = await profiler.measureAsync("import-tui", () =>
     import("./tui/chatApp.ts")
   )
@@ -3279,12 +3335,35 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     mode: effectiveMode,
     baseUrl: parsed.baseUrl,
     model: effectiveModel,
+    fallbackModel: parsed.fallbackModel,
     subagentModel: parsed.subagentModel,
     systemPrompt: promptResolution.systemPrompt,
+    appendSystemPrompt: promptResolution.appendSystemPrompt,
     decoderHarness: parsed.decoderHarness,
     reasoningEffort: effectiveEffortFromEnvOrCli,
     subagentEffort: parsed.subagentEffort,
+    permissionMode: parsed.permissionMode,
+    dangerouslySkipPermissions: parsed.dangerouslySkipPermissions,
+    allowDangerouslySkipPermissions: parsed.allowDangerouslySkipPermissions,
+    tools: parsed.tools,
+    additionalDirectories: parsed.addDirs,
+    agent: parsed.agent,
+    agents: parsed.agents,
+    pluginDirs: parsed.pluginDirs,
+    apiTimeoutMs: envOverrides.apiTimeoutMs,
+    mcpServers: parsed.mcpServers,
+    mcpConfigs: parsed.mcpConfigs,
+    strictMcpConfig: parsed.strictMcpConfig,
+    bare: parsed.bare,
+    ide: parsed.ide,
+    preferredIdeCompanion,
+    verbose: parsed.verbose,
+    continueSession: parsed.continueSession,
     resume: parsed.resume,
+    forkSession: parsed.forkSession,
+    sessionId: parsed.sessionId,
+    sessionName: parsed.sessionName,
+    noSessionPersistence: parsed.noSessionPersistence,
     themeName: parsed.themeName,
     tuiScreenMode: parsed.tuiScreenMode,
     goal: parsed.goal,
