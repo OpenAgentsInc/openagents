@@ -87,6 +87,7 @@ import {
   type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
+import { ShutdownCoordinator, restoreTerminalSync } from "../runtime/shutdown.ts"
 import type { TBenchProgressCallbacks } from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
 import { runSubagentFollowUp } from "../chat/subagent.ts"
 import {
@@ -1269,9 +1270,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
+  const shutdownCoordinator = new ShutdownCoordinator({
+    timeoutMs: 3_000,
+    onTimeout: () => restoreTerminalSync()
+  })
+  let removeSignalHandlers: (() => void) | undefined
+
   const finishAndExit = async (): Promise<void> => {
     if (closing) return
     closing = true
+    removeSignalHandlers?.()
+    removeSignalHandlers = undefined
     stopSpinner()
     disposeThinkingBlocks()
     if (panelTickTimer) {
@@ -1286,6 +1295,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     await shutdownRenderer(renderer)
     resolveExit()
   }
+
+  shutdownCoordinator.register("tui-session", () => finishAndExit())
+  removeSignalHandlers = shutdownCoordinator.installSignalHandlers(
+    ["SIGTERM", "SIGHUP"],
+    (exitCode) => {
+      restoreTerminalSync()
+      process.exit(exitCode)
+    }
+  )
 
   const replayRestoredSession = (loaded: LoadedSession): void => {
     viewingSubagentId = undefined

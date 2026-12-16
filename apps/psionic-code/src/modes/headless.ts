@@ -19,6 +19,11 @@ import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat
 import type { DecisionGateSettings } from "../chat/decisionGate.ts"
 import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
+import {
+  SIGNAL_EXIT_CODES,
+  ShutdownCoordinator,
+  type ShutdownSignal
+} from "../runtime/shutdown.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
 
 export interface HeadlessRunOptions {
@@ -46,6 +51,8 @@ export interface HeadlessRunOptions {
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
   readonly json?: boolean | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly installSignalHandlers?: boolean | undefined
   readonly writeStdout?: ((chunk: string) => void) | undefined
   readonly writeStderr?: ((chunk: string) => void) | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -170,16 +177,49 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     )
   }
 
+  const turnAbort = new AbortController()
+  let receivedSignal: ShutdownSignal | undefined
+  const onExternalAbort = (): void => {
+    turnAbort.abort()
+  }
+  if (options.signal) {
+    if (options.signal.aborted) {
+      turnAbort.abort()
+    } else {
+      options.signal.addEventListener("abort", onExternalAbort, { once: true })
+    }
+  }
+  const shutdownCoordinator = new ShutdownCoordinator({ timeoutMs: 2_500 })
+  shutdownCoordinator.register("headless-abort", () => {
+    turnAbort.abort()
+  })
+  const removeSignalHandlers =
+    options.installSignalHandlers !== false
+      ? shutdownCoordinator.installSignalHandlers(["SIGINT", "SIGTERM", "SIGHUP"], (_code, sig) => {
+          receivedSignal = sig
+          turnAbort.abort()
+        })
+      : undefined
+
   let currentPrompt: string | undefined = initialPrompt
   let wroteText = false
 
+  try {
   while (currentPrompt !== undefined) {
+    if (turnAbort.signal.aborted) {
+      break
+    }
     const turnStartedAt = Date.now()
     const statsBefore = session.getStats()
     let turnText = ""
 
     const exit = await Effect.runPromise(
-      session.streamTurn(currentPrompt, { fetchImpl: options.fetchImpl }).pipe(
+      session
+        .streamTurn(currentPrompt, {
+          fetchImpl: options.fetchImpl,
+          signal: turnAbort.signal
+        })
+        .pipe(
         Stream.runForEach((event: ChatTurnEvent) =>
           Effect.sync(() => {
             if (ChatTurnEvent.guards.Delta(event)) {
@@ -203,6 +243,22 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         })
       )
     )
+
+    if (receivedSignal !== undefined || turnAbort.signal.aborted) {
+      const code = receivedSignal ? SIGNAL_EXIT_CODES[receivedSignal] : 130
+      if (options.json) {
+        writeStdout(
+          `${JSON.stringify({
+            type: "aborted",
+            signal: receivedSignal ?? "ABORT",
+            exitCode: code
+          })}\n`
+        )
+      } else {
+        writeStderr(`\nAborted${receivedSignal ? ` (${receivedSignal})` : ""}.\n`)
+      }
+      return code
+    }
 
     if (!exit.ok) {
       if (session.getGoalStore().getGoal()?.status === "active") {
@@ -405,5 +461,25 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     }
   }
 
+  if (receivedSignal !== undefined || turnAbort.signal.aborted) {
+    const code = receivedSignal ? SIGNAL_EXIT_CODES[receivedSignal] : 130
+    if (options.json) {
+      writeStdout(
+        `${JSON.stringify({
+          type: "aborted",
+          signal: receivedSignal ?? "ABORT",
+          exitCode: code
+        })}\n`
+      )
+    } else {
+      writeStderr(`\nAborted${receivedSignal ? ` (${receivedSignal})` : ""}.\n`)
+    }
+    return code
+  }
+
   return 0
+  } finally {
+    removeSignalHandlers?.()
+    options.signal?.removeEventListener("abort", onExternalAbort)
+  }
 }
