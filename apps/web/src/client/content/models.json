@@ -189,7 +189,7 @@
       "tagline": "DeepSeek-V4.1-Flash-1214 MoE on Confidential GPUs and Cloud TPU.",
       "summary": "MLA, conditional Engram memory, and 3-step DSpark MTP across Confidential GPU TEE (--zdr) and Cloud TPU.",
       "highlights": [
-        { "label": "Context", "value": "128K" },
+        { "label": "Context", "value": "1M" },
         { "label": "Drafting", "value": "DSpark MTP" },
         { "label": "Rate", "value": "$0.09 / $0.36" }
       ],
@@ -215,7 +215,7 @@
         "rows": [
           ["openagents/psionic-deepseek-v41-1214-confidential", "4x Confidential GPU (Plane 1)", "Hosted · 128K", "$0.095 / $0.38 · Exact FP4/FP8 RA-TLS --zdr"],
           ["openagents/psionic-deepseek-v41-1214-maya-confidential", "1x Confidential GPU (Plane 1)", "Hosted · 128K", "$0.092 / $0.368 · Maya-S Hot-Cache + QzCard --zdr"],
-          ["openagents/psionic-deepseek-v41-1214", "Cloud TPU Fleet (Plane 2)", "Hosted · 128K", "$0.09 / $0.36 · DSpark MTP + BF16 FlashMLA"],
+          ["openagents/psionic-deepseek-v41-1214", "Cloud TPU Fleet (Plane 2)", "Hosted · 1M", "$0.09 / $0.36 · DSpark MTP + BF16 FlashMLA"],
           ["deepseek-ai/DeepSeek-V4.1-Flash-1214", "Safetensors (48 shards)", "510.3 GB · 96,085 tensors", "Pinned revision 8108c1f477ea07125394e8be834696f6f9b13cfe"]
         ]
       }

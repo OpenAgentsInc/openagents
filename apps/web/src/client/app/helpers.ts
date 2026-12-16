@@ -932,7 +932,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         name: m.name || "Psionic DeepSeek V4.1 Flash",
         providerId: "openagents",
         providerName: "Cloud TPU",
-        contextLimit: m.contextLimit ?? 131_072,
+        contextLimit: m.contextLimit ?? 1_048_576,
         outputLimit: m.outputLimit ?? 16_384,
         local: false,
         ready: true,

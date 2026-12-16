@@ -189,7 +189,7 @@
             "items": [
               {
                 "label": "DeepSeek V4.1 Flash 1214",
-                "detail": "128K context, DSpark Cloud TPU",
+                "detail": "1M context, DSpark Cloud TPU",
                 "meta": "live",
                 "ring": { "state": "semantic", "tone": "ok" }
               },

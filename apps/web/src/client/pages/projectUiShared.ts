@@ -55,7 +55,7 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     shortLabel: "DS TPU",
     provider: "TPU",
     providerIcon: "sparkles",
-    badge: "TPU · 128K"
+    badge: "TPU · 1M"
   },
   {
     id: PSIONIC_INKLING_2_MINI_MODEL,

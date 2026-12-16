@@ -20,7 +20,7 @@
       "upstreamModel": "deepseek-v4.1-flash-1214",
       "label": "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
       "minTier": "private",
-      "contextWindow": 131072
+      "contextWindow": 1048576
     },
     {
       "id": "openagents/inkling-2-mini-64k",

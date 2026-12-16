@@ -313,7 +313,7 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
       "deepseek-v4.1-flash-1017",
       "psionic/deepseek-v4.1-flash-1017"
     ],
-    contextLength: 131_072,
+    contextLength: 1_048_576,
     maxOutputTokens: 16_384,
     inputPerMillionMicros: 90_000,
     outputPerMillionMicros: 360_000,

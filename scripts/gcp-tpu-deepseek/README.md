@@ -8,7 +8,7 @@ Zero-Python Psionic OpenXLA PJRT deployment scripts for serving `deepseek-ai/Dee
 |---|---:|---|---:|---|---|---|
 | `v5p-8` | 1 | 4 chips / 8 cores | `380 GiB` HBM2e (`448 GiB` DDR5) | `TP=4, EP=4` | `v2-alpha-tpuv5` | `us-east5-a` |
 | `v6e-16` | 4 | 16 Trillium chips | `512 GiB` HBM | `TP=8, EP=16` | `v2-alpha-tpuv6e` | `us-central1-a`, `us-east5-a`, `us-east5-b`, `europe-west4-a` |
-| `v5litepod-64` | 16 | 64 v5e chips | `1024 GiB` HBM | `TP=4, EP=64` | `v2-alpha-tpuv5-lite` | `us-central1-a`, `us-west4-a`, `us-east1-c` |
+| `v5litepod-64` | 16 | 64 v5e chips | `1024 GiB` HBM | `TP=8, EP=64 (1M ctx)` | `v2-alpha-tpuv5-lite` | `us-central1-a`, `us-west4-a`, `us-east1-b`, `us-east1-c` |
 | `v7x-4` | 1 | 4 Ironwood chips / 8 cores | `768 GiB` HBM3E | `TP=8, EP=8` | `ubuntu-accel-2404-amd64-tpu-tpu7x` | `us-central1-c`, `us-east5-a` |
 
 Canonical GCS mirror (project `openagentsgemini`):

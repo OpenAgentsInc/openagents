@@ -88,6 +88,12 @@ describe("shared/gateway pricing, rate-lock, and ceilings (GW-02 / GW-04)", () =
     expect(findGatewayCatalogModel("deepseek-v4.1-flash-1017")?.id).toBe(
       "openagents/psionic-deepseek-v41-1214"
     )
+    expect(findGatewayCatalogModel("openagents/psionic-deepseek-v41-1214")?.contextLength).toBe(
+      1_048_576
+    )
+    expect(
+      findGatewayCatalogModel("openagents/psionic-deepseek-v41-1214-confidential")?.contextLength
+    ).toBe(131_072)
   })
 
   it("enforces Plane-0 local / BYOK zero-charge receipts", () => {

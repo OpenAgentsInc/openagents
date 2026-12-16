@@ -31,8 +31,8 @@ TP_WAYS=""
 EP_WAYS=""
 DPA_WAYS=""
 MAX_SLOTS=""
-MAX_SEQ="8192"
-MAX_COMP_SEQ="8192"
+MAX_SEQ=""
+MAX_COMP_SEQ=""
 ENABLE_DSPARK="1"
 SHARDED_ENGRAM=""
 SKIP_ADMIT=""
@@ -169,10 +169,12 @@ case "$PROFILE" in
     ;;
   v5litepod-64)
     NUM_NODES="16"
-    TP_WAYS="${TP_WAYS:-4}"
+    TP_WAYS="${TP_WAYS:-8}"
     DPA_WAYS="${DPA_WAYS:-1}"
     EP_WAYS="${EP_WAYS:-64}"
-    MAX_SLOTS="${MAX_SLOTS:-8}"
+    MAX_SLOTS="${MAX_SLOTS:-3}"
+    MAX_SEQ="${MAX_SEQ:-1048576}"
+    MAX_COMP_SEQ="${MAX_COMP_SEQ:-1048576}"
     SHARDED_ENGRAM="${SHARDED_ENGRAM:-1}"
     SKIP_ADMIT="${SKIP_ADMIT:-1}"
     CHIP_HOURLY_CENTS="${CHIP_HOURLY_CENTS:-36}"
@@ -191,6 +193,9 @@ case "$PROFILE" in
     exit 2
     ;;
 esac
+
+MAX_SEQ="${MAX_SEQ:-8192}"
+MAX_COMP_SEQ="${MAX_COMP_SEQ:-8192}"
 
 if [[ -z "$AUTH_TOKEN" ]]; then
   AUTH_TOKEN="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"

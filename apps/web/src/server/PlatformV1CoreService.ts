@@ -223,7 +223,7 @@ const DEFAULT_PLATFORM_MODELS = [
     type: "model",
     display_name: "DeepSeek V4.1 Flash 1214",
     created_at: "2026-12-14T00:00:00Z",
-    max_input_tokens: 131_072,
+    max_input_tokens: 1_048_576,
     max_output_tokens: 16_384
   },
   {
@@ -231,7 +231,7 @@ const DEFAULT_PLATFORM_MODELS = [
     type: "model",
     display_name: "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
     created_at: "2026-12-14T00:00:00Z",
-    max_input_tokens: 131_072,
+    max_input_tokens: 1_048_576,
     max_output_tokens: 16_384
   }
 ] as const
