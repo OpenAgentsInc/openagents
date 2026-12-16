@@ -46,7 +46,12 @@ import {
 } from "../chat/provider.ts"
 import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
-import { loadSavedSession } from "../chat/transcript.ts"
+import {
+  createSessionTranscript,
+  loadSavedSession,
+  openExistingSessionTranscript,
+  type SessionTranscriptWriter
+} from "../chat/transcript.ts"
 import type { RewindMode, RewindSelector } from "../chat/turnSnapshots.ts"
 import {
   matchesHookSpec,
@@ -2978,6 +2983,16 @@ export interface HeadlessRunOptions {
   readonly allowSlashCommands?: boolean | undefined
   /** Optional saved session ID to resume before running headless turns. */
   readonly resumeSessionId?: string | undefined
+  /** Resume the most recent saved session for `cwd` before running headless turns (`--continue`). */
+  readonly continueSession?: boolean | undefined
+  /** Fork a resumed session into a new session ID instead of appending (`--fork-session`). */
+  readonly forkSession?: boolean | undefined
+  /** Explicit session ID to use when creating a new transcript (`--session-id`). */
+  readonly sessionId?: string | undefined
+  /** Optional display name for the session (`--name`). */
+  readonly sessionName?: string | undefined
+  /** Disable persisting session transcripts to disk (`--no-session-persistence`). */
+  readonly noSessionPersistence?: boolean | undefined
   /** Optional session hook definitions (forwarded to `ChatSession`). */
   readonly hooks?: ReadonlyArray<HookDefinition> | undefined
   /** Optional piped stdin text to combine with `prompt`. */
@@ -3263,6 +3278,33 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         ? options.maxBudgetUsd
         : undefined
 
+    const resumeTarget =
+      options.resumeSessionId && options.resumeSessionId.trim().length > 0
+        ? options.resumeSessionId.trim()
+        : options.continueSession === true
+          ? "latest"
+          : undefined
+    const loadedSession = resumeTarget
+      ? loadSavedSession(resumeTarget, {
+          cwd: effectiveCwd,
+          homeDir: options.homeDir
+        })
+      : undefined
+    const persistEnabled =
+      options.noSessionPersistence !== true &&
+      process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
+    const transcript: SessionTranscriptWriter | undefined = !persistEnabled
+      ? undefined
+      : loadedSession && options.forkSession !== true
+        ? openExistingSessionTranscript(loadedSession.summary.filePath, loadedSession.summary.sessionId)
+        : createSessionTranscript({
+            cwd: effectiveCwd,
+            endpoint,
+            decoderHarness,
+            homeDir: options.homeDir,
+            sessionId: options.sessionId
+          })
+
     const session = new ChatSession(
       endpoint,
       options.systemPrompt,
@@ -3271,7 +3313,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       cloudAuth,
       undefined,
       effectiveCwd,
-      undefined,
+      transcript,
       {
         decoderHarness,
         reasoningEffort,
@@ -3293,18 +3335,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         scrubEnv: options.scrubEnv,
         envAllowlist: options.envAllowlist,
         hooks: options.hooks,
+        ...(options.sessionName ? { sessionName: options.sessionName } : {}),
         headless: true
       }
     )
 
-    if (options.resumeSessionId && options.resumeSessionId.trim().length > 0) {
-      const loaded = loadSavedSession(options.resumeSessionId.trim(), {
-        cwd: effectiveCwd,
-        homeDir: options.homeDir
-      })
-      if (loaded) {
-        session.restoreLoadedSession(loaded)
-      }
+    if (loadedSession) {
+      session.restoreLoadedSession(loadedSession, transcript)
     }
 
     const computeCostUsd = (inputTokens: number, outputTokens: number): number => {
@@ -4398,6 +4435,11 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       streamReader?.dispose()
       controlChannel?.dispose()
       detachObservers?.()
+      try {
+        transcript?.flushSync()
+      } catch {
+        // Best-effort transcript flush on exit
+      }
       session.disposeLsp()
       try {
         mcpManager?.disconnectAll()

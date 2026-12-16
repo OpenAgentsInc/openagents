@@ -5829,10 +5829,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (session) {
         session.updateSelection({ endpoint, catalog, mode: nextMode, cloudAuth })
       } else {
+        const persistEnabled =
+          options.noSessionPersistence !== true &&
+          process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
         const transcript = createSessionTranscript({
           cwd: process.cwd(),
           endpoint,
-          decoderHarness: activeHarness
+          decoderHarness: activeHarness,
+          sessionId: options.sessionId,
+          enabled: persistEnabled
         })
         session = new ChatSession(
           endpoint,
@@ -5939,9 +5944,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           }
         })
       }
-      if (options.resume && !appliedInitialResume && session) {
+      const initialResumeTarget = options.resume ?? (options.continueSession ? "latest" : undefined)
+      if (initialResumeTarget && !appliedInitialResume && session) {
         appliedInitialResume = true
-        const atifFile = resolveAtifFilePath(options.resume, process.cwd())
+        const atifFile = resolveAtifFilePath(initialResumeTarget, process.cwd())
         let loaded: LoadedSession | undefined
         if (atifFile) {
           try {
@@ -5951,19 +5957,25 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             appendNotice(`Could not import ATIF trajectory ${atifFile}: ${msg}`, theme.feedback.error)
           }
         } else {
-          loaded = loadSavedSession(options.resume, { cwd: process.cwd() })
+          loaded = loadSavedSession(initialResumeTarget, { cwd: process.cwd() })
         }
         if (loaded) {
-          const writer = atifFile
-            ? createSessionTranscript({
-                cwd: process.cwd(),
-                endpoint: session.getEndpoint(),
-                decoderHarness: session.getDecoderHarness()
-              })
-            : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
+          const persistEnabled =
+            options.noSessionPersistence !== true &&
+            process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
+          const writer = !persistEnabled
+            ? undefined
+            : atifFile || options.forkSession === true
+              ? createSessionTranscript({
+                  cwd: process.cwd(),
+                  endpoint: session.getEndpoint(),
+                  decoderHarness: session.getDecoderHarness(),
+                  sessionId: options.sessionId
+                })
+              : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
           session.restoreLoadedSession(loaded, writer)
           replayRestoredSession(loaded)
-        } else if (!atifFile) {
+        } else if (!atifFile && options.resume) {
           appendNotice(
             `No saved session matched '${options.resume}' for ${process.cwd()}. Started a fresh session.`,
             theme.feedback.warning

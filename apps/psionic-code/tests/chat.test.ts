@@ -1129,21 +1129,26 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     expect(session.getTools().map((t) => t.name)).toContain("rsi_record_experiment")
     expect(session.getTools().map((t) => t.name)).toContain("create_goal")
 
-    // Ordinary turn on local PQ4A defaults to stable lean 7-tool surface (6 core + `list`,
-    // omitting inactive goal/RSI & extra schemas so `# Tools` never mutates across turns).
+    // Ordinary turn on local PQ4A defaults to stable lean 12-tool surface (6 core +
+    // list/agent/webfetch/websearch/todowrite/todoread, omitting inactive goal/RSI &
+    // heavy optional schemas so `# Tools` never mutates across turns).
     await Effect.runPromise(Stream.runDrain(session.streamTurn("hi", { fetchImpl: mockFetch })))
     expect(seenToolNames[0]).toContain("read")
     expect(seenToolNames[0]).toContain("bash")
     expect(seenToolNames[0]).toContain("list")
+    expect(seenToolNames[0]).toContain("agent")
+    expect(seenToolNames[0]).toContain("webfetch")
+    expect(seenToolNames[0]).toContain("websearch")
     expect(seenToolNames[0]).not.toContain("rsi_record_experiment")
     expect(seenToolNames[0]).not.toContain("create_goal")
-    expect(seenToolNames[0]?.length).toBeLessThanOrEqual(7)
+    expect(seenToolNames[0]?.length).toBeLessThanOrEqual(12)
 
-    // Activating /rsi immediately exposes RSI tools on the wire, and /tools all exposes agent
+    // Activating /rsi immediately exposes RSI tools on the wire, and /tools all exposes heavy tools (e.g. lsp)
     session.handleInput("/tools all")
     session.handleInput("/rsi Speed up parser")
     await Effect.runPromise(Stream.runDrain(session.streamTurn("go", { fetchImpl: mockFetch })))
     expect(seenToolNames[1]).toContain("agent")
+    expect(seenToolNames[1]).toContain("lsp")
     expect(seenToolNames[1]).toContain("rsi_record_experiment")
     expect(seenToolNames[1]).toContain("rsi_loop_state")
   })

@@ -3164,14 +3164,19 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     const isStreamJsonInput = parsed.inputFormat === "stream-json"
     let stdinText = preReadStdinText
     if (!isStreamJsonInput && stdinText === undefined && stdinIsPiped) {
+      const hasExplicitPrompt = Boolean(parsed.prompt && parsed.prompt.trim().length > 0)
       const detected = await detectNonTtyAutoPrint({
         stdinIsTTY: false,
         stdoutIsTTY,
+        hasPositionalPrompt: hasExplicitPrompt,
         explicitPrintFlag: true,
         inputFormat: parsed.inputFormat,
-        writeStderr: (chunk) => {
-          process.stderr.write(chunk)
-        }
+        ...(hasExplicitPrompt ? { peekTimeoutMs: 120 } : {}),
+        writeStderr: hasExplicitPrompt
+          ? undefined
+          : (chunk) => {
+              process.stderr.write(chunk)
+            }
       })
       stdinText = detected.stdinText
     }
@@ -3196,6 +3201,11 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       includeHookEvents: parsed.includeHookEvents,
       stdinStream: isStreamJsonInput ? process.stdin : undefined,
       resumeSessionId: parsed.resume,
+      continueSession: parsed.continueSession,
+      forkSession: parsed.forkSession,
+      sessionId: parsed.sessionId,
+      sessionName: parsed.sessionName,
+      noSessionPersistence: parsed.noSessionPersistence,
       cwd: effectiveCwd,
       baseUrl: parsed.baseUrl,
       model: effectiveModelFromEnvOrCli,

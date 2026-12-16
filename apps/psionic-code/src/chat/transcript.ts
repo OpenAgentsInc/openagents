@@ -878,13 +878,22 @@ export function createSessionTranscript(options: {
   readonly endpoint: ChatEndpoint
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly homeDir?: string | undefined
+  readonly sessionId?: string | undefined
   readonly enabled?: boolean | undefined
 }): SessionTranscriptWriter | undefined {
   if (options.enabled === false) return undefined
 
   const now = new Date()
   const shortId = randomBytes(4).toString("hex")
-  const sessionId = makeSessionId(`${formatFileStamp(now)}-${shortId}`)
+  const sanitizedExplicitId = options.sessionId
+    ?.trim()
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^\.+/, "")
+  const sessionId = makeSessionId(
+    sanitizedExplicitId && sanitizedExplicitId.length > 0
+      ? sanitizedExplicitId
+      : `${formatFileStamp(now)}-${shortId}`
+  )
   const dir = resolveSessionsDir(options.homeDir)
   const filePath = path.join(dir, `${sessionId}.jsonl`)
 

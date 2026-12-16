@@ -2,6 +2,13 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.0-rc.4] - 2026-12-16
+
+### Fixed
+- **Full Built-In Tool Surface on Local PQ4A (`LOCAL_STABLE_EXTRA_TOOL_NAMES`):** Restored `agent` (subagents), `webfetch`, `websearch`, `todowrite`, and `todoread` to the frozen 12-tool local PQ4A wire surface alongside `bash`/`read`/`edit`/`write`/`glob`/`grep`/`list`, keeping the `# Tools` prefix byte-identical across turns (zero KV cache invalidation) while making subagents and web tools directly callable out of the box without `/tools all`.
+- **Headless & TUI Session Persistence (`export latest`, `--continue`, `--fork-session`, `--session-id`, `--no-session-persistence`):** Headless `-p` turns now persist canonical JSONL session transcripts to disk (unless `--no-session-persistence` is set) and flush cleanly on exit, fixing `psionic-code export latest` after headless runs and wiring `--continue`, `--fork-session`, `--session-id`, and `--no-session-persistence` consistently across both headless and interactive TUI modes.
+- **Zero 3-Second Stdin Hang on Non-TTY `-p "prompt"` Runs:** Bounded idle non-TTY stdin readiness peeking to `120ms` with no spurious `"Waiting for piped stdin (timeout 3000ms)..."` stderr noise when an explicit `-p` prompt is already provided (e.g., over SSH or in CI/subprocess runners), while preserving fast piped-stdin reads (`echo diff | psionic-code -p "review"`) and full 3s waits when `-p` has no prompt text.
+
 ## [0.2.0-rc.3] - 2026-12-16
 
 ### Changed

@@ -48,9 +48,19 @@ export const LEAN_CORE_TOOL_NAMES = [
 
 const LEAN_CORE_SET = new Set<string>(LEAN_CORE_TOOL_NAMES)
 // Local Psionic Qwen4/PQ4A freezes its wire tool surface across turns to preserve
-// `# Tools` prefix KV cache; include `list` in the stable local surface so directory
-// listing turns never need to mutate `wireTools` mid-session.
-const LOCAL_STABLE_EXTRA_TOOL_SET = new Set<string>(["list"])
+// `# Tools` prefix KV cache (skipping per-turn dynamic tool mutation). Include the
+// high-value coding-agent tools in the stable local surface so directory listing,
+// subagents, unsandboxed web fetch/search, and checklists are always visible on
+// the wire without ever mutating `wireTools` mid-session or bloating context.
+export const LOCAL_STABLE_EXTRA_TOOL_NAMES = [
+  "list",
+  "agent",
+  "webfetch",
+  "websearch",
+  "todowrite",
+  "todoread"
+] as const
+const LOCAL_STABLE_EXTRA_TOOL_SET = new Set<string>(LOCAL_STABLE_EXTRA_TOOL_NAMES)
 const GOAL_TOOL_SET = new Set<string>(["get_goal", "create_goal", "update_goal"])
 const RSI_TOOL_SET = new Set<string>([
   "rsi_loop_state",
