@@ -15,9 +15,10 @@ import type {
   ReasoningEffortProfile
 } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
-import type { HeadlessOutputFormat } from "./modes/headless.ts"
+import type { HeadlessInputFormat, HeadlessOutputFormat } from "./modes/headless.ts"
 import type { RunnerExecutionMode } from "./remote/runner.ts"
 import { isStrictLoopbackUrl } from "./runtime/loopback.ts"
+import type { ActiveCliSettingsContext, SettingSourceName } from "./runtime/settingsCascade.ts"
 import { StartupProfiler } from "./telemetry/startupProfiler.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
@@ -72,6 +73,68 @@ function parseAgentPermissionModeFast(raw: string): AgentPermissionMode | undefi
   }
 }
 
+function parseReasoningEffortFast(raw: string | undefined): ReasoningEffortProfile | undefined {
+  if (!raw) return undefined
+  const lower = raw.trim().toLowerCase()
+  if (lower === "max") return "xhigh"
+  if (
+    lower === "off" ||
+    lower === "low" ||
+    lower === "medium" ||
+    lower === "high" ||
+    lower === "xhigh" ||
+    lower === "auto"
+  ) {
+    return lower
+  }
+  return undefined
+}
+
+function parseSettingSourcesFast(
+  raw: string
+):
+  | { readonly ok: true; readonly sources: ReadonlyArray<SettingSourceName> }
+  | { readonly ok: false; readonly error: string } {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || trimmed.toLowerCase() === "none") {
+    return { ok: true, sources: [] }
+  }
+  const seen = new Set<SettingSourceName>()
+  for (const part of trimmed.split(",")) {
+    const clean = part.trim().toLowerCase()
+    if (clean.length === 0) continue
+    if (clean !== "user" && clean !== "project" && clean !== "local") {
+      return {
+        ok: false,
+        error: `Invalid --setting-sources value '${part.trim()}'. Expected comma-separated values from: user, project, local.`
+      }
+    }
+    seen.add(clean)
+  }
+  const ordered: Array<SettingSourceName> = []
+  for (const s of ["user", "project", "local"] as const) {
+    if (seen.has(s)) ordered.push(s)
+  }
+  return { ok: true, sources: ordered }
+}
+
+function pushCommaEntries(target: Array<string>, raw: string): void {
+  for (const entry of raw.split(",")) {
+    const trimmed = entry.trim()
+    if (trimmed.length > 0) target.push(trimmed)
+  }
+}
+
+const MCP_CLI_SUBCOMMANDS = new Set([
+  "add",
+  "add-json",
+  "remove",
+  "list",
+  "get",
+  "reset-project-choices",
+  "help"
+])
+
 export interface CliResult {
   readonly exitCode: number
   readonly stdout: string
@@ -91,6 +154,8 @@ export interface ParsedCliArgs {
     | "tui"
     | "acp"
     | "mcp-serve"
+    | "mcp-cli"
+    | "doctor"
     | "login"
     | "logout"
     | "whoami"
@@ -131,21 +196,40 @@ export interface ParsedCliArgs {
   readonly modelsSubcommand?: string | undefined
   readonly modelsPackId?: string | undefined
   readonly providerArgs?: ReadonlyArray<string> | undefined
+  readonly mcpCliArgs?: ReadonlyArray<string> | undefined
   readonly prompt?: string | undefined
   readonly model?: string | undefined
+  readonly fallbackModel?: string | undefined
   readonly subagentModel?: string | undefined
   readonly baseUrl?: string | undefined
   readonly systemPrompt?: string | undefined
+  readonly appendSystemPrompt?: string | undefined
+  readonly systemPromptFile?: string | undefined
+  readonly appendSystemPromptFile?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
+  readonly dangerouslySkipPermissions?: boolean | undefined
+  readonly allowDangerouslySkipPermissions?: boolean | undefined
+  readonly permissionPromptTool?: string | undefined
+  readonly allowedTools?: ReadonlyArray<string> | undefined
+  readonly disallowedTools?: ReadonlyArray<string> | undefined
+  readonly tools?: ReadonlyArray<string> | undefined
   readonly cwd?: string | undefined
   readonly outputFormat?: HeadlessOutputFormat | undefined
+  readonly inputFormat?: HeadlessInputFormat | undefined
+  readonly includePartialMessages?: boolean | undefined
+  readonly includeHookEvents?: boolean | undefined
   readonly jsonSchema?: string | undefined
   readonly maxTurns?: number | undefined
   readonly maxBudgetUsd?: number | undefined
+  readonly continueSession?: boolean | undefined
   readonly resume?: string | undefined
+  readonly forkSession?: boolean | undefined
+  readonly sessionId?: string | undefined
+  readonly sessionName?: string | undefined
+  readonly noSessionPersistence?: boolean | undefined
   readonly exportSelector?: string | undefined
   readonly exportOutput?: string | undefined
   readonly exportFormat?: ExportFormat | undefined
@@ -164,6 +248,21 @@ export interface ParsedCliArgs {
   readonly coordinator?: boolean | undefined
   readonly policyPath?: string | undefined
   readonly mcpServers?: ReadonlyArray<string> | undefined
+  readonly mcpConfigs?: ReadonlyArray<string> | undefined
+  readonly strictMcpConfig?: boolean | undefined
+  readonly addDirs?: ReadonlyArray<string> | undefined
+  readonly agentsJson?: string | undefined
+  readonly agents?: Readonly<Record<string, unknown>> | undefined
+  readonly agent?: string | undefined
+  readonly pluginDirs?: ReadonlyArray<string> | undefined
+  readonly settingsArgs?: ReadonlyArray<string> | undefined
+  readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
+  readonly worktree?: string | true | undefined
+  readonly tmux?: true | "classic" | undefined
+  readonly verbose?: boolean | undefined
+  readonly debug?: string | true | undefined
+  readonly debugToStderr?: boolean | undefined
+  readonly debugFile?: string | undefined
   readonly trustWorkspace?: boolean | undefined
   readonly replayTracesPath?: string | undefined
   readonly exportLoraPath?: string | undefined
@@ -210,7 +309,9 @@ export function formatHelp(): string {
   }
   lines.push(
     `  ${PSIONIC_CODE_BIN} acp [options]                  Run bidirectional ACP JSON-RPC 2.0 server over stdio`,
-    `  ${PSIONIC_CODE_BIN} mcp serve [options]            Run MCP stdio JSON-RPC 2.0 server exposing workspace tools`
+    `  ${PSIONIC_CODE_BIN} mcp serve [options]            Run MCP stdio JSON-RPC 2.0 server exposing workspace tools`,
+    `  ${PSIONIC_CODE_BIN} mcp <add|add-json|remove|list|get|reset-project-choices>  Manage MCP servers`,
+    `  ${PSIONIC_CODE_BIN} doctor [--json] [--verbose]    Run local Psionic runtime, tools, settings & MCP diagnostics`
   )
   if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__) {
     lines.push(
@@ -251,6 +352,7 @@ export function formatHelp(): string {
     typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
       ? "  -m, --model MODEL       Select model ID or alias (e.g. neon, carbon, openagents/pq4a, local/pq4a)"
       : "  -m, --model MODEL       Select local Psionic model ID or alias (e.g. local/pq4a, local/psionic-inkling-2-mini)",
+    "  --fallback-model MODEL  Fallback local Psionic model on overload",
     typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
       ? "  --subagent-model MODEL  Default model for subagents (e.g. neon, carbon, inherit)"
       : "  --subagent-model MODEL  Default local model for subagents (e.g. local/pq4a, inherit)",
@@ -282,12 +384,45 @@ export function formatHelp(): string {
     "  --coordinator           Start session in Coordinator Mode (4-phase multi-agent orchestration)",
     "  --policy PATH           Load a custom System One PolicyManifest JSON file",
     "  --mcp [NAMES|all]       Connect discovered MCP server(s) (comma-separated names or 'all')",
+    "  --mcp-config SPEC       Load ephemeral MCP server JSON file or inline JSON (repeatable)",
+    "  --strict-mcp-config     Ignore all discovered MCP configs except --mcp-config",
+    "  --add-dir DIR           Grant workspace tool access to an extra directory (repeatable)",
+    "  --agents JSON           Inline JSON object of custom subagent definitions",
+    "  --agent NAME            Run main thread with a named agent profile",
+    "  --plugin-dir DIR        Load session-only plugins from a directory (repeatable)",
+    "  --settings SPEC         Inject ephemeral settings JSON file or inline JSON (repeatable)",
+    "  --setting-sources LIST  Restrict settings layers: comma-separated user,project,local",
+    "  -w, --worktree [NAME]   Start session in an isolated git worktree",
+    "  --tmux[=classic]        Launch worktree session in a tmux pane",
     "  --trust-workspace       Explicitly trust the current workspace (enables repo settings & .mcp.json)",
-    "  --system TEXT           Override system prompt",
     "",
-    "Output & Export Options:",
+    "Session & Prompt Options:",
+    "  -c, --continue          Continue the most recent session in the current directory",
+    "  -r, --resume [ID]       Resume a saved session by ID, index, or latest",
+    "  --fork-session          Fork a new session ID when resuming",
+    "  --session-id ID         Pin an explicit session ID",
+    "  -n, --name NAME         Set a display name for this session",
+    "  --no-session-persistence  Disable saving session transcript to disk",
+    "  --system, --system-prompt TEXT       Replace default system prompt",
+    "  --append-system-prompt TEXT          Append text to default system prompt",
+    "  --system-prompt-file PATH            Load replacement system prompt from file",
+    "  --append-system-prompt-file PATH     Append system prompt text loaded from file",
+    "",
+    "Tool & Permission Options:",
+    "  --perm, --permission-mode MODE  Permission mode: auto, plan, ask, manual, acceptEdits, dontAsk, bypassPermissions",
+    "  --allowedTools SPEC     Allow tool pattern(s), comma-separated or repeatable",
+    "  --disallowedTools SPEC  Deny tool pattern(s), comma-separated or repeatable",
+    "  --tools LIST            Restrict built-in tool set ('', 'default', or comma-separated names)",
+    "  --dangerously-skip-permissions        Bypass all permission prompts (alias for bypassPermissions)",
+    "  --allow-dangerously-skip-permissions  Permit switching into bypassPermissions",
+    "  --permission-prompt-tool NAME         Delegate headless approvals to a named MCP tool",
+    "",
+    "Output, Headless & Export Options:",
     "  -p, --print [TEXT]      Run a non-interactive prompt to stdout (reads piped stdin when non-TTY)",
     "  --output-format FMT     Headless output format: text (default), json (envelope), or stream-json (NDJSON)",
+    "  --input-format FMT      Headless stdin format: text (default) or stream-json (bidirectional NDJSON)",
+    "  --include-partial-messages  Include streaming deltas in stream-json output",
+    "  --include-hook-events   Include hook lifecycle events in stream-json output",
     "  --json                  Alias for --output-format=stream-json (or JSON metadata in export)",
     "  --json-schema SPEC      Inline JSON Schema or .json file path for validated structured final output",
     "  --max-turns N           Maximum turn cap in headless mode"
@@ -298,8 +433,7 @@ export function formatHelp(): string {
     )
   }
   lines.push(
-    "  --cwd DIR               Working directory override for headless, acp, or mcp serve",
-    "  --perm, --permission-mode MODE  Permission mode: auto, plan, ask, manual, acceptEdits, dontAsk, bypassPermissions",
+    "  --cwd DIR               Working directory override for headless, acp, doctor, or mcp",
     "  -o, --output PATH       Output file path for `psionic-code export`",
     "  -f, --format FMT        Export format: atif (default .atif.json), jsonl (.atif.jsonl), or md",
     "  --atif | --jsonl | --md Export format shorthand flags",
@@ -318,10 +452,19 @@ export function formatHelp(): string {
   }
   lines.push(
     "",
-    "General:",
-    "  --bare                  Minimal fast-path startup (skips non-essential onboarding/discovery)",
+    "General & Diagnostics:",
+    "  --bare                  Isolated startup (skips user/project settings, instructions, hooks, plugins & MCP)",
+    "  --verbose               Enable verbose output and diagnostics",
+    "  -d, --debug [FILTER]    Enable debug logging (optional comma-separated category filter)",
+    "  --debug-file PATH       Write debug logs to a file",
     "  -v, --version           Print version and exit",
     "  -h, --help              Print this help message and exit",
+    "",
+    "Environment Variables:",
+    "  PSIONIC_CONFIG_DIR      Override config directory (default: ~/.openagents/psionic-code)",
+    "  PSIONIC_MODEL           Default local Psionic model ID or alias",
+    "  PSIONIC_EFFORT_LEVEL    Default reasoning effort: off, low, medium, high, xhigh, auto",
+    "  PSIONIC_API_TIMEOUT_MS  HTTP request timeout in milliseconds",
     "",
     "Docs:",
     "  apps/psionic-code/docs/README.md"
@@ -339,19 +482,37 @@ export function parseCliArgs(
   let explicitMode = false
   let prompt: string | undefined
   let model: string | undefined
+  let fallbackModel: string | undefined
   let subagentModel: string | undefined
   let baseUrl: string | undefined
   let systemPrompt: string | undefined
+  let appendSystemPrompt: string | undefined
+  let systemPromptFile: string | undefined
+  let appendSystemPromptFile: string | undefined
   let decoderHarness: DecoderHarnessProfile | undefined
   let reasoningEffort: ReasoningEffortProfile | undefined
   let subagentEffort: ReasoningEffortProfile | "inherit" | undefined
   let permissionMode: AgentPermissionMode | undefined
+  let dangerouslySkipPermissions: boolean | undefined
+  let allowDangerouslySkipPermissions: boolean | undefined
+  let permissionPromptTool: string | undefined
+  let allowedTools: Array<string> | undefined
+  let disallowedTools: Array<string> | undefined
+  let tools: Array<string> | undefined
   let cwd: string | undefined
   let outputFormat: HeadlessOutputFormat | undefined
+  let inputFormat: HeadlessInputFormat | undefined
+  let includePartialMessages: boolean | undefined
+  let includeHookEvents: boolean | undefined
   let jsonSchema: string | undefined
   let maxTurns: number | undefined
   let maxBudgetUsd: number | undefined
+  let continueSession: boolean | undefined
   let resume: string | undefined
+  let forkSession: boolean | undefined
+  let sessionId: string | undefined
+  let sessionName: string | undefined
+  let noSessionPersistence: boolean | undefined
   let exportSelector: string | undefined
   let exportOutput: string | undefined
   let exportFormat: ExportFormat | undefined
@@ -368,6 +529,21 @@ export function parseCliArgs(
   let maxContinuations: number | undefined
   let policyPath: string | undefined
   let mcpServers: Array<string> | undefined
+  let mcpConfigs: Array<string> | undefined
+  let strictMcpConfig: boolean | undefined
+  let addDirs: Array<string> | undefined
+  let agentsJson: string | undefined
+  let agents: Readonly<Record<string, unknown>> | undefined
+  let agent: string | undefined
+  let pluginDirs: Array<string> | undefined
+  let settingsArgs: Array<string> | undefined
+  let settingSources: ReadonlyArray<SettingSourceName> | undefined
+  let worktree: string | true | undefined
+  let tmux: true | "classic" | undefined
+  let verbose: boolean | undefined
+  let debug: string | true | undefined
+  let debugToStderr: boolean | undefined
+  let debugFile: string | undefined
   let trustWorkspace: boolean | undefined
   let replayTracesPath: string | undefined
   let exportLoraPath: string | undefined
@@ -400,6 +576,7 @@ export function parseCliArgs(
   let subcommand:
     | "acp"
     | "mcp-serve"
+    | "doctor"
     | "login"
     | "logout"
     | "whoami"
@@ -493,6 +670,15 @@ export function parseCliArgs(
       startIndex = 2
     } else if (mcpSub === "--help" || mcpSub === "-h") {
       return { mode: "help", executionMode, explicitMode: false, noBrowser: false, json: false }
+    } else if (mcpSub === undefined || MCP_CLI_SUBCOMMANDS.has(mcpSub)) {
+      return {
+        mode: "mcp-cli",
+        executionMode,
+        explicitMode: false,
+        mcpCliArgs: mcpSub === undefined ? ["--help"] : args.slice(1),
+        noBrowser: false,
+        json: false
+      }
     } else {
       return {
         mode: "error",
@@ -500,11 +686,12 @@ export function parseCliArgs(
         explicitMode: false,
         noBrowser: false,
         json: false,
-        error: `Unknown mcp subcommand '${mcpSub ?? ""}'. Usage: psionic-code mcp serve [--cwd DIR] [--perm MODE] [--trust-workspace]`
+        error: `Unknown mcp subcommand '${mcpSub}'. Usage: psionic-code mcp <serve|add|add-json|remove|list|get|reset-project-choices>`
       }
     }
   } else if (
     args[0] === "acp" ||
+    args[0] === "doctor" ||
     args[0] === "login" ||
     args[0] === "logout" ||
     args[0] === "whoami" ||
@@ -899,14 +1086,68 @@ export function parseCliArgs(
       i += 1
       continue
     }
-    if (arg === "--resume") {
-      const next = args[i + 1]
-      if (next && !next.startsWith("-")) {
-        resume = next
-        i += 1
-      } else {
+    if (arg === "-c" || arg === "--continue") {
+      continueSession = true
+      if (resume === undefined) {
         resume = "latest"
       }
+      continue
+    }
+    if (arg === "-r" || arg === "--resume" || arg.startsWith("--resume=")) {
+      if (arg.startsWith("--resume=")) {
+        const val = arg.slice("--resume=".length).trim()
+        resume = val.length > 0 ? val : "latest"
+      } else {
+        const next = args[i + 1]
+        if (next && !next.startsWith("-")) {
+          resume = next
+          i += 1
+        } else {
+          resume = "latest"
+        }
+      }
+      continue
+    }
+    if (arg === "--fork-session") {
+      forkSession = true
+      continue
+    }
+    if (arg === "--session-id" || arg.startsWith("--session-id=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--session-id=".length) : args[i + 1]
+      if (!val || val.trim().length === 0 || /[\s/\\]/.test(val.trim())) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --session-id value '${val ?? ""}'. Expected a non-empty identifier without whitespace or path separators.`
+        }
+      }
+      sessionId = val.trim()
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "-n" || arg === "--name" || arg.startsWith("--name=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--name=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Missing value for ${hasEq ? "--name" : arg}`
+        }
+      }
+      sessionName = val.trim()
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--no-session-persistence") {
+      noSessionPersistence = true
       continue
     }
     if (arg === "--fullscreen") {
@@ -976,6 +1217,39 @@ export function parseCliArgs(
     }
     if (arg === "--json") {
       json = true
+      continue
+    }
+    if (arg === "--input-format" || arg.startsWith("--input-format=")) {
+      const hasEq = arg.includes("=")
+      const rawFmt = hasEq ? arg.slice("--input-format=".length) : args[i + 1]
+      const lower = rawFmt?.trim().toLowerCase()
+      if (lower !== "text" && lower !== "stream-json") {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --input-format value '${rawFmt ?? ""}'. Expected: text or stream-json.`
+        }
+      }
+      inputFormat = lower
+      if (lower === "stream-json") {
+        printRequested = true
+      }
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--include-partial-messages") {
+      includePartialMessages = true
+      continue
+    }
+    if (arg === "--no-include-partial-messages") {
+      includePartialMessages = false
+      continue
+    }
+    if (arg === "--include-hook-events") {
+      includeHookEvents = true
       continue
     }
     if (arg === "--output-format" || arg.startsWith("--output-format=")) {
@@ -1100,6 +1374,346 @@ export function parseCliArgs(
         }
       }
       permissionMode = parsedPerm
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--dangerously-skip-permissions") {
+      dangerouslySkipPermissions = true
+      permissionMode = "bypassPermissions"
+      continue
+    }
+    if (arg === "--allow-dangerously-skip-permissions") {
+      allowDangerouslySkipPermissions = true
+      continue
+    }
+    if (arg === "--permission-prompt-tool" || arg.startsWith("--permission-prompt-tool=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--permission-prompt-tool=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing tool name for --permission-prompt-tool"
+        }
+      }
+      permissionPromptTool = val.trim()
+      if (!hasEq) i += 1
+      continue
+    }
+    if (
+      arg === "--allowedTools" ||
+      arg === "--allowed-tools" ||
+      arg.startsWith("--allowedTools=") ||
+      arg.startsWith("--allowed-tools=")
+    ) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice(arg.indexOf("=") + 1) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Missing pattern(s) for ${hasEq ? arg.slice(0, arg.indexOf("=")) : arg}`
+        }
+      }
+      const list = allowedTools ?? []
+      pushCommaEntries(list, val)
+      allowedTools = list
+      if (!hasEq) i += 1
+      continue
+    }
+    if (
+      arg === "--disallowedTools" ||
+      arg === "--disallowed-tools" ||
+      arg.startsWith("--disallowedTools=") ||
+      arg.startsWith("--disallowed-tools=")
+    ) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice(arg.indexOf("=") + 1) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Missing pattern(s) for ${hasEq ? arg.slice(0, arg.indexOf("=")) : arg}`
+        }
+      }
+      const list = disallowedTools ?? []
+      pushCommaEntries(list, val)
+      disallowedTools = list
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--tools" || arg.startsWith("--tools=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--tools=".length) : args[i + 1]
+      if (val === undefined) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing value for --tools (pass \"\" to disable all tools, 'default', or comma-separated names)"
+        }
+      }
+      const list = tools ?? []
+      if (val.trim().length > 0) {
+        pushCommaEntries(list, val)
+      }
+      tools = list
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--mcp-config" || arg.startsWith("--mcp-config=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--mcp-config=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing file path or JSON for --mcp-config"
+        }
+      }
+      const list = mcpConfigs ?? []
+      list.push(val.trim())
+      mcpConfigs = list
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--strict-mcp-config") {
+      strictMcpConfig = true
+      continue
+    }
+    if (arg === "--add-dir" || arg.startsWith("--add-dir=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--add-dir=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing directory path for --add-dir"
+        }
+      }
+      const list = addDirs ?? []
+      pushCommaEntries(list, val)
+      addDirs = list
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--agents" || arg.startsWith("--agents=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--agents=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing JSON object for --agents"
+        }
+      }
+      try {
+        const parsedAgents: unknown = JSON.parse(val)
+        if (typeof parsedAgents !== "object" || parsedAgents === null || Array.isArray(parsedAgents)) {
+          return {
+            mode: "error",
+            executionMode,
+            explicitMode,
+            noBrowser,
+            json,
+            error: "Invalid --agents value: expected a JSON object mapping agent names to definitions."
+          }
+        }
+        agentsJson = val
+        agents = parsedAgents as Readonly<Record<string, unknown>>
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err)
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --agents JSON: ${detail}`
+        }
+      }
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--agent" || arg.startsWith("--agent=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--agent=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing agent name for --agent"
+        }
+      }
+      agent = val.trim()
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--plugin-dir" || arg.startsWith("--plugin-dir=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--plugin-dir=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing directory path for --plugin-dir"
+        }
+      }
+      const list = pluginDirs ?? []
+      list.push(val.trim())
+      pluginDirs = list
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--settings" || arg.startsWith("--settings=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--settings=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing file path or JSON for --settings"
+        }
+      }
+      const list = settingsArgs ?? []
+      list.push(val.trim())
+      settingsArgs = list
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--setting-sources" || arg.startsWith("--setting-sources=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--setting-sources=".length) : args[i + 1]
+      if (val === undefined) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing value for --setting-sources"
+        }
+      }
+      const parsedSources = parseSettingSourcesFast(val)
+      if (!parsedSources.ok) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: parsedSources.error
+        }
+      }
+      settingSources = parsedSources.sources
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "-w" || arg === "--worktree" || arg.startsWith("--worktree=")) {
+      if (arg.startsWith("--worktree=")) {
+        const val = arg.slice("--worktree=".length).trim()
+        worktree = val.length > 0 ? val : true
+      } else {
+        const next = args[i + 1]
+        if (next && !next.startsWith("-") && !/\s/.test(next)) {
+          worktree = next
+          i += 1
+        } else {
+          worktree = true
+        }
+      }
+      continue
+    }
+    if (arg === "--tmux" || arg.startsWith("--tmux=")) {
+      if (arg === "--tmux") {
+        tmux = true
+      } else {
+        const val = arg.slice("--tmux=".length).trim().toLowerCase()
+        if (val === "classic") {
+          tmux = "classic"
+        } else if (val.length === 0 || val === "auto" || val === "default") {
+          tmux = true
+        } else {
+          return {
+            mode: "error",
+            executionMode,
+            explicitMode,
+            noBrowser,
+            json,
+            error: `Invalid --tmux value '${val}'. Expected: --tmux or --tmux=classic.`
+          }
+        }
+      }
+      continue
+    }
+    if (arg === "--verbose") {
+      verbose = true
+      continue
+    }
+    if (arg === "-d2e" || arg === "--debug-to-stderr") {
+      debug = debug ?? true
+      debugToStderr = true
+      continue
+    }
+    if (arg === "-d" || arg === "--debug" || arg.startsWith("--debug=")) {
+      if (arg.startsWith("--debug=")) {
+        const val = arg.slice("--debug=".length).trim()
+        debug = val.length > 0 ? val : true
+      } else {
+        const next = args[i + 1]
+        if (next && !next.startsWith("-") && /^[A-Za-z0-9_,.*:!/-]+$/.test(next)) {
+          debug = next
+          i += 1
+        } else {
+          debug = true
+        }
+      }
+      continue
+    }
+    if (arg === "--debug-file" || arg.startsWith("--debug-file=")) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice("--debug-file=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing file path for --debug-file"
+        }
+      }
+      debugFile = val.trim()
+      debug = debug ?? true
       if (!hasEq) i += 1
       continue
     }
@@ -1442,25 +2056,44 @@ export function parseCliArgs(
       }
       continue
     }
-    if (arg === "-m" || arg === "--model") {
-      const next = args[i + 1]
-      if (!next) {
+    if (arg === "-m" || arg === "--model" || arg.startsWith("--model=")) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice("--model=".length) : args[i + 1]
+      if (!next || next.trim().length === 0) {
         return {
           mode: "error",
           executionMode,
           explicitMode,
           noBrowser,
           json,
-          error: `Missing value for ${arg}`
+          error: `Missing value for ${hasEq ? "--model" : arg}`
         }
       }
-      model = next
-      i += 1
+      model = next.trim()
+      if (!hasEq) i += 1
       continue
     }
-    if (arg === "--subagent-model") {
-      const next = args[i + 1]
-      if (!next) {
+    if (arg === "--fallback-model" || arg.startsWith("--fallback-model=")) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice("--fallback-model=".length) : args[i + 1]
+      if (!next || next.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing value for --fallback-model"
+        }
+      }
+      fallbackModel = next.trim()
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--subagent-model" || arg.startsWith("--subagent-model=")) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice("--subagent-model=".length) : args[i + 1]
+      if (!next || next.trim().length === 0) {
         return {
           mode: "error",
           executionMode,
@@ -1470,13 +2103,14 @@ export function parseCliArgs(
           error: "Missing value for --subagent-model"
         }
       }
-      subagentModel = next
-      i += 1
+      subagentModel = next.trim()
+      if (!hasEq) i += 1
       continue
     }
-    if (arg === "--base-url") {
-      const next = args[i + 1]
-      if (!next) {
+    if (arg === "--base-url" || arg.startsWith("--base-url=")) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice("--base-url=".length) : args[i + 1]
+      if (!next || next.trim().length === 0) {
         return {
           mode: "error",
           executionMode,
@@ -1499,12 +2133,18 @@ export function parseCliArgs(
           error: `Blocked non-loopback --base-url '${next}'. Psionic Code v0.2 only allows local Psionic loopback URLs (http://127.0.0.1, http://localhost, http://[::1]).`
         }
       }
-      baseUrl = next
-      i += 1
+      baseUrl = next.trim()
+      if (!hasEq) i += 1
       continue
     }
-    if (arg === "--system") {
-      const next = args[i + 1]
+    if (
+      arg === "--system" ||
+      arg === "--system-prompt" ||
+      arg.startsWith("--system=") ||
+      arg.startsWith("--system-prompt=")
+    ) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice(arg.indexOf("=") + 1) : args[i + 1]
       if (!next) {
         return {
           mode: "error",
@@ -1512,11 +2152,62 @@ export function parseCliArgs(
           explicitMode,
           noBrowser,
           json,
-          error: "Missing value for --system"
+          error: `Missing value for ${hasEq ? arg.slice(0, arg.indexOf("=")) : arg}`
         }
       }
       systemPrompt = next
-      i += 1
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--append-system-prompt" || arg.startsWith("--append-system-prompt=")) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice("--append-system-prompt=".length) : args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing value for --append-system-prompt"
+        }
+      }
+      appendSystemPrompt = appendSystemPrompt ? `${appendSystemPrompt}\n\n${next}` : next
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--system-prompt-file" || arg.startsWith("--system-prompt-file=")) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice("--system-prompt-file=".length) : args[i + 1]
+      if (!next || next.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing file path for --system-prompt-file"
+        }
+      }
+      systemPromptFile = next.trim()
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--append-system-prompt-file" || arg.startsWith("--append-system-prompt-file=")) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice("--append-system-prompt-file=".length) : args[i + 1]
+      if (!next || next.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing file path for --append-system-prompt-file"
+        }
+      }
+      appendSystemPromptFile = next.trim()
+      if (!hasEq) i += 1
       continue
     }
     if (arg === "--theme") {
@@ -1557,27 +2248,22 @@ export function parseCliArgs(
       i += 1
       continue
     }
-    if (arg === "--effort") {
-      const next = args[i + 1]?.toLowerCase()
-      if (
-        next !== "off" &&
-        next !== "low" &&
-        next !== "medium" &&
-        next !== "high" &&
-        next !== "xhigh" &&
-        next !== "auto"
-      ) {
+    if (arg === "--effort" || arg.startsWith("--effort=")) {
+      const hasEq = arg.includes("=")
+      const rawEffort = hasEq ? arg.slice("--effort=".length) : args[i + 1]
+      const parsedEffort = parseReasoningEffortFast(rawEffort)
+      if (!parsedEffort) {
         return {
           mode: "error",
           executionMode,
           explicitMode,
           noBrowser,
           json,
-          error: "Invalid --effort value. Expected: off, low, medium, high, xhigh, or auto."
+          error: "Invalid --effort value. Expected: off, low, medium, high, xhigh (or max), or auto."
         }
       }
-      reasoningEffort = next
-      i += 1
+      reasoningEffort = parsedEffort
+      if (!hasEq) i += 1
       continue
     }
     if (arg === "--subagent-effort") {
@@ -1679,67 +2365,18 @@ export function parseCliArgs(
       replayTracesPath,
       exportLoraPath,
       exportNipOptPath,
+      verbose,
+      debug,
+      debugToStderr,
+      debugFile,
+      settingsArgs,
+      settingSources,
       noBrowser,
       json
     }
   }
 
-  if (printRequested || (json && (goal !== undefined || rsi !== undefined))) {
-    const effectivePrompt = prompt && prompt.trim().length > 0 ? prompt : (goal ?? rsi)
-    if (!effectivePrompt || effectivePrompt.trim().length === 0) {
-      if (!options.stdinIsPiped) {
-        return {
-          mode: "error",
-          executionMode,
-          explicitMode,
-          noBrowser,
-          json,
-          error: 'Missing prompt text for -p/--print. Example: psionic-code -p "hello"'
-        }
-      }
-    }
-    return {
-      mode: "print",
-      executionMode,
-      explicitMode,
-      bare,
-      serverMode,
-      standalone,
-      daemonDir,
-      daemonPort,
-      prompt: effectivePrompt,
-      model,
-      subagentModel,
-      baseUrl,
-      systemPrompt,
-      decoderHarness,
-      reasoningEffort,
-      subagentEffort,
-      permissionMode,
-      cwd,
-      outputFormat,
-      jsonSchema,
-      maxTurns,
-      maxBudgetUsd,
-      goal,
-      goalBudget,
-      rsi,
-      rsiBench,
-      rsiCapUsdMicros,
-      rsiCloud,
-      maxContinuations,
-      persistent,
-      coordinator,
-      policyPath,
-      mcpServers,
-      trustWorkspace,
-      noBrowser,
-      json
-    }
-  }
-
-  return {
-    mode: "tui",
+  const sharedSessionFields = {
     executionMode,
     explicitMode,
     bare,
@@ -1747,15 +2384,38 @@ export function parseCliArgs(
     standalone,
     daemonDir,
     daemonPort,
-    prompt,
     model,
+    fallbackModel,
     subagentModel,
     baseUrl,
     systemPrompt,
+    appendSystemPrompt,
+    systemPromptFile,
+    appendSystemPromptFile,
     decoderHarness,
     reasoningEffort,
     subagentEffort,
+    permissionMode,
+    dangerouslySkipPermissions,
+    allowDangerouslySkipPermissions,
+    permissionPromptTool,
+    allowedTools,
+    disallowedTools,
+    tools,
+    cwd,
+    outputFormat,
+    inputFormat,
+    includePartialMessages,
+    includeHookEvents,
+    jsonSchema,
+    maxTurns,
+    maxBudgetUsd,
+    continueSession,
     resume,
+    forkSession,
+    sessionId,
+    sessionName,
+    noSessionPersistence,
     themeName,
     tuiScreenMode,
     goal,
@@ -1769,9 +2429,51 @@ export function parseCliArgs(
     coordinator,
     policyPath,
     mcpServers,
+    mcpConfigs,
+    strictMcpConfig,
+    addDirs,
+    agentsJson,
+    agents,
+    agent,
+    pluginDirs,
+    settingsArgs,
+    settingSources,
+    worktree,
+    tmux,
+    verbose,
+    debug,
+    debugToStderr,
+    debugFile,
     trustWorkspace,
     noBrowser,
     json
+  }
+
+  if (printRequested || (json && (goal !== undefined || rsi !== undefined))) {
+    const effectivePrompt = prompt && prompt.trim().length > 0 ? prompt : (goal ?? rsi)
+    if (!effectivePrompt || effectivePrompt.trim().length === 0) {
+      if (!options.stdinIsPiped && inputFormat !== "stream-json") {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: 'Missing prompt text for -p/--print. Example: psionic-code -p "hello"'
+        }
+      }
+    }
+    return {
+      mode: "print",
+      ...sharedSessionFields,
+      prompt: effectivePrompt
+    }
+  }
+
+  return {
+    mode: "tui",
+    ...sharedSessionFields,
+    prompt
   }
 }
 
@@ -1800,9 +2502,292 @@ function isOpenTuiRuntimeSupported(): boolean {
   return major > 26 || (major === 26 && minor >= 4)
 }
 
+export function buildCliSettingsContext(
+  parsed: ParsedCliArgs,
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly resolvedAppendSystemPrompt?: string | undefined
+  } = {}
+): ActiveCliSettingsContext {
+  const env = options.env ?? process.env
+  const rawConfigDir = env["PSIONIC_CONFIG_DIR"]?.trim()
+  const appendPrompt = options.resolvedAppendSystemPrompt ?? parsed.appendSystemPrompt
+
+  const cliFlags: Record<string, unknown> = {}
+  if (parsed.permissionMode !== undefined) cliFlags["permissionMode"] = parsed.permissionMode
+  if (parsed.model !== undefined) cliFlags["model"] = parsed.model
+  if (parsed.fallbackModel !== undefined) cliFlags["fallbackModel"] = parsed.fallbackModel
+  if (parsed.subagentModel !== undefined) cliFlags["subagentModel"] = parsed.subagentModel
+  if (parsed.subagentEffort !== undefined) cliFlags["subagentEffort"] = parsed.subagentEffort
+  if (parsed.baseUrl !== undefined) cliFlags["baseUrl"] = parsed.baseUrl
+  if (parsed.decoderHarness !== undefined) cliFlags["decoderHarness"] = parsed.decoderHarness
+  if (parsed.reasoningEffort !== undefined) cliFlags["reasoningEffort"] = parsed.reasoningEffort
+  if (parsed.themeName !== undefined) cliFlags["theme"] = parsed.themeName
+  if (parsed.allowedTools !== undefined) cliFlags["allowedTools"] = [...parsed.allowedTools]
+  if (parsed.disallowedTools !== undefined) {
+    cliFlags["disallowedTools"] = [...parsed.disallowedTools]
+  }
+  if (parsed.tools !== undefined) cliFlags["tools"] = [...parsed.tools]
+  if (parsed.allowDangerouslySkipPermissions !== undefined) {
+    cliFlags["allowDangerouslySkipPermissions"] = parsed.allowDangerouslySkipPermissions
+  }
+  if (parsed.permissionPromptTool !== undefined) {
+    cliFlags["permissionPromptTool"] = parsed.permissionPromptTool
+  }
+  if (appendPrompt !== undefined) cliFlags["appendSystemPrompt"] = appendPrompt
+  if (parsed.addDirs !== undefined) cliFlags["additionalDirectories"] = [...parsed.addDirs]
+  if (parsed.agent !== undefined) cliFlags["agent"] = parsed.agent
+  if (parsed.agents !== undefined) cliFlags["agents"] = parsed.agents
+  if (parsed.pluginDirs !== undefined) cliFlags["pluginDirs"] = [...parsed.pluginDirs]
+  if (parsed.verbose !== undefined) cliFlags["verbose"] = parsed.verbose
+  if (parsed.debug !== undefined) cliFlags["debug"] = parsed.debug
+  if (parsed.debugFile !== undefined) cliFlags["debugFile"] = parsed.debugFile
+
+  return {
+    ...(Object.keys(cliFlags).length > 0 ? { cliFlags } : {}),
+    ...(parsed.settingsArgs && parsed.settingsArgs.length > 0
+      ? { extraSettings: [...parsed.settingsArgs] }
+      : {}),
+    ...(parsed.settingSources !== undefined ? { settingSources: [...parsed.settingSources] } : {}),
+    ...(parsed.bare !== undefined ? { bare: parsed.bare } : {}),
+    ...(rawConfigDir && rawConfigDir.length > 0 ? { configDir: rawConfigDir } : {}),
+    ...(parsed.mcpConfigs && parsed.mcpConfigs.length > 0
+      ? { mcpConfigs: [...parsed.mcpConfigs] }
+      : {}),
+    ...(parsed.strictMcpConfig !== undefined ? { strictMcpConfig: parsed.strictMcpConfig } : {})
+  }
+}
+
+export async function resolveEffectiveSystemPrompt(
+  parsed: Pick<
+    ParsedCliArgs,
+    "systemPrompt" | "appendSystemPrompt" | "systemPromptFile" | "appendSystemPromptFile"
+  >,
+  cwd: string = process.cwd()
+): Promise<
+  | {
+      readonly ok: true
+      readonly systemPrompt?: string | undefined
+      readonly appendSystemPrompt?: string | undefined
+    }
+  | { readonly ok: false; readonly error: string }
+> {
+  let replacement = parsed.systemPrompt
+  let appended = parsed.appendSystemPrompt
+
+  if (parsed.systemPromptFile || parsed.appendSystemPromptFile) {
+    const [fsMod, pathMod] = await Promise.all([import("node:fs"), import("node:path")])
+    if (parsed.systemPromptFile) {
+      const resolvedPath = pathMod.isAbsolute(parsed.systemPromptFile)
+        ? parsed.systemPromptFile
+        : pathMod.resolve(cwd, parsed.systemPromptFile)
+      if (!fsMod.existsSync(resolvedPath)) {
+        return {
+          ok: false,
+          error: `--system-prompt-file not found: '${resolvedPath}'.`
+        }
+      }
+      try {
+        replacement = fsMod.readFileSync(resolvedPath, "utf8")
+      } catch (err) {
+        return {
+          ok: false,
+          error: `Failed to read --system-prompt-file '${resolvedPath}': ${err instanceof Error ? err.message : String(err)}`
+        }
+      }
+    }
+    if (parsed.appendSystemPromptFile) {
+      const resolvedPath = pathMod.isAbsolute(parsed.appendSystemPromptFile)
+        ? parsed.appendSystemPromptFile
+        : pathMod.resolve(cwd, parsed.appendSystemPromptFile)
+      if (!fsMod.existsSync(resolvedPath)) {
+        return {
+          ok: false,
+          error: `--append-system-prompt-file not found: '${resolvedPath}'.`
+        }
+      }
+      try {
+        const fileText = fsMod.readFileSync(resolvedPath, "utf8")
+        appended = appended ? `${appended}\n\n${fileText}` : fileText
+      } catch (err) {
+        return {
+          ok: false,
+          error: `Failed to read --append-system-prompt-file '${resolvedPath}': ${err instanceof Error ? err.message : String(err)}`
+        }
+      }
+    }
+  }
+
+  if (replacement !== undefined && appended !== undefined) {
+    return {
+      ok: true,
+      systemPrompt: `${replacement}\n\n${appended}`,
+      appendSystemPrompt: appended
+    }
+  }
+  return {
+    ok: true,
+    ...(replacement !== undefined ? { systemPrompt: replacement } : {}),
+    ...(appended !== undefined ? { appendSystemPrompt: appended } : {})
+  }
+}
+
+export interface CreateCliWorkspaceTrustPrompterOptions {
+  readonly write?: ((chunk: string) => void) | undefined
+  readonly readLine?: ((prompt: string) => Promise<string>) | undefined
+  readonly allowSafeMode?: boolean | undefined
+  readonly onDecision?:
+    | ((result: {
+        readonly trusted: boolean
+        readonly action: "trust" | "safe-mode" | "exit"
+        readonly canonicalPath: string
+      }) => void)
+    | undefined
+}
+
+/**
+ * Creates a `promptForWorkspaceTrust` callback backed by `inspectTrustDialogRisks` and
+ * `createWorkspaceTrustPrompter` from `src/tui/trustDialog.ts`.
+ */
+export function createCliWorkspaceTrustPrompter(
+  options: CreateCliWorkspaceTrustPrompterOptions = {}
+): (request: { readonly cwd: string; readonly canonicalPath: string }) => Promise<boolean> {
+  return async (request: {
+    readonly cwd: string
+    readonly canonicalPath: string
+  }): Promise<boolean> => {
+    const { createWorkspaceTrustPrompter, inspectTrustDialogRisks } = await import(
+      "./tui/trustDialog.ts"
+    )
+    const inspection = inspectTrustDialogRisks(request.canonicalPath)
+    const write = options.write ?? ((chunk: string) => process.stderr.write(chunk))
+    const readLine =
+      options.readLine ??
+      (async (promptText: string): Promise<string> => {
+        const readline = await import("node:readline/promises")
+        const rl = readline.createInterface({
+          input: process.stdin,
+          output: process.stderr
+        })
+        try {
+          return await rl.question(promptText)
+        } finally {
+          rl.close()
+        }
+      })
+
+    const prompter = createWorkspaceTrustPrompter(
+      async (descriptor, controller) => {
+        const state = controller.getState()
+        write(`\n${descriptor.title}\n`)
+        write(`Workspace: ${state.canonicalPath}\n`)
+        if (state.inspection.items.length > 0) {
+          write("Detected workspace files:\n")
+          for (const item of state.inspection.items.slice(0, state.maxVisibleRiskItems)) {
+            const detail = item.detail ? ` (${item.detail})` : ""
+            write(`  - [${item.category.toUpperCase()}] ${item.relativePath}${detail}\n`)
+          }
+          if (state.inspection.items.length > state.maxVisibleRiskItems) {
+            write(
+              `  ... and ${state.inspection.items.length - state.maxVisibleRiskItems} more item(s)\n`
+            )
+          }
+        }
+        write("\n")
+        for (const opt of state.options) {
+          write(`  [${opt.index}] ${opt.label} — ${opt.description}\n`)
+        }
+        const answer = (await readLine(`\nSelect [1-${state.options.length}] (default 1): `))
+          .trim()
+          .toLowerCase()
+        let keyInput: {
+          readonly name: string
+          readonly sequence: string
+          readonly ctrl: boolean
+          readonly meta: boolean
+          readonly shift: boolean
+        }
+        if (answer === "" || answer === "1" || answer === "y" || answer === "yes") {
+          keyInput = { name: "1", sequence: "1", ctrl: false, meta: false, shift: false }
+        } else if (
+          (answer === "2" || answer === "s" || answer === "safe") &&
+          state.options.length >= 2
+        ) {
+          keyInput = { name: "2", sequence: "2", ctrl: false, meta: false, shift: false }
+        } else if (answer === "3" || answer === "n" || answer === "no" || answer === "q") {
+          const exitIndex = String(state.options.length)
+          keyInput = { name: exitIndex, sequence: exitIndex, ctrl: false, meta: false, shift: false }
+        } else {
+          keyInput = { name: "escape", sequence: "\x1b", ctrl: false, meta: false, shift: false }
+        }
+        const handled = controller.handleKey(keyInput)
+        const result = handled.handled && handled.close ? handled.result : undefined
+        if (result) {
+          options.onDecision?.({
+            trusted: result.trusted,
+            action: result.action,
+            canonicalPath: result.canonicalPath
+          })
+        }
+        return result
+      },
+      { allowSafeMode: options.allowSafeMode ?? true }
+    )
+
+    return prompter({
+      cwd: request.cwd,
+      canonicalPath: request.canonicalPath,
+      artifacts: inspection.artifacts
+    })
+  }
+}
+
+function applyCliRuntimeEnv(
+  parsed: ParsedCliArgs,
+  resolvedAppendSystemPrompt?: string
+): void {
+  if (parsed.bare) {
+    process.env["PSIONIC_BARE"] = "1"
+  }
+  if (parsed.verbose) {
+    process.env["PSIONIC_VERBOSE"] = "1"
+  }
+  if (parsed.debug !== undefined) {
+    process.env["PSIONIC_DEBUG"] = parsed.debug === true ? "*" : parsed.debug
+  }
+  if (parsed.debugToStderr) {
+    process.env["PSIONIC_DEBUG_TO_STDERR"] = "1"
+  }
+  if (parsed.debugFile) {
+    process.env["PSIONIC_DEBUG_FILE"] = parsed.debugFile
+  }
+  if (resolvedAppendSystemPrompt !== undefined) {
+    process.env["PSIONIC_APPEND_SYSTEM_PROMPT"] = resolvedAppendSystemPrompt
+  }
+  if (parsed.fallbackModel) {
+    process.env["PSIONIC_FALLBACK_MODEL"] = parsed.fallbackModel
+  }
+  if (parsed.sessionId) {
+    process.env["PSIONIC_SESSION_ID"] = parsed.sessionId
+  }
+  if (parsed.sessionName) {
+    process.env["PSIONIC_SESSION_NAME"] = parsed.sessionName
+  }
+  if (parsed.forkSession) {
+    process.env["PSIONIC_FORK_SESSION"] = "1"
+  }
+  if (parsed.noSessionPersistence) {
+    process.env["PSIONIC_NO_SESSION_PERSISTENCE"] = "1"
+  }
+  if (parsed.tmux) {
+    process.env["PSIONIC_TMUX"] = parsed.tmux === "classic" ? "classic" : "1"
+  }
+}
+
 export async function main(argv: ReadonlyArray<string>): Promise<number> {
   const profiler = new StartupProfiler()
   const stdinIsPiped = process.stdin.isTTY !== true
+  const stdoutIsTTY = process.stdout.isTTY === true
   const parsed = profiler.measureSync("parse-args", () => parseCliArgs(argv, { stdinIsPiped }))
   if (parsed.mode === "version") {
     profiler.measureSync("version-fast-path", () => {
@@ -1852,6 +2837,21 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       installLocalInferenceFetchGuard()
     }
   })
+  if (parsed.mode === "mcp-cli") {
+    const { runMcpCli } = await import("./modes/mcpCli.ts")
+    return runMcpCli(parsed.mcpCliArgs ?? [], {
+      cwd: parsed.cwd
+    })
+  }
+  if (parsed.mode === "doctor") {
+    const { runDoctorCli } = await import("./modes/doctorCli.ts")
+    return runDoctorCli({
+      cwd: parsed.cwd,
+      json: parsed.json,
+      verbose: parsed.verbose,
+      trustWorkspace: parsed.trustWorkspace
+    })
+  }
   if (parsed.mode === "login") {
     if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
       const { runLoginCli } = await import("./modes/authCli.ts")
@@ -1963,16 +2963,53 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     process.stderr.write("provider is not included in Psionic Code v0.2 (local Psionic build).\n")
     return 2
   }
+
+  // Load settings cascade env overrides (`PSIONIC_CONFIG_DIR`, `PSIONIC_MODEL`, `PSIONIC_EFFORT_LEVEL`, `PSIONIC_API_TIMEOUT_MS`)
+  const { readPsionicEnvOverrides, setActiveCliSettingsContext } = await import(
+    "./runtime/settingsCascade.ts"
+  )
+  const envOverrides = readPsionicEnvOverrides(process.env)
+  const effectiveModelFromEnvOrCli = parsed.model ?? envOverrides.model
+  const effectiveEffortFromEnvOrCli = parsed.reasoningEffort ?? envOverrides.effortLevel
+
+  let effectiveCwd = parsed.cwd ?? process.cwd()
+  if (parsed.worktree !== undefined) {
+    const { createIsolatedWorktree } = await import("./chat/worktreeIsolation.ts")
+    const wt = createIsolatedWorktree({
+      parentCwd: effectiveCwd,
+      subagentId: typeof parsed.worktree === "string" ? parsed.worktree : "cli-session"
+    })
+    if (!wt.ok) {
+      process.stderr.write(`${wt.error}\n`)
+      return 2
+    }
+    effectiveCwd = wt.worktree.childCwd
+  }
+
+  const promptResolution = await resolveEffectiveSystemPrompt(parsed, effectiveCwd)
+  if (!promptResolution.ok) {
+    process.stderr.write(`${promptResolution.error}\n`)
+    return 2
+  }
+
+  applyCliRuntimeEnv(parsed, promptResolution.appendSystemPrompt)
+  setActiveCliSettingsContext(
+    buildCliSettingsContext(parsed, {
+      env: process.env,
+      resolvedAppendSystemPrompt: promptResolution.appendSystemPrompt
+    })
+  )
+
   if (parsed.mode === "acp") {
     const { runAcpServer } = await import("./modes/acp.ts")
     return runAcpServer({
-      cwd: parsed.cwd,
+      cwd: effectiveCwd,
       mode: parsed.explicitMode ? parsed.executionMode : undefined,
       baseUrl: parsed.baseUrl,
-      model: parsed.model,
-      systemPrompt: parsed.systemPrompt,
+      model: effectiveModelFromEnvOrCli,
+      systemPrompt: promptResolution.systemPrompt,
       decoderHarness: parsed.decoderHarness,
-      reasoningEffort: parsed.reasoningEffort,
+      reasoningEffort: effectiveEffortFromEnvOrCli,
       permissionMode: parsed.permissionMode,
       trustWorkspace: parsed.trustWorkspace
     })
@@ -1980,7 +3017,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
   if (parsed.mode === "mcp-serve") {
     const { runMcpStdioServer } = await import("./modes/mcpServer.ts")
     return runMcpStdioServer({
-      cwd: parsed.cwd,
+      cwd: effectiveCwd,
       permissionMode: parsed.permissionMode,
       trustWorkspace: parsed.trustWorkspace
     })
@@ -2019,7 +3056,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
         coordinatorUrl: parsed.runnerCoordinatorUrl,
         authToken: parsed.runnerAuthToken,
         mode: parsed.runnerMode,
-        cwd: parsed.cwd,
+        cwd: effectiveCwd,
         pollIntervalMs: parsed.runnerPollIntervalMs,
         once: parsed.runnerOnce,
         json: parsed.json
@@ -2035,26 +3072,85 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       json: parsed.json
     })
   }
-  if (parsed.mode === "print") {
-    const { combinePromptWithStdin, readPipedStdin, runHeadlessPrompt } = await import(
+
+  const executeHeadlessMode = async (preReadStdinText?: string): Promise<number> => {
+    let customMcpManager: import("./mcp/client.ts").McpManager | undefined
+    let effectiveMcpServers: ReadonlyArray<string> | undefined = parsed.bare
+      ? undefined
+      : parsed.mcpServers
+
+    if ((parsed.mcpConfigs && parsed.mcpConfigs.length > 0) || parsed.strictMcpConfig) {
+      const { resolveMcpManagerConfigOptions } = await import("./modes/mcpCli.ts")
+      const resolvedMcp = resolveMcpManagerConfigOptions({
+        cwd: effectiveCwd,
+        mcpConfigs: parsed.mcpConfigs,
+        strictMcpConfig: parsed.strictMcpConfig
+      })
+      if (resolvedMcp.errors.length > 0) {
+        for (const err of resolvedMcp.errors) {
+          process.stderr.write(`${err}\n`)
+        }
+        return 2
+      }
+      const { McpManager } = await import("./mcp/client.ts")
+      customMcpManager = new McpManager({
+        cwd: effectiveCwd,
+        trustedWorkspace: parsed.trustWorkspace ?? false,
+        ephemeralServers: resolvedMcp.ephemeralServers,
+        strictMcpConfig: resolvedMcp.strictMcpConfig
+      })
+      if (parsed.mcpServers && parsed.mcpServers.length > 0) {
+        effectiveMcpServers = parsed.mcpServers
+      } else if (resolvedMcp.ephemeralServers.length > 0) {
+        effectiveMcpServers = resolvedMcp.ephemeralServers.map((s) => s.name)
+      }
+    }
+
+    const { combinePromptWithStdin, detectNonTtyAutoPrint, runHeadlessPrompt } = await import(
       "./modes/headless.ts"
     )
-    const stdinText = stdinIsPiped ? await readPipedStdin() : undefined
-    const effectivePrompt = combinePromptWithStdin(parsed.prompt, stdinText)
-    if (effectivePrompt.trim().length === 0 && !parsed.goal && !parsed.rsi) {
+    const isStreamJsonInput = parsed.inputFormat === "stream-json"
+    let stdinText = preReadStdinText
+    if (!isStreamJsonInput && stdinText === undefined && stdinIsPiped) {
+      const detected = await detectNonTtyAutoPrint({
+        stdinIsTTY: false,
+        stdoutIsTTY,
+        explicitPrintFlag: true,
+        inputFormat: parsed.inputFormat,
+        writeStderr: (chunk) => {
+          process.stderr.write(chunk)
+        }
+      })
+      stdinText = detected.stdinText
+    }
+    const effectivePrompt = isStreamJsonInput
+      ? (parsed.prompt ?? "")
+      : combinePromptWithStdin(parsed.prompt, stdinText)
+    if (
+      !isStreamJsonInput &&
+      effectivePrompt.trim().length === 0 &&
+      !parsed.goal &&
+      !parsed.rsi
+    ) {
       process.stderr.write('Missing prompt text for -p/--print. Example: psionic-code -p "hello"\n')
       return 2
     }
+
     return runHeadlessPrompt({
       mode: parsed.explicitMode ? parsed.executionMode : undefined,
       prompt: effectivePrompt,
-      cwd: parsed.cwd,
+      inputFormat: parsed.inputFormat,
+      includePartialMessages: parsed.includePartialMessages,
+      includeHookEvents: parsed.includeHookEvents,
+      stdinStream: isStreamJsonInput ? process.stdin : undefined,
+      resumeSessionId: parsed.resume,
+      cwd: effectiveCwd,
       baseUrl: parsed.baseUrl,
-      model: parsed.model,
+      model: effectiveModelFromEnvOrCli,
       subagentModel: parsed.subagentModel,
-      systemPrompt: parsed.systemPrompt,
+      systemPrompt: promptResolution.systemPrompt,
       decoderHarness: parsed.decoderHarness,
-      reasoningEffort: parsed.reasoningEffort,
+      reasoningEffort: effectiveEffortFromEnvOrCli,
       subagentEffort: parsed.subagentEffort,
       permissionMode: parsed.permissionMode,
       goal: parsed.goal,
@@ -2071,10 +3167,41 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       persistent: parsed.persistent,
       coordinatorMode: parsed.coordinator,
       policyPath: parsed.policyPath,
-      mcpServers: parsed.mcpServers,
+      mcpServers: effectiveMcpServers,
+      mcpManager: customMcpManager,
+      hooks: parsed.bare ? [] : undefined,
       trustWorkspace: parsed.trustWorkspace,
       json: parsed.json
     })
+  }
+
+  if (parsed.mode === "print") {
+    return executeHeadlessMode()
+  }
+
+  // Non-TTY piped stdin / non-TTY stdout auto-print detection (R2-06)
+  if (stdinIsPiped || !stdoutIsTTY) {
+    const { detectNonTtyAutoPrint } = await import("./modes/headless.ts")
+    const detection = await detectNonTtyAutoPrint({
+      stdinIsTTY: !stdinIsPiped,
+      stdoutIsTTY,
+      hasPositionalPrompt: Boolean(parsed.prompt && parsed.prompt.trim().length > 0),
+      explicitPrintFlag: false,
+      inputFormat: parsed.inputFormat,
+      writeStderr: (chunk) => {
+        process.stderr.write(chunk)
+      }
+    })
+    if (
+      detection.shouldAutoPrint &&
+      (parsed.inputFormat === "stream-json" ||
+        (detection.stdinText && detection.stdinText.trim().length > 0) ||
+        (parsed.prompt && parsed.prompt.trim().length > 0) ||
+        parsed.goal !== undefined ||
+        parsed.rsi !== undefined)
+    ) {
+      return executeHeadlessMode(detection.stdinText)
+    }
   }
 
   if (!isOpenTuiRuntimeSupported()) {
@@ -2086,10 +3213,14 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     return 2
   }
 
+  if (effectiveCwd !== process.cwd()) {
+    process.chdir(effectiveCwd)
+  }
+
   let effectiveMode: ExecutionMode | undefined = parsed.explicitMode
     ? parsed.executionMode
     : undefined
-  let effectiveModel: string | undefined = parsed.model
+  let effectiveModel: string | undefined = effectiveModelFromEnvOrCli
 
   if (!parsed.bare) {
     const { needsFirstRunOnboarding, runFirstRunOnboarding } = await profiler.measureAsync(
@@ -2119,6 +3250,18 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     }
   }
 
+  let trustDialogRequestedExit = false
+  const promptForWorkspaceTrust =
+    !stdinIsPiped && stdoutIsTTY && !parsed.trustWorkspace && !parsed.bare
+      ? createCliWorkspaceTrustPrompter({
+          onDecision: (decision) => {
+            if (decision.action === "exit") {
+              trustDialogRequestedExit = true
+            }
+          }
+        })
+      : undefined
+
   const { launchChatTui } = await profiler.measureAsync("import-tui", () =>
     import("./tui/chatApp.ts")
   )
@@ -2128,9 +3271,9 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     baseUrl: parsed.baseUrl,
     model: effectiveModel,
     subagentModel: parsed.subagentModel,
-    systemPrompt: parsed.systemPrompt,
+    systemPrompt: promptResolution.systemPrompt,
     decoderHarness: parsed.decoderHarness,
-    reasoningEffort: parsed.reasoningEffort,
+    reasoningEffort: effectiveEffortFromEnvOrCli,
     subagentEffort: parsed.subagentEffort,
     resume: parsed.resume,
     themeName: parsed.themeName,
@@ -2144,9 +3287,10 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     maxContinuations: parsed.maxContinuations,
     persistent: parsed.persistent,
     coordinatorMode: parsed.coordinator,
-    trustWorkspace: parsed.trustWorkspace
+    trustWorkspace: parsed.trustWorkspace,
+    promptForWorkspaceTrust
   })
-  return 0
+  return trustDialogRequestedExit ? 0 : 0
 }
 
 const isDirectExecution =

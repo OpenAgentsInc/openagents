@@ -32,6 +32,41 @@ export const CURRENT_SETTINGS_SCHEMA_VERSION = 2
 
 export type SettingsLayerName = "user" | "project" | "local" | "cliFlags" | "managed"
 
+export type SettingSourceName = "user" | "project" | "local"
+
+export const ALL_SETTING_SOURCES: ReadonlyArray<SettingSourceName> = ["user", "project", "local"]
+
+export interface PsionicEnvOverrides {
+  readonly configDir?: string | undefined
+  readonly model?: string | undefined
+  readonly effortLevel?: ReasoningEffortProfile | undefined
+  readonly apiTimeoutMs?: number | undefined
+}
+
+export interface BareIsolationPolicy {
+  readonly enabled: boolean
+  readonly skipUserSettings: boolean
+  readonly skipProjectSettings: boolean
+  readonly skipLocalSettings: boolean
+  readonly skipInstructions: boolean
+  readonly skipHooks: boolean
+  readonly skipPlugins: boolean
+  readonly skipAutoMemory: boolean
+  readonly skipLsp: boolean
+  readonly skipMcpDiscovery: boolean
+  readonly skipOnboarding: boolean
+}
+
+export interface ActiveCliSettingsContext {
+  readonly cliFlags?: Partial<PsionicSettings> | undefined
+  readonly extraSettings?: ReadonlyArray<string> | undefined
+  readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
+  readonly bare?: boolean | undefined
+  readonly configDir?: string | undefined
+  readonly mcpConfigs?: ReadonlyArray<string> | undefined
+  readonly strictMcpConfig?: boolean | undefined
+}
+
 export interface SettingsPermissionsBlock {
   readonly allow?: ReadonlyArray<string> | undefined
   readonly ask?: ReadonlyArray<string> | undefined
@@ -65,6 +100,7 @@ export interface PsionicSettings {
   readonly schemaVersion?: number | undefined
   readonly mode?: PreferenceExecutionMode | undefined
   readonly model?: string | undefined
+  readonly fallbackModel?: string | undefined
   readonly subagentModel?: string | undefined
   readonly subagentEffort?: string | undefined
   readonly provider?: string | undefined
@@ -72,8 +108,25 @@ export interface PsionicSettings {
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly theme?: PreferenceThemeName | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly apiTimeoutMs?: number | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly permissions?: SettingsPermissionsBlock | undefined
+  readonly tools?: ReadonlyArray<string> | undefined
+  readonly allowedTools?: ReadonlyArray<string> | undefined
+  readonly disallowedTools?: ReadonlyArray<string> | undefined
+  readonly allowDangerouslySkipPermissions?: boolean | undefined
+  readonly permissionPromptTool?: string | undefined
+  readonly appendSystemPrompt?: string | undefined
+  readonly additionalDirectories?: ReadonlyArray<string> | undefined
+  readonly agent?: string | undefined
+  readonly agents?: Readonly<Record<string, unknown>> | undefined
+  readonly pluginDirs?: ReadonlyArray<string> | undefined
+  readonly bare?: boolean | undefined
+  readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
+  readonly verbose?: boolean | undefined
+  readonly debug?: string | boolean | undefined
+  readonly debugFile?: string | undefined
+  readonly statusLine?: Readonly<Record<string, unknown>> | undefined
   readonly disableHostSandbox?: boolean | undefined
   readonly sandbox?: SettingsSandboxBlock | undefined
   readonly allowAllEnvVars?: boolean | undefined
@@ -91,6 +144,7 @@ export type SettingsWarningCode =
   | "security_override_rejected"
   | "untrusted_project_skipped"
   | "read_error"
+  | "invalid_inline_settings"
 
 export interface SettingsWarning {
   readonly code: SettingsWarningCode
@@ -121,12 +175,22 @@ export interface SettingsMigrationResult {
 export interface LoadSettingsCascadeOptions {
   readonly cwd: string
   readonly homeDir?: string | undefined
+  /** Environment variable map for reading `PSIONIC_CONFIG_DIR`, `PSIONIC_MODEL`, `PSIONIC_EFFORT_LEVEL`, `PSIONIC_API_TIMEOUT_MS`. Defaults to `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  /** Explicit config directory override (takes precedence over `PSIONIC_CONFIG_DIR` and `<homeDir>/.openagents/psionic-code`). */
+  readonly configDir?: string | undefined
   /**
    * Explicit workspace trust flag. When omitted, defaults to `isWorkspaceTrusted(cwd, { homeDir })`.
    * Repo-checked-in `project` settings are ONLY loaded when `trustedWorkspace === true`.
    */
   readonly trustedWorkspace?: boolean | undefined
   readonly cliFlags?: Partial<PsionicSettings> | undefined
+  /** Extra ephemeral `--settings <file-or-json>` entries merged above `local` and below `cliFlags`. */
+  readonly extraSettings?: ReadonlyArray<string> | undefined
+  /** Restrict loaded file layers (`--setting-sources user,project,local`). Managed policy always applies. */
+  readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
+  /** True `--bare` isolation mode: skips user/project/local settings unless explicitly passed via `--settings` or `--setting-sources`. */
+  readonly bare?: boolean | undefined
   /** Override OS default managed-settings path (primarily for tests). */
   readonly managedSettingsPath?: string | undefined
   /** Platform override for resolving default managed-settings path. */
@@ -140,6 +204,224 @@ export interface SettingsCascadeResult {
   readonly permissionRules: ReadonlyArray<PermissionRule>
   readonly trustedWorkspace: boolean
   readonly activeFiles: ReadonlyArray<string>
+  readonly bare: boolean
+  readonly bareIsolation: BareIsolationPolicy
+  readonly activeSources: ReadonlyArray<SettingSourceName>
+  readonly envOverrides: PsionicEnvOverrides
+  readonly configDir: string
+}
+
+let activeCliSettingsContext: ActiveCliSettingsContext | undefined
+
+export function setActiveCliSettingsContext(context: ActiveCliSettingsContext | undefined): void {
+  activeCliSettingsContext = context
+}
+
+export function getActiveCliSettingsContext(): ActiveCliSettingsContext | undefined {
+  return activeCliSettingsContext
+}
+
+export function clearActiveCliSettingsContext(): void {
+  activeCliSettingsContext = undefined
+}
+
+function parseEffortEnvValue(raw: string | undefined): ReasoningEffortProfile | undefined {
+  if (!raw) return undefined
+  const lower = raw.trim().toLowerCase()
+  if (lower === "max") return "xhigh"
+  if (
+    lower === "off" ||
+    lower === "low" ||
+    lower === "medium" ||
+    lower === "high" ||
+    lower === "xhigh" ||
+    lower === "auto"
+  ) {
+    return lower
+  }
+  return undefined
+}
+
+function parsePositiveIntEnvValue(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+/**
+ * Read supported Psionic Code v0.2 environment variable overrides:
+ * - `PSIONIC_CONFIG_DIR`
+ * - `PSIONIC_MODEL`
+ * - `PSIONIC_EFFORT_LEVEL` (accepts `off|low|medium|high|xhigh|max|auto`)
+ * - `PSIONIC_API_TIMEOUT_MS` (positive integer ms)
+ */
+export function readPsionicEnvOverrides(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): PsionicEnvOverrides {
+  const rawConfigDir = env["PSIONIC_CONFIG_DIR"]?.trim()
+  const rawModel = env["PSIONIC_MODEL"]?.trim()
+  const effortLevel = parseEffortEnvValue(env["PSIONIC_EFFORT_LEVEL"])
+  const apiTimeoutMs = parsePositiveIntEnvValue(env["PSIONIC_API_TIMEOUT_MS"])
+  return {
+    ...(rawConfigDir && rawConfigDir.length > 0 ? { configDir: path.resolve(rawConfigDir) } : {}),
+    ...(rawModel && rawModel.length > 0 ? { model: rawModel } : {}),
+    ...(effortLevel !== undefined ? { effortLevel } : {}),
+    ...(apiTimeoutMs !== undefined ? { apiTimeoutMs } : {})
+  }
+}
+
+export function resolvePsionicConfigDir(options?: {
+  readonly homeDir?: string | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly configDir?: string | undefined
+}): string {
+  const explicit = options?.configDir?.trim()
+  if (explicit && explicit.length > 0) {
+    return path.resolve(explicit)
+  }
+  const envMap = options?.env ?? process.env
+  const envDir = envMap["PSIONIC_CONFIG_DIR"]?.trim()
+  if (envDir && envDir.length > 0) {
+    return path.resolve(envDir)
+  }
+  const homeDir = options?.homeDir ?? os.homedir()
+  return path.join(homeDir, ".openagents", "psionic-code")
+}
+
+export function parseSettingSources(
+  raw: string
+):
+  | { readonly ok: true; readonly sources: ReadonlyArray<SettingSourceName> }
+  | { readonly ok: false; readonly error: string } {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || trimmed.toLowerCase() === "none") {
+    return { ok: true, sources: [] }
+  }
+  const seen = new Set<SettingSourceName>()
+  for (const part of trimmed.split(",")) {
+    const clean = part.trim().toLowerCase()
+    if (clean.length === 0) continue
+    if (clean !== "user" && clean !== "project" && clean !== "local") {
+      return {
+        ok: false,
+        error: `Invalid --setting-sources entry '${part.trim()}'. Expected comma-separated values from: user, project, local (or empty string).`
+      }
+    }
+    seen.add(clean)
+  }
+  const ordered = ALL_SETTING_SOURCES.filter((s) => seen.has(s))
+  return { ok: true, sources: ordered }
+}
+
+export function resolveBareIsolationPolicy(options: {
+  readonly bare?: boolean | undefined
+  readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
+  readonly hasExplicitMcpConfig?: boolean | undefined
+} = {}): BareIsolationPolicy {
+  const enabled = options.bare === true
+  const explicitSources = options.settingSources
+  if (!enabled) {
+    return {
+      enabled: false,
+      skipUserSettings: explicitSources !== undefined && !explicitSources.includes("user"),
+      skipProjectSettings: explicitSources !== undefined && !explicitSources.includes("project"),
+      skipLocalSettings: explicitSources !== undefined && !explicitSources.includes("local"),
+      skipInstructions: false,
+      skipHooks: false,
+      skipPlugins: false,
+      skipAutoMemory: false,
+      skipLsp: false,
+      skipMcpDiscovery: false,
+      skipOnboarding: false
+    }
+  }
+  return {
+    enabled: true,
+    skipUserSettings: explicitSources === undefined ? true : !explicitSources.includes("user"),
+    skipProjectSettings: explicitSources === undefined ? true : !explicitSources.includes("project"),
+    skipLocalSettings: explicitSources === undefined ? true : !explicitSources.includes("local"),
+    skipInstructions: true,
+    skipHooks: true,
+    skipPlugins: true,
+    skipAutoMemory: true,
+    skipLsp: true,
+    skipMcpDiscovery: options.hasExplicitMcpConfig !== true,
+    skipOnboarding: true
+  }
+}
+
+export function loadInlineOrFileSettings(
+  spec: string,
+  cwd: string = process.cwd()
+): ReadSettingsFileResult {
+  const trimmed = spec.trim()
+  if (trimmed.length === 0) {
+    return {
+      ok: false,
+      exists: false,
+      warning: {
+        code: "invalid_inline_settings",
+        layer: "cliFlags",
+        message: "Empty value provided to --settings."
+      }
+    }
+  }
+  if (trimmed.startsWith("{")) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        exists: true,
+        rawText: trimmed,
+        warning: {
+          code: "invalid_inline_settings",
+          layer: "cliFlags",
+          filePath: "<inline:--settings>",
+          message: `Malformed inline JSON for --settings: ${detail}`
+        }
+      }
+    }
+    if (!isPlainObject(parsed)) {
+      return {
+        ok: false,
+        exists: true,
+        rawText: trimmed,
+        warning: {
+          code: "invalid_inline_settings",
+          layer: "cliFlags",
+          filePath: "<inline:--settings>",
+          message: "Expected a JSON object for inline --settings."
+        }
+      }
+    }
+    const migrated = migrateSettings(parsed)
+    return {
+      ok: true,
+      exists: true,
+      rawText: trimmed,
+      settings: migrated.settings,
+      migrated: migrated.migrated
+    }
+  }
+  const resolvedPath = path.isAbsolute(trimmed) ? trimmed : path.resolve(cwd, trimmed)
+  if (!fs.existsSync(resolvedPath)) {
+    return {
+      ok: false,
+      exists: false,
+      warning: {
+        code: "read_error",
+        layer: "cliFlags",
+        filePath: resolvedPath,
+        message: `Settings file specified by --settings not found: '${resolvedPath}'.`
+      }
+    }
+  }
+  return readSettingsFile(resolvedPath, "cliFlags")
 }
 
 const selfWrittenHashes = new Map<string, { readonly hash: string; readonly recordedAtMs: number }>()
@@ -163,8 +445,19 @@ function isSelfWriteEcho(filePath: string, contentHash: string): boolean {
   return entry.hash === contentHash
 }
 
-export function resolveUserSettingsPath(homeDir: string = os.homedir()): string {
-  return path.join(homeDir, ".openagents", "psionic-code", "settings.json")
+export function resolveUserSettingsPath(
+  homeDir: string = os.homedir(),
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly configDir?: string | undefined
+  }
+): string {
+  const dir = resolvePsionicConfigDir({
+    homeDir,
+    env: options?.env,
+    configDir: options?.configDir
+  })
+  return path.join(dir, "settings.json")
 }
 
 export function resolveManagedSettingsPath(
@@ -187,6 +480,8 @@ export function resolveManagedSettingsPath(
 export function resolveSettingsLayerPaths(options: {
   readonly cwd: string
   readonly homeDir?: string | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly configDir?: string | undefined
   readonly managedSettingsPath?: string | undefined
   readonly platform?: NodeJS.Platform | undefined
 }): {
@@ -197,7 +492,12 @@ export function resolveSettingsLayerPaths(options: {
 } {
   const cwd = path.resolve(options.cwd)
   return {
-    user: [resolveUserSettingsPath(options.homeDir)],
+    user: [
+      resolveUserSettingsPath(options.homeDir, {
+        env: options.env,
+        configDir: options.configDir
+      })
+    ],
     project: [
       path.join(cwd, ".openagents", "settings.json"),
       path.join(cwd, ".psionic", "settings.json")
@@ -524,15 +824,45 @@ function layerToRuleSource(layer: SettingsLayerName): PermissionRuleSource {
 
 /**
  * Load and deep-merge the full 5-level settings cascade:
- *   `user < project (trusted only) < local < cliFlags < managed`
+ *   `user < project (trusted only) < local < --settings < env overrides < cliFlags < managed`
+ *
+ * Respects `PSIONIC_CONFIG_DIR`, `PSIONIC_MODEL`, `PSIONIC_EFFORT_LEVEL`, `PSIONIC_API_TIMEOUT_MS`,
+ * `--settings` (`extraSettings`), `--setting-sources` (`settingSources`), and `--bare` isolation.
  */
 export function loadSettingsCascade(options: LoadSettingsCascadeOptions): SettingsCascadeResult {
+  const activeCli = getActiveCliSettingsContext()
+  const env = options.env ?? process.env
+  const envOverrides = readPsionicEnvOverrides(env)
+  const effectiveConfigDir = resolvePsionicConfigDir({
+    homeDir: options.homeDir,
+    env,
+    configDir: options.configDir ?? activeCli?.configDir
+  })
   const trustedWorkspace =
     options.trustedWorkspace ??
     isWorkspaceTrusted(options.cwd, { homeDir: options.homeDir })
+  const bare =
+    options.bare ??
+    activeCli?.bare ??
+    (env["PSIONIC_BARE"] === "1" || env["PSIONIC_BARE"]?.toLowerCase() === "true")
+  const explicitSources = options.settingSources ?? activeCli?.settingSources
+  const bareIsolation = resolveBareIsolationPolicy({
+    bare,
+    settingSources: explicitSources,
+    hasExplicitMcpConfig: (activeCli?.mcpConfigs?.length ?? 0) > 0
+  })
+  const activeSources: ReadonlyArray<SettingSourceName> =
+    explicitSources !== undefined
+      ? ALL_SETTING_SOURCES.filter((s) => explicitSources.includes(s))
+      : bare
+        ? []
+        : [...ALL_SETTING_SOURCES]
+
   const paths = resolveSettingsLayerPaths({
     cwd: options.cwd,
     homeDir: options.homeDir,
+    env,
+    configDir: options.configDir ?? activeCli?.configDir,
     managedSettingsPath: options.managedSettingsPath,
     platform: options.platform
   })
@@ -547,7 +877,22 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
     layerName: "user" | "project" | "local" | "managed",
     filePaths: ReadonlyArray<string>
   ): void => {
+    const sourceDisabled = layerName !== "managed" && !activeSources.includes(layerName)
     for (const filePath of filePaths) {
+      if (sourceDisabled) {
+        if (fs.existsSync(filePath)) {
+          layers.push({
+            layer: layerName,
+            filePath,
+            loaded: false,
+            skippedReason: bare
+              ? "skipped in --bare isolation mode"
+              : "excluded by --setting-sources"
+          })
+        }
+        continue
+      }
+
       if (layerName === "project" && !trustedWorkspace) {
         if (fs.existsSync(filePath)) {
           layers.push({
@@ -616,21 +961,119 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
   // 3. local
   processFileLayer("local", paths.local)
 
-  // 4. cliFlags
-  if (options.cliFlags && Object.keys(options.cliFlags).length > 0) {
-    const cliObj = clonePlainValue(options.cliFlags) as Record<string, unknown>
-    merged = deepMergeSettings(merged, cliObj)
+  // 3.5. Extra ephemeral `--settings <file-or-json>` entries (loaded even in `--bare` mode when explicitly passed)
+  const extraSettingsSpecs = [
+    ...(activeCli?.extraSettings ?? []),
+    ...(options.extraSettings ?? [])
+  ]
+  for (const spec of extraSettingsSpecs) {
+    const readRes = loadInlineOrFileSettings(spec, options.cwd)
+    if (!readRes.ok || !readRes.settings) {
+      if (readRes.warning) warnings.push(readRes.warning)
+      layers.push({
+        layer: "cliFlags",
+        ...(readRes.warning?.filePath ? { filePath: readRes.warning.filePath } : {}),
+        loaded: false,
+        skippedReason: readRes.warning?.message ?? "invalid --settings entry"
+      })
+      continue
+    }
+    const resolvedFilePath = spec.trim().startsWith("{")
+      ? "<inline:--settings>"
+      : path.isAbsolute(spec.trim())
+        ? spec.trim()
+        : path.resolve(options.cwd, spec.trim())
+    if (!spec.trim().startsWith("{")) {
+      activeFiles.push(resolvedFilePath)
+    }
     permissionRules.push(
-      ...parsePermissionRulesFromSettingsJson(JSON.stringify(cliObj), "cli")
+      ...parsePermissionRulesFromSettingsJson(JSON.stringify(readRes.settings), "cli")
+    )
+    merged = deepMergeSettings(merged, readRes.settings)
+    layers.push({
+      layer: "cliFlags",
+      filePath: resolvedFilePath,
+      loaded: true,
+      migrated: readRes.migrated,
+      settings: readRes.settings as PsionicSettings
+    })
+  }
+
+  // 3.75. Environment overrides (`PSIONIC_MODEL`, `PSIONIC_EFFORT_LEVEL`, `PSIONIC_API_TIMEOUT_MS`)
+  const envPatch: Record<string, unknown> = {}
+  if (envOverrides.model !== undefined) envPatch["model"] = envOverrides.model
+  if (envOverrides.effortLevel !== undefined) envPatch["reasoningEffort"] = envOverrides.effortLevel
+  if (envOverrides.apiTimeoutMs !== undefined) envPatch["apiTimeoutMs"] = envOverrides.apiTimeoutMs
+  if (Object.keys(envPatch).length > 0) {
+    merged = deepMergeSettings(merged, envPatch)
+  }
+
+  // 4. cliFlags (process-active CLI context merged under explicit options.cliFlags)
+  const mergedCliFlagsBase: Record<string, unknown> = {}
+  if (activeCli?.cliFlags) {
+    Object.assign(
+      mergedCliFlagsBase,
+      deepMergeSettings(
+        mergedCliFlagsBase,
+        clonePlainValue(activeCli.cliFlags) as Record<string, unknown>
+      )
+    )
+  }
+  if (options.cliFlags) {
+    Object.assign(
+      mergedCliFlagsBase,
+      deepMergeSettings(
+        mergedCliFlagsBase,
+        clonePlainValue(options.cliFlags) as Record<string, unknown>
+      )
+    )
+  }
+  if (bare) {
+    mergedCliFlagsBase["bare"] = true
+  }
+  if (explicitSources !== undefined) {
+    mergedCliFlagsBase["settingSources"] = [...activeSources]
+  }
+  // Translate shorthand `--allowedTools` / `--disallowedTools` into permissions allow/deny rules
+  if (
+    Array.isArray(mergedCliFlagsBase["allowedTools"]) ||
+    Array.isArray(mergedCliFlagsBase["disallowedTools"])
+  ) {
+    const existingPerms = isPlainObject(mergedCliFlagsBase["permissions"])
+      ? (clonePlainValue(mergedCliFlagsBase["permissions"]) as Record<string, unknown>)
+      : {}
+    if (Array.isArray(mergedCliFlagsBase["allowedTools"])) {
+      const baseAllow = Array.isArray(existingPerms["allow"])
+        ? (existingPerms["allow"] as Array<unknown>)
+        : []
+      existingPerms["allow"] = [
+        ...new Set([...baseAllow, ...(mergedCliFlagsBase["allowedTools"] as Array<unknown>)])
+      ]
+    }
+    if (Array.isArray(mergedCliFlagsBase["disallowedTools"])) {
+      const baseDeny = Array.isArray(existingPerms["deny"])
+        ? (existingPerms["deny"] as Array<unknown>)
+        : []
+      existingPerms["deny"] = [
+        ...new Set([...baseDeny, ...(mergedCliFlagsBase["disallowedTools"] as Array<unknown>)])
+      ]
+    }
+    mergedCliFlagsBase["permissions"] = existingPerms
+  }
+
+  if (Object.keys(mergedCliFlagsBase).length > 0) {
+    merged = deepMergeSettings(merged, mergedCliFlagsBase)
+    permissionRules.push(
+      ...parsePermissionRulesFromSettingsJson(JSON.stringify(mergedCliFlagsBase), "cli")
     )
     layers.push({
       layer: "cliFlags",
       loaded: true,
-      settings: cliObj as PsionicSettings
+      settings: mergedCliFlagsBase as PsionicSettings
     })
   }
 
-  // 5. managed (highest precedence — enterprise/policy override)
+  // 5. managed (highest precedence — enterprise/policy override; never bypassed by --bare)
   processFileLayer("managed", paths.managed)
 
   return {
@@ -639,7 +1082,12 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
     warnings,
     permissionRules,
     trustedWorkspace,
-    activeFiles
+    activeFiles,
+    bare,
+    bareIsolation,
+    activeSources,
+    envOverrides,
+    configDir: effectiveConfigDir
   }
 }
 
@@ -747,13 +1195,22 @@ export function watchSettingsCascade(
   const layerPaths = resolveSettingsLayerPaths({
     cwd: options.cwd,
     homeDir: options.homeDir,
+    env: options.env,
+    configDir: options.configDir,
     managedSettingsPath: options.managedSettingsPath,
     platform: options.platform
   })
+  const explicitSources = options.settingSources
+  const activeSources: ReadonlyArray<SettingSourceName> =
+    explicitSources !== undefined
+      ? ALL_SETTING_SOURCES.filter((s) => explicitSources.includes(s))
+      : options.bare
+        ? []
+        : [...ALL_SETTING_SOURCES]
   const watchedFiles = [
-    ...layerPaths.user,
-    ...layerPaths.project,
-    ...layerPaths.local,
+    ...(activeSources.includes("user") ? layerPaths.user : []),
+    ...(activeSources.includes("project") ? layerPaths.project : []),
+    ...(activeSources.includes("local") ? layerPaths.local : []),
     ...layerPaths.managed
   ].map((p) => path.resolve(p))
 
