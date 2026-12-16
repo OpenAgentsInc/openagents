@@ -259,7 +259,7 @@ export function resolveModelContextWindowTokens(endpoint: {
   if (
     endpoint.contextLimit !== undefined &&
     Number.isFinite(endpoint.contextLimit) &&
-    endpoint.contextLimit >= 4_096
+    endpoint.contextLimit >= 2_048
   ) {
     return endpoint.contextLimit
   }
@@ -273,7 +273,17 @@ export function resolveModelContextWindowTokens(endpoint: {
 }
 
 const CONTEXT_OVERFLOW_MESSAGE_RE =
-  /prompt is too long|prompt exceeds|exceeds\s+max_seq|\bmax_seq\b|max_model_len|sequence length|max(?:imum)?\s+seq(?:uence)?|context length|maximum context|too many tokens|exceeds.*(?:context|sequence|token|window|limit)|context_length_exceeded|kv\s*cache.*(?:full|overflow|exceeded)|input.*too long/i
+  /prompt is too long|prompt exceeds|exceeds\s+max_(?:ctx|seq)|\bmax_ctx\b|\bmax_seq\b|max_model_len|sequence length|max(?:imum)?\s+seq(?:uence)?|context length|maximum context|too many tokens|exceeds.*(?:context|sequence|token|window|limit)|context_length_exceeded|kv\s*cache.*(?:full|overflow|exceeded)|input.*too long/i
+
+const EXPLICIT_CONTEXT_LIMIT_RE =
+  /(?:max_ctx|max_seq|max_model_len|maximum context length(?:\s+is)?|context length(?:\s+is)?)\s*(?:=|:|\s)\s*(\d{4,7})\b/i
+
+export function parseExplicitContextLimitFromError(message: string): number | undefined {
+  const match = EXPLICIT_CONTEXT_LIMIT_RE.exec(message)
+  if (!match?.[1]) return undefined
+  const parsed = Number.parseInt(match[1], 10)
+  return Number.isFinite(parsed) && parsed >= 2_048 ? parsed : undefined
+}
 
 export function isContextOverflowError(err: {
   readonly status?: number | undefined
@@ -388,9 +398,11 @@ export function compactForOverflowRecovery(
   const beforeTokens =
     estimateHistoryTokens(nonSystem) + Math.ceil(options.systemContent.length / 4)
 
-  const maxToolChars = attempt === 1 ? 1_200 : attempt === 2 ? 450 : 220
-  const maxDigestChars = attempt === 1 ? 1_800 : attempt === 2 ? 800 : 400
-  const maxUserChars = attempt === 1 ? 1_200 : 450
+  const maxToolChars = attempt === 1 ? 1_200 : attempt === 2 ? 450 : attempt === 3 ? 220 : 120
+  const maxToolArgChars = attempt === 1 ? 2_400 : attempt === 2 ? 600 : 200
+  const maxDigestChars = attempt === 1 ? 1_800 : attempt === 2 ? 800 : attempt === 3 ? 400 : 240
+  const maxUserChars = attempt === 1 ? 1_200 : attempt === 2 ? 450 : 240
+  const maxSkillChars = attempt === 1 ? 4_000 : attempt === 2 ? 800 : 0
 
   const groups = groupAtomicMessages(nonSystem)
   const tailGroup = groups.length > 0 ? groups[groups.length - 1]! : []
@@ -438,7 +450,7 @@ export function compactForOverflowRecovery(
   }
   const digestBody = truncateHeadTail(digestLines.join("\n"), maxDigestChars)
 
-  // Preserve the latest atomic group cleanly (without reasoningContent or raw image blobs, with bounded tool outputs)
+  // Preserve the latest atomic group cleanly (without reasoningContent or raw image blobs, with bounded tool outputs & arguments)
   const sanitizedTail: Array<ChatMessage> = stripImagesOutsideActiveWindow(tailGroup, {
     maxRecentMessages: 0,
     maxActiveImages: 0,
@@ -457,10 +469,20 @@ export function compactForOverflowRecovery(
         content: truncateHeadTail(clean.content, maxUserChars)
       }
     }
-    if (clean.role === "assistant" && clean.content.length > maxToolChars) {
+    if (clean.role === "assistant") {
+      const nextContent =
+        clean.content.length > maxToolChars
+          ? truncateHeadTail(clean.content, maxToolChars)
+          : clean.content
+      const nextToolCalls = clean.toolCalls?.map((tc) =>
+        tc.arguments.length > maxToolArgChars
+          ? { ...tc, arguments: truncateHeadTail(tc.arguments, maxToolArgChars) }
+          : tc
+      )
       return {
         ...clean,
-        content: truncateHeadTail(clean.content, maxToolChars)
+        content: nextContent,
+        ...(nextToolCalls !== undefined ? { toolCalls: nextToolCalls } : {})
       }
     }
     return clean
@@ -470,31 +492,73 @@ export function compactForOverflowRecovery(
   if (digestBody.trim().length > 0) {
     candidateMessages.push({
       role: "user",
-      content: `<compacted_context>\nContext compacted after server max_seq/context limit (attempt ${attempt}). Continue seamlessly from the latest state below:\n${digestBody}\n</compacted_context>`
+      content: `<compacted_context>\nContext compacted after server max_ctx/context limit (attempt ${attempt}). Continue seamlessly from the latest state below:\n${digestBody}\n</compacted_context>`
     })
   }
-  // Preserve compaction-immune `<invoked_skills>` blocks from older rounds (without raw image blobs).
-  for (const grp of headGroups) {
-    for (const msg of grp) {
-      if (msg.role !== "tool" && msg.content.includes("<invoked_skills>")) {
-        const noImages =
-          msg.images && msg.images.length > 0
-            ? stripImagesOutsideActiveWindow([msg], {
-                maxRecentMessages: 0,
-                maxActiveImages: 0,
-                reason: "compacted"
-              })[0]!
-            : msg
-        candidateMessages.push(stripReasoningFromMessage(noImages))
+  // Preserve compaction-immune `<invoked_skills>` blocks from older rounds (bounded on retries, dropped on attempt >= 3).
+  if (maxSkillChars > 0) {
+    for (const grp of headGroups) {
+      for (const msg of grp) {
+        if (msg.role !== "tool" && msg.content.includes("<invoked_skills>")) {
+          const noImages =
+            msg.images && msg.images.length > 0
+              ? stripImagesOutsideActiveWindow([msg], {
+                  maxRecentMessages: 0,
+                  maxActiveImages: 0,
+                  reason: "compacted"
+                })[0]!
+              : msg
+          const cleaned = stripReasoningFromMessage(noImages)
+          candidateMessages.push({
+            ...cleaned,
+            content: truncateHeadTail(cleaned.content, maxSkillChars)
+          })
+        }
       }
     }
   }
-  // Avoid duplicate user prompt if tailGroup is already the only user message
-  if (
+  // On attempt >= 3, if the tail itself is a multi-message tool round or still large,
+  // collapse it into a single compact user handover so even tiny max_ctx slots recover.
+  const tailChars = estimateHistoryChars(sanitizedTail)
+  const collapseTail =
+    attempt >= 3 && (sanitizedTail.length > 1 || tailChars > maxDigestChars + maxUserChars)
+  if (collapseTail) {
+    const tailNotes: Array<string> = []
+    for (const msg of sanitizedTail) {
+      if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+        for (const call of msg.toolCalls.slice(-4)) {
+          tailNotes.push(`- called ${call.name}(${call.arguments.replace(/\s+/g, " ").slice(0, 80)})`)
+        }
+      } else if (msg.role === "tool") {
+        const snippet = msg.content.replace(/\s+/g, " ").trim().slice(0, maxToolChars)
+        if (snippet.length > 0) {
+          tailNotes.push(`- ${msg.toolName ?? "tool"} result: ${snippet}`)
+        }
+      } else if (msg.content.trim().length > 0) {
+        tailNotes.push(`- [${msg.role}] ${msg.content.replace(/\s+/g, " ").trim().slice(0, maxUserChars)}`)
+      }
+    }
+    const collapsedTailText = truncateHeadTail(
+      tailNotes.join("\n") || "Continue from the compacted state above.",
+      Math.max(240, maxDigestChars)
+    )
+    if (candidateMessages.length > 0) {
+      candidateMessages[0] = {
+        role: "user",
+        content: `${candidateMessages[0]!.content}\n\nLatest tool round summary:\n${collapsedTailText}`
+      }
+    } else {
+      candidateMessages.push({
+        role: "user",
+        content: `<compacted_context>\nContext compacted after server max_ctx/context limit (attempt ${attempt}).\n${collapsedTailText}\n</compacted_context>`
+      })
+    }
+  } else if (
     sanitizedTail.length === 1 &&
     sanitizedTail[0]!.role === "user" &&
     candidateMessages.length > 0
   ) {
+    // Avoid duplicate user prompt if tailGroup is already the only user message
     candidateMessages[0] = {
       role: "user",
       content: `${candidateMessages[0]!.content}\n\n${sanitizedTail[0]!.content}`
@@ -512,7 +576,7 @@ export function compactForOverflowRecovery(
   const nonSysAfter = estimateHistoryTokens(repaired)
   const barelyShrank = nonSysAfter >= Math.floor(nonSysBefore * 0.8)
   if (attempt >= 2 || barelyShrank) {
-    const sysBudgetChars = attempt >= 3 ? 2_200 : 3_800
+    const sysBudgetChars = attempt >= 4 ? 900 : attempt === 3 ? 1_400 : 3_600
     const sysTrim = trimSystemPromptForOverflow(options.systemContent, sysBudgetChars)
     nextSystemContent = sysTrim.content
     trimmedSystem = sysTrim.trimmed

@@ -202,6 +202,7 @@ import {
   estimateTurnPromptTokensConservative,
   formatMidTurnCompactionNoticeSummary,
   isContextOverflowError,
+  parseExplicitContextLimitFromError,
   repairToolPairInvariants,
   resolveMidTurnContextBudgetTokens,
   resolveModelContextWindowTokens,
@@ -4122,7 +4123,8 @@ export class ChatSession {
     let lastMidTurnCompactRound = Number.NEGATIVE_INFINITY
     let lastReportedPromptTokens: number | undefined
     let charsAtLastUsageReport = 0
-    let reactiveCompactionAttempts = 0
+    let consecutiveRoundOverflowAttempts = 0
+    let totalReactiveCompactionsThisTurn = 0
     let zeroWriteContinuations = 0
     let containerFileWrites = 0
     let totalToolsExecuted = 0
@@ -4257,11 +4259,15 @@ export class ChatSession {
           turnMessages.length = 0
           turnMessages.push(nextSystemMsg, ...recovered.compactedMessages)
           sessionSelf.history = [...recovered.compactedMessages]
+          newHistoryEntries.length = 0
+          lastReportedPromptTokens = undefined
+          charsAtLastUsageReport = 0
           executedCalls.clear()
           zeroMatchQueries.clear()
           exhaustiveUnfilteredGreps.clear()
           sessionSelf.consecutiveCompactionFailures = 0
           sessionSelf.lastCompactedAtTurn = sessionSelf.turns
+          sessionSelf.speculativeCompaction.clearSession(sessionSelf.workspaceSessionId)
           sessionSelf.transcript?.recordCompaction?.({
             beforeMessages: nonSystem.length,
             afterMessages: recovered.compactedMessages.length,
@@ -4357,10 +4363,14 @@ export class ChatSession {
         turnMessages.length = 0
         turnMessages.push(systemMsg, ...nextMessages)
         sessionSelf.history = [...nextMessages]
+        newHistoryEntries.length = 0
+        lastReportedPromptTokens = undefined
+        charsAtLastUsageReport = 0
         executedCalls.clear()
         zeroMatchQueries.clear()
         exhaustiveUnfilteredGreps.clear()
         sessionSelf.consecutiveCompactionFailures = 0
+        sessionSelf.speculativeCompaction.clearSession(sessionSelf.workspaceSessionId)
         if (sessionSelf.turns - sessionSelf.lastCompactedAtTurn <= 1) {
           sessionSelf.rapidCompactionCount += 1
         } else {
@@ -4550,6 +4560,10 @@ export class ChatSession {
             ? this.speculativeCompaction.persistRatio
             : AUTO_COMPACT_THRESHOLD_RATIO)
       )
+      const proactivePromptTokens =
+        lastReportedPromptTokens !== undefined
+          ? Math.max(estimatedTurnTokens, activeMidTurnPromptTokens)
+          : estimatedTurnTokens
       let speculativeCutoverNotice: ChatTurnEvent | undefined
       let speculativeCutoverApplied = false
       if (!shouldAttemptMidTurnCompact && this.speculativeCompaction.enabled && turnMessages.length > 2) {
@@ -4557,7 +4571,7 @@ export class ChatSession {
         const specOutcome = this.speculativeCompaction.evaluateStep({
           sessionId: this.workspaceSessionId,
           historyMessages: nonSystem,
-          estimatedPromptTokens: estimatedTurnTokens,
+          estimatedPromptTokens: proactivePromptTokens,
           contextWindowTokens: contextWindow,
           cwd: this.cwd,
           pinnedUserGoal: this.goalStore.getGoal()?.objective
@@ -4600,7 +4614,7 @@ export class ChatSession {
       const shouldProactivelyCompact =
         !speculativeCutoverApplied &&
         canProactivelyCompact &&
-        estimatedTurnTokens >= autoCompactThreshold
+        proactivePromptTokens >= autoCompactThreshold
 
       const executeRoundBody = (): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
       let roundDone:
@@ -5875,8 +5889,14 @@ export class ChatSession {
         })
       }
 
+      const effectiveWireTools =
+        consecutiveRoundOverflowAttempts >= 3 && wireTools.length > 6
+          ? wireTools.filter((t) =>
+              ["bash", "read", "edit", "write", "glob", "grep"].includes(t.name)
+            )
+          : wireTools
       const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
-        tools: wireTools,
+        tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
         toolChoice,
         decoderHarness: this.decoderHarness,
         reasoningEffort: effectiveEffort,
@@ -5887,6 +5907,7 @@ export class ChatSession {
       }).pipe(
         Stream.flatMap((event): Stream.Stream<ChatTurnEvent> => {
           if (ChatTurnEvent.guards.Done(event)) {
+            consecutiveRoundOverflowAttempts = 0
             roundDone = {
               text: event.text,
               reasoning: event.reasoning,
@@ -7234,21 +7255,30 @@ export class ChatSession {
               if (
                 isContextOverflowError(err) &&
                 !options.signal?.aborted &&
-                reactiveCompactionAttempts < 3 &&
+                consecutiveRoundOverflowAttempts < 4 &&
+                totalReactiveCompactionsThisTurn < 24 &&
                 sessionSelf.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
                 turnMessages.length >= 2
               ) {
-                reactiveCompactionAttempts += 1
-                // Learn the server's real effective max_seq ceiling so later rounds in this
-                // session proactively compact BEFORE hitting max_seq again.
-                const observedCeiling = Math.max(4_096, Math.floor(estimatedTurnTokens * 0.85))
+                consecutiveRoundOverflowAttempts += 1
+                totalReactiveCompactionsThisTurn += 1
+                // Learn the server's real effective max_ctx/max_seq ceiling so later rounds in this
+                // session proactively compact BEFORE hitting max_ctx again.
+                const explicitLimit = parseExplicitContextLimitFromError(err.message)
+                const observedCeiling =
+                  explicitLimit ??
+                  Math.max(
+                    2_048,
+                    Math.floor(Math.min(estimatedTurnTokens, activeMidTurnPromptTokens) * 0.78)
+                  )
                 sessionSelf.learnedContextWindowTokens =
                   sessionSelf.learnedContextWindowTokens !== undefined
                     ? Math.min(sessionSelf.learnedContextWindowTokens, observedCeiling)
                     : observedCeiling
-                const attemptNum = reactiveCompactionAttempts
+                const attemptNum = consecutiveRoundOverflowAttempts
                 const res = yield* runTurnCompaction("reactive_compact", true, attemptNum)
-                if (!res.compacted) {
+                const canRetryWithLeanTools = attemptNum === 3 && wireTools.length > 6
+                if (!res.compacted && !canRetryWithLeanTools) {
                   return Stream.fail(err)
                 }
                 const retryStream = Stream.suspend(() => runRound(round, synthesisMode))

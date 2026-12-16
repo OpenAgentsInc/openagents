@@ -6,12 +6,15 @@ import {
   compactConversationWithDecision,
   compactForOverflowRecovery,
   isContextOverflowError,
+  parseExplicitContextLimitFromError,
   repairToolPairInvariants,
   trimSystemPromptForOverflow
 } from "../src/chat/compaction.ts"
+import { probePsionicServerProps } from "../src/chat/localPsionic.ts"
 import { DecisionAuditStore } from "../src/chat/decisionGate.ts"
 import {
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+  resolveChatEndpoint,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatMessage
@@ -759,5 +762,238 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(done?._tag === "Done" && done.text).toBe(
       "Main branch is clean and verified after max_seq recovery."
     )
+  })
+
+  it("reads max_ctx from psionic-pq4a /props and /health and propagates contextLimit on fast-path", async () => {
+    // 1. /props advertises max_ctx directly
+    const propsDirect = await probePsionicServerProps(
+      8093,
+      async (input) => {
+        const url = String(input)
+        if (url.endsWith("/props")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              model_id: "qwen4-35b-a3b",
+              active_lora_path: "/models/pq4a/adapter_v24.gguf",
+              max_ctx: 32_768
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response("not found", { status: 404 })
+      },
+      500
+    )
+    expect(propsDirect?.contextWindowTokens).toBe(32_768)
+
+    // 2. /props omits context size -> falls back to /health max_ctx
+    const propsFromHealth = await probePsionicServerProps(
+      8093,
+      async (input) => {
+        const url = String(input)
+        if (url.endsWith("/props")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              model_id: "qwen4-35b-a3b",
+              active_lora_path: "/models/pq4a/adapter_v24.gguf"
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url.endsWith("/health")) {
+          return new Response(
+            JSON.stringify({
+              status: "ok",
+              backend: "psionic-cuda",
+              max_ctx: 16_384,
+              model: "qwen4-35b-a3b"
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response("not found", { status: 404 })
+      },
+      500
+    )
+    expect(propsFromHealth?.contextWindowTokens).toBe(16_384)
+
+    // 3. resolveChatEndpoint fast-path preserves contextLimit on psionic-pq4a
+    const fastEndpoint = await Effect.runPromise(
+      resolveChatEndpoint({
+        mode: "local",
+        model: "local/pq4a",
+        env: {},
+        fetchImpl: async (input) => {
+          const url = String(input)
+          if (url.endsWith("/props")) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                active_lora_path: "/models/pq4a/v24.gguf",
+                max_ctx: 24_576
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          return new Response("not found", { status: 404 })
+        }
+      })
+    )
+    expect(fastEndpoint.provider).toBe("psionic-pq4a")
+    expect(fastEndpoint.contextLimit).toBe(24_576)
+  })
+
+  it("recovers psionic-pq4a HTTP 400 'prompt exceeds max_ctx' across >3 overflow rounds without re-bloating session.history", async () => {
+    expect(
+      isContextOverflowError({
+        status: 400,
+        message:
+          'psionic-pq4a returned HTTP 400: {"error":{"message":"prompt exceeds max_ctx","type":"invalid_request_error"}}'
+      })
+    ).toBe(true)
+    expect(
+      isContextOverflowError({
+        status: 400,
+        message: 'psionic-pq4a returned HTTP 400: {"error":{"message":"max_ctx limit hit"}}'
+      })
+    ).toBe(true)
+    expect(parseExplicitContextLimitFromError("prompt exceeds max_ctx=16384")).toBe(16_384)
+
+    // Verify compactForOverflowRecovery truncates huge tool arguments, invoked_skills, and collapses tails on attempt 3
+    const hugeArgs = JSON.stringify({ filePath: "big.ts", content: "x".repeat(25_000) })
+    const overflowHistory: ReadonlyArray<ChatMessage> = [
+      { role: "user", content: `<invoked_skills>${"skill ".repeat(2_000)}</invoked_skills>\nFix everything` },
+      {
+        role: "assistant",
+        content: "Writing huge file",
+        toolCalls: [
+          { id: "c_big_1", name: "write", arguments: hugeArgs },
+          { id: "c_big_2", name: "bash", arguments: '{"command":"ls -la"}' }
+        ]
+      },
+      { role: "tool", toolCallId: "c_big_1", toolName: "write", content: "wrote ".repeat(1_000) },
+      { role: "tool", toolCallId: "c_big_2", toolName: "bash", content: "output ".repeat(1_000) }
+    ]
+    const rec2 = compactForOverflowRecovery(overflowHistory, {
+      systemContent: `Core sys\n<workspace_instructions>${"W".repeat(8_000)}</workspace_instructions>`,
+      userPrompt: "Fix everything",
+      attempt: 2
+    })
+    const rec3 = compactForOverflowRecovery(overflowHistory, {
+      systemContent: rec2.systemContent,
+      userPrompt: "Fix everything",
+      attempt: 3
+    })
+    expect(rec2.afterTokens).toBeLessThan(rec2.beforeTokens)
+    expect(rec3.afterTokens).toBeLessThan(rec2.afterTokens)
+    expect(rec3.compactedMessages.length).toBe(1)
+    expect(rec3.compactedMessages[0]?.role).toBe("user")
+
+    // Live ChatSession multi-round test: force 5 separate rounds to hit HTTP 400 prompt exceeds max_ctx
+    const pq4aEndpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+    const fakeBashTool = {
+      name: "bash",
+      description: "Run shell command",
+      origin: "builtin" as const,
+      parameters: {
+        type: "object" as const,
+        properties: { command: { type: "string" as const, description: "cmd" } },
+        required: ["command"]
+      },
+      readOnly: false,
+      concurrencySafe: false,
+      destructive: false,
+      isEnabled: () => true,
+      isReadOnly: () => false,
+      isConcurrencySafe: () => false,
+      isDestructive: () => false,
+      summarizeArgs: (raw: string) => raw,
+      executeRaw: (raw: string) =>
+        Effect.succeed({
+          content: `cmd=${raw}\n${"log line with package metadata and paths ".repeat(160)}`,
+          preview: "ok",
+          ok: true
+        })
+    }
+    const session = new ChatSession(
+      pq4aEndpoint,
+      `System instructions\n<workspace_instructions>${"rule ".repeat(900)}</workspace_instructions>`,
+      [],
+      "local",
+      undefined,
+      [fakeBashTool],
+      "/tmp",
+      undefined,
+      {
+        enableSubagents: false,
+        permissionMode: "bypassPermissions",
+        contextWindowTokens: 65_536,
+        midTurnCompaction: { enabled: false },
+        decisionSettings: { enabled: false, layout: "state_sees_no_questions" }
+      }
+    )
+
+    let maxCtxRejects = 0
+    let toolStepsIssued = 0
+    const MAX_PQ4A_BODY_CHARS = 7_500
+
+    const events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          session.streamTurn("Inspect local packages and check version discrepancy.", {
+            fetchImpl: async (_input, init) => {
+              const rawBody = String(init?.body ?? "{}")
+              if (rawBody.length > MAX_PQ4A_BODY_CHARS) {
+                maxCtxRejects += 1
+                return new Response(
+                  JSON.stringify({
+                    error: { message: "prompt exceeds max_ctx", type: "invalid_request_error" }
+                  }),
+                  { status: 400, headers: { "content-type": "application/json" } }
+                )
+              }
+
+              if (toolStepsIssued < 6) {
+                toolStepsIssued += 1
+                const sseTool = [
+                  `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_pq4a_${toolStepsIssued}","type":"function","function":{"name":"bash","arguments":"{\\"command\\":\\"ls -la /step/${toolStepsIssued}\\"}"}}]}}]}`,
+                  'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+                  "data: [DONE]"
+                ].join("\n\n")
+                return new Response(`${sseTool}\n`, {
+                  status: 200,
+                  headers: { "content-type": "text/event-stream" }
+                })
+              }
+
+              const sseDone = [
+                'data: {"choices":[{"delta":{"content":"Recovered across all max_ctx overflows."}}]}',
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                "data: [DONE]"
+              ].join("\n\n")
+              return new Response(`${sseDone}\n`, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" }
+              })
+            }
+          })
+        )
+      )
+    )
+
+    // Previously died on the 4th overflow in a single turn! Now recovers cleanly across >= 4 overflows.
+    expect(maxCtxRejects).toBeGreaterThanOrEqual(4)
+    expect(toolStepsIssued).toBe(6)
+    const done = events.find((e) => e._tag === "Done")
+    expect(done?._tag === "Done" && done.text).toBe("Recovered across all max_ctx overflows.")
+    // Committed history must NOT have re-appended stale pre-compaction newHistoryEntries!
+    expect(session.getHistory().length).toBeLessThanOrEqual(6)
   })
 })

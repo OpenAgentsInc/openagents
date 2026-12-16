@@ -456,7 +456,14 @@ const OpenAiModelItemSchema = Schema.Struct({
   endpoint: Schema.optionalKey(Schema.String),
   supported_endpoints: Schema.optionalKey(Schema.Array(Schema.String)),
   psionic_supported_endpoints: Schema.optionalKey(Schema.Array(Schema.String)),
-  aliases: Schema.optionalKey(Schema.Array(Schema.String))
+  aliases: Schema.optionalKey(Schema.Array(Schema.String)),
+  max_ctx: Schema.optionalKey(Schema.Number),
+  maxCtx: Schema.optionalKey(Schema.Number),
+  max_ctx_tokens: Schema.optionalKey(Schema.Number),
+  context_length: Schema.optionalKey(Schema.Number),
+  max_context_length: Schema.optionalKey(Schema.Number),
+  n_ctx: Schema.optionalKey(Schema.Number),
+  max_seq: Schema.optionalKey(Schema.Number)
 })
 
 const OpenAiModelsPayload = Schema.Struct({
@@ -625,6 +632,7 @@ interface ProbedModelRecord {
   readonly id: string
   readonly label: string
   readonly aliases: ReadonlyArray<string>
+  readonly contextLimit?: number | undefined
 }
 
 async function probeOpenAiModels(
@@ -665,10 +673,23 @@ async function probeOpenAiModels(
       if (!isChatCapableModel({ id, endpoint: item.endpoint, supportedEndpoints })) {
         continue
       }
+      const rawCtx =
+        item.max_ctx ??
+        item.maxCtx ??
+        item.max_ctx_tokens ??
+        item.context_length ??
+        item.max_context_length ??
+        item.n_ctx ??
+        item.max_seq
+      const contextLimit =
+        rawCtx !== undefined && Number.isFinite(rawCtx) && rawCtx >= 2_048
+          ? Math.floor(rawCtx)
+          : undefined
       models.push({
         id,
         label: item.label?.trim() || item.name?.trim() || id,
-        aliases: item.aliases ?? []
+        aliases: item.aliases ?? [],
+        ...(contextLimit !== undefined ? { contextLimit } : {})
       })
     }
     return models
@@ -761,6 +782,7 @@ export async function discoverAvailableModelsDetailed(
     )
     for (const { probe, models, props } of flagshipResults) {
       for (const m of models) {
+        const resolvedContextLimit = props?.contextWindowTokens ?? m.contextLimit
         if (probe.provider === "psionic-qwen4" && isPq4aLoraPath(props?.activeLoraPath)) {
           catalog.push({
             id: "local/pq4a",
@@ -769,8 +791,8 @@ export async function discoverAvailableModelsDetailed(
             protocol: "openai",
             baseUrl: probe.baseUrl,
             status: "live",
-            ...(props?.contextWindowTokens !== undefined
-              ? { contextLimit: props.contextWindowTokens }
+            ...(resolvedContextLimit !== undefined
+              ? { contextLimit: resolvedContextLimit }
               : {}),
             aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a"]
           })
@@ -787,8 +809,8 @@ export async function discoverAvailableModelsDetailed(
           protocol: "openai",
           baseUrl: probe.baseUrl,
           status: "live",
-          ...(props?.contextWindowTokens !== undefined
-            ? { contextLimit: props.contextWindowTokens }
+          ...(resolvedContextLimit !== undefined
+            ? { contextLimit: resolvedContextLimit }
             : {}),
           aliases: mergedAliases.length > 0 ? mergedAliases : undefined
         })
@@ -1355,14 +1377,20 @@ export const resolveChatEndpoint = (
             provider: "psionic-pq4a",
             protocol: "openai",
             baseUrl: "http://127.0.0.1:8093/v1",
-            model: "local/pq4a"
+            model: "local/pq4a",
+            ...(props.contextWindowTokens !== undefined
+              ? { contextLimit: props.contextWindowTokens }
+              : {})
           }
         }
         return {
           provider: "psionic-qwen4",
           protocol: "openai",
           baseUrl: "http://127.0.0.1:8093/v1",
-          model: props.modelId ?? "qwen4-35b-a3b"
+          model: props.modelId ?? "qwen4-35b-a3b",
+          ...(props.contextWindowTokens !== undefined
+            ? { contextLimit: props.contextWindowTokens }
+            : {})
         }
       },
       catch: () => undefined

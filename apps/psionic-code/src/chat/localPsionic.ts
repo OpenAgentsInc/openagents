@@ -59,18 +59,25 @@ export interface InstalledLocalPsionicModel {
 
 const PsionicServerPropsSchema = Schema.Struct({
   ok: Schema.optionalKey(Schema.Boolean),
+  status: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   decoder_harness: Schema.optionalKey(Schema.Boolean),
   dflash_ready: Schema.optionalKey(Schema.Boolean),
   draft_k: Schema.optionalKey(Schema.Number),
+  max_ctx: Schema.optionalKey(Schema.Number),
+  maxCtx: Schema.optionalKey(Schema.Number),
+  max_ctx_tokens: Schema.optionalKey(Schema.Number),
   n_ctx: Schema.optionalKey(Schema.Number),
   max_seq: Schema.optionalKey(Schema.Number),
   context_length: Schema.optionalKey(Schema.Number),
+  max_context_length: Schema.optionalKey(Schema.Number),
   default_generation_settings: Schema.optionalKey(
     Schema.Struct({
-      n_ctx: Schema.optionalKey(Schema.Number)
+      n_ctx: Schema.optionalKey(Schema.Number),
+      max_ctx: Schema.optionalKey(Schema.Number)
     })
   )
 })
@@ -357,41 +364,68 @@ export async function downloadLocalModelPack(
 
 const managedChildren = new Map<string, ChildProcess>()
 
+function extractContextWindowTokensFromProps(
+  props: typeof PsionicServerPropsSchema.Type
+): number | undefined {
+  const rawCtx =
+    props.max_ctx ??
+    props.maxCtx ??
+    props.max_ctx_tokens ??
+    props.n_ctx ??
+    props.max_seq ??
+    props.context_length ??
+    props.max_context_length ??
+    props.default_generation_settings?.max_ctx ??
+    props.default_generation_settings?.n_ctx
+  return rawCtx !== undefined && Number.isFinite(rawCtx) && rawCtx >= 2_048
+    ? Math.floor(rawCtx)
+    : undefined
+}
+
 export async function probePsionicServerProps(
   port: number,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 700
 ): Promise<PsionicServerProps | undefined> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const res = await fetchImpl(`http://127.0.0.1:${port}/props`, { signal: controller.signal })
-    if (!res.ok) return undefined
-    const text = await res.text()
-    const decoded = Schema.decodeOption(PsionicServerPropsJson)(text)
-    if (Option.isNone(decoded)) return undefined
-    const rawCtx =
-      decoded.value.n_ctx ??
-      decoded.value.max_seq ??
-      decoded.value.context_length ??
-      decoded.value.default_generation_settings?.n_ctx
-    const contextWindowTokens =
-      rawCtx !== undefined && Number.isFinite(rawCtx) && rawCtx >= 4_096
-        ? Math.floor(rawCtx)
-        : undefined
-    return {
-      modelId: decoded.value.model_id ?? undefined,
-      activeLoraId: decoded.value.active_lora_id ?? undefined,
-      activeLoraPath: decoded.value.active_lora_path ?? undefined,
-      decoderHarness: decoded.value.decoder_harness === true,
-      dflashReady: decoded.value.dflash_ready === true,
-      draftK: decoded.value.draft_k,
-      ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {})
+  const fetchJson = async (
+    url: string
+  ): Promise<typeof PsionicServerPropsSchema.Type | undefined> => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const res = await fetchImpl(url, { signal: controller.signal })
+      if (!res.ok) return undefined
+      const text = await res.text()
+      const decoded = Schema.decodeOption(PsionicServerPropsJson)(text)
+      return Option.isSome(decoded) ? decoded.value : undefined
+    } catch {
+      return undefined
+    } finally {
+      clearTimeout(timer)
     }
-  } catch {
-    return undefined
-  } finally {
-    clearTimeout(timer)
+  }
+
+  const propsData = await fetchJson(`http://127.0.0.1:${port}/props`)
+  let contextWindowTokens = propsData
+    ? extractContextWindowTokensFromProps(propsData)
+    : undefined
+  let healthData: typeof PsionicServerPropsSchema.Type | undefined
+  if (!propsData || contextWindowTokens === undefined) {
+    healthData = await fetchJson(`http://127.0.0.1:${port}/health`)
+    if (contextWindowTokens === undefined && healthData) {
+      contextWindowTokens = extractContextWindowTokensFromProps(healthData)
+    }
+  }
+  const merged = propsData ?? healthData
+  if (!merged) return undefined
+  return {
+    modelId: (propsData?.model_id ?? propsData?.model ?? healthData?.model_id ?? healthData?.model) ?? undefined,
+    activeLoraId: (propsData?.active_lora_id ?? healthData?.active_lora_id) ?? undefined,
+    activeLoraPath: (propsData?.active_lora_path ?? healthData?.active_lora_path) ?? undefined,
+    decoderHarness: (propsData?.decoder_harness ?? healthData?.decoder_harness) === true,
+    dflashReady: (propsData?.dflash_ready ?? healthData?.dflash_ready) === true,
+    draftK: propsData?.draft_k ?? healthData?.draft_k,
+    ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {})
   }
 }
 

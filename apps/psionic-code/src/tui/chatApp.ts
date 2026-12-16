@@ -66,7 +66,8 @@ import {
   discoverInstalledLocalDecisionServer,
   ensureLocalDecisionServer,
   ensureLocalPsionicServer,
-  localPsionicProviderName
+  localPsionicProviderName,
+  probePsionicServerProps
 } from "../chat/localPsionic.ts"
 import {
   formatPermissionModeLabel,
@@ -3281,12 +3282,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             updateSpinnerVerb(msg)
           }
         })
+        const bootedProps = await probePsionicServerProps(action.spec.port)
         const nextProvider = localPsionicProviderName(action.spec.kind)
         session.setEndpoint({
           provider: nextProvider,
           protocol: "openai",
           baseUrl,
-          model: action.spec.id
+          model: action.spec.id,
+          ...(bootedProps?.contextWindowTokens !== undefined
+            ? { contextLimit: bootedProps.contextWindowTokens }
+            : {})
         })
         saveStoredPreferences({
           model: action.spec.id,
