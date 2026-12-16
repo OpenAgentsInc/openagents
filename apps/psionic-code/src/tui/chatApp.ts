@@ -29,6 +29,7 @@ import {
   type CliRenderer,
   type KeyEvent,
   type MarkdownRenderable,
+  type PasteEvent,
   type SyntaxStyle
 } from "@opentui/core"
 import {
@@ -78,13 +79,16 @@ import {
   readStoredPreferences,
   saveStoredPreferences,
   type DecoderHarnessProfile,
-  type ReasoningEffortProfile
+  type EditorMode,
+  type ReasoningEffortProfile,
+  type ScreenModePreference
 } from "../chat/preferences.ts"
 import {
   ChatTurnEvent,
   discoverAvailableModelsDetailed,
   resolveChatSelection,
   type ChatEndpoint,
+  type ChatImageAttachment,
   type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
@@ -158,12 +162,49 @@ import {
 } from "./subagentView.ts"
 import { createPsionicThinkingBlock, type ThinkingBlockHandle } from "./thinkingBlock.ts"
 import {
+  ComposerUndoStack,
+  ImageAttachmentRegistry,
+  PasteRegistry,
+  PromptStash,
+  ReverseHistorySearch,
+  openInExternalEditor
+} from "./composerHelpers.ts"
+import {
+  TranscriptSearchController,
+  computePickerVisibleCount,
+  createConfigPickerState,
+  createMcpPickerState,
+  createModelPickerState,
+  createThemePickerState,
+  formatFooterUsageMetrics,
+  keyEventToPickerInput,
+  reduceInteractivePickerKey,
+  renderInteractivePicker,
+  renderTranscriptSearchOverlay,
+  type ConfigItemPayload,
+  type ConfigSettingKey,
+  type InteractivePickerItem,
+  type InteractivePickerState,
+  type McpPickerPayload,
+  type ThemePickerPayload
+} from "./interactivePickers.ts"
+import { KeymapDispatcher } from "./keymap.ts"
+import {
   createPsionicSyntaxStyle,
   createPsionicThinkingSyntaxStyle,
   resolveThemePreset,
   type PsionicThemeTokens,
+  type ThemePreferenceName,
   type ThemePresetName
 } from "./theme.ts"
+import {
+  createVimState,
+  formatVimModeBadge,
+  getVimVisualRange,
+  reduceVimKey,
+  syncVimBuffer,
+  type VimState
+} from "./vim.ts"
 
 export { formatHarnessBadge, formatTurnMetrics }
 
@@ -178,7 +219,7 @@ export interface LaunchChatTuiOptions {
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly resume?: string | undefined
-  readonly themeName?: ThemePresetName | undefined
+  readonly themeName?: ThemePreferenceName | undefined
   readonly theme?: PsionicThemeTokens | undefined
   readonly goal?: string | undefined
   readonly goalBudget?: number | undefined
@@ -253,10 +294,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   configureBundledOpenTuiRenderLib()
   const systemPrompt = options.systemPrompt
   const initialSavedPrefs = readStoredPreferences()
-  const resolvedTheme = resolveThemePreset(options.themeName ?? initialSavedPrefs?.theme)
+  let activeThemePreference: ThemePreferenceName =
+    options.themeName ?? initialSavedPrefs?.theme ?? "dark"
+  const resolvedTheme = resolveThemePreset(activeThemePreference)
   let theme = options.theme ?? resolvedTheme.tokens
   let activeThemeName: ThemePresetName = resolvedTheme.name
   let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
+  let editorMode: EditorMode = initialSavedPrefs?.editorMode ?? "normal"
+  let screenModePref: ScreenModePreference = initialSavedPrefs?.screenMode ?? "alternate-screen"
+  let vimState: VimState = createVimState({ mode: "insert" })
+  const pasteRegistry = new PasteRegistry()
+  const imageRegistry = new ImageAttachmentRegistry()
+  const promptStash = new PromptStash()
+  const undoStack = new ComposerUndoStack()
+  const reverseSearch = new ReverseHistorySearch()
+  const transcriptSearch = new TranscriptSearchController()
+  const keymapDispatcher = new KeymapDispatcher()
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
   const trustGate = await resolveWorkspaceTrustGate(process.cwd(), {
     trustWorkspaceFlag: options.trustWorkspace,
@@ -266,6 +319,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       : undefined
   })
   const workspaceFileIndex = new WorkspaceFileIndex(process.cwd())
+  void workspaceFileIndex.warmAsync()
   const mcpManager = new McpManager({
     cwd: process.cwd(),
     trustedWorkspace: trustGate.trusted
@@ -425,6 +479,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     paddingRight: 1
   })
 
+  const overlayPickerBox = new BoxRenderable(renderer, {
+    id: "psionic-overlay-picker",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+
   viewportBox.add(scrollBox)
 
   // --- Condensed Welcome Header at Top of Transcript (LogoV2/CondensedLogo.tsx) ---
@@ -559,7 +622,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   inputBox.add(promptGlyph)
   inputBox.add(input)
   inputBox.onMouseDown = () => {
-    if (resumePickerState) {
+    if (resumePickerState || activePickerState || transcriptSearch.isActive()) {
       input.blur()
       return
     }
@@ -669,7 +732,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const currentEndpoint = session?.getEndpoint()
     const next = computeAutocompleteItems(text, {
       commands,
-      workspaceFiles: text.includes("@") ? workspaceFileIndex.getFiles() : undefined,
+      workspaceFiles: text.includes("@")
+        ? workspaceFileIndex.querySync(undefined, {
+            onUpdated: () => {
+              if (!closing && input.plainText.includes("@")) {
+                refreshAutocomplete()
+              }
+            }
+          })
+        : undefined,
       tbenchTasks: tbenchAutocompleteTasks,
       models: session?.getCatalog(),
       activeModel: currentEndpoint
@@ -682,7 +753,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
-  const applyThemeTokensLive = (nextName: ThemePresetName): void => {
+  const applyThemeTokensLive = (nextName: ThemePreferenceName): void => {
+    activeThemePreference = nextName
     const nextResolved = resolveThemePreset(nextName)
     activeThemeName = nextResolved.name
     theme = nextResolved.tokens
@@ -794,6 +866,199 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   let resumePickerState: ResumePickerState | undefined
+  let activePickerState: InteractivePickerState<unknown> | undefined
+  let themeBeforePicker: ThemePreferenceName | undefined
+  let suppressUndoRecord = false
+
+  const closeInteractiveOverlay = (options: { readonly cancelled?: boolean } = {}): void => {
+    const hadPicker = activePickerState !== undefined
+    const hadSearch = transcriptSearch.isActive()
+    if (!hadPicker && !hadSearch) return
+    if (options.cancelled && hadPicker && activePickerState?.kind === "theme" && themeBeforePicker) {
+      applyThemeTokensLive(themeBeforePicker)
+    }
+    themeBeforePicker = undefined
+    activePickerState = undefined
+    if (hadSearch) {
+      transcriptSearch.close()
+    }
+    syncActiveViewport()
+    input.focus()
+    if (options.cancelled) {
+      stopSpinner("Cancelled", theme.text.muted)
+    }
+    renderer.requestRender()
+  }
+
+  const buildCurrentConfigSnapshot = () => ({
+    editorMode,
+    theme: activeThemePreference,
+    screenMode: screenModePref,
+    executionMode: session?.getMode() ?? activeMode,
+    permissionMode: session?.getPermissionMode() ?? "auto",
+    reasoningEffort: session?.getReasoningEffort() ?? activeEffort,
+    decoderHarness: session?.getDecoderHarness() ?? activeHarness,
+    showThinking
+  })
+
+  const applyConfigSettingToggle = (payload: ConfigItemPayload): void => {
+    const { key, nextValue } = payload
+    if (key === "editorMode") {
+      editorMode = nextValue === "vim" ? "vim" : "normal"
+      vimState = createVimState({
+        text: input.plainText,
+        cursor: input.cursorOffset,
+        mode: editorMode === "vim" ? "normal" : "insert"
+      })
+      saveStoredPreferences({ editorMode })
+      stopSpinner(`Editor mode: ${editorMode}`, theme.feedback.info)
+    } else if (key === "theme") {
+      const nextTheme = nextValue as ThemePreferenceName
+      saveStoredPreferences({ theme: nextTheme })
+      applyThemeTokensLive(nextTheme)
+      stopSpinner(`Theme: ${nextTheme}`, theme.feedback.info)
+    } else if (key === "screenMode") {
+      screenModePref = nextValue === "inline" ? "inline" : "alternate-screen"
+      saveStoredPreferences({ screenMode: screenModePref })
+      stopSpinner(`Screen mode: ${screenModePref} (applies on next launch)`, theme.feedback.info)
+    } else if (key === "executionMode") {
+      const nextMode = nextValue as ExecutionMode
+      activeMode = nextMode
+      saveStoredPreferences({ mode: nextMode })
+      void runPrompt(`/mode ${nextMode}`)
+    } else if (key === "permissionMode" && session) {
+      session.setPermissionMode(nextValue as ReturnType<typeof session.getPermissionMode>)
+      stopSpinner(`Permission mode: ${nextValue}`, theme.feedback.info)
+    } else if (key === "reasoningEffort") {
+      const eff = nextValue as ReasoningEffortProfile
+      activeEffort = eff
+      session?.setReasoningEffort(eff)
+      saveStoredPreferences({ reasoningEffort: eff })
+      stopSpinner(`Reasoning effort: ${eff}`, theme.feedback.info)
+    } else if (key === "decoderHarness") {
+      const harness = nextValue as DecoderHarnessProfile
+      activeHarness = harness
+      session?.setDecoderHarness(harness)
+      saveStoredPreferences({ decoderHarness: harness })
+      stopSpinner(`Decoder harness: ${harness}`, theme.feedback.info)
+    } else if (key === "showThinking") {
+      showThinking = nextValue === "on"
+      for (const block of thinkingBlocks) {
+        block.setOpen(showThinking, true)
+      }
+      stopSpinner(`Thinking traces: ${showThinking ? "on" : "off"}`, theme.feedback.info)
+    }
+    updateChrome()
+    if (activePickerState?.kind === "config") {
+      activePickerState = createConfigPickerState(buildCurrentConfigSnapshot(), key as ConfigSettingKey)
+      refreshInteractiveOverlay()
+    }
+  }
+
+  const handleInteractivePickerSelect = (item: InteractivePickerItem<unknown>): void => {
+    const kind = activePickerState?.kind
+    if (!kind) return
+    if (kind === "model") {
+      const opt = item.payload as { readonly id: string }
+      closeInteractiveOverlay()
+      void runPrompt(`/model ${opt.id}`)
+      return
+    }
+    if (kind === "theme") {
+      const payload = item.payload as ThemePickerPayload
+      themeBeforePicker = undefined
+      closeInteractiveOverlay()
+      saveStoredPreferences({ theme: payload.name })
+      applyThemeTokensLive(payload.name)
+      appendNotice(`Switched theme to '${payload.name}' (${activeThemeName}).`, theme.feedback.success)
+      return
+    }
+    if (kind === "config") {
+      applyConfigSettingToggle(item.payload as ConfigItemPayload)
+      return
+    }
+    if (kind === "mcp") {
+      const payload = item.payload as McpPickerPayload
+      const verb = payload.status === "connected" ? "disconnect" : "connect"
+      closeInteractiveOverlay()
+      void runPrompt(`/mcp ${verb} ${payload.serverName}`)
+    }
+  }
+
+  const refreshInteractiveOverlay = (): void => {
+    const size = getResumeViewportSize()
+    if (transcriptSearch.isActive()) {
+      renderTranscriptSearchOverlay(renderer, overlayPickerBox, theme, transcriptSearch, size.width)
+      renderer.requestRender()
+      return
+    }
+    if (!activePickerState) return
+    renderInteractivePicker(renderer, overlayPickerBox, theme, {
+      state: activePickerState,
+      viewportWidth: size.width,
+      viewportHeight: size.height,
+      onFocusIndex: (idx) => {
+        if (!activePickerState) return
+        activePickerState = { ...activePickerState, selectedIndex: idx }
+      },
+      onSelectItem: (chosen) => {
+        handleInteractivePickerSelect(chosen)
+      }
+    })
+    renderer.requestRender()
+  }
+
+  const openInteractivePicker = (state: InteractivePickerState<unknown>): void => {
+    closeAutocomplete()
+    resumePickerState = undefined
+    transcriptSearch.close()
+    panelSelectedIndex = undefined
+    activePickerState = state
+    if (state.kind === "theme") {
+      themeBeforePicker = activeThemePreference
+    }
+    input.blur()
+    syncActiveViewport()
+    renderer.requestRender()
+  }
+
+  const openModelPicker = (): void => {
+    const models = session?.getCatalog() ?? []
+    if (models.length === 0) {
+      appendNotice("No models available in catalog yet.", theme.feedback.warning)
+      return
+    }
+    const ep = session?.getEndpoint()
+    openInteractivePicker(
+      createModelPickerState({
+        models,
+        activeModel: ep ? { id: ep.model, baseUrl: ep.baseUrl } : undefined
+      })
+    )
+  }
+
+  const openThemePicker = (): void => {
+    openInteractivePicker(createThemePickerState({ activeTheme: activeThemePreference }))
+  }
+
+  const openConfigPicker = (): void => {
+    openInteractivePicker(createConfigPickerState(buildCurrentConfigSnapshot()))
+  }
+
+  const openMcpPicker = (): void => {
+    openInteractivePicker(createMcpPickerState(mcpManager.listServers()))
+  }
+
+  const openTranscriptSearch = (initialQuery: string = ""): void => {
+    closeAutocomplete()
+    resumePickerState = undefined
+    activePickerState = undefined
+    panelSelectedIndex = undefined
+    transcriptSearch.open(session?.getHistory() ?? [], initialQuery)
+    input.blur()
+    syncActiveViewport()
+    renderer.requestRender()
+  }
 
   const getResumeViewportSize = (): { readonly width: number; readonly height: number } => {
     const width = typeof renderer.width === "number" && renderer.width > 20 ? renderer.width : 100
@@ -905,12 +1170,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const syncActiveViewport = (): void => {
+    const hasOverlay = activePickerState !== undefined || transcriptSearch.isActive()
     const targetBox =
       resumePickerState !== undefined
         ? resumePickerBox
-        : viewingSubagentId !== undefined
-          ? subagentScrollBox
-          : scrollBox
+        : hasOverlay
+          ? overlayPickerBox
+          : viewingSubagentId !== undefined
+            ? subagentScrollBox
+            : scrollBox
     const children = viewportBox.getChildren()
     if (children.length !== 1 || children[0] !== targetBox) {
       for (const child of [...children]) {
@@ -921,6 +1189,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (resumePickerState !== undefined) {
       refreshResumePicker()
       input.placeholder = "Resume Session open — ↑/↓ navigate · Enter resume · Esc cancel"
+    } else if (hasOverlay) {
+      refreshInteractiveOverlay()
+      input.placeholder = transcriptSearch.isActive()
+        ? "Transcript search open — type to search · Enter/Shift+Enter next/prev · Esc close"
+        : `${activePickerState?.title ?? "Picker"} open — ↑/↓ move · Enter select · Esc cancel`
     } else if (viewingSubagentId !== undefined) {
       const record = session?.getSubagentRegistry().get(viewingSubagentId)
       if (record) {
@@ -1054,6 +1327,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         ? `${todoCounts.completed}/${todoCounts.total} todos`
         : undefined
 
+    const stats = session?.getStats()
+    const usageBadge =
+      stats && active
+        ? formatFooterUsageMetrics({
+            inputTokens: stats.totalInputTokens,
+            outputTokens: stats.totalOutputTokens,
+            cachedInputTokens: session?.getCachedInputTokens(),
+            model: active.model,
+            provider: active.provider
+          })
+        : undefined
+    const vimBadge = editorMode === "vim" ? formatVimModeBadge(vimState.mode) : undefined
+
     footerLeftText.content = formatFooterLeft({
       endpoint: active,
       mode: modeLabel,
@@ -1063,7 +1349,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       persistentMode: session?.isPersistentMode(),
       goalBadge: formatGoalFooterBadge(session?.getGoalStore().getGoal()),
       rsiBadge: formatRsiFooterBadge(session?.getRsiStore().getLoop()),
-      tbenchBadge: tbenchController.getFooterBadge()
+      tbenchBadge: tbenchController.getFooterBadge(),
+      vimBadge,
+      usageBadge
     })
     footerRightText.content = getFooterRightText()
 
@@ -1313,6 +1601,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     unsubscribeSubagents?.()
     unsubscribeSubagents = undefined
+    keymapDispatcher.dispose()
     mcpManager.disconnectAll()
     session?.disposeLsp()
     if (session) {
@@ -1811,7 +2100,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const runPrompt = async (
     raw: string,
-    options?: { readonly displayUserText?: string | false | undefined }
+    options?: {
+      readonly displayUserText?: string | false | undefined
+      readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+    }
   ): Promise<void> => {
     const trimmed = raw.trim()
     if (trimmed.length === 0 || isStreaming) return
@@ -1882,6 +2174,26 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "output") {
+      if (action.openPicker === "model") {
+        openModelPicker()
+        return
+      }
+      if (action.openPicker === "theme") {
+        openThemePicker()
+        return
+      }
+      if (action.openPicker === "config") {
+        openConfigPicker()
+        return
+      }
+      if (action.openPicker === "mcp") {
+        openMcpPicker()
+        return
+      }
+      if (action.openPicker === "find") {
+        openTranscriptSearch(action.searchQuery ?? "")
+        return
+      }
       if (action.switchedEndpoint) {
         saveStoredPreferences({
           model: action.switchedEndpoint.model,
@@ -2175,6 +2487,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "mcp") {
+      if (action.action === "status" && action.interactive) {
+        openMcpPicker()
+        return
+      }
       if (action.action === "refresh") {
         mcpManager.refreshDiscovery()
         appendNotice(mcpManager.formatStatus(), theme.text.secondary)
@@ -2239,7 +2555,82 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (action.kind === "theme") {
       saveStoredPreferences({ theme: action.name })
       applyThemeTokensLive(action.name)
-      appendNotice(`Switched theme to '${activeThemeName}'.`, theme.feedback.success)
+      appendNotice(
+        `Switched theme to '${action.name}' (${activeThemeName}).`,
+        theme.feedback.success
+      )
+      return
+    }
+    if (action.kind === "config") {
+      if (action.action === "open") {
+        openConfigPicker()
+        return
+      }
+      const key = (action.key ?? "").trim().toLowerCase()
+      const val = (action.value ?? "").trim().toLowerCase()
+      if (key === "editormode" || key === "editor") {
+        if (val === "vim" || val === "normal") {
+          editorMode = val
+          vimState = createVimState({
+            text: input.plainText,
+            cursor: input.cursorOffset,
+            mode: editorMode === "vim" ? "normal" : "insert"
+          })
+          saveStoredPreferences({ editorMode })
+          appendNotice(`Editor mode set to '${editorMode}'.`, theme.feedback.success)
+          updateChrome()
+          return
+        }
+      } else if (key === "theme") {
+        if (val === "dark" || val === "light" || val === "none" || val === "auto") {
+          saveStoredPreferences({ theme: val })
+          applyThemeTokensLive(val)
+          appendNotice(`Switched theme to '${val}' (${activeThemeName}).`, theme.feedback.success)
+          return
+        }
+      } else if (key === "screenmode" || key === "screen") {
+        if (val === "alternate-screen" || val === "inline") {
+          screenModePref = val
+          saveStoredPreferences({ screenMode: val })
+          appendNotice(
+            `Screen mode set to '${val}' (applies on next launch).`,
+            theme.feedback.success
+          )
+          return
+        }
+      }
+      openConfigPicker()
+      return
+    }
+    if (action.kind === "vim") {
+      if (action.action === "status") {
+        appendNotice(
+          `Vim editor mode is ${editorMode === "vim" ? `ON (${formatVimModeBadge(vimState.mode)})` : "OFF (normal)"}. Toggle with /vim [on|off].`,
+          theme.text.secondary
+        )
+        return
+      }
+      editorMode =
+        action.action === "on"
+          ? "vim"
+          : action.action === "off"
+            ? "normal"
+            : editorMode === "vim"
+              ? "normal"
+              : "vim"
+      vimState = createVimState({
+        text: input.plainText,
+        cursor: input.cursorOffset,
+        mode: editorMode === "vim" ? "normal" : "insert"
+      })
+      saveStoredPreferences({ editorMode })
+      appendNotice(
+        editorMode === "vim"
+          ? "Vim editor mode enabled (Esc for NORMAL, i/a/o for INSERT, v for VISUAL)."
+          : "Vim editor mode disabled (standard composer mode).",
+        theme.feedback.success
+      )
+      updateChrome()
       return
     }
     if (action.kind === "diff") {
@@ -2701,7 +3092,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           session
             .streamTurn(promptToSend, {
               signal,
-              onApprovalRequest: requestToolApproval
+              onApprovalRequest: requestToolApproval,
+              images:
+                promptToSend === action.prompt && options?.images && options.images.length > 0
+                  ? options.images
+                  : undefined
             })
             .pipe(
               Stream.runForEach((event) =>
@@ -2958,7 +3353,43 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
+  const setComposerText = (nextText: string, cursorOffset?: number): void => {
+    suppressUndoRecord = true
+    input.setText(nextText)
+    if (cursorOffset !== undefined) {
+      input.cursorOffset = Math.max(0, Math.min(nextText.length, cursorOffset))
+    } else {
+      input.gotoBufferEnd()
+    }
+    suppressUndoRecord = false
+    if (editorMode === "vim") {
+      vimState = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
+    }
+  }
+
+  input.onPaste = (event: PasteEvent) => {
+    const decoded = new TextDecoder().decode(event.bytes)
+    if (decoded.length === 0) return
+    const registered = pasteRegistry.registerPaste(decoded)
+    if (registered.collapsed) {
+      event.preventDefault()
+      undoStack.record(input.plainText, input.cursorOffset)
+      input.insertText(registered.textToInsert)
+      stopSpinner(
+        `Collapsed paste into ${registered.textToInsert} (expands on submit)`,
+        theme.text.muted
+      )
+      renderer.requestRender()
+    }
+  }
+
   input.onContentChange = () => {
+    if (!suppressUndoRecord) {
+      undoStack.record(input.plainText, input.cursorOffset)
+    }
+    if (editorMode === "vim") {
+      vimState = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
+    }
     if (pendingHistoryText !== undefined && input.plainText === pendingHistoryText) {
       pendingHistoryText = undefined
       closeAutocomplete()
@@ -2971,8 +3402,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
-  input.onSubmit = () => {
-    if (resumePickerState) return
+  const submitCurrentComposer = (): void => {
+    if (resumePickerState || activePickerState || transcriptSearch.isActive()) return
     if (panelSelectedIndex !== undefined) return
     if (autocompleteItems.length > 0) {
       const selected = autocompleteItems[autocompleteIndex]
@@ -2984,121 +3415,328 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           const toRun = alreadyExact ? input.plainText : nextText
           promptHistory.push(toRun)
           input.clear()
+          undoStack.clear()
           renderer.requestRender()
           void runPrompt(toRun)
         } else {
-          input.setText(nextText)
-          input.gotoBufferEnd()
+          setComposerText(nextText)
           renderer.requestRender()
         }
         return
       }
     }
     if (isStreaming) return
-    const value = input.plainText
-    if (value.trim().length === 0) return
+    const rawValue = input.plainText
+    if (rawValue.trim().length === 0) return
     closeAutocomplete()
-    promptHistory.push(value)
+    const expandedPrompt = pasteRegistry.expandText(rawValue)
+    const attachedImages = imageRegistry.extractReferencedAttachments(rawValue)
+    promptHistory.push(expandedPrompt)
+    pasteRegistry.clear()
+    imageRegistry.clear()
+    undoStack.clear()
     input.clear()
+    if (editorMode === "vim") {
+      vimState = createVimState({ mode: "insert" })
+      updateChrome()
+    }
     renderer.requestRender()
-    void runPrompt(value)
+    void runPrompt(expandedPrompt, {
+      displayUserText: rawValue,
+      images: attachedImages.length > 0 ? attachedImages : undefined
+    })
   }
 
-  renderer.keyInput.on("keypress", (key: KeyEvent) => {
-    const activeScroll = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
+  input.onSubmit = () => {
+    submitCurrentComposer()
+  }
 
-    // Interactive tool approval bar (`ask` permission mode)
-    if (pendingApproval) {
-      const current = pendingApproval
-      if (key.name === "y" || key.name === "return") {
-        key.preventDefault()
-        pendingApproval = undefined
-        startSpinner(`Running ${current.request.toolName}…`, true)
-        current.resolve("allow")
-        return
-      }
-      if (key.name === "a") {
-        key.preventDefault()
-        pendingApproval = undefined
-        startSpinner(`Running ${current.request.toolName}…`, true)
-        current.resolve("allow-session")
-        return
-      }
-      if (key.name === "n" || key.name === "escape") {
-        key.preventDefault()
-        pendingApproval = undefined
-        startSpinner("Working…", true)
-        current.resolve("deny")
-        return
-      }
-      key.preventDefault()
+  // --- Declarative @opentui/keymap command handlers across all 5 contexts ---
+  const dispatchResumePickerKey = (keyInput: {
+    readonly name?: string | undefined
+    readonly sequence?: string | undefined
+    readonly ctrl?: boolean | undefined
+    readonly meta?: boolean | undefined
+    readonly shift?: boolean | undefined
+  }): void => {
+    if (!resumePickerState) return
+    const size = getResumeViewportSize()
+    const visibleCount = computeResumeVisibleCount(size.height)
+    const reduced = reduceResumePickerKey(resumePickerState, keyInput, visibleCount)
+    resumePickerState = reduced.state
+    if (reduced.action.type === "cancel") {
+      closeResumePicker({ cancelled: true })
       return
     }
-
-    // Claude Code-style interactive `/resume` session picker (`LogSelector`)
-    if (resumePickerState) {
-      key.preventDefault()
-      const size = getResumeViewportSize()
-      const visibleCount = computeResumeVisibleCount(size.height)
-      const reduced = reduceResumePickerKey(
-        resumePickerState,
-        keyEventToResumeInput(key),
-        visibleCount
-      )
-      resumePickerState = reduced.state
-
-      if (reduced.action.type === "cancel") {
-        closeResumePicker({ cancelled: true })
-        return
-      }
-      if (reduced.action.type === "select") {
-        selectResumeSession(reduced.action.session)
-        return
-      }
-      if (reduced.action.type === "toggle-all-projects") {
-        const nextShowAll = !resumePickerState.showAllProjects
-        const reloaded = listSavedSessions({
-          cwd: nextShowAll ? undefined : process.cwd(),
-          limit: 100
-        })
-        resumePickerState = createResumePickerState({
-          sessions: reloaded,
-          currentSessionId: session?.getTranscriptSessionId(),
-          showAllProjects: nextShowAll,
-          searchQuery: resumePickerState.searchQuery
-        })
-        refreshResumePicker()
-        return
-      }
-      if (reduced.action.type === "open-preview") {
-        const previewLoaded = loadSavedSession(reduced.action.session.sessionId, {
-          cwd: resumePickerState.showAllProjects ? undefined : process.cwd()
-        })
-        resumePickerState = {
-          ...resumePickerState,
-          mode: "preview",
-          previewSession: previewLoaded
-        }
-        refreshResumePicker()
-        return
+    if (reduced.action.type === "select") {
+      selectResumeSession(reduced.action.session)
+      return
+    }
+    if (reduced.action.type === "toggle-all-projects") {
+      const nextShowAll = !resumePickerState.showAllProjects
+      const reloaded = listSavedSessions({
+        cwd: nextShowAll ? undefined : process.cwd(),
+        limit: 100
+      })
+      resumePickerState = createResumePickerState({
+        sessions: reloaded,
+        currentSessionId: session?.getTranscriptSessionId(),
+        showAllProjects: nextShowAll,
+        searchQuery: resumePickerState.searchQuery
+      })
+      refreshResumePicker()
+      return
+    }
+    if (reduced.action.type === "open-preview") {
+      const previewLoaded = loadSavedSession(reduced.action.session.sessionId, {
+        cwd: resumePickerState.showAllProjects ? undefined : process.cwd()
+      })
+      resumePickerState = {
+        ...resumePickerState,
+        mode: "preview",
+        previewSession: previewLoaded
       }
       refreshResumePicker()
       return
     }
+    refreshResumePicker()
+  }
 
-    // Shift+Tab cycles permission mode (`auto` -> `plan` -> `ask`)
-    if (key.name === "tab" && key.shift && session && !isStreaming) {
-      key.preventDefault()
+  const dispatchActivePickerKey = (keyInput: {
+    readonly name?: string | undefined
+    readonly sequence?: string | undefined
+    readonly ctrl?: boolean | undefined
+    readonly meta?: boolean | undefined
+    readonly shift?: boolean | undefined
+  }): void => {
+    if (!activePickerState) return
+    const size = getResumeViewportSize()
+    const visibleCount = computePickerVisibleCount(size.height, activePickerState.showPreview)
+    const reduced = reduceInteractivePickerKey(activePickerState, keyInput, visibleCount)
+    activePickerState = reduced.state
+    if (reduced.action.type === "cancel") {
+      closeInteractiveOverlay({ cancelled: true })
+      return
+    }
+    if (reduced.action.type === "select") {
+      handleInteractivePickerSelect(reduced.action.item)
+      return
+    }
+    if (reduced.action.type === "focus-changed" && activePickerState.kind === "theme") {
+      const payload = reduced.action.item.payload as ThemePickerPayload
+      applyThemeTokensLive(payload.name)
+    }
+    if (reduced.action.type === "custom" && activePickerState.kind === "mcp") {
+      const { verb, item } = reduced.action
+      if (verb === "refresh") {
+        mcpManager.refreshDiscovery()
+        activePickerState = createMcpPickerState(mcpManager.listServers())
+        refreshInteractiveOverlay()
+        stopSpinner("Refreshed MCP server discovery.", theme.text.muted)
+        return
+      }
+      if (item) {
+        const payload = item.payload as McpPickerPayload
+        closeInteractiveOverlay()
+        void runPrompt(`/mcp ${verb} ${payload.serverName}`)
+        return
+      }
+    }
+    refreshInteractiveOverlay()
+  }
+
+  const routePickerActionKey = (keyName: string): boolean => {
+    if (resumePickerState) {
+      dispatchResumePickerKey({ name: keyName })
+      return true
+    }
+    if (activePickerState) {
+      dispatchActivePickerKey({ name: keyName })
+      return true
+    }
+    return false
+  }
+
+  keymapDispatcher.setFallbackHandler((command) => {
+    const activeScroll = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
+
+    // Approval layer
+    if (command === "approval.allow" && pendingApproval) {
+      const current = pendingApproval
+      pendingApproval = undefined
+      startSpinner(`Running ${current.request.toolName}…`, true)
+      current.resolve("allow")
+      return true
+    }
+    if (command === "approval.allowSession" && pendingApproval) {
+      const current = pendingApproval
+      pendingApproval = undefined
+      startSpinner(`Running ${current.request.toolName}…`, true)
+      current.resolve("allow-session")
+      return true
+    }
+    if (command === "approval.deny" && pendingApproval) {
+      const current = pendingApproval
+      pendingApproval = undefined
+      startSpinner("Working…", true)
+      current.resolve("deny")
+      return true
+    }
+
+    // Picker layer
+    if (command === "picker.prev") return routePickerActionKey("up")
+    if (command === "picker.next") return routePickerActionKey("down")
+    if (command === "picker.pageUp") return routePickerActionKey("pageup")
+    if (command === "picker.pageDown") return routePickerActionKey("pagedown")
+    if (command === "picker.first") return routePickerActionKey("home")
+    if (command === "picker.last") return routePickerActionKey("end")
+    if (command === "picker.confirm") return routePickerActionKey("return")
+    if (command === "picker.cancel") return routePickerActionKey("escape")
+
+    // Subagent panel layer
+    const visibleSubagents = getVisibleSubagents()
+    if (command === "subagent.next" && panelSelectedIndex !== undefined) {
+      if (panelSelectedIndex < visibleSubagents.length) {
+        panelSelectedIndex += 1
+        refreshAgentPanel()
+      }
+      return true
+    }
+    if (command === "subagent.prev" && panelSelectedIndex !== undefined) {
+      if (panelSelectedIndex > 0) {
+        panelSelectedIndex -= 1
+        refreshAgentPanel()
+      } else {
+        panelSelectedIndex = undefined
+        refreshAgentPanel()
+        input.focus()
+      }
+      return true
+    }
+    if (command === "subagent.view" && panelSelectedIndex !== undefined) {
+      if (panelSelectedIndex === 0) {
+        setViewedSubagent(undefined, { keepPanelSelection: true })
+      } else {
+        const target = visibleSubagents[panelSelectedIndex - 1]
+        if (target) setViewedSubagent(target.id, { keepPanelSelection: true })
+      }
+      return true
+    }
+    if (command === "subagent.exitPanel" && panelSelectedIndex !== undefined) {
+      panelSelectedIndex = undefined
+      refreshAgentPanel()
+      input.focus()
+      return true
+    }
+    if (command === "subagent.stopOrDismiss" && panelSelectedIndex !== undefined && panelSelectedIndex >= 1) {
+      const target = visibleSubagents[panelSelectedIndex - 1]
+      if (target && target.id !== viewingSubagentId) {
+        const outcome = session?.getSubagentRegistry().stopOrDismiss(target.id)
+        if (outcome === "dismissed") {
+          const remaining = getVisibleSubagents().length
+          panelSelectedIndex =
+            remaining === 0 ? undefined : Math.min(panelSelectedIndex, remaining)
+          if (panelSelectedIndex === undefined) input.focus()
+        }
+        refreshAgentPanel()
+        return true
+      }
+      return false
+    }
+
+    // Composer layer
+    if (command === "composer.openExternalEditor") {
+      if (isStreaming) return false
+      const res = openInExternalEditor(input.plainText)
+      if (res.ok) {
+        undoStack.record(input.plainText, input.cursorOffset)
+        setComposerText(res.text)
+        stopSpinner(
+          res.changed ? `Updated draft from ${res.editor}` : `Closed ${res.editor} (no changes)`,
+          theme.text.muted
+        )
+      } else {
+        stopSpinner(res.error ?? `Failed to open ${res.editor}`, theme.feedback.error)
+      }
+      renderer.requestRender()
+      return true
+    }
+    if (command === "composer.stashToggle") {
+      if (isStreaming) return false
+      const toggled = promptStash.toggle(input.plainText)
+      if (toggled.action === "empty") {
+        stopSpinner("Nothing to stash or restore (Ctrl+S).", theme.text.muted)
+        return true
+      }
+      undoStack.record(input.plainText, input.cursorOffset)
+      setComposerText(toggled.text)
+      stopSpinner(
+        toggled.action === "stashed"
+          ? "Stashed composer draft (Ctrl+S to restore)."
+          : toggled.action === "restored"
+            ? "Restored stashed draft."
+            : "Swapped composer draft with stash.",
+        theme.feedback.info
+      )
+      renderer.requestRender()
+      return true
+    }
+    if (command === "composer.reverseHistorySearch") {
+      if (isStreaming) return false
+      if (reverseSearch.isActive()) {
+        reverseSearch.nextMatch()
+      } else {
+        reverseSearch.start(promptHistory.getAll(), input.plainText)
+      }
+      stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
+      renderer.requestRender()
+      return true
+    }
+    if (command === "composer.undo") {
+      if (isStreaming) return false
+      const prev = undoStack.undo(input.plainText, input.cursorOffset)
+      if (!prev) return false
+      setComposerText(prev.text, prev.cursor)
+      renderer.requestRender()
+      return true
+    }
+    if (command === "composer.redo") {
+      if (isStreaming) return false
+      const next = undoStack.redo(input.plainText, input.cursorOffset)
+      if (!next) return false
+      setComposerText(next.text, next.cursor)
+      renderer.requestRender()
+      return true
+    }
+    if (command === "composer.pasteImage") {
+      if (isStreaming) return false
+      void imageRegistry.pasteFromClipboard().then((res) => {
+        if (res.ok) {
+          undoStack.record(input.plainText, input.cursorOffset)
+          const prefix = input.plainText.length > 0 && !input.plainText.endsWith(" ") ? " " : ""
+          input.insertText(`${prefix}${res.attachment.token} `)
+          stopSpinner(
+            `Attached ${res.attachment.token} (${Math.max(1, Math.round(res.attachment.byteLength / 1024))} KB PNG)`,
+            theme.feedback.success
+          )
+        } else {
+          stopSpinner(res.reason, theme.text.muted)
+        }
+        renderer.requestRender()
+      })
+      return true
+    }
+
+    // Global layer
+    if (command === "global.cyclePermissionMode") {
+      if (!session || isStreaming) return false
       const next = nextPermissionMode(session.getPermissionMode())
       session.setPermissionMode(next)
       stopSpinner(`Permission mode: ${formatPermissionModeLabel(next)}`, theme.feedback.info)
       updateChrome()
-      return
+      return true
     }
-
-    // Quick ergonomic keybinds (OpenCode & Claude Code parity)
-    if (key.ctrl && key.name === "o") {
-      key.preventDefault()
+    if (command === "global.toggleThinking") {
       showThinking = !showThinking
       for (const block of thinkingBlocks) {
         block.setOpen(showThinking, true)
@@ -3109,11 +3747,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           : "Thinking traces collapsed (Ctrl+O to expand)",
         theme.text.muted
       )
-      return
+      return true
     }
-
-    if (key.ctrl && key.name === "b" && session && isStreaming) {
-      key.preventDefault()
+    if (command === "global.backgroundTask") {
+      if (!session || !isStreaming) return false
       void session.promoteForegroundTask().then((promoted) => {
         if (promoted) {
           stopSpinner(
@@ -3125,18 +3762,169 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         }
         updateChrome()
       })
-      return
+      return true
     }
-
-    if (key.ctrl && key.name === "l" && !isStreaming) {
-      key.preventDefault()
+    if (command === "global.clear") {
+      if (isStreaming) return false
       closeAutocomplete()
       void runPrompt("/clear")
+      return true
+    }
+    if (command === "global.scrollUp") {
+      activeScroll.scrollBy(-PAGE_SCROLL_LINES)
+      renderer.requestRender()
+      return true
+    }
+    if (command === "global.scrollDown") {
+      activeScroll.scrollBy(PAGE_SCROLL_LINES)
+      renderer.requestRender()
+      return true
+    }
+    if (command === "global.transcriptSearch") {
+      openTranscriptSearch("")
+      return true
+    }
+    if (command === "global.openModelPicker") {
+      if (isStreaming) return false
+      openModelPicker()
+      return true
+    }
+    if (command === "global.openThemePicker") {
+      if (isStreaming) return false
+      openThemePicker()
+      return true
+    }
+    if (command === "global.openConfigPicker") {
+      if (isStreaming) return false
+      openConfigPicker()
+      return true
+    }
+    if (command === "global.openMcpPicker") {
+      if (isStreaming) return false
+      openMcpPicker()
+      return true
+    }
+    if (command === "global.cancelOrBack") {
+      if (autocompleteItems.length > 0 && panelSelectedIndex === undefined) {
+        closeAutocomplete()
+        return true
+      }
+      if (isStreaming && activeAbort) {
+        activeAbort.abort()
+        return true
+      }
+      if (viewingSubagentId !== undefined) {
+        setViewedSubagent(undefined)
+        return true
+      }
+      return false
+    }
+    if (command === "global.interruptOrExit") {
+      if (isStreaming && activeAbort) {
+        activeAbort.abort()
+        stopSpinner("Interrupted. Press Ctrl+C again to exit.", theme.feedback.warning)
+        lastCtrlCAt = Date.now()
+        return true
+      }
+      if (input.plainText.length > 0) {
+        input.clear()
+        stopSpinner("Cleared input. Press Ctrl+C again to exit.", theme.feedback.warning)
+        lastCtrlCAt = Date.now()
+        return true
+      }
+      const now = Date.now()
+      if (now - lastCtrlCAt <= CTRL_C_EXIT_WINDOW_MS) {
+        void finishAndExit()
+        return true
+      }
+      lastCtrlCAt = now
+      stopSpinner("Press Ctrl+C again to exit Psionic Code.", theme.feedback.warning)
+      return true
+    }
+
+    return false
+  })
+
+  keymapDispatcher.startWatching((reloadResult) => {
+    if (closing) return
+    if (reloadResult.warnings.length > 0) {
+      stopSpinner(
+        `Reloaded keybindings with ${reloadResult.warnings.length} warning(s): ${reloadResult.warnings[0]?.message ?? ""}`,
+        theme.feedback.warning
+      )
+    } else {
+      stopSpinner(`Reloaded keybindings (${reloadResult.bindingCount} bindings).`, theme.text.muted)
+    }
+  })
+
+  renderer.keyInput.on("keypress", (key: KeyEvent) => {
+    // 1. Active `Ctrl+R` reverse history search bar
+    if (reverseSearch.isActive()) {
+      key.preventDefault()
+      if (key.name === "escape" || (key.ctrl && key.name === "c")) {
+        const restored = reverseSearch.cancel()
+        setComposerText(restored)
+        stopSpinner("Reverse search cancelled.", theme.text.muted)
+        return
+      }
+      if (key.ctrl && key.name === "r") {
+        reverseSearch.nextMatch()
+        stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
+        return
+      }
+      if (key.ctrl && key.name === "s") {
+        reverseSearch.prevMatch()
+        stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
+        return
+      }
+      if (key.name === "return" || key.name === "kpenter") {
+        const chosen = reverseSearch.accept()
+        setComposerText(chosen)
+        stopSpinner()
+        renderer.requestRender()
+        return
+      }
+      if (key.name === "backspace" || key.name === "delete") {
+        reverseSearch.backspace()
+        stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
+        return
+      }
+      if (!key.ctrl && !key.meta && key.sequence && key.sequence.length === 1 && key.sequence >= " ") {
+        reverseSearch.appendChar(key.sequence)
+        stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
+        return
+      }
       return
     }
 
-    // Autocomplete popup navigation (`/command` and `@file`)
-    if (autocompleteItems.length > 0 && panelSelectedIndex === undefined) {
+    // 2. Active interactive transcript search overlay (`Ctrl+Shift+F` / `/find`)
+    if (transcriptSearch.isActive()) {
+      key.preventDefault()
+      const res = transcriptSearch.handleKey(keyEventToPickerInput(key))
+      if (res.action === "close") {
+        closeInteractiveOverlay()
+        return
+      }
+      refreshInteractiveOverlay()
+      return
+    }
+
+    // 3. Determine active keymap layer context
+    const currentContext = pendingApproval
+      ? "approval"
+      : resumePickerState || activePickerState
+        ? "picker"
+        : panelSelectedIndex !== undefined
+          ? "subagent"
+          : "composer"
+    keymapDispatcher.setActiveContext(currentContext)
+
+    // 4. Autocomplete popup takes priority over composer keys when open
+    if (
+      currentContext === "composer" &&
+      autocompleteItems.length > 0 &&
+      panelSelectedIndex === undefined
+    ) {
       if (key.name === "down") {
         key.preventDefault()
         autocompleteIndex = (autocompleteIndex + 1) % autocompleteItems.length
@@ -3170,8 +3958,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (selected) {
           const nextText = applyAutocompleteItem(input.plainText, selected)
           closeAutocomplete()
-          input.setText(nextText)
-          input.gotoBufferEnd()
+          setComposerText(nextText)
           renderer.requestRender()
         }
         return
@@ -3183,85 +3970,69 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     }
 
-    if (key.name === "pageup") {
-      activeScroll.scrollBy(-PAGE_SCROLL_LINES)
-      renderer.requestRender()
-      key.preventDefault()
-      return
-    }
-
-    if (key.name === "pagedown") {
-      activeScroll.scrollBy(PAGE_SCROLL_LINES)
-      renderer.requestRender()
-      key.preventDefault()
-      return
-    }
-
-    // --- Claude Code CoordinatorTaskPanel under-input navigation ---
-    const visibleSubagents = getVisibleSubagents()
-
-    if (panelSelectedIndex !== undefined) {
-      if (key.name === "down") {
-        key.preventDefault()
-        if (panelSelectedIndex < visibleSubagents.length) {
-          panelSelectedIndex += 1
-          refreshAgentPanel()
-        }
-        return
-      }
-
-      if (key.name === "up") {
-        key.preventDefault()
-        if (panelSelectedIndex > 0) {
-          panelSelectedIndex -= 1
-          refreshAgentPanel()
-        } else {
-          panelSelectedIndex = undefined
-          refreshAgentPanel()
-          input.focus()
-        }
-        return
-      }
-
-      if (key.name === "return" || key.name === "kpenter") {
-        key.preventDefault()
-        if (panelSelectedIndex === 0) {
-          setViewedSubagent(undefined, { keepPanelSelection: true })
-        } else {
-          const target = visibleSubagents[panelSelectedIndex - 1]
-          if (target) {
-            setViewedSubagent(target.id, { keepPanelSelection: true })
-          }
-        }
-        return
-      }
-
-      if (key.name === "escape") {
-        key.preventDefault()
-        panelSelectedIndex = undefined
-        refreshAgentPanel()
-        input.focus()
-        return
-      }
-
-      if (key.name === "x" && !key.ctrl && !key.meta && panelSelectedIndex >= 1) {
-        const target = visibleSubagents[panelSelectedIndex - 1]
-        if (target && target.id !== viewingSubagentId) {
+    // 5. Vim editor mode in composer (when `editorMode === "vim"` and not streaming)
+    if (currentContext === "composer" && editorMode === "vim" && !isStreaming) {
+      const shouldInterceptForVim =
+        vimState.mode !== "insert" ||
+        key.name === "escape" ||
+        (key.ctrl && key.name === "[")
+      if (shouldInterceptForVim && !key.ctrl && !key.meta) {
+        const synced = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
+        const reduced = reduceVimKey(synced, {
+          name: key.name,
+          sequence: key.sequence,
+          ctrl: key.ctrl,
+          meta: key.meta,
+          shift: key.shift
+        })
+        if (reduced.consumed) {
           key.preventDefault()
-          const outcome = session?.getSubagentRegistry().stopOrDismiss(target.id)
-          if (outcome === "dismissed") {
-            const remaining = getVisibleSubagents().length
-            panelSelectedIndex =
-              remaining === 0 ? undefined : Math.min(panelSelectedIndex, remaining)
-            if (panelSelectedIndex === undefined) {
-              input.focus()
-            }
+          vimState = reduced.state
+          if (reduced.action === "submit") {
+            submitCurrentComposer()
+            return
           }
-          refreshAgentPanel()
+          if (input.plainText !== vimState.text || input.cursorOffset !== vimState.cursor) {
+            setComposerText(vimState.text, vimState.cursor)
+          }
+          const visualRange = getVimVisualRange(vimState)
+          if (visualRange && visualRange.end > visualRange.start) {
+            input.setSelection(visualRange.start, visualRange.end)
+          } else {
+            input.clearSelection()
+          }
+          updateChrome()
+          renderer.requestRender()
           return
         }
       }
+    }
 
+    // 6. Dispatch through @opentui/keymap layered contexts (single keys & multi-key chords)
+    const outcome = keymapDispatcher.dispatch(key)
+    if (outcome.handled) {
+      if (outcome.pending && outcome.pendingSequence.length > 0) {
+        stopSpinner(`Chord: ${outcome.pendingSequence.join(" ")} …`, theme.text.accent)
+      }
+      return
+    }
+
+    // 7. Fallback non-shortcut input for active overlays / approval / subagent panel / history
+    if (pendingApproval) {
+      key.preventDefault()
+      return
+    }
+    if (resumePickerState) {
+      key.preventDefault()
+      dispatchResumePickerKey(keyEventToResumeInput(key))
+      return
+    }
+    if (activePickerState) {
+      key.preventDefault()
+      dispatchActivePickerKey(keyEventToPickerInput(key))
+      return
+    }
+    if (panelSelectedIndex !== undefined) {
       // Any regular character exits panel selection back into the composer
       if (
         !key.ctrl &&
@@ -3274,7 +4045,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         refreshAgentPanel()
         input.focus()
       }
-    } else if (
+      return
+    }
+
+    const visibleSubagents = getVisibleSubagents()
+    if (
       key.name === "up" &&
       !key.shift &&
       !key.ctrl &&
@@ -3285,8 +4060,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (previous !== undefined) {
         key.preventDefault()
         pendingHistoryText = previous
-        input.setText(previous)
-        input.gotoBufferEnd()
+        setComposerText(previous)
         closeAutocomplete()
         renderer.requestRender()
         return
@@ -3303,57 +4077,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (nextEntry !== undefined) {
           key.preventDefault()
           pendingHistoryText = nextEntry
-          input.setText(nextEntry)
-          input.gotoBufferEnd()
+          setComposerText(nextEntry)
           closeAutocomplete()
           renderer.requestRender()
           return
         }
       }
       if (visibleSubagents.length > 0) {
-        // Pressing ↓ from the bottom line of the input bar enters the under-input subagent list
         key.preventDefault()
         input.blur()
         panelSelectedIndex = viewingSubagentId === undefined ? 1 : 0
         refreshAgentPanel()
         return
       }
-    }
-
-    if (key.name === "escape") {
-      if (isStreaming && activeAbort) {
-        activeAbort.abort()
-        key.preventDefault()
-        return
-      }
-      if (viewingSubagentId !== undefined) {
-        key.preventDefault()
-        setViewedSubagent(undefined)
-        return
-      }
-    }
-
-    if (key.ctrl && key.name === "c") {
-      key.preventDefault()
-      if (isStreaming && activeAbort) {
-        activeAbort.abort()
-        stopSpinner("Interrupted. Press Ctrl+C again to exit.", theme.feedback.warning)
-        lastCtrlCAt = Date.now()
-        return
-      }
-      if (input.plainText.length > 0) {
-        input.clear()
-        stopSpinner("Cleared input. Press Ctrl+C again to exit.", theme.feedback.warning)
-        lastCtrlCAt = Date.now()
-        return
-      }
-      const now = Date.now()
-      if (now - lastCtrlCAt <= CTRL_C_EXIT_WINDOW_MS) {
-        void finishAndExit()
-        return
-      }
-      lastCtrlCAt = now
-      stopSpinner("Press Ctrl+C again to exit Psionic Code.", theme.feedback.warning)
     }
   })
 

@@ -146,12 +146,20 @@ export const ChatToolCall = Schema.Struct({
 })
 export type ChatToolCall = typeof ChatToolCall.Type
 
+export const ChatImageAttachment = Schema.Struct({
+  mediaType: Schema.NonEmptyString,
+  dataBase64: Schema.NonEmptyString,
+  label: Schema.optionalKey(Schema.String)
+})
+export type ChatImageAttachment = typeof ChatImageAttachment.Type
+
 export const ChatRole = Schema.Literals(["system", "user", "assistant", "tool"])
 export type ChatRole = typeof ChatRole.Type
 
 export const ChatMessage = Schema.Struct({
   role: ChatRole,
   content: Schema.String,
+  images: Schema.optionalKey(Schema.Array(ChatImageAttachment)),
   reasoningContent: Schema.optionalKey(Schema.String),
   thoughtSignature: Schema.optionalKey(Schema.String),
   thoughtSignatureModelId: Schema.optionalKey(Schema.String),
@@ -1909,6 +1917,18 @@ export function serializeOpenAiMessages(
     if (m.role === "system") {
       return { role: "system", content: stripSystemPromptDynamicBoundary(m.content) }
     }
+    if (m.role === "user" && m.images && m.images.length > 0) {
+      return {
+        role: "user",
+        content: [
+          { type: "text", text: m.content },
+          ...m.images.map((img) => ({
+            type: "image_url",
+            image_url: { url: `data:${img.mediaType};base64,${img.dataBase64}` }
+          }))
+        ]
+      }
+    }
     return { role: m.role, content: m.content }
   })
 }
@@ -2084,7 +2104,21 @@ export function serializeAnthropicMessages(
       ])
       continue
     }
-    pushUserBlocks([{ type: "text", text: m.content.length > 0 ? m.content : " " }])
+    const userBlocks: Array<AnthropicContentBlock> = []
+    if (m.images && m.images.length > 0) {
+      for (const img of m.images) {
+        userBlocks.push({
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: img.mediaType,
+            data: img.dataBase64
+          }
+        })
+      }
+    }
+    userBlocks.push({ type: "text", text: m.content.length > 0 ? m.content : " " })
+    pushUserBlocks(userBlocks)
   }
 
   // Attach an ephemeral prompt-cache breakpoint on the final user message block

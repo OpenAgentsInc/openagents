@@ -2,8 +2,10 @@
  * Layer 7 — Interactive `/` slash command palette and `@` fuzzy workspace file
  * mention autocomplete for Psionic Code's composer (OpenCode & Claude Code parity).
  */
+import { execFile } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
+import { promisify } from "node:util"
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
 import {
   buildTBenchArgPopoverItems,
@@ -59,26 +61,176 @@ const SKIP_DIRS = new Set([
   "__pycache__"
 ])
 
-const MAX_INDEXED_FILES = 1_500
+const execFileAsync = promisify(execFile)
+
+const MAX_INDEXED_FILES = 2_500
 const FILE_INDEX_TTL_MS = 15_000
+const GIT_LS_FILES_TIMEOUT_MS = 4_000
+
+async function listFilesViaGitAsync(cwd: string, maxFiles: number): Promise<Array<string> | undefined> {
+  try {
+    const res = await execFileAsync(
+      "git",
+      ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+      {
+        cwd,
+        maxBuffer: 16 * 1024 * 1024,
+        timeout: GIT_LS_FILES_TIMEOUT_MS
+      }
+    )
+    const stdout = String(res.stdout ?? "")
+    if (stdout.length === 0) return []
+    const files: Array<string> = []
+    for (const rawEntry of stdout.split("\0")) {
+      if (rawEntry.length === 0) continue
+      const firstSeg = rawEntry.split("/")[0] ?? ""
+      if (SKIP_DIRS.has(firstSeg)) continue
+      files.push(rawEntry)
+      if (files.length >= maxFiles) break
+    }
+    files.sort()
+    return files
+  } catch {
+    return undefined
+  }
+}
+
+async function listFilesViaFsAsync(cwd: string, maxFiles: number): Promise<Array<string>> {
+  const files: Array<string> = []
+  const queue: Array<{ readonly dir: string; readonly depth: number }> = [{ dir: cwd, depth: 0 }]
+  while (queue.length > 0 && files.length < maxFiles) {
+    const current = queue.shift()!
+    if (current.depth > 6) continue
+    let entries: Array<fs.Dirent>
+    try {
+      entries = await fs.promises.readdir(current.dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (files.length >= maxFiles) break
+      if (SKIP_DIRS.has(entry.name)) continue
+      const full = path.join(current.dir, entry.name)
+      if (entry.isDirectory()) {
+        queue.push({ dir: full, depth: current.depth + 1 })
+      } else if (entry.isFile()) {
+        files.push(path.relative(cwd, full))
+      }
+    }
+  }
+  files.sort()
+  return files
+}
+
+export interface WorkspaceFileIndexOptions {
+  readonly ttlMs?: number | undefined
+  readonly maxFiles?: number | undefined
+  readonly useGit?: boolean | undefined
+}
 
 export class WorkspaceFileIndex {
   private readonly cwd: string
+  private readonly ttlMs: number
+  private readonly maxFiles: number
+  private readonly useGit: boolean
   private cachedFiles: Array<string> = []
   private cachedAt = 0
+  private inFlight: Promise<ReadonlyArray<string>> | undefined
+  private readonly updateListeners = new Set<() => void>()
 
-  constructor(cwd: string) {
+  constructor(cwd: string, options: WorkspaceFileIndexOptions = {}) {
     this.cwd = path.resolve(cwd)
+    this.ttlMs = options.ttlMs ?? FILE_INDEX_TTL_MS
+    this.maxFiles = options.maxFiles ?? MAX_INDEXED_FILES
+    this.useGit = options.useGit ?? true
   }
 
+  isWarm(now: number = Date.now()): boolean {
+    return this.cachedAt > 0 && now - this.cachedAt < this.ttlMs
+  }
+
+  isRefreshing(): boolean {
+    return this.inFlight !== undefined
+  }
+
+  invalidate(): void {
+    this.cachedAt = 0
+  }
+
+  /**
+   * Non-blocking async refresh using `git ls-files` with async `fs.promises.readdir`
+   * fallback. Deduplicates concurrent callers and caches results for `ttlMs`.
+   */
+  warmAsync(options?: { readonly force?: boolean | undefined }): Promise<ReadonlyArray<string>> {
+    const now = Date.now()
+    if (!options?.force && this.isWarm(now)) {
+      return Promise.resolve(this.cachedFiles)
+    }
+    if (this.inFlight) {
+      return this.inFlight
+    }
+    const task = (async (): Promise<ReadonlyArray<string>> => {
+      const viaGit = this.useGit ? await listFilesViaGitAsync(this.cwd, this.maxFiles) : undefined
+      const files = viaGit ?? (await listFilesViaFsAsync(this.cwd, this.maxFiles))
+      this.cachedFiles = files
+      this.cachedAt = Date.now()
+      return this.cachedFiles
+    })().finally(() => {
+      this.inFlight = undefined
+      if (this.updateListeners.size > 0) {
+        const listeners = [...this.updateListeners]
+        this.updateListeners.clear()
+        for (const fn of listeners) {
+          fn()
+        }
+      }
+    })
+    this.inFlight = task
+    return task
+  }
+
+  /**
+   * Non-blocking synchronous cache lookup for the UI thread. Never blocks on
+   * filesystem I/O; triggers a background `warmAsync()` when stale or cold and
+   * invokes `onUpdated` once fresh results land.
+   */
+  querySync(
+    query?: string,
+    options?: { readonly limit?: number | undefined; readonly onUpdated?: (() => void) | undefined }
+  ): ReadonlyArray<string> {
+    if (!this.isWarm()) {
+      if (options?.onUpdated) {
+        this.updateListeners.add(options.onUpdated)
+      }
+      void this.warmAsync()
+    }
+    if (!query || query.trim().length === 0) {
+      return options?.limit !== undefined
+        ? this.cachedFiles.slice(0, options.limit)
+        : this.cachedFiles
+    }
+    const scored: Array<{ readonly score: number; readonly file: string }> = []
+    for (const file of this.cachedFiles) {
+      const score = fuzzyScore(file, query)
+      if (score > 0) scored.push({ score, file })
+    }
+    scored.sort((a, b) => b.score - a.score || a.file.length - b.file.length)
+    const limit = options?.limit ?? scored.length
+    return scored.slice(0, limit).map((s) => s.file)
+  }
+
+  /**
+   * Legacy synchronous accessor retained for non-UI callers/tests.
+   * Interactive TUI callers should use `warmAsync()` + `querySync()`.
+   */
   getFiles(): ReadonlyArray<string> {
     const now = Date.now()
-    if (this.cachedFiles.length > 0 && now - this.cachedAt < FILE_INDEX_TTL_MS) {
+    if (this.cachedFiles.length > 0 && now - this.cachedAt < this.ttlMs) {
       return this.cachedFiles
     }
     const files: Array<string> = []
     const walk = (dir: string, depth: number): void => {
-      if (depth > 6 || files.length >= MAX_INDEXED_FILES) return
+      if (depth > 6 || files.length >= this.maxFiles) return
       let entries: Array<fs.Dirent>
       try {
         entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -86,7 +238,7 @@ export class WorkspaceFileIndex {
         return
       }
       for (const entry of entries) {
-        if (files.length >= MAX_INDEXED_FILES) break
+        if (files.length >= this.maxFiles) break
         if (SKIP_DIRS.has(entry.name)) continue
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) {

@@ -111,7 +111,7 @@ export function formatHelp(): string {
     "  --harness PROFILE       PQ4A decoder harness profile: off, fast, balanced, peak, auto",
     "  --effort LEVEL          Reasoning level (cloud & local): off, low, medium, high, xhigh, auto",
     "  --subagent-effort LEVEL Default subagent reasoning level: off, low, medium, high, xhigh, auto, inherit",
-    "  --theme NAME            Color theme: dark (default), light, or none",
+    "  --theme NAME            Color theme: dark (default), light, none, or auto",
     "  --goal OBJECTIVE        Start an autonomous multi-turn thread goal (Codex /goal parity)",
     "  --goal-budget TOKENS    Optional token budget for --goal / --rsi (e.g. 200k, 1m)",
     "  --rsi OBJECTIVE         Start an autonomous OpenAgents RSI recursive self-improvement loop",
@@ -706,14 +706,14 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     }
     if (arg === "--theme") {
       const next = args[i + 1]?.toLowerCase()
-      if (next !== "dark" && next !== "light" && next !== "none") {
+      if (next !== "dark" && next !== "light" && next !== "none" && next !== "auto") {
         return {
           mode: "error",
           executionMode,
           explicitMode,
           noBrowser,
           json,
-          error: "Invalid --theme value. Expected: dark, light, or none."
+          error: "Invalid --theme value. Expected: dark, light, none, or auto."
         }
       }
       themeName = next

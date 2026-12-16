@@ -189,6 +189,8 @@ export function formatFooterLeft(options: {
   readonly goalBadge?: string | undefined
   readonly rsiBadge?: string | undefined
   readonly tbenchBadge?: string | undefined
+  readonly vimBadge?: string | undefined
+  readonly usageBadge?: string | undefined
 }): string {
   if (!options.endpoint) {
     return "connecting…"
@@ -214,6 +216,12 @@ export function formatFooterLeft(options: {
   }
   if (options.todoSummary) {
     parts.push(options.todoSummary)
+  }
+  if (options.vimBadge) {
+    parts.push(options.vimBadge)
+  }
+  if (options.usageBadge) {
+    parts.push(options.usageBadge)
   }
   return parts.join(" · ")
 }

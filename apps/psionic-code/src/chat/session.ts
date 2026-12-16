@@ -638,6 +638,7 @@ export class ChatSession {
   private turns = 0
   private totalInputTokens = 0
   private totalOutputTokens = 0
+  private totalCachedInputTokens = 0
   private readonly contextWindowTokensOverride: number | undefined
   private learnedContextWindowTokens: number | undefined
   private consecutiveCompactionFailures = 0
@@ -2322,6 +2323,10 @@ export class ChatSession {
     }
   }
 
+  getCachedInputTokens(): number {
+    return this.totalCachedInputTokens
+  }
+
   clear(): void {
     this.history = []
     this.workspaceContext.clearSession(this.workspaceSessionId)
@@ -2676,6 +2681,7 @@ export class ChatSession {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
       readonly onApprovalRequest?: ToolApprovalHandler | undefined
+      readonly images?: ReadonlyArray<import("./provider.ts").ChatImageAttachment> | undefined
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
@@ -2773,6 +2779,7 @@ export class ChatSession {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
       readonly onApprovalRequest?: ToolApprovalHandler | undefined
+      readonly images?: ReadonlyArray<import("./provider.ts").ChatImageAttachment> | undefined
     }
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]> = [...baseWireTools]
@@ -2804,14 +2811,16 @@ export class ChatSession {
         ? `${preTurnNotificationBlock}\n\n${expanded.promptForModel}`
         : expanded.promptForModel
 
+    const initialUserMsg: ChatMessage =
+      options.images && options.images.length > 0
+        ? { role: "user", content: initialUserPromptForModel, images: [...options.images] }
+        : { role: "user", content: initialUserPromptForModel }
     const turnMessages: Array<ChatMessage> = [
       { role: "system", content: this.getSystemPrompt() },
       ...this.history,
-      { role: "user", content: initialUserPromptForModel }
+      initialUserMsg
     ]
-    const newHistoryEntries: Array<ChatMessage> = [
-      { role: "user", content: initialUserPromptForModel }
-    ]
+    const newHistoryEntries: Array<ChatMessage> = [initialUserMsg]
     const executedCalls = new Set<string>()
     const zeroMatchQueries = new Map<string, number>()
     const exhaustiveUnfilteredGreps = new Map<string, string>()
@@ -4615,6 +4624,9 @@ export class ChatSession {
                 if (sawUsage) {
                   sessionSelf.totalInputTokens += totalInput
                   sessionSelf.totalOutputTokens += totalOutput
+                  if (sawCachedInput) {
+                    sessionSelf.totalCachedInputTokens += totalCachedInput
+                  }
                 }
                 const finalDone: {
                   turnId: TurnId
@@ -4704,6 +4716,9 @@ export class ChatSession {
             if (sawUsage) {
               this.totalInputTokens += totalInput
               this.totalOutputTokens += totalOutput
+              if (sawCachedInput) {
+                this.totalCachedInputTokens += totalCachedInput
+              }
             }
             interface FinalDoneFields {
               turnId: TurnId

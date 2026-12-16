@@ -23,8 +23,14 @@ export type PreferenceExecutionMode = typeof PreferenceExecutionMode.Type
 export const DecoderHarnessProfile = Schema.Literals(["off", "fast", "balanced", "peak", "auto"])
 export type DecoderHarnessProfile = typeof DecoderHarnessProfile.Type
 
-export const PreferenceThemeName = Schema.Literals(["dark", "light", "none"])
+export const PreferenceThemeName = Schema.Literals(["dark", "light", "none", "auto"])
 export type PreferenceThemeName = typeof PreferenceThemeName.Type
+
+export const EditorMode = Schema.Literals(["normal", "vim"])
+export type EditorMode = typeof EditorMode.Type
+
+export const ScreenModePreference = Schema.Literals(["alternate-screen", "inline"])
+export type ScreenModePreference = typeof ScreenModePreference.Type
 
 export const DEFAULT_DECODER_HARNESS_PROFILE: DecoderHarnessProfile = "auto"
 
@@ -49,6 +55,8 @@ export const PsionicPreferences = Schema.Struct({
   baseUrl: Schema.optionalKey(Schema.String),
   decoderHarness: Schema.optionalKey(DecoderHarnessProfile),
   theme: Schema.optionalKey(PreferenceThemeName),
+  editorMode: Schema.optionalKey(EditorMode),
+  screenMode: Schema.optionalKey(ScreenModePreference),
   reasoningEffort: Schema.optionalKey(ReasoningEffortProfile),
   onboardingCompleted: Schema.optionalKey(Schema.Boolean),
   swarmSeeding: Schema.optionalKey(Schema.Boolean)
@@ -213,6 +221,8 @@ interface MutablePreferencesDraft {
   baseUrl?: string
   decoderHarness?: DecoderHarnessProfile
   theme?: PreferenceThemeName
+  editorMode?: EditorMode
+  screenMode?: ScreenModePreference
   reasoningEffort?: ReasoningEffortProfile
   onboardingCompleted?: boolean
   swarmSeeding?: boolean
@@ -232,6 +242,8 @@ function buildMergedPreferences(
   const baseUrl = patch.baseUrl ?? existing.baseUrl
   const decoderHarness = patch.decoderHarness ?? existing.decoderHarness
   const theme = patch.theme ?? existing.theme
+  const editorMode = patch.editorMode ?? existing.editorMode
+  const screenMode = patch.screenMode ?? existing.screenMode
   const reasoningEffort = patch.reasoningEffort ?? existing.reasoningEffort
   const onboardingCompleted = patch.onboardingCompleted ?? existing.onboardingCompleted
   const swarmSeeding = patch.swarmSeeding ?? existing.swarmSeeding
@@ -249,6 +261,8 @@ function buildMergedPreferences(
   if (baseUrl !== undefined) raw.baseUrl = baseUrl
   if (decoderHarness !== undefined) raw.decoderHarness = decoderHarness
   if (theme !== undefined) raw.theme = theme
+  if (editorMode !== undefined) raw.editorMode = editorMode
+  if (screenMode !== undefined) raw.screenMode = screenMode
   if (reasoningEffort !== undefined) raw.reasoningEffort = reasoningEffort
   if (onboardingCompleted !== undefined) raw.onboardingCompleted = onboardingCompleted
   if (swarmSeeding !== undefined) raw.swarmSeeding = swarmSeeding

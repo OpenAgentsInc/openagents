@@ -9,6 +9,7 @@
  *
  * Components reference tokens strictly by semantic role (never raw hex literals).
  */
+import { execFileSync } from "node:child_process"
 import { SyntaxStyle, type NativeResourceOwner } from "@opentui/core"
 import * as Schema from "effect/Schema"
 
@@ -112,6 +113,9 @@ export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(Psion
 export const ThemePresetName = Schema.Literals(["dark", "light", "none"])
 export type ThemePresetName = typeof ThemePresetName.Type
 
+export const ThemePreferenceName = Schema.Literals(["dark", "light", "none", "auto"])
+export type ThemePreferenceName = typeof ThemePreferenceName.Type
+
 export const LIGHT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(PsionicThemeTokens)({
   surface: {
     ground: "#fafafa",
@@ -203,20 +207,75 @@ export const MONO_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(PsionicT
 export interface ResolvedThemePreset {
   readonly name: ThemePresetName
   readonly tokens: PsionicThemeTokens
+  readonly requested?: ThemePreferenceName | undefined
+}
+
+export interface DetectOsColorSchemeOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly platform?: NodeJS.Platform | undefined
+  readonly probeMacOsDark?: (() => boolean | undefined) | undefined
+}
+
+function defaultProbeMacOsDark(): boolean | undefined {
+  try {
+    const out = execFileSync("defaults", ["read", "-g", "AppleInterfaceStyle"], {
+      encoding: "utf8",
+      timeout: 500,
+      stdio: ["ignore", "pipe", "ignore"]
+    })
+    return out.trim().toLowerCase() === "dark"
+  } catch {
+    // macOS exits non-zero when AppleInterfaceStyle is absent (Light mode)
+    return false
+  }
+}
+
+/**
+ * Detect OS / terminal dark vs light appearance cleanly without blocking.
+ * Checks `COLORFGBG` first, then macOS `AppleInterfaceStyle`, defaulting to `"dark"`.
+ */
+export function detectOsColorScheme(options: DetectOsColorSchemeOptions = {}): "dark" | "light" {
+  const env = options.env ?? process.env
+  const colorFgBg = (env.COLORFGBG ?? "").trim()
+  if (colorFgBg.length > 0) {
+    const parts = colorFgBg.split(";").map((p) => Number.parseInt(p.trim(), 10))
+    const bg = parts[parts.length - 1]
+    if (bg !== undefined && Number.isFinite(bg)) {
+      // Standard xterm 16-color palette: 0-6 and 8 are dark backgrounds; 7 and 9-15 are light
+      return bg === 7 || (bg >= 9 && bg <= 15) ? "light" : "dark"
+    }
+  }
+  const platform = options.platform ?? process.platform
+  if (platform === "darwin") {
+    const isDark = (options.probeMacOsDark ?? defaultProbeMacOsDark)()
+    if (isDark !== undefined) {
+      return isDark ? "dark" : "light"
+    }
+  }
+  return "dark"
 }
 
 export function resolveThemePreset(
   explicit?: string,
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  detectOptions?: DetectOsColorSchemeOptions
 ): ResolvedThemePreset {
   const raw = (explicit ?? env.PSIONIC_THEME ?? env.CODER_THEME ?? "").trim().toLowerCase()
-  if (raw === "light") return { name: "light", tokens: LIGHT_PSIONIC_THEME }
-  if (raw === "none" || raw === "mono") return { name: "none", tokens: MONO_PSIONIC_THEME }
-  if (raw === "dark") return { name: "dark", tokens: DARKLIT_PSIONIC_THEME }
-  if (env.NO_COLOR !== undefined && env.NO_COLOR !== "") {
-    return { name: "none", tokens: MONO_PSIONIC_THEME }
+  if (raw === "light") return { name: "light", tokens: LIGHT_PSIONIC_THEME, requested: "light" }
+  if (raw === "none" || raw === "mono") {
+    return { name: "none", tokens: MONO_PSIONIC_THEME, requested: "none" }
   }
-  return { name: "dark", tokens: DARKLIT_PSIONIC_THEME }
+  if (raw === "dark") return { name: "dark", tokens: DARKLIT_PSIONIC_THEME, requested: "dark" }
+  if (raw === "auto") {
+    const scheme = detectOsColorScheme({ env, ...detectOptions })
+    return scheme === "light"
+      ? { name: "light", tokens: LIGHT_PSIONIC_THEME, requested: "auto" }
+      : { name: "dark", tokens: DARKLIT_PSIONIC_THEME, requested: "auto" }
+  }
+  if (env.NO_COLOR !== undefined && env.NO_COLOR !== "") {
+    return { name: "none", tokens: MONO_PSIONIC_THEME, requested: "none" }
+  }
+  return { name: "dark", tokens: DARKLIT_PSIONIC_THEME, requested: "dark" }
 }
 
 export function createPsionicSyntaxStyle(

@@ -110,8 +110,23 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "theme",
     kind: "local-tui",
-    description: "Switch TUI color theme (dark, light, or none)",
-    argumentHint: "<dark|light|none>"
+    description: "Switch TUI color theme (dark, light, none, or auto)",
+    argumentHint: "[dark|light|none|auto]"
+  },
+  {
+    name: "config",
+    kind: "local-tui",
+    description: "Open interactive settings (editorMode, theme, screenMode, effort)",
+    argumentHint: "[key value]",
+    aliases: ["settings"],
+    submitImmediately: true
+  },
+  {
+    name: "vim",
+    kind: "local-tui",
+    description: "Toggle Vim modal editing mode in the composer",
+    argumentHint: "[on|off|status]",
+    submitImmediately: true
   },
   {
     name: "harness",

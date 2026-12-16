@@ -105,6 +105,8 @@ export type SlashActionResult =
       readonly switchedSubagentEffort?: string | undefined
       readonly switchedHarness?: DecoderHarnessProfile | undefined
       readonly switchedEffort?: ReasoningEffortProfile | undefined
+      readonly openPicker?: "model" | "theme" | "config" | "mcp" | "find" | undefined
+      readonly searchQuery?: string | undefined
     }
   | { readonly kind: "clear"; readonly text: string }
   | {
@@ -133,11 +135,22 @@ export type SlashActionResult =
       readonly allSubagents: boolean
       readonly force: boolean
     }
-  | { readonly kind: "theme"; readonly name: "dark" | "light" | "none" }
+  | { readonly kind: "theme"; readonly name: "dark" | "light" | "none" | "auto" }
+  | {
+      readonly kind: "config"
+      readonly action: "open" | "set"
+      readonly key?: string | undefined
+      readonly value?: string | undefined
+    }
+  | {
+      readonly kind: "vim"
+      readonly action: "toggle" | "on" | "off" | "status"
+    }
   | {
       readonly kind: "mcp"
       readonly action: "status" | "connect" | "disconnect" | "refresh"
       readonly target?: string | undefined
+      readonly interactive?: boolean | undefined
     }
   | { readonly kind: "checkpoint-save"; readonly label?: string | undefined }
   | { readonly kind: "checkpoint-list" }
@@ -443,7 +456,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
 
   model: (args, _raw, ctx) => {
     if (args.length === 0) {
-      return { kind: "output", text: ctx.formatModelList() }
+      return { kind: "output", text: ctx.formatModelList(), openPicker: "model" }
     }
     const matched = matchCatalogModel(ctx.getCatalog(), args)
     if (matched) {
@@ -643,17 +656,69 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
 
   find: (args, _raw, ctx) => ({
     kind: "output",
-    text: ctx.searchTranscript(args)
+    text: ctx.searchTranscript(args),
+    openPicker: "find",
+    searchQuery: args.trim()
   }),
 
   theme: (args) => {
     const target = args.trim().toLowerCase()
-    if (target === "dark" || target === "light" || target === "none") {
+    if (target.length === 0) {
+      return {
+        kind: "output",
+        text: "Usage: /theme dark | light | none | auto",
+        openPicker: "theme"
+      }
+    }
+    if (target === "dark" || target === "light" || target === "none" || target === "auto") {
       return { kind: "theme", name: target }
     }
     return {
       kind: "output",
-      text: "Usage: /theme dark | light | none"
+      text: "Usage: /theme dark | light | none | auto"
+    }
+  },
+
+  config: (args) => {
+    const parts = args
+      .trim()
+      .split(/\s+/)
+      .filter((p) => p.length > 0)
+    if (parts.length === 0) {
+      return { kind: "config", action: "open" }
+    }
+    if (parts.length >= 2) {
+      return {
+        kind: "config",
+        action: "set",
+        key: parts[0]!,
+        value: parts.slice(1).join(" ")
+      }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /config [editorMode <normal|vim> | theme <dark|light|none|auto> | screenMode <alternate-screen|inline>]",
+      openPicker: "config"
+    }
+  },
+
+  vim: (args) => {
+    const sub = args.trim().toLowerCase()
+    if (sub === "on" || sub === "enable" || sub === "true") {
+      return { kind: "vim", action: "on" }
+    }
+    if (sub === "off" || sub === "disable" || sub === "false") {
+      return { kind: "vim", action: "off" }
+    }
+    if (sub === "status") {
+      return { kind: "vim", action: "status" }
+    }
+    if (sub.length === 0) {
+      return { kind: "vim", action: "toggle" }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /vim [on|off|status]"
     }
   },
 
@@ -1063,8 +1128,11 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       .split(/\s+/)
       .filter((p) => p.length > 0)
     const sub = parts[0]?.toLowerCase()
-    if (!sub || sub === "status" || sub === "list") {
-      return { kind: "mcp", action: "status" }
+    if (!sub) {
+      return { kind: "mcp", action: "status", interactive: true }
+    }
+    if (sub === "status" || sub === "list") {
+      return { kind: "mcp", action: "status", interactive: false }
     }
     if (sub === "connect" || sub === "reconnect") {
       return { kind: "mcp", action: "connect", target: parts[1] ?? "all" }
