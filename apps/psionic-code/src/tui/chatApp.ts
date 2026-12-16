@@ -2505,10 +2505,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const executeExportAction = (
-    action: Extract<SlashActionResult, { readonly kind: "export" }>
+    action: Extract<SlashActionResult, { readonly kind: "export" }>,
+    options: { readonly isMidTurn?: boolean | undefined } = {}
   ): void => {
+    const isMidTurn = options.isMidTurn ?? (session?.hasActiveTurn() ?? false)
     if (!session) {
       appendNotice("No active session to export yet.", theme.feedback.warning)
+      if (!isMidTurn) {
+        stopSpinner("No active session to export yet.", theme.feedback.warning)
+      }
       return
     }
     try {
@@ -2536,6 +2541,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           }),
           theme.feedback.success
         )
+        if (!isMidTurn) {
+          stopSpinner(
+            `Exported ${path.basename(exported.filePath)}${copied ? " (path copied)" : ""}`,
+            theme.feedback.success
+          )
+        }
       } else {
         const stats = session.getExportStats()
         const exported = exportSession({
@@ -2544,11 +2555,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           model: session.getEndpoint().model,
           provider: session.getEndpoint().provider,
           history: session.getExportHistory(),
+          startedAt: session.getStartedAt(),
           executionMode: session.getMode(),
           reasoningEffort: session.getReasoningEffort(),
           totalInputTokens: stats.totalInputTokens,
           totalOutputTokens: stats.totalOutputTokens,
-          state: turnGuard.isActive() ? "interrupted" : "ended",
+          state: isMidTurn ? "interrupted" : "ended",
           subagents: session.getSubagentRegistry().listAll(),
           goal: session.getGoalStore().getGoal(),
           persistentMode: session.isPersistentMode(),
@@ -2563,10 +2575,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         const copied =
           copyPathToClipboard(exported.filePath) || writeOsc52Clipboard(exported.filePath)
         appendNotice(formatExportNotice(exported, { copied }), theme.feedback.success)
+        if (!isMidTurn) {
+          stopSpinner(
+            `Exported ${path.basename(exported.filePath)}${copied ? " (path copied)" : ""}`,
+            theme.feedback.success
+          )
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       appendNotice(`Export failed: ${message}`, theme.feedback.error)
+      if (!isMidTurn) {
+        stopSpinner(`Export failed: ${message}`, theme.feedback.error)
+      }
     }
   }
 
@@ -2721,7 +2742,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "export") {
-      executeExportAction(action)
+      executeExportAction(action, { isMidTurn: true })
       return
     }
     if (action.kind === "output") {
@@ -3099,7 +3120,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "export") {
-      executeExportAction(action)
+      executeExportAction(action, { isMidTurn: false })
       return
     }
     if (action.kind === "compact") {

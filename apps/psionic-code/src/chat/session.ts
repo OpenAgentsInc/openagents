@@ -420,8 +420,235 @@ export {
 
 const DEFAULT_MAX_TOOL_ROUNDS = Number.POSITIVE_INFINITY
 const ZERO_MATCH_WARN_THRESHOLD = 3
+const REPEATED_TOOL_BLOCK_THRESHOLD = 2
+// Container sessions (Terminal-Bench #14740) run dedicated selftest_thrash + Nemotron
+// verify_judge audits on the 3rd identical self-test pass; keep the container hard-block
+// threshold at 4 so the 3rd run triggers verify_judge repair/wrap-up while runaway loops
+// past the audit are still hard-blocked.
+const REPEATED_TOOL_BLOCK_THRESHOLD_CONTAINER = 4
 const TWO_CONSECUTIVE_TOOL_ERRORS_NOTE =
   "\nNote: Two consecutive tool calls failed. Stop retrying the same failing approach — diagnose the underlying error from the output above and try a different step."
+
+const NON_MUTATING_INSPECTION_GIT_SUBCOMMANDS = new Set([
+  "status",
+  "log",
+  "diff",
+  "show",
+  "branch",
+  "rev-parse",
+  "ls-files",
+  "ls-tree",
+  "check-ignore",
+  "remote",
+  "merge-base",
+  "cat-file",
+  "describe",
+  "tag",
+  "for-each-ref",
+  "shortlog",
+  "blame",
+  "grep",
+  "rev-list",
+  "show-ref",
+  "name-rev",
+  "symbolic-ref"
+])
+
+const NON_MUTATING_INSPECTION_BINARIES = new Set([
+  "ls",
+  "cat",
+  "head",
+  "tail",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "wc",
+  "echo",
+  "printf",
+  "pwd",
+  "stat",
+  "file",
+  "which",
+  "type",
+  "ps",
+  "ss",
+  "env",
+  "printenv",
+  "uname",
+  "hostname",
+  "id",
+  "whoami",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+  "diff",
+  "true",
+  "false",
+  "test",
+  "[",
+  "readlink",
+  "realpath",
+  "basename",
+  "dirname",
+  "du",
+  "df"
+])
+
+/**
+ * Splits a shell command into top-level segments separated by `;`, `&&`, `||`, or `|`
+ * while respecting single and double quotes. Returns `undefined` if unsafe subshell
+ * substitution or output redirection (other than `2>&1` / `2>/dev/null`) is present.
+ */
+function splitInspectionShellSegments(command: string): ReadonlyArray<string> | undefined {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return undefined
+  // Strip harmless stderr redirections (`2>&1`, `2>/dev/null`, `2> /dev/null`)
+  const cleaned = trimmed
+    .replace(/(^|\s)2>&1(?=\s|[;|&)]|$)/g, "$1 ")
+    .replace(/(^|\s)2>\s*\/dev\/null(?=\s|[;|&)]|$)/g, "$1 ")
+
+  const segments: Array<string> = []
+  let current = ""
+  let quote: "'" | '"' | null = null
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i]!
+    if (quote !== null) {
+      if (quote === '"' && (ch === "`" || (ch === "$" && cleaned[i + 1] === "("))) {
+        return undefined
+      }
+      current += ch
+      if (ch === "\\" && quote === '"' && i + 1 < cleaned.length) {
+        i += 1
+        current += cleaned[i]!
+      } else if (ch === quote) {
+        quote = null
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      current += ch
+      continue
+    }
+    // Reject unquoted redirections, command substitutions, and subshells
+    if (ch === ">" || ch === "<" || ch === "`" || (ch === "$" && cleaned[i + 1] === "(")) {
+      return undefined
+    }
+    if (ch === ";" || ch === "\n") {
+      if (current.trim().length > 0) segments.push(current.trim())
+      current = ""
+      continue
+    }
+    if (ch === "&" && cleaned[i + 1] === "&") {
+      if (current.trim().length > 0) segments.push(current.trim())
+      current = ""
+      i += 1
+      continue
+    }
+    if (ch === "|") {
+      if (current.trim().length > 0) segments.push(current.trim())
+      current = ""
+      if (cleaned[i + 1] === "|") i += 1
+      continue
+    }
+    current += ch
+  }
+  if (quote !== null) return undefined
+  if (current.trim().length > 0) segments.push(current.trim())
+  return segments.length > 0 ? segments : undefined
+}
+
+function isNonMutatingInspectionSegment(segment: string): boolean {
+  const tokens = segment
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0 && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t))
+  if (tokens.length === 0) return false
+  const bin = tokens[0]!
+  if (NON_MUTATING_INSPECTION_BINARIES.has(bin)) return true
+  if (bin === "sed") {
+    return tokens.includes("-n") && !tokens.some((t) => t === "-i" || t.startsWith("-i"))
+  }
+  if (bin === "awk") {
+    return !/\bsystem\s*\(/.test(segment)
+  }
+  if (bin === "find") {
+    return !tokens.some((t) => t === "-delete" || t === "-exec" || t === "-execdir")
+  }
+  if (bin === "git") {
+    // Skip global git flags like `-C <dir>`, `--no-pager`, `-c k=v`
+    let idx = 1
+    while (idx < tokens.length) {
+      const tok = tokens[idx]!
+      if (tok === "-C" || tok === "-c" || tok === "--git-dir" || tok === "--work-tree") {
+        idx += 2
+        continue
+      }
+      if (tok.startsWith("-")) {
+        idx += 1
+        continue
+      }
+      break
+    }
+    const sub = tokens[idx]
+    if (!sub) return false
+    if (NON_MUTATING_INSPECTION_GIT_SUBCOMMANDS.has(sub)) {
+      if (sub === "branch") {
+        return !tokens.slice(idx + 1).some((t) => /^-(d|D|m|M|c|C|f)$/.test(t) || t === "--delete" || t === "--move")
+      }
+      if (sub === "tag") {
+        return tokens.slice(idx + 1).every((t) => t.startsWith("-l") || t === "--list" || t === "--contains" || t.startsWith("--sort"))
+      }
+      if (sub === "remote") {
+        const rest = tokens.slice(idx + 1)
+        return rest.length === 0 || rest.every((t) => t === "-v" || t === "--verbose" || t === "show" || t === "get-url" || !t.startsWith("-"))
+          && !rest.some((t) => t === "add" || t === "remove" || t === "rm" || t === "rename" || t === "set-url" || t === "prune")
+      }
+      return true
+    }
+    if (sub === "stash") {
+      const stashSub = tokens[idx + 1]
+      return stashSub === "list" || stashSub === "show"
+    }
+    if (sub === "submodule") {
+      return tokens[idx + 1] === "status"
+    }
+    if (sub === "config") {
+      return tokens.slice(idx + 1).some((t) => t === "--get" || t === "--get-all" || t === "--list" || t === "-l")
+    }
+    return false
+  }
+  return false
+}
+
+/**
+ * Classifies read-only piped/chained inspection shell commands (e.g.
+ * `git log ...; git branch ... | head -5 || echo ...`) that do not mutate workspace state.
+ * Used by the intra-turn loop breaker so repeated read-only `bash` inspections never clear
+ * repeat-call tracking even though `bash` conservatively reports `mutated: true` on pipes.
+ */
+export function isNonMutatingInspectionBashCommand(command: string): boolean {
+  const segments = splitInspectionShellSegments(command)
+  if (!segments) return false
+  return segments.every((seg) => isNonMutatingInspectionSegment(seg))
+}
+
+export function hashToolResultForLoopDetection(content: string): string {
+  return crypto
+    .createHash("sha256")
+    .update(content.trim())
+    .digest("hex")
+    .slice(0, 16)
+}
+
+function extractBashCommandFromRawArgs(rawArgs: string): string {
+  const decoded = Schema.decodeOption(JsonRecordSchema)(rawArgs.trim() || "{}")
+  if (Option.isNone(decoded)) return ""
+  const cmd = decoded.value["command"]
+  return typeof cmd === "string" ? cmd : ""
+}
 
 function mergeHarnessMetrics(
   prev: ChatHarnessMetrics | undefined,
@@ -863,9 +1090,14 @@ export class ChatSession {
   private sessionStartHookFired = false
   private readonly pendingHookTasks = new Set<Promise<void>>()
   private history: Array<ChatMessage> = []
+  private sessionStartedAt: string = new Date().toISOString()
   private activeTurnMessages: ReadonlyArray<ChatMessage> | undefined = undefined
   private activeTurnUsageReader:
     | (() => { readonly inputTokens: number; readonly outputTokens: number })
+    | undefined = undefined
+  private lastIncompleteTurnMessages: ReadonlyArray<ChatMessage> | undefined = undefined
+  private lastIncompleteTurnUsage:
+    | { readonly inputTokens: number; readonly outputTokens: number }
     | undefined = undefined
   private turns = 0
   private totalInputTokens = 0
@@ -3456,13 +3688,25 @@ export class ChatSession {
 
   /**
    * Snapshot of session messages suitable for `/export` and `/find`, including
-   * in-flight messages accumulated by an active `streamTurn` before it commits.
+   * in-flight messages accumulated by an active `streamTurn` before it commits,
+   * or the partial messages from the most recently interrupted/aborted turn.
    */
   getExportHistory(): ReadonlyArray<ChatMessage> {
     if (this.activeTurnMessages && this.activeTurnMessages.length > 0) {
       return this.activeTurnMessages.filter((m) => m.role !== "system")
     }
+    if (this.lastIncompleteTurnMessages && this.lastIncompleteTurnMessages.length > 0) {
+      return [...this.lastIncompleteTurnMessages]
+    }
     return [...this.history]
+  }
+
+  hasActiveTurn(): boolean {
+    return this.activeTurnMessages !== undefined
+  }
+
+  getStartedAt(): string {
+    return this.sessionStartedAt
   }
 
   getStats(): ChatSessionStats {
@@ -3474,17 +3718,26 @@ export class ChatSession {
   }
 
   /**
-   * Session token stats including in-flight LLM usage from an active turn, so
-   * mid-turn `/export` captures up-to-date token totals.
+   * Session token stats including in-flight LLM usage from an active turn (or the
+   * most recently aborted/incomplete turn), so `/export` captures real token totals.
    */
   getExportStats(): ChatSessionStats {
     const active = this.activeTurnUsageReader?.()
-    if (!active) return this.getStats()
-    return {
-      turns: this.turns,
-      totalInputTokens: this.totalInputTokens + active.inputTokens,
-      totalOutputTokens: this.totalOutputTokens + active.outputTokens
+    if (active) {
+      return {
+        turns: this.turns,
+        totalInputTokens: this.totalInputTokens + active.inputTokens,
+        totalOutputTokens: this.totalOutputTokens + active.outputTokens
+      }
     }
+    if (this.lastIncompleteTurnUsage) {
+      return {
+        turns: this.turns,
+        totalInputTokens: this.totalInputTokens + this.lastIncompleteTurnUsage.inputTokens,
+        totalOutputTokens: this.totalOutputTokens + this.lastIncompleteTurnUsage.outputTokens
+      }
+    }
+    return this.getStats()
   }
 
   getCachedInputTokens(): number {
@@ -3493,8 +3746,11 @@ export class ChatSession {
 
   clear(): void {
     this.history = []
+    this.sessionStartedAt = new Date().toISOString()
     this.activeTurnMessages = undefined
     this.activeTurnUsageReader = undefined
+    this.lastIncompleteTurnMessages = undefined
+    this.lastIncompleteTurnUsage = undefined
     this.invokedSkills.clear()
     this.activatedPathSkills.clear()
     this.workspaceContext.clearSession(this.workspaceSessionId)
@@ -3574,6 +3830,9 @@ export class ChatSession {
 
   restoreLoadedSession(loaded: LoadedSession, nextTranscript?: SessionTranscriptWriter): void {
     this.history = repairToolPairInvariants(loaded.history)
+    this.sessionStartedAt = loaded.summary.startedAt || new Date().toISOString()
+    this.lastIncompleteTurnMessages = undefined
+    this.lastIncompleteTurnUsage = undefined
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.turns = loaded.summary.turns
     this.totalInputTokens = loaded.totalInputTokens
@@ -4091,6 +4350,10 @@ export class ChatSession {
     ]
     const newHistoryEntries: Array<ChatMessage> = [initialUserMsg]
     const executedCalls = new Set<string>()
+    const repeatedToolCalls = new Map<
+      string,
+      { readonly count: number; readonly lastOutputHash: string; readonly lastOutputPreview: string }
+    >()
     const zeroMatchQueries = new Map<string, number>()
     const exhaustiveUnfilteredGreps = new Map<string, string>()
 
@@ -4098,6 +4361,8 @@ export class ChatSession {
     let totalCachedInput = 0
     let sawCachedInput = false
     let totalOutput = 0
+    this.lastIncompleteTurnMessages = undefined
+    this.lastIncompleteTurnUsage = undefined
     this.activeTurnMessages = turnMessages
     this.activeTurnUsageReader = () => ({
       inputTokens: totalInput,
@@ -4130,6 +4395,7 @@ export class ChatSession {
     let totalToolsExecuted = 0
     let consecutiveReadOnlyRounds = 0
     let retryEffortOverride: ReasoningEffortProfile | undefined
+    let loopBreakEffortOverride: ReasoningEffortProfile | undefined
     let nemotronEffortOverride: ReasoningEffortProfile | undefined
     let activeDecisionEndpointForTurn: DecisionEndpoint | undefined
     let containerVerifyRepairPasses = 0
@@ -4649,29 +4915,34 @@ export class ChatSession {
       const isContainerBound = this.containerBinding !== null
       const effectiveEffort: ReasoningEffortProfile | undefined = retryEffortOverride
         ? retryEffortOverride
-        : nemotronEffortOverride && isContainerBound
-          ? nemotronEffortOverride
-          : isLocalQwen4
-            ? resolveRoundReasoningEffort({
-                baseEffort:
-                  this.reasoningEffort === "auto" &&
-                  routedEffortOverride !== undefined &&
-                  !isContainerBound
-                    ? routedEffortOverride
-                    : this.reasoningEffort,
-                round,
-                synthesisMode,
-                consecutiveToolErrors,
-                lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
-                lastRoundMutated,
-                lastRoundBashFailed
-              })
-            : this.reasoningEffort === "auto"
-              ? routedEffortOverride
-              : this.reasoningEffort
-      // Consume one-shot Nemotron effort boost so it never pins local PQ4A into slow thinking across rounds.
+        : loopBreakEffortOverride && isLocalQwen4
+          ? loopBreakEffortOverride
+          : nemotronEffortOverride && isContainerBound
+            ? nemotronEffortOverride
+            : isLocalQwen4
+              ? resolveRoundReasoningEffort({
+                  baseEffort:
+                    this.reasoningEffort === "auto" &&
+                    routedEffortOverride !== undefined &&
+                    !isContainerBound
+                      ? routedEffortOverride
+                      : this.reasoningEffort,
+                  round,
+                  synthesisMode,
+                  consecutiveToolErrors,
+                  lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
+                  lastRoundMutated,
+                  lastRoundBashFailed
+                })
+              : this.reasoningEffort === "auto"
+                ? routedEffortOverride
+                : this.reasoningEffort
+      // Consume one-shot effort boosts so they never pin local PQ4A into slow thinking across rounds.
       if (nemotronEffortOverride !== undefined) {
         nemotronEffortOverride = undefined
+      }
+      if (loopBreakEffortOverride !== undefined) {
+        loopBreakEffortOverride = undefined
       }
       const workspaceSnippets = isLocalQwen4
         ? this.workspaceContext.getSnippets(this.workspaceSessionId)
@@ -5248,6 +5519,16 @@ export class ChatSession {
         if (isDedupeEligible && !isDuplicateCall) {
           roundExecutedCalls.add(dedupeKey)
         }
+        const priorRepeat = repeatedToolCalls.get(dedupeKey)
+        const effectiveRepeatBlockThreshold =
+          sessionSelf.containerBinding !== null
+            ? REPEATED_TOOL_BLOCK_THRESHOLD_CONTAINER
+            : REPEATED_TOOL_BLOCK_THRESHOLD
+        const isRepeatedLoopBlocked =
+          !isDuplicateCall &&
+          call.name !== VNC_SCREENSHOT_TOOL_NAME &&
+          priorRepeat !== undefined &&
+          priorRepeat.count >= effectiveRepeatBlockThreshold
 
         return Effect.gen(function* () {
           if (toolSignal.aborted || options.signal?.aborted) {
@@ -5300,6 +5581,39 @@ export class ChatSession {
                 content:
                   `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
                   "Do not repeat identical calls — use the previous result or give your final answer now."
+              }
+            }
+          }
+
+          if (isRepeatedLoopBlocked && priorRepeat) {
+            const durationMs = Date.now() - started
+            const event = ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary,
+              preview: "duplicate loop blocked",
+              ok: false,
+              durationMs
+            })
+            const priorSnippet = priorRepeat.lastOutputPreview.trim()
+            const snippetSuffix =
+              priorSnippet.length > 0
+                ? `\n\nPrior observed output from this exact call:\n${priorSnippet}`
+                : ""
+            return {
+              events: [event],
+              result: {
+                call,
+                summary,
+                deduped: true,
+                mutated: false,
+                ok: false,
+                preview: "duplicate loop blocked",
+                durationMs,
+                content:
+                  `Duplicate tool call blocked: ${call.name}(${summary}) already ran ${priorRepeat.count}× with identical output. ` +
+                  `Do not repeat identical calls — use the previous result, change strategy, or give your final answer now.${snippetSuffix}`
               }
             }
           }
@@ -5670,6 +5984,20 @@ export class ChatSession {
             zeroMatchQueries.clear()
             exhaustiveUnfilteredGreps.clear()
             roundExhaustiveUnfilteredGreps.clear()
+            // Only clear repeat-call loop tracking for OTHER commands on true workspace mutations
+            // (never for non-mutating piped/chained inspection bash commands, and never for the
+            // same dedupeKey itself so identical bash loops cannot reset their own counter).
+            const isTrueWorkspaceMutation =
+              output.ok &&
+              (call.name !== "bash" ||
+                !isNonMutatingInspectionBashCommand(extractBashCommandFromRawArgs(executedCallArgs)))
+            if (isTrueWorkspaceMutation) {
+              for (const existingKey of repeatedToolCalls.keys()) {
+                if (existingKey !== dedupeKey) {
+                  repeatedToolCalls.delete(existingKey)
+                }
+              }
+            }
           }
 
           // Conditional `paths:` skill auto-activation & lazy nested instruction / `gotchas.md` injection
@@ -6669,6 +6997,9 @@ export class ChatSession {
                 const allDeduped = results.length > 0 && results.every((r) => r.deduped)
                 if (allDeduped) {
                   nextSynthesisMode = "notice"
+                  if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+                    loopBreakEffortOverride = "medium"
+                  }
                 }
                 let workspaceDirty = false
                 let roundHadReadOrSearch = false
@@ -6719,6 +7050,31 @@ export class ChatSession {
                       resultContent = r.content
                     }
                     roundRemainingChars = Math.max(0, roundRemainingChars - resultContent.length)
+                  }
+                  if (!r.deduped && r.call.name !== VNC_SCREENSHOT_TOOL_NAME) {
+                    const repeatKey = `${r.call.name}:${canonicalizeToolArgs(r.call.name, r.call.arguments)}`
+                    const outputHash = hashToolResultForLoopDetection(r.content)
+                    const prior = repeatedToolCalls.get(repeatKey)
+                    if (prior && prior.lastOutputHash === outputHash) {
+                      const nextCount = prior.count + 1
+                      repeatedToolCalls.set(repeatKey, {
+                        count: nextCount,
+                        lastOutputHash: outputHash,
+                        lastOutputPreview: r.content.slice(0, 420)
+                      })
+                      resultContent +=
+                        `\nNote: Repeated identical tool call detected (${nextCount}× with unchanged output). ` +
+                        "Do not run this exact call again — use the output above to take the next concrete action or answer the user."
+                      if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+                        loopBreakEffortOverride = "medium"
+                      }
+                    } else {
+                      repeatedToolCalls.set(repeatKey, {
+                        count: 1,
+                        lastOutputHash: outputHash,
+                        lastOutputPreview: r.content.slice(0, 420)
+                      })
+                    }
                   }
                   if (
                     r.call.name === "read" ||
@@ -7663,6 +8019,19 @@ export class ChatSession {
       Stream.ensuring(
         Effect.sync(() => {
           if (this.activeTurnMessages === turnMessages) {
+            // Turn ended via abort or provider error before normal commit: preserve
+            // the accumulated non-system messages and token usage so post-abort
+            // `/export` captures every completed round instead of dropping them.
+            const partial = turnMessages.filter((m) => m.role !== "system")
+            if (partial.length > 0) {
+              this.lastIncompleteTurnMessages = partial
+            }
+            if (totalInput > 0 || totalOutput > 0) {
+              this.lastIncompleteTurnUsage = {
+                inputTokens: totalInput,
+                outputTokens: totalOutput
+              }
+            }
             this.activeTurnMessages = undefined
             this.activeTurnUsageReader = undefined
           }

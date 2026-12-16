@@ -978,6 +978,68 @@ export function discoverInstalledLocalDecisionServer(
   }
 }
 
+async function reclaimUnhealthyManagedDaemon(
+  pidPath: string,
+  expectedBinaryBasename: string
+): Promise<boolean> {
+  let rawPid = ""
+  try {
+    rawPid = fs.readFileSync(pidPath, "utf8").trim()
+  } catch {
+    return false
+  }
+  const pid = Number.parseInt(rawPid, 10)
+  if (!Number.isFinite(pid) || pid <= 1 || pid === process.pid) return false
+
+  // Verify the PID is still alive and actually matches our expected binary before signalling
+  let isMatchingProcess = false
+  try {
+    process.kill(pid, 0)
+  } catch {
+    return false
+  }
+  if (process.platform === "linux") {
+    try {
+      const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ")
+      isMatchingProcess = cmdline.includes(expectedBinaryBasename)
+    } catch {
+      isMatchingProcess = false
+    }
+  } else {
+    try {
+      const { stdout } = await promisify(execFile)("ps", ["-p", String(pid), "-o", "command="], {
+        timeout: 1_500
+      })
+      isMatchingProcess = stdout.includes(expectedBinaryBasename)
+    } catch {
+      isMatchingProcess = false
+    }
+  }
+  if (!isMatchingProcess) return false
+
+  try {
+    process.kill(pid, "SIGTERM")
+  } catch {
+    return false
+  }
+  const termDeadline = Date.now() + 1_500
+  while (Date.now() < termDeadline) {
+    try {
+      process.kill(pid, 0)
+    } catch {
+      return true
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 100))
+  }
+  try {
+    process.kill(pid, "SIGKILL")
+  } catch {
+    return true
+  }
+  await new Promise<void>((resolve) => setTimeout(resolve, 150))
+  return true
+}
+
 export async function ensureLocalDecisionServer(
   spec: InstalledLocalDecisionServer,
   options: {
@@ -994,6 +1056,15 @@ export async function ensureLocalDecisionServer(
   if (await isServerHealthy(spec.port, fetchImpl)) {
     return baseUrl
   }
+  const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
+  const pidDir = path.join(homeDir, ".openagents", "psionic-code", "pids")
+  fs.mkdirSync(logDir, { recursive: true, mode: 0o700 })
+  fs.mkdirSync(pidDir, { recursive: true, mode: 0o700 })
+  const pidPath = path.join(pidDir, `port-${spec.port}.pid`)
+
+  // Reclaim any wedged/unresponsive managed psionic-decision-serve holding this port before spawning
+  await reclaimUnhealthyManagedDaemon(pidPath, path.basename(spec.binaryPath))
+
   const args: Array<string> = [
     "--model-dir",
     spec.modelDir,
@@ -1006,10 +1077,6 @@ export async function ensureLocalDecisionServer(
   if (options.layout) args.push("--layout", options.layout)
   if (options.cpuOnly) args.push("--cpu")
 
-  const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
-  const pidDir = path.join(homeDir, ".openagents", "psionic-code", "pids")
-  fs.mkdirSync(logDir, { recursive: true, mode: 0o700 })
-  fs.mkdirSync(pidDir, { recursive: true, mode: 0o700 })
   const logPath = path.join(logDir, "decision.log")
   const logFd = fs.openSync(logPath, "w")
 
@@ -1023,15 +1090,6 @@ export async function ensureLocalDecisionServer(
     fs.closeSync(logFd)
   }
   managedChildren.set(spec.id, child)
-  if (child.pid !== undefined) {
-    try {
-      fs.writeFileSync(path.join(pidDir, `port-${spec.port}.pid`), `${child.pid}\n`, {
-        mode: 0o600
-      })
-    } catch {
-      // non-fatal
-    }
-  }
 
   const deadline = Date.now() + (options.timeoutMs ?? 25_000)
   while (Date.now() < deadline) {
@@ -1049,6 +1107,13 @@ export async function ensureLocalDecisionServer(
       )
     }
     if (await isServerHealthy(spec.port, fetchImpl)) {
+      if (child.pid !== undefined) {
+        try {
+          fs.writeFileSync(pidPath, `${child.pid}\n`, { mode: 0o600 })
+        } catch {
+          // non-fatal
+        }
+      }
       child.unref()
       return baseUrl
     }
