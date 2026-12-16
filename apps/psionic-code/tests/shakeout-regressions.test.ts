@@ -3,8 +3,12 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
 import { parseCliArgs } from "../src/cli.ts"
+import { DEFAULT_DECISION_GATE_SETTINGS, resolveActiveDecisionEndpoint } from "../src/chat/decisionGate.ts"
+import { discoverInstalledLocalDecisionServer } from "../src/chat/localPsionic.ts"
+import { isSupportedLocalPq4aModel, resolveChatSelection } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { runAcpServer } from "../src/modes/acp.ts"
+import { runModelsCli } from "../src/modes/setupCli.ts"
 import { buildHudFooterSnapshot } from "../src/tui/chatApp.ts"
 import { resolveThemePreset } from "../src/tui/theme.ts"
 
@@ -144,5 +148,62 @@ describe("programmatic shakeout regressions", () => {
     const resp = JSON.parse(lines[0]!) as { id?: unknown; result?: { protocolVersion?: number } }
     expect(resp.id).toBe(1)
     expect(resp.result?.protocolVersion).toBe(1)
+  })
+
+  it("enforces PQ4A-only (with DFlash2) and disables Inkling, Decision-8B, and all other models in v0.2", async () => {
+    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(false)
+    expect(discoverInstalledLocalDecisionServer()).toBeUndefined()
+    expect(isSupportedLocalPq4aModel("local/pq4a")).toBe(true)
+    expect(isSupportedLocalPq4aModel("pq4a")).toBe(true)
+    expect(isSupportedLocalPq4aModel("qwen4-35b-a3b")).toBe(true)
+    expect(isSupportedLocalPq4aModel("local/psionic-inkling-2-mini")).toBe(false)
+    expect(isSupportedLocalPq4aModel("inkling-2-mini")).toBe(false)
+    expect(isSupportedLocalPq4aModel("nemotron-3.5-decision-8b")).toBe(false)
+    expect(isSupportedLocalPq4aModel("gpt-5")).toBe(false)
+
+    // Non-PQ4A packs rejected by `psionic-code models install`
+    let errText = ""
+    const inklingRc = await runModelsCli({
+      subcommand: "install",
+      packId: "inkling-2-mini",
+      writeOut: () => {},
+      writeErr: (s) => {
+        errText += s
+      }
+    })
+    expect(inklingRc).toBe(2)
+    expect(errText).toContain("PQ4A is required")
+
+    const decisionRc = await runModelsCli({
+      subcommand: "install",
+      packId: "decision-8b",
+      writeOut: () => {},
+      writeErr: () => {}
+    })
+    expect(decisionRc).toBe(2)
+
+    const cloudEnabled =
+      typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    if (!cloudEnabled) {
+      const decEp = await Effect.runPromise(
+        resolveActiveDecisionEndpoint({
+          ...DEFAULT_DECISION_GATE_SETTINGS,
+          enabled: true,
+          explicitBaseUrl: "http://127.0.0.1:8094"
+        })
+      )
+      expect(decEp).toBeUndefined()
+
+      await expect(
+        Effect.runPromise(
+          resolveChatSelection({
+            mode: "local",
+            model: "local/psionic-inkling-2-mini",
+            env: {},
+            fetchImpl: async () => new Response("not found", { status: 404 })
+          })
+        )
+      ).rejects.toThrow(/PQ4A is required/)
+    }
   })
 })

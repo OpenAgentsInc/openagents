@@ -294,7 +294,7 @@ export function formatHelp(): string {
     typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
       ? `  ${PSIONIC_CODE_BIN} setup                          Run local PQ4A / Cloud first-run setup wizard`
       : `  ${PSIONIC_CODE_BIN} setup                          Run local Psionic PQ4A first-run setup wizard`,
-    `  ${PSIONIC_CODE_BIN} models [list|install <pack>]   List or install local Psionic model packs (e.g. pq4a)`
+    `  ${PSIONIC_CODE_BIN} models [list|install pq4a]     List or install local PQ4A + DFlash2 model pack`
   ]
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
     lines.push(
@@ -359,7 +359,7 @@ export function formatHelp(): string {
     "  --standalone            Force standalone single-process mode (bypass daemon)",
     typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
       ? "  -m, --model MODEL       Select model ID or alias (e.g. neon, carbon, openagents/pq4a, local/pq4a)"
-      : "  -m, --model MODEL       Select local Psionic model ID or alias (e.g. local/pq4a, local/psionic-inkling-2-mini)",
+      : "  -m, --model MODEL       Select local PQ4A model (default: local/pq4a; PQ4A required)",
     "  --fallback-model MODEL  Fallback local Psionic model on overload",
     typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
       ? "  --subagent-model MODEL  Default model for subagents (e.g. neon, carbon, inherit)"

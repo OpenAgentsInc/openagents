@@ -128,6 +128,7 @@ import {
   DecoderHarnessProfile,
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
+  isSupportedLocalPq4aModel,
   matchCatalogModel,
   optionToEndpoint,
   resolveKnownCloudModel,
@@ -798,6 +799,12 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
   model: (args, _raw, ctx) => {
     if (args.length === 0) {
       return { kind: "output", text: ctx.formatModelList(), openPicker: "model" }
+    }
+    if (!cloudCapabilities.cloudEnabled && !isSupportedLocalPq4aModel(args)) {
+      return {
+        kind: "output",
+        text: `Model '${args}' is not supported in Psionic Code v0.2. Only local PQ4A ('local/pq4a') is supported; PQ4A is required in this version.`
+      }
     }
     const matched = matchCatalogModel(ctx.getCatalog(), args)
     if (matched) {
@@ -1763,93 +1770,97 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
-  decision: (args, _raw, ctx) => {
-    const raw = args.trim()
-    const parts = raw.length > 0 ? raw.split(/\s+/) : []
-    const sub = (parts[0] ?? "status").toLowerCase()
-    const decisionStore = ctx.getDecisionStore()
-    if (sub === "status") {
-      return {
-        kind: "output",
-        text: formatDecisionStatus(
-          ctx.getDecisionSettings(),
-          ctx.getLastDecisionEndpoint(),
-          decisionStore.getReceipts()
-        )
-      }
-    }
-    if (sub === "on" || sub === "enable") {
-      ctx.setDecisionSettings({ enabled: true })
-      return { kind: "output", text: "Nemotron-3.5-Decision gate enabled." }
-    }
-    if (sub === "off" || sub === "disable") {
-      ctx.setDecisionSettings({ enabled: false })
-      return { kind: "output", text: "Nemotron-3.5-Decision gate disabled." }
-    }
-    if (sub === "layout") {
-      const arg = (parts[1] ?? "").toLowerCase()
-      if (arg === "accuracy" || arg === "state_sees_own_question") {
-        ctx.setDecisionSettings({ layout: "state_sees_own_question" })
-        return { kind: "output", text: "Decision layout set to accuracy (state_sees_own_question)." }
-      }
-      if (arg === "throughput" || arg === "packed" || arg === "state_sees_no_questions") {
-        ctx.setDecisionSettings({ layout: "state_sees_no_questions" })
-        return {
-          kind: "output",
-          text: "Decision layout set to throughput (state_sees_no_questions)."
+  ...(cloudCapabilities.cloudEnabled
+    ? {
+        decision: (args, _raw, ctx) => {
+          const raw = args.trim()
+          const parts = raw.length > 0 ? raw.split(/\s+/) : []
+          const sub = (parts[0] ?? "status").toLowerCase()
+          const decisionStore = ctx.getDecisionStore()
+          if (sub === "status") {
+            return {
+              kind: "output",
+              text: formatDecisionStatus(
+                ctx.getDecisionSettings(),
+                ctx.getLastDecisionEndpoint(),
+                decisionStore.getReceipts()
+              )
+            }
+          }
+          if (sub === "on" || sub === "enable") {
+            ctx.setDecisionSettings({ enabled: true })
+            return { kind: "output", text: "Nemotron-3.5-Decision gate enabled." }
+          }
+          if (sub === "off" || sub === "disable") {
+            ctx.setDecisionSettings({ enabled: false })
+            return { kind: "output", text: "Nemotron-3.5-Decision gate disabled." }
+          }
+          if (sub === "layout") {
+            const arg = (parts[1] ?? "").toLowerCase()
+            if (arg === "accuracy" || arg === "state_sees_own_question") {
+              ctx.setDecisionSettings({ layout: "state_sees_own_question" })
+              return { kind: "output", text: "Decision layout set to accuracy (state_sees_own_question)." }
+            }
+            if (arg === "throughput" || arg === "packed" || arg === "state_sees_no_questions") {
+              ctx.setDecisionSettings({ layout: "state_sees_no_questions" })
+              return {
+                kind: "output",
+                text: "Decision layout set to throughput (state_sees_no_questions)."
+              }
+            }
+            if (arg === "all" || arg === "state_sees_all_questions") {
+              ctx.setDecisionSettings({ layout: "state_sees_all_questions" })
+              return { kind: "output", text: "Decision layout set to all (state_sees_all_questions)." }
+            }
+            return { kind: "output", text: DECISION_USAGE }
+          }
+          if (sub === "url") {
+            const targetUrl = parts[1]?.trim()
+            if (!targetUrl) return { kind: "output", text: DECISION_USAGE }
+            if (targetUrl.toLowerCase() === "clear" || targetUrl.toLowerCase() === "auto") {
+              ctx.setDecisionSettings({ explicitBaseUrl: undefined })
+              return { kind: "output", text: "Cleared explicit decision URL (will auto-discover)." }
+            }
+            try {
+              assertLocalPsionicEndpointUrl(targetUrl, { context: "/decision url" })
+            } catch (err) {
+              return {
+                kind: "output",
+                text: err instanceof Error ? err.message : String(err)
+              }
+            }
+            ctx.setDecisionSettings({ explicitBaseUrl: targetUrl })
+            return { kind: "output", text: `Decision endpoint URL set to ${targetUrl}.` }
+          }
+          if (sub === "receipts") {
+            const receipts = decisionStore.getReceipts()
+            if (receipts.length === 0) {
+              return { kind: "output", text: "No decision receipts recorded in this session yet." }
+            }
+            const lines = receipts
+              .slice(-12)
+              .map(
+                (r) =>
+                  `${r.id} · ${r.kind} -> ${r.verdict} (${r.fallback ? "fallback" : `${r.model} · ${r.layout} · ${Math.round(r.latencyMs)}ms`})`
+              )
+            return { kind: "output", text: lines.join("\n") }
+          }
+          if (sub === "trace") {
+            return {
+              kind: "output",
+              text: formatPolicyTraceTable(decisionStore.getManifest(), decisionStore.getSpans())
+            }
+          }
+          if (sub === "manifest") {
+            return {
+              kind: "output",
+              text: formatPolicyManifestSummary(decisionStore.getManifest())
+            }
+          }
+          return { kind: "output", text: DECISION_USAGE }
         }
       }
-      if (arg === "all" || arg === "state_sees_all_questions") {
-        ctx.setDecisionSettings({ layout: "state_sees_all_questions" })
-        return { kind: "output", text: "Decision layout set to all (state_sees_all_questions)." }
-      }
-      return { kind: "output", text: DECISION_USAGE }
-    }
-    if (sub === "url") {
-      const targetUrl = parts[1]?.trim()
-      if (!targetUrl) return { kind: "output", text: DECISION_USAGE }
-      if (targetUrl.toLowerCase() === "clear" || targetUrl.toLowerCase() === "auto") {
-        ctx.setDecisionSettings({ explicitBaseUrl: undefined })
-        return { kind: "output", text: "Cleared explicit decision URL (will auto-discover)." }
-      }
-      try {
-        assertLocalPsionicEndpointUrl(targetUrl, { context: "/decision url" })
-      } catch (err) {
-        return {
-          kind: "output",
-          text: err instanceof Error ? err.message : String(err)
-        }
-      }
-      ctx.setDecisionSettings({ explicitBaseUrl: targetUrl })
-      return { kind: "output", text: `Decision endpoint URL set to ${targetUrl}.` }
-    }
-    if (sub === "receipts") {
-      const receipts = decisionStore.getReceipts()
-      if (receipts.length === 0) {
-        return { kind: "output", text: "No decision receipts recorded in this session yet." }
-      }
-      const lines = receipts
-        .slice(-12)
-        .map(
-          (r) =>
-            `${r.id} · ${r.kind} -> ${r.verdict} (${r.fallback ? "fallback" : `${r.model} · ${r.layout} · ${Math.round(r.latencyMs)}ms`})`
-        )
-      return { kind: "output", text: lines.join("\n") }
-    }
-    if (sub === "trace") {
-      return {
-        kind: "output",
-        text: formatPolicyTraceTable(decisionStore.getManifest(), decisionStore.getSpans())
-      }
-    }
-    if (sub === "manifest") {
-      return {
-        kind: "output",
-        text: formatPolicyManifestSummary(decisionStore.getManifest())
-      }
-    }
-    return { kind: "output", text: DECISION_USAGE }
-  },
+    : {}),
 
   permissions: (args, _raw, ctx) => {
     const target = args.trim()

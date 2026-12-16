@@ -1,13 +1,11 @@
 /**
  * Layer 2 — Local Psionic Metal sidecar discovery, PQ4A surgical LoRA support & on-demand launcher.
  *
- * Discovers installed Psionic servers in `~/.openagents/bin/` and models in
+ * Discovers installed Psionic PQ4A server in `~/.openagents/bin/` and models in
  * `~/.openagents/models/`:
- * - `local/pq4a`: `psionic-qwen4-serve` + Qwen4-35B-A3B + PQ4A v24_L11_24 surgical LoRA
+ * - `local/pq4a`: `psionic-qwen4-serve` + Qwen4-35B-A3B + PQ4A v24_L11_24 surgical LoRA + DFlash2
  *   (`~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors`,
  *   auto-downloaded & SHA-256 verified from `OpenAgents/psionic-qwen4-abliterated` if missing)
- * - `local/psionic-qwen4-35b-a3b`: `psionic-qwen4-serve` + stock Qwen4-35B-A3B base
- * - `local/psionic-inkling-2-mini`: `psionic-inkling-serve` + Inkling-2-Mini
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -54,7 +52,7 @@ export interface InstalledLocalPsionicModel {
   readonly loraDownloadUrl?: string | undefined
   readonly loraSha256?: string | undefined
   readonly port: number
-  readonly kind: "pq4a" | "qwen4" | "inkling"
+  readonly kind: "pq4a"
 }
 
 const PsionicServerPropsSchema = Schema.Struct({
@@ -103,24 +101,6 @@ function isExecutableFile(filePath: string): boolean {
   }
 }
 
-function findFirstGguf(dir: string, excludePrefixes: ReadonlyArray<string>): string | undefined {
-  try {
-    const entries = fs.readdirSync(dir)
-    for (const name of entries) {
-      if (!name.endsWith(".gguf")) continue
-      const lower = name.toLowerCase()
-      if (excludePrefixes.some((p) => lower.startsWith(p))) continue
-      const full = path.join(dir, name)
-      if (fs.statSync(full).isFile() && fs.statSync(full).size > 0) {
-        return full
-      }
-    }
-  } catch {
-    return undefined
-  }
-  return undefined
-}
-
 function existingFile(filePath: string): string | undefined {
   try {
     return fs.statSync(filePath).isFile() && fs.statSync(filePath).size > 0 ? filePath : undefined
@@ -132,8 +112,6 @@ function existingFile(filePath: string): string | undefined {
 export function localPsionicProviderName(kind: InstalledLocalPsionicModel["kind"]): string {
   return Match.value(kind).pipe(
     Match.when("pq4a", () => "psionic-pq4a"),
-    Match.when("qwen4", () => "psionic-qwen4"),
-    Match.when("inkling", () => "psionic-inkling"),
     Match.exhaustive
   )
 }
@@ -154,7 +132,6 @@ export function discoverInstalledLocalPsionicModels(
   env: NodeJS.ProcessEnv = process.env
 ): ReadonlyArray<InstalledLocalPsionicModel> {
   const bundledBinDirs = resolveBundledPsionicBinDirs({ env })
-  const binDir = path.join(homeDir, ".openagents", "bin")
   const modelsDir = path.join(homeDir, ".openagents", "models")
   const found: Array<InstalledLocalPsionicModel> = []
 
@@ -186,49 +163,6 @@ export function discoverInstalledLocalPsionicModels(
       loraSha256: PQ4A_LORA_SHA256,
       port: 8093,
       kind: "pq4a"
-    })
-
-    found.push({
-      id: "local/psionic-qwen4-35b-a3b",
-      label: "Qwen4 35B-A3B Stock Base (Local Psionic)",
-      binaryPath: qwen4.binaryPath,
-      kernelsPath: qwen4.kernelsPath ?? undefined,
-      modelPath: qwen4.modelPath,
-      mtpPath: qwen4.mtpPath ?? undefined,
-      dflashDir: qwen4.dflashDir ?? undefined,
-      mmprojPath: qwen4.mmprojPath ?? undefined,
-      loraPath: undefined,
-      loraInstalled: false,
-      port: 8093,
-      kind: "qwen4"
-    })
-  }
-
-  const inklingBinName =
-    process.platform === "win32" ? "psionic-inkling-serve.exe" : "psionic-inkling-serve"
-  const inklingBin =
-    resolveExecutableInDirs(inklingBinName, [binDir, ...bundledBinDirs]) ??
-    path.join(binDir, inklingBinName)
-  const inklingDir = path.join(modelsDir, "inkling-2-mini")
-  const inklingModel = findFirstGguf(inklingDir, ["mtp-", "mmproj-"])
-  if (isExecutableFile(inklingBin) && inklingModel) {
-    const inklingKernelName =
-      process.platform === "darwin" ? "inkling-kernels.metal" : "inkling-kernels-cuda.ptxb"
-    const inklingKernels =
-      existingFile(path.join(path.dirname(inklingBin), inklingKernelName)) ??
-      existingFile(path.join(binDir, inklingKernelName))
-    found.push({
-      id: "local/psionic-inkling-2-mini",
-      label: "Inkling 2 Mini (Local Psionic)",
-      binaryPath: inklingBin,
-      kernelsPath: inklingKernels,
-      modelPath: inklingModel,
-      mtpPath: undefined,
-      mmprojPath: undefined,
-      loraPath: undefined,
-      loraInstalled: false,
-      port: 18794,
-      kind: "inkling"
     })
   }
 
@@ -630,10 +564,10 @@ async function probeBinaryHelpText(binaryPath: string): Promise<string | undefin
 }
 
 /**
- * Build ordered, deduplicated CLI argument plans for `psionic-qwen4-serve` /
- * `psionic-inkling-serve` so newer binaries get DFlash2 + single-slot max speed while
- * older installed `~/.openagents/bin/psionic-qwen4-serve` binaries gracefully omit
- * unsupported flags (`--dflash2`, `--max-slots`, etc.) instead of exiting with code 2.
+ * Build ordered, deduplicated CLI argument plans for `psionic-qwen4-serve` so
+ * newer binaries get DFlash2 + single-slot max speed while older installed
+ * `~/.openagents/bin/psionic-qwen4-serve` binaries gracefully omit unsupported
+ * flags (`--dflash2`, `--max-slots`, etc.) instead of exiting with code 2.
  */
 export function buildLocalPsionicLaunchPlans(
   spec: InstalledLocalPsionicModel,
@@ -654,39 +588,34 @@ export function buildLocalPsionicLaunchPlans(
   }
 
   const candidates: Array<LocalPsionicLaunchPlan> = []
-  if (spec.kind === "qwen4" || spec.kind === "pq4a") {
-    const optimal = [...baseArgs]
-    if (spec.dflashDir && supports("--dflash2")) {
-      // Prefer DFlash2 B=8 (K=7) in single-slot mode for 3-4x faster local coding decode.
-      optimal.push("--dflash2", spec.dflashDir, "--max-slots", "1")
-    } else if (spec.mtpPath && supports("--mtp")) {
-      optimal.push("--mtp", spec.mtpPath, "--max-slots", "1")
-    }
-    if (spec.mmprojPath && supports("--mmproj")) optimal.push("--mmproj", spec.mmprojPath)
-    if (resolvedLoraPath && supports("--lora")) optimal.push("--lora", resolvedLoraPath)
-    if (supports("--auto-prefix-cache")) optimal.push("--auto-prefix-cache")
-    candidates.push({ label: "optimal", args: optimal })
-
-    // Compatibility plan: drop `--dflash2` and `--max-slots` (older psionic-qwen4-serve
-    // binaries reject one or both with exit code 2), keeping MTP, vision, LoRA, and prefix cache.
-    const compat = [...baseArgs]
-    if (spec.mtpPath && supports("--mtp")) compat.push("--mtp", spec.mtpPath)
-    if (spec.mmprojPath && supports("--mmproj")) compat.push("--mmproj", spec.mmprojPath)
-    if (resolvedLoraPath && supports("--lora")) compat.push("--lora", resolvedLoraPath)
-    if (supports("--auto-prefix-cache")) compat.push("--auto-prefix-cache")
-    candidates.push({ label: "compat", args: compat })
-
-    // Minimal core plan: model + kernels + LoRA only.
-    const minimal = [...baseArgs]
-    if (resolvedLoraPath && supports("--lora")) minimal.push("--lora", resolvedLoraPath)
-    candidates.push({ label: "minimal", args: minimal })
-
-    // Bare fallback: model + kernels only.
-    candidates.push({ label: "bare", args: [...baseArgs] })
-  } else {
-    candidates.push({ label: "default", args: [...baseArgs, "--idle-exit-s", "600"] })
-    candidates.push({ label: "minimal", args: [...baseArgs] })
+  const optimal = [...baseArgs]
+  if (spec.dflashDir && supports("--dflash2")) {
+    // Prefer DFlash2 B=8 (K=7) in single-slot mode for 3-4x faster local coding decode.
+    optimal.push("--dflash2", spec.dflashDir, "--max-slots", "1")
+  } else if (spec.mtpPath && supports("--mtp")) {
+    optimal.push("--mtp", spec.mtpPath, "--max-slots", "1")
   }
+  if (spec.mmprojPath && supports("--mmproj")) optimal.push("--mmproj", spec.mmprojPath)
+  if (resolvedLoraPath && supports("--lora")) optimal.push("--lora", resolvedLoraPath)
+  if (supports("--auto-prefix-cache")) optimal.push("--auto-prefix-cache")
+  candidates.push({ label: "optimal", args: optimal })
+
+  // Compatibility plan: drop `--dflash2` and `--max-slots` (older psionic-qwen4-serve
+  // binaries reject one or both with exit code 2), keeping MTP, vision, LoRA, and prefix cache.
+  const compat = [...baseArgs]
+  if (spec.mtpPath && supports("--mtp")) compat.push("--mtp", spec.mtpPath)
+  if (spec.mmprojPath && supports("--mmproj")) compat.push("--mmproj", spec.mmprojPath)
+  if (resolvedLoraPath && supports("--lora")) compat.push("--lora", resolvedLoraPath)
+  if (supports("--auto-prefix-cache")) compat.push("--auto-prefix-cache")
+  candidates.push({ label: "compat", args: compat })
+
+  // Minimal core plan: model + kernels + LoRA only.
+  const minimal = [...baseArgs]
+  if (resolvedLoraPath && supports("--lora")) minimal.push("--lora", resolvedLoraPath)
+  candidates.push({ label: "minimal", args: minimal })
+
+  // Bare fallback: model + kernels only.
+  candidates.push({ label: "bare", args: [...baseArgs] })
 
   const deduped: Array<LocalPsionicLaunchPlan> = []
   const seen = new Set<string>()
@@ -795,7 +724,6 @@ export async function ensureLocalPsionicServer(
   const userBinDir = path.resolve(homeDir, ".openagents", "bin")
   const resolvedBinDir = path.resolve(path.dirname(spec.binaryPath))
   if (
-    (spec.kind === "qwen4" || spec.kind === "pq4a") &&
     options.fetchImpl === undefined &&
     resolvedBinDir === userBinDir &&
     helpText !== undefined &&
@@ -920,130 +848,17 @@ export interface InstalledLocalDecisionServer {
   readonly port: number
 }
 
-function hasCompleteDecisionSafetensors(dir: string): boolean {
-  if (existingFile(path.join(dir, "model.safetensors"))) return true
-  if (existingFile(path.join(dir, "model-00001-of-00004.safetensors"))) {
-    return (
-      existingFile(path.join(dir, "model-00002-of-00004.safetensors")) !== undefined &&
-      existingFile(path.join(dir, "model-00003-of-00004.safetensors")) !== undefined &&
-      existingFile(path.join(dir, "model-00004-of-00004.safetensors")) !== undefined
-    )
-  }
-  try {
-    const entries = fs.readdirSync(dir)
-    return entries.some(
-      (name) => name.endsWith(".safetensors") && existingFile(path.join(dir, name)) !== undefined
-    )
-  } catch {
-    return false
-  }
-}
-
 export function discoverInstalledLocalDecisionServer(
-  homeDir: string = os.homedir(),
-  env: NodeJS.ProcessEnv = process.env
+  _homeDir: string = os.homedir(),
+  _env: NodeJS.ProcessEnv = process.env
 ): InstalledLocalDecisionServer | undefined {
-  const bundledBinDirs = resolveBundledPsionicBinDirs({ env })
-  const binDir = path.join(homeDir, ".openagents", "bin")
-  const binaryPath = resolveExecutableInDirs("psionic-decision-serve", [...bundledBinDirs, binDir])
-  if (!binaryPath || !isExecutableFile(binaryPath)) return undefined
-
-  const candidateDirs = [
-    env.OA_PSIONIC_DECISION_MODEL_DIR?.trim(),
-    path.join(homeDir, ".openagents", "models", "nemotron-3.5-decision-8b"),
-    path.join(homeDir, ".openagents", "models", "NVIDIA-Nemotron-3.5-Decision-8B-BF16")
-  ].filter((d): d is string => Boolean(d && d.length > 0))
-
-  const modelDir = candidateDirs.find(
-    (dir) =>
-      existingFile(path.join(dir, "config.json")) !== undefined &&
-      existingFile(path.join(dir, "tokenizer.json")) !== undefined &&
-      hasCompleteDecisionSafetensors(dir)
-  )
-  if (!modelDir) return undefined
-
-  const shaderPath =
-    existingFile(path.join(path.dirname(binaryPath), "decision-metal.metal")) ??
-    existingFile(path.join(binDir, "decision-metal.metal"))
-  const parsedPort = Number.parseInt(env.OA_PSIONIC_DECISION_PORT ?? "", 10)
-  const port =
-    Number.isFinite(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 8094
-
-  return {
-    id: "local/nemotron-3.5-decision-8b",
-    label: "NVIDIA Nemotron 3.5 Decision 8B (Local Psionic)",
-    binaryPath,
-    shaderPath,
-    modelDir,
-    port
-  }
-}
-
-async function reclaimUnhealthyManagedDaemon(
-  pidPath: string,
-  expectedBinaryBasename: string
-): Promise<boolean> {
-  let rawPid = ""
-  try {
-    rawPid = fs.readFileSync(pidPath, "utf8").trim()
-  } catch {
-    return false
-  }
-  const pid = Number.parseInt(rawPid, 10)
-  if (!Number.isFinite(pid) || pid <= 1 || pid === process.pid) return false
-
-  // Verify the PID is still alive and actually matches our expected binary before signalling
-  let isMatchingProcess = false
-  try {
-    process.kill(pid, 0)
-  } catch {
-    return false
-  }
-  if (process.platform === "linux") {
-    try {
-      const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ")
-      isMatchingProcess = cmdline.includes(expectedBinaryBasename)
-    } catch {
-      isMatchingProcess = false
-    }
-  } else {
-    try {
-      const { stdout } = await promisify(execFile)("ps", ["-p", String(pid), "-o", "command="], {
-        timeout: 1_500
-      })
-      isMatchingProcess = stdout.includes(expectedBinaryBasename)
-    } catch {
-      isMatchingProcess = false
-    }
-  }
-  if (!isMatchingProcess) return false
-
-  try {
-    process.kill(pid, "SIGTERM")
-  } catch {
-    return false
-  }
-  const termDeadline = Date.now() + 1_500
-  while (Date.now() < termDeadline) {
-    try {
-      process.kill(pid, 0)
-    } catch {
-      return true
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, 100))
-  }
-  try {
-    process.kill(pid, "SIGKILL")
-  } catch {
-    return true
-  }
-  await new Promise<void>((resolve) => setTimeout(resolve, 150))
-  return true
+  // Decision model support is disabled in Psionic Code v0.2 (PQ4A-only).
+  return undefined
 }
 
 export async function ensureLocalDecisionServer(
-  spec: InstalledLocalDecisionServer,
-  options: {
+  _spec: InstalledLocalDecisionServer,
+  _options: {
     readonly fetchImpl?: typeof fetch | undefined
     readonly timeoutMs?: number | undefined
     readonly layout?: string | undefined
@@ -1051,78 +866,5 @@ export async function ensureLocalDecisionServer(
     readonly homeDir?: string | undefined
   } = {}
 ): Promise<string> {
-  const fetchImpl = options.fetchImpl ?? fetch
-  const homeDir = options.homeDir ?? os.homedir()
-  const baseUrl = `http://127.0.0.1:${spec.port}`
-  if (await isServerHealthy(spec.port, fetchImpl)) {
-    return baseUrl
-  }
-  const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
-  const pidDir = path.join(homeDir, ".openagents", "psionic-code", "pids")
-  fs.mkdirSync(logDir, { recursive: true, mode: 0o700 })
-  fs.mkdirSync(pidDir, { recursive: true, mode: 0o700 })
-  const pidPath = path.join(pidDir, `port-${spec.port}.pid`)
-
-  // Reclaim any wedged/unresponsive managed psionic-decision-serve holding this port before spawning
-  await reclaimUnhealthyManagedDaemon(pidPath, path.basename(spec.binaryPath))
-
-  const args: Array<string> = [
-    "--model-dir",
-    spec.modelDir,
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(spec.port)
-  ]
-  if (spec.shaderPath) args.push("--shader", spec.shaderPath)
-  if (options.layout) args.push("--layout", options.layout)
-  if (options.cpuOnly) args.push("--cpu")
-
-  const logPath = path.join(logDir, "decision.log")
-  const logFd = fs.openSync(logPath, "w")
-
-  let child: ChildProcess
-  try {
-    child = spawn(spec.binaryPath, args, {
-      stdio: ["ignore", "ignore", logFd],
-      detached: true
-    })
-  } finally {
-    fs.closeSync(logFd)
-  }
-  managedChildren.set(spec.id, child)
-
-  const deadline = Date.now() + (options.timeoutMs ?? 25_000)
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      managedChildren.delete(spec.id)
-      let rawLog = ""
-      try {
-        rawLog = fs.readFileSync(logPath, "utf8")
-      } catch {
-        rawLog = ""
-      }
-      const summary = formatProcessFailureLog(rawLog)
-      throw new Error(
-        `${spec.label} exited with code ${child.exitCode}${summary ? `: ${summary}` : ""}`
-      )
-    }
-    if (await isServerHealthy(spec.port, fetchImpl)) {
-      if (child.pid !== undefined) {
-        try {
-          fs.writeFileSync(pidPath, `${child.pid}\n`, { mode: 0o600 })
-        } catch {
-          // non-fatal
-        }
-      }
-      child.unref()
-      return baseUrl
-    }
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 150)
-    })
-  }
-  child.kill("SIGTERM")
-  managedChildren.delete(spec.id)
-  throw new Error(`Timed out waiting for ${spec.label} on 127.0.0.1:${spec.port}`)
+  throw new Error("Decision model is not enabled in Psionic Code v0.2 (PQ4A-only).")
 }

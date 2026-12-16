@@ -26,7 +26,6 @@ import { discoverInstalledLocalPsionicModels } from "../chat/localPsionic.ts"
 import type { McpServerState } from "../mcp/client.ts"
 import { loadDeclarativePlugins } from "../plugins/loader.ts"
 import { resolveDefaultManagedSettingsDir } from "../policy/managedPolicy.ts"
-import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   readSettingsFile,
   type SettingsLayerName
@@ -95,19 +94,10 @@ export interface LocalPsionicPortSpec {
 }
 
 export const LOCAL_PSIONIC_SERVING_PORTS: ReadonlyArray<LocalPsionicPortSpec> = [
-  { name: "Qwen4 / PQ4A", provider: "psionic-pq4a", port: 8093, baseUrl: "http://127.0.0.1:8093" },
-  { name: "Inkling", provider: "psionic-inkling", port: 18794, baseUrl: "http://127.0.0.1:18794" },
-  { name: "Ergo", provider: "psionic-ergo", port: 8091, baseUrl: "http://127.0.0.1:8091" },
-  { name: "Local", provider: "psionic-local", port: 8090, baseUrl: "http://127.0.0.1:8090" },
-  { name: "Serve", provider: "psionic-serve", port: 8081, baseUrl: "http://127.0.0.1:8081" },
-  { name: "Pylon", provider: "psionic-pylon", port: 18197, baseUrl: "http://127.0.0.1:18197" }
+  { name: "PQ4A", provider: "psionic-pq4a", port: 8093, baseUrl: "http://127.0.0.1:8093" }
 ]
 
-export const LOCAL_PSIONIC_BINARY_NAMES = [
-  "psionic-qwen4-serve",
-  "psionic-inkling-serve",
-  "psionic-decision-serve"
-] as const
+export const LOCAL_PSIONIC_BINARY_NAMES = ["psionic-qwen4-serve"] as const
 
 export const DEFAULT_DOCTOR_PROBE_TIMEOUT_MS = 450
 export const DEFAULT_DOCTOR_EXEC_TIMEOUT_MS = 2_500
@@ -389,70 +379,6 @@ async function checkPsionicServingPorts(
     fix: "Start a local Psionic server (e.g. psionic-qwen4-serve on 127.0.0.1:8093) or run 'psionic-code setup'.",
     durationMs,
     metadata: { livePorts: [] }
-  }
-}
-
-async function checkDecisionDaemon(
-  env: Readonly<Record<string, string | undefined>>,
-  fetchImpl: typeof fetch,
-  timeoutMs: number
-): Promise<DoctorCheckResult> {
-  const startedAt = Date.now()
-  const envUrl =
-    env["OA_PSIONIC_DECISION_URL"]?.trim() || env["PSIONIC_DECISION_URL"]?.trim() || undefined
-
-  if (envUrl && !isStrictLoopbackUrl(envUrl)) {
-    return {
-      id: "decision-8b",
-      title: "Decision-8B Local Daemon",
-      category: "runtime",
-      status: "fail",
-      summary: `Configured Decision URL is not a local loopback http:// endpoint`,
-      detail: `Rejected URL: ${envUrl}. Psionic Code v0.2 restricts inference and Decision-8B strictly to loopback (127.0.0.1 / localhost / ::1).`,
-      fix: "Unset OA_PSIONIC_DECISION_URL / PSIONIC_DECISION_URL or point it to http://127.0.0.1:8094.",
-      durationMs: Date.now() - startedAt
-    }
-  }
-
-  const parsedPort = Number.parseInt(env["OA_PSIONIC_DECISION_PORT"] ?? "", 10)
-  const port = Number.isFinite(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 8094
-  const baseUrl = (envUrl ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "")
-
-  const health = await probeLoopbackJson(`${baseUrl}/health`, fetchImpl, timeoutMs)
-  if (health.ok) {
-    return {
-      id: "decision-8b",
-      title: "Decision-8B Local Daemon",
-      category: "runtime",
-      status: "pass",
-      summary: `Reachable at ${baseUrl}`,
-      durationMs: Date.now() - startedAt,
-      metadata: { baseUrl, reachable: true }
-    }
-  }
-  const models = await probeLoopbackJson(`${baseUrl}/v1/models`, fetchImpl, timeoutMs)
-  if (models.ok) {
-    return {
-      id: "decision-8b",
-      title: "Decision-8B Local Daemon",
-      category: "runtime",
-      status: "pass",
-      summary: `Reachable at ${baseUrl}`,
-      durationMs: Date.now() - startedAt,
-      metadata: { baseUrl, reachable: true }
-    }
-  }
-
-  return {
-    id: "decision-8b",
-    title: "Decision-8B Local Daemon",
-    category: "runtime",
-    status: "warn",
-    summary: `Not running at ${baseUrl} (deterministic local fallback active)`,
-    detail: "System One uses deterministic local heuristics when psionic-decision-serve is offline.",
-    fix: `Start psionic-decision-serve on 127.0.0.1:${port} for local Decision-8B routing.`,
-    durationMs: Date.now() - startedAt,
-    metadata: { baseUrl, reachable: false }
   }
 }
 
@@ -959,13 +885,11 @@ export async function runDoctorChecks(
   const [
     binariesCheck,
     portsCheck,
-    decisionCheck,
     ripgrepCheck,
     gitCheck
   ] = await Promise.all([
     checkPsionicBinaries(homeDir, env, platform, options.binaryDirs),
     checkPsionicServingPorts(fetchImpl, probeTimeoutMs),
-    checkDecisionDaemon(env, fetchImpl, probeTimeoutMs),
     checkRipgrep(cwd, execImpl, execTimeoutMs),
     checkGit(cwd, execImpl, execTimeoutMs)
   ])
@@ -990,7 +914,6 @@ export async function runDoctorChecks(
   const checks: ReadonlyArray<DoctorCheckResult> = [
     binariesCheck,
     portsCheck,
-    decisionCheck,
     ripgrepCheck,
     gitCheck,
     settingsCheck,

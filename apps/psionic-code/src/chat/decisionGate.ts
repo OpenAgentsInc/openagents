@@ -23,7 +23,6 @@ import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
-import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   DEFAULT_DECISION_TIMEOUT_MS,
   DecisionAttentionLayout,
@@ -83,7 +82,7 @@ export interface DecisionGateSettings {
 }
 
 export const DEFAULT_DECISION_GATE_SETTINGS: DecisionGateSettings = {
-  enabled: true,
+  enabled: false,
   layout: "state_sees_no_questions",
   timeoutMs: DEFAULT_DECISION_TIMEOUT_MS,
   allowCloudFallback: false
@@ -658,26 +657,8 @@ export const resolveActiveDecisionEndpoint = (
 ): Effect.Effect<DecisionEndpoint | undefined> => {
   if (!settings.enabled) return Effect.undefined
   if (!cloudCapabilities.cloudEnabled) {
-    const env = options.env ?? process.env
-    const explicit = settings.explicitBaseUrl?.trim()
-    if (explicit && !isStrictLoopbackUrl(explicit)) {
-      return Effect.undefined
-    }
-    const sanitizedEnv: NodeJS.ProcessEnv = { ...env }
-    for (const key of ["OA_PSIONIC_DECISION_URL", "PSIONIC_DECISION_URL"] as const) {
-      const raw = sanitizedEnv[key]?.trim()
-      if (raw && !isStrictLoopbackUrl(raw)) {
-        delete sanitizedEnv[key]
-      }
-    }
-    return resolveDecisionEndpoint({
-      explicitBaseUrl: explicit,
-      model: settings.model,
-      env: sanitizedEnv,
-      cloudOrigin: undefined,
-      cloudApiKey: undefined,
-      allowCloudFallback: false
-    })
+    // Decision model support is disabled in Psionic Code v0.2 (PQ4A-only).
+    return Effect.undefined
   }
   return resolveDecisionEndpoint({
     explicitBaseUrl: settings.explicitBaseUrl,

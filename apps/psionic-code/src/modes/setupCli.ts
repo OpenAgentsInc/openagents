@@ -28,19 +28,15 @@ import {
 import { type PsionicHardwareSelectionReport } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { probeHardware } from "@openagentsinc/agent/sidecars/hardware.ts"
 import {
-  LOCAL_MODEL_PACKS,
   PQ4A_MODEL_PACK,
   buildPlannedPack,
   formatGiB,
-  getLocalModelPack,
-  planFirstRunLocalPack,
   type FirstRunLocalRecommendation,
   type PlannedLocalModelPack
 } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import {
-  discoverInstalledLocalDecisionServer,
   discoverInstalledLocalPsionicModels,
   downloadLocalModelPack,
   type LocalPackDownloadProgress
@@ -803,6 +799,31 @@ export async function collectTerminalCompatibilityReport(
   }
 }
 
+function planFirstRunPq4aPack(hw: PsionicHardwareSelectionReport): FirstRunLocalRecommendation {
+  const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
+  if (!base) {
+    return {
+      tier: "cloud-only",
+      reason: `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/VRAM requirements for PQ4A. PQ4A is required in Psionic Code v0.2.`,
+      summary: "PQ4A requires >= 24 GB RAM (Apple Silicon) or >= 16 GB VRAM (NVIDIA CUDA)."
+    }
+  }
+  const planned = buildPlannedPack(PQ4A_MODEL_PACK, base)
+  if (hw.freeDiskBytes > 0 && hw.freeDiskBytes < planned.requiredDiskBytes) {
+    return {
+      tier: "cloud-only",
+      reason: `PQ4A requires ${formatGiB(planned.requiredDiskBytes)} free disk space (${formatGiB(hw.freeDiskBytes)} available). PQ4A is required in Psionic Code v0.2.`,
+      summary: `Insufficient disk space for PQ4A (${formatGiB(planned.requiredDiskBytes)} needed).`
+    }
+  }
+  return {
+    tier: "pq4a-ready",
+    primary: planned,
+    alternatives: [],
+    summary: `PQ4A (${base.quantization} + DFlash2 · ${formatGiB(planned.totalBytes)})`
+  }
+}
+
 export function buildOnboardingModelChoices(
   rec: FirstRunLocalRecommendation,
   cloudEnabled: boolean = cloudCapabilities.cloudEnabled
@@ -811,47 +832,10 @@ export function buildOnboardingModelChoices(
   const downloadTag = "HF · PirateFace · NostrFace · Swarm"
 
   if (rec.tier === "pq4a-ready") {
-    const totalBytes = rec.primary.totalBytes + (rec.decisionPack?.totalBytes ?? 0)
-    const primaryLabel = rec.decisionPack ? "PQ4A + Decision 8B" : rec.primary.pack.shortName
-    choices.push({
-      kind: "local",
-      id: rec.decisionPack ? "pq4a+decision" : rec.primary.pack.id,
-      label: primaryLabel,
-      detail: `${rec.primary.baseVariant.quantization} · ${formatGiB(totalBytes)} · local · $0`,
-      sourcesLabel: downloadTag,
-      planned: rec.primary,
-      includeDecision: rec.decisionPack !== undefined,
-      ...(rec.decisionPack ? { decisionPack: rec.decisionPack } : {})
-    })
-
-    if (rec.decisionPack) {
-      choices.push({
-        kind: "local",
-        id: `${rec.primary.pack.id}-only`,
-        label: `${rec.primary.pack.shortName} only`,
-        detail: `${rec.primary.baseVariant.quantization} · ${formatGiB(rec.primary.totalBytes)} · local · $0`,
-        sourcesLabel: downloadTag,
-        planned: rec.primary,
-        includeDecision: false
-      })
-    }
-
-    for (const alt of rec.alternatives) {
-      choices.push({
-        kind: "local",
-        id: `${alt.pack.id}:${alt.baseVariant.id}`,
-        label: `${alt.pack.shortName} (${alt.baseVariant.quantization})`,
-        detail: `${formatGiB(alt.totalBytes)} · local · $0`,
-        sourcesLabel: downloadTag,
-        planned: alt,
-        includeDecision: false
-      })
-    }
-  } else if (rec.tier === "compact-only") {
     choices.push({
       kind: "local",
       id: rec.primary.pack.id,
-      label: rec.primary.pack.shortName,
+      label: `${rec.primary.pack.shortName} + DFlash2`,
       detail: `${rec.primary.baseVariant.quantization} · ${formatGiB(rec.primary.totalBytes)} · local · $0`,
       sourcesLabel: downloadTag,
       planned: rec.primary,
@@ -1484,7 +1468,7 @@ export async function runFirstRunOnboarding(
       return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
     }
 
-    const rec: FirstRunLocalRecommendation = planFirstRunLocalPack(hw)
+    const rec: FirstRunLocalRecommendation = planFirstRunPq4aPack(hw)
     const shouldLaunchTuiWizard =
       options.useTuiWizard === true ||
       (options.useTuiWizard !== false &&
@@ -1536,30 +1520,12 @@ export async function runFirstRunOnboarding(
           ensureBinariesFn
         })
         if (!ok) return { action: "cancelled" }
-
-        if (wizardResult.includeDecision && wizardResult.decisionPack) {
-          const decisionOk = await installPlannedPack(wizardResult.decisionPack, {
-            homeDir,
-            env,
-            writeOut,
-            writeErr,
-            interactive,
-            downloadPackFn,
-            ensureBinariesFn
-          })
-          if (!decisionOk) {
-            writeOut("  PQ4A ready. Run `psionic-code models install decision-8b` later.\n")
-          }
-        }
         writeOut("\n")
 
         return {
           action: "local-ready",
           mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
-          model:
-            wizardResult.planned.pack.id === "pq4a"
-              ? "local/pq4a"
-              : "local/psionic-inkling-2-mini",
+          model: "local/pq4a",
           theme: wizardResult.theme
         }
       }
@@ -1579,102 +1545,23 @@ export async function runFirstRunOnboarding(
     writeOut(`\n${banner}\n\n`)
 
     if (rec.tier === "pq4a-ready") {
-      const totalBytes = rec.primary.totalBytes + (rec.decisionPack?.totalBytes ?? 0)
-      const label1 = rec.decisionPack ? "PQ4A + Decision 8B" : "PQ4A"
       writeOut(
-        `  [1] ${label1}  ${styleText(`(${formatGiB(totalBytes)} · local · $0)`, MUTED_HEX, useColor)}\n`
+        `  [1] PQ4A + DFlash2  ${styleText(`(${formatGiB(rec.primary.totalBytes)} · local · $0)`, MUTED_HEX, useColor)}\n`
       )
-      const hasOption2 = rec.alternatives.length > 0 || rec.decisionPack !== undefined
-      if (hasOption2) {
-        writeOut("  [2] Other local models\n")
-      }
       let raw: string
       if (cloudCapabilities.cloudEnabled) {
-        const skipNum = hasOption2 ? "3" : "2"
-        writeOut(`  [${skipNum}] OpenAgents Cloud\n\n`)
-
-        raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
-
-        if (raw === "q" || raw === "quit") return { action: "cancelled" }
-        if (raw === "s" || raw === "skip" || raw === "cloud" || raw === skipNum) {
-          return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
-        }
-      } else {
-        writeOut("\n")
-        raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
-        if (raw === "q" || raw === "quit") return { action: "cancelled" }
-      }
-
-      let chosen: PlannedLocalModelPack = rec.primary
-      let includeDecision = rec.decisionPack !== undefined
-      if (raw === "2" && hasOption2) {
-        includeDecision = false
-        writeOut("\n")
-        const allOptions = [rec.primary, ...rec.alternatives]
-        for (let i = 0; i < allOptions.length; i += 1) {
-          const opt = allOptions[i]!
-          writeOut(
-            `  [${i + 1}] ${opt.pack.shortName} ${opt.baseVariant.quantization}  ${styleText(`(${formatGiB(opt.totalBytes)})`, MUTED_HEX, useColor)}\n`
-          )
-        }
-        const pickRaw = (await ask("\n  Model [1]: ")).trim()
-        const idx = Number.parseInt(pickRaw || "1", 10) - 1
-        if (idx >= 0 && idx < allOptions.length) {
-          chosen = allOptions[idx]!
-        }
-      }
-
-      writeOut("\n")
-      const ok = await installPlannedPack(chosen, {
-        homeDir,
-        env,
-        writeOut,
-        writeErr,
-        interactive,
-        downloadPackFn,
-        ensureBinariesFn
-      })
-      if (!ok) return { action: "cancelled" }
-
-      if (includeDecision && rec.decisionPack) {
-        const decisionOk = await installPlannedPack(rec.decisionPack, {
-          homeDir,
-          env,
-          writeOut,
-          writeErr,
-          interactive,
-          downloadPackFn,
-          ensureBinariesFn
-        })
-        if (!decisionOk) {
-          writeOut("  PQ4A ready. Run `psionic-code models install decision-8b` later.\n")
-        }
-      }
-      writeOut("\n")
-
-      return {
-        action: "local-ready",
-        mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
-        model: chosen.pack.id === "pq4a" ? "local/pq4a" : "local/psionic-inkling-2-mini"
-      }
-    }
-
-    if (rec.tier === "compact-only") {
-      writeOut(
-        `  [1] ${rec.primary.pack.shortName}  ${styleText(`(${formatGiB(rec.primary.totalBytes)} · local · $0)`, MUTED_HEX, useColor)}\n`
-      )
-      if (cloudCapabilities.cloudEnabled) {
         writeOut("  [2] OpenAgents Cloud\n\n")
-        const raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
+        raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
         if (raw === "q" || raw === "quit") return { action: "cancelled" }
-        if (raw === "2" || raw === "s" || raw === "skip" || raw === "cloud") {
+        if (raw === "s" || raw === "skip" || raw === "cloud" || raw === "2") {
           return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
         }
       } else {
         writeOut("\n")
-        const raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
+        raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
         if (raw === "q" || raw === "quit") return { action: "cancelled" }
       }
+
       writeOut("\n")
       const ok = await installPlannedPack(rec.primary, {
         homeDir,
@@ -1687,20 +1574,21 @@ export async function runFirstRunOnboarding(
       })
       if (!ok) return { action: "cancelled" }
       writeOut("\n")
+
       return {
         action: "local-ready",
         mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
-        model: "local/psionic-inkling-2-mini"
+        model: "local/pq4a"
       }
     }
 
-    // Hardware/disk insufficient tier
-    writeOut(`  ${rec.reason}\n`)
+    // Hardware/disk insufficient for PQ4A (PQ4A is required in v0.2)
+    writeOut(`  ${rec.tier === "cloud-only" ? rec.reason : rec.summary}\n`)
     if (cloudCapabilities.cloudEnabled) {
       return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
     }
     writeOut(
-      "  Free disk space or start a local Psionic server on http://127.0.0.1:8093/v1, then re-run `psionic-code setup`.\n"
+      "  PQ4A is required in Psionic Code v0.2. Free disk space or connect psionic-qwen4-serve on http://127.0.0.1:8093/v1, then re-run `psionic-code setup`.\n"
     )
     return { action: "cancelled" }
   } finally {
@@ -1709,7 +1597,7 @@ export async function runFirstRunOnboarding(
 }
 
 /**
- * `psionic-code models [list|install <pack>]` standalone CLI handler.
+ * `psionic-code models [list|install pq4a]` standalone CLI handler.
  */
 export async function runModelsCli(options: {
   readonly subcommand?: string | undefined
@@ -1727,11 +1615,10 @@ export async function runModelsCli(options: {
 
   if (action === "list") {
     const installed = discoverInstalledLocalPsionicModels(homeDir, env)
-    const installedDecision = discoverInstalledLocalDecisionServer(homeDir, env)
     const hw = await probeHardware({ homeDir, env })
     writeOut(`${PSIONIC_CODE_NAME} Local Models (${formatHardwareLine(hw)})\n\n`)
     writeOut("Installed:\n")
-    if (installed.length === 0 && !installedDecision) {
+    if (installed.length === 0) {
       writeOut("  (none) — run `psionic-code setup` or `psionic-code models install pq4a`\n")
     } else {
       for (const m of installed) {
@@ -1744,43 +1631,37 @@ export async function runModelsCli(options: {
           .join(", ")
         writeOut(`  • ${m.id} — ${m.label}${extras ? ` [${extras}]` : ""}\n`)
       }
-      if (installedDecision) {
-        writeOut(
-          `  • ${installedDecision.id} — ${installedDecision.label} [SystemOne :${installedDecision.port}]\n`
-        )
-      }
     }
-    writeOut("\nAvailable Packs (PirateFace + NostrFace BEP 52 swarm):\n")
-    for (const pack of LOCAL_MODEL_PACKS) {
-      const base = pack.selectBaseVariant(hw)
-      const planned = base ? buildPlannedPack(pack, base) : null
-      const fit = planned ? formatPackSummary(planned) : "requires more RAM/VRAM/disk"
-      writeOut(`  • ${pack.id} — ${pack.displayName} (${fit})\n`)
-    }
+    writeOut("\nRequired Model Pack (PirateFace + NostrFace BEP 52 swarm):\n")
+    const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
+    const planned = base ? buildPlannedPack(PQ4A_MODEL_PACK, base) : null
+    const fit = planned ? formatPackSummary(planned) : "requires more RAM/VRAM/disk"
+    writeOut(`  • ${PQ4A_MODEL_PACK.id} — ${PQ4A_MODEL_PACK.displayName} + DFlash2 (${fit})\n`)
     return 0
   }
 
   if (action === "install" || action === "download") {
-    const targetId = options.packId ?? PQ4A_MODEL_PACK.id
-    const pack = getLocalModelPack(targetId)
-    if (!pack) {
+    const targetId = (options.packId ?? PQ4A_MODEL_PACK.id).trim().toLowerCase()
+    const isPq4aTarget =
+      targetId === "pq4a" || targetId === "local/pq4a" || targetId === "pq4a-dflash"
+    if (!isPq4aTarget) {
       writeErr(
-        `Unknown local model pack '${targetId}'. Available: ${LOCAL_MODEL_PACKS.map((p) => p.id).join(", ")}.\n`
+        `Model pack '${options.packId}' is not supported in Psionic Code v0.2. Only 'pq4a' (PQ4A + DFlash2) is supported; PQ4A is required in this version.\n`
       )
       return 2
     }
     const hw = await probeHardware({ homeDir, env })
-    const base = pack.selectBaseVariant(hw)
+    const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
     if (!base) {
       writeErr(
-        `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${pack.id}'.\n` +
+        `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${PQ4A_MODEL_PACK.id}'.\n` +
           (cloudCapabilities.cloudEnabled
             ? `Use OpenAgents Cloud instead: psionic-code login\n`
-            : `Free memory/disk or connect a local Psionic server via --base-url http://127.0.0.1:8093/v1.\n`)
+            : `PQ4A is required in Psionic Code v0.2. Free memory/disk or connect psionic-qwen4-serve via --base-url http://127.0.0.1:8093/v1.\n`)
       )
       return 1
     }
-    const planned = buildPlannedPack(pack, base)
+    const planned = buildPlannedPack(PQ4A_MODEL_PACK, base)
     const ok = await installPlannedPack(planned, {
       homeDir,
       env,
@@ -1793,6 +1674,6 @@ export async function runModelsCli(options: {
     return ok ? 0 : 1
   }
 
-  writeErr(`Unknown models subcommand '${action}'. Usage: psionic-code models [list|install <pq4a|inkling-2-mini>]\n`)
+  writeErr(`Unknown models subcommand '${action}'. Usage: psionic-code models [list|install pq4a]\n`)
   return 2
 }

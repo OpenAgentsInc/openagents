@@ -102,6 +102,12 @@ export const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
   "opencode.ai/inference",
   "127.0.0.1:11434",
   "127.0.0.1:1234",
+  // Non-PQ4A Local Model Probes & Kernels (PQ4A + DFlash2 only in v0.2)
+  "inkling-kernels",
+  "decision-metal.metal",
+  "127.0.0.1:18794",
+  "127.0.0.1:8094",
+  "127.0.0.1:18197",
   // Dev-Only Terminal-Bench
   "terminal-bench.git",
   "ensureTBenchCatalogSynced",
@@ -115,6 +121,7 @@ const FORBIDDEN_HELP_TOKENS: readonly string[] = [
   "self-hosted-runner",
   "provider",
   "tbench",
+  "inkling",
   "--trust-workspace"
 ]
 
@@ -179,9 +186,19 @@ function discoverCompiledBinaries(outDir: string): ReadonlyArray<string> {
   if (!fs.existsSync(outDir)) return []
   const entries = fs.readdirSync(outDir, { withFileTypes: true })
   const bins: Array<string> = []
+  const forbiddenSidecars = /^(?:psionic-inkling-serve|inkling-kernels|psionic-decision-serve|decision-metal)/i
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith("psionic-code-")) continue
     const binDir = path.join(outDir, entry.name, "bin")
+    if (fs.existsSync(binDir)) {
+      for (const fname of fs.readdirSync(binDir)) {
+        if (forbiddenSidecars.test(fname)) {
+          throw new Error(
+            `[verify-local-bundle] Forbidden non-PQ4A sidecar staged in ${entry.name}/bin/: ${fname}`
+          )
+        }
+      }
+    }
     for (const exeName of ["psionic-code", "psionic-code.exe"]) {
       const candidate = path.join(binDir, exeName)
       if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) {

@@ -74,7 +74,7 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
     }
   })
 
-  it("prompts capable users to download PQ4A + DFlash2 + Nemotron 3.5 Decision 8B locally first and saves preferences", async () => {
+  it("prompts capable users to download PQ4A + DFlash2 locally first and saves preferences", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-onboard-pq4a-"))
     try {
       let out = ""
@@ -113,12 +113,10 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
         mode: isCloudFeatureEnabled() ? "auto" : "local",
         model: "local/pq4a"
       })
-      expect(downloadedPackIds).toEqual(["pq4a", "nemotron-decision-8b"])
+      expect(downloadedPackIds).toEqual(["pq4a"])
       expect(downloadedCompanionIds).toContain("qwen4-pq4a-v24-lora")
       expect(downloadedCompanionIds).toContain("qwen4-dflash2-b8")
-      expect(downloadedCompanionIds).toContain("nemotron-decision-config")
-      expect(downloadedCompanionIds).toContain("nemotron-decision-tokenizer")
-      expect(out).toContain("[1] PQ4A + Decision 8B")
+      expect(out).toContain("[1] PQ4A + DFlash2")
       expect(out).toContain("PQ4A ready")
       // Keep onboarding menu ultra-concise (well under 35 words before install begins)
       const menuWords = stripAnsi(menuOut)
@@ -223,7 +221,8 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
       })
       expect(code).toBe(0)
       expect(out).toContain("pq4a")
-      expect(out).toContain("inkling-2-mini")
+      expect(out.toLowerCase()).not.toContain("inkling")
+      expect(out.toLowerCase()).not.toContain("decision-8b")
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
@@ -339,25 +338,8 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
       expect(computeLoraPoolVramMb(loraPath, { QWEN4_LORA_VRAM_MB: "256" })).toBe("256")
       expect(computeLoraPoolVramMb(undefined, {})).toBeUndefined()
 
-      // Decision-8B discovery must reject half-downloaded directories (config.json only)
-      const binDir = path.join(tmp, ".openagents", "bin")
-      const modelDir = path.join(tmp, ".openagents", "models", "nemotron-3.5-decision-8b")
-      fs.mkdirSync(binDir, { recursive: true })
-      fs.mkdirSync(modelDir, { recursive: true })
-      fs.writeFileSync(path.join(binDir, "psionic-decision-serve"), "#!/bin/sh\n", { mode: 0o755 })
-      fs.writeFileSync(path.join(modelDir, "config.json"), "{}")
+      // Decision-8B is disabled in Psionic Code v0.2 (PQ4A-only)
       expect(discoverInstalledLocalDecisionServer(tmp, {})).toBeUndefined()
-
-      fs.writeFileSync(path.join(modelDir, "tokenizer.json"), "{}")
-      fs.writeFileSync(path.join(modelDir, "model-00001-of-00004.safetensors"), "x")
-      expect(discoverInstalledLocalDecisionServer(tmp, {})).toBeUndefined()
-
-      for (const n of ["00002", "00003", "00004"]) {
-        fs.writeFileSync(path.join(modelDir, `model-${n}-of-00004.safetensors`), "x")
-      }
-      const found = discoverInstalledLocalDecisionServer(tmp, {})
-      expect(found?.id).toBe("local/nemotron-3.5-decision-8b")
-      expect(found?.modelDir).toBe(modelDir)
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

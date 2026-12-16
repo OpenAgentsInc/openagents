@@ -193,7 +193,7 @@ describe("W3C — OpenTUI First-Run Onboarding Wizard", () => {
     if (wizardRes?.action === "install-local") {
       expect(wizardRes.theme).toBe("light-ansi")
       expect(wizardRes.planned.pack.id).toBe("pq4a")
-      expect(wizardRes.includeDecision).toBe(true)
+      expect(wizardRes.includeDecision).toBe(false)
     }
   })
 
@@ -253,7 +253,8 @@ describe("W3C — OpenTUI First-Run Onboarding Wizard", () => {
     const hw = makeMacHw(64)
     const rec = planFirstRunLocalPack(hw)
     const localChoices = buildOnboardingModelChoices(rec, false)
-    expect(localChoices.length).toBeGreaterThanOrEqual(2)
+    expect(localChoices.length).toBe(1)
+    expect(localChoices[0]!.id).toBe("pq4a")
     expect(localChoices.every((c) => c.kind === "local")).toBe(true)
     expect(localChoices.some((c) => c.label.toLowerCase().includes("cloud"))).toBe(false)
     expect(localChoices[0]!.sourcesLabel).toContain("HF")
@@ -332,7 +333,7 @@ describe("W3C — OpenTUI First-Run Onboarding Wizard", () => {
         model: "local/pq4a",
         theme: "dark-daltonized"
       })
-      expect(downloadedPacks).toEqual(["pq4a", "nemotron-decision-8b"])
+      expect(downloadedPacks).toEqual(["pq4a"])
       const prefs = readStoredPreferences(tmp)
       expect(prefs?.theme).toBe("dark-daltonized")
       expect(prefs?.model).toBe("local/pq4a")
@@ -375,7 +376,7 @@ describe("W3C — OpenTUI First-Run Onboarding Wizard", () => {
       })
 
       expect(outcome.action).toBe("local-ready")
-      expect(downloadedPacks).toEqual(["pq4a", "nemotron-decision-8b"])
+      expect(downloadedPacks).toEqual(["pq4a"])
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

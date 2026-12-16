@@ -145,7 +145,7 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     // Create executable local Psionic binaries + fake installed model pack
     const binDir = path.join(homeDir, ".openagents", "bin")
     fs.mkdirSync(binDir, { recursive: true })
-    for (const binName of ["psionic-qwen4-serve", "psionic-inkling-serve", "psionic-decision-serve"]) {
+    for (const binName of ["psionic-qwen4-serve"]) {
       const binPath = path.join(binDir, binName)
       fs.writeFileSync(binPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
     }
@@ -205,11 +205,11 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
 
     expect(report.ok).toBe(true)
     expect(report.counts.fail).toBe(0)
-    expect(report.counts.total).toBe(10)
+    expect(report.counts.total).toBe(9)
 
     const byId = new Map(report.checks.map((c) => [c.id, c]))
     expect(byId.get("psionic-ports")?.status).toBe("pass")
-    expect(byId.get("decision-8b")?.status).toBe("pass")
+    expect(byId.get("decision-8b")).toBeUndefined()
     expect(byId.get("ripgrep")?.status).toBe("pass")
     expect(byId.get("git")?.status).toBe("pass")
     expect(byId.get("settings-policy")?.status).toBe("pass")
@@ -251,7 +251,7 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     })
     const parsedJson = JSON.parse(jsonStdout) as { readonly ok: boolean; readonly checks: ReadonlyArray<unknown> }
     expect(parsedJson.ok).toBe(true)
-    expect(parsedJson.checks).toHaveLength(10)
+    expect(parsedJson.checks).toHaveLength(9)
   })
 
   it("flags invalid JSON configs, non-loopback Decision URL, missing ripgrep, invalid plugins, and oversized instructions", async () => {
@@ -290,7 +290,7 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     expect(report.ok).toBe(false)
     const byId = new Map(report.checks.map((c) => [c.id, c]))
     expect(byId.get("psionic-ports")?.status).toBe("warn")
-    expect(byId.get("decision-8b")?.status).toBe("fail")
+    expect(byId.get("decision-8b")).toBeUndefined()
     expect(byId.get("ripgrep")?.status).toBe("fail")
     expect(byId.get("git")?.status).toBe("fail")
     expect(byId.get("settings-policy")?.status).toBe("fail")

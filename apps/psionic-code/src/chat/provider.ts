@@ -17,7 +17,6 @@
 import os from "node:os"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
@@ -318,30 +317,35 @@ export interface ResolveEndpointOptions {
   readonly onProgress?: ((msg: string) => void) | undefined
 }
 
+const PQ4A_ALLOWED_LOCAL_MODEL_IDS = new Set([
+  "local/pq4a",
+  "pq4a",
+  "pq4a-local",
+  "local/psionic-pq4a",
+  "local/psionic-qwen4-abliterated",
+  "qwen4-35b-a3b"
+])
+
+/**
+ * Returns `true` when `modelId` identifies local PQ4A (Qwen4-35B-A3B + PQ4A surgical LoRA + DFlash2),
+ * the sole model supported in Psionic Code v0.2.
+ */
+export function isSupportedLocalPq4aModel(modelId: string): boolean {
+  const normalized = modelId.trim().toLowerCase()
+  return PQ4A_ALLOWED_LOCAL_MODEL_IDS.has(normalized)
+}
+
 const FLAGSHIP_PSIONIC_PROBES: ReadonlyArray<{
   readonly provider: string
   readonly baseUrl: string
   readonly aliases?: ReadonlyArray<string> | undefined
 }> = [
   {
-    provider: "psionic-qwen4",
+    provider: "psionic-pq4a",
     baseUrl: "http://127.0.0.1:8093/v1",
-    aliases: ["local/psionic-qwen4-35b-a3b", "local/qwen4", "qwen4-local"]
-  },
-  {
-    provider: "psionic-inkling",
-    baseUrl: "http://127.0.0.1:18794/v1",
-    aliases: ["local/psionic-inkling-2-mini", "local/inkling", "inkling-local"]
-  },
-  { provider: "psionic-ergo", baseUrl: "http://127.0.0.1:8091/v1" },
-  { provider: "psionic-local", baseUrl: "http://127.0.0.1:8090/v1" },
-  { provider: "psionic-serve", baseUrl: "http://127.0.0.1:8081/v1" }
+    aliases: ["local/pq4a", "pq4a", "pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "qwen4-35b-a3b"]
+  }
 ]
-
-const PYLON_PSIONIC_PROBES: ReadonlyArray<{
-  readonly provider: string
-  readonly baseUrl: string
-}> = [{ provider: "psionic-pylon", baseUrl: "http://127.0.0.1:18197/v1" }]
 
 const NON_CHAT_MODEL_PATTERNS: ReadonlyArray<RegExp> = [
   /^clef(?:\b|[-:_])/i,
@@ -756,51 +760,38 @@ export async function discoverAvailableModelsDetailed(
   const includeCloud = cloudCapabilities.cloudEnabled && mode !== "local"
   const catalog: Array<AvailableModelOption> = []
 
-  // 1. Already-running flagship local Psionic servers (8093 PQ4A/Qwen4, 18794 Inkling, 8091/8090/8081)
+  // 1. Already-running local PQ4A server (127.0.0.1:8093 psionic-qwen4-serve)
   if (includeLocal) {
     const flagshipResults = await Promise.all(
       FLAGSHIP_PSIONIC_PROBES.map(async (probe) => {
         const models = await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
         const props =
-          probe.provider === "psionic-qwen4" && models.length > 0
-            ? await probePsionicServerProps(8093, fetchImpl, 500)
-            : undefined
+          models.length > 0 ? await probePsionicServerProps(8093, fetchImpl, 500) : undefined
         return { probe, models, props }
       })
     )
     for (const { probe, models, props } of flagshipResults) {
       for (const m of models) {
         const resolvedContextLimit = props?.contextWindowTokens ?? m.contextLimit
-        if (probe.provider === "psionic-qwen4" && isPq4aLoraPath(props?.activeLoraPath)) {
-          catalog.push({
-            id: "local/pq4a",
-            label: "PQ4A — Psionic Qwen 4 Abliterated (Local Metal · v24_L11_24)",
-            provider: "psionic-pq4a",
-            protocol: "openai",
-            baseUrl: probe.baseUrl,
-            status: "live",
-            ...(resolvedContextLimit !== undefined
-              ? { contextLimit: resolvedContextLimit }
-              : {}),
-            aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a"]
-          })
-          continue
-        }
-        const mergedAliases = [...(m.aliases ?? []), ...(probe.aliases ?? [])]
+        const pq4aActive = isPq4aLoraPath(props?.activeLoraPath)
+        const mergedAliases = [
+          ...(m.aliases ?? []),
+          ...(probe.aliases ?? []),
+          ...(m.id && m.id !== "local/pq4a" ? [m.id] : [])
+        ]
         catalog.push({
-          id: m.id,
-          label:
-            probe.provider === "psionic-qwen4"
-              ? "Qwen4 35B-A3B Stock Base (Local Psionic Metal)"
-              : m.label,
-          provider: probe.provider,
+          id: "local/pq4a",
+          label: pq4aActive
+            ? "PQ4A — Psionic Qwen 4 Abliterated (Local · v24_L11_24)"
+            : "PQ4A — Psionic Qwen 4 Abliterated (Local)",
+          provider: "psionic-pq4a",
           protocol: "openai",
           baseUrl: probe.baseUrl,
           status: "live",
           ...(resolvedContextLimit !== undefined
             ? { contextLimit: resolvedContextLimit }
             : {}),
-          aliases: mergedAliases.length > 0 ? mergedAliases : undefined
+          aliases: Array.from(new Set(mergedAliases))
         })
       }
     }
@@ -823,58 +814,26 @@ export async function discoverAvailableModelsDetailed(
     }
   }
 
-  // 3. Running local Pylon Psionic server (18197, e.g. Qwen3.5-0.8B Metal)
+  // 3. Installed local PQ4A model ready to boot on demand (~/.openagents/bin + models)
   if (includeLocal) {
-    const pylonResults = await Promise.all(
-      PYLON_PSIONIC_PROBES.map(async (probe) => ({
-        probe,
-        models: await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
-      }))
-    )
-    for (const { probe, models } of pylonResults) {
-      for (const m of models) {
-        catalog.push({
-          id: m.id,
-          label: `${m.label} (Local Psionic Metal)`,
-          provider: probe.provider,
-          protocol: "openai",
-          baseUrl: probe.baseUrl,
-          status: "live",
-          aliases: m.aliases
-        })
-      }
-    }
-
-    // 4. Installed local Psionic Metal models ready to boot on demand (~/.openagents/bin + models)
     const installedLocal = discoverInstalledLocalPsionicModels(homeDir)
     for (const spec of installedLocal) {
       const targetUrl = `http://127.0.0.1:${spec.port}/v1`
-      const alreadyLive = Match.value(spec.kind).pipe(
-        Match.when("pq4a", () =>
-          catalog.some((c) => c.baseUrl === targetUrl && c.provider === "psionic-pq4a")
-        ),
-        Match.when("qwen4", () =>
-          catalog.some((c) => c.baseUrl === targetUrl && c.provider === "psionic-qwen4")
-        ),
-        Match.when("inkling", () => catalog.some((c) => c.baseUrl === targetUrl)),
-        Match.exhaustive
+      const alreadyLive = catalog.some(
+        (c) => c.baseUrl === targetUrl && c.provider === "psionic-pq4a"
       )
       if (alreadyLive) continue
-      const specAliases = Match.value(spec.kind).pipe(
-        Match.when("pq4a", () => [
-          "pq4a-local",
-          "local/psionic-pq4a",
-          "local/psionic-qwen4-abliterated",
-          "pq4a"
-        ]),
-        Match.when("qwen4", () => ["local/qwen4", "qwen4-local", "qwen4-35b-a3b"]),
-        Match.when("inkling", () => ["local/inkling", "inkling-local", "inkling-2-mini"]),
-        Match.exhaustive
-      )
+      const specAliases = [
+        "pq4a-local",
+        "local/psionic-pq4a",
+        "local/psionic-qwen4-abliterated",
+        "pq4a",
+        "qwen4-35b-a3b"
+      ]
       catalog.push({
         id: spec.id,
         label: spec.label,
-        provider: spec.kind === "pq4a" ? "psionic-pq4a" : "psionic-local",
+        provider: "psionic-pq4a",
         protocol: "openai",
         baseUrl: targetUrl,
         status: "local-installed",
@@ -883,7 +842,7 @@ export async function discoverAvailableModelsDetailed(
       })
     }
 
-    // 5. Third-party local servers (Ollama/LM Studio — gated out of Psionic-only v0.2)
+    // 4. Third-party local servers (Ollama/LM Studio — gated out of Psionic-only v0.2)
     if (cloudCapabilities.cloudEnabled) {
       const otherModels = await cloudCapabilities.probeThirdPartyLocalServers(
         fetchImpl,
@@ -1016,6 +975,11 @@ export const resolveChatSelection = (
       }
 
       if (preferredModel) {
+        if (!cloudCapabilities.cloudEnabled && explicitModel && !isSupportedLocalPq4aModel(explicitModel)) {
+          throw new ChatProviderError({
+            message: `Model '${explicitModel}' is not supported in Psionic Code v0.2. Only local PQ4A ('local/pq4a') is supported; PQ4A is required in this version.`
+          })
+        }
         const matched = matchCatalogModel(catalog, preferredModel)
         if (matched) {
           return bootAndReturn(matched)
@@ -1025,7 +989,7 @@ export const resolveChatSelection = (
           if (knownCloud) {
             if (!cloudCapabilities.cloudEnabled) {
               throw new ChatProviderError({
-                message: `Model '${knownCloud.id}' is a cloud model and is not included in Psionic Code v0.2 (local Psionic build). Use a local Psionic model such as 'local/pq4a' or 'local/psionic-inkling-2-mini'.`
+                message: `Model '${knownCloud.id}' is not supported in Psionic Code v0.2. Only local PQ4A ('local/pq4a') is supported; PQ4A is required in this version.`
               })
             }
             if (cloudAuth && mode !== "local") {
@@ -1115,8 +1079,8 @@ export const resolveChatSelection = (
         message: cloudCapabilities.cloudEnabled
           ? "No chat-capable inference endpoint found. Run `psi login` for OpenAgents Cloud, " +
             "start a local Psionic server, pass --base-url <url>, or set ANTHROPIC_API_KEY / OPENAI_API_KEY."
-          : "No local Psionic server found. Run `psionic-code setup` or `psionic-code models install pq4a`, " +
-            "or start a local Psionic server and pass --base-url http://127.0.0.1:8093/v1."
+          : "PQ4A is required in Psionic Code v0.2. Run `psionic-code setup` or `psionic-code models install pq4a`, " +
+            "or start psionic-qwen4-serve on http://127.0.0.1:8093/v1."
       })
     },
     catch: (error) =>
@@ -1144,18 +1108,8 @@ export const resolveChatEndpoint = (
       readEnv(env, "OA_PSIONIC_ERGO_URL")
     const requestedModel = (options.model ?? readEnv(env, "PSIONIC_MODEL"))?.trim().toLowerCase()
     const wantsPq4a =
-      requestedModel === "local/pq4a" ||
-      requestedModel === "pq4a" ||
-      requestedModel === "pq4a-local" ||
-      requestedModel === "local/psionic-pq4a"
-    const wantsQwen4Base =
-      requestedModel === "local/psionic-qwen4-35b-a3b" ||
-      requestedModel === "local/qwen4" ||
-      requestedModel === "qwen4-local"
-    const canFastPath =
-      !explicitUrl &&
-      (options.mode === "local" || wantsPq4a || wantsQwen4Base) &&
-      (requestedModel === undefined || wantsPq4a || wantsQwen4Base)
+      requestedModel === undefined || isSupportedLocalPq4aModel(requestedModel)
+    const canFastPath = !explicitUrl && (options.mode === "local" || wantsPq4a) && wantsPq4a
 
     if (!canFastPath) {
       return resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
@@ -1166,25 +1120,11 @@ export const resolveChatEndpoint = (
       try: async (): Promise<ChatEndpoint | undefined> => {
         const props = await probePsionicServerProps(8093, fetchImpl, 250)
         if (!props) return undefined
-        const isPq4aLive = isPq4aLoraPath(props.activeLoraPath)
-        if (wantsPq4a && !isPq4aLive) return undefined
-        if (wantsQwen4Base && isPq4aLive) return undefined
-        if (isPq4aLive) {
-          return {
-            provider: "psionic-pq4a",
-            protocol: "openai",
-            baseUrl: "http://127.0.0.1:8093/v1",
-            model: "local/pq4a",
-            ...(props.contextWindowTokens !== undefined
-              ? { contextLimit: props.contextWindowTokens }
-              : {})
-          }
-        }
         return {
-          provider: "psionic-qwen4",
+          provider: "psionic-pq4a",
           protocol: "openai",
           baseUrl: "http://127.0.0.1:8093/v1",
-          model: props.modelId ?? "qwen4-35b-a3b",
+          model: "local/pq4a",
           ...(props.contextWindowTokens !== undefined
             ? { contextLimit: props.contextWindowTokens }
             : {})

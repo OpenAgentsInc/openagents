@@ -1354,7 +1354,10 @@ describe("Nemotron-3.5-Decision-8B wrap-up / stop-selftest-thrash signal (#14740
     ).toBeCloseTo(0.25, 4)
   })
 
-  it("packs selftest_thrash into the single Nemotron evaluateContainerPhaseTactic HTTP call and records receipt telemetry", async () => {
+const isCloudDecisionEnabled = (): boolean =>
+  typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+
+  it.skipIf(!isCloudDecisionEnabled())("packs selftest_thrash into the single Nemotron evaluateContainerPhaseTactic HTTP call and records receipt telemetry", async () => {
     const store = new DecisionAuditStore()
     const { endpoint, requests } = await startMockDecisionServer(() => ({
       model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
@@ -1417,7 +1420,7 @@ describe("Nemotron-3.5-Decision-8B wrap-up / stop-selftest-thrash signal (#14740
     expect(store.getReceipts().length).toBe(1)
   })
 
-  it("deduplicates back-to-back verify_judge calls on unchanged workspace diffs and lowers hybrid escalation barrier on persistent multi-requirement failures", async () => {
+  it.skipIf(!isCloudDecisionEnabled())("deduplicates back-to-back verify_judge calls on unchanged workspace diffs and lowers hybrid escalation barrier on persistent multi-requirement failures", async () => {
     const { endpoint, requests } = await startMockDecisionServer(() => ({
       model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
       layout: "state_sees_no_questions",
@@ -1519,7 +1522,7 @@ describe("Nemotron-3.5-Decision-8B wrap-up / stop-selftest-thrash signal (#14740
     expect(pass2.result.shouldEscalateDiagnose).toBe(false)
   })
 
-  it("opens in-loop verify_judge repair window on selftest thrash and skips redundant pre-finish audit when diff is unchanged", async () => {
+  it.skipIf(!isCloudDecisionEnabled())("opens in-loop verify_judge repair window on selftest thrash and skips redundant pre-finish audit when diff is unchanged", async () => {
     const encoder = new TextEncoder()
     const makeToolCallResponse = (
       id: string,
@@ -1730,7 +1733,7 @@ describe("Nemotron-3.5-Decision-8B wrap-up / stop-selftest-thrash signal (#14740
     }
   })
 
-  it("injects terse finalization cue when in-loop verify_judge passes and skips duplicate pre-finish audit", async () => {
+  it.skipIf(!isCloudDecisionEnabled())("injects terse finalization cue when in-loop verify_judge passes and skips duplicate pre-finish audit", async () => {
     const encoder = new TextEncoder()
     const makeToolCallResponse = (
       id: string,

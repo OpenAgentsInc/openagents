@@ -160,10 +160,7 @@ export function formatModelDisplayName(
     return "PQ4A Confidential"
   }
   if (lower.includes("qwen4-35b") || lower.includes("qwen-4-35b")) {
-    return "Qwen 4 35B"
-  }
-  if (lower.includes("inkling-2-mini")) {
-    return "Inkling 2 Mini"
+    return "PQ4A"
   }
   if (lower === "google/gemini-4-neon" || lower === "neon") {
     return "Gemini 4 Neon"
@@ -220,9 +217,7 @@ export function formatEndpointBackend(
   if (
     provider === "psionic-pq4a" ||
     provider === "psionic-qwen4" ||
-    provider === "psionic-inkling" ||
-    provider === "psionic-local" ||
-    provider === "psionic-pylon"
+    provider === "psionic-local"
   ) {
     return "Local Metal"
   }

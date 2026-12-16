@@ -30,8 +30,14 @@ export default defineConfig({
       "tests/auth.test.ts",
       "tests/custom-providers.test.ts",
       "tests/daemon-remote-proxy-p3.test.ts",
+      "tests/decision-gate.test.ts",
       "tests/enterprise-telemetry-update-p3.test.ts",
-      "tests/tbench.test.ts"
+      "tests/policy-manifest.test.ts",
+      "tests/security-router-compaction.test.ts",
+      "tests/systemone-phase5.test.ts",
+      "tests/tbench.test.ts",
+      "tests/tool-surface.test.ts",
+      "tests/turn-briefing.test.ts"
     ],
     environment: "node"
   }

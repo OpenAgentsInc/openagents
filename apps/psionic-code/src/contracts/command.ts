@@ -215,12 +215,16 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     description: "Inspect or switch PQ4A in-decoder harness profile",
     argumentHint: "off|fast|balanced|peak|auto"
   },
-  {
-    name: "decision",
-    kind: "local",
-    description: "Inspect or configure Nemotron-3.5-Decision safety & routing gate",
-    argumentHint: "status|on|off|layout|url|receipts|trace|manifest"
-  },
+  ...(cloudCapabilities.cloudEnabled
+    ? [
+        {
+          name: "decision",
+          kind: "local" as const,
+          description: "Inspect or configure Nemotron-3.5-Decision safety & routing gate",
+          argumentHint: "status|on|off|layout|url|receipts|trace|manifest"
+        }
+      ]
+    : []),
   {
     name: "effort",
     kind: "local",

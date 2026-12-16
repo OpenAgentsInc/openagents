@@ -257,12 +257,24 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
       totalOutputTokens: 5
     })
 
-    expect(session.handleInput("/model clef-flash:latest")).toMatchObject({
-      kind: "output",
-      text: "Switched active model to clef-flash:latest (psionic).",
-      switchedEndpoint: { model: "clef-flash:latest" }
-    })
-    expect(session.getEndpoint().model).toBe("clef-flash:latest")
+    if (isCloudFeatureEnabled()) {
+      expect(session.handleInput("/model clef-flash:latest")).toMatchObject({
+        kind: "output",
+        text: "Switched active model to clef-flash:latest (psionic).",
+        switchedEndpoint: { model: "clef-flash:latest" }
+      })
+      expect(session.getEndpoint().model).toBe("clef-flash:latest")
+    } else {
+      const rejected = session.handleInput("/model clef-flash:latest")
+      expect(rejected.kind).toBe("output")
+      if (rejected.kind === "output") {
+        expect(rejected.text).toContain("PQ4A is required")
+      }
+      expect(session.handleInput("/model local/pq4a")).toMatchObject({
+        kind: "output",
+        switchedEndpoint: { model: "local/pq4a" }
+      })
+    }
     expect(session.handleInput("/clear").kind).toBe("clear")
     expect(session.getHistory()).toHaveLength(0)
     expect(session.handleInput("/exit")).toEqual({ kind: "exit" })
@@ -309,9 +321,16 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
 
     const switchRes = session.handleInput("/model 2")
     expect(switchRes.kind).toBe("output")
-    expect(session.getEndpoint().provider).toBe("psionic-pylon")
-    expect(session.getEndpoint().baseUrl).toBe("http://127.0.0.1:18197/v1")
-    expect(session.getEndpoint().model).toBe("Qwen3.5-0.8B-Q8_0.gguf")
+    if (isCloudFeatureEnabled()) {
+      expect(session.getEndpoint().provider).toBe("psionic-pylon")
+      expect(session.getEndpoint().baseUrl).toBe("http://127.0.0.1:18197/v1")
+      expect(session.getEndpoint().model).toBe("Qwen3.5-0.8B-Q8_0.gguf")
+    } else {
+      // Non-PQ4A models are rejected in v0.2 local-only build
+      if (switchRes.kind === "output") {
+        expect(switchRes.text).toContain("PQ4A is required")
+      }
+    }
   })
 
   it("persists model & mode preferences and restores Qwen4 over tiny fallback models", async () => {
@@ -353,8 +372,8 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
         })
       )
       expect(selected.mode).toBe("local")
-      expect(selected.endpoint.provider).toBe("psionic-qwen4")
-      expect(selected.endpoint.model).toBe("qwen4-35b-a3b")
+      expect(selected.endpoint.provider).toBe("psionic-pq4a")
+      expect(selected.endpoint.model).toBe("local/pq4a")
       expect(selected.endpoint.baseUrl).toBe("http://127.0.0.1:8093/v1")
 
       // When port 8093 /props reports PQ4A surgical LoRA active, discovery identifies it as local/pq4a
@@ -1029,9 +1048,13 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     expect(turn2Messages[0]?.role).toBe("system")
     expect(turn2Messages[0]?.content).toBe(turn1Messages[0]?.content)
 
-    // Briefing attaches to the Turn-1 user message instead.
+    // When Decision-8B briefing is active, it attaches to the Turn-1 user message instead of mutating system.
     expect(turn1Messages[1]?.role).toBe("user")
-    expect(turn1Messages[1]?.content).toContain("System One Turn-1 Context Briefing")
+    if (isCloudFeatureEnabled()) {
+      expect(turn1Messages[1]?.content).toContain("System One Turn-1 Context Briefing")
+    } else {
+      expect(turn1Messages[1]?.content).toContain("Inspect package.json")
+    }
   })
 
   it("cancels pending PQ4A prewarm synchronously at the start of streamTurn before async briefing runs", async () => {
