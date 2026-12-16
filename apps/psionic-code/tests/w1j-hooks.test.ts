@@ -20,6 +20,7 @@ import {
   type HookEventPayload
 } from "../src/hooks/index.ts"
 import type { WorkspaceTool } from "../src/tools/workspaceTools.ts"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 
 const cleanupRunners: Array<HookRunner> = []
 const cleanupRegistries: Array<AsyncHookRegistry> = []
@@ -370,32 +371,42 @@ describe("Wave 1J — `agent` Hook Backend", () => {
     expect(seenToolMessages[1]).toContain("not permitted")
   })
 
-  it("blocks non-loopback endpoints on `agent` hooks (v0.2 Psionic-only guard)", async () => {
-    const res = await Effect.runPromise(
-      executeAgentHook(
-        {
-          name: "bad-remote-agent",
-          event: "Stop",
-          type: "agent",
-          prompt: "Check output.",
-          onFailure: "block"
-        },
-        { ...baseFields(), event: "Stop", turn: 1, text: "done", stopHookActive: false, rounds: 1 },
-        {
-          cwd: "/tmp",
-          endpoint: {
-            provider: "remote",
-            protocol: "openai",
-            baseUrl: "https://remote.example.com/v1",
-            model: "remote-model"
+  it.skipIf(isCloudFeatureEnabled())(
+    "blocks non-loopback endpoints on `agent` hooks (v0.2 Psionic-only guard)",
+    async () => {
+      let fetchCalls = 0
+      const spyFetch: typeof fetch = async () => {
+        fetchCalls += 1
+        return new Response("", { status: 200 })
+      }
+      const res = await Effect.runPromise(
+        executeAgentHook(
+          {
+            name: "bad-remote-agent",
+            event: "Stop",
+            type: "agent",
+            prompt: "Check output.",
+            onFailure: "block"
+          },
+          { ...baseFields(), event: "Stop", turn: 1, text: "done", stopHookActive: false, rounds: 1 },
+          {
+            cwd: "/tmp",
+            endpoint: {
+              provider: "remote",
+              protocol: "openai",
+              baseUrl: "https://remote.example.com/v1",
+              model: "remote-model"
+            },
+            fetchImpl: spyFetch
           }
-        }
+        )
       )
-    )
-    expect(res.ok).toBe(false)
-    expect(res.decision).toBe("deny")
-    expect(res.error).toMatch(/loopback|local/i)
-  })
+      expect(fetchCalls).toBe(0)
+      expect(res.ok).toBe(false)
+      expect(res.decision).toBe("deny")
+      expect(res.error).toMatch(/loopback|local/i)
+    }
+  )
 })
 
 describe("Wave 1J — `AsyncHookRegistry` & Non-Blocking `async: true` Hooks", () => {
