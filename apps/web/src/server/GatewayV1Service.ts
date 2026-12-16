@@ -84,6 +84,7 @@ const formatCatalogModelWire = (m: GatewayCatalogModel): Record<string, unknown>
   at_level: m.atLevel,
   quantizations: [...m.verifiedQuantizations],
   model_merkle_root: m.modelMerkleRoot,
+  ...(m.qzCardSha256 ? { qz_card_sha256: m.qzCardSha256 } : {}),
   planes: [...m.planes],
   updated_at: m.updatedAtIso
 })

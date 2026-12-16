@@ -234,6 +234,10 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
     expect(body["base_url"]).toBe("https://openagents.com/api/v1")
     expect(String(body["pricing_version"])).toMatch(/^sha256:[0-9a-f]{64}$/)
     expect(Array.isArray(body["data"])).toBe(true)
+    const rows = body["data"] as Array<Record<string, unknown>>
+    const maya = rows.find((m) => m["id"] === "openagents/psionic-deepseek-v41-1214-maya-confidential")
+    expect(maya?.["qz_card_sha256"]).toBe("934b104f1861365d6e2d58f4d04c25c35a5c637b74d1f13b1899c4c132da87ef")
+    expect(maya?.["at_level"]).toBe(4)
 
     const zdrRes = await handler(new Request("https://openagents.com/api/public/models?zdr=true"))
     expect(zdrRes.status).toBe(200)
