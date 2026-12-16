@@ -401,6 +401,19 @@ function isReadOnlyShellSegment(tokens: ReadonlyArray<string>): boolean {
     return !args.some((arg) => FIND_MUTATING_FLAGS.has(arg))
   }
 
+  if (cmd === "sed") {
+    // Allow read-only stream slicing/printing (e.g. `sed -n '1,20p'`), never in-place edits or file writes.
+    return !args.some(
+      (arg) =>
+        arg === "-i" ||
+        arg.startsWith("-i") ||
+        arg === "--in-place" ||
+        arg.startsWith("--in-place=") ||
+        /(?:^|[;\s])w\s+\S/.test(arg) ||
+        /(?:^|[;\s])e(?:\s|$)/.test(arg)
+    )
+  }
+
   if (cmd === "git") {
     let g = 0
     while (g < args.length) {

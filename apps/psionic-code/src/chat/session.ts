@@ -3580,21 +3580,28 @@ export class ChatSession {
             const preEvents: Array<ChatTurnEvent> = []
             let touchedPaths: ReadonlyArray<string> = [...expanded.attachedPaths]
 
-            // Keep Turn-1 interactive latency crisp: cap inline pre-turn Decision-8B
-            // reads to 450ms so local 8.49B BF16 Metal servers never stall token #1
-            // for 4-8s (and never leave orphaned background requests contending with
-            // PQ4A on the Metal GPU). Deterministic fail-closed secret detection still
-            // runs in 0ms; fast servers (<450ms) enrich Turn 1 inline.
+            // Never fire slow local-GPU Decision-8B HTTP reads (`:8094`) synchronously
+            // before Turn 1 when the main executor shares the same local GPU: waiting
+            // stalls Turn 1 by 4-8s, while client-side timeout aborts leave
+            // psionic-decision-serve burning Metal/CUDA bandwidth during PQ4A prefill
+            // and decode (collapsing TTFT & tok/s). Fall back to 0ms heuristics on
+            // Turn 1 when sharing local GPU; fast/explicit/cloud endpoints still run
+            // inline within the 450ms budget.
             const TURN_ONE_INLINE_BUDGET_MS = 450
             const turnOneDecisionSettings = {
               ...sessionSelf.decisionSettings,
               timeoutMs: Math.min(sessionSelf.decisionSettings.timeoutMs, TURN_ONE_INLINE_BUDGET_MS)
             }
+            const sharesLocalGpuWithDecision =
+              endpoint?.source === "local" &&
+              (sessionSelf.endpoint.provider.startsWith("psionic-") ||
+                sessionSelf.endpoint.provider === "local")
+            const turnOneEndpoint = sharesLocalGpuWithDecision ? undefined : endpoint
 
             // Security-aware per-task profiler & effective-cost router (SO-05)
             // Always runs fail-closed secret/PII detection even when Decision-8B is offline!
             const route = yield* routeTaskExecution(
-              endpoint,
+              turnOneEndpoint,
               {
                 userPrompt,
                 attachedContext:
@@ -3632,7 +3639,7 @@ export class ChatSession {
 
             if (shouldBriefTurn) {
               const briefing = yield* buildTurnBriefing(
-                endpoint,
+                turnOneEndpoint,
                 {
                   cwd: sessionSelf.cwd,
                   userPrompt,
@@ -3658,7 +3665,7 @@ export class ChatSession {
 
             if (dynamicToolCandidates.length > 0) {
               const toolSel = yield* selectDynamicToolsDecision(
-                endpoint,
+                turnOneEndpoint,
                 {
                   userPrompt,
                   candidates: dynamicToolCandidates
@@ -3680,7 +3687,7 @@ export class ChatSession {
             const discoveredGotchas = discoverSubdirectoryGotchas(sessionSelf.cwd, touchedPaths)
             if (discoveredGotchas.length > 0) {
               const gotchaSel = yield* selectRelevantGotchasDecision(
-                endpoint,
+                turnOneEndpoint,
                 { userPrompt, gotchas: discoveredGotchas },
                 turnOneDecisionSettings
               )
