@@ -12,6 +12,7 @@
  *   user message bands, animated spinner row, edge-to-edge top/bottom `───` composer
  *   rules, and a split two-column bottom footer.
  */
+import { execFile, spawn } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -64,17 +65,25 @@ import {
   localPsionicProviderName,
   probePsionicServerProps
 } from "../chat/localPsionic.ts"
+import { resolveModelContextWindowTokens } from "../chat/compaction.ts"
 import {
   formatPermissionModeLabel,
   nextPermissionMode,
-  type ToolApprovalDecision,
+  persistPermissionRuleToSettings,
+  type AgentPermissionMode,
+  type PermissionRule,
+  type PermissionUpdateScope,
+  type StructuredToolApprovalDecision,
   type ToolApprovalRequest
 } from "../chat/permissions.ts"
 import {
   DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
+  legacyScreenModeToTuiScreenMode,
   readStoredPreferences,
+  resolvePreferenceTuiScreenMode,
   saveStoredPreferences,
+  tuiScreenModeToLegacyScreenMode,
   type DecoderHarnessProfile,
   type EditorMode,
   type PreferenceTuiScreenMode,
@@ -92,7 +101,7 @@ import {
 } from "../chat/provider.ts"
 import type { SlashActionResult } from "../chat/commandRegistry.ts"
 import { ChatSession } from "../chat/session.ts"
-import { ShutdownCoordinator, restoreTerminalSync } from "../runtime/shutdown.ts"
+import { ShutdownCoordinator, drainTtyInputSync, restoreTerminalSync } from "../runtime/shutdown.ts"
 import type { TBenchProgressCallbacks } from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
 import { runSubagentFollowUp } from "../chat/subagent.ts"
 import {
@@ -100,12 +109,23 @@ import {
   listSavedSessions,
   loadSavedSession,
   openExistingSessionTranscript,
+  type CompactionBoundaryMarker,
   type LoadedSession,
+  type PersistedToolDiffMetadata,
+  type RestoredToolCall,
   type SavedSessionSummary
 } from "../chat/transcript.ts"
 import { McpManager } from "../mcp/client.ts"
 import { ensureLoopbackNoProxy } from "../runtime/network.ts"
-import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
+import { resolveWorkspaceTrustGate, trustWorkspace } from "../runtime/trust.ts"
+import type {
+  AskUserQuestionRequest,
+  AskUserQuestionResponse
+} from "../tools/askUserQuestionTool.ts"
+import type {
+  PlanApprovalDecision,
+  PlanApprovalRequest
+} from "../tools/planTools.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   ApprovalQueueController,
@@ -115,12 +135,18 @@ import {
   BUILTIN_SLASH_COMMANDS,
   WorkspaceFileIndex,
   applyAutocompleteItem,
+  applyAutocompleteTabLcp,
   computeAutocompleteItems,
+  computeProgressiveArgHint,
+  preserveAutocompleteSelection,
   renderAutocompletePopup,
-  type AutocompleteItem
+  type AgentAutocompleteOption,
+  type AutocompleteItem,
+  type McpResourceAutocompleteOption
 } from "./autocomplete.ts"
 import {
-  buildInlineDiffFromToolArgs,
+  buildInlineDiffFromPersistedDiff,
+  buildStructuredInlineDiffFromToolArgs,
   createDiffBlockRenderable,
   readWorkspaceGitDiff
 } from "./diff.ts"
@@ -131,17 +157,41 @@ import {
   MIN_COMPOSER_LINES,
   PSIONIC_EMBLEM_LINES,
   PSIONIC_GLYPHS,
+  buildContextWindowMeterStyledText,
+  buildFooterLeftStyledText,
+  buildPermissionModePillStyledText,
+  computeResponsiveFooterLayout,
+  detectComposerMode,
+  formatCompactTokenCount,
+  formatContextWindowMeter,
   formatDisplayPath,
-  formatElapsedSeconds,
+  formatDurationHuman,
   formatEndpointBackend,
   formatFooterLeft,
   formatFooterRight,
   formatHarnessBadge,
   formatModelDisplayName,
   formatTurnMetrics,
-  formatUserMessageForDisplay
+  formatUserMessageForDisplay,
+  getComposerChromeStyle,
+  stripBashEscapePrefix,
+  type ComposerMode,
+  type ContextWindowMeter,
+  type ResponsiveFooterLayout
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
+import {
+  createModalStackController,
+  type ModalKeyInput,
+  type ModalKeyResult,
+  type ModalOverlayDescriptor,
+  type ModalStackController
+} from "./modalPrimitives.ts"
+import {
+  createPlanApprovalModalDescriptor,
+  renderPlanApprovalModal,
+  type PlanApprovalModalState
+} from "./planApprovalModal.ts"
 import {
   PromptQueue,
   TurnLifecycleGuard,
@@ -154,6 +204,11 @@ import {
   renderPsionicInlineSegments
 } from "./psionicLoader.ts"
 import {
+  createQuestionModalDescriptor,
+  renderQuestionModal,
+  type QuestionModalState
+} from "./questionModal.ts"
+import {
   computeResumeVisibleCount,
   createResumePickerState,
   keyEventToResumeInput,
@@ -161,6 +216,13 @@ import {
   renderResumePicker,
   type ResumePickerState
 } from "./resumePicker.ts"
+import {
+  DoubleEscDetector,
+  createRewindModalDescriptor,
+  renderRewindModal,
+  type RewindModalResult,
+  type RewindModalState
+} from "./rewindModal.ts"
 import {
   SUBAGENT_FADE_TICK_MS,
   SubagentFadeTracker,
@@ -170,21 +232,40 @@ import {
 } from "./subagentView.ts"
 import {
   DEFAULT_SPLIT_FOOTER_HEIGHT,
+  DesktopNotifier,
+  MODIFY_OTHER_KEYS_ENABLE,
   StderrInterceptor,
+  TabProgressController,
+  TerminalTitleController,
+  copyToClipboardUnified,
+  isSshSession,
   preferenceToOpenTuiScreenMode,
+  resolveKeyboardProtocolConfig,
   resolveTuiScreenMode,
+  sanitizeOsc8Url,
   shouldEnableMouseCapture,
   writeOsc52Clipboard,
-  type ResolvedTuiScreenMode
+  type ResolvedTuiScreenMode,
+  type UnifiedClipboardOptions,
+  type UnifiedClipboardResult
 } from "./terminalProtocol.ts"
 import { createPsionicThinkingBlock, type ThinkingBlockHandle } from "./thinkingBlock.ts"
 import {
+  ComposerKillRing,
   ComposerUndoStack,
+  DEFAULT_UNDO_DEBOUNCE_MS,
   ImageAttachmentRegistry,
   PasteRegistry,
   PromptStash,
   ReverseHistorySearch,
-  openInExternalEditor
+  deletePillBackward,
+  deletePillForward,
+  findPillAtOffset,
+  handleComposerPaste,
+  openInExternalEditor,
+  snapCursorOutsidePill,
+  type ComposerImageAttachment,
+  type StoredPasteEntry
 } from "./composerHelpers.ts"
 import {
   TranscriptSearchController,
@@ -213,23 +294,62 @@ import {
   formatLaterItemsIndicator
 } from "./transcriptWindow.ts"
 import {
+  clampThemeToColorDepth,
   createPsionicSyntaxStyle,
   createPsionicThinkingSyntaxStyle,
+  detectTerminalColorDepth,
+  getThemeSelectionColors,
   resolveThemePreset,
   type PsionicThemeTokens,
   type ThemePreferenceName,
   type ThemePresetName
 } from "./theme.ts"
 import {
+  ToastQueueController,
+  createToastRenderable,
+  type ToastInput,
+  type ToastQueueSnapshot
+} from "./toastQueue.ts"
+import {
+  BashTailBuffer,
+  BlinkingIndicatorController,
+  CollapsedReadSearchGroup,
+  createCollapsedReadSearchGroupRenderable,
+  createToolCallRenderable,
+  defaultToolRendererRegistry,
+  isReadSearchBurstTool,
+  partitionToolCallsWithBursts,
+  renderToolCall,
+  type ToolRenderContext,
+  type ToolRenderInput,
+  type ToolRendererRegistry
+} from "./toolRenderers.ts"
+import {
+  createTrustDialogDescriptor,
+  renderTrustDialog,
+  type TrustDialogResult,
+  type TrustDialogState
+} from "./trustDialog.ts"
+import {
   createVimState,
   formatVimModeBadge,
+  getVimCursorStyle,
   getVimVisualRange,
+  recordVimInsertKey,
   reduceVimKey,
+  resetVimForNewTurn,
+  shouldVimInterceptKey,
   syncVimBuffer,
+  type VimKeyInput,
   type VimState
 } from "./vim.ts"
 
-export { formatHarnessBadge, formatTurnMetrics }
+export {
+  buildContextWindowMeterStyledText,
+  buildPermissionModePillStyledText,
+  formatHarnessBadge,
+  formatTurnMetrics
+}
 
 export interface LaunchChatTuiOptions {
   readonly mode?: ExecutionMode | undefined
@@ -256,11 +376,45 @@ export interface LaunchChatTuiOptions {
   readonly persistent?: boolean | undefined
   readonly coordinatorMode?: boolean | undefined
   readonly trustWorkspace?: boolean | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly prefersReducedMotion?: boolean | undefined
   readonly promptForWorkspaceTrust?:
     | ((request: {
         readonly cwd: string
         readonly canonicalPath: string
       }) => Promise<boolean>)
+    | undefined
+}
+
+/**
+ * Defensive structural type for optional Wave 2B extensions on `ChatSession`
+ * so Wave 2C compiles cleanly against HEAD (`f84bb5369c`) and seamlessly binds
+ * Wave 2B handlers (`planApprovalHandler`, `askUserQuestionHandler`, structured
+ * approvals, and `!bash` context injection) the instant 2B lands.
+ */
+interface ChatSessionWave2BSeam {
+  setPlanApprovalHandler?:
+    | ((handler: ((req: PlanApprovalRequest) => Promise<PlanApprovalDecision>) | undefined) => void)
+    | undefined
+  setAskUserQuestionHandler?:
+    | ((
+        handler: ((req: AskUserQuestionRequest) => Promise<AskUserQuestionResponse>) | undefined
+      ) => void)
+    | undefined
+  setStructuredApprovalHandler?:
+    | ((
+        handler:
+          | ((req: ToolApprovalRequest) => Promise<StructuredToolApprovalDecision>)
+          | undefined
+      ) => void)
+    | undefined
+  appendBashEscapeContext?:
+    | ((entry: {
+        readonly command: string
+        readonly stdout: string
+        readonly stderr: string
+        readonly exitCode: number
+      }) => void)
     | undefined
 }
 
@@ -273,6 +427,1072 @@ interface ToolTreeRow {
 const CTRL_C_EXIT_WINDOW_MS = 1800
 const PAGE_SCROLL_LINES = 10
 const SPINNER_INTERVAL_MS = PSIONIC_LOADER_INTERVAL_MS
+const STALLED_STREAM_WARNING_MS = 3_000
+const STALLED_STREAM_ERROR_MS = 10_000
+
+const VALID_THEME_PREFERENCES: ReadonlySet<string> = new Set([
+  "dark",
+  "light",
+  "none",
+  "auto",
+  "dark-daltonized",
+  "light-daltonized",
+  "dark-ansi",
+  "light-ansi"
+])
+
+export function isThemePreferenceName(value: string): value is ThemePreferenceName {
+  return VALID_THEME_PREFERENCES.has(value)
+}
+
+/**
+ * `\` + Enter continuation newline helper: when the character immediately before
+ * `cursorOffset` is `\`, replaces that trailing backslash with `\n`.
+ */
+export function applyBackslashEnterContinuation(
+  text: string,
+  cursorOffset: number
+): {
+  readonly applied: boolean
+  readonly text: string
+  readonly cursor: number
+} {
+  const pos = Math.max(0, Math.min(text.length, cursorOffset))
+  if (pos > 0 && text[pos - 1] === "\\") {
+    const nextText = `${text.slice(0, pos - 1)}\n${text.slice(pos)}`
+    return { applied: true, text: nextText, cursor: pos }
+  }
+  return { applied: false, text, cursor: pos }
+}
+
+/**
+ * Direct readline kill-ring dispatcher for composer keys (`Ctrl+K`, `Ctrl+U`,
+ * `Ctrl+W`, `Alt+Backspace`, `Alt+D`, `Ctrl+Y`, `Alt+Y`) ensuring every kill
+ * populates `ComposerKillRing` for subsequent `Ctrl+Y`/`Alt+Y` yanking.
+ */
+export function dispatchComposerKillRingKey(
+  killRing: ComposerKillRing,
+  text: string,
+  cursor: number,
+  key: {
+    readonly name?: string | undefined
+    readonly ctrl?: boolean | undefined
+    readonly meta?: boolean | undefined
+    readonly shift?: boolean | undefined
+  }
+): {
+  readonly handled: boolean
+  readonly text: string
+  readonly cursor: number
+  readonly action?:
+    | "killToEol"
+    | "killToBol"
+    | "killWordBackward"
+    | "killWordForward"
+    | "yank"
+    | "yankPop"
+    | undefined
+} {
+  const name = (key.name ?? "").toLowerCase()
+  if (key.ctrl && !key.meta && !key.shift) {
+    if (name === "k") {
+      const res = killRing.killToEol(text, cursor)
+      return { handled: true, text: res.text, cursor: res.cursor, action: "killToEol" }
+    }
+    if (name === "u") {
+      const res = killRing.killToBol(text, cursor)
+      return { handled: true, text: res.text, cursor: res.cursor, action: "killToBol" }
+    }
+    if (name === "w") {
+      const res = killRing.killWordBackward(text, cursor)
+      return { handled: true, text: res.text, cursor: res.cursor, action: "killWordBackward" }
+    }
+    if (name === "y") {
+      const res = killRing.yank(text, cursor)
+      return res
+        ? { handled: true, text: res.text, cursor: res.cursor, action: "yank" }
+        : { handled: true, text, cursor, action: "yank" }
+    }
+  }
+  if (key.meta && !key.ctrl && !key.shift) {
+    if (name === "backspace") {
+      const res = killRing.killWordBackward(text, cursor)
+      return { handled: true, text: res.text, cursor: res.cursor, action: "killWordBackward" }
+    }
+    if (name === "d") {
+      const res = killRing.killWordForward(text, cursor)
+      return { handled: true, text: res.text, cursor: res.cursor, action: "killWordForward" }
+    }
+    if (name === "y") {
+      const res = killRing.yankPop(text, cursor)
+      return res
+        ? { handled: true, text: res.text, cursor: res.cursor, action: "yankPop" }
+        : { handled: true, text, cursor, action: "yankPop" }
+    }
+  }
+  return { handled: false, text, cursor }
+}
+
+/**
+ * Wrapped-line visual cursor boundary checks so `Up`/`Down` navigate wrapped lines
+ * before invoking prompt history or subagent panel selection.
+ */
+export function isComposerAtFirstVisualRow(inputLike: {
+  readonly visualCursor?: { readonly visualRow?: number | undefined; readonly row?: number | undefined } | undefined
+  readonly logicalCursor: { readonly row: number }
+}): boolean {
+  const row =
+    inputLike.visualCursor?.visualRow ??
+    inputLike.visualCursor?.row ??
+    inputLike.logicalCursor.row
+  return row <= 0
+}
+
+export function isComposerAtLastVisualRow(inputLike: {
+  readonly visualCursor?: { readonly visualRow?: number | undefined; readonly row?: number | undefined } | undefined
+  readonly logicalCursor: { readonly row: number }
+  readonly virtualLineCount?: number | undefined
+  readonly lineCount: number
+}): boolean {
+  const row =
+    inputLike.visualCursor?.visualRow ??
+    inputLike.visualCursor?.row ??
+    inputLike.logicalCursor.row
+  const total = Math.max(1, inputLike.virtualLineCount ?? inputLike.lineCount)
+  return row >= total - 1
+}
+
+export interface SelectionAwareCtrlCOptions {
+  readonly hasSelection: boolean
+  readonly selectedText: string
+  readonly clearSelection: () => void
+  readonly copyText?: ((text: string) => UnifiedClipboardResult) | undefined
+  readonly onCopied?: ((result: UnifiedClipboardResult, text: string) => void) | undefined
+  readonly isTurnActive: boolean
+  readonly onAbortTurn: () => void
+  readonly composerText: string
+  readonly onClearComposer: () => void
+  readonly lastCtrlCAt: number
+  readonly nowMs?: number | undefined
+  readonly exitWindowMs?: number | undefined
+  readonly onWarnExit: () => void
+  readonly onExit: () => void
+}
+
+export type SelectionAwareCtrlCOutcome =
+  | { readonly action: "copied-selection"; readonly lastCtrlCAt: number }
+  | { readonly action: "aborted-turn"; readonly lastCtrlCAt: number }
+  | { readonly action: "cleared-composer"; readonly lastCtrlCAt: number }
+  | { readonly action: "warned-exit"; readonly lastCtrlCAt: number }
+  | { readonly action: "exited"; readonly lastCtrlCAt: number }
+
+/**
+ * Selection-aware `Ctrl+C` state machine:
+ * 1. If a terminal selection is active -> copy selection & clear it (NEVER aborts/exits!)
+ * 2. Else if a turn is streaming -> abort turn
+ * 3. Else if composer has text -> clear composer
+ * 4. Else double-press within `exitWindowMs` -> exit cleanly
+ */
+export function handleSelectionAwareCtrlC(
+  options: SelectionAwareCtrlCOptions
+): SelectionAwareCtrlCOutcome {
+  const now = options.nowMs ?? Date.now()
+  if (options.hasSelection && options.selectedText.length > 0) {
+    const copyFn = options.copyText ?? ((txt: string) => copyToClipboardUnified(txt))
+    const res = copyFn(options.selectedText)
+    options.clearSelection()
+    options.onCopied?.(res, options.selectedText)
+    return { action: "copied-selection", lastCtrlCAt: options.lastCtrlCAt }
+  }
+  if (options.isTurnActive) {
+    options.onAbortTurn()
+    return { action: "aborted-turn", lastCtrlCAt: now }
+  }
+  if (options.composerText.length > 0) {
+    options.onClearComposer()
+    return { action: "cleared-composer", lastCtrlCAt: now }
+  }
+  const windowMs = options.exitWindowMs ?? CTRL_C_EXIT_WINDOW_MS
+  if (options.lastCtrlCAt > 0 && now - options.lastCtrlCAt <= windowMs) {
+    options.onExit()
+    return { action: "exited", lastCtrlCAt: now }
+  }
+  options.onWarnExit()
+  return { action: "warned-exit", lastCtrlCAt: now }
+}
+
+export interface RetryCountdownSpec {
+  readonly attempt: number
+  readonly maxAttempts: number
+  readonly delayMs: number
+  readonly reason?: string | undefined
+}
+
+/**
+ * Parse retry/rate-limit backoff notices (e.g. `"retrying 1/3 in 1500ms"` or
+ * `"Retrying in 4s (2/5)"`) so the spinner can tick a live 1s countdown.
+ */
+export function parseRetryCountdownNotice(summary: string): RetryCountdownSpec | undefined {
+  const m1 = /retry(?:ing)?\s+(\d+)\s*\/\s*(\d+)\s+in\s+(\d+(?:\.\d+)?)\s*(ms|s)/i.exec(summary)
+  if (m1) {
+    const attempt = Number.parseInt(m1[1]!, 10)
+    const maxAttempts = Number.parseInt(m1[2]!, 10)
+    const rawDelay = Number.parseFloat(m1[3]!)
+    const unit = (m1[4] ?? "ms").toLowerCase()
+    const delayMs = Math.max(0, Math.round(unit === "s" ? rawDelay * 1000 : rawDelay))
+    if (Number.isFinite(attempt) && Number.isFinite(maxAttempts) && delayMs > 0) {
+      return { attempt, maxAttempts, delayMs, reason: summary.trim() }
+    }
+  }
+  const m2 = /retry(?:ing)?\s+in\s+(\d+(?:\.\d+)?)\s*(ms|s)(?:\s*\((\d+)\s*\/\s*(\d+)\))?/i.exec(
+    summary
+  )
+  if (m2) {
+    const rawDelay = Number.parseFloat(m2[1]!)
+    const unit = (m2[2] ?? "s").toLowerCase()
+    const delayMs = Math.max(0, Math.round(unit === "s" ? rawDelay * 1000 : rawDelay))
+    const attempt = m2[3] ? Number.parseInt(m2[3], 10) : 1
+    const maxAttempts = m2[4] ? Number.parseInt(m2[4], 10) : 3
+    if (delayMs > 0) {
+      return { attempt, maxAttempts, delayMs, reason: summary.trim() }
+    }
+  }
+  return undefined
+}
+
+export interface StalledRetryState {
+  readonly retryCountdownLabel?: string | undefined
+  readonly stalledSeverity: "none" | "warning" | "error"
+  readonly stalledLabel?: string | undefined
+}
+
+/**
+ * Tracks 3s stalled-stream silence (suppressed while tools are executing) and
+ * live 1s retry backoff countdowns for `spinnerRow`.
+ */
+export class StalledRetryTracker {
+  private lastChunkAtMs: number | undefined
+  private activeToolsCount = 0
+  private retryEndsAtMs: number | undefined
+  private retryAttempt = 0
+  private retryMaxAttempts = 0
+
+  startTurn(nowMs: number = Date.now()): void {
+    this.lastChunkAtMs = nowMs
+    this.activeToolsCount = 0
+    this.retryEndsAtMs = undefined
+  }
+
+  recordStreamActivity(nowMs: number = Date.now()): void {
+    this.lastChunkAtMs = nowMs
+    this.retryEndsAtMs = undefined
+  }
+
+  setActiveToolsCount(count: number, nowMs: number = Date.now()): void {
+    this.activeToolsCount = Math.max(0, count)
+    if (this.activeToolsCount === 0 && this.lastChunkAtMs !== undefined) {
+      this.lastChunkAtMs = nowMs
+    }
+  }
+
+  scheduleRetry(spec: RetryCountdownSpec, nowMs: number = Date.now()): void {
+    this.retryEndsAtMs = nowMs + spec.delayMs
+    this.retryAttempt = spec.attempt
+    this.retryMaxAttempts = spec.maxAttempts
+  }
+
+  reset(): void {
+    this.lastChunkAtMs = undefined
+    this.activeToolsCount = 0
+    this.retryEndsAtMs = undefined
+    this.retryAttempt = 0
+    this.retryMaxAttempts = 0
+  }
+
+  evaluate(nowMs: number = Date.now()): StalledRetryState {
+    if (this.retryEndsAtMs !== undefined) {
+      const remainingMs = this.retryEndsAtMs - nowMs
+      if (remainingMs > 0) {
+        const secs = Math.max(1, Math.ceil(remainingMs / 1000))
+        return {
+          retryCountdownLabel: `Retrying in ${secs}s (${this.retryAttempt}/${this.retryMaxAttempts})…`,
+          stalledSeverity: "warning"
+        }
+      }
+      this.retryEndsAtMs = undefined
+    }
+    if (this.lastChunkAtMs === undefined || this.activeToolsCount > 0) {
+      return { stalledSeverity: "none" }
+    }
+    const silentMs = Math.max(0, nowMs - this.lastChunkAtMs)
+    if (silentMs >= STALLED_STREAM_ERROR_MS) {
+      return {
+        stalledSeverity: "error",
+        stalledLabel: `Stalled (${Math.floor(silentMs / 1000)}s)`
+      }
+    }
+    if (silentMs >= STALLED_STREAM_WARNING_MS) {
+      return {
+        stalledSeverity: "warning",
+        stalledLabel: `Waiting (${Math.floor(silentMs / 1000)}s)`
+      }
+    }
+    return { stalledSeverity: "none" }
+  }
+}
+
+export interface BashEscapeExecutionResult {
+  readonly command: string
+  readonly stdout: string
+  readonly stderr: string
+  readonly exitCode: number
+  readonly durationMs: number
+  readonly aborted: boolean
+  readonly contextBlock: string
+}
+
+export function formatBashEscapeContextBlock(input: {
+  readonly command: string
+  readonly stdout: string
+  readonly stderr: string
+  readonly exitCode: number
+}): string {
+  return [
+    `<bash-input>${input.command}</bash-input>`,
+    `<bash-stdout>${input.stdout}</bash-stdout>`,
+    `<bash-stderr>${input.stderr}</bash-stderr>`,
+    `<bash-exit-code>${input.exitCode}</bash-exit-code>`
+  ].join("\n")
+}
+
+/**
+ * Execute an immediate `!bash` shell-escape command directly in `cwd` (unsandboxed,
+ * streaming stdout/stderr into `BashTailBuffer`, interruptible via `AbortSignal`)
+ * without triggering an LLM turn.
+ */
+export function executeBashEscapeCommand(
+  command: string,
+  options: {
+    readonly cwd?: string | undefined
+    readonly signal?: AbortSignal | undefined
+    readonly timeoutMs?: number | undefined
+    readonly onOutput?: ((stream: "stdout" | "stderr", chunk: string) => void) | undefined
+  } = {}
+): Promise<BashEscapeExecutionResult> {
+  const startedAt = Date.now()
+  const cwd = options.cwd ?? process.cwd()
+  const timeoutMs = Math.max(1_000, options.timeoutMs ?? 120_000)
+  const tailBuffer = new BashTailBuffer()
+
+  return new Promise<BashEscapeExecutionResult>((resolve) => {
+    const shell =
+      process.platform === "win32"
+        ? { cmd: "cmd.exe", args: ["/c", command] }
+        : { cmd: "/bin/bash", args: ["-lc", command] }
+
+    const child = spawn(shell.cmd, shell.args, {
+      cwd,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+
+    let settled = false
+    let aborted = false
+
+    const finish = (exitCode: number): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      options.signal?.removeEventListener("abort", onAbort)
+      const stdout = tailBuffer.getFullStdout()
+      const stderr = tailBuffer.getFullStderr()
+      resolve({
+        command,
+        stdout,
+        stderr,
+        exitCode,
+        durationMs: Math.max(1, Date.now() - startedAt),
+        aborted,
+        contextBlock: formatBashEscapeContextBlock({ command, stdout, stderr, exitCode })
+      })
+    }
+
+    const onAbort = (): void => {
+      aborted = true
+      try {
+        child.kill("SIGTERM")
+      } catch {
+        // ignore kill errors
+      }
+      setTimeout(() => {
+        if (!settled) {
+          try {
+            child.kill("SIGKILL")
+          } catch {
+            // ignore
+          }
+          finish(130)
+        }
+      }, 200)
+    }
+
+    if (options.signal?.aborted) {
+      onAbort()
+    } else {
+      options.signal?.addEventListener("abort", onAbort, { once: true })
+    }
+
+    const timer = setTimeout(() => {
+      aborted = true
+      tailBuffer.appendStderr(`\nCommand timed out after ${Math.round(timeoutMs / 1000)}s`)
+      try {
+        child.kill("SIGKILL")
+      } catch {
+        // ignore
+      }
+      finish(124)
+    }, timeoutMs)
+
+    child.stdout?.setEncoding("utf8")
+    child.stdout?.on("data", (chunk: string) => {
+      tailBuffer.appendStdout(chunk)
+      options.onOutput?.("stdout", chunk)
+    })
+
+    child.stderr?.setEncoding("utf8")
+    child.stderr?.on("data", (chunk: string) => {
+      tailBuffer.appendStderr(chunk)
+      options.onOutput?.("stderr", chunk)
+    })
+
+    child.on("error", (err) => {
+      tailBuffer.appendStderr(err instanceof Error ? err.message : String(err))
+      finish(1)
+    })
+
+    child.on("close", (code) => {
+      finish(code ?? (aborted ? 130 : 0))
+    })
+  })
+}
+
+/**
+ * Safely open an OSC 8 clicked link (`http://`, `https://`, `file://`).
+ * Never invokes macOS `open` over SSH (`isSshSession`) — copies to clipboard instead.
+ */
+export function openExternalLinkSafe(
+  rawUrl: string,
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly platform?: NodeJS.Platform | undefined
+    readonly copyOptions?: UnifiedClipboardOptions | undefined
+    readonly spawnOpen?: ((cmd: string, args: ReadonlyArray<string>) => void) | undefined
+  } = {}
+): { readonly ok: boolean; readonly action: "opened" | "copied" | "rejected"; readonly url?: string } {
+  const safeUrl = sanitizeOsc8Url(rawUrl)
+  if (!safeUrl) {
+    return { ok: false, action: "rejected" }
+  }
+  const env = options.env ?? process.env
+  const platform = options.platform ?? process.platform
+  if (isSshSession(env)) {
+    const res = copyToClipboardUnified(safeUrl, { ...options.copyOptions, env, platform })
+    return { ok: res.ok, action: "copied", url: safeUrl }
+  }
+  const opener =
+    platform === "darwin"
+      ? { cmd: "open", args: [safeUrl] }
+      : platform === "win32"
+        ? { cmd: "cmd", args: ["/c", "start", "", safeUrl] }
+        : { cmd: "xdg-open", args: [safeUrl] }
+  try {
+    if (options.spawnOpen) {
+      options.spawnOpen(opener.cmd, opener.args)
+    } else {
+      const child = spawn(opener.cmd, [...opener.args], {
+        detached: true,
+        stdio: "ignore"
+      })
+      child.unref()
+    }
+    return { ok: true, action: "opened", url: safeUrl }
+  } catch {
+    const res = copyToClipboardUnified(safeUrl, { ...options.copyOptions, env, platform })
+    return { ok: res.ok, action: "copied", url: safeUrl }
+  }
+}
+
+export function formatStickyPromptText(promptText: string, maxWidth: number = 90): string {
+  const collapsed = promptText.replace(/\s+/g, " ").trim()
+  if (collapsed.length === 0) return ""
+  const limit = Math.max(12, Math.floor(maxWidth) - 4)
+  const truncated =
+    collapsed.length <= limit ? collapsed : `${collapsed.slice(0, Math.max(1, limit - 1))}…`
+  return `${PSIONIC_GLYPHS.pointer} ${truncated}`
+}
+
+export function formatJumpToBottomLabel(unseenCount: number): string {
+  const safe = Math.max(0, Math.floor(unseenCount))
+  if (safe > 0) {
+    return `${PSIONIC_GLYPHS.arrowDown} ${safe} new ${safe === 1 ? "message" : "messages"}`
+  }
+  return `${PSIONIC_GLYPHS.arrowDown} Jump to bottom`
+}
+
+export interface HudFooterSnapshot {
+  readonly contextMeter?: ContextWindowMeter | undefined
+  readonly responsive: ResponsiveFooterLayout
+  readonly leftStyled: StyledText
+  readonly leftPlain: string
+  readonly rightText: string
+}
+
+export function buildHudFooterSnapshot(options: {
+  readonly endpoint?: ChatEndpoint | undefined
+  readonly mode: ExecutionMode
+  readonly cloudSignedIn?: boolean | undefined
+  readonly permissionMode?: string | undefined
+  readonly bashMode?: boolean | undefined
+  readonly coordinatorMode?: boolean | undefined
+  readonly untrustedWorkspace?: boolean | undefined
+  readonly gitBranch?: string | undefined
+  readonly worktreeName?: string | undefined
+  readonly backgroundBashCount?: number | undefined
+  readonly mcpConnectedCount?: number | undefined
+  readonly mcpFailedCount?: number | undefined
+  readonly estimatedContextTokens?: number | undefined
+  readonly reasoningEffort?: string | undefined
+  readonly persistentMode?: boolean | undefined
+  readonly goalBadge?: string | undefined
+  readonly rsiBadge?: string | undefined
+  readonly tbenchBadge?: string | undefined
+  readonly todoSummary?: string | undefined
+  readonly vimBadge?: string | undefined
+  readonly usageBadge?: string | undefined
+  readonly rightText: string
+  readonly columns: number
+  readonly rows?: number | undefined
+  readonly theme: PsionicThemeTokens
+}): HudFooterSnapshot {
+  const contextWindow =
+    options.endpoint !== undefined ? resolveModelContextWindowTokens(options.endpoint) : undefined
+  const contextMeter =
+    contextWindow !== undefined && options.estimatedContextTokens !== undefined
+      ? formatContextWindowMeter({
+          usedTokens: options.estimatedContextTokens,
+          contextWindow
+        })
+      : undefined
+
+  const leftPlain = formatFooterLeft({
+    endpoint: options.endpoint,
+    mode: options.mode,
+    cloudSignedIn: options.cloudSignedIn,
+    permissionMode: options.permissionMode,
+    todoSummary: options.todoSummary,
+    persistentMode: options.persistentMode,
+    goalBadge: options.goalBadge,
+    rsiBadge: options.rsiBadge,
+    tbenchBadge: options.tbenchBadge,
+    vimBadge: options.vimBadge,
+    usageBadge: options.usageBadge
+  })
+
+  const leftStyled = buildFooterLeftStyledText(
+    {
+      endpoint: options.endpoint,
+      mode: options.mode,
+      permissionMode: options.permissionMode,
+      bashMode: options.bashMode,
+      coordinatorMode: options.coordinatorMode,
+      gitBranch: options.gitBranch,
+      worktreeName: options.worktreeName,
+      backgroundBashCount: options.backgroundBashCount,
+      mcpConnectedCount: options.mcpConnectedCount,
+      mcpFailedCount: options.mcpFailedCount,
+      untrustedWorkspace: options.untrustedWorkspace,
+      contextMeter,
+      reasoningEffort: options.reasoningEffort,
+      persistentMode: options.persistentMode,
+      goalBadge: options.goalBadge,
+      rsiBadge: options.rsiBadge,
+      todoSummary: options.todoSummary,
+      vimBadge: options.vimBadge,
+      usageBadge: options.usageBadge
+    },
+    options.theme
+  )
+
+  const responsive = computeResponsiveFooterLayout({
+    columns: options.columns,
+    rows: options.rows,
+    leftText: leftPlain,
+    rightText: options.rightText
+  })
+
+  return {
+    ...(contextMeter ? { contextMeter } : {}),
+    responsive,
+    leftStyled,
+    leftPlain,
+    rightText: responsive.showRightHint ? responsive.rightText : ""
+  }
+}
+
+/**
+ * Convert a persisted `RestoredToolCall` (from JSONL `/resume`) into a full
+ * `ToolRenderInput` preserving Myers replay diffs via `persistedDiff`.
+ */
+export function restoredToolCallToRenderInput(tool: RestoredToolCall): ToolRenderInput {
+  return {
+    id: tool.id,
+    name: tool.name,
+    summary: tool.summary,
+    ...(tool.arguments !== undefined ? { rawArgs: tool.arguments } : {}),
+    state: tool.ok ? "success" : "error",
+    outcome: tool.ok ? "ok" : "error",
+    preview: tool.preview,
+    durationMs: tool.durationMs,
+    ...(tool.diff !== undefined ? { persistedDiff: tool.diff } : {})
+  }
+}
+
+interface LiveToolEntry {
+  input: ToolRenderInput
+  bashBuffer?: BashTailBuffer | undefined
+  wrapper?: BoxRenderable | undefined
+  burstGroup?: CollapsedReadSearchGroup | undefined
+}
+
+/**
+ * Manages per-turn tool rendering, streaming Bash 5-line rolling tails,
+ * `CollapsedReadSearchGroup` bursts (700ms debounced target), and live `Ctrl+O`
+ * verbose expansion across active turns and static snapshots.
+ */
+export class ChatAppToolStreamManager {
+  private readonly entries = new Map<string, LiveToolEntry>()
+  private readonly orderedInputs: Array<ToolRenderInput> = []
+  private readonly registry: ToolRendererRegistry
+  private activeBurstGroup: CollapsedReadSearchGroup | undefined
+  private activeBurstWrapper: BoxRenderable | undefined
+  private burstSeq = 0
+  private readonly groups: Array<{
+    readonly group: CollapsedReadSearchGroup
+    readonly wrapper: BoxRenderable
+  }> = []
+
+  constructor(registry: ToolRendererRegistry = defaultToolRendererRegistry) {
+    this.registry = registry
+  }
+
+  getRunningCount(): number {
+    let count = 0
+    for (const entry of this.entries.values()) {
+      if (entry.input.state === "running") count += 1
+    }
+    return count
+  }
+
+  getCompletedInputs(): ReadonlyArray<ToolRenderInput> {
+    return this.orderedInputs.map((item) => this.entries.get(item.id)?.input ?? item)
+  }
+
+  startTool(
+    params: {
+      readonly id: string
+      readonly name: string
+      readonly summary: string
+      readonly rawArgs?: string | undefined
+    },
+    renderHooks?: {
+      readonly renderer: CliRenderer
+      readonly turnContent: BoxRenderable
+      readonly getContext: () => ToolRenderContext
+      readonly onGroupChange: () => void
+    }
+  ): ToolRenderInput {
+    const isBash = params.name.toLowerCase() === "bash"
+    const bashBuffer = isBash ? new BashTailBuffer() : undefined
+    const input: ToolRenderInput = {
+      id: params.id,
+      name: params.name,
+      summary: params.summary,
+      ...(params.rawArgs !== undefined ? { rawArgs: params.rawArgs } : {}),
+      state: "running",
+      preview: "Running…"
+    }
+    this.orderedInputs.push(input)
+
+    const ctx = renderHooks?.getContext()
+    if (isReadSearchBurstTool(params.name) && ctx && !ctx.verbose && renderHooks) {
+      if (!this.activeBurstGroup || !this.activeBurstWrapper) {
+        this.burstSeq += 1
+        const wrapper = new BoxRenderable(renderHooks.renderer, {
+          width: "100%",
+          flexDirection: "column"
+        })
+        const group = new CollapsedReadSearchGroup({
+          id: `burst-${this.burstSeq}`,
+          registry: this.registry,
+          onChange: () => {
+            this.paintBurstWrapper(renderHooks.renderer, wrapper, group, renderHooks.getContext())
+            renderHooks.onGroupChange()
+          }
+        })
+        this.activeBurstGroup = group
+        this.activeBurstWrapper = wrapper
+        this.groups.push({ group, wrapper })
+        renderHooks.turnContent.add(wrapper)
+      }
+      this.activeBurstGroup.addCall(input)
+      this.entries.set(params.id, {
+        input,
+        burstGroup: this.activeBurstGroup,
+        wrapper: this.activeBurstWrapper
+      })
+      this.paintBurstWrapper(
+        renderHooks.renderer,
+        this.activeBurstWrapper,
+        this.activeBurstGroup,
+        ctx
+      )
+      return input
+    }
+
+    // Non-read/search tool closes any consecutive read/search burst
+    this.activeBurstGroup = undefined
+    this.activeBurstWrapper = undefined
+
+    let wrapper: BoxRenderable | undefined
+    if (renderHooks && ctx) {
+      wrapper = new BoxRenderable(renderHooks.renderer, {
+        width: "100%",
+        flexDirection: "column"
+      })
+      this.paintSingleWrapper(renderHooks.renderer, wrapper, input, ctx)
+      renderHooks.turnContent.add(wrapper)
+    }
+
+    this.entries.set(params.id, { input, bashBuffer, wrapper })
+    return input
+  }
+
+  updateProgress(
+    params: {
+      readonly id: string
+      readonly name: string
+      readonly detail: string
+      readonly chunk?: string | undefined
+      readonly stream?: "stdout" | "stderr" | undefined
+      readonly stdout?: string | undefined
+      readonly stderr?: string | undefined
+      readonly progressPercent?: number | undefined
+      readonly elapsedMs?: number | undefined
+    },
+    renderHooks?: {
+      readonly renderer: CliRenderer
+      readonly getContext: () => ToolRenderContext
+    }
+  ): ToolRenderInput | undefined {
+    const entry = this.entries.get(params.id)
+    if (!entry) return undefined
+
+    if (entry.bashBuffer) {
+      if (params.stdout && params.stdout.length > 0) {
+        entry.bashBuffer.appendStdout(params.stdout)
+      }
+      if (params.stderr && params.stderr.length > 0) {
+        entry.bashBuffer.appendStderr(params.stderr)
+      }
+      if (params.chunk && params.chunk.length > 0) {
+        entry.bashBuffer.append(params.stream ?? "stdout", params.chunk)
+      } else if (
+        !params.stdout &&
+        !params.stderr &&
+        params.detail.trim().length > 0 &&
+        params.detail !== "Running…"
+      ) {
+        entry.bashBuffer.appendStdout(
+          params.detail.endsWith("\n") ? params.detail : `${params.detail}\n`
+        )
+      }
+    }
+
+    const tail = entry.bashBuffer?.getLiveTail()
+    const stats = entry.bashBuffer?.getStats()
+    entry.input = {
+      ...entry.input,
+      progressDetail: params.detail,
+      ...(params.progressPercent !== undefined ? { progressPercent: params.progressPercent } : {}),
+      ...(params.elapsedMs !== undefined ? { elapsedMs: params.elapsedMs } : {}),
+      ...(tail && tail.visible.length > 0 ? { liveTail: tail.visible } : {}),
+      ...(stats ? { totalLines: stats.totalLines, totalBytes: stats.totalBytes } : {})
+    }
+
+    if (entry.burstGroup) {
+      entry.burstGroup.updateCall(params.id, entry.input)
+    } else if (entry.wrapper && renderHooks) {
+      this.paintSingleWrapper(renderHooks.renderer, entry.wrapper, entry.input, renderHooks.getContext())
+    }
+    return entry.input
+  }
+
+  finishTool(
+    params: {
+      readonly id: string
+      readonly name: string
+      readonly summary: string
+      readonly preview: string
+      readonly ok: boolean
+      readonly durationMs: number
+      readonly fullOutput?: string | undefined
+      readonly stdout?: string | undefined
+      readonly stderr?: string | undefined
+      readonly exitCode?: number | undefined
+      readonly totalBytes?: number | undefined
+      readonly totalLines?: number | undefined
+      readonly persistedDiff?: PersistedToolDiffMetadata | undefined
+      readonly rawArgs?: string | undefined
+    },
+    renderHooks?: {
+      readonly renderer: CliRenderer
+      readonly turnContent: BoxRenderable
+      readonly getContext: () => ToolRenderContext
+    }
+  ): ToolRenderInput {
+    const existing = this.entries.get(params.id)
+    const rawArgs = params.rawArgs ?? existing?.input.rawArgs
+    const bufferedStdout = existing?.bashBuffer?.getFullStdout()
+    const bufferedStderr = existing?.bashBuffer?.getFullStderr()
+    const stdout = params.stdout ?? (bufferedStdout && bufferedStdout.length > 0 ? bufferedStdout : undefined)
+    const stderr = params.stderr ?? (bufferedStderr && bufferedStderr.length > 0 ? bufferedStderr : undefined)
+    const stats = existing?.bashBuffer?.getStats()
+
+    let persistedDiff = params.persistedDiff
+    if (!persistedDiff && params.ok && rawArgs && (params.name === "edit" || params.name === "write")) {
+      const structured = buildStructuredInlineDiffFromToolArgs(params.name, rawArgs)
+      if (structured && structured.hunks.length > 0) {
+        persistedDiff = {
+          filePath: structured.filePath,
+          toolName: structured.toolName,
+          addedLines: structured.addedLines,
+          removedLines: structured.removedLines,
+          summary: structured.summary,
+          hunks: structured.hunks.map((h) => ({
+            oldStart: h.oldStart,
+            oldCount: h.oldCount,
+            newStart: h.newStart,
+            newCount: h.newCount,
+            header: h.header,
+            lines: h.lines.map((l) => ({
+              kind: l.kind,
+              content: l.content,
+              ...(l.oldLineNumber !== undefined ? { oldLineNumber: l.oldLineNumber } : {}),
+              ...(l.newLineNumber !== undefined ? { newLineNumber: l.newLineNumber } : {})
+            }))
+          })),
+          ...(structured.truncated ? { truncated: true } : {})
+        }
+      }
+    }
+
+    const updated: ToolRenderInput = {
+      ...(existing?.input ?? { id: params.id, name: params.name }),
+      summary: params.summary,
+      ...(rawArgs !== undefined ? { rawArgs } : {}),
+      state: params.ok ? "success" : "error",
+      outcome: params.ok ? "ok" : "error",
+      preview: params.preview,
+      durationMs: params.durationMs,
+      ...(params.fullOutput !== undefined ? { fullOutput: params.fullOutput } : {}),
+      ...(stdout !== undefined ? { stdout } : {}),
+      ...(stderr !== undefined ? { stderr } : {}),
+      ...(params.exitCode !== undefined ? { exitCode: params.exitCode } : {}),
+      ...(params.totalBytes !== undefined
+        ? { totalBytes: params.totalBytes }
+        : stats
+          ? { totalBytes: stats.totalBytes }
+          : {}),
+      ...(params.totalLines !== undefined
+        ? { totalLines: params.totalLines }
+        : stats
+          ? { totalLines: stats.totalLines }
+          : {}),
+      ...(persistedDiff !== undefined ? { persistedDiff } : {})
+    }
+
+    if (existing) {
+      existing.input = updated
+      if (existing.burstGroup) {
+        existing.burstGroup.completeCall(params.id, updated)
+        if (existing.wrapper && renderHooks) {
+          this.paintBurstWrapper(
+            renderHooks.renderer,
+            existing.wrapper,
+            existing.burstGroup,
+            renderHooks.getContext()
+          )
+        }
+      } else if (existing.wrapper && renderHooks) {
+        this.paintSingleWrapper(
+          renderHooks.renderer,
+          existing.wrapper,
+          updated,
+          renderHooks.getContext()
+        )
+      }
+    } else {
+      this.orderedInputs.push(updated)
+      let wrapper: BoxRenderable | undefined
+      if (renderHooks) {
+        wrapper = new BoxRenderable(renderHooks.renderer, {
+          width: "100%",
+          flexDirection: "column"
+        })
+        this.paintSingleWrapper(renderHooks.renderer, wrapper, updated, renderHooks.getContext())
+        renderHooks.turnContent.add(wrapper)
+      }
+      this.entries.set(params.id, { input: updated, wrapper })
+    }
+    return updated
+  }
+
+  rerenderAll(renderer: CliRenderer, ctx: ToolRenderContext): void {
+    const renderedWrappers = new Set<BoxRenderable>()
+    for (const { group, wrapper } of this.groups) {
+      this.paintBurstWrapper(renderer, wrapper, group, ctx)
+      renderedWrappers.add(wrapper)
+    }
+    for (const entry of this.entries.values()) {
+      if (entry.wrapper && !entry.burstGroup && !renderedWrappers.has(entry.wrapper)) {
+        this.paintSingleWrapper(renderer, entry.wrapper, entry.input, ctx)
+        renderedWrappers.add(entry.wrapper)
+      }
+    }
+  }
+
+  private paintSingleWrapper(
+    renderer: CliRenderer,
+    wrapper: BoxRenderable,
+    input: ToolRenderInput,
+    ctx: ToolRenderContext
+  ): void {
+    for (const child of [...wrapper.getChildren()]) {
+      wrapper.remove(child)
+    }
+    const plan = renderToolCall(input, ctx, this.registry)
+    const node = createToolCallRenderable(renderer, plan, ctx.theme)
+    if (node) {
+      wrapper.add(node)
+    }
+  }
+
+  private paintBurstWrapper(
+    renderer: CliRenderer,
+    wrapper: BoxRenderable,
+    group: CollapsedReadSearchGroup,
+    ctx: ToolRenderContext
+  ): void {
+    for (const child of [...wrapper.getChildren()]) {
+      wrapper.remove(child)
+    }
+    wrapper.add(createCollapsedReadSearchGroupRenderable(renderer, group, ctx))
+  }
+
+  dispose(): void {
+    for (const { group } of this.groups) {
+      group.dispose()
+    }
+    this.groups.length = 0
+    this.activeBurstGroup = undefined
+    this.activeBurstWrapper = undefined
+  }
+}
+
+/**
+ * Unified modal stack coordinator wrapping `createModalStackController()` for
+ * `TrustDialog`, `RewindModal`, `PlanApprovalModal`, and `QuestionModal`.
+ */
+export interface ChatAppModalCoordinator {
+  readonly stack: ModalStackController
+  readonly isOpen: () => boolean
+  readonly hasBlocking: () => boolean
+  readonly pushDescriptor: <TState, TResult>(
+    descriptor: ModalOverlayDescriptor<TState, TResult>
+  ) => void
+  readonly dispatchKey: (key: ModalKeyInput) => ModalKeyResult
+  readonly notifyResize: (cols: number, rows: number) => void
+  readonly renderTop: (
+    renderer: CliRenderer,
+    container: BoxRenderable,
+    theme: PsionicThemeTokens
+  ) => boolean
+  readonly clear: () => void
+}
+
+export function createChatAppModalCoordinator(options?: {
+  readonly onChange?: (() => void) | undefined
+}): ChatAppModalCoordinator {
+  const stack = createModalStackController()
+
+  return {
+    stack,
+    isOpen: () => stack.isOpen(),
+    hasBlocking: () => stack.hasBlocking(),
+    pushDescriptor<TState, TResult>(descriptor: ModalOverlayDescriptor<TState, TResult>): void {
+      stack.push(descriptor)
+      options?.onChange?.()
+    },
+    dispatchKey(key: ModalKeyInput): ModalKeyResult {
+      const outcome = stack.dispatchKey(key)
+      if (outcome.handled) {
+        options?.onChange?.()
+      }
+      return outcome
+    },
+    notifyResize(cols: number, rows: number): void {
+      stack.notifyResize(cols, rows)
+      if (stack.isOpen()) {
+        options?.onChange?.()
+      }
+    },
+    renderTop(
+      renderer: CliRenderer,
+      container: BoxRenderable,
+      theme: PsionicThemeTokens
+    ): boolean {
+      const top = stack.top()
+      if (!top) {
+        for (const child of [...container.getChildren()]) {
+          container.remove(child)
+        }
+        return false
+      }
+      const state = top.descriptor.getState()
+      if (top.descriptor.kind === "trust-dialog") {
+        renderTrustDialog(renderer, container, theme, state as TrustDialogState)
+        return true
+      }
+      if (top.descriptor.kind === "rewind-modal") {
+        renderRewindModal(renderer, container, theme, state as RewindModalState)
+        return true
+      }
+      if (top.descriptor.kind === "plan-approval-modal") {
+        renderPlanApprovalModal(renderer, container, theme, state as PlanApprovalModalState)
+        return true
+      }
+      if (top.descriptor.kind === "question-modal") {
+        renderQuestionModal(renderer, container, theme, state as QuestionModalState)
+        return true
+      }
+      return false
+    },
+    clear(): void {
+      stack.clear()
+      options?.onChange?.()
+    }
+  }
+}
 
 async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
   if (renderer.isDestroyed) {
@@ -322,24 +1542,54 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const initialSavedPrefs = readStoredPreferences()
   let activeThemePreference: ThemePreferenceName =
     options.themeName ?? initialSavedPrefs?.theme ?? "dark"
+  const terminalColorDepth = detectTerminalColorDepth(process.env)
   const resolvedTheme = resolveThemePreset(activeThemePreference)
-  let theme = options.theme ?? resolvedTheme.tokens
+  let theme =
+    options.theme ?? clampThemeToColorDepth(resolvedTheme.tokens, terminalColorDepth)
   let activeThemeName: ThemePresetName = resolvedTheme.name
   let activeMode: ExecutionMode = cloudCapabilities.cloudEnabled
     ? (options.mode ?? initialSavedPrefs?.mode ?? "auto")
     : "local"
   let editorMode: EditorMode = initialSavedPrefs?.editorMode ?? "normal"
-  let screenModePref: ScreenModePreference = initialSavedPrefs?.screenMode ?? "alternate-screen"
+  const canonicalInitialTuiScreenMode =
+    options.tuiScreenMode ?? resolvePreferenceTuiScreenMode(initialSavedPrefs) ?? "fullscreen"
+  let screenModePref: ScreenModePreference = tuiScreenModeToLegacyScreenMode(
+    canonicalInitialTuiScreenMode
+  )
   let vimState: VimState = createVimState({ mode: "insert" })
   const pasteRegistry = new PasteRegistry()
   const imageRegistry = new ImageAttachmentRegistry()
   const promptStash = new PromptStash()
-  const undoStack = new ComposerUndoStack()
+  const killRing = new ComposerKillRing()
+  const undoStack = new ComposerUndoStack({ debounceMs: DEFAULT_UNDO_DEBOUNCE_MS })
   const reverseSearch = new ReverseHistorySearch()
   const transcriptSearch = new TranscriptSearchController()
   const keymapDispatcher = new KeymapDispatcher()
+  const doubleEscDetector = new DoubleEscDetector()
+  const toastQueue = new ToastQueueController()
+  const stalledRetryTracker = new StalledRetryTracker()
+  const blinkController = new BlinkingIndicatorController({
+    prefersReducedMotion: options.prefersReducedMotion
+  })
+  let verboseTranscript = false
+  let activeComposerMode: ComposerMode = "prompt"
+  let cachedGitBranch: string | undefined
+  let currentStickyPrompt = ""
+  let unseenTranscriptCount = 0
+  let isFollowingTranscriptBottom = true
+  let activeTurnLiveTools: ChatAppToolStreamManager | undefined
+  let activeTurnReceivedFirstToken = false
+  let activeTurnStreamTokens = 0
+  let lastSubmittedPromptSnapshot:
+    | {
+        readonly expanded: string
+        readonly raw: string
+        readonly pastes: ReadonlyArray<StoredPasteEntry>
+        readonly images: ReadonlyArray<ComposerImageAttachment>
+      }
+    | undefined
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
-  const trustGate = await resolveWorkspaceTrustGate(process.cwd(), {
+  let trustGate = await resolveWorkspaceTrustGate(process.cwd(), {
     trustWorkspaceFlag: options.trustWorkspace,
     headless: false,
     promptForTrust: options.promptForWorkspaceTrust
@@ -398,14 +1648,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     saveStoredPreferences({ subagentEffort: persisted })
   }
   if (options.tuiScreenMode !== undefined) {
-    saveStoredPreferences({ tuiScreenMode: options.tuiScreenMode })
+    saveStoredPreferences({
+      tuiScreenMode: options.tuiScreenMode,
+      screenMode: tuiScreenModeToLegacyScreenMode(options.tuiScreenMode)
+    })
   }
   let resolvedScreenMode: ResolvedTuiScreenMode = resolveTuiScreenMode({
     cliMode: options.tuiScreenMode,
-    preferenceMode: initialSavedPrefs?.tuiScreenMode,
+    preferenceMode: resolvePreferenceTuiScreenMode(initialSavedPrefs),
     env: process.env,
     columns: process.stdout.isTTY ? process.stdout.columns : undefined
   })
+  const keyboardProtocol = resolveKeyboardProtocolConfig(process.env)
 
   const stderrInterceptor = new StderrInterceptor()
   stderrInterceptor.install()
@@ -414,11 +1668,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer = await createCliRenderer({
       screenMode: resolvedScreenMode.screenMode,
       ...(resolvedScreenMode.screenMode === "split-footer"
-        ? { footerHeight: DEFAULT_SPLIT_FOOTER_HEIGHT }
+        ? {
+            footerHeight: DEFAULT_SPLIT_FOOTER_HEIGHT,
+            externalOutputMode: "capture-stdout" as const
+          }
         : {}),
       backgroundColor: theme.surface.ground,
       exitOnCtrlC: false,
-      useKittyKeyboard: { disambiguate: true, alternateKeys: true },
+      useKittyKeyboard: keyboardProtocol.useKittyKeyboard
+        ? { disambiguate: true, alternateKeys: true }
+        : null,
       useMouse: shouldEnableMouseCapture()
     })
   } catch (err) {
@@ -426,15 +1685,60 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     throw err
   }
 
+  if (keyboardProtocol.useModifyOtherKeys && process.stdout.isTTY) {
+    try {
+      process.stdout.write(MODIFY_OTHER_KEYS_ENABLE)
+    } catch {
+      // ignore non-writable stdout
+    }
+  }
+
+  const terminalTitle = new TerminalTitleController({
+    baseTitle: PSIONIC_CODE_NAME,
+    setTitle: (title) => {
+      try {
+        renderer.setTerminalTitle(title)
+      } catch {
+        // ignore renderer title errors
+      }
+    }
+  })
+  const desktopNotifier = new DesktopNotifier({ onlyWhenBlurred: true })
+  const tabProgress = new TabProgressController()
+  terminalTitle.setState("idle")
+
+  const emitToScrollbackIfSplitFooter = (createSnapshot: () => BoxRenderable): void => {
+    if (
+      resolvedScreenMode.screenMode !== "split-footer" ||
+      renderer.screenMode !== "split-footer" ||
+      renderer.externalOutputMode !== "capture-stdout"
+    ) {
+      return
+    }
+    try {
+      renderer.writeToScrollback(() => ({
+        root: createSnapshot(),
+        startOnNewLine: true,
+        trailingNewline: true
+      }))
+    } catch {
+      // Ignore if terminal is transitioning or split-footer capture is inactive
+    }
+  }
+
   let terminalFocused = true
   let activeFlushScheduler: AdaptiveFlushScheduler | undefined
   renderer.on("focus", () => {
     terminalFocused = true
     activeFlushScheduler?.setTerminalFocused(true)
+    terminalTitle.setFocused(true)
+    desktopNotifier.setFocused(true)
   })
   renderer.on("blur", () => {
     terminalFocused = false
     activeFlushScheduler?.setTerminalFocused(false)
+    terminalTitle.setFocused(false)
+    desktopNotifier.setFocused(false)
   })
 
   let syntaxStyle: SyntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
@@ -476,7 +1780,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let unsubscribeSubagents: (() => void) | undefined
   let appliedInitialResume = false
   let appliedInitialGoal = false
-  const promptHistory = new PromptHistoryController()
+  const promptHistory = new PromptHistoryController({ project: process.cwd() })
+
+  const refreshGitBranchAsync = (): void => {
+    try {
+      execFile(
+        "git",
+        ["rev-parse", "--abbrev-ref", "HEAD"],
+        { cwd: process.cwd(), timeout: 1_500 },
+        (err, stdout) => {
+          if (closing) return
+          const next = !err ? stdout.trim() : ""
+          const resolved = next.length > 0 && next !== "HEAD" ? next : undefined
+          if (resolved !== cachedGitBranch) {
+            cachedGitBranch = resolved
+            updateChrome()
+          }
+        }
+      )
+    } catch {
+      // Ignore missing git binary
+    }
+  }
+  refreshGitBranchAsync()
 
   const DEFAULT_PLACEHOLDER = 'Try "explain this codebase" or /help'
 
@@ -544,7 +1870,161 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     paddingRight: 1
   })
 
-  viewportBox.add(scrollBox)
+  const modalOverlayBox = new BoxRenderable(renderer, {
+    id: "psionic-modal-overlay",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+
+  const stickyPromptBar = new BoxRenderable(renderer, {
+    id: "psionic-sticky-prompt",
+    width: "100%",
+    height: 0,
+    visible: false,
+    paddingLeft: 1,
+    paddingRight: 1,
+    backgroundColor: theme.surface.userMessage,
+    flexDirection: "row",
+    alignItems: "center"
+  })
+  const stickyPromptText = new TextRenderable(renderer, {
+    id: "psionic-sticky-prompt-text",
+    content: "",
+    fg: theme.text.secondary,
+    width: "100%",
+    height: 1,
+    truncate: true,
+    selectable: false
+  })
+  stickyPromptBar.add(stickyPromptText)
+
+  const jumpToBottomBar = new BoxRenderable(renderer, {
+    id: "psionic-jump-bottom",
+    width: "100%",
+    height: 0,
+    visible: false,
+    paddingLeft: 1,
+    paddingRight: 1,
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    alignItems: "center"
+  })
+  const jumpToBottomText = new TextRenderable(renderer, {
+    id: "psionic-jump-bottom-text",
+    content: "",
+    fg: theme.text.accent,
+    height: 1,
+    selectable: false
+  })
+  jumpToBottomBar.add(jumpToBottomText)
+
+  const toastSlotBox = new BoxRenderable(renderer, {
+    id: "psionic-toast-slot",
+    width: "100%",
+    height: 0,
+    visible: false,
+    flexDirection: "column"
+  })
+
+  const transcriptViewportBox = new BoxRenderable(renderer, {
+    id: "psionic-transcript-viewport",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column"
+  })
+  transcriptViewportBox.add(stickyPromptBar)
+  transcriptViewportBox.add(scrollBox)
+  transcriptViewportBox.add(jumpToBottomBar)
+
+  viewportBox.add(transcriptViewportBox)
+
+  const pushToast = (toast: ToastInput): string => toastQueue.push(toast).id
+
+  const renderToastSlot = (snapshot: ToastQueueSnapshot): void => {
+    if (closing) return
+    for (const child of [...toastSlotBox.getChildren()]) {
+      toastSlotBox.remove(child)
+    }
+    if (!snapshot.active) {
+      toastSlotBox.visible = false
+      toastSlotBox.height = 0
+    } else {
+      toastSlotBox.visible = true
+      toastSlotBox.height = 1
+      toastSlotBox.add(
+        createToastRenderable(renderer, theme, snapshot.active, snapshot.queued.length)
+      )
+    }
+    renderer.requestRender()
+  }
+  const unsubscribeToasts = toastQueue.subscribe(renderToastSlot)
+
+  const syncScrollOverlays = (): void => {
+    if (closing) return
+    const cols = typeof renderer.width === "number" && renderer.width > 20 ? renderer.width : 100
+    const showSticky = !isFollowingTranscriptBottom && currentStickyPrompt.length > 0
+    if (showSticky) {
+      stickyPromptText.content = formatStickyPromptText(currentStickyPrompt, cols)
+      stickyPromptText.fg = theme.text.secondary
+      stickyPromptBar.backgroundColor = theme.surface.userMessage
+      stickyPromptBar.visible = true
+      stickyPromptBar.height = 1
+    } else {
+      stickyPromptBar.visible = false
+      stickyPromptBar.height = 0
+    }
+
+    const showJump = !isFollowingTranscriptBottom || !transcriptWindow.isFollowingTail()
+    if (showJump) {
+      jumpToBottomText.content = t`${bold(fg(theme.text.accent)(`[ ${formatJumpToBottomLabel(unseenTranscriptCount)} ]`))}`
+      jumpToBottomBar.visible = true
+      jumpToBottomBar.height = 1
+    } else {
+      unseenTranscriptCount = 0
+      jumpToBottomBar.visible = false
+      jumpToBottomBar.height = 0
+    }
+  }
+
+  const jumpTranscriptToBottom = (): void => {
+    transcriptWindow.jumpToBottom()
+    scrollBox.scrollTop = Math.max(0, scrollBox.scrollHeight)
+    isFollowingTranscriptBottom = true
+    unseenTranscriptCount = 0
+    syncScrollOverlays()
+    renderer.requestRender()
+  }
+
+  stickyPromptBar.onMouseDown = () => {
+    jumpTranscriptToBottom()
+  }
+  jumpToBottomBar.onMouseDown = () => {
+    jumpTranscriptToBottom()
+  }
+
+  scrollBox.onMouseUp = (mouseEvent) => {
+    if (renderer.hasSelection) {
+      const selected = renderer.getSelection()?.getSelectedText() ?? ""
+      if (selected.length > 0) return
+    }
+    const hitUrl = renderer.getLinkAt(mouseEvent.x, mouseEvent.y)
+    if (!hitUrl) return
+    const opened = openExternalLinkSafe(hitUrl)
+    if (opened.ok && opened.url) {
+      pushToast({
+        key: "osc8-link",
+        tier: "info",
+        message:
+          opened.action === "opened"
+            ? `Opened ${opened.url}`
+            : `Copied link ${opened.url}`,
+        durationMs: 3_000
+      })
+    }
+  }
 
   let transcriptItemSeq = 0
   const nextTranscriptItemId = (prefix: string): string => {
@@ -554,6 +2034,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const transcriptWindow = new VirtualizedTranscriptWindow<Renderable>({
     maxMountedItems: options.maxMountedTranscriptItems,
+    scrollViewport: {
+      getScrollTop: () => scrollBox.scrollTop,
+      setScrollTop: (nextTop) => {
+        scrollBox.scrollTop = Math.max(0, nextTop)
+      }
+    },
     container: {
       add: (node, index) => {
         scrollBox.add(node, index)
@@ -585,7 +2071,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             fg: theme.text.muted,
             width: "100%",
             height: 1,
-            truncate: true
+            truncate: true,
+            selectable: false
           })
         )
         return spacerBox
@@ -610,11 +2097,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       typeof scrollBox.viewport.height === "number" && scrollBox.viewport.height > 0
         ? scrollBox.viewport.height
         : Math.max(10, (renderer.height || 30) - 8)
+    const distanceFromBottom = Math.max(
+      0,
+      scrollBox.scrollHeight - (scrollBox.scrollTop + viewportHeight)
+    )
     const res = transcriptWindow.onScrollPosition({
       scrollTop: scrollBox.scrollTop,
       scrollHeight: scrollBox.scrollHeight,
       viewportHeight
     })
+    isFollowingTranscriptBottom = distanceFromBottom <= 2 && transcriptWindow.isFollowingTail()
+    if (isFollowingTranscriptBottom) {
+      unseenTranscriptCount = 0
+    }
+    syncScrollOverlays()
     if (res.loadedEarlier > 0 || res.loadedLater > 0) {
       renderer.requestRender()
     }
@@ -622,6 +2118,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   scrollBox.verticalScrollBar.onChange = () => {
     checkTranscriptScrollVirtualization()
   }
+
+  let lastAutoCopiedSelection = ""
+  renderer.on("selection", (selection) => {
+    if (closing || !selection || selection.isDragging) return
+    const text = selection.getSelectedText()
+    if (text.length === 0 || text === lastAutoCopiedSelection) return
+    lastAutoCopiedSelection = text
+    const res = copyToClipboardUnified(text)
+    if (res.ok) {
+      pushToast({
+        key: "clipboard-copy",
+        tier: "info",
+        dedupeMode: "replace",
+        message: `Copied ${text.length} ${text.length === 1 ? "char" : "chars"} (${res.method})`,
+        durationMs: 2_500
+      })
+    }
+  })
+
+  const modalCoordinator = createChatAppModalCoordinator({
+    onChange: () => {
+      if (closing) return
+      syncActiveViewport()
+      renderer.requestRender()
+    }
+  })
 
   const subagentViewController = new SubagentViewController<Renderable>({
     add: (node) => {
@@ -755,9 +2277,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     fg: theme.text.primary,
     width: 2,
     flexShrink: 0,
-    height: 1
+    height: 1,
+    selectable: false
   })
 
+  const initialSelectionColors = getThemeSelectionColors(theme)
   const input = new TextareaRenderable(renderer, {
     id: "psionic-input",
     flexGrow: 1,
@@ -771,13 +2295,30 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     focusedTextColor: theme.text.primary,
     backgroundColor: theme.surface.input,
     focusedBackgroundColor: theme.surface.input,
+    selectionBg: initialSelectionColors.selectionBg,
+    selectionFg: initialSelectionColors.selectionFg,
     keyBindings: [...COMPOSER_KEY_BINDINGS]
   })
+
+  const applyVimCursorStyle = (): void => {
+    try {
+      const style = editorMode === "vim" ? getVimCursorStyle(vimState.mode) : "line"
+      renderer.setCursorStyle({ style, blinking: true })
+    } catch {
+      // ignore if renderer doesn't support DECSCUSR
+    }
+  }
+  applyVimCursorStyle()
 
   inputBox.add(promptGlyph)
   inputBox.add(input)
   inputBox.onMouseDown = () => {
-    if (resumePickerState || activePickerState || transcriptSearch.isActive()) {
+    if (
+      modalCoordinator.isOpen() ||
+      resumePickerState ||
+      activePickerState ||
+      transcriptSearch.isActive()
+    ) {
       input.blur()
       return
     }
@@ -853,6 +2394,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     flexShrink: 0,
     flexDirection: "column"
   })
+  bottomDock.add(toastSlotBox)
   bottomDock.add(spinnerRow)
   bottomDock.add(approvalPanelBox)
   bottomDock.add(queueBarBox)
@@ -925,17 +2467,49 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
+  const collectAgentAutocompleteOptions = (): ReadonlyArray<AgentAutocompleteOption> => {
+    const profiles = session?.getCustomAgentProfiles() ?? []
+    return profiles.map((p) => ({
+      name: p.name,
+      description: p.description
+    }))
+  }
+
+  const collectMcpResourceAutocompleteOptions = (): ReadonlyArray<McpResourceAutocompleteOption> => {
+    const out: Array<McpResourceAutocompleteOption> = []
+    for (const server of mcpManager.listServers()) {
+      if (server.status !== "connected" || !server.resources) continue
+      for (const res of server.resources) {
+        out.push({
+          server: server.spec.name,
+          uri: res.uri,
+          name: res.name,
+          description: res.description
+        })
+      }
+    }
+    return out
+  }
+
   const refreshAutocomplete = (): void => {
-    if (panelSelectedIndex !== undefined || approvalQueue?.hasPending()) {
+    if (
+      modalCoordinator.isOpen() ||
+      panelSelectedIndex !== undefined ||
+      approvalQueue?.hasPending()
+    ) {
       closeAutocomplete()
       return
     }
     const text = input.plainText
     const commands = session ? session.getSlashCommandDescriptors() : BUILTIN_SLASH_COMMANDS
     const currentEndpoint = session?.getEndpoint()
+    const prevItems = autocompleteItems
+    const prevIndex = autocompleteIndex
+    const hasAt = text.includes("@")
     const next = computeAutocompleteItems(text, {
+      cursorOffset: input.cursorOffset,
       commands,
-      workspaceFiles: text.includes("@")
+      workspaceFiles: hasAt
         ? workspaceFileIndex.querySync(undefined, {
             onUpdated: () => {
               if (!closing && input.plainText.includes("@")) {
@@ -944,6 +2518,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             }
           })
         : undefined,
+      includeDirectories: true,
+      agents: hasAt ? collectAgentAutocompleteOptions() : undefined,
+      mcpResources: hasAt ? collectMcpResourceAutocompleteOptions() : undefined,
       tbenchTasks: tbenchAutocompleteTasks,
       models: session?.getCatalog(),
       activeModel: currentEndpoint
@@ -951,45 +2528,129 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         : undefined
     })
     autocompleteItems = next
-    autocompleteIndex = next.length > 0 ? Math.min(autocompleteIndex, next.length - 1) : 0
+    autocompleteIndex = preserveAutocompleteSelection(prevItems, prevIndex, next)
+    const argHint = computeProgressiveArgHint(text, commands)
     renderAutocompletePopup(renderer, autocompleteBox, theme, autocompleteItems, autocompleteIndex)
+    if (argHint && autocompleteItems.length === 0) {
+      autocompleteBox.add(
+        new TextRenderable(renderer, {
+          content: t`${fg(theme.text.accent)(argHint.formattedHint)} ${fg(theme.text.muted)(`— ${argHint.description}`)}`,
+          width: "100%",
+          height: 1,
+          truncate: true,
+          selectable: false
+        })
+      )
+    }
     renderer.requestRender()
   }
 
-  const applyThemeTokensLive = (nextName: ThemePreferenceName): void => {
+  const buildToolRenderContext = (): ToolRenderContext => ({
+    theme,
+    verbose: verboseTranscript,
+    blinkOn: blinkController.isBlinkOn(),
+    prefersReducedMotion: options.prefersReducedMotion,
+    maxWidth: Math.max(40, (renderer.width || 100) - 4),
+    cwd: process.cwd(),
+    enableLinks: true
+  })
+
+  const unsubscribeBlink = blinkController.subscribe(() => {
+    if (closing || !activeTurnLiveTools) return
+    activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
+    renderer.requestRender()
+  })
+
+  const applyThemeTokensLive = (
+    nextName: ThemePreferenceName,
+    resolveOpts?: { readonly osColorScheme?: "dark" | "light" | undefined }
+  ): void => {
     activeThemePreference = nextName
-    const nextResolved = resolveThemePreset(nextName)
+    const nextResolved = resolveThemePreset(nextName, resolveOpts)
     activeThemeName = nextResolved.name
-    theme = nextResolved.tokens
+    theme = clampThemeToColorDepth(nextResolved.tokens, terminalColorDepth)
     syntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
     thinkingSyntaxStyle = createPsionicThinkingSyntaxStyle(renderer.nativeScene, theme)
+    const selColors = getThemeSelectionColors(theme)
     shell.backgroundColor = theme.surface.ground
     inputBox.backgroundColor = theme.surface.input
-    inputBox.borderColor = turnGuard.isActive() ? theme.border.subtle : theme.border.prompt
-    promptGlyph.fg = turnGuard.isActive() ? theme.text.subtle : theme.text.primary
     input.textColor = theme.text.primary
     input.focusedTextColor = theme.text.primary
     input.placeholderColor = theme.text.muted
     input.backgroundColor = theme.surface.input
     input.focusedBackgroundColor = theme.surface.input
+    input.selectionBg = selColors.selectionBg
+    input.selectionFg = selColors.selectionFg
     footerLeftText.fg = theme.text.muted
     footerRightText.fg = theme.text.muted
+    syncComposerVisualState()
+    syncScrollOverlays()
+    transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
+    if (activeTurnLiveTools) {
+      activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
+    }
+    if (modalCoordinator.isOpen()) {
+      modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+    }
+    renderToastSlot(toastQueue.getSnapshot())
     refreshAgentPanel()
     refreshPromptQueueBar()
     refreshApprovalPanel()
     refreshAutocomplete()
+    updateChrome()
     renderer.requestRender()
   }
+
+  renderer.on("theme_mode", (mode) => {
+    if (closing || activeThemePreference !== "auto") return
+    const nextScheme = mode === "light" ? "light" : "dark"
+    applyThemeTokensLive("auto", { osColorScheme: nextScheme })
+  })
+
+  renderer.on("resize", (width, height) => {
+    if (closing) return
+    modalCoordinator.notifyResize(width, height)
+    if (modalCoordinator.isOpen()) {
+      modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+    } else if (resumePickerState) {
+      refreshResumePicker()
+    } else if (activePickerState || transcriptSearch.isActive()) {
+      refreshInteractiveOverlay()
+    }
+    syncScrollOverlays()
+    refreshAgentPanel()
+    refreshPromptQueueBar()
+    updateChrome()
+    renderer.requestRender()
+  })
 
   // --- Chrome & Spinner Helpers ---
   const renderSpinnerFrame = (): void => {
     if (closing || approvalQueue.hasPending() || spinnerStartedAt === undefined) return
-    const elapsed = formatElapsedSeconds(Date.now() - spinnerStartedAt)
-    const hint = spinnerShowInterrupt ? ` (${elapsed} · esc to interrupt)` : ` (${elapsed})`
-    const segments = renderPsionicInlineSegments(spinnerFrameIndex, spinnerVerb, hint, {
+    const now = Date.now()
+    const elapsed = formatDurationHuman(now - spinnerStartedAt)
+    const stallState = stalledRetryTracker.evaluate(now)
+    const displayVerb = stallState.retryCountdownLabel ?? spinnerVerb
+    const tokenPart =
+      activeTurnStreamTokens > 0 ? ` · ↓ ${formatCompactTokenCount(activeTurnStreamTokens)} tok` : ""
+    const stallPart = stallState.stalledLabel ? ` · ${stallState.stalledLabel}` : ""
+    const interruptPart = spinnerShowInterrupt ? " · esc to interrupt" : ""
+    const hint = ` (${elapsed}${tokenPart}${stallPart}${interruptPart})`
+    const accentColor =
+      stallState.stalledSeverity === "error"
+        ? theme.feedback.error
+        : stallState.stalledSeverity === "warning"
+          ? theme.feedback.warning
+          : theme.text.accent
+    const segments = renderPsionicInlineSegments(spinnerFrameIndex, displayVerb, hint, {
       monochrome: activeThemeName === "none",
-      accentColor: theme.text.accent,
-      mutedColor: theme.text.muted
+      accentColor,
+      mutedColor:
+        stallState.stalledSeverity === "error"
+          ? theme.feedback.error
+          : stallState.stalledSeverity === "warning"
+            ? theme.feedback.warning
+            : theme.text.muted
     })
     activityText.content = new StyledText(
       segments.map((seg) => (seg.bold ? bold(fg(seg.color)(seg.text)) : fg(seg.color)(seg.text)))
@@ -1122,6 +2783,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         cursor: input.cursorOffset,
         mode: editorMode === "vim" ? "normal" : "insert"
       })
+      applyVimCursorStyle()
       saveStoredPreferences({ editorMode })
       reportSettingChange(`Editor mode: ${editorMode}`)
     } else if (key === "theme") {
@@ -1131,8 +2793,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       reportSettingChange(`Theme: ${nextTheme}`)
     } else if (key === "screenMode") {
       screenModePref = nextValue === "inline" ? "inline" : "alternate-screen"
-      saveStoredPreferences({ screenMode: screenModePref })
-      reportSettingChange(`Screen mode: ${screenModePref} (applies on next launch)`)
+      const canonicalTuiMode = legacyScreenModeToTuiScreenMode(screenModePref)
+      saveStoredPreferences({
+        tuiScreenMode: canonicalTuiMode,
+        screenMode: screenModePref
+      })
+      const nextOpenTuiMode = preferenceToOpenTuiScreenMode(canonicalTuiMode)
+      resolvedScreenMode = {
+        preference: canonicalTuiMode,
+        screenMode: nextOpenTuiMode,
+        source: "preference"
+      }
+      let switchedLive = false
+      try {
+        if (nextOpenTuiMode === "split-footer") {
+          renderer.footerHeight = DEFAULT_SPLIT_FOOTER_HEIGHT
+        }
+        renderer.screenMode = nextOpenTuiMode
+        switchedLive = true
+      } catch {
+        switchedLive = false
+      }
+      reportSettingChange(
+        switchedLive
+          ? `Screen mode: ${canonicalTuiMode} (${nextOpenTuiMode})`
+          : `Screen mode: ${canonicalTuiMode} (applies on next launch)`
+      )
     } else if (key === "executionMode") {
       const nextMode = nextValue as ExecutionMode
       activeMode = nextMode
@@ -1382,15 +3068,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const syncActiveViewport = (): void => {
+    const hasModal = modalCoordinator.isOpen()
     const hasOverlay = activePickerState !== undefined || transcriptSearch.isActive()
-    const targetBox =
-      resumePickerState !== undefined
+    const targetBox = hasModal
+      ? modalOverlayBox
+      : resumePickerState !== undefined
         ? resumePickerBox
         : hasOverlay
           ? overlayPickerBox
           : viewingSubagentId !== undefined
             ? subagentScrollBox
-            : scrollBox
+            : transcriptViewportBox
     const children = viewportBox.getChildren()
     if (children.length !== 1 || children[0] !== targetBox) {
       for (const child of [...children]) {
@@ -1398,7 +3086,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       viewportBox.add(targetBox)
     }
-    if (resumePickerState !== undefined) {
+    if (hasModal) {
+      modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+      const top = modalCoordinator.stack.top()
+      input.placeholder = `${top?.descriptor.title ?? "Dialog"} open — follow modal hints`
+      input.blur()
+    } else if (resumePickerState !== undefined) {
       refreshResumePicker()
       input.placeholder = "Resume Session open — ↑/↓ navigate · Enter resume · Esc cancel"
     } else if (hasOverlay) {
@@ -1425,7 +3118,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return
       }
     } else {
-      input.placeholder = DEFAULT_PLACEHOLDER
+      const chromeStyle = getComposerChromeStyle(activeComposerMode, theme, {
+        focused: !turnGuard.isActive()
+      })
+      input.placeholder =
+        activeComposerMode === "bash" ? chromeStyle.placeholder : DEFAULT_PLACEHOLDER
     }
   }
 
@@ -1524,8 +3221,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const syncComposerVisualState = (): void => {
     const busy = turnGuard.isActive()
-    promptGlyph.fg = busy ? theme.text.subtle : theme.text.primary
-    inputBox.borderColor = busy ? theme.border.subtle : theme.border.prompt
+    activeComposerMode = detectComposerMode(input.plainText)
+    const chromeStyle = getComposerChromeStyle(activeComposerMode, theme, { focused: !busy })
+    if (activeComposerMode === "bash") {
+      promptGlyph.content = chromeStyle.promptGlyph
+      promptGlyph.fg = chromeStyle.glyphColor
+      inputBox.borderColor = chromeStyle.borderColor
+      if (!modalCoordinator.isOpen() && !resumePickerState && !activePickerState && !transcriptSearch.isActive()) {
+        input.placeholder = chromeStyle.placeholder
+      }
+    } else {
+      promptGlyph.content = PSIONIC_GLYPHS.pointer
+      promptGlyph.fg = busy ? theme.text.subtle : theme.text.primary
+      inputBox.borderColor = busy ? theme.border.subtle : theme.border.prompt
+      if (
+        !modalCoordinator.isOpen() &&
+        !resumePickerState &&
+        !activePickerState &&
+        !transcriptSearch.isActive() &&
+        viewingSubagentId === undefined
+      ) {
+        input.placeholder = DEFAULT_PLACEHOLDER
+      }
+    }
     footerRightText.content = getFooterRightText()
     renderer.requestRender()
   }
@@ -1560,20 +3278,52 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         : undefined
     const vimBadge = editorMode === "vim" ? formatVimModeBadge(vimState.mode) : undefined
 
-    footerLeftText.content = formatFooterLeft({
+    const mcpServers = mcpManager.listServers()
+    const mcpConnectedCount = mcpServers.filter((s) => s.status === "connected").length
+    const mcpFailedCount = mcpServers.filter((s) => s.status === "error").length
+    const backgroundBashCount =
+      session?.getTaskRuntime().listTasks({ status: "running", kind: "local_bash" }).length ?? 0
+    const worktreeRoot = session?.getWorktreeRoot()
+    const worktreeName =
+      worktreeRoot && path.resolve(worktreeRoot) !== path.resolve(process.cwd())
+        ? path.basename(worktreeRoot)
+        : undefined
+
+    const cols = typeof renderer.width === "number" && renderer.width > 16 ? renderer.width : 100
+    const rows = typeof renderer.height === "number" && renderer.height > 8 ? renderer.height : 30
+
+    const hud = buildHudFooterSnapshot({
       endpoint: active,
       mode: modeLabel,
       cloudSignedIn,
       permissionMode: session?.getPermissionMode(),
-      todoSummary,
+      bashMode: activeComposerMode === "bash",
+      coordinatorMode: session?.isCoordinatorMode(),
+      untrustedWorkspace: !trustGate.trusted,
+      gitBranch: cachedGitBranch,
+      worktreeName,
+      backgroundBashCount,
+      mcpConnectedCount,
+      mcpFailedCount,
+      estimatedContextTokens: session?.getEstimatedContextTokens(),
+      reasoningEffort: session?.getReasoningEffort() ?? activeEffort,
       persistentMode: session?.isPersistentMode(),
       goalBadge: formatGoalFooterBadge(session?.getGoalStore().getGoal()),
       rsiBadge: formatRsiFooterBadge(session?.getRsiStore().getLoop()),
       tbenchBadge: tbenchController.getFooterBadge(),
+      todoSummary,
       vimBadge,
-      usageBadge
+      usageBadge,
+      rightText: getFooterRightText(),
+      columns: cols,
+      rows,
+      theme
     })
-    footerRightText.content = getFooterRightText()
+
+    footerBar.flexDirection = hud.responsive.flexDirection
+    footerBar.height = hud.responsive.height
+    footerLeftText.content = hud.leftStyled
+    footerRightText.content = hud.rightText
 
     if (welcomeSubtitleText) {
       welcomeSubtitleText.content = active
@@ -1611,6 +3361,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       estimatedLines: Math.max(1, text.split("\n").length),
       createNode: () => createNoticeNode(text, color)
     })
+    emitToScrollbackIfSplitFooter(() => createNoticeNode(text, color))
+    if (!isFollowingTranscriptBottom) {
+      unseenTranscriptCount += 1
+      syncScrollOverlays()
+    }
     renderer.requestRender()
   }
 
@@ -1628,7 +3383,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         fg: theme.text.primary,
         width: 2,
         flexShrink: 0,
-        height: 1
+        height: 1,
+        selectable: false
       })
     )
     const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
@@ -1649,6 +3405,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       estimatedLines: Math.max(2, markdown.split("\n").length),
       createNode: () => createMarkdownBlockNode(markdown)
     })
+    emitToScrollbackIfSplitFooter(() => createMarkdownBlockNode(markdown))
+    if (!isFollowingTranscriptBottom) {
+      unseenTranscriptCount += 1
+      syncScrollOverlays()
+    }
     renderer.requestRender()
   }
 
@@ -1810,7 +3571,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       fg: theme.text.subtle,
       width: 2,
       flexShrink: 0,
-      height: 1
+      height: 1,
+      selectable: false
     })
     const body = new TextRenderable(renderer, {
       content: displayText,
@@ -1825,6 +3587,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const appendUserMessage = (text: string): void => {
     const displayText = formatUserMessageForDisplay(text)
+    currentStickyPrompt = displayText
     if (!transcriptWindow.isFollowingTail()) {
       transcriptWindow.jumpToBottom()
     }
@@ -1834,33 +3597,282 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       estimatedLines: Math.max(2, displayText.split("\n").length + 1),
       createNode: () => createUserMessageNode(displayText)
     })
+    emitToScrollbackIfSplitFooter(() => createUserMessageNode(displayText))
+    isFollowingTranscriptBottom = true
+    unseenTranscriptCount = 0
+    syncScrollOverlays()
     renderer.requestRender()
   }
 
+  const runSuspendedExternalEditor = async (
+    initialText: string,
+    opts?: { readonly expandPasteRegistry?: boolean | undefined }
+  ): Promise<ReturnType<typeof openInExternalEditor>> => {
+    stderrInterceptor.dispose()
+    try {
+      await renderer.suspend()
+    } catch {
+      // ignore if renderer already suspended
+    }
+    try {
+      return openInExternalEditor(initialText, {
+        pasteRegistry: opts?.expandPasteRegistry ? pasteRegistry : undefined
+      })
+    } finally {
+      drainTtyInputSync()
+      try {
+        await renderer.resume()
+      } catch {
+        // ignore resume failures
+      }
+      stderrInterceptor.install()
+      applyVimCursorStyle()
+      renderer.requestRender()
+    }
+  }
+
+  const openTrustDialogModal = (): Promise<TrustDialogResult | undefined> =>
+    new Promise<TrustDialogResult | undefined>((resolve) => {
+      let settled = false
+      const { descriptor } = createTrustDialogDescriptor({
+        cwd: process.cwd(),
+        canonicalPath: trustGate.canonicalPath,
+        artifacts: trustGate.artifacts,
+        allowSafeMode: true,
+        onResolve: (result) => {
+          if (settled) return
+          settled = true
+          resolve(result)
+        }
+      })
+      modalCoordinator.pushDescriptor(descriptor)
+    })
+
+  const openRewindModal = (): void => {
+    if (!session) {
+      pushToast({
+        key: "rewind-unavailable",
+        tier: "warning",
+        message: "No active session to rewind yet."
+      })
+      return
+    }
+    const store = session.getTurnSnapshots()
+    if (store.listTurns().length === 0) {
+      pushToast({
+        key: "rewind-empty",
+        tier: "info",
+        message: "No recorded turns yet — send a prompt first."
+      })
+      return
+    }
+    closeAutocomplete()
+    const { descriptor } = createRewindModalDescriptor({
+      store,
+      cwd: session.getCwd(),
+      onResolve: (result: RewindModalResult) => {
+        if (!session || result.action === "cancel") {
+          input.focus()
+          renderer.requestRender()
+          return
+        }
+        if (result.action === "summarize") {
+          input.focus()
+          const focusArg = result.summarizeNote ? ` ${result.summarizeNote}` : ""
+          void runPrompt(`/compact${focusArg}`)
+          return
+        }
+        const rewound = session.rewind({
+          selector: result.selector,
+          mode: result.action
+        })
+        if (rewound.rewoundTurns > 0) {
+          const restoredCount = rewound.restoredFiles.length + rewound.removedFiles.length
+          const summary = `Rewound ${rewound.rewoundTurns} turn${rewound.rewoundTurns === 1 ? "" : "s"} (${result.action})${restoredCount > 0 ? ` · ${restoredCount} file${restoredCount === 1 ? "" : "s"} updated` : ""}.`
+          appendNotice(summary, theme.feedback.success)
+          pushToast({ key: "rewind-ok", tier: "success", message: summary })
+        } else {
+          pushToast({
+            key: "rewind-noop",
+            tier: "warning",
+            message: "Nothing to rewind for the selected turn."
+          })
+        }
+        updateChrome()
+        input.focus()
+        renderer.requestRender()
+      }
+    })
+    modalCoordinator.pushDescriptor(descriptor)
+  }
+
+  const openPlanApprovalModal = (
+    request: PlanApprovalRequest
+  ): Promise<PlanApprovalDecision> =>
+    new Promise<PlanApprovalDecision>((resolve) => {
+      let settled = false
+      const { descriptor } = createPlanApprovalModalDescriptor({
+        request,
+        viewportLines: Math.max(6, (renderer.height || 30) - 14),
+        onOpenInEditor: async (_planPath, currentContent) => {
+          const edited = await runSuspendedExternalEditor(currentContent)
+          if (edited.ok) {
+            try {
+              fs.writeFileSync(request.planPath, edited.text, "utf8")
+            } catch {
+              // ignore disk write errors; modal still reloads in-memory content
+            }
+            return edited.text
+          }
+          return undefined
+        },
+        onChange: () => {
+          if (!closing && modalCoordinator.isOpen()) {
+            modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+            renderer.requestRender()
+          }
+        },
+        onResolve: (decision) => {
+          if (settled) return
+          settled = true
+          if (decision.approved) {
+            if (decision.clearContext && session) {
+              session.clear()
+              disposeThinkingBlocks()
+              transcriptWindow.clear()
+              appendWelcomeHeader()
+            }
+            if (decision.nextPermissionMode && session) {
+              session.setPermissionMode(decision.nextPermissionMode)
+            }
+            pushToast({
+              key: "plan-approved",
+              tier: "success",
+              message: decision.clearContext
+                ? "Plan approved — context cleared & auto-accept edits enabled."
+                : "Plan approved."
+            })
+            updateChrome()
+          }
+          input.focus()
+          resolve(decision)
+        }
+      })
+      modalCoordinator.pushDescriptor(descriptor)
+    })
+
+  const openQuestionModal = (
+    request: AskUserQuestionRequest
+  ): Promise<AskUserQuestionResponse> =>
+    new Promise<AskUserQuestionResponse>((resolve) => {
+      let settled = false
+      const { descriptor } = createQuestionModalDescriptor({
+        request,
+        previewViewportLines: Math.max(6, (renderer.height || 30) - 12),
+        onOpenInEditor: async (currentText) => {
+          const edited = await runSuspendedExternalEditor(currentText)
+          return edited.ok ? edited.text : undefined
+        },
+        onChange: () => {
+          if (!closing && modalCoordinator.isOpen()) {
+            modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+            renderer.requestRender()
+          }
+        },
+        onResolve: (response) => {
+          if (settled) return
+          settled = true
+          input.focus()
+          resolve(response)
+        }
+      })
+      modalCoordinator.pushDescriptor(descriptor)
+    })
+
+  const bindWave2BSessionHandlers = (target: ChatSession): void => {
+    const seam = target as unknown as ChatSessionWave2BSeam
+    seam.setPlanApprovalHandler?.(openPlanApprovalModal)
+    seam.setAskUserQuestionHandler?.(openQuestionModal)
+  }
+
   approvalQueue = new ApprovalQueueController({
+    cwd: process.cwd(),
+    activeRules: () => session?.getPermissionRules() ?? [],
     onChange: () => {
       refreshApprovalPanel()
     },
     onAllowPatternRule: (rule, spec) => {
       session?.addSessionAllowRule(rule.toolName, rule.pattern)
-      appendNotice(`Added session allow rule: ${spec}`, theme.feedback.info)
+      pushToast({
+        key: "perm-rule",
+        tier: "info",
+        message: `Added session allow rule: ${spec}`
+      })
+    },
+    onPersistRule: (rule: PermissionRule, scope: PermissionUpdateScope, spec: string) => {
+      if (scope === "session") {
+        session?.addPermissionRule(rule)
+        pushToast({
+          key: "perm-rule",
+          tier: "info",
+          message: `Added session rule: ${spec}`
+        })
+        return
+      }
+      try {
+        persistPermissionRuleToSettings({
+          cwd: process.cwd(),
+          scope,
+          rule
+        })
+        session?.addPermissionRule(rule)
+        pushToast({
+          key: "perm-rule-persisted",
+          tier: "success",
+          message: `Saved ${spec} (${scope})`
+        })
+      } catch (err) {
+        pushToast({
+          key: "perm-rule-error",
+          tier: "error",
+          message: `Failed to save rule ${spec}: ${err instanceof Error ? err.message : String(err)}`
+        })
+      }
+    },
+    onSwitchPermissionMode: (nextMode: AgentPermissionMode) => {
+      if (!session) return
+      session.setPermissionMode(nextMode)
+      updateChrome()
+      pushToast({
+        key: "perm-mode",
+        tier: "info",
+        message: `Permission mode: ${formatPermissionModeLabel(nextMode)}`
+      })
     },
     onDecision: (resolution) => {
-      if (resolution.decision === "deny" && resolution.feedback) {
-        appendNotice(
-          `Denied ${resolution.request.toolName} — feedback: ${resolution.feedback}`,
-          theme.feedback.warning
-        )
+      if (resolution.feedback) {
+        pushToast({
+          key: "approval-feedback",
+          tier: resolution.decision === "deny" ? "warning" : "info",
+          message:
+            resolution.decision === "deny"
+              ? `Denied ${resolution.request.toolName} with feedback`
+              : `Allowed ${resolution.request.toolName} with feedback`
+        })
       }
       if (approvalQueue.hasPending()) {
         const next = approvalQueue.getCurrent()
         if (next) {
+          terminalTitle.setState("waiting-approval", { toolName: next.request.toolName })
+          tabProgress.setPaused()
           stopSpinner(
             `Awaiting approval (${approvalQueue.size} pending) · ${next.request.toolName}`,
             theme.feedback.warning
           )
         }
       } else if (turnGuard.isActive() && !closing) {
+        terminalTitle.setState("busy")
+        tabProgress.setIndeterminate()
         startSpinner(
           resolution.decision === "deny" ? "Working…" : `Running ${resolution.request.toolName}…`,
           true
@@ -1868,6 +3880,46 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     }
   })
+
+  const onSigContResume = (): void => {
+    if (closing) return
+    drainTtyInputSync()
+    void renderer.resume().then(() => {
+      if (closing) return
+      stderrInterceptor.install()
+      applyVimCursorStyle()
+      terminalTitle.setState(turnGuard.isActive() ? "busy" : "idle")
+      updateChrome()
+      renderer.requestRender()
+    })
+  }
+  process.on("SIGCONT", onSigContResume)
+
+  const suspendToShell = async (): Promise<void> => {
+    if (process.platform === "win32") {
+      pushToast({
+        key: "suspend-win32",
+        tier: "info",
+        message: "Ctrl+Z job suspend is not supported on Windows."
+      })
+      return
+    }
+    tabProgress.clear()
+    terminalTitle.reset()
+    stderrInterceptor.dispose()
+    try {
+      await renderer.suspend()
+    } catch {
+      // ignore if already suspended
+    }
+    restoreTerminalSync()
+    try {
+      process.kill(process.pid, "SIGTSTP")
+    } catch {
+      // fallback: resume immediately if SIGTSTP cannot be delivered
+      onSigContResume()
+    }
+  }
 
   const shutdownCoordinator = new ShutdownCoordinator({
     timeoutMs: 3_000,
@@ -1878,6 +3930,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const finishAndExit = async (): Promise<void> => {
     if (closing) return
     closing = true
+    process.off("SIGCONT", onSigContResume)
     removeSignalHandlers?.()
     removeSignalHandlers = undefined
     if (typingGuardRefreshTimer) {
@@ -1885,10 +3938,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       typingGuardRefreshTimer = undefined
     }
     approvalQueue.denyAllPending("Session exited")
+    modalCoordinator.clear()
     promptQueue.clear()
     turnGuard.forceReset()
     activeTurnGeneration = undefined
+    stalledRetryTracker.reset()
+    unsubscribeBlink()
+    blinkController.dispose()
+    activeTurnLiveTools?.dispose()
+    activeTurnLiveTools = undefined
+    unsubscribeToasts()
+    toastQueue.dispose()
     stopSpinner()
+    tabProgress.dispose()
+    terminalTitle.dispose()
     activeFlushScheduler?.dispose()
     activeFlushScheduler = undefined
     disposeThinkingBlocks()
@@ -1910,6 +3973,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     await tbenchController.stopActiveSession().catch(() => {})
     await shutdownRenderer(renderer)
     stderrInterceptor.dispose()
+    restoreTerminalSync()
     resolveExit()
   }
 
@@ -1924,15 +3988,33 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   interface StaticTurnSnapshot {
     readonly reasoning: string
-    readonly tools: ReadonlyArray<{
-      readonly name: string
-      readonly summary: string
-      readonly preview: string
-      readonly ok: boolean
-      readonly durationMs: number
-    }>
+    readonly tools: ReadonlyArray<ToolRenderInput>
     readonly reply: string
     readonly metrics?: ChatTurnMetrics | undefined
+    readonly compactionBefore?: ReadonlyArray<CompactionBoundaryMarker> | undefined
+    readonly compactionAfter?: ReadonlyArray<CompactionBoundaryMarker> | undefined
+  }
+
+  const createCompactionDividerNode = (marker: CompactionBoundaryMarker): BoxRenderable => {
+    const row = new BoxRenderable(renderer, {
+      width: "100%",
+      height: 1,
+      paddingLeft: 1,
+      paddingRight: 1,
+      flexDirection: "row"
+    })
+    const label = `─── Context compacted (${marker.trigger}: ${marker.beforeMessages}→${marker.afterMessages} msgs, ~${marker.beforeTokens.toLocaleString("en-US")}→${marker.afterTokens.toLocaleString("en-US")} tok) ───`
+    row.add(
+      new TextRenderable(renderer, {
+        content: label,
+        fg: theme.text.muted,
+        width: "100%",
+        height: 1,
+        truncate: true,
+        selectable: false
+      })
+    )
+    return row
   }
 
   const buildStaticTurnBox = (turn: StaticTurnSnapshot): BoxRenderable => {
@@ -1942,72 +4024,42 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       flexDirection: "column",
       gap: 1
     })
+    if (turn.compactionBefore) {
+      for (const marker of turn.compactionBefore) {
+        turnBox.add(createCompactionDividerNode(marker))
+      }
+    }
     if (turn.reasoning.trim().length > 0) {
       const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
         content: turn.reasoning.trim(),
         streaming: false,
         finalized: true,
-        initialOpen: false
+        initialOpen: verboseTranscript
       })
       thinkingBlocks.push(block)
       turnBox.add(block.box)
     }
-    for (const tool of turn.tools) {
-      const toolBox = new BoxRenderable(renderer, {
-        width: "100%",
-        flexDirection: "column",
-        paddingLeft: 1,
-        paddingRight: 1
-      })
-      const hRow = new BoxRenderable(renderer, {
-        width: "100%",
-        flexDirection: "row",
-        alignItems: "flex-start"
-      })
-      hRow.add(
-        new TextRenderable(renderer, {
-          content: PSIONIC_GLYPHS.bullet,
-          fg: tool.ok ? theme.feedback.success : theme.feedback.error,
-          width: 2,
-          flexShrink: 0,
-          height: 1
+    const toolCtx = buildToolRenderContext()
+    const segments = verboseTranscript
+      ? turn.tools.map((call) => ({ kind: "single" as const, call }))
+      : partitionToolCallsWithBursts(turn.tools)
+    for (const seg of segments) {
+      if (seg.kind === "read-search-burst") {
+        const group = new CollapsedReadSearchGroup({
+          id: `static-burst-${turn.tools.length}-${seg.calls[0]?.id ?? "0"}`
         })
-      )
-      const argsPart = tool.summary.length > 0 ? `(${tool.summary})` : "()"
-      hRow.add(
-        new TextRenderable(renderer, {
-          content: t`${bold(fg(theme.text.primary)(tool.name))}${fg(theme.text.secondary)(argsPart)}`,
-          flexGrow: 1,
-          wrapMode: "word"
-        })
-      )
-      const rRow = new BoxRenderable(renderer, {
-        width: "100%",
-        flexDirection: "row",
-        alignItems: "flex-start"
-      })
-      rRow.add(
-        new TextRenderable(renderer, {
-          content: PSIONIC_GLYPHS.resultConnector,
-          fg: theme.text.subtle,
-          width: 5,
-          flexShrink: 0,
-          height: 1
-        })
-      )
-      const timing =
-        tool.durationMs >= 1000 ? formatElapsedSeconds(tool.durationMs) : `${tool.durationMs}ms`
-      rRow.add(
-        new TextRenderable(renderer, {
-          content: `${tool.preview} · ${timing}`,
-          fg: tool.ok ? theme.text.secondary : theme.feedback.error,
-          flexGrow: 1,
-          wrapMode: "word"
-        })
-      )
-      toolBox.add(hRow)
-      toolBox.add(rRow)
-      turnBox.add(toolBox)
+        for (const call of seg.calls) {
+          group.addCall(call)
+        }
+        turnBox.add(createCollapsedReadSearchGroupRenderable(renderer, group, toolCtx))
+        group.dispose()
+      } else {
+        const plan = renderToolCall(seg.call, toolCtx)
+        const node = createToolCallRenderable(renderer, plan, theme)
+        if (node) {
+          turnBox.add(node)
+        }
+      }
     }
     if (turn.reply.trim().length > 0) {
       const replyRow = new BoxRenderable(renderer, {
@@ -2023,7 +4075,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           fg: theme.text.primary,
           width: 2,
           flexShrink: 0,
-          height: 1
+          height: 1,
+          selectable: false
         })
       )
       const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
@@ -2049,10 +4102,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         new TextRenderable(renderer, {
           content: formatTurnMetrics(turn.metrics),
           fg: theme.text.muted,
-          height: 1
+          height: 1,
+          selectable: false
         })
       )
       turnBox.add(fRow)
+    }
+    if (turn.compactionAfter) {
+      for (const marker of turn.compactionAfter) {
+        turnBox.add(createCompactionDividerNode(marker))
+      }
     }
     return turnBox
   }
@@ -2071,11 +4130,21 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     )
     for (const turn of loaded.restoredTurns) {
       appendUserMessage(turn.prompt)
+      const toolInputs: ReadonlyArray<ToolRenderInput> = turn.tools.map((tc) => {
+        const base = restoredToolCallToRenderInput(tc)
+        if (base.persistedDiff) {
+          // Ensure replay diff hydrates cleanly via buildInlineDiffFromPersistedDiff
+          void buildInlineDiffFromPersistedDiff(base.persistedDiff)
+        }
+        return base
+      })
       const snapshot: StaticTurnSnapshot = {
         reasoning: turn.reasoning,
-        tools: turn.tools,
+        tools: toolInputs,
         reply: turn.reply,
-        metrics: turn.metrics
+        metrics: turn.metrics,
+        compactionBefore: turn.compactionBefore,
+        compactionAfter: turn.compactionAfter
       }
       transcriptWindow.push({
         id: nextTranscriptItemId("turn"),
@@ -2093,6 +4162,49 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   startSpinner("Connecting…", false)
   input.focus()
   renderer.requestRender()
+
+  // Present blocking OpenTUI TrustDialog when untrusted repo artifacts are present
+  // and no external trust prompter was already executed by the CLI caller.
+  if (
+    !options.promptForWorkspaceTrust &&
+    !trustGate.trusted &&
+    (trustGate.artifacts.hasRepoMcpConfig ||
+      trustGate.artifacts.hasRepoSettings ||
+      trustGate.artifacts.hasRepoHooks)
+  ) {
+    const trustResult = await openTrustDialogModal()
+    if (trustResult?.action === "exit") {
+      await finishAndExit()
+      await exitPromise
+      return
+    }
+    if (trustResult?.trusted) {
+      if (trustResult.persist) {
+        trustWorkspace(trustGate.canonicalPath, { source: "interactive" })
+      }
+      trustGate = {
+        ...trustGate,
+        trusted: true,
+        source: "interactive",
+        phase: 2
+      }
+      mcpManager.setWorkspaceTrusted(true)
+      pushToast({
+        key: "workspace-trusted",
+        tier: "success",
+        message: "Workspace trusted — repo MCP, settings, and hooks enabled."
+      })
+    } else {
+      pushToast({
+        key: "workspace-safe-mode",
+        tier: "warning",
+        message: "Running in safe mode (untrusted workspace). Use /trust to trust later."
+      })
+    }
+    syncActiveViewport()
+    input.focus()
+    updateChrome()
+  }
 
   const refreshSelection = async (nextMode: ExecutionMode): Promise<void> => {
     activeMode = nextMode
@@ -2144,11 +4256,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               options.rsi !== undefined,
             coordinatorMode: options.coordinatorMode === true,
             maxGoalContinuations: options.maxContinuations,
+            ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
             trustedWorkspace: trustGate.trusted,
             registerInTeamDirectory: true,
             watchSettings: true
           }
         )
+        bindWave2BSessionHandlers(session)
         session.prewarmPrefix()
         mcpManager.setTaskRuntime(session.getTaskRuntime())
         if (
@@ -2464,7 +4578,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const next = promptQueue.dequeue()
       refreshPromptQueueBar()
       if (next) {
-        void runPrompt(next.text)
+        void runPrompt(next.text, {
+          displayUserText: next.displayUserText,
+          images: next.images
+        })
       }
     }, 0)
   }
@@ -2522,7 +4639,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     const nextScreenMode = preferenceToOpenTuiScreenMode(action.mode)
-    saveStoredPreferences({ tuiScreenMode: action.mode })
+    screenModePref = tuiScreenModeToLegacyScreenMode(action.mode)
+    saveStoredPreferences({
+      tuiScreenMode: action.mode,
+      screenMode: screenModePref
+    })
     resolvedScreenMode = {
       preference: action.mode,
       screenMode: nextScreenMode,
@@ -2701,26 +4822,26 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           cursor: input.cursorOffset,
           mode: editorMode === "vim" ? "normal" : "insert"
         })
+        applyVimCursorStyle()
         saveStoredPreferences({ editorMode })
         appendNotice(`Editor mode set to '${editorMode}'.`, theme.feedback.success)
         updateChrome()
         return
       }
     } else if (key === "theme") {
-      if (val === "dark" || val === "light" || val === "none" || val === "auto") {
+      if (isThemePreferenceName(val)) {
         saveStoredPreferences({ theme: val })
         applyThemeTokensLive(val)
         appendNotice(`Switched theme to '${val}' (${activeThemeName}).`, theme.feedback.success)
         return
       }
-    } else if (key === "screenmode" || key === "screen") {
-      if (val === "alternate-screen" || val === "inline") {
-        screenModePref = val
-        saveStoredPreferences({ screenMode: val })
-        appendNotice(
-          `Screen mode set to '${val}' (applies on next launch).`,
-          theme.feedback.success
-        )
+    } else if (key === "screenmode" || key === "screen" || key === "tuiscreenmode") {
+      if (val === "alternate-screen" || val === "inline" || val === "fullscreen" || val === "classic") {
+        const canonical =
+          val === "fullscreen" || val === "classic"
+            ? val
+            : legacyScreenModeToTuiScreenMode(val)
+        executeTuiModeAction({ kind: "tui-mode", mode: canonical })
         return
       }
     }
@@ -2750,6 +4871,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       cursor: input.cursorOffset,
       mode: editorMode === "vim" ? "normal" : "insert"
     })
+    applyVimCursorStyle()
     saveStoredPreferences({ editorMode })
     appendNotice(
       editorMode === "vim"
@@ -2758,6 +4880,165 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       theme.feedback.success
     )
     updateChrome()
+  }
+
+  const executeBashEscapePrompt = async (rawCommand: string): Promise<void> => {
+    const cmd = stripBashEscapePrefix(rawCommand).trim()
+    if (cmd.length === 0) return
+    appendUserMessage(`! ${cmd}`)
+    const bashTurnGen = turnGuard.beginDispatch()
+    if (bashTurnGen === undefined) {
+      pushToast({
+        key: "bash-busy",
+        tier: "warning",
+        message: "Wait for the current action before running !bash."
+      })
+      return
+    }
+    activeTurnGeneration = bashTurnGen
+    turnGuard.markRunning(bashTurnGen)
+    syncComposerVisualState()
+
+    const bashAbort = new AbortController()
+    activeAbort = bashAbort
+    const bashCallId = `bash-escape-${Date.now()}`
+    const liveTools = new ChatAppToolStreamManager()
+    activeTurnLiveTools = liveTools
+
+    const cardBox = new BoxRenderable(renderer, {
+      id: `psionic-bash-escape-${bashCallId}`,
+      width: "100%",
+      marginTop: 1,
+      flexDirection: "column"
+    })
+    const cardItemId = nextTranscriptItemId("bash-escape")
+    let finalToolInput: ToolRenderInput | undefined
+    transcriptWindow.push({
+      id: cardItemId,
+      kind: "tool",
+      estimatedLines: 4,
+      initialNode: cardBox,
+      pinned: true,
+      createNode: () => {
+        if (!finalToolInput) return createNoticeNode(`! ${cmd}`, theme.text.secondary)
+        const plan = renderToolCall(finalToolInput, buildToolRenderContext())
+        return createToolCallRenderable(renderer, plan, theme) ?? createNoticeNode(`! ${cmd}`, theme.text.secondary)
+      }
+    })
+
+    liveTools.startTool(
+      {
+        id: bashCallId,
+        name: "bash",
+        summary: cmd,
+        rawArgs: JSON.stringify({ command: cmd })
+      },
+      {
+        renderer,
+        turnContent: cardBox,
+        getContext: buildToolRenderContext,
+        onGroupChange: () => renderer.requestRender()
+      }
+    )
+
+    terminalTitle.setState("busy")
+    tabProgress.setIndeterminate()
+    startSpinner(`Running !${cmd.slice(0, 48)}…`, true)
+
+    try {
+      const res = await executeBashEscapeCommand(cmd, {
+        cwd: session?.getCwd() ?? process.cwd(),
+        signal: bashAbort.signal,
+        onOutput: (stream, chunk) => {
+          if (closing) return
+          liveTools.updateProgress(
+            { id: bashCallId, name: "bash", detail: chunk.trim(), chunk, stream },
+            { renderer, getContext: buildToolRenderContext }
+          )
+          renderer.requestRender()
+        }
+      })
+
+      const previewFirstLine =
+        res.stdout
+          .split("\n")
+          .map((l) => l.trim())
+          .find((l) => l.length > 0) ??
+        res.stderr
+          .split("\n")
+          .map((l) => l.trim())
+          .find((l) => l.length > 0) ??
+        (res.aborted ? "Interrupted" : res.exitCode === 0 ? "(no output)" : `exit ${res.exitCode}`)
+
+      finalToolInput = liveTools.finishTool(
+        {
+          id: bashCallId,
+          name: "bash",
+          summary: cmd,
+          preview: previewFirstLine,
+          ok: !res.aborted && res.exitCode === 0,
+          durationMs: res.durationMs,
+          stdout: res.stdout,
+          stderr: res.stderr,
+          fullOutput: [res.stdout, res.stderr].filter((s) => s.length > 0).join("\n"),
+          exitCode: res.exitCode
+        },
+        {
+          renderer,
+          turnContent: cardBox,
+          getContext: buildToolRenderContext
+        }
+      )
+
+      transcriptWindow.updateItem(cardItemId, {
+        pinned: false,
+        estimatedLines: Math.max(
+          2,
+          (res.stdout.split("\n").length + res.stderr.split("\n").length)
+        )
+      })
+      emitToScrollbackIfSplitFooter(() => {
+        const plan = renderToolCall(finalToolInput!, buildToolRenderContext())
+        return createToolCallRenderable(renderer, plan, theme) ?? createNoticeNode(`! ${cmd}`, theme.text.secondary)
+      })
+
+      // Inject into Wave 2B session context hook if available
+      if (session) {
+        const seam = session as unknown as ChatSessionWave2BSeam
+        seam.appendBashEscapeContext?.({
+          command: cmd,
+          stdout: res.stdout,
+          stderr: res.stderr,
+          exitCode: res.exitCode
+        })
+      }
+
+      stopSpinner(
+        res.aborted
+          ? `Interrupted !${cmd.slice(0, 40)}`
+          : `!${cmd.slice(0, 40)} exited ${res.exitCode} (${formatDurationHuman(res.durationMs)})`,
+        res.aborted
+          ? theme.feedback.warning
+          : res.exitCode === 0
+            ? theme.feedback.success
+            : theme.feedback.error
+      )
+      terminalTitle.setState("idle")
+      tabProgress.clear()
+      refreshGitBranchAsync()
+    } finally {
+      activeAbort = undefined
+      if (activeTurnLiveTools === liveTools) {
+        activeTurnLiveTools = undefined
+      }
+      liveTools.dispose()
+      releaseTurnGeneration(bashTurnGen)
+      if (!closing) {
+        input.focus()
+        updateChrome()
+        renderer.requestRender()
+      }
+    }
   }
 
   const executeSafeImmediateSlashCommand = async (trimmed: string): Promise<void> => {
@@ -2779,6 +5060,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         undefined,
         activeHarness
       )
+    if (/^\/rewind\s*$/i.test(trimmed)) {
+      openRewindModal()
+      return
+    }
+
     const action = activeSession.handleInput(trimmed)
     if (action.kind === "exit") {
       await finishAndExit()
@@ -2899,7 +5185,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         await executeSafeImmediateSlashCommand(trimmed)
         return
       }
-      promptQueue.enqueue(trimmed, options?.priority ?? "next")
+      promptQueue.enqueue(trimmed, options?.priority ?? "next", {
+        displayUserText:
+          typeof options?.displayUserText === "string" ? options.displayUserText : undefined,
+        images: options?.images
+      })
       refreshPromptQueueBar()
       return
     }
@@ -2910,7 +5200,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         await executeSafeImmediateSlashCommand(trimmed)
         return
       }
-      promptQueue.enqueue(trimmed, options?.priority ?? "next")
+      promptQueue.enqueue(trimmed, options?.priority ?? "next", {
+        displayUserText:
+          typeof options?.displayUserText === "string" ? options.displayUserText : undefined,
+        images: options?.images
+      })
       refreshPromptQueueBar()
       return
     }
@@ -2961,6 +5255,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         undefined,
         activeHarness
       )
+
+    if (/^\/rewind\s*$/i.test(trimmed)) {
+      openRewindModal()
+      return
+    }
 
     const action = activeSession.handleInput(trimmed)
     if (action.kind === "exit") {
@@ -3518,6 +5817,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const turnId = turnCounter
       activeAbort = new AbortController()
       const signal = activeAbort.signal
+      activeTurnReceivedFirstToken = false
+      activeTurnStreamTokens = 0
+      stalledRetryTracker.startTurn(turnStartedAt)
+      terminalTitle.setState("busy")
+      tabProgress.setIndeterminate()
 
       startSpinner(
         session.getGoalStore().getGoal()?.status === "active" ? "Pursuing goal…" : "Working…",
@@ -3549,7 +5853,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         id: `psionic-turn-metrics-${turnId}`,
         content: "",
         fg: theme.text.muted,
-        height: 1
+        height: 1,
+        selectable: false
       })
       turnFooter.add(metricsText)
       turnBox.add(turnContent)
@@ -3558,13 +5863,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         transcriptWindow.jumpToBottom()
       }
       const turnItemId = nextTranscriptItemId(`turn-${turnId}`)
-      const completedToolSnapshots: Array<{
-        readonly name: string
-        readonly summary: string
-        readonly preview: string
-        readonly ok: boolean
-        readonly durationMs: number
-      }> = []
+      const liveToolManager = new ChatAppToolStreamManager()
+      activeTurnLiveTools = liveToolManager
       let finalizedReasoningSnapshot = ""
       let finalizedMetricsSnapshot: ChatTurnMetrics | undefined
       transcriptWindow.push({
@@ -3576,7 +5876,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         createNode: () =>
           buildStaticTurnBox({
             reasoning: finalizedReasoningSnapshot,
-            tools: completedToolSnapshots,
+            tools: liveToolManager.getCompletedInputs(),
             reply: turnFinalText,
             metrics: finalizedMetricsSnapshot
           })
@@ -3587,7 +5887,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       let replyBox: BoxRenderable | undefined
       let liveMarkdown: MarkdownRenderable | undefined
       let stepIndex = 0
-      const toolRowMap = new Map<string, ToolTreeRow>()
       const toolRawArgsMap = new Map<string, string>()
 
       // Render turn-scoped System One notices inline inside `turnContent` at their
@@ -3649,7 +5948,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           fg: theme.text.primary,
           width: 2,
           flexShrink: 0,
-          height: 1
+          height: 1,
+          selectable: false
         })
         const bodyCol = new BoxRenderable(renderer, {
           flexGrow: 1,
@@ -3665,75 +5965,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         replyBox.add(bodyCol)
         turnContent.add(replyBox)
         return liveMarkdown
-      }
-
-      // AssistantToolUseMessage.tsx + MessageResponse.tsx:
-      // Row 1: `⏺ ` (accent/success/error) + bold tool name + secondary `(args)`
-      // Row 2: `  ⎿  ` (subtle) + secondary result preview · timing
-      const appendToolTree = (
-        id: string,
-        name: string,
-        summary: string,
-        dotColor: string,
-        resultLabel: string,
-        resultColor: string
-      ): ToolTreeRow => {
-        const toolBox = new BoxRenderable(renderer, {
-          id: `psionic-tool-${turnId}-${toolRowMap.size + 1}`,
-          width: "100%",
-          flexDirection: "column",
-          paddingLeft: 1,
-          paddingRight: 1
-        })
-        const headerRow = new BoxRenderable(renderer, {
-          width: "100%",
-          flexDirection: "row",
-          alignItems: "flex-start"
-        })
-        const dot = new TextRenderable(renderer, {
-          content: PSIONIC_GLYPHS.bullet,
-          fg: dotColor,
-          width: 2,
-          flexShrink: 0,
-          height: 1
-        })
-        const argsPart = summary.length > 0 ? `(${summary})` : "()"
-        const callText = new TextRenderable(renderer, {
-          content: t`${bold(fg(theme.text.primary)(name))}${fg(theme.text.secondary)(argsPart)}`,
-          flexGrow: 1,
-          wrapMode: "word"
-        })
-        headerRow.add(dot)
-        headerRow.add(callText)
-
-        const resultRow = new BoxRenderable(renderer, {
-          width: "100%",
-          flexDirection: "row",
-          alignItems: "flex-start"
-        })
-        const connector = new TextRenderable(renderer, {
-          content: PSIONIC_GLYPHS.resultConnector,
-          fg: theme.text.subtle,
-          width: 5,
-          flexShrink: 0,
-          height: 1
-        })
-        const result = new TextRenderable(renderer, {
-          content: resultLabel,
-          fg: resultColor,
-          flexGrow: 1,
-          wrapMode: "word"
-        })
-        resultRow.add(connector)
-        resultRow.add(result)
-
-        toolBox.add(headerRow)
-        toolBox.add(resultRow)
-        turnContent.add(toolBox)
-
-        const entry: ToolTreeRow = { box: toolBox, dot, result }
-        toolRowMap.set(id, entry)
-        return entry
       }
 
       let accumulated = ""
@@ -3830,13 +6061,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         metricsText.content = ""
       }
 
-      const requestToolApproval = (
+      const requestToolApprovalStructured = (
         request: ToolApprovalRequest
-      ): Promise<ToolApprovalDecision> => {
+      ): Promise<StructuredToolApprovalDecision> => {
         approvalQueue.setComposerText(input.plainText)
-        const promise = approvalQueue.enqueue(request)
+        const promise = approvalQueue.enqueueStructured(request)
         const current = approvalQueue.getCurrent()
         if (current) {
+          terminalTitle.setState("waiting-approval", { toolName: current.request.toolName })
+          tabProgress.setPaused()
+          desktopNotifier.notifyApprovalNeeded(current.request.toolName)
           stopSpinner(
             `Awaiting approval (${approvalQueue.size} pending) · ${current.request.toolName}`,
             theme.feedback.warning
@@ -3845,12 +6079,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return promise
       }
 
+      // Pass full `StructuredToolApprovalDecision` directly to `ChatSession.streamTurn`
+      // so Tab feedback (on both Yes and No), permission updates, and Shift+Tab mode
+      // transitions flow directly into `tool_result` for the model.
       try {
         await Effect.runPromise(
           session
             .streamTurn(promptToSend, {
               signal,
-              onApprovalRequest: requestToolApproval,
+              onApprovalRequest: requestToolApprovalStructured,
               images:
                 promptToSend === action.prompt && options?.images && options.images.length > 0
                   ? options.images
@@ -3862,6 +6099,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   ChatTurnEvent.match(event, {
                     ReasoningDelta: ({ text }) => {
                       const now = Date.now()
+                      activeTurnReceivedFirstToken = true
+                      activeTurnStreamTokens += Math.max(1, Math.round(text.length / 4))
+                      stalledRetryTracker.recordStreamActivity(now)
                       const firstChunk = reasoningStartedAt === undefined
                       if (firstChunk) {
                         reasoningStartedAt = now
@@ -3877,6 +6117,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     },
                     Delta: ({ text }) => {
                       const now = Date.now()
+                      activeTurnReceivedFirstToken = true
+                      activeTurnStreamTokens += Math.max(1, Math.round(text.length / 4))
+                      stalledRetryTracker.recordStreamActivity(now)
                       const firstReplyChunk = !enteredResponse
                       if (firstReplyChunk) {
                         enteredResponse = true
@@ -3892,6 +6135,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     },
                     ToolCallDraft: ({ index, name, deltaChars }) => {
                       const now = Date.now()
+                      activeTurnReceivedFirstToken = true
+                      activeTurnStreamTokens += Math.max(1, Math.round(deltaChars / 4))
+                      stalledRetryTracker.recordStreamActivity(now)
                       // Flush any remaining prose tokens immediately so the last words
                       // never sit invisible while multi-tool JSON arguments stream in.
                       flushStreamBuffers()
@@ -3921,68 +6167,95 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     },
                     ToolCallReady: () => {},
                     ToolCallStart: ({ id, name, summary, rawArgs }) => {
+                      activeTurnReceivedFirstToken = true
                       resetRoundBlocksForNextStep()
                       if (rawArgs !== undefined) {
                         toolRawArgsMap.set(id, rawArgs)
                       }
-                      appendToolTree(
-                        id,
-                        name,
-                        summary,
-                        theme.text.accent,
-                        "Running…",
-                        theme.text.muted
+                      liveToolManager.startTool(
+                        { id, name, summary, rawArgs },
+                        {
+                          renderer,
+                          turnContent,
+                          getContext: buildToolRenderContext,
+                          onGroupChange: () => {
+                            if (!closing) renderer.requestRender()
+                          }
+                        }
                       )
+                      stalledRetryTracker.setActiveToolsCount(liveToolManager.getRunningCount())
+                      if (liveToolManager.getRunningCount() > 0) {
+                        blinkController.start()
+                      }
                       updateSpinnerVerb(
                         name === "agent" ? "Delegating to subagent…" : `Running ${name}…`
                       )
                       renderer.requestRender()
                     },
-                    ToolCallProgress: ({ id, name, detail }) => {
-                      const existing = toolRowMap.get(id)
-                      if (existing) {
-                        existing.result.content = detail
-                        existing.result.fg = theme.text.muted
+                    ToolCallProgress: (ev) => {
+                      const ext = ev as unknown as {
+                        readonly id: string
+                        readonly name: string
+                        readonly detail: string
+                        readonly chunk?: string | undefined
+                        readonly stream?: "stdout" | "stderr" | undefined
+                        readonly stdout?: string | undefined
+                        readonly stderr?: string | undefined
+                        readonly progressPercent?: number | undefined
+                        readonly elapsedMs?: number | undefined
                       }
-                      if (name === "agent") {
-                        updateSpinnerVerb(`Subagent · ${detail}`)
+                      liveToolManager.updateProgress(ext, {
+                        renderer,
+                        getContext: buildToolRenderContext
+                      })
+                      if (ext.name === "agent") {
+                        updateSpinnerVerb(`Subagent · ${ext.detail}`)
                       }
                       renderer.requestRender()
                     },
                     SystemOneNotice: ({ summary }) => {
+                      const retrySpec = parseRetryCountdownNotice(summary)
+                      if (retrySpec) {
+                        stalledRetryTracker.scheduleRetry(retrySpec)
+                        renderSpinnerFrame()
+                        return
+                      }
                       if (summary.trim().length > 0) {
                         appendTurnNotice(summary, theme.text.muted)
                         renderer.requestRender()
                       }
                     },
-                    ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
-                      const dotColor = ok ? theme.feedback.success : theme.feedback.error
-                      const resultColor = ok ? theme.text.secondary : theme.feedback.error
-                      const timing =
-                        durationMs >= 1000 ? formatElapsedSeconds(durationMs) : `${durationMs}ms`
-                      const resultLabel = `${preview} · ${timing}`
-                      const existing = toolRowMap.get(id)
-                      completedToolSnapshots.push({ name, summary, preview, ok, durationMs })
-                      const targetRow = existing
-                        ? existing
-                        : appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
-                      if (existing) {
-                        existing.dot.fg = dotColor
-                        existing.result.content = resultLabel
-                        existing.result.fg = resultColor
+                    ToolCallResult: (ev) => {
+                      const ext = ev as unknown as {
+                        readonly id: string
+                        readonly name: string
+                        readonly summary: string
+                        readonly preview: string
+                        readonly ok: boolean
+                        readonly durationMs: number
+                        readonly fullOutput?: string | undefined
+                        readonly stdout?: string | undefined
+                        readonly stderr?: string | undefined
+                        readonly exitCode?: number | undefined
+                        readonly totalBytes?: number | undefined
+                        readonly totalLines?: number | undefined
+                        readonly persistedDiff?: PersistedToolDiffMetadata | undefined
                       }
-                      if (ok && (name === "edit" || name === "write")) {
-                        const rawArgs = toolRawArgsMap.get(id)
-                        if (rawArgs) {
-                          const diffLines = buildInlineDiffFromToolArgs(name, rawArgs)
-                          if (diffLines.length > 0) {
-                            targetRow.box.add(
-                              createDiffBlockRenderable(renderer, theme, diffLines, {
-                                indentLeft: 5
-                              })
-                            )
-                          }
+                      liveToolManager.finishTool(
+                        {
+                          ...ext,
+                          rawArgs: toolRawArgsMap.get(ext.id)
+                        },
+                        {
+                          renderer,
+                          turnContent,
+                          getContext: buildToolRenderContext
                         }
+                      )
+                      const stillRunning = liveToolManager.getRunningCount()
+                      stalledRetryTracker.setActiveToolsCount(stillRunning)
+                      if (stillRunning === 0) {
+                        blinkController.stop()
                       }
                       updateSpinnerVerb("Working…")
                       renderer.requestRender()
@@ -3990,11 +6263,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     Done: ({ text, reasoning, metrics }) => {
                       clearStreamFlushTimer()
                       draftToolCalls.clear()
+                      blinkController.stop()
+                      stalledRetryTracker.reset()
                       if (
                         showThinking &&
                         reasoning.length > 0 &&
                         (accumulatedReasoning.length > 0 ||
-                          (!thinkingBlock && toolRowMap.size === 0))
+                          (!thinkingBlock && liveToolManager.getCompletedInputs().length === 0))
                       ) {
                         accumulatedReasoning = reasoning
                         finalizedReasoningSnapshot = reasoning.trim()
@@ -4011,13 +6286,23 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                         finalizedMetricsSnapshot = metrics
                         metricsText.content = formatTurnMetrics(metrics)
                       }
+                      const finalSnapshot: StaticTurnSnapshot = {
+                        reasoning: finalizedReasoningSnapshot,
+                        tools: liveToolManager.getCompletedInputs(),
+                        reply: turnFinalText,
+                        metrics: finalizedMetricsSnapshot
+                      }
                       transcriptWindow.updateItem(turnItemId, {
                         pinned: false,
                         estimatedLines: Math.max(
                           3,
-                          completedToolSnapshots.length * 2 + turnFinalText.split("\n").length
+                          finalSnapshot.tools.length * 2 + turnFinalText.split("\n").length
                         )
                       })
+                      emitToScrollbackIfSplitFooter(() => buildStaticTurnBox(finalSnapshot))
+                      terminalTitle.setState("idle")
+                      tabProgress.clear()
+                      desktopNotifier.notifyTurnComplete(Date.now() - turnStartedAt)
                       stopSpinner()
                       updateChrome()
                     }
@@ -4029,26 +6314,53 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       } catch (error) {
         clearStreamFlushTimer()
         draftToolCalls.clear()
+        blinkController.stop()
+        stalledRetryTracker.reset()
         if (signal.aborted) {
           wasInterrupted = true
-          if (thinkingBlock && accumulatedReasoning.length > 0) {
-            finalizedReasoningSnapshot = accumulatedReasoning.trim()
-            thinkingBlock.setContent(accumulatedReasoning.trim())
-            finalizeThinkingHeader()
+          terminalTitle.setState("idle")
+          tabProgress.clear()
+          const preTtft =
+            !activeTurnReceivedFirstToken &&
+            accumulated.length === 0 &&
+            accumulatedReasoning.length === 0 &&
+            liveToolManager.getCompletedInputs().length === 0
+          if (preTtft && lastSubmittedPromptSnapshot && input.plainText.trim().length === 0) {
+            transcriptWindow.removeById(turnItemId)
+            promptHistory.removeLastIfMatches(lastSubmittedPromptSnapshot.expanded)
+            pasteRegistry.restoreSnapshot(lastSubmittedPromptSnapshot.pastes)
+            imageRegistry.restoreSnapshot(lastSubmittedPromptSnapshot.images)
+            setComposerText(lastSubmittedPromptSnapshot.raw)
+            lastSubmittedPromptSnapshot = undefined
+            stopSpinner("Cancelled before first token — prompt restored.", theme.feedback.info)
+            pushToast({
+              key: "pre-ttft-restore",
+              tier: "info",
+              message: "Cancelled before first token — prompt restored to composer."
+            })
+            updateChrome()
+          } else {
+            if (thinkingBlock && accumulatedReasoning.length > 0) {
+              finalizedReasoningSnapshot = accumulatedReasoning.trim()
+              thinkingBlock.setContent(accumulatedReasoning.trim())
+              finalizeThinkingHeader()
+            }
+            const md = ensureReplyBlock()
+            turnFinalText = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
+            md.content = turnFinalText
+            md.streaming = false
+            transcriptWindow.updateItem(turnItemId, { pinned: false })
+            stopSpinner("Interrupted.", theme.feedback.warning)
+            updateChrome()
           }
-          const md = ensureReplyBlock()
-          turnFinalText = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
-          md.content = turnFinalText
-          md.streaming = false
-          transcriptWindow.updateItem(turnItemId, { pinned: false })
-          stopSpinner("Interrupted.", theme.feedback.warning)
-          updateChrome()
         } else {
           hadError = true
+          terminalTitle.setState("error")
+          tabProgress.setError()
           if (
             accumulated.length === 0 &&
             accumulatedReasoning.length === 0 &&
-            toolRowMap.size === 0
+            liveToolManager.getCompletedInputs().length === 0
           ) {
             transcriptWindow.removeById(turnItemId)
           } else {
@@ -4068,10 +6380,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (activeFlushScheduler === streamFlushScheduler) {
           activeFlushScheduler = undefined
         }
+        if (activeTurnLiveTools === liveToolManager) {
+          activeTurnLiveTools = undefined
+        }
+        liveToolManager.dispose()
+        blinkController.stop()
+        stalledRetryTracker.reset()
         activeAbort = undefined
+        activeTurnStreamTokens = 0
         if (spinnerTimer) {
           stopSpinner()
         }
+        refreshGitBranchAsync()
       }
 
       if (closing) break
@@ -4145,30 +6465,71 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (editorMode === "vim") {
       vimState = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
     }
+    syncComposerVisualState()
   }
 
   input.onPaste = (event: PasteEvent) => {
     const decoded = new TextDecoder().decode(event.bytes)
-    if (decoded.length === 0) return
-    const registered = pasteRegistry.registerPaste(decoded)
-    if (registered.collapsed) {
-      event.preventDefault()
-      undoStack.record(input.plainText, input.cursorOffset)
-      input.insertText(registered.textToInsert)
-      stopSpinner(
-        `Collapsed paste into ${registered.textToInsert} (expands on submit)`,
-        theme.text.muted
-      )
+    event.preventDefault()
+    void handleComposerPaste(decoded, {
+      pasteRegistry,
+      imageRegistry,
+      cwd: process.cwd()
+    }).then((result) => {
+      if (closing) return
+      if (result.kind === "noop") {
+        if (result.reason) {
+          pushToast({ key: "paste-noop", tier: "info", message: result.reason, durationMs: 2_500 })
+        }
+        return
+      }
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry,
+        force: true
+      })
+      input.insertText(result.textToInsert)
+      if (result.kind === "image") {
+        const first = result.attachments[0]
+        pushToast({
+          key: "paste-image",
+          tier: "success",
+          message: first
+            ? `Attached ${first.token} (${Math.max(1, Math.round(first.byteLength / 1024))} KB)`
+            : "Attached image from clipboard"
+        })
+      } else if (result.kind === "files") {
+        pushToast({
+          key: "paste-files",
+          tier: "info",
+          message: `Attached ${result.files.length} dragged ${result.files.length === 1 ? "path" : "paths"}`
+        })
+      } else if (result.collapsed) {
+        pushToast({
+          key: "paste-collapsed",
+          tier: "info",
+          message: `Collapsed paste into ${result.textToInsert} (expands on submit)`
+        })
+      }
       renderer.requestRender()
-    }
+    })
   }
 
   input.onContentChange = () => {
     if (!suppressUndoRecord) {
-      undoStack.record(input.plainText, input.cursorOffset)
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry
+      })
     }
     if (editorMode === "vim") {
       vimState = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
+    }
+    const prevMode = activeComposerMode
+    const nextMode = detectComposerMode(input.plainText)
+    if (prevMode !== nextMode) {
+      syncComposerVisualState()
+      updateChrome()
     }
     approvalQueue.setComposerText(input.plainText)
     if (pendingHistoryText !== undefined && input.plainText === pendingHistoryText) {
@@ -4184,13 +6545,38 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
+  const restoreAutoStashedDraft = (): void => {
+    const autoRestored = promptStash.consumeAutoRestore()
+    if (!autoRestored) return
+    if (autoRestored.pastes) {
+      pasteRegistry.restoreSnapshot(autoRestored.pastes)
+    }
+    if (autoRestored.images) {
+      imageRegistry.restoreSnapshot(autoRestored.images)
+    }
+    setComposerText(autoRestored.text, autoRestored.cursorOffset)
+    pushToast({
+      key: "stash-auto-restore",
+      tier: "info",
+      message: "Restored stashed draft.",
+      durationMs: 2_500
+    })
+  }
+
   const submitCurrentComposer = (): void => {
-    if (resumePickerState || activePickerState || transcriptSearch.isActive()) return
+    if (
+      modalCoordinator.isOpen() ||
+      resumePickerState ||
+      activePickerState ||
+      transcriptSearch.isActive()
+    ) {
+      return
+    }
     if (panelSelectedIndex !== undefined) return
     if (approvalQueue.hasPending()) return
     if (autocompleteItems.length > 0) {
       const selected = autocompleteItems[autocompleteIndex]
-      if (selected) {
+      if (selected && !selected.isHint) {
         const nextText = applyAutocompleteItem(input.plainText, selected)
         const alreadyExact = nextText.trim() === input.plainText.trim()
         closeAutocomplete()
@@ -4200,6 +6586,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           input.clear()
           undoStack.clear()
           approvalQueue.setComposerText("")
+          syncComposerVisualState()
+          restoreAutoStashedDraft()
           renderer.requestRender()
           void runPrompt(toRun)
         } else {
@@ -4213,19 +6601,38 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const rawValue = input.plainText
     if (rawValue.trim().length === 0) return
     closeAutocomplete()
+    const isBashEscape = detectComposerMode(rawValue) === "bash"
+    const pastesSnap = pasteRegistry.snapshot()
+    const imagesSnap = imageRegistry.snapshot()
     const expandedPrompt = pasteRegistry.expandText(rawValue)
     const attachedImages = imageRegistry.extractReferencedAttachments(rawValue)
-    promptHistory.push(expandedPrompt)
+    promptHistory.push(expandedPrompt, { mode: isBashEscape ? "bash" : undefined })
+    lastSubmittedPromptSnapshot = isBashEscape
+      ? undefined
+      : {
+          expanded: expandedPrompt,
+          raw: rawValue,
+          pastes: pastesSnap,
+          images: imagesSnap
+        }
     pasteRegistry.clear()
     imageRegistry.clear()
     undoStack.clear()
+    killRing.breakAccumulation()
     input.clear()
     if (editorMode === "vim") {
-      vimState = createVimState({ mode: "insert" })
+      vimState = resetVimForNewTurn(vimState, { mode: "insert" })
+      applyVimCursorStyle()
       updateChrome()
     }
     approvalQueue.setComposerText("")
+    syncComposerVisualState()
+    restoreAutoStashedDraft()
     renderer.requestRender()
+    if (isBashEscape) {
+      void executeBashEscapePrompt(expandedPrompt)
+      return
+    }
     void runPrompt(expandedPrompt, {
       displayUserText: rawValue,
       images: attachedImages.length > 0 ? attachedImages : undefined
@@ -4342,6 +6749,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     return false
   }
 
+  keymapDispatcher.setSlashCommandHandler((slashName) => {
+    if (modalCoordinator.hasBlocking()) return false
+    void runPrompt(`/${slashName}`)
+    return true
+  })
+
   keymapDispatcher.setFallbackHandler((command) => {
     const activeScroll = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
 
@@ -4349,7 +6762,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (
       command === "approval.allow" ||
       command === "approval.allowSession" ||
-      command === "approval.deny"
+      command === "approval.deny" ||
+      command === "approval.feedback" ||
+      command === "approval.explain" ||
+      command === "approval.debug"
     ) {
       return false
     }
@@ -4415,45 +6831,83 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return false
     }
 
-    // Composer layer
+    // Composer layer (all unblocked during streaming so user can edit/queue mid-turn!)
     if (command === "composer.openExternalEditor") {
-      if (turnGuard.isActive()) return false
-      const res = openInExternalEditor(input.plainText)
-      if (res.ok) {
-        undoStack.record(input.plainText, input.cursorOffset)
-        setComposerText(res.text)
-        stopSpinner(
-          res.changed ? `Updated draft from ${res.editor}` : `Closed ${res.editor} (no changes)`,
-          theme.text.muted
-        )
-      } else {
-        stopSpinner(res.error ?? `Failed to open ${res.editor}`, theme.feedback.error)
-      }
-      renderer.requestRender()
+      void runSuspendedExternalEditor(input.plainText, { expandPasteRegistry: true }).then((res) => {
+        if (closing) return
+        if (res.ok) {
+          undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+            pasteRegistry,
+            imageRegistry,
+            force: true
+          })
+          setComposerText(res.text)
+          pushToast({
+            key: "external-editor",
+            tier: "info",
+            message: res.changed
+              ? `Updated draft from ${res.editor}`
+              : `Closed ${res.editor} (no changes)`
+          })
+        } else {
+          pushToast({
+            key: "external-editor-err",
+            tier: "error",
+            message: res.error ?? `Failed to open ${res.editor}`
+          })
+        }
+        input.focus()
+        renderer.requestRender()
+      })
       return true
     }
     if (command === "composer.stashToggle") {
-      if (turnGuard.isActive()) return false
-      const toggled = promptStash.toggle(input.plainText)
+      const toggled = promptStash.toggle(input.plainText, {
+        cursorOffset: input.cursorOffset,
+        pastes: pasteRegistry.snapshot(),
+        images: imageRegistry.snapshot(),
+        autoRestoreAfterSubmit: true
+      })
       if (toggled.action === "empty") {
-        stopSpinner("Nothing to stash or restore (Ctrl+S).", theme.text.muted)
+        pushToast({
+          key: "stash-empty",
+          tier: "info",
+          message: "Nothing to stash or restore (Ctrl+S)."
+        })
         return true
       }
-      undoStack.record(input.plainText, input.cursorOffset)
-      setComposerText(toggled.text)
-      stopSpinner(
-        toggled.action === "stashed"
-          ? "Stashed composer draft (Ctrl+S to restore)."
-          : toggled.action === "restored"
-            ? "Restored stashed draft."
-            : "Swapped composer draft with stash.",
-        theme.feedback.info
-      )
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry,
+        force: true
+      })
+      if (toggled.action === "restored" || toggled.action === "swapped") {
+        if (toggled.snapshot?.pastes) {
+          pasteRegistry.restoreSnapshot(toggled.snapshot.pastes)
+        }
+        if (toggled.snapshot?.images) {
+          imageRegistry.restoreSnapshot(toggled.snapshot.images)
+        }
+        setComposerText(toggled.text, toggled.snapshot?.cursorOffset)
+      } else {
+        pasteRegistry.clear()
+        imageRegistry.clear()
+        setComposerText(toggled.text, 0)
+      }
+      pushToast({
+        key: "stash-toggle",
+        tier: "info",
+        message:
+          toggled.action === "stashed"
+            ? promptStash.formatStashNotice()
+            : toggled.action === "restored"
+              ? "Restored stashed draft."
+              : "Swapped composer draft with stash."
+      })
       renderer.requestRender()
       return true
     }
     if (command === "composer.reverseHistorySearch") {
-      if (turnGuard.isActive()) return false
       if (reverseSearch.isActive()) {
         reverseSearch.nextMatch()
       } else {
@@ -4464,34 +6918,123 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "composer.undo") {
-      if (turnGuard.isActive()) return false
-      const prev = undoStack.undo(input.plainText, input.cursorOffset)
+      const prev = undoStack.undo(input.plainText, input.cursorOffset, {
+        pastes: pasteRegistry.snapshot(),
+        images: imageRegistry.snapshot()
+      })
       if (!prev) return false
+      if (prev.pastes) pasteRegistry.restoreSnapshot(prev.pastes)
+      if (prev.images) imageRegistry.restoreSnapshot(prev.images)
       setComposerText(prev.text, prev.cursor)
       renderer.requestRender()
       return true
     }
     if (command === "composer.redo") {
-      if (turnGuard.isActive()) return false
-      const next = undoStack.redo(input.plainText, input.cursorOffset)
+      const next = undoStack.redo(input.plainText, input.cursorOffset, {
+        pastes: pasteRegistry.snapshot(),
+        images: imageRegistry.snapshot()
+      })
       if (!next) return false
+      if (next.pastes) pasteRegistry.restoreSnapshot(next.pastes)
+      if (next.images) imageRegistry.restoreSnapshot(next.images)
       setComposerText(next.text, next.cursor)
       renderer.requestRender()
       return true
     }
+    if (command === "composer.killToEol") {
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry,
+        force: true
+      })
+      const edited = killRing.killToEol(input.plainText, input.cursorOffset)
+      if (edited.killedOrYanked.length > 0) {
+        setComposerText(edited.text, edited.cursor)
+        renderer.requestRender()
+      }
+      return true
+    }
+    if (command === "composer.killToBol") {
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry,
+        force: true
+      })
+      const edited = killRing.killToBol(input.plainText, input.cursorOffset)
+      if (edited.killedOrYanked.length > 0) {
+        setComposerText(edited.text, edited.cursor)
+        renderer.requestRender()
+      }
+      return true
+    }
+    if (command === "composer.killWordBackward") {
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry,
+        force: true
+      })
+      const edited = killRing.killWordBackward(input.plainText, input.cursorOffset)
+      if (edited.killedOrYanked.length > 0) {
+        setComposerText(edited.text, edited.cursor)
+        renderer.requestRender()
+      }
+      return true
+    }
+    if (command === "composer.killWordForward") {
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry,
+        force: true
+      })
+      const edited = killRing.killWordForward(input.plainText, input.cursorOffset)
+      if (edited.killedOrYanked.length > 0) {
+        setComposerText(edited.text, edited.cursor)
+        renderer.requestRender()
+      }
+      return true
+    }
+    if (command === "composer.yank") {
+      const yanked = killRing.yank(input.plainText, input.cursorOffset)
+      if (!yanked) return false
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry,
+        force: true
+      })
+      setComposerText(yanked.text, yanked.cursor)
+      renderer.requestRender()
+      return true
+    }
+    if (command === "composer.yankPop") {
+      const popped = killRing.yankPop(input.plainText, input.cursorOffset)
+      if (!popped) return false
+      undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+        pasteRegistry,
+        imageRegistry,
+        force: true
+      })
+      setComposerText(popped.text, popped.cursor)
+      renderer.requestRender()
+      return true
+    }
     if (command === "composer.pasteImage") {
-      if (turnGuard.isActive()) return false
       void imageRegistry.pasteFromClipboard().then((res) => {
+        if (closing) return
         if (res.ok) {
-          undoStack.record(input.plainText, input.cursorOffset)
+          undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+            pasteRegistry,
+            imageRegistry,
+            force: true
+          })
           const prefix = input.plainText.length > 0 && !input.plainText.endsWith(" ") ? " " : ""
           input.insertText(`${prefix}${res.attachment.token} `)
-          stopSpinner(
-            `Attached ${res.attachment.token} (${Math.max(1, Math.round(res.attachment.byteLength / 1024))} KB PNG)`,
-            theme.feedback.success
-          )
+          pushToast({
+            key: "paste-image",
+            tier: "success",
+            message: `Attached ${res.attachment.token} (${Math.max(1, Math.round(res.attachment.byteLength / 1024))} KB)`
+          })
         } else {
-          stopSpinner(res.reason, theme.text.muted)
+          pushToast({ key: "paste-image-err", tier: "info", message: res.reason })
         }
         renderer.requestRender()
       })
@@ -4503,37 +7046,51 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (!session) return false
       const next = nextPermissionMode(session.getPermissionMode())
       session.setPermissionMode(next)
-      if (turnGuard.isActive()) {
-        appendNotice(`Permission mode: ${formatPermissionModeLabel(next)}`, theme.feedback.info)
-      } else {
-        stopSpinner(`Permission mode: ${formatPermissionModeLabel(next)}`, theme.feedback.info)
-      }
+      pushToast({
+        key: "perm-mode",
+        tier: next === "bypassPermissions" ? "warning" : "info",
+        message: `Permission mode: ${formatPermissionModeLabel(next)}`
+      })
       updateChrome()
       return true
     }
     if (command === "global.toggleThinking") {
-      showThinking = !showThinking
+      verboseTranscript = !verboseTranscript
+      showThinking = verboseTranscript
       for (const block of thinkingBlocks) {
-        block.setOpen(showThinking, true)
+        block.setOpen(verboseTranscript, true)
       }
-      stopSpinner(
-        showThinking
-          ? "Thinking traces expanded (Ctrl+O to collapse)"
-          : "Thinking traces collapsed (Ctrl+O to expand)",
-        theme.text.muted
-      )
+      if (activeTurnLiveTools) {
+        activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
+      }
+      transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
+      pushToast({
+        key: "verbose-toggle",
+        tier: "info",
+        dedupeMode: "replace",
+        message: verboseTranscript
+          ? "Verbose transcript ON (Ctrl+O to collapse)"
+          : "Compact transcript mode (Ctrl+O to expand)"
+      })
+      renderer.requestRender()
       return true
     }
     if (command === "global.backgroundTask") {
       if (!session || !turnGuard.isActive()) return false
       void session.promoteForegroundTask().then((promoted) => {
+        if (closing) return
         if (promoted) {
-          stopSpinner(
-            `Backgrounded ${promoted.kind} (${promoted.taskId}) — run /tasks to inspect or task_stop to stop.`,
-            theme.feedback.info
-          )
+          pushToast({
+            key: "bg-task",
+            tier: "info",
+            message: `Backgrounded ${promoted.kind} (${promoted.taskId}) — run /tasks to inspect.`
+          })
         } else {
-          stopSpinner("No foreground bash or subagent task to background.", theme.text.muted)
+          pushToast({
+            key: "bg-task-none",
+            tier: "info",
+            message: "No foreground bash or subagent task to background."
+          })
         }
         updateChrome()
       })
@@ -4545,7 +7102,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       void runPrompt("/clear")
       return true
     }
-    if (command === "global.scrollUp") {
+    if (command === "global.scrollUp" || command === "transcript.pageUp") {
       activeScroll.scrollBy(-PAGE_SCROLL_LINES)
       if (activeScroll === scrollBox) {
         checkTranscriptScrollVirtualization()
@@ -4553,7 +7110,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       renderer.requestRender()
       return true
     }
-    if (command === "global.scrollDown") {
+    if (command === "global.scrollDown" || command === "transcript.pageDown") {
       activeScroll.scrollBy(PAGE_SCROLL_LINES)
       if (activeScroll === scrollBox) {
         checkTranscriptScrollVirtualization()
@@ -4561,28 +7118,36 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       renderer.requestRender()
       return true
     }
+    if (command === "transcript.jumpBottom") {
+      jumpTranscriptToBottom()
+      return true
+    }
     if (command === "global.transcriptSearch") {
       openTranscriptSearch("")
       return true
     }
     if (command === "global.openModelPicker") {
-      if (turnGuard.isActive()) return false
       openModelPicker()
       return true
     }
     if (command === "global.openThemePicker") {
-      if (turnGuard.isActive()) return false
       openThemePicker()
       return true
     }
     if (command === "global.openConfigPicker") {
-      if (turnGuard.isActive()) return false
       openConfigPicker()
       return true
     }
     if (command === "global.openMcpPicker") {
-      if (turnGuard.isActive()) return false
       openMcpPicker()
+      return true
+    }
+    if (command === "global.openRewind") {
+      openRewindModal()
+      return true
+    }
+    if (command === "global.suspend") {
+      void suspendToShell()
       return true
     }
     if (command === "global.cancelOrBack") {
@@ -4602,27 +7167,50 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return false
     }
     if (command === "global.interruptOrExit") {
-      if (turnGuard.isActive() && activeAbort) {
-        approvalQueue.denyAllPending("Interrupted by user")
-        activeAbort.abort()
-        stopSpinner("Interrupted. Press Ctrl+C again to exit.", theme.feedback.warning)
-        lastCtrlCAt = Date.now()
-        return true
-      }
-      if (input.plainText.length > 0) {
-        input.clear()
-        approvalQueue.setComposerText("")
-        stopSpinner("Cleared input. Press Ctrl+C again to exit.", theme.feedback.warning)
-        lastCtrlCAt = Date.now()
-        return true
-      }
-      const now = Date.now()
-      if (now - lastCtrlCAt <= CTRL_C_EXIT_WINDOW_MS) {
-        void finishAndExit()
-        return true
-      }
-      lastCtrlCAt = now
-      stopSpinner("Press Ctrl+C again to exit Psionic Code.", theme.feedback.warning)
+      const selectedText = renderer.hasSelection
+        ? (renderer.getSelection()?.getSelectedText() ?? "")
+        : ""
+      const outcome = handleSelectionAwareCtrlC({
+        hasSelection: renderer.hasSelection,
+        selectedText,
+        clearSelection: () => {
+          lastAutoCopiedSelection = ""
+          renderer.clearSelection()
+        },
+        onCopied: (res, text) => {
+          pushToast({
+            key: "clipboard-copy",
+            tier: "info",
+            dedupeMode: "replace",
+            message: res.ok
+              ? `Copied selection (${text.length} ${text.length === 1 ? "char" : "chars"})`
+              : "Selection cleared"
+          })
+        },
+        isTurnActive: turnGuard.isActive() && activeAbort !== undefined,
+        onAbortTurn: () => {
+          approvalQueue.denyAllPending("Interrupted by user")
+          activeAbort?.abort()
+          stopSpinner("Interrupted. Press Ctrl+C again to exit.", theme.feedback.warning)
+        },
+        composerText: input.plainText,
+        onClearComposer: () => {
+          input.clear()
+          pasteRegistry.clear()
+          imageRegistry.clear()
+          approvalQueue.setComposerText("")
+          syncComposerVisualState()
+          stopSpinner("Cleared input. Press Ctrl+C again to exit.", theme.feedback.warning)
+        },
+        lastCtrlCAt,
+        onWarnExit: () => {
+          stopSpinner("Press Ctrl+C again to exit Psionic Code.", theme.feedback.warning)
+        },
+        onExit: () => {
+          void finishAndExit()
+        }
+      })
+      lastCtrlCAt = outcome.lastCtrlCAt
       return true
     }
 
@@ -4632,16 +7220,40 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   keymapDispatcher.startWatching((reloadResult) => {
     if (closing) return
     if (reloadResult.warnings.length > 0) {
-      stopSpinner(
-        `Reloaded keybindings with ${reloadResult.warnings.length} warning(s): ${reloadResult.warnings[0]?.message ?? ""}`,
-        theme.feedback.warning
-      )
+      pushToast({
+        key: "keymap-reload",
+        tier: "warning",
+        message: `Reloaded keybindings with ${reloadResult.warnings.length} warning(s): ${reloadResult.warnings[0]?.message ?? ""}`
+      })
     } else {
-      stopSpinner(`Reloaded keybindings (${reloadResult.bindingCount} bindings).`, theme.text.muted)
+      pushToast({
+        key: "keymap-reload",
+        tier: "info",
+        message: `Reloaded keybindings (${reloadResult.bindingCount} bindings).`
+      })
     }
   })
 
   renderer.keyInput.on("keypress", (key: KeyEvent) => {
+    // 0. Unified Modal Stack (blocking TrustDialog > RewindModal / PlanApprovalModal / QuestionModal)
+    if (modalCoordinator.isOpen()) {
+      key.preventDefault()
+      modalCoordinator.dispatchKey({
+        name: key.name,
+        sequence: key.sequence,
+        ctrl: key.ctrl,
+        meta: key.meta,
+        shift: key.shift,
+        raw: key.raw
+      })
+      if (!modalCoordinator.isOpen()) {
+        syncActiveViewport()
+        input.focus()
+      }
+      renderer.requestRender()
+      return
+    }
+
     // 1. Active `Ctrl+R` reverse history search bar
     if (reverseSearch.isActive()) {
       key.preventDefault()
@@ -4747,11 +7359,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       if (key.name === "tab") {
         key.preventDefault()
-        const selected = autocompleteItems[autocompleteIndex]
-        if (selected) {
-          const nextText = applyAutocompleteItem(input.plainText, selected)
-          closeAutocomplete()
-          setComposerText(nextText)
+        const lcp = applyAutocompleteTabLcp(input.plainText, autocompleteItems, autocompleteIndex)
+        if (lcp.applied) {
+          undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+            pasteRegistry,
+            imageRegistry,
+            force: true
+          })
+          if (lcp.lcpExpanded || lcp.exactItem?.kind === "directory") {
+            setComposerText(lcp.text, lcp.cursor)
+            refreshAutocomplete()
+          } else {
+            closeAutocomplete()
+            setComposerText(lcp.text, lcp.cursor)
+          }
           renderer.requestRender()
         }
         return
@@ -4763,24 +7384,90 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     }
 
-    // 5. Vim editor mode in composer (when `editorMode === "vim"` and not streaming)
-    if (currentContext === "composer" && editorMode === "vim" && !turnGuard.isActive()) {
-      const shouldInterceptForVim =
-        vimState.mode !== "insert" ||
-        key.name === "escape" ||
-        (key.ctrl && key.name === "[")
-      if (shouldInterceptForVim && !key.ctrl && !key.meta) {
-        const synced = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
-        const reduced = reduceVimKey(synced, {
-          name: key.name,
-          sequence: key.sequence,
-          ctrl: key.ctrl,
-          meta: key.meta,
-          shift: key.shift
+    // 4.5. `\` + Enter continuation newline in composer
+    if (
+      currentContext === "composer" &&
+      (key.name === "return" || key.name === "kpenter") &&
+      !key.shift &&
+      !key.ctrl &&
+      !key.meta
+    ) {
+      const cont = applyBackslashEnterContinuation(input.plainText, input.cursorOffset)
+      if (cont.applied) {
+        key.preventDefault()
+        undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+          pasteRegistry,
+          imageRegistry,
+          force: true
         })
+        setComposerText(cont.text, cont.cursor)
+        renderer.requestRender()
+        return
+      }
+    }
+
+    // 4.6. Atomic `[Pasted text #N]` / `[Image #N]` pill editing & cursor snap
+    if (
+      currentContext === "composer" &&
+      (editorMode !== "vim" || vimState.mode === "insert") &&
+      !key.ctrl &&
+      !key.meta
+    ) {
+      if (key.name === "backspace") {
+        const res = deletePillBackward(input.plainText, input.cursorOffset)
+        if (res.deletedPill) {
+          key.preventDefault()
+          undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+            pasteRegistry,
+            imageRegistry,
+            force: true
+          })
+          setComposerText(res.text, res.cursor)
+          renderer.requestRender()
+          return
+        }
+      } else if (key.name === "delete") {
+        const res = deletePillForward(input.plainText, input.cursorOffset)
+        if (res.deletedPill) {
+          key.preventDefault()
+          undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+            pasteRegistry,
+            imageRegistry,
+            force: true
+          })
+          setComposerText(res.text, res.cursor)
+          renderer.requestRender()
+          return
+        }
+      } else if (key.name === "left" || key.name === "right") {
+        const dir = key.name === "left" ? "left" : "right"
+        const targetOffset = dir === "left" ? input.cursorOffset - 1 : input.cursorOffset + 1
+        if (findPillAtOffset(input.plainText, targetOffset)) {
+          key.preventDefault()
+          const snapped = snapCursorOutsidePill(input.plainText, targetOffset, dir)
+          input.cursorOffset = snapped
+          renderer.requestRender()
+          return
+        }
+      }
+    }
+
+    // 5. Vim editor mode in composer (unblocked during streaming, supports Ctrl+[ & Insert dot-repeat)
+    if (currentContext === "composer" && editorMode === "vim") {
+      const vimKey: VimKeyInput = {
+        name: key.name,
+        sequence: key.sequence,
+        ctrl: key.ctrl,
+        meta: key.meta,
+        shift: key.shift
+      }
+      if (shouldVimInterceptKey(vimState, vimKey)) {
+        const synced = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
+        const reduced = reduceVimKey(synced, vimKey)
         if (reduced.consumed) {
           key.preventDefault()
           vimState = reduced.state
+          applyVimCursorStyle()
           if (reduced.action === "submit") {
             submitCurrentComposer()
             return
@@ -4798,7 +7485,61 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           renderer.requestRender()
           return
         }
+      } else if (vimState.mode === "insert" && !key.ctrl && !key.meta) {
+        vimState = recordVimInsertKey(vimState, vimKey)
       }
+    }
+
+    // 5.5. Double-Esc (`Esc+Esc`) on empty idle composer opens 2-step RewindModal
+    if (
+      currentContext === "composer" &&
+      key.name === "escape" &&
+      !key.ctrl &&
+      !key.meta &&
+      !turnGuard.isActive() &&
+      input.plainText.trim().length === 0 &&
+      autocompleteItems.length === 0 &&
+      viewingSubagentId === undefined
+    ) {
+      if (doubleEscDetector.recordEscape()) {
+        key.preventDefault()
+        openRewindModal()
+        return
+      }
+    } else if (key.name !== "escape") {
+      doubleEscDetector.reset()
+    }
+
+    // 5.75. Direct readline kill-ring shortcuts in composer (`Ctrl+K`, `Ctrl+U`, `Ctrl+W`, `Alt+Backspace`, `Alt+D`)
+    if (currentContext === "composer" && !keymapDispatcher.hasPendingSequence()) {
+      const kr = dispatchComposerKillRingKey(killRing, input.plainText, input.cursorOffset, {
+        name: key.name,
+        ctrl: key.ctrl,
+        meta: key.meta,
+        shift: key.shift
+      })
+      if (kr.handled && kr.action !== "yank" && kr.action !== "yankPop") {
+        key.preventDefault()
+        if (kr.text !== input.plainText || kr.cursor !== input.cursorOffset) {
+          undoStack.recordDebounced(input.plainText, input.cursorOffset, {
+            pasteRegistry,
+            imageRegistry,
+            force: true
+          })
+          setComposerText(kr.text, kr.cursor)
+          renderer.requestRender()
+        }
+        return
+      }
+    }
+
+    // Break kill-ring accumulation before dispatching non-kill/non-yank keys
+    const isKillOrYankKey =
+      (key.ctrl &&
+        (key.name === "k" || key.name === "u" || key.name === "w" || key.name === "y")) ||
+      (key.meta && (key.name === "y" || key.name === "d" || key.name === "backspace"))
+    if (!isKillOrYankKey) {
+      killRing.breakAccumulation()
     }
 
     // 6. Dispatch through @opentui/keymap layered contexts (single keys & multi-key chords)
@@ -4847,16 +7588,31 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       !key.shift &&
       !key.ctrl &&
       !key.meta &&
-      input.logicalCursor.row === 0
+      isComposerAtFirstVisualRow(input)
     ) {
       if (input.plainText.trim().length === 0 && promptQueue.size > 0) {
         const popped = promptQueue.popLatestForEdit()
         if (popped) {
           key.preventDefault()
-          pendingHistoryText = popped.text
-          input.setText(popped.text)
-          input.gotoBufferEnd()
-          approvalQueue.setComposerText(popped.text)
+          const restoredText = popped.displayUserText ?? popped.text
+          if (popped.images && popped.images.length > 0) {
+            const restoredEntries: Array<ComposerImageAttachment> = popped.images.map((img, i) => {
+              const idMatch = /\[Image #(\d+)\]/.exec(img.label ?? "")
+              const id = idMatch && idMatch[1] ? Number.parseInt(idMatch[1], 10) : i + 1
+              return {
+                id,
+                token: img.label ?? `[Image #${id}]`,
+                mediaType: img.mediaType,
+                dataBase64: img.dataBase64,
+                byteLength: Math.floor((img.dataBase64.length * 3) / 4),
+                source: "queue"
+              }
+            })
+            imageRegistry.restoreSnapshot(restoredEntries)
+          }
+          pendingHistoryText = restoredText
+          setComposerText(restoredText)
+          approvalQueue.setComposerText(restoredText)
           closeAutocomplete()
           refreshPromptQueueBar()
           renderer.requestRender()
@@ -4877,7 +7633,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       !key.shift &&
       !key.ctrl &&
       !key.meta &&
-      input.logicalCursor.row >= Math.max(0, input.lineCount - 1)
+      isComposerAtLastVisualRow(input)
     ) {
       if (promptHistory.isBrowsing()) {
         const nextEntry = promptHistory.next()
