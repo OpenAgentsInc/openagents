@@ -34,20 +34,28 @@ import {
   type LspSymbolItem
 } from "@openagentsinc/agent/lspNamespace.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import {
+  LspStdioClient,
+  createStdioLspBackend,
+  type StdioLspServerConfig
+} from "./lspStdioClient.ts"
 import type { WorkspaceTool } from "./workspaceTools.ts"
 
 export {
   LSP_NAMESPACE,
   LspNamespaceError,
+  LspStdioClient,
   LspWorkspaceManager,
   MAX_LSP_DIAGNOSTICS_PER_FILE,
   MAX_LSP_DIAGNOSTICS_TOTAL,
   MAX_LSP_REFERENCES_DEFAULT,
   buildLspDynamicNamespaceRegistration,
+  createStdioLspBackend,
   type LspDefinitionItem,
   type LspDiagnosticItem,
   type LspReferenceItem,
-  type LspSymbolItem
+  type LspSymbolItem,
+  type StdioLspServerConfig
 }
 
 export const LSP_TOOL_NAME = "lsp"
@@ -85,6 +93,57 @@ export interface LspReferencesResult {
 
 export interface LspSymbolsResult {
   readonly symbols: ReadonlyArray<LspSymbolItem>
+}
+
+export interface LspRange {
+  readonly startLine: number
+  readonly startCharacter: number
+  readonly endLine: number
+  readonly endCharacter: number
+}
+
+export interface LspHoverResult {
+  readonly found: boolean
+  readonly contents: string
+  readonly range?: LspRange | undefined
+}
+
+export interface LspImplementationResult {
+  readonly implementations: ReadonlyArray<LspDefinitionItem>
+}
+
+export interface LspCallHierarchyItem {
+  readonly name: string
+  readonly kind: string
+  readonly kindNumber?: number | undefined
+  readonly detail?: string | undefined
+  readonly uri: string
+  readonly filePath: string
+  readonly range: LspRange
+  readonly selectionRange: LspRange
+  readonly data?: unknown | undefined
+}
+
+export interface LspPrepareCallHierarchyResult {
+  readonly items: ReadonlyArray<LspCallHierarchyItem>
+}
+
+export interface LspCallHierarchyIncomingCall {
+  readonly from: LspCallHierarchyItem
+  readonly fromRanges: ReadonlyArray<LspRange>
+}
+
+export interface LspIncomingCallsResult {
+  readonly calls: ReadonlyArray<LspCallHierarchyIncomingCall>
+}
+
+export interface LspCallHierarchyOutgoingCall {
+  readonly to: LspCallHierarchyItem
+  readonly fromRanges: ReadonlyArray<LspRange>
+}
+
+export interface LspOutgoingCallsResult {
+  readonly calls: ReadonlyArray<LspCallHierarchyOutgoingCall>
 }
 
 /**
@@ -137,6 +196,63 @@ export interface ExternalLspBackend {
           readonly filePath?: string | undefined
         }
       ) => Effect.Effect<LspSymbolsResult, LspNamespaceError>)
+    | undefined
+  readonly hover?:
+    | ((
+        cwd: string,
+        input: {
+          readonly filePath: string
+          readonly line: number
+          readonly character?: number | undefined
+          readonly symbol?: string | undefined
+        }
+      ) => Effect.Effect<LspHoverResult, LspNamespaceError>)
+    | undefined
+  readonly goToImplementation?:
+    | ((
+        cwd: string,
+        input: {
+          readonly filePath: string
+          readonly line: number
+          readonly character?: number | undefined
+          readonly symbol?: string | undefined
+        }
+      ) => Effect.Effect<LspImplementationResult, LspNamespaceError>)
+    | undefined
+  readonly prepareCallHierarchy?:
+    | ((
+        cwd: string,
+        input: {
+          readonly filePath: string
+          readonly line: number
+          readonly character?: number | undefined
+          readonly symbol?: string | undefined
+        }
+      ) => Effect.Effect<LspPrepareCallHierarchyResult, LspNamespaceError>)
+    | undefined
+  readonly incomingCalls?:
+    | ((
+        cwd: string,
+        input: {
+          readonly item?: LspCallHierarchyItem | undefined
+          readonly filePath?: string | undefined
+          readonly line?: number | undefined
+          readonly character?: number | undefined
+          readonly symbol?: string | undefined
+        }
+      ) => Effect.Effect<LspIncomingCallsResult, LspNamespaceError>)
+    | undefined
+  readonly outgoingCalls?:
+    | ((
+        cwd: string,
+        input: {
+          readonly item?: LspCallHierarchyItem | undefined
+          readonly filePath?: string | undefined
+          readonly line?: number | undefined
+          readonly character?: number | undefined
+          readonly symbol?: string | undefined
+        }
+      ) => Effect.Effect<LspOutgoingCallsResult, LspNamespaceError>)
     | undefined
   readonly dispose: () => void
 }
@@ -309,7 +425,23 @@ export class SessionLspBridge {
   }
 
   registerExternalBackend(backend: ExternalLspBackend): void {
+    const existingIdx = this.externalBackends.findIndex((b) => b.id === backend.id)
+    if (existingIdx >= 0) {
+      try {
+        this.externalBackends[existingIdx]!.dispose()
+      } catch {
+        // Ignore teardown errors when replacing a backend
+      }
+      this.externalBackends[existingIdx] = backend
+      return
+    }
     this.externalBackends.push(backend)
+  }
+
+  registerStdioServer(config: StdioLspServerConfig): ExternalLspBackend {
+    const backend = createStdioLspBackend(config)
+    this.registerExternalBackend(backend)
+    return backend
   }
 
   getExternalBackends(): ReadonlyArray<ExternalLspBackend> {
@@ -524,6 +656,174 @@ export class SessionLspBridge {
     })
   }
 
+  private missingStdioServerError(operation: string, filePath: string): LspNamespaceError {
+    const ext = path.extname(filePath).toLowerCase() || "(no extension)"
+    const configured =
+      this.externalBackends.length > 0
+        ? ` Configured external LSP servers: ${this.externalBackends
+            .map((b) => `${b.id} (${b.extensions.join(", ")})`)
+            .join("; ")}.`
+        : " No external stdio LSP servers are currently registered."
+    return new LspNamespaceError({
+      message: `LSP operation '${operation}' is unavailable for '${filePath}' (${ext}): no configured stdio LSP server supports this file type.${configured} Register an LSP server via plugin.json \`lspServers\` or \`SessionLspBridge.registerStdioServer()\`.`
+    })
+  }
+
+  hover(
+    input: {
+      readonly filePath: string
+      readonly line: number
+      readonly character?: number | undefined
+      readonly symbol?: string | undefined
+    },
+    cwdOverride?: string
+  ): Effect.Effect<LspHoverResult, LspNamespaceError> {
+    const self = this
+    const targetCwd = cwdOverride ?? this.cwd
+    return Effect.gen(function* () {
+      const confined = resolveConfinedPath(input.filePath, targetCwd)
+      if (!confined.ok) {
+        return yield* Effect.fail(new LspNamespaceError({ message: confined.error }))
+      }
+      const extBackend = self.findExternalBackend(confined.canonical)
+      if (extBackend?.hover) {
+        return yield* extBackend.hover(targetCwd, {
+          ...input,
+          filePath: confined.canonical
+        })
+      }
+      return yield* Effect.fail(self.missingStdioServerError("hover", input.filePath))
+    })
+  }
+
+  goToImplementation(
+    input: {
+      readonly filePath: string
+      readonly line: number
+      readonly character?: number | undefined
+      readonly symbol?: string | undefined
+    },
+    cwdOverride?: string
+  ): Effect.Effect<LspImplementationResult, LspNamespaceError> {
+    const self = this
+    const targetCwd = cwdOverride ?? this.cwd
+    return Effect.gen(function* () {
+      const confined = resolveConfinedPath(input.filePath, targetCwd)
+      if (!confined.ok) {
+        return yield* Effect.fail(new LspNamespaceError({ message: confined.error }))
+      }
+      const extBackend = self.findExternalBackend(confined.canonical)
+      if (extBackend?.goToImplementation) {
+        return yield* extBackend.goToImplementation(targetCwd, {
+          ...input,
+          filePath: confined.canonical
+        })
+      }
+      return yield* Effect.fail(self.missingStdioServerError("goToImplementation", input.filePath))
+    })
+  }
+
+  prepareCallHierarchy(
+    input: {
+      readonly filePath: string
+      readonly line: number
+      readonly character?: number | undefined
+      readonly symbol?: string | undefined
+    },
+    cwdOverride?: string
+  ): Effect.Effect<LspPrepareCallHierarchyResult, LspNamespaceError> {
+    const self = this
+    const targetCwd = cwdOverride ?? this.cwd
+    return Effect.gen(function* () {
+      const confined = resolveConfinedPath(input.filePath, targetCwd)
+      if (!confined.ok) {
+        return yield* Effect.fail(new LspNamespaceError({ message: confined.error }))
+      }
+      const extBackend = self.findExternalBackend(confined.canonical)
+      if (extBackend?.prepareCallHierarchy) {
+        return yield* extBackend.prepareCallHierarchy(targetCwd, {
+          ...input,
+          filePath: confined.canonical
+        })
+      }
+      return yield* Effect.fail(
+        self.missingStdioServerError("prepareCallHierarchy", input.filePath)
+      )
+    })
+  }
+
+  incomingCalls(
+    input: {
+      readonly item?: LspCallHierarchyItem | undefined
+      readonly filePath?: string | undefined
+      readonly line?: number | undefined
+      readonly character?: number | undefined
+      readonly symbol?: string | undefined
+    },
+    cwdOverride?: string
+  ): Effect.Effect<LspIncomingCallsResult, LspNamespaceError> {
+    const self = this
+    const targetCwd = cwdOverride ?? this.cwd
+    return Effect.gen(function* () {
+      const targetFile = input.filePath ?? input.item?.filePath ?? input.item?.uri
+      if (!targetFile) {
+        return yield* Effect.fail(
+          new LspNamespaceError({
+            message: "`lsp` operation `incomingCalls` requires `filePath` and 1-based `line` (or a prepared CallHierarchy `item`)."
+          })
+        )
+      }
+      const confined = resolveConfinedPath(targetFile, targetCwd)
+      if (!confined.ok) {
+        return yield* Effect.fail(new LspNamespaceError({ message: confined.error }))
+      }
+      const extBackend = self.findExternalBackend(confined.canonical)
+      if (extBackend?.incomingCalls) {
+        return yield* extBackend.incomingCalls(targetCwd, {
+          ...input,
+          ...(input.filePath !== undefined ? { filePath: confined.canonical } : {})
+        })
+      }
+      return yield* Effect.fail(self.missingStdioServerError("incomingCalls", targetFile))
+    })
+  }
+
+  outgoingCalls(
+    input: {
+      readonly item?: LspCallHierarchyItem | undefined
+      readonly filePath?: string | undefined
+      readonly line?: number | undefined
+      readonly character?: number | undefined
+      readonly symbol?: string | undefined
+    },
+    cwdOverride?: string
+  ): Effect.Effect<LspOutgoingCallsResult, LspNamespaceError> {
+    const self = this
+    const targetCwd = cwdOverride ?? this.cwd
+    return Effect.gen(function* () {
+      const targetFile = input.filePath ?? input.item?.filePath ?? input.item?.uri
+      if (!targetFile) {
+        return yield* Effect.fail(
+          new LspNamespaceError({
+            message: "`lsp` operation `outgoingCalls` requires `filePath` and 1-based `line` (or a prepared CallHierarchy `item`)."
+          })
+        )
+      }
+      const confined = resolveConfinedPath(targetFile, targetCwd)
+      if (!confined.ok) {
+        return yield* Effect.fail(new LspNamespaceError({ message: confined.error }))
+      }
+      const extBackend = self.findExternalBackend(confined.canonical)
+      if (extBackend?.outgoingCalls) {
+        return yield* extBackend.outgoingCalls(targetCwd, {
+          ...input,
+          ...(input.filePath !== undefined ? { filePath: confined.canonical } : {})
+        })
+      }
+      return yield* Effect.fail(self.missingStdioServerError("outgoingCalls", targetFile))
+    })
+  }
+
   /**
    * Query incremental diagnostics for a mutated file after a successful `write` or `edit`,
    * deduplicating against the last reported diagnostic digest for that file so unchanged
@@ -647,9 +947,33 @@ export const LspOperationSchema = Schema.Literals([
   "diagnostics",
   "definition",
   "references",
-  "symbols"
+  "symbols",
+  "hover",
+  "goToImplementation",
+  "prepareCallHierarchy",
+  "incomingCalls",
+  "outgoingCalls"
 ])
 export type LspOperation = typeof LspOperationSchema.Type
+
+const LspRangeSchema = Schema.Struct({
+  startLine: Schema.Number,
+  startCharacter: Schema.Number,
+  endLine: Schema.Number,
+  endCharacter: Schema.Number
+})
+
+const LspCallHierarchyItemSchema = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.String,
+  kindNumber: Schema.optionalKey(Schema.Number),
+  detail: Schema.optionalKey(Schema.String),
+  uri: Schema.String,
+  filePath: Schema.String,
+  range: LspRangeSchema,
+  selectionRange: LspRangeSchema,
+  data: Schema.optionalKey(Schema.Unknown)
+})
 
 const StringArrayFromJson = Schema.fromJsonString(Schema.Array(Schema.String))
 
@@ -664,7 +988,8 @@ const LspToolArgsSchema = Schema.Struct({
   query: Schema.optionalKey(Schema.String),
   severity: Schema.optionalKey(Schema.Literals(["error", "warning"])),
   includeDeclaration: Schema.optionalKey(Schema.Boolean),
-  maxResults: Schema.optionalKey(Schema.Number)
+  maxResults: Schema.optionalKey(Schema.Number),
+  item: Schema.optionalKey(LspCallHierarchyItemSchema)
 })
 
 const LspToolArgsJson = Schema.fromJsonString(LspToolArgsSchema)
@@ -717,23 +1042,41 @@ function parseDiagnosticPaths(
 }
 
 export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
+  const POSITION_REQUIRED_OPS = new Set<LspOperation>([
+    "definition",
+    "references",
+    "hover",
+    "goToImplementation",
+    "prepareCallHierarchy"
+  ])
+
   return {
     name: LSP_TOOL_NAME,
     description:
-      "Language Server Protocol code intelligence for TypeScript and Coax files. Supports `operation`: `diagnostics` (compiler errors/warnings capped at 15/file, 40 total), `definition` (jump to exact declaration from 1-based `{ filePath, line, symbol? }`), `references` (semantic call-sites across workspace), and `symbols` (file outline or workspace symbol search).",
+      "Language Server Protocol code intelligence for TypeScript, Coax, and configured stdio LSP servers (`rust-analyzer`, `pyright`, `gopls`, `clangd`, plugin `lspServers`). Supports 9 operations: `diagnostics`, `definition`, `references`, `symbols`, `hover`, `goToImplementation`, `prepareCallHierarchy`, `incomingCalls`, and `outgoingCalls`.",
     origin: "builtin",
     parameters: {
       type: "object",
       properties: {
         operation: {
           type: "string",
-          enum: ["diagnostics", "definition", "references", "symbols"],
+          enum: [
+            "diagnostics",
+            "definition",
+            "references",
+            "symbols",
+            "hover",
+            "goToImplementation",
+            "prepareCallHierarchy",
+            "incomingCalls",
+            "outgoingCalls"
+          ],
           description: "LSP operation to execute."
         },
         filePath: {
           type: "string",
           description:
-            "Workspace file/directory path or `file://` URI. Required for `definition` and `references`; optional for `diagnostics` and `symbols`."
+            "Workspace file/directory path or `file://` URI. Required for position-based operations (`definition`, `references`, `hover`, `goToImplementation`, `prepareCallHierarchy`, and `incomingCalls`/`outgoingCalls` when `item` is omitted)."
         },
         paths: {
           type: "string",
@@ -742,16 +1085,16 @@ export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
         },
         line: {
           type: "number",
-          description: "1-based line number (required for `definition` and `references`)."
+          description: "1-based line number (required for position-based operations)."
         },
         symbol: {
           type: "string",
           description:
-            "Optional identifier name on `line` (recommended over manual column math for `definition`/`references`)."
+            "Optional identifier name on `line` (recommended over manual column math)."
         },
         character: {
           type: "number",
-          description: "Optional 1-based character column for `definition`/`references`."
+          description: "Optional 1-based character column."
         },
         query: {
           type: "string",
@@ -769,6 +1112,11 @@ export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
         maxResults: {
           type: "number",
           description: "Maximum references to return (default: 100, max: 100)."
+        },
+        item: {
+          type: "object",
+          description:
+            "Optional CallHierarchyItem returned by `prepareCallHierarchy` for `incomingCalls`/`outgoingCalls`."
         }
       },
       required: ["operation"]
@@ -786,18 +1134,28 @@ export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
         return {
           ok: false,
           error:
-            "Invalid `lsp` arguments. Expected `{ operation: 'diagnostics'|'definition'|'references'|'symbols', ... }`."
+            "Invalid `lsp` arguments. Expected `{ operation: 'diagnostics'|'definition'|'references'|'symbols'|'hover'|'goToImplementation'|'prepareCallHierarchy'|'incomingCalls'|'outgoingCalls', ... }`."
         }
       }
       const args = decoded.value
       const filePath = args.filePath?.trim() || args.path?.trim()
       if (
-        (args.operation === "definition" || args.operation === "references") &&
+        POSITION_REQUIRED_OPS.has(args.operation) &&
         (!filePath || args.line === undefined || !Number.isFinite(args.line))
       ) {
         return {
           ok: false,
           error: `\`lsp\` operation \`${args.operation}\` requires \`filePath\` and 1-based \`line\`.`
+        }
+      }
+      if (
+        (args.operation === "incomingCalls" || args.operation === "outgoingCalls") &&
+        !args.item &&
+        (!filePath || args.line === undefined || !Number.isFinite(args.line))
+      ) {
+        return {
+          ok: false,
+          error: `\`lsp\` operation \`${args.operation}\` requires either \`item\` or \`filePath\` and 1-based \`line\`.`
         }
       }
       if (args.operation === "symbols" && !filePath && (!args.query || args.query.trim().length === 0)) {
@@ -817,10 +1175,16 @@ export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
         const list = parseDiagnosticPaths(a.paths, fp)
         return list ? `diagnostics ${list.join(", ")}` : "diagnostics"
       }
-      if (a.operation === "definition" || a.operation === "references") {
-        const loc = fp ? `${fp}${a.line !== undefined ? `:${a.line}` : ""}` : ""
+      if (
+        POSITION_REQUIRED_OPS.has(a.operation) ||
+        a.operation === "incomingCalls" ||
+        a.operation === "outgoingCalls"
+      ) {
+        const target = fp
+          ? `${fp}${a.line !== undefined ? `:${a.line}` : ""}`
+          : (a.item?.name ?? "")
         const sym = a.symbol ? ` (${a.symbol})` : ""
-        return `${a.operation} ${loc}${sym}`.trim()
+        return `${a.operation} ${target}${sym}`.trim()
       }
       if (a.query && fp) return `symbols "${a.query}" in ${fp}`
       if (a.query) return `symbols "${a.query}"`
@@ -835,7 +1199,7 @@ export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
             ok: false,
             preview: "invalid lsp arguments",
             content:
-              "Invalid `lsp` arguments. Expected `{ operation: 'diagnostics'|'definition'|'references'|'symbols', ... }`."
+              "Invalid `lsp` arguments. Expected `{ operation: 'diagnostics'|'definition'|'references'|'symbols'|'hover'|'goToImplementation'|'prepareCallHierarchy'|'incomingCalls'|'outgoingCalls', ... }`."
           }
         }
         const args = decoded.value
@@ -931,6 +1295,148 @@ export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
                 Effect.map((res) => ({
                   ok: true,
                   preview: `${res.symbols.length} symbol${res.symbols.length === 1 ? "" : "s"}`,
+                  content: JSON.stringify(res, null, 2)
+                }))
+              )
+          }),
+          Match.when("hover", () => {
+            if (!filePath || args.line === undefined || !Number.isFinite(args.line)) {
+              return Effect.succeed({
+                ok: false,
+                preview: "missing filePath or line",
+                content: "Error: `lsp` operation `hover` requires `filePath` and 1-based `line`."
+              })
+            }
+            return bridge
+              .hover(
+                {
+                  filePath,
+                  line: args.line,
+                  character: args.character,
+                  symbol: args.symbol
+                },
+                context.cwd
+              )
+              .pipe(
+                Effect.map((res) => ({
+                  ok: true,
+                  preview: res.found ? res.contents.split("\n")[0]!.slice(0, 60) : "no hover info",
+                  content: JSON.stringify(res, null, 2)
+                }))
+              )
+          }),
+          Match.when("goToImplementation", () => {
+            if (!filePath || args.line === undefined || !Number.isFinite(args.line)) {
+              return Effect.succeed({
+                ok: false,
+                preview: "missing filePath or line",
+                content:
+                  "Error: `lsp` operation `goToImplementation` requires `filePath` and 1-based `line`."
+              })
+            }
+            return bridge
+              .goToImplementation(
+                {
+                  filePath,
+                  line: args.line,
+                  character: args.character,
+                  symbol: args.symbol
+                },
+                context.cwd
+              )
+              .pipe(
+                Effect.map((res) => ({
+                  ok: true,
+                  preview: `${res.implementations.length} implementation${res.implementations.length === 1 ? "" : "s"}`,
+                  content: JSON.stringify(res, null, 2)
+                }))
+              )
+          }),
+          Match.when("prepareCallHierarchy", () => {
+            if (!filePath || args.line === undefined || !Number.isFinite(args.line)) {
+              return Effect.succeed({
+                ok: false,
+                preview: "missing filePath or line",
+                content:
+                  "Error: `lsp` operation `prepareCallHierarchy` requires `filePath` and 1-based `line`."
+              })
+            }
+            return bridge
+              .prepareCallHierarchy(
+                {
+                  filePath,
+                  line: args.line,
+                  character: args.character,
+                  symbol: args.symbol
+                },
+                context.cwd
+              )
+              .pipe(
+                Effect.map((res) => ({
+                  ok: true,
+                  preview: `${res.items.length} call hierarchy item${res.items.length === 1 ? "" : "s"}`,
+                  content: JSON.stringify(res, null, 2)
+                }))
+              )
+          }),
+          Match.when("incomingCalls", () => {
+            if (
+              !args.item &&
+              (!filePath || args.line === undefined || !Number.isFinite(args.line))
+            ) {
+              return Effect.succeed({
+                ok: false,
+                preview: "missing item or filePath/line",
+                content:
+                  "Error: `lsp` operation `incomingCalls` requires either `item` or `filePath` and 1-based `line`."
+              })
+            }
+            return bridge
+              .incomingCalls(
+                {
+                  item: args.item,
+                  filePath,
+                  line: args.line,
+                  character: args.character,
+                  symbol: args.symbol
+                },
+                context.cwd
+              )
+              .pipe(
+                Effect.map((res) => ({
+                  ok: true,
+                  preview: `${res.calls.length} incoming call${res.calls.length === 1 ? "" : "s"}`,
+                  content: JSON.stringify(res, null, 2)
+                }))
+              )
+          }),
+          Match.when("outgoingCalls", () => {
+            if (
+              !args.item &&
+              (!filePath || args.line === undefined || !Number.isFinite(args.line))
+            ) {
+              return Effect.succeed({
+                ok: false,
+                preview: "missing item or filePath/line",
+                content:
+                  "Error: `lsp` operation `outgoingCalls` requires either `item` or `filePath` and 1-based `line`."
+              })
+            }
+            return bridge
+              .outgoingCalls(
+                {
+                  item: args.item,
+                  filePath,
+                  line: args.line,
+                  character: args.character,
+                  symbol: args.symbol
+                },
+                context.cwd
+              )
+              .pipe(
+                Effect.map((res) => ({
+                  ok: true,
+                  preview: `${res.calls.length} outgoing call${res.calls.length === 1 ? "" : "s"}`,
                   content: JSON.stringify(res, null, 2)
                 }))
               )

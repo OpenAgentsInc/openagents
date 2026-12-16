@@ -9,6 +9,7 @@
  * `@openagentsinc/agent/mcp/mcpGatewayHelpers.ts` for OAuth 2.1 PKCE/discovery.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
@@ -46,6 +47,9 @@ const MCP_PROTOCOL_VERSION = "2024-11-05"
 const DEFAULT_MCP_TIMEOUT_MS = 15_000
 export const DEFAULT_MCP_AUTO_BACKGROUND_MS = 120_000
 const MAX_MCP_OUTPUT_CHARS = 8_000
+const DEFAULT_MAX_INLINE_RESOURCE_TEXT_BYTES = 32_768
+const DEFAULT_MAX_INLINE_RESOURCE_BLOB_BYTES = 4_096
+const MAX_PAGINATION_PAGES = 20
 const MAX_SCHEMA_DEPTH = 12
 const MAX_STDERR_CHARS = 4_096
 const DEFAULT_HTTP_MAX_RETRIES = 2
@@ -79,9 +83,11 @@ type JsonObject = Readonly<Record<string, Schema.Json>>
 const JsonObjectSchema = Schema.Record(Schema.String, Schema.Json)
 const JsonObjectFromString = Schema.fromJsonString(JsonObjectSchema)
 
-const JsonRpcResponseFromString = Schema.fromJsonString(
+const JsonRpcMessageFromString = Schema.fromJsonString(
   Schema.Struct({
     id: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String, Schema.Null])),
+    method: Schema.optionalKey(Schema.String),
+    params: Schema.optionalKey(Schema.Json),
     result: Schema.optionalKey(Schema.Json),
     error: Schema.optionalKey(
       Schema.Struct({
@@ -91,7 +97,7 @@ const JsonRpcResponseFromString = Schema.fromJsonString(
     )
   })
 )
-type JsonRpcResponse = typeof JsonRpcResponseFromString.Type
+type JsonRpcMessage = typeof JsonRpcMessageFromString.Type
 
 const StoredMcpOAuthGrantSchema = Schema.Struct({
   serverKey: Schema.String,
@@ -143,10 +149,110 @@ export interface McpToolSchema {
   readonly annotations?: McpToolAnnotations | undefined
 }
 
+export interface McpServerCapabilities {
+  readonly tools?: boolean | undefined
+  readonly resources?: boolean | undefined
+  readonly prompts?: boolean | undefined
+  readonly logging?: boolean | undefined
+}
+
+export interface McpResourceSchema {
+  readonly serverName: string
+  readonly uri: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly mimeType?: string | undefined
+  readonly size?: number | undefined
+}
+
+export interface McpResourceTemplateSchema {
+  readonly serverName: string
+  readonly uriTemplate: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly mimeType?: string | undefined
+}
+
+export interface McpResourceContentItem {
+  readonly uri: string
+  readonly kind: "text" | "blob"
+  readonly mimeType?: string | undefined
+  readonly text?: string | undefined
+  readonly blob?: string | undefined
+  readonly spilledFilePath?: string | undefined
+  readonly byteLength: number
+  readonly sha256?: string | undefined
+  readonly truncated?: boolean | undefined
+}
+
+export interface McpReadResourceResult {
+  readonly serverName: string
+  readonly uri: string
+  readonly contents: ReadonlyArray<McpResourceContentItem>
+}
+
+export interface ReadMcpResourceOptions {
+  readonly maxInlineTextBytes?: number | undefined
+  readonly maxInlineBlobBytes?: number | undefined
+  readonly blobSpillDir?: string | undefined
+  readonly timeoutMs?: number | undefined
+}
+
+export interface McpPromptArgumentSchema {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly required?: boolean | undefined
+}
+
+export interface McpPromptSchema {
+  readonly serverName: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly arguments?: ReadonlyArray<McpPromptArgumentSchema> | undefined
+}
+
+export interface McpPromptMessage {
+  readonly role: "user" | "assistant"
+  readonly content: string
+  readonly rawContent?: Schema.Json | undefined
+}
+
+export interface McpGetPromptResult {
+  readonly serverName: string
+  readonly promptName: string
+  readonly description?: string | undefined
+  readonly messages: ReadonlyArray<McpPromptMessage>
+}
+
+export type McpElicitationAction = "accept" | "decline" | "cancel"
+
+export interface McpElicitationRequest {
+  readonly serverName: string
+  readonly mode: "form" | "url"
+  readonly message: string
+  readonly requestedSchema?: JsonObject | undefined
+  readonly url?: string | undefined
+  readonly elicitationId?: string | undefined
+}
+
+export interface McpElicitationResponse {
+  readonly action: McpElicitationAction
+  readonly content?: Readonly<Record<string, Schema.Json>> | undefined
+}
+
+export type McpElicitationHandler = (
+  request: McpElicitationRequest
+) => Promise<McpElicitationResponse>
+
 export interface McpServerState {
   readonly spec: DiscoveredLocalMcpServer
   status: McpServerStatus
   tools: ReadonlyArray<McpToolSchema>
+  resources?: ReadonlyArray<McpResourceSchema> | undefined
+  resourceTemplates?: ReadonlyArray<McpResourceTemplateSchema> | undefined
+  prompts?: ReadonlyArray<McpPromptSchema> | undefined
+  instructions?: string | undefined
+  capabilities?: McpServerCapabilities | undefined
   error?: string | undefined
 }
 
@@ -820,6 +926,11 @@ export async function authenticateMcpServerOAuth(
 
 // --- Transports ---
 
+type McpServerRequestHandler = (
+  method: string,
+  params: JsonObject | undefined
+) => Promise<Schema.Json | undefined>
+
 interface McpTransportConnection {
   request(method: string, params?: JsonObject, timeoutMs?: number): Promise<Schema.Json | undefined>
   notify(method: string, params?: JsonObject): Promise<void>
@@ -827,8 +938,72 @@ interface McpTransportConnection {
   close(): void
 }
 
+function mimeTypeToExtension(mimeType: string | undefined): string {
+  if (!mimeType) return ".bin"
+  const clean = mimeType.split(";")[0]?.trim().toLowerCase() ?? ""
+  switch (clean) {
+    case "application/json":
+      return ".json"
+    case "text/plain":
+      return ".txt"
+    case "text/markdown":
+      return ".md"
+    case "text/html":
+      return ".html"
+    case "text/csv":
+      return ".csv"
+    case "application/pdf":
+      return ".pdf"
+    case "image/png":
+      return ".png"
+    case "image/jpeg":
+      return ".jpg"
+    case "image/webp":
+      return ".webp"
+    case "image/gif":
+      return ".gif"
+    case "image/svg+xml":
+      return ".svg"
+    case "application/xml":
+    case "text/xml":
+      return ".xml"
+    case "application/zip":
+      return ".zip"
+    default:
+      return clean.startsWith("text/") ? ".txt" : ".bin"
+  }
+}
+
+export function spillMcpResourceBlobToDisk(
+  data: Buffer,
+  options: {
+    readonly serverName: string
+    readonly uri: string
+    readonly mimeType?: string | undefined
+    readonly blobSpillDir?: string | undefined
+  }
+): { readonly filePath: string; readonly byteLength: number; readonly sha256: string } {
+  const dir = options.blobSpillDir ?? path.join(os.tmpdir(), "psionic-mcp-blobs")
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const sha256 = crypto.createHash("sha256").update(data).digest("hex")
+  const ext = mimeTypeToExtension(options.mimeType)
+  const safeServer = sanitizeToolIdentifier(options.serverName).slice(0, 32)
+  const fileName = `${safeServer}-${sha256.slice(0, 16)}${ext}`
+  const filePath = path.join(dir, fileName)
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(tmpPath, data, { mode: 0o600 })
+  fs.renameSync(tmpPath, filePath)
+  try {
+    fs.chmodSync(filePath, 0o600)
+  } catch {
+    // Best-effort on non-POSIX platforms
+  }
+  return { filePath, byteLength: data.byteLength, sha256 }
+}
+
 class StdioMcpConnection implements McpTransportConnection {
   private readonly child: ChildProcessWithoutNullStreams
+  private readonly onServerRequest?: McpServerRequestHandler | undefined
   private readonly pending = new Map<
     number,
     {
@@ -851,8 +1026,10 @@ class StdioMcpConnection implements McpTransportConnection {
       readonly baseEnv?: Readonly<Record<string, string | undefined>> | undefined
       readonly scrubEnv?: boolean | undefined
       readonly envAllowlist?: ReadonlyArray<string> | undefined
+      readonly onServerRequest?: McpServerRequestHandler | undefined
     }
   ) {
+    this.onServerRequest = envOptions?.onServerRequest
     const explicitEnv: Record<string, string> = {}
     for (const [k, v] of extraEnvPairs) {
       explicitEnv[k] = v
@@ -903,6 +1080,15 @@ class StdioMcpConnection implements McpTransportConnection {
     return this.closed
   }
 
+  private writeJsonLine(payload: unknown): void {
+    if (this.closed) return
+    try {
+      this.child.stdin.write(`${JSON.stringify(payload)}\n`)
+    } catch {
+      // Ignore write-after-close
+    }
+  }
+
   private drainBuffer(): void {
     let idx = this.buffer.indexOf("\n")
     while (idx !== -1) {
@@ -916,9 +1102,18 @@ class StdioMcpConnection implements McpTransportConnection {
   }
 
   private handleLine(line: string): void {
-    const decoded = Schema.decodeOption(JsonRpcResponseFromString)(line)
+    const decoded = Schema.decodeOption(JsonRpcMessageFromString)(line)
     if (Option.isNone(decoded)) return
-    const parsed: JsonRpcResponse = decoded.value
+    const parsed: JsonRpcMessage = decoded.value
+
+    // Server-to-client JSON-RPC request (e.g. elicitation/create, ping)
+    if (typeof parsed.method === "string" && parsed.id !== undefined && parsed.id !== null) {
+      const reqId = parsed.id
+      const reqParams = isJsonObject(parsed.params) ? parsed.params : undefined
+      void this.handleServerRequest(reqId, parsed.method, reqParams)
+      return
+    }
+
     if (typeof parsed.id !== "number") return
     const waiter = this.pending.get(parsed.id)
     if (!waiter) return
@@ -928,6 +1123,38 @@ class StdioMcpConnection implements McpTransportConnection {
       waiter.reject(new Error(parsed.error.message ?? `MCP error ${parsed.error.code ?? -1}`))
     } else {
       waiter.resolve(parsed.result)
+    }
+  }
+
+  private async handleServerRequest(
+    id: number | string,
+    method: string,
+    params: JsonObject | undefined
+  ): Promise<void> {
+    if (method === "ping") {
+      this.writeJsonLine({ jsonrpc: "2.0", id, result: {} })
+      return
+    }
+    if (!this.onServerRequest) {
+      this.writeJsonLine({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32601, message: `Method '${method}' not handled by client` }
+      })
+      return
+    }
+    try {
+      const result = await this.onServerRequest(method, params)
+      this.writeJsonLine({ jsonrpc: "2.0", id, result: result ?? {} })
+    } catch (err) {
+      this.writeJsonLine({
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32000,
+          message: err instanceof Error ? err.message : String(err)
+        }
+      })
     }
   }
 
@@ -1003,6 +1230,7 @@ export interface HttpMcpConnectionOptions {
   readonly onUnauthorized?: ((wwwAuthenticate: string | null) => Promise<string | undefined>) | undefined
   readonly maxRetries?: number | undefined
   readonly retryBaseDelayMs?: number | undefined
+  readonly onServerRequest?: McpServerRequestHandler | undefined
 }
 
 export class HttpMcpConnection implements McpTransportConnection {
@@ -1013,6 +1241,7 @@ export class HttpMcpConnection implements McpTransportConnection {
   private readonly onUnauthorized?:
     | ((wwwAuthenticate: string | null) => Promise<string | undefined>)
     | undefined
+  private readonly onServerRequest?: McpServerRequestHandler | undefined
   private readonly maxRetries: number
   private readonly retryBaseDelayMs: number
   private sessionId: string | undefined
@@ -1034,6 +1263,7 @@ export class HttpMcpConnection implements McpTransportConnection {
       this.fetchImpl = fetchImplOrOptions.fetchImpl ?? fetch
       this.getBearerToken = fetchImplOrOptions.getBearerToken
       this.onUnauthorized = fetchImplOrOptions.onUnauthorized
+      this.onServerRequest = fetchImplOrOptions.onServerRequest
       this.maxRetries = Math.max(0, fetchImplOrOptions.maxRetries ?? DEFAULT_HTTP_MAX_RETRIES)
       this.retryBaseDelayMs = Math.max(
         0,
@@ -1129,7 +1359,7 @@ export class HttpMcpConnection implements McpTransportConnection {
 
       const ct = res.headers.get("content-type") ?? ""
       const rawBody = await res.text()
-      let parsed: JsonRpcResponse | undefined
+      let parsed: JsonRpcMessage | undefined
 
       if (ct.includes("text/event-stream")) {
         for (const line of rawBody.split("\n")) {
@@ -1137,13 +1367,23 @@ export class HttpMcpConnection implements McpTransportConnection {
           if (!trimmed.startsWith("data:")) continue
           const data = trimmed.slice(5).trim()
           if (!data || data === "[DONE]") continue
-          const decoded = Schema.decodeOption(JsonRpcResponseFromString)(data)
+          const decoded = Schema.decodeOption(JsonRpcMessageFromString)(data)
           if (Option.isSome(decoded)) {
-            parsed = decoded.value
+            const msg = decoded.value
+            if (typeof msg.method === "string" && msg.id !== undefined && msg.id !== null) {
+              await this.respondToServerRequest(
+                msg.id,
+                msg.method,
+                isJsonObject(msg.params) ? msg.params : undefined,
+                bearerToken
+              )
+              continue
+            }
+            parsed = msg
           }
         }
       } else if (rawBody.trim().length > 0) {
-        const decoded = Schema.decodeOption(JsonRpcResponseFromString)(rawBody)
+        const decoded = Schema.decodeOption(JsonRpcMessageFromString)(rawBody)
         if (Option.isSome(decoded)) {
           parsed = decoded.value
         }
@@ -1159,6 +1399,48 @@ export class HttpMcpConnection implements McpTransportConnection {
     }
 
     throw new Error(`MCP HTTP request '${method}' exhausted retries`)
+  }
+
+  private async respondToServerRequest(
+    id: number | string,
+    method: string,
+    params: JsonObject | undefined,
+    bearerToken?: string
+  ): Promise<void> {
+    let responsePayload: Record<string, unknown>
+    if (method === "ping") {
+      responsePayload = { jsonrpc: "2.0", id, result: {} }
+    } else if (!this.onServerRequest) {
+      responsePayload = {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32601, message: `Method '${method}' not handled by client` }
+      }
+    } else {
+      try {
+        const result = await this.onServerRequest(method, params)
+        responsePayload = { jsonrpc: "2.0", id, result: result ?? {} }
+      } catch (err) {
+        responsePayload = {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32000,
+            message: err instanceof Error ? err.message : String(err)
+          }
+        }
+      }
+    }
+    try {
+      await this.fetchImpl(this.url, {
+        method: "POST",
+        headers: this.buildHeaders(bearerToken),
+        body: JSON.stringify(responsePayload),
+        signal: AbortSignal.timeout(5_000)
+      })
+    } catch {
+      // Best-effort reply for inline SSE server requests
+    }
   }
 
   async notify(method: string, params?: JsonObject): Promise<void> {
@@ -1192,6 +1474,38 @@ function mapParsedTransport(raw: string | undefined): "stdio" | "http" | undefin
   )
 }
 
+function readLocalScopeMcpConfig(cwd: string): ReadonlyArray<DiscoveredLocalMcpServer> {
+  const filePath = path.join(cwd, ".psionic", "mcp.local.json")
+  if (!fs.existsSync(filePath)) return []
+  try {
+    const raw = fs.readFileSync(filePath, "utf8")
+    const parsed = parseGenericMcpServersJson(raw)
+    return parsed.map((srv) => ({
+      key: `psionic-local:${srv.name.toLowerCase()}`,
+      name: srv.name,
+      transport: mapParsedTransport(srv.transport),
+      ...(srv.unsupported !== undefined ? { unsupported: srv.unsupported } : {}),
+      command: srv.command,
+      args: srv.args,
+      env: srv.env,
+      url: srv.url,
+      headers: srv.headers,
+      valuesToEnter: [],
+      dropped: [],
+      disabled: srv.disabled === true,
+      sources: [
+        {
+          agent: "workspace" as const,
+          filePath,
+          displayPath: ".psionic/mcp.local.json"
+        }
+      ]
+    }))
+  } catch {
+    return []
+  }
+}
+
 function readPsionicMcpConfig(homeDir: string): ReadonlyArray<DiscoveredLocalMcpServer> {
   const filePath = path.join(homeDir, ".openagents", "psionic-code", "mcp.json")
   if (!fs.existsSync(filePath)) return []
@@ -1202,6 +1516,7 @@ function readPsionicMcpConfig(homeDir: string): ReadonlyArray<DiscoveredLocalMcp
       key: `psionic:${srv.name.toLowerCase()}`,
       name: srv.name,
       transport: mapParsedTransport(srv.transport),
+      ...(srv.unsupported !== undefined ? { unsupported: srv.unsupported } : {}),
       command: srv.command,
       args: srv.args,
       env: srv.env,
@@ -1264,6 +1579,14 @@ export interface McpManagerOptions {
   readonly allowManagedMcpServersOnly?: boolean | undefined
   readonly managedMcpServerNames?: ReadonlyArray<string> | undefined
   readonly managedMcpServers?: ReadonlyArray<DiscoveredLocalMcpServer> | undefined
+  /** Ephemeral MCP servers injected via `--mcp-config <path|json>`. */
+  readonly ephemeralServers?: ReadonlyArray<DiscoveredLocalMcpServer> | undefined
+  /** When `true` (`--strict-mcp-config`), ignore all discovered MCP configs except `ephemeralServers`. */
+  readonly strictMcpConfig?: boolean | undefined
+  /** Callback invoked when an MCP server sends an `elicitation/create` request. */
+  readonly elicitationHandler?: McpElicitationHandler | undefined
+  /** Directory where large binary/text MCP resource blobs are spilled to disk. */
+  readonly blobSpillDir?: string | undefined
 }
 
 export class McpManager {
@@ -1285,6 +1608,10 @@ export class McpManager {
   private allowManagedMcpServersOnly: boolean
   private managedMcpServerNames: ReadonlySet<string>
   private managedMcpServers: ReadonlyArray<DiscoveredLocalMcpServer>
+  private ephemeralServers: ReadonlyArray<DiscoveredLocalMcpServer>
+  private strictMcpConfig: boolean
+  private elicitationHandler?: McpElicitationHandler | undefined
+  private readonly blobSpillDir?: string | undefined
   private readonly states = new Map<string, McpServerState>()
   private readonly connections = new Map<string, McpTransportConnection>()
   private readonly reconnectAttempts = new Map<string, number>()
@@ -1316,7 +1643,30 @@ export class McpManager {
       (options.managedMcpServerNames ?? []).map((n) => normalizeServerKey(n))
     )
     this.managedMcpServers = options.managedMcpServers ? [...options.managedMcpServers] : []
+    this.ephemeralServers = options.ephemeralServers ? [...options.ephemeralServers] : []
+    this.strictMcpConfig = options.strictMcpConfig === true
+    this.elicitationHandler = options.elicitationHandler
+    this.blobSpillDir = options.blobSpillDir
     this.refreshDiscovery()
+  }
+
+  setElicitationHandler(handler: McpElicitationHandler | undefined): void {
+    this.elicitationHandler = handler
+  }
+
+  getElicitationHandler(): McpElicitationHandler | undefined {
+    return this.elicitationHandler
+  }
+
+  setEphemeralServers(
+    servers: ReadonlyArray<DiscoveredLocalMcpServer>,
+    strict?: boolean
+  ): ReadonlyArray<McpServerState> {
+    this.ephemeralServers = [...servers]
+    if (strict !== undefined) {
+      this.strictMcpConfig = strict
+    }
+    return this.refreshDiscovery()
   }
 
   /**
@@ -1383,28 +1733,54 @@ export class McpManager {
   }
 
   refreshDiscovery(): ReadonlyArray<McpServerState> {
-    const psionicServers = this.allowManagedMcpServersOnly ? [] : readPsionicMcpConfig(this.homeDir)
-    const discovered = discoverLocalAgentMcpServers({
-      ...(this.trustedWorkspace ? { workspaceDir: this.cwd } : {}),
-      homeDir: this.homeDir,
-      env: this.env
-    })
-
     const merged = new Map<string, DiscoveredLocalMcpServer>()
-    const candidates = this.allowManagedMcpServersOnly
-      ? [
-          ...this.managedMcpServers,
-          ...discovered.filter(
-            (s) =>
-              this.managedMcpServerNames.has(normalizeServerKey(s.name)) ||
-              s.sources.some(
-                (src) =>
-                  src.displayPath.includes("managed-settings") ||
-                  src.filePath.includes("managed-settings")
-              )
-          )
-        ]
-      : [...this.managedMcpServers, ...psionicServers, ...discovered, ...this.pluginServers]
+    let candidates: ReadonlyArray<DiscoveredLocalMcpServer>
+
+    if (this.strictMcpConfig) {
+      candidates = this.allowManagedMcpServersOnly
+        ? [
+            ...this.managedMcpServers,
+            ...this.ephemeralServers.filter((s) =>
+              this.managedMcpServerNames.has(normalizeServerKey(s.name))
+            )
+          ]
+        : [...this.ephemeralServers]
+    } else {
+      const localScopeServers =
+        this.allowManagedMcpServersOnly || !this.trustedWorkspace
+          ? []
+          : readLocalScopeMcpConfig(this.cwd)
+      const psionicServers = this.allowManagedMcpServersOnly
+        ? []
+        : readPsionicMcpConfig(this.homeDir)
+      const discovered = discoverLocalAgentMcpServers({
+        ...(this.trustedWorkspace ? { workspaceDir: this.cwd } : {}),
+        homeDir: this.homeDir,
+        env: this.env
+      })
+
+      candidates = this.allowManagedMcpServersOnly
+        ? [
+            ...this.managedMcpServers,
+            ...discovered.filter(
+              (s) =>
+                this.managedMcpServerNames.has(normalizeServerKey(s.name)) ||
+                s.sources.some(
+                  (src) =>
+                    src.displayPath.includes("managed-settings") ||
+                    src.filePath.includes("managed-settings")
+                )
+            )
+          ]
+        : [
+            ...this.managedMcpServers,
+            ...this.ephemeralServers,
+            ...localScopeServers,
+            ...psionicServers,
+            ...discovered,
+            ...this.pluginServers
+          ]
+    }
     for (const s of candidates) {
       const k = normalizeServerKey(s.name)
       if (!merged.has(k)) {
@@ -1452,8 +1828,8 @@ export class McpManager {
     if (!state) {
       throw new Error(`Unknown MCP server '${name}'. Run /mcp to list discovered servers.`)
     }
-    if (state.spec.transport !== "http" || !state.spec.url) {
-      throw new Error(`MCP server '${state.spec.name}' does not use Streamable HTTP transport.`)
+    if ((state.spec.transport !== "http" && state.spec.unsupported !== "sse") || !state.spec.url) {
+      throw new Error(`MCP server '${state.spec.name}' does not use Streamable HTTP or SSE transport.`)
     }
     return authenticateMcpServerOAuth({
       serverName: state.spec.name,
@@ -1471,11 +1847,52 @@ export class McpManager {
     })
   }
 
+  private buildServerRequestHandler(serverName: string): McpServerRequestHandler {
+    return async (method: string, params: JsonObject | undefined): Promise<Schema.Json | undefined> => {
+      if (method === "elicitation/create") {
+        const response = await this.handleElicitationRequest(serverName, params)
+        return response.content !== undefined
+          ? { action: response.action, content: response.content }
+          : { action: response.action }
+      }
+      throw new Error(`Unsupported client RPC method '${method}'`)
+    }
+  }
+
+  async handleElicitationRequest(
+    serverName: string,
+    params: JsonObject | undefined
+  ): Promise<McpElicitationResponse> {
+    if (!this.elicitationHandler) {
+      return { action: "decline" }
+    }
+    const mode = params?.mode === "url" ? "url" : "form"
+    const message =
+      typeof params?.message === "string" && params.message.trim().length > 0
+        ? params.message
+        : `MCP server '${serverName}' requested additional input.`
+    const requestedSchema = isJsonObject(params?.requestedSchema)
+      ? params.requestedSchema
+      : undefined
+    const url = typeof params?.url === "string" ? params.url : undefined
+    const elicitationId =
+      typeof params?.elicitationId === "string" ? params.elicitationId : undefined
+    return this.elicitationHandler({
+      serverName,
+      mode,
+      message,
+      ...(requestedSchema !== undefined ? { requestedSchema } : {}),
+      ...(url !== undefined ? { url } : {}),
+      ...(elicitationId !== undefined ? { elicitationId } : {})
+    })
+  }
+
   private createHttpConnection(key: string, state: McpServerState, url: string): HttpMcpConnection {
     const headerPairs = resolveEnvPairs(state.spec.headers, this.env)
     return new HttpMcpConnection(url, headerPairs, {
       fetchImpl: this.fetchImpl,
       retryBaseDelayMs: this.retryBaseDelayMs,
+      onServerRequest: this.buildServerRequestHandler(state.spec.name),
       getBearerToken: async () => {
         const stored = getStoredMcpOAuthGrant(this.homeDir, key, url)
         if (!stored) return undefined
@@ -1545,9 +1962,13 @@ export class McpManager {
       conn = new StdioMcpConnection(state.spec.command, state.spec.args ?? [], envPairs, this.cwd, {
         baseEnv: this.env,
         scrubEnv: this.scrubEnv,
-        envAllowlist: this.envAllowlist
+        envAllowlist: this.envAllowlist,
+        onServerRequest: this.buildServerRequestHandler(state.spec.name)
       })
-    } else if (state.spec.transport === "http" && state.spec.url) {
+    } else if (
+      (state.spec.transport === "http" || state.spec.unsupported === "sse") &&
+      state.spec.url
+    ) {
       conn = this.createHttpConnection(key, state, state.spec.url)
     } else {
       state.status = "error"
@@ -1556,12 +1977,33 @@ export class McpManager {
     }
 
     try {
-      await conn.request("initialize", {
+      const clientCapabilities: Record<string, Schema.Json> = {
+        ...(this.elicitationHandler ? { elicitation: {} } : {})
+      }
+      const initRes = await conn.request("initialize", {
         protocolVersion: MCP_PROTOCOL_VERSION,
-        capabilities: {},
+        capabilities: clientCapabilities,
         clientInfo: { name: "psionic-code", version: PSIONIC_CODE_VERSION }
       })
       await conn.notify("notifications/initialized")
+
+      const serverCapsRaw =
+        isJsonObject(initRes) && isJsonObject(initRes.capabilities)
+          ? initRes.capabilities
+          : undefined
+      const capabilities: McpServerCapabilities = {
+        tools: serverCapsRaw ? serverCapsRaw.tools !== undefined : true,
+        resources: serverCapsRaw ? serverCapsRaw.resources !== undefined : false,
+        prompts: serverCapsRaw ? serverCapsRaw.prompts !== undefined : false,
+        logging: serverCapsRaw ? serverCapsRaw.logging !== undefined : false
+      }
+      const instructions =
+        isJsonObject(initRes) &&
+        typeof initRes.instructions === "string" &&
+        initRes.instructions.trim().length > 0
+          ? initRes.instructions.trim()
+          : undefined
+
       const listRes = await conn.request("tools/list")
       const rawTools = isJsonObject(listRes) && isJsonArray(listRes.tools) ? listRes.tools : []
       const tools: Array<McpToolSchema> = []
@@ -1578,7 +2020,21 @@ export class McpManager {
       this.reconnectAttempts.set(key, 0)
       state.status = "connected"
       state.tools = tools
+      state.capabilities = capabilities
+      state.instructions = instructions
+      state.resources = []
+      state.resourceTemplates = []
+      state.prompts = []
       state.error = undefined
+
+      // Best-effort prefetch of advertised resources & prompts (never fails connect)
+      if (capabilities.resources) {
+        await this.listResources(state.spec.name).catch(() => [])
+      }
+      if (capabilities.prompts) {
+        await this.listPrompts(state.spec.name).catch(() => [])
+      }
+
       return {
         ok: true,
         message: `Connected MCP server '${state.spec.name}' (${tools.length} tool${tools.length === 1 ? "" : "s"}).`
@@ -1589,7 +2045,376 @@ export class McpManager {
       state.status = "error"
       state.error = msg
       state.tools = []
+      state.resources = []
+      state.resourceTemplates = []
+      state.prompts = []
       return { ok: false, message: `Failed to connect MCP server '${state.spec.name}': ${msg}` }
+    }
+  }
+
+  private async requestWithReconnect(
+    key: string,
+    serverName: string,
+    method: string,
+    params?: JsonObject,
+    timeoutMs: number = DEFAULT_MCP_TIMEOUT_MS
+  ): Promise<Schema.Json | undefined> {
+    let activeConn = this.connections.get(key)
+    if (!activeConn || activeConn.isClosed()) {
+      activeConn = await this.tryBoundedReconnect(key)
+    }
+    if (!activeConn) {
+      throw new Error(`MCP server '${serverName}' is not connected`)
+    }
+    try {
+      return await activeConn.request(method, params, timeoutMs)
+    } catch (err) {
+      if (isTransientTransportError(err)) {
+        const reconnected = await this.tryBoundedReconnect(key)
+        if (reconnected) {
+          return await reconnected.request(method, params, timeoutMs)
+        }
+      }
+      throw err
+    }
+  }
+
+  private resolveTargetConnectedServers(
+    serverName?: string
+  ): ReadonlyArray<{ readonly key: string; readonly state: McpServerState }> {
+    if (serverName !== undefined && serverName.trim().length > 0) {
+      const key = normalizeServerKey(serverName)
+      const state = this.states.get(key)
+      if (!state) {
+        throw new Error(`Unknown MCP server '${serverName}'.`)
+      }
+      if (state.status !== "connected" || !this.connections.has(key)) {
+        throw new Error(`MCP server '${state.spec.name}' is not connected.`)
+      }
+      return [{ key, state }]
+    }
+    const connected: Array<{ readonly key: string; readonly state: McpServerState }> = []
+    for (const [key, state] of this.states) {
+      if (state.status === "connected" && this.connections.has(key)) {
+        connected.push({ key, state })
+      }
+    }
+    connected.sort((a, b) => a.state.spec.name.localeCompare(b.state.spec.name))
+    return connected
+  }
+
+  async listResources(
+    serverName?: string,
+    timeoutMs: number = DEFAULT_MCP_TIMEOUT_MS
+  ): Promise<ReadonlyArray<McpResourceSchema>> {
+    const targets = this.resolveTargetConnectedServers(serverName)
+    const all: Array<McpResourceSchema> = []
+    for (const { key, state } of targets) {
+      const serverResources: Array<McpResourceSchema> = []
+      let cursor: string | undefined
+      for (let page = 0; page < MAX_PAGINATION_PAGES; page += 1) {
+        let res: Schema.Json | undefined
+        try {
+          res = await this.requestWithReconnect(
+            key,
+            state.spec.name,
+            "resources/list",
+            cursor ? { cursor } : undefined,
+            timeoutMs
+          )
+        } catch (err) {
+          if (serverName !== undefined) throw err
+          break
+        }
+        const rawList = isJsonObject(res) && isJsonArray(res.resources) ? res.resources : []
+        for (const item of rawList) {
+          if (!isJsonObject(item) || typeof item.uri !== "string") continue
+          serverResources.push({
+            serverName: state.spec.name,
+            uri: item.uri,
+            name: typeof item.name === "string" && item.name.length > 0 ? item.name : item.uri,
+            ...(typeof item.description === "string" ? { description: item.description } : {}),
+            ...(typeof item.mimeType === "string" ? { mimeType: item.mimeType } : {}),
+            ...(typeof item.size === "number" && Number.isFinite(item.size)
+              ? { size: item.size }
+              : {})
+          })
+        }
+        cursor =
+          isJsonObject(res) && typeof res.nextCursor === "string" && res.nextCursor.length > 0
+            ? res.nextCursor
+            : undefined
+        if (!cursor) break
+      }
+      state.resources = serverResources
+      all.push(...serverResources)
+    }
+    return all
+  }
+
+  async listResourceTemplates(
+    serverName?: string,
+    timeoutMs: number = DEFAULT_MCP_TIMEOUT_MS
+  ): Promise<ReadonlyArray<McpResourceTemplateSchema>> {
+    const targets = this.resolveTargetConnectedServers(serverName)
+    const all: Array<McpResourceTemplateSchema> = []
+    for (const { key, state } of targets) {
+      const serverTemplates: Array<McpResourceTemplateSchema> = []
+      let cursor: string | undefined
+      for (let page = 0; page < MAX_PAGINATION_PAGES; page += 1) {
+        let res: Schema.Json | undefined
+        try {
+          res = await this.requestWithReconnect(
+            key,
+            state.spec.name,
+            "resources/templates/list",
+            cursor ? { cursor } : undefined,
+            timeoutMs
+          )
+        } catch (err) {
+          if (serverName !== undefined) throw err
+          break
+        }
+        const rawList =
+          isJsonObject(res) && isJsonArray(res.resourceTemplates) ? res.resourceTemplates : []
+        for (const item of rawList) {
+          if (!isJsonObject(item) || typeof item.uriTemplate !== "string") continue
+          serverTemplates.push({
+            serverName: state.spec.name,
+            uriTemplate: item.uriTemplate,
+            name:
+              typeof item.name === "string" && item.name.length > 0 ? item.name : item.uriTemplate,
+            ...(typeof item.description === "string" ? { description: item.description } : {}),
+            ...(typeof item.mimeType === "string" ? { mimeType: item.mimeType } : {})
+          })
+        }
+        cursor =
+          isJsonObject(res) && typeof res.nextCursor === "string" && res.nextCursor.length > 0
+            ? res.nextCursor
+            : undefined
+        if (!cursor) break
+      }
+      state.resourceTemplates = serverTemplates
+      all.push(...serverTemplates)
+    }
+    return all
+  }
+
+  async readResource(
+    serverName: string,
+    uri: string,
+    options: ReadMcpResourceOptions = {}
+  ): Promise<McpReadResourceResult> {
+    const targets = this.resolveTargetConnectedServers(serverName)
+    const { key, state } = targets[0]!
+    const timeoutMs = options.timeoutMs ?? DEFAULT_MCP_TIMEOUT_MS
+    const maxInlineTextBytes = Math.max(
+      128,
+      options.maxInlineTextBytes ?? DEFAULT_MAX_INLINE_RESOURCE_TEXT_BYTES
+    )
+    const maxInlineBlobBytes = Math.max(
+      0,
+      options.maxInlineBlobBytes ?? DEFAULT_MAX_INLINE_RESOURCE_BLOB_BYTES
+    )
+    const spillDir = options.blobSpillDir ?? this.blobSpillDir
+
+    const raw = await this.requestWithReconnect(
+      key,
+      state.spec.name,
+      "resources/read",
+      { uri },
+      timeoutMs
+    )
+    const rawContents = isJsonObject(raw) && isJsonArray(raw.contents) ? raw.contents : []
+    const contents: Array<McpResourceContentItem> = []
+
+    for (const entry of rawContents) {
+      if (!isJsonObject(entry)) continue
+      const itemUri = typeof entry.uri === "string" && entry.uri.length > 0 ? entry.uri : uri
+      const mimeType = typeof entry.mimeType === "string" ? entry.mimeType : undefined
+
+      if (typeof entry.blob === "string") {
+        const decodedBytes = Buffer.from(entry.blob, "base64")
+        if (decodedBytes.byteLength > maxInlineBlobBytes) {
+          const spilled = spillMcpResourceBlobToDisk(decodedBytes, {
+            serverName: state.spec.name,
+            uri: itemUri,
+            mimeType,
+            blobSpillDir: spillDir
+          })
+          contents.push({
+            uri: itemUri,
+            kind: "blob",
+            ...(mimeType !== undefined ? { mimeType } : {}),
+            spilledFilePath: spilled.filePath,
+            byteLength: spilled.byteLength,
+            sha256: spilled.sha256,
+            truncated: true
+          })
+        } else {
+          contents.push({
+            uri: itemUri,
+            kind: "blob",
+            ...(mimeType !== undefined ? { mimeType } : {}),
+            blob: entry.blob,
+            byteLength: decodedBytes.byteLength
+          })
+        }
+        continue
+      }
+
+      const textVal = typeof entry.text === "string" ? entry.text : JSON.stringify(entry)
+      const textBytes = Buffer.from(textVal, "utf8")
+      if (textBytes.byteLength > maxInlineTextBytes) {
+        const spilled = spillMcpResourceBlobToDisk(textBytes, {
+          serverName: state.spec.name,
+          uri: itemUri,
+          mimeType: mimeType ?? "text/plain",
+          blobSpillDir: spillDir
+        })
+        const previewChars = Math.min(textVal.length, Math.max(256, Math.floor(maxInlineTextBytes / 2)))
+        contents.push({
+          uri: itemUri,
+          kind: "text",
+          ...(mimeType !== undefined ? { mimeType } : {}),
+          text: `${textVal.slice(0, previewChars)}\n…[spilled ${spilled.byteLength} bytes to ${spilled.filePath}]`,
+          spilledFilePath: spilled.filePath,
+          byteLength: spilled.byteLength,
+          sha256: spilled.sha256,
+          truncated: true
+        })
+      } else {
+        contents.push({
+          uri: itemUri,
+          kind: "text",
+          ...(mimeType !== undefined ? { mimeType } : {}),
+          text: textVal,
+          byteLength: textBytes.byteLength
+        })
+      }
+    }
+
+    return {
+      serverName: state.spec.name,
+      uri,
+      contents
+    }
+  }
+
+  async listPrompts(
+    serverName?: string,
+    timeoutMs: number = DEFAULT_MCP_TIMEOUT_MS
+  ): Promise<ReadonlyArray<McpPromptSchema>> {
+    const targets = this.resolveTargetConnectedServers(serverName)
+    const all: Array<McpPromptSchema> = []
+    for (const { key, state } of targets) {
+      const serverPrompts: Array<McpPromptSchema> = []
+      let cursor: string | undefined
+      for (let page = 0; page < MAX_PAGINATION_PAGES; page += 1) {
+        let res: Schema.Json | undefined
+        try {
+          res = await this.requestWithReconnect(
+            key,
+            state.spec.name,
+            "prompts/list",
+            cursor ? { cursor } : undefined,
+            timeoutMs
+          )
+        } catch (err) {
+          if (serverName !== undefined) throw err
+          break
+        }
+        const rawList = isJsonObject(res) && isJsonArray(res.prompts) ? res.prompts : []
+        for (const item of rawList) {
+          if (!isJsonObject(item) || typeof item.name !== "string") continue
+          const argsList: Array<McpPromptArgumentSchema> = []
+          if (isJsonArray(item.arguments)) {
+            for (const rawArg of item.arguments) {
+              if (!isJsonObject(rawArg) || typeof rawArg.name !== "string") continue
+              argsList.push({
+                name: rawArg.name,
+                ...(typeof rawArg.description === "string"
+                  ? { description: rawArg.description }
+                  : {}),
+                ...(typeof rawArg.required === "boolean" ? { required: rawArg.required } : {})
+              })
+            }
+          }
+          serverPrompts.push({
+            serverName: state.spec.name,
+            name: item.name,
+            ...(typeof item.description === "string" ? { description: item.description } : {}),
+            ...(argsList.length > 0 ? { arguments: argsList } : {})
+          })
+        }
+        cursor =
+          isJsonObject(res) && typeof res.nextCursor === "string" && res.nextCursor.length > 0
+            ? res.nextCursor
+            : undefined
+        if (!cursor) break
+      }
+      state.prompts = serverPrompts
+      all.push(...serverPrompts)
+    }
+    return all
+  }
+
+  async getPrompt(
+    serverName: string,
+    promptName: string,
+    args?: Readonly<Record<string, string>>,
+    timeoutMs: number = DEFAULT_MCP_TIMEOUT_MS
+  ): Promise<McpGetPromptResult> {
+    const targets = this.resolveTargetConnectedServers(serverName)
+    const { key, state } = targets[0]!
+    const params: Record<string, Schema.Json> = { name: promptName }
+    if (args && Object.keys(args).length > 0) {
+      params.arguments = args
+    }
+    const raw = await this.requestWithReconnect(
+      key,
+      state.spec.name,
+      "prompts/get",
+      params,
+      timeoutMs
+    )
+    const description =
+      isJsonObject(raw) && typeof raw.description === "string" ? raw.description : undefined
+    const rawMessages = isJsonObject(raw) && isJsonArray(raw.messages) ? raw.messages : []
+    const messages: Array<McpPromptMessage> = []
+    for (const entry of rawMessages) {
+      if (!isJsonObject(entry)) continue
+      const role = entry.role === "assistant" ? "assistant" : "user"
+      const rawContent = entry.content
+      let text = ""
+      if (typeof rawContent === "string") {
+        text = rawContent
+      } else if (isJsonObject(rawContent)) {
+        if (typeof rawContent.text === "string") {
+          text = rawContent.text
+        } else if (
+          rawContent.type === "resource" &&
+          isJsonObject(rawContent.resource) &&
+          typeof rawContent.resource.text === "string"
+        ) {
+          text = rawContent.resource.text
+        } else {
+          text = JSON.stringify(rawContent)
+        }
+      } else if (rawContent !== undefined) {
+        text = JSON.stringify(rawContent)
+      }
+      messages.push({
+        role,
+        content: text,
+        ...(rawContent !== undefined ? { rawContent } : {})
+      })
+    }
+    return {
+      serverName: state.spec.name,
+      promptName,
+      ...(description !== undefined ? { description } : {}),
+      messages
     }
   }
 
@@ -1622,6 +2447,10 @@ export class McpManager {
     if (state) {
       state.status = state.spec.disabled ? "disabled" : "disconnected"
       state.tools = []
+      state.resources = []
+      state.resourceTemplates = []
+      state.prompts = []
+      state.instructions = undefined
       state.error = undefined
       return true
     }
@@ -1637,6 +2466,10 @@ export class McpManager {
       if (state) {
         state.status = state.spec.disabled ? "disabled" : "disconnected"
         state.tools = []
+        state.resources = []
+        state.resourceTemplates = []
+        state.prompts = []
+        state.instructions = undefined
       }
     }
   }

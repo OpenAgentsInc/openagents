@@ -37,6 +37,8 @@ import {
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry
 } from "../skills/discovery.ts"
+import { createStdioLspBackend } from "../tools/lspStdioClient.ts"
+import type { ExternalLspBackend, SessionLspBridge } from "../tools/lspTools.ts"
 import {
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   PluginManagedPolicySchema,
@@ -75,6 +77,25 @@ export interface RejectedPluginRecord {
   readonly reason: string
 }
 
+export interface ResolvedPluginLspServer {
+  readonly id: string
+  readonly pluginName: string
+  readonly pluginRootDir: string
+  readonly command: string
+  readonly args: ReadonlyArray<string>
+  readonly extensions: ReadonlyArray<string>
+  readonly env?: Readonly<Record<string, string>> | undefined
+  readonly initializationOptions?: Readonly<Record<string, unknown>> | undefined
+  readonly spec: PluginLspServerSpec
+}
+
+export interface CreatePluginLspBackendsOptions {
+  readonly requestTimeoutMs?: number | undefined
+  readonly diagnosticsWaitMs?: number | undefined
+  readonly scrubEnv?: boolean | undefined
+  readonly envAllowlist?: ReadonlyArray<string> | undefined
+}
+
 export interface LoadedPluginBundle {
   readonly name: string
   readonly version: string
@@ -87,9 +108,13 @@ export interface LoadedPluginBundle {
   readonly commands: ReadonlyArray<DiscoveredCustomCommand>
   readonly skills: ReadonlyArray<DiscoveredSkillEntry>
   readonly agents: ReadonlyArray<CustomAgentProfile>
+  readonly namespacedCommands: ReadonlyArray<DiscoveredCustomCommand>
+  readonly namespacedSkills: ReadonlyArray<DiscoveredSkillEntry>
+  readonly namespacedAgents: ReadonlyArray<CustomAgentProfile>
   readonly hooks: ReadonlyArray<HookDefinition>
   readonly mcpServers: ReadonlyArray<DiscoveredLocalMcpServer>
   readonly lspServers: ReadonlyArray<PluginLspServerSpec>
+  readonly resolvedLspServers: ReadonlyArray<ResolvedPluginLspServer>
   readonly outputStyles: ReadonlyArray<OutputStyleDefinition>
 }
 
@@ -100,9 +125,13 @@ export interface PluginLoadResult {
   readonly commands: ReadonlyArray<DiscoveredCustomCommand>
   readonly skills: ReadonlyArray<DiscoveredSkillEntry>
   readonly agents: ReadonlyArray<CustomAgentProfile>
+  readonly namespacedCommands?: ReadonlyArray<DiscoveredCustomCommand> | undefined
+  readonly namespacedSkills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
+  readonly namespacedAgents?: ReadonlyArray<CustomAgentProfile> | undefined
   readonly hooks: ReadonlyArray<HookDefinition>
   readonly mcpServers: ReadonlyArray<DiscoveredLocalMcpServer>
   readonly lspServers: ReadonlyArray<PluginLspServerSpec>
+  readonly resolvedLspServers?: ReadonlyArray<ResolvedPluginLspServer> | undefined
   readonly outputStyles: ReadonlyArray<OutputStyleDefinition>
 }
 
@@ -111,6 +140,7 @@ interface CachedPluginEntry {
   readonly size: number
   readonly contentSha256: string
   readonly manifestVersion: string
+  readonly strictNamespacing: boolean
   readonly bundle: LoadedPluginBundle
 }
 
@@ -135,11 +165,17 @@ export class PluginManifestCache {
     realManifestPath: string,
     mtimeMs: number,
     size: number,
-    contentSha256: string
+    contentSha256: string,
+    strictNamespacing: boolean = false
   ): LoadedPluginBundle | undefined {
     const hit = this.entries.get(realManifestPath)
     if (!hit) return undefined
-    if (hit.mtimeMs === mtimeMs && hit.size === size && hit.contentSha256 === contentSha256) {
+    if (
+      hit.mtimeMs === mtimeMs &&
+      hit.size === size &&
+      hit.contentSha256 === contentSha256 &&
+      hit.strictNamespacing === strictNamespacing
+    ) {
       return { ...hit.bundle, cached: true }
     }
     return undefined
@@ -152,6 +188,7 @@ export class PluginManifestCache {
       readonly size: number
       readonly contentSha256: string
       readonly manifestVersion: string
+      readonly strictNamespacing?: boolean | undefined
     },
     bundle: LoadedPluginBundle
   ): void {
@@ -160,6 +197,7 @@ export class PluginManifestCache {
       size: meta.size,
       contentSha256: meta.contentSha256,
       manifestVersion: meta.manifestVersion,
+      strictNamespacing: meta.strictNamespacing === true,
       bundle
     })
   }
@@ -188,6 +226,51 @@ export interface LoadPluginsOptions {
   readonly rawManagedPolicyBlock?: Readonly<Record<string, unknown>> | undefined
   readonly cache?: PluginManifestCache | undefined
   readonly bypassCache?: boolean | undefined
+  /**
+   * When `true`, strictly enforce `plugin:item` namespacing on all plugin-contributed
+   * commands, skills, and agents (never emitting flat un-namespaced names).
+   * Note: `namespacedCommands`, `namespacedSkills`, and `namespacedAgents` are always populated.
+   */
+  readonly strictNamespacing?: boolean | undefined
+}
+
+/**
+ * Canonicalize a plugin-contributed command, skill, or agent identifier into strict
+ * `<plugin>:<item>` form.
+ *
+ * - Idempotent when `rawItemName` already starts with `<plugin>:`.
+ * - Prevents cross-plugin namespace spoofing by stripping any foreign `<otherPlugin>:` prefix
+ *   and enforcing `<plugin>:<leaf>`.
+ */
+export function formatPluginNamespacedId(pluginName: string, rawItemName: string): string {
+  const cleanPlugin = pluginName.trim().toLowerCase()
+  const cleanRaw = rawItemName.trim().toLowerCase()
+  const prefix = `${cleanPlugin}:`
+  if (cleanRaw.startsWith(prefix)) {
+    const rest = cleanRaw.slice(prefix.length).replace(/^:+/, "")
+    return rest.length > 0 ? `${cleanPlugin}:${rest}` : cleanPlugin
+  }
+  const colonIdx = cleanRaw.lastIndexOf(":")
+  const leaf = colonIdx >= 0 ? cleanRaw.slice(colonIdx + 1).trim() : cleanRaw
+  return leaf.length > 0 ? `${cleanPlugin}:${leaf}` : cleanPlugin
+}
+
+export function parsePluginNamespacedId(
+  id: string
+): { readonly pluginName: string; readonly itemName: string } | undefined {
+  const clean = id.trim().toLowerCase()
+  const colonIdx = clean.indexOf(":")
+  if (colonIdx <= 0 || colonIdx === clean.length - 1) return undefined
+  const pluginName = clean.slice(0, colonIdx)
+  const itemName = clean.slice(colonIdx + 1)
+  if (!validatePluginName(pluginName).ok || itemName.length === 0) return undefined
+  return { pluginName, itemName }
+}
+
+export function isStrictPluginNamespacedId(pluginName: string, id: string): boolean {
+  const parsed = parsePluginNamespacedId(id)
+  if (!parsed) return false
+  return parsed.pluginName === pluginName.trim().toLowerCase() && parsed.itemName.length > 0
 }
 
 function matchesPolicyPattern(pattern: string, pluginName: string): boolean {
@@ -582,6 +665,120 @@ function collectPluginMcpServers(
   return out
 }
 
+function collectPluginLspServers(
+  pluginName: string,
+  pluginRealRoot: string,
+  specs: ReadonlyArray<PluginLspServerSpec> | undefined
+):
+  | { readonly ok: true; readonly servers: ReadonlyArray<ResolvedPluginLspServer> }
+  | { readonly ok: false; readonly escapedPath: string } {
+  if (!specs || specs.length === 0) return { ok: true, servers: [] }
+  const out: Array<ResolvedPluginLspServer> = []
+  const seenIds = new Set<string>()
+
+  for (const spec of specs) {
+    const id = spec.id.trim()
+    if (id.length === 0) continue
+    const key = id.toLowerCase()
+    if (seenIds.has(key)) continue
+
+    let resolvedCommand = spec.command.trim()
+    const isRelativeCommand =
+      !path.isAbsolute(resolvedCommand) &&
+      (resolvedCommand.startsWith(".") ||
+        resolvedCommand.includes("/") ||
+        resolvedCommand.includes("\\"))
+    if (isRelativeCommand) {
+      const confined = resolveConfinedPluginPath(pluginRealRoot, resolvedCommand)
+      if (!confined) {
+        return { ok: false, escapedPath: spec.command }
+      }
+      resolvedCommand = confined
+    }
+
+    const normalizedExts: Array<string> = []
+    const seenExts = new Set<string>()
+    for (const rawExt of spec.extensions) {
+      const clean = rawExt.trim().toLowerCase()
+      if (clean.length === 0) continue
+      const ext = clean.startsWith(".") ? clean : `.${clean}`
+      if (!seenExts.has(ext)) {
+        seenExts.add(ext)
+        normalizedExts.push(ext)
+      }
+    }
+    if (normalizedExts.length === 0) continue
+
+    seenIds.add(key)
+    out.push({
+      id,
+      pluginName,
+      pluginRootDir: pluginRealRoot,
+      command: resolvedCommand,
+      args: spec.args ?? [],
+      extensions: normalizedExts,
+      ...(spec.env !== undefined ? { env: spec.env } : {}),
+      ...(spec.initializationOptions !== undefined
+        ? { initializationOptions: spec.initializationOptions }
+        : {}),
+      spec
+    })
+  }
+
+  return { ok: true, servers: out }
+}
+
+/**
+ * Create lazy auto-spawning stdio `ExternalLspBackend` instances from plugin-declared
+ * `lspServers` definitions. Child language servers are not spawned until the first
+ * LSP request or passive diagnostic check touches a matching file extension.
+ */
+export function createPluginLspBackends(
+  servers: ReadonlyArray<PluginLspServerSpec | ResolvedPluginLspServer>,
+  options: CreatePluginLspBackendsOptions = {}
+): ReadonlyArray<ExternalLspBackend> {
+  const backends: Array<ExternalLspBackend> = []
+  const seenIds = new Set<string>()
+  for (const srv of servers) {
+    const id = srv.id.trim()
+    if (id.length === 0) continue
+    const key = id.toLowerCase()
+    if (seenIds.has(key)) continue
+    seenIds.add(key)
+    backends.push(
+      createStdioLspBackend({
+        id,
+        command: srv.command,
+        args: srv.args,
+        extensions: srv.extensions,
+        env: srv.env,
+        initializationOptions: srv.initializationOptions,
+        requestTimeoutMs: options.requestTimeoutMs,
+        diagnosticsWaitMs: options.diagnosticsWaitMs,
+        scrubEnv: options.scrubEnv,
+        envAllowlist: options.envAllowlist
+      })
+    )
+  }
+  return backends
+}
+
+/**
+ * Convenience helper for registering all plugin-declared `lspServers` onto a
+ * `SessionLspBridge` so they auto-spawn lazily on demand.
+ */
+export function registerPluginLspBackends(
+  bridge: SessionLspBridge,
+  servers: ReadonlyArray<PluginLspServerSpec | ResolvedPluginLspServer>,
+  options: CreatePluginLspBackendsOptions = {}
+): ReadonlyArray<ExternalLspBackend> {
+  const backends = createPluginLspBackends(servers, options)
+  for (const backend of backends) {
+    bridge.registerExternalBackend(backend)
+  }
+  return backends
+}
+
 function checkPolicyForPlugin(
   pluginName: string,
   policy: PluginManagedPolicy | undefined
@@ -621,6 +818,7 @@ function checkPolicyForPlugin(
  */
 export function loadDeclarativePlugins(options: LoadPluginsOptions): PluginLoadResult {
   const cache = options.cache
+  const strictNamespacing = options.strictNamespacing === true
   const effectivePolicy =
     options.managedPolicy ?? extractPluginManagedPolicy(options.rawManagedPolicyBlock)
   const home = options.homeDir ?? os.homedir()
@@ -702,7 +900,13 @@ export function loadDeclarativePlugins(options: LoadPluginsOptions): PluginLoadR
 
       let bundle: LoadedPluginBundle | undefined
       if (cache && options.bypassCache !== true) {
-        const cached = cache.get(realManifestPath, stat.mtimeMs, stat.size, contentSha256)
+        const cached = cache.get(
+          realManifestPath,
+          stat.mtimeMs,
+          stat.size,
+          contentSha256,
+          strictNamespacing
+        )
         if (cached && cached.layer === layer) {
           const policyCheck = checkPolicyForPlugin(cached.name, effectivePolicy)
           if (!policyCheck.allowed) {
@@ -804,16 +1008,50 @@ export function loadDeclarativePlugins(options: LoadPluginsOptions): PluginLoadR
           continue
         }
 
-        const commands = collectPluginCommands(canonicalName, pluginRealRoot, manifest.commands)
-        const skills = collectPluginSkills(canonicalName, pluginRealRoot, manifest.skills)
-        const agents = collectPluginAgents(canonicalName, pluginRealRoot, manifest.agents)
+        const rawCommands = collectPluginCommands(canonicalName, pluginRealRoot, manifest.commands)
+        const rawSkills = collectPluginSkills(canonicalName, pluginRealRoot, manifest.skills)
+        const rawAgents = collectPluginAgents(canonicalName, pluginRealRoot, manifest.agents)
+
+        const namespacedCommands: ReadonlyArray<DiscoveredCustomCommand> = rawCommands.map((c) => ({
+          ...c,
+          name: formatPluginNamespacedId(canonicalName, c.name)
+        }))
+        const namespacedSkills: ReadonlyArray<DiscoveredSkillEntry> = rawSkills.map((s) => ({
+          ...s,
+          name: formatPluginNamespacedId(canonicalName, s.name)
+        }))
+        const namespacedAgents: ReadonlyArray<CustomAgentProfile> = rawAgents.map((a) => ({
+          ...a,
+          name: formatPluginNamespacedId(canonicalName, a.name)
+        }))
+
+        const commands = strictNamespacing ? namespacedCommands : rawCommands
+        const skills = strictNamespacing ? namespacedSkills : rawSkills
+        const agents = strictNamespacing ? namespacedAgents : rawAgents
+
         const hooks = collectPluginHooks(canonicalName, manifest.hooks)
         const mcpServers = collectPluginMcpServers(
           canonicalName,
           manifestPath,
           manifest.mcpServers
         )
+        const lspResolved = collectPluginLspServers(
+          canonicalName,
+          pluginRealRoot,
+          manifest.lspServers
+        )
+        if (!lspResolved.ok) {
+          rejected.push({
+            name: canonicalName,
+            layer,
+            manifestPath,
+            code: "path_escape",
+            reason: `Plugin '${canonicalName}' references LSP command '${lspResolved.escapedPath}' outside its plugin root.`
+          })
+          continue
+        }
         const lspServers = manifest.lspServers ?? []
+        const resolvedLspServers = lspResolved.servers
         const outputStyles = collectPluginOutputStyles(
           canonicalName,
           pluginRealRoot,
@@ -832,9 +1070,13 @@ export function loadDeclarativePlugins(options: LoadPluginsOptions): PluginLoadR
           commands,
           skills,
           agents,
+          namespacedCommands,
+          namespacedSkills,
+          namespacedAgents,
           hooks,
           mcpServers,
           lspServers,
+          resolvedLspServers,
           outputStyles
         }
 
@@ -844,7 +1086,8 @@ export function loadDeclarativePlugins(options: LoadPluginsOptions): PluginLoadR
             mtimeMs: stat.mtimeMs,
             size: stat.size,
             contentSha256,
-            manifestVersion: manifest.version
+            manifestVersion: manifest.version,
+            strictNamespacing
           },
           bundle
         )
@@ -861,18 +1104,26 @@ export function loadDeclarativePlugins(options: LoadPluginsOptions): PluginLoadR
   const commands: Array<DiscoveredCustomCommand> = []
   const skills: Array<DiscoveredSkillEntry> = []
   const agents: Array<CustomAgentProfile> = []
+  const namespacedCommands: Array<DiscoveredCustomCommand> = []
+  const namespacedSkills: Array<DiscoveredSkillEntry> = []
+  const namespacedAgents: Array<CustomAgentProfile> = []
   const hooks: Array<HookDefinition> = []
   const mcpServers: Array<DiscoveredLocalMcpServer> = []
   const lspServers: Array<PluginLspServerSpec> = []
+  const resolvedLspServers: Array<ResolvedPluginLspServer> = []
   const outputStyles: Array<OutputStyleDefinition> = []
 
   for (const p of plugins) {
     commands.push(...p.commands)
     skills.push(...p.skills)
     agents.push(...p.agents)
+    namespacedCommands.push(...p.namespacedCommands)
+    namespacedSkills.push(...p.namespacedSkills)
+    namespacedAgents.push(...p.namespacedAgents)
     hooks.push(...p.hooks)
     mcpServers.push(...p.mcpServers)
     lspServers.push(...p.lspServers)
+    resolvedLspServers.push(...p.resolvedLspServers)
     outputStyles.push(...p.outputStyles)
   }
 
@@ -884,9 +1135,13 @@ export function loadDeclarativePlugins(options: LoadPluginsOptions): PluginLoadR
     commands,
     skills,
     agents,
+    namespacedCommands,
+    namespacedSkills,
+    namespacedAgents,
     hooks,
     mcpServers,
     lspServers,
+    resolvedLspServers,
     outputStyles
   }
 }
