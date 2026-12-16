@@ -146,8 +146,8 @@ case "$PROFILE" in
 esac
 
 case "$ENGINE" in
-  qwen4|inkling|inkling-dual|co-resident) ;;
-  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, or co-resident (got: $ENGINE)" >&2; exit 2 ;;
+  qwen4|inkling|inkling-dual|co-resident|deepseek-maya) ;;
+  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, co-resident, or deepseek-maya (got: $ENGINE)" >&2; exit 2 ;;
 esac
 
 if [[ "$MODEL_VARIANT_EXPLICIT" != "1" ]]; then
@@ -161,6 +161,7 @@ if [[ "$MODEL_VARIANT_EXPLICIT" != "1" ]]; then
       ;;
     inkling)           MODEL_VARIANT="inkling-mini" ;;
     inkling-dual)      MODEL_VARIANT="inkling-dual" ;;
+    deepseek-maya)     MODEL_VARIANT="maya-s-1214" ;;
   esac
 fi
 
@@ -172,8 +173,8 @@ if [[ "$MODEL_VARIANT" == "blackwell-nvfp4" && "$DRAFT_K_EXPLICIT" != "1" ]]; th
 fi
 
 case "$MODEL_VARIANT" in
-  blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
-  *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+  blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual|maya-s-1214) ;;
+  *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, inkling-dual, or maya-s-1214 (got: $MODEL_VARIANT)" >&2; exit 2 ;;
 esac
 
 # Validate engine + model-variant pairing
@@ -214,9 +215,15 @@ esac
 ENABLE_QWEN4="0"
 ENABLE_INKLING_MINI="0"
 ENABLE_INKLING_BASE="0"
+ENABLE_DEEPSEEK_MAYA="0"
 case "$ENGINE" in
   qwen4)
     ENABLE_QWEN4="1"
+    ;;
+  deepseek-maya)
+    ENABLE_DEEPSEEK_MAYA="1"
+    [[ "$SERVE_PORT_EXPLICIT" != "1" ]] && SERVE_PORT="8094"
+    [[ "$HTTPS_TOKEN_SECRET" == "oa-confidential-qwen4-token" ]] && HTTPS_TOKEN_SECRET="oa-confidential-deepseek-maya-token"
     ;;
   inkling)
     if [[ "$MODEL_VARIANT" == "inkling-mini" ]]; then
@@ -720,10 +727,73 @@ PY
       PTX_ARCHES="${CUDA_ARCH}" \
       bash psionic/platform/inkling-cuda-build.sh "${NVME_ROOT}/bin"
   fi
+
+  if [[ "$ENABLE_DEEPSEEK_MAYA" == "1" ]]; then
+    COAX="$(pwd)/vendor/coax/coax/bin/coax" \
+      CUBIN_ARCHES="${CUDA_ARCH}" \
+      PTX_ARCHES="${CUDA_ARCH}" \
+      bash psionic/platform/deepseek-cuda-build.sh "${NVME_ROOT}/bin"
+  fi
 fi
 
 STARTED_UNITS=()
 HEALTH_TARGETS=() # "<unit>:<port>:<warm_model_or_none>"
+
+if [[ "$ENABLE_DEEPSEEK_MAYA" == "1" ]]; then
+  MAYA_DIR="${NVME_ROOT}/maya-s-1214"
+  mkdir -p "$MAYA_DIR" "${NVME_ROOT}/etc"
+  if [[ ! -f "${MAYA_DIR}/maya-header.bin" && -n "$GCS_MIRROR_BUCKET" ]]; then
+    echo "[bootstrap] Pulling Maya-S 1214 weights from regional mirror ${GCS_MIRROR_BUCKET}/deepseek-v41-flash-1214-maya-s/ ..."
+    gcloud storage cp "${GCS_MIRROR_BUCKET}/deepseek-v41-flash-1214-maya-s/*" "${MAYA_DIR}/"
+  fi
+  if [[ ! -s "${NVME_ROOT}/etc/auth.token" ]]; then
+    tok="$(gcloud secrets versions access latest --secret="${HTTPS_TOKEN_SECRET}" --project="${PROJECT}" 2>/dev/null || true)"
+    if [[ -z "$tok" ]]; then
+      tok="$(openssl rand -hex 32)"
+      gcloud secrets describe "${HTTPS_TOKEN_SECRET}" --project="${PROJECT}" >/dev/null 2>&1 || \
+        gcloud secrets create "${HTTPS_TOKEN_SECRET}" --replication-policy=automatic --project="${PROJECT}"
+      printf '%s' "$tok" | gcloud secrets versions add "${HTTPS_TOKEN_SECRET}" --data-file=- --project="${PROJECT}"
+    fi
+    umask 077
+    printf '%s' "$tok" > "${NVME_ROOT}/etc/auth.token"
+  fi
+  sudo tee /etc/systemd/system/psionic-deepseek-maya.service >/dev/null <<EOF
+[Unit]
+Description=OpenAgents Confidential Psionic DeepSeek-V4.1-Flash-1214 Maya-S Server (${PROFILE})
+After=network-online.target nvidia-cc-ready.service
+Wants=nvidia-cc-ready.service
+
+[Service]
+Type=simple
+User=${USER}
+ExecStartPre=+/bin/sh -c '/usr/bin/nvidia-smi -pm 1 >/dev/null 2>&1 || true; /usr/bin/nvidia-smi conf-compute -srs 1 >/dev/null 2>&1 || true; mkdir -p /sys/kernel/config/tsm/report/oa_ds41_stage_0 && chown -R ${USER}:${USER} /sys/kernel/config/tsm/report/oa_ds41_stage_0 && chmod 0777 /sys/kernel/config/tsm/report || true'
+ExecStart=${NVME_ROOT}/bin/psionic-deepseek-serve \\
+  --model ${MAYA_DIR} \\
+  --kernels ${NVME_ROOT}/bin/deepseek-kernels-cuda.ptxb \\
+  --qzcard ${MAYA_DIR}/qzcard.json \\
+  --confidential-maya \\
+  --dspark \\
+  --zdr \\
+  --max-seq 8192 \\
+  --max-slots 8 \\
+  --host 127.0.0.1 \\
+  --port ${SERVE_PORT} \\
+  --auth-token-file ${NVME_ROOT}/etc/auth.token
+TimeoutStartSec=600
+Restart=always
+RestartSec=3
+LimitCORE=0
+LimitNOFILE=65536
+LimitMEMLOCK=infinity
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  STARTED_UNITS+=("psionic-deepseek-maya.service")
+  HEALTH_TARGETS+=("psionic-deepseek-maya.service:${SERVE_PORT}:none")
+fi
 
 if [[ "$ENABLE_QWEN4" == "1" ]]; then
   sudo mkdir -p /etc/openagents
@@ -908,7 +978,7 @@ for target in "${HEALTH_TARGETS[@]}"; do
   fi
 done
 
-if [[ "$ENABLE_HTTPS" == "1" && "$ENABLE_QWEN4" == "1" ]]; then
+if [[ "$ENABLE_HTTPS" == "1" && ( "$ENABLE_QWEN4" == "1" || "$ENABLE_DEEPSEEK_MAYA" == "1" ) ]]; then
   echo "[bootstrap] Configuring zero-log Caddy HTTPS gateway inside TEE..."
   if ! command -v caddy >/dev/null 2>&1; then
     sudo apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https >/dev/null

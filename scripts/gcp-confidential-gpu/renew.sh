@@ -21,6 +21,7 @@ CURRENT_NAME=""
 CURRENT_ZONE=""
 NEXT_NAME=""
 PROFILE="h100-tdx"
+ENGINE="qwen4" # qwen4 | deepseek-maya | deepseek-pp4
 MODEL_VARIANT="q4km-v15"
 ZONES_OVERRIDE=""
 PORT="8093"
@@ -76,6 +77,7 @@ while [[ $# -gt 0 ]]; do
     --next-name)            NEXT_NAME="$2"; shift 2 ;;
     --project)              PROJECT="$2"; shift 2 ;;
     --profile)              PROFILE="$2"; shift 2 ;;
+    --engine)               ENGINE="$2"; shift 2 ;;
     --model-variant)        MODEL_VARIANT="$2"; shift 2 ;;
     --zones)                ZONES_OVERRIDE="$2"; shift 2 ;;
     --port)                 PORT="$2"; shift 2 ;;
@@ -116,8 +118,18 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
+if [[ "$ENGINE" == "deepseek-pp4" ]]; then
+  # 4-VM Confidential GPU PP=4 gang zero-downtime blue/green replacement (#14714)
+  CUR_PREFIX="${CURRENT_NAME%-0}"
+  NEXT_PREFIX="${NEXT_NAME%-0}"
+  [[ "$DRY_RUN" == "1" ]] && {
+    echo "[renew] DRY-RUN PP=4 gang ${CUR_PREFIX}-{0..3} (${CURRENT_ZONE}) -> ${NEXT_PREFIX}-{0..3}"
+    exit 0
+  }
+fi
+
 if [[ "$DRY_RUN" == "1" ]]; then
-  echo "[renew] DRY-RUN plan for ${CURRENT_NAME} (${CURRENT_ZONE}) -> ${NEXT_NAME}:"
+  echo "[renew] DRY-RUN plan for ${CURRENT_NAME} (${CURRENT_ZONE}, engine=${ENGINE}) -> ${NEXT_NAME}:"
   echo "  1. Inspect ${CURRENT_NAME} creationTimestamp (renew threshold: ${RENEW_AT_HOURS}h / Day 5.5) + Xid/ECC/health"
   echo "  2. ${SCRIPT_DIR}/provision.sh --profile ${PROFILE} --name ${NEXT_NAME} --project ${PROJECT} --bootstrap"
   echo "  3. ${SCRIPT_DIR}/verify.sh --name ${NEXT_NAME} --zone <winning-zone> --project ${PROJECT} --port ${PORT}"
@@ -188,6 +200,33 @@ if [[ "$NEEDS_RENEWAL" == "0" ]]; then
   exit 0
 fi
 
+if [[ "$ENGINE" == "deepseek-pp4" ]]; then
+  CUR_PREFIX="${CURRENT_NAME%-0}"
+  NEXT_PREFIX="${NEXT_NAME%-0}"
+  GANG_ENV="$(mktemp)"
+  "${SCRIPT_DIR}/provision-pp4.sh" --profile "$PROFILE" --prefix "$NEXT_PREFIX" --zone "$CURRENT_ZONE" --project "$PROJECT" --write-env "$GANG_ENV"
+  "${SCRIPT_DIR}/bootstrap-pp4.sh" --env-file "$GANG_ENV" --port "$PORT" --token-secret "$TOKEN_SECRET"
+  if ! "${SCRIPT_DIR}/verify-pp4.sh" --env-file "$GANG_ENV" --port "$PORT"; then
+    for s in 0 1 2 3; do gcloud compute instances delete "${NEXT_PREFIX}-${s}" --project="$PROJECT" --zone="$CURRENT_ZONE" --quiet || true; done
+    rm -f "$GANG_ENV"
+    exit 1
+  fi
+  # shellcheck disable=SC1090
+  source "$GANG_ENV"
+  rm -f "$GANG_ENV"
+  if [[ -n "$STABLE_URL" && -n "${PP4_STAGE0_URL:-}" ]]; then
+    "${SCRIPT_DIR}/canary-deploy.sh" --stable-id "${CUR_PREFIX}-0" --stable-url "$STABLE_URL" --stable-zone "$CURRENT_ZONE" \
+      --canary-id "${NEXT_PREFIX}-0" --canary-url "$PP4_STAGE0_URL" --canary-zone "$CURRENT_ZONE" \
+      --urls-env-var OA_CONFIDENTIAL_DEEPSEEK_URLS --token-secret "$TOKEN_SECRET" --step-duration-sec "$STEP_DURATION_SEC" \
+      ${APPLY_CMD:+--apply-cmd "$APPLY_CMD"}
+  fi
+  if [[ "$KEEP_OLD" != "1" ]]; then
+    for s in 0 1 2 3; do gcloud compute instances delete "${CUR_PREFIX}-${s}" --project="$PROJECT" --zone="$CURRENT_ZONE" --quiet || true; done
+  fi
+  echo "[renew] COMPLETE: PP=4 gang ${NEXT_PREFIX}-{0..3} (${CURRENT_ZONE}) is serving production traffic."
+  exit 0
+fi
+
 echo "[renew] Starting zero-downtime replacement (${REASON}): ${CURRENT_NAME} -> ${NEXT_NAME}..."
 prov_args=(
   --profile "$PROFILE"
@@ -199,7 +238,7 @@ prov_args=(
   --bootstrap
 )
 [[ -n "$ZONES_OVERRIDE" ]] && prov_args+=(--zones "$ZONES_OVERRIDE")
-bootstrap_pass=()
+bootstrap_pass=(--engine "$ENGINE")
 if [[ "$ENABLE_HTTPS" == "1" ]]; then
   bootstrap_pass+=(--enable-https --https-token-secret "$TOKEN_SECRET")
 fi
@@ -224,6 +263,7 @@ if ! "${SCRIPT_DIR}/verify.sh" \
   --name "$NEXT_NAME" \
   --zone "$NEW_ZONE" \
   --project "$PROJECT" \
+  --engine "$ENGINE" \
   --port "$PORT"; then
   echo "ERROR: verify.sh failed on replacement ${NEXT_NAME} (${NEW_ZONE}); deleting failed replacement and keeping ${CURRENT_NAME}..." >&2
   gcloud compute instances delete "$NEXT_NAME" --project="$PROJECT" --zone="$NEW_ZONE" --quiet || true

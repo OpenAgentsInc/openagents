@@ -30,6 +30,7 @@ CANARY_PROFILE="h100-tdx"
 
 AUTH_TOKEN="${OA_CONFIDENTIAL_QWEN4_TOKEN:-}"
 TOKEN_SECRET=""
+URLS_ENV_VAR="OA_CONFIDENTIAL_QWEN4_URLS"
 GCP_PROJECT_ID="${GCP_PROJECT:-openagentsgemini}"
 STEPS_CSV="5,25,50,100"
 STEP_DURATION_SEC="30"
@@ -86,6 +87,7 @@ while [[ $# -gt 0 ]]; do
     --canary-profile)     CANARY_PROFILE="$2"; shift 2 ;;
     --token)              AUTH_TOKEN="$2"; shift 2 ;;
     --token-secret)       TOKEN_SECRET="$2"; shift 2 ;;
+    --urls-env-var)       URLS_ENV_VAR="$2"; shift 2 ;;
     --project)            GCP_PROJECT_ID="$2"; shift 2 ;;
     --steps)              STEPS_CSV="$2"; shift 2 ;;
     --step-duration-sec)  STEP_DURATION_SEC="$2"; shift 2 ;;
@@ -133,21 +135,23 @@ write_state() {
   local reason="$4"
   if [[ -n "$STATE_FILE" ]]; then
     mkdir -p "$(dirname "$STATE_FILE")"
-    python3 - "$STATE_FILE" "$phase" "$canary_w" "$urls_val" "$reason" <<'PY'
+    python3 - "$STATE_FILE" "$phase" "$canary_w" "$urls_val" "$reason" "$URLS_ENV_VAR" <<'PY'
 import json, sys, time
-path, phase, weight, urls, reason = sys.argv[1:6]
+path, phase, weight, urls, reason, env_var = sys.argv[1:7]
 with open(path, "w", encoding="utf-8") as f:
     json.dump({
         "phase": phase,
         "canaryWeight": int(weight),
+        "urlsEnvVar": env_var,
         "oaConfidentialQwen4Urls": urls,
+        "urlsValue": urls,
         "reason": reason,
         "updatedAtEpochSec": int(time.time()),
     }, f, indent=2)
 PY
   fi
   if [[ -n "$APPLY_CMD" && "$DRY_RUN" != "1" ]]; then
-    OA_CONFIDENTIAL_QWEN4_URLS="$urls_val" CANARY_PHASE="$phase" CANARY_WEIGHT="$canary_w" bash -c "$APPLY_CMD"
+    env "${URLS_ENV_VAR}=${urls_val}" OA_CONFIDENTIAL_QWEN4_URLS="$urls_val" CANARY_PHASE="$phase" CANARY_WEIGHT="$canary_w" bash -c "$APPLY_CMD"
   fi
 }
 
