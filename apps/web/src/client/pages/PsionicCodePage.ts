@@ -2,7 +2,6 @@ import { Schema } from "effect"
 import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
-  AttachDecipherText,
   ExternalLink,
   SciFiFrame,
   styleFrameClipOctagon
@@ -111,24 +110,12 @@ export const PsionicCodePage = Html.component({
               h.div.class("oa-psi-hero-body").children(
                 PsionicEmblem(h),
                 h.h1
-                  .key("psi-title-decipher")
                   .class("oa-psi-title")
                   .attrs({ id: "psionic-code-title", "data-testid": "psi-title" })
-                  .onMount(
-                    AttachDecipherText({ durationMs: 460, delayMs: 80 }).pipe(
-                      Mount.map((never) => never)
-                    )
-                  )
                   .children("Psionic Code"),
                 h.p
-                  .key("psi-teaser-decipher")
                   .class("oa-psi-teaser")
                   .attrs({ "data-testid": "psi-teaser" })
-                  .onMount(
-                    AttachDecipherText({ durationMs: 560, delayMs: 180 }).pipe(
-                      Mount.map((never) => never)
-                    )
-                  )
                   .children("Terminal coding agent for cloud and local Apple Silicon models."),
                 h.div.class("oa-psi-actions").children(
                   h.a

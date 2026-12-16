@@ -17,7 +17,7 @@
   overscroll-behavior: none;
   background: var(--oa-void);
   color: var(--oa-ink-primary);
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -80,7 +80,7 @@
 .oa-psi-hero {
   position: relative;
   width: 100%;
-  max-width: 600px;
+  max-width: 640px;
   padding: 48px 56px 40px;
 }
 
@@ -128,20 +128,20 @@
 .oa-psi-title {
   margin: 0;
   color: var(--oa-ink-primary);
-  font-size: 40px;
-  line-height: 44px;
+  font-size: 36px;
+  line-height: 42px;
   font-weight: 500;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
 }
 
 .oa-psi-teaser {
   margin: 0;
-  max-width: 480px;
+  max-width: 520px;
   color: var(--oa-ink-body);
-  font-size: 15px;
-  line-height: 23px;
+  font-size: 13.5px;
+  line-height: 22px;
   font-weight: 400;
-  letter-spacing: -0.008em;
+  letter-spacing: -0.005em;
 }
 
 .oa-psi-actions {
