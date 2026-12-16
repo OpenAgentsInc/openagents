@@ -9,11 +9,13 @@ export const PSIONIC_QWEN4_TPU_MODEL = "openagents/pq4a"
 export const PSIONIC_DEEPSEEK_V41_TEE_MODEL = "openagents/psionic-deepseek-v41-1214-confidential"
 export const PSIONIC_DEEPSEEK_V41_MAYA_TEE_MODEL = "openagents/psionic-deepseek-v41-1214-maya-confidential"
 export const PSIONIC_DEEPSEEK_V41_TPU_MODEL = "openagents/psionic-deepseek-v41-1214"
+export const PSIONIC_DEEPSEEK_V41_UNCENSORED_TPU_MODEL = "openagents/psionic-deepseek-v41-1214-uncensored"
 export const PSIONIC_INKLING_2_MINI_MODEL = "inkling-2-mini"
 
 const QWEN4_LABEL = "Qwen 4"
 const DEEPSEEK_V41_LABEL = "DeepSeek V4.1"
 const DEEPSEEK_V41_MAYA_LABEL = "DeepSeek Maya"
+const DEEPSEEK_V41_UNCENSORED_LABEL = "DeepSeek Uncensored"
 const INKLING_2_MINI_LABEL = "Inkling 2 Mini"
 
 export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
@@ -23,7 +25,7 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     shortLabel: "PQ4A TEE",
     provider: "Confidential",
     providerIcon: "lock",
-    badge: "TEE · 1M"
+    badge: "1M"
   },
   {
     id: PSIONIC_QWEN4_TPU_MODEL,
@@ -31,7 +33,7 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     shortLabel: "PQ4A TPU",
     provider: "TPU",
     providerIcon: "sparkles",
-    badge: "TPU · 1M"
+    badge: "1M"
   },
   {
     id: PSIONIC_DEEPSEEK_V41_TEE_MODEL,
@@ -39,7 +41,7 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     shortLabel: "DS TEE",
     provider: "Confidential",
     providerIcon: "lock",
-    badge: "TEE · 128K"
+    badge: "128K"
   },
   {
     id: PSIONIC_DEEPSEEK_V41_MAYA_TEE_MODEL,
@@ -47,7 +49,7 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     shortLabel: "DS Maya",
     provider: "Confidential",
     providerIcon: "lock",
-    badge: "Maya · 128K"
+    badge: "128K"
   },
   {
     id: PSIONIC_DEEPSEEK_V41_TPU_MODEL,
@@ -55,7 +57,15 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     shortLabel: "DS TPU",
     provider: "TPU",
     providerIcon: "sparkles",
-    badge: "TPU · 1M"
+    badge: "1M"
+  },
+  {
+    id: PSIONIC_DEEPSEEK_V41_UNCENSORED_TPU_MODEL,
+    label: DEEPSEEK_V41_UNCENSORED_LABEL,
+    shortLabel: "Uncensored",
+    provider: "TPU",
+    providerIcon: "sparkles",
+    badge: "1M"
   },
   {
     id: PSIONIC_INKLING_2_MINI_MODEL,
@@ -63,7 +73,7 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     shortLabel: "Inkling 2",
     provider: "Confidential",
     providerIcon: "lock",
-    badge: "TEE · 32K"
+    badge: "32K"
   }
 ]
 
@@ -116,6 +126,13 @@ export const computeReadyHostedModelIds = (snapshot: StatusSnapshot): ReadonlyAr
   )
   if (hasDeepseekV41Tpu) {
     ready.push(PSIONIC_DEEPSEEK_V41_TPU_MODEL)
+  }
+
+  const hasDeepseekV41UncensoredTpu = onlineDevices.some(
+    (d) => d.modelFamily === "deepseek_v41_uncensored" && d.plane === 2
+  )
+  if (hasDeepseekV41UncensoredTpu) {
+    ready.push(PSIONIC_DEEPSEEK_V41_UNCENSORED_TPU_MODEL)
   }
 
   const hasInkling2Mini = onlineDevices.some(

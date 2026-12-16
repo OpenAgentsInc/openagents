@@ -35,6 +35,7 @@ export const PSIONIC_DEEPSEEK_TEXT_ONLY_TOOLTIP =
   "Psionic DeepSeek V4.1 Flash is text-only."
 export const CONFIDENTIAL_QWEN4_MODEL_ID = "openagents/pq4a-confidential"
 export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214"
+export const PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID = "openagents/psionic-deepseek-v41-1214-uncensored"
 export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
@@ -57,7 +58,26 @@ export const isConfidentialCloudModel = (modelId: string): boolean => {
   )
 }
 
+export const isPsionicDeepseekUncensoredCloudModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID ||
+    lower === "psionic-deepseek-v41-1214-uncensored" ||
+    lower === "openagents/psionic-deepseek-v41-uncensored" ||
+    lower === "psionic-deepseek-v41-uncensored" ||
+    lower === "openagents/deepseek-v4.1-flash-1214-uncensored" ||
+    lower === "deepseek-v4.1-flash-1214-uncensored" ||
+    lower === "benthecarman/deepseek-v4.1-flash-1214-uncensored" ||
+    lower === "deepseek-v4.1-flash-uncensored" ||
+    lower === "deepseek-v41-flash-uncensored" ||
+    lower === "deepseek-v41-uncensored" ||
+    lower === "psionic/deepseek-v4.1-flash-1214-uncensored" ||
+    lower === "cloud/psionic-deepseek-v41-1214-uncensored"
+  )
+}
+
 export const isPsionicDeepseekCloudModel = (modelId: string): boolean => {
+  if (isPsionicDeepseekUncensoredCloudModel(modelId)) return true
   const lower = modelId.trim().toLowerCase()
   return (
     lower === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
@@ -250,6 +270,7 @@ export const formatAppModelDisplayName = (rawModel: string | undefined): string 
   if (clean.length === 0) return undefined
   if (isAgentQModel(clean)) return "Agent Q"
   if (isConfidentialCloudModel(clean)) return "Psionic Qwen 4 Abliterated"
+  if (isPsionicDeepseekUncensoredCloudModel(clean)) return "DeepSeek V4.1 Flash Uncensored"
   if (isPsionicDeepseekCloudModel(clean)) return "Psionic DeepSeek V4.1 Flash"
   if (isSubqModel(clean)) return "SubQ Savant"
   if (isFireworksModel(clean)) {

@@ -44,6 +44,7 @@ export const STATUS_MODEL_FAMILIES = [
   "qwen4",
   "deepseek_v41",
   "deepseek_v41_maya",
+  "deepseek_v41_uncensored",
   "inkling2_mini",
   "inkling2_mini_base",
   "routed_external"
@@ -55,6 +56,7 @@ export const STATUS_MODEL_LABELS: Readonly<Record<StatusModelFamily, string>> = 
   qwen4: "Qwen 4",
   deepseek_v41: "DeepSeek V4.1 Flash",
   deepseek_v41_maya: "DeepSeek V4.1 Maya-S",
+  deepseek_v41_uncensored: "DeepSeek V4.1 Uncensored",
   inkling2_mini: "Inkling 2 Mini",
   inkling2_mini_base: "Inkling 2 Mini Base",
   routed_external: "Routed Frontier"

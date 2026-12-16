@@ -2223,4 +2223,59 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
       expect(mayaTeePlan.candidates.map((c) => c.backend.id)).toEqual(["oa-conf-ds41-maya-0"])
     }
   })
+
+  it("isolates deepseek_v41_uncensored strictly onto oa-serve-deepseek-1 without cross-routing stock DeepSeek or TEE", () => {
+    const backends = buildFleetBackendsFromEnv({
+      OA_CONFIDENTIAL_DEEPSEEK_URL: "https://136-79-149-96.sslip.io",
+      OA_CONFIDENTIAL_DEEPSEEK_TOKEN: "tok-pp4",
+      OA_TPU_DEEPSEEK_URLS: "oa-serve-deepseek=https://34-75-98-211.sslip.io@zone=us-east1-b@slots=3@max_ctx=1048576",
+      OA_TPU_DEEPSEEK_TOKEN: "tok-tpu",
+      OA_TPU_DEEPSEEK_UNCENSORED_URLS:
+        "oa-serve-deepseek-1=https://34-9-32-112.sslip.io@zone=us-central1-a@slots=3@max_ctx=1048576",
+      OA_TPU_DEEPSEEK_UNCENSORED_TOKEN: "tok-tpu-unc"
+    })
+
+    const uncTpu = backends.find((b) => b.id === "oa-serve-deepseek-1")
+    expect(uncTpu?.tier).toBe("tpu_us")
+    expect(uncTpu?.modelFamily).toBe("deepseek_v41_uncensored")
+    expect(uncTpu?.token).toBe("tok-tpu-unc")
+
+    const router = new OaFleetRouter({ backends })
+
+    const uncPlan = router.selectRoutePlan({
+      modelFamily: "deepseek_v41_uncensored",
+      requireTee: false,
+      effectiveMinTier: "auto",
+      estimatedPromptTokens: 2048,
+      affinityKey: "ds-unc"
+    })
+    expect(uncPlan.ok).toBe(true)
+    if (uncPlan.ok) {
+      expect(uncPlan.candidates.map((c) => c.backend.id)).toEqual(["oa-serve-deepseek-1"])
+    }
+
+    const stockPlan = router.selectRoutePlan({
+      modelFamily: "deepseek_v41",
+      requireTee: false,
+      effectiveMinTier: "auto",
+      estimatedPromptTokens: 2048,
+      affinityKey: "ds-stock"
+    })
+    expect(stockPlan.ok).toBe(true)
+    if (stockPlan.ok) {
+      expect(stockPlan.candidates.map((c) => c.backend.id)).not.toContain("oa-serve-deepseek-1")
+    }
+
+    const uncTeePlan = router.selectRoutePlan({
+      modelFamily: "deepseek_v41_uncensored",
+      requireTee: true,
+      requireZdr: true,
+      effectiveMinTier: "tee",
+      estimatedPromptTokens: 2048,
+      affinityKey: "ds-unc-tee"
+    })
+    expect(uncTeePlan.ok).toBe(false)
+    expect(uncTeePlan.errorStatus).toBe(422)
+    expect(uncTeePlan.errorCode).toBe("min_tier_unsatisfied")
+  })
 })

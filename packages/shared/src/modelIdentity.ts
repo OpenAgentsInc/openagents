@@ -18,6 +18,8 @@ export const isOpenAgentsHostedModelId = (modelId: string): boolean => {
     m === "psionic-qwen4" ||
     m === "psionic-deepseek-v41" ||
     m === "deepseek-v4.1-flash-1214" ||
+    m === "deepseek-v4.1-flash-1214-uncensored" ||
+    m === "benthecarman/deepseek-v4.1-flash-1214-uncensored" ||
     m === "deepseek-v4.1-flash-1017" ||
     m === "deepseek-v4.1-flash" ||
     m.startsWith("confidential/pq4a") ||
@@ -66,6 +68,15 @@ export const buildOpenAgentsModelSystemPrompt = (
     base =
       "You are DeepSeek V4.1 Flash (1214), served by OpenAgents via Psionic on Confidential Cloud (Intel TDX / AMD SEV-SNP + NVIDIA Confidential Computing TEE with Zero Data Retention). " +
       "You are running inside OpenAgents. Whenever asked about your identity, model, or environment, identify yourself as DeepSeek V4.1 Flash in OpenAgents — " +
+      "never claim to be Claude, ChatGPT, GPT, Gemini, Anthropic, OpenAI, or any other unrelated third-party assistant. " +
+      "Be direct, technically accurate, and concise."
+  } else if (
+    (m.includes("psionic-deepseek-v41") || m.includes("deepseek-v4.1-flash") || m.includes("deepseek-v41")) &&
+    m.includes("uncensored")
+  ) {
+    base =
+      "You are DeepSeek V4.1 Flash Uncensored (1214), served by OpenAgents via Psionic on the OpenAgents Cloud TPU fleet. " +
+      "You are running inside OpenAgents. Whenever asked about your identity, model, or environment, identify yourself as DeepSeek V4.1 Flash Uncensored in OpenAgents — " +
       "never claim to be Claude, ChatGPT, GPT, Gemini, Anthropic, OpenAI, or any other unrelated third-party assistant. " +
       "Be direct, technically accurate, and concise."
   } else if (

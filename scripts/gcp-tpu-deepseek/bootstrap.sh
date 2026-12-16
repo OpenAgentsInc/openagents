@@ -24,6 +24,10 @@ COAX_BIN="${COAX_BIN:-$REPO_ROOT/vendor/coax/coax/bin/coax}"
 COAX_LIB="${COAX_LIB:-$REPO_ROOT/vendor/coax/coax/lib}"
 
 MODEL_DIR="gs://openagentsgemini-psionic-mirror-us-east5/deepseek-v41-flash-1214"
+LORA_SAFETENSORS=""
+LORA_SCALE=""
+MODEL_ID=""
+MODEL_FAMILY=""
 SERVE_PORT="8092"
 COORD_PORT="29500"
 BIND_HOST="127.0.0.1"
@@ -65,6 +69,10 @@ Options:
   --profile PROFILE            v5p-8 | v6e-16 | v5litepod-64 | v7x-4 (default: v5p-8)
   --psionic-dir PATH           Local psionic checkout (default: vendor/psionic)
   --model-dir URI              GCS or local checkpoint dir (default: gs://openagentsgemini-psionic-mirror-us-east5/deepseek-v41-flash-1214)
+  --lora-safetensors URI       Optional PEFT attention LoRA safetensors URI/path merged in FP64 -> BF16
+  --lora-scale SCALE           Optional LoRA scale multiplier (default: 1.0)
+  --model-id ID                Optional model ID reported on /health
+  --model-family FAMILY        Optional model family reported on /health (e.g. deepseek_v41_uncensored)
   --port PORT                  HTTP listen port on worker 0 (default: 8092)
   --coord-port PORT            Multi-host coordinator TCP port (default: 29500)
   --bind-host HOST             HTTP bind address (default: 127.0.0.1; set 0.0.0.0 if no Caddy)
@@ -106,6 +114,10 @@ while [[ $# -gt 0 ]]; do
     --profile)            PROFILE="$2"; shift 2 ;;
     --psionic-dir)        PSIONIC_DIR="$2"; shift 2 ;;
     --model-dir)          MODEL_DIR="$2"; shift 2 ;;
+    --lora-safetensors)   LORA_SAFETENSORS="$2"; shift 2 ;;
+    --lora-scale)         LORA_SCALE="$2"; shift 2 ;;
+    --model-id)           MODEL_ID="$2"; shift 2 ;;
+    --model-family)       MODEL_FAMILY="$2"; shift 2 ;;
     --port)               SERVE_PORT="$2"; shift 2 ;;
     --coord-port)         COORD_PORT="$2"; shift 2 ;;
     --bind-host)          BIND_HOST="$2"; shift 2 ;;
@@ -214,6 +226,18 @@ COMMON_FLAGS=(
   "--budget-usd-cents" "$BUDGET_USD_CENTS"
   "--chip-hourly-cents" "$CHIP_HOURLY_CENTS"
 )
+if [[ -n "$LORA_SAFETENSORS" ]]; then
+  COMMON_FLAGS+=("--lora-safetensors" "$LORA_SAFETENSORS")
+fi
+if [[ -n "$LORA_SCALE" ]]; then
+  COMMON_FLAGS+=("--lora-scale" "$LORA_SCALE")
+fi
+if [[ -n "$MODEL_ID" ]]; then
+  COMMON_FLAGS+=("--model-id" "$MODEL_ID")
+fi
+if [[ -n "$MODEL_FAMILY" ]]; then
+  COMMON_FLAGS+=("--model-family" "$MODEL_FAMILY")
+fi
 if [[ "$ENABLE_DSPARK" == "1" ]]; then
   COMMON_FLAGS+=("--dspark")
 else
@@ -510,10 +534,10 @@ fi
 
 echo ""
 echo "[bootstrap] Deployment complete!"
-echo "  OA_TPU_DEEPSEEK_TOKEN=${AUTH_TOKEN}"
+echo "  OA_TPU_DEEPSEEK_TOKEN=${AUTH_TOKEN:0:8}... (len=${#AUTH_TOKEN})"
 if [[ -n "$DOMAIN" ]]; then
   echo "  OA_TPU_DEEPSEEK_URL=https://${DOMAIN}"
 else
   echo "  Verify via SSH tunnel or remote verify:"
-  echo "    ${SCRIPT_DIR}/verify.sh --name ${SLICE_NAME} --zone ${ZONE} --project ${PROJECT} --profile ${PROFILE} --port ${SERVE_PORT} --token ${AUTH_TOKEN}"
+  echo "    ${SCRIPT_DIR}/verify.sh --name ${SLICE_NAME} --zone ${ZONE} --project ${PROJECT} --profile ${PROFILE} --port ${SERVE_PORT}"
 fi

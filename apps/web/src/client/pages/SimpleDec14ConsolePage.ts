@@ -310,6 +310,20 @@ const resolveSimpleDec14UrlModel = (raw: string): typeof CloudModelIdSchema.Type
     return "openagents/psionic-deepseek-v41-1214-maya-confidential"
   }
   if (
+    clean === "openagents/psionic-deepseek-v41-1214-uncensored" ||
+    clean === "psionic-deepseek-v41-1214-uncensored" ||
+    clean === "openagents/deepseek-v4.1-flash-1214-uncensored" ||
+    clean === "deepseek-v4.1-flash-1214-uncensored" ||
+    clean === "benthecarman/deepseek-v4.1-flash-1214-uncensored" ||
+    clean === "openagents/psionic-deepseek-v41-uncensored" ||
+    clean === "psionic-deepseek-v41-uncensored" ||
+    clean === "deepseek-v4.1-flash-uncensored" ||
+    clean === "deepseek-v41-flash-uncensored" ||
+    clean === "deepseek-v41-uncensored"
+  ) {
+    return "openagents/psionic-deepseek-v41-1214-uncensored"
+  }
+  if (
     clean === "openagents/psionic-deepseek-v41-1214" ||
     clean === "psionic-deepseek-v41-1214" ||
     clean === "openagents/psionic-deepseek-v41" ||

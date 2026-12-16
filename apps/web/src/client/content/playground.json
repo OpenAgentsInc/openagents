@@ -95,6 +95,19 @@
       "supportsReasoning": true
     },
     {
+      "id": "openagents/psionic-deepseek-v41-1214-uncensored",
+      "name": "openagents/psionic-deepseek-v41-1214-uncensored",
+      "source": "base",
+      "mode": "chat",
+      "provider": "Cloud TPU",
+      "subtitle": "1M · Uncensored TPU",
+      "context": "1M",
+      "price": "$0.09 / $0.36",
+      "inputs": "Text",
+      "speed": "230 tok/s",
+      "supportsReasoning": true
+    },
+    {
       "id": "opencode/deepseek-v4.1-flash-ultra-fast",
       "name": "DeepSeek V4.1 Flash Ultra Fast",
       "source": "base",

@@ -81,7 +81,13 @@ export type FleetAtLevel = 1 | 2 | 3 | 4
 export type FleetSwarmMode = "S1_whole" | "S2_split" | "S3_moa"
 export type FleetBackendTier = "owned" | "tee_gpu" | "tpu_us" | "tpu_asia" | "pylon_swarm"
 export type FleetGpuProfile = "h100-tdx" | "g4-sev"
-export type FleetModelFamily = "qwen4" | "deepseek_v41" | "deepseek_v41_maya" | "inkling2_mini" | "inkling2_mini_base"
+export type FleetModelFamily =
+  | "qwen4"
+  | "deepseek_v41"
+  | "deepseek_v41_maya"
+  | "deepseek_v41_uncensored"
+  | "inkling2_mini"
+  | "inkling2_mini_base"
 export const DEFAULT_FLEET_MODEL_FAMILY: FleetModelFamily = "qwen4"
 export type AsiaSupervisorMode = "TRAIN_PRIMARY" | "WAKING_SPILLOVER" | "SERVE_SPILLOVER"
 
@@ -89,6 +95,22 @@ export const parseFleetModelFamily = (raw: unknown): FleetModelFamily | undefine
   if (typeof raw !== "string") return undefined
   const norm = raw.trim().toLowerCase()
   if (norm === "qwen4" || norm === "qwen4_35b" || norm === "qwen4-35b-a3b") return "qwen4"
+  if (
+    norm === "deepseek_v41_uncensored" ||
+    norm === "deepseek-v41-uncensored" ||
+    norm === "deepseek-v41-flash-uncensored" ||
+    norm === "deepseek-v4.1-flash-uncensored" ||
+    norm === "deepseek-v4.1-flash-1214-uncensored" ||
+    norm === "benthecarman/deepseek-v4.1-flash-1214-uncensored" ||
+    norm === "openagents/deepseek-v4.1-flash-1214-uncensored" ||
+    norm === "openagents/psionic-deepseek-v41-1214-uncensored" ||
+    norm === "psionic-deepseek-v41-1214-uncensored" ||
+    norm === "openagents/psionic-deepseek-v41-uncensored" ||
+    norm === "psionic-deepseek-v41-uncensored" ||
+    norm === "psionic/deepseek-v4.1-flash-1214-uncensored"
+  ) {
+    return "deepseek_v41_uncensored"
+  }
   if (
     norm === "deepseek_v41_maya" ||
     norm === "deepseek-v41-maya" ||
@@ -695,7 +717,11 @@ export const parseFleetReplicaSpecs = (input: {
             if (maxCtxTokens === undefined) maxCtxTokens = FLEET_INKLING_BASE_MAX_CTX_TOKENS
           } else if (parsedFam === "inkling2_mini") {
             supportsVision = true
-          } else if (parsedFam === "deepseek_v41" || parsedFam === "deepseek_v41_maya") {
+          } else if (
+            parsedFam === "deepseek_v41" ||
+            parsedFam === "deepseek_v41_maya" ||
+            parsedFam === "deepseek_v41_uncensored"
+          ) {
             supportsCompletions = false
             supportsVision = false
             supportsDynamicLora = false
@@ -749,9 +775,15 @@ export const buildFleetBackendsFromEnv = (
   const confDeepseekMayaToken = (
     env["OA_CONFIDENTIAL_DEEPSEEK_MAYA_TOKEN"] ?? confDeepseekToken
   ).trim()
+  const confDeepseekUncensoredToken = (
+    env["OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_TOKEN"] ?? confDeepseekToken
+  ).trim()
   const tpuUsToken = (env["OA_TPU_US_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
   const tpuAsiaToken = (env["OA_TPU_ASIA_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
   const tpuDeepseekToken = (env["OA_TPU_DEEPSEEK_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
+  const tpuDeepseekUncensoredToken = (
+    env["OA_TPU_DEEPSEEK_UNCENSORED_TOKEN"] ?? tpuDeepseekToken
+  ).trim()
   const tpuMaxCtxRaw = Number(env["OA_TPU_MAX_CTX_TOKENS"])
   const tpuMaxCtx = resolveEffectiveTpuMaxCtx(
     Number.isFinite(tpuMaxCtxRaw) && tpuMaxCtxRaw > 0 ? tpuMaxCtxRaw : undefined
@@ -941,6 +973,22 @@ export const buildFleetBackendsFromEnv = (
       defaultSupportsDynamicLora: false
     }),
     ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-ds41-uncensored-0",
+      defaultToken: confDeepseekUncensoredToken,
+      defaultZone: "us-east5-a",
+      defaultMaxSlots: 16,
+      defaultMaxCtxTokens: 131_072,
+      defaultPrefillTps: 3_600,
+      defaultGpuProfile: "h100-tdx",
+      defaultModelFamily: "deepseek_v41_uncensored",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
       rawList: env["OA_TPU_DEEPSEEK_URLS"],
       fallbackSingleUrl: env["OA_TPU_DEEPSEEK_URL"],
       tier: "tpu_us",
@@ -951,6 +999,21 @@ export const buildFleetBackendsFromEnv = (
       defaultMaxCtxTokens: tpuMaxCtx,
       defaultPrefillTps: 4_000,
       defaultModelFamily: "deepseek_v41",
+      defaultSupportsCompletions: false,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: false
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_TPU_DEEPSEEK_UNCENSORED_URLS"],
+      fallbackSingleUrl: env["OA_TPU_DEEPSEEK_UNCENSORED_URL"],
+      tier: "tpu_us",
+      defaultIdPrefix: "oa-serve-deepseek-1",
+      defaultToken: tpuDeepseekUncensoredToken,
+      defaultZone: "us-central1-a",
+      defaultMaxSlots: 3,
+      defaultMaxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
+      defaultPrefillTps: 4_000,
+      defaultModelFamily: "deepseek_v41_uncensored",
       defaultSupportsCompletions: false,
       defaultSupportsVision: false,
       defaultSupportsDynamicLora: false

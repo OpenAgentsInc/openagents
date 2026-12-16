@@ -377,6 +377,20 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
         ).selectedModelId,
         "openagents/psionic-deepseek-v41-1214"
       )
+      assert.strictEqual(
+        parsePlaygroundUrlQuery(
+          "?model=benthecarman/DeepSeek-V4.1-Flash-1214-uncensored",
+          playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
+        ).selectedModelId,
+        "openagents/psionic-deepseek-v41-1214-uncensored"
+      )
+      assert.strictEqual(
+        parsePlaygroundUrlQuery(
+          "?model=psionic-deepseek-v41-1214-uncensored",
+          playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
+        ).selectedModelId,
+        "openagents/psionic-deepseek-v41-1214-uncensored"
+      )
       assert.notInclude(html, "/settings/billing")
       assert.notInclude(html, "/settings/api-keys")
       assert.notInclude(html, "/mesh/forge")

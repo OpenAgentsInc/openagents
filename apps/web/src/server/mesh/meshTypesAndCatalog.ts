@@ -171,6 +171,7 @@ export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
   { id: "openagents/pq4a-confidential", upstreamModel: "qwen4-35b-a3b", label: "Confidential PQ4A (TEE)", minTier: "tee", contextWindow: 1_048_576 },
   { id: "openagents/pq4a", upstreamModel: "qwen4-35b-a3b", label: "PQ4A (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
   { id: "openagents/psionic-deepseek-v41-1214", upstreamModel: "deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash 1214 (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "openagents/psionic-deepseek-v41-1214-uncensored", upstreamModel: "deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash 1214 Uncensored (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
   { id: "openagents/inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
   { id: "openagents/inkling-2-mini-1m", upstreamModel: "inkling-2-mini-1m", label: "Inkling 2 Mini 1M", minTier: "private", contextWindow: 1_048_576 },
   { id: "openagents/inkling-2-mini-base", upstreamModel: "inkling-2-mini-base", label: "Inkling 2 Mini Base (/v1/completions)", minTier: "private", contextWindow: 524_288 },
@@ -244,7 +245,7 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
       ? backend.gpuProfile === "g4-sev"
         ? "g4-standard-48 RTX PRO 6000 CC (Plane 1)"
         : "Intel TDX + H100 CC (Plane 1)"
-      : backend.modelFamily === "deepseek_v41"
+      : backend.modelFamily === "deepseek_v41" || backend.modelFamily === "deepseek_v41_uncensored"
         ? "Cloud TPU DeepSeek V4.1 (Plane 2)"
         : "Cloud TPU v6e-8 (Plane 2)"
   const models: ReadonlyArray<string> =
@@ -258,7 +259,14 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
               "psionic-deepseek-v41-1214-maya-confidential",
               "confidential/psionic-deepseek-v41-1214-maya"
             ]
-          : backend.modelFamily === "deepseek_v41"
+          : backend.modelFamily === "deepseek_v41_uncensored"
+            ? [
+                "openagents/psionic-deepseek-v41-1214-uncensored",
+                "psionic-deepseek-v41-1214-uncensored",
+                "deepseek-v4.1-flash-1214-uncensored",
+                "benthecarman/DeepSeek-V4.1-Flash-1214-uncensored"
+              ]
+            : backend.modelFamily === "deepseek_v41"
             ? plane === 1
               ? [
                   "openagents/psionic-deepseek-v41-1214-confidential",
@@ -303,6 +311,9 @@ const FLEET_ENV_CONFIG_KEYS: ReadonlyArray<string> = [
   "OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS",
   "OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL",
   "OA_CONFIDENTIAL_DEEPSEEK_MAYA_TOKEN",
+  "OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URLS",
+  "OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URL",
+  "OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_TOKEN",
   "PSIONIC_INKLING_MINI_URLS",
   "PSIONIC_INKLING_MINI_URL",
   "PSIONIC_INKLING_URLS",
@@ -330,6 +341,9 @@ const FLEET_ENV_CONFIG_KEYS: ReadonlyArray<string> = [
   "OA_TPU_DEEPSEEK_URLS",
   "OA_TPU_DEEPSEEK_URL",
   "OA_TPU_DEEPSEEK_TOKEN",
+  "OA_TPU_DEEPSEEK_UNCENSORED_URLS",
+  "OA_TPU_DEEPSEEK_UNCENSORED_URL",
+  "OA_TPU_DEEPSEEK_UNCENSORED_TOKEN",
   "OA_TPU_TOKEN",
   "OA_TPU_MAX_CTX_TOKENS",
   "OPENAGENTS_ROLLOUT_SHARD_DIR",

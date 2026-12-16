@@ -48,9 +48,28 @@ export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "openagents/pq4a-confidential
 export const PSIONIC_QWEN4_FLEET_MODEL_ID = "openagents/pq4a" as const
 export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
 export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214" as const
+export const PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID = "openagents/psionic-deepseek-v41-1214-uncensored" as const
 export const CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214-confidential" as const
 export const CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID = "openagents/psionic-deepseek-v41-1214-maya-confidential" as const
 export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1214" as const
+
+export const isPsionicDeepseekUncensoredModel = (model: string): boolean => {
+  const clean = model.trim().toLowerCase()
+  return (
+    clean === PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID ||
+    clean === "psionic-deepseek-v41-1214-uncensored" ||
+    clean === "openagents/deepseek-v4.1-flash-1214-uncensored" ||
+    clean === "deepseek-v4.1-flash-1214-uncensored" ||
+    clean === "benthecarman/deepseek-v4.1-flash-1214-uncensored" ||
+    clean === "openagents/psionic-deepseek-v41-uncensored" ||
+    clean === "psionic-deepseek-v41-uncensored" ||
+    clean === "cloud/psionic-deepseek-v41-1214-uncensored" ||
+    clean === "psionic/deepseek-v4.1-flash-1214-uncensored" ||
+    clean === "deepseek-v4.1-flash-uncensored" ||
+    clean === "deepseek-v41-flash-uncensored" ||
+    clean === "deepseek-v41-uncensored"
+  )
+}
 
 export const isConfidentialPsionicDeepseekExactModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
@@ -94,6 +113,7 @@ export const isPsionicDeepseekModel = (model: string): boolean => {
   return (
     isConfidentialPsionicDeepseekExactModel(clean) ||
     isConfidentialPsionicDeepseekMayaModel(clean) ||
+    isPsionicDeepseekUncensoredModel(clean) ||
     clean === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
     clean === "psionic-deepseek-v41-1214" ||
     clean === "cloud/psionic-deepseek-v41-1214" ||
@@ -228,6 +248,18 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "psionic-deepseek-v41-maya-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
   "deepseek-v4.1-flash-1214-maya-confidential": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
   "deepseek-v4.1-flash-1214-maya": CONFIDENTIAL_PSIONIC_DEEPSEEK_V41_MAYA_MODEL_ID,
+  "openagents/psionic-deepseek-v41-1214-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "psionic-deepseek-v41-1214-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "openagents/deepseek-v4.1-flash-1214-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "deepseek-v4.1-flash-1214-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "benthecarman/deepseek-v4.1-flash-1214-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "openagents/psionic-deepseek-v41-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "psionic-deepseek-v41-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "cloud/psionic-deepseek-v41-1214-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "psionic/deepseek-v4.1-flash-1214-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "deepseek-v4.1-flash-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "deepseek-v41-flash-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+  "deepseek-v41-uncensored": PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
   "openagents/psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "cloud/psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
@@ -581,6 +613,28 @@ const resolveModelDescriptor = (input: {
       maxOutputTokens: 16_384,
       isFreeTier: false,
       forceZdr: true,
+      supportsVision: false
+    }
+  }
+
+  if (mapped === PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID) {
+    if (input.endpointKind === "completions") {
+      return {
+        ok: false,
+        status: 400,
+        code: "unsupported_model",
+        error: `Model "${mapped}" does not support raw /api/v1/completions.`
+      }
+    }
+    return {
+      ok: true,
+      canonicalModel: PSIONIC_DEEPSEEK_V41_UNCENSORED_MODEL_ID,
+      upstreamModelName: PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL,
+      modelFamily: "deepseek_v41_uncensored",
+      maxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
+      maxOutputTokens: 16_384,
+      isFreeTier: false,
+      forceZdr: false,
       supportsVision: false
     }
   }

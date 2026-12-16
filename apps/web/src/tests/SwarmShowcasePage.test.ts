@@ -119,6 +119,16 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
       assert.isNotNull(dsEntry, `Expected model entry for slug "${dsSlug}"`)
       assert.strictEqual(dsEntry?.primaryId, "openagents/psionic-deepseek-v41-1214")
     }
+    for (const uncensoredSlug of [
+      "deepseek-v41-flash-uncensored",
+      "openagents/psionic-deepseek-v41-1214-uncensored",
+      "psionic-deepseek-v41-1214-uncensored",
+      "benthecarman/DeepSeek-V4.1-Flash-1214-uncensored"
+    ]) {
+      const uncEntry = findModelBySlug(uncensoredSlug)
+      assert.isNotNull(uncEntry, `Expected model entry for slug "${uncensoredSlug}"`)
+      assert.strictEqual(uncEntry?.primaryId, "openagents/psionic-deepseek-v41-1214-uncensored")
+    }
     const pq4aEntry = findModelBySlug("pq4a")
     assert.isNotNull(pq4aEntry)
     assert.isTrue(

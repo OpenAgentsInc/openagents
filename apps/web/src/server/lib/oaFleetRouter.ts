@@ -1031,7 +1031,7 @@ export class OaFleetRouter {
         hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
         hasNonQualifyingPeers ? 422 : 503,
         hasNonQualifyingPeers
-          ? input.modelFamily === "deepseek_v41"
+          ? input.modelFamily === "deepseek_v41" || input.modelFamily === "deepseek_v41_uncensored"
             ? "Psionic DeepSeek V4.1 Flash runs on Plane 2 Cloud TPU (non-TEE) and cannot satisfy --zdr or @tier:tee."
             : "Confidential Cloud TEE or qualifying Sovereign Pylon is required for this RSI confidentiality tier."
           : "No idle Confidential Cloud TEE or Sovereign Pylon backend is configured."
@@ -1140,9 +1140,11 @@ export class OaFleetRouter {
     return this.failPlan(
       "inference_not_configured",
       503,
-      input.modelFamily === "deepseek_v41"
-        ? "Psionic DeepSeek V4.1 Flash TPU backend is not configured (set OA_TPU_DEEPSEEK_URL or OA_TPU_DEEPSEEK_URLS)."
-        : "No idle Psionic fleet upstreams are available for P3_offline_eval_rsi."
+      input.modelFamily === "deepseek_v41_uncensored"
+        ? "Psionic DeepSeek V4.1 Flash Uncensored TPU backend is not configured (set OA_TPU_DEEPSEEK_UNCENSORED_URL or OA_TPU_DEEPSEEK_UNCENSORED_URLS)."
+        : input.modelFamily === "deepseek_v41"
+          ? "Psionic DeepSeek V4.1 Flash TPU backend is not configured (set OA_TPU_DEEPSEEK_URL or OA_TPU_DEEPSEEK_URLS)."
+          : "No idle Psionic fleet upstreams are available for P3_offline_eval_rsi."
     )
   }
 
@@ -1471,11 +1473,13 @@ export class OaFleetRouter {
             ? "Inkling 2 Mini"
             : input.modelFamily === "deepseek_v41_maya"
               ? "Confidential Psionic DeepSeek V4.1 Maya-S"
-              : input.modelFamily === "deepseek_v41"
-                ? "Psionic DeepSeek V4.1 Flash"
-                : input.modelFamily && input.modelFamily !== "qwen4"
-                ? `Psionic "${input.modelFamily}"`
-                : "Confidential Cloud Psionic Qwen 4 Abliterated"
+              : input.modelFamily === "deepseek_v41_uncensored"
+                ? "Psionic DeepSeek V4.1 Flash Uncensored"
+                : input.modelFamily === "deepseek_v41"
+                  ? "Psionic DeepSeek V4.1 Flash"
+                  : input.modelFamily && input.modelFamily !== "qwen4"
+                  ? `Psionic "${input.modelFamily}"`
+                  : "Confidential Cloud Psionic Qwen 4 Abliterated"
       const missingBackendHint =
         input.modelFamily === "inkling2_mini_base"
           ? `${familyLabel} backend is not configured (set PSIONIC_INKLING_BASE_URL or OA_INKLING_BASE_URL to a running psionic-inkling-serve --base-model endpoint).`
@@ -1483,14 +1487,16 @@ export class OaFleetRouter {
             ? `${familyLabel} backend is not configured (set PSIONIC_INKLING_URL / OA_INKLING_URL or PSIONIC_INKLING_MINI_URL / OA_INKLING_MINI_URL to a running psionic-inkling-serve endpoint).`
             : input.modelFamily === "deepseek_v41_maya"
               ? `${familyLabel} backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL or OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS to a running Confidential GPU psionic-deepseek-serve --confidential-maya --zdr endpoint).`
-              : input.modelFamily === "deepseek_v41"
-                ? `${familyLabel} confidential backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_URL or OA_CONFIDENTIAL_DEEPSEEK_URLS to a running PP=4 Confidential GPU psionic-deepseek-serve --zdr endpoint).`
-                : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
+              : input.modelFamily === "deepseek_v41_uncensored"
+                ? `${familyLabel} confidential backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URL(S) or use Plane 2 Cloud TPU without --zdr / @tier:tee).`
+                : input.modelFamily === "deepseek_v41"
+                  ? `${familyLabel} confidential backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_URL or OA_CONFIDENTIAL_DEEPSEEK_URLS to a running PP=4 Confidential GPU psionic-deepseek-serve --zdr endpoint).`
+                  : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
       return this.failPlan(
         hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
         hasNonQualifyingPeers ? 422 : 503,
         hasNonQualifyingPeers
-          ? input.modelFamily === "deepseek_v41"
+          ? input.modelFamily === "deepseek_v41" || input.modelFamily === "deepseek_v41_uncensored"
             ? `${familyLabel} runs on Plane 2 Cloud TPU (non-TEE) and cannot satisfy --zdr or @tier:tee.`
             : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
           : missingBackendHint
@@ -1630,11 +1636,13 @@ export class OaFleetRouter {
       503,
       input.modelFamily === "deepseek_v41_maya"
         ? "Confidential Psionic DeepSeek V4.1 Maya-S backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_MAYA_URL or OA_CONFIDENTIAL_DEEPSEEK_MAYA_URLS)."
-        : input.modelFamily === "deepseek_v41"
-          ? "Psionic DeepSeek V4.1 Flash backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_URL(S) or OA_TPU_DEEPSEEK_URL(S))."
-          : input.modelFamily && input.modelFamily !== "qwen4"
-          ? `No Psionic fleet upstreams are configured for model family "${input.modelFamily}".`
-          : "Psionic fleet upstreams are not configured on this control plane."
+        : input.modelFamily === "deepseek_v41_uncensored"
+          ? "Psionic DeepSeek V4.1 Flash Uncensored backend is not configured (set OA_TPU_DEEPSEEK_UNCENSORED_URL(S) or OA_CONFIDENTIAL_DEEPSEEK_UNCENSORED_URL(S))."
+          : input.modelFamily === "deepseek_v41"
+            ? "Psionic DeepSeek V4.1 Flash backend is not configured (set OA_CONFIDENTIAL_DEEPSEEK_URL(S) or OA_TPU_DEEPSEEK_URL(S))."
+            : input.modelFamily && input.modelFamily !== "qwen4"
+            ? `No Psionic fleet upstreams are configured for model family "${input.modelFamily}".`
+            : "Psionic fleet upstreams are not configured on this control plane."
     )
   }
 

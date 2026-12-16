@@ -374,6 +374,7 @@ const mapRawModelFamily = (raw: string | undefined): StatusModelFamily | null =>
     raw === "qwen4" ||
     raw === "deepseek_v41" ||
     raw === "deepseek_v41_maya" ||
+    raw === "deepseek_v41_uncensored" ||
     raw === "inkling2_mini" ||
     raw === "inkling2_mini_base"
   ) {
@@ -426,6 +427,7 @@ const aggregateBucketsIntoTelemetry = (
     qwen4: 0,
     deepseek_v41: 0,
     deepseek_v41_maya: 0,
+    deepseek_v41_uncensored: 0,
     inkling2_mini: 0,
     inkling2_mini_base: 0,
     routed_external: 0
@@ -515,6 +517,7 @@ const aggregateBucketsIntoTelemetry = (
     qwen4: Math.round(modelTokens.qwen4 / liveWindowSec),
     deepseek_v41: Math.round(modelTokens.deepseek_v41 / liveWindowSec),
     deepseek_v41_maya: Math.round(modelTokens.deepseek_v41_maya / liveWindowSec),
+    deepseek_v41_uncensored: Math.round(modelTokens.deepseek_v41_uncensored / liveWindowSec),
     inkling2_mini: Math.round(modelTokens.inkling2_mini / liveWindowSec),
     inkling2_mini_base: Math.round(modelTokens.inkling2_mini_base / liveWindowSec),
     routed_external: Math.round(modelTokens.routed_external / liveWindowSec)

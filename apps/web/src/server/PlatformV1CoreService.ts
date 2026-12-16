@@ -233,6 +233,14 @@ const DEFAULT_PLATFORM_MODELS = [
     created_at: "2026-12-14T00:00:00Z",
     max_input_tokens: 1_048_576,
     max_output_tokens: 16_384
+  },
+  {
+    id: "openagents/psionic-deepseek-v41-1214-uncensored",
+    type: "model",
+    display_name: "DeepSeek V4.1 Flash 1214 Uncensored",
+    created_at: "2026-12-16T00:00:00Z",
+    max_input_tokens: 1_048_576,
+    max_output_tokens: 16_384
   }
 ] as const
 

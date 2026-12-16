@@ -638,6 +638,10 @@ describe("playgroundStream", () => {
     expect(checkpoints.length).toBeGreaterThanOrEqual(4)
     expect(checkpoints[0]?.id).toBe("qwen4-35b-a3b-q4km")
 
+    expect(
+      models.some((m) => m.id === "openagents/psionic-deepseek-v41-1214-uncensored")
+    ).toBe(true)
+
     for (const m of models) {
       expect(m.inputs.toLowerCase()).not.toBe("audio")
       expect(m.id).not.toBe("parakeet-tdt-0.6b-v3")
@@ -652,9 +656,11 @@ describe("playgroundStream", () => {
         m.mode === "completions" ||
         m.id === "inkling-2-mini-base" ||
         m.id === "openagents/psionic-deepseek-v41-1214" ||
+        m.id === "openagents/psionic-deepseek-v41-1214-uncensored" ||
         m.id === "openagents/psionic-deepseek-v41-1214-confidential" ||
         m.id === "openagents/psionic-deepseek-v41-1214-maya-confidential" ||
         m.id === "psionic-deepseek-v41-1214" ||
+        m.id === "psionic-deepseek-v41-1214-uncensored" ||
         m.id === "openagents/psionic-deepseek-v41" ||
         m.id === "psionic-deepseek-v41"
       ) {

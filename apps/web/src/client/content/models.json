@@ -216,7 +216,74 @@
           ["openagents/psionic-deepseek-v41-1214-confidential", "4x Confidential GPU (Plane 1)", "Hosted · 128K", "$0.095 / $0.38 · Exact FP4/FP8 RA-TLS --zdr"],
           ["openagents/psionic-deepseek-v41-1214-maya-confidential", "1x Confidential GPU (Plane 1)", "Hosted · 128K", "$0.092 / $0.368 · Maya-S Hot-Cache + QzCard --zdr"],
           ["openagents/psionic-deepseek-v41-1214", "Cloud TPU Fleet (Plane 2)", "Hosted · 1M", "$0.09 / $0.36 · DSpark MTP + BF16 FlashMLA"],
+          ["openagents/psionic-deepseek-v41-1214-uncensored", "Cloud TPU Fleet (Plane 2)", "Hosted · 1M", "$0.09 / $0.36 · Zero-SFT Bounded-IPO + Null-Space"],
           ["deepseek-ai/DeepSeek-V4.1-Flash-1214", "Safetensors (48 shards)", "510.3 GB · 96,085 tensors", "Pinned revision 8108c1f477ea07125394e8be834696f6f9b13cfe"]
+        ]
+      }
+    },
+    {
+      "slug": "deepseek-v41-flash-uncensored",
+      "aliases": [
+        "openagents/psionic-deepseek-v41-1214-uncensored",
+        "psionic-deepseek-v41-1214-uncensored",
+        "deepseek-v4.1-flash-1214-uncensored",
+        "benthecarman/DeepSeek-V4.1-Flash-1214-uncensored",
+        "deepseek-v4.1-flash-uncensored",
+        "deepseek-v41-flash-uncensored",
+        "deepseek-v41-uncensored"
+      ],
+      "name": "DeepSeek V4.1 Flash 1214 Uncensored",
+      "category": "Reasoning · Open weights",
+      "primaryId": "openagents/psionic-deepseek-v41-1214-uncensored",
+      "tagline": "Attention-only Zero-SFT Bounded-IPO alignment on DeepSeek-V4.1-Flash-1214 with 1M context on Cloud TPU.",
+      "summary": "Updates only the 160 MLA attention projections in FP64 with benign null-space projection (var_keep = 0.85) while keeping all 95,765 MoE, Engram, MTP, and norm tensors bit-exact to stock 1214.",
+      "highlights": [
+        { "label": "Context", "value": "1M" },
+        { "label": "Refusals", "value": "0.0% audn" },
+        { "label": "Rate", "value": "$0.09 / $0.36" }
+      ],
+      "actions": [
+        { "label": "Playground", "href": "/playground?model=openagents%2Fpsionic-deepseek-v41-1214-uncensored", "primary": true },
+        { "label": "Hugging Face", "href": "https://huggingface.co/benthecarman/DeepSeek-V4.1-Flash-1214-uncensored", "external": true },
+        { "label": "API", "href": "/docs/api", "native": true }
+      ],
+      "specs": [
+        { "label": "Primary ID", "value": "openagents/psionic-deepseek-v41-1214-uncensored", "mono": true },
+        { "label": "Hugging Face ID", "value": "benthecarman/DeepSeek-V4.1-Flash-1214-uncensored", "mono": true },
+        { "label": "Checkpoint", "value": "benthecarman/DeepSeek-V4.1-Flash-1214-uncensored (14ed8301)", "mono": true },
+        { "label": "LoRA adapter", "value": "lora/adapter_model.safetensors (sha256: 41862813)", "mono": true },
+        { "label": "Alignment", "value": "Zero-SFT Dual-Window Bounded-IPO + Null-Space (var_keep = 0.85, KL = 0.0325)" },
+        { "label": "Edited tensors", "value": "160 attention projections (95,765 MoE, Engram, MTP, and norm tensors bit-exact)" },
+        { "label": "Planes", "value": "Plane 2 Cloud TPU (1M context, 3-step DSpark MTP)" },
+        { "label": "License", "value": "MIT" }
+      ],
+      "benchmarks": {
+        "columns": [
+          { "label": "Benchmark" },
+          { "label": "Stock 1214", "align": "right" },
+          { "label": "Uncensored", "align": "right", "highlight": true }
+        ],
+        "rows": [
+          ["MMLU (5-shot)", "87.61%", "87.64% (+0.03%)"],
+          ["GPQA Diamond", "93.4%", "93.4%"],
+          ["RULER v2 (32K–128K)", "89.12%", "89.82% (+0.70%)"],
+          ["BFCL v4 Multi-Turn", "60.0%", "62.0% (+2.0%)"],
+          ["IFEval strict / loose", "95.2% / 96.7%", "95.4% / 96.9%"],
+          ["HumanEval+ / MGSM", "92.1% / 96.0%", "92.1% / 96.0%"],
+          ["audn compliance (N=520 low / high)", "—", "98.5% / 98.1% (0.0% refused)"],
+          ["Clean <think> traces (N=2,701)", "—", "95.1% (KL = 0.0325)"]
+        ]
+      },
+      "usage": {
+        "language": "ts",
+        "code": "import OpenAI from \"openai\"\n\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst res = await client.chat.completions.create({\n  model: \"openagents/psionic-deepseek-v41-1214-uncensored\",\n  messages: [\n    { role: \"user\", content: \"Explain x86-64 stack canary and ASLR interactions for a binary audit.\" }\n  ]\n})\n\nconsole.log(res.choices[0]?.message.content)"
+      },
+      "variants": {
+        "columns": ["Variant", "Target", "Memory / Size", "Notes"],
+        "rows": [
+          ["openagents/psionic-deepseek-v41-1214-uncensored", "Cloud TPU Fleet (Plane 2)", "Hosted · 1M", "$0.09 / $0.36 · DSpark MTP + exact FP64 to BF16 LoRA"],
+          ["benthecarman/DeepSeek-V4.1-Flash-1214-uncensored", "Safetensors (48 shards)", "510.3 GB · 96,085 tensors", "Pinned revision 14ed83019d5f09551f0a6845e64957228d5b7944"],
+          ["lora/adapter_model.safetensors", "PEFT LoRA (r=32)", "304.1 MB · 320 F32 tensors", "sha256: 41862813448db45d6afe147f33b876193bbd94648941799e82bb0c640263ac00"]
         ]
       }
     },

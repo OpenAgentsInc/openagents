@@ -73,6 +73,7 @@ const SIMPLE_DEC14_PLAYGROUND_MODEL_IDS = new Set<string>([
   "openagents/psionic-deepseek-v41-1214-confidential",
   "openagents/psionic-deepseek-v41-1214-maya-confidential",
   "openagents/psionic-deepseek-v41-1214",
+  "openagents/psionic-deepseek-v41-1214-uncensored",
   "opencode/deepseek-v4.1-flash-ultra-fast",
   "opencode/deepseek-v4.1-flash-fast",
   "opencode/deepseek-v4.1-flash",
@@ -89,6 +90,15 @@ const PLAYGROUND_MODEL_URL_ALIASES: Readonly<Record<string, string>> = {
   "confidential/psionic-deepseek-v41-1214": "openagents/psionic-deepseek-v41-1214-confidential",
   "psionic-deepseek-v41-1214-maya-confidential": "openagents/psionic-deepseek-v41-1214-maya-confidential",
   "confidential/psionic-deepseek-v41-1214-maya": "openagents/psionic-deepseek-v41-1214-maya-confidential",
+  "psionic-deepseek-v41-1214-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
+  "openagents/deepseek-v4.1-flash-1214-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
+  "deepseek-v4.1-flash-1214-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
+  "benthecarman/deepseek-v4.1-flash-1214-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
+  "openagents/psionic-deepseek-v41-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
+  "psionic-deepseek-v41-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
+  "deepseek-v4.1-flash-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
+  "deepseek-v41-flash-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
+  "deepseek-v41-uncensored": "openagents/psionic-deepseek-v41-1214-uncensored",
   "psionic-deepseek-v41-1214": "openagents/psionic-deepseek-v41-1214",
   "openagents/psionic-deepseek-v41": "openagents/psionic-deepseek-v41-1214",
   "psionic-deepseek-v41": "openagents/psionic-deepseek-v41-1214",
@@ -665,7 +675,13 @@ export const PlaygroundPage = Html.component({
         idLower === "openagents/psionic-deepseek-v41-1214" ||
         idLower === "psionic-deepseek-v41-1214" ||
         idLower === "openagents/psionic-deepseek-v41" ||
-        idLower === "psionic-deepseek-v41"
+        idLower === "psionic-deepseek-v41" ||
+        idLower === "openagents/psionic-deepseek-v41-1214-uncensored" ||
+        idLower === "psionic-deepseek-v41-1214-uncensored" ||
+        idLower === "openagents/psionic-deepseek-v41-uncensored" ||
+        idLower === "psionic-deepseek-v41-uncensored" ||
+        idLower === "deepseek-v4.1-flash-1214-uncensored" ||
+        idLower === "benthecarman/deepseek-v4.1-flash-1214-uncensored"
       return $.evolve({
         selectedModelId: id,
         ...(isPlane2OnlyTpu && $.model.plane === "tee" ? { plane: "auto" as const } : {}),

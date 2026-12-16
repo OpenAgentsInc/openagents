@@ -1,5 +1,5 @@
 {
-  "modelCount": 13,
+  "modelCount": 14,
   "models": [
     {
       "id": "openagents/pq4a-confidential",
@@ -19,6 +19,13 @@
       "id": "openagents/psionic-deepseek-v41-1214",
       "upstreamModel": "deepseek-v4.1-flash-1214",
       "label": "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "openagents/psionic-deepseek-v41-1214-uncensored",
+      "upstreamModel": "deepseek-v4.1-flash-1214",
+      "label": "DeepSeek V4.1 Flash 1214 Uncensored (TPU Fleet)",
       "minTier": "private",
       "contextWindow": 1048576
     },

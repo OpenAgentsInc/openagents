@@ -251,6 +251,36 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     outputPerMillion: 360_000,
     cachedInputPerMillion: 1_800,
   },
+  "openagents/psionic-deepseek-v41-1214-uncensored": {
+    inputPerMillion: 90_000,
+    outputPerMillion: 360_000,
+    cachedInputPerMillion: 1_800,
+  },
+  "psionic-deepseek-v41-1214-uncensored": {
+    inputPerMillion: 90_000,
+    outputPerMillion: 360_000,
+    cachedInputPerMillion: 1_800,
+  },
+  "openagents/psionic-deepseek-v41-uncensored": {
+    inputPerMillion: 90_000,
+    outputPerMillion: 360_000,
+    cachedInputPerMillion: 1_800,
+  },
+  "psionic-deepseek-v41-uncensored": {
+    inputPerMillion: 90_000,
+    outputPerMillion: 360_000,
+    cachedInputPerMillion: 1_800,
+  },
+  "deepseek-v4.1-flash-1214-uncensored": {
+    inputPerMillion: 90_000,
+    outputPerMillion: 360_000,
+    cachedInputPerMillion: 1_800,
+  },
+  "benthecarman/deepseek-v4.1-flash-1214-uncensored": {
+    inputPerMillion: 90_000,
+    outputPerMillion: 360_000,
+    cachedInputPerMillion: 1_800,
+  },
 };
 
 export interface CloudTurnUsageSample {
