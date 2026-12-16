@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import { FORBIDDEN_BUNDLE_STRINGS } from "../scripts/verify-local-bundle.ts"
 import type { PromptHistoryRecord } from "../src/chat/history.ts"
 import { BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS, type ChatEndpoint } from "../src/chat/provider.ts"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import type { SlashCommandDescriptor } from "../src/tui/autocomplete.ts"
 import {
   DoubleEscClearGuard,
@@ -198,21 +199,26 @@ describe("Wave 3G — Ghost Text Suggestions (`src/tui/ghostSuggestions.ts`)", (
     expect(fallbackRes.strategy).toBe("heuristic-fallback")
     expect(fallbackRes.suggestion).toBeDefined()
     expect(fallbackRes.error).toContain("ECONNREFUSED")
-
-    // Remote non-loopback endpoint fails closed immediately
-    const remoteEndpoint: ChatEndpoint = {
-      provider: "psionic-local",
-      protocol: "openai",
-      baseUrl: "https://example.invalid/v1",
-      model: "local/pq4a"
-    }
-    await expect(
-      predictNextPromptWithLocalLlm(
-        { lastUserPrompt: "hi", lastAssistantResponse: "hello" },
-        { endpoint: remoteEndpoint }
-      )
-    ).rejects.toThrow()
   })
+
+  it.skipIf(isCloudFeatureEnabled())(
+    "rejects non-loopback endpoints fail-closed in local profile",
+    async () => {
+      // Remote non-loopback endpoint fails closed immediately
+      const remoteEndpoint: ChatEndpoint = {
+        provider: "psionic-local",
+        protocol: "openai",
+        baseUrl: "https://example.invalid/v1",
+        model: "local/pq4a"
+      }
+      await expect(
+        predictNextPromptWithLocalLlm(
+          { lastUserPrompt: "hi", lastAssistantResponse: "hello" },
+          { endpoint: remoteEndpoint }
+        )
+      ).rejects.toThrow()
+    }
+  )
 
   it("handles Tab/Right acceptance, revision invalidation, and DoubleEscClearGuard cleanly", async () => {
     const controller = new GhostSuggestionController({

@@ -3727,6 +3727,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let approvalQueue!: ApprovalQueueController
 
   const refreshApprovalPanel = (): void => {
+    if (closing) return
     if (typingGuardRefreshTimer) {
       clearTimeout(typingGuardRefreshTimer)
       typingGuardRefreshTimer = undefined
@@ -3774,6 +3775,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const refreshAutocomplete = (): void => {
+    if (closing) return
     if (
       modalCoordinator.isOpen() ||
       panelSelectedIndex !== undefined ||
@@ -4506,6 +4508,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const syncComposerVisualState = (): void => {
+    if (closing) return
     const busy = turnGuard.isActive()
     activeComposerMode = detectComposerMode(input.plainText)
     const chromeStyle = getComposerChromeStyle(activeComposerMode, theme, { focused: !busy })
@@ -4542,6 +4545,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const updateChrome = (endpoint?: ChatEndpoint): void => {
+    if (closing) return
     const active = endpoint ?? session?.getEndpoint()
     const modeLabel = session?.getMode() ?? activeMode
     const cloudSignedIn = Boolean(session?.getCloudAuth())
@@ -6207,9 +6211,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (activeTurnGeneration === gen) {
       activeTurnGeneration = undefined
     }
-    syncComposerVisualState()
-    if (!opts?.skipDrain && !closing) {
-      schedulePromptQueueDrain()
+    if (!closing) {
+      syncComposerVisualState()
+      if (!opts?.skipDrain) {
+        schedulePromptQueueDrain()
+      }
     }
   }
 
@@ -7950,6 +7956,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         draftToolCalls.clear()
         blinkController.stop()
         stalledRetryTracker.reset()
+        if (closing) {
+          wasInterrupted = true
+          break
+        }
         if (signal.aborted) {
           wasInterrupted = true
           terminalTitle.setState("idle")
@@ -8025,7 +8035,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (spinnerTimer) {
           stopSpinner()
         }
-        refreshGitBranchAsync()
+        if (!closing) {
+          refreshGitBranchAsync()
+        }
       }
 
       if (closing) break
@@ -8088,6 +8100,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const setComposerText = (nextText: string, cursorOffset?: number): void => {
+    if (closing) return
     suppressUndoRecord = true
     input.setText(nextText)
     if (cursorOffset !== undefined) {
@@ -8150,6 +8163,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   input.onContentChange = () => {
+    if (closing) return
     if (!suppressUndoRecord) {
       undoStack.recordDebounced(input.plainText, input.cursorOffset, {
         pasteRegistry,
@@ -8200,6 +8214,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const submitCurrentComposer = (): void => {
+    if (closing) return
     if (
       modalCoordinator.isOpen() ||
       resumePickerState ||

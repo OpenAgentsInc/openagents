@@ -4,6 +4,7 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { PsionicMemoryStore } from "../src/chat/memoryStore.ts"
 import { BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS, type ChatEndpoint } from "../src/chat/provider.ts"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import {
   MemoryConsolidator,
   createPeriodicConsolidationScheduler,
@@ -128,6 +129,18 @@ describe("Wave 3G — Local-LLM Auto-Memory Extraction, Consolidation & Legacy R
       expect(fallbackRes.llmError).toContain("ECONNREFUSED")
       expect(fallbackRes.persisted.length).toBeGreaterThanOrEqual(1)
       expect(fallbackRes.persisted[0]?.type).toBe("feedback")
+    })
+  )
+
+  it.skipIf(isCloudFeatureEnabled())(
+    "rejects non-loopback endpoints fail-closed during memory extraction in local profile",
+    withTempWorkspace(async ({ memoryDir, repo }) => {
+      const store = new PsionicMemoryStore({
+        cwd: repo,
+        memoryDir,
+        sessionId: "sess-remote",
+        enabled: true
+      })
 
       // Non-loopback endpoint MUST fail closed immediately
       const remoteEndpoint: ChatEndpoint = {
