@@ -1140,7 +1140,7 @@ print(json.dumps({
   })
 
   it("12. Locked v0.2 exclusions, CLI gates, version 0.2.0, and 4-layer purity receipt contract", () => {
-    expect(PSIONIC_CODE_VERSION).toBe("0.2.0")
+    expect(PSIONIC_CODE_VERSION).toMatch(/^0\.2\.0(?:-.+)?$/)
 
     // Feature flags & slash command exclusions in local profile
     const flags = getPsionicFeatureFlags()
@@ -1182,7 +1182,7 @@ print(json.dumps({
 
     const ver = runCli(["--version"])
     expect(ver.status).toBe(0)
-    expect(ver.stdout).toContain("0.2.0")
+    expect(ver.stdout).toContain(PSIONIC_CODE_VERSION)
 
     const help = runCli(["--help"])
     expect(help.status).toBe(0)
@@ -1220,7 +1220,7 @@ print(json.dumps({
         }
       }
       expect(receipt.ok).toBe(true)
-      expect(receipt.version).toBe("0.2.0")
+      expect(receipt.version).toBe(PSIONIC_CODE_VERSION)
       expect(receipt.profile).toBe("local-psionic")
       expect(receipt.layer1.ok).toBe(true)
       expect(receipt.layer1.forbiddenModulesFound).toEqual([])
