@@ -45,6 +45,7 @@ describe("PsionicCodePage (/psionic-code) & /psionic-code/changelog", () => {
 
       yield* play.expect(Locator.testId("psionic-code-page")).toExist()
       yield* play.expect(Locator.testId("psionic-code-matrix")).toExist()
+      yield* play.expect(Locator.testId("psi-frame-kranox")).toExist()
       yield* play.expect(Locator.testId("psi-title")).toHaveText("Psionic Code")
       yield* play
         .expect(Locator.testId("psi-teaser"))

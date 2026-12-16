@@ -100,6 +100,8 @@ export * from "./ConsoleHomeQuickstart.ts"
 export * from "./SimpleDec14LaunchMockup.ts"
 export * from "./PricingCard.ts"
 export * from "./SiteFooter.ts"
+export * from "./frames/index.ts"
+export * from "./SciFiFrame.ts"
 export {
   PlatformConsoleNavItemSchema,
   PlatformConsoleShell,

@@ -2,7 +2,8 @@
 /* ============================================================================
  * Psionic Code landing page (`/psionic-code`).
  * Single viewport above the fold on `#000000` Darklit ground with live Matrix
- * ASCII code field and Psionic Code electric blue accents.
+ * ASCII code field and Arwes-adapted Kranox / Nero / Octagon sci-fi panes in
+ * Psionic Code electric blue.
  * ========================================================================== */
 
 .oa-psi-page {
@@ -77,16 +78,26 @@
 }
 
 .oa-psi-hero {
+  position: relative;
+  width: 100%;
+  max-width: 600px;
+  padding: 48px 56px 40px;
+}
+
+.oa-psi-frame-kranox {
+  --_frame-bg: color-mix(in oklab, var(--oa-void) 92%, transparent);
+  --_frame-bg-stroke: color-mix(in oklab, var(--oa-psionic-electric) 46%, var(--oa-hairline-strong));
+  --_frame-line: var(--oa-psionic-cyan);
+}
+
+.oa-psi-hero-body {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  max-width: 560px;
   gap: 18px;
-  padding: 36px 44px;
-  border-radius: var(--oa-radius-card, 12px);
-  background: color-mix(in oklab, var(--oa-void) 92%, transparent);
-  border: 1px solid color-mix(in oklab, var(--oa-psionic-electric) 38%, var(--oa-hairline));
 }
 
 .oa-psi-emblem {
@@ -138,54 +149,73 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 14px;
   margin-top: 6px;
 }
 
 .oa-psi-btn-primary,
 .oa-psi-btn-secondary {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 38px;
-  padding: 0 20px;
-  border-radius: var(--oa-radius-control, 8px);
+  min-height: 40px;
+  padding: 0 24px;
   font-size: var(--text-ui, 13px);
   line-height: 18px;
   font-weight: 500;
   letter-spacing: -0.006em;
   text-decoration: none;
-  transition:
-    background-color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1)),
-    border-color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1)),
-    color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  transition: color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.oa-psi-btn-label {
+  position: relative;
+  z-index: 1;
+}
+
+.oa-psi-cta-frame {
+  transition: opacity var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .oa-psi-btn-primary {
-  background: var(--oa-ink-primary);
   color: var(--oa-ink-inverse);
-  border: 1px solid var(--oa-ink-primary);
 }
 
-.oa-psi-btn-primary:hover,
-.oa-psi-btn-primary:focus-visible {
-  background: var(--oa-psionic-core);
-  border-color: var(--oa-psionic-core);
+.oa-psi-cta-frame-primary {
+  --_frame-bg: var(--oa-ink-primary);
+  --_frame-line: var(--oa-psionic-core);
+}
+
+.oa-psi-btn-primary:hover .oa-psi-cta-frame-primary,
+.oa-psi-btn-primary:focus-visible .oa-psi-cta-frame-primary {
+  --_frame-bg: var(--oa-psionic-core);
+  --_frame-line: var(--oa-psionic-cyan);
+}
+
+.oa-psi-btn-primary:focus-visible,
+.oa-psi-btn-secondary:focus-visible {
   outline: none;
 }
 
 .oa-psi-btn-secondary {
-  background: var(--oa-void);
   color: var(--oa-ink-primary);
-  border: 1px solid color-mix(in oklab, var(--oa-psionic-electric) 62%, var(--oa-hairline-strong));
+}
+
+.oa-psi-cta-frame-secondary {
+  --_frame-bg: color-mix(in oklab, var(--oa-psionic-void) 18%, var(--oa-void));
+  --_frame-line: var(--oa-psionic-electric);
 }
 
 .oa-psi-btn-secondary:hover,
 .oa-psi-btn-secondary:focus-visible {
-  background: var(--oa-surface-1);
-  border-color: var(--oa-psionic-cyan);
   color: var(--oa-psionic-core);
-  outline: none;
+}
+
+.oa-psi-btn-secondary:hover .oa-psi-cta-frame-secondary,
+.oa-psi-btn-secondary:focus-visible .oa-psi-cta-frame-secondary {
+  --_frame-bg: color-mix(in oklab, var(--oa-psionic-sapphire) 26%, var(--oa-void));
+  --_frame-line: var(--oa-psionic-cyan);
 }
 
 .oa-psi-links {
@@ -221,7 +251,10 @@
   }
 
   .oa-psi-hero {
-    padding: 24px 20px;
+    padding: 36px 28px 30px;
+  }
+
+  .oa-psi-hero-body {
     gap: 14px;
   }
 

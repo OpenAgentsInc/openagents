@@ -8053,6 +8053,21 @@
     }
   }
 
+  /* Arwes-adapted SVG sci-fi frame overlay primitive (`SciFiFrame`). */
+  .oa-frame {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .oa-frame-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .oa-s14-nav-link,
     .oa-pricing-card-cta,

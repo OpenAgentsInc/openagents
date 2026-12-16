@@ -1,12 +1,25 @@
 import { Schema } from "effect"
 import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { ExternalLink } from "@openagentsinc/ui"
+import {
+  AttachDecipherText,
+  ExternalLink,
+  SciFiFrame,
+  styleFrameClipOctagon
+} from "@openagentsinc/ui"
 import { OpenAgentsMark, strokeForPx } from "@openagentsinc/ui/icons"
 import { SITE_MARK_SIZE, SITE_MARK_STROKE_PX, SITE_NAME } from "@openagentsinc/shared/site-chrome.ts"
 import { AttachPsionicCodeMatrix } from "./psionicCodeMatrix.ts"
 
 const PsionicCodeMessage = Schema.Never
+
+const CTA_OCTAGON_CLIP = styleFrameClipOctagon({
+  squareSize: 10,
+  leftTop: true,
+  rightTop: false,
+  rightBottom: true,
+  leftBottom: false
+})
 
 const PsionicEmblem = <Msg>(h: Html.H<Msg>) =>
   h.span.class("oa-psi-emblem").attrs({ "aria-hidden": "true" }).children(
@@ -38,8 +51,9 @@ const PsionicEmblem = <Msg>(h: Html.H<Msg>) =>
 /**
  * Dedicated single-viewport Darklit landing page for Psionic Code (`/psionic-code`).
  *
- * Shows only the Matrix ASCII code backdrop (Darklit black/white + Psionic electric
- * blue), a concise teaser, and direct download/info page links above the fold.
+ * Combines the live printable-ASCII Matrix backdrop with Arwes-adapted Kranox,
+ * Nero, and Octagon SVG panes + ASCII decipher animations, presenting only a
+ * concise teaser and download/info links above the fold.
  */
 export const PsionicCodePage = Html.component({
   name: "PsionicCodePage",
@@ -81,58 +95,117 @@ export const PsionicCodePage = Html.component({
             .class("oa-psi-hero")
             .attrs({ "aria-labelledby": "psionic-code-title" })
             .children(
-              PsionicEmblem(h),
-              h.h1
-                .class("oa-psi-title")
-                .attrs({ id: "psionic-code-title", "data-testid": "psi-title" })
-                .children("Psionic Code"),
-              h.p
-                .class("oa-psi-teaser")
-                .attrs({ "data-testid": "psi-teaser" })
-                .children("Terminal coding agent for cloud and local Apple Silicon models."),
-              h.div.class("oa-psi-actions").children(
-                h.a
-                  .class("oa-psi-btn-primary")
-                  .attrs({
-                    href: "/download",
-                    "data-testid": "psi-download-link"
-                  })
-                  .children("Download"),
-                h.a
-                  .class("oa-psi-btn-secondary")
-                  .attrs({
-                    href: "/docs/psionic-code",
-                    "data-native-nav": "true",
-                    "data-testid": "psi-docs-link"
-                  })
-                  .children("Documentation")
-              ),
-              h.nav
-                .class("oa-psi-links")
-                .attrs({ "aria-label": "Psionic Code links" })
-                .children(
+              SciFiFrame(h, {
+                key: "psi-hero-kranox",
+                variant: "kranox",
+                className: "oa-psi-frame-kranox",
+                testId: "psi-frame-kranox",
+                padding: 2,
+                strokeWidth: 2,
+                bgStrokeWidth: 1,
+                squareSize: 16,
+                smallLineLength: 22,
+                largeLineLength: 96,
+                durationMs: 680
+              }),
+              h.div.class("oa-psi-hero-body").children(
+                PsionicEmblem(h),
+                h.h1
+                  .key("psi-title-decipher")
+                  .class("oa-psi-title")
+                  .attrs({ id: "psionic-code-title", "data-testid": "psi-title" })
+                  .onMount(
+                    AttachDecipherText({ durationMs: 460, delayMs: 80 }).pipe(
+                      Mount.map((never) => never)
+                    )
+                  )
+                  .children("Psionic Code"),
+                h.p
+                  .key("psi-teaser-decipher")
+                  .class("oa-psi-teaser")
+                  .attrs({ "data-testid": "psi-teaser" })
+                  .onMount(
+                    AttachDecipherText({ durationMs: 560, delayMs: 180 }).pipe(
+                      Mount.map((never) => never)
+                    )
+                  )
+                  .children("Terminal coding agent for cloud and local Apple Silicon models."),
+                h.div.class("oa-psi-actions").children(
                   h.a
-                    .class("oa-psi-info-link")
+                    .class("oa-psi-btn-primary")
                     .attrs({
-                      href: "/docs/psionic-code/cli-and-tui-reference",
+                      href: "/download",
+                      style: `clip-path: ${CTA_OCTAGON_CLIP}`,
+                      "data-testid": "psi-download-link"
+                    })
+                    .children(
+                      SciFiFrame(h, {
+                        key: "psi-btn-download-frame",
+                        variant: "octagon",
+                        className: "oa-psi-cta-frame oa-psi-cta-frame-primary",
+                        squareSize: 10,
+                        leftTop: true,
+                        rightTop: false,
+                        rightBottom: true,
+                        leftBottom: false,
+                        strokeWidth: 1.5,
+                        delayMs: 260,
+                        durationMs: 420
+                      }),
+                      h.span.class("oa-psi-btn-label").children("Download")
+                    ),
+                  h.a
+                    .class("oa-psi-btn-secondary")
+                    .attrs({
+                      href: "/docs/psionic-code",
                       "data-native-nav": "true",
-                      "data-testid": "psi-cli-link"
+                      style: `clip-path: ${CTA_OCTAGON_CLIP}`,
+                      "data-testid": "psi-docs-link"
                     })
-                    .children("CLI reference"),
-                  h.a
-                    .class("oa-psi-info-link")
-                    .attrs({
-                      href: "/psionic-code/changelog",
-                      "data-testid": "psi-changelog-link"
+                    .children(
+                      SciFiFrame(h, {
+                        key: "psi-btn-docs-frame",
+                        variant: "octagon",
+                        className: "oa-psi-cta-frame oa-psi-cta-frame-secondary",
+                        squareSize: 10,
+                        leftTop: true,
+                        rightTop: false,
+                        rightBottom: true,
+                        leftBottom: false,
+                        strokeWidth: 1.5,
+                        delayMs: 320,
+                        durationMs: 420
+                      }),
+                      h.span.class("oa-psi-btn-label").children("Documentation")
+                    )
+                ),
+                h.nav
+                  .class("oa-psi-links")
+                  .attrs({ "aria-label": "Psionic Code links" })
+                  .children(
+                    h.a
+                      .class("oa-psi-info-link")
+                      .attrs({
+                        href: "/docs/psionic-code/cli-and-tui-reference",
+                        "data-native-nav": "true",
+                        "data-testid": "psi-cli-link"
+                      })
+                      .children("CLI reference"),
+                    h.a
+                      .class("oa-psi-info-link")
+                      .attrs({
+                        href: "/psionic-code/changelog",
+                        "data-testid": "psi-changelog-link"
+                      })
+                      .children("Changelog"),
+                    ExternalLink(h, {
+                      href: "https://github.com/OpenAgentsInc/openagents/tree/main/apps/psionic-code",
+                      className: "oa-psi-info-link",
+                      attrs: { "data-testid": "psi-github-link" },
+                      children: "GitHub"
                     })
-                    .children("Changelog"),
-                  ExternalLink(h, {
-                    href: "https://github.com/OpenAgentsInc/openagents/tree/main/apps/psionic-code",
-                    className: "oa-psi-info-link",
-                    attrs: { "data-testid": "psi-github-link" },
-                    children: "GitHub"
-                  })
-                )
+                  )
+              )
             )
         )
       )
