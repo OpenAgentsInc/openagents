@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { cloudCapabilities } from "#capabilities/cloud"
 import {
   NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
   isChoiceAnswer,
@@ -363,11 +364,12 @@ export const routeTaskExecution = (
   store?: DecisionAuditStore
 ): Effect.Effect<TaskRouteDecision> =>
   Effect.gen(function* () {
+    const effectiveMode: ExecutionMode = cloudCapabilities.cloudEnabled ? input.mode : "local"
     // When the session is pinned to `mode: "local"` on an already-local endpoint,
     // cloud egress is impossible and no tier switch can happen; skip the multi-second
     // Nemotron profile HTTP call so Turn 1 starts immediately with 0ms overhead.
     const alreadyPinnedLocal =
-      input.mode === "local" && isLocalEndpoint(input.currentEndpoint)
+      effectiveMode === "local" && isLocalEndpoint(input.currentEndpoint)
     const profile = alreadyPinnedLocal
       ? heuristicTaskProfile(
           input.userPrompt,
@@ -392,9 +394,9 @@ export const routeTaskExecution = (
       (localOnlyWall
         ? input.catalog.find((opt) => opt.status === "live" && isLocalEndpoint(opt))
         : undefined)
-    const cloudCandidates = input.catalog.filter(
-      (opt) => opt.status === "cloud" && !isLocalEndpoint(opt)
-    )
+    const cloudCandidates = cloudCapabilities.cloudEnabled
+      ? input.catalog.filter((opt) => opt.status === "cloud" && !isLocalEndpoint(opt))
+      : []
     const cloudStandardOpt = cloudCandidates[0]
     const cloudFrontierOpt = cloudCandidates[1] ?? cloudCandidates[0]
 
@@ -425,7 +427,7 @@ export const routeTaskExecution = (
         selectedTier = "local_fast"
         reason = `Blocked cloud egress: prompt/context contains secrets_or_pii (${profile.matchedSecretKinds.join(", ") || "classifier"}) and no local Psionic endpoint is active.`
       }
-    } else if (input.mode === "auto") {
+    } else if (effectiveMode === "auto") {
       // Score available tiers via effective_cost = usd + lambda * time + P(fail) * recovery
       const options: Array<{ readonly tier: ExecutorTier; readonly endpoint: ChatEndpoint }> = []
       const localEp = isLocalEndpoint(input.currentEndpoint)
@@ -467,12 +469,13 @@ export const routeTaskExecution = (
         reason = `Auto-routed (${profile.complexity}/${profile.domain}) -> ${best.tier} (${selectedEndpoint.model}, eff=$${bestCost.toFixed(4)}).`
       }
     } else {
-      selectedTier = isLocalEndpoint(input.currentEndpoint)
-        ? profile.complexity === "trivial"
-          ? "local_fast"
-          : "local_deep"
-        : "cloud_standard"
-      reason = `Mode=${input.mode}; effort=${recommendedEffort} (${profile.complexity}/${profile.domain}).`
+      selectedTier =
+        !cloudCapabilities.cloudEnabled || isLocalEndpoint(input.currentEndpoint)
+          ? profile.complexity === "trivial"
+            ? "local_fast"
+            : "local_deep"
+          : "cloud_standard"
+      reason = `Mode=${effectiveMode}; effort=${recommendedEffort} (${profile.complexity}/${profile.domain}).`
     }
 
     const effectiveCostUsd = computeEffectiveCostUsd(selectedTier, profile.complexity, lambdaTime)

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { isDevTbenchFeatureEnabled } from "../src/features.ts"
 import { BUILTIN_COMMAND_HANDLERS, CommandRegistry } from "../src/chat/commandRegistry.ts"
 import { ChatTurnEvent, type ChatEndpoint } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
@@ -535,11 +536,13 @@ describe("Layer 1 — Unified Command Registry & POSIX Path Disambiguation", () 
         (i) => i.label.includes("/rewind")
       )
     ).toBe(true)
-    expect(
-      computeAutocompleteItems("/tbench", { commands: BUILTIN_SLASH_COMMANDS }).some(
-        (i) => i.label.includes("/bench")
-      )
-    ).toBe(true)
+    if (isDevTbenchFeatureEnabled()) {
+      expect(
+        computeAutocompleteItems("/tbench", { commands: BUILTIN_SLASH_COMMANDS }).some(
+          (i) => i.label.includes("/bench")
+        )
+      ).toBe(true)
+    }
   })
 
   it("parses slash commands, ignores plain prompts, and disambiguates POSIX paths as normal prompts", () => {

@@ -1,0 +1,77 @@
+/**
+ * Runtime inspection helpers for compile-time Psionic Code feature flags.
+ *
+ * Fail-closed defaults: every optional feature defaults to `false` and the
+ * build profile defaults to `"local-psionic"` unless explicitly defined at
+ * compile/test time via Bun `--define` or Vitest `define`.
+ *
+ * NOTE: For dead-code elimination of dynamic `import()` seams in Bun `1.4.0`,
+ * always guard directly with `typeof __PSIONIC_FEATURE_*__ !== "undefined" && __PSIONIC_FEATURE_*__`
+ * at the call site rather than indirection through helper functions.
+ */
+
+export type PsionicBuildProfile = "local-psionic" | "dev" | "cloud"
+
+declare global {
+  const __PSIONIC_BUILD_PROFILE__: "local-psionic" | "dev" | "cloud" | undefined
+  const __PSIONIC_FEATURE_CLOUD__: boolean | undefined
+  const __PSIONIC_FEATURE_REMOTE__: boolean | undefined
+  const __PSIONIC_FEATURE_OTEL__: boolean | undefined
+  const __PSIONIC_FEATURE_UPDATER__: boolean | undefined
+  const __PSIONIC_FEATURE_DEV_TBENCH__: boolean | undefined
+}
+
+export interface PsionicFeatureFlags {
+  readonly profile: PsionicBuildProfile
+  readonly cloud: boolean
+  readonly remote: boolean
+  readonly otel: boolean
+  readonly updater: boolean
+  readonly devTbench: boolean
+}
+
+export function getBuildProfile(): PsionicBuildProfile {
+  if (typeof __PSIONIC_BUILD_PROFILE__ !== "undefined") {
+    if (
+      __PSIONIC_BUILD_PROFILE__ === "local-psionic" ||
+      __PSIONIC_BUILD_PROFILE__ === "dev" ||
+      __PSIONIC_BUILD_PROFILE__ === "cloud"
+    ) {
+      return __PSIONIC_BUILD_PROFILE__
+    }
+  }
+  return "local-psionic"
+}
+
+export function isCloudFeatureEnabled(): boolean {
+  return typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ === true
+}
+
+export function isRemoteFeatureEnabled(): boolean {
+  return typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ === true
+}
+
+export function isOtelFeatureEnabled(): boolean {
+  return typeof __PSIONIC_FEATURE_OTEL__ !== "undefined" && __PSIONIC_FEATURE_OTEL__ === true
+}
+
+export function isUpdaterFeatureEnabled(): boolean {
+  return typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__ === true
+}
+
+export function isDevTbenchFeatureEnabled(): boolean {
+  return (
+    typeof __PSIONIC_FEATURE_DEV_TBENCH__ !== "undefined" && __PSIONIC_FEATURE_DEV_TBENCH__ === true
+  )
+}
+
+export function getPsionicFeatureFlags(): PsionicFeatureFlags {
+  return {
+    profile: getBuildProfile(),
+    cloud: isCloudFeatureEnabled(),
+    remote: isRemoteFeatureEnabled(),
+    otel: isOtelFeatureEnabled(),
+    updater: isUpdaterFeatureEnabled(),
+    devTbench: isDevTbenchFeatureEnabled()
+  }
+}

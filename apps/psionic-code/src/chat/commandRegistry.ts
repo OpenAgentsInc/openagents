@@ -9,6 +9,8 @@
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { tbenchCapabilities } from "#capabilities/tbench"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   formatCustomAgentProfilesSection,
@@ -19,7 +21,7 @@ import {
   type OutputStyleDefinition
 } from "../outputStyles/loader.ts"
 import type { LoadedPluginBundle, RejectedPluginRecord } from "../plugins/loader.ts"
-import { executeCustomProviderCommand } from "./customProviders.ts"
+import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
   BUILTIN_COMMANDS,
   parseSlashCommand,
@@ -392,44 +394,86 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return { kind: "clear", text: "Cleared conversation history." }
   },
 
-  login: (args) => {
-    const parts = args.split(/\s+/).filter((p) => p.length > 0)
-    const sub = parts[0]?.toLowerCase()
-    if (!sub) {
-      return { kind: "login-browser" }
-    }
-    if (sub === "google" || sub === "apple" || sub === "authkit") {
-      return { kind: "login-browser", provider: sub }
-    }
-    if (sub === "email" && parts[1]) {
-      return { kind: "login-email-start", email: parts[1] }
-    }
-    if (sub === "code" && parts[1] && parts[2]) {
-      return { kind: "login-email-verify", email: parts[1], code: parts[2] }
-    }
-    if ((sub === "key" || sub === "token") && parts[1]) {
-      return { kind: "login-api-key", apiKey: parts[1] }
-    }
-    return {
-      kind: "output",
-      text: [
-        "Login usage:",
-        "  /login                          Open browser to log in to OpenAgents",
-        "  /login google | apple           Open Google or Apple WorkOS login",
-        "  /login email <you@domain.com>   Send a 6-digit email login code",
-        "  /login code <email> <6-digits>  Verify your 6-digit email login code",
-        "  /login key <oa_live_...>        Save an OpenAgents API key"
-      ].join("\n")
-    }
-  },
-
-  logout: () => ({ kind: "logout" }),
-
-  whoami: () => ({ kind: "whoami" }),
+  ...(cloudCapabilities.cloudEnabled
+    ? {
+        login: (args: string): SlashActionResult => {
+          if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+            const parts = args.split(/\s+/).filter((p) => p.length > 0)
+            const sub = parts[0]?.toLowerCase()
+            if (!sub) {
+              return { kind: "login-browser" }
+            }
+            if (sub === "google" || sub === "apple" || sub === "authkit") {
+              return { kind: "login-browser", provider: sub }
+            }
+            if (sub === "email" && parts[1]) {
+              return { kind: "login-email-start", email: parts[1] }
+            }
+            if (sub === "code" && parts[1] && parts[2]) {
+              return { kind: "login-email-verify", email: parts[1], code: parts[2] }
+            }
+            if ((sub === "key" || sub === "token") && parts[1]) {
+              return { kind: "login-api-key", apiKey: parts[1] }
+            }
+            return {
+              kind: "output",
+              text: [
+                "Login usage:",
+                "  /login                          Open browser to log in to OpenAgents",
+                "  /login google | apple           Open Google or Apple WorkOS login",
+                "  /login email <you@domain.com>   Send a 6-digit email login code",
+                "  /login code <email> <6-digits>  Verify your 6-digit email login code",
+                "  /login key <oa_live_...>        Save an OpenAgents API key"
+              ].join("\n")
+            }
+          }
+          return {
+            kind: "output",
+            text: "/login is not included in Psionic Code v0.2 (local Psionic build)."
+          }
+        },
+        logout: (): SlashActionResult => ({ kind: "logout" }),
+        whoami: (): SlashActionResult => ({ kind: "whoami" })
+      }
+    : {}),
 
   mode: (args, _raw, ctx) => {
     const target = args.trim()
     const lower = target.toLowerCase()
+    if (!cloudCapabilities.cloudEnabled) {
+      if (lower.length === 0) {
+        return {
+          kind: "output",
+          text: `Current mode: local (Psionic) · permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}\nUsage: /mode auto | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+        }
+      }
+      if (lower === "local") {
+        return {
+          kind: "output",
+          text: "Execution mode is locked to local (Psionic) in v0.2."
+        }
+      }
+      if (lower === "cloud") {
+        return {
+          kind: "output",
+          text: "Cloud execution mode is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
+      const permMode = parseAgentPermissionMode(target)
+      if (permMode !== undefined) {
+        ctx.setPermissionMode(permMode)
+        const effective = ctx.getPermissionMode()
+        return {
+          kind: "permission-changed",
+          mode: effective,
+          text: `Permission mode set to ${formatPermissionModeLabel(effective)}.`
+        }
+      }
+      return {
+        kind: "output",
+        text: `Invalid mode '${target}'. Use: /mode auto | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+      }
+    }
     if (lower.length === 0) {
       return {
         kind: "output",
@@ -520,14 +564,18 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
-  provider: (args) => {
-    const parts = args.split(/\s+/).filter((p) => p.length > 0)
-    const result = executeCustomProviderCommand(parts)
-    if (result.changed) {
-      return { kind: "provider-updated", text: result.output }
-    }
-    return { kind: "output", text: result.output }
-  },
+  ...(cloudCapabilities.cloudEnabled
+    ? {
+        provider: (args: string): SlashActionResult => {
+          const parts = args.split(/\s+/).filter((p) => p.length > 0)
+          const result = cloudCapabilities.executeCustomProviderSlashCommand(parts)
+          if (result.changed) {
+            return { kind: "provider-updated", text: result.output }
+          }
+          return { kind: "output", text: result.output }
+        }
+      }
+    : {}),
 
   model: (args, _raw, ctx) => {
     if (args.length === 0) {
@@ -561,6 +609,12 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     const cloudAuth = ctx.getCloudAuth()
     const mode = ctx.getMode()
     if (knownCloud) {
+      if (!cloudCapabilities.cloudEnabled) {
+        return {
+          kind: "output",
+          text: `Model '${knownCloud.id}' is a cloud model and is not included in Psionic Code v0.2 (local Psionic build). Run /model to list local Psionic models.`
+        }
+      }
       const policyCheck = ctx.checkModelAllowed?.(knownCloud.id, "openagents")
       if (policyCheck && !policyCheck.allowed) {
         return {
@@ -659,13 +713,13 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     const subModel = ctx.getSubagentModel()
     const subEffort = ctx.getSubagentEffort()
     const lines = [
-      `Mode:        ${ctx.getMode()}`,
+      `Mode:        ${cloudCapabilities.cloudEnabled ? ctx.getMode() : "local (Psionic)"}`,
       `Permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
       `Sandbox:    ${ctx.formatSandboxStatusLine()}`,
       `Coordinator: ${ctx.isCoordinatorMode() ? "on" : "off"} (/coordinator)`,
       `Persistent:  ${ctx.isPersistentMode() ? "on" : "off"} (/persistent)`,
       `Goal:        ${goalLine}`,
-      `Account:     ${accountLine}`,
+      ...(cloudCapabilities.cloudEnabled ? [`Account:     ${accountLine}`] : []),
       `Provider:    ${ep.provider} (${ep.protocol})`,
       `Endpoint:    ${ep.baseUrl}`,
       `Model:       ${ep.model}`,
@@ -725,10 +779,14 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return { kind: "resume", selector: selector.length > 0 ? selector : undefined }
   },
 
-  bench: (_args, rawInput) => ({
-    kind: "tbench",
-    rawCommand: rawInput.trim()
-  }),
+  ...(tbenchCapabilities.tbenchEnabled
+    ? {
+        bench: (_args: string, rawInput: string): SlashActionResult => ({
+          kind: "tbench",
+          rawCommand: rawInput.trim()
+        })
+      }
+    : {}),
 
   fork: () => ({ kind: "fork" }),
 
@@ -890,7 +948,9 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           kind: "output",
           text: [
             `Default subagent model: ${ctx.getSubagentModel() ?? `inherit (${ep.model})`}`,
-            "Usage: /agents model <neon | carbon | model-id | inherit>"
+            cloudCapabilities.cloudEnabled
+              ? "Usage: /agents model <neon | carbon | model-id | inherit>"
+              : "Usage: /agents model <local-model-id | inherit>"
           ].join("\n")
         }
       }
@@ -949,7 +1009,9 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         text: `Invalid subagent reasoning effort '${target}'. Usage: /agents effort off | low | medium | high | xhigh | auto | inherit`
       }
     }
-    const cloudSubModels = ctx.getAvailableCloudSubagentModels()
+    const cloudSubModels = cloudCapabilities.cloudEnabled
+      ? ctx.getAvailableCloudSubagentModels()
+      : []
     const cloudLine =
       cloudSubModels.length > 0
         ? `Cloud models ready for subagents: ${cloudSubModels.join(", ")}`
@@ -972,8 +1034,10 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       "",
       `Default subagent model:  ${ctx.getSubagentModel() ?? `inherit (${ep.model})`}`,
       `Default subagent effort: ${ctx.getSubagentEffort() ?? `inherit (${ctx.getReasoningEffort()})`}`,
-      cloudLine,
-      "Configure with: /agents model <neon|carbon|id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
+      ...(cloudCapabilities.cloudEnabled ? [cloudLine] : []),
+      cloudCapabilities.cloudEnabled
+        ? "Configure with: /agents model <neon|carbon|id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
+        : "Configure with: /agents model <local-model-id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
     )
     return {
       kind: "output",
@@ -1067,15 +1131,18 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
       return {
         kind: "rsi-run",
-        prompt:
-          "Start guided OpenAgents RSI onboarding for this workspace: inspect the repository, propose a 3-split Dev/Confirm/Vault benchmark and reproducible verification command, explain the Cloud USD credit cap ($25.00 default, $5.00 reserve floor), and ask me to confirm the objective or run `/rsi <objective>`.",
-        notice: "Starting guided OpenAgents RSI onboarding…"
+        prompt: cloudCapabilities.cloudEnabled
+          ? "Start guided OpenAgents RSI onboarding for this workspace: inspect the repository, propose a 3-split Dev/Confirm/Vault benchmark and reproducible verification command, explain the Cloud USD credit cap ($25.00 default, $5.00 reserve floor), and ask me to confirm the objective or run `/rsi <objective>`."
+          : "Start guided local Psionic RSI onboarding for this workspace: inspect the repository, propose a 3-split Dev/Confirm/Vault benchmark and reproducible local verification command, suggest a local `--budget <tokens>` limit, and ask me to confirm the objective or run `/rsi <objective>`.",
+        notice: cloudCapabilities.cloudEnabled
+          ? "Starting guided OpenAgents RSI onboarding…"
+          : "Starting guided local Psionic RSI onboarding…"
       }
     }
     if (cmd.kind === "status") {
       const existing = rsiStore.getLoop()
       const cloudRef = cmd.loopRef ?? existing?.cloudLoopId
-      if (cmd.loopRef || existing?.mode === "cloud") {
+      if (cloudCapabilities.cloudEnabled && (cmd.loopRef || existing?.mode === "cloud")) {
         return { kind: "rsi-cloud-action", verb: "status", loopRef: cloudRef }
       }
       return { kind: "output", text: formatRsiSummary(existing) }
@@ -1083,14 +1150,14 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     if (cmd.kind === "scorecard") {
       const existing = rsiStore.getLoop()
       const cloudRef = cmd.loopRef ?? existing?.cloudLoopId
-      if (cmd.loopRef || existing?.mode === "cloud") {
+      if (cloudCapabilities.cloudEnabled && (cmd.loopRef || existing?.mode === "cloud")) {
         return { kind: "rsi-cloud-action", verb: "scorecard", loopRef: cloudRef }
       }
       return { kind: "output", text: formatRsiScorecard(existing) }
     }
     if (cmd.kind === "pause") {
       const existing = rsiStore.getLoop()
-      if (cmd.loopRef || existing?.mode === "cloud") {
+      if (cloudCapabilities.cloudEnabled && (cmd.loopRef || existing?.mode === "cloud")) {
         if (existing) rsiStore.setStatus("paused")
         return {
           kind: "rsi-cloud-action",
@@ -1106,7 +1173,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     if (cmd.kind === "resume") {
       const existing = rsiStore.getLoop()
-      if (cmd.loopRef || existing?.mode === "cloud") {
+      if (cloudCapabilities.cloudEnabled && (cmd.loopRef || existing?.mode === "cloud")) {
         if (existing) rsiStore.setStatus("active")
         return {
           kind: "rsi-cloud-action",
@@ -1131,7 +1198,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     if (cmd.kind === "run-shift") {
       const existing = rsiStore.getLoop()
-      if (cmd.loopRef || existing?.mode === "cloud") {
+      if (cloudCapabilities.cloudEnabled && (cmd.loopRef || existing?.mode === "cloud")) {
         return {
           kind: "rsi-cloud-action",
           verb: "run_shift",
@@ -1141,7 +1208,9 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       if (!existing) {
         return {
           kind: "output",
-          text: "No active RSI loop. Start one with `/rsi <objective>` or pass a Cloud loop ID (`/rsi run-shift <loop-id>`)."
+          text: cloudCapabilities.cloudEnabled
+            ? "No active RSI loop. Start one with `/rsi <objective>` or pass a Cloud loop ID (`/rsi run-shift <loop-id>`)."
+            : "No active RSI loop. Start a local RSI loop with `/rsi <objective>`."
         }
       }
       return {
@@ -1152,6 +1221,12 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
     }
     if (cmd.kind === "cap") {
+      if (!cloudCapabilities.cloudEnabled) {
+        return {
+          kind: "output",
+          text: "Cloud USD credit caps are not included in Psionic Code v0.2 (local Psionic build). Use `/rsi --budget <tokens> <objective>` for local token budgets."
+        }
+      }
       const existing = rsiStore.getLoop()
       if (existing) {
         rsiStore.setCapUsdMicros(cmd.capUsdMicros)
@@ -1173,16 +1248,23 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
     }
     if (cmd.kind === "mine") {
+      const useCloudMine = cloudCapabilities.cloudEnabled && cmd.cloud
       return {
         kind: "rsi-run",
-        prompt: buildRsiMinePrompt(cmd.source, cmd.sourcePath, cmd.cloud),
-        notice: `Mining 3-split Dev/Confirm/Vault RSI benchmark from ${cmd.source}${cmd.cloud ? " (Cloud)" : " (local)"}…`
+        prompt: buildRsiMinePrompt(cmd.source, cmd.sourcePath, useCloudMine),
+        notice: `Mining 3-split Dev/Confirm/Vault RSI benchmark from ${cmd.source}${useCloudMine ? " (Cloud)" : " (local)"}…`
+      }
+    }
+    if (!cloudCapabilities.cloudEnabled && cmd.cloud) {
+      return {
+        kind: "output",
+        text: "Cloud RSI (`--cloud`) is not included in Psionic Code v0.2 (local Psionic build). Re-run without `--cloud` for local RSI."
       }
     }
     ctx.enablePersistentMode()
     const created = rsiStore.createLoop({
       objective: cmd.objective,
-      mode: cmd.cloud ? "cloud" : "local",
+      mode: cloudCapabilities.cloudEnabled && cmd.cloud ? "cloud" : "local",
       benchmarkCmd: cmd.benchmarkCmd,
       direction: cmd.direction,
       capUsdMicros: cmd.capUsdMicros,
@@ -1496,6 +1578,14 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         ctx.setDecisionSettings({ explicitBaseUrl: undefined })
         return { kind: "output", text: "Cleared explicit decision URL (will auto-discover)." }
       }
+      try {
+        assertLocalPsionicEndpointUrl(targetUrl, { context: "/decision url" })
+      } catch (err) {
+        return {
+          kind: "output",
+          text: err instanceof Error ? err.message : String(err)
+        }
+      }
       ctx.setDecisionSettings({ explicitBaseUrl: targetUrl })
       return { kind: "output", text: `Decision endpoint URL set to ${targetUrl}.` }
     }
@@ -1740,37 +1830,41 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
-  "remote-control": (args, _raw, ctx) => {
-    const sub = (args.trim().split(/\s+/)[0] ?? "status").toLowerCase()
-    if (sub === "" || sub === "status") {
-      return {
-        kind: "output",
-        text:
-          ctx.formatRemoteControlStatus?.() ??
-          "Remote Control: OFF (start with /remote-control start)"
+  ...(cloudCapabilities.remoteEnabled
+    ? {
+        "remote-control": (args: string, _raw: string, ctx: CommandSessionAdapter): SlashActionResult => {
+          const sub = (args.trim().split(/\s+/)[0] ?? "status").toLowerCase()
+          if (sub === "" || sub === "status") {
+            return {
+              kind: "output",
+              text:
+                ctx.formatRemoteControlStatus?.() ??
+                "Remote Control: OFF (start with /remote-control start)"
+            }
+          }
+          if (sub === "start" || sub === "on" || sub === "enable") {
+            return {
+              kind: "output",
+              text:
+                ctx.startRemoteControl?.() ??
+                "Remote control bridge is not available in this session."
+            }
+          }
+          if (sub === "stop" || sub === "off" || sub === "disable") {
+            return {
+              kind: "output",
+              text:
+                ctx.stopRemoteControl?.() ??
+                "Remote control bridge is not available in this session."
+            }
+          }
+          return {
+            kind: "output",
+            text: "Usage: /remote-control [status|start|stop]"
+          }
+        }
       }
-    }
-    if (sub === "start" || sub === "on" || sub === "enable") {
-      return {
-        kind: "output",
-        text:
-          ctx.startRemoteControl?.() ??
-          "Remote control bridge is not available in this session."
-      }
-    }
-    if (sub === "stop" || sub === "off" || sub === "disable") {
-      return {
-        kind: "output",
-        text:
-          ctx.stopRemoteControl?.() ??
-          "Remote control bridge is not available in this session."
-      }
-    }
-    return {
-      kind: "output",
-      text: "Usage: /remote-control [status|start|stop]"
-    }
-  }
+    : {})
 }
 
 export function commandDescriptorToAutocomplete(

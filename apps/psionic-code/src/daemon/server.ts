@@ -15,6 +15,8 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -146,6 +148,7 @@ export function readDaemonStateFile(
       parsed.host === "127.0.0.1" &&
       typeof parsed.port === "number" &&
       typeof parsed.url === "string" &&
+      isStrictLoopbackUrl(parsed.url) &&
       typeof parsed.token === "string" &&
       parsed.token.length > 0
     ) {
@@ -429,7 +432,9 @@ export class PsionicDaemonServer {
     }
 
     let endpoint: ChatEndpoint
-    let mode: ExecutionMode = input.executionMode ?? "auto"
+    let mode: ExecutionMode = cloudCapabilities.cloudEnabled
+      ? (input.executionMode ?? "auto")
+      : "local"
     if (input.endpoint) {
       endpoint = input.endpoint
     } else if (this.defaultEndpoint) {

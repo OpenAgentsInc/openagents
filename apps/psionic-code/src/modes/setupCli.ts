@@ -26,7 +26,7 @@ import {
   type PlannedLocalModelPack
 } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
-import { loadValidOpenAgentsAuth } from "../auth/openagentsAuth.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
 import {
   discoverInstalledLocalDecisionServer,
   discoverInstalledLocalPsionicModels,
@@ -50,7 +50,6 @@ import {
   truncateAnsi
 } from "../tui/psionicLoader.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
-import { runLoginCli } from "./authCli.ts"
 
 export interface FirstRunCheckOptions {
   readonly explicitMode?: boolean | undefined
@@ -105,7 +104,12 @@ export function needsFirstRunOnboarding(options: FirstRunCheckOptions = {}): boo
     return false
   }
 
-  if (options.explicitMode && options.executionMode === "cloud" && hasByokEnvKey(env)) {
+  if (
+    cloudCapabilities.cloudEnabled &&
+    options.explicitMode &&
+    options.executionMode === "cloud" &&
+    hasByokEnvKey(env)
+  ) {
     return false
   }
 
@@ -245,46 +249,58 @@ async function runCloudSetupStep(options: {
   readonly writeOut: (chunk: string) => void
   readonly homeDir: string
   readonly env: NodeJS.ProcessEnv
-  readonly runCloudLoginFn: (opts?: { email?: string; apiKey?: string; noBrowser?: boolean }) => Promise<number>
+  readonly runCloudLoginFn?:
+    | ((opts?: { email?: string; apiKey?: string; noBrowser?: boolean }) => Promise<number>)
+    | undefined
 }): Promise<OnboardingOutcome> {
-  const existingAuth = await loadValidOpenAgentsAuth({ homeDir: options.homeDir, env: options.env })
-  if (existingAuth || hasByokEnvKey(options.env)) {
-    saveStoredPreferences({ mode: "cloud", onboardingCompleted: true }, options.homeDir)
-    options.writeOut("\n  ✓ Cloud ready\n\n")
-    return { action: "cloud-ready", mode: "cloud" }
-  }
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    const { loadValidOpenAgentsAuth } = await import("../auth/openagentsAuth.ts")
+    const existingAuth = await loadValidOpenAgentsAuth({ homeDir: options.homeDir, env: options.env })
+    if (existingAuth || hasByokEnvKey(options.env)) {
+      saveStoredPreferences({ mode: "cloud", onboardingCompleted: true }, options.homeDir)
+      options.writeOut("\n  ✓ Cloud ready\n\n")
+      return { action: "cloud-ready", mode: "cloud" }
+    }
 
-  options.writeOut(
-    [
-      "",
-      "  [1] Browser login",
-      "  [2] Email code",
-      "  [3] API key",
-      ""
-    ].join("\n")
-  )
-  const choice = (await options.ask("  Choice [1]: ")).trim().toLowerCase()
-  if (choice === "q" || choice === "quit") {
+    const loginFn =
+      options.runCloudLoginFn ?? (await import("./authCli.ts")).runLoginCli
+
+    options.writeOut(
+      [
+        "",
+        "  [1] Browser login",
+        "  [2] Email code",
+        "  [3] API key",
+        ""
+      ].join("\n")
+    )
+    const choice = (await options.ask("  Choice [1]: ")).trim().toLowerCase()
+    if (choice === "q" || choice === "quit") {
+      return { action: "cancelled" }
+    }
+
+    let code = 1
+    if (choice === "2") {
+      const email = (await options.ask("  Email: ")).trim()
+      if (!email) return { action: "cancelled" }
+      code = await loginFn({ email })
+    } else if (choice === "3") {
+      const apiKey = (await options.ask("  API key: ")).trim()
+      if (!apiKey) return { action: "cancelled" }
+      code = await loginFn({ apiKey })
+    } else {
+      code = await loginFn({})
+    }
+
+    if (code === 0) {
+      saveStoredPreferences({ mode: "cloud", onboardingCompleted: true }, options.homeDir)
+      return { action: "cloud-ready", mode: "cloud" }
+    }
     return { action: "cancelled" }
   }
-
-  let code = 1
-  if (choice === "2") {
-    const email = (await options.ask("  Email: ")).trim()
-    if (!email) return { action: "cancelled" }
-    code = await options.runCloudLoginFn({ email })
-  } else if (choice === "3") {
-    const apiKey = (await options.ask("  API key: ")).trim()
-    if (!apiKey) return { action: "cancelled" }
-    code = await options.runCloudLoginFn({ apiKey })
-  } else {
-    code = await options.runCloudLoginFn({})
-  }
-
-  if (code === 0) {
-    saveStoredPreferences({ mode: "cloud", onboardingCompleted: true }, options.homeDir)
-    return { action: "cloud-ready", mode: "cloud" }
-  }
+  options.writeOut(
+    "\n  Cloud login is not included in Psionic Code v0.2 (local Psionic build).\n\n"
+  )
   return { action: "cancelled" }
 }
 
@@ -445,7 +461,7 @@ async function installPlannedPack(
       const modelId = planned.pack.id === "pq4a" ? "local/pq4a" : "local/psionic-inkling-2-mini"
       saveStoredPreferences(
         {
-          mode: "auto",
+          mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
           model: modelId,
           onboardingCompleted: true,
           swarmSeeding: true
@@ -483,7 +499,7 @@ export async function runFirstRunOnboarding(
   const env = options.env ?? process.env
   const writeOut = options.writeOut ?? ((chunk: string) => process.stdout.write(chunk))
   const writeErr = options.writeErr ?? ((chunk: string) => process.stderr.write(chunk))
-  const runCloudLoginFn = options.runCloudLoginFn ?? runLoginCli
+  const runCloudLoginFn = options.runCloudLoginFn
   const downloadPackFn = options.downloadPackFn ?? downloadLocalModelPack
   const ensureBinariesFn = options.ensureBinariesFn ?? ensurePsionicReleaseBinaries
   const interactive = options.writeOut === undefined && Boolean(process.stdout.isTTY)
@@ -535,14 +551,21 @@ export async function runFirstRunOnboarding(
       if (hasOption2) {
         writeOut("  [2] Other local models\n")
       }
-      const skipNum = hasOption2 ? "3" : "2"
-      writeOut(`  [${skipNum}] OpenAgents Cloud\n\n`)
+      let raw: string
+      if (cloudCapabilities.cloudEnabled) {
+        const skipNum = hasOption2 ? "3" : "2"
+        writeOut(`  [${skipNum}] OpenAgents Cloud\n\n`)
 
-      const raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
+        raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
 
-      if (raw === "q" || raw === "quit") return { action: "cancelled" }
-      if (raw === "s" || raw === "skip" || raw === "cloud" || raw === skipNum) {
-        return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
+        if (raw === "q" || raw === "quit") return { action: "cancelled" }
+        if (raw === "s" || raw === "skip" || raw === "cloud" || raw === skipNum) {
+          return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
+        }
+      } else {
+        writeOut("\n")
+        raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
+        if (raw === "q" || raw === "quit") return { action: "cancelled" }
       }
 
       let chosen: PlannedLocalModelPack = rec.primary
@@ -594,7 +617,7 @@ export async function runFirstRunOnboarding(
 
       return {
         action: "local-ready",
-        mode: "auto",
+        mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
         model: chosen.pack.id === "pq4a" ? "local/pq4a" : "local/psionic-inkling-2-mini"
       }
     }
@@ -603,11 +626,17 @@ export async function runFirstRunOnboarding(
       writeOut(
         `  [1] ${rec.primary.pack.shortName}  ${styleText(`(${formatGiB(rec.primary.totalBytes)} · local · $0)`, MUTED_HEX, useColor)}\n`
       )
-      writeOut("  [2] OpenAgents Cloud\n\n")
-      const raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
-      if (raw === "q" || raw === "quit") return { action: "cancelled" }
-      if (raw === "2" || raw === "s" || raw === "skip" || raw === "cloud") {
-        return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
+      if (cloudCapabilities.cloudEnabled) {
+        writeOut("  [2] OpenAgents Cloud\n\n")
+        const raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
+        if (raw === "q" || raw === "quit") return { action: "cancelled" }
+        if (raw === "2" || raw === "s" || raw === "skip" || raw === "cloud") {
+          return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
+        }
+      } else {
+        writeOut("\n")
+        const raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
+        if (raw === "q" || raw === "quit") return { action: "cancelled" }
       }
       writeOut("\n")
       const ok = await installPlannedPack(rec.primary, {
@@ -621,12 +650,22 @@ export async function runFirstRunOnboarding(
       })
       if (!ok) return { action: "cancelled" }
       writeOut("\n")
-      return { action: "local-ready", mode: "auto", model: "local/psionic-inkling-2-mini" }
+      return {
+        action: "local-ready",
+        mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
+        model: "local/psionic-inkling-2-mini"
+      }
     }
 
-    // Cloud-only hardware/disk tier
+    // Hardware/disk insufficient tier
     writeOut(`  ${rec.reason}\n`)
-    return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
+    if (cloudCapabilities.cloudEnabled) {
+      return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
+    }
+    writeOut(
+      "  Free disk space or start a local Psionic server on http://127.0.0.1:8093/v1, then re-run `psionic-code setup`.\n"
+    )
+    return { action: "cancelled" }
   } finally {
     rl?.close()
   }
@@ -698,7 +737,9 @@ export async function runModelsCli(options: {
     if (!base) {
       writeErr(
         `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${pack.id}'.\n` +
-          `Use OpenAgents Cloud instead: psionic-code login\n`
+          (cloudCapabilities.cloudEnabled
+            ? `Use OpenAgents Cloud instead: psionic-code login\n`
+            : `Free memory/disk or connect a local Psionic server via --base-url http://127.0.0.1:8093/v1.\n`)
       )
       return 1
     }

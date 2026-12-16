@@ -20,11 +20,11 @@ const localPq4aEndpoint: ChatEndpoint = {
   model: "local/pq4a"
 }
 
-const cloudMockEndpoint: ChatEndpoint = {
-  provider: "openagents",
+const localInklingEndpoint: ChatEndpoint = {
+  provider: "psionic-inkling",
   protocol: "openai",
-  baseUrl: "https://openagents.com/api/v1",
-  model: "google/gemini-4-neon"
+  baseUrl: "http://127.0.0.1:18794/v1",
+  model: "local/psionic-inkling-2-mini"
 }
 
 function makeSseResponse(payload: Record<string, unknown>): Response {
@@ -266,7 +266,7 @@ describe("Issue #14773 — Bash Doom-Loop Breaker & PQ4A Effort Escalation", () 
     }
 
     const session = new ChatSession(
-      cloudMockEndpoint,
+      localInklingEndpoint,
       undefined,
       [],
       "local",
@@ -437,7 +437,7 @@ describe("Issue #14773 — Bash Doom-Loop Breaker & PQ4A Effort Escalation", () 
     }
 
     const session = new ChatSession(
-      cloudMockEndpoint,
+      localInklingEndpoint,
       undefined,
       [],
       "local",
@@ -538,7 +538,7 @@ describe("Issue #14773 — Bash Doom-Loop Breaker & PQ4A Effort Escalation", () 
     }
 
     const session = new ChatSession(
-      cloudMockEndpoint,
+      localInklingEndpoint,
       undefined,
       [],
       "local",
@@ -652,7 +652,7 @@ describe("Issue #14774 — Post-Abort /export Retains Rounds, Token Metrics, and
     }
 
     const session = new ChatSession(
-      cloudMockEndpoint,
+      localInklingEndpoint,
       undefined,
       [],
       "local",

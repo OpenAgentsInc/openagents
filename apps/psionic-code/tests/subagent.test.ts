@@ -5,6 +5,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import { parseCliArgs } from "../src/cli.ts"
 import { makeAgentId } from "../src/contracts/ids.ts"
 import {
@@ -398,7 +399,9 @@ describe("Psionic Code subagent delegation", () => {
     expect(formatFooterRight(false, { viewingSubagent: true })).toContain("↓ main")
   })
 
-  it("supports Neon and Carbon via OpenAgents Cloud for both main and subagents (per-call, default /agents model, fallback, and auth guard)", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "supports Neon and Carbon via OpenAgents Cloud for both main and subagents (per-call, default /agents model, fallback, and auth guard)",
+    async () => {
     const cloudAuth: OpenAgentsStoredAuth = {
       origin: "https://openagents.com",
       accountId: "acct_1",
@@ -671,7 +674,9 @@ describe("Psionic Code subagent delegation", () => {
     }
   })
 
-  it("forwards explicit reasoning levels for Cloud Neon/Carbon main and subagents and delegates a real workspace task", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "forwards explicit reasoning levels for Cloud Neon/Carbon main and subagents and delegates a real workspace task",
+    async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-reasoning-delegate-"))
     fs.writeFileSync(path.join(tmpDir, "spec.txt"), "TARGET_VALUE=98765\n", "utf8")
 
@@ -1023,7 +1028,9 @@ describe("Psionic Code subagent delegation", () => {
     expect(state.expiredIds).toEqual(["sub-done"])
   })
 
-  it("condenses persistent <=5-word purpose, splits right-aligned metrics, and drives side-inference live summaries", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "condenses persistent <=5-word purpose, splits right-aligned metrics, and drives side-inference live summaries",
+    async () => {
     // Persistent <= 5-word purpose condensation
     expect(condensePurposeSummary("Delegation smoke test")).toBe("Delegation smoke test")
     expect(

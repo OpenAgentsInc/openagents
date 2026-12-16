@@ -40,14 +40,9 @@ import {
 } from "@openagentsinc/agent/checkpoints/gitCheckpointer.ts"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
-import {
-  fetchOpenAgentsWhoami,
-  loginWithApiKey,
-  loginWithBrowserOAuth,
-  logoutOpenAgents,
-  startMagicEmailLogin,
-  verifyMagicEmailLogin
-} from "../auth/openagentsAuth.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { tbenchCapabilities } from "#capabilities/tbench"
+import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
 import {
   copyPathToClipboard,
   exportSession,
@@ -100,10 +95,6 @@ import { ChatSession } from "../chat/session.ts"
 import { ShutdownCoordinator, restoreTerminalSync } from "../runtime/shutdown.ts"
 import type { TBenchProgressCallbacks } from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
 import { runSubagentFollowUp } from "../chat/subagent.ts"
-import {
-  PsionicTBenchController,
-  type ComposerTBenchTaskOption
-} from "../chat/tbench.ts"
 import {
   createSessionTranscript,
   listSavedSessions,
@@ -334,7 +325,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const resolvedTheme = resolveThemePreset(activeThemePreference)
   let theme = options.theme ?? resolvedTheme.tokens
   let activeThemeName: ThemePresetName = resolvedTheme.name
-  let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
+  let activeMode: ExecutionMode = cloudCapabilities.cloudEnabled
+    ? (options.mode ?? initialSavedPrefs?.mode ?? "auto")
+    : "local"
   let editorMode: EditorMode = initialSavedPrefs?.editorMode ?? "normal"
   let screenModePref: ScreenModePreference = initialSavedPrefs?.screenMode ?? "alternate-screen"
   let vimState: VimState = createVimState({ mode: "insert" })
@@ -881,7 +874,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   let tbenchAutocompleteTasks: ReadonlyArray<ComposerTBenchTaskOption> = []
-  const tbenchController = new PsionicTBenchController({
+  const tbenchController = tbenchCapabilities.createTBenchController({
     onBindContainer: (binding) => {
       session?.bindContainer(binding)
     },
@@ -2241,7 +2234,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     } else {
       updateChrome(undefined)
       stopSpinner(
-        "Run /login for OpenAgents Cloud or /mode local for local Psionic",
+        cloudCapabilities.cloudEnabled
+          ? "Run /login for OpenAgents Cloud or /mode local for local Psionic"
+          : "No local Psionic server found. Run 'psionic-code setup' or 'psionic-code models install pq4a'.",
         theme.feedback.error
       )
       appendNotice(resolved.error.message, theme.feedback.error)
@@ -2255,123 +2250,163 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     action: ReturnType<ChatSession["handleInput"]>
   ): Promise<boolean> => {
     if (action.kind === "login-browser") {
-      setComposerBusy(true)
-      startSpinner("Starting OpenAgents browser login…", false)
-      try {
-        const auth = await Effect.runPromise(
-          loginWithBrowserOAuth({
-            provider: action.provider,
-            onUrlReady: (url, opened) => {
-              appendNotice(
-                opened
-                  ? `Opened OpenAgents login in your browser.\nURL: ${url}\nWaiting for browser approval…`
-                  : `Open this URL in your browser to log in:\n${url}\nWaiting for browser approval…`,
-                theme.feedback.info
-              )
-              updateSpinnerVerb("Waiting for browser approval…")
-            }
-          })
-        )
+      if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+        setComposerBusy(true)
+        startSpinner("Starting OpenAgents browser login…", false)
+        try {
+          const { loginWithBrowserOAuth } = await import("../auth/openagentsAuth.ts")
+          const auth = await Effect.runPromise(
+            loginWithBrowserOAuth({
+              provider: action.provider,
+              onUrlReady: (url, opened) => {
+                appendNotice(
+                  opened
+                    ? `Opened OpenAgents login in your browser.\nURL: ${url}\nWaiting for browser approval…`
+                    : `Open this URL in your browser to log in:\n${url}\nWaiting for browser approval…`,
+                  theme.feedback.info
+                )
+                updateSpinnerVerb("Waiting for browser approval…")
+              }
+            })
+          )
+          appendNotice(
+            `Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`,
+            theme.feedback.success
+          )
+          await refreshSelection(activeMode === "local" ? "auto" : activeMode)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          appendNotice(`Login failed: ${message}`, theme.feedback.error)
+          stopSpinner("Login failed.", theme.feedback.error)
+        } finally {
+          setComposerBusy(false)
+          input.focus()
+          renderer.requestRender()
+        }
+      } else {
         appendNotice(
-          `Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`,
-          theme.feedback.success
+          "Cloud login is not included in Psionic Code v0.2 (local Psionic build).",
+          theme.text.secondary
         )
-        await refreshSelection(activeMode === "local" ? "auto" : activeMode)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        appendNotice(`Login failed: ${message}`, theme.feedback.error)
-        stopSpinner("Login failed.", theme.feedback.error)
-      } finally {
-        setComposerBusy(false)
-        input.focus()
-        renderer.requestRender()
       }
       return true
     }
 
     if (action.kind === "login-email-start") {
-      setComposerBusy(true)
-      startSpinner(`Sending 6-digit login code to ${action.email}…`, false)
-      try {
-        await Effect.runPromise(startMagicEmailLogin(action.email))
+      if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+        setComposerBusy(true)
+        startSpinner(`Sending 6-digit login code to ${action.email}…`, false)
+        try {
+          const { startMagicEmailLogin } = await import("../auth/openagentsAuth.ts")
+          await Effect.runPromise(startMagicEmailLogin(action.email))
+          appendNotice(
+            `Sent 6-digit login code to ${action.email}.\nFinish with: /login code ${action.email} <6-digits>`,
+            theme.feedback.success
+          )
+          stopSpinner(
+            `Check ${action.email}, then run /login code ${action.email} <6-digits>`,
+            theme.feedback.success
+          )
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          appendNotice(`Email login failed: ${message}`, theme.feedback.error)
+          stopSpinner("Email login failed.", theme.feedback.error)
+        } finally {
+          setComposerBusy(false)
+          input.focus()
+          renderer.requestRender()
+        }
+      } else {
         appendNotice(
-          `Sent 6-digit login code to ${action.email}.\nFinish with: /login code ${action.email} <6-digits>`,
-          theme.feedback.success
+          "Cloud login is not included in Psionic Code v0.2 (local Psionic build).",
+          theme.text.secondary
         )
-        stopSpinner(
-          `Check ${action.email}, then run /login code ${action.email} <6-digits>`,
-          theme.feedback.success
-        )
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        appendNotice(`Email login failed: ${message}`, theme.feedback.error)
-        stopSpinner("Email login failed.", theme.feedback.error)
-      } finally {
-        setComposerBusy(false)
-        input.focus()
-        renderer.requestRender()
       }
       return true
     }
 
     if (action.kind === "login-email-verify") {
-      setComposerBusy(true)
-      startSpinner("Verifying 6-digit login code…", false)
-      try {
-        const auth = await Effect.runPromise(verifyMagicEmailLogin(action.email, action.code))
+      if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+        setComposerBusy(true)
+        startSpinner("Verifying 6-digit login code…", false)
+        try {
+          const { verifyMagicEmailLogin } = await import("../auth/openagentsAuth.ts")
+          const auth = await Effect.runPromise(verifyMagicEmailLogin(action.email, action.code))
+          appendNotice(
+            `Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`,
+            theme.feedback.success
+          )
+          await refreshSelection(activeMode === "local" ? "auto" : activeMode)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          appendNotice(`Code verification failed: ${message}`, theme.feedback.error)
+          stopSpinner("Code verification failed.", theme.feedback.error)
+        } finally {
+          setComposerBusy(false)
+          input.focus()
+          renderer.requestRender()
+        }
+      } else {
         appendNotice(
-          `Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`,
-          theme.feedback.success
+          "Cloud login is not included in Psionic Code v0.2 (local Psionic build).",
+          theme.text.secondary
         )
-        await refreshSelection(activeMode === "local" ? "auto" : activeMode)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        appendNotice(`Code verification failed: ${message}`, theme.feedback.error)
-        stopSpinner("Code verification failed.", theme.feedback.error)
-      } finally {
-        setComposerBusy(false)
-        input.focus()
-        renderer.requestRender()
       }
       return true
     }
 
     if (action.kind === "login-api-key") {
-      setComposerBusy(true)
-      startSpinner("Validating OpenAgents API key…", false)
-      try {
-        const auth = await Effect.runPromise(loginWithApiKey(action.apiKey))
+      if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+        setComposerBusy(true)
+        startSpinner("Validating OpenAgents API key…", false)
+        try {
+          const { loginWithApiKey } = await import("../auth/openagentsAuth.ts")
+          const auth = await Effect.runPromise(loginWithApiKey(action.apiKey))
+          appendNotice(
+            `Saved API key for ${auth.origin} (${auth.email || auth.label}). Refreshing cloud models…`,
+            theme.feedback.success
+          )
+          await refreshSelection(activeMode === "local" ? "auto" : activeMode)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          appendNotice(`API key login failed: ${message}`, theme.feedback.error)
+          stopSpinner("API key login failed.", theme.feedback.error)
+        } finally {
+          setComposerBusy(false)
+          input.focus()
+          renderer.requestRender()
+        }
+      } else {
         appendNotice(
-          `Saved API key for ${auth.origin} (${auth.email || auth.label}). Refreshing cloud models…`,
-          theme.feedback.success
+          "Cloud login is not included in Psionic Code v0.2 (local Psionic build).",
+          theme.text.secondary
         )
-        await refreshSelection(activeMode === "local" ? "auto" : activeMode)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        appendNotice(`API key login failed: ${message}`, theme.feedback.error)
-        stopSpinner("API key login failed.", theme.feedback.error)
-      } finally {
-        setComposerBusy(false)
-        input.focus()
-        renderer.requestRender()
       }
       return true
     }
 
     if (action.kind === "logout") {
-      setComposerBusy(true)
-      startSpinner("Logging out…", false)
-      try {
-        const removed = await logoutOpenAgents()
+      if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+        setComposerBusy(true)
+        startSpinner("Logging out…", false)
+        try {
+          const { logoutOpenAgents } = await import("../auth/openagentsAuth.ts")
+          const removed = await logoutOpenAgents()
+          appendNotice(
+            removed ? "Logged out of OpenAgents Cloud." : "Not currently logged in.",
+            theme.feedback.info
+          )
+          await refreshSelection(activeMode === "cloud" ? "auto" : activeMode)
+        } finally {
+          setComposerBusy(false)
+          input.focus()
+          renderer.requestRender()
+        }
+      } else {
         appendNotice(
-          removed ? "Logged out of OpenAgents Cloud." : "Not currently logged in.",
-          theme.feedback.info
+          "Cloud logout is not included in Psionic Code v0.2 (local Psionic build).",
+          theme.text.secondary
         )
-        await refreshSelection(activeMode === "cloud" ? "auto" : activeMode)
-      } finally {
-        setComposerBusy(false)
-        input.focus()
-        renderer.requestRender()
       }
       return true
     }
@@ -2449,20 +2484,28 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const executeWhoamiAction = async (): Promise<void> => {
-    const whoami = await fetchOpenAgentsWhoami()
-    if (!whoami.loggedIn) {
-      appendNotice(
-        `Not logged in to ${whoami.origin}. Run /login (or /login email <you@domain.com>).`,
-        theme.text.secondary
-      )
-    } else {
-      const credits =
-        whoami.usdCredits !== undefined ? `\nCredits: $${whoami.usdCredits.toFixed(2)}` : ""
-      appendNotice(
-        `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${whoami.origin}\nMode:    ${activeMode}${credits}`,
-        theme.feedback.success
-      )
+    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+      const { fetchOpenAgentsWhoami } = await import("../auth/openagentsAuth.ts")
+      const whoami = await fetchOpenAgentsWhoami()
+      if (!whoami.loggedIn) {
+        appendNotice(
+          `Not logged in to ${whoami.origin}. Run /login (or /login email <you@domain.com>).`,
+          theme.text.secondary
+        )
+      } else {
+        const credits =
+          whoami.usdCredits !== undefined ? `\nCredits: $${whoami.usdCredits.toFixed(2)}` : ""
+        appendNotice(
+          `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${whoami.origin}\nMode:    ${activeMode}${credits}`,
+          theme.feedback.success
+        )
+      }
+      return
     }
+    appendNotice(
+      "Account status (/whoami) is not included in Psionic Code v0.2 (local Psionic build).",
+      theme.text.secondary
+    )
   }
 
   const executeTuiModeAction = (
@@ -2724,7 +2767,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         {
           provider: "unconnected",
           protocol: "openai",
-          baseUrl: "https://openagents.com/api/v1",
+          baseUrl: "http://127.0.0.1:8093/v1",
           model: "none"
         },
         systemPrompt,
@@ -2906,7 +2949,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         {
           provider: "unconnected",
           protocol: "openai",
-          baseUrl: "https://openagents.com/api/v1",
+          baseUrl: "http://127.0.0.1:8093/v1",
           model: "none"
         },
         systemPrompt,
@@ -2945,7 +2988,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return
       }
       appendNotice(
-        "No inference endpoint connected yet. Run /login for OpenAgents Cloud or /mode local for local Psionic.",
+        cloudCapabilities.cloudEnabled
+          ? "No inference endpoint connected yet. Run /login for OpenAgents Cloud or /mode local for local Psionic."
+          : "No local Psionic server found. Run 'psionic-code setup' or 'psionic-code models install pq4a'.",
         theme.feedback.error
       )
       return

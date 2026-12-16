@@ -22,6 +22,8 @@ import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   DEFAULT_DECISION_TIMEOUT_MS,
   DecisionAttentionLayout,
@@ -655,6 +657,28 @@ export const resolveActiveDecisionEndpoint = (
   } = {}
 ): Effect.Effect<DecisionEndpoint | undefined> => {
   if (!settings.enabled) return Effect.undefined
+  if (!cloudCapabilities.cloudEnabled) {
+    const env = options.env ?? process.env
+    const explicit = settings.explicitBaseUrl?.trim()
+    if (explicit && !isStrictLoopbackUrl(explicit)) {
+      return Effect.undefined
+    }
+    const sanitizedEnv: NodeJS.ProcessEnv = { ...env }
+    for (const key of ["OA_PSIONIC_DECISION_URL", "PSIONIC_DECISION_URL"] as const) {
+      const raw = sanitizedEnv[key]?.trim()
+      if (raw && !isStrictLoopbackUrl(raw)) {
+        delete sanitizedEnv[key]
+      }
+    }
+    return resolveDecisionEndpoint({
+      explicitBaseUrl: explicit,
+      model: settings.model,
+      env: sanitizedEnv,
+      cloudOrigin: undefined,
+      cloudApiKey: undefined,
+      allowCloudFallback: false
+    })
+  }
   return resolveDecisionEndpoint({
     explicitBaseUrl: settings.explicitBaseUrl,
     model: settings.model,

@@ -7,11 +7,10 @@ import fs from "node:fs"
 import path from "node:path"
 import { promisify } from "node:util"
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
-import {
-  buildTBenchArgPopoverItems,
-  detectTBenchArgTrigger,
-  type ComposerTBenchTaskOption
-} from "@openagentsinc/shared/composer-tbench.ts"
+import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { tbenchCapabilities } from "#capabilities/tbench"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { BUILTIN_COMMANDS, type CommandDescriptor } from "../contracts/command.ts"
 import type { AvailableModelOption } from "../chat/provider.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
@@ -288,9 +287,20 @@ export function computeAutocompleteItems(
   const limit = options.limit ?? 7
   const commands = options.commands ?? BUILTIN_SLASH_COMMANDS
 
-  // Mode 0b: Interactive `/model ` argument picker popover (lists Cloud, Custom & Local models)
+  // Mode 0b: Interactive `/model ` argument picker popover
   const modelMatch = /^\/models?\s+(.*)$/i.exec(inputText)
-  if (modelMatch && !inputText.includes("\n") && options.models && options.models.length > 0) {
+  const visibleModels =
+    options.models && !cloudCapabilities.cloudEnabled
+      ? options.models.filter(
+          (m) =>
+            m.status !== "cloud" &&
+            (m.provider === "psionic" ||
+              m.provider === "local" ||
+              m.provider.startsWith("psionic-")) &&
+            isStrictLoopbackUrl(m.baseUrl)
+        )
+      : options.models
+  if (modelMatch && !inputText.includes("\n") && visibleModels && visibleModels.length > 0) {
     const query = (modelMatch[1] ?? "").trim()
     const formatModelItem = (model: AvailableModelOption, index: number): AutocompleteItem => {
       const isActive =
@@ -301,7 +311,7 @@ export function computeAutocompleteItems(
         model.status === "local-installed" ? `${model.provider} · auto-boot` : model.provider
       const detail =
         model.label !== model.id ? `${model.label} [${statusTag}]` : `[${statusTag}]`
-      const hasDuplicateId = options.models!.filter((m) => m.id === model.id).length > 1
+      const hasDuplicateId = visibleModels.filter((m) => m.id === model.id).length > 1
       return {
         kind: "slash" as const,
         label: isActive ? `* ${index + 1}. ${model.id}` : `${index + 1}. ${model.id}`,
@@ -317,8 +327,8 @@ export function computeAutocompleteItems(
     // verbatim instead of fuzzy-matching digits inside model IDs/aliases like `pq4a`.
     if (/^\d+$/.test(query)) {
       const idx = Number.parseInt(query, 10) - 1
-      if (idx >= 0 && idx < options.models.length) {
-        return [formatModelItem(options.models[idx]!, idx)]
+      if (idx >= 0 && idx < visibleModels.length) {
+        return [formatModelItem(visibleModels[idx]!, idx)]
       }
       return []
     }
@@ -328,8 +338,8 @@ export function computeAutocompleteItems(
       readonly index: number
       readonly model: AvailableModelOption
     }> = []
-    for (let i = 0; i < options.models.length; i += 1) {
-      const model = options.models[i]!
+    for (let i = 0; i < visibleModels.length; i += 1) {
+      const model = visibleModels[i]!
       if (query.length === 0) {
         scored.push({ score: 1, index: i, model })
         continue
@@ -355,34 +365,29 @@ export function computeAutocompleteItems(
     return scored.slice(0, modelLimit).map(({ model, index }) => formatModelItem(model, index))
   }
 
-  // Mode 0: Terminal-Bench task/subcommand argument completion (`/bench fix`, `/tbench load db`)
-  const tbenchTrigger = detectTBenchArgTrigger(inputText)
-  if (tbenchTrigger) {
+  // Mode 0: Dev-only Terminal-Bench task/subcommand argument completion (gated via #capabilities/tbench)
+  if (tbenchCapabilities.tbenchEnabled) {
     const scoreFn = (candidate: string, rawQuery: string): number | null => {
       const score = fuzzyScore(candidate, rawQuery)
       return score > 0 ? 100 - score : null
     }
-    const items = buildTBenchArgPopoverItems({
-      query: tbenchTrigger.query,
-      suiteFilter: tbenchTrigger.suiteFilter,
-      taskOnly: tbenchTrigger.taskOnly,
-      tbenchTasks: options.tbenchTasks,
+    const tbItems = tbenchCapabilities.buildTBenchAutocompleteItems(
+      inputText,
+      options.tbenchTasks,
       limit,
       scoreFn
-    })
-    return items.map((item) => {
-      const token = item.kind === "tbench-task" ? item.slug : item.subcommand
-      const trailingSpace = item.kind === "tbench-subcommand" && item.trailingSpace === true
-      return {
+    )
+    if (tbItems) {
+      return tbItems.map((item) => ({
         kind: "slash" as const,
         label: item.label,
         detail: item.detail,
-        replacement: trailingSpace ? `${token} ` : token,
-        replaceStart: tbenchTrigger.rangeStart,
-        replaceEnd: tbenchTrigger.rangeEnd,
-        submitImmediately: !trailingSpace
-      }
-    })
+        replacement: item.replacement,
+        replaceStart: item.replaceStart,
+        replaceEnd: item.replaceEnd,
+        submitImmediately: item.submitImmediately
+      }))
+    }
   }
 
   // Mode 1: Slash command completion at start of single-line input (`/comp`)

@@ -12,6 +12,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 
 export const CustomProviderProtocol = Schema.Literals(["openai", "anthropic"])
 export type CustomProviderProtocol = typeof CustomProviderProtocol.Type
@@ -158,13 +159,7 @@ export function normalizeProviderId(raw: string): string {
 }
 
 export function isLoopbackBaseUrl(baseUrl: string): boolean {
-  try {
-    const parsed = new URL(baseUrl)
-    const host = parsed.hostname.toLowerCase()
-    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]"
-  } catch {
-    return false
-  }
+  return isStrictLoopbackUrl(baseUrl)
 }
 
 export function maskApiKey(apiKey: string | undefined): string {

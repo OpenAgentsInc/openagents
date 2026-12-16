@@ -5,6 +5,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled, isRemoteFeatureEnabled } from "../src/features.ts"
 import {
   ApprovalQueueController,
   ChatSession,
@@ -176,7 +177,7 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "/checkpoints",
       "/sessions",
       "/find auth token",
-      "/whoami",
+      ...(isCloudFeatureEnabled() ? ["/whoami"] : []),
       "/theme",
       "/theme dark",
       "/tui",
@@ -202,8 +203,7 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "/mcp list",
       "/model",
       "/models",
-      "/provider",
-      "/provider list",
+      ...(isCloudFeatureEnabled() ? ["/provider", "/provider list"] : []),
       "/harness",
       "/effort",
       "/decision",
@@ -226,8 +226,7 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "/persistent status",
       "/codemode status",
       "/coordinator status",
-      "/remote-control",
-      "/remote-control status",
+      ...(isRemoteFeatureEnabled() ? ["/remote-control", "/remote-control status"] : []),
       "/goal",
       "/goal status",
       "/goal pause",

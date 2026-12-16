@@ -33,7 +33,9 @@ import {
   type AgentMemoryScope,
   type CustomAgentProfile
 } from "../agents/customProfiles.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { makeAgentId, type AgentId, type TaskId, type ToolCallId } from "../contracts/ids.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
@@ -767,10 +769,29 @@ export function resolveSubagentEndpoint(
         error: `Model '${matched.id}' is installed locally but not currently running. Switch to it first with /model ${matched.id}, or omit 'model' to inherit ${parentEndpoint.model}.`
       }
     }
-    return { ok: true, endpoint: optionToEndpoint(matched) }
+    const resolved = optionToEndpoint(matched)
+    if (!cloudCapabilities.cloudEnabled) {
+      try {
+        assertLocalPsionicEndpointUrl(resolved.baseUrl, { context: "subagent" })
+      } catch {
+        return { ok: true, endpoint: parentEndpoint }
+      }
+    }
+    return { ok: true, endpoint: resolved }
   }
   const knownCloud = resolveKnownCloudModel(trimmed)
   if (knownCloud) {
+    if (!cloudCapabilities.cloudEnabled) {
+      // Stale cloud preference (e.g. `subagentModel: "neon"` from v0.1.x) falls back
+      // cleanly to inheriting the active local Psionic parent endpoint.
+      if (!explicitTrimmed) {
+        return { ok: true, endpoint: parentEndpoint }
+      }
+      return {
+        ok: false,
+        error: `Model '${knownCloud.id}' is a cloud model and is not available in Psionic Code v0.2 (local Psionic build). Omit 'model' or pass 'inherit' to use ${parentEndpoint.model}.`
+      }
+    }
     if (options.cloudAuth && options.mode !== "local") {
       return {
         ok: true,
@@ -1781,8 +1802,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         },
         model: {
           type: "string",
-          description:
-            "Optional model override from the active catalog or OpenAgents Cloud (e.g. 'neon' / 'google/gemini-4-neon', 'carbon' / 'google/gemini-4-carbon', 'inherit', or any catalog model ID). Omit to use the configured default subagent model or inherit the parent model."
+          description: cloudCapabilities.cloudEnabled
+            ? "Optional model override from the active catalog or OpenAgents Cloud (e.g. 'neon' / 'google/gemini-4-neon', 'carbon' / 'google/gemini-4-carbon', 'inherit', or any catalog model ID). Omit to use the configured default subagent model or inherit the parent model."
+            : "Optional local Psionic model override from the active catalog (e.g. 'local/pq4a', 'local/psionic-inkling-2-mini', 'inherit'). Omit to use the configured default subagent model or inherit the parent model."
         },
         reasoning_effort: {
           type: "string",

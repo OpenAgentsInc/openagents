@@ -51,6 +51,42 @@ const PKG_JSON = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), 
   readonly version: string
 }
 
+// Enforce v0.2 4-layer local-Psionic purity receipt before publishing any package
+const purityReceiptPath = path.join(distDir, "purity-receipt.json")
+if (!fs.existsSync(purityReceiptPath)) {
+  console.error(
+    `[publish-npm] ERROR: Missing v0.2 purity receipt at '${purityReceiptPath}'.\n` +
+      "Run `pnpm --dir apps/psionic-code build:npm` (local-psionic profile) to generate and verify purity-receipt.json before publishing."
+  )
+  process.exit(1)
+}
+try {
+  const receipt = JSON.parse(fs.readFileSync(purityReceiptPath, "utf8")) as {
+    readonly ok?: boolean
+    readonly version?: string
+    readonly profile?: string
+  }
+  if (
+    receipt.ok !== true ||
+    receipt.profile !== "local-psionic" ||
+    receipt.version !== PKG_JSON.version
+  ) {
+    console.error(
+      `[publish-npm] ERROR: Invalid or stale purity-receipt.json (ok=${String(receipt.ok)}, profile=${String(receipt.profile)}, receipt.version=${String(receipt.version)}, package.version=${PKG_JSON.version}).\n` +
+        "Re-run `pnpm --dir apps/psionic-code build:npm` for the current package version before publishing."
+    )
+    process.exit(1)
+  }
+  console.log(
+    `[publish-npm] verified passing purity-receipt.json for v${receipt.version} (${receipt.profile})`
+  )
+} catch (err) {
+  console.error(
+    `[publish-npm] ERROR: Failed to parse '${purityReceiptPath}': ${err instanceof Error ? err.message : String(err)}`
+  )
+  process.exit(1)
+}
+
 const platformTargets = PLATFORM_TARGETS.map((t) => ({
   label: `${t.npmName}@${PKG_JSON.version}`,
   npmName: t.npmName,

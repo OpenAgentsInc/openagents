@@ -7,7 +7,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 export default defineConfig({
   root: here,
   test: {
-    maxWorkers: 4,
+    maxWorkers: 1,
     include: ["tests/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node"

@@ -1,0 +1,37 @@
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { defineConfig } from "vitest/config"
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+
+export default defineConfig({
+  root: here,
+  resolve: {
+    alias: {
+      "#capabilities/cloud": path.join(here, "src/capabilities/cloud.disabled.ts"),
+      "#capabilities/tbench": path.join(here, "src/capabilities/tbench.disabled.ts")
+    }
+  },
+  define: {
+    __PSIONIC_BUILD_PROFILE__: JSON.stringify("local-psionic"),
+    __PSIONIC_FEATURE_CLOUD__: "false",
+    __PSIONIC_FEATURE_REMOTE__: "false",
+    __PSIONIC_FEATURE_OTEL__: "false",
+    __PSIONIC_FEATURE_UPDATER__: "false",
+    __PSIONIC_FEATURE_DEV_TBENCH__: "false"
+  },
+  test: {
+    maxWorkers: 1,
+    include: ["tests/**/*.test.ts"],
+    exclude: [
+      "**/node_modules/**",
+      "**/dist/**",
+      "tests/auth.test.ts",
+      "tests/custom-providers.test.ts",
+      "tests/daemon-remote-proxy-p3.test.ts",
+      "tests/enterprise-telemetry-update-p3.test.ts",
+      "tests/tbench.test.ts"
+    ],
+    environment: "node"
+  }
+})

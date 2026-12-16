@@ -21,7 +21,7 @@ import type { WorkspaceTool } from "../src/tools/workspaceTools.ts"
 const mockEndpoint: ChatEndpoint = {
   provider: "openagents",
   protocol: "openai",
-  baseUrl: "https://openagents.com/api/v1",
+  baseUrl: "http://127.0.0.1:8093/v1",
   model: "google/gemini-4-neon"
 }
 

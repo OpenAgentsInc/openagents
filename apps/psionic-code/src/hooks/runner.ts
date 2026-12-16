@@ -10,6 +10,8 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { ChatEndpoint } from "../chat/provider.ts"
+import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   assertSafePublicUrl,
   type WebFetchDnsLookup
@@ -159,7 +161,7 @@ export function buildSanitizedHookHeaders(
   const allowed = new Set((envAllowlist ?? []).map((v) => v.trim()).filter((v) => v.length > 0))
   const out: Record<string, string> = {
     "content-type": "application/json",
-    "user-agent": "PsionicCode-Hooks/0.1 (+https://openagents.com)"
+    "user-agent": `PsionicCode-Hooks/${PSIONIC_CODE_VERSION}`
   }
   if (!rawHeaders) return out
 
@@ -696,6 +698,12 @@ export function executePromptHook(
   const fetchImpl = context.fetchImpl ?? fetch
   const timeoutMs = clampHookTimeoutMs(hook.timeoutMs)
   const model = hook.model?.trim() || endpoint.model
+  try {
+    assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "Prompt hook" })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return Effect.succeed(makeFailureResult(hook, hookName, 0, msg))
+  }
   const url = `${endpoint.baseUrl.replace(/\/+$/, "")}/chat/completions`
 
   const headers: Record<string, string> = {

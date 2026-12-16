@@ -966,7 +966,8 @@ export function discoverInstalledLocalDecisionServer(
     existingFile(path.join(path.dirname(binaryPath), "decision-metal.metal")) ??
     existingFile(path.join(binDir, "decision-metal.metal"))
   const parsedPort = Number.parseInt(env.OA_PSIONIC_DECISION_PORT ?? "", 10)
-  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 8094
+  const port =
+    Number.isFinite(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 8094
 
   return {
     id: "local/nemotron-3.5-decision-8b",

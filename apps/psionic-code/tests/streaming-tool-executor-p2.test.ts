@@ -111,7 +111,7 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
       const endpoint: ChatEndpoint = {
         provider: "anthropic",
         protocol: "anthropic",
-        baseUrl: "https://api.anthropic.com",
+        baseUrl: "http://127.0.0.1:8093",
         model: "claude-sonnet-4-5",
         apiKey: "test-key"
       }
@@ -299,7 +299,7 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
         const endpoint: ChatEndpoint = {
           provider: "anthropic",
           protocol: "anthropic",
-          baseUrl: "https://api.anthropic.com",
+          baseUrl: "http://127.0.0.1:8093",
           model: "claude-sonnet-4-5",
           apiKey: "test-key"
         }
@@ -614,7 +614,7 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
         const endpoint: ChatEndpoint = {
           provider: "anthropic",
           protocol: "anthropic",
-          baseUrl: "https://api.anthropic.com",
+          baseUrl: "http://127.0.0.1:8093",
           model: "claude-sonnet-4-5",
           apiKey: "test-key"
         }
@@ -859,7 +859,7 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
         const endpoint: ChatEndpoint = {
           provider: "anthropic",
           protocol: "anthropic",
-          baseUrl: "https://api.anthropic.com",
+          baseUrl: "http://127.0.0.1:8093",
           model: "claude-sonnet-4-5",
           apiKey: "test-key"
         }

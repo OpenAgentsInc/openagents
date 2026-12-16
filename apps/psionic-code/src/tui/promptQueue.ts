@@ -3,6 +3,7 @@
  * and read-only immediate slash-command classifier for Psionic Code's TUI.
  */
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
+import { cloudCapabilities } from "#capabilities/cloud"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export type TurnLifecycleState = "idle" | "dispatching" | "running"
@@ -293,7 +294,7 @@ const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   "transcript",
   "checkpoints",
   "sessions",
-  "whoami",
+  ...(cloudCapabilities.cloudEnabled ? ["whoami"] : []),
   "model",
   "models",
   "harness",
@@ -323,7 +324,11 @@ const ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS = new Set([
 
 const STATUS_OR_LIST_ONLY_COMMANDS = new Set(["hooks", "mcp", "output-style"])
 
-const STATUS_SUBCOMMAND_ONLY_COMMANDS = new Set(["sandbox", "trust", "remote-control"])
+const STATUS_SUBCOMMAND_ONLY_COMMANDS = new Set([
+  "sandbox",
+  "trust",
+  ...(cloudCapabilities.remoteEnabled ? ["remote-control"] : [])
+])
 
 const EXPLICIT_STATUS_ONLY_COMMANDS = new Set(["codemode", "coordinator"])
 
@@ -398,7 +403,7 @@ export function isSafeImmediateSlashCommand(raw: string): boolean {
     return false
   }
 
-  if (name === "provider" || name === "providers") {
+  if (cloudCapabilities.cloudEnabled && (name === "provider" || name === "providers")) {
     return restTokens.length === 0 || (restTokens.length === 1 && restTokens[0] === "list")
   }
 

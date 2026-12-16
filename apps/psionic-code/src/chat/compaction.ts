@@ -6,6 +6,7 @@
  */
 import crypto from "node:crypto"
 import * as Effect from "effect/Effect"
+import { tbenchCapabilities } from "#capabilities/tbench"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
 import {
@@ -1421,11 +1422,16 @@ export function compactMidTurnMessages(
           const ranges = filesRead.get(target) ?? new Set<string>()
           ranges.add("image")
           filesRead.set(target, ranges)
-        } else if (call.name === "vnc_screenshot" || call.name === "vnc_action") {
-          const actionDesc =
-            call.name === "vnc_action"
-              ? `vnc_action(${pickStringArg(parsedArgs, "kind") || "input"})`
-              : "vnc_screenshot()"
+        } else if (
+          tbenchCapabilities.formatVisualToolLedgerAction(
+            call.name,
+            pickStringArg(parsedArgs, "kind")
+          ) !== undefined
+        ) {
+          const actionDesc = tbenchCapabilities.formatVisualToolLedgerAction(
+            call.name,
+            pickStringArg(parsedArgs, "kind")
+          )!
           const firstOut =
             toolOut
               .split(/\r?\n/)

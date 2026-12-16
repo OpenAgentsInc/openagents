@@ -17,6 +17,8 @@ import {
   type CliRenderer,
   type KeyEvent
 } from "@opentui/core"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { AvailableModelOption, ChatMessage, ExecutionMode } from "../chat/provider.ts"
 import type { AgentPermissionMode } from "../chat/permissions.ts"
 import type {
@@ -295,7 +297,17 @@ export function createModelPickerState(options: {
   readonly activeModel?: { readonly id: string; readonly baseUrl: string } | undefined
   readonly searchQuery?: string | undefined
 }): InteractivePickerState<AvailableModelOption> {
-  const items: Array<InteractivePickerItem<AvailableModelOption>> = options.models.map((m) => {
+  const visibleModels = cloudCapabilities.cloudEnabled
+    ? options.models
+    : options.models.filter(
+        (m) =>
+          m.status !== "cloud" &&
+          (m.provider === "psionic" ||
+            m.provider === "local" ||
+            m.provider.startsWith("psionic-")) &&
+          isStrictLoopbackUrl(m.baseUrl)
+      )
+  const items: Array<InteractivePickerItem<AvailableModelOption>> = visibleModels.map((m) => {
     const isActive =
       options.activeModel !== undefined &&
       options.activeModel.id === m.id &&
@@ -510,13 +522,17 @@ export function createConfigPickerState(
       nextValue: nextScreenMode,
       desc: "Terminal screen buffer mode (alternate-screen fullscreen vs inline; applies on next launch)."
     },
-    {
-      key: "executionMode",
-      title: "Execution Mode",
-      currentValue: snapshot.executionMode,
-      nextValue: nextExecMode,
-      desc: "Model routing preference across OpenAgents Cloud and Local Metal endpoints."
-    },
+    ...(cloudCapabilities.cloudEnabled
+      ? [
+          {
+            key: "executionMode" as const,
+            title: "Execution Mode",
+            currentValue: snapshot.executionMode,
+            nextValue: nextExecMode,
+            desc: "Model routing preference across OpenAgents Cloud and Local Metal endpoints."
+          }
+        ]
+      : []),
     {
       key: "permissionMode",
       title: "Permission Mode",
@@ -529,7 +545,9 @@ export function createConfigPickerState(
       title: "Reasoning Effort",
       currentValue: snapshot.reasoningEffort,
       nextValue: nextEffort,
-      desc: "Thinking token budget for cloud and local reasoning models."
+      desc: cloudCapabilities.cloudEnabled
+        ? "Thinking token budget for cloud and local reasoning models."
+        : "Thinking token budget for local Psionic reasoning models."
     },
     {
       key: "decoderHarness",
@@ -1190,9 +1208,12 @@ interface ModelPricePerMillion {
 }
 
 const LOCAL_PROVIDERS = new Set([
+  "psionic",
   "psionic-pq4a",
   "psionic-qwen4",
   "psionic-inkling",
+  "psionic-ergo",
+  "psionic-serve",
   "psionic-local",
   "psionic-pylon",
   "ollama",
@@ -1204,9 +1225,12 @@ function resolveModelPricingPerMillion(
   model?: string,
   provider?: string
 ): ModelPricePerMillion | undefined {
+  if (!cloudCapabilities.cloudEnabled) {
+    return undefined
+  }
   const prov = (provider ?? "").trim().toLowerCase()
   const mod = (model ?? "").trim().toLowerCase()
-  if (LOCAL_PROVIDERS.has(prov) || mod.startsWith("local/")) {
+  if (LOCAL_PROVIDERS.has(prov) || prov.startsWith("psionic-") || mod.startsWith("local/")) {
     return undefined
   }
   if (mod.includes("neon")) {

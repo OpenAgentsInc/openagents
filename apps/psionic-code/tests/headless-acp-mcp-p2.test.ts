@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Schema from "effect/Schema"
 import { afterEach, describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import {
   makeAcpClient,
   makeMemoryAcpTransportPair,
@@ -92,8 +93,7 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
         '{"type":"object"}',
         "--max-turns",
         "3",
-        "--max-budget-usd",
-        "$0.25",
+        ...(isCloudFeatureEnabled() ? ["--max-budget-usd", "$0.25"] : []),
         "--perm",
         "plan",
         "--cwd",
@@ -105,7 +105,7 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
       outputFormat: "json",
       jsonSchema: '{"type":"object"}',
       maxTurns: 3,
-      maxBudgetUsd: 0.25,
+      ...(isCloudFeatureEnabled() ? { maxBudgetUsd: 0.25 } : {}),
       permissionMode: "plan",
       cwd: "/tmp/repo"
     })

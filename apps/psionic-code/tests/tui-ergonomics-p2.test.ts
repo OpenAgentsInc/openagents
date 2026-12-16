@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import {
   BUILTIN_COMMAND_HANDLERS,
   BUILTIN_COMMANDS,
@@ -566,8 +567,10 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
       models,
       activeModel: { id: "google/gemini-4-neon", baseUrl: "https://openagents.com/api/v1" }
     })
-    expect(modelPicker.items).toHaveLength(2)
-    expect(modelPicker.items[0]?.active).toBe(true)
+    expect(modelPicker.items).toHaveLength(isCloudFeatureEnabled() ? 2 : 1)
+    if (isCloudFeatureEnabled()) {
+      expect(modelPicker.items[0]?.active).toBe(true)
+    }
     modelPicker = reduceInteractivePickerKey(modelPicker, { name: "p", sequence: "p" }).state
     modelPicker = reduceInteractivePickerKey(modelPicker, { name: "q", sequence: "q" }).state
     const filteredModels = filterInteractivePickerItems(modelPicker.items, modelPicker.searchQuery)
@@ -706,8 +709,6 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
       cachedInputTokens: 80_000,
       outputTokens: 5_000
     })
-    expect(cloudUsd).toBeDefined()
-    expect(cloudUsd!).toBeGreaterThan(0)
     const badge = formatFooterUsageMetrics({
       model: "google/gemini-4-neon",
       provider: "openagents",
@@ -715,7 +716,14 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
       cachedInputTokens: 80_000,
       outputTokens: 5_000
     })
-    expect(badge).toMatch(/^cache 80% · ~\$0\.\d{2}$/)
+    if (isCloudFeatureEnabled()) {
+      expect(cloudUsd).toBeDefined()
+      expect(cloudUsd!).toBeGreaterThan(0)
+      expect(badge).toMatch(/^cache 80% · ~\$0\.\d{2}$/)
+    } else {
+      expect(cloudUsd).toBeUndefined()
+      expect(badge).toBe("cache 80%")
+    }
 
     // Local models show cache hit rate without fake cloud USD spend
     const localBadge = formatFooterUsageMetrics({

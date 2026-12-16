@@ -16,11 +16,51 @@
 import type { CodeMode, Namespace, Tool as CodeModeTool } from "@opencode/codemode"
 import { Tool } from "@opencode/schema/tool"
 import { Duration, Effect, Schema } from "effect"
-import {
-  extractToolInputJsonSchema,
-  type DynamicToolEntry,
-  type DynamicToolRegistry
+import type {
+  DynamicToolEntry,
+  DynamicToolRegistry
 } from "../dynamicTools.ts"
+
+const extractToolInputJsonSchema = (rawInput: unknown): Readonly<Record<string, unknown>> => {
+  if (rawInput === undefined || rawInput === null) {
+    return { type: "object", properties: {}, additionalProperties: false }
+  }
+  if (Schema.isSchema(rawInput)) {
+    try {
+      const doc = Schema.toJsonSchemaDocument(rawInput as Schema.Top, {
+        onExcessProperty: "error"
+      })
+      if (Object.keys(doc.definitions).length === 0) {
+        return doc.schema as unknown as Readonly<Record<string, unknown>>
+      }
+      return {
+        ...(doc.schema as unknown as Record<string, unknown>),
+        $defs: doc.definitions
+      }
+    } catch {
+      return { type: "object", additionalProperties: true }
+    }
+  }
+  if (typeof rawInput === "object" && !Array.isArray(rawInput)) {
+    const rec = rawInput as Record<string, unknown>
+    if ("~standard" in rec) {
+      try {
+        const std = rec["~standard"] as Record<string, unknown>
+        const js = std["jsonSchema"] as
+          | Record<string, (opts: { target: string }) => Record<string, unknown>>
+          | undefined
+        if (typeof js?.["input"] === "function") {
+          return js["input"]({ target: "draft-2020-12" })
+        }
+      } catch {
+        // Fall through to generic object schema.
+      }
+      return { type: "object", additionalProperties: true }
+    }
+    return rec
+  }
+  return { type: "object", additionalProperties: true }
+}
 import type { ToolSpillBudget } from "../harness/systemPrompt.ts"
 import type { OaHarnessDiagnostics } from "../harness/types.ts"
 

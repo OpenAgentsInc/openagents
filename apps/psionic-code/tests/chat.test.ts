@@ -4,6 +4,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled, isDevTbenchFeatureEnabled } from "../src/features.ts"
 import {
   MID_TURN_COMPACT_COOLDOWN_ROUNDS,
   MID_TURN_COMPACT_HIGH_WATER_RATIO,
@@ -153,7 +154,9 @@ describe("Layer 2 — SSE Parser & Provider Resolution", () => {
     })
   })
 
-  it("filters out non-chat models (clef, embeddings, ASR, completions-only) and prefers openagents/pq4a", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "filters out non-chat models (clef, embeddings, ASR, completions-only) and prefers openagents/pq4a",
+    async () => {
     expect(isChatCapableModel({ id: "clef:latest" })).toBe(false)
     expect(isChatCapableModel({ id: "clef-flash:latest" })).toBe(false)
     expect(isChatCapableModel({ id: "bge-small-en-v1.5" })).toBe(false)
@@ -394,7 +397,9 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
 })
 
 describe("Layer 8 — CLI Parsing & Headless Mode", () => {
-  it("parses print, mode, auth, model, and base-url flags", () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "parses print, mode, auth, model, and base-url flags",
+    () => {
     expect(
       parseCliArgs([
         "--",
@@ -689,7 +694,9 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     }
   })
 
-  it("includes decoder_harness in request body only for local psionic-pq4a and psionic-qwen4 endpoints", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "includes decoder_harness in request body only for local psionic-pq4a and psionic-qwen4 endpoints",
+    async () => {
     const captured: Array<{ readonly provider: string; readonly body: Record<string, unknown> }> =
       []
     const mockFetch: typeof fetch = async (_input, init) => {
@@ -1158,7 +1165,9 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     expect(drafts.map((d) => `${d.index}:${d.name}`)).toEqual(["0:agent", "1:agent"])
   })
 
-  it("splits prompt cache boundaries, merges Anthropic parallel tool_results, and parses message_start + message_delta usage (#14745)", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "splits prompt cache boundaries, merges Anthropic parallel tool_results, and parses message_start + message_delta usage (#14745)",
+    async () => {
     const rawSystem = `Static core rules.\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\nDynamic cwd=/tmp`
     const split = splitSystemPromptAtDynamicBoundary(rawSystem)
     expect(split.staticPart).toBe("Static core rules.")
@@ -1285,7 +1294,9 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     })
   })
 
-  it("retries transient HTTP/network errors with Retry-After, refreshes 401 tokens, fails fast on 400/413, aborts during sleep, and fails over on 529 (#14746)", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "retries transient HTTP/network errors with Retry-After, refreshes 401 tokens, fails fast on 400/413, aborts during sleep, and fails over on 529 (#14746)",
+    async () => {
     expect(isRetryableHttpStatus(429)).toBe(true)
     expect(isRetryableHttpStatus(529)).toBe(true)
     expect(isRetryableHttpStatus(400)).toBe(false)
@@ -2282,7 +2293,9 @@ describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {
     )
   })
 
-  it("embeds tool-result image_url parts in streamChatTurn for vision endpoints and strips them for text-only endpoints", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "embeds tool-result image_url parts in streamChatTurn for vision endpoints and strips them for text-only endpoints",
+    async () => {
     const img = sampleImage("/app/spec.png", 1024)
     const turnMessages: ReadonlyArray<ChatMessage> = [
       { role: "system", content: "System" },
@@ -2361,7 +2374,9 @@ describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {
     expect(pq4aJson).toContain("image omitted for text-only model: /app/spec.png")
   })
 
-  it("accounts for image tokens (~1200 each) and strips raw base64 blobs with summaries across compaction paths", async () => {
+  it.skipIf(!isDevTbenchFeatureEnabled())(
+    "accounts for image tokens (~1200 each) and strips raw base64 blobs with summaries across compaction paths",
+    async () => {
     const img1 = sampleImage("/app/drawing.png", 4096)
     const img2 = sampleImage("/app/poster.png", 2048)
 
@@ -2379,11 +2394,10 @@ describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {
 
     // 1. compactConversationHistory (extractive fallback + no raw base64 in compacted history)
     const historyEndpoint: ChatEndpoint = {
-      provider: "openagents",
+      provider: "psionic-pq4a",
       protocol: "openai",
-      baseUrl: "https://openagents.com/api/v1",
-      model: "google/gemini-4-neon",
-      apiKey: "tok"
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
     }
     const historyWithImages: ReadonlyArray<ChatMessage> = [
       { role: "user", content: "Inspect /app/drawing.png", images: [img1] },

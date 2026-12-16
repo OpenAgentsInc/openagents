@@ -23,7 +23,9 @@ import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import { normalizeThoughtSignatureModelId } from "@openagentsinc/shared/vertex-thoughts.ts"
-import { loadValidOpenAgentsAuth, type OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
+import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
   discoverInstalledLocalPsionicModels,
   ensureLocalPsionicServer,
@@ -39,13 +41,6 @@ import {
   type PsionicCoaxSymbolsPayload,
   type Qwen4WorkspaceContextSnippet
 } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
-import {
-  isLoopbackBaseUrl,
-  OPENCODE_CURATED_MODELS,
-  OPENCODE_INFERENCE_BASE_URL,
-  readCustomProviders,
-  resolveCustomProviderApiKey
-} from "./customProviders.ts"
 import {
   DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
@@ -346,14 +341,6 @@ const PYLON_PSIONIC_PROBES: ReadonlyArray<{
   readonly provider: string
   readonly baseUrl: string
 }> = [{ provider: "psionic-pylon", baseUrl: "http://127.0.0.1:18197/v1" }]
-
-const OTHER_LOCAL_PROBES: ReadonlyArray<{
-  readonly provider: string
-  readonly baseUrl: string
-}> = [
-  { provider: "ollama", baseUrl: "http://127.0.0.1:11434/v1" },
-  { provider: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1" }
-]
 
 const NON_CHAT_MODEL_PATTERNS: ReadonlyArray<RegExp> = [
   /^clef(?:\b|[-:_])/i,
@@ -662,7 +649,7 @@ async function probeOpenAiModels(
     const decoded = Schema.decodeUnknownOption(OpenAiModelsPayload)(await response.json())
     if (Option.isNone(decoded) || !decoded.value.data) return []
 
-    const isOpenCodeGateway = normalizedUrl.toLowerCase().includes("opencode.ai/inference")
+    const isOpenCodeGateway = cloudCapabilities.isOpenCodeInferenceUrl(normalizedUrl)
     const models: Array<ProbedModelRecord> = []
     for (const item of decoded.value.data) {
       const id = item.id?.trim()
@@ -760,12 +747,12 @@ export interface DiscoveredCatalog {
 export async function discoverAvailableModelsDetailed(
   options: ResolveEndpointOptions = {}
 ): Promise<DiscoveredCatalog> {
-  const mode: ExecutionMode = options.mode ?? "auto"
+  const mode: ExecutionMode = cloudCapabilities.cloudEnabled ? (options.mode ?? "auto") : "local"
   const env = options.env ?? process.env
   const homeDir = options.homeDir ?? os.homedir()
   const fetchImpl = options.fetchImpl ?? fetch
   const includeLocal = mode !== "cloud"
-  const includeCloud = mode !== "local"
+  const includeCloud = cloudCapabilities.cloudEnabled && mode !== "local"
   const catalog: Array<AvailableModelOption> = []
 
   // 1. Already-running flagship local Psionic servers (8093 PQ4A/Qwen4, 18794 Inkling, 8091/8090/8081)
@@ -818,212 +805,20 @@ export async function discoverAvailableModelsDetailed(
     }
   }
 
-  // 2. OpenAgents Cloud Gateway (WorkOS login ~/.openagents/psionic-code/auth.json or OPENAGENTS_TOKEN)
+  // 2. Cloud Gateway, BYOK env keys & persisted custom providers (gated via #capabilities/cloud)
   let cloudAuth: OpenAgentsStoredAuth | undefined
-  if (includeCloud) {
-    cloudAuth = await loadValidOpenAgentsAuth({ env, homeDir, fetchImpl })
-    if (cloudAuth) {
-      const oaBaseUrl = normalizeBaseUrl(
-        readEnv(env, "OPENAGENTS_BASE_URL") ?? `${cloudAuth.origin}/api/v1`
-      )
-      const oaModels = await probeOpenAiModels(oaBaseUrl, cloudAuth.accessToken, fetchImpl, 3500)
-      if (oaModels.length > 0) {
-        for (const m of oaModels) {
-          const coreMatch = OPENAGENTS_CLOUD_CORE_MODELS.find((c) => c.id === m.id)
-          const mergedAliases = coreMatch
-            ? [...new Set([...m.aliases, ...coreMatch.aliases])]
-            : m.aliases
-          catalog.push({
-            id: m.id,
-            label: m.label,
-            provider: "openagents",
-            protocol: "openai",
-            baseUrl: oaBaseUrl,
-            apiKey: cloudAuth.accessToken,
-            status: "cloud",
-            aliases: mergedAliases
-          })
-        }
-      } else {
-        // Fallback to guaranteed OpenAgents Cloud flagship models (Neon, Carbon, PQ4A)
-        // when the user is authenticated but `/api/v1/models` timed out or returned empty.
-        for (const core of OPENAGENTS_CLOUD_CORE_MODELS) {
-          catalog.push({
-            id: core.id,
-            label: core.label,
-            provider: "openagents",
-            protocol: "openai",
-            baseUrl: oaBaseUrl,
-            apiKey: cloudAuth.accessToken,
-            status: "cloud",
-            aliases: core.aliases
-          })
-        }
-      }
-    }
-
-    // BYOK Cloud env keys
-    const anthropicKey = readEnv(env, "ANTHROPIC_API_KEY")
-    if (anthropicKey) {
-      catalog.push({
-        id: "claude-sonnet-4-5",
-        label: "Claude Sonnet 4.5 (Anthropic BYOK)",
-        provider: "anthropic",
-        protocol: "anthropic",
-        baseUrl: "https://api.anthropic.com/v1",
-        apiKey: anthropicKey,
-        status: "cloud"
-      })
-    }
-
-    const openaiKey = readEnv(env, "OPENAI_API_KEY")
-    if (openaiKey) {
-      catalog.push({
-        id: "gpt-4o-mini",
-        label: "GPT-4o Mini (OpenAI BYOK)",
-        provider: "openai",
-        protocol: "openai",
-        baseUrl: "https://api.openai.com/v1",
-        apiKey: openaiKey,
-        status: "cloud"
-      })
-    }
-
-    const openrouterKey = readEnv(env, "OPENROUTER_API_KEY")
-    if (openrouterKey) {
-      catalog.push({
-        id: "anthropic/claude-sonnet-4",
-        label: "Claude Sonnet 4 (OpenRouter BYOK)",
-        provider: "openrouter",
-        protocol: "openai",
-        baseUrl: "https://openrouter.ai/api/v1",
-        apiKey: openrouterKey,
-        status: "cloud"
-      })
-    }
-
-    const fireworksKey = readEnv(env, "FIREWORKS_API_KEY")
-    if (fireworksKey) {
-      catalog.push({
-        id: "accounts/fireworks/models/deepseek-v3p1",
-        label: "DeepSeek V3.1 (Fireworks BYOK)",
-        provider: "fireworks",
-        protocol: "openai",
-        baseUrl: "https://api.fireworks.ai/inference/v1",
-        apiKey: fireworksKey,
-        status: "cloud"
-      })
-    }
-  }
-
-  // 2b. Persisted custom providers (`~/.openagents/psionic-code/providers.json`) + OPENCODE_API_KEY env fallback
-  const customProviders = readCustomProviders(homeDir).filter((p) => p.enabled !== false)
-  const registeredProviderIds = new Set<string>()
-  const discoveryQueue: Array<{
-    readonly provider: (typeof customProviders)[number]
-    readonly baseUrl: string
-    readonly apiKey: string | undefined
-    readonly isLocal: boolean
-    readonly pinnedIds: ReadonlySet<string>
-  }> = []
-
-  for (const cp of customProviders) {
-    const baseUrl = normalizeBaseUrl(cp.baseUrl)
-    const isLocal = isLoopbackBaseUrl(baseUrl)
-    if (isLocal && !includeLocal) continue
-    if (!isLocal && !includeCloud) continue
-    const apiKey = resolveCustomProviderApiKey(cp, env)
-    if (!isLocal && !apiKey) continue
-
-    registeredProviderIds.add(cp.id.toLowerCase())
-    const protocol = cp.protocol ?? "openai"
-    const status = isLocal ? ("live" as const) : ("cloud" as const)
-    const pinnedIds = new Set<string>()
-
-    if (cp.models && cp.models.length > 0) {
-      for (const model of cp.models) {
-        const modelId = model.id.trim()
-        if (modelId.length === 0) continue
-        pinnedIds.add(modelId.toLowerCase())
-        const qualifiedAlias = `${cp.id}/${modelId}`
-        const aliases = [...new Set([qualifiedAlias, ...(model.aliases ?? [])])]
-        catalog.push({
-          id: modelId,
-          label: model.label?.trim() || modelId,
-          provider: cp.id,
-          protocol,
-          baseUrl,
-          apiKey,
-          headers: cp.headers,
-          sessionHeader: cp.sessionHeader,
-          contextLimit: model.contextLimit,
-          status,
-          aliases
-        })
-      }
-    }
-
-    const shouldDiscover =
-      protocol === "openai" &&
-      (cp.discoverModels === true ||
-        (cp.discoverModels !== false && (!cp.models || cp.models.length === 0)))
-    if (shouldDiscover) {
-      discoveryQueue.push({ provider: cp, baseUrl, apiKey, isLocal, pinnedIds })
-    }
-  }
-
-  if (discoveryQueue.length > 0) {
-    const discoveredCustom = await Promise.all(
-      discoveryQueue.map(async (entry) => ({
-        entry,
-        models: await probeOpenAiModels(
-          entry.baseUrl,
-          entry.apiKey,
-          fetchImpl,
-          entry.isLocal ? 1200 : 3000,
-          entry.provider.headers
-        )
-      }))
-    )
-    for (const { entry, models } of discoveredCustom) {
-      const cp = entry.provider
-      const status = entry.isLocal ? ("live" as const) : ("cloud" as const)
-      for (const m of models) {
-        if (entry.pinnedIds.has(m.id.toLowerCase())) continue
-        const aliases = [...new Set([`${cp.id}/${m.id}`, ...m.aliases])]
-        catalog.push({
-          id: m.id,
-          label: m.label,
-          provider: cp.id,
-          protocol: cp.protocol ?? "openai",
-          baseUrl: entry.baseUrl,
-          apiKey: entry.apiKey,
-          headers: cp.headers,
-          sessionHeader: cp.sessionHeader,
-          status,
-          aliases
-        })
-      }
-    }
-  }
-
-  if (includeCloud && !registeredProviderIds.has("opencode")) {
-    const opencodeKey = readEnv(env, "OPENCODE_API_KEY")
-    if (opencodeKey) {
-      for (const model of OPENCODE_CURATED_MODELS) {
-        catalog.push({
-          id: model.id,
-          label: model.label ?? model.id,
-          provider: "opencode",
-          protocol: "openai",
-          baseUrl: OPENCODE_INFERENCE_BASE_URL,
-          apiKey: opencodeKey,
-          sessionHeader: "x-opencode-session",
-          contextLimit: model.contextLimit,
-          status: "cloud",
-          aliases: [...new Set([`opencode/${model.id}`, ...(model.aliases ?? [])])]
-        })
-      }
+  if (cloudCapabilities.cloudEnabled) {
+    const cloudDiscovered = await cloudCapabilities.discoverCloudAndCustomModels({
+      includeLocal,
+      includeCloud,
+      env,
+      homeDir,
+      fetchImpl,
+      probeOpenAiModels
+    })
+    cloudAuth = cloudDiscovered.cloudAuth
+    for (const item of cloudDiscovered.models) {
+      catalog.push(item)
     }
   }
 
@@ -1087,24 +882,14 @@ export async function discoverAvailableModelsDetailed(
       })
     }
 
-    // 5. Other local chat-capable OpenAI-compatible servers (strictly filtered — never clef/embed)
-    const otherResults = await Promise.all(
-      OTHER_LOCAL_PROBES.map(async (probe) => ({
-        probe,
-        models: await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
-      }))
-    )
-    for (const { probe, models } of otherResults) {
-      for (const m of models) {
-        catalog.push({
-          id: m.id,
-          label: m.label,
-          provider: probe.provider,
-          protocol: "openai",
-          baseUrl: probe.baseUrl,
-          status: "live",
-          aliases: m.aliases
-        })
+    // 5. Third-party local servers (Ollama/LM Studio — gated out of Psionic-only v0.2)
+    if (cloudCapabilities.cloudEnabled) {
+      const otherModels = await cloudCapabilities.probeThirdPartyLocalServers(
+        fetchImpl,
+        probeOpenAiModels
+      )
+      for (const item of otherModels) {
+        catalog.push(item)
       }
     }
   }
@@ -1131,7 +916,9 @@ export const resolveChatSelection = (
       const homeDir = options.homeDir ?? os.homedir()
       const fetchImpl = options.fetchImpl ?? fetch
       const savedPrefs = readStoredPreferences(homeDir)
-      const mode: ExecutionMode = options.mode ?? savedPrefs?.mode ?? "auto"
+      const mode: ExecutionMode = cloudCapabilities.cloudEnabled
+        ? (options.mode ?? savedPrefs?.mode ?? "auto")
+        : "local"
 
       const explicitUrl =
         options.baseUrl ??
@@ -1142,10 +929,12 @@ export const resolveChatSelection = (
 
       if (explicitUrl) {
         const baseUrl = ensureV1BaseUrl(explicitUrl)
-        const apiKey =
-          options.apiKey ??
-          readEnv(env, "PSIONIC_API_KEY") ??
-          readEnv(env, "OA_PSIONIC_ERGO_API_KEY")
+        assertLocalPsionicEndpointUrl(baseUrl, { context: "Explicit inference URL" })
+        const apiKey = cloudCapabilities.cloudEnabled
+          ? (options.apiKey ??
+              readEnv(env, "PSIONIC_API_KEY") ??
+              readEnv(env, "OA_PSIONIC_ERGO_API_KEY"))
+          : undefined
         const probed = await probeOpenAiModels(baseUrl, apiKey, fetchImpl, 2000)
         const model =
           options.model ?? readEnv(env, "PSIONIC_MODEL") ?? probed[0]?.id ?? "psionic-default"
@@ -1233,6 +1022,11 @@ export const resolveChatSelection = (
         if (explicitModel) {
           const knownCloud = resolveKnownCloudModel(explicitModel)
           if (knownCloud) {
+            if (!cloudCapabilities.cloudEnabled) {
+              throw new ChatProviderError({
+                message: `Model '${knownCloud.id}' is a cloud model and is not included in Psionic Code v0.2 (local Psionic build). Use a local Psionic model such as 'local/pq4a' or 'local/psionic-inkling-2-mini'.`
+              })
+            }
             if (cloudAuth && mode !== "local") {
               return {
                 mode,
@@ -1317,9 +1111,11 @@ export const resolveChatSelection = (
       if (anyLive) return { mode, cloudAuth, endpoint: optionToEndpoint(anyLive), catalog }
 
       throw new ChatProviderError({
-        message:
-          "No chat-capable inference endpoint found. Run `psi login` for OpenAgents Cloud, " +
-          "start a local Psionic server, pass --base-url <url>, or set ANTHROPIC_API_KEY / OPENAI_API_KEY."
+        message: cloudCapabilities.cloudEnabled
+          ? "No chat-capable inference endpoint found. Run `psi login` for OpenAgents Cloud, " +
+            "start a local Psionic server, pass --base-url <url>, or set ANTHROPIC_API_KEY / OPENAI_API_KEY."
+          : "No local Psionic server found. Run `psionic-code setup` or `psionic-code models install pq4a`, " +
+            "or start a local Psionic server and pass --base-url http://127.0.0.1:8093/v1."
       })
     },
     catch: (error) =>
@@ -2587,7 +2383,7 @@ function buildProviderRequestSpec(
   }
   const sessionHeaderName =
     endpoint.sessionHeader ??
-    (normalizedBaseUrl.toLowerCase().includes("opencode.ai/inference")
+    (cloudCapabilities.isOpenCodeInferenceUrl(normalizedBaseUrl)
       ? "x-opencode-session"
       : undefined)
   if (sessionHeaderName) {
@@ -2691,7 +2487,7 @@ function buildProviderRequestSpec(
       }
     } else if (reasoningEffort !== undefined && reasoningEffort !== "auto") {
       const isOpenCodeDeepSeek =
-        isDeepSeek && normalizedBaseUrl.toLowerCase().includes("opencode.ai/inference")
+        isDeepSeek && cloudCapabilities.isOpenCodeInferenceUrl(normalizedBaseUrl)
       if (isOpenCodeDeepSeek) {
         if (reasoningEffort === "xhigh") {
           openAiPayload.reasoning_effort = "max"
@@ -2770,6 +2566,9 @@ async function* iterateSseEvents(
   let endpoint = endpointChain[endpointIdx]!
   let refreshedAuthForEndpoint = false
   let consecutiveOverloads = 0
+
+  // Enforce strict local-Psionic loopback on all inference requests in v0.2
+  assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "inference stream" })
 
   // Synchronously cancel any pending/in-flight prefix prewarm so the real turn
   // never competes with it for the single-slot Metal server.
@@ -2871,14 +2670,13 @@ async function* iterateSseEvents(
       status === 401 &&
       !refreshedAuthForEndpoint &&
       !signal.aborted &&
-      (retryOptions?.refreshAuth !== undefined || endpoint.provider === "openagents")
+      (retryOptions?.refreshAuth !== undefined ||
+        (cloudCapabilities.cloudEnabled && endpoint.provider === "openagents"))
     ) {
       refreshedAuthForEndpoint = true
       const nextToken = retryOptions?.refreshAuth
         ? await retryOptions.refreshAuth().catch(() => undefined)
-        : (
-            await loadValidOpenAgentsAuth({ forceRefresh: true, fetchImpl }).catch(() => undefined)
-          )?.accessToken
+        : await cloudCapabilities.refreshOpenAgentsAccessToken(fetchImpl)
       if (nextToken && nextToken !== endpoint.apiKey) {
         endpoint = { ...endpoint, apiKey: nextToken }
         spec = buildProviderRequestSpec(

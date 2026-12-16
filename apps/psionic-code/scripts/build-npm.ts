@@ -18,6 +18,11 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import zlib from "node:zlib"
 import { PSIONIC_SIDECAR_RELEASE } from "../../../packages/agent/src/sidecars/binaryResolver.ts"
+import {
+  EXTERNAL_OPENTUI_NATIVE_PKGS,
+  LOCAL_PSIONIC_DEFINE_ARGS,
+  verifyLocalBundle
+} from "./verify-local-bundle.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
@@ -232,6 +237,47 @@ export function writeChecksumsManifest(
   return manifestPath
 }
 
+export type NpmBuildProfile = "local-psionic" | "dev" | "cloud"
+
+function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
+  if (profile === "cloud") {
+    return [
+      "--conditions=psionic-cloud",
+      "--conditions=psionic-dev-tbench",
+      "--define",
+      '__PSIONIC_BUILD_PROFILE__="cloud"',
+      "--define",
+      "__PSIONIC_FEATURE_CLOUD__=true",
+      "--define",
+      "__PSIONIC_FEATURE_REMOTE__=true",
+      "--define",
+      "__PSIONIC_FEATURE_OTEL__=true",
+      "--define",
+      "__PSIONIC_FEATURE_UPDATER__=true",
+      "--define",
+      "__PSIONIC_FEATURE_DEV_TBENCH__=true"
+    ]
+  }
+  if (profile === "dev") {
+    return [
+      "--conditions=psionic-dev-tbench",
+      "--define",
+      '__PSIONIC_BUILD_PROFILE__="dev"',
+      "--define",
+      "__PSIONIC_FEATURE_CLOUD__=false",
+      "--define",
+      "__PSIONIC_FEATURE_REMOTE__=false",
+      "--define",
+      "__PSIONIC_FEATURE_OTEL__=false",
+      "--define",
+      "__PSIONIC_FEATURE_UPDATER__=false",
+      "--define",
+      "__PSIONIC_FEATURE_DEV_TBENCH__=true"
+    ]
+  }
+  return LOCAL_PSIONIC_DEFINE_ARGS
+}
+
 function parseArgs(argv: readonly string[]): {
   readonly outDir: string
   readonly binDir: string
@@ -240,6 +286,7 @@ function parseArgs(argv: readonly string[]): {
   readonly compress: BuildReleaseCompression
   readonly emitChecksums: boolean
   readonly releaseBaseUrl?: string | undefined
+  readonly profile: NpmBuildProfile
 } {
   let outDir = path.join(APP_DIR, "dist", "npm")
   let binDir = path.join(os.homedir(), ".openagents", "bin")
@@ -248,6 +295,7 @@ function parseArgs(argv: readonly string[]): {
   let compress: BuildReleaseCompression = "none"
   let emitChecksums = false
   let releaseBaseUrl: string | undefined
+  let profile: NpmBuildProfile = "local-psionic"
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -266,6 +314,17 @@ function parseArgs(argv: readonly string[]): {
     } else if (arg === "--release-base-url" && argv[i + 1]) {
       releaseBaseUrl = argv[i + 1]
       i += 1
+    } else if (arg === "--profile" || arg?.startsWith("--profile=")) {
+      const hasEq = arg.includes("=")
+      const raw = (hasEq ? arg.slice("--profile=".length) : argv[i + 1])?.trim().toLowerCase()
+      if (raw === "local-psionic" || raw === "dev" || raw === "cloud") {
+        profile = raw
+      } else {
+        throw new Error(
+          `Invalid --profile '${raw ?? ""}'. Expected: local-psionic, dev, or cloud.`
+        )
+      }
+      if (!hasEq) i += 1
     } else if (arg === "--compress" || arg?.startsWith("--compress=")) {
       const hasEq = arg.includes("=")
       const next = hasEq ? arg.slice("--compress=".length) : argv[i + 1]
@@ -279,7 +338,7 @@ function parseArgs(argv: readonly string[]): {
       emitChecksums = true
     }
   }
-  return { outDir, binDir, pack, currentOnly, compress, emitChecksums, releaseBaseUrl }
+  return { outDir, binDir, pack, currentOnly, compress, emitChecksums, releaseBaseUrl, profile }
 }
 
 const META_SHIM_JS = `#!/usr/bin/env node
@@ -481,7 +540,8 @@ function buildPlatformPackage(
   spec: PlatformTargetSpec,
   outDir: string,
   binDir: string,
-  version: string
+  version: string,
+  profile: NpmBuildProfile = "local-psionic"
 ): string {
   const pkgDir = path.join(outDir, `psionic-code-${spec.slug}`)
   const targetBinDir = path.join(pkgDir, "bin")
@@ -490,21 +550,12 @@ function buildPlatformPackage(
 
   const outExe = path.join(targetBinDir, `psionic-code${spec.exeExt}`)
   const bunTarget = `bun-${spec.os === "win32" ? "windows" : spec.os}-${spec.cpu}`
-  const externalOpenTuiNativePkgs = [
-    "@opentui/core-darwin-arm64",
-    "@opentui/core-darwin-x64",
-    "@opentui/core-linux-x64",
-    "@opentui/core-linux-arm64",
-    "@opentui/core-linux-x64-musl",
-    "@opentui/core-linux-arm64-musl",
-    "@opentui/core-win32-x64",
-    "@opentui/core-win32-arm64"
-  ]
   const compileArgs = [
     "build",
     "--compile",
     `--target=${bunTarget}`,
-    ...externalOpenTuiNativePkgs.flatMap((pkg) => ["--external", pkg]),
+    ...buildProfileCompileArgs(profile),
+    ...EXTERNAL_OPENTUI_NATIVE_PKGS.flatMap((pkg) => ["--external", pkg]),
     path.join(APP_DIR, "src", "cli.ts"),
     "--outfile",
     outExe
@@ -659,7 +710,13 @@ if (isDirectExecution) {
   const builtDirs: string[] = []
   const checksumEntries: ChecksumManifestEntry[] = []
   for (const spec of targets) {
-    const pkgDir = buildPlatformPackage(spec, opts.outDir, opts.binDir, PKG_JSON.version)
+    const pkgDir = buildPlatformPackage(
+      spec,
+      opts.outDir,
+      opts.binDir,
+      PKG_JSON.version,
+      opts.profile
+    )
     builtDirs.push(pkgDir)
 
     if (opts.emitChecksums || opts.compress !== "none") {
@@ -682,6 +739,45 @@ if (isDirectExecution) {
   }
   builtDirs.push(buildMetaPackage(opts.outDir, PKG_JSON.version))
   builtDirs.push(buildUnscopedAliasPackage(opts.outDir, PKG_JSON.version))
+
+  if (opts.profile === "local-psionic") {
+    console.log(`[build-npm] running 4-layer v0.2 local-Psionic bundle purity gate…`)
+    const receipt = verifyLocalBundle({ outDir: opts.outDir })
+    console.log(
+      `[build-npm] purity gate: layer1=${receipt.layer1.ok ? "PASS" : "FAIL"} (${receipt.layer1.forbiddenModulesFound.length} forbidden) · ` +
+        `layer2=${receipt.layer2.ok ? "PASS" : "FAIL"} (${receipt.layer2.forbiddenStringsFound.length} forbidden) · ` +
+        `layer3=${receipt.layer3.ok ? "PASS" : "FAIL"} (${receipt.layer3.binariesScanned.length} bin) · ` +
+        `layer4=${receipt.layer4.ok ? "PASS" : "FAIL"} (${receipt.layer4.passedCount}/${receipt.layer4.totalCount} smoke)`
+    )
+    if (!receipt.ok) {
+      if (receipt.layer1.forbiddenModulesFound.length > 0) {
+        console.error(
+          `[build-npm] PURITY FAIL (Layer 1 forbidden modules): ${receipt.layer1.forbiddenModulesFound.join(", ")}`
+        )
+      }
+      if (receipt.layer2.forbiddenStringsFound.length > 0) {
+        console.error(
+          `[build-npm] PURITY FAIL (Layer 2 forbidden JS strings): ${receipt.layer2.forbiddenStringsFound.join(", ")}`
+        )
+      }
+      for (const [bin, hits] of Object.entries(receipt.layer3.forbiddenStringsByBinary)) {
+        if (hits.length > 0) {
+          console.error(
+            `[build-npm] PURITY FAIL (Layer 3 forbidden binary strings in ${bin}): ${hits.join(", ")}`
+          )
+        }
+      }
+      for (const chk of receipt.layer4.checks) {
+        if (!chk.passed) {
+          console.error(`[build-npm] PURITY FAIL (Layer 4 smoke ${chk.name}): ${chk.detail}`)
+        }
+      }
+      process.exit(1)
+    }
+    console.log(
+      `[build-npm] wrote verified purity receipt: ${path.join(opts.outDir, "purity-receipt.json")}`
+    )
+  }
 
   if (opts.emitChecksums && checksumEntries.length > 0) {
     const checksumsPath = writeChecksumsManifest(

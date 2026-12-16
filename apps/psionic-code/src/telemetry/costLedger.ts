@@ -6,6 +6,8 @@
  * and $0.00 local models. Always reports USD credits only.
  */
 
+import { cloudCapabilities } from "#capabilities/cloud"
+
 export interface ModelPricingRates {
   /** USD per 1,000,000 uncached input tokens. */
   readonly inputPerMillionUsd: number
@@ -30,17 +32,28 @@ const LOCAL_PROVIDERS = new Set([
   "local",
   "psionic",
   "psionic-local",
+  "psionic-pq4a",
+  "psionic-qwen4",
+  "psionic-inkling",
+  "psionic-ergo",
+  "psionic-serve",
+  "psionic-pylon",
   "ollama",
   "lmstudio",
   "llama.cpp",
   "vllm-local"
 ])
 
+export function isLocalPricingProvider(provider: string): boolean {
+  const normalized = provider.trim().toLowerCase()
+  return LOCAL_PROVIDERS.has(normalized) || normalized.startsWith("psionic-")
+}
+
 const BUILTIN_PRICING_RULES: ReadonlyArray<PricingRule> = [
   // Local / zero-cost models
   {
     match: (m, p) =>
-      LOCAL_PROVIDERS.has(p) ||
+      isLocalPricingProvider(p) ||
       m.startsWith("local/") ||
       m.startsWith("ollama/") ||
       m.startsWith("psionic/") ||
@@ -301,6 +314,24 @@ export class CostLedger {
 
   formatSummary(): string {
     const snap = this.getSnapshot()
+    if (!cloudCapabilities.cloudEnabled) {
+      if (snap.byModel.length === 0) {
+        return "Local Psionic usage: no model usage recorded yet"
+      }
+      const lines: Array<string> = [
+        `Local Psionic usage: ${snap.totalInputTokens.toLocaleString("en-US")} in / ${snap.totalOutputTokens.toLocaleString("en-US")} out (${snap.totalTurns} turns)`
+      ]
+      for (const entry of snap.byModel) {
+        const cachedNote =
+          entry.cachedInputTokens > 0
+            ? ` (${entry.cachedInputTokens.toLocaleString("en-US")} cached)`
+            : ""
+        lines.push(
+          `  • ${entry.model} [${entry.provider}]: ${entry.inputTokens.toLocaleString("en-US")} in${cachedNote} / ${entry.outputTokens.toLocaleString("en-US")} out · local`
+        )
+      }
+      return lines.join("\n")
+    }
     if (snap.byModel.length === 0) {
       return `Estimated USD:   ${snap.formattedTotalUsd} (no model usage recorded yet)`
     }

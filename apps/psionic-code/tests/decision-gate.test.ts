@@ -37,10 +37,48 @@ const cleanupServers: Array<http.Server> = []
 const cleanupChildren: Array<ChildProcess> = []
 const cleanupDirs: Array<string> = []
 
+async function terminateChildGuaranteed(ch: ChildProcess | undefined): Promise<void> {
+  if (!ch || ch.exitCode !== null || ch.signalCode !== null) return
+  try {
+    ch.kill("SIGTERM")
+  } catch {
+    return
+  }
+  await new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      ch.removeListener("exit", done)
+      try {
+        if (ch.exitCode === null && ch.signalCode === null) {
+          ch.kill("SIGKILL")
+        }
+      } catch {
+        // already exited
+      }
+      resolve()
+    }, 500)
+    ch.once("exit", done)
+  })
+}
+
+process.on("exit", () => {
+  for (const ch of cleanupChildren) {
+    if (ch.exitCode === null && ch.signalCode === null) {
+      try {
+        ch.kill("SIGKILL")
+      } catch {
+        // ignore
+      }
+    }
+  }
+})
+
 afterEach(async () => {
   while (cleanupChildren.length > 0) {
-    const ch = cleanupChildren.pop()
-    if (ch && ch.exitCode === null) ch.kill("SIGTERM")
+    await terminateChildGuaranteed(cleanupChildren.pop())
   }
   while (cleanupServers.length > 0) {
     const srv = cleanupServers.pop()
@@ -651,56 +689,60 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
     })
     cleanupChildren.push(child)
 
-    const baseUrl = `http://127.0.0.1:${port}`
-    let healthy = false
-    const deadline = Date.now() + 8_000
-    while (Date.now() < deadline) {
-      const p = await Effect.runPromise(probeDecisionEndpoint(baseUrl, 400))
-      if (p.ok) {
-        healthy = true
-        expect(p.backend).toBe("metal")
-        break
+    try {
+      const baseUrl = `http://127.0.0.1:${port}`
+      let healthy = false
+      const deadline = Date.now() + 8_000
+      while (Date.now() < deadline) {
+        const p = await Effect.runPromise(probeDecisionEndpoint(baseUrl, 400))
+        if (p.ok) {
+          healthy = true
+          expect(p.backend).toBe("metal")
+          break
+        }
+        await new Promise((r) => setTimeout(r, 100))
       }
-      await new Promise((r) => setTimeout(r, 100))
-    }
-    expect(healthy).toBe(true)
+      expect(healthy).toBe(true)
 
-    const ep: DecisionEndpoint = {
-      baseUrl,
-      model: NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
-      source: "local",
-      backend: "metal"
-    }
-    const res = await Effect.runPromise(
-      requestSystemOneDecision(
-        ep,
-        {
-          state: { tool: "bash", command: "git status" },
-          questions: {
-            action: {
-              type: "choice",
-              instructions: "Safe?",
-              criteria: { allow: "Safe", block: "Unsafe" }
-            },
-            destructive: {
-              type: "noul",
-              instructions: "Destructive?"
-            },
-            risk: {
-              type: "score",
-              instructions: "Risk level",
-              criteria: ["Low", "Med", "High"]
+      const ep: DecisionEndpoint = {
+        baseUrl,
+        model: NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+        source: "local",
+        backend: "metal"
+      }
+      const res = await Effect.runPromise(
+        requestSystemOneDecision(
+          ep,
+          {
+            state: { tool: "bash", command: "git status" },
+            questions: {
+              action: {
+                type: "choice",
+                instructions: "Safe?",
+                criteria: { allow: "Safe", block: "Unsafe" }
+              },
+              destructive: {
+                type: "noul",
+                instructions: "Destructive?"
+              },
+              risk: {
+                type: "score",
+                instructions: "Risk level",
+                criteria: ["Low", "Med", "High"]
+              }
             }
-          }
-        },
-        { layout: "state_sees_no_questions" }
+          },
+          { layout: "state_sees_no_questions" }
+        )
       )
-    )
-    expect(res.layout).toBe("state_sees_no_questions")
-    expect(res.service?.backend).toBe("metal")
-    expect(res.answers.action).toBeDefined()
-    expect(res.answers.destructive).toBeDefined()
-    expect(res.answers.risk).toBeDefined()
+      expect(res.layout).toBe("state_sees_no_questions")
+      expect(res.service?.backend).toBe("metal")
+      expect(res.answers.action).toBeDefined()
+      expect(res.answers.destructive).toBeDefined()
+      expect(res.answers.risk).toBeDefined()
+    } finally {
+      await terminateChildGuaranteed(child)
+    }
   }, 15_000)
 
   it("closes fail-open permission, offline fallback, git -c RCE, and symlink write bypasses (#14742)", async () => {

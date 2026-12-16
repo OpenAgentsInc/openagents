@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import { describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import { parseCliArgs } from "../src/cli.ts"
 import {
   BUILTIN_SLASH_COMMANDS,
@@ -170,7 +171,9 @@ describe("Psionic Code /rsi mode — local hillclimbing & OpenAgents Cloud RSI",
     }
   })
 
-  it("integrates /rsi into ChatSession tools, slash commands, and autonomous post-turn continuation", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "integrates /rsi into ChatSession tools, slash commands, and autonomous post-turn continuation",
+    async () => {
     const session = new ChatSession(mockEndpoint, undefined, [], "auto", undefined, undefined, process.cwd(), undefined, {
       persistGoal: false,
       maxGoalContinuations: 3
@@ -226,7 +229,9 @@ describe("Psionic Code /rsi mode — local hillclimbing & OpenAgents Cloud RSI",
     })
   })
 
-  it("dispatches Cloud RSI actions to /api/v1/invoke with Bearer auth and redacts secrets", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "dispatches Cloud RSI actions to /api/v1/invoke with Bearer auth and redacts secrets",
+    async () => {
     const calls: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = []
     const mockFetch: typeof fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
@@ -273,7 +278,9 @@ describe("Psionic Code /rsi mode — local hillclimbing & OpenAgents Cloud RSI",
     }
   })
 
-  it("parses CLI --rsi flags and executes multi-turn headless --rsi loop to verified completion", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "parses CLI --rsi flags and executes multi-turn headless --rsi loop to verified completion",
+    async () => {
     const parsed = parseCliArgs([
       "--rsi",
       "Improve parser throughput",

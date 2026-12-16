@@ -10,12 +10,27 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./cloud": "./src/index.cloud.ts",
     "./cli": "./src/cli.ts",
     "./contracts/*": "./src/contracts/*.ts"
   },
+  "imports": {
+    "#capabilities/cloud": {
+      "psionic-cloud": "./src/capabilities/cloud.live.ts",
+      "default": "./src/capabilities/cloud.disabled.ts"
+    },
+    "#capabilities/tbench": {
+      "psionic-dev-tbench": "./src/capabilities/tbench.live.ts",
+      "default": "./src/capabilities/tbench.disabled.ts"
+    }
+  },
   "scripts": {
     "check": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --config vitest.config.ts",
+    "test": "vitest run --config vitest.cloud.config.ts --maxWorkers=1",
+    "test:local": "vitest run --config vitest.local.config.ts --maxWorkers=1",
+    "test:cloud": "vitest run --config vitest.cloud.config.ts --maxWorkers=1",
+    "test:dev": "vitest run --config vitest.dev.config.ts --maxWorkers=1",
+    "verify:purity": "bun scripts/verify-local-bundle.ts",
     "dev": "bun src/cli.ts",
     "start": "bun src/cli.ts",
     "build:npm": "bun scripts/build-npm.ts",

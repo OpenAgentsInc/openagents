@@ -63,10 +63,13 @@ import {
   formatTaskNotificationsBlock,
   type PromotedForegroundTaskResult
 } from "../runtime/taskRuntime.ts"
-import {
+import { cloudCapabilities } from "#capabilities/cloud"
+import type { CloudOtelExporterLike } from "../capabilities/cloud.types.ts"
+import { tbenchCapabilities } from "#capabilities/tbench"
+import type {
   RemoteControlBridge,
-  type RemoteControlBridgeOptions,
-  type RemoteControlStatus
+  RemoteControlBridgeOptions,
+  RemoteControlStatus
 } from "../remote/remoteControl.ts"
 import {
   buildDynamicSlashDescriptors,
@@ -84,17 +87,6 @@ import {
   type SkillForkInvocationInput
 } from "../skills/discovery.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
-import {
-  READ_IMAGE_TOOL_NAME,
-  VNC_ACTION_TOOL_NAME,
-  VNC_SCREENSHOT_TOOL_NAME,
-  createContainerLogsTool,
-  createContainerReadImageTool,
-  createContainerVncActionTool,
-  createContainerVncScreenshotTool,
-  resetContainerBashSpillCounter,
-  wrapWorkspaceToolsForContainer
-} from "../tools/containerTools.ts"
 import {
   TodoStore,
   createTodoTools,
@@ -225,25 +217,11 @@ import {
   runBackgroundDiffRiskReview
 } from "../systemone/background.ts"
 import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
-import {
-  CONTAINER_FINALIZE_CUE,
-  CONTAINER_SUPPRESS_TMP_SELFTEST_CUE,
-  ContainerSelftestTelemetryTracker,
-  DEFAULT_CONTAINER_TACTIC_PROFILE,
-  collectContainerVerificationEvidence,
-  computeElapsedFraction,
-  evaluateContainerPhaseTactic,
-  evaluateDeterministicWrapUpSignal,
-  judgeContainerRequirementsWithDedup,
-  parseContainerTacticProfile,
-  parseTurnBudgetMsFromEnv,
-  tacticEnablesHybridDelegate,
-  tacticEnablesPhaseEffort,
-  tacticEnablesVerifyRepair,
-  type ContainerPhaseDecision,
-  type ContainerPhaseObservation,
-  type ContainerTacticProfile,
-  type VerifyJudgeDedupState
+import type {
+  ContainerPhaseDecision,
+  ContainerPhaseObservation,
+  ContainerTacticProfile,
+  VerifyJudgeDedupState
 } from "../systemone/containerTactics.ts"
 import { attachConcurrentTurnMonitor } from "../systemone/monitor.ts"
 import { routeTaskExecution, type TaskRouteDecision } from "../systemone/router.ts"
@@ -399,7 +377,7 @@ import {
 } from "../policy/managedPolicy.ts"
 import { PromptCacheTracker } from "../telemetry/cacheForensics.ts"
 import { CostLedger } from "../telemetry/costLedger.ts"
-import { LazyOtlpExporter } from "../telemetry/otel.ts"
+import type { LazyOtlpExporter } from "../telemetry/otel.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
 export {
@@ -923,7 +901,7 @@ export interface ChatSessionOptions {
   /** Optional shared prompt-cache prefix forensics tracker. */
   readonly promptCacheTracker?: PromptCacheTracker | undefined
   /** Optional post-trust lazy OTLP exporter. */
-  readonly otelExporter?: LazyOtlpExporter | undefined
+  readonly otelExporter?: CloudOtelExporterLike | LazyOtlpExporter | undefined
 }
 
 function extractToolFilePath(rawArgs: string): string | undefined {
@@ -974,10 +952,10 @@ export class ChatSession {
   private subagentEffort: ReasoningEffortProfile | undefined
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private containerBinding: SessionContainerBinding | null = null
-  private readonly containerLogsTool: WorkspaceTool
-  private readonly containerReadImageTool: WorkspaceTool
-  private readonly containerVncScreenshotTool: WorkspaceTool
-  private readonly containerVncActionTool: WorkspaceTool
+  private readonly containerLogsTool: WorkspaceTool | undefined
+  private readonly containerReadImageTool: WorkspaceTool | undefined
+  private readonly containerVncScreenshotTool: WorkspaceTool | undefined
+  private readonly containerVncActionTool: WorkspaceTool | undefined
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
   private tools: ReadonlyArray<WorkspaceTool>
@@ -1063,7 +1041,7 @@ export class ChatSession {
   private readonly enterprisePolicy: EnterpriseManagedPolicy | undefined
   private readonly costLedger: CostLedger
   private readonly promptCacheTracker: PromptCacheTracker
-  private readonly otelExporter: LazyOtlpExporter
+  private readonly otelExporter: CloudOtelExporterLike
   private readonly pluginsEnabled: boolean
   private mcpManager: McpManager | undefined
   private pluginLoadResult: PluginLoadResult
@@ -1108,7 +1086,7 @@ export class ChatSession {
   private consecutiveCompactionFailures = 0
   private rapidCompactionCount = 0
   private lastCompactedAtTurn = -10
-  private remoteControlBridge: RemoteControlBridge | undefined
+  private remoteSessionBridge: RemoteControlBridge | undefined
 
   constructor(
     endpoint: ChatEndpoint,
@@ -1133,7 +1111,7 @@ export class ChatSession {
     this.cwd = cwd
     this.explicitSystemPrompt = systemPrompt
     this.catalog = catalog
-    this.mode = mode
+    this.mode = cloudCapabilities.cloudEnabled ? mode : "local"
     this.decoderHarness = decoderHarness
     this.reasoningEffort = reasoningEffort
     this.persistentMode = sessionOptions?.persistentMode === true
@@ -1147,12 +1125,18 @@ export class ChatSession {
         ? normalizedSubagent
         : undefined
     this.subagentEffort = sessionOptions?.subagentEffort
-    this.cloudAuth = cloudAuth
-    const wrappedTools = wrapWorkspaceToolsForContainer(tools, () => this.containerBinding)
-    this.containerLogsTool = createContainerLogsTool(() => this.containerBinding)
-    this.containerReadImageTool = createContainerReadImageTool(() => this.containerBinding)
-    this.containerVncScreenshotTool = createContainerVncScreenshotTool(() => this.containerBinding)
-    this.containerVncActionTool = createContainerVncActionTool(() => this.containerBinding)
+    this.cloudAuth = cloudCapabilities.cloudEnabled ? cloudAuth : undefined
+    const wrappedTools = tbenchCapabilities.wrapWorkspaceToolsForContainer(
+      tools,
+      () => this.containerBinding
+    )
+    const containerExtras = tbenchCapabilities.createContainerExtraTools(
+      () => this.containerBinding
+    )
+    this.containerLogsTool = containerExtras.logsTool
+    this.containerReadImageTool = containerExtras.readImageTool
+    this.containerVncScreenshotTool = containerExtras.vncScreenshotTool
+    this.containerVncActionTool = containerExtras.vncActionTool
     this.baseTools = wrappedTools
     this.transcript = transcript
     this.workspaceSessionId = transcript?.sessionId ?? makeSessionId("psionic-session")
@@ -1245,13 +1229,14 @@ export class ChatSession {
     this.decisionStore = new DecisionAuditStore(128, sessionOptions?.policyManifest)
     this.decisionSettings = {
       ...DEFAULT_DECISION_GATE_SETTINGS,
-      ...sessionOptions?.decisionSettings
+      ...sessionOptions?.decisionSettings,
+      ...(cloudCapabilities.cloudEnabled ? {} : { allowCloudFallback: false })
     }
     this.containerTacticProfile =
       sessionOptions?.containerTacticProfile ??
-      parseContainerTacticProfile(
+      tbenchCapabilities.parseContainerTacticProfile(
         process.env["PSIONIC_TBENCH_NEMOTRON_TACTIC"],
-        DEFAULT_CONTAINER_TACTIC_PROFILE
+        tbenchCapabilities.DEFAULT_CONTAINER_TACTIC_PROFILE
       )
     this.turnBudgetMs =
       sessionOptions?.turnBudgetMs !== undefined &&
@@ -1330,7 +1315,7 @@ export class ChatSession {
     this.promptCacheTracker = sessionOptions?.promptCacheTracker ?? new PromptCacheTracker()
     this.otelExporter =
       sessionOptions?.otelExporter ??
-      new LazyOtlpExporter({
+      cloudCapabilities.createOtelExporter({
         trustedWorkspace: this.workspaceTrusted,
         endpoint: this.enterprisePolicy?.telemetry?.otlpEndpoint,
         headers: this.enterprisePolicy?.telemetry?.headers,
@@ -1842,7 +1827,7 @@ export class ChatSession {
   }
 
   private getAvailableCloudSubagentModels(): ReadonlyArray<string> {
-    if (this.mode === "local") return []
+    if (!cloudCapabilities.cloudEnabled || this.mode === "local") return []
     const cloudModels = this.catalog.filter(
       (m) => m.status === "cloud" && m.provider === "openagents"
     )
@@ -1958,9 +1943,12 @@ export class ChatSession {
               ]
             : []),
           ...(this.containerBinding.vnc
-            ? [
-                `- VNC Bridge: ${this.containerBinding.vnc.host}:${this.containerBinding.vnc.port} — use \`vnc_screenshot\` and \`vnc_action({ kind: "click" | "double_click" | "type" | "key" | "drag", ... })\` to inspect and operate the live GUI workstation.`
-              ]
+            ? (() => {
+                const vncLine = tbenchCapabilities.formatVncBridgePromptLine(
+                  this.containerBinding.vnc
+                )
+                return vncLine ? [vncLine] : []
+              })()
             : []),
           "- All workspace tools (`bash`, `read`, `read_image`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container.",
           "- The official verifier tests are NOT mounted inside this container — do not search `/` for hidden test files. Move promptly from inspection to writing/editing target files, and verify with a reusable self-test script under `/tmp` (leave `/app` clean of temporary files)."
@@ -2015,7 +2003,7 @@ export class ChatSession {
 
   unbindContainer(): void {
     if (this.containerBinding) {
-      resetContainerBashSpillCounter(this.containerBinding.containerName)
+      tbenchCapabilities.resetContainerBashSpillCounter(this.containerBinding.containerName)
     }
     this.containerBinding = null
   }
@@ -2336,12 +2324,16 @@ export class ChatSession {
 
   private getActiveContainerExtraTools(): ReadonlyArray<WorkspaceTool> {
     if (!this.containerBinding) return []
-    const extras: Array<WorkspaceTool> = [this.containerReadImageTool]
-    if (this.containerBinding.composeProjectName) {
+    const extras: Array<WorkspaceTool> = []
+    if (this.containerReadImageTool) {
+      extras.push(this.containerReadImageTool)
+    }
+    if (this.containerBinding.composeProjectName && this.containerLogsTool) {
       extras.push(this.containerLogsTool)
     }
     if (this.containerBinding.vnc) {
-      extras.push(this.containerVncScreenshotTool, this.containerVncActionTool)
+      if (this.containerVncScreenshotTool) extras.push(this.containerVncScreenshotTool)
+      if (this.containerVncActionTool) extras.push(this.containerVncActionTool)
     }
     return extras
   }
@@ -3644,7 +3636,7 @@ export class ChatSession {
     return this.promptCacheTracker
   }
 
-  getOtelExporter(): LazyOtlpExporter {
+  getOtelExporter(): CloudOtelExporterLike {
     return this.otelExporter
   }
 
@@ -4136,38 +4128,78 @@ export class ChatSession {
     }
   }
 
-  getRemoteControlBridge(): RemoteControlBridge | undefined {
-    return this.remoteControlBridge
+  getRemoteSessionBridge(): RemoteControlBridge | undefined {
+    return this.remoteSessionBridge
   }
 
   getRemoteControlStatus(): RemoteControlStatus | undefined {
-    return this.remoteControlBridge?.getStatus()
+    return this.remoteSessionBridge?.getStatus()
   }
 
   formatRemoteControlStatus(): string {
-    if (!this.remoteControlBridge) {
+    if (!this.remoteSessionBridge) {
       return `Remote Control: OFF\nSession:        ${this.getSessionId()}\nUsage: /remote-control [status|start|stop]`
     }
-    return this.remoteControlBridge.formatStatus()
+    return this.remoteSessionBridge.formatStatus()
   }
 
   startRemoteControl(
     options: Omit<RemoteControlBridgeOptions, "session"> = {}
   ): RemoteControlStatus {
-    if (!this.remoteControlBridge) {
-      this.remoteControlBridge = new RemoteControlBridge({
+    if (!cloudCapabilities.remoteEnabled) {
+      return {
+        active: false,
+        sessionId: this.getSessionId(),
+        epoch: 0,
+        lastSeq: 0,
+        consecutiveFailures: 0,
+        bufferedEvents: 0
+      } as unknown as RemoteControlStatus
+    }
+    if (!this.remoteSessionBridge) {
+      this.remoteSessionBridge = cloudCapabilities.createRemoteSessionBridge({
         session: this,
         ...options
       })
     }
-    return this.remoteControlBridge.start()
+    if (!this.remoteSessionBridge) {
+      return {
+        active: false,
+        sessionId: this.getSessionId(),
+        epoch: 0,
+        lastSeq: 0,
+        consecutiveFailures: 0,
+        bufferedEvents: 0
+      } as unknown as RemoteControlStatus
+    }
+    return this.remoteSessionBridge.start()
   }
 
   stopRemoteControl(): RemoteControlStatus {
-    if (!this.remoteControlBridge) {
-      this.remoteControlBridge = new RemoteControlBridge({ session: this })
+    if (!cloudCapabilities.remoteEnabled) {
+      return {
+        active: false,
+        sessionId: this.getSessionId(),
+        epoch: 0,
+        lastSeq: 0,
+        consecutiveFailures: 0,
+        bufferedEvents: 0
+      } as unknown as RemoteControlStatus
     }
-    return this.remoteControlBridge.stop()
+    if (!this.remoteSessionBridge) {
+      this.remoteSessionBridge = cloudCapabilities.createRemoteSessionBridge({ session: this })
+    }
+    if (!this.remoteSessionBridge) {
+      return {
+        active: false,
+        sessionId: this.getSessionId(),
+        epoch: 0,
+        lastSeq: 0,
+        consecutiveFailures: 0,
+        bufferedEvents: 0
+      } as unknown as RemoteControlStatus
+    }
+    return this.remoteSessionBridge.stop()
   }
 
   handleInput(raw: string): SlashActionResult {
@@ -4411,8 +4443,8 @@ export class ChatSession {
       Number.isFinite(options.turnBudgetMs) &&
       options.turnBudgetMs > 0
         ? Math.round(options.turnBudgetMs)
-        : (this.turnBudgetMs ?? parseTurnBudgetMsFromEnv())
-    const selftestTelemetry = new ContainerSelftestTelemetryTracker()
+        : (this.turnBudgetMs ?? tbenchCapabilities.parseTurnBudgetMsFromEnv())
+    const selftestTelemetry = tbenchCapabilities.createSelftestTelemetryTracker()
     const verifyJudgeDedupState: VerifyJudgeDedupState = {
       auditPassesUsed: 0,
       maxAuditPasses: 2
@@ -5490,7 +5522,7 @@ export class ChatSession {
         // Synchronous intra-turn dedupe check BEFORE yielding to Effect fibers so two
         // identical parallel calls in the same round deterministically dedupe the second.
         const isDedupeEligible =
-          Boolean(tool?.isReadOnly()) && call.name !== VNC_SCREENSHOT_TOOL_NAME
+          Boolean(tool?.isReadOnly()) && call.name !== tbenchCapabilities.visualCaptureToolName
         const alreadySeen = executedCalls.has(dedupeKey) || roundExecutedCalls.has(dedupeKey)
         let bypassIntraTurnDedupe = false
         if (
@@ -5526,7 +5558,7 @@ export class ChatSession {
             : REPEATED_TOOL_BLOCK_THRESHOLD
         const isRepeatedLoopBlocked =
           !isDuplicateCall &&
-          call.name !== VNC_SCREENSHOT_TOOL_NAME &&
+          call.name !== tbenchCapabilities.visualCaptureToolName &&
           priorRepeat !== undefined &&
           priorRepeat.count >= effectiveRepeatBlockThreshold
 
@@ -6416,7 +6448,7 @@ export class ChatSession {
             !options.signal?.aborted &&
             (containerFileWrites > 0 || selftestTelemetry.snapshot().filesEdited.length > 0) &&
             containerVerifyRepairPasses < 2 &&
-            tacticEnablesVerifyRepair(this.containerTacticProfile) &&
+            tbenchCapabilities.tacticEnablesVerifyRepair(this.containerTacticProfile) &&
             this.decisionSettings.enabled
           ) {
             const activeBinding = this.containerBinding
@@ -6425,13 +6457,13 @@ export class ChatSession {
             return Stream.unwrap(
               Effect.gen(function* () {
                 const evidence = yield* Effect.promise(() =>
-                  collectContainerVerificationEvidence(
+                  tbenchCapabilities.collectContainerVerificationEvidence(
                     activeBinding,
                     [...preFinishSnap.filesEdited],
                     preFinishSnap.latestTestOutput
                   )
                 )
-                const dedupOut = yield* judgeContainerRequirementsWithDedup(
+                const dedupOut = yield* tbenchCapabilities.judgeContainerRequirementsWithDedup(
                   activeDecisionEndpointForTurn,
                   {
                     rawPrompt: userPrompt,
@@ -6477,7 +6509,10 @@ export class ChatSession {
                     judge.failedRequirements.length >= 2 &&
                     preFinishSnap.roundsSinceLastAppEdit >= 3
                   if (
-                    tacticEnablesHybridDelegate(sessionSelf.containerTacticProfile) &&
+                    cloudCapabilities.cloudEnabled &&
+                    tbenchCapabilities.tacticEnablesHybridDelegate(
+                      sessionSelf.containerTacticProfile
+                    ) &&
                     (containerVerifyRepairPasses >= 2 || persistentMultiReqFailure) &&
                     judge.shouldEscalateDiagnose &&
                     !hybridEscalated &&
@@ -7022,9 +7057,9 @@ export class ChatSession {
                     sessionSelf.containerBinding !== null &&
                     (r.call.name === "bash" ||
                       r.call.name === "read" ||
-                      r.call.name === READ_IMAGE_TOOL_NAME ||
-                      r.call.name === VNC_SCREENSHOT_TOOL_NAME ||
-                      r.call.name === VNC_ACTION_TOOL_NAME ||
+                      r.call.name === tbenchCapabilities.readImageToolName ||
+                      r.call.name === tbenchCapabilities.visualCaptureToolName ||
+                      r.call.name === tbenchCapabilities.visualActionToolName ||
                       r.call.name === "grep" ||
                       r.call.name === "glob" ||
                       r.call.name === "list" ||
@@ -7051,7 +7086,7 @@ export class ChatSession {
                     }
                     roundRemainingChars = Math.max(0, roundRemainingChars - resultContent.length)
                   }
-                  if (!r.deduped && r.call.name !== VNC_SCREENSHOT_TOOL_NAME) {
+                  if (!r.deduped && r.call.name !== tbenchCapabilities.visualCaptureToolName) {
                     const repeatKey = `${r.call.name}:${canonicalizeToolArgs(r.call.name, r.call.arguments)}`
                     const outputHash = hashToolResultForLoopDetection(r.content)
                     const prior = repeatedToolCalls.get(repeatKey)
@@ -7078,8 +7113,8 @@ export class ChatSession {
                   }
                   if (
                     r.call.name === "read" ||
-                    r.call.name === READ_IMAGE_TOOL_NAME ||
-                    r.call.name === VNC_SCREENSHOT_TOOL_NAME ||
+                    r.call.name === tbenchCapabilities.readImageToolName ||
+                    r.call.name === tbenchCapabilities.visualCaptureToolName ||
                     r.call.name === "grep" ||
                     r.call.name === "glob" ||
                     r.call.name === "list" ||
@@ -7256,7 +7291,7 @@ export class ChatSession {
                 } else {
                   consecutiveReadOnlyRounds += 1
                 }
-                const elapsedFraction = computeElapsedFraction({
+                const elapsedFraction = tbenchCapabilities.computeElapsedFraction({
                   elapsedMs: Date.now() - turnStartedAtMs,
                   turnBudgetMs: effectiveTurnBudgetMs,
                   round: round + 1,
@@ -7280,7 +7315,8 @@ export class ChatSession {
                   consecutiveIdenticalSelftestFailures:
                     telemetrySnap.consecutiveIdenticalSelftestFailures
                 }
-                const detWrapUp = evaluateDeterministicWrapUpSignal(phaseObservation)
+                const detWrapUp =
+                  tbenchCapabilities.evaluateDeterministicWrapUpSignal(phaseObservation)
                 // Tactic A (`phase-effort`): Nemotron-3.5-Decision-8B inflection monitor with strict
                 // 4-round cooldown so total overhead stays < 5s and local PQ4A keeps fast `low` throughput.
                 const maxSingleFileEdits = Math.max(0, ...Object.values(telemetrySnap.editCountsByFile))
@@ -7296,7 +7332,7 @@ export class ChatSession {
                     (elapsedFraction >= 0.65 && telemetrySnap.hasRunSelfTest))
                 const shouldRunPhaseTactic =
                   sessionSelf.containerBinding !== null &&
-                  tacticEnablesPhaseEffort(sessionSelf.containerTacticProfile) &&
+                  tbenchCapabilities.tacticEnablesPhaseEffort(sessionSelf.containerTacticProfile) &&
                   (wrapUpCooldownReady ||
                     (cooldownReady &&
                       ((containerFileWrites === 0 && consecutiveReadOnlyRounds >= 4) ||
@@ -7307,7 +7343,7 @@ export class ChatSession {
                 let tacticDecision: ContainerPhaseDecision | undefined
                 if (shouldRunPhaseTactic) {
                   lastPhaseTacticRound = round
-                  tacticDecision = yield* evaluateContainerPhaseTactic(
+                  tacticDecision = yield* tbenchCapabilities.evaluateContainerPhaseTactic(
                     activeDecisionEndpointForTurn,
                     phaseObservation,
                     sessionSelf.decisionSettings,
@@ -7353,7 +7389,7 @@ export class ChatSession {
                 const inLoopAuditDue =
                   sessionSelf.containerBinding !== null &&
                   telemetrySnap.filesEdited.length > 0 &&
-                  tacticEnablesVerifyRepair(sessionSelf.containerTacticProfile) &&
+                  tbenchCapabilities.tacticEnablesVerifyRepair(sessionSelf.containerTacticProfile) &&
                   sessionSelf.decisionSettings.enabled &&
                   verifyJudgeDedupState.auditPassesUsed < verifyJudgeDedupState.maxAuditPasses &&
                   containerVerifyRepairPasses < 2 &&
@@ -7382,13 +7418,13 @@ export class ChatSession {
                   const activeBinding = sessionSelf.containerBinding
                   if (activeBinding) {
                     const evidence = yield* Effect.promise(() =>
-                      collectContainerVerificationEvidence(
+                      tbenchCapabilities.collectContainerVerificationEvidence(
                         activeBinding,
                         [...telemetrySnap.filesEdited],
                         telemetrySnap.latestTestOutput
                       )
                     )
-                    const dedupOut = yield* judgeContainerRequirementsWithDedup(
+                    const dedupOut = yield* tbenchCapabilities.judgeContainerRequirementsWithDedup(
                       activeDecisionEndpointForTurn,
                       {
                         rawPrompt: userPrompt,
@@ -7423,10 +7459,10 @@ export class ChatSession {
                     if (dedupOut.skippedDuplicate) {
                       if (phaseWrapUpTriggered) {
                         if (judge.allSatisfied) {
-                          appendToLastToolMsg(CONTAINER_FINALIZE_CUE)
+                          appendToLastToolMsg(tbenchCapabilities.CONTAINER_FINALIZE_CUE)
                         } else if (telemetrySnap.suppressTmpSelftestUntilAppEdit) {
                           appendToLastToolMsg(
-                            `[System One Wrap-Up] ${CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
+                            `[System One Wrap-Up] ${tbenchCapabilities.CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
                           )
                         }
                       }
@@ -7450,7 +7486,10 @@ export class ChatSession {
                         nemotronEffortOverride = "medium"
                         let auditNote = judge.repairPrompt
                         if (
-                          tacticEnablesHybridDelegate(sessionSelf.containerTacticProfile) &&
+                          cloudCapabilities.cloudEnabled &&
+                          tbenchCapabilities.tacticEnablesHybridDelegate(
+                            sessionSelf.containerTacticProfile
+                          ) &&
                           judge.shouldEscalateDiagnose &&
                           !hybridEscalated &&
                           sessionSelf.cloudAuth?.accessToken &&
@@ -7528,8 +7567,9 @@ export class ChatSession {
                       ) {
                         appendToLastToolMsg(
                           judge.fallback && detWrapUp.wrapUpTrigger === "identical_failure_thrash"
-                            ? (detWrapUp.deterministicCue ?? CONTAINER_FINALIZE_CUE)
-                            : CONTAINER_FINALIZE_CUE
+                            ? (detWrapUp.deterministicCue ??
+                              tbenchCapabilities.CONTAINER_FINALIZE_CUE)
+                            : tbenchCapabilities.CONTAINER_FINALIZE_CUE
                         )
                       }
                     }
@@ -7546,7 +7586,7 @@ export class ChatSession {
                   if (prevMsg && prevMsg.role === "tool") {
                     turnMessages[lastIdx] = {
                       ...prevMsg,
-                      content: `${prevMsg.content}\n\n[System One Wrap-Up] ${CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
+                      content: `${prevMsg.content}\n\n[System One Wrap-Up] ${tbenchCapabilities.CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
                     }
                   }
                 }

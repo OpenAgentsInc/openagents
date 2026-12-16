@@ -4,6 +4,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import {
   enforcePermissionFloor,
   formatPermissionModeLabel,
@@ -223,9 +224,14 @@ describe("Issue #14757 — Unified Permission Contract & ChatSession Wiring", ()
       kind: "permission-changed",
       mode: "ask"
     })
-    // Execution mode `/mode cloud` and `/mode local` remain untouched
-    expect(session.handleInput("/mode local")).toEqual({ kind: "switch-mode", mode: "local" })
-    expect(session.handleInput("/mode auto")).toEqual({ kind: "switch-mode", mode: "auto" })
+    // Execution mode `/mode local` and `/mode auto`
+    if (isCloudFeatureEnabled()) {
+      expect(session.handleInput("/mode local")).toEqual({ kind: "switch-mode", mode: "local" })
+      expect(session.handleInput("/mode auto")).toEqual({ kind: "switch-mode", mode: "auto" })
+    } else {
+      expect(session.handleInput("/mode local").kind).toBe("output")
+      expect(session.handleInput("/mode auto").kind).toBe("permission-changed")
+    }
   })
 
   it("loads persisted rules from .psionic/settings.json and user settings.json and enforces them live in ChatSession", async () => {

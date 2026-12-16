@@ -9,10 +9,6 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
-  CALL_DYNAMIC_TOOL_NAME,
-  GET_DYNAMIC_TOOLS_NAME
-} from "@openagentsinc/agent/dynamicTools.ts"
-import {
   NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
   isNoulAnswer,
   requestSystemOneDecision,
@@ -32,7 +28,8 @@ import {
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 
-export { CALL_DYNAMIC_TOOL_NAME, GET_DYNAMIC_TOOLS_NAME }
+export const GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools" as const
+export const CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool" as const
 
 export const DEFERRED_TOOL_DIRECT_ATTACH_LIMIT = 4
 const NEMOTRON_TOOL_SELECT_MAX_QUESTIONS = 16

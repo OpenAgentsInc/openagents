@@ -3,6 +3,8 @@
  */
 import fs from "node:fs"
 import * as Schema from "effect/Schema"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { tbenchCapabilities } from "#capabilities/tbench"
 
 export const CommandKind = Schema.Literals(["prompt", "local", "local-tui"])
 export type CommandKind = typeof CommandKind.Type
@@ -23,7 +25,7 @@ export const ParsedSlashCommand = Schema.Struct({
 })
 export type ParsedSlashCommand = typeof ParsedSlashCommand.Type
 
-export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
+const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "help",
     kind: "local",
@@ -33,22 +35,33 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "model",
     kind: "local-tui",
-    description: "List or switch across Cloud, Custom, and Local Psionic models",
+    description: cloudCapabilities.cloudEnabled
+      ? "List or switch across Cloud, Custom, and Local Psionic models"
+      : "List or switch active local Psionic models",
     argumentHint: "[id|#]",
     aliases: ["models"]
   },
-  {
-    name: "provider",
-    kind: "local-tui",
-    description: "Register or list custom providers (~/.openagents/psionic-code/providers.json)",
-    argumentHint: "[list|add|remove]",
-    aliases: ["providers"]
-  },
+  ...(cloudCapabilities.cloudEnabled
+    ? ([
+        {
+          name: "provider",
+          kind: "local-tui",
+          description:
+            "Register or list custom providers (~/.openagents/psionic-code/providers.json)",
+          argumentHint: "[list|add|remove]",
+          aliases: ["providers"]
+        }
+      ] as const)
+    : []),
   {
     name: "mode",
     kind: "local",
-    description: "Switch execution mode (auto|cloud|local) or permission mode",
-    argumentHint: "[auto|cloud|local|plan|ask]"
+    description: cloudCapabilities.cloudEnabled
+      ? "Switch execution mode (auto|cloud|local) or permission mode"
+      : "Switch tool permission mode (local Psionic execution)",
+    argumentHint: cloudCapabilities.cloudEnabled
+      ? "[auto|cloud|local|plan|ask]"
+      : "[auto|plan|ask|manual|acceptEdits|dontAsk|bypassPermissions]"
   },
   {
     name: "resume",
@@ -88,18 +101,24 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     argumentHint: "[--staged]",
     submitImmediately: true
   },
-  {
-    name: "bench",
-    kind: "local",
-    description: "Load & run Terminal-Bench tasks live in Docker (alias: /tbench)",
-    argumentHint: "[task|list|random|load|verify|status|reset|stop|sync]",
-    aliases: ["tbench", "tb", "terminal-bench"]
-  },
+  ...(tbenchCapabilities.tbenchEnabled
+    ? ([
+        {
+          name: "bench",
+          kind: "local",
+          description: "Load & run Terminal-Bench tasks live in Docker (alias: /tbench)",
+          argumentHint: "[task|list|random|load|verify|status|reset|stop|sync]",
+          aliases: ["tbench", "tb", "terminal-bench"]
+        }
+      ] as const)
+    : []),
   {
     name: "rsi",
     kind: "local",
     description: "Recursively self-improve a repo, agent, operator, or workflow",
-    argumentHint: "[objective|status|scorecard|run-shift|pause|resume|cap|mine|clear]"
+    argumentHint: cloudCapabilities.cloudEnabled
+      ? "[objective|status|scorecard|run-shift|pause|resume|cap|mine|clear]"
+      : "[objective|status|scorecard|pause|resume|mine|clear]"
   },
   {
     name: "export",
@@ -149,7 +168,9 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "effort",
     kind: "local",
-    description: "Set reasoning level for cloud and local models",
+    description: cloudCapabilities.cloudEnabled
+      ? "Set reasoning level for cloud and local models"
+      : "Set reasoning level for local Psionic models",
     argumentHint: "[off|low|medium|high|xhigh|auto]"
   },
   {
@@ -277,13 +298,17 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     description: "Inspect, grant, or revoke workspace trust for repo settings and MCP servers",
     argumentHint: "[status|grant|revoke]"
   },
-  {
-    name: "remote-control",
-    kind: "local",
-    description: "Inspect, start, or stop bidirectional remote control bridge",
-    argumentHint: "[status|start|stop]",
-    submitImmediately: true
-  },
+  ...(cloudCapabilities.remoteEnabled
+    ? ([
+        {
+          name: "remote-control",
+          kind: "local",
+          description: "Inspect, start, or stop bidirectional remote control bridge",
+          argumentHint: "[status|start|stop]",
+          submitImmediately: true
+        }
+      ] as const)
+    : []),
   {
     name: "checkpoint",
     kind: "local",
@@ -303,34 +328,42 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     argumentHint: "[n|id] [--code-only|--conversation-only|--both]",
     aliases: ["undo"]
   },
-  {
-    name: "login",
-    kind: "local",
-    description: "Log in to OpenAgents Cloud (browser, email code, or API key)",
-    argumentHint: "[email|key]"
-  },
-  {
-    name: "logout",
-    kind: "local",
-    description: "Log out of OpenAgents Cloud",
-    submitImmediately: true
-  },
-  {
-    name: "whoami",
-    kind: "local",
-    description: "Show logged-in OpenAgents account and USD credits",
-    submitImmediately: true
-  },
+  ...(cloudCapabilities.cloudEnabled
+    ? ([
+        {
+          name: "login",
+          kind: "local",
+          description: "Log in to OpenAgents Cloud (browser, email code, or API key)",
+          argumentHint: "[email|key]"
+        },
+        {
+          name: "logout",
+          kind: "local",
+          description: "Log out of OpenAgents Cloud",
+          submitImmediately: true
+        },
+        {
+          name: "whoami",
+          kind: "local",
+          description: "Show logged-in OpenAgents account and USD credits",
+          submitImmediately: true
+        }
+      ] as const)
+    : []),
   {
     name: "status",
     kind: "local",
-    description: "Show active mode, account, provider, sandbox, and workspace state",
+    description: cloudCapabilities.cloudEnabled
+      ? "Show active mode, account, provider, sandbox, and workspace state"
+      : "Show active local Psionic mode, model, sandbox, and workspace state",
     submitImmediately: true
   },
   {
     name: "usage",
     kind: "local",
-    description: "Show token, prompt-cache, and USD credit usage",
+    description: cloudCapabilities.cloudEnabled
+      ? "Show token, prompt-cache, and USD credit usage"
+      : "Show token, prompt-cache, and local Psionic throughput usage",
     submitImmediately: true
   },
   {
@@ -354,6 +387,8 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   }
 ]
+
+export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = ALL_BUILTIN_COMMANDS
 
 const DEFAULT_KNOWN_COMMAND_NAMES: ReadonlySet<string> = (() => {
   const names = new Set<string>()

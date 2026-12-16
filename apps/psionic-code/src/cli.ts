@@ -17,6 +17,7 @@ import type {
 import type { ExecutionMode } from "./chat/provider.ts"
 import type { HeadlessOutputFormat } from "./modes/headless.ts"
 import type { RunnerExecutionMode } from "./remote/runner.ts"
+import { isStrictLoopbackUrl } from "./runtime/loopback.ts"
 import { StartupProfiler } from "./telemetry/startupProfiler.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
@@ -180,52 +181,102 @@ export function formatVersion(): string {
 }
 
 export function formatHelp(): string {
-  return [
+  const lines: Array<string> = [
     `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}`,
     "",
     "Usage:",
     `  ${PSIONIC_CODE_BIN} [options]                      Start interactive @opentui/core chat`,
-    `  ${PSIONIC_CODE_BIN} setup                          Run local PQ4A / Cloud first-run setup wizard`,
-    `  ${PSIONIC_CODE_BIN} models [list|install <pack>]   List or install local Psionic model packs (e.g. pq4a)`,
-    `  ${PSIONIC_CODE_BIN} provider [list|add|remove]     Manage custom providers (~/.openagents/psionic-code/providers.json)`,
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+      ? `  ${PSIONIC_CODE_BIN} setup                          Run local PQ4A / Cloud first-run setup wizard`
+      : `  ${PSIONIC_CODE_BIN} setup                          Run local Psionic PQ4A first-run setup wizard`,
+    `  ${PSIONIC_CODE_BIN} models [list|install <pack>]   List or install local Psionic model packs (e.g. pq4a)`
+  ]
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    lines.push(
+      `  ${PSIONIC_CODE_BIN} provider [list|add|remove]     Manage custom providers (~/.openagents/psionic-code/providers.json)`
+    )
+  }
+  lines.push(
     `  ${PSIONIC_CODE_BIN} resume [id|file.atif.json]     Resume a saved session or import an ATIF trajectory`,
     `  ${PSIONIC_CODE_BIN} export [id] [options]          Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)`,
-    `  ${PSIONIC_CODE_BIN} replay-policy --traces PATH    Replay ATIF-v1.8 traces under a PolicyManifest ($0 executor)`,
-    `  ${PSIONIC_CODE_BIN} login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)`,
-    `  ${PSIONIC_CODE_BIN} logout                         Log out of OpenAgents Cloud`,
-    `  ${PSIONIC_CODE_BIN} whoami                         Show logged-in OpenAgents account & credits`,
+    `  ${PSIONIC_CODE_BIN} replay-policy --traces PATH    Replay ATIF-v1.8 traces under a PolicyManifest ($0 executor)`
+  )
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    lines.push(
+      `  ${PSIONIC_CODE_BIN} login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)`,
+      `  ${PSIONIC_CODE_BIN} logout                         Log out of OpenAgents Cloud`,
+      `  ${PSIONIC_CODE_BIN} whoami                         Show logged-in OpenAgents account & credits`
+    )
+  }
+  lines.push(
     `  ${PSIONIC_CODE_BIN} acp [options]                  Run bidirectional ACP JSON-RPC 2.0 server over stdio`,
-    `  ${PSIONIC_CODE_BIN} mcp serve [options]            Run MCP stdio JSON-RPC 2.0 server exposing workspace tools`,
-    `  ${PSIONIC_CODE_BIN} update [--check] [--version V] Check for or install a verified Psionic Code binary update`,
+    `  ${PSIONIC_CODE_BIN} mcp serve [options]            Run MCP stdio JSON-RPC 2.0 server exposing workspace tools`
+  )
+  if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__) {
+    lines.push(
+      `  ${PSIONIC_CODE_BIN} update [--check] [--version V] Check for or install a verified Psionic Code binary update`
+    )
+  }
+  lines.push(
     `  ${PSIONIC_CODE_BIN} daemon start|status|stop       Manage background session daemon (127.0.0.1 HTTP + SSE)`,
     `  ${PSIONIC_CODE_BIN} ps                             List sessions running on the managed daemon`,
     `  ${PSIONIC_CODE_BIN} attach <id> [--since-seq N]    Attach to a managed daemon session stream`,
     `  ${PSIONIC_CODE_BIN} logs <id> [--since-seq N]      Inspect buffered event logs for a daemon session`,
-    `  ${PSIONIC_CODE_BIN} stop|respawn|rm <id>           Stop, respawn, or remove a managed daemon session`,
-    `  ${PSIONIC_CODE_BIN} self-hosted-runner --url URL   Run self-hosted remote work-unit runner (worktree|same-dir)`,
+    `  ${PSIONIC_CODE_BIN} stop|respawn|rm <id>           Stop, respawn, or remove a managed daemon session`
+  )
+  if (typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) {
+    lines.push(
+      `  ${PSIONIC_CODE_BIN} self-hosted-runner --url URL   Run self-hosted remote work-unit runner (worktree|same-dir)`
+    )
+  }
+  lines.push(
     `  ${PSIONIC_CODE_BIN} -p "your prompt" [options]     Run headless streaming chat turn (supports piped stdin)`,
     "",
-    "Mode & Model Options:",
-    "  --cloud                 Force Cloud mode (OpenAgents Gateway / BYOK providers only)",
-    "  --local                 Force Local mode (local Psionic Metal / loopback servers only)",
-    "  --mode auto|cloud|local Select execution mode (default: auto — discovers both)",
+    "Mode & Model Options:"
+  )
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    lines.push(
+      "  --cloud                 Force Cloud mode (OpenAgents Gateway / BYOK providers only)",
+      "  --local                 Force Local mode (local Psionic Metal / loopback servers only)",
+      "  --mode auto|cloud|local Select execution mode (default: auto — discovers both)"
+    )
+  } else {
+    lines.push(
+      "  --local                 Local Psionic inference mode (default in v0.2)"
+    )
+  }
+  lines.push(
     "  --server                Run/connect via managed background daemon thin-client split",
     "  --standalone            Force standalone single-process mode (bypass daemon)",
-    "  -m, --model MODEL       Select model ID or alias (e.g. neon, carbon, openagents/pq4a, local/pq4a)",
-    "  --subagent-model MODEL  Default model for subagents (e.g. neon, carbon, inherit)",
-    "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL",
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+      ? "  -m, --model MODEL       Select model ID or alias (e.g. neon, carbon, openagents/pq4a, local/pq4a)"
+      : "  -m, --model MODEL       Select local Psionic model ID or alias (e.g. local/pq4a, local/psionic-inkling-2-mini)",
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+      ? "  --subagent-model MODEL  Default model for subagents (e.g. neon, carbon, inherit)"
+      : "  --subagent-model MODEL  Default local model for subagents (e.g. local/pq4a, inherit)",
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+      ? "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL"
+      : "  --base-url URL          Explicit local Psionic loopback URL (e.g. http://127.0.0.1:8093/v1)",
     "  --harness PROFILE       PQ4A decoder harness profile: off, fast, balanced, peak, auto",
-    "  --effort LEVEL          Reasoning level (cloud & local): off, low, medium, high, xhigh, auto",
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+      ? "  --effort LEVEL          Reasoning level (cloud & local): off, low, medium, high, xhigh, auto"
+      : "  --effort LEVEL          Reasoning level (local Psionic): off, low, medium, high, xhigh, auto",
     "  --subagent-effort LEVEL Default subagent reasoning level: off, low, medium, high, xhigh, auto, inherit",
     "  --theme NAME            Color theme: dark (default), light, none, or auto",
     "  --fullscreen            Run TUI in alternate-screen fullscreen mode",
     "  --classic, --split-footer Run TUI in classic split-footer mode (native scrollback)",
     "  --goal OBJECTIVE        Start an autonomous multi-turn thread goal (Codex /goal parity)",
     "  --goal-budget TOKENS    Optional token budget for --goal / --rsi (e.g. 200k, 1m)",
-    "  --rsi OBJECTIVE         Start an autonomous OpenAgents RSI recursive self-improvement loop",
-    "  --rsi-bench CMD         Reproducible benchmark command for --rsi",
-    "  --rsi-cap USD           Monthly Cloud USD credit cap for --rsi (e.g. $25 or 40)",
-    "  --rsi-cloud             Onboard and run --rsi against OpenAgents Cloud RSI-as-a-Service",
+    "  --rsi OBJECTIVE         Start an autonomous local RSI recursive self-improvement loop",
+    "  --rsi-bench CMD         Reproducible benchmark command for --rsi"
+  )
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    lines.push(
+      "  --rsi-cap USD           Monthly Cloud USD credit cap for --rsi (e.g. $25 or 40)",
+      "  --rsi-cloud             Onboard and run --rsi against OpenAgents Cloud RSI-as-a-Service"
+    )
+  }
+  lines.push(
     "  --max-continuations N   Max automatic continuation turns for --goal / --rsi / --persistent (default: 16)",
     "  --persistent            Start session in persistent mode (Codex /persistent parity)",
     "  --coordinator           Start session in Coordinator Mode (4-phase multi-agent orchestration)",
@@ -239,21 +290,33 @@ export function formatHelp(): string {
     "  --output-format FMT     Headless output format: text (default), json (envelope), or stream-json (NDJSON)",
     "  --json                  Alias for --output-format=stream-json (or JSON metadata in export)",
     "  --json-schema SPEC      Inline JSON Schema or .json file path for validated structured final output",
-    "  --max-turns N           Maximum turn cap in headless mode",
-    "  --max-budget-usd USD    Maximum estimated USD spend cap in headless mode (e.g. 0.50 or $1.00)",
+    "  --max-turns N           Maximum turn cap in headless mode"
+  )
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    lines.push(
+      "  --max-budget-usd USD    Maximum estimated USD spend cap in headless mode (e.g. 0.50 or $1.00)"
+    )
+  }
+  lines.push(
     "  --cwd DIR               Working directory override for headless, acp, or mcp serve",
     "  --perm, --permission-mode MODE  Permission mode: auto, plan, ask, manual, acceptEdits, dontAsk, bypassPermissions",
     "  -o, --output PATH       Output file path for `psionic-code export`",
     "  -f, --format FMT        Export format: atif (default .atif.json), jsonl (.atif.jsonl), or md",
     "  --atif | --jsonl | --md Export format shorthand flags",
     "  --no-redact, --raw      Skip default secret redaction on `psionic-code export`",
-    "  --force                 Overwrite an existing file at an explicit `--output` path",
-    "",
-    "Login Options (`psionic-code login ...`):",
-    "  --email ADDR            Headless 6-digit WorkOS Magic Auth email login",
-    "  --provider NAME         OAuth provider: authkit (default), google, or apple",
-    "  --api-key KEY           Save an OpenAgents API key (oa_live_... / oa_at_...)",
-    "  --no-browser            Print the login URL without auto-opening a browser",
+    "  --force                 Overwrite an existing file at an explicit `--output` path"
+  )
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    lines.push(
+      "",
+      "Login Options (`psionic-code login ...`):",
+      "  --email ADDR            Headless 6-digit WorkOS Magic Auth email login",
+      "  --provider NAME         OAuth provider: authkit (default), google, or apple",
+      "  --api-key KEY           Save an OpenAgents API key (oa_live_... / oa_at_...)",
+      "  --no-browser            Print the login URL without auto-opening a browser"
+    )
+  }
+  lines.push(
     "",
     "General:",
     "  --bare                  Minimal fast-path startup (skips non-essential onboarding/discovery)",
@@ -262,7 +325,8 @@ export function formatHelp(): string {
     "",
     "Docs:",
     "  apps/psionic-code/docs/README.md"
-  ].join("\n")
+  )
+  return lines.join("\n")
 }
 
 export function parseCliArgs(
@@ -270,7 +334,8 @@ export function parseCliArgs(
   options: ParseCliArgsOptions = {}
 ): ParsedCliArgs {
   const args = argv[0] === "--" ? argv.slice(1) : argv
-  let executionMode: ExecutionMode = "auto"
+  let executionMode: ExecutionMode =
+    typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? "auto" : "local"
   let explicitMode = false
   let prompt: string | undefined
   let model: string | undefined
@@ -357,13 +422,23 @@ export function parseCliArgs(
   let modelsPackId: string | undefined
 
   if (args[0] === "provider" || args[0] === "providers") {
+    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+      return {
+        mode: "provider",
+        executionMode,
+        explicitMode: false,
+        providerArgs: args.slice(1),
+        noBrowser: false,
+        json: false
+      }
+    }
     return {
-      mode: "provider",
+      mode: "error",
       executionMode,
       explicitMode: false,
-      providerArgs: args.slice(1),
       noBrowser: false,
-      json: false
+      json: false,
+      error: `${args[0]} is not included in Psionic Code v0.2 (local Psionic build).`
     }
   }
 
@@ -386,8 +461,13 @@ export function parseCliArgs(
         error: `Unknown daemon subcommand '${daemonSub ?? ""}'. Usage: psionic-code daemon start|status|stop [--daemon-dir DIR] [--daemon-port PORT]`
       }
     }
-  } else if (args[0] === "ps" || args[0] === "self-hosted-runner") {
-    subcommand = args[0]
+  } else if (
+    args[0] === "ps" ||
+    (typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" &&
+      __PSIONIC_FEATURE_REMOTE__ &&
+      args[0] === "self-hosted-runner")
+  ) {
+    subcommand = args[0] as "ps" | "self-hosted-runner"
     startIndex = 1
   } else if (
     args[0] === "attach" ||
@@ -434,6 +514,33 @@ export function parseCliArgs(
     args[0] === "replay-policy" ||
     args[0] === "update"
   ) {
+    if (
+      (args[0] === "login" || args[0] === "logout" || args[0] === "whoami") &&
+      !(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)
+    ) {
+      return {
+        mode: "error",
+        executionMode,
+        explicitMode: false,
+        noBrowser: false,
+        json: false,
+        error: `${args[0]} is not included in Psionic Code v0.2 (local Psionic build).`
+      }
+    }
+    if (
+      args[0] === "update" &&
+      !(typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__)
+    ) {
+      return {
+        mode: "error",
+        executionMode,
+        explicitMode: false,
+        noBrowser: false,
+        json: false,
+        error:
+          "update is not included in Psionic Code v0.2 (local Psionic build). Upgrade via npm: npm i -g psionic-code"
+      }
+    }
     subcommand = args[0]
     startIndex = 1
     if (args[0] === "export") {
@@ -521,6 +628,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--cloud") {
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--cloud is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       executionMode = "cloud"
       explicitMode = true
       continue
@@ -613,6 +730,16 @@ export function parseCliArgs(
       arg.startsWith("--url=") ||
       arg.startsWith("--coordinator-url=")
     ) {
+      if (!(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `${arg} is not included in Psionic Code v0.2 (local Psionic build).`
+        }
+      }
       const hasEq = arg.includes("=")
       const val = hasEq ? arg.slice(arg.indexOf("=") + 1) : args[i + 1]
       if (!val || val.trim().length === 0) {
@@ -630,6 +757,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--token" || arg.startsWith("--token=")) {
+      if (!(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--token is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       const val = arg.startsWith("--token=") ? arg.slice("--token=".length) : args[i + 1]
       if (!val || val.trim().length === 0) {
         return {
@@ -646,6 +783,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--runner-mode" || arg.startsWith("--runner-mode=")) {
+      if (!(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--runner-mode is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       const val = (
         arg.startsWith("--runner-mode=") ? arg.slice("--runner-mode=".length) : args[i + 1]
       )?.toLowerCase()
@@ -664,6 +811,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--poll-ms" || arg.startsWith("--poll-ms=")) {
+      if (!(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--poll-ms is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       const rawVal = arg.startsWith("--poll-ms=") ? arg.slice("--poll-ms=".length) : args[i + 1]
       const parsedMs = rawVal ? Number.parseInt(rawVal, 10) : Number.NaN
       if (!Number.isInteger(parsedMs) || parsedMs < 25) {
@@ -681,15 +838,46 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--once") {
+      if (!(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--once is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       runnerOnce = true
       continue
     }
     if (arg === "--mode") {
       const next = args[i + 1]?.toLowerCase()
-      if (subcommand === "self-hosted-runner" && (next === "worktree" || next === "same-dir")) {
+      if (
+        typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" &&
+        __PSIONIC_FEATURE_REMOTE__ &&
+        subcommand === "self-hosted-runner" &&
+        (next === "worktree" || next === "same-dir")
+      ) {
         runnerMode = next
         i += 1
         continue
+      }
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        if (next === "local") {
+          executionMode = "local"
+          explicitMode = true
+          i += 1
+          continue
+        }
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `--mode ${next ?? ""} is not included in Psionic Code v0.2 (local Psionic build). Only local mode is supported.`
+        }
       }
       if (next !== "auto" && next !== "cloud" && next !== "local") {
         return {
@@ -699,6 +887,8 @@ export function parseCliArgs(
           noBrowser,
           json,
           error:
+            typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" &&
+            __PSIONIC_FEATURE_REMOTE__ &&
             subcommand === "self-hosted-runner"
               ? "Invalid --mode value for self-hosted-runner. Expected: worktree or same-dir."
               : "Invalid --mode value. Expected: auto, cloud, or local."
@@ -845,6 +1035,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--max-budget-usd" || arg.startsWith("--max-budget-usd=")) {
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--max-budget-usd is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       const rawVal = arg.startsWith("--max-budget-usd=")
         ? arg.slice("--max-budget-usd=".length)
         : args[i + 1]
@@ -987,6 +1187,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--rsi-cap") {
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--rsi-cap is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       const next = args[i + 1]
       const micros = parseUsdCapMicrosFast(next)
       if (micros === undefined) {
@@ -1004,6 +1214,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--rsi-cloud") {
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--rsi-cloud is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       rsiCloud = true
       continue
     }
@@ -1122,10 +1342,30 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--no-browser") {
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--no-browser is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       noBrowser = true
       continue
     }
     if (arg === "--email") {
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--email is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       const next = args[i + 1]
       if (!next) {
         return {
@@ -1142,6 +1382,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--provider") {
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--provider is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       const next = args[i + 1]
       if (!next) {
         return {
@@ -1158,6 +1408,16 @@ export function parseCliArgs(
       continue
     }
     if (arg === "--api-key") {
+      if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "--api-key is not included in Psionic Code v0.2 (local Psionic build)."
+        }
+      }
       const next = args[i + 1]
       if (!next) {
         return {
@@ -1224,6 +1484,19 @@ export function parseCliArgs(
           noBrowser,
           json,
           error: "Missing value for --base-url"
+        }
+      }
+      if (
+        !(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) &&
+        !isStrictLoopbackUrl(next)
+      ) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Blocked non-loopback --base-url '${next}'. Psionic Code v0.2 only allows local Psionic loopback URLs (http://127.0.0.1, http://localhost, http://[::1]).`
         }
       }
       baseUrl = next
@@ -1551,39 +1824,62 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     return 2
   }
   if (parsed.mode === "update") {
-    const { runUpdateCli } = await profiler.measureAsync(
-      "import-update-cli",
-      () => import("./modes/updateCli.ts")
+    if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__) {
+      const { runUpdateCli } = await profiler.measureAsync(
+        "import-update-cli",
+        () => import("./modes/updateCli.ts")
+      )
+      const code = await runUpdateCli({
+        checkOnly: parsed.updateCheckOnly,
+        targetVersion: parsed.updateVersion,
+        releaseUrl: parsed.updateReleaseUrl,
+        json: parsed.json
+      })
+      profiler.writeReport()
+      return code
+    }
+    process.stderr.write(
+      "update is not included in Psionic Code v0.2 (local Psionic build). Upgrade via npm: npm i -g psionic-code\n"
     )
-    const code = await runUpdateCli({
-      checkOnly: parsed.updateCheckOnly,
-      targetVersion: parsed.updateVersion,
-      releaseUrl: parsed.updateReleaseUrl,
-      json: parsed.json
-    })
     profiler.writeReport()
-    return code
+    return 2
   }
   await profiler.measureAsync("network-init", async () => {
     const { ensureLoopbackNoProxy } = await import("./runtime/network.ts")
     ensureLoopbackNoProxy()
+    if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+      const { installLocalInferenceFetchGuard } = await import("./runtime/localInferenceGuard.ts")
+      installLocalInferenceFetchGuard()
+    }
   })
   if (parsed.mode === "login") {
-    const { runLoginCli } = await import("./modes/authCli.ts")
-    return runLoginCli({
-      email: parsed.email,
-      provider: parsed.oauthProvider,
-      apiKey: parsed.apiKey,
-      noBrowser: parsed.noBrowser
-    })
+    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+      const { runLoginCli } = await import("./modes/authCli.ts")
+      return runLoginCli({
+        email: parsed.email,
+        provider: parsed.oauthProvider,
+        apiKey: parsed.apiKey,
+        noBrowser: parsed.noBrowser
+      })
+    }
+    process.stderr.write("login is not included in Psionic Code v0.2 (local Psionic build).\n")
+    return 2
   }
   if (parsed.mode === "logout") {
-    const { runLogoutCli } = await import("./modes/authCli.ts")
-    return runLogoutCli()
+    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+      const { runLogoutCli } = await import("./modes/authCli.ts")
+      return runLogoutCli()
+    }
+    process.stderr.write("logout is not included in Psionic Code v0.2 (local Psionic build).\n")
+    return 2
   }
   if (parsed.mode === "whoami") {
-    const { runWhoamiCli } = await import("./modes/authCli.ts")
-    return runWhoamiCli()
+    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+      const { runWhoamiCli } = await import("./modes/authCli.ts")
+      return runWhoamiCli()
+    }
+    process.stderr.write("whoami is not included in Psionic Code v0.2 (local Psionic build).\n")
+    return 2
   }
   if (parsed.mode === "export") {
     const { runExportCli } = await import("./modes/exportCli.ts")
@@ -1657,11 +1953,15 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     })
   }
   if (parsed.mode === "provider") {
-    const { executeCustomProviderCommand } = await import("./chat/customProviders.ts")
-    const result = executeCustomProviderCommand(parsed.providerArgs ?? [])
-    const stream = result.ok ? process.stdout : process.stderr
-    stream.write(`${result.output}\n`)
-    return result.ok ? 0 : 2
+    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+      const { executeCustomProviderCommand } = await import("./chat/customProviders.ts")
+      const result = executeCustomProviderCommand(parsed.providerArgs ?? [])
+      const stream = result.ok ? process.stdout : process.stderr
+      stream.write(`${result.output}\n`)
+      return result.ok ? 0 : 2
+    }
+    process.stderr.write("provider is not included in Psionic Code v0.2 (local Psionic build).\n")
+    return 2
   }
   if (parsed.mode === "acp") {
     const { runAcpServer } = await import("./modes/acp.ts")
@@ -1712,17 +2012,19 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       json: parsed.json
     })
   }
-  if (parsed.mode === "self-hosted-runner") {
-    const { runSelfHostedRunnerCli } = await import("./remote/runner.ts")
-    return runSelfHostedRunnerCli({
-      coordinatorUrl: parsed.runnerCoordinatorUrl,
-      authToken: parsed.runnerAuthToken,
-      mode: parsed.runnerMode,
-      cwd: parsed.cwd,
-      pollIntervalMs: parsed.runnerPollIntervalMs,
-      once: parsed.runnerOnce,
-      json: parsed.json
-    })
+  if (typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) {
+    if (parsed.mode === "self-hosted-runner") {
+      const { runSelfHostedRunnerCli } = await import("./remote/runner.ts")
+      return runSelfHostedRunnerCli({
+        coordinatorUrl: parsed.runnerCoordinatorUrl,
+        authToken: parsed.runnerAuthToken,
+        mode: parsed.runnerMode,
+        cwd: parsed.cwd,
+        pollIntervalMs: parsed.runnerPollIntervalMs,
+        once: parsed.runnerOnce,
+        json: parsed.json
+      })
+    }
   }
   if (parsed.mode === "tui" && parsed.serverMode === true && parsed.standalone !== true) {
     const { runDaemonCliCommand } = await import("./daemon/client.ts")

@@ -3,6 +3,7 @@
  */
 import http from "node:http"
 import type { ToolApprovalDecision } from "../chat/permissions.ts"
+import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
   PsionicDaemonServer,
   readDaemonStateFile,
@@ -46,7 +47,10 @@ export class PsionicDaemonClient {
   private readonly token: string
 
   constructor(options: PsionicDaemonClientOptions) {
-    this.url = options.url.replace(/\/+$/, "")
+    this.url = assertLocalPsionicEndpointUrl(options.url.replace(/\/+$/, ""), {
+      context: "PsionicDaemonClient",
+      enforceLocalOnly: true
+    })
     this.baseUrl = new URL(this.url)
     this.token = options.token
   }

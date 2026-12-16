@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { cloudCapabilities } from "#capabilities/cloud"
 import type { DiscoveredLocalMcpServer } from "@openagentsinc/agent/mcp/localMcpDiscovery.ts"
 import { parsePermissionRulesFromSettingsJson, type PermissionRule } from "../chat/permissions.ts"
 import { parseHookDefinitionsFromSettingsJson, type HookDefinition } from "../hooks/schema.ts"
@@ -506,9 +507,11 @@ export async function loadEnterpriseManagedPolicy(
   const warnings: Array<string> = []
 
   // -------------------------------------------------------------------------
-  // Tier 1: Remote Managed Policy API
+  // Tier 1: Remote Managed Policy API (gated behind #capabilities/cloud in v0.2)
   // -------------------------------------------------------------------------
-  const remoteUrl = options.remotePolicyUrl?.trim() || env["PSIONIC_MANAGED_POLICY_URL"]?.trim()
+  const remoteUrl = cloudCapabilities.cloudEnabled
+    ? options.remotePolicyUrl?.trim() || env["PSIONIC_MANAGED_POLICY_URL"]?.trim()
+    : undefined
   if (remoteUrl && remoteUrl.length > 0) {
     const cachePath = resolveManagedPolicyCachePath(homeDir, options.cachePath)
     const cached = readDiskCache(cachePath)

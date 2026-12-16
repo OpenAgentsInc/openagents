@@ -2,6 +2,7 @@ import http from "node:http"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { afterEach, describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import {
   compactConversationWithDecision,
   compactForOverflowRecovery,
@@ -116,7 +117,9 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(cloudFetchCalls).toBe(0)
   })
 
-  it("reroutes secrets_or_pii to local Psionic endpoint when available and routes by effective cost in auto mode", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "reroutes secrets_or_pii to local Psionic endpoint when available and routes by effective cost in auto mode",
+    async () => {
     const decisionUrl = await startMockDecision((body) => {
       const req = String(body.state.user_request ?? "")
       const isSecret = req.includes("customer passport")
@@ -455,7 +458,9 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(events413.some((e) => e._tag === "Done" && e.text === "Compacted & answered.")).toBe(true)
   })
 
-  it("never silently hijacks an explicitly chosen cloud model (e.g. Gemini 4 Neon) to local Pylon :18197 in auto mode", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "never silently hijacks an explicitly chosen cloud model (e.g. Gemini 4 Neon) to local Pylon :18197 in auto mode",
+    async () => {
     const pylonOpt: AvailableModelOption = {
       id: "Qwen3.5-0.8B-Q8_0.gguf",
       label: "Qwen3.5-0.8B-Q8_0.gguf",
@@ -627,7 +632,9 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(trimDirect.content).not.toContain("AGENTS.md rule line. AGENTS.md rule line.")
   })
 
-  it("recovers mid-turn from Psionic DeepSeek HTTP 400 'Prompt exceeds max_seq' without losing tool pairs or crashing", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "recovers mid-turn from Psionic DeepSeek HTTP 400 'Prompt exceeds max_seq' without losing tool pairs or crashing",
+    async () => {
     const deepseekEp: ChatEndpoint = {
       provider: "openagents",
       protocol: "openai",

@@ -14,7 +14,9 @@
  */
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
   OPENAGENTS_CARBON_MODEL_ID,
   buildOpenAgentsCloudEndpoint,
@@ -232,11 +234,19 @@ export function selectSubagentSummaryEndpoint(options: {
   const isSingleSlotLocal = isLocalPsionicQwen4Endpoint(subagentEndpoint)
 
   if (!isSingleSlotLocal) {
-    if (subagentEndpoint.provider === "openagents" && cloudAuth && mode !== "local") {
+    if (
+      cloudCapabilities.cloudEnabled &&
+      subagentEndpoint.provider === "openagents" &&
+      cloudAuth &&
+      mode !== "local"
+    ) {
       return {
         endpoint: buildOpenAgentsCloudEndpoint(cloudAuth, OPENAGENTS_CARBON_MODEL_ID, env),
         singleSlotLocal: false
       }
+    }
+    if (!cloudCapabilities.cloudEnabled) {
+      assertLocalPsionicEndpointUrl(subagentEndpoint.baseUrl, { context: "subagentSummary" })
     }
     return { endpoint: subagentEndpoint, singleSlotLocal: false }
   }
@@ -247,14 +257,18 @@ export function selectSubagentSummaryEndpoint(options: {
     (opt) => opt.status === "live" && normalizeUrlKey(opt.baseUrl) !== busyBase
   )
   if (alternateLocal) {
+    const altEndpoint = optionToEndpoint(alternateLocal)
+    if (!cloudCapabilities.cloudEnabled) {
+      assertLocalPsionicEndpointUrl(altEndpoint.baseUrl, { context: "subagentSummary" })
+    }
     return {
-      endpoint: optionToEndpoint(alternateLocal),
+      endpoint: altEndpoint,
       singleSlotLocal: false
     }
   }
 
   // 2. If signed into OpenAgents Cloud and not forced `--local`, use fast Carbon in parallel
-  if (cloudAuth && mode !== "local") {
+  if (cloudCapabilities.cloudEnabled && cloudAuth && mode !== "local") {
     return {
       endpoint: buildOpenAgentsCloudEndpoint(cloudAuth, OPENAGENTS_CARBON_MODEL_ID, env),
       singleSlotLocal: false
@@ -262,6 +276,9 @@ export function selectSubagentSummaryEndpoint(options: {
   }
 
   // 3. Pure local fallback: tiny non-thinking call on the subagent's local server
+  if (!cloudCapabilities.cloudEnabled) {
+    assertLocalPsionicEndpointUrl(subagentEndpoint.baseUrl, { context: "subagentSummary" })
+  }
   return {
     endpoint: subagentEndpoint,
     singleSlotLocal: true

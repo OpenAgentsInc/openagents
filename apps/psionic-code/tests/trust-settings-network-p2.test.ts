@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import { afterEach, describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import {
   readStoredPreferencesResult,
   saveStoredPreferencesAsync,
@@ -442,13 +443,22 @@ describe("Issue #14761 — Pillar 2: 4-Layer Settings Cascade, Security Invarian
     ])
     const prefRead = readStoredPreferencesResult(homeDir)
     expect(prefRead.warning).toBeUndefined()
-    expect(prefRead.preferences).toMatchObject({
-      mode: "cloud",
-      model: "openagents/neon",
-      theme: "light",
-      reasoningEffort: "high",
-      decoderHarness: "peak"
-    })
+    if (isCloudFeatureEnabled()) {
+      expect(prefRead.preferences).toMatchObject({
+        mode: "cloud",
+        model: "openagents/neon",
+        theme: "light",
+        reasoningEffort: "high",
+        decoderHarness: "peak"
+      })
+    } else {
+      expect(prefRead.preferences).toMatchObject({
+        mode: "local",
+        theme: "light",
+        reasoningEffort: "high",
+        decoderHarness: "peak"
+      })
+    }
 
     // 3. Malformed JSON surfaces warning + preserves .bak backup instead of silently wiping
     const corruptHome = makeTempDir("psionic-corrupt-home-")

@@ -587,7 +587,7 @@ export function createWebFetchTool(
               method: "GET",
               redirect: "manual",
               headers: {
-                "user-agent": "PsionicCode/0.1 (+https://openagents.com)",
+                "user-agent": "PsionicCode/0.2",
                 accept: "text/markdown, text/html, text/plain, application/json;q=0.9"
               },
               signal: AbortSignal.timeout(15_000)

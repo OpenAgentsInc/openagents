@@ -70,7 +70,7 @@ import {
   type ContainerExecFn,
   type ContainerVerificationEvidence,
   type VerifyJudgeDedupState
-} from "../src/index.ts"
+} from "../src/index.cloud.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 
@@ -242,15 +242,14 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
 
     const session = new ChatSession(
       {
-        provider: "openagents",
+        provider: "psionic-pq4a",
         protocol: "openai",
-        baseUrl: "https://openagents.com/api/v1",
-        model: "google/gemini-4-neon",
-        apiKey: "tok"
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
       },
       undefined,
       [],
-      "cloud",
+      "local",
       undefined,
       createDefaultWorkspaceTools(),
       "/tmp",

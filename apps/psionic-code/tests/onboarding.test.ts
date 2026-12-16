@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import type { PsionicHardwareSelectionReport } from "@openagentsinc/agent/sidecars/catalog.ts"
 import {
   buildLocalPsionicLaunchPlans,
@@ -107,7 +108,11 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
         }
       })
 
-      expect(outcome).toEqual({ action: "local-ready", mode: "auto", model: "local/pq4a" })
+      expect(outcome).toEqual({
+        action: "local-ready",
+        mode: isCloudFeatureEnabled() ? "auto" : "local",
+        model: "local/pq4a"
+      })
       expect(downloadedPackIds).toEqual(["pq4a", "nemotron-decision-8b"])
       expect(downloadedCompanionIds).toContain("qwen4-pq4a-v24-lora")
       expect(downloadedCompanionIds).toContain("qwen4-dflash2-b8")
@@ -173,7 +178,9 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
     }
   })
 
-  it("lets users skip local download with `s` and go straight into Cloud mode", async () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "lets users skip local download with `s` and go straight into Cloud mode",
+    async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-onboard-cloud-"))
     try {
       const answers = ["s", "1"]

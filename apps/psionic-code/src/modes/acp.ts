@@ -22,6 +22,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime"
 import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import { cloudCapabilities } from "#capabilities/cloud"
 import {
   ACP_V1_VERSION,
   ACP_V2_VERSION,
@@ -636,9 +637,12 @@ export const createPsionicAcpServer = (
             })
           : yield* Effect.tryPromise({
               try: async () => {
+                const effectiveMode: ExecutionMode | undefined = cloudCapabilities.cloudEnabled
+                  ? options.mode
+                  : "local"
                 const selection = await Effect.runPromise(
                   resolveChatSelection({
-                    mode: options.mode,
+                    mode: effectiveMode,
                     baseUrl: options.baseUrl,
                     model: requestedModel,
                     apiKey: options.apiKey,
@@ -667,8 +671,8 @@ export const createPsionicAcpServer = (
                   selection.endpoint,
                   explicitSystemPrompt,
                   selection.catalog,
-                  selection.mode,
-                  selection.cloudAuth,
+                  cloudCapabilities.cloudEnabled ? selection.mode : "local",
+                  cloudCapabilities.cloudEnabled ? selection.cloudAuth : undefined,
                   undefined,
                   cwd,
                   undefined,

@@ -10,6 +10,8 @@ import os from "node:os"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   atomicWriteFileWithBackup,
   withFileLock,
@@ -108,6 +110,71 @@ function preserveCorruptPreferencesBackup(filePath: string): string | undefined 
   }
 }
 
+const STALE_CLOUD_SUBAGENT_MODEL_TOKENS = new Set([
+  "neon",
+  "carbon",
+  "gemini-4-neon",
+  "gemini-neon",
+  "gemini-4-carbon",
+  "gemini-carbon",
+  "google/gemini-4-neon",
+  "google/gemini-4-carbon",
+  "openagents/neon",
+  "openagents/carbon",
+  "openagents/pq4a"
+])
+
+function isStaleCloudModelId(model: string | undefined): boolean {
+  if (!model) return false
+  const lower = model.trim().toLowerCase()
+  if (lower.length === 0) return false
+  if (STALE_CLOUD_SUBAGENT_MODEL_TOKENS.has(lower)) return true
+  if (
+    lower.startsWith("openagents/") ||
+    lower.startsWith("anthropic/") ||
+    lower.startsWith("openai/") ||
+    lower.startsWith("openrouter/") ||
+    lower.startsWith("fireworks/") ||
+    lower.startsWith("opencode/") ||
+    lower.startsWith("google/")
+  ) {
+    return true
+  }
+  return false
+}
+
+function isLocalPsionicProviderToken(provider: string | undefined): boolean {
+  if (!provider) return false
+  const lower = provider.trim().toLowerCase()
+  return lower === "local" || lower === "psionic" || lower.startsWith("psionic-")
+}
+
+/**
+ * Coerce stale v0.1.x cloud preferences (`mode: "cloud"|"auto"`, cloud `subagentModel`,
+ * non-Psionic `provider`, or remote `baseUrl`) safely to local-Psionic defaults.
+ */
+export function sanitizePreferencesForLocalProfile(
+  prefs: PsionicPreferences
+): PsionicPreferences {
+  const next: MutablePreferencesDraft = { ...prefs }
+  if (next.mode === "cloud" || next.mode === "auto") {
+    next.mode = "local"
+  }
+  if (next.baseUrl !== undefined && !isStrictLoopbackUrl(next.baseUrl)) {
+    delete next.baseUrl
+  }
+  if (next.provider !== undefined && !isLocalPsionicProviderToken(next.provider)) {
+    delete next.provider
+  }
+  if (isStaleCloudModelId(next.model)) {
+    delete next.model
+  }
+  if (isStaleCloudModelId(next.subagentModel)) {
+    next.subagentModel = "inherit"
+  }
+  return Schema.decodeSync(PsionicPreferences)(next)
+}
+
 export function readStoredPreferencesResult(
   homeDir: string = os.homedir()
 ): ReadPreferencesResult {
@@ -132,7 +199,10 @@ export function readStoredPreferencesResult(
 
   const decoded = Schema.decodeOption(PsionicPreferencesJson)(raw)
   if (Option.isSome(decoded)) {
-    return { preferences: decoded.value }
+    const prefs = cloudCapabilities.cloudEnabled
+      ? decoded.value
+      : sanitizePreferencesForLocalProfile(decoded.value)
+    return { preferences: prefs }
   }
 
   const backupPath = preserveCorruptPreferencesBackup(filePath)
