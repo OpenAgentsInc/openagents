@@ -2392,10 +2392,27 @@ export class ChatSession {
       return "low"
     }
 
+    let briefingApplied = false
+    const injectBriefingIntoSystemPrompt = (briefingBlock: string): void => {
+      if (briefingApplied || briefingBlock.length === 0 || !turnMessages[0]) return
+      const currentSystem = turnMessages[0].content
+      const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+        ? "\n\n"
+        : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
+      turnMessages[0] = {
+        role: "system",
+        content: `${currentSystem}${separator}${briefingBlock}`
+      }
+      briefingApplied = true
+    }
+
     const runRound = (
       round: number,
       synthesisMode: "normal" | "notice" | "hard-none"
     ): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+      if (round > 0 && !briefingApplied && this.lastTurnBriefing?.briefingBlock) {
+        injectBriefingIntoSystemPrompt(this.lastTurnBriefing.briefingBlock)
+      }
       let roundDone:
         | {
             readonly text: string
@@ -3563,6 +3580,17 @@ export class ChatSession {
             const preEvents: Array<ChatTurnEvent> = []
             let touchedPaths: ReadonlyArray<string> = [...expanded.attachedPaths]
 
+            // Keep Turn-1 interactive latency crisp: cap inline pre-turn Decision-8B
+            // reads to 450ms so local 8.49B BF16 Metal servers never stall token #1
+            // for 4-8s (and never leave orphaned background requests contending with
+            // PQ4A on the Metal GPU). Deterministic fail-closed secret detection still
+            // runs in 0ms; fast servers (<450ms) enrich Turn 1 inline.
+            const TURN_ONE_INLINE_BUDGET_MS = 450
+            const turnOneDecisionSettings = {
+              ...sessionSelf.decisionSettings,
+              timeoutMs: Math.min(sessionSelf.decisionSettings.timeoutMs, TURN_ONE_INLINE_BUDGET_MS)
+            }
+
             // Security-aware per-task profiler & effective-cost router (SO-05)
             // Always runs fail-closed secret/PII detection even when Decision-8B is offline!
             const route = yield* routeTaskExecution(
@@ -3575,7 +3603,7 @@ export class ChatSession {
                 currentEndpoint: sessionSelf.endpoint,
                 catalog: sessionSelf.catalog
               },
-              sessionSelf.decisionSettings,
+              turnOneDecisionSettings,
               sessionSelf.decisionStore
             )
             sessionSelf.lastTaskRoute = route
@@ -3610,21 +3638,12 @@ export class ChatSession {
                   userPrompt,
                   skills: sessionSelf.skills
                 },
-                sessionSelf.decisionSettings,
+                turnOneDecisionSettings,
                 sessionSelf.decisionStore
               )
               sessionSelf.lastTurnBriefing = briefing
               touchedPaths = [...touchedPaths, ...briefing.selectedFiles]
-              if (briefing.briefingBlock.length > 0 && turnMessages[0]) {
-                const currentSystem = turnMessages[0].content
-                const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-                  ? "\n\n"
-                  : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
-                turnMessages[0] = {
-                  role: "system",
-                  content: `${currentSystem}${separator}${briefing.briefingBlock}`
-                }
-              }
+              injectBriefingIntoSystemPrompt(briefing.briefingBlock)
               if (!briefing.fallback && briefing.notice.length > 0) {
                 preEvents.push(
                   ChatTurnEvent.cases.SystemOneNotice.make({
@@ -3644,7 +3663,7 @@ export class ChatSession {
                   userPrompt,
                   candidates: dynamicToolCandidates
                 },
-                sessionSelf.decisionSettings,
+                turnOneDecisionSettings,
                 sessionSelf.decisionStore
               )
               if (toolSel.selectedTools.length > 0) {
@@ -3663,7 +3682,7 @@ export class ChatSession {
               const gotchaSel = yield* selectRelevantGotchasDecision(
                 endpoint,
                 { userPrompt, gotchas: discoveredGotchas },
-                sessionSelf.decisionSettings
+                turnOneDecisionSettings
               )
               if (gotchaSel.selected.length > 0) {
                 const mergedByPath = new Map(sessionSelf.pinnedGotchas.map((g) => [g.filePath, g]))

@@ -464,7 +464,10 @@ function formatBriefingNotice(input: {
   if (input.selectedProbes.length > 0 && parts.length === 0) {
     parts.push(`${input.selectedProbes.length} probe${input.selectedProbes.length === 1 ? "" : "s"}`)
   }
-  const summary = parts.length > 0 ? parts.join(", ") : "no extra files needed"
+  if (parts.length === 0) {
+    return ""
+  }
+  const summary = parts.join(", ")
   const engineTag = input.fallback ? "heuristic fallback" : `${Math.round(input.latencyMs)}ms`
   return `Decision-8B briefed ${summary} (${engineTag})`
 }
@@ -668,7 +671,7 @@ export const buildTurnBriefing = (
         },
         questions
       },
-      { timeoutMs: Math.max(settings.timeoutMs, 8_000), layout: "state_sees_no_questions" }
+      { timeoutMs: settings.timeoutMs, layout: "state_sees_no_questions" }
     ).pipe(Effect.option)
 
     if (Option.isNone(response)) {

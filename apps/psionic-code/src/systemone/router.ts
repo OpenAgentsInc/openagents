@@ -346,14 +346,24 @@ export const routeTaskExecution = (
   store?: DecisionAuditStore
 ): Effect.Effect<TaskRouteDecision> =>
   Effect.gen(function* () {
-    const profile = yield* profileTaskDecision(
-      decisionEndpoint,
-      {
-        userPrompt: input.userPrompt,
-        attachedContext: input.attachedContext
-      },
-      settings
-    )
+    // When the session is pinned to `mode: "local"` on an already-local endpoint,
+    // cloud egress is impossible and no tier switch can happen; skip the multi-second
+    // Nemotron profile HTTP call so Turn 1 starts immediately with 0ms overhead.
+    const alreadyPinnedLocal =
+      input.mode === "local" && isLocalEndpoint(input.currentEndpoint)
+    const profile = alreadyPinnedLocal
+      ? heuristicTaskProfile(
+          input.userPrompt,
+          detectSecretsOrPii(`${input.userPrompt}\n${input.attachedContext ?? ""}`)
+        )
+      : yield* profileTaskDecision(
+          decisionEndpoint,
+          {
+            userPrompt: input.userPrompt,
+            attachedContext: input.attachedContext
+          },
+          settings
+        )
 
     const lambdaTime = input.lambdaTimeUsdPerSec ?? 0.0015
     const localOnlyWall = profile.sensitivity === "secrets_or_pii" || profile.secretsProb >= 0.55

@@ -403,6 +403,7 @@ describe("Psionic Code /rsi mode — local hillclimbing & OpenAgents Cloud RSI",
       rsiBench: "pnpm bench",
       rsiCapUsdMicros: 30_000_000,
       json: true,
+      decisionSettings: { enabled: false },
       fetchImpl: mockFetch,
       writeStdout: (chunk) => lines.push(chunk),
       writeStderr: () => {}

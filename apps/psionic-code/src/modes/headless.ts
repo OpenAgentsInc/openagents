@@ -16,6 +16,7 @@ import {
   type DecoderHarnessProfile
 } from "../chat/preferences.ts"
 import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat/provider.ts"
+import type { DecisionGateSettings } from "../chat/decisionGate.ts"
 import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
@@ -39,6 +40,7 @@ export interface HeadlessRunOptions {
   readonly rsiCloud?: boolean | undefined
   readonly persistRsi?: boolean | undefined
   readonly policyPath?: string | undefined
+  readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
   readonly cwd?: string | undefined
@@ -124,6 +126,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       homeDir: options.homeDir,
       persistGoal: options.rsi !== undefined && options.persistRsi !== false,
       policyManifest: loadedPolicyManifest,
+      decisionSettings: options.decisionSettings,
       headless: true
     }
   )

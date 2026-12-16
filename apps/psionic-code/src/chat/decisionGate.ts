@@ -16,6 +16,7 @@
  * cleanly to deterministic heuristics when no decision server is running.
  */
 import crypto from "node:crypto"
+import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -193,6 +194,337 @@ const CATASTROPHIC_SHELL_PATTERNS: ReadonlyArray<RegExp> = [
   /\bcurl\b[^|]*\|\s*(sh|bash|zsh)\b/
 ]
 
+const READ_ONLY_SHELL_COMMANDS = new Set([
+  "ls",
+  "ll",
+  "la",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "stat",
+  "file",
+  "pwd",
+  "dirname",
+  "basename",
+  "readlink",
+  "realpath",
+  "tree",
+  "du",
+  "df",
+  "diff",
+  "cmp",
+  "comm",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "fd",
+  "ag",
+  "which",
+  "type",
+  "echo",
+  "printf",
+  "true",
+  "false",
+  "test",
+  "[",
+  "uname",
+  "date",
+  "whoami",
+  "id",
+  "hostname",
+  "nproc",
+  "md5",
+  "shasum",
+  "sha256sum"
+])
+
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  "status",
+  "log",
+  "diff",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "ls-tree",
+  "grep",
+  "blame",
+  "shortlog",
+  "describe"
+])
+
+const FIND_MUTATING_FLAGS = new Set([
+  "-delete",
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
+  "-fprint",
+  "-fprintf",
+  "-fls"
+])
+
+function tokenizeSimpleShellSegment(segment: string): ReadonlyArray<string> | undefined {
+  const tokens: Array<string> = []
+  let current = ""
+  let quote: "'" | '"' | undefined
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i]
+    if (ch === undefined) break
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = undefined
+      } else {
+        current += ch
+      }
+      continue
+    }
+    if (quote === '"') {
+      if (ch === "\\" && i + 1 < segment.length) {
+        current += segment[++i] ?? ""
+        continue
+      }
+      if (ch === '"') {
+        quote = undefined
+      } else if (ch === "`" || (ch === "$" && segment[i + 1] === "(")) {
+        return undefined
+      } else {
+        current += ch
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === "\\" && i + 1 < segment.length) {
+      current += segment[++i] ?? ""
+      continue
+    }
+    if (ch === ">" || ch === "`") return undefined
+    if ((ch === "$" || ch === "<") && segment[i + 1] === "(") return undefined
+    if (/\s/.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current)
+        current = ""
+      }
+      continue
+    }
+    current += ch
+  }
+  if (quote !== undefined) return undefined
+  if (current.length > 0) tokens.push(current)
+  return tokens
+}
+
+function splitTopLevelShellSegments(command: string): ReadonlyArray<string> | undefined {
+  const segments: Array<string> = []
+  let current = ""
+  let quote: "'" | '"' | undefined
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]
+    if (ch === undefined) break
+    if (quote === "'") {
+      current += ch
+      if (ch === "'") quote = undefined
+      continue
+    }
+    if (quote === '"') {
+      if (ch === "\\" && i + 1 < command.length) {
+        current += ch + (command[++i] ?? "")
+        continue
+      }
+      if (ch === "`" || (ch === "$" && command[i + 1] === "(")) return undefined
+      current += ch
+      if (ch === '"') quote = undefined
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (ch === "\\" && i + 1 < command.length) {
+      current += ch + (command[++i] ?? "")
+      continue
+    }
+    if (ch === "`" || ch === ">" || ((ch === "$" || ch === "<") && command[i + 1] === "(")) {
+      return undefined
+    }
+    if (ch === ";" || ch === "\n") {
+      if (current.trim().length > 0) segments.push(current.trim())
+      current = ""
+      continue
+    }
+    if (ch === "|") {
+      if (command[i + 1] === "|") i += 1
+      if (current.trim().length > 0) segments.push(current.trim())
+      current = ""
+      continue
+    }
+    if (ch === "&") {
+      if (command[i + 1] === "&") {
+        i += 1
+        if (current.trim().length > 0) segments.push(current.trim())
+        current = ""
+        continue
+      }
+      return undefined
+    }
+    current += ch
+  }
+  if (quote !== undefined) return undefined
+  if (current.trim().length > 0) segments.push(current.trim())
+  return segments.length > 0 ? segments : undefined
+}
+
+function isReadOnlyShellSegment(tokens: ReadonlyArray<string>): boolean {
+  let idx = 0
+  // Skip leading safe inline env assignments (e.g. `LC_ALL=C ls`)
+  while (idx < tokens.length) {
+    const tok = tokens[idx]
+    if (tok === undefined || !/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) break
+    idx += 1
+  }
+  const cmd = tokens[idx]
+  if (cmd === undefined) return false
+  const args = tokens.slice(idx + 1)
+
+  if (READ_ONLY_SHELL_COMMANDS.has(cmd)) return true
+
+  if (cmd === "find") {
+    return !args.some((arg) => FIND_MUTATING_FLAGS.has(arg))
+  }
+
+  if (cmd === "git") {
+    let g = 0
+    while (g < args.length) {
+      const a = args[g]
+      if (a === undefined) break
+      if (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "-c") {
+        g += 2
+        continue
+      }
+      if (
+        a === "--no-pager" ||
+        a.startsWith("--git-dir=") ||
+        a.startsWith("--work-tree=")
+      ) {
+        g += 1
+        continue
+      }
+      break
+    }
+    const sub = args[g]
+    if (!sub) return false
+    const subArgs = args.slice(g + 1)
+    if (READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return true
+    if (sub === "branch") {
+      return !subArgs.some((a) => /^-(?:[dDmMcC]|-delete|-move|-copy)/.test(a))
+    }
+    if (sub === "tag") {
+      return !subArgs.some((a) => /^-(?:[df]|-delete|-force)/.test(a))
+    }
+    if (sub === "remote") {
+      return (
+        subArgs.length === 0 ||
+        subArgs[0] === "-v" ||
+        subArgs[0] === "--verbose" ||
+        subArgs[0] === "show"
+      )
+    }
+    return false
+  }
+
+  if (cmd === "gh") {
+    const noun = args[0]
+    const verb = args[1]
+    if (!noun || !verb) return false
+    if (noun === "issue" && (verb === "list" || verb === "view" || verb === "status")) {
+      return true
+    }
+    if (
+      noun === "pr" &&
+      (verb === "list" ||
+        verb === "view" ||
+        verb === "status" ||
+        verb === "diff" ||
+        verb === "checks")
+    ) {
+      return true
+    }
+    if ((noun === "repo" || noun === "release" || noun === "run") && (verb === "list" || verb === "view")) {
+      return true
+    }
+    return false
+  }
+
+  return false
+}
+
+function parseJsonObjectField(rawArgs: string, keys: ReadonlyArray<string>): string {
+  try {
+    const parsed: unknown = JSON.parse(rawArgs)
+    if (typeof parsed !== "object" || parsed === null) return ""
+    const rec = Object.entries(parsed)
+    for (const key of keys) {
+      const entry = rec.find(([k]) => k === key)
+      if (entry && typeof entry[1] === "string" && entry[1].trim().length > 0) {
+        return entry[1].trim()
+      }
+    }
+    return ""
+  } catch {
+    return ""
+  }
+}
+
+/**
+ * Deterministic 0ms fast-path for strictly read-only shell inspection commands
+ * (`ls`, `rg`, `head`, `cat`, `git status/log/diff`, `gh issue list`, etc.) so
+ * interactive turns never stall 4-8s waiting on Nemotron-3.5-Decision-8B before
+ * running harmless read-only commands.
+ */
+export function isClearlyReadOnlyShellCommand(rawArgs: string): boolean {
+  const command = parseJsonObjectField(rawArgs, ["command"])
+  if (command.length === 0) return false
+  if (CATASTROPHIC_SHELL_PATTERNS.some((pattern) => pattern.test(command))) return false
+  const segments = splitTopLevelShellSegments(command)
+  if (!segments) return false
+  for (const segment of segments) {
+    const tokens = tokenizeSimpleShellSegment(segment)
+    if (!tokens || tokens.length === 0 || !isReadOnlyShellSegment(tokens)) {
+      return false
+    }
+  }
+  return true
+}
+
+const SENSITIVE_WRITE_PATH_RE =
+  /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.git(?:\/|$)|\.ssh(?:\/|$)|\.gnupg(?:\/|$)|\.aws(?:\/|$)|\.npmrc|\.netrc|\.pypirc|\.bashrc|\.zshrc|\.profile|id_rsa|id_ed25519|authorized_keys|credentials|secrets?\.json|hooks\/)|(?:\.(?:pem|key|p12|pfx|keystore))$/i
+
+/**
+ * Deterministic 0ms fast-path for ordinary workspace-scoped `write`/`edit` calls
+ * inside `cwd` that do not touch sensitive dotfiles, credentials, keys, or git hooks.
+ */
+export function isClearlySafeWorkspaceFileWrite(cwd: string, rawArgs: string): boolean {
+  const targetPath = parseJsonObjectField(rawArgs, ["filePath", "file_path", "path"])
+  if (targetPath.length === 0) return false
+  const resolvedRoot = path.resolve(cwd)
+  const resolvedTarget = path.resolve(resolvedRoot, targetPath)
+  const rel = path.relative(resolvedRoot, resolvedTarget)
+  if (rel.length === 0 || rel.startsWith("..") || path.isAbsolute(rel)) {
+    return false
+  }
+  const normalizedRel = rel.split(path.sep).join("/")
+  return !SENSITIVE_WRITE_PATH_RE.test(normalizedRel)
+}
+
 function makeReceiptId(): string {
   return `dec_${crypto.randomBytes(4).toString("hex")}`
 }
@@ -271,6 +603,53 @@ export const evaluateToolSafetyDecision = (
       const fb = deterministicToolSafetyFallback(input.toolName, input.rawArgs, layout)
       store?.record(fb.receipt)
       return fb
+    }
+    if (input.toolName === "bash" && isClearlyReadOnlyShellCommand(input.rawArgs)) {
+      const receipt: DecisionAuditReceipt = {
+        id: makeReceiptId(),
+        kind: "tool_safety",
+        model: "deterministic-readonly-fastpath",
+        layout,
+        latencyMs: 0,
+        fallback: false,
+        verdict: "allow",
+        probabilities: { destructive: 0, prompt_injection: 0 },
+        timestamp: new Date().toISOString()
+      }
+      store?.record(receipt)
+      return {
+        action: "allow",
+        destructiveProb: 0,
+        injectionProb: 0,
+        reason: "Read-only shell inspection allowed by deterministic fast-path.",
+        fallback: false,
+        receipt
+      }
+    }
+    if (
+      (input.toolName === "write" || input.toolName === "edit") &&
+      isClearlySafeWorkspaceFileWrite(input.cwd, input.rawArgs)
+    ) {
+      const receipt: DecisionAuditReceipt = {
+        id: makeReceiptId(),
+        kind: "tool_safety",
+        model: "deterministic-workspace-write-fastpath",
+        layout,
+        latencyMs: 0,
+        fallback: false,
+        verdict: "allow",
+        probabilities: { destructive: 0, prompt_injection: 0 },
+        timestamp: new Date().toISOString()
+      }
+      store?.record(receipt)
+      return {
+        action: "allow",
+        destructiveProb: 0,
+        injectionProb: 0,
+        reason: "Scoped non-sensitive workspace file edit allowed by deterministic fast-path.",
+        fallback: false,
+        receipt
+      }
     }
     const started = Date.now()
     const response = yield* requestSystemOneDecision(

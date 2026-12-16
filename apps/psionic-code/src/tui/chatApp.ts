@@ -2348,6 +2348,31 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const toolRowMap = new Map<string, ToolTreeRow>()
       const toolRawArgsMap = new Map<string, string>()
 
+      // Render turn-scoped System One notices inline inside `turnContent` at their
+      // exact chronological position instead of appending to `scrollBox` after `turnBox`
+      // (which previously caused notices to get pushed to the bottom as the turn streamed).
+      const appendTurnNotice = (text: string, color: string = theme.text.muted): void => {
+        const trimmed = text.trim()
+        if (trimmed.length === 0) return
+        const box = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "column",
+          paddingLeft: 3,
+          paddingRight: 1
+        })
+        for (const line of trimmed.split("\n")) {
+          box.add(
+            new TextRenderable(renderer, {
+              content: line.length > 0 ? line : " ",
+              fg: color,
+              width: "100%",
+              wrapMode: "word"
+            })
+          )
+        }
+        turnContent.add(box)
+      }
+
       // Collapsible Markdown-highlighted `∴ Thinking… ▾` block matching OpenAgents Web (`Reasoning.ts`):
       // streams expanded with syntax-highlighted Markdown, holds 2s after finishing, then animates closed.
       const ensureThinkingBlock = (): ThinkingBlockHandle => {
@@ -2684,8 +2709,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       renderer.requestRender()
                     },
                     SystemOneNotice: ({ summary }) => {
-                      appendNotice(summary, theme.text.muted)
-                      renderer.requestRender()
+                      if (summary.trim().length > 0) {
+                        appendTurnNotice(summary, theme.text.muted)
+                        renderer.requestRender()
+                      }
                     },
                     ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
                       const dotColor = ok ? theme.feedback.success : theme.feedback.error

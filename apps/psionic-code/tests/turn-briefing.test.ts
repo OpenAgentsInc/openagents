@@ -279,4 +279,131 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
     expect(res.briefingBlock).toContain("refreshAuthToken")
     expect(res.notice).toContain("heuristic fallback")
   })
+
+  it("suppresses no-op notices when Decision-8B selects no extra files, skills, or probes", async () => {
+    const repo = makeTempRepo()
+    const srv = await startDecisionServer((body) => {
+      const answers: Record<string, unknown> = {}
+      for (const k of Object.keys(body.questions)) {
+        answers[k] = {
+          type: "noul",
+          noul: 0.05,
+          confidence: 0.95,
+          probabilities: { false: 0.95, true: 0.05 }
+        }
+      }
+      return answers
+    })
+    const store = new DecisionAuditStore()
+    const res = await Effect.runPromise(
+      buildTurnBriefing(
+        {
+          baseUrl: srv.baseUrl,
+          model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+          source: "explicit"
+        },
+        {
+          cwd: repo,
+          userPrompt: "summarize the open issues",
+          skills: []
+        },
+        undefined,
+        store
+      )
+    )
+    expect(res.fallback).toBe(false)
+    expect(res.selectedFiles).toEqual([])
+    expect(res.selectedSkills).toEqual([])
+    expect(res.selectedProbes).toEqual([])
+    expect(res.notice).toBe("")
+    expect(store.getReceipts().some((r) => r.kind === "turn_briefing")).toBe(true)
+  })
+
+  it("never blocks Turn 1 token #1 when Decision-8B briefing is slow (>450ms)", async () => {
+    const repo = makeTempRepo()
+    const slowSrv = http.createServer((req, res) => {
+      if (req.url === "/health" || req.url === "/props") {
+        res.writeHead(200, { "Content-Type": "application/json" })
+        res.end(
+          JSON.stringify({ ok: true, model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16" })
+        )
+        return
+      }
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        setTimeout(() => {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+            questions: Record<string, unknown>
+          }
+          const answers: Record<string, unknown> = {}
+          for (const k of Object.keys(body.questions)) {
+            answers[k] = {
+              type: "noul",
+              noul: 0.9,
+              confidence: 0.9,
+              probabilities: { false: 0.1, true: 0.9 }
+            }
+          }
+          res.writeHead(200, { "Content-Type": "application/json" })
+          res.end(
+            JSON.stringify({
+              id: "slow",
+              model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+              backend: "metal",
+              layout: "state_sees_no_questions",
+              latency_ms: 1500,
+              answers
+            })
+          )
+        }, 1_500)
+      })
+    })
+    await new Promise<void>((resolve) => slowSrv.listen(0, "127.0.0.1", resolve))
+    servers.push(slowSrv)
+    const addr = slowSrv.address()
+    const slowUrl = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        [
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "Fast reply." }, finish_reason: "stop" }] })}`,
+          "data: [DONE]",
+          ""
+        ].join("\n\n"),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } }
+      )
+
+    const localEndpoint: ChatEndpoint = {
+      provider: "psionic-qwen4",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8090/v1",
+      model: "psionic/qwen4-35b-a3b-pq4a"
+    }
+    const session = new ChatSession(
+      localEndpoint,
+      undefined,
+      [],
+      "local",
+      undefined,
+      [],
+      repo,
+      undefined,
+      {
+        enableSubagents: false,
+        decisionSettings: { enabled: true, explicitBaseUrl: slowUrl }
+      }
+    )
+
+    const started = Date.now()
+    const events = await Effect.runPromise(
+      Stream.runCollect(session.streamTurn("Inspect src/authToken.ts", { fetchImpl: mockFetch }))
+    )
+    const elapsedMs = Date.now() - started
+
+    expect(elapsedMs).toBeLessThan(1_100)
+    expect([...events].some((e) => ChatTurnEvent.guards.Done(e) && e.text === "Fast reply.")).toBe(
+      true
+    )
+  })
 })

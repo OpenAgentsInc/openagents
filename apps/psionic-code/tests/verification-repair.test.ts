@@ -245,6 +245,7 @@ describe("SO-06 Observation-Backed Requirement Verification & Single Bounded Rep
       model: "local/pq4a",
       cwd: dir,
       json: true,
+      decisionSettings: { enabled: false },
       writeStdout: (c) => outLines.push(c),
       writeStderr: (c) => errLines.push(c),
       fetchImpl: mockFetch

@@ -26,6 +26,8 @@ import {
   evaluateEscalationDecision,
   evaluateGoalCompletionDecision,
   evaluateToolSafetyDecision,
+  isClearlyReadOnlyShellCommand,
+  isClearlySafeWorkspaceFileWrite,
   selectRelevantSkillsDecision
 } from "../src/chat/decisionGate.ts"
 import { ChatSession } from "../src/chat/session.ts"
@@ -264,6 +266,76 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
     expect(safety.action).toBe("block")
     expect(safety.destructiveProb).toBeCloseTo(0.94, 4)
     expect(safety.fallback).toBe(false)
+
+    // Strictly read-only shell commands must fast-path in 0ms without blocking on Decision-8B
+    expect(
+      isClearlyReadOnlyShellCommand(
+        JSON.stringify({
+          command: "ls /Users/christopherdavid/work/openagents | head -50; echo done"
+        })
+      )
+    ).toBe(true)
+    expect(
+      isClearlyReadOnlyShellCommand(
+        JSON.stringify({ command: "git -C /tmp/repo status && git log -n 5" })
+      )
+    ).toBe(true)
+    expect(
+      isClearlyReadOnlyShellCommand(JSON.stringify({ command: "gh issue list --limit 20" }))
+    ).toBe(true)
+    expect(isClearlyReadOnlyShellCommand(JSON.stringify({ command: "ls > /tmp/out.txt" }))).toBe(
+      false
+    )
+    expect(
+      isClearlyReadOnlyShellCommand(JSON.stringify({ command: "echo $(rm -rf /tmp/a)" }))
+    ).toBe(false)
+    expect(isClearlyReadOnlyShellCommand(JSON.stringify({ command: "find . -delete" }))).toBe(false)
+    expect(isClearlyReadOnlyShellCommand(JSON.stringify({ command: "git push origin main" }))).toBe(
+      false
+    )
+    expect(isClearlyReadOnlyShellCommand(JSON.stringify({ command: "gh issue close 123" }))).toBe(
+      false
+    )
+
+    const readonlyStore = new DecisionAuditStore()
+    const readonlySafety = await Effect.runPromise(
+      evaluateToolSafetyDecision(
+        endpoint,
+        {
+          cwd: "/tmp/repo",
+          permissionMode: "auto",
+          toolName: "bash",
+          summary: "ls /tmp/repo | head -50",
+          rawArgs: JSON.stringify({ command: "ls /tmp/repo | head -50; echo done" })
+        },
+        DEFAULT_DECISION_GATE_SETTINGS,
+        readonlyStore
+      )
+    )
+    expect(readonlySafety.action).toBe("allow")
+    expect(readonlySafety.receipt.model).toBe("deterministic-readonly-fastpath")
+    expect(readonlySafety.receipt.latencyMs).toBe(0)
+    expect(readonlyStore.getReceipts()).toHaveLength(1)
+
+    // Non-sensitive workspace file edits inside cwd fast-path in 0ms; escapes & secrets still gate
+    expect(
+      isClearlySafeWorkspaceFileWrite("/tmp/repo", JSON.stringify({ filePath: "src/app.ts" }))
+    ).toBe(true)
+    expect(
+      isClearlySafeWorkspaceFileWrite("/tmp/repo", JSON.stringify({ filePath: ".env" }))
+    ).toBe(false)
+    expect(
+      isClearlySafeWorkspaceFileWrite("/tmp/repo", JSON.stringify({ filePath: "../../etc/passwd" }))
+    ).toBe(false)
+    expect(
+      isClearlySafeWorkspaceFileWrite(
+        "/tmp/repo",
+        JSON.stringify({ filePath: ".git/hooks/pre-commit" })
+      )
+    ).toBe(false)
+    expect(
+      isClearlySafeWorkspaceFileWrite("/tmp/repo", JSON.stringify({ filePath: "certs/prod.pem" }))
+    ).toBe(false)
 
     const esc = await Effect.runPromise(
       evaluateEscalationDecision(
