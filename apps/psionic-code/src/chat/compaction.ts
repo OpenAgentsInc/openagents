@@ -21,7 +21,14 @@ import {
   type DecisionAuditStore,
   type DecisionGateSettings
 } from "./decisionGate.ts"
-import { ChatTurnEvent, streamChatTurn, type ChatEndpoint, type ChatMessage } from "./provider.ts"
+import {
+  ChatTurnEvent,
+  streamChatTurn,
+  stripImagesOutsideActiveWindow,
+  summarizeStrippedImageAttachments,
+  type ChatEndpoint,
+  type ChatMessage
+} from "./provider.ts"
 
 export interface CompactionResult {
   readonly compactedMessages: ReadonlyArray<ChatMessage>
@@ -43,7 +50,9 @@ export function estimateMessageTokens(message: ChatMessage): number {
       chars += call.name.length + call.arguments.length + 24
     }
   }
-  return Math.max(4, Math.ceil(chars / 4))
+  const imageTokens =
+    message.images && message.images.length > 0 ? message.images.length * 1_200 : 0
+  return Math.max(4, Math.ceil(chars / 4) + imageTokens)
 }
 
 export function estimateHistoryTokens(messages: ReadonlyArray<ChatMessage>): number {
@@ -60,9 +69,13 @@ function buildExtractiveFallbackSummary(
 ): string {
   const userPrompts: Array<string> = []
   const toolNotes: Array<string> = []
+  const imageNotes: Array<string> = []
   let lastAssistant = ""
 
   for (const msg of history) {
+    if (msg.images && msg.images.length > 0) {
+      imageNotes.push(summarizeStrippedImageAttachments(msg.images, "compacted"))
+    }
     if (msg.role === "user" && msg.content.trim().length > 0) {
       userPrompts.push(msg.content.trim().slice(0, 180))
     } else if (msg.role === "assistant") {
@@ -90,6 +103,12 @@ function buildExtractiveFallbackSummary(
   if (toolNotes.length > 0) {
     lines.push(`Recent tool calls: ${toolNotes.slice(-8).join(", ")}`)
   }
+  if (imageNotes.length > 0) {
+    lines.push("Compacted image attachments:")
+    for (const note of imageNotes.slice(-8)) {
+      lines.push(`- ${note.replace(/\n/g, "; ")}`)
+    }
+  }
   if (lastAssistant.length > 0) {
     lines.push(`Latest assistant state:\n${lastAssistant}`)
   }
@@ -99,8 +118,12 @@ function buildExtractiveFallbackSummary(
 function serializeHistoryForCompaction(history: ReadonlyArray<ChatMessage>): string {
   const parts: Array<string> = []
   for (const msg of history) {
+    const imageNote =
+      msg.images && msg.images.length > 0
+        ? `\n${summarizeStrippedImageAttachments(msg.images, "compacted")}`
+        : ""
     if (msg.role === "user") {
-      parts.push(`[USER]\n${msg.content.slice(0, 1500)}`)
+      parts.push(`[USER]\n${msg.content.slice(0, 1500)}${imageNote}`)
     } else if (msg.role === "assistant") {
       const calls =
         msg.toolCalls && msg.toolCalls.length > 0
@@ -108,7 +131,7 @@ function serializeHistoryForCompaction(history: ReadonlyArray<ChatMessage>): str
           : ""
       parts.push(`[ASSISTANT]\n${msg.content.slice(0, 1500)}${calls}`)
     } else if (msg.role === "tool") {
-      parts.push(`[TOOL:${msg.toolName ?? "tool"}]\n${msg.content.slice(0, 600)}`)
+      parts.push(`[TOOL:${msg.toolName ?? "tool"}]\n${msg.content.slice(0, 600)}${imageNote}`)
     }
   }
   const joined = parts.join("\n\n")
@@ -181,7 +204,10 @@ export function compactConversationHistory(
       ? modelSummary
       : buildExtractiveFallbackSummary(history, options.focus)
 
-    const immuneMessages = history.filter((m) => isCompactionImmuneMessage(m) && m.role !== "tool")
+    const immuneMessages = stripImagesOutsideActiveWindow(
+      history.filter((m) => isCompactionImmuneMessage(m) && m.role !== "tool"),
+      { maxRecentMessages: 0, maxActiveImages: 0, reason: "compacted" }
+    )
     const compactedMessages: ReadonlyArray<ChatMessage> = [
       {
         role: "user",
@@ -412,8 +438,12 @@ export function compactForOverflowRecovery(
   }
   const digestBody = truncateHeadTail(digestLines.join("\n"), maxDigestChars)
 
-  // Preserve the latest atomic group cleanly (without reasoningContent, with bounded tool outputs)
-  const sanitizedTail: Array<ChatMessage> = tailGroup.map((m) => {
+  // Preserve the latest atomic group cleanly (without reasoningContent or raw image blobs, with bounded tool outputs)
+  const sanitizedTail: Array<ChatMessage> = stripImagesOutsideActiveWindow(tailGroup, {
+    maxRecentMessages: 0,
+    maxActiveImages: 0,
+    reason: "compacted"
+  }).map((m) => {
     const clean = stripReasoningFromMessage(m)
     if (clean.role === "tool") {
       return {
@@ -443,11 +473,19 @@ export function compactForOverflowRecovery(
       content: `<compacted_context>\nContext compacted after server max_seq/context limit (attempt ${attempt}). Continue seamlessly from the latest state below:\n${digestBody}\n</compacted_context>`
     })
   }
-  // Preserve compaction-immune `<invoked_skills>` blocks from older rounds.
+  // Preserve compaction-immune `<invoked_skills>` blocks from older rounds (without raw image blobs).
   for (const grp of headGroups) {
     for (const msg of grp) {
       if (msg.role !== "tool" && msg.content.includes("<invoked_skills>")) {
-        candidateMessages.push(stripReasoningFromMessage(msg))
+        const noImages =
+          msg.images && msg.images.length > 0
+            ? stripImagesOutsideActiveWindow([msg], {
+                maxRecentMessages: 0,
+                maxActiveImages: 0,
+                reason: "compacted"
+              })[0]!
+            : msg
+        candidateMessages.push(stripReasoningFromMessage(noImages))
       }
     }
   }
@@ -790,7 +828,12 @@ export function compactConversationWithDecision(
         content: `<compacted_context>\nFocus: ${activeQuery}\n${boundedCondensed.join("\n")}\n</compacted_context>`
       })
     }
-    rawCompacted.push(...retainedMessages, ...recent)
+    const compactedRetained = stripImagesOutsideActiveWindow(retainedMessages, {
+      maxRecentMessages: 0,
+      maxActiveImages: 0,
+      reason: "compacted"
+    })
+    rawCompacted.push(...compactedRetained, ...recent)
     const compactedMessages = repairToolPairInvariants(rawCompacted)
 
     // If still very large and no decision server scored chunks, delegate to standard compactor
@@ -878,6 +921,9 @@ export function estimateMessageChars(message: ChatMessage): number {
     for (const call of message.toolCalls) {
       chars += call.name.length + call.arguments.length + 24
     }
+  }
+  if (message.images && message.images.length > 0) {
+    chars += message.images.length * 4_200
   }
   return chars
 }
@@ -1306,6 +1352,24 @@ export function compactMidTurnMessages(
           const ranges = filesRead.get(target) ?? new Set<string>()
           ranges.add(range)
           filesRead.set(target, ranges)
+        } else if (call.name === "read_image") {
+          const target = pickStringArg(parsedArgs, "path", "filePath", "file_path") || "(image)"
+          const ranges = filesRead.get(target) ?? new Set<string>()
+          ranges.add("image")
+          filesRead.set(target, ranges)
+        } else if (call.name === "vnc_screenshot" || call.name === "vnc_action") {
+          const actionDesc =
+            call.name === "vnc_action"
+              ? `vnc_action(${pickStringArg(parsedArgs, "kind") || "input"})`
+              : "vnc_screenshot()"
+          const firstOut =
+            toolOut
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .find((l) => l.length > 0) ?? ""
+          commandsRun.push(
+            firstOut.length > 0 ? `\`${actionDesc}\` -> ${firstOut.slice(0, 96)}` : `\`${actionDesc}\``
+          )
         } else if (call.name === "write" || call.name === "edit") {
           const target = pickStringArg(parsedArgs, "filePath", "path", "file_path")
           if (target && !looksLikeToolFailure(toolOut)) {
@@ -1423,8 +1487,17 @@ export function compactMidTurnMessages(
     content: "Earlier rounds compacted into the ledger above. Continue directly from the preserved state and recent rounds."
   }
 
+  const compactedTurnOneUser =
+    pinnedTurnOneUser.images && pinnedTurnOneUser.images.length > 0
+      ? stripImagesOutsideActiveWindow([pinnedTurnOneUser], {
+          maxRecentMessages: 0,
+          maxActiveImages: 0,
+          reason: "compacted"
+        })[0]!
+      : pinnedTurnOneUser
+
   const rawNonSystem: Array<ChatMessage> = [
-    pinnedTurnOneUser,
+    compactedTurnOneUser,
     ledgerAssistantMsg,
     continuationUserMsg,
     ...recentMessages

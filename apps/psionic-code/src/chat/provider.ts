@@ -1822,18 +1822,203 @@ export function stripSystemPromptDynamicBoundary(systemPrompt: string): string {
   return `${staticPart}\n\n${dynamicPart}`
 }
 
+export const DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES = 8
+export const DEFAULT_MAX_ACTIVE_IMAGES = 4
+
+/**
+ * Returns `true` when the target endpoint/model supports native multimodal image input
+ * (`image_url` on OpenAI-compatible gateways or `image` blocks on Anthropic).
+ */
+export function isVisionCapableEndpoint(
+  endpoint: Pick<ChatEndpoint, "model"> & {
+    readonly provider?: string | undefined
+    readonly protocol?: ChatWireProtocol | undefined
+    readonly baseUrl?: string | undefined
+  }
+): boolean {
+  if (endpoint.protocol === "anthropic") return true
+  const modelLow = endpoint.model.trim().toLowerCase()
+  const providerLow = (endpoint.provider ?? "").trim().toLowerCase()
+  if (modelLow.length === 0) return false
+  const hasExplicitVisionTag = /(?:^|[-_/:])(?:vl|vision|multimodal)(?:$|[-_/:])/.test(modelLow)
+  if (hasExplicitVisionTag) return true
+  if (
+    modelLow.includes("pq4a") ||
+    modelLow.includes("psionic-qwen") ||
+    modelLow.includes("inkling") ||
+    modelLow.includes("nemotron") ||
+    modelLow.includes("deepseek")
+  ) {
+    return false
+  }
+  if (
+    modelLow.includes("gemini") ||
+    modelLow.includes("neon") ||
+    modelLow.includes("carbon") ||
+    modelLow.includes("claude") ||
+    providerLow === "anthropic" ||
+    /(?:^|\/)(?:gpt-4o|gpt-4\.1|gpt-5|o3|o4)/.test(modelLow)
+  ) {
+    return true
+  }
+  return false
+}
+
+export function summarizeStrippedImageAttachments(
+  images: ReadonlyArray<ChatImageAttachment>,
+  reason: "compacted" | "stale_window" | "text_only_model" = "stale_window"
+): string {
+  if (images.length === 0) return ""
+  const reasonLabel =
+    reason === "compacted"
+      ? "image compacted"
+      : reason === "text_only_model"
+        ? "image omitted for text-only model"
+        : "image omitted outside active window"
+  return images
+    .map((img, idx) => {
+      const approxBytes = Math.floor((img.dataBase64.length * 3) / 4)
+      const kb = Math.max(1, Math.round(approxBytes / 1024))
+      const label = img.label?.trim() || `image #${idx + 1}`
+      return `[${reasonLabel}: ${label} (${img.mediaType}, ~${kb} KB)]`
+    })
+    .join("\n")
+}
+
+/**
+ * Strips base64 image payloads outside the active recent message/image window (or completely
+ * during compaction / text-only fallback) and replaces them with concise text summaries
+ * while preserving all message roles, tool calls, and `thought_signature` metadata.
+ */
+export function stripImagesOutsideActiveWindow(
+  messages: ReadonlyArray<ChatMessage>,
+  options: {
+    readonly maxRecentMessages?: number | undefined
+    readonly maxActiveImages?: number | undefined
+    readonly reason?: "compacted" | "stale_window" | "text_only_model" | undefined
+  } = {}
+): ReadonlyArray<ChatMessage> {
+  const maxRecentMessages = Math.max(
+    0,
+    Math.floor(options.maxRecentMessages ?? DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES)
+  )
+  const maxActiveImages = Math.max(
+    0,
+    Math.floor(options.maxActiveImages ?? DEFAULT_MAX_ACTIVE_IMAGES)
+  )
+  const reason = options.reason ?? "stale_window"
+
+  const nonSystemIndices: Array<number> = []
+  for (let i = 0; i < messages.length; i += 1) {
+    if (messages[i]!.role !== "system") nonSystemIndices.push(i)
+  }
+  const activeIndexSet = new Set<number>(
+    maxRecentMessages > 0 ? nonSystemIndices.slice(-maxRecentMessages) : []
+  )
+
+  const keptImageCountByIndex = new Map<number, number>()
+  let remainingImageBudget = maxActiveImages
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!
+    if (!msg.images || msg.images.length === 0) continue
+    if (!activeIndexSet.has(i) || remainingImageBudget <= 0) {
+      keptImageCountByIndex.set(i, 0)
+      continue
+    }
+    const keepCount = Math.min(msg.images.length, remainingImageBudget)
+    keptImageCountByIndex.set(i, keepCount)
+    remainingImageBudget -= keepCount
+  }
+
+  let changed = false
+  const out = messages.map((msg, idx): ChatMessage => {
+    if (!msg.images || msg.images.length === 0) return msg
+    const keepCount = keptImageCountByIndex.get(idx) ?? 0
+    if (keepCount >= msg.images.length) return msg
+    changed = true
+    const stripped = msg.images.slice(0, msg.images.length - keepCount)
+    const kept = keepCount > 0 ? msg.images.slice(msg.images.length - keepCount) : []
+    const summaryNote = summarizeStrippedImageAttachments(stripped, reason)
+    const nextContent =
+      msg.content.trim().length > 0 ? `${msg.content}\n${summaryNote}` : summaryNote
+    const { images: _dropped, ...rest } = msg
+    return kept.length > 0 ? { ...rest, content: nextContent, images: kept } : { ...rest, content: nextContent }
+  })
+  return changed ? out : messages
+}
+
+export interface SerializeMultimodalOptions {
+  readonly maxActiveImageMessages?: number | undefined
+  readonly maxActiveImages?: number | undefined
+}
+
 export function serializeOpenAiMessages(
   messages: ReadonlyArray<ChatMessage>,
   preserveReasoning: boolean,
-  targetEndpoint?: Pick<ChatEndpoint, "model" | "baseUrl">
+  targetEndpoint?: Pick<ChatEndpoint, "model" | "baseUrl"> & {
+    readonly provider?: string | undefined
+    readonly protocol?: ChatWireProtocol | undefined
+  },
+  multimodalOptions?: SerializeMultimodalOptions
 ): ReadonlyArray<object> {
   const isGeminiTarget =
     targetEndpoint !== undefined && isGeminiThoughtSignatureEndpoint(targetEndpoint)
   const targetModelId = targetEndpoint
     ? normalizeThoughtSignatureModelId(targetEndpoint.model)
     : ""
+  const targetSupportsVision =
+    targetEndpoint === undefined ? true : isVisionCapableEndpoint(targetEndpoint)
 
-  return messages.map((m) => {
+  const preparedMessages = !targetSupportsVision
+    ? stripImagesOutsideActiveWindow(messages, {
+        maxRecentMessages: 0,
+        maxActiveImages: 0,
+        reason: "text_only_model"
+      })
+    : stripImagesOutsideActiveWindow(messages, {
+        maxRecentMessages:
+          multimodalOptions?.maxActiveImageMessages ?? DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
+        maxActiveImages: multimodalOptions?.maxActiveImages ?? DEFAULT_MAX_ACTIVE_IMAGES,
+        reason: "stale_window"
+      })
+
+  const out: Array<object> = []
+  let pendingToolImages: Array<{
+    readonly toolName: string
+    readonly image: ChatImageAttachment
+  }> = []
+
+  const buildPendingToolImageParts = (): Array<object> => {
+    const parts: Array<object> = []
+    for (const entry of pendingToolImages) {
+      const label = entry.image.label?.trim() || entry.toolName
+      parts.push({
+        type: "text",
+        text: `[Attached image from ${entry.toolName}: ${label}]`
+      })
+      parts.push({
+        type: "image_url",
+        image_url: {
+          url: `data:${entry.image.mediaType};base64,${entry.image.dataBase64}`
+        }
+      })
+    }
+    return parts
+  }
+
+  const flushPendingToolImages = (): void => {
+    if (pendingToolImages.length === 0) return
+    out.push({
+      role: "user",
+      content: buildPendingToolImageParts()
+    })
+    pendingToolImages = []
+  }
+
+  for (const m of preparedMessages) {
+    if (m.role !== "tool" && m.role !== "user" && pendingToolImages.length > 0) {
+      flushPendingToolImages()
+    }
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
       const wireToolCalls: ReadonlyArray<OpenAiWireToolCall> = m.toolCalls.map((tc) => {
         const wireCall: OpenAiWireToolCall = {
@@ -1879,7 +2064,8 @@ export function serializeOpenAiMessages(
           }
         }
       }
-      return base
+      out.push(base)
+      continue
     }
     if (m.role === "assistant") {
       const hasReasoning =
@@ -1910,33 +2096,59 @@ export function serializeOpenAiMessages(
             }
           }
         }
-        return msg
+        out.push(msg)
+        continue
       }
     }
     if (m.role === "tool") {
-      return {
+      out.push({
         role: "tool",
         tool_call_id: m.toolCallId ?? "call_0",
         content: m.content
+      })
+      if (m.images && m.images.length > 0) {
+        for (const image of m.images) {
+          pendingToolImages.push({
+            toolName: m.toolName ?? "read_image",
+            image
+          })
+        }
       }
+      continue
     }
     if (m.role === "system") {
-      return { role: "system", content: stripSystemPromptDynamicBoundary(m.content) }
+      out.push({ role: "system", content: stripSystemPromptDynamicBoundary(m.content) })
+      continue
     }
-    if (m.role === "user" && m.images && m.images.length > 0) {
-      return {
-        role: "user",
-        content: [
-          { type: "text", text: m.content },
-          ...m.images.map((img) => ({
-            type: "image_url",
-            image_url: { url: `data:${img.mediaType};base64,${img.dataBase64}` }
-          }))
-        ]
+    if (m.role === "user") {
+      const hasToolImgs = pendingToolImages.length > 0
+      const hasUserImgs = Boolean(m.images && m.images.length > 0)
+      if (hasToolImgs || hasUserImgs) {
+        const parts: Array<object> = []
+        if (hasToolImgs) {
+          parts.push(...buildPendingToolImageParts())
+          pendingToolImages = []
+        }
+        if (m.content.length > 0 || !hasToolImgs) {
+          parts.push({ type: "text", text: m.content })
+        }
+        if (m.images && m.images.length > 0) {
+          for (const img of m.images) {
+            parts.push({
+              type: "image_url",
+              image_url: { url: `data:${img.mediaType};base64,${img.dataBase64}` }
+            })
+          }
+        }
+        out.push({ role: "user", content: parts })
+        continue
       }
     }
-    return { role: m.role, content: m.content }
-  })
+    out.push({ role: m.role, content: m.content })
+  }
+
+  flushPendingToolImages()
+  return out
 }
 
 const ToolInputRecordJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
@@ -2039,9 +2251,16 @@ interface AnthropicWireMessage {
 
 export function serializeAnthropicMessages(
   messages: ReadonlyArray<ChatMessage>,
-  targetModel?: string | undefined
+  targetModel?: string | undefined,
+  multimodalOptions?: SerializeMultimodalOptions
 ): ReadonlyArray<object> {
   const normalizedTargetModel = targetModel ? normalizeThoughtSignatureModelId(targetModel) : ""
+  const preparedMessages = stripImagesOutsideActiveWindow(messages, {
+    maxRecentMessages:
+      multimodalOptions?.maxActiveImageMessages ?? DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
+    maxActiveImages: multimodalOptions?.maxActiveImages ?? DEFAULT_MAX_ACTIVE_IMAGES,
+    reason: "stale_window"
+  })
   const out: Array<AnthropicWireMessage> = []
 
   const pushUserBlocks = (blocks: ReadonlyArray<AnthropicContentBlock>): void => {
@@ -2060,7 +2279,7 @@ export function serializeAnthropicMessages(
     out.push({ role: "user", content: [...blocks] })
   }
 
-  for (const m of messages) {
+  for (const m of preparedMessages) {
     if (m.role === "system") continue
     if (m.role === "assistant") {
       const blocks: Array<AnthropicContentBlock> = []
@@ -2101,13 +2320,34 @@ export function serializeAnthropicMessages(
       continue
     }
     if (m.role === "tool") {
-      pushUserBlocks([
-        {
-          type: "tool_result",
-          tool_use_id: m.toolCallId ?? "call_0",
-          content: m.content
-        }
-      ])
+      if (m.images && m.images.length > 0) {
+        const resultBlocks: Array<AnthropicContentBlock> = [
+          { type: "text", text: m.content.length > 0 ? m.content : " " },
+          ...m.images.map((img) => ({
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: img.mediaType,
+              data: img.dataBase64
+            }
+          }))
+        ]
+        pushUserBlocks([
+          {
+            type: "tool_result",
+            tool_use_id: m.toolCallId ?? "call_0",
+            content: resultBlocks
+          }
+        ])
+      } else {
+        pushUserBlocks([
+          {
+            type: "tool_result",
+            tool_use_id: m.toolCallId ?? "call_0",
+            content: m.content
+          }
+        ])
+      }
       continue
     }
     const userBlocks: Array<AnthropicContentBlock> = []
