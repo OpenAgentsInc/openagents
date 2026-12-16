@@ -542,6 +542,7 @@ export const filterTBenchTasks = (
   options: {
     readonly suite?: "auto" | "tb4" | "tb2" | undefined
     readonly filter?: string | undefined
+    readonly includeSealedHoldouts?: boolean | undefined
   }
 ): ReadonlyArray<TBenchTaskDescriptor> => {
   const suiteFilter = options.suite ?? "auto"
@@ -549,6 +550,9 @@ export const filterTBenchTasks = (
   const tokens = rawFilter.split(/\s+/).filter(Boolean)
 
   return catalog.filter((t) => {
+    if (options.includeSealedHoldouts === false && isSealedTBenchSplit(t.ch247Split)) {
+      return false
+    }
     if (suiteFilter !== "auto" && t.suite !== suiteFilter) {
       return false
     }
@@ -611,7 +615,8 @@ export const resolveTBenchTaskEffect = (
     if (input.random) {
       const matching = filterTBenchTasks(catalog, {
         suite: input.suite,
-        filter: rawQuery
+        filter: rawQuery,
+        includeSealedHoldouts: input.includeSealedHoldouts === true
       })
       if (matching.length === 0) {
         return {

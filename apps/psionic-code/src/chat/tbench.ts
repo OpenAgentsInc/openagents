@@ -294,7 +294,9 @@ export class PsionicTBenchController {
   }
 
   listAutocompleteTasks(forceRefresh = false): ReadonlyArray<ComposerTBenchTaskOption> {
-    return this.getCachedCatalog(forceRefresh).map((t) => ({
+    return this.getCachedCatalog(forceRefresh)
+      .filter((t) => !isSealedTBenchSplit(t.ch247Split))
+      .map((t) => ({
       slug: t.slug,
       suite: t.suite,
       suiteLabel: t.suiteLabel,
@@ -400,7 +402,8 @@ export class PsionicTBenchController {
         this.onCatalogUpdated?.(this.listAutocompleteTasks())
         const filtered = filterTBenchTasks(all, {
           suite: parsed.suite,
-          filter: parsed.filter
+          filter: parsed.filter,
+          includeSealedHoldouts: parsed.allowSealedHoldout
         })
         const filterLabel = [parsed.suite !== "auto" ? parsed.suite : "", parsed.filter]
           .filter(Boolean)
@@ -540,6 +543,7 @@ export class PsionicTBenchController {
         query: effectiveQuery,
         suite: parsed.suite,
         random: parsed.subcommand === "random",
+        includeSealedHoldouts: parsed.allowSealedHoldout,
         catalogOptions: this.catalogOptions
       })
       if (!resolved.task) {

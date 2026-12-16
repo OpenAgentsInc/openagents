@@ -149,5 +149,6 @@ export interface ResolveTBenchTaskInput {
   readonly query: string
   readonly suite?: TBenchSuiteFilter | undefined
   readonly random?: boolean | undefined
+  readonly includeSealedHoldouts?: boolean | undefined
   readonly catalogOptions?: TBenchCatalogOptions | undefined
 }

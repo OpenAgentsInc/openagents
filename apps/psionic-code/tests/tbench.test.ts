@@ -322,4 +322,36 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
     expect(syntaxJudge.shouldRepair).toBe(true)
     expect(syntaxJudge.repairPrompt).toContain("SyntaxError")
   })
+
+  it("excludes Ch 247 sealed holdout splits from filterTBenchTasks when includeSealedHoldouts is false", async () => {
+    const { filterTBenchTasks, isSealedTBenchSplit } = await import(
+      "@openagentsinc/agent/q/tbench/tbenchCatalog.ts"
+    )
+    type TaskDescriptor = Parameters<typeof filterTBenchTasks>[0][number]
+    const makeTask = (slug: string, ch247Split: TaskDescriptor["ch247Split"]): TaskDescriptor =>
+      ({
+        id: `tb4:${slug}`,
+        slug,
+        name: slug,
+        suite: "tb4",
+        suiteLabel: "TB 4.1",
+        category: "software",
+        subcategory: "",
+        difficulty: "medium",
+        description: "sample",
+        tags: [],
+        ch247Split
+      }) as unknown as TaskDescriptor
+    const tasks: ReadonlyArray<TaskDescriptor> = [
+      makeTask("dev-one", "tb41_dev"),
+      makeTask("confirm-one", "tb41_confirm"),
+      makeTask("vault-one", "tb41_vault")
+    ]
+    const playable = filterTBenchTasks(tasks, { suite: "tb4", includeSealedHoldouts: false })
+    expect(playable.map((t) => t.slug)).toEqual(["dev-one"])
+    expect(playable.every((t) => !isSealedTBenchSplit(t.ch247Split))).toBe(true)
+
+    const all = filterTBenchTasks(tasks, { suite: "tb4", includeSealedHoldouts: true })
+    expect(all.map((t) => t.slug)).toEqual(["dev-one", "confirm-one", "vault-one"])
+  })
 })

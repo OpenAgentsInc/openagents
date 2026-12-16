@@ -215,7 +215,9 @@ export class TBenchPracticeCoordinator {
   }
 
   listAutocompleteTasks(forceRefresh = false): ReadonlyArray<ComposerTBenchTaskOption> {
-    return this.getCachedCatalog(forceRefresh).map((t) => ({
+    return this.getCachedCatalog(forceRefresh)
+      .filter((t) => !isSealedTBenchSplit(t.ch247Split))
+      .map((t) => ({
       slug: t.slug,
       suite: t.suite,
       suiteLabel: t.suiteLabel,
@@ -363,7 +365,8 @@ export class TBenchPracticeCoordinator {
         progress.onStepStart?.(stepId, "[tbench] Scan Terminal-Bench task directories")
         const filtered = filterTBenchTasks(all, {
           suite: parsed.suite,
-          filter: parsed.filter
+          filter: parsed.filter,
+          includeSealedHoldouts: parsed.allowSealedHoldout
         })
         progress.onStepFinish?.(stepId, {
           commandLabel: "[tbench] Scan Terminal-Bench task directories",
@@ -521,6 +524,7 @@ export class TBenchPracticeCoordinator {
         query: effectiveQuery,
         suite: parsed.suite,
         random: parsed.subcommand === "random",
+        includeSealedHoldouts: parsed.allowSealedHoldout,
         catalogOptions: this.catalogOptions
       })
       if (!resolved.task) {
