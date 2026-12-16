@@ -218,6 +218,10 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     argChars: Schema.Number,
     deltaChars: Schema.Number
   },
+  ToolCallReady: {
+    index: Schema.Number,
+    call: ChatToolCall
+  },
   ToolCallStart: {
     id: ToolCallId,
     turnId: Schema.optionalKey(TurnId),
@@ -261,6 +265,7 @@ export const ChatTurnEvent = Schema.TaggedUnion({
   }
 })
 export type ChatTurnEvent = typeof ChatTurnEvent.Type
+export type ProviderStreamEvent = ChatTurnEvent
 
 declare const ChatProviderErrorBrand: unique symbol
 
@@ -1374,6 +1379,7 @@ export interface ParsedSseChunk {
   readonly thoughtSignature?: string | undefined
   readonly thoughtSignatureModelId?: string | undefined
   readonly toolCallDeltas?: ReadonlyArray<ParsedToolCallDelta> | undefined
+  readonly toolCallBlockStoppedIndex?: number | undefined
   readonly usage?: ChatUsage | undefined
   readonly serverTokPerSec?: number | undefined
   readonly serverTtftMs?: number | undefined
@@ -1474,6 +1480,11 @@ export function parseSseDataPayload(
             }
           ]
         }
+      }
+    }
+    if (payload.type === "content_block_stop") {
+      return {
+        toolCallBlockStoppedIndex: payload.index ?? 0
       }
     }
     if (payload.type === "message_delta") {
@@ -2393,6 +2404,39 @@ function buildProviderRequestSpec(
   return { isAnthropic, url, headers, body, systemMessages }
 }
 
+function isCompleteJsonObjectArgs(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return false
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+  } catch {
+    return false
+  }
+}
+
+function finalizeToolCallAccumulator(
+  acc: MutableToolCallAccumulator,
+  endpointNormalizedModel: string
+): ChatToolCall {
+  const baseCall: {
+    id: string
+    name: string
+    arguments: string
+    thoughtSignature?: string
+    thoughtSignatureModelId?: string
+  } = {
+    id: acc.id,
+    name: acc.name,
+    arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}"
+  }
+  if (acc.thoughtSignature) {
+    baseCall.thoughtSignature = acc.thoughtSignature
+    baseCall.thoughtSignatureModelId = acc.thoughtSignatureModelId ?? endpointNormalizedModel
+  }
+  return baseCall
+}
+
 async function* iterateSseEvents(
   initialEndpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
@@ -2643,6 +2687,8 @@ async function* iterateSseEvents(
   const decoder = new TextDecoder()
   const thinkSplitter = createThinkTagSplitter()
   const toolCallAccumulators = new Map<number, MutableToolCallAccumulator>()
+  const emittedReadyIndices = new Set<number>()
+  const endpointNormalizedModel = normalizeThoughtSignatureModelId(endpoint.model) || endpoint.model
   const lastToolDraftEmitAt = new Map<number, number>()
   const pendingToolDraftDeltaChars = new Map<number, number>()
   const startedAt = performance.now()
@@ -2751,6 +2797,29 @@ async function* iterateSseEvents(
           for (const tc of chunk.toolCallDeltas) {
             markFirstToken()
             const prev = toolCallAccumulators.get(tc.index)
+            // OpenAI SSE: when a new `tool_calls[i]` index begins, finalize earlier indices
+            // in strict ascending order whose accumulated arguments form complete valid JSON.
+            if (!isAnthropic && prev === undefined) {
+              const priorIndices = [...toolCallAccumulators.keys()]
+                .filter((idx) => idx < tc.index)
+                .sort((a, b) => a - b)
+              for (const prevIdx of priorIndices) {
+                if (emittedReadyIndices.has(prevIdx)) continue
+                const prevAcc = toolCallAccumulators.get(prevIdx)
+                if (
+                  !prevAcc ||
+                  prevAcc.name.length === 0 ||
+                  !isCompleteJsonObjectArgs(prevAcc.arguments)
+                ) {
+                  break
+                }
+                emittedReadyIndices.add(prevIdx)
+                yield ChatTurnEvent.cases.ToolCallReady.make({
+                  index: prevIdx,
+                  call: finalizeToolCallAccumulator(prevAcc, endpointNormalizedModel)
+                })
+              }
+            }
             const existing = prev ?? {
               id: tc.id ?? `call_${tc.index}`,
               name: tc.name ?? "",
@@ -2784,6 +2853,35 @@ async function* iterateSseEvents(
             } else {
               pendingToolDraftDeltaChars.set(tc.index, accumulatedDelta)
             }
+          }
+        }
+        // Anthropic SSE: `content_block_stop` immediately finalizes a `tool_use` block mid-stream.
+        if (chunk.toolCallBlockStoppedIndex !== undefined) {
+          const stopIdx = chunk.toolCallBlockStoppedIndex
+          if (!emittedReadyIndices.has(stopIdx)) {
+            const acc = toolCallAccumulators.get(stopIdx)
+            if (acc && acc.name.length > 0) {
+              emittedReadyIndices.add(stopIdx)
+              yield ChatTurnEvent.cases.ToolCallReady.make({
+                index: stopIdx,
+                call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+              })
+            }
+          }
+        }
+        // OpenAI SSE (`finish_reason: "tool_calls"`) / Anthropic (`stop_reason: "tool_use"`):
+        // finalize any remaining accumulated tool calls prior to stream close.
+        if (chunk.finishReason === "tool_calls" || chunk.finishReason === "tool_use") {
+          const remainingIndices = [...toolCallAccumulators.keys()].sort((a, b) => a - b)
+          for (const idx of remainingIndices) {
+            if (emittedReadyIndices.has(idx)) continue
+            const acc = toolCallAccumulators.get(idx)
+            if (!acc || acc.name.length === 0) continue
+            emittedReadyIndices.add(idx)
+            yield ChatTurnEvent.cases.ToolCallReady.make({
+              index: idx,
+              call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+            })
           }
         }
         if (chunk.reasoningDelta && chunk.reasoningDelta.length > 0) {
@@ -2833,28 +2931,9 @@ async function* iterateSseEvents(
     }
   }
 
-  const endpointNormalizedModel = normalizeThoughtSignatureModelId(endpoint.model) || endpoint.model
   const collectedToolCalls: ReadonlyArray<ChatToolCall> = [...toolCallAccumulators.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([, acc]) => {
-      const baseCall: {
-        id: string
-        name: string
-        arguments: string
-        thoughtSignature?: string
-        thoughtSignatureModelId?: string
-      } = {
-        id: acc.id,
-        name: acc.name,
-        arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}"
-      }
-      if (acc.thoughtSignature) {
-        baseCall.thoughtSignature = acc.thoughtSignature
-        baseCall.thoughtSignatureModelId =
-          acc.thoughtSignatureModelId ?? endpointNormalizedModel
-      }
-      return baseCall
-    })
+    .map(([, acc]) => finalizeToolCallAccumulator(acc, endpointNormalizedModel))
     .filter((tc) => tc.name.length > 0)
 
   const endedAt = performance.now()

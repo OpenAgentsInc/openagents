@@ -270,6 +270,15 @@ import {
   trustWorkspace as trustWorkspaceStore
 } from "../runtime/trust.ts"
 import {
+  StreamingToolExecutor,
+  type FinishedToolEntry,
+  type StreamingToolExecutionInput,
+  type StreamingToolExecutionOutcome,
+  type StreamingToolExecutorOptions,
+  type StreamingToolMetadata,
+  type StreamingToolStatus
+} from "./streamingToolExecutor.ts"
+import {
   listSavedSessions,
   type LoadedSession,
   type SessionTranscriptWriter
@@ -280,7 +289,14 @@ export {
   MAX_TOOL_CONCURRENCY,
   partitionToolCalls,
   spillToolOutputIfNeeded,
+  StreamingToolExecutor,
+  type FinishedToolEntry,
   type SlashActionResult,
+  type StreamingToolExecutionInput,
+  type StreamingToolExecutionOutcome,
+  type StreamingToolExecutorOptions,
+  type StreamingToolMetadata,
+  type StreamingToolStatus,
   type ToolCallBatch
 }
 
@@ -2811,6 +2827,7 @@ export class ChatSession {
     let activeTurnEndpoint = this.endpoint
     let routedEffortOverride: ReasoningEffortProfile | undefined
     let truncatedRetries = 0
+    let midStreamToolRetries = 0
     let lengthContinuations = 0
     let stopHookActive = false
     let autoCompactsThisTurn = 0
@@ -3193,6 +3210,1109 @@ export class ChatSession {
       const workspaceSnippets = isLocalQwen4
         ? this.workspaceContext.getSnippets(this.workspaceSessionId)
         : undefined
+      const effectiveMaxRounds = this.maxToolRounds
+      const canExecuteToolsThisRound =
+        synthesisMode !== "hard-none" && !limitNoticeSent && round < effectiveMaxRounds
+      const currentPermMode = this.permissionMode
+      const decisionSettings = this.decisionSettings
+      const decisionStore = this.decisionStore
+      const decisionCwd = this.cwd
+      const recentUserPrompt = userPrompt
+
+      const resolvePermissionTarget = (
+        call: ChatToolCall,
+        tool: WorkspaceTool
+      ): {
+        readonly effectiveTool: WorkspaceTool
+        readonly effectiveName: string
+        readonly effectiveSummary: string
+        readonly effectiveRawArgs: string
+      } => {
+        if (tool.name === CALL_DYNAMIC_TOOL_NAME) {
+          const resolved = parseDeferredToolInvocation(call.arguments, deferredCandidatePool)
+          if (resolved.ok) {
+            return {
+              effectiveTool: resolved.tool,
+              effectiveName: resolved.tool.name,
+              effectiveSummary: resolved.tool.summarizeArgs(resolved.targetRawArgs),
+              effectiveRawArgs: resolved.targetRawArgs
+            }
+          }
+        }
+        return {
+          effectiveTool: tool,
+          effectiveName: tool.name,
+          effectiveSummary: tool.summarizeArgs(call.arguments),
+          effectiveRawArgs: call.arguments
+        }
+      }
+
+      interface ExecutedToolCallRecord {
+        readonly call: ChatToolCall
+        readonly summary: string
+        readonly deduped: boolean
+        readonly mutated: boolean
+        readonly ok: boolean
+        readonly preview: string
+        readonly durationMs: number
+        readonly content: string
+        readonly rawOutput?: string | undefined
+        readonly grepZeroMatchQuery?: string | undefined
+      }
+
+      let roundDecisionEndpoint: DecisionEndpoint | undefined
+      let roundForkSnapshot: PsionicParentForkSnapshot | undefined
+      let roundCommitted = false
+      const roundExecutedCalls = new Set<string>()
+      const roundExhaustiveUnfilteredGreps = new Map<string, string>()
+
+      const classifyToolCallForExecutor = (
+        call: ChatToolCall,
+        idx: number
+      ): StreamingToolMetadata => {
+        const callId = makeToolCallId(
+          call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}_${idx}`
+        )
+        const tool = toolMap.get(call.name)
+        const summary = tool ? tool.summarizeArgs(call.arguments) : ""
+        if (!tool) {
+          return {
+            concurrencySafe: false,
+            deferUntilStreamComplete: true,
+            summary,
+            callId,
+            turnId
+          }
+        }
+        const permTarget = resolvePermissionTarget(call, tool)
+        const parsedArgs = parseJsonArgsStrict(permTarget.effectiveRawArgs)
+        const parsedInput = parsedArgs.ok ? parsedArgs.value : undefined
+        const toolConcurrencySafe = permTarget.effectiveTool.isConcurrencySafe(parsedInput)
+        const inputReadOnly = permTarget.effectiveTool.isReadOnly(parsedInput)
+        const sandboxBypassRequested =
+          sessionSelf.containerBinding === null &&
+          extractDangerouslyDisableSandbox(permTarget.effectiveName, permTarget.effectiveRawArgs)
+        const modeCheckReadOnly =
+          inputReadOnly ||
+          permTarget.effectiveName === AGENT_TOOL_NAME ||
+          permTarget.effectiveName === EXECUTE_BATCH_TOOL_NAME
+        const permDecision = sessionSelf.evaluateToolPermission(permTarget.effectiveName, {
+          isReadOnly: modeCheckReadOnly,
+          rawArgs: permTarget.effectiveRawArgs,
+          parsedInput,
+          dangerouslyDisableSandbox: sandboxBypassRequested
+        })
+        const isMutating = isMutatingToolName(permTarget.effectiveName, inputReadOnly)
+        const worktreeUnsafe =
+          isMutating &&
+          sessionSelf.worktreeRoot !== undefined &&
+          !checkWorktreeToolConfinement({
+            toolName: permTarget.effectiveName,
+            rawArgs: permTarget.effectiveRawArgs,
+            worktreeRoot: sessionSelf.worktreeRoot,
+            readOnlyMode: false
+          }).safe
+        const requiresApproval =
+          permDecision.behavior === "ask" || sandboxBypassRequested || worktreeUnsafe
+        const concurrencySafe = toolConcurrencySafe && !requiresApproval
+        const isForkSubagent =
+          permTarget.effectiveName === AGENT_TOOL_NAME &&
+          parsedInput !== undefined &&
+          typeof parsedInput === "object" &&
+          parsedInput !== null &&
+          (parsedInput as { readonly subagent_type?: unknown }).subagent_type === "fork"
+        // Speculative mid-stream execution runs ONLY concurrency-safe, non-mutating,
+        // non-approval, non-fork calls with valid JSON arguments; mutating/approval/fork
+        // calls remain queued at their exact arrival slot until `Done` arrives.
+        const canRunSpeculatively =
+          concurrencySafe &&
+          parsedArgs.ok &&
+          !isMutating &&
+          !isForkSubagent &&
+          permTarget.effectiveName !== EXECUTE_BATCH_TOOL_NAME &&
+          permDecision.behavior === "allow"
+        return {
+          concurrencySafe,
+          deferUntilStreamComplete: !canRunSpeculatively,
+          summary,
+          callId,
+          turnId
+        }
+      }
+
+      const validateToolInputStrict = (
+        tool: WorkspaceTool,
+        input: Record<string, unknown>,
+        ctx: WorkspaceToolContext
+      ) => {
+        if (tool.validateInput) {
+          const customCheck = tool.validateInput(input, ctx)
+          if (!customCheck.ok) return customCheck
+          if (tool.name !== "todowrite") {
+            const paramCheck = validateToolParameters(tool.parameters, input)
+            if (!paramCheck.ok) return paramCheck
+          }
+          return { ok: true as const }
+        }
+        return validateToolParameters(tool.parameters, input)
+      }
+
+      const authorizeToolTarget = (
+        target: {
+          readonly effectiveTool: WorkspaceTool
+          readonly effectiveName: string
+          readonly effectiveSummary: string
+          readonly effectiveRawArgs: string
+          readonly toolCallId?: string | undefined
+          readonly parsedInput?: Record<string, unknown> | undefined
+        },
+        callToolContext: WorkspaceToolContext
+      ): Effect.Effect<
+        | {
+            readonly allowed: true
+            readonly effectiveRawArgs: string
+            readonly effectiveSummary: string
+            readonly parsedInput: Record<string, unknown>
+            readonly additionalContext?: string | undefined
+          }
+        | {
+            readonly allowed: false
+            readonly deferred?: boolean | undefined
+            readonly validationFailed?: boolean | undefined
+            readonly preview: string
+            readonly content: string
+            readonly effectiveRawArgs: string
+            readonly parsedInput?: Record<string, unknown> | undefined
+          }
+      > =>
+        Effect.gen(function* () {
+          let currentRawArgs = target.effectiveRawArgs
+          let currentSummary = target.effectiveSummary
+          let currentInput = target.parsedInput
+          if (currentInput === undefined) {
+            const parsed = parseJsonArgsStrict(currentRawArgs)
+            if (!parsed.ok) {
+              return {
+                allowed: false as const,
+                preview: "invalid arguments",
+                content: `Invalid arguments for '${target.effectiveName}': ${parsed.error}`,
+                effectiveRawArgs: currentRawArgs
+              }
+            }
+            currentInput = parsed.value
+            const validationResult = validateToolInputStrict(
+              target.effectiveTool,
+              currentInput,
+              callToolContext
+            )
+            if (!validationResult.ok) {
+              return {
+                allowed: false as const,
+                preview: "invalid arguments",
+                content: validationResult.error,
+                effectiveRawArgs: currentRawArgs,
+                parsedInput: currentInput
+              }
+            }
+          }
+
+          // PreToolUse lifecycle hook (runs before execution; may inspect, rewrite input,
+          // add context, defer, ask, or deny — NEVER bypasses explicit deny/ask/plan/sandbox/safety).
+          const preHookRes = yield* sessionSelf.dispatchHook(
+            {
+              ...sessionSelf.buildHookBaseFields(turnId),
+              event: "PreToolUse",
+              toolName: target.effectiveName,
+              ...(target.toolCallId !== undefined ? { toolCallId: target.toolCallId } : {}),
+              rawArgs: currentRawArgs,
+              toolInput: currentInput
+            },
+            {
+              endpoint: activeTurnEndpoint,
+              fetchImpl: options.fetchImpl,
+              signal: options.signal
+            }
+          )
+
+          if (preHookRes.composed.updatedInput !== undefined) {
+            const rewrittenInput = preHookRes.composed.updatedInput
+            const rewrittenRawArgs = JSON.stringify(rewrittenInput)
+            const reval = validateToolInputStrict(
+              target.effectiveTool,
+              rewrittenInput,
+              callToolContext
+            )
+            if (!reval.ok) {
+              return {
+                allowed: false as const,
+                validationFailed: true as const,
+                preview: "invalid arguments (hook)",
+                content: `Invalid rewritten arguments from PreToolUse hook for '${target.effectiveName}': ${reval.error}`,
+                effectiveRawArgs: rewrittenRawArgs,
+                parsedInput: rewrittenInput
+              }
+            }
+            currentInput = rewrittenInput
+            currentRawArgs = rewrittenRawArgs
+            currentSummary = target.effectiveTool.summarizeArgs(currentRawArgs)
+          }
+
+          const sandboxBypassRequested =
+            sessionSelf.containerBinding === null &&
+            extractDangerouslyDisableSandbox(target.effectiveName, currentRawArgs)
+          const inputReadOnly = target.effectiveTool.isReadOnly(currentInput)
+          // `agent` itself delegates into a child session enforcing strict parent
+          // `permissionModeFloor` + `permissionRules`, so mode-level read-only checks
+          // allow delegation while explicit `deny`/`ask` rules on `agent` still apply.
+          const modeCheckReadOnly =
+            inputReadOnly ||
+            target.effectiveName === AGENT_TOOL_NAME ||
+            target.effectiveName === EXECUTE_BATCH_TOOL_NAME
+          const permDecision = sessionSelf.evaluateToolPermission(target.effectiveName, {
+            isReadOnly: modeCheckReadOnly,
+            rawArgs: currentRawArgs,
+            parsedInput: currentInput,
+            dangerouslyDisableSandbox: sandboxBypassRequested
+          })
+
+          const isMutatingCall = isMutatingToolName(target.effectiveName, inputReadOnly)
+
+          // Inside an isolated disposable Terminal-Bench container, containerTools.ts
+          // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
+          // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
+          const safetyDecision =
+            permDecision.behavior === "deny" ||
+            !isMutatingCall ||
+            sessionSelf.containerBinding !== null ||
+            currentPermMode === "bypassPermissions"
+              ? { action: "allow" as const, reason: "permission allowed" }
+              : yield* evaluateToolSafetyDecision(
+                  roundDecisionEndpoint,
+                  {
+                    cwd: decisionCwd,
+                    permissionMode: currentPermMode,
+                    toolName: target.effectiveName,
+                    summary: currentSummary,
+                    rawArgs: currentRawArgs,
+                    recentUserPrompt
+                  },
+                  decisionSettings,
+                  decisionStore
+                )
+
+          const worktreeCheck =
+            isMutatingCall && sessionSelf.worktreeRoot !== undefined
+              ? checkWorktreeToolConfinement({
+                  toolName: target.effectiveName,
+                  rawArgs: currentRawArgs,
+                  worktreeRoot: sessionSelf.worktreeRoot,
+                  readOnlyMode: false
+                })
+              : { safe: true as const }
+
+          const arbitrated = arbitratePreToolDecision({
+            permissionDecision: permDecision,
+            safetyAction: safetyDecision.action,
+            safetyReason: safetyDecision.reason,
+            worktreeSafe: worktreeCheck.safe,
+            worktreeReason: worktreeCheck.safe ? undefined : worktreeCheck.reason,
+            sandboxBypassRequested,
+            hookDecision: preHookRes.composed
+          })
+
+          const emitPermissionDenied = (reason: string) =>
+            sessionSelf.dispatchHook(
+              {
+                ...sessionSelf.buildHookBaseFields(turnId),
+                event: "PermissionDenied",
+                toolName: target.effectiveName,
+                rawArgs: currentRawArgs,
+                toolInput: currentInput!,
+                permissionMode: currentPermMode,
+                reason
+              },
+              {
+                endpoint: activeTurnEndpoint,
+                fetchImpl: options.fetchImpl,
+                signal: options.signal
+              }
+            )
+
+          if (arbitrated.behavior === "deny") {
+            let denyContent: string
+            if (arbitrated.reason._tag === "SandboxOverride") {
+              denyContent = `Blocked '${target.effectiveName}': ${arbitrated.reason.detail}.`
+            } else if (
+              arbitrated.reason._tag === "Mode" &&
+              arbitrated.reason.mode === "plan"
+            ) {
+              denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+            } else if (
+              arbitrated.reason._tag === "Mode" &&
+              arbitrated.reason.mode === "dontAsk"
+            ) {
+              denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in non-interactive dontAsk mode and no explicit allow rule matched.`
+            } else if (arbitrated.reason._tag === "Rule") {
+              const r = arbitrated.reason.rule
+              const patLabel = r.pattern ? ` matching '${r.pattern}'` : ""
+              denyContent = `Blocked '${target.effectiveName}' by ${r.source} deny rule (${r.toolName}${patLabel}).`
+            } else if (arbitrated.reason._tag === "SafetyCheck") {
+              denyContent = `${arbitrated.detail} Do not execute this command without explicit user approval.`
+            } else if (arbitrated.reason._tag === "Hook") {
+              denyContent = `Blocked '${target.effectiveName}' by PreToolUse hook (${arbitrated.reason.hookName}): ${arbitrated.detail}`
+            } else {
+              denyContent = `Blocked '${target.effectiveName}' by active permission policy.`
+            }
+            yield* emitPermissionDenied(denyContent)
+            return {
+              allowed: false as const,
+              preview: arbitrated.preview,
+              content: denyContent,
+              effectiveRawArgs: currentRawArgs,
+              parsedInput: currentInput
+            }
+          }
+
+          if (arbitrated.behavior === "defer") {
+            return {
+              allowed: false as const,
+              deferred: true as const,
+              preview: "deferred by hook",
+              content: `Deferred '${target.effectiveName}(${currentSummary})' by PreToolUse hook (${arbitrated.hookName}): ${arbitrated.detail}`,
+              effectiveRawArgs: currentRawArgs,
+              parsedInput: currentInput
+            }
+          }
+
+          if (arbitrated.behavior === "ask") {
+            const approvalReason = arbitrated.detail
+            const permReqHook = yield* sessionSelf.dispatchHook(
+              {
+                ...sessionSelf.buildHookBaseFields(turnId),
+                event: "PermissionRequest",
+                toolName: target.effectiveName,
+                rawArgs: currentRawArgs,
+                toolInput: currentInput,
+                permissionMode: currentPermMode,
+                reason: approvalReason
+              },
+              {
+                endpoint: activeTurnEndpoint,
+                fetchImpl: options.fetchImpl,
+                signal: options.signal
+              }
+            )
+
+            if (permReqHook.composed.decision === "deny" || !permReqHook.composed.continue) {
+              const denyContent =
+                permReqHook.composed.reason ??
+                `Blocked '${target.effectiveName}' by PermissionRequest hook.`
+              yield* emitPermissionDenied(denyContent)
+              return {
+                allowed: false as const,
+                preview: "blocked (hook)",
+                content: denyContent,
+                effectiveRawArgs: currentRawArgs,
+                parsedInput: currentInput
+              }
+            }
+
+            const isModeOnlyAsk =
+              arbitrated.reason._tag === "Mode" &&
+              worktreeCheck.safe &&
+              !sandboxBypassRequested &&
+              safetyDecision.action === "allow"
+            if (permReqHook.composed.decision === "allow" && isModeOnlyAsk) {
+              return {
+                allowed: true as const,
+                effectiveRawArgs: currentRawArgs,
+                effectiveSummary: currentSummary,
+                parsedInput: currentInput,
+                ...(preHookRes.composed.additionalContext !== undefined
+                  ? { additionalContext: preHookRes.composed.additionalContext }
+                  : {})
+              }
+            }
+
+            const approvalRequest = options.onApprovalRequest
+            if (!approvalRequest) {
+              const previewLabel = !worktreeCheck.safe
+                ? "blocked (worktree confinement)"
+                : sandboxBypassRequested
+                  ? "blocked (sandbox bypass requires approval)"
+                  : "denied (non-interactive)"
+              const denyContent = `Blocked '${target.effectiveName}(${currentSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
+              yield* emitPermissionDenied(denyContent)
+              return {
+                allowed: false as const,
+                preview: previewLabel,
+                content: denyContent,
+                effectiveRawArgs: currentRawArgs,
+                parsedInput: currentInput
+              }
+            }
+            const decision = yield* Effect.promise(() =>
+              approvalRequest({
+                toolName: target.effectiveName,
+                summary: currentSummary,
+                rawArgs: currentRawArgs,
+                reason: approvalReason
+              })
+            )
+            const isExplicitAskRule =
+              permDecision.reason._tag === "Rule" &&
+              permDecision.reason.rule.behavior === "ask"
+            if (
+              decision === "allow-session" &&
+              worktreeCheck.safe &&
+              !sandboxBypassRequested &&
+              !isExplicitAskRule
+            ) {
+              sessionSelf.addSessionAllowRule(target.effectiveName)
+            } else if (decision === "deny") {
+              const denyContent = `User denied execution of '${target.effectiveName}(${currentSummary})'. Do not retry this call unless asked.`
+              yield* emitPermissionDenied(denyContent)
+              return {
+                allowed: false as const,
+                preview: "denied by user",
+                content: denyContent,
+                effectiveRawArgs: currentRawArgs,
+                parsedInput: currentInput
+              }
+            }
+          }
+
+          return {
+            allowed: true as const,
+            effectiveRawArgs: currentRawArgs,
+            effectiveSummary: currentSummary,
+            parsedInput: currentInput,
+            ...(preHookRes.composed.additionalContext !== undefined
+              ? { additionalContext: preHookRes.composed.additionalContext }
+              : {})
+          }
+        })
+
+      const executeSingleCall = (
+        input: StreamingToolExecutionInput
+      ): Effect.Effect<StreamingToolExecutionOutcome<ExecutedToolCallRecord>> => {
+        const { call, index, metadata, signal: toolSignal, emitProgress } = input
+        const started = Date.now()
+        const callId =
+          metadata.callId ??
+          makeToolCallId(
+            call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}_${index}`
+          )
+        const tool = toolMap.get(call.name)
+        const summary = metadata.summary ?? (tool ? tool.summarizeArgs(call.arguments) : "")
+        const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
+        const grepMeta = call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
+        const callToolContext: ToolExecutionContext = {
+          ...toolContext,
+          signal: toolSignal
+        }
+
+        // Synchronous intra-turn dedupe check BEFORE yielding to Effect fibers so two
+        // identical parallel calls in the same round deterministically dedupe the second.
+        const isDedupeEligible = Boolean(tool?.isReadOnly())
+        const alreadySeen = executedCalls.has(dedupeKey) || roundExecutedCalls.has(dedupeKey)
+        let bypassIntraTurnDedupe = false
+        if (
+          isDedupeEligible &&
+          alreadySeen &&
+          call.name === "read" &&
+          sessionSelf.containerBinding === null
+        ) {
+          const readTarget = extractMutatedFilePath(call.arguments)
+          if (readTarget) {
+            try {
+              const resolvedRead = resolveToolPath(
+                callToolContext.cwd,
+                readTarget,
+                process.env["OA_AGENT_CONFINE_CWD"] === "1"
+              )
+              if (sessionSelf.fileStateCache.isStaleOnDisk(resolvedRead)) {
+                bypassIntraTurnDedupe = true
+              }
+            } catch {
+              // Fall through to standard dedupe
+            }
+          }
+        }
+        const isDuplicateCall = isDedupeEligible && alreadySeen && !bypassIntraTurnDedupe
+        if (isDedupeEligible && !isDuplicateCall) {
+          roundExecutedCalls.add(dedupeKey)
+        }
+
+        return Effect.gen(function* () {
+          if (toolSignal.aborted || options.signal?.aborted) {
+            const durationMs = Date.now() - started
+            const event = ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary,
+              preview: "aborted",
+              ok: false,
+              durationMs
+            })
+            return {
+              events: [event],
+              result: {
+                call,
+                summary,
+                deduped: false,
+                mutated: false,
+                ok: false,
+                preview: "aborted",
+                durationMs,
+                content: `Aborted ${call.name}.`
+              }
+            }
+          }
+
+          if (isDuplicateCall) {
+            const durationMs = Date.now() - started
+            const event = ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary,
+              preview: "duplicate skipped",
+              ok: false,
+              durationMs
+            })
+            return {
+              events: [event],
+              result: {
+                call,
+                summary,
+                deduped: true,
+                mutated: false,
+                ok: false,
+                preview: "duplicate skipped",
+                durationMs,
+                content:
+                  `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
+                  "Do not repeat identical calls — use the previous result or give your final answer now."
+              }
+            }
+          }
+
+          // If an unfiltered grep(pattern) already exhaustively returned all matches (< max limit),
+          // any narrower extension/path-filtered grep for the same query is strictly redundant.
+          if (grepMeta && !grepMeta.isUnfiltered) {
+            const priorSummary =
+              roundExhaustiveUnfilteredGreps.get(grepMeta.query) ??
+              exhaustiveUnfilteredGreps.get(grepMeta.query)
+            if (priorSummary !== undefined) {
+              const durationMs = Date.now() - started
+              const event = ChatTurnEvent.cases.ToolCallResult.make({
+                id: callId,
+                turnId,
+                name: call.name,
+                summary,
+                preview: "already searched all files",
+                ok: false,
+                durationMs
+              })
+              return {
+                events: [event],
+                result: {
+                  call,
+                  summary,
+                  deduped: true,
+                  mutated: false,
+                  ok: false,
+                  preview: "already searched all files",
+                  durationMs,
+                  content:
+                    `Skipped redundant filtered search: an unfiltered grep("${grepMeta.query}") already searched ALL files in ${callToolContext.cwd} (${priorSummary}). ` +
+                    "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout)."
+                }
+              }
+            }
+          }
+
+          if (!tool) {
+            const msg = `Unknown tool '${call.name}'.`
+            const durationMs = Date.now() - started
+            const event = ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary,
+              preview: "unknown tool",
+              ok: false,
+              durationMs
+            })
+            return {
+              events: [event],
+              result: {
+                call,
+                summary,
+                deduped: false,
+                mutated: false,
+                ok: false,
+                preview: "unknown tool",
+                durationMs,
+                content: msg
+              }
+            }
+          }
+
+          // Step 1 (Pre-permission validation): parse & validate tool input BEFORE
+          // evaluating permissions or prompting the user, so malformed JSON / missing
+          // required fields / wrong types fail fast without ever triggering approval UI.
+          const outerParsed = parseJsonArgsStrict(call.arguments)
+          if (!outerParsed.ok) {
+            const durationMs = Date.now() - started
+            const errorText = `Invalid arguments for '${call.name}': ${outerParsed.error}`
+            const event = ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary,
+              preview: "invalid arguments",
+              ok: false,
+              durationMs
+            })
+            return {
+              events: [event],
+              result: {
+                call,
+                summary,
+                deduped: false,
+                mutated: false,
+                ok: false,
+                preview: "invalid arguments",
+                durationMs,
+                content: errorText
+              }
+            }
+          }
+
+          if (tool.name === CALL_DYNAMIC_TOOL_NAME && tool.validateInput) {
+            const outerValidation = tool.validateInput(outerParsed.value, callToolContext)
+            if (!outerValidation.ok) {
+              const durationMs = Date.now() - started
+              const event = ChatTurnEvent.cases.ToolCallResult.make({
+                id: callId,
+                turnId,
+                name: call.name,
+                summary,
+                preview: "invalid arguments",
+                ok: false,
+                durationMs
+              })
+              return {
+                events: [event],
+                result: {
+                  call,
+                  summary,
+                  deduped: false,
+                  mutated: false,
+                  ok: false,
+                  preview: "invalid arguments",
+                  durationMs,
+                  content: outerValidation.error
+                }
+              }
+            }
+          }
+
+          const permTarget = resolvePermissionTarget(call, tool)
+          const effectiveParsed =
+            permTarget.effectiveTool === tool
+              ? outerParsed
+              : parseJsonArgsStrict(permTarget.effectiveRawArgs)
+          if (!effectiveParsed.ok) {
+            const durationMs = Date.now() - started
+            const errorText = `Invalid arguments for '${permTarget.effectiveName}': ${effectiveParsed.error}`
+            const event = ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary,
+              preview: "invalid arguments",
+              ok: false,
+              durationMs
+            })
+            return {
+              events: [event],
+              result: {
+                call,
+                summary,
+                deduped: false,
+                mutated: false,
+                ok: false,
+                preview: "invalid arguments",
+                durationMs,
+                content: errorText
+              }
+            }
+          }
+
+          const parsedInput = effectiveParsed.value
+          const validationResult = permTarget.effectiveTool.validateInput
+            ? permTarget.effectiveTool.validateInput(parsedInput, callToolContext)
+            : validateToolParameters(permTarget.effectiveTool.parameters, parsedInput)
+          if (!validationResult.ok) {
+            const durationMs = Date.now() - started
+            const event = ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary,
+              preview: "invalid arguments",
+              ok: false,
+              durationMs
+            })
+            return {
+              events: [event],
+              result: {
+                call,
+                summary,
+                deduped: false,
+                mutated: false,
+                ok: false,
+                preview: "invalid arguments",
+                durationMs,
+                content: validationResult.error
+              }
+            }
+          }
+
+          // Step 2: Unified authorization gate (PreToolUse hook + updatedInput re-validation +
+          // evaluatePermission + sandbox override + Nemotron safety decision gate + worktree
+          // confinement + PermissionRequest/PermissionDenied hooks + interactive approval).
+          const authResult = yield* authorizeToolTarget(
+            {
+              ...permTarget,
+              toolCallId: callId,
+              parsedInput
+            },
+            callToolContext
+          )
+          if (!authResult.allowed) {
+            const durationMs = Date.now() - started
+            if (authResult.validationFailed) {
+              yield* sessionSelf.dispatchHook(
+                {
+                  ...sessionSelf.buildHookBaseFields(turnId),
+                  event: "PostToolUseFailure",
+                  toolName: permTarget.effectiveName,
+                  toolCallId: callId,
+                  rawArgs: authResult.effectiveRawArgs,
+                  ...(authResult.parsedInput !== undefined
+                    ? { toolInput: authResult.parsedInput }
+                    : {}),
+                  error: authResult.content,
+                  preview: authResult.preview,
+                  durationMs
+                },
+                {
+                  endpoint: activeTurnEndpoint,
+                  fetchImpl: options.fetchImpl,
+                  signal: options.signal
+                }
+              )
+            }
+            const event = ChatTurnEvent.cases.ToolCallResult.make({
+              id: callId,
+              turnId,
+              name: call.name,
+              summary,
+              preview: authResult.preview,
+              ok: false,
+              durationMs
+            })
+            return {
+              events: [event],
+              result: {
+                call,
+                summary,
+                deduped: false,
+                mutated: false,
+                ok: false,
+                preview: authResult.preview,
+                durationMs,
+                content: authResult.content
+              }
+            }
+          }
+
+          const executedEffectiveRawArgs = authResult.effectiveRawArgs
+          const executedEffectiveInput = authResult.parsedInput
+          const executedSummary =
+            permTarget.effectiveTool === tool ? authResult.effectiveSummary : summary
+          const executedCallArgs =
+            permTarget.effectiveTool === tool
+              ? executedEffectiveRawArgs
+              : executedEffectiveRawArgs === permTarget.effectiveRawArgs
+                ? call.arguments
+                : JSON.stringify({
+                    name: permTarget.effectiveName,
+                    arguments: executedEffectiveInput
+                  })
+
+          let pendingTurnSnapshot: PendingPreEditSnapshot | undefined
+          if (
+            sessionSelf.depth === 0 &&
+            sessionSelf.containerBinding === null &&
+            (call.name === "write" || call.name === "edit")
+          ) {
+            const targetPath = extractMutatedFilePath(executedCallArgs)
+            if (targetPath) {
+              try {
+                const resolvedTarget = resolveToolPath(
+                  callToolContext.cwd,
+                  targetPath,
+                  process.env["OA_AGENT_CONFINE_CWD"] === "1"
+                )
+                pendingTurnSnapshot = sessionSelf.turnSnapshots.preparePreEditSnapshot(
+                  turnNumber,
+                  resolvedTarget
+                )
+              } catch {
+                // Path errors are reported directly by the tool
+              }
+            }
+          }
+
+          const output = isSubagentTool(tool)
+            ? yield* tool.executeWithHooks(executedCallArgs, callToolContext, {
+                signal: toolSignal,
+                fetchImpl: options.fetchImpl,
+                onApprovalRequest: options.onApprovalRequest,
+                parentForkSnapshot: roundForkSnapshot,
+                onProgress: (detail) => {
+                  emitProgress(detail)
+                }
+              })
+            : isExecuteBatchTool(permTarget.effectiveTool)
+              ? yield* permTarget.effectiveTool.executeWithGate(
+                  executedEffectiveRawArgs,
+                  callToolContext,
+                  ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
+                    Effect.gen(function* () {
+                      const innerSummary = innerTool.summarizeArgs(innerRawArgs)
+                      const innerAuth = yield* authorizeToolTarget(
+                        {
+                          effectiveTool: innerTool,
+                          effectiveName: innerTool.name,
+                          effectiveSummary: innerSummary,
+                          effectiveRawArgs: innerRawArgs
+                        },
+                        innerCtx
+                      )
+                      if (!innerAuth.allowed) {
+                        return {
+                          ok: false,
+                          preview: innerAuth.preview,
+                          content: innerAuth.content
+                        }
+                      }
+                      return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
+                    })
+                )
+              : yield* tool.executeRaw(executedCallArgs, callToolContext)
+
+          if (pendingTurnSnapshot && output.ok && output.mutated) {
+            sessionSelf.turnSnapshots.commitPreEditSnapshot(turnNumber, pendingTurnSnapshot)
+          }
+
+          const durationMs = Date.now() - started
+          let content = output.content
+          let effectiveRawOutput = output.rawOutput
+
+          // Reset read/search deduplication caches after any workspace mutation (write/edit/mutating bash/subagent)
+          if (output.mutated) {
+            executedCalls.clear()
+            roundExecutedCalls.clear()
+            zeroMatchQueries.clear()
+            exhaustiveUnfilteredGreps.clear()
+            roundExhaustiveUnfilteredGreps.clear()
+          }
+
+          // Passive post-edit LSP diagnostics (host workspace only, lazy & deduplicated)
+          if (
+            output.ok &&
+            (call.name === "write" || call.name === "edit") &&
+            sessionSelf.containerBinding === null
+          ) {
+            const mutatedPath = extractMutatedFilePath(executedCallArgs)
+            if (mutatedPath && sessionSelf.lspBridge.supportsPassiveDiagnostics(mutatedPath)) {
+              const passive = yield* sessionSelf.lspBridge.collectPassivePostEditDiagnostics(
+                mutatedPath,
+                callToolContext.cwd
+              )
+              if (passive.formattedBlock) {
+                content = `${content}\n\n${passive.formattedBlock}`
+                effectiveRawOutput = undefined
+              }
+            }
+          }
+
+          let grepZeroMatchQuery: string | undefined
+          if (grepMeta) {
+            if (grepMeta.isUnfiltered && output.ok) {
+              const matchCount = Number.parseInt(output.preview, 10)
+              if (Number.isFinite(matchCount) && matchCount < 20) {
+                roundExhaustiveUnfilteredGreps.set(grepMeta.query, output.preview)
+              }
+            }
+            if (output.preview === "0 matches") {
+              grepZeroMatchQuery = grepMeta.query
+            }
+          }
+
+          // PostToolUse / PostToolUseFailure lifecycle hooks
+          if (output.ok) {
+            const postHookRes = yield* sessionSelf.dispatchHook(
+              {
+                ...sessionSelf.buildHookBaseFields(turnId),
+                event: "PostToolUse",
+                toolName: permTarget.effectiveName,
+                toolCallId: callId,
+                rawArgs: executedEffectiveRawArgs,
+                toolInput: executedEffectiveInput,
+                output: content,
+                preview: output.preview,
+                ok: true,
+                ...(output.mutated !== undefined ? { mutated: output.mutated } : {}),
+                durationMs
+              },
+              {
+                endpoint: activeTurnEndpoint,
+                fetchImpl: options.fetchImpl,
+                signal: options.signal
+              }
+            )
+            if (postHookRes.composed.updatedToolOutput !== undefined) {
+              content = postHookRes.composed.updatedToolOutput
+              effectiveRawOutput = undefined
+            }
+            if (authResult.additionalContext) {
+              content = `${content}\n\n${authResult.additionalContext}`
+              effectiveRawOutput = undefined
+            }
+            if (postHookRes.composed.additionalContext) {
+              content = `${content}\n\n${postHookRes.composed.additionalContext}`
+              effectiveRawOutput = undefined
+            }
+          } else {
+            const postFailRes = yield* sessionSelf.dispatchHook(
+              {
+                ...sessionSelf.buildHookBaseFields(turnId),
+                event: "PostToolUseFailure",
+                toolName: permTarget.effectiveName,
+                toolCallId: callId,
+                rawArgs: executedEffectiveRawArgs,
+                toolInput: executedEffectiveInput,
+                error: content,
+                preview: output.preview,
+                durationMs
+              },
+              {
+                endpoint: activeTurnEndpoint,
+                fetchImpl: options.fetchImpl,
+                signal: options.signal
+              }
+            )
+            if (postFailRes.composed.additionalContext) {
+              content = `${content}\n\n${postFailRes.composed.additionalContext}`
+              effectiveRawOutput = undefined
+            }
+          }
+
+          const event = ChatTurnEvent.cases.ToolCallResult.make({
+            id: callId,
+            turnId,
+            name: call.name,
+            summary: executedSummary,
+            preview: output.preview,
+            ok: output.ok,
+            durationMs,
+            mutated: output.mutated === true
+          })
+
+          return {
+            events: [event],
+            result: {
+              call,
+              summary: executedSummary,
+              deduped: false,
+              mutated: output.mutated === true,
+              ok: output.ok,
+              preview: output.preview,
+              durationMs,
+              content,
+              ...(effectiveRawOutput !== undefined ? { rawOutput: effectiveRawOutput } : {}),
+              ...(grepZeroMatchQuery !== undefined ? { grepZeroMatchQuery } : {})
+            }
+          }
+        })
+      }
+
+      const roundExecutor = new StreamingToolExecutor<ExecutedToolCallRecord>({
+        maxConcurrency: MAX_TOOL_CONCURRENCY,
+        turnSignal: options.signal,
+        makeStartEvent: ({ call, index, metadata }) =>
+          ChatTurnEvent.cases.ToolCallStart.make({
+            id:
+              metadata.callId ??
+              makeToolCallId(
+                call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}_${index}`
+              ),
+            turnId,
+            name: call.name,
+            summary: metadata.summary ?? "",
+            rawArgs: call.arguments
+          }),
+        makeCancelledOutcome: ({ call, index, metadata, reason }) => {
+          const callId =
+            metadata.callId ??
+            makeToolCallId(
+              call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}_${index}`
+            )
+          const summary = metadata.summary ?? ""
+          const event = ChatTurnEvent.cases.ToolCallResult.make({
+            id: callId,
+            turnId,
+            name: call.name,
+            summary,
+            preview: "aborted",
+            ok: false,
+            durationMs: 0
+          })
+          return {
+            events: [event],
+            result: {
+              call,
+              summary,
+              deduped: false,
+              mutated: false,
+              ok: false,
+              preview: "aborted",
+              durationMs: 0,
+              content: `Aborted ${call.name} (${reason}).`
+            }
+          }
+        },
+        execute: executeSingleCall
+      })
+
+      const earlyFinishedRecords: Array<ExecutedToolCallRecord> = []
+      const drainEarlyFinished = (): Array<ChatTurnEvent> => {
+        const out: Array<ChatTurnEvent> = []
+        for (const finished of roundExecutor.takeFinishedResults()) {
+          earlyFinishedRecords.push(finished.result)
+          out.push(...finished.events)
+        }
+        return out
+      }
+
       const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
         tools: wireTools,
         toolChoice,
@@ -3203,7 +4323,7 @@ export class ChatSession {
         signal: options.signal,
         fetchImpl: options.fetchImpl
       }).pipe(
-        Stream.filter((event) => {
+        Stream.flatMap((event): Stream.Stream<ChatTurnEvent> => {
           if (ChatTurnEvent.guards.Done(event)) {
             roundDone = {
               text: event.text,
@@ -3216,9 +4336,18 @@ export class ChatSession {
               finishReason: event.finishReason,
               truncated: event.truncated
             }
-            return false
+            return Stream.empty
           }
-          return true
+          if (ChatTurnEvent.guards.ToolCallReady(event)) {
+            if (canExecuteToolsThisRound) {
+              const meta = classifyToolCallForExecutor(event.call, roundExecutor.size())
+              roundExecutor.addTool(event.call, meta)
+            }
+            const early = drainEarlyFinished()
+            return early.length > 0 ? Stream.fromIterable(early) : Stream.empty
+          }
+          const early = canExecuteToolsThisRound ? drainEarlyFinished() : []
+          return early.length > 0 ? Stream.fromIterable([...early, event]) : Stream.make(event)
         })
       )
 
@@ -3731,7 +4860,6 @@ export class ChatSession {
         retryEffortOverride = undefined
         // Only enforce a round ceiling if an explicit finite `maxToolRounds` was configured.
         // By default (`Number.POSITIVE_INFINITY`), both main sessions and subagents run until completion.
-        const effectiveMaxRounds = this.maxToolRounds
         if (limitNoticeSent || round >= effectiveMaxRounds) {
           const fallbackReminder =
             "Tool calls are disabled for this final response. Write your concise final answer now using only the evidence gathered above."
@@ -3760,96 +4888,16 @@ export class ChatSession {
         turnMessages.push(assistantWithCalls)
         newHistoryEntries.push(assistantWithCalls)
 
-        const startEvents: ReadonlyArray<ChatTurnEvent> = done.toolCalls.map((call, idx) => {
-          const tool = toolMap.get(call.name)
-          const summary = tool ? tool.summarizeArgs(call.arguments) : ""
-          const callId = makeToolCallId(
-            call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}_${idx}`
-          )
-          return ChatTurnEvent.cases.ToolCallStart.make({
-            id: callId,
-            turnId,
-            name: call.name,
-            summary,
-            rawArgs: call.arguments
-          })
-        })
-
-        const effectiveToolContext: ToolExecutionContext =
-          options.signal && toolContext.signal !== options.signal
-            ? { ...toolContext, signal: options.signal }
-            : toolContext
-
-        const resolvePermissionTarget = (
-          call: ChatToolCall,
-          tool: WorkspaceTool
-        ): {
-          readonly effectiveTool: WorkspaceTool
-          readonly effectiveName: string
-          readonly effectiveSummary: string
-          readonly effectiveRawArgs: string
-        } => {
-          if (tool.name === CALL_DYNAMIC_TOOL_NAME) {
-            const resolved = parseDeferredToolInvocation(call.arguments, deferredCandidatePool)
-            if (resolved.ok) {
-              return {
-                effectiveTool: resolved.tool,
-                effectiveName: resolved.tool.name,
-                effectiveSummary: resolved.tool.summarizeArgs(resolved.targetRawArgs),
-                effectiveRawArgs: resolved.targetRawArgs
-              }
-            }
-          }
-          return {
-            effectiveTool: tool,
-            effectiveName: tool.name,
-            effectiveSummary: tool.summarizeArgs(call.arguments),
-            effectiveRawArgs: call.arguments
-          }
-        }
-
-        const batches = partitionToolCalls(
-          done.toolCalls,
-          (call) => {
-            const tool = toolMap.get(call.name)
-            if (!tool) return false
-            const permTarget = resolvePermissionTarget(call, tool)
-            const parsedArgs = parseJsonArgsStrict(permTarget.effectiveRawArgs)
-            const parsedInput = parsedArgs.ok ? parsedArgs.value : undefined
-            if (!permTarget.effectiveTool.isConcurrencySafe(parsedInput)) return false
-            const inputReadOnly = permTarget.effectiveTool.isReadOnly(parsedInput)
-            const modeCheckReadOnly =
-              inputReadOnly ||
-              permTarget.effectiveName === AGENT_TOOL_NAME ||
-              permTarget.effectiveName === EXECUTE_BATCH_TOOL_NAME
-            const permDecision = this.evaluateToolPermission(permTarget.effectiveName, {
-              isReadOnly: modeCheckReadOnly,
-              rawArgs: permTarget.effectiveRawArgs,
-              parsedInput
-            })
-            if (permDecision.behavior === "ask") {
-              return false
-            }
-            return true
-          },
-          MAX_TOOL_CONCURRENCY
-        )
-
         let nextSynthesisMode: "normal" | "notice" =
           round + 1 >= effectiveMaxRounds ? "notice" : "normal"
         const transcript = this.transcript
-        const currentPermMode = this.permissionMode
         const workspaceContext = this.workspaceContext
         const workspaceSessionId = this.workspaceSessionId
         const spillSessionId = this.transcript?.sessionId ?? this.spillSessionId
         const spillBaseTmpDir = this.spillBaseTmpDir
         const contentReplacementState = this.contentReplacementState
         const activeEndpoint = this.endpoint
-        const decisionSettings = this.decisionSettings
-        const decisionStore = this.decisionStore
-        const decisionCwd = this.cwd
         const cloudApiKey = this.cloudAuth?.accessToken
-        const recentUserPrompt = userPrompt
         const setLastDecisionEndpoint = (ep: DecisionEndpoint | undefined): void => {
           this.lastDecisionEndpoint = ep
         }
@@ -3864,13 +4912,9 @@ export class ChatSession {
           Stream.callback<ChatTurnEvent, ChatProviderError>((queue) =>
             Effect.forkScoped(
               Effect.gen(function* () {
-                for (const startEvent of startEvents) {
-                  Queue.offerUnsafe(queue, startEvent)
-                }
-
                 // Freeze parent prompt + conversation snapshot once per tool batch so all parallel
                 // `subagent_type: "fork"` siblings share a 100% byte-identical prefix.
-                const turnForkSnapshot: PsionicParentForkSnapshot = {
+                roundForkSnapshot = {
                   provider: activeTurnEndpoint.provider,
                   model: activeTurnEndpoint.model,
                   baseUrl: activeTurnEndpoint.baseUrl,
@@ -3898,920 +4942,37 @@ export class ChatSession {
                       })
                     : undefined
                 if (activeDecisionEndpoint) {
+                  roundDecisionEndpoint = activeDecisionEndpoint
                   setLastDecisionEndpoint(activeDecisionEndpoint)
                 }
 
-                interface ExecutedToolCallRecord {
-                  readonly call: ChatToolCall
-                  readonly summary: string
-                  readonly deduped: boolean
-                  readonly mutated: boolean
-                  readonly ok: boolean
-                  readonly preview: string
-                  readonly durationMs: number
-                  readonly content: string
-                  readonly rawOutput?: string | undefined
-                }
+                // Reconcile any tool calls from Done.toolCalls not already dispatched mid-stream,
+                // mark the stream complete so deferred mutating/approval/fork tools can start,
+                // and drain all remaining buffered events + results in strict arrival order.
+                roundExecutor.reconcile(done.toolCalls, classifyToolCallForExecutor)
+                roundExecutor.markStreamComplete()
 
-                const validateToolInputStrict = (
-                  tool: WorkspaceTool,
-                  input: Record<string, unknown>,
-                  ctx: WorkspaceToolContext
-                ) => {
-                  if (tool.validateInput) {
-                    const customCheck = tool.validateInput(input, ctx)
-                    if (!customCheck.ok) return customCheck
-                    if (tool.name !== "todowrite") {
-                      const paramCheck = validateToolParameters(tool.parameters, input)
-                      if (!paramCheck.ok) return paramCheck
+                const remainingRecords: Array<ExecutedToolCallRecord> = []
+                yield* Effect.promise(async () => {
+                  for await (const finished of roundExecutor.getRemainingResults()) {
+                    for (const ev of finished.events) {
+                      Queue.offerUnsafe(queue, ev)
                     }
-                    return { ok: true as const }
+                    remainingRecords.push(finished.result)
                   }
-                  return validateToolParameters(tool.parameters, input)
+                })
+
+                const results: Array<ExecutedToolCallRecord> = [
+                  ...earlyFinishedRecords,
+                  ...remainingRecords
+                ]
+                for (const k of roundExecutedCalls) {
+                  executedCalls.add(k)
                 }
-
-                const authorizeToolTarget = (target: {
-                  readonly effectiveTool: WorkspaceTool
-                  readonly effectiveName: string
-                  readonly effectiveSummary: string
-                  readonly effectiveRawArgs: string
-                  readonly toolCallId?: string | undefined
-                  readonly parsedInput?: Record<string, unknown> | undefined
-                }): Effect.Effect<
-                  | {
-                      readonly allowed: true
-                      readonly effectiveRawArgs: string
-                      readonly effectiveSummary: string
-                      readonly parsedInput: Record<string, unknown>
-                      readonly additionalContext?: string | undefined
-                    }
-                  | {
-                      readonly allowed: false
-                      readonly deferred?: boolean | undefined
-                      readonly validationFailed?: boolean | undefined
-                      readonly preview: string
-                      readonly content: string
-                      readonly effectiveRawArgs: string
-                      readonly parsedInput?: Record<string, unknown> | undefined
-                    }
-                > =>
-                  Effect.gen(function* () {
-                    let currentRawArgs = target.effectiveRawArgs
-                    let currentSummary = target.effectiveSummary
-                    let currentInput = target.parsedInput
-                    if (currentInput === undefined) {
-                      const parsed = parseJsonArgsStrict(currentRawArgs)
-                      if (!parsed.ok) {
-                        return {
-                          allowed: false as const,
-                          preview: "invalid arguments",
-                          content: `Invalid arguments for '${target.effectiveName}': ${parsed.error}`,
-                          effectiveRawArgs: currentRawArgs
-                        }
-                      }
-                      currentInput = parsed.value
-                      const validationResult = validateToolInputStrict(
-                        target.effectiveTool,
-                        currentInput,
-                        effectiveToolContext
-                      )
-                      if (!validationResult.ok) {
-                        return {
-                          allowed: false as const,
-                          preview: "invalid arguments",
-                          content: validationResult.error,
-                          effectiveRawArgs: currentRawArgs,
-                          parsedInput: currentInput
-                        }
-                      }
-                    }
-
-                    // PreToolUse lifecycle hook (runs before execution; may inspect, rewrite input,
-                    // add context, defer, ask, or deny — NEVER bypasses explicit deny/ask/plan/sandbox/safety).
-                    const preHookRes = yield* sessionSelf.dispatchHook(
-                      {
-                        ...sessionSelf.buildHookBaseFields(turnId),
-                        event: "PreToolUse",
-                        toolName: target.effectiveName,
-                        ...(target.toolCallId !== undefined ? { toolCallId: target.toolCallId } : {}),
-                        rawArgs: currentRawArgs,
-                        toolInput: currentInput
-                      },
-                      {
-                        endpoint: activeTurnEndpoint,
-                        fetchImpl: options.fetchImpl,
-                        signal: options.signal
-                      }
-                    )
-
-                    if (preHookRes.composed.updatedInput !== undefined) {
-                      const rewrittenInput = preHookRes.composed.updatedInput
-                      const rewrittenRawArgs = JSON.stringify(rewrittenInput)
-                      const reval = validateToolInputStrict(
-                        target.effectiveTool,
-                        rewrittenInput,
-                        effectiveToolContext
-                      )
-                      if (!reval.ok) {
-                        return {
-                          allowed: false as const,
-                          validationFailed: true as const,
-                          preview: "invalid arguments (hook)",
-                          content: `Invalid rewritten arguments from PreToolUse hook for '${target.effectiveName}': ${reval.error}`,
-                          effectiveRawArgs: rewrittenRawArgs,
-                          parsedInput: rewrittenInput
-                        }
-                      }
-                      currentInput = rewrittenInput
-                      currentRawArgs = rewrittenRawArgs
-                      currentSummary = target.effectiveTool.summarizeArgs(currentRawArgs)
-                    }
-
-                    const sandboxBypassRequested =
-                      sessionSelf.containerBinding === null &&
-                      extractDangerouslyDisableSandbox(target.effectiveName, currentRawArgs)
-                    const inputReadOnly = target.effectiveTool.isReadOnly(currentInput)
-                    // `agent` itself delegates into a child session enforcing strict parent
-                    // `permissionModeFloor` + `permissionRules`, so mode-level read-only checks
-                    // allow delegation while explicit `deny`/`ask` rules on `agent` still apply.
-                    const modeCheckReadOnly =
-                      inputReadOnly ||
-                      target.effectiveName === AGENT_TOOL_NAME ||
-                      target.effectiveName === EXECUTE_BATCH_TOOL_NAME
-                    const permDecision = sessionSelf.evaluateToolPermission(target.effectiveName, {
-                      isReadOnly: modeCheckReadOnly,
-                      rawArgs: currentRawArgs,
-                      parsedInput: currentInput,
-                      dangerouslyDisableSandbox: sandboxBypassRequested
-                    })
-
-                    const isMutatingCall = isMutatingToolName(target.effectiveName, inputReadOnly)
-
-                    // Inside an isolated disposable Terminal-Bench container, containerTools.ts
-                    // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
-                    // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
-                    const safetyDecision =
-                      permDecision.behavior === "deny" ||
-                      !isMutatingCall ||
-                      sessionSelf.containerBinding !== null ||
-                      currentPermMode === "bypassPermissions"
-                        ? { action: "allow" as const, reason: "permission allowed" }
-                        : yield* evaluateToolSafetyDecision(
-                            activeDecisionEndpoint,
-                            {
-                              cwd: decisionCwd,
-                              permissionMode: currentPermMode,
-                              toolName: target.effectiveName,
-                              summary: currentSummary,
-                              rawArgs: currentRawArgs,
-                              recentUserPrompt
-                            },
-                            decisionSettings,
-                            decisionStore
-                          )
-
-                    const worktreeCheck =
-                      isMutatingCall && sessionSelf.worktreeRoot !== undefined
-                        ? checkWorktreeToolConfinement({
-                            toolName: target.effectiveName,
-                            rawArgs: currentRawArgs,
-                            worktreeRoot: sessionSelf.worktreeRoot,
-                            readOnlyMode: false
-                          })
-                        : { safe: true as const }
-
-                    const arbitrated = arbitratePreToolDecision({
-                      permissionDecision: permDecision,
-                      safetyAction: safetyDecision.action,
-                      safetyReason: safetyDecision.reason,
-                      worktreeSafe: worktreeCheck.safe,
-                      worktreeReason: worktreeCheck.safe ? undefined : worktreeCheck.reason,
-                      sandboxBypassRequested,
-                      hookDecision: preHookRes.composed
-                    })
-
-                    const emitPermissionDenied = (reason: string) =>
-                      sessionSelf.dispatchHook(
-                        {
-                          ...sessionSelf.buildHookBaseFields(turnId),
-                          event: "PermissionDenied",
-                          toolName: target.effectiveName,
-                          rawArgs: currentRawArgs,
-                          toolInput: currentInput!,
-                          permissionMode: currentPermMode,
-                          reason
-                        },
-                        {
-                          endpoint: activeTurnEndpoint,
-                          fetchImpl: options.fetchImpl,
-                          signal: options.signal
-                        }
-                      )
-
-                    if (arbitrated.behavior === "deny") {
-                      let denyContent: string
-                      if (arbitrated.reason._tag === "SandboxOverride") {
-                        denyContent = `Blocked '${target.effectiveName}': ${arbitrated.reason.detail}.`
-                      } else if (
-                        arbitrated.reason._tag === "Mode" &&
-                        arbitrated.reason.mode === "plan"
-                      ) {
-                        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
-                      } else if (
-                        arbitrated.reason._tag === "Mode" &&
-                        arbitrated.reason.mode === "dontAsk"
-                      ) {
-                        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in non-interactive dontAsk mode and no explicit allow rule matched.`
-                      } else if (arbitrated.reason._tag === "Rule") {
-                        const r = arbitrated.reason.rule
-                        const patLabel = r.pattern ? ` matching '${r.pattern}'` : ""
-                        denyContent = `Blocked '${target.effectiveName}' by ${r.source} deny rule (${r.toolName}${patLabel}).`
-                      } else if (arbitrated.reason._tag === "SafetyCheck") {
-                        denyContent = `${arbitrated.detail} Do not execute this command without explicit user approval.`
-                      } else if (arbitrated.reason._tag === "Hook") {
-                        denyContent = `Blocked '${target.effectiveName}' by PreToolUse hook (${arbitrated.reason.hookName}): ${arbitrated.detail}`
-                      } else {
-                        denyContent = `Blocked '${target.effectiveName}' by active permission policy.`
-                      }
-                      yield* emitPermissionDenied(denyContent)
-                      return {
-                        allowed: false as const,
-                        preview: arbitrated.preview,
-                        content: denyContent,
-                        effectiveRawArgs: currentRawArgs,
-                        parsedInput: currentInput
-                      }
-                    }
-
-                    if (arbitrated.behavior === "defer") {
-                      return {
-                        allowed: false as const,
-                        deferred: true as const,
-                        preview: "deferred by hook",
-                        content: `Deferred '${target.effectiveName}(${currentSummary})' by PreToolUse hook (${arbitrated.hookName}): ${arbitrated.detail}`,
-                        effectiveRawArgs: currentRawArgs,
-                        parsedInput: currentInput
-                      }
-                    }
-
-                    if (arbitrated.behavior === "ask") {
-                      const approvalReason = arbitrated.detail
-                      const permReqHook = yield* sessionSelf.dispatchHook(
-                        {
-                          ...sessionSelf.buildHookBaseFields(turnId),
-                          event: "PermissionRequest",
-                          toolName: target.effectiveName,
-                          rawArgs: currentRawArgs,
-                          toolInput: currentInput,
-                          permissionMode: currentPermMode,
-                          reason: approvalReason
-                        },
-                        {
-                          endpoint: activeTurnEndpoint,
-                          fetchImpl: options.fetchImpl,
-                          signal: options.signal
-                        }
-                      )
-
-                      if (permReqHook.composed.decision === "deny" || !permReqHook.composed.continue) {
-                        const denyContent =
-                          permReqHook.composed.reason ??
-                          `Blocked '${target.effectiveName}' by PermissionRequest hook.`
-                        yield* emitPermissionDenied(denyContent)
-                        return {
-                          allowed: false as const,
-                          preview: "blocked (hook)",
-                          content: denyContent,
-                          effectiveRawArgs: currentRawArgs,
-                          parsedInput: currentInput
-                        }
-                      }
-
-                      const isModeOnlyAsk =
-                        arbitrated.reason._tag === "Mode" &&
-                        worktreeCheck.safe &&
-                        !sandboxBypassRequested &&
-                        safetyDecision.action === "allow"
-                      if (permReqHook.composed.decision === "allow" && isModeOnlyAsk) {
-                        return {
-                          allowed: true as const,
-                          effectiveRawArgs: currentRawArgs,
-                          effectiveSummary: currentSummary,
-                          parsedInput: currentInput,
-                          ...(preHookRes.composed.additionalContext !== undefined
-                            ? { additionalContext: preHookRes.composed.additionalContext }
-                            : {})
-                        }
-                      }
-
-                      const approvalRequest = options.onApprovalRequest
-                      if (!approvalRequest) {
-                        const previewLabel = !worktreeCheck.safe
-                          ? "blocked (worktree confinement)"
-                          : sandboxBypassRequested
-                            ? "blocked (sandbox bypass requires approval)"
-                            : "denied (non-interactive)"
-                        const denyContent = `Blocked '${target.effectiveName}(${currentSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
-                        yield* emitPermissionDenied(denyContent)
-                        return {
-                          allowed: false as const,
-                          preview: previewLabel,
-                          content: denyContent,
-                          effectiveRawArgs: currentRawArgs,
-                          parsedInput: currentInput
-                        }
-                      }
-                      const decision = yield* Effect.promise(() =>
-                        approvalRequest({
-                          toolName: target.effectiveName,
-                          summary: currentSummary,
-                          rawArgs: currentRawArgs,
-                          reason: approvalReason
-                        })
-                      )
-                      const isExplicitAskRule =
-                        permDecision.reason._tag === "Rule" &&
-                        permDecision.reason.rule.behavior === "ask"
-                      if (
-                        decision === "allow-session" &&
-                        worktreeCheck.safe &&
-                        !sandboxBypassRequested &&
-                        !isExplicitAskRule
-                      ) {
-                        sessionSelf.addSessionAllowRule(target.effectiveName)
-                      } else if (decision === "deny") {
-                        const denyContent = `User denied execution of '${target.effectiveName}(${currentSummary})'. Do not retry this call unless asked.`
-                        yield* emitPermissionDenied(denyContent)
-                        return {
-                          allowed: false as const,
-                          preview: "denied by user",
-                          content: denyContent,
-                          effectiveRawArgs: currentRawArgs,
-                          parsedInput: currentInput
-                        }
-                      }
-                    }
-
-                    return {
-                      allowed: true as const,
-                      effectiveRawArgs: currentRawArgs,
-                      effectiveSummary: currentSummary,
-                      parsedInput: currentInput,
-                      ...(preHookRes.composed.additionalContext !== undefined
-                        ? { additionalContext: preHookRes.composed.additionalContext }
-                        : {})
-                    }
-                  })
-
-                const executeSingleCall = (
-                  call: ChatToolCall
-                ): Effect.Effect<ExecutedToolCallRecord> =>
-                  Effect.gen(function* () {
-                    const started = Date.now()
-                    const callId = makeToolCallId(
-                      call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}`
-                    )
-                    const tool = toolMap.get(call.name)
-                    const summary = tool ? tool.summarizeArgs(call.arguments) : ""
-                    const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
-                    const grepMeta =
-                      call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
-
-                    if (options.signal?.aborted) {
-                      const durationMs = Date.now() - started
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: callId,
-                        turnId,
-                        name: call.name,
-                        summary,
-                        preview: "aborted",
-                        ok: false,
-                        durationMs
-                      })
-                      Queue.offerUnsafe(queue, event)
-                      return {
-                        call,
-                        summary,
-                        deduped: false,
-                        mutated: false,
-                        ok: false,
-                        preview: "aborted",
-                        durationMs,
-                        content: `Aborted ${call.name}.`
-                      }
-                    }
-
-                    const isDedupeEligible = Boolean(tool?.isReadOnly())
-                    let bypassIntraTurnDedupe = false
-                    if (
-                      isDedupeEligible &&
-                      executedCalls.has(dedupeKey) &&
-                      call.name === "read" &&
-                      sessionSelf.containerBinding === null
-                    ) {
-                      const readTarget = extractMutatedFilePath(call.arguments)
-                      if (readTarget) {
-                        try {
-                          const resolvedRead = resolveToolPath(
-                            effectiveToolContext.cwd,
-                            readTarget,
-                            process.env["OA_AGENT_CONFINE_CWD"] === "1"
-                          )
-                          if (sessionSelf.fileStateCache.isStaleOnDisk(resolvedRead)) {
-                            bypassIntraTurnDedupe = true
-                          }
-                        } catch {
-                          // Fall through to standard dedupe
-                        }
-                      }
-                    }
-
-                    if (isDedupeEligible && executedCalls.has(dedupeKey) && !bypassIntraTurnDedupe) {
-                      const durationMs = Date.now() - started
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: callId,
-                        turnId,
-                        name: call.name,
-                        summary,
-                        preview: "duplicate skipped",
-                        ok: false,
-                        durationMs
-                      })
-                      Queue.offerUnsafe(queue, event)
-                      return {
-                        call,
-                        summary,
-                        deduped: true,
-                        mutated: false,
-                        ok: false,
-                        preview: "duplicate skipped",
-                        durationMs,
-                        content:
-                          `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
-                          "Do not repeat identical calls — use the previous result or give your final answer now."
-                      }
-                    }
-
-                    // If an unfiltered grep(pattern) already exhaustively returned all matches (< max limit),
-                    // any narrower extension/path-filtered grep for the same query is strictly redundant.
-                    if (grepMeta && !grepMeta.isUnfiltered) {
-                      const priorSummary = exhaustiveUnfilteredGreps.get(grepMeta.query)
-                      if (priorSummary !== undefined) {
-                        const durationMs = Date.now() - started
-                        const event = ChatTurnEvent.cases.ToolCallResult.make({
-                          id: callId,
-                          turnId,
-                          name: call.name,
-                          summary,
-                          preview: "already searched all files",
-                          ok: false,
-                          durationMs
-                        })
-                        Queue.offerUnsafe(queue, event)
-                        return {
-                          call,
-                          summary,
-                          deduped: true,
-                          mutated: false,
-                          ok: false,
-                          preview: "already searched all files",
-                          durationMs,
-                          content:
-                            `Skipped redundant filtered search: an unfiltered grep("${grepMeta.query}") already searched ALL files in ${effectiveToolContext.cwd} (${priorSummary}). ` +
-                            "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout)."
-                        }
-                      }
-                    }
-
-                    if (isDedupeEligible) {
-                      executedCalls.add(dedupeKey)
-                    }
-
-                    if (!tool) {
-                      const msg = `Unknown tool '${call.name}'.`
-                      const durationMs = Date.now() - started
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: callId,
-                        turnId,
-                        name: call.name,
-                        summary,
-                        preview: "unknown tool",
-                        ok: false,
-                        durationMs
-                      })
-                      Queue.offerUnsafe(queue, event)
-                      return {
-                        call,
-                        summary,
-                        deduped: false,
-                        mutated: false,
-                        ok: false,
-                        preview: "unknown tool",
-                        durationMs,
-                        content: msg
-                      }
-                    }
-
-                    // Step 1 (Pre-permission validation): parse & validate tool input BEFORE
-                    // evaluating permissions or prompting the user, so malformed JSON / missing
-                    // required fields / wrong types fail fast without ever triggering approval UI.
-                    const outerParsed = parseJsonArgsStrict(call.arguments)
-                    if (!outerParsed.ok) {
-                      const durationMs = Date.now() - started
-                      const errorText = `Invalid arguments for '${call.name}': ${outerParsed.error}`
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: callId,
-                        turnId,
-                        name: call.name,
-                        summary,
-                        preview: "invalid arguments",
-                        ok: false,
-                        durationMs
-                      })
-                      Queue.offerUnsafe(queue, event)
-                      return {
-                        call,
-                        summary,
-                        deduped: false,
-                        mutated: false,
-                        ok: false,
-                        preview: "invalid arguments",
-                        durationMs,
-                        content: errorText
-                      }
-                    }
-
-                    if (tool.name === CALL_DYNAMIC_TOOL_NAME && tool.validateInput) {
-                      const outerValidation = tool.validateInput(
-                        outerParsed.value,
-                        effectiveToolContext
-                      )
-                      if (!outerValidation.ok) {
-                        const durationMs = Date.now() - started
-                        const event = ChatTurnEvent.cases.ToolCallResult.make({
-                          id: callId,
-                          turnId,
-                          name: call.name,
-                          summary,
-                          preview: "invalid arguments",
-                          ok: false,
-                          durationMs
-                        })
-                        Queue.offerUnsafe(queue, event)
-                        return {
-                          call,
-                          summary,
-                          deduped: false,
-                          mutated: false,
-                          ok: false,
-                          preview: "invalid arguments",
-                          durationMs,
-                          content: outerValidation.error
-                        }
-                      }
-                    }
-
-                    const permTarget = resolvePermissionTarget(call, tool)
-                    const effectiveParsed =
-                      permTarget.effectiveTool === tool
-                        ? outerParsed
-                        : parseJsonArgsStrict(permTarget.effectiveRawArgs)
-                    if (!effectiveParsed.ok) {
-                      const durationMs = Date.now() - started
-                      const errorText = `Invalid arguments for '${permTarget.effectiveName}': ${effectiveParsed.error}`
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: callId,
-                        turnId,
-                        name: call.name,
-                        summary,
-                        preview: "invalid arguments",
-                        ok: false,
-                        durationMs
-                      })
-                      Queue.offerUnsafe(queue, event)
-                      return {
-                        call,
-                        summary,
-                        deduped: false,
-                        mutated: false,
-                        ok: false,
-                        preview: "invalid arguments",
-                        durationMs,
-                        content: errorText
-                      }
-                    }
-
-                    const parsedInput = effectiveParsed.value
-                    const validationResult = permTarget.effectiveTool.validateInput
-                      ? permTarget.effectiveTool.validateInput(parsedInput, effectiveToolContext)
-                      : validateToolParameters(permTarget.effectiveTool.parameters, parsedInput)
-                    if (!validationResult.ok) {
-                      const durationMs = Date.now() - started
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: callId,
-                        turnId,
-                        name: call.name,
-                        summary,
-                        preview: "invalid arguments",
-                        ok: false,
-                        durationMs
-                      })
-                      Queue.offerUnsafe(queue, event)
-                      return {
-                        call,
-                        summary,
-                        deduped: false,
-                        mutated: false,
-                        ok: false,
-                        preview: "invalid arguments",
-                        durationMs,
-                        content: validationResult.error
-                      }
-                    }
-
-                    // Step 2: Unified authorization gate (PreToolUse hook + updatedInput re-validation +
-                    // evaluatePermission + sandbox override + Nemotron safety gate + worktree confinement +
-                    // PermissionRequest/PermissionDenied hooks + interactive approval).
-                    const authResult = yield* authorizeToolTarget({
-                      ...permTarget,
-                      toolCallId: callId,
-                      parsedInput
-                    })
-                    if (!authResult.allowed) {
-                      const durationMs = Date.now() - started
-                      if (authResult.validationFailed) {
-                        yield* sessionSelf.dispatchHook(
-                          {
-                            ...sessionSelf.buildHookBaseFields(turnId),
-                            event: "PostToolUseFailure",
-                            toolName: permTarget.effectiveName,
-                            toolCallId: callId,
-                            rawArgs: authResult.effectiveRawArgs,
-                            ...(authResult.parsedInput !== undefined
-                              ? { toolInput: authResult.parsedInput }
-                              : {}),
-                            error: authResult.content,
-                            preview: authResult.preview,
-                            durationMs
-                          },
-                          {
-                            endpoint: activeTurnEndpoint,
-                            fetchImpl: options.fetchImpl,
-                            signal: options.signal
-                          }
-                        )
-                      }
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: callId,
-                        turnId,
-                        name: call.name,
-                        summary,
-                        preview: authResult.preview,
-                        ok: false,
-                        durationMs
-                      })
-                      Queue.offerUnsafe(queue, event)
-                      return {
-                        call,
-                        summary,
-                        deduped: false,
-                        mutated: false,
-                        ok: false,
-                        preview: authResult.preview,
-                        durationMs,
-                        content: authResult.content
-                      }
-                    }
-
-                    const executedEffectiveRawArgs = authResult.effectiveRawArgs
-                    const executedEffectiveInput = authResult.parsedInput
-                    const executedSummary =
-                      permTarget.effectiveTool === tool ? authResult.effectiveSummary : summary
-                    const executedCallArgs =
-                      permTarget.effectiveTool === tool
-                        ? executedEffectiveRawArgs
-                        : executedEffectiveRawArgs === permTarget.effectiveRawArgs
-                          ? call.arguments
-                          : JSON.stringify({
-                              name: permTarget.effectiveName,
-                              arguments: executedEffectiveInput
-                            })
-
-                    let pendingTurnSnapshot: PendingPreEditSnapshot | undefined
-                    if (
-                      sessionSelf.depth === 0 &&
-                      sessionSelf.containerBinding === null &&
-                      (call.name === "write" || call.name === "edit")
-                    ) {
-                      const targetPath = extractMutatedFilePath(executedCallArgs)
-                      if (targetPath) {
-                        try {
-                          const resolvedTarget = resolveToolPath(
-                            effectiveToolContext.cwd,
-                            targetPath,
-                            process.env["OA_AGENT_CONFINE_CWD"] === "1"
-                          )
-                          pendingTurnSnapshot = sessionSelf.turnSnapshots.preparePreEditSnapshot(
-                            turnNumber,
-                            resolvedTarget
-                          )
-                        } catch {
-                          // Path errors are reported directly by the tool
-                        }
-                      }
-                    }
-
-                    const output = isSubagentTool(tool)
-                      ? yield* tool.executeWithHooks(executedCallArgs, effectiveToolContext, {
-                          signal: options.signal,
-                          fetchImpl: options.fetchImpl,
-                          onApprovalRequest: options.onApprovalRequest,
-                          parentForkSnapshot: turnForkSnapshot,
-                          onProgress: (detail) => {
-                            Queue.offerUnsafe(
-                              queue,
-                              ChatTurnEvent.cases.ToolCallProgress.make({
-                                id: callId,
-                                turnId,
-                                name: call.name,
-                                detail
-                              })
-                            )
-                          }
-                        })
-                      : isExecuteBatchTool(permTarget.effectiveTool)
-                        ? yield* permTarget.effectiveTool.executeWithGate(
-                            executedEffectiveRawArgs,
-                            effectiveToolContext,
-                            ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
-                              Effect.gen(function* () {
-                                const innerSummary = innerTool.summarizeArgs(innerRawArgs)
-                                const innerAuth = yield* authorizeToolTarget({
-                                  effectiveTool: innerTool,
-                                  effectiveName: innerTool.name,
-                                  effectiveSummary: innerSummary,
-                                  effectiveRawArgs: innerRawArgs
-                                })
-                                if (!innerAuth.allowed) {
-                                  return {
-                                    ok: false,
-                                    preview: innerAuth.preview,
-                                    content: innerAuth.content
-                                  }
-                                }
-                                return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
-                              })
-                          )
-                        : yield* tool.executeRaw(executedCallArgs, effectiveToolContext)
-
-                    if (pendingTurnSnapshot && output.ok && output.mutated) {
-                      sessionSelf.turnSnapshots.commitPreEditSnapshot(
-                        turnNumber,
-                        pendingTurnSnapshot
-                      )
-                    }
-
-                    const durationMs = Date.now() - started
-                    let content = output.content
-                    let effectiveRawOutput = output.rawOutput
-
-                    // Reset read/search deduplication caches after any workspace mutation (write/edit/mutating bash/subagent)
-                    if (output.mutated) {
-                      executedCalls.clear()
-                      zeroMatchQueries.clear()
-                      exhaustiveUnfilteredGreps.clear()
-                    }
-
-                    // Passive post-edit LSP diagnostics (host workspace only, lazy & deduplicated)
-                    if (
-                      output.ok &&
-                      (call.name === "write" || call.name === "edit") &&
-                      sessionSelf.containerBinding === null
-                    ) {
-                      const mutatedPath = extractMutatedFilePath(executedCallArgs)
-                      if (
-                        mutatedPath &&
-                        sessionSelf.lspBridge.supportsPassiveDiagnostics(mutatedPath)
-                      ) {
-                        const passive = yield* sessionSelf.lspBridge.collectPassivePostEditDiagnostics(
-                          mutatedPath,
-                          effectiveToolContext.cwd
-                        )
-                        if (passive.formattedBlock) {
-                          content = `${content}\n\n${passive.formattedBlock}`
-                        }
-                      }
-                    }
-
-                    if (grepMeta) {
-                      if (grepMeta.isUnfiltered && output.ok) {
-                        const matchCount = Number.parseInt(output.preview, 10)
-                        if (Number.isFinite(matchCount) && matchCount < 20) {
-                          exhaustiveUnfilteredGreps.set(grepMeta.query, output.preview)
-                        }
-                      }
-                      if (output.preview === "0 matches") {
-                        const count = (zeroMatchQueries.get(grepMeta.query) ?? 0) + 1
-                        zeroMatchQueries.set(grepMeta.query, count)
-                        if (count >= ZERO_MATCH_WARN_THRESHOLD) {
-                          content +=
-                            `\nNote: '${grepMeta.query}' returned 0 matches across ${count} searches in ${effectiveToolContext.cwd}. ` +
-                            "Stop repeating this search and report what you found (or that it is absent from this checkout)."
-                        }
-                      }
-                    }
-
-                    // PostToolUse / PostToolUseFailure lifecycle hooks
-                    if (output.ok) {
-                      const postHookRes = yield* sessionSelf.dispatchHook(
-                        {
-                          ...sessionSelf.buildHookBaseFields(turnId),
-                          event: "PostToolUse",
-                          toolName: permTarget.effectiveName,
-                          toolCallId: callId,
-                          rawArgs: executedEffectiveRawArgs,
-                          toolInput: executedEffectiveInput,
-                          output: content,
-                          preview: output.preview,
-                          ok: true,
-                          ...(output.mutated !== undefined ? { mutated: output.mutated } : {}),
-                          durationMs
-                        },
-                        {
-                          endpoint: activeTurnEndpoint,
-                          fetchImpl: options.fetchImpl,
-                          signal: options.signal
-                        }
-                      )
-                      if (postHookRes.composed.updatedToolOutput !== undefined) {
-                        content = postHookRes.composed.updatedToolOutput
-                        effectiveRawOutput = undefined
-                      }
-                      if (authResult.additionalContext) {
-                        content = `${content}\n\n${authResult.additionalContext}`
-                        effectiveRawOutput = undefined
-                      }
-                      if (postHookRes.composed.additionalContext) {
-                        content = `${content}\n\n${postHookRes.composed.additionalContext}`
-                        effectiveRawOutput = undefined
-                      }
-                    } else {
-                      const postFailRes = yield* sessionSelf.dispatchHook(
-                        {
-                          ...sessionSelf.buildHookBaseFields(turnId),
-                          event: "PostToolUseFailure",
-                          toolName: permTarget.effectiveName,
-                          toolCallId: callId,
-                          rawArgs: executedEffectiveRawArgs,
-                          toolInput: executedEffectiveInput,
-                          error: content,
-                          preview: output.preview,
-                          durationMs
-                        },
-                        {
-                          endpoint: activeTurnEndpoint,
-                          fetchImpl: options.fetchImpl,
-                          signal: options.signal
-                        }
-                      )
-                      if (postFailRes.composed.additionalContext) {
-                        content = `${content}\n\n${postFailRes.composed.additionalContext}`
-                        effectiveRawOutput = undefined
-                      }
-                    }
-
-                    const event = ChatTurnEvent.cases.ToolCallResult.make({
-                      id: callId,
-                      turnId,
-                      name: call.name,
-                      summary: executedSummary,
-                      preview: output.preview,
-                      ok: output.ok,
-                      durationMs,
-                      mutated: output.mutated === true
-                    })
-                    Queue.offerUnsafe(queue, event)
-
-                    return {
-                      call,
-                      summary: executedSummary,
-                      deduped: false,
-                      mutated: output.mutated === true,
-                      ok: output.ok,
-                      preview: output.preview,
-                      durationMs,
-                      content,
-                      ...(effectiveRawOutput !== undefined ? { rawOutput: effectiveRawOutput } : {})
-                    }
-                  })
-
-                const results: Array<ExecutedToolCallRecord> = []
-                for (const batch of batches) {
-                  const batchResults = yield* Effect.forEach(batch.calls, executeSingleCall, {
-                    concurrency: batch.concurrency
-                  })
-                  results.push(...batchResults)
+                for (const [q, prev] of roundExhaustiveUnfilteredGreps) {
+                  exhaustiveUnfilteredGreps.set(q, prev)
                 }
+                roundCommitted = true
 
                 const allDeduped = results.length > 0 && results.every((r) => r.deduped)
                 if (allDeduped) {
@@ -4825,8 +4986,20 @@ export class ChatSession {
                 for (let resultIdx = 0; resultIdx < results.length; resultIdx += 1) {
                   const r = results[resultIdx]!
                   let resultContent = r.content
+                  if (r.grepZeroMatchQuery !== undefined) {
+                    const count = (zeroMatchQueries.get(r.grepZeroMatchQuery) ?? 0) + 1
+                    zeroMatchQueries.set(r.grepZeroMatchQuery, count)
+                    if (count >= ZERO_MATCH_WARN_THRESHOLD) {
+                      resultContent +=
+                        `\nNote: '${r.grepZeroMatchQuery}' returned 0 matches across ${count} searches in ${toolContext.cwd}. ` +
+                        "Stop repeating this search and report what you found (or that it is absent from this checkout)."
+                    }
+                  }
                   if (!r.deduped) {
-                    const spillSource = r.rawOutput ?? r.content
+                    const spillSource =
+                      r.rawOutput !== undefined && resultContent === r.content
+                        ? r.rawOutput
+                        : resultContent
                     try {
                       const spillRes = spillToolOutputIfNeeded({
                         toolCallId: r.call.id,
@@ -5271,35 +5444,69 @@ export class ChatSession {
       })
 
       const rawRoundStream = Stream.concat(modelStream, afterModel).pipe(
-        Stream.catch((err) => {
-          if (
-            isContextOverflowError(err) &&
-            !options.signal?.aborted &&
-            reactiveCompactionAttempts < 3 &&
-            this.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
-            turnMessages.length >= 2
-          ) {
-            reactiveCompactionAttempts += 1
-            // Learn the server's real effective max_seq ceiling so later rounds in this
-            // session proactively compact BEFORE hitting max_seq again.
-            const observedCeiling = Math.max(4_096, Math.floor(estimatedTurnTokens * 0.85))
-            this.learnedContextWindowTokens =
-              this.learnedContextWindowTokens !== undefined
-                ? Math.min(this.learnedContextWindowTokens, observedCeiling)
-                : observedCeiling
-            const attemptNum = reactiveCompactionAttempts
-            return Stream.unwrap(
-              Effect.map(runTurnCompaction("reactive_compact", true, attemptNum), (res) => {
+        Stream.catch((err) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              // Always abort and drain any speculatively started tools before retrying,
+              // failing over, or surfacing the stream error (zero leaked child processes).
+              yield* Effect.promise(() => roundExecutor.discard("stream_error"))
+              if (
+                isContextOverflowError(err) &&
+                !options.signal?.aborted &&
+                reactiveCompactionAttempts < 3 &&
+                sessionSelf.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
+                turnMessages.length >= 2
+              ) {
+                reactiveCompactionAttempts += 1
+                // Learn the server's real effective max_seq ceiling so later rounds in this
+                // session proactively compact BEFORE hitting max_seq again.
+                const observedCeiling = Math.max(4_096, Math.floor(estimatedTurnTokens * 0.85))
+                sessionSelf.learnedContextWindowTokens =
+                  sessionSelf.learnedContextWindowTokens !== undefined
+                    ? Math.min(sessionSelf.learnedContextWindowTokens, observedCeiling)
+                    : observedCeiling
+                const attemptNum = reactiveCompactionAttempts
+                const res = yield* runTurnCompaction("reactive_compact", true, attemptNum)
                 if (!res.compacted) {
                   return Stream.fail(err)
                 }
                 const retryStream = Stream.suspend(() => runRound(round, synthesisMode))
-                return res.notice ? Stream.concat(Stream.make(res.notice), retryStream) : retryStream
-              })
-            )
-          }
-          return Stream.fail(err)
-        })
+                return res.notice
+                  ? Stream.concat(Stream.make(res.notice), retryStream)
+                  : retryStream
+              }
+              // Mid-stream SSE failure after speculative tool dispatch (HTTP 200 already
+              // opened, so provider-level HTTP retry did not run): retry once cleanly after
+              // `roundExecutor.discard()` drained all aborted speculative tools.
+              if (
+                roundExecutor.size() > 0 &&
+                !roundCommitted &&
+                !options.signal?.aborted &&
+                err.status === undefined &&
+                midStreamToolRetries < 1
+              ) {
+                midStreamToolRetries += 1
+                const retryNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                  component: "provider_retry",
+                  summary:
+                    "Mid-stream SSE failed after speculative tool start; discarded in-flight tools and retrying round.",
+                  latencyMs: 0,
+                  fallback: false
+                })
+                return Stream.concat(
+                  Stream.make(retryNotice),
+                  Stream.suspend(() => runRound(round, synthesisMode))
+                )
+              }
+              return Stream.fail(err)
+            })
+          )
+        ),
+        Stream.ensuring(
+          Effect.promise(() =>
+            roundCommitted ? Promise.resolve() : roundExecutor.discard("stream_ended")
+          )
+        )
       )
       return rawRoundStream
       }

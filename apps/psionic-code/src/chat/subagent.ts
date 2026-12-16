@@ -916,6 +916,7 @@ function streamIntoSubagentRecord(
                 emitProgress(`${toolPrefix()}preparing ${name}…`)
                 notify(false)
               },
+              ToolCallReady: () => {},
               ToolCallStart: ({ id, name, summary }) => {
                 finalizeThinking()
                 finalizeReply()

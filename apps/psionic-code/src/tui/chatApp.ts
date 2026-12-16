@@ -2766,6 +2766,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       updateLiveMetrics(now)
                       renderer.requestRender()
                     },
+                    ToolCallReady: () => {},
                     ToolCallStart: ({ id, name, summary, rawArgs }) => {
                       resetRoundBlocksForNextStep()
                       if (rawArgs !== undefined) {
