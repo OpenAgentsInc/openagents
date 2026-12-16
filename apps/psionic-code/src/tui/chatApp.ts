@@ -2929,6 +2929,40 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     theme
   )
   const thinkingBlocks: Array<ThinkingBlockHandle> = []
+  const nodeThinkingBlocks = new WeakMap<Renderable, Array<ThinkingBlockHandle>>()
+  const registerThinkingBlock = (ownerNode: Renderable, block: ThinkingBlockHandle): void => {
+    thinkingBlocks.push(block)
+    let owned = nodeThinkingBlocks.get(ownerNode)
+    if (!owned) {
+      owned = []
+      nodeThinkingBlocks.set(ownerNode, owned)
+    }
+    owned.push(block)
+  }
+  const disposeNodeThinkingBlocks = (ownerNode: Renderable): void => {
+    const owned = nodeThinkingBlocks.get(ownerNode)
+    if (!owned || owned.length === 0) return
+    nodeThinkingBlocks.delete(ownerNode)
+    const ownedSet = new Set(owned)
+    for (const block of owned) {
+      block.dispose()
+    }
+    for (let i = thinkingBlocks.length - 1; i >= 0; i -= 1) {
+      const candidate = thinkingBlocks[i]
+      if (!candidate || ownedSet.has(candidate) || candidate.box.isDestroyed) {
+        thinkingBlocks.splice(i, 1)
+      }
+    }
+  }
+  const pruneDestroyedThinkingBlocks = (): void => {
+    for (let i = thinkingBlocks.length - 1; i >= 0; i -= 1) {
+      const candidate = thinkingBlocks[i]
+      if (!candidate || candidate.box.isDestroyed) {
+        candidate?.dispose()
+        thinkingBlocks.splice(i, 1)
+      }
+    }
+  }
   const disposeThinkingBlocks = (): void => {
     for (const block of thinkingBlocks) {
       block.dispose()
@@ -3233,6 +3267,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         scrollBox.insertBefore(node, anchor)
       },
       destroyNode: (node) => {
+        disposeNodeThinkingBlocks(node)
         node.destroyRecursively()
       }
     },
@@ -4091,6 +4126,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       reportSettingChange(`Decoder harness: ${harness}`)
     } else if (key === "showThinking") {
       showThinking = nextValue === "on"
+      pruneDestroyedThinkingBlocks()
       for (const block of thinkingBlocks) {
         block.setOpen(showThinking, true)
       }
@@ -5557,7 +5593,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         finalized: true,
         initialOpen: verboseTranscript
       })
-      thinkingBlocks.push(block)
+      registerThinkingBlock(turnBox, block)
       turnBox.add(block.box)
     }
     const toolCtx = buildToolRenderContext()
@@ -7523,7 +7559,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           streaming: true,
           initialOpen: true
         })
-        thinkingBlocks.push(block)
+        registerThinkingBlock(turnBox, block)
         thinkingBlock = block
         turnContent.add(block.box)
         return block
@@ -8659,14 +8695,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (command === "global.toggleThinking") {
       verboseTranscript = !verboseTranscript
-      showThinking = verboseTranscript
-      for (const block of thinkingBlocks) {
-        block.setOpen(verboseTranscript, true)
-      }
       if (activeTurnLiveTools) {
         activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
       }
+      // Remount static turns FIRST so old turnBox ThinkingBlocks are cleanly disposed
+      // before destroyed Yoga nodes can be animated, then toggle only surviving live blocks.
       transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
+      pruneDestroyedThinkingBlocks()
+      for (const block of thinkingBlocks) {
+        if (block.isOpen() !== verboseTranscript) {
+          block.setOpen(verboseTranscript, true)
+        }
+      }
       pushToast({
         key: "verbose-toggle",
         tier: "info",

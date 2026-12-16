@@ -294,7 +294,22 @@ export function createPsionicThinkingBlock(
   box.add(header)
   box.add(bodyWrap)
 
+  const isAlive = (): boolean =>
+    !disposed &&
+    !renderer.isDestroyed &&
+    !box.isDestroyed &&
+    !header.isDestroyed &&
+    !bodyWrap.isDestroyed &&
+    !markdown.isDestroyed
+
+  const ensureAlive = (): boolean => {
+    if (isAlive()) return true
+    dispose()
+    return false
+  }
+
   const syncHeader = (): void => {
+    if (!ensureAlive()) return
     header.content = formatThinkingHeaderLabel({
       finalized,
       open,
@@ -305,16 +320,16 @@ export function createPsionicThinkingBlock(
   }
 
   const syncLiveTimer = (): void => {
-    const shouldTick = !disposed && !finalized && focused && liveTimerIntervalMs > 0
+    const shouldTick = isAlive() && !finalized && focused && liveTimerIntervalMs > 0
     if (shouldTick && liveTimer === undefined) {
       liveTimer = setInterval(() => {
-        if (disposed || finalized || !focused) {
+        if (!ensureAlive() || finalized || !focused) {
           clearLiveTimer()
           return
         }
         elapsedMs = Math.max(0, clock() - startedAt)
         syncHeader()
-        renderer.requestRender()
+        if (isAlive()) renderer.requestRender()
       }, liveTimerIntervalMs)
       liveTimer.unref?.()
     } else if (!shouldTick && liveTimer !== undefined) {
@@ -325,6 +340,7 @@ export function createPsionicThinkingBlock(
   syncLiveTimer()
 
   const measureBodyHeight = (): number => {
+    if (!ensureAlive()) return 0
     const measured = typeof bodyWrap.height === "number" && bodyWrap.height > 0 ? bodyWrap.height : 0
     if (measured > 0) return Math.min(MAX_ANIMATED_LINES, Math.round(measured))
     const termCols = Math.max(40, (renderer.width || 96) - 6)
@@ -335,15 +351,15 @@ export function createPsionicThinkingBlock(
     frames: ReadonlyArray<number>,
     onComplete: () => void
   ): void => {
-    if (disposed) return
+    if (!ensureAlive()) return
     if (frames.length === 0 || animationFrameMs <= 0) {
       onComplete()
-      renderer.requestRender()
+      if (isAlive()) renderer.requestRender()
       return
     }
     let idx = 0
     const step = (): void => {
-      if (disposed) return
+      if (!ensureAlive()) return
       const nextHeight = frames[idx]
       idx += 1
       if (nextHeight !== undefined) {
@@ -352,8 +368,9 @@ export function createPsionicThinkingBlock(
       }
       if (idx >= frames.length) {
         animTimer = undefined
+        if (!ensureAlive()) return
         onComplete()
-        renderer.requestRender()
+        if (isAlive()) renderer.requestRender()
         return
       }
       animTimer = setTimeout(step, animationFrameMs)
@@ -362,25 +379,27 @@ export function createPsionicThinkingBlock(
   }
 
   const applyOpenState = (nextOpen: boolean, animate: boolean): void => {
-    if (disposed) return
+    if (!ensureAlive()) return
     clearTimers()
     if (nextOpen === open && bodyWrap.visible === nextOpen) {
       syncHeader()
-      renderer.requestRender()
+      if (isAlive()) renderer.requestRender()
       return
     }
     if (!nextOpen) {
       const startHeight = measureBodyHeight()
       if (!animate || startHeight <= 1 || animationFrameMs <= 0) {
+        if (!ensureAlive()) return
         open = false
         bodyWrap.maxHeight = undefined
         bodyWrap.visible = false
         syncHeader()
-        renderer.requestRender()
+        if (isAlive()) renderer.requestRender()
         return
       }
       const frames = computeCollapseAnimationHeights(startHeight)
       runHeightFrames(frames, () => {
+        if (!ensureAlive()) return
         open = false
         bodyWrap.maxHeight = undefined
         bodyWrap.visible = false
@@ -392,6 +411,7 @@ export function createPsionicThinkingBlock(
     // Expanding open
     open = true
     syncHeader()
+    if (!ensureAlive()) return
     bodyWrap.visible = true
     const targetHeight = estimateThinkingBodyLines(
       currentContent,
@@ -399,25 +419,26 @@ export function createPsionicThinkingBlock(
     )
     if (!animate || targetHeight <= 1 || animationFrameMs <= 0) {
       bodyWrap.maxHeight = undefined
-      renderer.requestRender()
+      if (isAlive()) renderer.requestRender()
       return
     }
     bodyWrap.maxHeight = 1
     renderer.requestRender()
     const frames = computeExpandAnimationHeights(targetHeight)
     runHeightFrames(frames, () => {
+      if (!ensureAlive()) return
       bodyWrap.maxHeight = undefined
     })
   }
 
   const setOpen = (nextOpen: boolean, animate: boolean = true): void => {
-    if (redacted) return
+    if (redacted || !ensureAlive()) return
     userToggled = true
     applyOpenState(nextOpen, animate)
   }
 
   const toggle = (): void => {
-    if (redacted) return
+    if (redacted || !ensureAlive()) return
     setOpen(!open, true)
   }
 
@@ -426,18 +447,21 @@ export function createPsionicThinkingBlock(
   }
 
   const setReasoningTokens = (tokens: number | undefined): void => {
+    if (!ensureAlive()) return
     explicitTokens = tokens !== undefined
     reasoningTokens = tokens
     syncHeader()
-    renderer.requestRender()
+    if (isAlive()) renderer.requestRender()
   }
 
   const setFocused = (nextFocused: boolean): void => {
+    if (!ensureAlive()) return
     focused = nextFocused
     syncLiveTimer()
   }
 
   const setContent = (nextMarkdown: string, nextTokens?: number): void => {
+    if (!ensureAlive()) return
     if (redacted) {
       if (nextTokens !== undefined) {
         explicitTokens = true
@@ -463,7 +487,7 @@ export function createPsionicThinkingBlock(
     finalMarkdown?: string,
     nextReasoningTokens?: number
   ): void => {
-    if (disposed || finalized) return
+    if (!ensureAlive() || finalized) return
     finalized = true
     clearLiveTimer()
     if (nextElapsedMs !== undefined) {
@@ -489,7 +513,7 @@ export function createPsionicThinkingBlock(
     }
     markdown.streaming = false
     syncHeader()
-    renderer.requestRender()
+    if (isAlive()) renderer.requestRender()
 
     if (redacted || userToggled || !open) return
     clearTimers()
@@ -499,7 +523,7 @@ export function createPsionicThinkingBlock(
     }
     holdTimer = setTimeout(() => {
       holdTimer = undefined
-      if (disposed || userToggled || !open) return
+      if (!ensureAlive() || userToggled || !open) return
       applyOpenState(false, true)
     }, autoCollapseDelayMs)
   }

@@ -919,6 +919,14 @@ export function createPsionicMarkdownRenderable(
     )
   if (initialContent.length > 0) {
     md.content = initialContent
+    // OpenTUI sets `drawUnstyledText = false` on internal CodeRenderables when `streaming: false`,
+    // which leaves finalized/remounted turns & thinking blocks invisible until tree-sitter resolves
+    // (or permanently blank if no markdown grammar is loaded). Ensure fallback text paints immediately.
+    for (const child of md.getChildren()) {
+      if ("drawUnstyledText" in child) {
+        ;(child as { drawUnstyledText: boolean }).drawUnstyledText = true
+      }
+    }
   }
   return md
 }
