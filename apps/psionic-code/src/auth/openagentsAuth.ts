@@ -289,6 +289,7 @@ export async function loadValidOpenAgentsAuth(
     readonly env?: Readonly<Record<string, string | undefined>> | undefined
     readonly homeDir?: string | undefined
     readonly fetchImpl?: typeof fetch | undefined
+    readonly forceRefresh?: boolean | undefined
   } = {}
 ): Promise<OpenAgentsStoredAuth | undefined> {
   const env = options.env ?? process.env
@@ -311,12 +312,13 @@ export async function loadValidOpenAgentsAuth(
   const stored = readStoredOpenAgentsAuth(homeDir)
   if (!stored) return undefined
 
-  if (
+  const shouldRefresh =
     stored.authKind === "workos" &&
-    stored.refreshToken &&
-    stored.expiresAtMs !== undefined &&
-    stored.expiresAtMs <= Date.now() + REFRESH_LEAD_MS
-  ) {
+    Boolean(stored.refreshToken) &&
+    (options.forceRefresh === true ||
+      (stored.expiresAtMs !== undefined && stored.expiresAtMs <= Date.now() + REFRESH_LEAD_MS))
+
+  if (shouldRefresh && stored.refreshToken) {
     const res = await fetchText(
       `${stored.origin}/api/auth/refresh`,
       {

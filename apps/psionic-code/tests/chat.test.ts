@@ -10,9 +10,13 @@ import {
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   abortInFlightPsionicPrewarm,
   buildDefaultSystemPrompt,
+  computeRetryDelayMs,
   createThinkTagSplitter,
   isChatCapableModel,
+  isRetryableHttpStatus,
+  makeProviderRetrySchedule,
   markPsionicPrefixWarmed,
+  parseRetryAfterMs,
   parseSseDataPayload,
   prewarmPsionicQwen4Prefix,
   resolveChatEndpoint,
@@ -1116,5 +1120,155 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
       outputTokens: 42,
       cachedInputTokens: 800
     })
+  })
+
+  it("retries transient HTTP/network errors with Retry-After, refreshes 401 tokens, fails fast on 400/413, aborts during sleep, and fails over on 529 (#14746)", async () => {
+    expect(isRetryableHttpStatus(429)).toBe(true)
+    expect(isRetryableHttpStatus(529)).toBe(true)
+    expect(isRetryableHttpStatus(400)).toBe(false)
+    expect(isRetryableHttpStatus(413)).toBe(false)
+    expect(parseRetryAfterMs("2")).toBe(2000)
+    expect(parseRetryAfterMs("0")).toBe(0)
+    expect(computeRetryDelayMs(0, { baseDelayMs: 100, maxDelayMs: 1000, jitterFactor: 1 })).toBe(100)
+    expect(computeRetryDelayMs(0, { baseDelayMs: 100, retryAfterMs: 500, jitterFactor: 1 })).toBe(500)
+    expect(makeProviderRetrySchedule(3, 10, 100)).toBeDefined()
+
+    const primaryEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/v1",
+      model: "google/gemini-4-neon",
+      apiKey: "old-token"
+    }
+    const fallbackEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/v1",
+      model: "google/gemini-4-carbon",
+      apiKey: "old-token"
+    }
+
+    // 1. 429 + network error -> succeeds on attempt 3
+    let retryAttempts = 0
+    const retryMock: typeof fetch = async () => {
+      retryAttempts += 1
+      if (retryAttempts === 1) {
+        return new Response("rate limited", { status: 429, headers: { "retry-after": "0" } })
+      }
+      if (retryAttempts === 2) {
+        throw new Error("socket hang up ECONNRESET")
+      }
+      return createMockSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "Recovered!" }, finish_reason: "stop" }] })}`,
+        "data: [DONE]"
+      ])
+    }
+    const recoveredEvents = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          streamChatTurn(primaryEndpoint, [{ role: "user", content: "hi" }], {
+            fetchImpl: retryMock,
+            retry: { baseDelayMs: 1, maxDelayMs: 5 }
+          })
+        )
+      )
+    ) as Array<ChatTurnEvent>
+    expect(retryAttempts).toBe(3)
+    expect(recoveredEvents.some((e) => e._tag === "Done" && e.text === "Recovered!")).toBe(true)
+
+    // 2. Non-retryable 413 fails immediately on attempt 1
+    let badAttempts = 0
+    const failFastResult = await Effect.runPromiseExit(
+      Stream.runCollect(
+        streamChatTurn(primaryEndpoint, [{ role: "user", content: "too big" }], {
+          fetchImpl: async () => {
+            badAttempts += 1
+            return new Response("prompt too long", { status: 413 })
+          },
+          retry: { baseDelayMs: 1, maxDelayMs: 5 }
+        })
+      )
+    )
+    expect(badAttempts).toBe(1)
+    expect(failFastResult._tag).toBe("Failure")
+
+    // 3. 401 triggers single token refresh and succeeds with refreshed Authorization header
+    const seenAuthHeaders: Array<string | null> = []
+    const authRefreshMock: typeof fetch = async (_input, init) => {
+      const hdrs = new Headers(init?.headers)
+      seenAuthHeaders.push(hdrs.get("authorization"))
+      if (hdrs.get("authorization") === "Bearer old-token") {
+        return new Response("unauthorized", { status: 401 })
+      }
+      return createMockSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "Authed!" }, finish_reason: "stop" }] })}`,
+        "data: [DONE]"
+      ])
+    }
+    const authedEvents = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          streamChatTurn(primaryEndpoint, [{ role: "user", content: "hi" }], {
+            fetchImpl: authRefreshMock,
+            retry: {
+              baseDelayMs: 1,
+              refreshAuth: async () => "fresh-token"
+            }
+          })
+        )
+      )
+    ) as Array<ChatTurnEvent>
+    expect(seenAuthHeaders).toEqual(["Bearer old-token", "Bearer fresh-token"])
+    expect(authedEvents.some((e) => e._tag === "Done" && e.text === "Authed!")).toBe(true)
+
+    // 4. Consecutive 529 overloads fail over to fallbackEndpoint
+    const seenModels: Array<string> = []
+    const failoverMock: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { model?: string }
+      seenModels.push(parsed.model ?? "")
+      if (parsed.model === primaryEndpoint.model) {
+        return new Response("overloaded", { status: 529 })
+      }
+      return createMockSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "Fallback OK" }, finish_reason: "stop" }] })}`,
+        "data: [DONE]"
+      ])
+    }
+    const failoverEvents = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          streamChatTurn(primaryEndpoint, [{ role: "user", content: "hi" }], {
+            fetchImpl: failoverMock,
+            retry: {
+              baseDelayMs: 1,
+              maxDelayMs: 5,
+              fallbackEndpoints: [fallbackEndpoint]
+            }
+          })
+        )
+      )
+    ) as Array<ChatTurnEvent>
+    expect(seenModels).toEqual([
+      "google/gemini-4-neon",
+      "google/gemini-4-neon",
+      "google/gemini-4-carbon"
+    ])
+    expect(failoverEvents.some((e) => e._tag === "Done" && e.text === "Fallback OK")).toBe(true)
+
+    // 5. Abort during retry sleep cancels immediately
+    const abortCtrl = new AbortController()
+    const started = Date.now()
+    setTimeout(() => abortCtrl.abort(), 30)
+    const aborted = await Effect.runPromiseExit(
+      Stream.runCollect(
+        streamChatTurn(primaryEndpoint, [{ role: "user", content: "hi" }], {
+          signal: abortCtrl.signal,
+          fetchImpl: async () => new Response("rate limited", { status: 429, headers: { "retry-after": "30" } }),
+          retry: { baseDelayMs: 5000, maxDelayMs: 30000 }
+        })
+      )
+    )
+    expect(aborted._tag).toBe("Failure")
+    expect(Date.now() - started).toBeLessThan(1500)
   })
 })

@@ -15,9 +15,11 @@
  *    `local/psionic-inkling-2-mini`), auto-bootable on demand via `--model` or `/model`.
  */
 import os from "node:os"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
+import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import { normalizeThoughtSignatureModelId } from "@openagentsinc/shared/vertex-thoughts.ts"
@@ -1809,7 +1811,7 @@ interface OpenAiRequestBody {
   readonly model: string
   readonly max_tokens: number
   readonly stream: boolean
-  readonly stream_options: { readonly include_usage: boolean }
+  readonly stream_options?: { readonly include_usage: boolean } | undefined
   readonly messages: ReadonlyArray<object>
   tools?: ReadonlyArray<OpenAiWireTool>
   tool_choice?: "auto" | "none"
@@ -1976,7 +1978,122 @@ interface MutableToolCallAccumulator {
   thoughtSignatureModelId?: string | undefined
 }
 
-async function* iterateSseEvents(
+const RETRYABLE_HTTP_STATUSES = new Set([408, 409, 429, 500, 502, 503, 504, 529])
+const OVERLOAD_HTTP_STATUSES = new Set([429, 503, 529])
+const DEFAULT_PROVIDER_MAX_RETRIES = 5
+const HARD_PROVIDER_MAX_RETRIES = 10
+const DEFAULT_PROVIDER_BASE_DELAY_MS = 500
+const DEFAULT_PROVIDER_MAX_DELAY_MS = 32_000
+const MAX_RETRY_AFTER_MS = 60_000
+
+export interface ProviderRetryNotice {
+  readonly attempt: number
+  readonly maxRetries: number
+  readonly delayMs: number
+  readonly status?: number | undefined
+  readonly reason: string
+  readonly model: string
+  readonly switchedEndpoint?: boolean | undefined
+}
+
+export interface ProviderRetryOptions {
+  readonly maxRetries?: number | undefined
+  readonly baseDelayMs?: number | undefined
+  readonly maxDelayMs?: number | undefined
+  readonly fallbackEndpoints?: ReadonlyArray<ChatEndpoint> | undefined
+  readonly refreshAuth?: (() => Promise<string | undefined>) | undefined
+  readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
+}
+
+export function isRetryableHttpStatus(status: number | undefined): boolean {
+  return status !== undefined && RETRYABLE_HTTP_STATUSES.has(status)
+}
+
+export function isRetryableNetworkError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  if (err.name === "AbortError") return false
+  const text = `${err.name} ${err.message} ${String((err as { code?: unknown }).code ?? "")}`
+  return /ECONNRESET|ETIMEDOUT|EPIPE|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|UND_ERR_SOCKET|fetch failed|network|socket hang up/i.test(
+    text
+  )
+}
+
+export function parseRetryAfterMs(
+  headerValue: string | null | undefined,
+  nowMs: number = Date.now()
+): number | undefined {
+  if (!headerValue) return undefined
+  const trimmed = headerValue.trim()
+  if (trimmed.length === 0) return undefined
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const secs = Number.parseFloat(trimmed)
+    if (Number.isFinite(secs) && secs >= 0) {
+      return Math.min(MAX_RETRY_AFTER_MS, Math.round(secs * 1000))
+    }
+    return undefined
+  }
+  const dateMs = Date.parse(trimmed)
+  if (Number.isFinite(dateMs)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, dateMs - nowMs))
+  }
+  return undefined
+}
+
+export function computeRetryDelayMs(
+  attempt: number,
+  options: {
+    readonly retryAfterMs?: number | undefined
+    readonly baseDelayMs?: number | undefined
+    readonly maxDelayMs?: number | undefined
+    readonly jitterFactor?: number | undefined
+  } = {}
+): number {
+  const base = Math.max(0, options.baseDelayMs ?? DEFAULT_PROVIDER_BASE_DELAY_MS)
+  const cap = Math.max(base, options.maxDelayMs ?? DEFAULT_PROVIDER_MAX_DELAY_MS)
+  const exp = Math.min(cap, base * 2 ** Math.max(0, attempt))
+  const jitter = options.jitterFactor ?? 0.75 + Math.random() * 0.5
+  const jittered = Math.min(cap, Math.round(exp * jitter))
+  if (options.retryAfterMs !== undefined && Number.isFinite(options.retryAfterMs)) {
+    return Math.min(MAX_RETRY_AFTER_MS, Math.max(jittered, Math.round(options.retryAfterMs)))
+  }
+  return jittered
+}
+
+export function makeProviderRetrySchedule(
+  maxRetries: number = DEFAULT_PROVIDER_MAX_RETRIES,
+  baseDelayMs: number = DEFAULT_PROVIDER_BASE_DELAY_MS,
+  maxDelayMs: number = DEFAULT_PROVIDER_MAX_DELAY_MS
+) {
+  const bounded = Math.max(0, Math.min(HARD_PROVIDER_MAX_RETRIES, Math.floor(maxRetries)))
+  const base = Math.max(1, baseDelayMs)
+  const cap = Math.max(base, maxDelayMs)
+  return Schedule.recurs(bounded).pipe(
+    Schedule.modifyDelay(({ attempt }) =>
+      Effect.succeed(Duration.millis(Math.min(cap, base * 2 ** Math.max(0, attempt - 1))))
+    ),
+    Schedule.jittered
+  )
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"))
+  }
+  if (ms <= 0) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(new DOMException("Aborted", "AbortError"))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
+}
+
+function buildProviderRequestSpec(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
   tools: ReadonlyArray<ToolWireDefinition>,
@@ -1984,12 +2101,14 @@ async function* iterateSseEvents(
   decoderHarness: DecoderHarnessProfile | undefined,
   reasoningEffort: ReasoningEffortProfile | undefined,
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
-  signal: AbortSignal,
-  fetchImpl: typeof fetch
-): AsyncGenerator<ChatTurnEvent> {
-  // Synchronously cancel any pending/in-flight prefix prewarm so the real turn
-  // never competes with it for the single-slot Metal server.
-  abortInFlightPsionicPrewarm(endpoint.baseUrl)
+  stream: boolean = true
+): {
+  readonly isAnthropic: boolean
+  readonly url: string
+  readonly headers: Headers
+  readonly body: string
+  readonly systemMessages: string
+} {
   const isAnthropic = endpoint.protocol === "anthropic"
   const url = isAnthropic
     ? `${normalizeBaseUrl(endpoint.baseUrl)}/messages`
@@ -1997,7 +2116,7 @@ async function* iterateSseEvents(
 
   const headers = new Headers({
     "content-type": "application/json",
-    accept: "text/event-stream"
+    accept: stream ? "text/event-stream" : "application/json"
   })
   if (isAnthropic) {
     if (endpoint.apiKey) headers.set("x-api-key", endpoint.apiKey)
@@ -2038,7 +2157,7 @@ async function* iterateSseEvents(
     const payload: AnthropicRequestBody = {
       model: endpoint.model,
       max_tokens: maxTokens,
-      stream: true,
+      stream,
       messages: anthropicMessages
     }
     if (anthropicSystemBlocks.length > 0) payload.system = anthropicSystemBlocks
@@ -2055,8 +2174,8 @@ async function* iterateSseEvents(
     const openAiPayload: OpenAiRequestBody = {
       model: endpoint.model,
       max_tokens: isLocalQwen4 ? 8192 : 16384,
-      stream: true,
-      stream_options: { include_usage: true },
+      stream,
+      ...(stream ? { stream_options: { include_usage: true } } : {}),
       messages: serializeOpenAiMessages(messages, isLocalQwen4, endpoint)
     }
     if (tools.length > 0) {
@@ -2073,9 +2192,6 @@ async function* iterateSseEvents(
       }
     }
     if (isLocalQwen4) {
-      // Coding-optimized local PQ4A/Qwen4 settings:
-      // - Greedy temp=0 + top_k=40 maximizes lossless DFlash2 B=8 & AST N-gram acceptance.
-      // - cache_prompt + preserve_thinking + IR6 in_place_effort keep 95-100% GDN+QSA prefix cache hits across tool rounds.
       openAiPayload.cache_prompt = true
       openAiPayload.preserve_thinking = true
       openAiPayload.temperature = 0
@@ -2098,13 +2214,57 @@ async function* iterateSseEvents(
         }
       }
     } else if (reasoningEffort !== undefined && reasoningEffort !== "auto") {
-      // Forward explicit reasoning levels (`off` | `low` | `medium` | `high` | `xhigh`)
-      // to OpenAgents Cloud Gateway (Gemini 4 Neon & Carbon, PQ4A, Claude, GPT-5) and
-      // other OpenAI-compatible reasoning endpoints.
       openAiPayload.reasoning_effort = reasoningEffort
     }
     body = JSON.stringify(openAiPayload)
   }
+
+  return { isAnthropic, url, headers, body, systemMessages }
+}
+
+async function* iterateSseEvents(
+  initialEndpoint: ChatEndpoint,
+  messages: ReadonlyArray<ChatMessage>,
+  tools: ReadonlyArray<ToolWireDefinition>,
+  toolChoice: "auto" | "none" | undefined,
+  decoderHarness: DecoderHarnessProfile | undefined,
+  reasoningEffort: ReasoningEffortProfile | undefined,
+  workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch,
+  retryOptions?: ProviderRetryOptions | undefined
+): AsyncGenerator<ChatTurnEvent> {
+  const maxRetries = Math.max(
+    0,
+    Math.min(HARD_PROVIDER_MAX_RETRIES, Math.floor(retryOptions?.maxRetries ?? DEFAULT_PROVIDER_MAX_RETRIES))
+  )
+  const baseDelayMs = retryOptions?.baseDelayMs ?? DEFAULT_PROVIDER_BASE_DELAY_MS
+  const maxDelayMs = retryOptions?.maxDelayMs ?? DEFAULT_PROVIDER_MAX_DELAY_MS
+  const endpointChain: Array<ChatEndpoint> = [
+    initialEndpoint,
+    ...(retryOptions?.fallbackEndpoints ?? [])
+  ]
+  let endpointIdx = 0
+  let endpoint = endpointChain[endpointIdx]!
+  let refreshedAuthForEndpoint = false
+  let consecutiveOverloads = 0
+
+  // Synchronously cancel any pending/in-flight prefix prewarm so the real turn
+  // never competes with it for the single-slot Metal server.
+  abortInFlightPsionicPrewarm(endpoint.baseUrl)
+
+  let spec = buildProviderRequestSpec(
+    endpoint,
+    messages,
+    tools,
+    toolChoice,
+    decoderHarness,
+    reasoningEffort,
+    workspaceSnippets,
+    true
+  )
+  let isAnthropic = spec.isAnthropic
+  let systemMessages = spec.systemMessages
 
   const requestAbort = new AbortController()
   let idleTimedOut = false
@@ -2125,42 +2285,173 @@ async function* iterateSseEvents(
   } else {
     signal.addEventListener("abort", onParentAbort, { once: true })
   }
-  resetIdleTimer()
 
-  let response: Response
-  try {
-    response = await fetchImpl(url, {
-      method: "POST",
-      headers,
-      body,
-      signal: requestAbort.signal
-    })
-  } catch (err) {
-    if (idleTimer !== undefined) clearTimeout(idleTimer)
-    signal.removeEventListener("abort", onParentAbort)
-    if (idleTimedOut && !signal.aborted) {
-      yield ChatTurnEvent.cases.Done.make({
-        text: "",
-        reasoning: "",
-        truncated: true
+  let response: Response | undefined
+  for (let attempt = 0; ; attempt += 1) {
+    resetIdleTimer()
+    try {
+      response = await fetchImpl(spec.url, {
+        method: "POST",
+        headers: spec.headers,
+        body: spec.body,
+        signal: requestAbort.signal
       })
-      return
+    } catch (err) {
+      if (idleTimer !== undefined) clearTimeout(idleTimer)
+      if (idleTimedOut && !signal.aborted) {
+        signal.removeEventListener("abort", onParentAbort)
+        yield ChatTurnEvent.cases.Done.make({
+          text: "",
+          reasoning: "",
+          truncated: true
+        })
+        return
+      }
+      if (!signal.aborted && isRetryableNetworkError(err) && attempt < maxRetries) {
+        const delayMs = computeRetryDelayMs(attempt, { baseDelayMs, maxDelayMs })
+        const reason = err instanceof Error ? err.message : String(err)
+        const notice: ProviderRetryNotice = {
+          attempt: attempt + 1,
+          maxRetries,
+          delayMs,
+          reason,
+          model: endpoint.model
+        }
+        retryOptions?.onRetry?.(notice)
+        yield ChatTurnEvent.cases.SystemOneNotice.make({
+          component: "provider_retry",
+          summary: `Network error (${reason.slice(0, 60)}); retrying ${attempt + 1}/${maxRetries} in ${delayMs}ms`,
+          latencyMs: delayMs,
+          fallback: false
+        })
+        await sleepAbortable(delayMs, signal)
+        continue
+      }
+      signal.removeEventListener("abort", onParentAbort)
+      throw err
     }
-    throw err
-  }
 
-  if (!response.ok) {
+    if (response.ok) {
+      break
+    }
+
+    const status = response.status
+    const retryAfterHeader = response.headers.get("retry-after")
+    const errorText = await response.text().catch(() => "")
+
+    // Single-shot 401 token refresh for OpenAgents Cloud endpoints or custom refresh hooks
+    if (
+      status === 401 &&
+      !refreshedAuthForEndpoint &&
+      !signal.aborted &&
+      (retryOptions?.refreshAuth !== undefined || endpoint.provider === "openagents")
+    ) {
+      refreshedAuthForEndpoint = true
+      const nextToken = retryOptions?.refreshAuth
+        ? await retryOptions.refreshAuth().catch(() => undefined)
+        : (
+            await loadValidOpenAgentsAuth({ forceRefresh: true, fetchImpl }).catch(() => undefined)
+          )?.accessToken
+      if (nextToken && nextToken !== endpoint.apiKey) {
+        endpoint = { ...endpoint, apiKey: nextToken }
+        spec = buildProviderRequestSpec(
+          endpoint,
+          messages,
+          tools,
+          toolChoice,
+          decoderHarness,
+          reasoningEffort,
+          workspaceSnippets,
+          true
+        )
+        isAnthropic = spec.isAnthropic
+        systemMessages = spec.systemMessages
+        continue
+      }
+    }
+
+    if (OVERLOAD_HTTP_STATUSES.has(status)) {
+      consecutiveOverloads += 1
+    } else {
+      consecutiveOverloads = 0
+    }
+
+    // Fail over to next configured fallback endpoint after repeated overload or exhausted retries
+    if (
+      isRetryableHttpStatus(status) &&
+      !signal.aborted &&
+      endpointIdx + 1 < endpointChain.length &&
+      (consecutiveOverloads >= 2 || attempt >= maxRetries)
+    ) {
+      endpointIdx += 1
+      endpoint = endpointChain[endpointIdx]!
+      refreshedAuthForEndpoint = false
+      consecutiveOverloads = 0
+      abortInFlightPsionicPrewarm(endpoint.baseUrl)
+      spec = buildProviderRequestSpec(
+        endpoint,
+        messages,
+        tools,
+        toolChoice,
+        decoderHarness,
+        reasoningEffort,
+        workspaceSnippets,
+        true
+      )
+      isAnthropic = spec.isAnthropic
+      systemMessages = spec.systemMessages
+      const notice: ProviderRetryNotice = {
+        attempt: attempt + 1,
+        maxRetries,
+        delayMs: 0,
+        status,
+        reason: `HTTP ${status} failover to ${endpoint.model}`,
+        model: endpoint.model,
+        switchedEndpoint: true
+      }
+      retryOptions?.onRetry?.(notice)
+      yield ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "provider_retry",
+        summary: `HTTP ${status}; failing over to fallback model ${endpoint.model}`,
+        latencyMs: 0,
+        fallback: true
+      })
+      continue
+    }
+
+    if (isRetryableHttpStatus(status) && !signal.aborted && attempt < maxRetries) {
+      const retryAfterMs = parseRetryAfterMs(retryAfterHeader)
+      const delayMs = computeRetryDelayMs(attempt, { retryAfterMs, baseDelayMs, maxDelayMs })
+      const notice: ProviderRetryNotice = {
+        attempt: attempt + 1,
+        maxRetries,
+        delayMs,
+        status,
+        reason: `HTTP ${status}`,
+        model: endpoint.model
+      }
+      retryOptions?.onRetry?.(notice)
+      yield ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "provider_retry",
+        summary: `HTTP ${status} from ${endpoint.provider}; retrying ${attempt + 1}/${maxRetries} in ${delayMs}ms`,
+        latencyMs: delayMs,
+        fallback: false
+      })
+      if (idleTimer !== undefined) clearTimeout(idleTimer)
+      await sleepAbortable(delayMs, signal)
+      continue
+    }
+
     if (idleTimer !== undefined) clearTimeout(idleTimer)
     signal.removeEventListener("abort", onParentAbort)
-    const errorText = await response.text().catch(() => "")
     throw new ChatProviderError({
       provider: endpoint.provider,
-      status: response.status,
-      message: `${endpoint.provider} returned HTTP ${response.status}${errorText ? `: ${errorText.slice(0, 240)}` : ""}`
+      status,
+      message: `${endpoint.provider} returned HTTP ${status}${errorText ? `: ${errorText.slice(0, 240)}` : ""}`
     })
   }
 
-  if (!response.body) {
+  if (!response || !response.body) {
     if (idleTimer !== undefined) clearTimeout(idleTimer)
     signal.removeEventListener("abort", onParentAbort)
     throw new ChatProviderError({
@@ -2481,6 +2772,7 @@ export function streamChatTurn(
     readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
+    readonly retry?: ProviderRetryOptions | undefined
   } = {}
 ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
   const fetchImpl = options.fetchImpl ?? fetch
@@ -2505,7 +2797,8 @@ export function streamChatTurn(
       options.reasoningEffort,
       options.workspaceSnippets,
       controller.signal,
-      fetchImpl
+      fetchImpl,
+      options.retry
     ),
     (error) =>
       error instanceof ChatProviderError
