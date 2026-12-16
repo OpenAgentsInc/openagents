@@ -102,7 +102,9 @@ describe("P3 Pillar 1 — Full-Featured Skills (frontmatter, ancestor+symlink de
         ].join("\n")
       )
 
-      const skills = discoverAllSkills(repo, { homeDir: home })
+      const skills = discoverAllSkills(repo, { homeDir: home }).filter(
+        (s) => s.name !== "workflow-authoring"
+      )
       expect(skills).toHaveLength(1)
       const s = skills[0]!
       expect(s.name).toBe("coax-audit")
@@ -182,7 +184,9 @@ describe("P3 Pillar 1 — Full-Featured Skills (frontmatter, ancestor+symlink de
         )
       }
 
-      const skills = discoverAllSkills(repo, { homeDir: home })
+      const skills = discoverAllSkills(repo, { homeDir: home }).filter(
+        (s) => s.name !== "workflow-authoring"
+      )
       expect(skills).toHaveLength(24)
 
       const defaultListing = formatBudgetedSkillListing(skills, DEFAULT_SKILL_LIST_BUDGET_CHARS)

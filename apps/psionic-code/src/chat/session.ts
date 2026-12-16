@@ -1920,8 +1920,19 @@ export class ChatSession {
       return filtered
     }
     const visibleBase = filterForSession(partition.alwaysVisible)
-    const deferredCandidatePool = filterForSession(partition.dynamicCandidates)
-    const dynamicToolCandidates = deferredCandidatePool
+    // Keep full dynamic candidates in `deferredCandidatePool` (excluding only container/coordinator
+    // exclusions) so `call_dynamic_tool` can unwrap mutating MCP tools and return explicit
+    // `plan mode` / permission denials rather than `unknown tool` / `invalid arguments`.
+    let deferredCandidatePool =
+      this.containerBinding !== null
+        ? partition.dynamicCandidates.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
+        : partition.dynamicCandidates
+    if (this.coordinatorMode) {
+      deferredCandidatePool = deferredCandidatePool.filter(
+        (t) => isToolAllowedInCoordinatorMode(t).allowed
+      )
+    }
+    const dynamicToolCandidates = filterForSession(partition.dynamicCandidates)
     // Include registered (even blanket-denied) tools in toolMap so hallucinated calls
     // hit `evaluatePermission()` and return an explicit permission-rule denial.
     const toolMap = new Map<string, WorkspaceTool>(allRegistered.map((t) => [t.name, t]))
