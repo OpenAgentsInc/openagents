@@ -1,6 +1,6 @@
 # AGENTS
 
-What every agent working in this repository needs to know. Read [INVARIANTS.md](INVARIANTS.md) and the per-context invariants file for the area you touch, and add new invariants there. Follow [docs/books/glossary.md](docs/books/glossary.md) for new identifiers, tables, registry IDs and wire fields. Full directory layout & command reference: [docs/REPO-MAP.md](docs/REPO-MAP.md).
+What every agent working in this repository needs to know. Read [INVARIANTS.md](INVARIANTS.md) and the per-context invariants file for the area you touch, and add new invariants there. Follow [DEPLOY.md](DEPLOY.md) for all releases and deployments (including zero-downtime npm `staging` → verify → atomic `dist-tag` promotion for `psionic-code`, Convex-before-Vercel lockstep, TEE fleet rollouts, Desktop, and iOS). Follow [docs/books/glossary.md](docs/books/glossary.md) for new identifiers, tables, registry IDs and wire fields. Full directory layout & command reference: [docs/REPO-MAP.md](docs/REPO-MAP.md).
 
 ## Critical Contract (Read First)
 

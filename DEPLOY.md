@@ -1,0 +1,156 @@
+# DEPLOY
+
+Canonical deployment and release instructions for OpenAgents products and infrastructure. Follow [AGENTS.md](AGENTS.md) for worktree isolation, commit trailers, and end-to-end verification rules before shipping any release.
+
+---
+
+## 1. Psionic Code CLI (`apps/psionic-code`) — Zero-Downtime npm Releases
+
+Psionic Code ships to npm as **7 linked packages** built from a single version in `apps/psionic-code/package.json`:
+- **5 platform optionalDependencies:** `@openagentsinc/psionic-code-{darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64}` (compiled Bun CLI binary + `@opentui/core` FFI library + pinned Psionic sidecars & Metal/CUDA kernels)
+- **Scoped meta-package:** `@openagentsinc/psionic-code` (pins exact version in `optionalDependencies`)
+- **Unscoped alias wrapper:** `psionic-code` (pins exact version in `dependencies`; powers `npx psionic-code` and `npm i -g psionic-code`)
+
+### Dist-Tag Rules & Prerelease Safety
+`apps/psionic-code/scripts/publish-npm.ts` enforces strict SemVer dist-tag routing:
+- **Stable versions** (e.g. `0.2.0`) default to dist-tag `latest` (`npx psionic-code`).
+- **Prerelease versions** automatically infer their dist-tag from the prerelease identifier:
+  - `0.2.0-rc.1`, `0.2.0-rc.2` → **`rc`** (`npx psionic-code@rc`)
+  - `0.2.0-beta.1` → **`beta`** (`npx psionic-code@beta`)
+  - `0.2.0-alpha.1` → **`alpha`** (`npx psionic-code@alpha`)
+  - `0.2.0-canary.1` → **`canary`** (`npx psionic-code@canary`)
+  - Numeric/other prerelease (e.g. `0.2.0-0`) → **`next`** (`npx psionic-code@next`)
+- **Footgun guard:** Publishing a prerelease version to `--tag latest` is **refused** by default (exit 1) unless `--allow-prerelease-latest` is explicitly passed.
+- Prefer dot-separated prerelease numbers (`0.2.0-rc.1`, `0.2.0-rc.2`, …, `0.2.0-rc.10`) so SemVer sorts cleanly.
+
+### Zero-Downtime 5-Phase Rollout (Why We Never Publish Directly to `latest` / `rc`)
+`npm publish --tag <live-tag>` flips the live dist-tag **immediately**, while npm's async security scanner leaves large binary tarballs returning HTTP `404` for 2–10+ minutes. Publishing directly to `latest` or `rc` breaks `npx` for every user during that window.
+
+`apps/psionic-code/scripts/publish-npm.ts` eliminates that window with a 5-phase **staging → verify → atomic promote** pipeline:
+1. **Stage all 5 platform packages under `--tag staging`:** `latest` and `rc` remain 100% untouched on the previous working release while npm scans all 5 platform tarballs in parallel.
+2. **Gate on tarball + install packument convergence:** Every platform target must return **both** `HEAD <tarballUrl>` = HTTP `200` **and** `GET https://registry.npmjs.org/<pkg>` (`Accept: application/vnd.npm.install-v1+json`, `Cache-Control: no-cache`) containing `versions[version]`.
+3. **Stage meta-packages sequentially under `--tag staging`:** Publish `@openagentsinc/psionic-code` → wait for HTTP `200` tarball + install packument → publish `psionic-code` → wait for HTTP `200` tarball + install packument.
+4. **Pre-promotion cold-cache live smoke check:** Runs `npx --yes psionic-code@<version> --version` in an isolated temporary `npm_config_cache` (up to 5 attempts across CDN edges, skippable only via `--skip-smoke`). If this fails, the script **aborts before touching `latest` / `rc`** so users stay safely on the previous release.
+5. **Atomic bottom-up promotion + cleanup:** Runs `npm dist-tag add <pkg>@<version> <target-tag>` bottom-up (5 platform packages → `@openagentsinc/psionic-code` → `psionic-code` **LAST**), then removes the temporary `staging` tag (`npm dist-tag rm <pkg> staging`).
+
+### Release Procedure (RC or Stable)
+Run inside an isolated git worktree off `origin/main` (never edit `/Users/christopherdavid/work/openagents`):
+
+```sh
+# 1. Fresh worktree off origin/main
+git fetch origin main
+git worktree add ../oa-psionic-release origin/main
+cd ../oa-psionic-release
+pnpm install --prefer-offline
+
+# 2. Set version in apps/psionic-code/package.json (e.g. "0.2.0-rc.3" or "0.2.0")
+#    Verify typecheck & tests:
+pnpm --dir apps/psionic-code check
+pnpm --dir apps/psionic-code test:local
+
+# 3. Build all 5 targets, run the 4-layer local-Psionic purity gate, and pack tarballs
+#    (Writes dist/npm/purity-receipt.json — publish-npm.ts refuses to publish without a passing receipt matching package.json version.)
+cd apps/psionic-code
+bun scripts/build-npm.ts --all-targets --pack
+
+# 4. Dry-run verify staging + promotion plan (auto-infers 'rc' for 0.2.0-rc.*, 'latest' for 0.2.0)
+bun scripts/publish-npm.ts --dry-run
+
+# 5. Live zero-downtime publish (requires `npm whoami` == openagentsinc; allow ~15–20m for npm async scanning)
+bun scripts/publish-npm.ts
+# Optional explicit tag override: bun scripts/publish-npm.ts --tag rc
+
+# 6. Verify live install on target tag and confirm untouched channels
+npm view psionic-code dist-tags --json
+npx --prefer-online --yes psionic-code@rc --version   # or `psionic-code` for latest
+
+# 7. Commit version bump & any release fixes, rebase onto origin/main, push, and clean up worktree
+```
+
+Users upgrading immediately after a new RC can bypass local `~/.npm/_cacache` TTL with:
+```sh
+npx --prefer-online psionic-code@rc
+```
+
+---
+
+## 2. OpenAgents Web & Self-Hosted Convex (`apps/web` + `~/work/openagents.com`)
+
+**Convex-before-Vercel lockstep (ZERO schema/function drift):** Whenever a change touches `apps/web/convex/` or `apps/web/confect/` and is bumped into `~/work/openagents.com`:
+
+```sh
+# Inside a worktree of ~/work/openagents.com AFTER bumping vendor/openagents:
+pnpm install --prefer-offline
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm convex:deploy:staging
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm convex:deploy:production
+CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config" pnpm convex:check:production
+```
+
+Only push `openagents.com` to `origin/main` (triggering Vercel deploy) **after** production Convex deploy and check succeed, then verify the live `https://openagents.com` route end-to-end.
+
+---
+
+## 3. Production Confidential GPU TEE Fleet (`#14680`)
+
+**Hard Prod vs. Bench Isolation:** Never run `systemctl stop`/`restart`, ad-hoc compiles, or kernel benchmarks on live production serving VMs (`oa-conf-h100-us-2`, `oa-conf-h100-2`, `oa-conf-g4-us-1`, `oa-serve-us`; locked via `10-prod-lock.conf` `RefuseManualStop=yes`). Run CUDA benchmarks on `psionic-rtx6000-pylon` or ephemeral benchmark VMs provisioned via `scripts/gcp-confidential-gpu/provision.sh` (torn down immediately after).
+
+Roll out TEE serving binary and kernel upgrades **exclusively** via `scripts/deploy-psionic-conf.sh`:
+```sh
+# Single replica upgrade (enforces sibling quorum gate, Caddy drain, atomic symlink swap,
+# loopback /health + live SSE smoke test with automatic rollback, and lock restoration):
+scripts/deploy-psionic-conf.sh --target oa-conf-h100-us-2 --binary ./psionic-qwen4-serve --kernels ./qwen4-kernels-cuda.ptxb
+
+# Full N+1 rolling upgrade across the pool:
+scripts/deploy-psionic-conf.sh --roll-all --version vYYYY.MM.DD
+```
+
+---
+
+## 4. Voice Cluster Gateway (`oa-voice`, Cloud Run)
+
+Bundles `apps/web/src/server/voiceGatewayMain.ts` and deploys `oa-voice` to GCP Cloud Run (`us-central1`):
+```sh
+scripts/deploy-voice-gateway.sh
+```
+
+---
+
+## 5. OpenAgents Desktop (`apps/desktop/`)
+
+- **Local verified build:** `apps/desktop/build.sh`
+- **macOS signed, notarized, stapled DMG/ZIP → GCS channel (`prod` | `beta` | `dev`):**
+  ```sh
+  apps/desktop/publish-gcs-release.sh --version X.Y.Z [--arch arm64|x64] [--channel prod|beta|dev] [--dry-run]
+  ```
+- **Windows x64 `dev-latest` GitHub Release:**
+  ```sh
+  apps/desktop/publish-dev-release.sh [--arch x64] [--dry-run]
+  ```
+
+---
+
+## 6. OpenAgents iOS (`apps/ios/`)
+
+- **Build & verify:** `apps/ios/build.sh && apps/ios/check.sh`
+- **Archive, export, and upload to App Store Connect / TestFlight** (requires `$HOME/work/.secrets/appstoreconnect.env`; version/build live in `apps/ios/project.yml`):
+  ```sh
+  apps/ios/release.sh /absolute/fresh/output/directory
+  ```
+
+---
+
+## 7. Host Daemon Binary (`apps/daemon/`)
+
+Packages and signs Ed25519 / ML-DSA-65 release tarballs and manifests:
+```sh
+apps/daemon/release-host-binary.sh --version X.Y.Z --url HTTPS_URL --out-dir DIR
+```
+
+---
+
+## 8. Related Runbooks & Policies
+
+- [docs/deployment/release-set.md](docs/deployment/release-set.md) — coordinated API + room + page release-set policy
+- [docs/deployment/service-levels.md](docs/deployment/service-levels.md) · [docs/deployment/soak.md](docs/deployment/soak.md) · [docs/deployment/crash-reports.md](docs/deployment/crash-reports.md)
+- [docs/psionic/huggingface-publishing-runbook.md](docs/psionic/huggingface-publishing-runbook.md) — model weight publishing
+- [NEEDS_OWNER.md](NEEDS_OWNER.md) — owner-only taps, keys, payments, and sign-offs
