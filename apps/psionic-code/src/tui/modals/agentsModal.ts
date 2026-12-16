@@ -880,7 +880,7 @@ export function renderAgentsModal(
         const roBadge = item.readOnly ? "read-only" : "read-write"
         body.add(
           new TextRenderable(renderer, {
-            content: t`${fg(selected ? theme.text.accent : theme.text.muted)(pointer)}${bold(fg(selected ? theme.text.primary : theme.text.secondary)(item.name))} ${fg(theme.text.muted)(`[${item.tierLabel} · ${roBadge}]`)} — ${fg(theme.text.secondary)(item.description)}`,
+            content: t`${fg(selected ? theme.text.accent : theme.text.muted)(pointer)}${bold(fg(selected ? theme.text.primary : theme.text.secondary)(item.name))} ${fg(theme.text.muted)(`[${item.tierLabel} · ${roBadge}]`)}${fg(theme.text.subtle)(" — ")}${fg(theme.text.secondary)(item.description)}`,
             width: "100%",
             height: 1,
             truncate: true

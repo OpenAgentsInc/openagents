@@ -548,8 +548,8 @@ export function renderDoctorModal(
       container.add(
         new TextRenderable(renderer, {
           content: isSelected
-            ? t`${fg(theme.text.accent)(pointer)}${bold(fg(statusColor)(glyph))} ${fg(theme.text.muted)(caret)}${bold(fg(theme.text.primary)(check.title))} ${fg(theme.text.secondary)(`— ${check.summary}`)} ${fg(theme.text.subtle)(`[${check.category} · ${check.durationMs}ms]`)}`
-            : t`${fg(theme.text.muted)(pointer)}${fg(statusColor)(glyph)} ${fg(theme.text.subtle)(caret)}${fg(theme.text.primary)(check.title)} ${fg(theme.text.muted)(`— ${check.summary}`)} ${fg(theme.text.subtle)(`[${check.category}]`)}`,
+            ? t`${fg(theme.text.accent)(pointer)}${bold(fg(statusColor)(glyph))} ${fg(theme.text.muted)(caret)}${bold(fg(theme.text.primary)(check.title))} ${fg(theme.text.subtle)(`[${check.category} · ${check.durationMs}ms]`)} ${fg(theme.text.secondary)(`— ${check.summary}`)}`
+            : t`${fg(theme.text.muted)(pointer)}${fg(statusColor)(glyph)} ${fg(theme.text.subtle)(caret)}${fg(theme.text.primary)(check.title)} ${fg(theme.text.subtle)(`[${check.category}]`)} ${fg(theme.text.muted)(`— ${check.summary}`)}`,
           width: "100%",
           height: 1,
           truncate: true

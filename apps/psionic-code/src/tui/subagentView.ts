@@ -164,6 +164,7 @@ export interface RenderSubagentPanelOptions {
   readonly viewingSubagentId: string | undefined
   readonly opacities?: ReadonlyMap<string, number> | undefined
   readonly maxWidth: number
+  readonly nowMs?: number | undefined
   readonly onSelectMain: () => void
   readonly onSelectSubagent: (id: string) => void
 }
@@ -187,7 +188,7 @@ export function renderSubagentPanel(
   }
 
   panelBox.marginTop = 1
-  const now = Date.now()
+  const now = options.nowMs ?? Date.now()
 
   // Row 0: MainLine (`  ⏺ main` / `❯ ○ main`)
   const mainSelected = options.selectedIndex === 0

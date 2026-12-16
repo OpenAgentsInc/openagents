@@ -21,6 +21,7 @@ import {
 import { BUILTIN_COMMANDS, type CommandDescriptor } from "../contracts/command.ts"
 import type { DiscoveredCustomCommand, DiscoveredSkillEntry } from "../skills/discovery.ts"
 import {
+  DEFAULT_KEYBINDINGS,
   KEYMAP_CONTEXTS,
   resolveKeybindingsFilePath,
   type KeybindingSpec,
@@ -164,10 +165,15 @@ export function buildShortcutOverlayColumns(
   return [left, right]
 }
 
+function getFallbackDefaultBindings(): ReadonlyArray<KeybindingSpec> {
+  return DEFAULT_KEYBINDINGS.map((b) => ({ ...b, source: "default" as const }))
+}
+
 export function createShortcutOverlayState(
   options: CreateShortcutOverlayOptions = {}
 ): ShortcutOverlayState {
-  const liveBindings = options.bindings ?? options.dispatcher?.getBindings() ?? []
+  const liveBindings =
+    options.bindings ?? options.dispatcher?.getBindings() ?? getFallbackDefaultBindings()
   const liveWarnings = options.warnings ?? options.dispatcher?.getWarnings() ?? []
   const activeContext = options.activeContext ?? options.dispatcher?.getActiveContext() ?? "composer"
   const groups = groupKeybindingsForOverlay(liveBindings, options.contexts)
@@ -586,7 +592,8 @@ function buildHelpTabs(
 }
 
 export function createHelpModalState(options: CreateHelpModalOptions = {}): HelpModalState {
-  const liveBindings = options.bindings ?? options.dispatcher?.getBindings() ?? []
+  const liveBindings =
+    options.bindings ?? options.dispatcher?.getBindings() ?? getFallbackDefaultBindings()
   const warnings = options.warnings ?? options.dispatcher?.getWarnings() ?? []
   const generalItems = buildGeneralItems(liveBindings)
   const commands = options.commands ?? BUILTIN_COMMANDS

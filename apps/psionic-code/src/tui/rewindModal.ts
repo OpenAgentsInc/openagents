@@ -646,7 +646,7 @@ export function renderRewindModal(
   if (selectedItem) {
     container.add(
       new TextRenderable(renderer, {
-        content: t`${fg(theme.text.muted)("Target: ")}${bold(fg(theme.text.primary)(`turn-${selectedItem.snapshot.turn}`))} — "${selectedItem.snapshot.promptPreview || "(no prompt)"}"`,
+        content: t`${fg(theme.text.muted)("Target: ")}${bold(fg(theme.text.primary)(`turn-${selectedItem.snapshot.turn}`))}${fg(theme.text.secondary)(` — "${selectedItem.snapshot.promptPreview || "(no prompt)"}"`)}`,
         width: "100%",
         wrapMode: "word"
       })

@@ -1773,6 +1773,7 @@ export function renderApprovalPanel(
           content: line.text,
           fg: theme.text.primary,
           width: "100%",
+          flexShrink: 0,
           wrapMode: "word"
         })
       )
@@ -1782,7 +1783,9 @@ export function renderApprovalPanel(
           content: line.text,
           fg: theme.syntax.code,
           width: "100%",
-          wrapMode: "word"
+          height: 1,
+          flexShrink: 0,
+          truncate: true
         })
       )
     } else if (line.kind === "diff-file") {
@@ -1849,6 +1852,7 @@ export function renderApprovalPanel(
     const explainerBox = new BoxRenderable(renderer, {
       width: "100%",
       flexDirection: "column",
+      flexShrink: 0,
       border: true,
       borderStyle: "single",
       borderColor: theme.feedback.info,
@@ -1860,6 +1864,7 @@ export function renderApprovalPanel(
         content: t`${bold(fg(theme.feedback.info)("Risk Explainer (Ctrl+E to hide)"))}`,
         width: "100%",
         height: 1,
+        flexShrink: 0,
         truncate: true
       })
     )
@@ -1869,7 +1874,9 @@ export function renderApprovalPanel(
           content: line,
           fg: theme.text.secondary,
           width: "100%",
-          wrapMode: "word"
+          height: 1,
+          flexShrink: 0,
+          truncate: true
         })
       )
     }

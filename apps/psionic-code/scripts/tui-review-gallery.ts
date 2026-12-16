@@ -231,8 +231,8 @@ export async function captureGalleryManifest(options: {
               height: viewport.height,
               verbose: false
             }) || undefined
-            // Allow microtask ticks (e.g. /btw initial async stream fixture) to settle
-            await Promise.resolve()
+            // Allow async initializers (e.g. /btw side-query stream fixture) to settle cleanly
+            await new Promise((resolve) => setTimeout(resolve, 10))
             await setup.renderOnce()
             const spanFrame = setup.captureSpans() as unknown as CapturedSpanFrame
             const { html, nonEmptyLines } = spansFrameToHtml(

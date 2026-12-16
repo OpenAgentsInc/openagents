@@ -15,7 +15,7 @@ describe("Psionic Code v0.2 Admin Visual Review Sandbox", () => {
         [
           path.join(PKG_DIR, "scripts", "tui-review-gallery.ts"),
           "--themes",
-          "dark,light",
+          "dark,light,light-ansi",
           "--out",
           outDir
         ],
@@ -37,6 +37,7 @@ describe("Psionic Code v0.2 Admin Visual Review Sandbox", () => {
           readonly storyId: string
           readonly themeId: string
           readonly viewportId: string
+          readonly html: string
           readonly nonEmptyLines: number
           readonly error?: string | undefined
         }>
@@ -45,9 +46,42 @@ describe("Psionic Code v0.2 Admin Visual Review Sandbox", () => {
 
       expect(manifest.storyCount).toBeGreaterThanOrEqual(40)
       expect(manifest.errors).toEqual([])
-      expect(manifest.frames.length).toBe(manifest.storyCount * 2 * 2)
+      expect(manifest.frames.length).toBe(manifest.storyCount * 3 * 2)
       const blankFrames = manifest.frames.filter((f) => f.nonEmptyLines < 2)
       expect(blankFrames).toEqual([])
+
+      // Automated visual quality invariants across every rendered state & theme
+      for (const frame of manifest.frames) {
+        const plain = frame.html.replace(/<[^>]+>/g, "")
+        expect(plain, `${frame.storyId} literal garbage`).not.toMatch(/\[object Object\]|\bundefined\b|\bNaN\b/)
+        expect(plain, `${frame.storyId} row overlap`).not.toContain("⏺ ⎿")
+        if (frame.storyId === "shortcut-overlay") {
+          expect(plain).not.toContain("0 active bindings")
+        }
+        if (frame.storyId === "trust-dialog") {
+          expect(plain).toContain("[MCP]")
+          expect(plain).toContain("[Hooks]")
+        }
+        if (frame.themeId.startsWith("light")) {
+          // Ensure no white-on-light invisible text spans
+          const spanMatches = frame.html.matchAll(/style="([^"]+)">([^<]+)<\/span>/g)
+          for (const m of spanMatches) {
+            const style = m[1] ?? ""
+            const text = (m[2] ?? "").trim()
+            if (!text) continue
+            const fg = style.match(/color:rgb\((\d+),(\d+),(\d+)\)/)
+            const bg = style.match(/background:rgb\((\d+),(\d+),(\d+)\)/)
+            if (fg) {
+              const [fr, fgC, fb] = [Number(fg[1]), Number(fg[2]), Number(fg[3])]
+              const [br, bgC, bb] = bg ? [Number(bg[1]), Number(bg[2]), Number(bg[3])] : [250, 250, 250]
+              expect(
+                Math.min(fr, fgC, fb) > 220 && Math.min(br, bgC, bb) > 210,
+                `Low-contrast white-on-light span in ${frame.storyId} (${frame.themeId}): ${text}`
+              ).toBe(false)
+            }
+          }
+        }
+      }
 
       const html = fs.readFileSync(htmlPath, "utf8")
       expect(html).toContain("Psionic Code v0.2 — Admin Visual Review Sandbox")

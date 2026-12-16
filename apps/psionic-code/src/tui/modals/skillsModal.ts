@@ -505,7 +505,7 @@ export function renderSkillsModal(
       const hint = skill.argumentHint ? ` ${skill.argumentHint}` : ""
       listBox.add(
         new TextRenderable(renderer, {
-          content: t`${fg(selected ? theme.text.accent : theme.text.muted)(pointer)}${bold(fg(selected ? theme.text.primary : theme.text.secondary)(`/${skill.name}`))} ${fg(theme.text.muted)(`[${sourceBadge}]${hint}`)} — ${fg(theme.text.secondary)(skill.description)}`,
+          content: t`${fg(selected ? theme.text.accent : theme.text.muted)(pointer)}${bold(fg(selected ? theme.text.primary : theme.text.secondary)(`/${skill.name}`))} ${fg(theme.text.muted)(`[${sourceBadge}]${hint}`)}${fg(theme.text.subtle)(" — ")}${fg(theme.text.secondary)(skill.description)}`,
           width: "100%",
           height: 1,
           truncate: true

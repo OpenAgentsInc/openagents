@@ -748,7 +748,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
       addSectionHeader(renderer, container, theme, "Context Window Meter (Normal / Warning / Critical)", "hdr-ctx")
       for (const [label, used] of [
         ["normal", 42_000],
-        ["warning", 104_000],
+        ["warning", 92_000],
         ["critical", 125_500]
       ] as const) {
         const meter = formatContextWindowMeter({ usedTokens: used, contextWindow: 131_072 })
@@ -1032,6 +1032,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
         selectedIndex: 0,
         viewingSubagentId: undefined,
         maxWidth: Math.max(44, width - 4),
+        nowMs: FIXTURE_NOW_MS,
         onSelectMain: () => {},
         onSelectSubagent: () => {}
       })
@@ -2287,9 +2288,11 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
       "Copy & Esc dismiss hints are visible"
     ],
     mount: (renderer, container, theme) => {
+      let draw: (() => void) | undefined
       const desc = createBtwModalDescriptor({
         initialQuestion: "What flag prevents bun build --compile from bundling cloud modules?",
         autoStart: true,
+        onChange: () => draw?.(),
         runQuery: async (_question, callbacks) => {
           const answer =
             "Pass `--conditions=default` (omitting `psionic-cloud`) and `--define __PSIONIC_FEATURE_CLOUD__=false`. `#capabilities/cloud` resolves to `cloud.disabled.ts` and Bun dead-code-eliminates all cloud imports."
@@ -2297,7 +2300,21 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
           return answer
         }
       })
-      return mountDescriptorStory(renderer, container, theme, desc, renderBtwModal)
+      draw = () => {
+        clearBox(container)
+        renderBtwModal(renderer, container, theme, desc.descriptor.getState())
+      }
+      draw()
+      return {
+        handleKey: (key) => {
+          const res = desc.descriptor.handleKey(key)
+          if (res.handled) {
+            draw?.()
+            return true
+          }
+          return false
+        }
+      }
     }
   },
   {

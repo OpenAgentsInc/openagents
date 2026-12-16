@@ -248,11 +248,21 @@ export function inspectTrustDialogRisks(
     }
   }
 
-  // Ensure any precomputed detected paths not already covered are surfaced too
+  // Ensure any precomputed detected paths not already covered are surfaced with accurate categories
   for (const detected of baseArtifacts.detectedPaths) {
     const normalized = path.resolve(detected)
     if (!seenPaths.has(normalized)) {
-      addItem("settings", "Workspace config", normalized)
+      const lower = normalized.toLowerCase()
+      const baseName = path.basename(lower)
+      if (baseName.includes("mcp")) {
+        addItem("mcp", "MCP configuration", normalized, "Project MCP server configuration")
+      } else if (baseName.includes("hook")) {
+        addItem("hooks", "Lifecycle hooks", normalized, "Project lifecycle hooks configuration")
+      } else if (lower.includes("/skills/") || lower.includes("/commands/") || baseName === "skill.md") {
+        addItem("skills", "Workspace skills", normalized, "Custom slash skills / instructions")
+      } else {
+        addItem("settings", "Workspace config", normalized)
+      }
     }
   }
 
