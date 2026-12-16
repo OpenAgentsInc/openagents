@@ -353,6 +353,9 @@ export interface CommandSessionAdapter {
     readonly text: string
   }
   readonly formatWorkspaceTrustStatus: () => string
+  readonly formatRemoteControlStatus?: (() => string) | undefined
+  readonly startRemoteControl?: (() => string) | undefined
+  readonly stopRemoteControl?: (() => string) | undefined
   readonly clear: () => void
   readonly disposeLsp: () => void
 }
@@ -1691,6 +1694,38 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: "Usage: /trust [status|grant|revoke]"
+    }
+  },
+
+  "remote-control": (args, _raw, ctx) => {
+    const sub = (args.trim().split(/\s+/)[0] ?? "status").toLowerCase()
+    if (sub === "" || sub === "status") {
+      return {
+        kind: "output",
+        text:
+          ctx.formatRemoteControlStatus?.() ??
+          "Remote Control: OFF (start with /remote-control start)"
+      }
+    }
+    if (sub === "start" || sub === "on" || sub === "enable") {
+      return {
+        kind: "output",
+        text:
+          ctx.startRemoteControl?.() ??
+          "Remote control bridge is not available in this session."
+      }
+    }
+    if (sub === "stop" || sub === "off" || sub === "disable") {
+      return {
+        kind: "output",
+        text:
+          ctx.stopRemoteControl?.() ??
+          "Remote control bridge is not available in this session."
+      }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /remote-control [status|start|stop]"
     }
   }
 }

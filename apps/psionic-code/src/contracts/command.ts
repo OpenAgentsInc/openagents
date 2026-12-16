@@ -271,6 +271,13 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     argumentHint: "[status|grant|revoke]"
   },
   {
+    name: "remote-control",
+    kind: "local",
+    description: "Inspect, start, or stop bidirectional remote control bridge",
+    argumentHint: "[status|start|stop]",
+    submitImmediately: true
+  },
+  {
     name: "checkpoint",
     kind: "local",
     description: "Save a git workspace checkpoint",

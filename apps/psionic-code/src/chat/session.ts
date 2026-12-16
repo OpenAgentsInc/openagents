@@ -55,6 +55,11 @@ import {
   type PromotedForegroundTaskResult
 } from "../runtime/taskRuntime.ts"
 import {
+  RemoteControlBridge,
+  type RemoteControlBridgeOptions,
+  type RemoteControlStatus
+} from "../remote/remoteControl.ts"
+import {
   buildDynamicSlashDescriptors,
   createSkillTool,
   discoverAllSkills,
@@ -822,6 +827,7 @@ export class ChatSession {
   private consecutiveCompactionFailures = 0
   private rapidCompactionCount = 0
   private lastCompactedAtTurn = -10
+  private remoteControlBridge: RemoteControlBridge | undefined
 
   constructor(
     endpoint: ChatEndpoint,
@@ -3668,9 +3674,52 @@ export class ChatSession {
       grantWorkspaceTrust: () => this.grantWorkspaceTrust(),
       revokeWorkspaceTrust: () => this.revokeWorkspaceTrust(),
       formatWorkspaceTrustStatus: () => this.formatWorkspaceTrustStatus(),
+      formatRemoteControlStatus: () => this.formatRemoteControlStatus(),
+      startRemoteControl: () => {
+        const status = this.startRemoteControl()
+        return `Remote control bridge started for session ${status.sessionId} (epoch ${status.epoch}).\n${this.formatRemoteControlStatus()}`
+      },
+      stopRemoteControl: () => {
+        const status = this.stopRemoteControl()
+        return `Remote control bridge stopped for session ${status.sessionId}.\n${this.formatRemoteControlStatus()}`
+      },
       clear: () => this.clear(),
       disposeLsp: () => this.disposeLsp()
     }
+  }
+
+  getRemoteControlBridge(): RemoteControlBridge | undefined {
+    return this.remoteControlBridge
+  }
+
+  getRemoteControlStatus(): RemoteControlStatus | undefined {
+    return this.remoteControlBridge?.getStatus()
+  }
+
+  formatRemoteControlStatus(): string {
+    if (!this.remoteControlBridge) {
+      return `Remote Control: OFF\nSession:        ${this.getSessionId()}\nUsage: /remote-control [status|start|stop]`
+    }
+    return this.remoteControlBridge.formatStatus()
+  }
+
+  startRemoteControl(
+    options: Omit<RemoteControlBridgeOptions, "session"> = {}
+  ): RemoteControlStatus {
+    if (!this.remoteControlBridge) {
+      this.remoteControlBridge = new RemoteControlBridge({
+        session: this,
+        ...options
+      })
+    }
+    return this.remoteControlBridge.start()
+  }
+
+  stopRemoteControl(): RemoteControlStatus {
+    if (!this.remoteControlBridge) {
+      this.remoteControlBridge = new RemoteControlBridge({ session: this })
+    }
+    return this.remoteControlBridge.stop()
   }
 
   handleInput(raw: string): SlashActionResult {

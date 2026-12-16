@@ -16,6 +16,7 @@ import type {
 } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
 import type { HeadlessOutputFormat } from "./modes/headless.ts"
+import type { RunnerExecutionMode } from "./remote/runner.ts"
 import { StartupProfiler } from "./telemetry/startupProfiler.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
@@ -98,6 +99,14 @@ export interface ParsedCliArgs {
     | "provider"
     | "replay-policy"
     | "update"
+    | "daemon"
+    | "ps"
+    | "attach"
+    | "logs"
+    | "stop"
+    | "respawn"
+    | "rm"
+    | "self-hosted-runner"
     | "error"
   readonly executionMode: ExecutionMode
   readonly explicitMode: boolean
@@ -105,6 +114,19 @@ export interface ParsedCliArgs {
   readonly updateCheckOnly?: boolean | undefined
   readonly updateVersion?: string | undefined
   readonly updateReleaseUrl?: string | undefined
+  readonly serverMode?: boolean | undefined
+  readonly standalone?: boolean | undefined
+  readonly daemonSubcommand?: "start" | "status" | "stop" | undefined
+  readonly daemonSessionId?: string | undefined
+  readonly daemonDir?: string | undefined
+  readonly daemonPort?: number | undefined
+  readonly sinceSeq?: number | undefined
+  readonly logsLimit?: number | undefined
+  readonly runnerCoordinatorUrl?: string | undefined
+  readonly runnerAuthToken?: string | undefined
+  readonly runnerMode?: RunnerExecutionMode | undefined
+  readonly runnerPollIntervalMs?: number | undefined
+  readonly runnerOnce?: boolean | undefined
   readonly modelsSubcommand?: string | undefined
   readonly modelsPackId?: string | undefined
   readonly providerArgs?: ReadonlyArray<string> | undefined
@@ -175,12 +197,20 @@ export function formatHelp(): string {
     `  ${PSIONIC_CODE_BIN} acp [options]                  Run bidirectional ACP JSON-RPC 2.0 server over stdio`,
     `  ${PSIONIC_CODE_BIN} mcp serve [options]            Run MCP stdio JSON-RPC 2.0 server exposing workspace tools`,
     `  ${PSIONIC_CODE_BIN} update [--check] [--version V] Check for or install a verified Psionic Code binary update`,
+    `  ${PSIONIC_CODE_BIN} daemon start|status|stop       Manage background session daemon (127.0.0.1 HTTP + SSE)`,
+    `  ${PSIONIC_CODE_BIN} ps                             List sessions running on the managed daemon`,
+    `  ${PSIONIC_CODE_BIN} attach <id> [--since-seq N]    Attach to a managed daemon session stream`,
+    `  ${PSIONIC_CODE_BIN} logs <id> [--since-seq N]      Inspect buffered event logs for a daemon session`,
+    `  ${PSIONIC_CODE_BIN} stop|respawn|rm <id>           Stop, respawn, or remove a managed daemon session`,
+    `  ${PSIONIC_CODE_BIN} self-hosted-runner --url URL   Run self-hosted remote work-unit runner (worktree|same-dir)`,
     `  ${PSIONIC_CODE_BIN} -p "your prompt" [options]     Run headless streaming chat turn (supports piped stdin)`,
     "",
     "Mode & Model Options:",
     "  --cloud                 Force Cloud mode (OpenAgents Gateway / BYOK providers only)",
     "  --local                 Force Local mode (local Psionic Metal / loopback servers only)",
     "  --mode auto|cloud|local Select execution mode (default: auto — discovers both)",
+    "  --server                Run/connect via managed background daemon thin-client split",
+    "  --standalone            Force standalone single-process mode (bypass daemon)",
     "  -m, --model MODEL       Select model ID or alias (e.g. neon, carbon, openagents/pq4a, local/pq4a)",
     "  --subagent-model MODEL  Default model for subagents (e.g. neon, carbon, inherit)",
     "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL",
@@ -282,6 +312,19 @@ export function parseCliArgs(
   let email: string | undefined
   let oauthProvider: string | undefined
   let apiKey: string | undefined
+  let serverMode: boolean | undefined
+  let standalone: boolean | undefined
+  let daemonSubcommand: "start" | "status" | "stop" | undefined
+  let daemonSessionId: string | undefined
+  let daemonDir: string | undefined
+  let daemonPort: number | undefined
+  let sinceSeq: number | undefined
+  let logsLimit: number | undefined
+  let runnerCoordinatorUrl: string | undefined
+  let runnerAuthToken: string | undefined
+  let runnerMode: RunnerExecutionMode | undefined
+  let runnerPollIntervalMs: number | undefined
+  let runnerOnce: boolean | undefined
   let noBrowser = false
   let json = false
   let bare: boolean | undefined
@@ -301,6 +344,14 @@ export function parseCliArgs(
     | "provider"
     | "replay-policy"
     | "update"
+    | "daemon"
+    | "ps"
+    | "attach"
+    | "logs"
+    | "stop"
+    | "respawn"
+    | "rm"
+    | "self-hosted-runner"
     | undefined
   let modelsSubcommand: string | undefined
   let modelsPackId: string | undefined
@@ -317,7 +368,45 @@ export function parseCliArgs(
   }
 
   let startIndex = 0
-  if (args[0] === "mcp") {
+  if (args[0] === "daemon") {
+    const daemonSub = args[1]
+    if (daemonSub === "start" || daemonSub === "status" || daemonSub === "stop") {
+      subcommand = "daemon"
+      daemonSubcommand = daemonSub
+      startIndex = 2
+    } else if (daemonSub === "--help" || daemonSub === "-h") {
+      return { mode: "help", executionMode, explicitMode: false, noBrowser: false, json: false }
+    } else {
+      return {
+        mode: "error",
+        executionMode,
+        explicitMode: false,
+        noBrowser: false,
+        json: false,
+        error: `Unknown daemon subcommand '${daemonSub ?? ""}'. Usage: psionic-code daemon start|status|stop [--daemon-dir DIR] [--daemon-port PORT]`
+      }
+    }
+  } else if (args[0] === "ps" || args[0] === "self-hosted-runner") {
+    subcommand = args[0]
+    startIndex = 1
+  } else if (
+    args[0] === "attach" ||
+    args[0] === "logs" ||
+    args[0] === "stop" ||
+    args[0] === "respawn" ||
+    args[0] === "rm"
+  ) {
+    subcommand = args[0]
+    const next = args[1]
+    if (next && !next.startsWith("-")) {
+      daemonSessionId = next
+      startIndex = 2
+    } else if (next === "--help" || next === "-h") {
+      return { mode: "help", executionMode, explicitMode: false, noBrowser: false, json: false }
+    } else {
+      startIndex = 1
+    }
+  } else if (args[0] === "mcp") {
     const mcpSub = args[1]
     if (mcpSub === "serve") {
       subcommand = "mcp-serve"
@@ -441,8 +530,167 @@ export function parseCliArgs(
       explicitMode = true
       continue
     }
+    if (arg === "--server") {
+      serverMode = true
+      standalone = false
+      continue
+    }
+    if (arg === "--standalone") {
+      standalone = true
+      serverMode = false
+      continue
+    }
+    if (arg === "--daemon-dir" || arg.startsWith("--daemon-dir=")) {
+      const val = arg.startsWith("--daemon-dir=") ? arg.slice("--daemon-dir=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing directory path for --daemon-dir"
+        }
+      }
+      daemonDir = val
+      if (!arg.startsWith("--daemon-dir=")) i += 1
+      continue
+    }
+    if (arg === "--daemon-port" || arg.startsWith("--daemon-port=")) {
+      const rawVal = arg.startsWith("--daemon-port=") ? arg.slice("--daemon-port=".length) : args[i + 1]
+      const parsedPort = rawVal ? Number.parseInt(rawVal, 10) : Number.NaN
+      if (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --daemon-port value '${rawVal ?? ""}'. Expected integer 0..65535.`
+        }
+      }
+      daemonPort = parsedPort
+      if (!arg.startsWith("--daemon-port=")) i += 1
+      continue
+    }
+    if (arg === "--since-seq" || arg.startsWith("--since-seq=")) {
+      const rawVal = arg.startsWith("--since-seq=") ? arg.slice("--since-seq=".length) : args[i + 1]
+      const parsedSeq = rawVal ? Number.parseInt(rawVal, 10) : Number.NaN
+      if (!Number.isInteger(parsedSeq) || parsedSeq < 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --since-seq value '${rawVal ?? ""}'. Expected non-negative integer.`
+        }
+      }
+      sinceSeq = parsedSeq
+      if (!arg.startsWith("--since-seq=")) i += 1
+      continue
+    }
+    if (arg === "--limit" || arg.startsWith("--limit=")) {
+      const rawVal = arg.startsWith("--limit=") ? arg.slice("--limit=".length) : args[i + 1]
+      const parsedLimit = rawVal ? Number.parseInt(rawVal, 10) : Number.NaN
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --limit value '${rawVal ?? ""}'. Expected positive integer.`
+        }
+      }
+      logsLimit = parsedLimit
+      if (!arg.startsWith("--limit=")) i += 1
+      continue
+    }
+    if (
+      arg === "--url" ||
+      arg === "--coordinator-url" ||
+      arg.startsWith("--url=") ||
+      arg.startsWith("--coordinator-url=")
+    ) {
+      const hasEq = arg.includes("=")
+      const val = hasEq ? arg.slice(arg.indexOf("=") + 1) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Missing URL for ${arg}`
+        }
+      }
+      runnerCoordinatorUrl = val.trim()
+      if (!hasEq) i += 1
+      continue
+    }
+    if (arg === "--token" || arg.startsWith("--token=")) {
+      const val = arg.startsWith("--token=") ? arg.slice("--token=".length) : args[i + 1]
+      if (!val || val.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing value for --token"
+        }
+      }
+      runnerAuthToken = val.trim()
+      if (!arg.startsWith("--token=")) i += 1
+      continue
+    }
+    if (arg === "--runner-mode" || arg.startsWith("--runner-mode=")) {
+      const val = (
+        arg.startsWith("--runner-mode=") ? arg.slice("--runner-mode=".length) : args[i + 1]
+      )?.toLowerCase()
+      if (val !== "worktree" && val !== "same-dir") {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --runner-mode value '${val ?? ""}'. Expected: worktree or same-dir.`
+        }
+      }
+      runnerMode = val
+      if (!arg.startsWith("--runner-mode=")) i += 1
+      continue
+    }
+    if (arg === "--poll-ms" || arg.startsWith("--poll-ms=")) {
+      const rawVal = arg.startsWith("--poll-ms=") ? arg.slice("--poll-ms=".length) : args[i + 1]
+      const parsedMs = rawVal ? Number.parseInt(rawVal, 10) : Number.NaN
+      if (!Number.isInteger(parsedMs) || parsedMs < 25) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --poll-ms value '${rawVal ?? ""}'. Expected integer >= 25.`
+        }
+      }
+      runnerPollIntervalMs = parsedMs
+      if (!arg.startsWith("--poll-ms=")) i += 1
+      continue
+    }
+    if (arg === "--once") {
+      runnerOnce = true
+      continue
+    }
     if (arg === "--mode") {
       const next = args[i + 1]?.toLowerCase()
+      if (subcommand === "self-hosted-runner" && (next === "worktree" || next === "same-dir")) {
+        runnerMode = next
+        i += 1
+        continue
+      }
       if (next !== "auto" && next !== "cloud" && next !== "local") {
         return {
           mode: "error",
@@ -450,7 +698,10 @@ export function parseCliArgs(
           explicitMode,
           noBrowser,
           json,
-          error: "Invalid --mode value. Expected: auto, cloud, or local."
+          error:
+            subcommand === "self-hosted-runner"
+              ? "Invalid --mode value for self-hosted-runner. Expected: worktree or same-dir."
+              : "Invalid --mode value. Expected: auto, cloud, or local."
         }
       }
       executionMode = next
@@ -1095,6 +1346,23 @@ export function parseCliArgs(
   }
 
   if (subcommand) {
+    if (
+      (subcommand === "attach" ||
+        subcommand === "logs" ||
+        subcommand === "stop" ||
+        subcommand === "respawn" ||
+        subcommand === "rm") &&
+      !daemonSessionId
+    ) {
+      return {
+        mode: "error",
+        executionMode,
+        explicitMode,
+        noBrowser,
+        json,
+        error: `Missing session ID for '${subcommand}'. Usage: psionic-code ${subcommand} <session-id>`
+      }
+    }
     return {
       mode: subcommand,
       executionMode,
@@ -1103,6 +1371,19 @@ export function parseCliArgs(
       updateCheckOnly,
       updateVersion,
       updateReleaseUrl,
+      serverMode,
+      standalone,
+      daemonSubcommand,
+      daemonSessionId,
+      daemonDir,
+      daemonPort,
+      sinceSeq,
+      logsLimit,
+      runnerCoordinatorUrl,
+      runnerAuthToken,
+      runnerMode,
+      runnerPollIntervalMs,
+      runnerOnce,
       modelsSubcommand,
       modelsPackId,
       model,
@@ -1149,6 +1430,10 @@ export function parseCliArgs(
       executionMode,
       explicitMode,
       bare,
+      serverMode,
+      standalone,
+      daemonDir,
+      daemonPort,
       prompt: effectivePrompt,
       model,
       subagentModel,
@@ -1185,6 +1470,10 @@ export function parseCliArgs(
     executionMode,
     explicitMode,
     bare,
+    serverMode,
+    standalone,
+    daemonDir,
+    daemonPort,
     prompt,
     model,
     subagentModel,
@@ -1394,6 +1683,54 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       cwd: parsed.cwd,
       permissionMode: parsed.permissionMode,
       trustWorkspace: parsed.trustWorkspace
+    })
+  }
+  if (parsed.mode === "daemon") {
+    const { runDaemonCliCommand } = await import("./daemon/client.ts")
+    return runDaemonCliCommand({
+      action: parsed.daemonSubcommand ?? "status",
+      daemonDir: parsed.daemonDir,
+      port: parsed.daemonPort,
+      json: parsed.json
+    })
+  }
+  if (
+    parsed.mode === "ps" ||
+    parsed.mode === "attach" ||
+    parsed.mode === "logs" ||
+    parsed.mode === "stop" ||
+    parsed.mode === "respawn" ||
+    parsed.mode === "rm"
+  ) {
+    const { runDaemonCliCommand } = await import("./daemon/client.ts")
+    return runDaemonCliCommand({
+      action: parsed.mode === "stop" ? "stop-session" : parsed.mode,
+      sessionId: parsed.daemonSessionId,
+      daemonDir: parsed.daemonDir,
+      sinceSeq: parsed.sinceSeq,
+      limit: parsed.logsLimit,
+      json: parsed.json
+    })
+  }
+  if (parsed.mode === "self-hosted-runner") {
+    const { runSelfHostedRunnerCli } = await import("./remote/runner.ts")
+    return runSelfHostedRunnerCli({
+      coordinatorUrl: parsed.runnerCoordinatorUrl,
+      authToken: parsed.runnerAuthToken,
+      mode: parsed.runnerMode,
+      cwd: parsed.cwd,
+      pollIntervalMs: parsed.runnerPollIntervalMs,
+      once: parsed.runnerOnce,
+      json: parsed.json
+    })
+  }
+  if (parsed.mode === "tui" && parsed.serverMode === true && parsed.standalone !== true) {
+    const { runDaemonCliCommand } = await import("./daemon/client.ts")
+    return runDaemonCliCommand({
+      action: "start",
+      daemonDir: parsed.daemonDir,
+      port: parsed.daemonPort,
+      json: parsed.json
     })
   }
   if (parsed.mode === "print") {
