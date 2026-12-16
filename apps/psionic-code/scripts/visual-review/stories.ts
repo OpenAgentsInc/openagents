@@ -107,7 +107,7 @@ import {
   createPsionicThinkingSyntaxStyle,
   DARK_ANSI_PSIONIC_THEME,
   DARK_DALTONIZED_PSIONIC_THEME,
-  DARKLIT_PSIONIC_THEME,
+  PSIONIC_DARK_THEME,
   LIGHT_ANSI_PSIONIC_THEME,
   LIGHT_DALTONIZED_PSIONIC_THEME,
   LIGHT_PSIONIC_THEME,
@@ -147,7 +147,7 @@ export type ReviewThemeId =
 export const REVIEW_THEMES: Readonly<
   Record<ReviewThemeId, { readonly label: string; readonly tokens: PsionicThemeTokens }>
 > = {
-  dark: { label: "Darklit (Default)", tokens: DARKLIT_PSIONIC_THEME },
+  dark: { label: "Psionic Dark (Default)", tokens: PSIONIC_DARK_THEME },
   light: { label: "Light", tokens: LIGHT_PSIONIC_THEME },
   "dark-daltonized": { label: "Dark Daltonized", tokens: DARK_DALTONIZED_PSIONIC_THEME },
   "light-daltonized": { label: "Light Daltonized", tokens: LIGHT_DALTONIZED_PSIONIC_THEME },
@@ -1772,7 +1772,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
               question: "Which themes should be captured by default?",
               multiSelect: true,
               options: [
-                { label: "Darklit (Default)", description: "Primary #000000 theme" },
+                { label: "Psionic Dark (Default)", description: "Primary #000000 theme" },
                 { label: "Light", description: "Daylight terminal palette" },
                 { label: "Dark Daltonized", description: "Colorblind-safe palette" },
                 { label: "Dark ANSI-16", description: "Basic 16-color terminal fallback" }

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  DARKLIT_PSIONIC_THEME,
+  PSIONIC_DARK_THEME,
   LIGHT_PSIONIC_THEME,
   MONO_PSIONIC_THEME,
   WORD_DIFF_MAX_EDIT_RATIO,
@@ -195,7 +195,7 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
     expect(structured!.language).toBe("typescript")
     expect(structured!.summary).toBe("Added 1 line, removed 1 line")
 
-    const plan = buildDiffRenderRows(structured!.lines, DARKLIT_PSIONIC_THEME, {
+    const plan = buildDiffRenderRows(structured!.lines, PSIONIC_DARK_THEME, {
       showSummary: true,
       addedLines: structured!.addedLines,
       removedLines: structured!.removedLines,
@@ -250,7 +250,7 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
     expect(changedChunk?.bg?.toInts()).not.toEqual(unchangedChunk?.bg?.toInts())
 
     // Theme tint palette works cleanly on Dark, Light, and Mono themes
-    const darkPalette = computeDiffTintPalette(DARKLIT_PSIONIC_THEME)
+    const darkPalette = computeDiffTintPalette(PSIONIC_DARK_THEME)
     const lightPalette = computeDiffTintPalette(LIGHT_PSIONIC_THEME)
     const monoPalette = computeDiffTintPalette(MONO_PSIONIC_THEME)
     expect(darkPalette.isLight).toBe(false)
@@ -368,7 +368,7 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
     const smokeScript = `
       import { createTestRenderer } from "@opentui/core/testing"
       import {
-        DARKLIT_PSIONIC_THEME,
+        PSIONIC_DARK_THEME,
         buildStructuredInlineDiffFromToolArgs,
         createDiffBlockRenderable
       } from "./src/index.ts"
@@ -388,7 +388,7 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
         }))
         if (!diff) throw new Error("expected structured diff")
 
-        const block = createDiffBlockRenderable(renderer, DARKLIT_PSIONIC_THEME, diff.lines, {
+        const block = createDiffBlockRenderable(renderer, PSIONIC_DARK_THEME, diff.lines, {
           indentLeft: 2,
           showSummary: true,
           addedLines: diff.addedLines,

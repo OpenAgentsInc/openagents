@@ -171,7 +171,7 @@ export interface OnboardingThemePresetOption {
 }
 
 export const ONBOARDING_THEME_OPTIONS: ReadonlyArray<OnboardingThemePresetOption> = [
-  { id: "dark", label: "Dark (Darklit v2)", description: "Pure #000000 ground with Psionic Blue accents" },
+  { id: "dark", label: "Psionic Dark", description: "Pure #000000 ground with Psionic Blue accents" },
   { id: "light", label: "Light", description: "Paper #fafafa ground for bright environments" },
   {
     id: "dark-daltonized",

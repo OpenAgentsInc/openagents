@@ -18,7 +18,7 @@ import {
 import { createModalStackController, type ModalKeyInput } from "../src/tui/modalPrimitives.ts"
 import {
   DARK_DALTONIZED_PSIONIC_THEME,
-  DARKLIT_PSIONIC_THEME,
+  PSIONIC_DARK_THEME,
   LIGHT_PSIONIC_THEME
 } from "../src/tui/theme.ts"
 
@@ -145,14 +145,14 @@ describe("Wave 3B — ContextModal (/context 10x10 colored token-budget grid)", 
     // Styled row builds chunks for all 10 cells + 9 spaces = 19 chunks
     const styledRow = buildContextGridRowStyledText(
       rows[0]!,
-      DARKLIT_PSIONIC_THEME,
+      PSIONIC_DARK_THEME,
       "system_prompt"
     )
     expect(styledRow.chunks.length).toBe(19)
 
     // Semantic color mapping across themes
-    expect(resolveContextCategoryColor("accent", DARKLIT_PSIONIC_THEME)).toBe(
-      DARKLIT_PSIONIC_THEME.text.accent
+    expect(resolveContextCategoryColor("accent", PSIONIC_DARK_THEME)).toBe(
+      PSIONIC_DARK_THEME.text.accent
     )
     expect(resolveContextCategoryColor("mcp", LIGHT_PSIONIC_THEME)).toBe(
       LIGHT_PSIONIC_THEME.syntax.fn
@@ -256,8 +256,8 @@ describe("Wave 3B — DoctorModal (/doctor pass/warn/fail screen)", () => {
     expect(getDoctorStatusGlyph("pass")).toBe("✓")
     expect(getDoctorStatusGlyph("warn")).toBe("!")
     expect(getDoctorStatusGlyph("fail")).toBe("✕")
-    expect(getDoctorStatusColor("fail", DARKLIT_PSIONIC_THEME)).toBe(
-      DARKLIT_PSIONIC_THEME.feedback.error
+    expect(getDoctorStatusColor("fail", PSIONIC_DARK_THEME)).toBe(
+      PSIONIC_DARK_THEME.feedback.error
     )
 
     let copiedText = ""

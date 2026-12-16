@@ -962,7 +962,7 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
       import {
         ApprovalQueueController,
         COMPOSER_KEY_BINDINGS,
-        DARKLIT_PSIONIC_THEME,
+        PSIONIC_DARK_THEME,
         PromptQueue,
         TYPING_GUARD_HINT_TEXT,
         renderApprovalPanel,
@@ -978,7 +978,7 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
           height: "100%",
           flexDirection: "column",
           justifyContent: "flex-end",
-          backgroundColor: DARKLIT_PSIONIC_THEME.surface.ground
+          backgroundColor: PSIONIC_DARK_THEME.surface.ground
         })
         const approvalBox = new BoxRenderable(renderer, { id: "test-approval", width: "100%", flexDirection: "column" })
         const queueBox = new BoxRenderable(renderer, { id: "test-queue", width: "100%", flexDirection: "column" })
@@ -1004,13 +1004,13 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
         const queue = new PromptQueue()
         queue.enqueue("run the full test suite", "next")
         queue.enqueue("fix lint warnings first", "now")
-        renderPromptQueueBar(renderer, queueBox, DARKLIT_PSIONIC_THEME, queue, { maxWidth: 96 })
+        renderPromptQueueBar(renderer, queueBox, PSIONIC_DARK_THEME, queue, { maxWidth: 96 })
 
         let clock = 1000
         const approval = new ApprovalQueueController({
           now: () => clock,
           onChange: () => {
-            renderApprovalPanel(renderer, approvalBox, DARKLIT_PSIONIC_THEME, approval, {
+            renderApprovalPanel(renderer, approvalBox, PSIONIC_DARK_THEME, approval, {
               nowMs: clock,
               composerText: composer.plainText
             })
@@ -1070,7 +1070,7 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
         mockInput.pressEscape()
         if ((await pBash) !== "deny") throw new Error("Expected bash deny")
         queue.clear()
-        renderPromptQueueBar(renderer, queueBox, DARKLIT_PSIONIC_THEME, queue, { maxWidth: 96 })
+        renderPromptQueueBar(renderer, queueBox, PSIONIC_DARK_THEME, queue, { maxWidth: 96 })
         await setup.renderOnce()
         const frame3 = setup.captureCharFrame()
         if (frame3.includes("[Queued") || frame3.includes("Permission required")) {

@@ -29,7 +29,7 @@ import {
   formatRelativeTimestamp
 } from "../src/tui/historySearchModal.ts"
 import { createModalStackController, type ModalKeyInput } from "../src/tui/modalPrimitives.ts"
-import { DARKLIT_PSIONIC_THEME } from "../src/tui/theme.ts"
+import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PKG_DIR = path.resolve(HERE, "..")
@@ -102,14 +102,14 @@ const SAMPLE_HISTORY: ReadonlyArray<PromptHistoryRecord> = [
 describe("Wave 3G — Ghost Text Suggestions (`src/tui/ghostSuggestions.ts`)", () => {
   it("computes mid-input /command prefix ghost text and progressive arg hints with dim metadata", () => {
     const match = computeSlashCommandGhostSuggestion("/comp", 5, SAMPLE_COMMANDS, {
-      theme: DARKLIT_PSIONIC_THEME,
+      theme: PSIONIC_DARK_THEME,
       maxWidth: 40
     })
     expect(match).toBeDefined()
     expect(match?.source).toBe("slash-command")
     expect(match?.suffix).toBe("act")
     expect(match?.fullText).toBe("/compact")
-    expect(match?.renderMeta.dimColor).toBe(DARKLIT_PSIONIC_THEME.text.subtle)
+    expect(match?.renderMeta.dimColor).toBe(PSIONIC_DARK_THEME.text.subtle)
     expect(match?.renderMeta.columnOffset).toBe(5)
     expect(match?.renderMeta.truncated).toBe(false)
 

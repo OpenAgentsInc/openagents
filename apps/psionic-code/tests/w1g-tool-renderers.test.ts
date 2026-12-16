@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { DARKLIT_PSIONIC_THEME } from "../src/tui/theme.ts"
+import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
 import {
   ACTIVE_INDICATOR_BLINK_MS,
   BashTailBuffer,
@@ -67,7 +67,7 @@ function createFakeClock(startMs: number = 0) {
 }
 
 const baseCtx = (overrides: Partial<ToolRenderContext> = {}): ToolRenderContext => ({
-  theme: DARKLIT_PSIONIC_THEME,
+  theme: PSIONIC_DARK_THEME,
   verbose: false,
   blinkOn: true,
   cwd: "/workspace/app",
@@ -645,14 +645,14 @@ describe("Wave 1G — Per-Tool Renderer Registry (R2-09 / R2-29)", () => {
 
     blinker.start()
     expect(blinker.isBlinkOn()).toBe(true)
-    expect(blinker.getDotColor("running", DARKLIT_PSIONIC_THEME)).toBe(
-      DARKLIT_PSIONIC_THEME.text.accent
+    expect(blinker.getDotColor("running", PSIONIC_DARK_THEME)).toBe(
+      PSIONIC_DARK_THEME.text.accent
     )
 
     clock.advance(ACTIVE_INDICATOR_BLINK_MS)
     expect(blinker.isBlinkOn()).toBe(false)
-    expect(blinker.getDotColor("running", DARKLIT_PSIONIC_THEME)).toBe(
-      DARKLIT_PSIONIC_THEME.text.muted
+    expect(blinker.getDotColor("running", PSIONIC_DARK_THEME)).toBe(
+      PSIONIC_DARK_THEME.text.muted
     )
 
     clock.advance(ACTIVE_INDICATOR_BLINK_MS)

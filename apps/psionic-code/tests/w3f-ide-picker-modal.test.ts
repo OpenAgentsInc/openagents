@@ -10,7 +10,7 @@ import {
   getIdeWorkspaceBadgeColor
 } from "../src/tui/idePickerModal.ts"
 import { createModalStackController, type ModalKeyInput } from "../src/tui/modalPrimitives.ts"
-import { DARKLIT_PSIONIC_THEME } from "../src/tui/theme.ts"
+import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
 
 function k(
   name: string,
@@ -79,14 +79,14 @@ describe("Wave 3F — /ide Picker Modal", () => {
     expect(formatIdeWorkspaceBadge("ancestor")).toBe("~ ancestor")
     expect(formatIdeWorkspaceBadge("none")).toBe("other workspace")
 
-    expect(getIdeWorkspaceBadgeColor("exact", DARKLIT_PSIONIC_THEME)).toBe(
-      DARKLIT_PSIONIC_THEME.feedback.success
+    expect(getIdeWorkspaceBadgeColor("exact", PSIONIC_DARK_THEME)).toBe(
+      PSIONIC_DARK_THEME.feedback.success
     )
-    expect(getIdeWorkspaceBadgeColor("ancestor", DARKLIT_PSIONIC_THEME)).toBe(
-      DARKLIT_PSIONIC_THEME.feedback.warning
+    expect(getIdeWorkspaceBadgeColor("ancestor", PSIONIC_DARK_THEME)).toBe(
+      PSIONIC_DARK_THEME.feedback.warning
     )
-    expect(getIdeWorkspaceBadgeColor("none", DARKLIT_PSIONIC_THEME)).toBe(
-      DARKLIT_PSIONIC_THEME.text.subtle
+    expect(getIdeWorkspaceBadgeColor("none", PSIONIC_DARK_THEME)).toBe(
+      PSIONIC_DARK_THEME.text.subtle
     )
 
     const hints = formatIdeSetupHints()

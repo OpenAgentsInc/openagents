@@ -1,7 +1,7 @@
 /**
  * Layer 7 — Effect Schema semantic theme tokens for Psionic Code's OpenTUI renderer.
  *
- * Preserves OpenAgents Darklit v2 (`#000000` ground + Psionic blue accent) while
+ * Preserves the Psionic Dark (`#000000` ground + Psionic blue accent) palette while
  * encoding the exact 5-tier intensity and surface hierarchy from Claude Code's
  * fullscreen TUI (`text` > `accent` > `secondary` > `muted` > `subtle`, with a
  * subtle elevated band strictly for submitted user prompts and medium-contrast
@@ -63,14 +63,14 @@ export const PsionicThemeTokens = Schema.Struct({
 export type PsionicThemeTokens = typeof PsionicThemeTokens.Type
 
 /**
- * Darklit v2 terminal palette mapped onto Claude Code's 5-tier intensity hierarchy:
+ * Psionic Dark terminal palette mapped onto Claude Code's 5-tier intensity hierarchy:
  * - Tier 1 (`#ffffff` / `#f4f4f6`): primary prose, bold headers/tool names, user text, `⏺` reply bullet
  * - Tier 2 (`#60a5fa` / `#93c5fd`): Psionic brand emblem, live animated spinner, running tool dot
  * - Tier 3 (`#34d399` / `#fbbf24` / `#f87171`): semantic tool success, warnings, errors
  * - Tier 4 (`#a4a4b2`): secondary args, tool results, thinking body
  * - Tier 5 (`#7a7a88` / `#585866`): prompt horizontal rules, `∴` header, `❯` history gutter, `⎿` connector, footer hints
  */
-export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(PsionicThemeTokens)({
+export const PSIONIC_DARK_THEME: PsionicThemeTokens = Schema.decodeSync(PsionicThemeTokens)({
   surface: {
     ground: "#000000",
     userMessage: "#1f1f24",
@@ -117,6 +117,9 @@ export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(Psion
     fg: "#ffffff"
   }
 })
+
+/** @deprecated Renamed to {@link PSIONIC_DARK_THEME} ("Psionic Dark"). */
+export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = PSIONIC_DARK_THEME
 
 export const ThemePresetName = Schema.Literals([
   "dark",
@@ -786,7 +789,7 @@ export function resolveThemePreset(
     return { name: "none", tokens: MONO_PSIONIC_THEME, requested: "none", colorDepth: depth }
   }
   if (raw === "dark") {
-    return { name: "dark", tokens: clampForEnv(DARKLIT_PSIONIC_THEME, "dark"), requested: "dark", colorDepth: depth }
+    return { name: "dark", tokens: clampForEnv(PSIONIC_DARK_THEME, "dark"), requested: "dark", colorDepth: depth }
   }
   if (raw === "dark-daltonized") {
     return {
@@ -814,17 +817,17 @@ export function resolveThemePreset(
     const scheme = detectOsColorScheme({ env, ...detectOptions })
     return scheme === "light"
       ? { name: "light", tokens: clampForEnv(LIGHT_PSIONIC_THEME, "light"), requested: "auto", colorDepth: depth }
-      : { name: "dark", tokens: clampForEnv(DARKLIT_PSIONIC_THEME, "dark"), requested: "auto", colorDepth: depth }
+      : { name: "dark", tokens: clampForEnv(PSIONIC_DARK_THEME, "dark"), requested: "auto", colorDepth: depth }
   }
   if (env.NO_COLOR !== undefined && env.NO_COLOR !== "") {
     return { name: "none", tokens: MONO_PSIONIC_THEME, requested: "none", colorDepth: depth }
   }
-  return { name: "dark", tokens: clampForEnv(DARKLIT_PSIONIC_THEME, "dark"), requested: "dark", colorDepth: depth }
+  return { name: "dark", tokens: clampForEnv(PSIONIC_DARK_THEME, "dark"), requested: "dark", colorDepth: depth }
 }
 
 export function createPsionicSyntaxStyle(
   owner: NativeResourceOwner,
-  theme: PsionicThemeTokens = DARKLIT_PSIONIC_THEME
+  theme: PsionicThemeTokens = PSIONIC_DARK_THEME
 ): SyntaxStyle {
   return SyntaxStyle.fromStyles(
     {
@@ -896,14 +899,14 @@ export function createPsionicSyntaxStyle(
 }
 
 /**
- * Muted Darklit v2 SyntaxStyle for model thinking traces.
+ * Muted Psionic Dark SyntaxStyle for model thinking traces.
  * Preserves full Markdown & code syntax highlighting (concealing raw `**`, `` ` ``, `#`)
  * while keeping thinking body prose visually quieter (`theme.text.secondary`) than
  * primary assistant replies (`theme.text.primary`).
  */
 export function createPsionicThinkingSyntaxStyle(
   owner: NativeResourceOwner,
-  theme: PsionicThemeTokens = DARKLIT_PSIONIC_THEME
+  theme: PsionicThemeTokens = PSIONIC_DARK_THEME
 ): SyntaxStyle {
   return SyntaxStyle.fromStyles(
     {

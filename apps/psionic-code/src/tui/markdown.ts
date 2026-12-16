@@ -2,10 +2,10 @@
  * Layer 7 — First-class streaming Markdown renderer configuration for Psionic Code.
  *
  * Fixes streaming table degradation (`streaming: true` -> `false` on turn finalization),
- * configures rounded Darklit v2 box-drawn tables with balanced word-wrapping columns,
+ * configures rounded Psionic Dark box-drawn tables with balanced word-wrapping columns,
  * renders fenced code blocks inside crisp framed syntax-highlighted cards with language
  * labels, renders headings synchronously with zero leaked `#` markers, and tones down
- * horizontal rules to quiet Darklit v2 hairlines.
+ * horizontal rules to quiet Psionic Dark hairlines.
  */
 import path from "node:path"
 import { pathToFileURL } from "node:url"

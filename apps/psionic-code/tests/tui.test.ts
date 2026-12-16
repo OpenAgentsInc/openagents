@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   COMPOSER_KEY_BINDINGS,
-  DARKLIT_PSIONIC_THEME,
+  PSIONIC_DARK_THEME,
   LiveThroughputTracker,
   MAX_COMPOSER_LINES,
   MIN_COMPOSER_LINES,
@@ -22,10 +22,10 @@ import {
 } from "../src/index.ts"
 
 describe("Psionic Code TUI layout & hierarchy", () => {
-  it("keeps Darklit v2 pure black ground with distinct 5-tier text intensity", () => {
-    expect(DARKLIT_PSIONIC_THEME.surface.ground).toBe("#000000")
-    expect(DARKLIT_PSIONIC_THEME.surface.input).toBe("#000000")
-    expect(DARKLIT_PSIONIC_THEME.surface.userMessage).not.toBe("#000000")
+  it("keeps Psionic Dark pure black ground with distinct 5-tier text intensity", () => {
+    expect(PSIONIC_DARK_THEME.surface.ground).toBe("#000000")
+    expect(PSIONIC_DARK_THEME.surface.input).toBe("#000000")
+    expect(PSIONIC_DARK_THEME.surface.userMessage).not.toBe("#000000")
 
     // Verify monotonically decreasing luminance from primary -> secondary -> muted -> subtle
     const hexLuma = (hex: string): number => {
@@ -35,11 +35,11 @@ describe("Psionic Code TUI layout & hierarchy", () => {
       return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
-    const userPrompt = hexLuma(DARKLIT_PSIONIC_THEME.text.userPrompt)
-    const primary = hexLuma(DARKLIT_PSIONIC_THEME.text.primary)
-    const secondary = hexLuma(DARKLIT_PSIONIC_THEME.text.secondary)
-    const muted = hexLuma(DARKLIT_PSIONIC_THEME.text.muted)
-    const subtle = hexLuma(DARKLIT_PSIONIC_THEME.text.subtle)
+    const userPrompt = hexLuma(PSIONIC_DARK_THEME.text.userPrompt)
+    const primary = hexLuma(PSIONIC_DARK_THEME.text.primary)
+    const secondary = hexLuma(PSIONIC_DARK_THEME.text.secondary)
+    const muted = hexLuma(PSIONIC_DARK_THEME.text.muted)
+    const subtle = hexLuma(PSIONIC_DARK_THEME.text.subtle)
 
     expect(userPrompt).toBeGreaterThanOrEqual(primary)
     expect(primary).toBeGreaterThan(secondary)

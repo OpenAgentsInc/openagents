@@ -10,7 +10,7 @@
  * - Both plain-text and `@opentui/core` `StyledText` outputs themed via `PsionicThemeTokens`
  */
 import { StyledText, bold, dim, fg, type TextChunk } from "@opentui/core"
-import { DARKLIT_PSIONIC_THEME, type PsionicThemeTokens } from "../tui/theme.ts"
+import { PSIONIC_DARK_THEME, type PsionicThemeTokens } from "../tui/theme.ts"
 
 export const WAVEFORM_BLOCKS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] as const
 export type WaveformBlockGlyph = (typeof WAVEFORM_BLOCKS)[number]
@@ -252,11 +252,11 @@ export function formatVoiceHudText(input: VoiceHudRenderInput): string {
 }
 
 /**
- * Formats the voice HUD as an OpenTUI `StyledText` using semantic Darklit v2 theme tokens.
+ * Formats the voice HUD as an OpenTUI `StyledText` using semantic Psionic Dark theme tokens.
  */
 export function formatVoiceHudStyledText(
   input: VoiceHudRenderInput,
-  theme: PsionicThemeTokens = DARKLIT_PSIONIC_THEME
+  theme: PsionicThemeTokens = PSIONIC_DARK_THEME
 ): StyledText {
   if (input.phase === "idle") {
     return new StyledText([])
@@ -424,7 +424,7 @@ export class VoiceWaveformHudController {
     }
   }
 
-  renderStyledText(theme: PsionicThemeTokens = DARKLIT_PSIONIC_THEME): StyledText {
+  renderStyledText(theme: PsionicThemeTokens = PSIONIC_DARK_THEME): StyledText {
     return formatVoiceHudStyledText(this.getRenderInput(), theme)
   }
 

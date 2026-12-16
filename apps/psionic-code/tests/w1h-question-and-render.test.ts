@@ -185,7 +185,7 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
     const smokeScript = `
       import { BoxRenderable } from "@opentui/core"
       import { createTestRenderer } from "@opentui/core/testing"
-      import { DARKLIT_PSIONIC_THEME } from "./src/tui/theme.ts"
+      import { PSIONIC_DARK_THEME } from "./src/tui/theme.ts"
       import { ApprovalQueueController, renderApprovalPanel } from "./src/tui/approvalPanel.ts"
       import { createTrustDialogDescriptor, renderTrustDialog } from "./src/tui/trustDialog.ts"
       import { createRewindModalDescriptor, renderRewindModal } from "./src/tui/rewindModal.ts"
@@ -200,13 +200,13 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
           width: "100%",
           height: "100%",
           flexDirection: "column",
-          backgroundColor: DARKLIT_PSIONIC_THEME.surface.ground
+          backgroundColor: PSIONIC_DARK_THEME.surface.ground
         })
         renderer.root.add(container)
 
         // 1. TrustDialog
         const trust = createTrustDialogDescriptor({ cwd: process.cwd() })
-        renderTrustDialog(renderer, container, DARKLIT_PSIONIC_THEME, trust.controller.getState())
+        renderTrustDialog(renderer, container, PSIONIC_DARK_THEME, trust.controller.getState())
         await setup.renderOnce()
         const trustFrame = setup.captureCharFrame()
         if (!trustFrame.includes("Do you trust the files in this folder?") || !trustFrame.includes("Yes, I trust this folder")) {
@@ -243,14 +243,14 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
             }
           ]
         })
-        renderRewindModal(renderer, container, DARKLIT_PSIONIC_THEME, rewind.controller.getState())
+        renderRewindModal(renderer, container, PSIONIC_DARK_THEME, rewind.controller.getState())
         await setup.renderOnce()
         const rewindFrame1 = setup.captureCharFrame()
         if (!rewindFrame1.includes("Refactor parser") || !rewindFrame1.includes("+14")) {
           throw new Error("RewindModal Step 1 render check failed")
         }
         rewind.controller.handleKey({ name: "return", sequence: "\\r", ctrl: false, meta: false, shift: false })
-        renderRewindModal(renderer, container, DARKLIT_PSIONIC_THEME, rewind.controller.getState())
+        renderRewindModal(renderer, container, PSIONIC_DARK_THEME, rewind.controller.getState())
         await setup.renderOnce()
         const rewindFrame2 = setup.captureCharFrame()
         if (!rewindFrame2.includes("Restore code and conversation") || !rewindFrame2.includes("Summarize from here")) {
@@ -268,7 +268,7 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
             contextUsedPercent: 55
           }
         })
-        renderPlanApprovalModal(renderer, container, DARKLIT_PSIONIC_THEME, plan.controller.getState())
+        renderPlanApprovalModal(renderer, container, PSIONIC_DARK_THEME, plan.controller.getState())
         await setup.renderOnce()
         const planFrame = setup.captureCharFrame()
         if (!planFrame.includes("Migration Plan") || !planFrame.includes("55% used") || !planFrame.includes("Ctrl+G")) {
@@ -290,7 +290,7 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
             ]
           }
         })
-        renderQuestionModal(renderer, container, DARKLIT_PSIONIC_THEME, question.controller.getState())
+        renderQuestionModal(renderer, container, PSIONIC_DARK_THEME, question.controller.getState())
         await setup.renderOnce()
         const questionFrame = setup.captureCharFrame()
         if (!questionFrame.includes("Pick storage engine?") || !questionFrame.includes("SQLite Preview") || !questionFrame.includes("Other")) {
@@ -307,7 +307,7 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
         })
         approval.handleKey({ name: "e", ctrl: true })
         approval.handleKey({ name: "d", ctrl: true })
-        renderApprovalPanel(renderer, container, DARKLIT_PSIONIC_THEME, approval)
+        renderApprovalPanel(renderer, container, PSIONIC_DARK_THEME, approval)
         await setup.renderOnce()
         const approvalFrame = setup.captureCharFrame()
         if (!approvalFrame.includes("Risk Explainer") || !approvalFrame.includes("Permission Debug") || !approvalFrame.includes("rm -rf")) {

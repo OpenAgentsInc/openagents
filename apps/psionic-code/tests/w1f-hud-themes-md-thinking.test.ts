@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  DARKLIT_PSIONIC_THEME,
+  PSIONIC_DARK_THEME,
   DARK_ANSI_PSIONIC_THEME,
   DARK_DALTONIZED_PSIONIC_THEME,
   LIGHT_ANSI_PSIONIC_THEME,
@@ -44,23 +44,23 @@ import {
 
 describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Responsive Footer & !bash", () => {
   it("renders color-coded StyledText mode pills and NEVER hides bypassPermissions", () => {
-    const bypass = formatPermissionModePill("bypassPermissions", DARKLIT_PSIONIC_THEME)
+    const bypass = formatPermissionModePill("bypassPermissions", PSIONIC_DARK_THEME)
     expect(bypass).toBeDefined()
     expect(bypass?.text).toContain("bypass permissions")
-    expect(bypass?.color).toBe(DARKLIT_PSIONIC_THEME.feedback.error)
+    expect(bypass?.color).toBe(PSIONIC_DARK_THEME.feedback.error)
     expect(bypass?.bold).toBe(true)
 
-    const plan = formatPermissionModePill("plan", DARKLIT_PSIONIC_THEME)
+    const plan = formatPermissionModePill("plan", PSIONIC_DARK_THEME)
     expect(plan?.text).toContain("⏸ plan mode on")
-    expect(plan?.color).toBe(DARKLIT_PSIONIC_THEME.syntax.type)
+    expect(plan?.color).toBe(PSIONIC_DARK_THEME.syntax.type)
 
-    const edits = formatPermissionModePill("acceptEdits", DARKLIT_PSIONIC_THEME)
+    const edits = formatPermissionModePill("acceptEdits", PSIONIC_DARK_THEME)
     expect(edits?.text).toContain("⏵⏵ accept edits on")
-    expect(edits?.color).toBe(DARKLIT_PSIONIC_THEME.syntax.fn)
+    expect(edits?.color).toBe(PSIONIC_DARK_THEME.syntax.fn)
 
     const pillStyled = buildPermissionModePillStyledText(
       "bypassPermissions",
-      DARKLIT_PSIONIC_THEME,
+      PSIONIC_DARK_THEME,
       { includeHint: true }
     )
     expect(pillStyled?.chunks.map((c) => c.text).join("")).toBe(
@@ -102,7 +102,7 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
         contextMeter: meter,
         reasoningEffort: "high"
       },
-      DARKLIT_PSIONIC_THEME
+      PSIONIC_DARK_THEME
     )
     const rendered = styledFooter.chunks.map((c) => c.text).join("")
     expect(rendered).toContain("PQ4A ●")
@@ -132,7 +132,7 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
     expect(crit?.colorRole).toBe("error")
     expect(crit?.label).toBe("Context low (12% left) · /compact")
 
-    const styledCrit = buildContextWindowMeterStyledText(crit!, DARKLIT_PSIONIC_THEME)
+    const styledCrit = buildContextWindowMeterStyledText(crit!, PSIONIC_DARK_THEME)
     expect(styledCrit.chunks[0]?.text).toBe("Context low (12% left) · /compact")
     expect(formatContextWindowMeter({ usedTokens: 0, contextWindow: 0 })).toBeUndefined()
   })
@@ -185,14 +185,14 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
     expect(stripBashEscapePrefix("! git status")).toBe("git status")
     expect(stripBashEscapePrefix("!ls -la")).toBe("ls -la")
 
-    const bashChrome = getComposerChromeStyle("bash", DARKLIT_PSIONIC_THEME)
+    const bashChrome = getComposerChromeStyle("bash", PSIONIC_DARK_THEME)
     expect(bashChrome.promptGlyph).toBe("!")
-    expect(bashChrome.borderColor).toBe(DARKLIT_PSIONIC_THEME.feedback.warning)
+    expect(bashChrome.borderColor).toBe(PSIONIC_DARK_THEME.feedback.warning)
     expect(bashChrome.badgeText).toBe("! bash mode")
 
-    const promptChrome = getComposerChromeStyle("prompt", DARKLIT_PSIONIC_THEME, { focused: true })
+    const promptChrome = getComposerChromeStyle("prompt", PSIONIC_DARK_THEME, { focused: true })
     expect(promptChrome.promptGlyph).toBe(PSIONIC_GLYPHS.pointer)
-    expect(promptChrome.borderColor).toBe(DARKLIT_PSIONIC_THEME.border.promptActive)
+    expect(promptChrome.borderColor).toBe(PSIONIC_DARK_THEME.border.promptActive)
   })
 })
 
@@ -205,7 +205,7 @@ describe("Wave 1F — Themes (Daltonized, ANSI, Selection, TMUX 256-Color Clamp 
 
     // Selection colors are present on every theme
     for (const theme of [
-      DARKLIT_PSIONIC_THEME,
+      PSIONIC_DARK_THEME,
       LIGHT_PSIONIC_THEME,
       DARK_DALTONIZED_PSIONIC_THEME,
       LIGHT_DALTONIZED_PSIONIC_THEME,
@@ -219,7 +219,7 @@ describe("Wave 1F — Themes (Daltonized, ANSI, Selection, TMUX 256-Color Clamp 
 
     // Daltonized dark avoids red/green collision
     expect(DARK_DALTONIZED_PSIONIC_THEME.surface.ground).toBe("#000000")
-    expect(DARK_DALTONIZED_PSIONIC_THEME.feedback.error).not.toBe(DARKLIT_PSIONIC_THEME.feedback.error)
+    expect(DARK_DALTONIZED_PSIONIC_THEME.feedback.error).not.toBe(PSIONIC_DARK_THEME.feedback.error)
   })
 
   it("detects terminal color depth, clamps TMUX to 256-color, and parses OSC 11 background luminance", () => {
@@ -235,11 +235,11 @@ describe("Wave 1F — Themes (Daltonized, ANSI, Selection, TMUX 256-Color Clamp 
 
     expect(clampHexToAnsi256Hex("#000000")).toBe("#000000")
     expect(clampHexToAnsi256Hex("#ffffff")).toBe("#ffffff")
-    const clamped = clampThemeToColorDepth(DARKLIT_PSIONIC_THEME, "ansi256")
+    const clamped = clampThemeToColorDepth(PSIONIC_DARK_THEME, "ansi256")
     expect(clamped.surface.ground).toBe("#000000")
     expect(clamped.text.accent).toMatch(/^#[0-9a-f]{6}$/)
     // Truecolor clamp preserves exact reference identity
-    expect(clampThemeToColorDepth(DARKLIT_PSIONIC_THEME, "truecolor")).toBe(DARKLIT_PSIONIC_THEME)
+    expect(clampThemeToColorDepth(PSIONIC_DARK_THEME, "truecolor")).toBe(PSIONIC_DARK_THEME)
 
     // TMUX auto-clamps resolved preset
     const tmuxPreset = resolveThemePreset("dark", { TMUX: "/tmp/tmux-501/default,1,0" })
@@ -286,7 +286,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
   it("attaches native OpenTUI TextChunk.link metadata for markdown links, URLs, files & PR refs", () => {
     const text =
       "See [Docs](https://example.com/docs), https://example.org/a. Also src/tui/layout.ts:12 and OpenAgentsInc/psionic#42 plus `https://code.example`."
-    const chunks = buildLinkedStyledChunks(text, DARKLIT_PSIONIC_THEME, {
+    const chunks = buildLinkedStyledChunks(text, PSIONIC_DARK_THEME, {
       cwd: "/workspace/repo",
       enabled: true
     })
@@ -306,7 +306,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
     expect(linkedChunks.some((c) => c.text.includes("code.example"))).toBe(false)
 
     // Unsafe schemes / ESC injection rejected
-    const evil = buildLinkedStyledText("[Click](javascript:alert(1))", DARKLIT_PSIONIC_THEME, {
+    const evil = buildLinkedStyledText("[Click](javascript:alert(1))", PSIONIC_DARK_THEME, {
       enabled: true
     })
     expect(evil.chunks.every((c) => c.link === undefined)).toBe(true)
@@ -402,7 +402,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
     const smokeScript = `
       import { createTestRenderer } from "@opentui/core/testing"
       import {
-        DARKLIT_PSIONIC_THEME,
+        PSIONIC_DARK_THEME,
         DARK_DALTONIZED_PSIONIC_THEME,
         createPsionicMarkdownRenderable,
         createPsionicRedactedThinkingBlock,
@@ -415,7 +415,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
       try {
         const { renderer } = setup
         const syntax = createPsionicSyntaxStyle(renderer.nativeScene, DARK_DALTONIZED_PSIONIC_THEME)
-        const thinkingSyntax = createPsionicThinkingSyntaxStyle(renderer.nativeScene, DARKLIT_PSIONIC_THEME)
+        const thinkingSyntax = createPsionicThinkingSyntaxStyle(renderer.nativeScene, PSIONIC_DARK_THEME)
 
         const textOf = (t) =>
           typeof t.content === "string"
@@ -424,7 +424,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
 
         // 1. Live thinking block with clock + token accounting + blur pause
         let nowMs = 10_000
-        const block = createPsionicThinkingBlock(renderer, thinkingSyntax, DARKLIT_PSIONIC_THEME, {
+        const block = createPsionicThinkingBlock(renderer, thinkingSyntax, PSIONIC_DARK_THEME, {
           streaming: true,
           liveTimerIntervalMs: 30,
           startedAt: nowMs,
@@ -464,7 +464,7 @@ describe("Wave 1F — Markdown OSC 8 Links, Narrow Table Fallback, XML Strip & T
         block.dispose()
 
         // 2. Redacted thinking placeholder stays strictly non-expandable
-        const redacted = createPsionicRedactedThinkingBlock(renderer, thinkingSyntax, DARKLIT_PSIONIC_THEME, {
+        const redacted = createPsionicRedactedThinkingBlock(renderer, thinkingSyntax, PSIONIC_DARK_THEME, {
           liveTimerIntervalMs: 0
         })
         renderer.root.add(redacted.box)

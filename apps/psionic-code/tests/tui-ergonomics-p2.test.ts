@@ -11,7 +11,7 @@ import {
   ChatSession,
   CommandRegistry,
   ComposerUndoStack,
-  DARKLIT_PSIONIC_THEME,
+  PSIONIC_DARK_THEME,
   ImageAttachmentRegistry,
   KeymapDispatcher,
   LIGHT_PSIONIC_THEME,
@@ -698,7 +698,7 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
     ).toBe(LIGHT_PSIONIC_THEME)
     expect(
       resolveThemePreset("auto", {}, { platform: "darwin", probeMacOsDark: () => true }).tokens
-    ).toBe(DARKLIT_PSIONIC_THEME)
+    ).toBe(PSIONIC_DARK_THEME)
 
     // Footer cache-hit-rate + estimated USD spend (USD only)
     expect(computeCacheHitRate(10_000, 8_000)).toBeCloseTo(0.8)

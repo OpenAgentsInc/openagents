@@ -30,7 +30,7 @@ import { detectComposerMode, getComposerChromeStyle } from "../src/tui/layout.ts
 import { createPlanApprovalModalDescriptor } from "../src/tui/planApprovalModal.ts"
 import { createQuestionModalDescriptor } from "../src/tui/questionModal.ts"
 import { DoubleEscDetector, createRewindModalDescriptor } from "../src/tui/rewindModal.ts"
-import { DARKLIT_PSIONIC_THEME } from "../src/tui/theme.ts"
+import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
 import { ToastQueueController } from "../src/tui/toastQueue.ts"
 import { renderToolCall } from "../src/tui/toolRenderers.ts"
 import { VirtualizedTranscriptWindow } from "../src/tui/transcriptWindow.ts"
@@ -171,9 +171,9 @@ describe("Wave 2C — chatApp.ts Composer, Vim, Kill-Ring & !bash Wiring (1E)", 
   it("detects !bash mode with amber chrome and executes immediate shell escape without LLM turn", async () => {
     expect(detectComposerMode("!echo hi")).toBe("bash")
     expect(detectComposerMode("echo hi")).toBe("prompt")
-    const bashStyle = getComposerChromeStyle("bash", DARKLIT_PSIONIC_THEME)
+    const bashStyle = getComposerChromeStyle("bash", PSIONIC_DARK_THEME)
     expect(bashStyle.promptGlyph).toBe("!")
-    expect(bashStyle.borderColor).toBe(DARKLIT_PSIONIC_THEME.feedback.warning)
+    expect(bashStyle.borderColor).toBe(PSIONIC_DARK_THEME.feedback.warning)
 
     const chunks: Array<string> = []
     const result = await executeBashEscapeCommand("printf 'wave2c-stdout\\n'; printf 'wave2c-err\\n' >&2", {
@@ -337,7 +337,7 @@ describe("Wave 2C — Terminal Protocols, Selection-Aware Ctrl+C, Links & HUD (1
       rightText: "esc interrupt · ctrl+o verbose",
       columns: 64,
       rows: 20,
-      theme: DARKLIT_PSIONIC_THEME
+      theme: PSIONIC_DARK_THEME
     })
 
     const combinedText = hud.leftStyled.chunks.map((c) => c.text).join("")
@@ -399,12 +399,12 @@ describe("Wave 2C — Tool Renderers, Bursts, Verbose Remount & Toasts (1G / 1C)
     expect(finishedBash.exitCode).toBe(2)
 
     const collapsedPlan = renderToolCall(finishedBash, {
-      theme: DARKLIT_PSIONIC_THEME,
+      theme: PSIONIC_DARK_THEME,
       verbose: false
     })
     expect(collapsedPlan.truncatedLineCount).toBeGreaterThan(0)
     const verbosePlan = renderToolCall(finishedBash, {
-      theme: DARKLIT_PSIONIC_THEME,
+      theme: PSIONIC_DARK_THEME,
       verbose: true
     })
     expect(verbosePlan.truncatedLineCount).toBe(0)

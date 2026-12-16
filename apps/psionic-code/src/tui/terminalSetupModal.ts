@@ -369,7 +369,7 @@ export function getTerminalSetupRecipes(
           terminalName: "Alacritty",
           category: "truecolor",
           title: "Ensure 24-bit truecolor env",
-          description: "Advertise COLORTERM=truecolor for Darklit v2 palette fidelity.",
+          description: "Advertise COLORTERM=truecolor for Psionic Dark palette fidelity.",
           configPath: cfg,
           format: "append-block",
           marker: "# psionic-code: alacritty-truecolor",
@@ -466,7 +466,7 @@ export function getTerminalSetupRecipes(
             "Open Terminal -> Settings -> Profiles -> Keyboard.",
             "Enable 'Use Option as Meta Key' so Option+Enter inserts a newline.",
             "Alternatively type `\\` followed by Enter, or press Ctrl+J for newlines.",
-            "Note: For 24-bit Darklit colors & OSC 8 hyperlinks, Ghostty, iTerm2, Kitty, or WezTerm are recommended."
+            "Note: For 24-bit Psionic Dark colors & OSC 8 hyperlinks, Ghostty, iTerm2, Kitty, or WezTerm are recommended."
           ]
         }
       ]

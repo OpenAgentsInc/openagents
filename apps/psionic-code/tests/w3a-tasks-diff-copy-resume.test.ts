@@ -31,7 +31,7 @@ import {
   reduceResumePickerKey
 } from "../src/tui/resumePicker.ts"
 import type { ModalKeyInput } from "../src/tui/modalPrimitives.ts"
-import { DARKLIT_PSIONIC_THEME } from "../src/tui/theme.ts"
+import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
 import { makeSessionId, makeToolCallId } from "../src/contracts/ids.ts"
 import type { ChatMessage } from "../src/chat/provider.ts"
 import type { RestoredSessionTurn, SavedSessionSummary } from "../src/chat/transcript.ts"
@@ -235,7 +235,7 @@ describe("Wave 3A — /diff viewer modal (Myers syntax-tinted diffs, file switch
     expect(controller.getSelectedFile()?.filePath).toBe("src/long.ts")
 
     // Verify Myers syntax-tinted render plan includes line numbers & word highlight
-    const plan = controller.buildSelectedFileRenderPlan(DARKLIT_PSIONIC_THEME)
+    const plan = controller.buildSelectedFileRenderPlan(PSIONIC_DARK_THEME)
     expect(plan).toBeDefined()
     expect(plan!.gutterLayout.showLineNumbers).toBe(true)
     expect(plan!.rows.some((r) => r.hasWordHighlight)).toBe(true)

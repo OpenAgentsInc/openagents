@@ -243,7 +243,7 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
     const smokeScript = `
       import { createTestRenderer } from "@opentui/core/testing"
       import { BoxRenderable } from "@opentui/core"
-      import { DARKLIT_PSIONIC_THEME } from "./src/tui/theme.ts"
+      import { PSIONIC_DARK_THEME } from "./src/tui/theme.ts"
       import { createPluginsModalDescriptor, renderPluginsModal } from "./src/tui/modals/pluginsModal.ts"
       import { createHooksModalDescriptor, renderHooksModal } from "./src/tui/modals/hooksModal.ts"
       import { createAgentsModalDescriptor, renderAgentsModal } from "./src/tui/modals/agentsModal.ts"
@@ -288,26 +288,26 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
             commandCount: 1, skillCount: 0, agentCount: 0, hookCount: 0, mcpServerCount: 0, lspServerCount: 0
           }]
         })
-        renderPluginsModal(renderer, container, DARKLIT_PSIONIC_THEME, plugins.controller.getState())
+        renderPluginsModal(renderer, container, PSIONIC_DARK_THEME, plugins.controller.getState())
         await assertFrame("PluginsModal", ["Plugins", "fmt-kit", "Discover", "Marketplaces"])
 
         // 2. HooksModal
         const hooks = createHooksModalDescriptor({
           hooks: [{ name: "pre-check", event: "PreToolUse", type: "command", command: "echo hi" }]
         })
-        renderHooksModal(renderer, container, DARKLIT_PSIONIC_THEME, hooks.controller.getState())
+        renderHooksModal(renderer, container, PSIONIC_DARK_THEME, hooks.controller.getState())
         await assertFrame("HooksModal", ["Lifecycle Hooks", "27 events", "PreToolUse"])
 
         // 3. AgentsModal
         const agents = createAgentsModalDescriptor()
-        renderAgentsModal(renderer, container, DARKLIT_PSIONIC_THEME, agents.controller.getState())
+        renderAgentsModal(renderer, container, PSIONIC_DARK_THEME, agents.controller.getState())
         await assertFrame("AgentsModal", ["Subagents", "explore", "+ Create"])
 
         // 4. SkillsModal
         const skills = createSkillsModalDescriptor({
           skills: [{ name: "verify", description: "Run tests", skillPath: "<bundled>:verify", source: "bundled", content: "# Verify Skill" }]
         })
-        renderSkillsModal(renderer, container, DARKLIT_PSIONIC_THEME, skills.controller.getState())
+        renderSkillsModal(renderer, container, PSIONIC_DARK_THEME, skills.controller.getState())
         await assertFrame("SkillsModal", ["Skills", "/verify", "Verify Skill"])
 
         // 5. MemoryModal
@@ -317,12 +317,12 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
             exists: true, bytes: 1200, estimatedTokens: 300, largeAdvisory: false
           }]
         })
-        renderMemoryModal(renderer, container, DARKLIT_PSIONIC_THEME, memory.controller.getState())
+        renderMemoryModal(renderer, container, PSIONIC_DARK_THEME, memory.controller.getState())
         await assertFrame("MemoryModal", ["Memory & Instructions", "AGENTS.md", "300 tok"])
 
         // 6. SandboxModal
         const sandbox = createSandboxModalDescriptor({ cwd: "/repo" })
-        renderSandboxModal(renderer, container, DARKLIT_PSIONIC_THEME, sandbox.controller.getState())
+        renderSandboxModal(renderer, container, PSIONIC_DARK_THEME, sandbox.controller.getState())
         await assertFrame("SandboxModal", ["Unsandboxed full-access bash by default", "Opt-in Host Shell Sandbox"])
 
         // 7. TeamModal
@@ -333,7 +333,7 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
             model: "local/pq4a", turnCount: 1, toolCount: 2, tokenCount: 500, unreadMessages: 0
           }]
         })
-        renderTeamModal(renderer, container, DARKLIT_PSIONIC_THEME, team.controller.getState())
+        renderTeamModal(renderer, container, PSIONIC_DARK_THEME, team.controller.getState())
         await assertFrame("TeamModal", ["Team — Alpha", "[RUNNING]", "builder"])
 
         // 8. ExportModal (Options tab + Preview tab)
@@ -341,33 +341,33 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
           sessionId: "s-1", cwd: "/repo", model: "local/pq4a",
           history: [{ role: "user", content: "Hello local Psionic" }]
         })
-        renderExportModal(renderer, container, DARKLIT_PSIONIC_THEME, exp.controller.getState())
+        renderExportModal(renderer, container, PSIONIC_DARK_THEME, exp.controller.getState())
         await assertFrame("ExportModal options", ["Export Conversation", "Markdown (.md)", "# Psionic Code Session"])
         exp.controller.handleKey({ name: "tab", sequence: "\\t", ctrl: false, meta: false, shift: false })
-        renderExportModal(renderer, container, DARKLIT_PSIONIC_THEME, exp.controller.getState())
+        renderExportModal(renderer, container, PSIONIC_DARK_THEME, exp.controller.getState())
         await assertFrame("ExportModal preview", ["Hello local Psionic"])
 
         // 9-12. 4 Safety Guards
         const bypass = createBypassPermissionsDialogDescriptor({ currentMode: "default" })
-        renderBypassPermissionsDialog(renderer, container, DARKLIT_PSIONIC_THEME, bypass.controller.getState())
+        renderBypassPermissionsDialog(renderer, container, PSIONIC_DARK_THEME, bypass.controller.getState())
         await assertFrame("BypassPermissionsDialog", ["bypassPermissions", "without confirmation"])
 
         const invalid = createInvalidSettingsDialogDescriptor({
           warnings: [{ code: "malformed_json", layer: "project", filePath: "/repo/.psionic/settings.json", message: "Bad JSON" }]
         })
-        renderInvalidSettingsDialog(renderer, container, DARKLIT_PSIONIC_THEME, invalid.controller.getState())
+        renderInvalidSettingsDialog(renderer, container, PSIONIC_DARK_THEME, invalid.controller.getState())
         await assertFrame("InvalidSettingsDialog", ["Invalid Settings Detected", "Bad JSON"])
 
         const mcp = createMCPServerMultiselectDialogDescriptor({
           servers: [{ name: "sqlite", transport: "stdio", target: "mcp-sqlite", sourcePath: ".mcp.json" }]
         })
-        renderMCPServerMultiselectDialog(renderer, container, DARKLIT_PSIONIC_THEME, mcp.controller.getState())
+        renderMCPServerMultiselectDialog(renderer, container, PSIONIC_DARK_THEME, mcp.controller.getState())
         await assertFrame("MCPServerMultiselectDialog", ["New Project MCP Servers", "sqlite"])
 
         const wt = createWorktreeExitDialogDescriptor({
           worktreePath: "/tmp/wt-1", branchLabel: "wt/fix", statusLines: [" M app.ts"]
         })
-        renderWorktreeExitDialog(renderer, container, DARKLIT_PSIONIC_THEME, wt.controller.getState())
+        renderWorktreeExitDialog(renderer, container, PSIONIC_DARK_THEME, wt.controller.getState())
         await assertFrame("WorktreeExitDialog", ["Dirty Git Worktree", "Keep worktree", "Discard worktree"])
 
         // 13. WelcomeCard wide & narrow
@@ -382,11 +382,11 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
           recentSessions: [{ sessionId: "s1", updatedAt: new Date().toISOString(), firstPrompt: "Build modals", turns: 3 }],
           statusNotices: notices
         }
-        const wide = renderWelcomeCard(renderer, container, DARKLIT_PSIONIC_THEME, welcomeInput, 104)
+        const wide = renderWelcomeCard(renderer, container, PSIONIC_DARK_THEME, welcomeInput, 104)
         if (wide.mode !== "wide") throw new Error("Expected wide mode")
         await assertFrame("WelcomeCard wide", ["Psionic Code v0.2.0", "http://127.0.0.1:8093/v1", "Build modals", "home directory"])
 
-        const narrow = renderWelcomeCard(renderer, container, DARKLIT_PSIONIC_THEME, welcomeInput, 64)
+        const narrow = renderWelcomeCard(renderer, container, PSIONIC_DARK_THEME, welcomeInput, 64)
         if (narrow.mode !== "narrow") throw new Error("Expected narrow mode")
         await assertFrame("WelcomeCard narrow", ["Psionic Code v0.2.0", "PQ4A", "Recent sessions"])
 

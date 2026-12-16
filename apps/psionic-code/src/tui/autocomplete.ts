@@ -749,7 +749,7 @@ const BUILTIN_ARG_POPOVERS: Readonly<
   ],
   theme: [
     { value: "auto", detail: "Match terminal background automatically" },
-    { value: "dark", detail: "Darklit Psionic palette" },
+    { value: "dark", detail: "Psionic Dark palette" },
     { value: "light", detail: "Light Psionic palette" },
     { value: "dark-daltonized", detail: "Colorblind-safe dark palette" },
     { value: "light-daltonized", detail: "Colorblind-safe light palette" },

@@ -2,7 +2,7 @@
  * Layer 7 — Markdown-highlighted, animated-collapse Thinking Trace block for Psionic Code TUI.
  *
  * Matches OpenAgents Web/Desktop (`packages/ui/src/ai/Reasoning.ts`):
- * - Renders thinking traces through `MarkdownRenderable` with muted Darklit v2 syntax
+ * - Renders thinking traces through `MarkdownRenderable` with muted Psionic Dark syntax
  *   highlighting (inline code pills, bold/italic, headings, lists, tables, fenced code cards).
  * - Streams expanded (`∴ Thinking… ▾`) while reasoning tokens arrive.
  * - After thinking finishes (`finalize()`), holds open for 2 seconds (`THINKING_AUTO_COLLAPSE_DELAY_MS`)

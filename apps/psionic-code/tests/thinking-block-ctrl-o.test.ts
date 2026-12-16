@@ -11,7 +11,7 @@ describe("Ctrl+O thinking block toggle & remount lifecycle", () => {
       import { createTestRenderer } from "@opentui/core/testing"
       import {
         createPsionicThinkingSyntaxStyle,
-        DARKLIT_PSIONIC_THEME
+        PSIONIC_DARK_THEME
       } from "./src/tui/theme.ts"
       import {
         createPsionicThinkingBlock,
@@ -27,7 +27,7 @@ describe("Ctrl+O thinking block toggle & remount lifecycle", () => {
       const setup = await createTestRenderer({ width: 100, height: 30 })
       try {
         const { renderer } = setup
-        const theme = DARKLIT_PSIONIC_THEME
+        const theme = PSIONIC_DARK_THEME
         const thinkingStyle = createPsionicThinkingSyntaxStyle(renderer.nativeScene, theme)
 
         // 1. Direct ThinkingBlock timer/animation safety after parent destroyRecursively()

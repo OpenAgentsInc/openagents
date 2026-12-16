@@ -2,7 +2,7 @@
  * Layer 7 — Interactive fullscreen `@opentui/core` chat application for Psionic Code.
  *
  * Mirrors Claude Code's exact fullscreen screen geometry and 5-tier intensity hierarchy
- * on OpenAgents' Darklit v2 (`#000000`) palette:
+ * on the Psionic Dark (`#000000`) palette:
  * - No persistent top header bar — scrollable transcript opens with a 3-line Condensed
  *   Welcome Header (Psionic `Ψ` emblem + bold title/muted version, model/mode, cwd).
  * - Strict 2-column vertical alignment rail: every glyph (`❯`, `∴`, `⏺`, `✻`) sits on

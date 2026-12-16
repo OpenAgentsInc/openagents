@@ -1,6 +1,6 @@
 /**
  * Layer 7 — Claude Code-style interactive `/resume` session picker (`LogSelector` +
- * `SearchBox` + `SessionPreview` parity) rendered natively on Darklit v2 (`#000000`)
+ * `SearchBox` + `SessionPreview` parity) rendered natively on Psionic Dark (`#000000`)
  * with OpenTUI.
  *
  * Supports:

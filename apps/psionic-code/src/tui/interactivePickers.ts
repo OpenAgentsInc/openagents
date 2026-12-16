@@ -3,7 +3,7 @@
  * `/config`, `/mcp`), interactive transcript search (`Ctrl+Shift+F` / `/find`),
  * and footer cache-hit-rate + estimated USD spend formatters.
  *
- * Reuses the Darklit v2 pure-reducer + OpenTUI render pattern established in
+ * Reuses the Psionic Dark pure-reducer + OpenTUI render pattern established in
  * `src/tui/resumePicker.ts`.
  */
 import {
@@ -597,7 +597,7 @@ export function createThemePickerState(options: {
   }> = [
     {
       name: "dark",
-      title: "Dark (Darklit v2)",
+      title: "Psionic Dark",
       subtitle: "Pure #000000 ground with Psionic Blue accents",
       preview: [
         "Preset:    dark",
@@ -632,7 +632,7 @@ export function createThemePickerState(options: {
       preview: [
         "Preset:    auto",
         `Detected:  ${detected} (via OS appearance / COLORFGBG)`,
-        "Behavior:  Automatically selects Darklit v2 or Light on launch"
+        "Behavior:  Automatically selects Psionic Dark or Light on launch"
       ]
     }
   ]

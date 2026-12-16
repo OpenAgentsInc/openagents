@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import { parseCliArgs } from "../src/cli.ts"
 import {
   BUILTIN_SLASH_COMMANDS,
-  DARKLIT_PSIONIC_THEME,
+  PSIONIC_DARK_THEME,
   LIGHT_PSIONIC_THEME,
   MONO_PSIONIC_THEME,
   WorkspaceFileIndex,
@@ -70,6 +70,6 @@ describe("Round 2 parity — / and @ autocomplete, instructions discovery, and t
     expect(resolveThemePreset("none", {}).tokens).toBe(MONO_PSIONIC_THEME)
     expect(resolveThemePreset(undefined, { NO_COLOR: "1" }).name).toBe("none")
     expect(resolveThemePreset(undefined, { CODER_THEME: "light" }).name).toBe("light")
-    expect(resolveThemePreset(undefined, {}).tokens).toBe(DARKLIT_PSIONIC_THEME)
+    expect(resolveThemePreset(undefined, {}).tokens).toBe(PSIONIC_DARK_THEME)
   })
 })

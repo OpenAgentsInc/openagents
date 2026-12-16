@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { CliRenderer, SyntaxStyle } from "@opentui/core"
 import {
-  DARKLIT_PSIONIC_THEME,
+  PSIONIC_DARK_THEME,
   THINKING_AUTO_COLLAPSE_DELAY_MS,
   THINKING_CHEVRON_CLOSED,
   THINKING_CHEVRON_OPEN,
@@ -40,14 +40,14 @@ describe("Psionic Code Markdown helpers", () => {
     expect(isClosedCodeFence("    indented()\n")).toBe(true)
   })
 
-  it("configures rounded Darklit v2 grid tables with balanced word wrapping and pure black code ground", () => {
-    expect(DARKLIT_PSIONIC_THEME.surface.code).toBe("#000000")
-    const opts = createPsionicTableOptions(DARKLIT_PSIONIC_THEME)
+  it("configures rounded Psionic Dark grid tables with balanced word wrapping and pure black code ground", () => {
+    expect(PSIONIC_DARK_THEME.surface.code).toBe("#000000")
+    const opts = createPsionicTableOptions(PSIONIC_DARK_THEME)
     expect(opts.style).toBe("grid")
     expect(opts.borders).toBe(true)
     expect(opts.outerBorder).toBe(true)
     expect(opts.borderStyle).toBe("rounded")
-    expect(opts.borderColor).toBe(DARKLIT_PSIONIC_THEME.border.subtle)
+    expect(opts.borderColor).toBe(PSIONIC_DARK_THEME.border.subtle)
     expect(opts.columnFitter).toBe("balanced")
     expect(opts.wrapMode).toBe("word")
     expect(opts.cellPaddingX).toBe(1)
@@ -120,7 +120,7 @@ describe("Psionic Code Markdown helpers", () => {
     const renderNode = createPsionicMarkdownNodeRenderer(
       fakeRenderer,
       fakeSyntaxStyle,
-      DARKLIT_PSIONIC_THEME
+      PSIONIC_DARK_THEME
     ) as ((token: { readonly type: string; readonly raw?: string }) => unknown) & {
       codeBlockOnly?: boolean
     }

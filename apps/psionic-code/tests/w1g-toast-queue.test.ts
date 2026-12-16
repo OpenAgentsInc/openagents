@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { DARKLIT_PSIONIC_THEME } from "../src/tui/theme.ts"
+import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
 import {
   DEFAULT_TOAST_DURATION_MS,
   ToastQueueController,
@@ -153,7 +153,7 @@ describe("Wave 1G — ToastQueueController 4-tier priority, key dedupe/fold & au
     expect(queue.getActive()?.message).toBe("Background sync fatal")
 
     // StyledText formatting works cleanly across theme tokens
-    const styled = buildToastStyledText(queue.getActive()!, DARKLIT_PSIONIC_THEME, 1)
+    const styled = buildToastStyledText(queue.getActive()!, PSIONIC_DARK_THEME, 1)
     expect(styled.chunks.map((c) => c.text).join("")).toContain("Background sync fatal")
     expect(styled.chunks.map((c) => c.text).join("")).toContain("+1 more")
 
