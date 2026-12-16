@@ -381,7 +381,6 @@ export const buildSensitiveReadDenyPathsEffect = (
       pathSvc.join(home, "Music"),
       pathSvc.join(home, "Library", "Messages"),
       pathSvc.join(home, "Library", "Mail"),
-      pathSvc.join(home, "Library", "Keychains"),
       pathSvc.join(home, "Library", "Safari")
     ]
     const candidates: Array<string> = []

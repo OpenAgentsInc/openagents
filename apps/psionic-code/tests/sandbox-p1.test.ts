@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+import { buildSensitiveReadDenyPaths } from "@openagentsinc/agent/sandbox/hostShellSandbox.ts"
 import { evaluatePermission } from "../src/contracts/permission.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
@@ -212,6 +213,11 @@ describe("Issue #14749 — Host OS Shell Sandbox (Seatbelt/bwrap) & ShellOutputW
           expect(awsRes.ok).toBe(false)
           expect(awsRes.content).not.toContain("SUPER_SECRET_8822")
           expect(awsRes.content).toMatch(/Operation not permitted|Permission denied/i)
+
+          // macOS Keychain MUST remain readable inside Seatbelt so CLI tools like `gh`
+          // and `git-credential-osxkeychain` can authenticate against GitHub.
+          const denyPaths = buildSensitiveReadDenyPaths(wsDir, fakeHome)
+          expect(denyPaths.some((p) => p.includes("Keychains"))).toBe(false)
         } finally {
           fs.rmSync(wsDir, { recursive: true, force: true })
           fs.rmSync(fakeHome, { recursive: true, force: true })
