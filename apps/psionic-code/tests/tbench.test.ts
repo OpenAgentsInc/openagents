@@ -21,14 +21,25 @@ import {
   EXPLICIT_CONTAINER_READ_MAX_BYTES,
   EXPLICIT_CONTAINER_READ_MAX_LINES,
   PsionicTBenchController,
+  READ_IMAGE_MAX_BYTES,
+  READ_IMAGE_TOOL_NAME,
+  VNC_ACTION_TOOL_NAME,
+  VNC_SCREENSHOT_TOOL_NAME,
   buildPsionicTBenchPrompt,
+  buildVncActionDockerArgs,
+  buildVncActionSpec,
+  buildVncScreenshotDockerArgs,
   cleanupContainerBashSpillFiles,
   collectStepZeroContainerBriefing,
   computeAutocompleteItems,
   computeContainerEvidenceDiffHash,
   computeElapsedFraction,
   createContainerLogsTool,
+  createContainerReadImageTool,
+  createContainerVncActionTool,
+  createContainerVncScreenshotTool,
   createDefaultWorkspaceTools,
+  detectImageMimeType,
   evaluateContainerPhaseTactic,
   evaluateDeterministicWrapUpSignal,
   extractContainerRequirements,
@@ -45,9 +56,13 @@ import {
   paginateContainerReadContent,
   parseContainerTacticProfile,
   parseTBenchSlashCommand,
+  readImageDimensions,
   resetContainerBashSpillCounter,
   runContainerBash,
   runContainerLogs,
+  runContainerReadImage,
+  runContainerVncAction,
+  runContainerVncScreenshot,
   runContainerRead,
   wrapWorkspaceToolsForContainer,
   type ChatEndpoint,
@@ -1894,5 +1909,478 @@ describe("Nemotron-3.5-Decision-8B wrap-up / stop-selftest-thrash signal (#14740
     if (doneEvent && doneEvent._tag === "Done") {
       expect(doneEvent.text).toContain("All requirements verified and passing.")
     }
+  })
+})
+
+describe("Container multimodal read_image & VNC bridge tools (#14741)", () => {
+  const makeTinyPng = (width = 640, height = 480): Buffer => {
+    const buf = Buffer.alloc(32, 0)
+    // PNG signature
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0)
+    // IHDR length + type + width + height
+    buf.writeUInt32BE(13, 8)
+    buf.write("IHDR", 12, "ascii")
+    buf.writeUInt32BE(width, 16)
+    buf.writeUInt32BE(height, 20)
+    return buf
+  }
+
+  const baseBinding = {
+    containerName: "oa-tb-visual-1",
+    dockerBin: "/usr/local/bin/docker",
+    dockerHost: null,
+    containerWorkdir: "/app",
+    hostMirrorDir: "/tmp/mirror-visual",
+    launcherDir: "/tmp/launcher-visual",
+    taskSlug: "freecad-platform-drawing"
+  }
+
+  const vncBinding = {
+    ...baseBinding,
+    containerName: "oa-tb-vnc-main-1",
+    taskSlug: "legacy-utility-triage",
+    composeProjectName: "oa-tb-legacy-123",
+    composeServices: ["main", "legacy-workstation"],
+    primaryService: "main",
+    vnc: { host: "legacy-workstation", port: 5900 }
+  }
+
+  it("enforces forbidden-path guards, MIME/size validation, crop args, and attachment shape on read_image", async () => {
+    const calls: Array<ReadonlyArray<string>> = []
+    const pngBytes = makeTinyPng(1280, 720)
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+    const webpBytes = Buffer.from([
+      0x52, 0x49, 0x46, 0x46, 0x14, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20
+    ])
+    const gifBytes = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x20, 0x00, 0x10, 0x00])
+
+    expect(detectImageMimeType(pngBytes)).toBe("image/png")
+    expect(readImageDimensions(pngBytes, "image/png")).toEqual({ width: 1280, height: 720 })
+    expect(detectImageMimeType(jpegBytes)).toBe("image/jpeg")
+    expect(detectImageMimeType(webpBytes)).toBe("image/webp")
+    expect(detectImageMimeType(gifBytes)).toBe("image/gif")
+    expect(readImageDimensions(gifBytes, "image/gif")).toEqual({ width: 32, height: 16 })
+    expect(detectImageMimeType(Buffer.from("<svg></svg>", "utf8"))).toBeNull()
+
+    const mockExec = async (opts: { readonly args: ReadonlyArray<string> }) => {
+      calls.push(opts.args)
+      return { exitCode: 0, timedOut: false, stdout: pngBytes, stderr: "" }
+    }
+
+    // Forbidden paths (/tests, /solution, and traversal) MUST fail without invoking docker exec
+    for (const forbiddenPath of [
+      "/tests",
+      "/tests/expected.png",
+      "/solution",
+      "/solution/ref.png",
+      "/app/../tests/secret.png",
+      "../solution/drawing.png"
+    ]) {
+      const res = await runContainerReadImage(
+        JSON.stringify({ path: forbiddenPath }),
+        baseBinding,
+        mockExec
+      )
+      expect(res.ok).toBe(false)
+      expect(res.preview).toBe("forbidden path")
+      expect(res.images).toBeUndefined()
+    }
+    expect(calls).toHaveLength(0)
+
+    // Missing path & invalid crop rejected before docker exec
+    const missingPathRes = await runContainerReadImage(JSON.stringify({}), baseBinding, mockExec)
+    expect(missingPathRes.ok).toBe(false)
+    expect(missingPathRes.preview).toBe("missing path")
+
+    const badCropRes = await runContainerReadImage(
+      JSON.stringify({ path: "drawing.png", crop: { x: -1, y: 0, width: 100, height: 100 } }),
+      baseBinding,
+      mockExec
+    )
+    expect(badCropRes.ok).toBe(false)
+    expect(badCropRes.preview).toBe("invalid crop")
+    expect(calls).toHaveLength(0)
+
+    // Unsupported MIME type rejected (e.g., plain text disguised with .png extension)
+    const nonImageRes = await runContainerReadImage(
+      JSON.stringify({ path: "fake.png" }),
+      baseBinding,
+      async () => ({
+        exitCode: 0,
+        timedOut: false,
+        stdout: Buffer.from("not actually a png", "utf8"),
+        stderr: ""
+      })
+    )
+    expect(nonImageRes.ok).toBe(false)
+    expect(nonImageRes.preview).toBe("unsupported media type")
+    expect(nonImageRes.images).toBeUndefined()
+
+    // Empty file rejected
+    const emptyRes = await runContainerReadImage(
+      JSON.stringify({ path: "empty.png" }),
+      baseBinding,
+      async () => ({ exitCode: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: "" })
+    )
+    expect(emptyRes.ok).toBe(false)
+    expect(emptyRes.preview).toBe("empty file")
+
+    // Oversized image rejected when PIL downscale is unavailable / fails
+    const oversizedPng = Buffer.alloc(READ_IMAGE_MAX_BYTES + 1024, 0)
+    pngBytes.copy(oversizedPng, 0)
+    const oversizedFailRes = await runContainerReadImage(
+      JSON.stringify({ path: "huge.png" }),
+      baseBinding,
+      async (opts) => {
+        if (opts.args.includes("python3")) {
+          return { exitCode: 46, timedOut: false, stdout: Buffer.alloc(0), stderr: "No PIL" }
+        }
+        return { exitCode: 0, timedOut: false, stdout: oversizedPng, stderr: "" }
+      }
+    )
+    expect(oversizedFailRes.ok).toBe(false)
+    expect(oversizedFailRes.preview).toBe("image too large")
+    expect(oversizedFailRes.images).toBeUndefined()
+
+    // Oversized image succeeds when PIL auto-downscale shrinks it within budget
+    const oversizedScaledRes = await runContainerReadImage(
+      JSON.stringify({ path: "huge.png" }),
+      baseBinding,
+      async (opts) => {
+        if (opts.args.includes("python3")) {
+          return { exitCode: 0, timedOut: false, stdout: jpegBytes, stderr: "" }
+        }
+        return { exitCode: 0, timedOut: false, stdout: oversizedPng, stderr: "" }
+      }
+    )
+    expect(oversizedScaledRes.ok).toBe(true)
+    expect(oversizedScaledRes.content).toContain("Auto-downscaled")
+    expect(oversizedScaledRes.images).toEqual([
+      {
+        mediaType: "image/jpeg",
+        dataBase64: jpegBytes.toString("base64"),
+        label: "/app/huge.png"
+      }
+    ])
+
+    // Standard PNG read returns WorkspaceToolImageAttachment shape + dimensions
+    const okRes = await runContainerReadImage(
+      JSON.stringify({ path: "data/layout.png", prompt: "Read outer dimensions" }),
+      baseBinding,
+      mockExec
+    )
+    expect(okRes.ok).toBe(true)
+    expect(okRes.preview).toContain("PNG 1280x720")
+    expect(okRes.content).toContain("Inspection focus: Read outer dimensions")
+    expect(okRes.images).toEqual([
+      {
+        mediaType: "image/png",
+        dataBase64: pngBytes.toString("base64"),
+        label: "/app/data/layout.png"
+      }
+    ])
+    expect(calls[0]?.slice(-1)).toEqual(["/app/data/layout.png"])
+
+    // Crop invokes python3 PIL script with exact bounds and updates label
+    const cropCalls: Array<ReadonlyArray<string>> = []
+    const cropRes = await runContainerReadImage(
+      JSON.stringify({
+        path: "drawing.png",
+        crop: { x: 100, y: 50, width: 320, height: 240 }
+      }),
+      baseBinding,
+      async (opts) => {
+        cropCalls.push(opts.args)
+        return { exitCode: 0, timedOut: false, stdout: pngBytes, stderr: "" }
+      }
+    )
+    expect(cropRes.ok).toBe(true)
+    expect(cropCalls).toHaveLength(1)
+    expect(cropCalls[0]?.includes("python3")).toBe(true)
+    expect(cropCalls[0]?.slice(-7, -2)).toEqual(["/app/drawing.png", "100", "50", "320", "240"])
+    expect(cropRes.images?.[0]?.label).toBe("/app/drawing.png [crop 100,50 320x240]")
+
+    // Tool factory guards when no container is bound
+    const detachedReadImage = createContainerReadImageTool(() => null, mockExec)
+    expect(detachedReadImage.isEnabled()).toBe(false)
+    const detachedOut = await Effect.runPromise(
+      detachedReadImage.executeRaw(JSON.stringify({ path: "a.png" }), {
+        cwd: "/tmp",
+        sessionId: "s",
+        agentId: "a"
+      })
+    )
+    expect(detachedOut.ok).toBe(false)
+    expect(detachedOut.preview).toBe("no container")
+  })
+
+  it("constructs deterministic vnc_screenshot and vnc_action commands for click/double_click/type/key/drag", async () => {
+    const pngBytes = makeTinyPng(1024, 768)
+
+    // vnc_screenshot command construction + diff parsing + image attachment
+    const shotDockerArgs = buildVncScreenshotDockerArgs({
+      binding: vncBinding,
+      host: "legacy-workstation",
+      port: 5900,
+      outputPath: "/tmp/oa-vnc-latest.png",
+      diffWithPrevious: true
+    })
+    expect(shotDockerArgs.slice(0, 3)).toEqual(["exec", "oa-tb-vnc-main-1", "/bin/sh"])
+    expect(shotDockerArgs.slice(-5)).toEqual([
+      "legacy-workstation",
+      "5900",
+      "/tmp/oa-vnc-latest.png",
+      "/tmp/oa-vnc-prev.png",
+      "1"
+    ])
+
+    const shotCalls: Array<ReadonlyArray<string>> = []
+    const shotRes = await runContainerVncScreenshot(
+      JSON.stringify({ diffWithPrevious: true }),
+      vncBinding,
+      async (opts) => {
+        shotCalls.push(opts.args)
+        if (shotCalls.length === 1) {
+          return {
+            exitCode: 0,
+            timedOut: false,
+            stdout: Buffer.from("OA_VNC_DIFF:4.25% pixels changed (33423/786432), bbox=10,20..300,200\n", "utf8"),
+            stderr: ""
+          }
+        }
+        return { exitCode: 0, timedOut: false, stdout: pngBytes, stderr: "" }
+      }
+    )
+    expect(shotRes.ok).toBe(true)
+    expect(shotCalls).toHaveLength(2)
+    expect(shotRes.content).toContain("4.25% pixels changed")
+    expect(shotRes.images).toEqual([
+      {
+        mediaType: "image/png",
+        dataBase64: pngBytes.toString("base64"),
+        label: "vnc://legacy-workstation:5900 (/tmp/oa-vnc-latest.png)"
+      }
+    ])
+
+    // Action spec + docker exec command construction for all 5 kinds
+    const actionCases: ReadonlyArray<{
+      readonly input: Record<string, unknown>
+      readonly expectedVncdoArgs: ReadonlyArray<string>
+    }> = [
+      {
+        input: { kind: "click", x: 120, y: 340, captureScreenshot: false },
+        expectedVncdoArgs: ["move", "120", "340", "click", "1"]
+      },
+      {
+        input: { kind: "double_click", x: 250, y: 180, button: 1, captureScreenshot: false },
+        expectedVncdoArgs: ["move", "250", "180", "click", "1", "click", "1"]
+      },
+      {
+        input: { kind: "type", text: "admin@legacy", captureScreenshot: false },
+        expectedVncdoArgs: ["type", "admin@legacy"]
+      },
+      {
+        input: { kind: "key", key: "ctrl-c", captureScreenshot: false },
+        expectedVncdoArgs: ["key", "ctrl-c"]
+      },
+      {
+        input: { kind: "key", key: "Return", captureScreenshot: false },
+        expectedVncdoArgs: ["key", "enter"]
+      },
+      {
+        input: { kind: "drag", x: 10, y: 20, endX: 300, endY: 400, captureScreenshot: false },
+        expectedVncdoArgs: ["move", "10", "20", "mousedown", "1", "move", "300", "400", "mouseup", "1"]
+      }
+    ]
+
+    for (const tc of actionCases) {
+      const built = buildVncActionSpec(tc.input, vncBinding)
+      expect(built.ok).toBe(true)
+      if (!built.ok) continue
+      expect(built.spec.vncdoArgs).toEqual(tc.expectedVncdoArgs)
+
+      const dockerArgs = buildVncActionDockerArgs(built.spec, vncBinding)
+      expect(dockerArgs.slice(-tc.expectedVncdoArgs.length)).toEqual(tc.expectedVncdoArgs)
+
+      const recorded: Array<ReadonlyArray<string>> = []
+      const execOut = await runContainerVncAction(
+        JSON.stringify(tc.input),
+        vncBinding,
+        async (opts) => {
+          recorded.push(opts.args)
+          return { exitCode: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: "" }
+        }
+      )
+      expect(execOut.ok).toBe(true)
+      expect(execOut.mutated).toBe(true)
+      expect(recorded).toHaveLength(1)
+      expect(recorded[0]?.slice(-tc.expectedVncdoArgs.length)).toEqual(tc.expectedVncdoArgs)
+    }
+
+    // Default captureScreenshot=true returns follow-up screenshot attachment
+    const withShotCalls: Array<ReadonlyArray<string>> = []
+    const clickWithShot = await runContainerVncAction(
+      JSON.stringify({ kind: "click", x: 42, y: 84 }),
+      vncBinding,
+      async (opts) => {
+        withShotCalls.push(opts.args)
+        if (withShotCalls.length === 3) {
+          return { exitCode: 0, timedOut: false, stdout: pngBytes, stderr: "" }
+        }
+        return { exitCode: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: "" }
+      }
+    )
+    expect(clickWithShot.ok).toBe(true)
+    expect(clickWithShot.mutated).toBe(true)
+    expect(withShotCalls).toHaveLength(3)
+    expect(clickWithShot.images?.[0]?.mediaType).toBe("image/png")
+
+    // Invalid action inputs fail cleanly without running docker exec
+    const invalidCases = [
+      { kind: "unknown" },
+      { kind: "click", x: 10 },
+      { kind: "drag", x: 10, y: 20, endX: 30 },
+      { kind: "type", text: "" },
+      { kind: "key", key: "bad key; rm -rf /" }
+    ]
+    for (const bad of invalidCases) {
+      let called = false
+      const res = await runContainerVncAction(JSON.stringify(bad), vncBinding, async () => {
+        called = true
+        return { exitCode: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: "" }
+      })
+      expect(res.ok).toBe(false)
+      expect(called).toBe(false)
+    }
+
+    // VNC tools refuse when binding has no VNC endpoint
+    const noVncShot = await runContainerVncScreenshot("{}", baseBinding)
+    expect(noVncShot.ok).toBe(false)
+    expect(noVncShot.preview).toBe("no VNC endpoint")
+    const noVncAction = await runContainerVncAction(
+      JSON.stringify({ kind: "click", x: 1, y: 2 }),
+      baseBinding
+    )
+    expect(noVncAction.ok).toBe(false)
+    expect(noVncAction.preview).toBe("no VNC endpoint")
+    expect(createContainerVncScreenshotTool(() => baseBinding).isEnabled()).toBe(false)
+    expect(createContainerVncActionTool(() => baseBinding).isEnabled()).toBe(false)
+  })
+
+  it("exposes read_image on container sessions and VNC tools ONLY when binding.vnc is present", async () => {
+    const session = new ChatSession(mockEndpoint, undefined, [], "local")
+
+    // Unbound host session: none of the container multimodal/VNC tools are exposed
+    expect(session.getTools().some((t) => t.name === READ_IMAGE_TOOL_NAME)).toBe(false)
+    expect(session.getTools().some((t) => t.name === VNC_SCREENSHOT_TOOL_NAME)).toBe(false)
+    expect(session.getTools().some((t) => t.name === VNC_ACTION_TOOL_NAME)).toBe(false)
+
+    // Single container (no VNC): read_image is exposed, VNC tools stay hidden
+    session.bindContainer(baseBinding)
+    expect(session.getTools().some((t) => t.name === READ_IMAGE_TOOL_NAME)).toBe(true)
+    expect(session.getTools().some((t) => t.name === VNC_SCREENSHOT_TOOL_NAME)).toBe(false)
+    expect(session.getTools().some((t) => t.name === VNC_ACTION_TOOL_NAME)).toBe(false)
+    expect(session.getResolvedSystemPrompt()).toContain("read_image")
+    expect(session.getResolvedSystemPrompt()).not.toContain("vnc_screenshot")
+
+    // Compose container WITHOUT VNC: read_image + container_logs exposed, VNC tools still hidden
+    session.bindContainer({
+      ...baseBinding,
+      composeProjectName: "oa-tb-no-vnc",
+      composeServices: ["main", "db"],
+      primaryService: "main"
+    })
+    expect(session.getTools().some((t) => t.name === READ_IMAGE_TOOL_NAME)).toBe(true)
+    expect(session.getTools().some((t) => t.name === CONTAINER_LOGS_TOOL_NAME)).toBe(true)
+    expect(session.getTools().some((t) => t.name === VNC_SCREENSHOT_TOOL_NAME)).toBe(false)
+    expect(session.getTools().some((t) => t.name === VNC_ACTION_TOOL_NAME)).toBe(false)
+
+    // Compose container WITH VNC: all 4 container extra tools exposed + prompt/env_info updated
+    session.bindContainer(vncBinding)
+    expect(session.getTools().some((t) => t.name === READ_IMAGE_TOOL_NAME)).toBe(true)
+    expect(session.getTools().some((t) => t.name === CONTAINER_LOGS_TOOL_NAME)).toBe(true)
+    expect(session.getTools().some((t) => t.name === VNC_SCREENSHOT_TOOL_NAME)).toBe(true)
+    expect(session.getTools().some((t) => t.name === VNC_ACTION_TOOL_NAME)).toBe(true)
+    const sysPrompt = session.getResolvedSystemPrompt()
+    expect(sysPrompt).toContain("legacy-workstation:5900")
+    expect(sysPrompt).toContain("vnc_screenshot")
+    expect(sysPrompt).toContain("vnc_action")
+
+    const envTool = session.getTools().find((t) => t.name === "env_info")
+    expect(envTool).toBeDefined()
+    const envOut = await Effect.runPromise(
+      envTool!.executeRaw("{}", { cwd: "/tmp", sessionId: "s", agentId: "a" })
+    )
+    expect(envOut.content).toContain("VNC bridge: legacy-workstation:5900")
+
+    // buildPsionicTBenchPrompt includes VNC bridge guidance when session.vnc is present
+    const vncPrompt = buildPsionicTBenchPrompt({
+      trialId: "trial-vnc",
+      conversationId: "conv-vnc",
+      task: {
+        id: "tb4/legacy-utility-triage",
+        slug: "legacy-utility-triage",
+        suite: "tb4",
+        suiteLabel: "TB 4.1",
+        taskDir: "/tmp/legacy",
+        name: "terminal-bench/legacy-utility-triage",
+        version: "4.1.0",
+        description: "",
+        category: "operations",
+        subcategory: "triage",
+        difficulty: "hard",
+        tags: [],
+        artifacts: [],
+        dockerImage: null,
+        hasEnvironmentDockerfile: true,
+        composeFilePath: "/tmp/legacy/environment/docker-compose.yaml",
+        composeServices: ["main", "legacy-workstation"],
+        primaryService: "main",
+        verifierEnvironmentMode: "separate",
+        hasSeparateVerifierDockerfile: false,
+        hasVerifyScript: true,
+        cpus: 2,
+        gpus: 0,
+        gpuTypes: [],
+        memoryMb: 2048,
+        buildTimeoutSec: 600,
+        agentTimeoutSec: 900,
+        verifierTimeoutSec: 300,
+        instruction: "Triage the legacy GUI utility.",
+        ch247Split: "tb41_dev"
+      },
+      runtime: {
+        dockerBin: "/usr/local/bin/docker",
+        dockerHost: null,
+        endpointLabel: "Docker",
+        serverVersion: "27.0",
+        osArch: "linux/arm64",
+        startedColimaProfile: null
+      },
+      imageTag: "oa-tbench/legacy:1",
+      imageSource: "cached",
+      containerName: "oa-tb-vnc-main-1",
+      containerId: "abc123",
+      containerWorkdir: "/app",
+      hostMirrorDir: "/tmp/mirror",
+      launcherDir: "/tmp/launcher",
+      initialFiles: [],
+      startedAtMs: Date.now(),
+      composeProjectName: "oa-tb-legacy-123",
+      composeServices: ["main", "legacy-workstation"],
+      primaryService: "main",
+      vnc: { host: "legacy-workstation", port: 5900 },
+      lastVerification: null
+    })
+    expect(vncPrompt).toContain("read_image")
+    expect(vncPrompt).toContain("VNC Bridge: `legacy-workstation:5900`")
+    expect(vncPrompt).toContain("vnc_screenshot")
+    expect(vncPrompt).toContain("vnc_action")
+
+    // Unbinding container removes all container tools cleanly
+    session.unbindContainer()
+    expect(session.getTools().some((t) => t.name === READ_IMAGE_TOOL_NAME)).toBe(false)
+    expect(session.getTools().some((t) => t.name === VNC_SCREENSHOT_TOOL_NAME)).toBe(false)
+    expect(session.getTools().some((t) => t.name === VNC_ACTION_TOOL_NAME)).toBe(false)
   })
 })
