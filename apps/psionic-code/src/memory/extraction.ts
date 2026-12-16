@@ -8,6 +8,7 @@
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
@@ -17,9 +18,22 @@ import {
   type MemoryScope
 } from "@openagentsinc/agent/verifiedMemory.ts"
 import type { PsionicMemoryStore } from "../chat/memoryStore.ts"
+import {
+  BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+  requestNonStreamingChatTurn,
+  type ChatEndpoint,
+  type ChatMessage,
+  type ProviderRetryOptions
+} from "../chat/provider.ts"
 import type { AgentId } from "../contracts/ids.ts"
+import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { TaskRuntime, TaskState } from "../runtime/taskRuntime.ts"
-import { safeRealpathSync } from "../skills/discovery.ts"
+import {
+  normalizeFrontmatterString,
+  parseYamlFrontmatter,
+  safeRealpathSync
+} from "../skills/discovery.ts"
 
 export const MemoryFactType = Schema.Literals(["user", "feedback", "project", "reference"])
 export type MemoryFactType = typeof MemoryFactType.Type
@@ -722,4 +736,618 @@ export function scheduleTurnMemoryExtraction(
         }
       })
   })
+}
+
+// ---------------------------------------------------------------------------
+// Optional Local-LLM Auto-Memory Extraction (Strict Loopback Only)
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_LOCAL_LLM_MEMORY_TIMEOUT_MS = 8_000
+
+export type LocalLlmMemoryCaller = (input: {
+  readonly messages: ReadonlyArray<ChatMessage>
+  readonly retryOptions: ProviderRetryOptions
+  readonly signal?: AbortSignal | undefined
+}) => Promise<string>
+
+export interface LocalLlmMemoryExtractionOptions extends ExtractTurnMemoriesOptions {
+  /** Local Psionic loopback endpoint (strictly validated with `isStrictLoopbackUrl`). */
+  readonly endpoint?: ChatEndpoint | undefined
+  /** Injectable local-LLM text completion caller (for tests or custom local runners). */
+  readonly callLocalLlm?: LocalLlmMemoryCaller | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly timeoutMs?: number | undefined
+  /** Defaults to `BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS` (0 retries). */
+  readonly retryOptions?: ProviderRetryOptions | undefined
+  /** When `true` (default), falls back to deterministic heuristic extraction if LLM is offline/fails. */
+  readonly fallbackToHeuristics?: boolean | undefined
+}
+
+export type MemoryExtractionStrategy = "llm" | "heuristic-fallback" | "heuristic"
+
+export interface LocalLlmTurnMemoryExtractionResult extends TurnMemoryExtractionResult {
+  readonly strategy: MemoryExtractionStrategy
+  readonly llmError?: string | undefined
+  readonly llmCandidateCount: number
+}
+
+const LOCAL_LLM_EXTRACTION_SYSTEM_PROMPT = [
+  "You extract durable, non-secret engineering memory facts from one completed coding-agent turn.",
+  "Return ONLY a JSON array of objects with fields:",
+  '  { "type": "user"|"feedback"|"project"|"reference", "scope"?: "user"|"project", "key"?: string, "value": string, "confidence": number }',
+  "Rules:",
+  "- Keep only durable facts useful across future sessions (user preferences, standing feedback rules, project conventions/commands/architecture, reference links).",
+  "- NEVER output secrets, API keys, passwords, bearer tokens, private keys, or ephemeral one-off task phrasing.",
+  "- Output [] if no durable fact is present. Maximum 4 facts."
+].join("\n")
+
+export function buildLocalLlmMemoryExtractionMessages(
+  summary: TurnSummaryForExtraction,
+  existingFacts: ReadonlyArray<{ readonly scope: MemoryScope; readonly key: string; readonly value: string }> = []
+): ReadonlyArray<ChatMessage> {
+  const existingPreview =
+    existingFacts.length > 0
+      ? `\nExisting known facts (avoid duplicates):\n${existingFacts
+          .slice(0, 20)
+          .map((f) => `- [${f.scope}:${f.key}] ${f.value.slice(0, 120)}`)
+          .join("\n")}`
+      : ""
+  const edited =
+    summary.editedFiles && summary.editedFiles.length > 0
+      ? `\nEdited files: ${summary.editedFiles.slice(0, 12).join(", ")}`
+      : ""
+  const userContent = [
+    `User prompt:\n${summary.userPrompt.slice(0, 2_000)}`,
+    `Assistant response:\n${summary.assistantResponse.slice(0, 2_000)}`,
+    edited,
+    existingPreview
+  ]
+    .filter((s) => s.length > 0)
+    .join("\n\n")
+
+  return [
+    { role: "system", content: LOCAL_LLM_EXTRACTION_SYSTEM_PROMPT },
+    { role: "user", content: userContent }
+  ]
+}
+
+function extractJsonArraySlice(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return undefined
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
+  const candidate = (fenced ? fenced[1]! : trimmed).trim()
+  const start = candidate.indexOf("[")
+  const end = candidate.lastIndexOf("]")
+  if (start === -1 || end === -1 || end <= start) return undefined
+  return candidate.slice(start, end + 1)
+}
+
+export function parseLocalLlmExtractedFacts(rawText: string): ReadonlyArray<ExplicitMemoryFactInput> {
+  const jsonSlice = extractJsonArraySlice(rawText)
+  if (!jsonSlice) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(jsonSlice)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(parsed)) return []
+
+  const out: Array<ExplicitMemoryFactInput> = []
+  for (const item of parsed) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const rawType = typeof rec["type"] === "string" ? rec["type"].trim().toLowerCase() : ""
+    if (
+      rawType !== "user" &&
+      rawType !== "feedback" &&
+      rawType !== "project" &&
+      rawType !== "reference"
+    ) {
+      continue
+    }
+    const rawValue = typeof rec["value"] === "string" ? cleanFactValue(rec["value"]) : ""
+    if (rawValue.length < 4) continue
+    const rawScope = typeof rec["scope"] === "string" ? rec["scope"].trim().toLowerCase() : undefined
+    const scope: MemoryScope | undefined =
+      rawScope === "user" || rawScope === "project" || rawScope === "session" ? rawScope : undefined
+    const rawKey = typeof rec["key"] === "string" ? rec["key"].trim() : undefined
+    const rawConf = typeof rec["confidence"] === "number" && Number.isFinite(rec["confidence"])
+      ? Math.max(0, Math.min(1, rec["confidence"]))
+      : 0.85
+    const rawExpires = typeof rec["expiresAt"] === "string" ? rec["expiresAt"].trim() : undefined
+
+    out.push({
+      type: rawType,
+      ...(scope !== undefined ? { scope } : {}),
+      ...(rawKey && rawKey.length > 0 ? { key: rawKey } : {}),
+      value: rawValue,
+      confidence: rawConf,
+      ...(rawExpires && rawExpires.length > 0 ? { expiresAt: rawExpires } : {})
+    })
+  }
+  return out
+}
+
+function createTimedAbortSignal(
+  parentSignal: AbortSignal | undefined,
+  timeoutMs: number
+): { readonly signal: AbortSignal; readonly cleanup: () => void } {
+  const controller = new AbortController()
+  const onParentAbort = (): void => controller.abort(parentSignal?.reason)
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason)
+    } else {
+      parentSignal.addEventListener("abort", onParentAbort, { once: true })
+    }
+  }
+  const timer = setTimeout(() => controller.abort(new Error("Local-LLM memory timeout")), timeoutMs)
+  timer.unref?.()
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer)
+      if (parentSignal) {
+        parentSignal.removeEventListener("abort", onParentAbort)
+      }
+    }
+  }
+}
+
+/**
+ * Optional local-LLM auto-memory extraction pass.
+ *
+ * Strictly enforces local Psionic loopback endpoints via `isStrictLoopbackUrl` and
+ * `assertLocalPsionicEndpointUrl`, caps retries to `BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS`
+ * (0 retries), runs every LLM-proposed fact through the fail-closed secret scanner and
+ * confined memory persistence pipeline, and gracefully falls back to deterministic
+ * heuristic extraction when the local server is offline or returns invalid JSON.
+ */
+export async function extractTurnMemoriesWithLocalLlm(
+  turnSummary: TurnSummaryForExtraction,
+  opts: LocalLlmMemoryExtractionOptions
+): Promise<LocalLlmTurnMemoryExtractionResult> {
+  const fallbackToHeuristics = opts.fallbackToHeuristics !== false
+  const retryOptions: ProviderRetryOptions =
+    opts.retryOptions ?? BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS
+  const timeoutMs = Math.max(250, Math.floor(opts.timeoutMs ?? DEFAULT_LOCAL_LLM_MEMORY_TIMEOUT_MS))
+
+  // Caller already supplied explicit facts — run deterministic pipeline directly
+  if (turnSummary.explicitFacts && turnSummary.explicitFacts.length > 0) {
+    const res = extractTurnMemories(turnSummary, opts)
+    return { ...res, strategy: "heuristic", llmCandidateCount: 0 }
+  }
+
+  // Validate endpoint strictly before any network call (fail closed on remote/cloud URLs!)
+  if (opts.endpoint) {
+    if (!isStrictLoopbackUrl(opts.endpoint.baseUrl)) {
+      assertLocalPsionicEndpointUrl(opts.endpoint.baseUrl, {
+        context: "Local-LLM memory extraction"
+      })
+    }
+  }
+
+  if (!opts.callLocalLlm && !opts.endpoint) {
+    const res = extractTurnMemories(turnSummary, opts)
+    return { ...res, strategy: "heuristic", llmCandidateCount: 0 }
+  }
+
+  const prompt = turnSummary.userPrompt.trim()
+  if (prompt.length < 10 || prompt.startsWith("/")) {
+    return {
+      persisted: [],
+      rejectedSecrets: [],
+      skippedCount: 0,
+      strategy: "heuristic",
+      llmCandidateCount: 0
+    }
+  }
+
+  const messages = buildLocalLlmMemoryExtractionMessages(
+    turnSummary,
+    opts.memoryStore.listActiveFacts()
+  )
+  const timed = createTimedAbortSignal(opts.signal, timeoutMs)
+
+  try {
+    let rawResponse: string
+    if (opts.callLocalLlm) {
+      rawResponse = await opts.callLocalLlm({
+        messages,
+        retryOptions,
+        signal: timed.signal
+      })
+    } else {
+      const endpoint = opts.endpoint!
+      assertLocalPsionicEndpointUrl(endpoint.baseUrl, {
+        context: "Local-LLM memory extraction"
+      })
+      const completion = await Effect.runPromise(
+        requestNonStreamingChatTurn(endpoint, messages, {
+          toolChoice: "none",
+          signal: timed.signal,
+          fetchImpl: opts.fetchImpl
+        })
+      )
+      rawResponse = completion.text
+    }
+
+    const llmFacts = parseLocalLlmExtractedFacts(rawResponse)
+    if (llmFacts.length === 0) {
+      // Valid empty array `[]` means model explicitly found no facts; unparseable output falls back
+      const hasValidArray = extractJsonArraySlice(rawResponse) !== undefined
+      if (hasValidArray || !fallbackToHeuristics) {
+        return {
+          persisted: [],
+          rejectedSecrets: [],
+          skippedCount: 0,
+          strategy: "llm",
+          llmCandidateCount: 0
+        }
+      }
+      const fallback = extractTurnMemories(turnSummary, opts)
+      return {
+        ...fallback,
+        strategy: "heuristic-fallback",
+        llmError: "Unparseable local-LLM extraction response",
+        llmCandidateCount: 0
+      }
+    }
+
+    const persistedRes = extractTurnMemories(
+      {
+        ...turnSummary,
+        explicitFacts: llmFacts
+      },
+      opts
+    )
+    return {
+      ...persistedRes,
+      strategy: "llm",
+      llmCandidateCount: llmFacts.length
+    }
+  } catch (err) {
+    const llmError = err instanceof Error ? err.message : String(err)
+    if (!fallbackToHeuristics) {
+      return {
+        persisted: [],
+        rejectedSecrets: [],
+        skippedCount: 0,
+        strategy: "heuristic-fallback",
+        llmError,
+        llmCandidateCount: 0
+      }
+    }
+    const fallback = extractTurnMemories(turnSummary, opts)
+    return {
+      ...fallback,
+      strategy: "heuristic-fallback",
+      llmError,
+      llmCandidateCount: 0
+    }
+  } finally {
+    timed.cleanup()
+  }
+}
+
+/**
+ * Schedules optional local-LLM turn-end memory extraction non-blockingly on `TaskRuntime`.
+ */
+export function scheduleTurnMemoryExtractionWithLocalLlm(
+  taskRuntime: TaskRuntime,
+  turnSummary: TurnSummaryForExtraction,
+  opts: LocalLlmMemoryExtractionOptions & {
+    readonly ownerAgentId?: AgentId | string | undefined
+    readonly onComplete?: ((result: LocalLlmTurnMemoryExtractionResult) => void) | undefined
+  }
+): TaskState | undefined {
+  if (!opts.memoryStore.enabled || taskRuntime.isDisposed()) return undefined
+  const prompt = turnSummary.userPrompt.trim()
+  if (prompt.length < 10 || prompt.startsWith("/")) return undefined
+
+  return taskRuntime.launchEffectTask({
+    kind: "local_workflow",
+    label: `Local-LLM memory extraction (turn ${turnSummary.turnNumber})`,
+    ownerAgentId: opts.ownerAgentId,
+    run: ({ appendOutput, signal }) =>
+      Effect.promise(async () => {
+        if (signal.aborted) {
+          return { ok: true, suppressNotification: true }
+        }
+        const result = await extractTurnMemoriesWithLocalLlm(turnSummary, {
+          ...opts,
+          signal
+        })
+        appendOutput(
+          `[${result.strategy}] Extracted ${result.persisted.length} fact(s), rejected ${result.rejectedSecrets.length} secret(s), skipped ${result.skippedCount}.\n`
+        )
+        try {
+          opts.onComplete?.(result)
+        } catch {
+          // Never fail background task on observer error
+        }
+        return { ok: true, suppressNotification: true }
+      })
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Legacy Memory Read-Compat (Strictly Read-Only — Zero Foreign File Mutations)
+// ---------------------------------------------------------------------------
+
+export type LegacyMemorySource = "claude-legacy" | "openagents-legacy"
+
+export interface LegacyMemoryFileDescriptor {
+  readonly source: LegacyMemorySource
+  readonly filePath: string
+  readonly projectSlug?: string | undefined
+  readonly format: "markdown" | "json"
+}
+
+export interface LegacyMemoryEntry {
+  readonly source: LegacyMemorySource
+  readonly filePath: string
+  readonly projectSlug?: string | undefined
+  readonly title: string
+  readonly type: MemoryFactType | "unknown"
+  readonly content: string
+  readonly updatedAtMs: number
+  readonly readOnly: true
+}
+
+export interface ReadLegacyMemoryOptions {
+  readonly homeDir?: string | undefined
+  /** Optional workspace cwd; when set, prioritizes/filters project-scoped legacy dirs matching cwd. */
+  readonly projectCwd?: string | undefined
+  /** When `true`, include all project slugs under `~/.claude/projects/<project>/memory` regardless of `projectCwd`. */
+  readonly includeAllProjects?: boolean | undefined
+  readonly maxEntries?: number | undefined
+  readonly maxContentChars?: number | undefined
+}
+
+function encodeLegacyProjectSlug(cwd: string): string {
+  return path.resolve(cwd).replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase()
+}
+
+function matchesLegacyProjectSlug(slug: string, projectCwd: string | undefined): boolean {
+  if (!projectCwd || projectCwd.trim().length === 0) return true
+  const resolved = path.resolve(projectCwd)
+  const encodedFull = encodeLegacyProjectSlug(resolved)
+  const normalizedSlug = slug.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase()
+  if (normalizedSlug === encodedFull) return true
+  const baseName = path.basename(resolved).toLowerCase()
+  if (baseName.length > 0 && normalizedSlug.endsWith(`-${baseName}`)) return true
+  return false
+}
+
+function listLegacyFilesInDir(
+  dir: string,
+  source: LegacyMemorySource,
+  projectSlug: string | undefined
+): ReadonlyArray<LegacyMemoryFileDescriptor> {
+  const out: Array<LegacyMemoryFileDescriptor> = []
+  let entries: Array<fs.Dirent>
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name))
+  for (const entry of entries) {
+    if (!entry.isFile() && !entry.isSymbolicLink()) continue
+    const lower = entry.name.toLowerCase()
+    if (lower.endsWith(".md")) {
+      out.push({
+        source,
+        filePath: path.join(dir, entry.name),
+        ...(projectSlug !== undefined ? { projectSlug } : {}),
+        format: "markdown"
+      })
+    } else if (lower === "facts.json" || lower === "memory.json") {
+      out.push({
+        source,
+        filePath: path.join(dir, entry.name),
+        ...(projectSlug !== undefined ? { projectSlug } : {}),
+        format: "json"
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * Discover legacy memory files under `~/.claude/projects/<project>/memory` and
+ * `~/.openagents/` (`memory/`, `projects/<project>/memory/`, `MEMORY.md`) strictly read-only.
+ */
+export function discoverLegacyMemoryFiles(
+  options: ReadLegacyMemoryOptions = {}
+): ReadonlyArray<LegacyMemoryFileDescriptor> {
+  const home = path.resolve(options.homeDir ?? os.homedir())
+  const includeAll = options.includeAllProjects === true || !options.projectCwd
+  const files: Array<LegacyMemoryFileDescriptor> = []
+  const seenRealPaths = new Set<string>()
+
+  const pushUnique = (desc: LegacyMemoryFileDescriptor): void => {
+    const real = safeRealpathSync(desc.filePath)
+    if (seenRealPaths.has(real)) return
+    seenRealPaths.add(real)
+    files.push(desc)
+  }
+
+  // 1. Legacy `~/.claude/projects/*/memory/*`
+  const claudeProjectsRoot = path.join(home, ".claude", "projects")
+  try {
+    if (fs.existsSync(claudeProjectsRoot) && fs.statSync(claudeProjectsRoot).isDirectory()) {
+      const projectDirs = fs
+        .readdirSync(claudeProjectsRoot, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))
+      for (const proj of projectDirs) {
+        if (!proj.isDirectory() && !proj.isSymbolicLink()) continue
+        if (!includeAll && !matchesLegacyProjectSlug(proj.name, options.projectCwd)) continue
+        const memDir = path.join(claudeProjectsRoot, proj.name, "memory")
+        for (const desc of listLegacyFilesInDir(memDir, "claude-legacy", proj.name)) {
+          pushUnique(desc)
+        }
+      }
+    }
+  } catch {
+    // Never fail on unreadable foreign directories
+  }
+
+  // 2. Legacy `~/.openagents/memory/*`, `~/.openagents/MEMORY.md`, `~/.openagents/projects/*/memory/*`
+  const oaRoot = path.join(home, ".openagents")
+  const oaTopMemoryMd = path.join(oaRoot, "MEMORY.md")
+  try {
+    if (fs.existsSync(oaTopMemoryMd) && fs.statSync(oaTopMemoryMd).isFile()) {
+      pushUnique({
+        source: "openagents-legacy",
+        filePath: oaTopMemoryMd,
+        format: "markdown"
+      })
+    }
+  } catch {
+    // Ignore
+  }
+
+  for (const desc of listLegacyFilesInDir(path.join(oaRoot, "memory"), "openagents-legacy", undefined)) {
+    pushUnique(desc)
+  }
+
+  const oaProjectsRoot = path.join(oaRoot, "projects")
+  try {
+    if (fs.existsSync(oaProjectsRoot) && fs.statSync(oaProjectsRoot).isDirectory()) {
+      const projectDirs = fs
+        .readdirSync(oaProjectsRoot, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))
+      for (const proj of projectDirs) {
+        if (!proj.isDirectory() && !proj.isSymbolicLink()) continue
+        if (!includeAll && !matchesLegacyProjectSlug(proj.name, options.projectCwd)) continue
+        const memDir = path.join(oaProjectsRoot, proj.name, "memory")
+        for (const desc of listLegacyFilesInDir(memDir, "openagents-legacy", proj.name)) {
+          pushUnique(desc)
+        }
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  return files
+}
+
+function normalizeLegacyMemoryType(raw: unknown): MemoryFactType | "unknown" {
+  if (typeof raw !== "string") return "unknown"
+  const low = raw.trim().toLowerCase()
+  if (low === "user" || low === "feedback" || low === "project" || low === "reference") {
+    return low
+  }
+  return "unknown"
+}
+
+/**
+ * Read legacy memory entries from `~/.claude/projects/<project>/memory` and `~/.openagents/`
+ * strictly read-only without mutating any foreign files, filtering out secret patterns.
+ */
+export function readLegacyMemoryEntries(
+  options: ReadLegacyMemoryOptions = {}
+): ReadonlyArray<LegacyMemoryEntry> {
+  const maxEntries = Math.max(1, Math.floor(options.maxEntries ?? 64))
+  const maxContentChars = Math.max(120, Math.floor(options.maxContentChars ?? 2_000))
+  const descriptors = discoverLegacyMemoryFiles(options)
+  const entries: Array<LegacyMemoryEntry> = []
+
+  for (const desc of descriptors) {
+    if (entries.length >= maxEntries) break
+    let raw: string
+    let mtimeMs = 0
+    try {
+      const stat = fs.statSync(desc.filePath)
+      mtimeMs = stat.mtimeMs
+      raw = fs.readFileSync(desc.filePath, "utf8")
+    } catch {
+      continue
+    }
+    if (raw.trim().length === 0) continue
+
+    if (desc.format === "json") {
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        const list = Array.isArray(parsed)
+          ? parsed
+          : typeof parsed === "object" && parsed !== null && Array.isArray((parsed as Record<string, unknown>)["facts"])
+            ? ((parsed as Record<string, unknown>)["facts"] as ReadonlyArray<unknown>)
+            : []
+        for (const item of list) {
+          if (entries.length >= maxEntries) break
+          if (typeof item !== "object" || item === null || Array.isArray(item)) continue
+          const rec = item as Record<string, unknown>
+          const title =
+            typeof rec["key"] === "string"
+              ? rec["key"].trim()
+              : typeof rec["title"] === "string"
+                ? rec["title"].trim()
+                : path.basename(desc.filePath, ".json")
+          const content =
+            typeof rec["value"] === "string"
+              ? rec["value"].trim()
+              : typeof rec["content"] === "string"
+                ? rec["content"].trim()
+                : ""
+          if (content.length === 0) continue
+          if (!scanForSecretPatterns(content).ok || !scanForSecretPatterns(title).ok) continue
+          entries.push({
+            source: desc.source,
+            filePath: desc.filePath,
+            ...(desc.projectSlug !== undefined ? { projectSlug: desc.projectSlug } : {}),
+            title,
+            type: normalizeLegacyMemoryType(rec["type"]),
+            content: content.slice(0, maxContentChars),
+            updatedAtMs: mtimeMs,
+            readOnly: true
+          })
+        }
+      } catch {
+        // Ignore malformed legacy JSON
+      }
+      continue
+    }
+
+    const { frontmatter, body } = parseYamlFrontmatter(raw)
+    const trimmedBody = body.trim()
+    if (trimmedBody.length === 0) continue
+    if (!scanForSecretPatterns(trimmedBody).ok) continue
+
+    const headingLine = trimmedBody
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.startsWith("#"))
+      ?.replace(/^#+\s*/, "")
+      .trim()
+
+    const title =
+      normalizeFrontmatterString(frontmatter["name"]) ??
+      normalizeFrontmatterString(frontmatter["title"]) ??
+      headingLine ??
+      path.basename(desc.filePath, ".md")
+    const fmType = normalizeLegacyMemoryType(frontmatter["type"])
+    const fmDescription = normalizeFrontmatterString(frontmatter["description"])
+    const combinedContent = fmDescription && !trimmedBody.includes(fmDescription)
+      ? `${fmDescription}\n\n${trimmedBody}`
+      : trimmedBody
+
+    entries.push({
+      source: desc.source,
+      filePath: desc.filePath,
+      ...(desc.projectSlug !== undefined ? { projectSlug: desc.projectSlug } : {}),
+      title,
+      type: fmType,
+      content: combinedContent.slice(0, maxContentChars),
+      updatedAtMs: mtimeMs,
+      readOnly: true
+    })
+  }
+
+  return entries
 }

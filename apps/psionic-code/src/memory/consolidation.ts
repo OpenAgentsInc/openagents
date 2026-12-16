@@ -14,14 +14,25 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import type { MemoryScope, VerifiedMemoryFact } from "@openagentsinc/agent/verifiedMemory.ts"
 import type { PsionicMemoryStore } from "../chat/memoryStore.ts"
+import {
+  BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+  requestNonStreamingChatTurn,
+  type ChatEndpoint,
+  type ChatMessage,
+  type ProviderRetryOptions
+} from "../chat/provider.ts"
 import type { AgentId } from "../contracts/ids.ts"
+import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { isProcessAlive, type TaskRuntime, type TaskState } from "../runtime/taskRuntime.ts"
 import {
+  DEFAULT_LOCAL_LLM_MEMORY_TIMEOUT_MS,
   makeMetadataRecordKey,
   readMemoryMetadataMap,
   resolveConfinedMemoryFilePath,
   scanForSecretPatterns,
   writeMemoryMetadataMap,
+  type LocalLlmMemoryCaller,
   type MemoryFactMetadataRecord
 } from "./extraction.ts"
 
@@ -44,6 +55,39 @@ export type ConsolidationBlockReason =
   | "lock_held"
   | "ledger_unverified"
 
+export type ConsolidationLlmStrategy = "llm" | "deterministic-fallback" | "deterministic"
+
+export interface LocalLlmConsolidationOptions {
+  /** Local Psionic loopback endpoint (strictly validated with `isStrictLoopbackUrl`). */
+  readonly endpoint?: ChatEndpoint | undefined
+  /** Injectable local-LLM completion caller for tests or custom local runners. */
+  readonly callLocalLlm?: LocalLlmMemoryCaller | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly timeoutMs?: number | undefined
+  /** Defaults to `BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS` (0 retries). */
+  readonly retryOptions?: ProviderRetryOptions | undefined
+  readonly maxFactsForLlm?: number | undefined
+}
+
+export interface LocalLlmConsolidationMergeProposal {
+  readonly scope: MemoryScope
+  readonly keepKey: string
+  readonly mergedValue: string
+  readonly dropKeys: ReadonlyArray<string>
+}
+
+export interface LocalLlmConsolidationDropProposal {
+  readonly scope: MemoryScope
+  readonly key: string
+  readonly reason: string
+}
+
+export interface LocalLlmConsolidationPlan {
+  readonly merges: ReadonlyArray<LocalLlmConsolidationMergeProposal>
+  readonly drops: ReadonlyArray<LocalLlmConsolidationDropProposal>
+}
+
 export interface ConsolidationRunSummary {
   readonly orientedFacts: number
   readonly gatheredMetadata: number
@@ -52,6 +96,8 @@ export interface ConsolidationRunSummary {
   readonly scrubbedSecretsCount: number
   readonly prunedStaleCount: number
   readonly keptCount: number
+  readonly llmMergedCount?: number | undefined
+  readonly llmStrategy?: ConsolidationLlmStrategy | undefined
 }
 
 export interface ConsolidationWatermark {
@@ -92,6 +138,7 @@ export interface MemoryConsolidatorOptions {
   readonly staleFactMaxAgeMs?: number | undefined
   readonly now?: (() => number) | undefined
   readonly isPidAlive?: ((pid: number) => boolean) | undefined
+  readonly localLlm?: LocalLlmConsolidationOptions | undefined
 }
 
 export interface ConsolidationRunOptions {
@@ -99,6 +146,8 @@ export interface ConsolidationRunOptions {
   readonly force?: boolean | undefined
   /** Optional test hook invoked while `.consolidate-lock` is held (before lock release). */
   readonly onLockAcquired?: (() => Promise<void> | void) | undefined
+  /** Optional per-run override for local-LLM semantic consolidation. */
+  readonly localLlm?: LocalLlmConsolidationOptions | undefined
 }
 
 export interface ConsolidationRunResult {
@@ -114,6 +163,9 @@ export interface ConsolidationRunResult {
   readonly prunedKeys: ReadonlyArray<string>
   readonly deduplicatedKeys: ReadonlyArray<string>
   readonly scrubbedSecretKeys: ReadonlyArray<string>
+  readonly llmMergedKeys?: ReadonlyArray<string> | undefined
+  readonly llmStrategy?: ConsolidationLlmStrategy | undefined
+  readonly llmError?: string | undefined
   readonly watermark: ConsolidationWatermark
 }
 
@@ -367,6 +419,7 @@ export class MemoryConsolidator {
   readonly staleFactMaxAgeMs: number
   private readonly now: () => number
   private readonly isPidAlive: (pid: number) => boolean
+  private readonly localLlm?: LocalLlmConsolidationOptions | undefined
 
   constructor(options: MemoryConsolidatorOptions) {
     this.memoryStore = options.memoryStore
@@ -380,6 +433,7 @@ export class MemoryConsolidator {
     )
     this.now = options.now ?? (() => Date.now())
     this.isPidAlive = options.isPidAlive ?? isProcessAlive
+    this.localLlm = options.localLlm
   }
 
   getWatermark(): ConsolidationWatermark {
@@ -581,7 +635,71 @@ export class MemoryConsolidator {
         }
       }
 
-      // 3c. Resolve active conflicts on surviving facts cleanly
+      // 3c. Optional local-LLM semantic consolidation / deduplication pass (strict loopback only)
+      const effectiveLocalLlm = options.localLlm ?? this.localLlm
+      let llmStrategy: ConsolidationLlmStrategy = "deterministic"
+      let llmError: string | undefined
+      const llmMergedKeys: Array<string> = []
+      const remainingForLlm = gathered.filter((entry) => !removedScopeKeys.has(entry.scopeKey))
+
+      if (effectiveLocalLlm && (effectiveLocalLlm.callLocalLlm || effectiveLocalLlm.endpoint)) {
+        // Fail closed immediately on non-loopback endpoints
+        if (effectiveLocalLlm.endpoint && !isStrictLoopbackUrl(effectiveLocalLlm.endpoint.baseUrl)) {
+          assertLocalPsionicEndpointUrl(effectiveLocalLlm.endpoint.baseUrl, {
+            context: "Local-LLM memory consolidation"
+          })
+        }
+        if (remainingForLlm.length >= 2) {
+          const planOutcome = await planLocalLlmMemoryConsolidation(
+            remainingForLlm.map((e) => e.fact),
+            effectiveLocalLlm
+          )
+          llmStrategy = planOutcome.strategy
+          llmError = planOutcome.error
+          if (planOutcome.plan) {
+            const byScopeKey = new Map(remainingForLlm.map((e) => [e.scopeKey, e]))
+            for (const merge of planOutcome.plan.merges) {
+              const keepScopeKey = makeMetadataRecordKey(merge.scope, merge.keepKey)
+              const keepEntry = byScopeKey.get(keepScopeKey)
+              if (!keepEntry || removedScopeKeys.has(keepScopeKey)) continue
+              const cleanVal = merge.mergedValue.replace(/\s+/g, " ").trim().slice(0, 280)
+              if (cleanVal.length === 0) continue
+              if (!scanForSecretPatterns(cleanVal).ok) continue
+
+              const validDrops = merge.dropKeys
+                .filter((dk) => dk !== merge.keepKey)
+                .map((dk) => ({
+                  key: dk,
+                  scopeKey: makeMetadataRecordKey(merge.scope, dk)
+                }))
+                .filter((d) => byScopeKey.has(d.scopeKey) && !removedScopeKeys.has(d.scopeKey))
+              if (validDrops.length === 0) continue
+
+              const revRes = this.memoryStore.revise({
+                scope: merge.scope,
+                key: merge.keepKey,
+                value: cleanVal,
+                reason: "update"
+              })
+              if (!revRes.ok) continue
+              llmMergedKeys.push(merge.keepKey)
+              for (const drop of validDrops) {
+                duplicatesToPrune.push({ scope: merge.scope, key: drop.key })
+                removedScopeKeys.add(drop.scopeKey)
+              }
+            }
+
+            for (const drop of planOutcome.plan.drops) {
+              const dropScopeKey = makeMetadataRecordKey(drop.scope, drop.key)
+              if (!byScopeKey.has(dropScopeKey) || removedScopeKeys.has(dropScopeKey)) continue
+              duplicatesToPrune.push({ scope: drop.scope, key: drop.key })
+              removedScopeKeys.add(dropScopeKey)
+            }
+          }
+        }
+      }
+
+      // 3d. Resolve active conflicts on surviving facts cleanly
       let resolvedConflictsCount = 0
       for (const entry of gathered) {
         if (removedScopeKeys.has(entry.scopeKey)) continue
@@ -651,7 +769,9 @@ export class MemoryConsolidator {
         resolvedConflictsCount,
         scrubbedSecretsCount: scrubbedSecretKeys.length,
         prunedStaleCount: prunedKeys.length,
-        keptCount: survivingFacts.length
+        keptCount: survivingFacts.length,
+        ...(llmMergedKeys.length > 0 ? { llmMergedCount: llmMergedKeys.length } : {}),
+        ...(effectiveLocalLlm ? { llmStrategy } : {})
       }
 
       const nextWatermark: ConsolidationWatermark = {
@@ -671,6 +791,9 @@ export class MemoryConsolidator {
         prunedKeys,
         deduplicatedKeys,
         scrubbedSecretKeys,
+        ...(llmMergedKeys.length > 0 ? { llmMergedKeys } : {}),
+        ...(effectiveLocalLlm ? { llmStrategy } : {}),
+        ...(llmError !== undefined ? { llmError } : {}),
         watermark: nextWatermark
       }
     } finally {
@@ -717,4 +840,252 @@ export function scheduleBackgroundConsolidation(
         return { ok: true, suppressNotification: true }
       })
   })
+}
+
+// ---------------------------------------------------------------------------
+// Local-LLM Semantic Consolidation Planner & Periodic Consolidation Scheduler
+// ---------------------------------------------------------------------------
+
+const LOCAL_LLM_CONSOLIDATION_SYSTEM_PROMPT = [
+  "You consolidate and deduplicate an engineering agent's persistent memory facts.",
+  "Given facts grouped by scope and key, identify semantically redundant or overlapping facts within the SAME scope.",
+  "Return ONLY a JSON object with shape:",
+  '  { "merges": [{ "scope": "user"|"project"|"session", "keepKey": string, "mergedValue": string, "dropKeys": string[] }], "drops": [{ "scope": "user"|"project"|"session", "key": string, "reason": string }] }',
+  "Rules:",
+  "- Only reference exact keys present in the input list.",
+  "- Never invent new information or emit any secret/credential/token.",
+  "- Prefer keeping the most concise, accurate canonical phrasing.",
+  '- If no merges or drops are needed, return { "merges": [], "drops": [] }.'
+].join("\n")
+
+export function buildLocalLlmConsolidationMessages(
+  facts: ReadonlyArray<Pick<VerifiedMemoryFact, "scope" | "key" | "value">>,
+  maxFacts: number = 40
+): ReadonlyArray<ChatMessage> {
+  const limited = facts.slice(0, Math.max(2, Math.floor(maxFacts)))
+  const lines = limited.map((f) => `- [${f.scope}] ${f.key}: ${f.value}`)
+  return [
+    { role: "system", content: LOCAL_LLM_CONSOLIDATION_SYSTEM_PROMPT },
+    { role: "user", content: `Active memory facts (${limited.length}):\n${lines.join("\n")}` }
+  ]
+}
+
+function extractJsonObjectSlice(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return undefined
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
+  const candidate = (fenced ? fenced[1]! : trimmed).trim()
+  const start = candidate.indexOf("{")
+  const end = candidate.lastIndexOf("}")
+  if (start === -1 || end === -1 || end <= start) return undefined
+  return candidate.slice(start, end + 1)
+}
+
+function isValidMemoryScope(value: unknown): value is MemoryScope {
+  return value === "user" || value === "project" || value === "session"
+}
+
+export function parseLocalLlmConsolidationPlan(rawText: string): LocalLlmConsolidationPlan | undefined {
+  const slice = extractJsonObjectSlice(rawText)
+  if (!slice) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(slice)
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined
+  const rec = parsed as Record<string, unknown>
+
+  const merges: Array<LocalLlmConsolidationMergeProposal> = []
+  if (Array.isArray(rec["merges"])) {
+    for (const item of rec["merges"]) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue
+      const m = item as Record<string, unknown>
+      if (!isValidMemoryScope(m["scope"])) continue
+      if (typeof m["keepKey"] !== "string" || m["keepKey"].trim().length === 0) continue
+      if (typeof m["mergedValue"] !== "string" || m["mergedValue"].trim().length === 0) continue
+      const dropKeys = Array.isArray(m["dropKeys"])
+        ? m["dropKeys"]
+            .filter((k): k is string => typeof k === "string" && k.trim().length > 0)
+            .map((k) => k.trim())
+        : []
+      if (dropKeys.length === 0) continue
+      merges.push({
+        scope: m["scope"],
+        keepKey: m["keepKey"].trim(),
+        mergedValue: m["mergedValue"].trim(),
+        dropKeys
+      })
+    }
+  }
+
+  const drops: Array<LocalLlmConsolidationDropProposal> = []
+  if (Array.isArray(rec["drops"])) {
+    for (const item of rec["drops"]) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue
+      const d = item as Record<string, unknown>
+      if (!isValidMemoryScope(d["scope"])) continue
+      if (typeof d["key"] !== "string" || d["key"].trim().length === 0) continue
+      const reason = typeof d["reason"] === "string" ? d["reason"].trim() : "redundant"
+      drops.push({
+        scope: d["scope"],
+        key: d["key"].trim(),
+        reason
+      })
+    }
+  }
+
+  return { merges, drops }
+}
+
+export interface PlanLocalLlmConsolidationOutcome {
+  readonly plan?: LocalLlmConsolidationPlan | undefined
+  readonly strategy: ConsolidationLlmStrategy
+  readonly error?: string | undefined
+}
+
+export async function planLocalLlmMemoryConsolidation(
+  facts: ReadonlyArray<Pick<VerifiedMemoryFact, "scope" | "key" | "value">>,
+  options: LocalLlmConsolidationOptions
+): Promise<PlanLocalLlmConsolidationOutcome> {
+  if (!options.callLocalLlm && !options.endpoint) {
+    return { strategy: "deterministic" }
+  }
+  if (options.endpoint) {
+    if (!isStrictLoopbackUrl(options.endpoint.baseUrl)) {
+      assertLocalPsionicEndpointUrl(options.endpoint.baseUrl, {
+        context: "Local-LLM memory consolidation"
+      })
+    }
+  }
+
+  const retryOptions: ProviderRetryOptions =
+    options.retryOptions ?? BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS
+  const timeoutMs = Math.max(
+    250,
+    Math.floor(options.timeoutMs ?? DEFAULT_LOCAL_LLM_MEMORY_TIMEOUT_MS)
+  )
+  const messages = buildLocalLlmConsolidationMessages(facts, options.maxFactsForLlm ?? 40)
+
+  const controller = new AbortController()
+  const onParentAbort = (): void => controller.abort(options.signal?.reason)
+  if (options.signal) {
+    if (options.signal.aborted) {
+      controller.abort(options.signal.reason)
+    } else {
+      options.signal.addEventListener("abort", onParentAbort, { once: true })
+    }
+  }
+  const timer = setTimeout(
+    () => controller.abort(new Error("Local-LLM consolidation timeout")),
+    timeoutMs
+  )
+  timer.unref?.()
+
+  try {
+    let rawResponse: string
+    if (options.callLocalLlm) {
+      rawResponse = await options.callLocalLlm({
+        messages,
+        retryOptions,
+        signal: controller.signal
+      })
+    } else {
+      const endpoint = options.endpoint!
+      assertLocalPsionicEndpointUrl(endpoint.baseUrl, {
+        context: "Local-LLM memory consolidation"
+      })
+      const completion = await Effect.runPromise(
+        requestNonStreamingChatTurn(endpoint, messages, {
+          toolChoice: "none",
+          signal: controller.signal,
+          fetchImpl: options.fetchImpl
+        })
+      )
+      rawResponse = completion.text
+    }
+
+    const plan = parseLocalLlmConsolidationPlan(rawResponse)
+    if (!plan) {
+      return {
+        strategy: "deterministic-fallback",
+        error: "Unparseable local-LLM consolidation plan"
+      }
+    }
+    return { plan, strategy: "llm" }
+  } catch (err) {
+    return {
+      strategy: "deterministic-fallback",
+      error: err instanceof Error ? err.message : String(err)
+    }
+  } finally {
+    clearTimeout(timer)
+    if (options.signal) {
+      options.signal.removeEventListener("abort", onParentAbort)
+    }
+  }
+}
+
+export interface PeriodicConsolidationSchedulerOptions {
+  readonly consolidator: MemoryConsolidator
+  readonly intervalMs?: number | undefined
+  readonly runOptions?: ConsolidationRunOptions | undefined
+  readonly onRun?: ((result: ConsolidationRunResult) => void) | undefined
+}
+
+export interface PeriodicConsolidationScheduler {
+  readonly triggerNow: (override?: ConsolidationRunOptions) => Promise<ConsolidationRunResult | undefined>
+  readonly isDisposed: () => boolean
+  readonly dispose: () => void
+}
+
+/**
+ * Lightweight periodic consolidation/deduplication scheduler that only invokes
+ * `consolidator.run()` when `isEligibleForConsolidation()` holds (or when forced),
+ * avoiding overlapping runs and unref-ing its timer cleanly.
+ */
+export function createPeriodicConsolidationScheduler(
+  options: PeriodicConsolidationSchedulerOptions
+): PeriodicConsolidationScheduler {
+  const intervalMs = Math.max(1_000, Math.floor(options.intervalMs ?? 15 * 60 * 1_000))
+  let disposed = false
+  let inFlight = false
+
+  const triggerNow = async (
+    override?: ConsolidationRunOptions
+  ): Promise<ConsolidationRunResult | undefined> => {
+    if (disposed || inFlight) return undefined
+    const merged: ConsolidationRunOptions = { ...options.runOptions, ...override }
+    if (!merged.force && !options.consolidator.isEligibleForConsolidation(merged.nowMs)) {
+      return undefined
+    }
+    inFlight = true
+    try {
+      const result = await options.consolidator.run(merged)
+      try {
+        options.onRun?.(result)
+      } catch {
+        // Ignore observer error
+      }
+      return result
+    } finally {
+      inFlight = false
+    }
+  }
+
+  const timer = setInterval(() => {
+    void triggerNow()
+  }, intervalMs)
+  timer.unref?.()
+
+  return {
+    triggerNow,
+    isDisposed: () => disposed,
+    dispose: () => {
+      if (disposed) return
+      disposed = true
+      clearInterval(timer)
+    }
+  }
 }

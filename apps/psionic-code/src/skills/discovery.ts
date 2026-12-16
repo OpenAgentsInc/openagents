@@ -34,6 +34,15 @@ import {
   getBundledWorkflowSkillContent,
   getBundledWorkflowSkills
 } from "../workflows/authoringSkill.ts"
+import {
+  BUNDLED_SKILL_NAMES,
+  getCuratedBundledSkillContent,
+  getCuratedBundledSkills,
+  type BundledSkillName
+} from "./bundled/index.ts"
+
+export { BUNDLED_SKILL_NAMES, getCuratedBundledSkillContent, getCuratedBundledSkills }
+export type { BundledSkillName }
 
 export const DEFAULT_SKILL_LIST_BUDGET_CHARS = 6_000
 const MAX_SKILL_BODY_CHARS = 12_000
@@ -59,12 +68,15 @@ const COMMAND_SUBDIRS = [
 
 export type SkillContextMode = "inline" | "fork"
 
+export type SkillSource = "workspace" | "global" | "plugin" | "bundled"
+
 export interface DiscoveredSkillEntry {
   readonly name: string
   readonly description: string
   readonly skillPath: string
   readonly realPath?: string | undefined
   readonly scope: "workspace" | "global" | "plugin"
+  readonly source?: SkillSource | undefined
   readonly sourceDir: string
   readonly pluginName?: string | undefined
   readonly whenToUse?: string | undefined
@@ -758,6 +770,7 @@ export function parseSkillFile(
       skillPath: skillMdPath,
       realPath,
       scope: meta.scope,
+      source: meta.scope,
       sourceDir: meta.sourceDir,
       ...(meta.pluginName !== undefined ? { pluginName: meta.pluginName } : {}),
       ...(whenToUse !== undefined ? { whenToUse } : {}),
@@ -780,6 +793,13 @@ export function parseSkillFile(
 export interface DiscoverSkillsOptions {
   readonly homeDir?: string | undefined
   readonly pluginSkills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
+  /**
+   * Include curated bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`)
+   * registered with `source: "bundled"` at lowest precedence (overridable by
+   * workspace, global, or plugin skills). Defaults to `true` in `discoverSkills()`
+   * and `false` in legacy `discoverAllSkills()` unless explicitly enabled.
+   */
+  readonly includeBundled?: boolean | undefined
 }
 
 export function discoverAllSkills(
@@ -791,15 +811,21 @@ export function discoverAllSkills(
   const seenRealPaths = new Set<string>()
   const scannedBaseDirs = new Set<string>()
 
-  const tryPush = (entry: DiscoveredSkillEntry | undefined): void => {
+  const tryPush = (entry: DiscoveredSkillEntry | undefined, fallbackSource?: SkillSource): void => {
     if (!entry) return
     const key = entry.name.trim().toLowerCase()
     if (key.length === 0 || seenNames.has(key)) return
-    const real = entry.realPath ?? safeRealpathSync(entry.skillPath)
+    const isVirtualPath =
+      entry.skillPath.startsWith("<bundled>:") || entry.skillPath.startsWith("bundled://")
+    const real = entry.realPath ?? (isVirtualPath ? entry.skillPath : safeRealpathSync(entry.skillPath))
     if (seenRealPaths.has(real)) return
     seenNames.add(key)
     seenRealPaths.add(real)
-    results.push({ ...entry, realPath: real })
+    const resolvedSource: SkillSource =
+      entry.source ??
+      fallbackSource ??
+      (entry.sourceDir === "<bundled>" || isVirtualPath ? "bundled" : entry.scope)
+    results.push({ ...entry, realPath: real, source: resolvedSource })
   }
 
   const scanSkillSubdir = (
@@ -857,14 +883,35 @@ export function discoverAllSkills(
   }
 
   for (const pluginSkill of options.pluginSkills ?? []) {
-    tryPush(pluginSkill)
+    tryPush(pluginSkill, "plugin")
   }
 
   for (const bundled of getBundledWorkflowSkills()) {
-    tryPush(bundled)
+    tryPush(bundled, "bundled")
+  }
+
+  if (options.includeBundled === true) {
+    for (const curated of getCuratedBundledSkills()) {
+      tryPush(curated, "bundled")
+    }
   }
 
   return results
+}
+
+/**
+ * Primary v0.2 skill discovery entrypoint: discovers workspace, global, plugin,
+ * workflow, and curated bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`)
+ * with `source: "bundled"` (overridable by workspace/global/plugin skills of the same name).
+ */
+export function discoverSkills(
+  cwd: string,
+  options: DiscoverSkillsOptions = {}
+): ReadonlyArray<DiscoveredSkillEntry> {
+  return discoverAllSkills(cwd, {
+    includeBundled: true,
+    ...options
+  })
 }
 
 export function discoverCustomSlashCommands(
@@ -973,7 +1020,9 @@ export function expandCustomCommandPrompt(
 
 export function readSkillBody(skill: DiscoveredSkillEntry): string | undefined {
   try {
-    const bundled = getBundledWorkflowSkillContent(skill.skillPath)
+    const bundled =
+      getBundledWorkflowSkillContent(skill.skillPath) ??
+      getCuratedBundledSkillContent(skill.skillPath)
     const raw =
       bundled !== undefined
         ? bundled.trim()
@@ -1337,4 +1386,286 @@ export function formatSkillsAndCommandsList(
   lines.push("")
   lines.push("Invoke any skill or command directly with `/<name> [args]`.")
   return lines.join("\n")
+}
+
+// ---------------------------------------------------------------------------
+// Debounced `fs.watch` SKILL.md Hot-Reload Watcher
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_SKILL_HOT_RELOAD_DEBOUNCE_MS = 150
+
+export interface SkillHotReloadEvent {
+  readonly skills: ReadonlyArray<DiscoveredSkillEntry>
+  readonly changedPath?: string | undefined
+  readonly eventType?: string | undefined
+  readonly revision: number
+}
+
+export interface CreateSkillHotReloadWatcherOptions {
+  readonly cwd: string
+  readonly homeDir?: string | undefined
+  readonly pluginSkills?:
+    | ReadonlyArray<DiscoveredSkillEntry>
+    | (() => ReadonlyArray<DiscoveredSkillEntry>)
+    | undefined
+  readonly includeBundled?: boolean | undefined
+  readonly extraWatchDirs?: ReadonlyArray<string> | undefined
+  readonly debounceMs?: number | undefined
+  readonly onReload: (event: SkillHotReloadEvent) => void
+  readonly onError?: ((error: unknown, dir: string) => void) | undefined
+}
+
+export interface SkillHotReloadWatcher {
+  readonly getSkills: () => ReadonlyArray<DiscoveredSkillEntry>
+  readonly refreshNow: (changedPath?: string, eventType?: string) => ReadonlyArray<DiscoveredSkillEntry>
+  readonly getWatchedDirs: () => ReadonlyArray<string>
+  readonly isDisposed: () => boolean
+  readonly dispose: () => void
+}
+
+function collectCandidateSkillWatchRoots(
+  cwd: string,
+  homeDir: string | undefined,
+  extraWatchDirs: ReadonlyArray<string> | undefined
+): ReadonlyArray<string> {
+  const roots = new Set<string>()
+  const addIfExistingDir = (dir: string): void => {
+    try {
+      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+        roots.add(safeRealpathSync(dir))
+      }
+    } catch {
+      // Skip inaccessible directories
+    }
+  }
+
+  if (cwd.trim().length > 0) {
+    for (const ancestor of collectAncestorDirsToGitRoot(cwd)) {
+      for (const relSub of SKILL_SUBDIRS) {
+        addIfExistingDir(path.join(ancestor, relSub))
+      }
+    }
+  }
+
+  const home = homeDir ?? os.homedir()
+  if (home && home.trim().length > 0) {
+    const resolvedHome = path.resolve(home)
+    for (const relSub of [...SKILL_SUBDIRS, ...GLOBAL_EXTRA_SKILL_SUBDIRS]) {
+      addIfExistingDir(path.join(resolvedHome, relSub))
+    }
+  }
+
+  for (const extra of extraWatchDirs ?? []) {
+    if (extra.trim().length > 0) {
+      addIfExistingDir(path.resolve(extra))
+    }
+  }
+
+  return [...roots]
+}
+
+function collectSkillWatchDirs(roots: ReadonlyArray<string>): ReadonlyArray<string> {
+  const dirs = new Set<string>()
+  for (const root of roots) {
+    dirs.add(root)
+    try {
+      const entries = fs.readdirSync(root, { withFileTypes: true })
+      for (const entry of entries) {
+        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
+        const child = path.join(root, entry.name)
+        try {
+          if (fs.statSync(child).isDirectory()) {
+            dirs.add(safeRealpathSync(child))
+          }
+        } catch {
+          // Ignore broken symlinks or vanishing directories
+        }
+      }
+    } catch {
+      // Ignore vanishing root
+    }
+  }
+  return [...dirs]
+}
+
+function computeSkillSnapshotFingerprint(skills: ReadonlyArray<DiscoveredSkillEntry>): string {
+  const parts: Array<string> = []
+  for (const skill of skills) {
+    let mtimeKey = "virtual"
+    if (!skill.skillPath.startsWith("<bundled>:") && !skill.skillPath.startsWith("bundled://")) {
+      try {
+        const stat = fs.statSync(skill.skillPath)
+        mtimeKey = `${Math.trunc(stat.mtimeMs)}:${stat.size}`
+      } catch {
+        mtimeKey = "missing"
+      }
+    }
+    parts.push(
+      `${skill.name}|${skill.source ?? skill.scope}|${skill.description}|${skill.skillPath}|${mtimeKey}`
+    )
+  }
+  return parts.join("\n")
+}
+
+function isRelevantSkillWatchFilename(filename: string | undefined): boolean {
+  if (!filename || filename.trim().length === 0) return true
+  const base = path.basename(filename)
+  if (base === "SKILL.md") return true
+  // Creating/renaming a skill directory inside a watched skills root has no file extension
+  if (!base.includes(".")) return true
+  return false
+}
+
+/**
+ * Create a debounced `fs.watch` hot-reload watcher over discovered skill roots
+ * and their immediate skill subdirectories. Automatically re-attaches watchers
+ * when new skill folders appear and cleans up all handles on `dispose()`.
+ */
+export function createSkillHotReloadWatcher(
+  options: CreateSkillHotReloadWatcherOptions
+): SkillHotReloadWatcher {
+  const debounceMs = Math.max(10, Math.floor(options.debounceMs ?? DEFAULT_SKILL_HOT_RELOAD_DEBOUNCE_MS))
+  const includeBundled = options.includeBundled !== false
+  const resolvePluginSkills = (): ReadonlyArray<DiscoveredSkillEntry> | undefined =>
+    typeof options.pluginSkills === "function" ? options.pluginSkills() : options.pluginSkills
+
+  const runDiscovery = (): ReadonlyArray<DiscoveredSkillEntry> =>
+    discoverAllSkills(options.cwd, {
+      homeDir: options.homeDir,
+      pluginSkills: resolvePluginSkills(),
+      includeBundled
+    })
+
+  let disposed = false
+  let revision = 0
+  let currentSkills: ReadonlyArray<DiscoveredSkillEntry> = runDiscovery()
+  let currentFingerprint = computeSkillSnapshotFingerprint(currentSkills)
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined
+  let pendingChangedPath: string | undefined
+  let pendingEventType: string | undefined
+  const watchers = new Map<string, fs.FSWatcher>()
+
+  const closeWatcherForDir = (dir: string): void => {
+    const existing = watchers.get(dir)
+    if (!existing) return
+    watchers.delete(dir)
+    try {
+      existing.close()
+    } catch {
+      // Ignore already-closed watcher
+    }
+  }
+
+  const syncWatchers = (): void => {
+    if (disposed) return
+    const roots = collectCandidateSkillWatchRoots(
+      options.cwd,
+      options.homeDir,
+      options.extraWatchDirs
+    )
+    const desiredDirs = new Set(collectSkillWatchDirs(roots))
+
+    for (const activeDir of [...watchers.keys()]) {
+      if (!desiredDirs.has(activeDir)) {
+        closeWatcherForDir(activeDir)
+      }
+    }
+
+    for (const dir of desiredDirs) {
+      if (watchers.has(dir)) continue
+      try {
+        const watcher = fs.watch(dir, { persistent: false }, (eventType, filename) => {
+          if (disposed) return
+          const rawName = typeof filename === "string" ? filename : undefined
+          if (!isRelevantSkillWatchFilename(rawName)) return
+          pendingChangedPath = rawName ? path.join(dir, rawName) : dir
+          pendingEventType = eventType
+          scheduleReload()
+        })
+        watcher.on("error", (err) => {
+          closeWatcherForDir(dir)
+          try {
+            options.onError?.(err, dir)
+          } catch {
+            // Never crash on observer error
+          }
+        })
+        watchers.set(dir, watcher)
+      } catch (err) {
+        try {
+          options.onError?.(err, dir)
+        } catch {
+          // Never crash on observer error
+        }
+      }
+    }
+  }
+
+  const emitReloadIfChanged = (
+    changedPath?: string,
+    eventType?: string,
+    forceEmit = false
+  ): ReadonlyArray<DiscoveredSkillEntry> => {
+    if (disposed) return currentSkills
+    syncWatchers()
+    const nextSkills = runDiscovery()
+    const nextFingerprint = computeSkillSnapshotFingerprint(nextSkills)
+    const changed = nextFingerprint !== currentFingerprint
+    currentSkills = nextSkills
+    currentFingerprint = nextFingerprint
+    if (changed || forceEmit) {
+      revision += 1
+      try {
+        options.onReload({
+          skills: currentSkills,
+          ...(changedPath !== undefined ? { changedPath } : {}),
+          ...(eventType !== undefined ? { eventType } : {}),
+          revision
+        })
+      } catch {
+        // Never allow observer errors to break watcher lifecycle
+      }
+    }
+    return currentSkills
+  }
+
+  const scheduleReload = (): void => {
+    if (disposed) return
+    if (debounceTimer !== undefined) {
+      clearTimeout(debounceTimer)
+    }
+    debounceTimer = setTimeout(() => {
+      debounceTimer = undefined
+      if (disposed) return
+      const changedPath = pendingChangedPath
+      const eventType = pendingEventType
+      pendingChangedPath = undefined
+      pendingEventType = undefined
+      emitReloadIfChanged(changedPath, eventType, false)
+    }, debounceMs)
+    debounceTimer.unref?.()
+  }
+
+  syncWatchers()
+
+  return {
+    getSkills: () => currentSkills,
+    refreshNow: (changedPath?: string, eventType?: string) =>
+      emitReloadIfChanged(changedPath, eventType, true),
+    getWatchedDirs: () => [...watchers.keys()].sort(),
+    isDisposed: () => disposed,
+    dispose: () => {
+      if (disposed) return
+      disposed = true
+      if (debounceTimer !== undefined) {
+        clearTimeout(debounceTimer)
+        debounceTimer = undefined
+      }
+      pendingChangedPath = undefined
+      pendingEventType = undefined
+      for (const dir of [...watchers.keys()]) {
+        closeWatcherForDir(dir)
+      }
+    }
+  }
 }
