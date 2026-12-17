@@ -372,7 +372,6 @@ export function filterToolsByPolicy(
 }
 
 export function isCustomAgentProfileReadOnly(profile: CustomAgentProfile): boolean {
-  if (profile.permissionMode === "plan") return true
   if (profile.allowedTools && profile.allowedTools.length > 0) {
     const writeLike = new Set(["write", "edit", "patch", "bash"])
     return !profile.allowedTools.some((t) => {

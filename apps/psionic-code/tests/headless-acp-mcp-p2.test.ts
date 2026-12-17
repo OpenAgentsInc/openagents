@@ -95,7 +95,7 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
         "3",
         ...(isCloudFeatureEnabled() ? ["--max-budget-usd", "$0.25"] : []),
         "--perm",
-        "plan",
+        "dontAsk",
         "--cwd",
         "/tmp/repo"
       ])
@@ -106,7 +106,7 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
       jsonSchema: '{"type":"object"}',
       maxTurns: 3,
       ...(isCloudFeatureEnabled() ? { maxBudgetUsd: 0.25 } : {}),
-      permissionMode: "plan",
+      permissionMode: "dontAsk",
       cwd: "/tmp/repo"
     })
 
@@ -128,11 +128,11 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
     })
 
     expect(
-      parseCliArgs(["mcp", "serve", "--cwd", "/tmp/mcp", "--permission-mode=plan", "--trust-workspace"])
+      parseCliArgs(["mcp", "serve", "--cwd", "/tmp/mcp", "--permission-mode=dontAsk", "--trust-workspace"])
     ).toMatchObject({
       mode: "mcp-serve",
       cwd: "/tmp/mcp",
-      permissionMode: "plan",
+      permissionMode: "dontAsk",
       trustWorkspace: true
     })
 
@@ -884,8 +884,8 @@ describe("Issue #14765 — Pillar 3: Inverted MCP stdio server (`psionic-code mc
     expect((editAfterRead?.result as { isError: boolean }).isError).toBe(false)
     expect(fs.readFileSync(targetFile, "utf8")).toBe("export const value = 2\n")
 
-    // 3. Permission mode enforcement: switching to `plan` blocks `edit` while allowing `read`
-    server.setPermissionMode("plan")
+    // 3. Permission mode enforcement: switching to `dontAsk` blocks `edit` while allowing `read`
+    server.setPermissionMode("dontAsk")
     const deniedEdit = await server.handleJsonRpc({
       jsonrpc: "2.0",
       id: 13,

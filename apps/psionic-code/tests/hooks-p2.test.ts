@@ -84,7 +84,7 @@ describe("Issue #14760 — Pillar 1: Lifecycle Event Catalog, Effect Schemas & M
       { ...base, event: "PostToolUseFailure", toolName: "bash", toolCallId: "c2", rawArgs: '{"command":"false"}', error: "exit 1", preview: "exit 1", durationMs: 4 },
       { ...base, event: "PostToolBatch", round: 1, results: [{ toolName: "read", toolCallId: "c3", ok: true, preview: "10 lines", mutated: false, durationMs: 2 }], totalCount: 1, failureCount: 0 },
       { ...base, event: "PermissionRequest", toolName: "write", rawArgs: '{"path":"a.txt"}', permissionMode: "ask", reason: "manual mode" },
-      { ...base, event: "PermissionDenied", toolName: "write", rawArgs: '{"path":"a.txt"}', permissionMode: "plan", reason: "plan mode" },
+      { ...base, event: "PermissionDenied", toolName: "write", rawArgs: '{"path":"a.txt"}', permissionMode: "dontAsk", reason: "dontAsk mode" },
       { ...base, event: "PreCompact", kind: "manual", beforeMessages: 20, beforeTokens: 9000, focus: "keep errors" },
       { ...base, event: "PostCompact", kind: "manual", beforeMessages: 20, afterMessages: 4, beforeTokens: 9000, afterTokens: 1200, summary: "compacted" },
       { ...base, event: "SubagentStart", subagentId: "subagent-1", subagentType: "explore", description: "scan repo", model: "test-model", permissionMode: "plan" },
@@ -548,7 +548,7 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
     expect(merged.updatedToolOutput).toBe("rewritten")
   })
 
-  it("proves PreToolUse `allow` NEVER overrides explicit deny rule, explicit ask rule, plan mode, or Nemotron safety block", () => {
+  it("proves PreToolUse `allow` NEVER overrides explicit deny rule, explicit ask rule, dontAsk mode, or Nemotron safety block", () => {
     const hookAllow = composeHookDecisions([
       {
         hookName: "permissive-hook",
@@ -593,20 +593,20 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
     })
     expect(resAsk.behavior).toBe("ask")
 
-    // 3. Plan mode block
-    const resPlan = arbitratePreToolDecision({
+    // 3. dontAsk mode block
+    const resDontAsk = arbitratePreToolDecision({
       permissionDecision: evaluatePermission({
         toolName: "write",
         isReadOnly: false,
         isFileEdit: true,
-        mode: "plan",
+        mode: "dontAsk",
         rules: []
       }),
       safetyAction: "allow",
       worktreeSafe: true,
       hookDecision: hookAllow
     })
-    expect(resPlan.behavior).toBe("deny")
+    expect(resDontAsk.behavior).toBe("deny")
 
     // 4. Nemotron safety block
     const resSafety = arbitratePreToolDecision({
@@ -625,7 +625,7 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
     }
   })
 
-  it("enforces non-bypassable deny & plan mode in live ChatSession even when PreToolUse hook returns allow", async () => {
+  it("enforces non-bypassable deny & dontAsk mode in live ChatSession even when PreToolUse hook returns allow", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-hook-nobypass-"))
     try {
       const alwaysAllowHook: HookDefinition = {
@@ -652,7 +652,7 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
         tmpDir,
         undefined,
         {
-          permissionMode: "plan",
+          permissionMode: "dontAsk",
           permissionRules: [{ toolName: "bash", behavior: "deny", source: "policy", pattern: "echo *" }],
           hooks: [alwaysAllowHook, permDeniedHook],
           loadSettingsPermissions: false,
@@ -700,7 +700,7 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
       await Effect.runPromise(Stream.runDrain(session.streamTurn("Try blocked calls", { fetchImpl })))
       expect(fs.existsSync(path.join(tmpDir, "should-not-exist.txt"))).toBe(false)
       const toolMsgs = session.getHistory().filter((m) => m.role === "tool")
-      expect(toolMsgs[0]?.content).toContain("plan mode")
+      expect(toolMsgs[0]?.content).toContain("dontAsk mode")
       expect(toolMsgs[1]?.content).toContain("deny rule")
 
       // PermissionDenied hook observed both blocked calls
@@ -1014,7 +1014,7 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
       expect(session.getHookSnapshot()).toHaveLength(2)
 
       // Also change permissionMode -> fires ConfigChange
-      session.setPermissionMode("plan")
+      session.setPermissionMode("dontAsk")
       await session.flushPendingHooks()
 
       // Turn 2 AFTER reload: newly loaded hook executes!
@@ -1023,7 +1023,7 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
 
       const configLines = fs.readFileSync(configLogFile, "utf8").trim().split("\n")
       expect(configLines).toContain("hooks:1->2")
-      expect(configLines).toContain("permissionMode:bypassPermissions->plan")
+      expect(configLines).toContain("permissionMode:bypassPermissions->dontAsk")
 
       // Verify `trustWorkspaceHooks: false` refuses to load workspace hooks
       const untrustedRunner = new HookRunner({

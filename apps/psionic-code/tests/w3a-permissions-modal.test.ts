@@ -194,9 +194,9 @@ describe("Wave 3A — 5-tab /permissions modal (Allow | Ask | Deny | Workspace |
     // Switch to Mode tab (`5`) and select `acceptEdits`
     descriptor.handleKey(k("5"))
     expect(controller.getState().activeTab).toBe("mode")
-    // Move to index 4 (`acceptEdits`)
+    // Move to index 3 (`acceptEdits`)
     descriptor.handleKey(k("home"))
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       descriptor.handleKey(k("down"))
     }
     descriptor.handleKey(k("return"))

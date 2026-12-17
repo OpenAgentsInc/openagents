@@ -50,7 +50,6 @@ import {
   type ContextBreakdownReport
 } from "./contextBreakdown.ts"
 import { resolveModelContextWindowTokens } from "./compaction.ts"
-import type { PlanSessionState, PlanStore } from "./planStore.ts"
 import type { FileStateCache } from "../tools/workspaceTools.ts"
 import type { CronScheduler } from "../runtime/scheduler.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
@@ -479,11 +478,6 @@ export interface CommandSessionAdapter {
   readonly startRemoteControl?: (() => string) | undefined
   readonly stopRemoteControl?: (() => string) | undefined
   readonly getHomeDir?: (() => string | undefined) | undefined
-  readonly getPlanStore?: (() => PlanStore) | undefined
-  readonly enterPlanMode?:
-    | ((options?: { readonly title?: string | undefined }) => PlanSessionState)
-    | undefined
-  readonly exitPlanMode?: (() => PlanSessionState) | undefined
   readonly getContextBreakdown?: (() => ContextBreakdownReport) | undefined
   readonly getLastDoctorReport?: (() => DoctorReport | undefined) | undefined
   readonly runDoctorDiagnostics?:
@@ -632,7 +626,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       if (lower.length === 0) {
         return {
           kind: "output",
-          text: `Current mode: local (Psionic) · permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}\nUsage: /mode auto | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+          text: `Current mode: local (Psionic) · permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}\nUsage: /mode auto | ask | manual | acceptEdits | dontAsk | bypassPermissions`
         }
       }
       if (lower === "local") {
@@ -659,13 +653,13 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
       return {
         kind: "output",
-        text: `Invalid mode '${target}'. Use: /mode auto | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+        text: `Invalid mode '${target}'. Use: /mode auto | ask | manual | acceptEdits | dontAsk | bypassPermissions`
       }
     }
     if (lower.length === 0) {
       return {
         kind: "output",
-        text: `Current mode: ${ctx.getMode()} (permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())})\nUsage: /mode auto | cloud | local | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+        text: `Current mode: ${ctx.getMode()} (permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())})\nUsage: /mode auto | cloud | local | ask | manual | acceptEdits | dontAsk | bypassPermissions`
       }
     }
     if (lower === "auto" || lower === "cloud" || lower === "local") {
@@ -683,7 +677,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     return {
       kind: "output",
-      text: `Invalid mode '${target}'. Use: /mode auto | cloud | local | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+      text: `Invalid mode '${target}'. Use: /mode auto | cloud | local | ask | manual | acceptEdits | dontAsk | bypassPermissions`
     }
   },
 
@@ -1759,7 +1753,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         text: [
           `Permission mode: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
           formatPermissionRulesSummary(ctx.getPermissionRules()),
-          "Usage: /permissions auto | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions   (alias: /perm, or Shift+Tab)"
+          "Usage: /permissions auto | ask | manual | acceptEdits | dontAsk | bypassPermissions   (alias: /perm, or Shift+Tab)"
         ].join("\n"),
         openModal: "permissions"
       }
@@ -1776,7 +1770,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     return {
       kind: "output",
-      text: `Invalid permission mode '${target}'. Use: /permissions auto | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+      text: `Invalid permission mode '${target}'. Use: /permissions auto | ask | manual | acceptEdits | dontAsk | bypassPermissions`
     }
   },
 
@@ -1919,74 +1913,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
   },
 
   ...(isWorkspaceTrustFeatureEnabled() ? { trust: TRUST_COMMAND_HANDLER } : {}),
-
-  plan: (args, _raw, ctx) => {
-    const trimmed = args.trim()
-    const lower = trimmed.toLowerCase()
-    const store = ctx.getPlanStore?.()
-    if (lower === "off" || lower === "exit" || lower === "cancel") {
-      const next = ctx.exitPlanMode?.() ?? store?.exitPlanMode()
-      const restoreMode = next?.previousPermissionMode
-      if (restoreMode && restoreMode !== "plan") {
-        ctx.setPermissionMode(restoreMode)
-      }
-      return {
-        kind: "output",
-        text: next
-          ? `Exited Plan Mode (${next.planPath}). Permission mode: ${formatPermissionModeLabel(ctx.getPermissionMode())}.`
-          : "Plan Mode is not active."
-      }
-    }
-    if (trimmed.length === 0 || lower === "status") {
-      if (!store) {
-        return {
-          kind: "output",
-          text: `Plan Mode: ${ctx.getPermissionMode() === "plan" ? "active" : "inactive"}\nUsage: /plan [open|status|off|<description>]`,
-          openModal: "plan"
-        }
-      }
-      const state = store.reloadFromDisk()
-      const lineCount = state.content.trim().length > 0 ? state.content.split(/\r?\n/).length : 0
-      const lines = [
-        `Plan Mode: ${state.active ? `active (${state.status})` : `inactive (${state.status})`}`,
-        `Plan file: ${state.planPath}`,
-        ...(state.title ? [`Title:     ${state.title}`] : []),
-        `Lines:     ${lineCount}`,
-        "Usage:     /plan [open|status|off|<description>]"
-      ]
-      return {
-        kind: "output",
-        text: lines.join("\n"),
-        openModal: "plan",
-        modalPayload: state
-      }
-    }
-    if (lower === "open" || lower === "view") {
-      const state =
-        ctx.enterPlanMode?.() ??
-        store?.enterPlanMode({ previousPermissionMode: ctx.getPermissionMode() })
-      ctx.setPermissionMode("plan")
-      return {
-        kind: "output",
-        text: state
-          ? `Plan Mode active (${state.status}). Plan file: ${state.planPath}`
-          : "Entered Plan Mode (read-only).",
-        openModal: "plan",
-        modalPayload: state
-      }
-    }
-    const entered =
-      ctx.enterPlanMode?.({ title: trimmed }) ??
-      store?.enterPlanMode({ title: trimmed, previousPermissionMode: ctx.getPermissionMode() })
-    ctx.setPermissionMode("plan")
-    const planFileHint = entered
-      ? `Write your structured Markdown plan to '${entered.planPath}'`
-      : "Draft a structured Markdown implementation plan"
-    return {
-      kind: "prompt",
-      prompt: `Plan Mode is active (read-only workspace exploration). ${planFileHint} for the following task, then call exit_plan_mode for user approval before editing workspace code:\n\n${trimmed}`
-    }
-  },
 
   context: (_args, _raw, ctx) => {
     const endpoint = ctx.getEndpoint()
@@ -2441,7 +2367,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       `Psionic Code v${PSIONIC_CODE_VERSION} — What's New`,
       "────────────────────────────────────────",
       "Highlights:",
-      "  • v0.2 RC Closure Pack (RC-01..RC-12) — hardened shell AST & plan-mode security, deferred built-in tool discovery with 0 MCP servers, settingsCascade + 7 lifecycle hooks + speculative/mid-turn compaction, headless --json-schema, 8-preset --theme, live /config /permissions /agents /hooks /tasks /tui classic, /undo ghost-turn rewind, Ctrl+Z suspend, and Ctrl+X Ctrl+F global search.",
+      "  • v0.2 RC Closure Pack (RC-01..RC-12) — hardened shell AST security, deferred built-in tool discovery with 0 MCP servers, settingsCascade + 7 lifecycle hooks + speculative/mid-turn compaction, headless --json-schema, 8-preset --theme, live /config /permissions /agents /hooks /tasks /tui classic, /undo ghost-turn rewind, Ctrl+Z suspend, and Ctrl+X Ctrl+F global search.",
       "  • PQ4A + DFlash2 Only (Required) — 100% Local Psionic PQ4A inference on 127.0.0.1:8093 with DFlash2 speculative decoding; Inkling, Decision-8B, and all other non-PQ4A models removed from v0.2.",
       "  • Full Coding-Agent Tool Surface & Session Continuity — restored agent (subagents), webfetch, websearch, and todowrite/todoread on the KV-cache-stable 12-tool PQ4A wire surface, persisted headless -p transcripts for export latest / --continue / --fork-session / --session-id, and removed the 3s non-TTY stdin wait on -p prompts.",
       "  • Reliable TUI & CLI Runtime — fixed TUI exit hangs on /exit & Ctrl+C x2, added Ctrl+D empty-composer exit, fixed live footer ctx % meter (system prompt + tools + observed tokens + effective window), and fixed ACP stdio EOF request draining.",

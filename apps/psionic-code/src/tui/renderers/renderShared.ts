@@ -94,7 +94,6 @@ export interface ReadToolRenderInfo {
   readonly totalLines?: number | undefined
   readonly linesRead?: number | undefined
   readonly unchanged?: boolean | undefined
-  readonly isPlan?: boolean | undefined
   readonly mediaKind?: "text" | "image" | "pdf" | undefined
   readonly widthPx?: number | undefined
   readonly heightPx?: number | undefined
@@ -145,15 +144,6 @@ export interface LspToolRenderInfo {
   readonly matchCount?: number | undefined
   readonly fileCount?: number | undefined
   readonly locations?: ReadonlyArray<string> | undefined
-}
-
-export interface PlanToolRenderInfo {
-  readonly action?: "enter" | "exit" | "view" | undefined
-  readonly planPath?: string | undefined
-  readonly title?: string | undefined
-  readonly approved?: boolean | undefined
-  readonly decisionLabel?: string | undefined
-  readonly planMarkdown?: string | undefined
 }
 
 export interface AskUserQuestionAnswerItem {
@@ -212,7 +202,6 @@ export interface ToolRenderInput {
   readonly webSearchInfo?: WebSearchRenderInfo | undefined
   readonly mcpInfo?: McpToolRenderInfo | undefined
   readonly lspInfo?: LspToolRenderInfo | undefined
-  readonly planInfo?: PlanToolRenderInfo | undefined
   readonly questionInfo?: AskUserQuestionRenderInfo | undefined
   readonly feedback?: string | undefined
 }
@@ -516,9 +505,6 @@ export function getFriendlyToolName(rawName: string): string {
   if (lower === "webfetch" || lower === "web_fetch") return "WebFetch"
   if (lower === "websearch" || lower === "web_search") return "WebSearch"
   if (lower === "lsp" || lower.startsWith("lsp_")) return "LSP"
-  if (lower === "enter_plan_mode") return "EnterPlanMode"
-  if (lower === "exit_plan_mode") return "ExitPlanMode"
-  if (lower === "plan") return "Plan"
   if (lower === "ask_user_question") return "AskUserQuestion"
   if (lower === "notebook_read" || lower === "notebookread") return "NotebookRead"
   if (lower === "notebook_edit" || lower === "notebookedit") return "NotebookEdit"

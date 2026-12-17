@@ -273,8 +273,6 @@ export function formatFooterLeft(options: {
   if (options.permissionMode && options.permissionMode !== "auto" && options.permissionMode !== "default") {
     if (options.permissionMode === "bypassPermissions" || options.permissionMode === "bypass-permissions") {
       parts.push(`${PSIONIC_GLYPHS.fastForward} bypass permissions`)
-    } else if (options.permissionMode === "plan") {
-      parts.push(`${PSIONIC_GLYPHS.pause} plan`)
     } else if (options.permissionMode === "acceptEdits" || options.permissionMode === "accept-edits") {
       parts.push(`${PSIONIC_GLYPHS.fastForward} accept edits`)
     } else if (options.permissionMode === "dontAsk" || options.permissionMode === "dont-ask") {
@@ -589,15 +587,6 @@ export function formatPermissionModePill(
   const normalized = permissionMode.trim()
   if (normalized.length === 0 || normalized === "default") return undefined
 
-  if (normalized === "plan") {
-    return {
-      kind: "plan",
-      text: `${PSIONIC_GLYPHS.pause} plan mode on`,
-      color: theme.syntax.type,
-      bold: false,
-      hint: "(shift+tab to cycle)"
-    }
-  }
   if (normalized === "acceptEdits" || normalized === "accept-edits") {
     return {
       kind: "acceptEdits",

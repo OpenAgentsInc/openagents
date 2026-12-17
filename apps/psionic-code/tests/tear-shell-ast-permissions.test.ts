@@ -429,7 +429,6 @@ const permissionModeGen: Gen<PermissionMode> = gen.constantFrom(
   "auto",
   "acceptEdits",
   "manual",
-  "plan",
   "dontAsk"
 )
 
@@ -546,7 +545,7 @@ describe("Tear PBT — Shell AST Subcommand Extraction & Permission Non-Bypass (
     property(
       makeSimpleLeafGen(gen.constantFrom(...DENIED_CMDS)),
       gen.array(wrapperSpecGen, { minLength: 1, maxLength: 3 }),
-      gen.constantFrom<PermissionMode>("manual", "acceptEdits", "plan", "dontAsk"),
+      gen.constantFrom<PermissionMode>("manual", "acceptEdits", "dontAsk"),
       (baseLeaf, wrappers, mode, cx) => {
         let expr: ShellExpr = {
           // Strip unsafe write redirects so any rejection comes purely from unwrapping the unapproved inner command
@@ -804,7 +803,7 @@ describe("Tear PBT — --add-dir Workspace & Symlink Path Confinement (#14799)",
       safeSubSegmentsGen,
       safeLeafFileGen,
       gen.constantFrom("read" as const, "edit" as const, "write" as const),
-      gen.constantFrom<PermissionMode>("auto", "acceptEdits", "manual", "plan", "dontAsk"),
+      gen.constantFrom<PermissionMode>("auto", "acceptEdits", "manual", "dontAsk"),
       (escapeKind, subSegments, leaf, toolName, mode, cx) => {
         let candidatePath: string
         switch (escapeKind) {
@@ -843,7 +842,7 @@ describe("Tear PBT — --add-dir Workspace & Symlink Path Confinement (#14799)",
         })
 
         expect(decision.behavior).not.toBe("allow")
-        if (mode === "plan" || mode === "dontAsk") {
+        if (mode === "dontAsk") {
           expect(decision.behavior).toBe("deny")
         } else {
           expect(decision.behavior).toBe("ask")
@@ -869,7 +868,7 @@ describe("Tear PBT — --add-dir Workspace & Symlink Path Confinement (#14799)",
       ),
       gen.constantFrom("alpha" as const, "beta" as const),
       gen.constantFrom("edit" as const, "write" as const),
-      gen.constantFrom<PermissionMode>("auto", "acceptEdits", "manual", "plan", "dontAsk"),
+      gen.constantFrom<PermissionMode>("auto", "acceptEdits", "manual", "dontAsk"),
       (protectedRel, dirChoice, toolName, mode) => {
         const root = dirChoice === "alpha" ? addDirAlpha : addDirBeta
         const targetPath = path.join(root, protectedRel)
@@ -893,7 +892,7 @@ describe("Tear PBT — --add-dir Workspace & Symlink Path Confinement (#14799)",
         })
 
         expect(decision.behavior).not.toBe("allow")
-        if (mode === "plan" || mode === "dontAsk") {
+        if (mode === "dontAsk") {
           expect(decision.behavior).toBe("deny")
         } else {
           expect(decision.behavior).toBe("ask")

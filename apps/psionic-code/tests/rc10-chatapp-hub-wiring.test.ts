@@ -642,7 +642,7 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
     })
   })
 
-  describe("RC-B10: Unreachable Modals (/diff, /export, /plan, /keybindings, /output-style, /color) & Rewind Ghost-Turn Cleanup", () => {
+  describe("RC-B10: Unreachable Modals (/diff, /export, /keybindings, /output-style, /color) & Rewind Ghost-Turn Cleanup", () => {
     it("populates both Uncommitted and Staged git diff sources and selects Staged when args='staged'", () => {
       const repoDir = makeTempDir("psionic-rc10-git-")
       execFileSync("git", ["init"], { cwd: repoDir, stdio: "ignore" })
@@ -772,20 +772,13 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         }
       })
 
-      // `plan` opens PlanApprovalModal; `plan` with args="open" opens plan file in $EDITOR
-      expect(dispatcher.openModal("plan")).toBe(true)
-      expect(coordinator.isOpen()).toBe(true)
-      coordinator.clear()
-      expect(dispatcher.openModal("plan", { args: "open" })).toBe(true)
-      expect(openedInEditor.length).toBe(1)
-
       // `keybindings` opens HelpModal; `keybindings` with args="edit" writes template & opens $EDITOR
       expect(dispatcher.openModal("keybindings")).toBe(true)
       expect(coordinator.isOpen()).toBe(true)
       coordinator.clear()
       expect(dispatcher.openModal("keybindings", { args: "edit" })).toBe(true)
-      expect(openedInEditor.length).toBe(2)
-      expect(fs.existsSync(openedInEditor[1]!)).toBe(true)
+      expect(openedInEditor.length).toBe(1)
+      expect(fs.existsSync(openedInEditor[0]!)).toBe(true)
 
       // Searchable picker for `/color` filters by query and updates session color + border token
       expect(dispatcher.openModal("color")).toBe(true)

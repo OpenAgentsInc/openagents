@@ -50,7 +50,6 @@ import {
 } from "./decisionGate.ts"
 import type { GoalStore } from "./goalMode.ts"
 import type { MicroCompactState } from "./microCompact.ts"
-import type { PlanStore } from "./planStore.ts"
 import {
   ChatTurnEvent,
   isSingleSlotLocalEndpoint,
@@ -109,7 +108,6 @@ export interface CompactionHostState {
   readonly getTaskRuntime?: (() => CompactionTaskRuntimeLike | undefined) | undefined
   readonly fileStateCache: FileStateCache
   readonly todoStore: TodoStore
-  readonly planStore: PlanStore
   readonly goalStore: GoalStore
   readonly invokedSkills: ReadonlyMap<string, InvokedSkillRecord>
   readonly microCompactState: MicroCompactState
@@ -227,16 +225,6 @@ export function buildPostCompactionMessages(
       })
     }
   }
-  const planState = host.planStore.getState()
-  const plan =
-    planState.active && planState.content.trim().length > 0
-      ? {
-          path: planState.planPath,
-          content: planState.content,
-          active: planState.active,
-          status: planState.status
-        }
-      : undefined
   const invokedSkillsBlock =
     host.invokedSkills.size > 0
       ? formatInvokedSkillsBlock([...host.invokedSkills.values()])
@@ -261,7 +249,6 @@ export function buildPostCompactionMessages(
     todos,
     ...(subagents.length > 0 ? { subagents } : {}),
     ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
-    ...(plan !== undefined ? { plan } : {}),
     ...(invokedSkillsBlock && invokedSkillsBlock.length > 0 ? { invokedSkillsBlock } : {}),
     ...(mcpInstructions.length > 0 ? { mcpInstructions } : {})
   })
@@ -1047,7 +1034,6 @@ export interface SessionCompactionTarget {
   getResolvedSystemPrompt(): string
   getFileStateCache(): FileStateCache
   getTodoStore(): TodoStore
-  getPlanStore(): PlanStore
   getGoalStore(): GoalStore
   getMicroCompactState(): MicroCompactState
   getSpeculativeCompactionController(): PsionicSpeculativeCompactionController
@@ -1063,7 +1049,6 @@ type PublicCompactionHostKeys =
   | "getSystemPrompt"
   | "fileStateCache"
   | "todoStore"
-  | "planStore"
   | "goalStore"
   | "microCompactState"
   | "speculativeCompaction"
@@ -1083,7 +1068,6 @@ export function buildSessionCompactionHost(
     getSystemPrompt: () => session.getResolvedSystemPrompt(),
     fileStateCache: session.getFileStateCache(),
     todoStore: session.getTodoStore(),
-    planStore: session.getPlanStore(),
     goalStore: session.getGoalStore(),
     microCompactState: session.getMicroCompactState(),
     speculativeCompaction: session.getSpeculativeCompactionController(),

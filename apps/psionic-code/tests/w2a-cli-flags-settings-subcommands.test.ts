@@ -60,9 +60,9 @@ describe("W2A — Verified CLI Wiring Bug Fixes", () => {
     const workspace = makeTempDir("psionic-w2a-perm-ws-")
     const homeDir = makeTempDir("psionic-w2a-perm-home-")
 
-    const parsed = parseCliArgs(["--permission-mode", "plan", "--model", "local/pq4a"])
+    const parsed = parseCliArgs(["--permission-mode", "dontAsk", "--model", "local/pq4a"])
     expect(parsed.mode).toBe("tui")
-    expect(parsed.permissionMode).toBe("plan")
+    expect(parsed.permissionMode).toBe("dontAsk")
     expect(parsed.model).toBe("local/pq4a")
 
     const parsedDanger = parseCliArgs(["--dangerously-skip-permissions"])
@@ -87,7 +87,7 @@ describe("W2A — Verified CLI Wiring Bug Fixes", () => {
         decisionSettings: { enabled: false }
       }
     )
-    expect(session.getPermissionMode()).toBe("plan")
+    expect(session.getPermissionMode()).toBe("dontAsk")
   })
 
   it("preserves --resume, -r, and -c/--continue in -p headless mode and TUI mode", () => {

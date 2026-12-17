@@ -50,10 +50,6 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
     expect(bypass?.color).toBe(PSIONIC_DARK_THEME.feedback.error)
     expect(bypass?.bold).toBe(true)
 
-    const plan = formatPermissionModePill("plan", PSIONIC_DARK_THEME)
-    expect(plan?.text).toContain("|| plan mode on")
-    expect(plan?.color).toBe(PSIONIC_DARK_THEME.syntax.type)
-
     const edits = formatPermissionModePill("acceptEdits", PSIONIC_DARK_THEME)
     expect(edits?.text).toContain("»» accept edits on")
     expect(edits?.color).toBe(PSIONIC_DARK_THEME.syntax.fn)

@@ -51,7 +51,6 @@ import { ensureLoopbackNoProxy } from "../runtime/network.ts"
 import { ShutdownCoordinator, drainTtyInputSync, restoreTerminalSync } from "../runtime/shutdown.ts"
 import type { StartupProfiler } from "../telemetry/startupProfiler.ts"
 import type { AskUserQuestionRequest, AskUserQuestionResponse } from "../tools/askUserQuestionTool.ts"
-import type { PlanApprovalDecision, PlanApprovalRequest } from "../tools/planTools.ts"
 import { PSIONIC_CODE_NAME } from "../version.ts"
 import { ApprovalQueueController, renderApprovalPanel } from "./approvalPanel.ts"
 import {
@@ -65,7 +64,7 @@ import { formatDisplayPath, formatDurationHuman, formatTurnMetrics, getComposerC
 import { prepareMarkdownForDisplay } from "./markdown.ts"
 import {
   createChatAppModalCoordinator, createOverlayPickerController, createWave3ModalDispatcher,
-  persistSettingsPatchToScope, promptPlanApprovalModal, promptQuestionModal, promptTrustDialog,
+  persistSettingsPatchToScope, promptQuestionModal, promptTrustDialog,
   type Wave3ModalDispatcher
 } from "./modalDispatcher.ts"
 import { PromptQueue, TurnLifecycleGuard, isSafeImmediateSlashCommand, renderPromptQueueBar, type PromptQueuePriority } from "./promptQueue.ts"
@@ -172,7 +171,6 @@ export interface LaunchChatTuiOptions {
 }
 
 interface ChatSessionWave2BSeam {
-  setPlanApprovalHandler?: ((handler: ((req: PlanApprovalRequest) => Promise<PlanApprovalDecision>) | undefined) => void) | undefined
   setAskUserQuestionHandler?: ((handler: ((req: AskUserQuestionRequest) => Promise<AskUserQuestionResponse>) | undefined) => void) | undefined
   appendBashEscapeContext?: ((entry: { readonly command: string; readonly stdout: string; readonly stderr: string; readonly exitCode: number }) => void) | undefined
 }
@@ -1086,27 +1084,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const bindWave2BSessionHandlers = (target: ChatSession): void => {
     const seam = target as unknown as ChatSessionWave2BSeam
-    seam.setPlanApprovalHandler?.((request) =>
-      promptPlanApprovalModal({
-        modalCoordinator, request,
-        viewportLines: Math.max(6, (renderer.height || 30) - 14),
-        onOpenInEditor: async (currentContent) => {
-          const edited = await runSuspendedExternalEditor(currentContent)
-          return edited.ok ? edited.text : undefined
-        },
-        onChange: rerenderTopModalIfOpen,
-        onApproved: (decision) => {
-          if (decision.clearContext && session) { session.clear(); transcript.clearForNewSession() }
-          if (decision.nextPermissionMode && session) session.setPermissionMode(decision.nextPermissionMode)
-          chrome.pushToast({
-            key: "plan-approved", tier: "success",
-            message: decision.clearContext ? "Plan approved — context cleared & auto-accept edits enabled." : "Plan approved."
-          })
-          chrome.updateChrome()
-        },
-        onFocusInput: () => input.focus()
-      })
-    )
     seam.setAskUserQuestionHandler?.((request) =>
       promptQuestionModal({
         modalCoordinator, request,
@@ -2333,7 +2310,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     desktopNotifier.notifyTurnComplete(Date.now() - turnStartedAt)
                     chrome.stopSpinner(); chrome.updateChrome()
                     void composer.ghostController.requestNextPrompt(
-                      { lastUserPrompt: promptToSend, lastAssistantResponse: turnFinalText, editedFiles: turnEditedFiles, toolNames: turnToolNames, hadToolError, planActive: Boolean(session?.getPlanStore().getState().active) },
+                      { lastUserPrompt: promptToSend, lastAssistantResponse: turnFinalText, editedFiles: turnEditedFiles, toolNames: turnToolNames, hadToolError },
                       { currentInput: input.plainText, isStreaming: false }
                     ).catch(() => {})
                   }

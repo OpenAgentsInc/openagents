@@ -126,7 +126,7 @@ describe("RC-09 ChatSession Hub Integration", () => {
             {
               id: "call_get_dyn",
               name: "get_dynamic_tools",
-              arguments: JSON.stringify({ query: "select:ask_user_question,notebook_read,enter_plan_mode" })
+              arguments: JSON.stringify({ query: "select:ask_user_question,notebook_read,enter_worktree" })
             }
           ])
         }
@@ -203,8 +203,6 @@ describe("RC-09 ChatSession Hub Integration", () => {
       const sysPrompt = seenSystemPrompts[0] ?? ""
       expect(sysPrompt).toContain("<dynamic_tool_catalog>")
       expect(sysPrompt).toContain("- ask_user_question:")
-      expect(sysPrompt).toContain("- enter_plan_mode:")
-      expect(sysPrompt).toContain("- exit_plan_mode:")
       expect(sysPrompt).toContain("- enter_worktree:")
       expect(sysPrompt).toContain("- lsp:")
       expect(sysPrompt).toContain("- notebook_read:")
@@ -726,7 +724,7 @@ describe("RC-09 ChatSession Hub Integration", () => {
   })
 
   describe("RC-B05: speculativeCompaction & runMidTurnCompaction restoration + commitAbortedTurns default & JSONL sync", () => {
-    it("runs PreCompact/PostCompact, restores files/todos/plan/skills/MCP instructions, clears microCompactState, and records transcript compaction on speculativeCompaction cutover", async () => {
+    it("runs PreCompact/PostCompact, restores files/todos/skills/MCP instructions, clears microCompactState, and records transcript compaction on speculativeCompaction cutover", async () => {
       const cwd = makeTempDir("rc09-b05-spec-")
       const homeDir = makeTempDir("rc09-b05-spec-home-")
       const sampleFile = path.join(cwd, "restored.ts")
@@ -810,7 +808,7 @@ describe("RC-09 ChatSession Hub Integration", () => {
         return origDispatch(payload, overrides)
       }
 
-      // Populate fileStateCache, TodoStore, PlanStore, and invokedSkills
+      // Populate fileStateCache, TodoStore, and invokedSkills
       const stat = fs.statSync(sampleFile)
       const sampleText = "export const KEEP_ME = 777\n"
       session.getFileStateCache().recordRead({
@@ -831,8 +829,6 @@ describe("RC-09 ChatSession Hub Integration", () => {
           priority: "high"
         }
       ])
-      session.getPlanStore().enterPlanMode({ title: "Spec Plan" })
-      session.getPlanStore().writePlan("PLAN_STEP_ALPHA")
       session.recordInvokedSkill(
         {
           name: "alpha-skill",
@@ -877,7 +873,6 @@ describe("RC-09 ChatSession Hub Integration", () => {
       expect(joinedHistory).toContain("SPECULATIVE_CHECKPOINT_SUMMARY")
       expect(joinedHistory).toContain("KEEP_ME = 777")
       expect(joinedHistory).toContain("MUST_KEEP_TODO")
-      expect(joinedHistory).toContain("PLAN_STEP_ALPHA")
       expect(joinedHistory).toContain("INVOKED_SKILL_ALPHA")
       expect(joinedHistory).toContain("MCP_SERVER_RESTORE_NOTE")
 
@@ -886,7 +881,7 @@ describe("RC-09 ChatSession Hub Integration", () => {
       expect((loaded?.compactionBoundaries?.length ?? 0)).toBeGreaterThanOrEqual(1)
     })
 
-    it("restores lightweight todos + plan + invoked_skills during runMidTurnCompaction", async () => {
+    it("restores lightweight todos + invoked_skills during runMidTurnCompaction", async () => {
       const cwd = makeTempDir("rc09-b05-midturn-")
       const homeDir = makeTempDir("rc09-b05-midturn-home-")
 
@@ -943,8 +938,6 @@ describe("RC-09 ChatSession Hub Integration", () => {
           priority: "high"
         }
       ])
-      session.getPlanStore().enterPlanMode({ title: "MidTurn Plan" })
-      session.getPlanStore().writePlan("MID_TURN_PLAN_SURVIVES")
       session.recordInvokedSkill(
         {
           name: "mid-skill",
@@ -984,7 +977,6 @@ describe("RC-09 ChatSession Hub Integration", () => {
       )
 
       expect(seenRound3WireBody).toContain("MID_TURN_TODO_SURVIVES")
-      expect(seenRound3WireBody).toContain("MID_TURN_PLAN_SURVIVES")
       expect(seenRound3WireBody).toContain("MID_TURN_SKILL_SURVIVES")
     })
 

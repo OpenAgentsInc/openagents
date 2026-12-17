@@ -30,7 +30,7 @@ const choiceOpt = <A extends string>(name: string, allowed: ReadonlySet<A>, expe
 export const PrintLogs = GlobalFlag.Setting("print-logs")({ flag: CliFlag.boolDef("print-logs", "Print diagnostic logs to stderr") })
 
 const PERM_MAP: Readonly<Record<string, AgentPermissionMode>> = {
-  auto: "auto", plan: "plan", ask: "ask", manual: "manual",
+  auto: "auto", ask: "ask", manual: "manual",
   acceptedits: "acceptEdits", "accept-edits": "acceptEdits", accept_edits: "acceptEdits",
   dontask: "dontAsk", "dont-ask": "dontAsk", dont_ask: "dontAsk",
   bypasspermissions: "bypassPermissions", "bypass-permissions": "bypassPermissions", bypass_permissions: "bypassPermissions"
@@ -201,7 +201,7 @@ export const SharedFlags = {
   appendSystemPromptFile: CliFlag.trimmedOpt("append-system-prompt-file", "Append system prompt text loaded from file"),
   permissionMode: CliFlag.parsedOpt("permission-mode", (raw) => {
     const m = PERM_MAP[raw.trim().toLowerCase()]
-    if (!m) throw new Error("auto, plan, ask, manual, acceptEdits, dontAsk, or bypassPermissions")
+    if (!m) throw new Error("auto, ask, manual, acceptEdits, dontAsk, or bypassPermissions")
     return m
   }, "Permission mode", "perm"),
   allowedTools: CliFlag.trimmedList("allowedTools", "Allow tool pattern(s)", "allowed-tools"),

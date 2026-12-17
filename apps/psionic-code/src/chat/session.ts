@@ -112,7 +112,6 @@ import { isCodeModeEnvEnabled, type ExecuteBatchWorkspaceTool } from "../tools/e
 import type { TodoStore, WebFetchDnsLookup } from "../tools/extraTools.ts"
 import { LSP_TOOL_NAME, SessionLspBridge } from "../tools/lspTools.ts"
 import type { CreateReadPdfToolOptions } from "../tools/pdfTool.ts"
-import type { PlanApprovalHandler } from "../tools/planTools.ts"
 import type { SleepWakeupBus } from "../tools/schedulerTools.ts"
 import type { SyntheticOutputWorkspaceTool, TaskDagStore } from "../tools/taskDagTools.ts"
 import type { CreateWebSearchToolOptions } from "../tools/webSearchTool.ts"
@@ -169,7 +168,6 @@ import {
   type PermissionRule,
   type StructuredToolApprovalHandler
 } from "./permissions.ts"
-import type { PlanStore } from "./planStore.ts"
 import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
   ChatProviderError,
@@ -333,8 +331,6 @@ export class ChatSession {
   private readonly additionalDirs: Array<string> = []
   private sessionTitle: string | undefined
   private sessionTitlePersisted = false
-  private readonly planStore: PlanStore
-  private planApprovalHandler: PlanApprovalHandler | undefined
   private askUserQuestionHandler: AskUserQuestionHandler | undefined
   private readonly worktreeManager: MainSessionWorktreeManager
   private readonly microCompactState = new MicroCompactState()
@@ -571,8 +567,6 @@ export class ChatSession {
     this.taskRuntime = stores.taskRuntime
     this.workflowsDir = stores.workflowsDir
     this.todoStore = stores.todoStore
-    this.planStore = stores.planStore
-    this.planApprovalHandler = sessionOptions?.onPlanApprovalRequest
     this.askUserQuestionHandler = sessionOptions?.onAskUserQuestion
     const explicitLspBridgeProvided = sessionOptions?.lspBridge !== undefined
     this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
@@ -1169,13 +1163,6 @@ export class ChatSession {
       depth: this.depth,
       baseTools: this.baseTools,
       staticExtraBuiltins: this.staticExtraBuiltins,
-      planStore: this.planStore,
-      getPermissionMode: () => this.permissionMode,
-      setPermissionMode: (mode) => this.setPermissionMode(mode),
-      getEffectiveContextWindowTokens: () => this.getEffectiveContextWindowTokens(),
-      getEstimatedContextTokens: () => this.getEstimatedContextTokens(),
-      planApprovalHandler: this.planApprovalHandler,
-      clearSession: () => this.clear(),
       askUserQuestionHandler: this.askUserQuestionHandler,
       allowAutoLspTool: this.allowAutoLspTool,
       skipLsp: this.settingsCascade.bareIsolation.skipLsp,
@@ -1851,7 +1838,6 @@ export class ChatSession {
       rawArgs: opts.rawArgs,
       parsedInput: opts.parsedInput,
       permissionMode: this.permissionMode,
-      planStore: this.planStore,
       cwd: this.cwd,
       sessionBashCwd: this.sessionBashCwd,
       additionalDirs: this.additionalDirs,
@@ -2072,11 +2058,6 @@ export class ChatSession {
     this.refreshMemoryPromptSection()
   }
 
-  getPlanStore(): PlanStore { return this.planStore }
-  setPlanApprovalHandler(handler: PlanApprovalHandler | undefined): void {
-    this.planApprovalHandler = handler
-    this.rebuildTools()
-  }
   setAskUserQuestionHandler(handler: AskUserQuestionHandler | undefined): void {
     this.askUserQuestionHandler = handler
     this.rebuildTools()
@@ -2310,7 +2291,6 @@ export class ChatSession {
     if (nextTranscript) {
       this.transcript = nextTranscript
       this.turnSnapshots.rebindSession(nextTranscript.sessionId)
-      this.planStore.rebindSession(nextTranscript.sessionId)
       this.goalStore.rebindSession(nextTranscript.sessionId, true)
       if (this.goalStore.getGoal()?.status === "active") this.persistentMode = true
     } else {

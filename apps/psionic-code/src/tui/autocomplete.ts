@@ -742,7 +742,6 @@ const BUILTIN_ARG_POPOVERS: Readonly<
   ],
   mode: [
     { value: "ask", detail: "Prompt before mutating tools" },
-    { value: "plan", detail: "Read-only planning mode" },
     { value: "acceptEdits", detail: "Auto-accept file edits" },
     { value: "dontAsk", detail: "Allow without prompting (deny unknown)" },
     { value: "bypassPermissions", detail: "Skip all tool permission prompts" }

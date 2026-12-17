@@ -682,7 +682,6 @@ const THEME_CYCLE: ReadonlyArray<ThemePreferenceName> = ["dark", "light", "none"
 const MODE_CYCLE: ReadonlyArray<ExecutionMode> = ["auto", "cloud", "local"]
 const PERM_CYCLE: ReadonlyArray<AgentPermissionMode> = [
   "auto",
-  "plan",
   "ask",
   "manual",
   "acceptEdits"
@@ -1743,7 +1742,6 @@ export const CONFIG_MODAL_SETTINGS: ReadonlyArray<ConfigSettingDescriptor> = [
     kind: "enum",
     enumValues: [
       "auto",
-      "plan",
       "ask",
       "manual",
       "acceptEdits",

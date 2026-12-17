@@ -1487,10 +1487,10 @@ describe("Psionic Code subagent delegation", () => {
       expect(generalNames).toContain("mcp__demo__mutate_item")
 
       // 2. Permission floor never escalates toward auto
-      expect(enforcePermissionFloor("plan", "auto")).toBe("plan")
-      expect(enforcePermissionFloor("plan", "ask")).toBe("plan")
+      expect(enforcePermissionFloor("dontAsk", "auto")).toBe("dontAsk")
+      expect(enforcePermissionFloor("dontAsk", "ask")).toBe("dontAsk")
       expect(enforcePermissionFloor("ask", "auto")).toBe("ask")
-      expect(enforcePermissionFloor("ask", "plan")).toBe("plan")
+      expect(enforcePermissionFloor("ask", "dontAsk")).toBe("dontAsk")
       expect(enforcePermissionFloor("auto", "ask")).toBe("ask")
 
       // Direct depth-1 ChatSession also discovers workspace skills and cannot escalate floor
@@ -1614,16 +1614,14 @@ describe("Psionic Code subagent delegation", () => {
         { homeDir: tmpHome, decisionSettings: { enabled: false } }
       )
       planSession.setDynamicTools(dyn)
-      planSession.setPermissionMode("plan")
+      planSession.setPermissionMode("dontAsk")
 
       await Effect.runPromise(
-        planSession.streamTurn("Delegate in plan mode", { fetchImpl: planFetch }).pipe(Stream.runDrain)
+        planSession.streamTurn("Delegate in dontAsk mode", { fetchImpl: planFetch }).pipe(Stream.runDrain)
       )
 
       expect(planChildWireTools).toContain("mcp__demo__read_item")
       expect(planChildWireTools).toContain("skill")
-      expect(planChildWireTools).not.toContain("mcp__demo__mutate_item")
-      expect(planChildWireTools).not.toContain("write")
       expect(fs.existsSync(path.join(tmpDir, "blocked.txt"))).toBe(false)
 
       // 4. End-to-end: parent in `ask` mode bubbles `onApprovalRequest` into child subagent!

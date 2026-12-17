@@ -49,11 +49,7 @@ export function renderReadTool(input: ToolRenderInput, ctx: ToolRenderContext): 
     readStringArg(args, ["filePath", "file_path", "path"]) ??
     input.summary ??
     ""
-  const isPlan =
-    info?.isPlan === true ||
-    filePath.includes("/.openagents/psionic-code/plans/") ||
-    filePath.includes("/plans/")
-  const displayName = isPlan ? "Reading Plan" : "Read"
+  const displayName = "Read"
 
   const offset = info?.startLine ?? readNumberArg(args, ["offset", "startLine", "start_line"])
   const limit = readNumberArg(args, ["limit", "maxLines", "max_lines"])

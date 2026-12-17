@@ -3,7 +3,7 @@
  * `evaluatePermission()` runtime bridge.
  *
  * Accepts `"ask"` as an ergonomic alias for `"manual"` alongside all canonical Layer 4
- * `PermissionMode` values (`auto`, `plan`, `manual`, `acceptEdits`, `dontAsk`,
+ * `PermissionMode` values (`auto`, `manual`, `acceptEdits`, `dontAsk`,
  * `bypassPermissions`).
  */
 import crypto from "node:crypto"
@@ -42,7 +42,6 @@ export {
 
 export const AgentPermissionMode = Schema.Literals([
   "auto",
-  "plan",
   "ask",
   "manual",
   "acceptEdits",
@@ -161,8 +160,6 @@ export function parseAgentPermissionMode(raw: string): AgentPermissionMode | und
   switch (lower) {
     case "auto":
       return "auto"
-    case "plan":
-      return "plan"
     case "ask":
       return "ask"
     case "manual":
@@ -194,12 +191,11 @@ export function toContractPermissionMode(mode: AgentPermissionMode): PermissionM
 
 export function nextPermissionMode(current: AgentPermissionMode): AgentPermissionMode {
   return Match.value(current).pipe(
-    Match.when("bypassPermissions", () => "plan" as const),
-    Match.when("auto", () => "plan" as const),
-    Match.when("plan", () => "ask" as const),
+    Match.when("bypassPermissions", () => "ask" as const),
+    Match.when("auto", () => "ask" as const),
     Match.when("ask", () => "bypassPermissions" as const),
     Match.when("manual", () => "bypassPermissions" as const),
-    Match.when("acceptEdits", () => "plan" as const),
+    Match.when("acceptEdits", () => "ask" as const),
     Match.when("dontAsk", () => "bypassPermissions" as const),
     Match.exhaustive
   )
@@ -208,7 +204,6 @@ export function nextPermissionMode(current: AgentPermissionMode): AgentPermissio
 export function formatPermissionModeLabel(mode: AgentPermissionMode): string {
   return Match.value(mode).pipe(
     Match.when("auto", () => "auto"),
-    Match.when("plan", () => "plan (read-only)"),
     Match.when("ask", () => "ask before edits"),
     Match.when("manual", () => "manual (ask before edits)"),
     Match.when("acceptEdits", () => "acceptEdits (auto file edits)"),
@@ -226,14 +221,13 @@ export function permissionModeRank(mode: AgentPermissionMode): number {
     Match.when("ask", () => 2),
     Match.when("manual", () => 2),
     Match.when("dontAsk", () => 3),
-    Match.when("plan", () => 4),
     Match.exhaustive
   )
 }
 
 /**
  * Enforces a strict security floor: a child session can only be equal to or MORE restrictive
- * than its parent (`plan` > `dontAsk` > `ask`/`manual` > `acceptEdits` > `auto` > `bypassPermissions`),
+ * than its parent (`dontAsk` > `ask`/`manual` > `acceptEdits` > `auto` > `bypassPermissions`),
  * never silently escalating toward less restrictive modes.
  */
 export function enforcePermissionFloor(

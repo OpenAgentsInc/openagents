@@ -545,7 +545,7 @@ rl.on("line", (line) => {
             "data: [DONE]"
           ])
         }
-        // Turn 3 (plan mode): attempt mutating tool_23 via call_dynamic_tool -> must be blocked!
+        // Turn 3 (dontAsk mode): attempt mutating tool_23 via call_dynamic_tool -> must be blocked!
         if (step === 4) {
           return createSseResponse([
             `data: ${JSON.stringify({
@@ -669,23 +669,23 @@ rl.on("line", (line) => {
         { name: "tool_22", args: { items: [{ key: "alpha-22" }] } }
       ])
 
-      // Turn 3 (plan mode): mutating tool_23 via call_dynamic_tool MUST be blocked!
-      session.setPermissionMode("plan")
-      const planEvents: Array<ChatTurnEvent> = []
+      // Turn 3 (dontAsk mode): mutating tool_23 via call_dynamic_tool MUST be blocked!
+      session.setPermissionMode("dontAsk")
+      const strictEvents: Array<ChatTurnEvent> = []
       await Effect.runPromise(
         session
-          .streamTurn("Run tool_23 in plan mode", { fetchImpl: mockFetch })
-          .pipe(Stream.runForEach((ev) => Effect.sync(() => { planEvents.push(ev) })))
+          .streamTurn("Run tool_23 in dontAsk mode", { fetchImpl: mockFetch })
+          .pipe(Stream.runForEach((ev) => Effect.sync(() => { strictEvents.push(ev) })))
       )
-      const planResult = planEvents.find(
+      const strictResult = strictEvents.find(
         (ev) => ChatTurnEvent.guards.ToolCallResult(ev) && ev.id === "call_plan_blocked_23"
       )
-      expect(planResult && ChatTurnEvent.guards.ToolCallResult(planResult) ? planResult.ok : true).toBe(
+      expect(strictResult && ChatTurnEvent.guards.ToolCallResult(strictResult) ? strictResult.ok : true).toBe(
         false
       )
       expect(
-        planResult && ChatTurnEvent.guards.ToolCallResult(planResult) ? planResult.preview : ""
-      ).toContain("plan mode")
+        strictResult && ChatTurnEvent.guards.ToolCallResult(strictResult) ? strictResult.preview : ""
+      ).toContain("dontAsk mode")
       expect(invokedTools).toHaveLength(1) // tool_23 never executed!
 
       // Turn 4 (ask mode): mutating tool_23 via call_dynamic_tool MUST prompt with target tool name!

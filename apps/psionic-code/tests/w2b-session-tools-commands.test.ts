@@ -48,7 +48,7 @@ function makeSession(
 }
 
 describe("Wave 2B — New Wave-1 Tools Wired into ChatSession", () => {
-  it("registers enter_plan_mode, exit_plan_mode, ask_user_question, enter_worktree, exit_worktree, task_output, and MCP resource tools", async () => {
+  it("registers ask_user_question, enter_worktree, exit_worktree, task_output, and MCP resource tools (without removed plan tools)", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-w2b-tools-"))
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-w2b-tools-home-"))
     try {
@@ -66,18 +66,12 @@ describe("Wave 2B — New Wave-1 Tools Wired into ChatSession", () => {
               value: req.questions[0]!.options[0]!.label
             }
           ]
-        }),
-        onPlanApprovalRequest: async () => ({
-          approved: true,
-          option: "keep-context-auto-accept",
-          clearContext: false,
-          nextPermissionMode: "acceptEdits"
         })
       })
 
       const toolNames = new Set(session.getTools().map((t) => t.name))
-      expect(toolNames.has("enter_plan_mode")).toBe(true)
-      expect(toolNames.has("exit_plan_mode")).toBe(true)
+      expect(toolNames.has("enter_plan_mode")).toBe(false)
+      expect(toolNames.has("exit_plan_mode")).toBe(false)
       expect(toolNames.has("ask_user_question")).toBe(true)
       expect(toolNames.has("enter_worktree")).toBe(true)
       expect(toolNames.has("exit_worktree")).toBe(true)
@@ -91,37 +85,7 @@ describe("Wave 2B — New Wave-1 Tools Wired into ChatSession", () => {
         agentId: session.getAgentId()
       }
 
-      // 1. enter_plan_mode -> switches to read-only plan mode, permits writing ONLY the plan file, exit_plan_mode approves & switches to acceptEdits
-      const enterPlan = session.getTools().find((t) => t.name === "enter_plan_mode")!
-      const enterRes = await Effect.runPromise(
-        enterPlan.executeRaw(JSON.stringify({ title: "Auth refactor" }), toolCtx)
-      )
-      expect(enterRes.ok).toBe(true)
-      expect(session.getPermissionMode()).toBe("plan")
-
-      const planPath = session.getPlanStore().getPlanPath()
-      // Writing the active plan file is allowed in plan mode; writing another file is denied!
-      expect(
-        session.evaluateToolPermission("write", {
-          isReadOnly: false,
-          rawArgs: JSON.stringify({ filePath: planPath, content: "# Plan" })
-        }).behavior
-      ).toBe("allow")
-      expect(
-        session.evaluateToolPermission("write", {
-          isReadOnly: false,
-          rawArgs: JSON.stringify({ filePath: path.join(tmpDir, "src.ts"), content: "x" })
-        }).behavior
-      ).toBe("deny")
-
-      const exitPlan = session.getTools().find((t) => t.name === "exit_plan_mode")!
-      const exitRes = await Effect.runPromise(
-        exitPlan.executeRaw(JSON.stringify({ plan: "# Auth refactor\n\n- Step 1\n" }), toolCtx)
-      )
-      expect(exitRes.ok).toBe(true)
-      expect(session.getPermissionMode()).toBe("acceptEdits")
-
-      // 2. ask_user_question returns structured submitted answers
+      // 1. ask_user_question returns structured submitted answers
       const askTool = session.getTools().find((t) => t.name === "ask_user_question")!
       const askRes = await Effect.runPromise(
         askTool.executeRaw(
@@ -241,20 +205,7 @@ describe("Wave 2B — New Slash Commands & Modal Registration Dispatch Hook", ()
         lineCount: 1
       })
 
-      // 1. /plan
-      const planStatus = session.handleInput("/plan")
-      expect(planStatus.kind).toBe("output")
-      if (planStatus.kind === "output") {
-        expect(planStatus.openModal).toBe("plan")
-        expect(planStatus.text).toContain("Plan Mode:")
-      }
-      const planPrompt = session.handleInput("/plan Refactor auth middleware")
-      expect(planPrompt.kind).toBe("prompt")
-      expect(session.getPermissionMode()).toBe("plan")
-      const planOff = session.handleInput("/plan off")
-      expect(planOff.kind).toBe("output")
-
-      // 2. /context
+      // 1. /context
       const ctxRes = session.handleInput("/context")
       expect(ctxRes.kind).toBe("output")
       if (ctxRes.kind === "output") {

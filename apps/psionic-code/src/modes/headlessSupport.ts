@@ -1345,7 +1345,7 @@ export function createSessionControlHandlers(options: {
       const parsedMode = parseAgentPermissionMode(rawMode)
       if (!parsedMode) {
         throw new Error(
-          `Invalid permission mode '${rawMode}'. Expected auto, plan, ask, manual, acceptEdits, dontAsk, or bypassPermissions.`
+          `Invalid permission mode '${rawMode}'. Expected auto, ask, manual, acceptEdits, dontAsk, or bypassPermissions.`
         )
       }
       const previousMode = session.getPermissionMode()

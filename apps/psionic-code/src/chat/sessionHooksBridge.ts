@@ -2,7 +2,6 @@
  * Typed session hook bridge, lifecycle event emitters, and unified PreToolUse / permission /
  * Nemotron safety / worktree confinement arbitration for `ChatSession`.
  */
-import path from "node:path"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import * as Effect from "effect/Effect"
@@ -44,11 +43,9 @@ import {
   type PermissionRule,
   type StructuredToolApprovalHandler
 } from "./permissions.ts"
-import { isPlanFilePath, type PlanStore } from "./planStore.ts"
 import type { ChatEndpoint, ExecutionMode } from "./provider.ts"
 import { AGENT_TOOL_NAME } from "./subagent.ts"
 import {
-  extractToolFilePath,
   parseJsonArgsStrict,
   validateToolInputStrict
 } from "./toolSurfaceAssembler.ts"
@@ -738,7 +735,7 @@ export function authorizeToolTarget(
     }
 
     // PreToolUse lifecycle hook (runs before execution; may inspect, rewrite input,
-    // add context, defer, ask, or deny — NEVER bypasses explicit deny/ask/plan/safety).
+    // add context, defer, ask, or deny — NEVER bypasses explicit deny/ask/safety).
     const preHookRes = yield* deps.hooks.dispatch(
       {
         ...deps.hooks.buildBaseFields(deps.turnId),
@@ -846,9 +843,7 @@ export function authorizeToolTarget(
 
     if (arbitrated.behavior === "deny") {
       let denyContent: string
-      if (arbitrated.reason._tag === "Mode" && arbitrated.reason.mode === "plan") {
-        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
-      } else if (arbitrated.reason._tag === "Mode" && arbitrated.reason.mode === "dontAsk") {
+      if (arbitrated.reason._tag === "Mode" && arbitrated.reason.mode === "dontAsk") {
         denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in non-interactive dontAsk mode and no explicit allow rule matched.`
       } else if (arbitrated.reason._tag === "Rule") {
         const r = arbitrated.reason.rule
@@ -1121,13 +1116,6 @@ export function invokeAuditedInnerToolDirect(
       parsedInput
     })
     if (permDecision.behavior === "deny") {
-      if (permDecision.reason._tag === "Mode" && permDecision.reason.mode === "plan") {
-        return {
-          ok: false,
-          preview: "blocked (plan mode)",
-          content: `Blocked '${tool.name}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
-        }
-      }
       return {
         ok: false,
         preview: "blocked (deny rule)",
@@ -1197,35 +1185,12 @@ export function evaluateSessionToolPermission(deps: {
   readonly rawArgs?: string | undefined
   readonly parsedInput?: unknown
   readonly permissionMode: AgentPermissionMode
-  readonly planStore: PlanStore
   readonly cwd: string
   readonly sessionBashCwd: string
   readonly additionalDirs: ReadonlyArray<string>
   readonly containerBinding: SessionContainerBinding | null
   readonly permissionRules: ReadonlyArray<PermissionRule>
 }): PermissionDecision {
-  if (
-    deps.permissionMode === "plan" &&
-    deps.planStore.isActive() &&
-    (deps.toolName === "write" || deps.toolName === "edit") &&
-    deps.rawArgs
-  ) {
-    const targetPath = extractToolFilePath(deps.rawArgs)
-    if (targetPath) {
-      const resolved = path.isAbsolute(targetPath)
-        ? targetPath
-        : path.resolve(deps.cwd, targetPath)
-      if (isPlanFilePath(resolved, deps.planStore.getPlanPath())) {
-        return {
-          behavior: "allow",
-          reason: {
-            _tag: "Other",
-            detail: "Active session plan file write permitted in plan mode."
-          }
-        }
-      }
-    }
-  }
   return evaluatePermission({
     toolName: deps.toolName,
     isReadOnly: deps.isReadOnly,

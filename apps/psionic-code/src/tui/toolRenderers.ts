@@ -40,7 +40,6 @@ export {
   type BlinkingIndicatorOptions,
   type LspToolRenderInfo,
   type McpToolRenderInfo,
-  type PlanToolRenderInfo,
   type ReadToolRenderInfo,
   type ToolBadgeTone,
   type ToolOutcomeStatus,
@@ -71,9 +70,7 @@ export {
 } from "./renderers/fileDiffRenderers.ts"
 
 export {
-  renderAskUserQuestionTool,
-  renderPlanModeTool,
-  renderPlanTool
+  renderAskUserQuestionTool
 } from "./renderers/planAndQuestionRenderers.ts"
 
 export {

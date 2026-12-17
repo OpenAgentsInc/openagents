@@ -14,7 +14,6 @@
  *  4. `!bash` immediate escape (real PTY + context injection without triggering an LLM turn)
  *  5. `Esc+Esc` Rewind modal (2-step timeline + `+N -M` diff stats)
  *  6. Approval feedback reaching the model (both `Yes` and `No` structured feedback in `tool_result`)
- *  7. Plan Mode `ExitPlanMode` modal (`enter_plan_mode` -> `exit_plan_mode` -> `PlanApprovalModal`)
  *  8. `AskUserQuestion` modal (`ask_user_question` -> tabbed `QuestionModal` -> structured answer)
  *  9. `webfetch` & `websearch` enabled (with domain filters & 15-min URL cache)
  * 10. Full-access `bash` enabled by default
@@ -39,7 +38,6 @@ import {
 } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import { DEFAULT_NOSTRFACE_RELAYS } from "@openagentsinc/agent/sidecars/nostrfaceClient.ts"
 import { DEFAULT_PIRATEFACE_API_URL } from "@openagentsinc/agent/sidecars/piratefaceClient.ts"
-import { PlanStore } from "../src/chat/planStore.ts"
 import type { ChatEndpoint } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import {
@@ -71,12 +69,6 @@ import {
   isCrossHostRedirect
 } from "../src/tools/extraTools.ts"
 import {
-  ENTER_PLAN_MODE_TOOL_NAME,
-  EXIT_PLAN_MODE_TOOL_NAME,
-  createPlanTools,
-  type PlanApprovalDecision
-} from "../src/tools/planTools.ts"
-import {
   createWebSearchWorkspaceTool,
   filterWebSearchResultsByDomains
 } from "../src/tools/webSearchTool.ts"
@@ -90,7 +82,6 @@ import {
   createModalStackController,
   type ModalKeyInput
 } from "../src/tui/modalPrimitives.ts"
-import { createPlanApprovalModalDescriptor } from "../src/tui/planApprovalModal.ts"
 import { createQuestionModalDescriptor } from "../src/tui/questionModal.ts"
 import { DoubleEscDetector, createRewindModalDescriptor } from "../src/tui/rewindModal.ts"
 import { DARKLIT_PSIONIC_THEME } from "../src/tui/theme.ts"
@@ -864,55 +855,7 @@ print(json.dumps({
     }
   })
 
-  it("7. Plan Mode `ExitPlanMode` modal drives enter_plan_mode -> exit_plan_mode -> PlanApprovalModal", async () => {
-    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-v02-plan-"))
-    try {
-      const planStore = new PlanStore({ sessionId: "sess-v02-plan", homeDir: tmpHome })
-      const stack = createModalStackController()
-
-      const tools = createPlanTools({
-        planStore,
-        getPermissionMode: () => "ask",
-        getContextUsedPercent: () => 28,
-        onPlanApprovalRequest: async (req) =>
-          await new Promise<PlanApprovalDecision>((resolve) => {
-            const { descriptor } = createPlanApprovalModalDescriptor({
-              request: req,
-              onResolve: resolve
-            })
-            stack.push(descriptor)
-            // Select default first option ("Yes, clear context & auto-accept" or approve) with Enter
-            stack.dispatchKey(makeModalKey("return", { sequence: "\r" }))
-          })
-      })
-
-      const enterTool = tools.find((t) => t.name === ENTER_PLAN_MODE_TOOL_NAME)!
-      const exitTool = tools.find((t) => t.name === EXIT_PLAN_MODE_TOOL_NAME)!
-      expect(enterTool).toBeDefined()
-      expect(exitTool).toBeDefined()
-
-      const ctx = { cwd: tmpHome, sessionId: "sess-v02-plan", agentId: "main" }
-      const entered = await Effect.runPromise(
-        enterTool.executeRaw(JSON.stringify({ title: "v0.2 Ship Plan" }), ctx)
-      )
-      expect(entered.ok).toBe(true)
-      expect(planStore.isActive()).toBe(true)
-
-      planStore.writePlan("# v0.2 Ship Plan\n\n1. Verify purity\n2. Run live PTY E2E\n")
-
-      const exited = await Effect.runPromise(
-        exitTool.executeRaw(JSON.stringify({ allowedPrompts: [{ tool: "bash", prompt: "run vitest" }] }), ctx)
-      )
-      expect(exited.ok).toBe(true)
-      expect(planStore.isActive()).toBe(false)
-      expect(planStore.getState().status).toBe("approved")
-      expect(stack.isOpen()).toBe(false)
-    } finally {
-      fs.rmSync(tmpHome, { recursive: true, force: true })
-    }
-  })
-
-  it("8. `AskUserQuestion` modal drives ask_user_question -> tabbed QuestionModal -> structured answer", async () => {
+  it("7. `AskUserQuestion` modal drives ask_user_question -> tabbed QuestionModal -> structured answer", async () => {
     const stack = createModalStackController()
     const tool = createAskUserQuestionTool({
       onAskUserQuestion: async (req) =>

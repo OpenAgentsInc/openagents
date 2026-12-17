@@ -8,7 +8,7 @@
  * - verbose tool bursts + `MicroCompactState` hot `sticky_only` stability & `idle_ttl` sticky-stub aging,
  * - external `AGENTS.md` updates,
  * - MCP server attach / detach / no-op disconnect+reconnect `mcpFlap` (with reversed tool order),
- * - permission mode switches (`bypassPermissions`, `auto`, `acceptEdits`, `dontAsk`, `plan`),
+ * - permission mode switches (`bypassPermissions`, `auto`, `acceptEdits`, `dontAsk`),
  * - `/codemode` toggles (`execute_batch`),
  * - `/compact` (`compactConversationHistory` + `applyCompaction`),
  * - `/fork` (`forkToTranscript` + `parseSessionFile` + child `ChatSession`),
@@ -63,7 +63,7 @@ const LOCAL_ENDPOINT: ChatEndpoint = {
   model: DEFAULT_PSIONIC_MODEL_ID
 }
 
-const EXPECTED_NON_PLAN_WIRE_TOOLS = [
+const EXPECTED_WIRE_TOOLS = [
   "agent",
   "bash",
   "call_dynamic_tool",
@@ -80,10 +80,7 @@ const EXPECTED_NON_PLAN_WIRE_TOOLS = [
   "write"
 ] as const
 
-const MUTATING_WIRE_TOOLS = new Set(["bash", "edit", "todowrite", "write"])
-
-const NON_PLAN_MODES = ["bypassPermissions", "auto", "acceptEdits", "dontAsk"] as const
-export const PERMISSION_MODES = [...NON_PLAN_MODES, "plan"] as const
+export const PERMISSION_MODES = ["bypassPermissions", "auto", "acceptEdits", "dontAsk"] as const
 export type TestedPermissionMode = (typeof PERMISSION_MODES)[number]
 
 export const MCP_SERVERS = ["github", "notes"] as const
@@ -600,9 +597,8 @@ class PromptCacheHarness {
   }
 
   private currentCatalogSignature(session: ChatSession): string {
-    const mode = session.getPermissionMode() === "plan" ? "plan" : "full"
     const codeMode = session.isCodeModeEnabled() ? "cm1" : "cm0"
-    return `${this.currentMcpSignature()}|${mode}|${codeMode}`
+    return `${this.currentMcpSignature()}|full|${codeMode}`
   }
 
   private createTrackedSession(label: string): TrackedSession {
@@ -759,7 +755,6 @@ class PromptCacheHarness {
           '<system-reminder type="external_file_modified">'
         )
         const hasMcpDeltaReminder = newTurnUserText.includes('<system-reminder type="mcp_delta">')
-        const hasPlanModeReminder = newTurnUserText.includes('<system-reminder type="plan_mode">')
 
         if (expectingExternalAgentsReminder && !hasExternalModReminder) {
           issues.push({
@@ -785,14 +780,7 @@ class PromptCacheHarness {
           })
         }
 
-        if (tracked.session.getPermissionMode() !== "plan" && hasPlanModeReminder) {
-          issues.push({
-            name: "no-op-silence",
-            detail: `spurious plan_mode reminder while permissionMode=${tracked.session.getPermissionMode()}`
-          })
-        }
-
-        if (hasExternalModReminder || hasMcpDeltaReminder || hasPlanModeReminder) {
+        if (hasExternalModReminder || hasMcpDeltaReminder) {
           tracked.hasUnsyncedOverlay = true
         }
         if (hasExternalModReminder) {
@@ -1345,10 +1333,6 @@ class PromptCacheHarness {
         ? "restart-determinism"
         : "prefix-stable"
 
-    const currentMode = tracked.session.getPermissionMode()
-    const planToolsChanged =
-      tracked.lastRequestPermissionMode !== undefined &&
-      (tracked.lastRequestPermissionMode === "plan") !== (currentMode === "plan")
     const currentCatalogSig = this.currentCatalogSignature(tracked.session)
     const expectedSystemDynamicChange = currentCatalogSig !== tracked.lastCatalogSignature
 
@@ -1356,14 +1340,10 @@ class PromptCacheHarness {
     const prevToolsJson = JSON.stringify(previous.body.tools)
     const nextToolsJson = JSON.stringify(request.body.tools)
     if (prevToolsJson !== nextToolsJson) {
-      if (planToolsChanged) {
-        busts.push("plan-tool-surface")
-      } else {
-        issues.push({
-          name: invariantName,
-          detail: `wire body.tools changed unexpectedly: [${wireToolNames(previous.body.tools).join(", ")}] -> [${wireToolNames(request.body.tools).join(", ")}]`
-        })
-      }
+      issues.push({
+        name: invariantName,
+        detail: `wire body.tools changed unexpectedly: [${wireToolNames(previous.body.tools).join(", ")}] -> [${wireToolNames(request.body.tools).join(", ")}]`
+      })
     }
 
     // 2. System prompt (`messages[0]`) static prefix + dynamic tail discipline
@@ -1522,23 +1502,8 @@ class PromptCacheHarness {
       })
     }
 
-    if (mode === "plan") {
-      for (const mutating of MUTATING_WIRE_TOOLS) {
-        if (names.includes(mutating)) {
-          issues.push({
-            name: "view-equals-truth",
-            detail: `plan mode leaked mutating wire tool '${mutating}'`
-          })
-        }
-      }
-      if (!names.includes("read") || !names.includes("get_dynamic_tools") || !names.includes("call_dynamic_tool")) {
-        issues.push({
-          name: "view-equals-truth",
-          detail: `plan mode missing required read-only/meta tools: [${names.join(", ")}]`
-        })
-      }
-    } else if (
-      JSON.stringify(names) !== JSON.stringify(EXPECTED_NON_PLAN_WIRE_TOOLS) &&
+    if (
+      JSON.stringify(names) !== JSON.stringify(EXPECTED_WIRE_TOOLS) &&
       !this.plantUnstableToolOrderBug
     ) {
       issues.push({
@@ -1564,7 +1529,7 @@ class PromptCacheHarness {
     for (const server of MCP_SERVERS) {
       const attached = this.mcp.isAttached(server)
       for (const tool of MCP_SERVER_SPECS[server].tools) {
-        const shouldBeInCatalog = attached && (mode !== "plan" || tool.isReadOnly)
+        const shouldBeInCatalog = attached
         const presentInCatalog = catalogSection.includes(tool.qualifiedName)
         if (shouldBeInCatalog && !presentInCatalog) {
           issues.push({
@@ -1574,7 +1539,7 @@ class PromptCacheHarness {
         } else if (!shouldBeInCatalog && presentInCatalog) {
           issues.push({
             name: "view-equals-truth",
-            detail: `detached or plan-filtered MCP tool '${tool.qualifiedName}' leaked into <dynamic_tool_catalog> (attached=${attached}, mode=${mode})`
+            detail: `detached MCP tool '${tool.qualifiedName}' leaked into <dynamic_tool_catalog> (attached=${attached}, mode=${mode})`
           })
         }
         if (names.includes(tool.qualifiedName)) {

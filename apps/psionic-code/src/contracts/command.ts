@@ -21,7 +21,6 @@ export const CommandModalId = Schema.Literals([
   "btw",
   "copy",
   "rewind",
-  "plan",
   "permissions",
   "tasks",
   "diff",
@@ -105,8 +104,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
       ? "Switch execution mode (auto|cloud|local) or permission mode"
       : "Switch tool permission mode (local Psionic execution)",
     argumentHint: cloudCapabilities.cloudEnabled
-      ? "[auto|cloud|local|plan|ask]"
-      : "[auto|plan|ask|manual|acceptEdits|dontAsk|bypassPermissions]"
+      ? "[auto|cloud|local|ask]"
+      : "[auto|ask|manual|acceptEdits|dontAsk|bypassPermissions]"
   },
   {
     name: "resume",
@@ -316,7 +315,7 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "permissions",
     kind: "local-tui",
     description: "Inspect or change permission mode and rules (Shift+Tab)",
-    argumentHint: "[auto|plan|ask|manual|acceptEdits|dontAsk|bypassPermissions]",
+    argumentHint: "[auto|ask|manual|acceptEdits|dontAsk|bypassPermissions]",
     aliases: ["perm", "permission"],
     modal: "permissions"
   },
@@ -397,13 +396,6 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
       ? "Show token, prompt-cache, and USD credit usage"
       : "Show token, prompt-cache, and local Psionic throughput usage",
     submitImmediately: true
-  },
-  {
-    name: "plan",
-    kind: "local-tui",
-    description: "Inspect, open, exit, or start a Plan Mode drafting session",
-    argumentHint: "[open|status|off|<description>]",
-    modal: "plan"
   },
   {
     name: "context",

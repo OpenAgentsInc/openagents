@@ -161,12 +161,12 @@ export const V02_CLI_FLAGS: ReadonlyArray<CompletionFlagSpec> = [
   {
     long: "--permission-mode",
     description: "Set tool permission mode",
-    values: ["auto", "plan", "ask", "manual", "acceptEdits", "dontAsk", "bypassPermissions"]
+    values: ["auto", "ask", "manual", "acceptEdits", "dontAsk", "bypassPermissions"]
   },
   {
     long: "--perm",
     description: "Alias for --permission-mode",
-    values: ["auto", "plan", "ask", "manual", "acceptEdits", "dontAsk", "bypassPermissions"]
+    values: ["auto", "ask", "manual", "acceptEdits", "dontAsk", "bypassPermissions"]
   },
   { long: "--allowedTools", description: "Allow tool pattern(s)", takesArg: true },
   { long: "--disallowedTools", description: "Deny tool pattern(s)", takesArg: true },

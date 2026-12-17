@@ -15,7 +15,7 @@ import {
   renderReadTool,
   renderWriteTool
 } from "./fileDiffRenderers.ts"
-import { renderAskUserQuestionTool, renderPlanTool } from "./planAndQuestionRenderers.ts"
+import { renderAskUserQuestionTool } from "./planAndQuestionRenderers.ts"
 import {
   normalizeToolName,
   type ToolRenderContext,
@@ -113,7 +113,6 @@ export function createDefaultToolRendererRegistry(): ToolRendererRegistry {
     .registerPrefix("mcp:", renderMcpTool)
     .register("lsp", renderLspTool)
     .registerPrefix("lsp_", renderLspTool)
-    .register(["enter_plan_mode", "exit_plan_mode", "plan"], renderPlanTool)
     .register("ask_user_question", renderAskUserQuestionTool)
     .register(["notebook_read", "notebookread", "notebook_edit", "notebookedit"], renderNotebookTool)
     .register("skill", renderSkillTool)

@@ -1869,10 +1869,8 @@ export const DEFAULT_POST_COMPACTION_MAX_FILES = 5
 export const DEFAULT_POST_COMPACTION_MAX_CHARS = 50_000
 export const DEFAULT_POST_COMPACTION_MAX_TOKENS = 50_000
 export const DEFAULT_POST_COMPACTION_PER_FILE_MAX_CHARS = 12_000
-const POST_COMPACTION_PLAN_MAX_CHARS = 12_000
 const POST_COMPACTION_MCP_MAX_CHARS = 8_000
 const POST_COMPACTION_SKILLS_MAX_CHARS = 16_000
-const POST_COMPACTION_REACTIVE_RETRY_PLAN_MAX_CHARS = 2_000
 const POST_COMPACTION_REACTIVE_RETRY_MCP_MAX_CHARS = 1_500
 const POST_COMPACTION_REACTIVE_RETRY_SKILLS_MAX_CHARS = 4_000
 
@@ -1893,13 +1891,6 @@ export interface PostCompactionTodoItem {
   readonly content: string
   readonly status: "pending" | "in_progress" | "completed" | "cancelled"
   readonly priority?: "high" | "medium" | "low" | undefined
-}
-
-export interface PostCompactionPlanState {
-  readonly path?: string | undefined
-  readonly content: string
-  readonly active?: boolean | undefined
-  readonly status?: string | undefined
 }
 
 export interface PostCompactionInvokedSkill {
@@ -1949,7 +1940,6 @@ export interface PostCompactionRestorationInput {
   readonly todos?: ReadonlyArray<PostCompactionTodoItem> | undefined
   readonly subagents?: ReadonlyArray<PostCompactionSubagentEntry> | undefined
   readonly backgroundTasks?: ReadonlyArray<PostCompactionBackgroundTaskEntry> | undefined
-  readonly plan?: PostCompactionPlanState | undefined
   readonly invokedSkills?: ReadonlyArray<PostCompactionInvokedSkill> | undefined
   /** Optional pre-formatted `<invoked_skills>...</invoked_skills>` block. */
   readonly invokedSkillsBlock?: string | undefined
@@ -1966,7 +1956,6 @@ export interface PostCompactionRestorationOutput {
   readonly restoredTodoCount: number
   readonly restoredSubagentCount: number
   readonly restoredTaskCount: number
-  readonly restoredPlan: boolean
   readonly restoredSkillCount: number
   readonly restoredMcpServerCount: number
   readonly skippedHeavyFiles: boolean
@@ -2081,25 +2070,6 @@ function formatRestoredBackgroundTasksXml(
   }
   lines.push("</restored_background_tasks>")
   return { xml: lines.join("\n"), count: running.length }
-}
-
-function formatRestoredPlanXml(
-  plan: PostCompactionPlanState | undefined,
-  maxChars: number
-): string {
-  if (!plan || plan.active === false) return ""
-  const trimmed = plan.content.trim()
-  if (trimmed.length === 0 || maxChars <= 0) return ""
-  const clipped = trimmed.length > maxChars ? truncateHeadTail(trimmed, maxChars) : trimmed
-  const attrs: Array<string> = []
-  if (plan.path && plan.path.trim().length > 0) {
-    attrs.push(`path="${escapeXmlAttr(plan.path.trim())}"`)
-  }
-  if (plan.status && plan.status.trim().length > 0) {
-    attrs.push(`status="${escapeXmlAttr(plan.status.trim())}"`)
-  }
-  const attrSuffix = attrs.length > 0 ? ` ${attrs.join(" ")}` : ""
-  return `<restored_plan${attrSuffix}>\n${clipped}\n</restored_plan>`
 }
 
 function formatRestoredMcpInstructionsXml(
@@ -2218,9 +2188,8 @@ function formatRestoredInvokedSkillsBlock(
  * 1. Top-5 most recently read/edited files (capped at `50K` chars / `50K` tokens; skipped on
  *    reactive overflow attempt `>= 2` so emergency recovery stays minimal).
  * 2. Active `TodoStore` items (when any `pending` or `in_progress` items exist).
- * 3. Active plan file content.
- * 4. Compaction-immune `<invoked_skills>` block (deduplicated against `existingMessages`).
- * 5. Connected MCP server instructions.
+ * 3. Compaction-immune `<invoked_skills>` block (deduplicated against `existingMessages`).
+ * 4. Connected MCP server instructions.
  */
 export function buildPostCompactionRestoration(
   input: PostCompactionRestorationInput
@@ -2257,7 +2226,6 @@ export function buildPostCompactionRestoration(
   let restoredTodoCount = 0
   let restoredSubagentCount = 0
   let restoredTaskCount = 0
-  let restoredPlan = false
   let restoredMcpServerCount = 0
 
   // 1. Active todos (lightweight, highest continuation value — restored even in reactive retries)
@@ -2305,21 +2273,7 @@ export function buildPostCompactionRestoration(
     }
   }
 
-  // 2. Active plan (compact cap on emergency reactive retries)
-  if (input.plan && remainingChars >= 160) {
-    const planBudget = Math.min(
-      remainingChars,
-      isEmergencyReactive ? POST_COMPACTION_REACTIVE_RETRY_PLAN_MAX_CHARS : POST_COMPACTION_PLAN_MAX_CHARS
-    )
-    const planXml = formatRestoredPlanXml(input.plan, planBudget)
-    if (planXml.length > 0) {
-      sections.push(planXml)
-      remainingChars = Math.max(0, remainingChars - planXml.length - 2)
-      restoredPlan = true
-    }
-  }
-
-  // 3. MCP server instructions
+  // 2. MCP server instructions
   if (!isExtremeReactive && input.mcpInstructions && input.mcpInstructions.length > 0 && remainingChars >= 160) {
     const mcpBudget = Math.min(
       remainingChars,
@@ -2421,7 +2375,6 @@ export function buildPostCompactionRestoration(
     restoredTodoCount,
     restoredSubagentCount,
     restoredTaskCount,
-    restoredPlan,
     restoredSkillCount: skillsFormatted.count,
     restoredMcpServerCount,
     skippedHeavyFiles,

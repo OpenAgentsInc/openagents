@@ -311,32 +311,27 @@ describe("Wave 1A — Turn-Start Attachments (R2-20 / S6-39)", () => {
     expect(turn2.formattedBlock).toBe("")
   })
 
-  it("emits throttled todo idle nag, plan-mode reminders, midnight date rollover, and MCP deltas", () => {
+  it("emits throttled todo idle nag, midnight date rollover, and MCP deltas", () => {
     const tracker = new TurnAttachmentTracker()
     const activeTodos = [
       { id: "1", content: "Implement microcompact", status: "in_progress" as const },
       { id: "2", content: "Write tests", status: "pending" as const }
     ]
 
-    // Turn 1: seeds date + MCP snapshot + todo baseline; enters plan mode -> emits plan_mode only
+    // Turn 1: seeds date + MCP snapshot + todo baseline
     const t1 = tracker.collect({
       todos: activeTodos,
       todoIdleThresholdTurns: 3,
-      planMode: { active: true, planPath: "/tmp/plan.md" },
-      planReminderIntervalTurns: 3,
       mcpServers: [{ name: "git", status: "connected", toolNames: ["git_status"] }],
       now: new Date("2026-12-16T23:55:00Z"),
       useUtcDate: true
     })
-    expect(t1.attachments.map((a) => a.kind)).toEqual(["plan_mode"])
-    expect(t1.formattedBlock).toContain("/tmp/plan.md")
+    expect(t1.attachments).toHaveLength(0)
 
-    // Turn 2: no date change, no MCP delta, idle count = 1 (< 3), plan reminder throttled
+    // Turn 2: no date change, no MCP delta, idle count = 1 (< 3)
     const t2 = tracker.collect({
       todos: activeTodos,
       todoIdleThresholdTurns: 3,
-      planMode: { active: true, planPath: "/tmp/plan.md" },
-      planReminderIntervalTurns: 3,
       mcpServers: [{ name: "git", status: "connected", toolNames: ["git_status"] }],
       now: new Date("2026-12-16T23:58:00Z"),
       useUtcDate: true
@@ -347,8 +342,6 @@ describe("Wave 1A — Turn-Start Attachments (R2-20 / S6-39)", () => {
     const t3 = tracker.collect({
       todos: activeTodos,
       todoIdleThresholdTurns: 3,
-      planMode: { active: true, planPath: "/tmp/plan.md" },
-      planReminderIntervalTurns: 3,
       mcpServers: [
         { name: "git", status: "connected", toolNames: ["git_status", "git_diff"] },
         { name: "linear", status: "connected", toolNames: ["linear_issue"], instructions: "Track issues." }
@@ -361,12 +354,10 @@ describe("Wave 1A — Turn-Start Attachments (R2-20 / S6-39)", () => {
     expect(t3.formattedBlock).toContain("linear")
     expect(t3.formattedBlock).toContain("git_diff")
 
-    // Turn 4: idle count hits 3 -> emits todo_idle AND plan_mode interval hits 3 -> emits plan_mode!
+    // Turn 4: idle count hits 3 -> emits todo_idle!
     const t4 = tracker.collect({
       todos: activeTodos,
       todoIdleThresholdTurns: 3,
-      planMode: { active: true, planPath: "/tmp/plan.md" },
-      planReminderIntervalTurns: 3,
       mcpServers: [
         { name: "git", status: "connected", toolNames: ["git_status", "git_diff"] },
         { name: "linear", status: "connected", toolNames: ["linear_issue"] }
@@ -374,15 +365,13 @@ describe("Wave 1A — Turn-Start Attachments (R2-20 / S6-39)", () => {
       now: new Date("2026-12-17T00:05:00Z"),
       useUtcDate: true
     })
-    expect(t4.attachments.map((a) => a.kind)).toEqual(["plan_mode", "todo_idle"])
+    expect(t4.attachments.map((a) => a.kind)).toEqual(["todo_idle"])
     expect(t4.formattedBlock).toContain("Implement microcompact")
 
     // Turn 5: counter reset after nag; linear server disconnected -> only mcp_delta fires
     const t5 = tracker.collect({
       todos: activeTodos,
       todoIdleThresholdTurns: 3,
-      planMode: { active: false },
-      planReminderIntervalTurns: 3,
       mcpServers: [{ name: "git", status: "connected", toolNames: ["git_status", "git_diff"] }],
       now: new Date("2026-12-17T00:06:00Z"),
       useUtcDate: true

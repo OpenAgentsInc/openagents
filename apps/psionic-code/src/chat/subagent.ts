@@ -1541,13 +1541,10 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
 
       const effectiveCwd = worktreeHandle?.childCwd ?? parentCwd
       const dynamicTools = deps.getDynamicTools?.() ?? []
-      let childTools = selectSubagentTools(deps.getBaseTools(), subagentType, dynamicTools, {
+      const childTools = selectSubagentTools(deps.getBaseTools(), subagentType, dynamicTools, {
         customProfile,
         allowedToolsOverride: hooks.allowedToolsOverride
       })
-      if (childPermissionMode === "plan") {
-        childTools = assembleToolPool(childTools.filter((tool) => tool.readOnly))
-      }
 
       const inheritedSkills =
         deps.getSkills?.() ?? discoverAllSkills(effectiveCwd, { homeDir: deps.getHomeDir?.() })

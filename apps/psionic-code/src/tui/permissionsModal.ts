@@ -71,7 +71,6 @@ export const PERMISSION_SCOPE_FILTERS: ReadonlyArray<PermissionsScopeFilter> = [
 
 export const ALL_AGENT_PERMISSION_MODES: ReadonlyArray<AgentPermissionMode> = [
   "auto",
-  "plan",
   "ask",
   "manual",
   "acceptEdits",
@@ -440,7 +439,6 @@ function extractKeyChar(key: ModalKeyInput): string | undefined {
 
 const PERMISSION_MODE_DESCRIPTIONS: Readonly<Record<AgentPermissionMode, string>> = {
   auto: "Balanced default — auto-approves safe reads and asks for mutating actions.",
-  plan: "Read-only planning mode — blocks file edits and mutating commands until plan exit.",
   ask: "Ask before every mutating edit or shell command.",
   manual: "Explicit manual approval before edits and shell commands.",
   acceptEdits: "Auto-approve file edits and writes while asking before shell commands.",

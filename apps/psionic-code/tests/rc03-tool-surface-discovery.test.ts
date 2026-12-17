@@ -143,8 +143,6 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
     const deferredNames = new Set(partition.dynamicCandidates.map((t) => t.name))
     const requiredDeferredBuiltIns = [
       "ask_user_question",
-      "enter_plan_mode",
-      "exit_plan_mode",
       "enter_worktree",
       "exit_worktree",
       "lsp",
@@ -309,10 +307,10 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
     const callMeta = createCallDynamicToolMetaTool(() => deferredPool)
     const ctx = { cwd, sessionId: "rc03-sess", agentId: "main" }
 
-    // 1. `select:ask_user_question,enter_plan_mode` exact selection syntax
+    // 1. `select:ask_user_question,enter_worktree` exact selection syntax
     const selectRes = await Effect.runPromise(
       getMeta.executeRaw(
-        JSON.stringify({ query: "select:ask_user_question,enter_plan_mode,nonexistent_tool" }),
+        JSON.stringify({ query: "select:ask_user_question,enter_worktree,nonexistent_tool" }),
         ctx
       )
     )
@@ -328,7 +326,7 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
     }
     expect(selectJson.mode).toBe("select")
     expect(selectJson.count).toBe(2)
-    expect(selectJson.tools.map((t) => t.name)).toEqual(["ask_user_question", "enter_plan_mode"])
+    expect(selectJson.tools.map((t) => t.name)).toEqual(["ask_user_question", "enter_worktree"])
     expect(selectJson.tools[0]?.parameters.type).toBe("object")
     expect(selectJson.notFound).toEqual(["nonexistent_tool"])
 
@@ -356,8 +354,6 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
       ["jupyter ipynb cell", "notebook_read"],
       ["edit jupyter ipynb cell", "notebook_edit"],
       ["clarify ask user multiple choice", "ask_user_question"],
-      ["enter plan mode", "enter_plan_mode"],
-      ["exit plan mode and approve plan", "exit_plan_mode"],
       ["git worktree", "enter_worktree"],
       ["exit git worktree", "exit_worktree"],
       ["background task output logs", "task_output"],
@@ -413,7 +409,7 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
     expect(JSON.parse(invokedCustomPayload)).toEqual({ input: "routing" })
   })
 
-  it("scores >= 0.78 on all 17 Wave-2/3 tools in lexicalToolMatchScore, selects past index 16 offline, and never false-triggers on unrelated prompts", async () => {
+  it("scores >= 0.78 on all 15 Wave-2/3 tools in lexicalToolMatchScore, selects past index 16 offline, and never false-triggers on unrelated prompts", async () => {
     const cwd = makeTempDir("rc03-lexical-")
     const allTools = buildRealSessionTools(cwd)
     const byName = new Map(allTools.map((t) => [t.name, t]))
@@ -442,22 +438,6 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
           "present a multiple choice prompt",
           "which option should we pick?",
           "requirements are ambiguous"
-        ]
-      },
-      {
-        toolName: "enter_plan_mode",
-        prompts: [
-          "switch into plan mode first",
-          "draft a design plan for the refactor",
-          "write an implementation plan"
-        ]
-      },
-      {
-        toolName: "exit_plan_mode",
-        prompts: [
-          "review in plan mode",
-          "exit plan and start coding",
-          "approve plan for execution"
         ]
       },
       {
@@ -588,7 +568,7 @@ describe("RC-03 — Lean Tool-Surface Catalog, Deferred Built-In Discovery & Lex
       }
     ]
 
-    expect(wave2And3KeywordMatrix).toHaveLength(17)
+    expect(wave2And3KeywordMatrix).toHaveLength(15)
     for (const { toolName, prompts } of wave2And3KeywordMatrix) {
       const tool = getTool(toolName)
       for (const prompt of prompts) {

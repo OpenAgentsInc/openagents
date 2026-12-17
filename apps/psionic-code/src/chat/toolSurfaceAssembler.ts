@@ -46,7 +46,6 @@ import {
   createConfigTool,
   type SessionAccentColor
 } from "../tools/configTool.ts"
-import { EXECUTE_BATCH_TOOL_NAME } from "../tools/executeBatchTool.ts"
 import {
   createTodoTools,
   createWebFetchTool,
@@ -70,12 +69,6 @@ import {
   type CreateReadPdfToolOptions
 } from "../tools/pdfTool.ts"
 import {
-  createPlanTools,
-  ENTER_PLAN_MODE_TOOL_NAME,
-  EXIT_PLAN_MODE_TOOL_NAME,
-  type PlanApprovalHandler
-} from "../tools/planTools.ts"
-import {
   createSchedulerTools,
   CRON_CREATE_TOOL_NAME,
   SLEEP_TOOL_NAME,
@@ -94,13 +87,11 @@ import {
   TASK_OUTPUT_TOOL_NAME,
   TASK_STOP_TOOL_NAME
 } from "../tools/taskTools.ts"
-import { LIST_AGENTS_TOOL_NAME, SEND_MESSAGE_TOOL_NAME } from "../tools/teamTools.ts"
 import {
   createWebSearchWorkspaceTool,
   WEBSEARCH_TOOL_NAME,
   type CreateWebSearchToolOptions
 } from "../tools/webSearchTool.ts"
-import { WORKFLOW_TOOL_NAME } from "../tools/workflowTool.ts"
 import {
   FileStateCache,
   validateToolParameters,
@@ -122,7 +113,6 @@ import {
   type PermissionRule,
   type StructuredToolApprovalHandler
 } from "./permissions.ts"
-import type { PlanStore } from "./planStore.ts"
 import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
   ChatTurnEvent,
@@ -134,7 +124,7 @@ import {
   type ReasoningEffortProfile
 } from "./provider.ts"
 import { createRsiTools, type RsiLoopStore } from "./rsiMode.ts"
-import { AGENT_TOOL_NAME, type SubagentSessionFactoryInput, type SubagentWorkspaceTool } from "./subagent.ts"
+import type { SubagentSessionFactoryInput, SubagentWorkspaceTool } from "./subagent.ts"
 import { toLegacyToolApprovalHandler, type ChatSessionOptions } from "./sessionTypes.ts"
 import type { HookDefinition } from "../hooks/index.ts"
 
@@ -564,13 +554,6 @@ export function buildInteractiveAndMcpTools(deps: {
   readonly depth: number
   readonly baseTools: ReadonlyArray<WorkspaceTool>
   readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
-  readonly planStore: PlanStore
-  readonly getPermissionMode: () => AgentPermissionMode
-  readonly setPermissionMode: (mode: AgentPermissionMode) => void
-  readonly getEffectiveContextWindowTokens: () => number
-  readonly getEstimatedContextTokens: () => number
-  readonly planApprovalHandler: PlanApprovalHandler | undefined
-  readonly clearSession: () => void
   readonly askUserQuestionHandler: AskUserQuestionHandler | undefined
   readonly allowAutoLspTool: boolean
   readonly skipLsp: boolean
@@ -583,33 +566,6 @@ export function buildInteractiveAndMcpTools(deps: {
     ...deps.baseTools.map((t) => t.name),
     ...deps.staticExtraBuiltins.map((t) => t.name)
   ])
-  if (
-    !baseAndStaticNames.has(ENTER_PLAN_MODE_TOOL_NAME) &&
-    !baseAndStaticNames.has(EXIT_PLAN_MODE_TOOL_NAME)
-  ) {
-    dynamicBuiltins.push(
-      ...createPlanTools({
-        planStore: deps.planStore,
-        getPermissionMode: deps.getPermissionMode,
-        onEnterPlanMode: () => {
-          deps.setPermissionMode("plan")
-        },
-        getContextUsedPercent: () => {
-          const win = Math.max(1, deps.getEffectiveContextWindowTokens())
-          return Math.min(100, Math.round((deps.getEstimatedContextTokens() / win) * 100))
-        },
-        onPlanApprovalRequest: deps.planApprovalHandler,
-        onPlanApproved: (decision) => {
-          if (decision.clearContext) {
-            deps.clearSession()
-          }
-          if (decision.nextPermissionMode) {
-            deps.setPermissionMode(decision.nextPermissionMode)
-          }
-        }
-      })
-    )
-  }
   if (!baseAndStaticNames.has(ASK_USER_QUESTION_TOOL_NAME)) {
     dynamicBuiltins.push(
       createAskUserQuestionTool({
@@ -754,18 +710,7 @@ export function resolveTurnToolSurface(deps: {
     depth: deps.depth
   })
   const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
-    let filtered =
-      deps.permissionMode === "plan"
-        ? list.filter(
-            (t) =>
-              t.readOnly ||
-              t.name === AGENT_TOOL_NAME ||
-              t.name === SEND_MESSAGE_TOOL_NAME ||
-              t.name === LIST_AGENTS_TOOL_NAME ||
-              t.name === EXECUTE_BATCH_TOOL_NAME ||
-              t.name === WORKFLOW_TOOL_NAME
-          )
-        : list
+    let filtered = list
     if (deps.coordinatorMode) {
       filtered = filtered.filter((t) => isToolAllowedInCoordinatorMode(t).allowed)
     }
@@ -796,7 +741,7 @@ export function resolveTurnToolSurface(deps: {
   }
   // Keep full dynamic candidates in `deferredCandidatePool` (excluding only container/coordinator
   // exclusions) so `call_dynamic_tool` can unwrap mutating tools and return explicit
-  // `plan mode` / permission denials rather than `unknown tool` / `invalid arguments`.
+  // permission denials rather than `unknown tool` / `invalid arguments`.
   let deferredCandidatePool =
     deps.containerBinding !== null
       ? partition.dynamicCandidates.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)

@@ -19,7 +19,6 @@ import {
   createDefaultToolRendererRegistry,
   dispatchToolRenderer,
   renderAskUserQuestionTool,
-  renderPlanModeTool,
   renderToolCall,
   type ToolRenderContext
 } from "../src/tui/toolRenderers.ts"
@@ -155,71 +154,7 @@ describe("RC-08 — Diff, ToolRenderers, Markdown Links, PromptQueue & CommandRe
     expect(hydratedExtracted.lines[1]?.newLineNumber).toBe(75)
   })
 
-  it("parses JSON output in renderPlanModeTool and renderAskUserQuestionTool when planInfo/questionInfo are omitted", () => {
-    const enterPlan = renderPlanModeTool(
-      {
-        id: "plan-enter-json",
-        name: "enter_plan_mode",
-        state: "success",
-        output: JSON.stringify({
-          ok: true,
-          active: true,
-          status: "drafting",
-          planFilePath: "/workspace/app/.openagents/plans/rc08.md",
-          title: "RC-08 Renderer Polish"
-        })
-      },
-      baseToolCtx()
-    )
-    expect(enterPlan.displayName).toBe("EnterPlanMode")
-    expect(enterPlan.argSummary).toBe("RC-08 Renderer Polish")
-    expect(enterPlan.lines[0]?.text).toContain("Entered plan mode")
-    expect(enterPlan.lines[0]?.text).toContain("/workspace/app/.openagents/plans/rc08.md")
-    expect(enterPlan.lines.some((l) => l.text.includes("{"))).toBe(false)
-
-    const exitApproved = renderPlanModeTool(
-      {
-        id: "plan-exit-json",
-        name: "exit_plan_mode",
-        state: "success",
-        output: JSON.stringify({
-          ok: true,
-          approved: true,
-          status: "approved",
-          nextPermissionMode: "acceptEdits",
-          planFilePath: "/workspace/app/.openagents/plans/rc08.md",
-          plan: "# RC-08 Plan\n- Fix diff truncation\n- Add compact tool cards"
-        })
-      },
-      baseToolCtx()
-    )
-    expect(exitApproved.displayName).toBe("ExitPlanMode")
-    expect(exitApproved.badge?.label).toBe("Plan approved")
-    expect(exitApproved.lines[0]?.text).toContain("Approved plan")
-    expect(exitApproved.lines[0]?.text).toContain("acceptEdits")
-    expect(exitApproved.lines.some((l) => l.text.includes("# RC-08 Plan"))).toBe(true)
-    expect(exitApproved.lines.some((l) => l.text.includes("{"))).toBe(false)
-
-    const exitRevised = renderPlanModeTool(
-      {
-        id: "plan-exit-rev",
-        name: "exit_plan_mode",
-        state: "warning",
-        output: JSON.stringify({
-          ok: false,
-          approved: false,
-          status: "revised",
-          planPath: "/workspace/app/.openagents/plans/rc08.md",
-          feedback: "Include rollback section"
-        })
-      },
-      baseToolCtx()
-    )
-    expect(exitRevised.badge?.tone).toBe("warning")
-    expect(exitRevised.lines[0]?.text).toContain("Plan not approved")
-    expect(exitRevised.lines.some((l) => l.text.includes("Include rollback section"))).toBe(true)
-    expect(exitRevised.lines.some((l) => l.text.includes("{"))).toBe(false)
-
+  it("parses JSON output in renderAskUserQuestionTool when questionInfo is omitted", () => {
     // AskUserQuestion with `{ answers }` + `args.questions` (and generic preview `"(answered)"`)
     const askStructured = renderAskUserQuestionTool(
       {

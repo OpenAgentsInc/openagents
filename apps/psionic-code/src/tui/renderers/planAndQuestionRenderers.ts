@@ -1,218 +1,23 @@
 /**
- * Plan mode (`EnterPlanMode`, `ExitPlanMode`, `Plan`) and interactive
- * `AskUserQuestion` renderers.
+ * Interactive `AskUserQuestion` renderer.
  */
 import { StyledText, bold, fg } from "@opentui/core"
 import { PSIONIC_GLYPHS } from "../layout.ts"
 import {
-  MAX_COLLAPSED_OUTPUT_LINES,
-  MAX_VERBOSE_OUTPUT_LINES,
-  appendFeedbackLine,
-  buildFileLinkUrl,
-  buildPendingStateLines,
   finalizePlan,
-  formatTruncationHint,
   makeLine,
-  normalizeToolName,
   parseToolArgsObject,
   readRawToolOutput,
   readStringArg,
   resolveEffectiveVisualState,
-  splitNonTrailingLines,
   tryParseJsonObject,
   type AskUserQuestionAnswerItem,
   type AskUserQuestionRenderInfo,
   type ToolRenderContext,
   type ToolRenderInput,
   type ToolRenderLine,
-  type ToolRenderPlan,
-  type ToolRendererFn,
-  type ToolStatusBadge
+  type ToolRenderPlan
 } from "./renderShared.ts"
-
-/** `Plan` (`enter_plan_mode`, `exit_plan_mode`, `plan`) renderer (`S3-29`). */
-export function renderPlanTool(input: ToolRenderInput, ctx: ToolRenderContext): ToolRenderPlan {
-  const lower = normalizeToolName(input.name)
-  const info = input.planInfo
-  const args = parseToolArgsObject(input)
-  const rawOut = readRawToolOutput(input)
-  const parsed = tryParseJsonObject(rawOut)
-
-  const parsedPlanPath = parsed
-    ? readStringArg(parsed, ["planFilePath", "planPath", "plan_path", "path"])
-    : undefined
-  const parsedTitle = parsed ? readStringArg(parsed, ["title"]) : undefined
-  const parsedStatus = parsed ? readStringArg(parsed, ["status"]) : undefined
-  const parsedNextMode = parsed
-    ? readStringArg(parsed, ["nextPermissionMode", "next_permission_mode", "permissionMode"])
-    : undefined
-  const parsedPlanMd = parsed
-    ? readStringArg(parsed, ["plan", "planMarkdown", "plan_markdown", "planContent"])
-    : undefined
-  const parsedFeedback = parsed ? readStringArg(parsed, ["feedback"]) : undefined
-  const parsedMessage = parsed ? readStringArg(parsed, ["message", "error"]) : undefined
-  const parsedApproved =
-    parsed && typeof parsed["approved"] === "boolean"
-      ? parsed["approved"]
-      : parsedStatus === "approved"
-        ? true
-        : parsedStatus === "rejected" || parsedStatus === "revised" || parsedStatus === "cancelled"
-          ? false
-          : undefined
-
-  const planPath =
-    info?.planPath ??
-    parsedPlanPath ??
-    readStringArg(args, ["planFilePath", "planPath", "plan_path", "path"])
-  const headerLinkUrl =
-    ctx.enableLinks !== false ? buildFileLinkUrl(planPath, ctx.cwd) : undefined
-
-  const isEnter = info?.action === "enter" || lower === "enter_plan_mode"
-  const displayName = isEnter
-    ? "EnterPlanMode"
-    : lower === "exit_plan_mode" || info?.action === "exit"
-      ? "ExitPlanMode"
-      : "Plan"
-  const title = info?.title ?? parsedTitle ?? readStringArg(args, ["title"])
-  const argSummary = title ?? planPath ?? input.summary ?? ""
-
-  if (isEnter) {
-    const pendingEnter = buildPendingStateLines(input, "Entering plan mode…")
-    if (pendingEnter) {
-      return finalizePlan(input, ctx, { displayName, argSummary, headerLinkUrl, lines: pendingEnter })
-    }
-    const effectiveEnterState = resolveEffectiveVisualState(input.state, input.outcome)
-    if (
-      effectiveEnterState === "error" ||
-      effectiveEnterState === "warning" ||
-      (parsed && parsed["ok"] === false)
-    ) {
-      const errText =
-        parsedMessage ??
-        (parsed === undefined ? rawOut?.trim() : undefined) ??
-        input.stderr?.trim() ??
-        input.preview?.trim() ??
-        "Plan mode declined"
-      return finalizePlan(input, ctx, {
-        displayName,
-        argSummary,
-        headerLinkUrl,
-        badge: {
-          label: effectiveEnterState === "error" ? "Error" : "Declined",
-          tone: effectiveEnterState === "error" ? "error" : "warning"
-        },
-        lines: [
-          makeLine(
-            PSIONIC_GLYPHS.resultConnector,
-            errText,
-            effectiveEnterState === "error" ? "error" : "warning"
-          )
-        ]
-      })
-    }
-    const statusSuffix =
-      parsedStatus && parsedStatus !== "drafting" ? ` (${parsedStatus})` : ""
-    const text = planPath
-      ? `Entered plan mode${statusSuffix} · ${planPath}`
-      : `Entered plan mode${statusSuffix}`
-    return finalizePlan(input, ctx, {
-      displayName,
-      argSummary,
-      headerLinkUrl,
-      badge: { label: "Plan mode", tone: "info" },
-      lines: [makeLine(PSIONIC_GLYPHS.resultConnector, text, "info", { linkUrl: headerLinkUrl })]
-    })
-  }
-
-  const pending = buildPendingStateLines(input, "Reviewing plan…")
-  if (pending) {
-    return finalizePlan(input, ctx, { displayName, argSummary, headerLinkUrl, lines: pending })
-  }
-
-  const effectiveState = resolveEffectiveVisualState(input.state, input.outcome)
-  if (effectiveState === "error" && info === undefined && parsed === undefined) {
-    const errText = (input.stderr ?? rawOut ?? input.preview ?? "Exit plan mode failed").trim()
-    return finalizePlan(input, ctx, {
-      displayName,
-      argSummary,
-      headerLinkUrl,
-      badge: { label: "Error", tone: "error" },
-      lines: [makeLine(PSIONIC_GLYPHS.resultConnector, errText, "error")]
-    })
-  }
-
-  const lines: Array<ToolRenderLine> = []
-  const approved =
-    info?.approved ??
-    parsedApproved ??
-    (input.outcome !== "rejected" &&
-      input.state !== "error" &&
-      !(parsed && parsed["ok"] === false))
-  const isCancelled =
-    parsedStatus === "cancelled" || (parsed && parsed["option"] === "cancel")
-  const badge: ToolStatusBadge = approved
-    ? { label: info?.decisionLabel ?? "Plan approved", tone: "success" }
-    : {
-        label: info?.decisionLabel ?? (isCancelled ? "Plan cancelled" : "Plan revised"),
-        tone: "warning"
-      }
-
-  const headerParts: Array<string> = []
-  if (planPath) {
-    headerParts.push(`${approved ? "Approved plan" : "Plan not approved"} · ${planPath}`)
-  } else {
-    headerParts.push(
-      approved ? "Plan approved" : isCancelled ? "Plan review cancelled" : "Plan revision requested"
-    )
-  }
-  if (approved && parsedNextMode) {
-    headerParts.push(`mode: ${parsedNextMode}`)
-  }
-  if (approved && parsed && parsed["clearContext"] === true) {
-    headerParts.push("context cleared")
-  }
-  if (!approved && parsedStatus && parsedStatus !== "rejected" && parsedStatus !== "revised") {
-    headerParts.push(parsedStatus)
-  }
-  const headerLine = headerParts.join(" · ")
-
-  lines.push(
-    makeLine(
-      PSIONIC_GLYPHS.resultConnector,
-      headerLine,
-      approved ? "success" : "warning",
-      { linkUrl: headerLinkUrl }
-    )
-  )
-
-  const inlineArgPlan = readStringArg(args, ["plan"])
-  const planMd =
-    info?.planMarkdown ??
-    parsedPlanMd ??
-    (parsed !== undefined ? inlineArgPlan : (rawOut ?? inlineArgPlan))
-  const mdLines = splitNonTrailingLines(planMd)
-  const cap = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_COLLAPSED_OUTPUT_LINES
-  const shown = mdLines.slice(0, cap)
-  shown.forEach((l) => lines.push(makeLine("     ", l, "secondary")))
-  const hidden = Math.max(0, mdLines.length - shown.length)
-  if (hidden > 0) {
-    lines.push(
-      makeLine("     ", formatTruncationHint(hidden), "muted", { isTruncationHint: true })
-    )
-  }
-  appendFeedbackLine(lines, input.feedback ?? parsedFeedback)
-
-  return finalizePlan(input, ctx, {
-    displayName,
-    argSummary,
-    headerLinkUrl,
-    badge,
-    lines,
-    truncatedLineCount: hidden
-  })
-}
-
-export const renderPlanModeTool: ToolRendererFn = renderPlanTool
 
 function formatQuestionAnswerValue(val: unknown): string | undefined {
   if (typeof val === "string") {

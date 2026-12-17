@@ -1072,7 +1072,6 @@ export function initializeTurnContext(
         priority: t.priority
       })),
       todoUpdatedThisTurn: host.getTodoUpdatedSinceLastTurn(),
-      planMode: host.planStore.toAttachmentPlanModeState(),
       mcpServers: host.collectMcpServerAttachments()
     })
     host.setTodoUpdatedSinceLastTurn(false)
@@ -1234,7 +1233,6 @@ export interface SessionTurnLoopTarget {
   getTaskRuntime(): TurnLoopHost["taskRuntime"]
   getTurnAttachmentTracker(): TurnLoopHost["turnAttachmentTracker"]
   getTodoStore(): TurnLoopHost["todoStore"]
-  getPlanStore(): TurnLoopHost["planStore"]
   getFileStateCache(): TurnLoopHost["fileStateCache"]
   getMicroCompactState(): TurnLoopHost["microCompactState"]
   getMemoryStore(): TurnLoopHost["memoryStore"]
@@ -1281,7 +1279,6 @@ type PublicTurnLoopHostKeys =
   | "taskRuntime"
   | "turnAttachmentTracker"
   | "todoStore"
-  | "planStore"
   | "fileStateCache"
   | "microCompactState"
   | "memoryStore"
@@ -1333,7 +1330,6 @@ export function buildSessionTurnLoopHost(
     taskRuntime: session.getTaskRuntime(),
     turnAttachmentTracker: session.getTurnAttachmentTracker(),
     todoStore: session.getTodoStore(),
-    planStore: session.getPlanStore(),
     fileStateCache: session.getFileStateCache(),
     microCompactState: session.getMicroCompactState(),
     memoryStore: session.getMemoryStore(),

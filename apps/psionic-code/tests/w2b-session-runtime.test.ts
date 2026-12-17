@@ -83,10 +83,6 @@ describe("Wave 2B — Post-Compaction Restoration, Failover, Aborted-Turn Commit
       session.getTodoStore().replaceAll([
         { id: makeTaskId("todo-1"), content: "Verify post-compaction restoration", status: "in_progress", priority: "high" }
       ])
-      session.getPlanStore().enterPlanMode({
-        title: "Compaction Plan",
-        initialContent: "# Compaction Plan\n\n1. Keep working state intact\n"
-      })
 
       session.applyCompaction({
         compactedMessages: [
@@ -106,7 +102,6 @@ describe("Wave 2B — Post-Compaction Restoration, Failover, Aborted-Turn Commit
       expect(historyText).toContain("<post_compaction_restoration mode=\"manual\">")
       expect(historyText).toContain("restored-after-compact")
       expect(historyText).toContain("Verify post-compaction restoration")
-      expect(historyText).toContain("Keep working state intact")
 
       const loaded = parseSessionFile(transcript!.filePath)
       expect(loaded?.compactionBoundaries?.length).toBeGreaterThanOrEqual(1)
@@ -476,7 +471,6 @@ describe("Wave 2B — Post-Compaction Restoration, Failover, Aborted-Turn Commit
         lineCount: 1
       })
       fs.writeFileSync(trackedFile, "export const v = 2\nexport const extra = true\n", "utf8")
-      session.getPlanStore().enterPlanMode({ title: "Plan Reminder Test" })
 
       let seenBody = ""
       const fetchImpl: typeof fetch = async (_url, init) => {
@@ -496,12 +490,10 @@ describe("Wave 2B — Post-Compaction Restoration, Failover, Aborted-Turn Commit
       expect(mcRes?.newlyCompactedIds.length).toBeGreaterThan(0)
       expect(seenBody).toContain("<microcompacted_output")
 
-      // Turn attachments injected external file modification and plan-mode reminder
+      // Turn attachments injected external file modification reminder
       const attRes = session.getLastTurnAttachments()
       expect(attRes?.attachments.some((a) => a.kind === "external_file_modified")).toBe(true)
-      expect(attRes?.attachments.some((a) => a.kind === "plan_mode")).toBe(true)
       expect(seenBody).toContain("external_file_modified")
-      expect(seenBody).toContain("plan_mode")
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
       fs.rmSync(tmpHome, { recursive: true, force: true })

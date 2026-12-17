@@ -600,7 +600,7 @@ describe("P3 Pillar 2 — Custom Markdown Agent Profiles (.agents/agents/*.md)",
         ].join("\n")
       )
 
-      // Parent session is in `plan` mode -> custom profile's `bypassPermissions` MUST be floored to `plan`!
+      // Parent session is in `dontAsk` mode -> custom profile's `bypassPermissions` MUST be floored to `dontAsk`!
       const session = new ChatSession(
         mockEndpoint,
         undefined,
@@ -612,7 +612,7 @@ describe("P3 Pillar 2 — Custom Markdown Agent Profiles (.agents/agents/*.md)",
         undefined,
         {
           homeDir: home,
-          permissionMode: "plan",
+          permissionMode: "dontAsk",
           toolSurfaceMode: "all",
           decisionSettings: { enabled: false },
           loadSettingsPermissions: false,
@@ -700,9 +700,9 @@ describe("P3 Pillar 2 — Custom Markdown Agent Profiles (.agents/agents/*.md)",
       expect(capturedChild!.tools).not.toContain("bash")
       expect(capturedChild!.tools).not.toContain("write")
 
-      // Permission floor enforced: child stays `plan`, never escalated to `bypassPermissions`
+      // Permission floor enforced: child stays `dontAsk`, never escalated to `bypassPermissions`
       const toolResult = session.getHistory().find((m) => m.role === "tool")
-      expect(toolResult?.content).toContain('permission_mode="plan"')
+      expect(toolResult?.content).toContain('permission_mode="dontAsk"')
       expect(toolResult?.content).toContain("CWE scan clean.")
 
       // Also verify `filterToolsByPolicy` enforces `mcpServers` scoping directly

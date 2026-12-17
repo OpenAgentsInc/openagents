@@ -8,7 +8,6 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { InvalidRequestError } from "@openagentsinc/agent/protocol/index.ts"
 import type {
-  ApprovalSettlementResult,
   CreateSessionDriverContext,
   PsionicSessionDriver,
   PsionicSessionInstance,
@@ -37,11 +36,6 @@ import {
 } from "../chat/provider.ts"
 import { ChatSession, type ChatSessionOptions } from "../chat/session.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
-import type {
-  PlanApprovalDecision,
-  PlanApprovalHandler,
-  PlanApprovalRequest
-} from "../tools/planTools.ts"
 import { createDefaultWorkspaceTools, type WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { CreateManagedSessionInput } from "./types.ts"
 
@@ -73,35 +67,6 @@ export interface ChatSessionDriverOptions {
   readonly defaultSessionOptions?: ChatSessionOptions | undefined
   readonly defaultTools?: ReadonlyArray<WorkspaceTool> | undefined
   readonly sessionFactory?: DaemonSessionFactory | undefined
-  readonly onPlanApprovalOverride?: PlanApprovalHandler | undefined
-}
-
-function settlementToPlanDecision(settlement: ApprovalSettlementResult): PlanApprovalDecision {
-  const feedback = settlement.feedback?.trim() || undefined
-  if (settlement.decision === "allow-session") {
-    return {
-      approved: true,
-      option: "keep-context-auto-accept",
-      clearContext: false,
-      nextPermissionMode: "acceptEdits",
-      ...(feedback ? { feedback } : {})
-    }
-  }
-  if (settlement.decision === "allow") {
-    return {
-      approved: true,
-      option: "manual-approve",
-      clearContext: false,
-      nextPermissionMode: "ask",
-      ...(feedback ? { feedback } : {})
-    }
-  }
-  return {
-    approved: false,
-    option: "feedback",
-    clearContext: false,
-    feedback: feedback ?? "Plan approval requires interactive confirmation."
-  }
 }
 
 export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): PsionicSessionDriver {
@@ -112,44 +77,6 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           const cwd = path.resolve(ctx.cwd)
           let title = ctx.request.title?.trim() || "Psionic Code Session"
           let activeTurnCtx: SessionDriverTurnContext | undefined
-
-          const planApprovalBridge: PlanApprovalHandler = async (
-            req: PlanApprovalRequest
-          ): Promise<PlanApprovalDecision> => {
-            if (activeTurnCtx?.signal.aborted) {
-              return {
-                approved: false,
-                option: "cancel",
-                clearContext: false,
-                feedback: "Plan approval requires interactive confirmation."
-              }
-            }
-            if (options.onPlanApprovalOverride) {
-              return options.onPlanApprovalOverride(req)
-            }
-            if (!activeTurnCtx) {
-              return {
-                approved: false,
-                option: "feedback",
-                clearContext: false,
-                feedback: "Plan approval requires interactive confirmation."
-              }
-            }
-            const settlement = await Effect.runPromise(
-              activeTurnCtx.requestApproval({
-                toolName: "exit_plan_mode",
-                summary: req.title ? `exit_plan_mode(${req.title})` : "exit_plan_mode(submit plan)",
-                rawArgs: JSON.stringify({
-                  planPath: req.planPath,
-                  ...(req.title ? { title: req.title } : {}),
-                  allowedPrompts: req.allowedPrompts
-                }),
-                reason: req.planContent,
-                kind: "plan"
-              })
-            )
-            return settlementToPlanDecision(settlement)
-          }
 
           const requestedPerm =
             (ctx.request.permissionMode
@@ -172,12 +99,6 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               },
               respawnCount: ctx.respawnCount
             })
-            if (
-              (session as unknown as { readonly planApprovalHandler?: unknown })
-                .planApprovalHandler === undefined
-            ) {
-              session.setPlanApprovalHandler(planApprovalBridge)
-            }
           } else {
             let endpoint: ChatEndpoint
             let catalog: ReadonlyArray<{ readonly id: string }> = []
@@ -234,7 +155,6 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               homeDir: options.homeDir,
               decisionSettings: options.decisionSettings,
               trustedWorkspace: trustGate.trusted,
-              onPlanApprovalRequest: planApprovalBridge,
               headless: true,
               ...options.defaultSessionOptions,
               ...(requestedPerm !== undefined ? { permissionMode: requestedPerm } : {})

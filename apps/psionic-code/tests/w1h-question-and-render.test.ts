@@ -180,7 +180,7 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
     expect(resolved?.answers["Any deployment constraints?"]).toBe("Air-gapped ARM64")
   })
 
-  it("renders TrustDialog, RewindModal, PlanApprovalModal, QuestionModal, and rich ApprovalPanel in OpenTUI createTestRenderer (Bun)", () => {
+  it("renders TrustDialog, RewindModal, QuestionModal, and rich ApprovalPanel in OpenTUI createTestRenderer (Bun)", () => {
     const pkgDir = path.resolve(import.meta.dirname, "..")
     const smokeScript = `
       import { BoxRenderable } from "@opentui/core"
@@ -189,7 +189,6 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
       import { ApprovalQueueController, renderApprovalPanel } from "./src/tui/approvalPanel.ts"
       import { createTrustDialogDescriptor, renderTrustDialog } from "./src/tui/trustDialog.ts"
       import { createRewindModalDescriptor, renderRewindModal } from "./src/tui/rewindModal.ts"
-      import { createPlanApprovalModalDescriptor, renderPlanApprovalModal } from "./src/tui/planApprovalModal.ts"
       import { createQuestionModalDescriptor, renderQuestionModal } from "./src/tui/questionModal.ts"
 
       const setup = await createTestRenderer({ width: 110, height: 34 })
@@ -257,25 +256,7 @@ describe("Wave 1H — AskUserQuestion Tool & Tabbed QuestionModal", () => {
           throw new Error("RewindModal Step 2 render check failed")
         }
 
-        // 3. PlanApprovalModal
-        const plan = createPlanApprovalModalDescriptor({
-          request: {
-            sessionId: "s1",
-            planPath: "/tmp/plan.md",
-            planContent: "# Migration Plan\\n\\n- Build store\\n- Verify tests",
-            allowedPrompts: [{ tool: "bash", prompt: "run vitest" }],
-            revisionCount: 0,
-            contextUsedPercent: 55
-          }
-        })
-        renderPlanApprovalModal(renderer, container, PSIONIC_DARK_THEME, plan.controller.getState())
-        await setup.renderOnce()
-        const planFrame = setup.captureCharFrame()
-        if (!planFrame.includes("Migration Plan") || !planFrame.includes("55% used") || !planFrame.includes("Ctrl+G")) {
-          throw new Error("PlanApprovalModal render check failed")
-        }
-
-        // 4. QuestionModal with 50/50 PreviewBox
+        // 3. QuestionModal with 50/50 PreviewBox
         const question = createQuestionModalDescriptor({
           request: {
             questions: [

@@ -361,7 +361,6 @@ class TurnLifecycleHarness {
             homeDir: self.homeDir,
             tasksDir: path.join(self.rootDir, "tasks"),
             snapshotDir: path.join(self.rootDir, "snapshots"),
-            plansDir: path.join(self.rootDir, "plans"),
             persistGoal: false,
             enableMemory: false,
             decisionSettings: { enabled: false },

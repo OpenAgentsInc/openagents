@@ -44,12 +44,6 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
         { id: "t2", content: "Add unit tests", status: "pending", priority: "medium" },
         { id: "t3", content: "Read specs", status: "completed" }
       ],
-      plan: {
-        path: "~/.openagents/psionic-code/plans/ses-1.md",
-        content: "# Migration Plan\n1. Update provider.ts\n2. Verify tests",
-        active: true,
-        status: "approved"
-      },
       invokedSkills: [
         {
           name: "effect-v4",
@@ -73,7 +67,6 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
       "src/file-3.ts"
     ])
     expect(result.restoredTodoCount).toBe(3)
-    expect(result.restoredPlan).toBe(true)
     expect(result.restoredSkillCount).toBe(1)
     expect(result.restoredMcpServerCount).toBe(2)
     expect(result.skippedHeavyFiles).toBe(false)
@@ -84,8 +77,6 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
     expect(restorationMsg.content).toContain('<post_compaction_restoration mode="auto">')
     expect(restorationMsg.content).toContain("<restored_todos")
     expect(restorationMsg.content).toContain("Wire failover options")
-    expect(restorationMsg.content).toContain("<restored_plan")
-    expect(restorationMsg.content).toContain("# Migration Plan")
     expect(restorationMsg.content).toContain("<restored_mcp_instructions>")
     expect(restorationMsg.content).toContain('name="github"')
     expect(restorationMsg.content).toContain('name="postgres"')
@@ -111,7 +102,6 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
     const result = buildPostCompactionRestoration({
       mode: "manual",
       recentFiles: hugeFiles,
-      plan: { content: "P".repeat(20_000), active: true },
       mcpInstructions: [{ serverName: "srv", instructions: "M".repeat(12_000) }],
       invokedSkills: [
         {
@@ -130,7 +120,7 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
     expect(result.restoredFiles.length).toBeGreaterThan(0)
   })
 
-  it("deduplicates <invoked_skills> against existing compacted messages and omits inactive todos/plans", () => {
+  it("deduplicates <invoked_skills> against existing compacted messages and omits inactive todos", () => {
     const existing: ReadonlyArray<ChatMessage> = [
       {
         role: "user",
@@ -145,7 +135,6 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
         { id: "done1", content: "Already finished", status: "completed" },
         { id: "cancel1", content: "Dropped task", status: "cancelled" }
       ],
-      plan: { content: "# Old plan", active: false },
       invokedSkills: [
         { name: "already", skillPath: "/p", source: "project", content: "ok" }
       ]
@@ -154,7 +143,7 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
     expect(messages).toHaveLength(0)
   })
 
-  it("skips heavy file re-reads on reactive overflow attempt >= 2 while retaining active todos and compact plan", () => {
+  it("skips heavy file re-reads on reactive overflow attempt >= 2 while retaining active todos", () => {
     const files = [
       { path: "src/a.ts", content: "export const a = 1\n".repeat(100), readAtMs: 5_000 }
     ]
@@ -163,8 +152,7 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
       mode: "reactive",
       overflowAttempt: 1,
       recentFiles: files,
-      todos: [{ id: "t1", content: "Fix overflow", status: "in_progress" }],
-      plan: { content: "Step 1: shrink context", active: true }
+      todos: [{ id: "t1", content: "Fix overflow", status: "in_progress" }]
     })
     expect(attempt1.skippedHeavyFiles).toBe(false)
     expect(attempt1.restoredFiles).toEqual(["src/a.ts"])
@@ -174,14 +162,12 @@ describe("Wave 1A — Post-Compaction Working-State Restoration (R2-01 / S6-40)"
       overflowAttempt: 2,
       recentFiles: files,
       todos: [{ id: "t1", content: "Fix overflow", status: "in_progress" }],
-      plan: { content: "Step 1: shrink context\n" + "z".repeat(4_000), active: true },
       mcpInstructions: [{ serverName: "docs", instructions: "Search docs" }],
       invokedSkills: [{ name: "s", skillPath: "/s", source: "project", content: "skill body" }]
     })
     expect(attempt2.skippedHeavyFiles).toBe(true)
     expect(attempt2.restoredFiles).toEqual([])
     expect(attempt2.restoredTodoCount).toBe(1)
-    expect(attempt2.restoredPlan).toBe(true)
     expect(attempt2.restoredMcpServerCount).toBe(1)
     expect(attempt2.restoredSkillCount).toBe(1)
 

@@ -74,7 +74,6 @@ export interface NextPromptTurnContext {
   readonly editedFiles?: ReadonlyArray<string> | undefined
   readonly toolNames?: ReadonlyArray<string> | undefined
   readonly hadToolError?: boolean | undefined
-  readonly planActive?: boolean | undefined
   readonly activeTestsFailed?: boolean | undefined
   readonly gitDirty?: boolean | undefined
 }
@@ -210,9 +209,6 @@ export function predictNextPromptHeuristic(ctx: NextPromptTurnContext): string |
     candidates.push("Fix the failing check and re-run verification")
     candidates.push("Inspect the failure output and trace the root cause")
   }
-  if (ctx.planActive) {
-    candidates.push("Implement the approved plan step by step")
-  }
   if (editedCount > 0) {
     const ranBash = toolNames.has("bash")
     if (!ranBash) {
@@ -251,8 +247,7 @@ export function buildNextPromptPredictionMessages(
       : ""
   const statusFlags = [
     ctx.hadToolError ? "had_tool_error=true" : undefined,
-    ctx.activeTestsFailed ? "tests_failed=true" : undefined,
-    ctx.planActive ? "plan_active=true" : undefined
+    ctx.activeTestsFailed ? "tests_failed=true" : undefined
   ]
     .filter((x): x is string => x !== undefined)
     .join(", ")

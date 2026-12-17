@@ -191,14 +191,13 @@ describe("Issue #14757 — Unified Permission Contract & ChatSession Wiring", ()
     expect(parseAgentPermissionMode("dontAsk")).toBe("dontAsk")
     expect(parseAgentPermissionMode("bypassPermissions")).toBe("bypassPermissions")
 
-    expect(nextPermissionMode("bypassPermissions")).toBe("plan")
-    expect(nextPermissionMode("auto")).toBe("plan")
-    expect(nextPermissionMode("plan")).toBe("ask")
+    expect(nextPermissionMode("bypassPermissions")).toBe("ask")
+    expect(nextPermissionMode("auto")).toBe("ask")
     expect(nextPermissionMode("ask")).toBe("bypassPermissions")
     expect(formatPermissionModeLabel("ask")).toContain("ask")
     expect(enforcePermissionFloor("ask", "bypassPermissions")).toBe("ask")
     expect(enforcePermissionFloor("dontAsk", "acceptEdits")).toBe("dontAsk")
-    expect(enforcePermissionFloor("acceptEdits", "plan")).toBe("plan")
+    expect(enforcePermissionFloor("acceptEdits", "dontAsk")).toBe("dontAsk")
 
     const session = new ChatSession(
       mockEndpoint,

@@ -58,7 +58,6 @@ import {
   type IsolatedWorktreeHandle
 } from "../chat/worktreeIsolation.ts"
 import { makeAgentId, type AgentId, type SessionId } from "../contracts/ids.ts"
-import { assembleToolPool } from "../contracts/tool.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import type { DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
@@ -683,14 +682,11 @@ export class ImplicitTeamManager {
     }
 
     const effectiveCwd = worktreeHandle?.childCwd ?? this.deps.getCwd()
-    let childTools = selectSubagentTools(
+    const childTools = selectSubagentTools(
       this.deps.getBaseTools(),
       role,
       this.deps.getDynamicTools?.() ?? []
     )
-    if (childPermissionMode === "plan") {
-      childTools = assembleToolPool(childTools.filter((t) => t.readOnly))
-    }
 
     const sessionsDir = resolveSessionsDir(this.deps.getHomeDir?.())
     const systemPrompt = buildSubagentSystemPrompt({
@@ -1189,14 +1185,11 @@ export class ImplicitTeamManager {
         DEFAULT_REASONING_EFFORT
       const childPermissionMode = enforcePermissionFloor(this.deps.getPermissionMode())
 
-      let childTools = selectSubagentTools(
+      const childTools = selectSubagentTools(
         this.deps.getBaseTools(),
         role,
         this.deps.getDynamicTools?.() ?? []
       )
-      if (childPermissionMode === "plan") {
-        childTools = assembleToolPool(childTools.filter((t) => t.readOnly))
-      }
 
       const systemPrompt = buildSubagentSystemPrompt({
         subagentType: role,

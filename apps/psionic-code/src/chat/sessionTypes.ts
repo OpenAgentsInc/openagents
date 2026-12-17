@@ -59,7 +59,6 @@ import type { SessionAccentColor } from "../tools/configTool.ts"
 import { TodoStore, type WebFetchDnsLookup } from "../tools/extraTools.ts"
 import type { SessionLspBridge } from "../tools/lspTools.ts"
 import type { CreateReadPdfToolOptions } from "../tools/pdfTool.ts"
-import type { PlanApprovalHandler } from "../tools/planTools.ts"
 import { SleepWakeupBus } from "../tools/schedulerTools.ts"
 import {
   createSyntheticOutputTool,
@@ -97,7 +96,6 @@ import {
   type StructuredToolApprovalHandler,
   type ToolApprovalHandler
 } from "./permissions.ts"
-import { PlanStore } from "./planStore.ts"
 import {
   ChatTurnEvent,
   type AbortedTurnCommitResult,
@@ -775,9 +773,6 @@ export interface ChatSessionOptions {
   readonly commitAbortedTurns?: boolean | undefined
   readonly microCompactEnabled?: boolean | undefined
   readonly enableTurnAttachments?: boolean | undefined
-  readonly planStore?: PlanStore | undefined
-  readonly plansDir?: string | undefined
-  readonly onPlanApprovalRequest?: PlanApprovalHandler | undefined
   readonly onAskUserQuestion?: AskUserQuestionHandler | undefined
   readonly worktreeManager?: MainSessionWorktreeManager | undefined
   readonly worktreesBaseDir?: string | undefined
@@ -838,7 +833,6 @@ export interface TurnLoopHost {
   readonly taskRuntime: TaskRuntime
   readonly turnAttachmentTracker: TurnAttachmentTracker
   readonly todoStore: TodoStore
-  readonly planStore: PlanStore
   readonly fileStateCache: FileStateCache
   readonly cachedFileContents: ReadonlyMap<string, string>
   readonly microCompactState: MicroCompactState
@@ -1018,7 +1012,6 @@ export interface SessionCommandAdapterTarget {
   formatRemoteControlStatus(): string
   startRemoteControl(): RemoteControlStatus
   stopRemoteControl(): RemoteControlStatus
-  getPlanStore(): PlanStore
   getContextBreakdown(): ContextBreakdownReport
   getLastDoctorReport(): DoctorReport | undefined
   runDoctorDiagnostics(
@@ -1142,22 +1135,6 @@ export function buildSessionCommandAdapter(
       return `Remote control bridge stopped for session ${status.sessionId}.\n${session.formatRemoteControlStatus()}`
     },
     getHomeDir: priv.getHomeDir,
-    getPlanStore: () => session.getPlanStore(),
-    enterPlanMode: (opts) => {
-      const entered = session.getPlanStore().enterPlanMode({
-        ...(opts?.title !== undefined ? { title: opts.title } : {}),
-        previousPermissionMode: session.getPermissionMode()
-      })
-      session.setPermissionMode("plan")
-      return entered
-    },
-    exitPlanMode: () => {
-      const exited = session.getPlanStore().exitPlanMode()
-      if (exited.previousPermissionMode && exited.previousPermissionMode !== "plan") {
-        session.setPermissionMode(exited.previousPermissionMode)
-      }
-      return exited
-    },
     getContextBreakdown: () => session.getContextBreakdown(),
     getLastDoctorReport: () => session.getLastDoctorReport(),
     runDoctorDiagnostics: (opts) => session.runDoctorDiagnostics(opts),
@@ -1219,9 +1196,6 @@ export function initSessionCoreStores(deps: {
     })
   const workflowsDir = resolveWorkflowsRoot({ workflowsDir: sessionOptions?.workflowsDir, homeDir })
   const todoStore = new TodoStore()
-  const planStore =
-    sessionOptions?.planStore ??
-    new PlanStore({ sessionId: spillSessionId, homeDir, plansDir: sessionOptions?.plansDir })
   const memoryStore = new PsionicMemoryStore({
     cwd,
     sessionId: workspaceSessionId,
@@ -1331,7 +1305,6 @@ export function initSessionCoreStores(deps: {
     taskRuntime,
     workflowsDir,
     todoStore,
-    planStore,
     memoryStore,
     memoryConsolidator,
     cronScheduler,

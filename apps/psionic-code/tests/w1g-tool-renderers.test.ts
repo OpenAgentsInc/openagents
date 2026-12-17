@@ -111,19 +111,6 @@ describe("Wave 1G — Per-Tool Renderer Registry (R2-09 / R2-29)", () => {
     expect(readVerbose.lines.length).toBe(3)
     expect(readVerbose.lines[1]?.text).toContain("10 │ const a = 1")
 
-    // Plan file detection
-    const planRead = renderToolCall(
-      {
-        id: "t-read-plan",
-        name: "read",
-        state: "success",
-        args: { filePath: "/Users/dev/.openagents/psionic-code/plans/s1.md" },
-        readInfo: { linesRead: 12 }
-      },
-      baseCtx()
-    )
-    expect(planRead.displayName).toBe("Reading Plan")
-
     // Image & PDF badges + unchanged dedup
     const imgRead = renderToolCall(
       {
@@ -539,35 +526,6 @@ describe("Wave 1G — Per-Tool Renderer Registry (R2-09 / R2-29)", () => {
     expect(lspPlan.displayName).toBe("LSP")
     expect(lspPlan.argSummary).toContain("Definition · ToastQueueController")
     expect(lspPlan.lines[0]?.text).toContain("Found 2 definitions across 2 files")
-
-    // Plan (enter + exit)
-    const enterPlan = renderToolCall(
-      {
-        id: "t-plan-enter",
-        name: "enter_plan_mode",
-        state: "success",
-        planInfo: { action: "enter", planPath: "/tmp/plan.md" }
-      },
-      baseCtx()
-    )
-    expect(enterPlan.lines[0]?.text).toContain("Entered plan mode")
-
-    const exitPlan = renderToolCall(
-      {
-        id: "t-plan-exit",
-        name: "exit_plan_mode",
-        state: "success",
-        planInfo: {
-          action: "exit",
-          approved: true,
-          planPath: "/tmp/plan.md",
-          planMarkdown: "# Plan\n- Step 1\n- Step 2\n- Step 3\n- Step 4"
-        }
-      },
-      baseCtx()
-    )
-    expect(exitPlan.badge?.label).toBe("Plan approved")
-    expect(exitPlan.truncatedLineCount).toBe(2)
 
     // AskUserQuestion (Q → A + declined)
     const askPlan = renderToolCall(

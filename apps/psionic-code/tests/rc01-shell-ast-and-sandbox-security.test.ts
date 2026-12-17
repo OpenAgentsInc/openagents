@@ -640,8 +640,8 @@ describe("Fix Pack RC-01 — Shell AST, env Read-Only, Protected Paths, --add-di
         }
       }
 
-      // `plan` and `dontAsk` strictly deny protected-path writes
-      for (const mode of ["plan", "dontAsk"] as const) {
+      // `dontAsk` strictly denies protected-path writes
+      for (const mode of ["dontAsk"] as const) {
         const decision = evaluatePermission({
           toolName: "write",
           isReadOnly: false,

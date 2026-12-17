@@ -41,7 +41,6 @@ import type { ReasoningEffortProfile } from "../chat/preferences.ts"
 import { ChatTurnEvent, type ExecutionMode } from "../chat/provider.ts"
 import type { ChatSession } from "../chat/session.ts"
 import { makeChatSessionDriver } from "../daemon/sessionDriver.ts"
-import type { PlanApprovalHandler } from "../tools/planTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   makeNodeStdioServerAcpTransport,
@@ -59,7 +58,6 @@ const AVAILABLE_PERMISSION_MODES: ReadonlyArray<{
   readonly description: string
 }> = [
   { id: "auto", name: "Auto", description: "Automatically run workspace tools" },
-  { id: "plan", name: "Plan", description: "Read-only exploration mode" },
   { id: "ask", name: "Ask", description: "Prompt before mutating tools or shell commands" },
   { id: "manual", name: "Manual", description: "Prompt before mutating tools or shell commands" },
   { id: "acceptEdits", name: "Accept Edits", description: "Auto-approve file edits; prompt for shell commands" },
@@ -225,7 +223,6 @@ export interface PsionicAcpServerOptions {
   readonly standalone?: boolean | undefined
   readonly serviceFile?: string | undefined
   readonly permissionRequestTimeoutMs?: number | undefined
-  readonly onPlanApprovalRequest?: PlanApprovalHandler | undefined
   readonly onTransportClosed?: (() => void) | undefined
   readonly createSession?:
     | ((input: {
@@ -266,7 +263,6 @@ export const createPsionicAcpServer = (
       enforceWorkspaceTrust: options.enforceWorkspaceTrust,
       decisionSettings: options.decisionSettings,
       fetchImpl: options.fetchImpl,
-      onPlanApprovalOverride: options.onPlanApprovalRequest,
       sessionFactory: options.createSession
         ? ({ cwd, input }) =>
             options.createSession!({
@@ -612,10 +608,9 @@ export const createPsionicAcpServer = (
       approval: ApprovalRequestSnapshot
     ): Effect.Effect<void> =>
       Effect.gen(function* () {
-        const isPlan = approval.kind === "plan"
         const toolCallSummary = {
           toolCallId: approval.approvalID,
-          title: isPlan ? approval.summary : `${approval.toolName}(${approval.summary})`,
+          title: `${approval.toolName}(${approval.summary})`,
           name: approval.toolName,
           status: "pending",
           rawInput: safeParseJsonOrRaw(approval.rawArgs)
@@ -625,21 +620,15 @@ export const createPsionicAcpServer = (
             CLIENT_METHODS.session_request_permission,
             {
               sessionId,
-              title: isPlan ? "Approve implementation plan and exit Plan Mode?" : `Allow ${approval.toolName}?`,
+              title: `Allow ${approval.toolName}?`,
               description: approval.reason ?? approval.summary,
               toolCall: toolCallSummary,
               subject: { type: "tool_call", toolCall: toolCallSummary },
-              options: isPlan
-                ? [
-                    { optionId: "allow_once", name: "Approve plan (ask before edits)", kind: "allow_once" },
-                    { optionId: "allow_always", name: "Approve plan (accept edits)", kind: "allow_always" },
-                    { optionId: "reject_once", name: "Keep in Plan Mode", kind: "reject_once" }
-                  ]
-                : [
-                    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-                    { optionId: "allow_always", name: "Allow for session", kind: "allow_always" },
-                    { optionId: "reject_once", name: "Deny", kind: "reject_once" }
-                  ]
+              options: [
+                { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+                { optionId: "allow_always", name: "Allow for session", kind: "allow_always" },
+                { optionId: "reject_once", name: "Deny", kind: "reject_once" }
+              ]
             },
             {
               timeoutMs: options.permissionRequestTimeoutMs ?? DEFAULT_PERMISSION_REQUEST_TIMEOUT_MS

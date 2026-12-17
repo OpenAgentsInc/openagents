@@ -52,8 +52,6 @@ export const DEFAULT_MICROCOMPACT_ELIGIBLE_TOOLS: ReadonlySet<string> = new Set(
 export const DEFAULT_MICROCOMPACT_EXCLUDED_TOOLS: ReadonlySet<string> = new Set([
   "todowrite",
   "todoread",
-  "enter_plan_mode",
-  "exit_plan_mode",
   "ask_user_question",
   "skill",
   "get_goal",

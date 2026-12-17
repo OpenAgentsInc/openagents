@@ -12,7 +12,6 @@ import * as Schema from "effect/Schema"
 export const PermissionMode = Schema.Literals([
   "manual",
   "acceptEdits",
-  "plan",
   "dontAsk",
   "auto",
   "bypassPermissions"
@@ -2350,8 +2349,6 @@ export function normalizePermissionMode(raw: string): PermissionMode | undefined
     case "accept-edits":
     case "accept_edits":
       return "acceptEdits"
-    case "plan":
-      return "plan"
     case "dontask":
     case "dont-ask":
     case "dont_ask":
@@ -2841,10 +2838,10 @@ function extractTargetFilePathFromRequest(
  * Evaluate permission rules and mode with fail-closed, bypass-immune precedence:
  * 1. Explicit deny rule (cannot be bypassed by mode or hooks).
  * 2. Explicit ask rule (cannot be silently bypassed by `bypassPermissions`).
- * 3. Protected config/hook path `SafetyCheck` (`ask` in `auto`/`acceptEdits`/`manual`, `deny` in `plan`/`dontAsk`; preserves `bypassPermissions`).
+ * 3. Protected config/hook path `SafetyCheck` (`ask` in `auto`/`acceptEdits`/`manual`, `deny` in `dontAsk`; preserves `bypassPermissions`).
  * 4. Explicit allow rule (for compound `bash` commands, EVERY subcommand must match an allow rule).
  * 5. Workspace + `additionalDirs` path confinement (`WorkingDir`) when `cwd` is provided.
- * 6. Mode policy (`bypassPermissions`, `auto`, `plan`, `acceptEdits`, `dontAsk`, `manual`).
+ * 6. Mode policy (`bypassPermissions`, `auto`, `acceptEdits`, `dontAsk`, `manual`).
  */
 export function evaluatePermission(request: PermissionRequest): PermissionDecision {
   const inputObj = extractParsedInputRecord(request.input, request.rawArgs)
@@ -2906,13 +2903,13 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
 
   // Bypass-immune protected config/hook path safetyCheck:
   // Forces `"ask"` in `"auto"`, `"acceptEdits"`, and `"manual"` (even when broad allow rules exist),
-  // `"deny"` in `"plan"` / `"dontAsk"`, while keeping explicit `"bypassPermissions"` CI runs intact.
+  // `"deny"` in `"dontAsk"`, while keeping explicit `"bypassPermissions"` CI runs intact.
   if (
     isMutatingFileTool &&
     targetFilePath !== undefined &&
     isProtectedConfigOrHookPath(targetFilePath, request.cwd)
   ) {
-    if (request.mode === "plan" || request.mode === "dontAsk") {
+    if (request.mode === "dontAsk") {
       return {
         behavior: "deny",
         reason: PermissionDecisionReason.cases.Mode.make({ mode: request.mode })
@@ -2960,7 +2957,7 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
     (isMutatingFileTool || request.confineWorkspace === true) &&
     !isPathWithinAllowedDirs(targetFilePath, request.cwd, request.additionalDirs)
   ) {
-    if (request.mode === "plan" || request.mode === "dontAsk") {
+    if (request.mode === "dontAsk") {
       return {
         behavior: "deny",
         reason: PermissionDecisionReason.cases.WorkingDir.make({ path: targetFilePath })
@@ -2983,16 +2980,6 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
     case "auto":
       return {
         behavior: "allow",
-        reason: PermissionDecisionReason.cases.Mode.make({ mode: request.mode })
-      }
-    case "plan":
-      return {
-        behavior:
-          request.isReadOnly ||
-          toolLower === "exit_plan_mode" ||
-          toolLower === "ask_user_question"
-            ? "allow"
-            : "deny",
         reason: PermissionDecisionReason.cases.Mode.make({ mode: request.mode })
       }
     case "acceptEdits":

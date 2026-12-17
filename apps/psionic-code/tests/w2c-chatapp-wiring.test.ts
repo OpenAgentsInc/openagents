@@ -27,7 +27,6 @@ import {
 import { ComposerKillRing } from "../src/tui/composerHelpers.ts"
 import { KeymapDispatcher } from "../src/tui/keymap.ts"
 import { detectComposerMode, getComposerChromeStyle } from "../src/tui/layout.ts"
-import { createPlanApprovalModalDescriptor } from "../src/tui/planApprovalModal.ts"
 import { createQuestionModalDescriptor } from "../src/tui/questionModal.ts"
 import { DoubleEscDetector, createRewindModalDescriptor } from "../src/tui/rewindModal.ts"
 import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
@@ -552,25 +551,7 @@ describe("Wave 2C — Unified Modal Stack, Esc+Esc Rewind & Structured Approvals
     expect(doubleEsc.recordEscape(1300)).toBe(true)
     expect(doubleEsc.recordEscape(1400)).toBe(false)
 
-    // PlanApprovalModal & QuestionModal stack cleanly
-    let planApproved = false
-    const plan = createPlanApprovalModalDescriptor({
-      request: {
-        sessionId: "s1",
-        planPath: "/tmp/plan.md",
-        planContent: "# Plan\n- Step 1",
-        allowedPrompts: [],
-        revisionCount: 0
-      },
-      onResolve: (d) => {
-        planApproved = d.approved
-      }
-    })
-    coordinator.pushDescriptor(plan.descriptor)
-    expect(coordinator.stack.top()?.descriptor.kind).toBe("plan-approval-modal")
-    coordinator.dispatchKey(mkKey("2", "2"))
-    expect(planApproved).toBe(true)
-
+    // QuestionModal stacks cleanly
     let questionAnswered = false
     const question = createQuestionModalDescriptor({
       request: {

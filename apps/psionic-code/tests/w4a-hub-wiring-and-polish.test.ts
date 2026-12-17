@@ -48,9 +48,9 @@ describe("Wave 4A — CLI completion & permission flag wiring", () => {
     expect(compParsed.mode).toBe("completion")
     expect(compParsed.completionArgs).toEqual(["zsh"])
 
-    const permParsed = parseCliArgs(["--permission-mode", "plan"])
+    const permParsed = parseCliArgs(["--permission-mode", "dontAsk"])
     expect(permParsed.mode).toBe("tui")
-    expect(permParsed.permissionMode).toBe("plan")
+    expect(permParsed.permissionMode).toBe("dontAsk")
   })
 
   it("keeps --help free of forbidden v0.2 tokens while documenting completion", () => {

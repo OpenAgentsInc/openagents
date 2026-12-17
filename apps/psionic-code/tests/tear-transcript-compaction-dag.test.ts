@@ -470,9 +470,6 @@ describe("Tear PBT — Transcript JSONL DAG, Tool-Pair Repair & Post-Compaction 
               content: `Verify step ${i + 1}`,
               status: i === 0 ? ("in_progress" as const) : ("pending" as const)
             })),
-            plan: restoreSpec.hasPlan
-              ? { path: ".psionic/plan.md", content: "# Plan\n1. Check invariants", active: true }
-              : undefined,
             invokedSkills: Array.from({ length: restoreSpec.skillCount }, (_, i) => ({
               name: `skill_${i + 1}`,
               skillPath: `.agents/skills/skill_${i + 1}/SKILL.md`,
@@ -500,9 +497,6 @@ describe("Tear PBT — Transcript JSONL DAG, Tool-Pair Repair & Post-Compaction 
               content: `Verify step ${i + 1}`,
               status: i === 0 ? ("in_progress" as const) : ("pending" as const)
             })),
-            plan: restoreSpec.hasPlan
-              ? { path: ".psionic/plan.md", content: "# Plan\n1. Check invariants", active: true }
-              : undefined,
             invokedSkills: Array.from({ length: restoreSpec.skillCount }, (_, i) => ({
               name: `skill_${i + 1}`,
               skillPath: `.agents/skills/skill_${i + 1}/SKILL.md`,
@@ -532,12 +526,6 @@ describe("Tear PBT — Transcript JSONL DAG, Tool-Pair Repair & Post-Compaction 
           }
           if (restoreSpec.activeTodoCount > 0) {
             expect(restoration.messages.some((m) => m.content.includes("<restored_todos"))).toBe(
-              true
-            )
-          }
-          if (restoreSpec.hasPlan) {
-            expect(restoration.restoredPlan).toBe(true)
-            expect(restoration.messages.some((m) => m.content.includes("<restored_plan"))).toBe(
               true
             )
           }

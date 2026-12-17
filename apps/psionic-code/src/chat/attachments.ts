@@ -7,10 +7,8 @@
  *    without re-notifying unchanged signatures.
  * 2. **Todo idle nag:** gently nudges the model to update `todowrite` after `N` turns of active
  *    (`pending` / `in_progress`) todos with no checklist updates.
- * 3. **Plan-mode reminder:** reminds the model of active plan-mode read-only discipline, plan file
- *    path, and `exit_plan_mode` on entry and at bounded intervals.
- * 4. **Date-change reminder:** detects calendar date rollovers mid-session (e.g. past midnight).
- * 5. **MCP server/tool delta reminder:** announces newly connected, disconnected/errored, or
+ * 3. **Date-change reminder:** detects calendar date rollovers mid-session (e.g. past midnight).
+ * 4. **MCP server/tool delta reminder:** announces newly connected, disconnected/errored, or
  *    tool-changed MCP servers since the previous turn.
  */
 import crypto from "node:crypto"
@@ -18,7 +16,6 @@ import fs from "node:fs"
 import path from "node:path"
 
 export const DEFAULT_TODO_IDLE_THRESHOLD_TURNS = 5
-export const DEFAULT_PLAN_REMINDER_INTERVAL_TURNS = 5
 export const DEFAULT_MAX_MODIFIED_FILES_PER_TURN = 5
 export const DEFAULT_MAX_FILE_SNIPPET_CHARS = 2_000
 
@@ -26,7 +23,6 @@ export type TurnAttachmentKind =
   | "external_file_modified"
   | "external_file_deleted"
   | "todo_idle"
-  | "plan_mode"
   | "date_changed"
   | "mcp_delta"
 
@@ -57,12 +53,6 @@ export interface AttachmentTodoItem {
   readonly content: string
   readonly status: "pending" | "in_progress" | "completed" | "cancelled"
   readonly priority?: "high" | "medium" | "low" | undefined
-}
-
-export interface AttachmentPlanModeState {
-  readonly active: boolean
-  readonly planPath?: string | undefined
-  readonly summary?: string | undefined
 }
 
 export interface AttachmentMcpServerState {
@@ -103,12 +93,6 @@ export interface TurnAttachmentState {
   lastTodoSignature: string | undefined
   /** Consecutive turns elapsed with active todos and no todo state change. */
   turnsSinceTodoUpdate: number
-  /** Whether plan mode was active on the previous turn. */
-  wasPlanModeActive: boolean
-  /** Last plan path announced in plan mode. */
-  lastPlanPath: string | undefined
-  /** Turns elapsed since the last plan-mode reminder was emitted. */
-  turnsSincePlanReminder: number
   /** Last known calendar date (`YYYY-MM-DD`). */
   lastKnownDate: string | undefined
   /** Last observed MCP server snapshot keyed by server name. */
@@ -123,12 +107,10 @@ export interface TurnStartAttachmentInput {
   readonly todos?: ReadonlyArray<AttachmentTodoItem> | undefined
   /** Set `true` when `todowrite` ran since the previous turn. */
   readonly todoUpdatedThisTurn?: boolean | undefined
-  readonly planMode?: AttachmentPlanModeState | undefined
   readonly mcpServers?: ReadonlyArray<AttachmentMcpServerState> | undefined
   readonly now?: Date | undefined
   readonly useUtcDate?: boolean | undefined
   readonly todoIdleThresholdTurns?: number | undefined
-  readonly planReminderIntervalTurns?: number | undefined
   readonly maxModifiedFilesPerTurn?: number | undefined
   readonly maxFileSnippetChars?: number | undefined
   readonly emitInitialMcpDelta?: boolean | undefined
@@ -148,9 +130,6 @@ export function createTurnAttachmentState(): TurnAttachmentState {
     notifiedFileSignatures: new Map<string, string>(),
     lastTodoSignature: undefined,
     turnsSinceTodoUpdate: 0,
-    wasPlanModeActive: false,
-    lastPlanPath: undefined,
-    turnsSincePlanReminder: 0,
     lastKnownDate: undefined,
     lastMcpSnapshot: undefined
   }
@@ -161,9 +140,6 @@ export function cloneTurnAttachmentState(state: TurnAttachmentState): TurnAttach
     notifiedFileSignatures: new Map(state.notifiedFileSignatures),
     lastTodoSignature: state.lastTodoSignature,
     turnsSinceTodoUpdate: state.turnsSinceTodoUpdate,
-    wasPlanModeActive: state.wasPlanModeActive,
-    lastPlanPath: state.lastPlanPath,
-    turnsSincePlanReminder: state.turnsSincePlanReminder,
     lastKnownDate: state.lastKnownDate,
     lastMcpSnapshot: state.lastMcpSnapshot
       ? new Map(
@@ -474,50 +450,6 @@ function evaluateTodoIdleAttachment(
   }
 }
 
-function evaluatePlanModeAttachment(
-  planMode: AttachmentPlanModeState | undefined,
-  intervalTurns: number,
-  state: TurnAttachmentState
-): TurnAttachment | undefined {
-  if (!planMode || !planMode.active) {
-    state.wasPlanModeActive = false
-    state.lastPlanPath = undefined
-    state.turnsSincePlanReminder = 0
-    return undefined
-  }
-
-  const normalizedPath = planMode.planPath?.trim() || undefined
-  const justEntered = !state.wasPlanModeActive
-  const pathChanged = normalizedPath !== state.lastPlanPath
-
-  state.wasPlanModeActive = true
-  state.lastPlanPath = normalizedPath
-
-  if (!justEntered && !pathChanged) {
-    state.turnsSincePlanReminder += 1
-    if (state.turnsSincePlanReminder < intervalTurns) {
-      return undefined
-    }
-  }
-  state.turnsSincePlanReminder = 0
-
-  const pathNote = normalizedPath ? ` Active plan file: ${normalizedPath}.` : ""
-  const summaryNote =
-    planMode.summary && planMode.summary.trim().length > 0
-      ? ` ${planMode.summary.trim()}`
-      : ""
-  return {
-    kind: "plan_mode",
-    priority: "medium",
-    summary: justEntered ? "Plan mode active" : "Plan mode reminder",
-    content: `Plan mode is active — explore and design without modifying project files.${pathNote}${summaryNote} Call \`exit_plan_mode\` when the plan is ready for user approval.`,
-    metadata: {
-      justEntered,
-      ...(normalizedPath ? { planPath: normalizedPath } : {})
-    }
-  }
-}
-
 function evaluateDateChangeAttachment(
   now: Date,
   useUtc: boolean,
@@ -643,7 +575,7 @@ export function formatTurnAttachmentsBlock(
 
 /**
  * Collect all active turn-start attachments (external file changes, todo idle nag,
- * plan-mode reminder, date change, MCP server/tool deltas) using the supplied state.
+ * date change, MCP server/tool deltas) using the supplied state.
  */
 export function collectTurnStartAttachments(
   input: TurnStartAttachmentInput,
@@ -665,15 +597,7 @@ export function collectTurnStartAttachments(
     : []
   attachments.push(...buildExternalFileAttachments(modifiedFiles))
 
-  // 2. Plan-mode reminder
-  const planInterval = Math.max(
-    1,
-    Math.floor(input.planReminderIntervalTurns ?? DEFAULT_PLAN_REMINDER_INTERVAL_TURNS)
-  )
-  const planAtt = evaluatePlanModeAttachment(input.planMode, planInterval, state)
-  if (planAtt) attachments.push(planAtt)
-
-  // 3. MCP server/tool delta
+  // 2. MCP server/tool delta
   const mcpAtt = evaluateMcpDeltaAttachment(
     input.mcpServers,
     input.emitInitialMcpDelta === true,

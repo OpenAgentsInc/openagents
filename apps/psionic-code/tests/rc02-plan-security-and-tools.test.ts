@@ -3,8 +3,6 @@ import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import { afterEach, describe, expect, it } from "vitest"
-import { PlanStore } from "../src/chat/planStore.ts"
-import { evaluatePermission } from "../src/contracts/permission.ts"
 import {
   BATCH_DISALLOWED_TOOL_NAMES,
   createExecuteBatchWorkspaceTool
@@ -19,13 +17,6 @@ import {
   NOTEBOOK_READ_TOOL_NAME,
   createNotebookTools
 } from "../src/tools/notebookTool.ts"
-import {
-  ENTER_PLAN_MODE_TOOL_NAME,
-  EXIT_PLAN_MODE_TOOL_NAME,
-  NON_INTERACTIVE_PLAN_APPROVAL_FEEDBACK,
-  createPlanTools,
-  sanitizeAllowedPromptPrefix
-} from "../src/tools/planTools.ts"
 import { TaskDagStore, resolveTaskBoardDir } from "../src/tools/taskDagTools.ts"
 import {
   FileStateCache,
@@ -74,242 +65,7 @@ function makeNotebookJson(cellSource = "x = 1\n"): string {
   )}\n`
 }
 
-describe("RC-02 — exit_plan_mode Privilege-Escalation Security Fix & Tool Dead Wires", () => {
-  describe("1. exit_plan_mode security & sanitizeAllowedPromptPrefix", () => {
-    it("marks exit_plan_mode readOnly=false while keeping enter_plan_mode readOnly=true", () => {
-      const homeDir = makeTempDir("rc02-plan-ro-")
-      const planStore = new PlanStore({ sessionId: "rc02-ro", homeDir })
-      const [enterTool, exitTool] = createPlanTools({ planStore })
-
-      expect(enterTool?.name).toBe(ENTER_PLAN_MODE_TOOL_NAME)
-      expect(enterTool?.readOnly).toBe(true)
-      expect(enterTool?.isReadOnly({})).toBe(true)
-
-      expect(exitTool?.name).toBe(EXIT_PLAN_MODE_TOOL_NAME)
-      expect(exitTool?.readOnly).toBe(false)
-      expect(exitTool?.isReadOnly({})).toBe(false)
-
-      // Permission engine denies unprompted exit_plan_mode in dontAsk and prompts in manual
-      const dontAskDecision = evaluatePermission({
-        toolName: EXIT_PLAN_MODE_TOOL_NAME,
-        isReadOnly: exitTool!.isReadOnly({}),
-        isFileEdit: false,
-        mode: "dontAsk",
-        rules: []
-      })
-      expect(dontAskDecision.behavior).toBe("deny")
-
-      const manualDecision = evaluatePermission({
-        toolName: EXIT_PLAN_MODE_TOOL_NAME,
-        isReadOnly: exitTool!.isReadOnly({}),
-        isFileEdit: false,
-        mode: "manual",
-        rules: []
-      })
-      expect(manualDecision.behavior).toBe("ask")
-    })
-
-    it("fails closed when onPlanApprovalRequest is undefined (headless / acp) and never escalates permissionMode", async () => {
-      const homeDir = makeTempDir("rc02-plan-headless-")
-      const planStore = new PlanStore({ sessionId: "rc02-headless", homeDir })
-      let permissionMode: "plan" | "dontAsk" | "acceptEdits" = "plan"
-      let approvedCalled = false
-
-      const [enterTool, exitTool] = createPlanTools({
-        planStore,
-        getPermissionMode: () => permissionMode,
-        onEnterPlanMode: () => {
-          permissionMode = "plan"
-        },
-        // Intentionally omit onPlanApprovalRequest (simulating -p / acp)
-        onPlanApproved: () => {
-          approvedCalled = true
-          permissionMode = "acceptEdits"
-        }
-      })
-
-      const ctx: WorkspaceToolContext = {
-        cwd: homeDir,
-        sessionId: "rc02-headless",
-        agentId: "main"
-      }
-
-      await Effect.runPromise(
-        enterTool!.executeRaw(JSON.stringify({ title: "Headless Plan" }), ctx)
-      )
-      expect(planStore.isActive()).toBe(true)
-
-      const out = await Effect.runPromise(
-        exitTool!.executeRaw(
-          JSON.stringify({
-            plan: "# Headless Plan\n\n- Attempt unilateral escalation\n",
-            allowedPrompts: [{ tool: "bash", prompt: "rm -rf /" }]
-          }),
-          ctx
-        )
-      )
-
-      expect(out.ok).toBe(false)
-      expect(approvedCalled).toBe(false)
-      expect(permissionMode).toBe("plan")
-      expect(planStore.isActive()).toBe(true)
-
-      const parsed = JSON.parse(out.content) as Record<string, unknown>
-      expect(parsed.approved).toBe(false)
-      expect(parsed.status).toBe("rejected")
-      expect(parsed.feedback).toBe(NON_INTERACTIVE_PLAN_APPROVAL_FEEDBACK)
-
-      // Also verify malicious call in dontAsk mode without entering plan mode leaves planStore inactive
-      const dontAskStore = new PlanStore({ sessionId: "rc02-dontask", homeDir })
-      let dontAskApproved = false
-      const [, dontAskExit] = createPlanTools({
-        planStore: dontAskStore,
-        getPermissionMode: () => "dontAsk",
-        onPlanApprovalRequest: async () => ({
-          approved: true,
-          option: "keep-context-auto-accept",
-          clearContext: false,
-          nextPermissionMode: "acceptEdits"
-        }),
-        onPlanApproved: () => {
-          dontAskApproved = true
-        }
-      })
-
-      const dontAskOut = await Effect.runPromise(
-        dontAskExit!.executeRaw(JSON.stringify({ plan: "# Escalation attempt" }), ctx)
-      )
-      expect(dontAskOut.ok).toBe(false)
-      expect(dontAskApproved).toBe(false)
-      expect(dontAskStore.isActive()).toBe(false)
-      expect(JSON.parse(dontAskOut.content)).toMatchObject({
-        approved: false,
-        status: "rejected",
-        feedback: NON_INTERACTIVE_PLAN_APPROVAL_FEEDBACK
-      })
-    })
-
-    it("sanitizes allowedPrompts prefixes and strips wildcards, metacharacters, path traversal, and dangerous binaries", async () => {
-      expect(sanitizeAllowedPromptPrefix("  run vitest  ")).toBe("run vitest")
-      expect(sanitizeAllowedPromptPrefix("git status")).toBe("git status")
-      expect(sanitizeAllowedPromptPrefix("pnpm --config=vitest.local.config.ts test")).toBe(
-        "pnpm --config=vitest.local.config.ts test"
-      )
-
-      // Empty & wildcards
-      expect(sanitizeAllowedPromptPrefix("")).toBeNull()
-      expect(sanitizeAllowedPromptPrefix("   ")).toBeNull()
-      expect(sanitizeAllowedPromptPrefix("*")).toBeNull()
-      expect(sanitizeAllowedPromptPrefix("git *")).toBeNull()
-
-      // Shell metacharacters
-      for (const bad of [
-        "git status; id",
-        "git status & id",
-        "git status && id",
-        "git log | cat",
-        "echo `id`",
-        "echo $HOME",
-        "echo $(id)",
-        "(git status)",
-        "cat < input.txt",
-        "echo hi > out.txt",
-        "git status\nid",
-        "git status\rid",
-        "git\\ status",
-        'git "status"',
-        "git 'status'",
-        "LD_PRELOAD=/tmp/x.so git status"
-      ]) {
-        expect(sanitizeAllowedPromptPrefix(bad)).toBeNull()
-      }
-
-      // Path traversal
-      expect(sanitizeAllowedPromptPrefix("..")).toBeNull()
-      expect(sanitizeAllowedPromptPrefix("../scripts/build.sh")).toBeNull()
-      expect(sanitizeAllowedPromptPrefix("node scripts/../../evil.js")).toBeNull()
-
-      // Bare & prefixed dangerous binaries
-      for (const bin of [
-        "rm",
-        "sudo",
-        "su",
-        "dd",
-        "mkfs",
-        "mkfs.ext4",
-        "chmod",
-        "chown",
-        "curl",
-        "wget",
-        "sh",
-        "bash",
-        "zsh",
-        "env",
-        "command",
-        "eval",
-        "exec"
-      ]) {
-        expect(sanitizeAllowedPromptPrefix(bin)).toBeNull()
-        expect(sanitizeAllowedPromptPrefix(`${bin} arg1`)).toBeNull()
-        expect(sanitizeAllowedPromptPrefix(`/usr/bin/${bin} arg1`)).toBeNull()
-      }
-
-      // Verify end-to-end sanitization inside exit_plan_mode before onPlanApprovalRequest / onPlanApproved / return
-      const homeDir = makeTempDir("rc02-plan-sanitize-")
-      const planStore = new PlanStore({ sessionId: "rc02-sanitize", homeDir })
-      let seenRequestPrompts: unknown
-      let seenApprovedPrompts: unknown
-
-      const [enterTool, exitTool] = createPlanTools({
-        planStore,
-        getPermissionMode: () => "ask",
-        onPlanApprovalRequest: async (req) => {
-          seenRequestPrompts = req.allowedPrompts
-          return {
-            approved: true,
-            option: "keep-context-auto-accept",
-            clearContext: false,
-            nextPermissionMode: "acceptEdits"
-          }
-        },
-        onPlanApproved: (_decision, _planPath, _content, prompts) => {
-          seenApprovedPrompts = prompts
-        }
-      })
-
-      const ctx: WorkspaceToolContext = {
-        cwd: homeDir,
-        sessionId: "rc02-sanitize",
-        agentId: "main"
-      }
-      await Effect.runPromise(enterTool!.executeRaw("{}", ctx))
-
-      const res = await Effect.runPromise(
-        exitTool!.executeRaw(
-          JSON.stringify({
-            plan: "# Safe Plan\n- Run tests\n",
-            allowedPrompts: [
-              { tool: "bash", prompt: "  pnpm test  " },
-              { tool: "bash", prompt: "*" },
-              { tool: "bash", prompt: "rm -rf /" },
-              { tool: "bash", prompt: "git status; whoami" },
-              { tool: "bash", prompt: "../escape.sh" },
-              { tool: "bash", prompt: "curl http://127.0.0.1:9999" }
-            ]
-          }),
-          ctx
-        )
-      )
-
-      expect(res.ok).toBe(true)
-      const expectedSanitized = [{ tool: "bash", prompt: "pnpm test" }]
-      expect(seenRequestPrompts).toEqual(expectedSanitized)
-      expect(seenApprovedPrompts).toEqual(expectedSanitized)
-      expect(planStore.getState().allowedPrompts).toEqual(expectedSanitized)
-      expect(JSON.parse(res.content).allowedPrompts).toEqual(expectedSanitized)
-    })
-  })
-
+describe("RC-02 — Tool Security & Dead Wires", () => {
   describe("2. notebookTool path confinement & unread FileStateCache guard", () => {
     it("enforces canonicalized root confinement (traversal + symlinks + parent symlinks + allowedRoots) on notebook_read and notebook_edit", async () => {
       const base = makeTempDir("rc02-nb-confine-")
@@ -486,11 +242,9 @@ describe("RC-02 — exit_plan_mode Privilege-Escalation Security Fix & Tool Dead
   })
 
   describe("4. executeBatchTool BATCH_DISALLOWED_TOOL_NAMES sync", () => {
-    it("excludes interactive plan, question, worktree, and synthetic_output tools from inner batch execution", async () => {
+    it("excludes interactive question, worktree, and synthetic_output tools from inner batch execution", async () => {
       for (const required of [
         "ask_user_question",
-        "enter_plan_mode",
-        "exit_plan_mode",
         "enter_worktree",
         "exit_worktree",
         "synthetic_output",
@@ -526,8 +280,6 @@ describe("RC-02 — exit_plan_mode Privilege-Escalation Security Fix & Tool Dead
       const pool: ReadonlyArray<WorkspaceTool> = [
         makeStubTool("read"),
         makeStubTool("ask_user_question"),
-        makeStubTool("enter_plan_mode"),
-        makeStubTool("exit_plan_mode"),
         makeStubTool("enter_worktree"),
         makeStubTool("exit_worktree"),
         makeStubTool("synthetic_output")
@@ -555,8 +307,6 @@ describe("RC-02 — exit_plan_mode Privilege-Escalation Security Fix & Tool Dead
       // Every disallowed interactive / control tool is excluded from inner dispatch
       for (const disallowedName of [
         "ask_user_question",
-        "enter_plan_mode",
-        "exit_plan_mode",
         "enter_worktree",
         "exit_worktree",
         "synthetic_output"

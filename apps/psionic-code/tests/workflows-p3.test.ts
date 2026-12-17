@@ -427,7 +427,7 @@ return { s1: s1.output, s2: s2.output };
     }
   })
 
-  it("enforces confined VM security (no process/require/fs/fetch/Function escape) AND inner subagent plan-mode permission & sandbox boundaries", async () => {
+  it("enforces confined VM security (no process/require/fs/fetch/Function escape) AND inner subagent dontAsk-mode permission & sandbox boundaries", async () => {
     const { cwd, homeDir, workflowsDir, cleanup } = makeTempDirs("psionic-wf-sec-")
     try {
       fs.writeFileSync(path.join(cwd, "note.txt"), "hello-from-workspace\n", "utf8")
@@ -581,7 +581,7 @@ return r.output;
               choices: [
                 {
                   delta: {
-                    content: `write_blocked=${observedWriteBlockedToolMsg.includes("plan mode")} read_ok=${(toolMsgs[1]?.content ?? "").includes("hello-from-workspace")}`
+                    content: `write_blocked=${observedWriteBlockedToolMsg.includes("dontAsk mode")} read_ok=${(toolMsgs[1]?.content ?? "").includes("hello-from-workspace")}`
                   }
                 }
               ]
@@ -603,7 +603,7 @@ return r.output;
         {
           homeDir,
           workflowsDir,
-          permissionMode: "plan",
+          permissionMode: "dontAsk",
           toolSurfaceMode: "all",
           decisionSettings: { enabled: false },
           loadSettingsPermissions: false
@@ -612,17 +612,13 @@ return r.output;
 
       const events = [
         ...(await Effect.runPromise(
-          Stream.runCollect(session.streamTurn("Run workflow in plan mode", { fetchImpl }))
+          Stream.runCollect(session.streamTurn("Run workflow in dontAsk mode", { fetchImpl }))
         ))
       ]
-      // File must NOT have been written in plan mode!
+      // File must NOT have been written in dontAsk mode!
       expect(fs.existsSync(path.join(cwd, "hacked.txt"))).toBe(false)
-      // Plan mode strips write/edit/bash from child subagents AND blocks hallucinated write calls
-      expect(childToolNamesSeen).not.toContain("write")
-      expect(childToolNamesSeen).not.toContain("edit")
-      expect(childToolNamesSeen).not.toContain("bash")
       expect(childToolNamesSeen).toContain("read")
-      expect(observedWriteBlockedToolMsg).toContain("Unknown tool 'write'")
+      expect(observedWriteBlockedToolMsg).toContain("dontAsk mode")
       // Depth-1 guard: child subagent never gets `workflow` or `agent` tools
       expect(childToolNamesSeen).not.toContain(WORKFLOW_TOOL_NAME)
       expect(childToolNamesSeen).not.toContain("agent")

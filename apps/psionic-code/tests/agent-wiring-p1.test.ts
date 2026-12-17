@@ -874,12 +874,12 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
       expect(session.getTools().some((t) => t.name === EXECUTE_BATCH_TOOL_NAME)).toBe(false)
     })
 
-    it("enforces full permission gate on inner tools: blocks write/bash in plan mode, allows read, prompts in ask mode, honors deny rules", async () => {
+    it("enforces full permission gate on inner tools: blocks write/bash in dontAsk mode, allows read, prompts in ask mode, honors deny rules", async () => {
       const repo = makeGitRepo("psionic-batch-perm-")
       const memDir = makeTempDir("psionic-batch-perm-mem-")
 
-      // 1. PLAN MODE: read-only inner call allowed; mutating write & bash strictly BLOCKED!
-      const planSession = new ChatSession(
+      // 1. DONT_ASK MODE: read-only inner call allowed; mutating write & bash strictly BLOCKED!
+      const strictSession = new ChatSession(
         TEST_ENDPOINT,
         undefined,
         [],
@@ -893,7 +893,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
           enableMemory: false,
           memoryDir: memDir,
           enableCodeMode: true,
-          permissionMode: "plan",
+          permissionMode: "dontAsk",
           decisionSettings: { enabled: false }
         }
       )
@@ -938,27 +938,27 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
         return results
       }
 
-      // Plan mode allows read-only inner call
-      const planReadResults = await runBatchTurn(
-        planSession,
+      // dontAsk mode allows read-only inner call
+      const strictReadResults = await runBatchTurn(
+        strictSession,
         'const txt = await tools.read({ filePath: "alpha.txt" }); return { ok: txt.includes("ALPHA_CONTENT_LINE") };'
       )
-      expect(planReadResults.some((r) => r.includes('"ok": true'))).toBe(true)
+      expect(strictReadResults.some((r) => r.includes('"ok": true'))).toBe(true)
 
-      // Plan mode BLOCKS inner write
-      const planWriteResults = await runBatchTurn(
-        planSession,
+      // dontAsk mode BLOCKS inner write
+      const strictWriteResults = await runBatchTurn(
+        strictSession,
         'await tools.write({ filePath: "blocked.txt", content: "should not exist" }); return "wrote";'
       )
-      expect(planWriteResults.some((r) => r.includes("read-only plan mode"))).toBe(true)
+      expect(strictWriteResults.some((r) => r.includes("dontAsk mode"))).toBe(true)
       expect(fs.existsSync(path.join(repo, "blocked.txt"))).toBe(false)
 
-      // Plan mode BLOCKS inner bash
-      const planBashResults = await runBatchTurn(
-        planSession,
+      // dontAsk mode BLOCKS inner bash
+      const strictBashResults = await runBatchTurn(
+        strictSession,
         'await tools.bash({ command: "touch bash_blocked.txt" }); return "ran";'
       )
-      expect(planBashResults.some((r) => r.includes("read-only plan mode"))).toBe(true)
+      expect(strictBashResults.some((r) => r.includes("dontAsk mode"))).toBe(true)
       expect(fs.existsSync(path.join(repo, "bash_blocked.txt"))).toBe(false)
 
       // 2. ASK MODE: inner write triggers onApprovalRequest; deny blocks write, allow permits write!

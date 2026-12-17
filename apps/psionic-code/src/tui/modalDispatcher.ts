@@ -13,7 +13,6 @@ import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { MailboxMessage } from "../agents/mailbox.ts"
 import type { PromptHistoryRecord } from "../chat/history.ts"
 import type { PermissionRule } from "../chat/permissions.ts"
-import { resolvePlanFilePath } from "../chat/planStore.ts"
 import { readStoredPreferences, type PreferenceTuiScreenMode, type ReasoningEffortProfile } from "../chat/preferences.ts"
 import type { ChatSession } from "../chat/session.ts"
 import { listSavedSessions, loadSavedSession, type LoadedSession, type SavedSessionSummary } from "../chat/transcript.ts"
@@ -22,7 +21,6 @@ import type { McpManager } from "../mcp/client.ts"
 import { resolveUserSettingsPath, updateSettingsFileSync } from "../runtime/settingsCascade.ts"
 import type { AskUserQuestionRequest, AskUserQuestionResponse } from "../tools/askUserQuestionTool.ts"
 import { ALLOWED_SESSION_COLORS, type SessionAccentColor } from "../tools/configTool.ts"
-import type { PlanApprovalDecision, PlanApprovalRequest } from "../tools/planTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import type { BtwModalState } from "./btwModal.ts"
 import type { ContextModalState } from "./contextModal.ts"
@@ -56,7 +54,6 @@ import type {
 } from "./modals/safetyGuards.ts"
 import type { SkillsModalState } from "./modals/skillsModal.ts"
 import type { TeamMemberView, TeamModalState } from "./modals/teamModal.ts"
-import type { PlanApprovalModalState } from "./planApprovalModal.ts"
 import type { QuestionModalState } from "./questionModal.ts"
 import type { ResumePickerState } from "./resumePicker.ts"
 import type { RewindModalState } from "./rewindModal.ts"
@@ -85,7 +82,6 @@ interface LazyModalModuleMap {
   skills: typeof import("./modals/skillsModal.ts")
   team: typeof import("./modals/teamModal.ts")
   permissions: typeof import("./permissionsModal.ts")
-  planApproval: typeof import("./planApprovalModal.ts")
   question: typeof import("./questionModal.ts")
   resumePicker: typeof import("./resumePicker.ts")
   rewind: typeof import("./rewindModal.ts")
@@ -119,7 +115,6 @@ const LAZY_MODAL_ASYNC_LOADERS: { readonly [K in LazyModalKey]: () => Promise<La
   skills: () => import("./modals/skillsModal.ts"),
   team: () => import("./modals/teamModal.ts"),
   permissions: () => import("./permissionsModal.ts"),
-  planApproval: () => import("./planApprovalModal.ts"),
   question: () => import("./questionModal.ts"),
   resumePicker: () => import("./resumePicker.ts"),
   rewind: () => import("./rewindModal.ts"),
@@ -177,7 +172,7 @@ interface ChatSessionRc09Seam {
 /** Canonical Wave 3 + P3 modal IDs supported by `chatApp.ts` modal dispatch. */
 export const WAVE3_MODAL_IDS = [
   "config", "status", "usage", "model", "permissions", "tasks", "diff", "copy",
-  "resume", "context", "doctor", "help", "shortcuts", "keybindings", "plan",
+  "resume", "context", "doctor", "help", "shortcuts", "keybindings",
   "btw", "mcp", "hooks", "agents", "skills", "memory", "team", "export",
   "stats", "terminal-setup", "search", "history-search", "theme", "output-style",
   "color", "rewind", "bypass-permissions", "invalid-settings", "mcp-multiselect", "worktree-exit"
@@ -224,12 +219,6 @@ function renderModalByKind(
       const mod = loadModalModuleSync("rewind")
       if (!mod) { void loadModalModule("rewind"); return false }
       mod.renderRewindModal(renderer, container, theme, state as RewindModalState)
-      return true
-    }
-    case "plan-approval-modal": {
-      const mod = loadModalModuleSync("planApproval")
-      if (!mod) { void loadModalModule("planApproval"); return false }
-      mod.renderPlanApprovalModal(renderer, container, theme, state as PlanApprovalModalState)
       return true
     }
     case "question-modal": {
@@ -708,7 +697,6 @@ function modalIdToLazyKey(id: string): LazyModalKey | undefined {
     case "shortcuts":
     case "keybindings":
     case "help": return "helpOverlay"
-    case "plan": return "planApproval"
     case "btw": return "btw"
     case "mcp": return "mcp"
     case "hooks": return "hooks"
@@ -1134,54 +1122,6 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         return true
       }
 
-      case "plan": {
-        const planStore = session?.getPlanStore()
-        const planState = planStore?.reloadFromDisk()
-        const planPath = planState?.planPath ?? resolvePlanFilePath({ sessionId: session?.getSessionId() ?? "session", homeDir })
-        if (modalOpts.args?.trim().toLowerCase() === "open" && deps.onOpenFileInEditor) {
-          try {
-            fs.mkdirSync(path.dirname(planPath), { recursive: true })
-            if (!fs.existsSync(planPath)) fs.writeFileSync(planPath, planState?.content ?? "# Plan\n\n", "utf8")
-          } catch { /* ignore */ }
-          void Promise.resolve(deps.onOpenFileInEditor(planPath))
-            .then(() => { planStore?.reloadFromDisk(); deps.onUpdateChrome?.(); redraw() })
-            .catch(() => {})
-          return true
-        }
-        const mod = loadModalModuleSync("planApproval")
-        if (!mod) return false
-        const planContent =
-          planState && planState.content.trim().length > 0
-            ? planState.content
-            : "# Plan\n\n(No active plan drafted yet. Run `/plan <task>` to draft a plan.)"
-        const { descriptor } = mod.createPlanApprovalModalDescriptor({
-          request: {
-            sessionId: session?.getSessionId() ?? "session", planPath, planContent,
-            allowedPrompts: planState?.allowedPrompts ?? [], revisionCount: planState?.revisionCount ?? 0
-          },
-          onOpenInEditor: deps.onOpenFileInEditor
-            ? async (targetPath, currentContent) => {
-                try {
-                  fs.mkdirSync(path.dirname(targetPath), { recursive: true })
-                  if (!fs.existsSync(targetPath)) fs.writeFileSync(targetPath, currentContent, "utf8")
-                } catch { /* ignore */ }
-                await deps.onOpenFileInEditor?.(targetPath)
-                try { return planStore?.reloadFromDisk().content ?? fs.readFileSync(targetPath, "utf8") } catch { return undefined }
-              }
-            : undefined,
-          onChange: redraw,
-          onResolve: (decision) => {
-            if (decision.approved && session) {
-              if (decision.nextPermissionMode) session.setPermissionMode(decision.nextPermissionMode)
-              deps.onUpdateChrome?.()
-            }
-            redraw()
-          }
-        })
-        pushWithRedraw(descriptor, (r, c, th) => mod.renderPlanApprovalModal(r, c, th, descriptor.getState()))
-        return true
-      }
-
       case "help": {
         const mod = loadModalModuleSync("helpOverlay")
         if (!mod) return false
@@ -1597,43 +1537,6 @@ export async function promptTrustDialog(options: {
     })
     options.modalCoordinator.pushDescriptor(descriptor, (r, c, th) =>
       mod.renderTrustDialog(r, c, th, descriptor.getState())
-    )
-  })
-}
-
-export async function promptPlanApprovalModal(options: {
-  readonly modalCoordinator: ChatAppModalCoordinator
-  readonly request: PlanApprovalRequest
-  readonly viewportLines: number
-  readonly onOpenInEditor: (currentContent: string) => Promise<string | undefined>
-  readonly onChange: () => void
-  readonly onApproved: (decision: PlanApprovalDecision) => void
-  readonly onFocusInput: () => void
-}): Promise<PlanApprovalDecision> {
-  const mod = await loadModalModule("planApproval")
-  return new Promise<PlanApprovalDecision>((resolve) => {
-    let settled = false
-    const { descriptor } = mod.createPlanApprovalModalDescriptor({
-      request: options.request, viewportLines: options.viewportLines,
-      onOpenInEditor: async (_planPath, currentContent) => {
-        const edited = await options.onOpenInEditor(currentContent)
-        if (edited !== undefined) {
-          try { fs.writeFileSync(options.request.planPath, edited, "utf8") } catch { /* ignore */ }
-          return edited
-        }
-        return undefined
-      },
-      onChange: options.onChange,
-      onResolve: (decision) => {
-        if (settled) return
-        settled = true
-        if (decision.approved) options.onApproved(decision)
-        options.onFocusInput()
-        resolve(decision)
-      }
-    })
-    options.modalCoordinator.pushDescriptor(descriptor, (r, c, th) =>
-      mod.renderPlanApprovalModal(r, c, th, descriptor.getState())
     )
   })
 }

@@ -79,10 +79,6 @@ import {
   createPermissionsModalDescriptor,
   renderPermissionsModal
 } from "../../src/tui/permissionsModal.ts"
-import {
-  createPlanApprovalModalDescriptor,
-  renderPlanApprovalModal
-} from "../../src/tui/planApprovalModal.ts"
 import { PromptQueue, renderPromptQueueBar } from "../../src/tui/promptQueue.ts"
 import {
   createQuestionModalDescriptor,
@@ -333,7 +329,6 @@ const FIXTURE_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   { name: "context", description: "Inspect 10x10 token budget breakdown across context window", kind: "local" },
   { name: "doctor", description: "Run local Psionic health, ripgrep, git, and MCP diagnostics", kind: "local" },
   { name: "rewind", description: "Rewind code and/or conversation to a prior checkpoint", kind: "local" },
-  { name: "plan", description: "Toggle read-only Plan Mode with scrollable approval modal", kind: "local" },
   { name: "mcp", description: "Inspect and manage stdio/HTTP/OAuth MCP servers & resources", kind: "local" },
   { name: "diff", description: "Inspect workspace and per-turn Myers inline diffs", kind: "local" },
   { name: "tasks", description: "Tail output or kill running background tasks & subagents", kind: "local" }
@@ -733,7 +728,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
         gap: 2,
         flexWrap: "wrap"
       })
-      for (const mode of ["ask", "acceptEdits", "plan", "bypassPermissions"] as const) {
+      for (const mode of ["ask", "acceptEdits", "bypassPermissions"] as const) {
         pillRow.add(
           new TextRenderable(renderer, {
             id: `pill-${mode}`,
@@ -1772,48 +1767,6 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
       })
       desc.controller.handleKey({ name: "return", sequence: "\r", ctrl: false, meta: false, shift: false })
       return mountDescriptorStory(renderer, container, theme, desc, renderRewindModal)
-    }
-  },
-  {
-    id: "plan-approval",
-    title: "Plan Mode Approval Modal (Scrollable Markdown + Sticky Footer)",
-    category: "Blocking Approvals & Flows",
-    wave: "Wave 1H",
-    description:
-      "ExitPlanMode modal displaying the Markdown plan, requested allowedPrompts, context usage indicator, Ctrl+G $EDITOR edit, and 'Clear context & auto-accept' option.",
-    checklist: [
-      "Markdown plan body scrolls cleanly with sticky action footer",
-      "Context usage percentage & allowedPrompts are clearly surfaced",
-      "Ctrl+G $EDITOR hint and feedback input work cleanly"
-    ],
-    mount: (renderer, container, theme) => {
-      const desc = createPlanApprovalModalDescriptor({
-        request: {
-          sessionId: "sess_91a4b2",
-          planPath: "/Users/admin/.openagents/psionic-code/plans/v02-ship-gate.md",
-          planContent: [
-            "# Psionic Code v0.2 Ship Gate Plan",
-            "",
-            "## 1. Final Integration",
-            "- Wire Wave 3 modals (`/config`, `/context`, `/doctor`, `/mcp`, `/tasks`, `/diff`) into `chatApp.ts`.",
-            "- Register bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`) and Task DAG tools.",
-            "",
-            "## 2. Automated Verification",
-            "- Run `test:local`, `test:cloud`, and `test:dev` cleanly.",
-            "- Execute `build:npm` and assert `purity-receipt.json` reports 0 forbidden modules/strings.",
-            "",
-            "## 3. Live PTY E2E",
-            "- Exercise cold boot, streaming Bash, Myers inline diffs, `!bash`, and `Esc+Esc` Rewind against `127.0.0.1:8093`."
-          ].join("\n"),
-          allowedPrompts: [
-            { tool: "bash", prompt: "run vitest and bun build:npm" },
-            { tool: "bash", prompt: "execute live PTY smoke checks" }
-          ],
-          revisionCount: 1,
-          contextUsedPercent: 64
-        }
-      })
-      return mountDescriptorStory(renderer, container, theme, desc, renderPlanApprovalModal)
     }
   },
   {

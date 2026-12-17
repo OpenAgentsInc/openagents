@@ -68,9 +68,7 @@ export const DEFERRED_BUILTIN_TOOL_NAMES = [
   "cron_create",
   "cron_delete",
   "cron_list",
-  "enter_plan_mode",
   "enter_worktree",
-  "exit_plan_mode",
   "exit_worktree",
   "list_agents",
   "list_mcp_resources",
@@ -340,27 +338,6 @@ export function lexicalToolMatchScore(
       )
     ) {
       return 0.88
-    }
-  }
-
-  // Wave-2/3: Plan mode entry & approval exit
-  if (nameLow === "enter_plan_mode" || nameLow === "exit_plan_mode") {
-    const isExitCue =
-      /\b(?:exit|leave|finish|submit|approve|complete)\s+(?:the\s+)?(?:(?:design|implementation)\s+)?plan(?:\s+mode)?\b|\bplan\s+(?:approval|review)\b/.test(
-        promptLower
-      )
-    const isEnterCue =
-      /\b(?:enter|start|switch\s+to|enable|draft|begin)\s+(?:the\s+|a\s+|an\s+)?(?:plan\s+mode|(?:design|implementation)\s+plan)\b|\benter\s+plan\b/.test(
-        promptLower
-      )
-    const isGeneralPlanCue =
-      /\bplan\s+mode\b|\bdesign\s+plans?\b|\bimplementation\s+plans?\b/.test(promptLower)
-    if (nameLow === "enter_plan_mode") {
-      if (isEnterCue) return 0.9
-      if (isGeneralPlanCue) return isExitCue ? 0.79 : 0.86
-    } else {
-      if (isExitCue) return 0.9
-      if (isGeneralPlanCue) return isEnterCue ? 0.79 : 0.82
     }
   }
 
@@ -1214,7 +1191,7 @@ export type ResolvedDeferredToolInvocation =
 /**
  * Resolves a `call_dynamic_tool` raw JSON payload against the active candidate tool pool.
  * Shared between `call_dynamic_tool.executeRaw` and `ChatSession` permission enforcement so
- * every deferred invocation routes through `plan` mode, decision gate, and `ask` approval
+ * every deferred invocation routes through permission rules, decision gate, and `ask` approval
  * using the actual resolved target tool's safety metadata.
  */
 export function parseDeferredToolInvocation(

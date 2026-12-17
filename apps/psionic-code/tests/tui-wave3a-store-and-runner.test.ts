@@ -508,7 +508,6 @@ describe("Wave 3A (#14804): Context-bound UiEffectRunner, TurnPart[] Subscriptio
         "./btwModal.ts",
         "./copyPicker.ts",
         "./helpOverlay.ts",
-        "./planApprovalModal.ts",
         "./questionModal.ts",
         "./terminalSetupModal.ts",
         "./trustDialog.ts",

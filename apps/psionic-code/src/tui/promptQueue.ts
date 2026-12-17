@@ -429,7 +429,6 @@ const RSI_IMMEDIATE_SUBCOMMANDS = new Set(["help", "status", "scorecard", "pause
 const REWIND_READONLY_SUBCOMMANDS = new Set(["list", "help", "-h", "--help"])
 
 const MODE_PERMISSION_SUBCOMMANDS = new Set([
-  "plan",
   "ask",
   "manual",
   "acceptedits",

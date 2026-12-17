@@ -629,13 +629,13 @@ describe("Layer 4 — Bypass-Immune Permission Evaluation", () => {
     expect(asked.reason._tag).toBe("Rule")
   })
 
-  it("enforces mode policies for plan, acceptEdits, and manual", () => {
+  it("enforces mode policies for dontAsk, acceptEdits, and manual", () => {
     expect(
       evaluatePermission({
         toolName: "Edit",
         isReadOnly: false,
         isFileEdit: true,
-        mode: "plan",
+        mode: "dontAsk",
         rules: []
       }).behavior
     ).toBe("deny")

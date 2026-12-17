@@ -3,7 +3,7 @@
  *
  * Defines stable, OpenTUI-friendly modal stack, key-handling, action-hint, and
  * tabbed-frame interfaces so leaf modal modules (`trustDialog`, `rewindModal`,
- * `planApprovalModal`, `questionModal`, `permissionsModal`, `tasksModal`,
+ * `questionModal`, `permissionsModal`, `tasksModal`,
  * `diffModal`, `contextModal`, `doctorModal`, `mcpManagerModal`, etc.) compile
  * cleanly against a shared contract without editing `chatApp.ts`.
  */

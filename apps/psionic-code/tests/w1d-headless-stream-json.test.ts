@@ -596,7 +596,7 @@ describe("Wave 1D (R2-06) — Bidirectional --input-format=stream-json NDJSON re
       `${JSON.stringify({
         type: "control_request",
         request_id: "ctl-perm-ok",
-        request: { subtype: "set_permission_mode", mode: "plan" }
+        request: { subtype: "set_permission_mode", mode: "dontAsk" }
       })}\n`
     )
     stdin.write(

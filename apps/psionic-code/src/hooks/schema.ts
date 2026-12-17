@@ -1140,7 +1140,7 @@ export type ToolArbitrationOutcome =
  *
  * Security invariants (hard, unbypassable):
  * 1. Explicit permission `deny` rule ALWAYS wins.
- * 2. `plan` / `dontAsk` mode `deny` ALWAYS wins.
+ * 2. `dontAsk` mode `deny` ALWAYS wins.
  * 3. Nemotron safety `"block"` ALWAYS wins (NEVER bypassed by hook `"allow"`).
  * 4. Explicit permission `ask` rule, worktree confinement violation, or Nemotron `"prompt_user"`
  *    can NEVER be downgraded to `"allow"` by a hook returning `"allow"`.
@@ -1151,15 +1151,12 @@ export type ToolArbitrationOutcome =
 export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbitrationOutcome {
   const { permissionDecision, safetyAction, worktreeSafe, hookDecision } = input
 
-  // 1. Core Layer 4 permission deny (explicit deny rule, plan mode, dontAsk)
+  // 1. Core Layer 4 permission deny (explicit deny rule, dontAsk)
   if (permissionDecision.behavior === "deny") {
     const preview =
-      permissionDecision.reason._tag === "Mode" && permissionDecision.reason.mode === "plan"
-        ? "blocked (plan mode)"
-        : permissionDecision.reason._tag === "Mode" &&
-            permissionDecision.reason.mode === "dontAsk"
-          ? "blocked (dontAsk mode)"
-          : "blocked (permission rule)"
+      permissionDecision.reason._tag === "Mode" && permissionDecision.reason.mode === "dontAsk"
+        ? "blocked (dontAsk mode)"
+        : "blocked (permission rule)"
     return {
       behavior: "deny",
       reason: permissionDecision.reason,
@@ -1250,7 +1247,7 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
 
   // 7. Default mode-level ask (`manual` / `acceptEdits`):
   //    Hook `"allow"` may approve a routine mode-level ask ONLY because every non-bypassable
-  //    security guard above (deny rules, ask rules, plan/dontAsk, Nemotron,
+  //    security guard above (deny rules, ask rules, dontAsk, Nemotron,
   //    and worktree confinement) has already been verified.
   if (permissionDecision.behavior === "ask") {
     if (hookDecision.decision === "allow") {
