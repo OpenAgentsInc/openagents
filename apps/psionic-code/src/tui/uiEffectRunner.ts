@@ -1,12 +1,14 @@
 /**
- * Tracked Effect fiber runner for TUI event & modal callbacks.
+ * Context-bound single-boundary Effect fiber runner for TUI event & modal callbacks.
  *
- * Replaces ad-hoc untracked `Effect.runPromise(...)` calls in UI callbacks so
- * every in-flight UI Effect fiber is tracked, failures emit structured error
- * records instead of silent unhandled rejections, and `disposeAll()` cleanly
- * interrupts all active fibers on TUI shutdown.
+ * Binds `Effect.runPromiseWith(context)` and `Effect.runForkWith(context)` once
+ * from the CLI `Scope` / `Context` (`opencode/packages/cli/src/commands/handlers/default.ts:106-109`)
+ * so every in-flight UI Effect fiber inherits ambient services, failures emit
+ * structured error records instead of silent unhandled rejections, and
+ * `disposeAll()` cleanly interrupts all active fibers on TUI shutdown.
  */
 import * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
@@ -18,22 +20,25 @@ export interface UiEffectErrorRecord {
   readonly timestampMs: number
 }
 
-export interface UiEffectRunnerOptions {
+export interface UiEffectRunnerOptions<R = never> {
+  readonly context?: Context.Context<R> | undefined
   readonly onError?: ((record: UiEffectErrorRecord) => void) | undefined
   readonly maxErrorHistory?: number | undefined
 }
 
-export interface UiEffectRunner {
+export interface UiEffectRunner<R = never> {
+  /** Ambient Effect `Context` bound once when this runner was created. */
+  readonly context: Context.Context<R>
   /**
-   * Execute an `Effect` as a tracked fiber and resolve/reject a Promise with its result.
+   * Execute an `Effect` as a tracked fiber with the bound `Context` and resolve/reject a Promise.
    * Non-interrupt failures are recorded via `onError` and re-thrown to the caller.
    */
-  run<A, E>(label: string, effect: Effect.Effect<A, E, never>): Promise<A>
+  run<A, E>(label: string, effect: Effect.Effect<A, E, R>): Promise<A>
   /**
-   * Fork an `Effect` as a tracked background fiber without throwing into the caller.
+   * Fork an `Effect` as a tracked background fiber with the bound `Context` without throwing into the caller.
    * Non-interrupt failures are captured and forwarded to `onError`.
    */
-  runFireAndForget<A, E>(label: string, effect: Effect.Effect<A, E, never>): Fiber.Fiber<A, E> | undefined
+  runFireAndForget<A, E>(label: string, effect: Effect.Effect<A, E, R>): Fiber.Fiber<A, E> | undefined
   /** Number of currently active fibers tracked by this runner. */
   getActiveCount(): number
   /** Bounded structured error history recorded by this runner. */
@@ -54,11 +59,18 @@ function formatErrorMessage(squashed: unknown): string {
   }
 }
 
-export function createUiEffectRunner(options: UiEffectRunnerOptions = {}): UiEffectRunner {
+export function createUiEffectRunner<R = never>(
+  options: UiEffectRunnerOptions<R> = {}
+): UiEffectRunner<R> {
+  const resolvedContext: Context.Context<R> =
+    options.context ?? Context.makeUnsafe<R>(Context.empty().mapUnsafe)
+  const runFork = Effect.runForkWith(resolvedContext)
+  const runPromise = Effect.runPromiseWith(resolvedContext)
   const activeFibers = new Set<Fiber.Fiber<unknown, unknown>>()
   const errorHistory: Array<UiEffectErrorRecord> = []
   const maxErrorHistory = Math.max(1, Math.floor(options.maxErrorHistory ?? 50))
   let disposed = false
+  let inflightDispose: Promise<void> | undefined
 
   const recordCause = <E>(label: string, cause: Cause.Cause<E>): void => {
     if (Cause.hasInterruptsOnly(cause)) return
@@ -81,12 +93,14 @@ export function createUiEffectRunner(options: UiEffectRunnerOptions = {}): UiEff
   }
 
   return {
-    run<A, E>(label: string, effect: Effect.Effect<A, E, never>): Promise<A> {
+    context: resolvedContext,
+
+    run<A, E>(label: string, effect: Effect.Effect<A, E, R>): Promise<A> {
       if (disposed) {
         return Promise.reject(new Error(`UiEffectRunner is disposed (${label})`))
       }
       return new Promise<A>((resolve, reject) => {
-        const fiber = Effect.runFork(effect)
+        const fiber = runFork(effect)
         activeFibers.add(fiber)
         fiber.addObserver((exit) => {
           activeFibers.delete(fiber)
@@ -103,10 +117,10 @@ export function createUiEffectRunner(options: UiEffectRunnerOptions = {}): UiEff
 
     runFireAndForget<A, E>(
       label: string,
-      effect: Effect.Effect<A, E, never>
+      effect: Effect.Effect<A, E, R>
     ): Fiber.Fiber<A, E> | undefined {
       if (disposed) return undefined
-      const fiber = Effect.runFork(effect)
+      const fiber = runFork(effect)
       activeFibers.add(fiber)
       fiber.addObserver((exit) => {
         activeFibers.delete(fiber)
@@ -130,16 +144,24 @@ export function createUiEffectRunner(options: UiEffectRunnerOptions = {}): UiEff
     },
 
     async disposeAll(): Promise<void> {
-      if (disposed && activeFibers.size === 0) return
       disposed = true
+      if (inflightDispose) {
+        await inflightDispose
+        return
+      }
       if (activeFibers.size === 0) return
       const snapshot = Array.from(activeFibers)
       activeFibers.clear()
-      try {
-        await Effect.runPromise(Fiber.interruptAll(snapshot))
-      } catch {
-        // Best-effort interruption during TUI shutdown
-      }
+      inflightDispose = (async () => {
+        try {
+          await runPromise(Fiber.interruptAll(snapshot))
+        } catch {
+          // Best-effort interruption during TUI shutdown
+        } finally {
+          inflightDispose = undefined
+        }
+      })()
+      await inflightDispose
     }
   }
 }

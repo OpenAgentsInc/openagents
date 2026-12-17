@@ -131,7 +131,11 @@ async function prepareSessionContext(parsed: ParsedCliArgs, headless: boolean) {
   return { ok: true as const, effectiveCwd, envOverrides, effectiveModel: parsed.model ?? envOverrides.model, effectiveEffort: parsed.reasoningEffort ?? envOverrides.effortLevel, promptResolution }
 }
 
-async function runChatOrPrint(parsed: ParsedCliArgs, runState: Context.Service.Shape<typeof CliRunState>): Promise<number> {
+async function runChatOrPrint(
+  parsed: ParsedCliArgs,
+  runState: Context.Service.Shape<typeof CliRunState>,
+  effectContext: Context.Context<never>
+): Promise<number> {
   if (parsed.mode === "error") { process.stderr.write(`${parsed.error ?? "Invalid arguments"}\n`); return 2 }
   const stdinIsPiped = process.stdin.isTTY !== true, stdoutIsTTY = process.stdout.isTTY === true, printRequested = parsed.mode === "print"
   applyDebugAndRuntimeEnv(parsed)
@@ -211,7 +215,7 @@ async function runChatOrPrint(parsed: ParsedCliArgs, runState: Context.Service.S
   runState.profiler.writeReport(); runState.markTuiActive()
   writeCliDebugLog("mode", `dispatching interactive tui model=${effectiveModel ?? "default"} verbose=${Boolean(parsed.verbose)}`)
   await launchChatTui({
-    ...sharedTurnOpts, mode: effectiveMode, model: effectiveModel, fallbackModel: parsed.fallbackModel,
+    ...sharedTurnOpts, context: effectContext, profiler: runState.profiler, mode: effectiveMode, model: effectiveModel, fallbackModel: parsed.fallbackModel,
     dangerouslySkipPermissions: parsed.dangerouslySkipPermissions, allowDangerouslySkipPermissions: parsed.allowDangerouslySkipPermissions,
     tools: parsed.tools, additionalDirectories: parsed.addDirs, agent: parsed.agent, agents: parsed.agents, apiTimeoutMs: ctx.envOverrides.apiTimeoutMs,
     mcpServers: parsed.mcpServers, mcpConfigs: parsed.mcpConfigs, strictMcpConfig: parsed.strictMcpConfig, bare: parsed.bare, verbose: parsed.verbose,
@@ -220,13 +224,22 @@ async function runChatOrPrint(parsed: ParsedCliArgs, runState: Context.Service.S
   return 0
 }
 
-const routeHandler = (subPath: ReadonlyArray<string>, run: (parsed: ParsedCliArgs, state: Context.Service.Shape<typeof CliRunState>) => Promise<number>, initNet = true) =>
+const routeHandler = (
+  subPath: ReadonlyArray<string>,
+  run: (
+    parsed: ParsedCliArgs,
+    state: Context.Service.Shape<typeof CliRunState>,
+    context: Context.Context<never>
+  ) => Promise<number>,
+  initNet = true
+) =>
   async () => ({
     default: (input: any) => Effect.gen(function* () {
       const state = yield* CliRunState
+      const context = yield* Effect.context<never>()
       const shared: SharedConfigInput = subPath.length === 0 ? (input as SharedConfigInput) : yield* Commands.spec
       const parsed = resolveCapturedInvocation({ path: [PSIONIC_CODE_BIN, ...subPath], input: input as Record<string, unknown>, shared }, { stdinIsPiped: process.stdin.isTTY !== true })
-      state.setExitCode(yield* Effect.promise(async () => { if (initNet) await ensureNetworkGuards(); return run(parsed, state) }))
+      state.setExitCode(yield* Effect.promise(async () => { if (initNet) await ensureNetworkGuards(); return run(parsed, state, context) }))
     })
   })
 

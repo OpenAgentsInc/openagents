@@ -12,7 +12,6 @@
  * 4. Dimmed OpenTUI rendering metadata, `Tab` / `Right` acceptance, and clean
  *    revision-stamped invalidation on edits, cursor moves, Escape, or new turns.
  */
-import * as Effect from "effect/Effect"
 import type { PromptHistoryRecord } from "../chat/history.ts"
 import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
@@ -25,6 +24,7 @@ import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { BUILTIN_SLASH_COMMANDS, type SlashCommandDescriptor } from "./autocomplete.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
+import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
 
 export type GhostSuggestionSource =
   | "next-prompt"
@@ -93,6 +93,7 @@ export interface LocalLlmNextPromptOptions {
   readonly timeoutMs?: number | undefined
   readonly retryOptions?: ProviderRetryOptions | undefined
   readonly fallbackToHeuristic?: boolean | undefined
+  readonly effectRunner?: Pick<UiEffectRunner, "run"> | undefined
 }
 
 export interface NextPromptPredictionResult {
@@ -328,7 +329,9 @@ export async function predictNextPromptWithLocalLlm(
       assertLocalPsionicEndpointUrl(endpoint.baseUrl, {
         context: "Ghost next-prompt prediction"
       })
-      const completion = await Effect.runPromise(
+      const runner = options.effectRunner ?? createUiEffectRunner()
+      const completion = await runner.run(
+        "ghost.predictNextPrompt",
         requestNonStreamingChatTurn(endpoint, messages, {
           toolChoice: "none",
           signal: controller.signal,
@@ -572,10 +575,15 @@ export class GhostSuggestionController {
   }
   private cachedNextPrompt: GhostSuggestion | undefined
   private inflightAbort: AbortController | undefined
+  private effectRunner: Pick<UiEffectRunner, "run"> | undefined
   private disposed = false
 
   constructor(options: GhostSuggestionControllerOptions = {}) {
     this.options = options
+  }
+
+  setEffectRunner(runner: Pick<UiEffectRunner, "run"> | undefined): void {
+    this.effectRunner = runner
   }
 
   private resolveCommands(): ReadonlyArray<SlashCommandDescriptor> {
@@ -707,6 +715,7 @@ export class GhostSuggestionController {
     })
 
     const outcome = await predictNextPromptWithLocalLlm(turnContext, {
+      ...(this.effectRunner ? { effectRunner: this.effectRunner } : {}),
       ...options,
       signal: controller.signal
     })

@@ -1,6 +1,6 @@
 /**
- * Transcript stream management, static turn planning & remounting, `Ctrl+O`
- * verbose toggling, scrollback virtualization, and `Rewind` rebuild helpers
+ * Transcript stream management, `TurnPart[]` `SubscriptionRef` turn projection,
+ * `Ctrl+O` verbose toggling, scrollback virtualization, and `Rewind` rebuild helpers
  * extracted from `chatApp.ts`.
  */
 import * as fs from "node:fs"
@@ -17,6 +17,7 @@ import {
   type RestoredSessionTurn, type RestoredToolCall
 } from "../chat/transcript.ts"
 import { makeToolCallId } from "../contracts/ids.ts"
+import { formatJumpToBottomLabel, formatStickyPromptText, openExternalLinkSafe } from "./chromeHelpers.ts"
 import {
   buildInlineDiffFromPersistedDiff, buildStructuredInlineDiffFromToolArgs,
   createDiffBlockRenderable, type ClassifiedDiffLine
@@ -25,10 +26,17 @@ import {
   LiveThroughputTracker, PSIONIC_GLYPHS, formatTurnMetrics, formatUserMessageForDisplay
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable, prepareMarkdownForDisplay } from "./markdown.ts"
+import { RenderSlot } from "./state/renderSlot.ts"
+import {
+  createTuiSessionStore, projectTurnPartsToSegments, restoredToolToRenderInput, snapshotToTurnParts,
+  type LegacyStaticTurnPreToolStep, type PlannedTurnSegment, type TuiSessionStore,
+  type TurnPart, type TurnRecord
+} from "./state/sessionStore.ts"
 import {
   createPsionicSyntaxStyle, createPsionicThinkingSyntaxStyle, type PsionicThemeTokens
 } from "./theme.ts"
 import { createPsionicThinkingBlock, type ThinkingBlockHandle } from "./thinkingBlock.ts"
+import type { ToastInput } from "./toastQueue.ts"
 import {
   BashTailBuffer, BlinkingIndicatorController, CollapsedReadSearchGroup,
   createCollapsedReadSearchGroupRenderable, createToolCallRenderable,
@@ -39,10 +47,6 @@ import {
   AdaptiveFlushScheduler, VirtualizedTranscriptWindow,
   formatEarlierItemsIndicator, formatLaterItemsIndicator
 } from "./transcriptWindow.ts"
-import {
-  formatJumpToBottomLabel, formatStickyPromptText, openExternalLinkSafe
-} from "./chromeHelpers.ts"
-import type { ToastInput } from "./toastQueue.ts"
 
 interface ToolTreeRow {
   readonly box: BoxRenderable
@@ -52,13 +56,7 @@ interface ToolTreeRow {
 
 /** Convert a persisted `RestoredToolCall` into a full `ToolRenderInput` preserving Myers diffs. */
 export function restoredToolCallToRenderInput(tool: RestoredToolCall): ToolRenderInput {
-  return {
-    id: tool.id, name: tool.name, summary: tool.summary,
-    ...(tool.arguments !== undefined ? { rawArgs: tool.arguments } : {}),
-    state: tool.ok ? "success" : "error", outcome: tool.ok ? "ok" : "error",
-    preview: tool.preview, durationMs: tool.durationMs,
-    ...(tool.diff !== undefined ? { persistedDiff: tool.diff } : {})
-  }
+  return restoredToolToRenderInput(tool)
 }
 
 interface LiveToolEntry {
@@ -70,8 +68,8 @@ interface LiveToolEntry {
 
 /**
  * Manages per-turn tool rendering, streaming Bash 5-line rolling tails,
- * `CollapsedReadSearchGroup` bursts (700ms debounced target), and live `Ctrl+O`
- * verbose expansion across active turns and static snapshots.
+ * `CollapsedReadSearchGroup` bursts, and live `Ctrl+O` verbose expansion
+ * with `RenderSlot` cleanup (`destroyRecursively()`) on wrapper updates.
  */
 export class ChatAppToolStreamManager {
   private readonly entries = new Map<string, LiveToolEntry>()
@@ -81,9 +79,24 @@ export class ChatAppToolStreamManager {
   private activeBurstWrapper: BoxRenderable | undefined
   private burstSeq = 0
   private readonly groups: Array<{ readonly group: CollapsedReadSearchGroup; readonly wrapper: BoxRenderable }> = []
+  private readonly wrapperSlots = new WeakMap<BoxRenderable, RenderSlot<Renderable>>()
+  private readonly onToolUpsert: ((call: ToolRenderInput) => void) | undefined
 
-  constructor(registry: ToolRendererRegistry = defaultToolRendererRegistry) {
+  constructor(
+    registry: ToolRendererRegistry = defaultToolRendererRegistry,
+    onToolUpsert?: (call: ToolRenderInput) => void
+  ) {
     this.registry = registry
+    this.onToolUpsert = onToolUpsert
+  }
+
+  private getWrapperSlot(wrapper: BoxRenderable): RenderSlot<Renderable> {
+    let slot = this.wrapperSlots.get(wrapper)
+    if (!slot) {
+      slot = new RenderSlot<Renderable>(wrapper)
+      this.wrapperSlots.set(wrapper, slot)
+    }
+    return slot
   }
 
   getRunningCount(): number {
@@ -139,6 +152,7 @@ export class ChatAppToolStreamManager {
       this.activeBurstGroup.addCall(input)
       this.entries.set(params.id, { input, burstGroup: this.activeBurstGroup, wrapper: this.activeBurstWrapper })
       this.paintBurstWrapper(renderHooks.renderer, this.activeBurstWrapper, this.activeBurstGroup, ctx)
+      this.onToolUpsert?.(input)
       return input
     }
 
@@ -151,6 +165,7 @@ export class ChatAppToolStreamManager {
       renderHooks.turnContent.add(wrapper)
     }
     this.entries.set(params.id, { input, bashBuffer, wrapper })
+    this.onToolUpsert?.(input)
     return input
   }
 
@@ -192,6 +207,7 @@ export class ChatAppToolStreamManager {
     } else if (entry.wrapper && renderHooks) {
       this.paintSingleWrapper(renderHooks.renderer, entry.wrapper, entry.input, renderHooks.getContext())
     }
+    this.onToolUpsert?.(entry.input)
     return entry.input
   }
 
@@ -271,6 +287,7 @@ export class ChatAppToolStreamManager {
       }
       this.entries.set(params.id, { input: updated, wrapper })
     }
+    this.onToolUpsert?.(updated)
     return updated
   }
 
@@ -289,14 +306,16 @@ export class ChatAppToolStreamManager {
   }
 
   private paintSingleWrapper(renderer: CliRenderer, wrapper: BoxRenderable, input: ToolRenderInput, ctx: ToolRenderContext): void {
-    for (const child of [...wrapper.getChildren()]) wrapper.remove(child)
-    const node = createToolCallRenderable(renderer, renderToolCall(input, ctx, this.registry), ctx.theme)
-    if (node) wrapper.add(node)
+    this.getWrapperSlot(wrapper).renderInto((c) => {
+      const node = createToolCallRenderable(renderer, renderToolCall(input, ctx, this.registry), ctx.theme)
+      if (node) c.add(node)
+    })
   }
 
   private paintBurstWrapper(renderer: CliRenderer, wrapper: BoxRenderable, group: CollapsedReadSearchGroup, ctx: ToolRenderContext): void {
-    for (const child of [...wrapper.getChildren()]) wrapper.remove(child)
-    wrapper.add(createCollapsedReadSearchGroupRenderable(renderer, group, ctx))
+    this.getWrapperSlot(wrapper).renderInto((c) => {
+      c.add(createCollapsedReadSearchGroupRenderable(renderer, group, ctx))
+    })
   }
 
   dispose(): void {
@@ -307,17 +326,13 @@ export class ChatAppToolStreamManager {
   }
 }
 
-export interface StaticTurnPreToolStep {
-  readonly reasoning?: string | undefined
-  readonly reasoningElapsedMs?: number | undefined
-  readonly prose?: string | undefined
-  readonly toolCountBeforeNext?: number | undefined
-}
+export type StaticTurnPreToolStep = LegacyStaticTurnPreToolStep
 
 export interface StaticTurnSnapshot {
   readonly reasoning: string
   readonly reasoningElapsedMs?: number | undefined
   readonly preToolSteps?: ReadonlyArray<StaticTurnPreToolStep> | undefined
+  readonly parts?: ReadonlyArray<TurnPart> | undefined
   readonly tools: ReadonlyArray<ToolRenderInput>
   readonly reply: string
   readonly metrics?: ChatTurnMetrics | undefined
@@ -325,70 +340,19 @@ export interface StaticTurnSnapshot {
   readonly compactionAfter?: ReadonlyArray<CompactionBoundaryMarker> | undefined
 }
 
-export type PlannedStaticTurnSegment =
-  | { readonly kind: "compaction-before"; readonly marker: CompactionBoundaryMarker }
-  | { readonly kind: "thinking"; readonly content: string; readonly elapsedMs?: number | undefined }
-  | { readonly kind: "prose"; readonly content: string }
-  | { readonly kind: "tools"; readonly calls: ReadonlyArray<ToolRenderInput> }
-  | { readonly kind: "metrics"; readonly metrics: ChatTurnMetrics }
-  | { readonly kind: "compaction-after"; readonly marker: CompactionBoundaryMarker }
+export type PlannedStaticTurnSegment = PlannedTurnSegment
 
-/** Compute exact chronological segments for `buildStaticTurnBox` across `Ctrl+O` & remounts. */
+/** Compute exact chronological segments for `buildStaticTurnBox` via ordered `TurnPart[]`. */
 export function planStaticTurnSegments(
   turn: StaticTurnSnapshot,
   options: { readonly showThinking?: boolean | undefined } = {}
 ): ReadonlyArray<PlannedStaticTurnSegment> {
-  const showThinking = options.showThinking !== false
-  const out: Array<PlannedStaticTurnSegment> = []
-  if (turn.compactionBefore) {
-    for (const marker of turn.compactionBefore) out.push({ kind: "compaction-before", marker })
-  }
-
-  const preSteps = turn.preToolSteps ?? []
-  if (preSteps.length > 0) {
-    let toolCursor = 0
-    for (const step of preSteps) {
-      const targetIdx = Math.max(toolCursor, Math.min(turn.tools.length, step.toolCountBeforeNext ?? toolCursor))
-      if (targetIdx > toolCursor) {
-        out.push({ kind: "tools", calls: turn.tools.slice(toolCursor, targetIdx) })
-        toolCursor = targetIdx
-      }
-      const stepReasoning = (step.reasoning ?? "").trim()
-      if (showThinking && stepReasoning.length > 0) {
-        out.push({
-          kind: "thinking", content: stepReasoning,
-          ...(step.reasoningElapsedMs !== undefined ? { elapsedMs: step.reasoningElapsedMs } : {})
-        })
-      }
-      const stepProse = prepareMarkdownForDisplay(step.prose ?? "").trim()
-      if (stepProse.length > 0) out.push({ kind: "prose", content: stepProse })
-    }
-    if (toolCursor < turn.tools.length) out.push({ kind: "tools", calls: turn.tools.slice(toolCursor) })
-    const finalReasoning = turn.reasoning.trim()
-    if (showThinking && finalReasoning.length > 0) {
-      out.push({
-        kind: "thinking", content: finalReasoning,
-        ...(turn.reasoningElapsedMs !== undefined ? { elapsedMs: turn.reasoningElapsedMs } : {})
-      })
-    }
-  } else {
-    const singleReasoning = turn.reasoning.trim()
-    if (showThinking && singleReasoning.length > 0) {
-      out.push({
-        kind: "thinking", content: singleReasoning,
-        ...(turn.reasoningElapsedMs !== undefined ? { elapsedMs: turn.reasoningElapsedMs } : {})
-      })
-    }
-    if (turn.tools.length > 0) out.push({ kind: "tools", calls: turn.tools })
-  }
-
-  const finalReply = prepareMarkdownForDisplay(turn.reply).trim()
-  if (finalReply.length > 0) out.push({ kind: "prose", content: finalReply })
-  if (turn.metrics) out.push({ kind: "metrics", metrics: turn.metrics })
-  if (turn.compactionAfter) {
-    for (const marker of turn.compactionAfter) out.push({ kind: "compaction-after", marker })
-  }
-  return out
+  const parts = snapshotToTurnParts(turn)
+  return projectTurnPartsToSegments(parts, {
+    showThinking: options.showThinking,
+    compactionBefore: turn.compactionBefore,
+    compactionAfter: turn.compactionAfter
+  })
 }
 
 export interface ReconstructedHistoryTurn extends RestoredSessionTurn {
@@ -461,6 +425,7 @@ export interface TranscriptControllerDeps {
   readonly stickyPromptText: TextRenderable
   readonly jumpToBottomBar: BoxRenderable
   readonly jumpToBottomText: TextRenderable
+  readonly sessionStore?: TuiSessionStore | undefined
   readonly maxMountedTranscriptItems?: number | undefined
   readonly initialVerbose?: boolean | undefined
   readonly initialShowThinking?: boolean | undefined
@@ -488,7 +453,11 @@ export interface LiveTurnBlockHandle {
   readonly preToolSteps: Array<StaticTurnPreToolStep>
   readonly throughputTracker: LiveThroughputTracker
   readonly streamFlushScheduler: AdaptiveFlushScheduler
+  readonly recordThinkingDelta: (delta: string) => void
+  readonly recordProseDelta: (delta: string) => void
+  readonly recordToolPart: (call: ToolRenderInput) => void
   readonly appendTurnNotice: (text: string, color?: string) => void
+  readonly getTurnParts: () => ReadonlyArray<TurnPart>
   readonly ensureThinkingBlock: () => ThinkingBlockHandle
   readonly ensureReplyBlock: () => MarkdownRenderable
   readonly getThinkingBlock: () => ThinkingBlockHandle | undefined
@@ -515,12 +484,15 @@ export interface LiveTurnBlockHandle {
   readonly finalizeThinkingHeader: () => void
   readonly resetRoundBlocksForNextStep: () => void
   readonly finalizeTurnItem: (snapshot: StaticTurnSnapshot) => void
+  readonly interruptTurnItem: (cancelledText?: string) => void
+  readonly failTurnItem: () => void
   readonly unpinTurnItem: () => void
   readonly removeTurnItem: () => void
   readonly dispose: () => void
 }
 
 export interface TranscriptController {
+  readonly sessionStore: TuiSessionStore
   readonly transcriptWindow: VirtualizedTranscriptWindow<Renderable>
   readonly blinkController: BlinkingIndicatorController
   readonly nextTranscriptItemId: (prefix: string) => string
@@ -548,7 +520,7 @@ export interface TranscriptController {
   readonly replayRestoredSession: (loaded: LoadedSession) => void
   readonly rebuildTranscriptFromSession: () => void
   readonly clearForNewSession: () => void
-  readonly beginLiveTurn: (turnId: number) => LiveTurnBlockHandle
+  readonly beginLiveTurn: (turnId: number, prompt?: string) => LiveTurnBlockHandle
   readonly setActiveTurnLiveTools: (mgr: ChatAppToolStreamManager | undefined) => void
   readonly onThemeChanged: () => void
   readonly remountVisible: () => void
@@ -559,9 +531,19 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   const { renderer, scrollBox } = deps
   let verboseTranscript = Boolean(deps.initialVerbose)
   let showThinking = deps.initialShowThinking !== false
+  const sessionStore =
+    deps.sessionStore ??
+    createTuiSessionStore({
+      verbose: verboseTranscript,
+      showThinking
+    })
   let terminalFocused = true
-  let syntaxStyle: SyntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, deps.getTheme())
-  let thinkingSyntaxStyle: SyntaxStyle = createPsionicThinkingSyntaxStyle(renderer.nativeScene, deps.getTheme())
+  let syntaxStyle: SyntaxStyle | undefined
+  let thinkingSyntaxStyle: SyntaxStyle | undefined
+  const ensureSyntaxStyle = (): SyntaxStyle =>
+    (syntaxStyle ??= createPsionicSyntaxStyle(renderer.nativeScene, deps.getTheme()))
+  const ensureThinkingSyntaxStyle = (): SyntaxStyle =>
+    (thinkingSyntaxStyle ??= createPsionicThinkingSyntaxStyle(renderer.nativeScene, deps.getTheme()))
   const thinkingBlocks: Array<ThinkingBlockHandle> = []
   const nodeThinkingBlocks = new WeakMap<Renderable, Array<ThinkingBlockHandle>>()
   let currentStickyPrompt = ""
@@ -618,7 +600,10 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       add: (node, index) => scrollBox.add(node, index),
       remove: (node) => scrollBox.remove(node),
       insertBefore: (node, anchor) => scrollBox.insertBefore(node, anchor),
-      destroyNode: (node) => { disposeNodeThinkingBlocks(node); node.destroyRecursively() }
+      destroyNode: (node) => {
+        disposeNodeThinkingBlocks(node)
+        if (!node.isDestroyed) node.destroyRecursively()
+      }
     },
     spacer: {
       createSpacer: (hiddenCount, direction) => {
@@ -750,7 +735,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     const row = new BoxRenderable(renderer, { width: "100%", flexDirection: "row", alignItems: "flex-start", paddingLeft: 1, paddingRight: 1 })
     row.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.bullet, fg: theme.text.primary, width: 2, flexShrink: 0, height: 1, selectable: false }))
     const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
-    bodyCol.add(createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
+    bodyCol.add(createPsionicMarkdownRenderable(renderer, ensureSyntaxStyle(), theme, {
       content: prepareMarkdownForDisplay(markdown), streaming: false, cwd: deps.getSession()?.getCwd() ?? process.cwd()
     }))
     row.add(bodyCol)
@@ -907,7 +892,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       if (seg.kind === "compaction-before" || seg.kind === "compaction-after") {
         turnBox.add(createCompactionDividerNode(seg.marker))
       } else if (seg.kind === "thinking") {
-        const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
+        const block = createPsionicThinkingBlock(renderer, ensureThinkingSyntaxStyle(), theme, {
           content: seg.content, ...(seg.elapsedMs !== undefined ? { elapsedMs: seg.elapsedMs } : {}),
           streaming: false, finalized: true, initialOpen: verboseTranscript
         })
@@ -932,6 +917,8 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         }
       } else if (seg.kind === "prose") {
         turnBox.add(createMarkdownBlockNode(seg.content))
+      } else if (seg.kind === "notice") {
+        turnBox.add(createNoticeNode(seg.content, seg.color ?? theme.text.muted))
       } else if (seg.kind === "metrics" && deps.getShowTokenSpeed()) {
         const fRow = new BoxRenderable(renderer, { width: "100%", height: 1, flexDirection: "row", justifyContent: "flex-end", paddingLeft: 1, paddingRight: 2 })
         fRow.add(new TextRenderable(renderer, { content: formatTurnMetrics(seg.metrics), fg: theme.text.muted, height: 1, selectable: false }))
@@ -941,31 +928,49 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     return turnBox
   }
 
+  const buildTurnBoxFromRecord = (record: TurnRecord): BoxRenderable =>
+    buildStaticTurnBox({
+      parts: record.parts,
+      reasoning: "",
+      tools: [],
+      reply: "",
+      ...(record.compactionBefore ? { compactionBefore: record.compactionBefore } : {}),
+      ...(record.compactionAfter ? { compactionAfter: record.compactionAfter } : {})
+    })
+
+  const estimateRecordLines = (record: TurnRecord): number => {
+    let lines = 2
+    for (const part of record.parts) {
+      if (part.kind === "tool") lines += 2
+      else if (part.kind === "prose" || part.kind === "thinking" || part.kind === "notice") {
+        lines += Math.max(1, part.content.split("\n").length)
+      } else if (part.kind === "metrics") lines += 1
+    }
+    return Math.max(3, lines)
+  }
+
+  const pushTurnRecordToWindow = (record: TurnRecord): void => {
+    if (record.prompt && record.prompt.length > 0) appendUserMessage(record.prompt)
+    for (const part of record.parts) {
+      if (part.kind === "tool" && part.call.persistedDiff) {
+        void buildInlineDiffFromPersistedDiff(part.call.persistedDiff)
+      }
+    }
+    transcriptWindow.push({
+      id: nextTranscriptItemId("turn"),
+      kind: "turn",
+      estimatedLines: estimateRecordLines(record),
+      createNode: () => buildTurnBoxFromRecord(sessionStore.getTurn(record.turnId) ?? record)
+    })
+  }
+
   const clearForNewSession = (): void => {
     deps.onResetSubagentView()
     disposeThinkingBlocks()
+    sessionStore.clearTurns()
     transcriptWindow.clear()
     currentStickyPrompt = ""
     appendWelcomeHeader()
-  }
-
-  const pushRestoredTurn = (turn: RestoredSessionTurn, preToolSteps?: ReadonlyArray<StaticTurnPreToolStep>): void => {
-    if (turn.prompt.length > 0) appendUserMessage(turn.prompt)
-    const toolInputs = turn.tools.map((tc) => {
-      const base = restoredToolCallToRenderInput(tc)
-      if (base.persistedDiff) void buildInlineDiffFromPersistedDiff(base.persistedDiff)
-      return base
-    })
-    const snapshot: StaticTurnSnapshot = {
-      reasoning: turn.reasoning, ...(preToolSteps ? { preToolSteps } : {}),
-      tools: toolInputs, reply: turn.reply, metrics: turn.metrics,
-      compactionBefore: turn.compactionBefore, compactionAfter: turn.compactionAfter
-    }
-    transcriptWindow.push({
-      id: nextTranscriptItemId("turn"), kind: "turn",
-      estimatedLines: Math.max(3, turn.tools.length * 2 + turn.reply.split("\n").length),
-      createNode: () => buildStaticTurnBox(snapshot)
-    })
   }
 
   const replayRestoredSession = (loaded: LoadedSession): void => {
@@ -974,7 +979,8 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       `Resumed session ${loaded.summary.sessionId} (${loaded.summary.turns} turn${loaded.summary.turns === 1 ? "" : "s"} · ${loaded.summary.model}).`,
       deps.getTheme().feedback.info
     )
-    for (const turn of loaded.restoredTurns) pushRestoredTurn(turn)
+    const records = sessionStore.replaceFromLoadedSession(loaded)
+    for (const record of records) pushTurnRecordToWindow(record)
     deps.onChromeUpdated()
     renderer.requestRender()
   }
@@ -983,21 +989,19 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     const session = deps.getSession()
     if (!session) return
     clearForNewSession()
-    const reconstructed = reconstructTurnsFromChatHistory(session.getExportHistory())
+    const history = session.getExportHistory()
     const tPath = session.getTranscriptPath()
     let parsedTurns: ReadonlyArray<RestoredSessionTurn> | undefined
     if (tPath && fs.existsSync(tPath)) {
       const parsed = parseSessionFile(tPath)
-      if (parsed && parsed.restoredTurns.length === reconstructed.length) parsedTurns = parsed.restoredTurns
+      if (parsed) parsedTurns = parsed.restoredTurns
     }
-    for (let i = 0; i < reconstructed.length; i += 1) {
-      const histTurn = reconstructed[i]!
-      pushRestoredTurn(parsedTurns?.[i] ?? histTurn, histTurn.preToolSteps)
-    }
+    const records = sessionStore.replaceFromChatHistory(history, parsedTurns)
+    for (const record of records) pushTurnRecordToWindow(record)
     syncScrollOverlays()
   }
 
-  const beginLiveTurn = (turnId: number): LiveTurnBlockHandle => {
+  const beginLiveTurn = (turnId: number, prompt?: string): LiveTurnBlockHandle => {
     const theme = deps.getTheme()
     const turnBox = new BoxRenderable(renderer, { id: `psionic-turn-${turnId}`, width: "100%", marginTop: 1, flexDirection: "column" })
     const turnContent = new BoxRenderable(renderer, { id: `psionic-turn-content-${turnId}`, width: "100%", flexDirection: "column", gap: 1 })
@@ -1009,7 +1013,10 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     if (!transcriptWindow.isFollowingTail()) transcriptWindow.jumpToBottom()
 
     const turnItemId = nextTranscriptItemId(`turn-${turnId}`)
-    const liveToolManager = new ChatAppToolStreamManager()
+    sessionStore.beginTurn({ turnId: turnItemId, turnNumber: turnId, prompt })
+    const liveToolManager = new ChatAppToolStreamManager(defaultToolRendererRegistry, (call) => {
+      sessionStore.upsertToolPart(turnItemId, call)
+    })
     activeTurnLiveTools = liveToolManager
     const preToolSteps: Array<StaticTurnPreToolStep> = []
     let currentRoundReasoningElapsedMs: number | undefined
@@ -1020,11 +1027,15 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
 
     transcriptWindow.push({
       id: turnItemId, kind: "turn", estimatedLines: 4, initialNode: turnBox, pinned: true,
-      createNode: () => buildStaticTurnBox({
-        reasoning: finalizedReasoningSnapshot, reasoningElapsedMs: finalizedReasoningElapsedMs,
-        preToolSteps: preToolSteps.length > 0 ? [...preToolSteps] : undefined,
-        tools: liveToolManager.getCompletedInputs(), reply: turnFinalText, metrics: finalizedMetricsSnapshot
-      })
+      createNode: () => {
+        const stored = sessionStore.getTurn(turnItemId)
+        if (stored && stored.parts.length > 0) return buildTurnBoxFromRecord(stored)
+        return buildStaticTurnBox({
+          reasoning: finalizedReasoningSnapshot, reasoningElapsedMs: finalizedReasoningElapsedMs,
+          preToolSteps: preToolSteps.length > 0 ? [...preToolSteps] : undefined,
+          tools: liveToolManager.getCompletedInputs(), reply: turnFinalText, metrics: finalizedMetricsSnapshot
+        })
+      }
     })
     renderer.requestRender()
 
@@ -1044,7 +1055,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     const ensureThinkingBlock = (): ThinkingBlockHandle => {
       if (thinkingBlock) return thinkingBlock
       stepIndex += 1
-      const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, deps.getTheme(), {
+      const block = createPsionicThinkingBlock(renderer, ensureThinkingSyntaxStyle(), deps.getTheme(), {
         idPrefix: `psionic-thinking-${turnId}-${stepIndex}`, content: "", streaming: true, initialOpen: true
       })
       registerThinkingBlock(turnBox, block)
@@ -1060,7 +1071,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       replyBox = new BoxRenderable(renderer, { id: `psionic-reply-${turnId}-${stepIndex}`, width: "100%", flexDirection: "row", alignItems: "flex-start", paddingLeft: 1, paddingRight: 1 })
       replyBox.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.bullet, fg: currentTheme.text.primary, width: 2, flexShrink: 0, height: 1, selectable: false }))
       const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
-      liveMarkdown = createPsionicMarkdownRenderable(renderer, syntaxStyle, currentTheme, {
+      liveMarkdown = createPsionicMarkdownRenderable(renderer, ensureSyntaxStyle(), currentTheme, {
         id: `psionic-reply-md-${turnId}-${stepIndex}`, content: "", streaming: true, cwd: deps.getSession()?.getCwd() ?? process.cwd()
       })
       bodyCol.add(liveMarkdown)
@@ -1101,11 +1112,16 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     activeFlushScheduler = streamFlushScheduler
 
     const finalizeThinkingHeader = (): void => {
-      if (!thinkingBlock || reasoningFinalized) return
+      if (reasoningFinalized) return
+      const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : currentRoundReasoningElapsedMs
+      if (accumulatedReasoning.trim().length > 0) {
+        sessionStore.finalizeThinking(turnItemId, elapsedMs, accumulatedReasoning.trim())
+      }
+      if (!thinkingBlock) return
       reasoningFinalized = true
-      const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : 0
-      currentRoundReasoningElapsedMs = elapsedMs
-      thinkingBlock.finalize(elapsedMs, accumulatedReasoning)
+      const resolvedElapsed = elapsedMs ?? 0
+      currentRoundReasoningElapsedMs = resolvedElapsed
+      thinkingBlock.finalize(resolvedElapsed, accumulatedReasoning)
     }
 
     const flushStreamBuffers = (): void => { streamFlushScheduler.flushNow(); paintStreamBuffers() }
@@ -1115,6 +1131,9 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       finalizeThinkingHeader()
       const roundReasoning = accumulatedReasoning.trim()
       const roundProse = accumulated.trim()
+      if (roundProse.length > 0) {
+        sessionStore.finalizeProse(turnItemId, accumulated)
+      }
       if (roundReasoning.length > 0 || roundProse.length > 0) {
         preToolSteps.push({
           ...(roundReasoning.length > 0 ? { reasoning: roundReasoning } : {}),
@@ -1136,10 +1155,18 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
 
     return {
       turnItemId, turnBox, turnContent, metricsText, liveToolManager, preToolSteps, throughputTracker, streamFlushScheduler,
+      recordThinkingDelta: (delta) => sessionStore.appendThinkingDelta(turnItemId, delta),
+      recordProseDelta: (delta) => sessionStore.appendProseDelta(turnItemId, delta),
+      recordToolPart: (call) => sessionStore.upsertToolPart(turnItemId, call),
       appendTurnNotice: (text, color) => {
         const trimmed = text.trim()
-        if (trimmed.length > 0) turnContent.add(createNoticeNode(trimmed, color ?? deps.getTheme().text.muted))
+        if (trimmed.length > 0) {
+          const resolvedColor = color ?? deps.getTheme().text.muted
+          sessionStore.appendNoticePart(turnItemId, trimmed, resolvedColor)
+          turnContent.add(createNoticeNode(trimmed, resolvedColor))
+        }
       },
+      getTurnParts: () => sessionStore.getTurn(turnItemId)?.parts ?? [],
       ensureThinkingBlock, ensureReplyBlock,
       getThinkingBlock: () => thinkingBlock, getReplyBox: () => replyBox, getLiveMarkdown: () => liveMarkdown,
       setLiveState: (patch) => {
@@ -1163,14 +1190,35 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       clearStreamFlushTimer: () => streamFlushScheduler.cancel(),
       flushStreamBuffers, finalizeThinkingHeader, resetRoundBlocksForNextStep,
       finalizeTurnItem: (snapshot) => {
+        const completed = sessionStore.completeTurn(turnItemId, {
+          finalText: snapshot.reply,
+          finalReasoning: snapshot.reasoning,
+          reasoningElapsedMs: snapshot.reasoningElapsedMs,
+          metrics: snapshot.metrics
+        })
         transcriptWindow.updateItem(turnItemId, {
           pinned: false,
-          estimatedLines: Math.max(3, (snapshot.preToolSteps?.length ?? 0) * 3 + snapshot.tools.length * 2 + snapshot.reply.split("\n").length)
+          estimatedLines: completed
+            ? estimateRecordLines(completed)
+            : Math.max(3, (snapshot.preToolSteps?.length ?? 0) * 3 + snapshot.tools.length * 2 + snapshot.reply.split("\n").length)
         })
-        deps.emitToScrollbackIfSplitFooter(() => buildStaticTurnBox(snapshot))
+        deps.emitToScrollbackIfSplitFooter(() =>
+          completed ? buildTurnBoxFromRecord(completed) : buildStaticTurnBox(snapshot)
+        )
+      },
+      interruptTurnItem: (cancelledText) => {
+        sessionStore.interruptTurn(turnItemId, cancelledText)
+        transcriptWindow.updateItem(turnItemId, { pinned: false })
+      },
+      failTurnItem: () => {
+        sessionStore.failTurn(turnItemId)
+        transcriptWindow.updateItem(turnItemId, { pinned: false })
       },
       unpinTurnItem: () => transcriptWindow.updateItem(turnItemId, { pinned: false }),
-      removeTurnItem: () => transcriptWindow.removeById(turnItemId),
+      removeTurnItem: () => {
+        sessionStore.removeTurn(turnItemId)
+        transcriptWindow.removeById(turnItemId)
+      },
       dispose: () => {
         streamFlushScheduler.dispose()
         if (activeFlushScheduler === streamFlushScheduler) activeFlushScheduler = undefined
@@ -1182,17 +1230,19 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
   }
 
   return {
-    transcriptWindow, blinkController, nextTranscriptItemId,
-    getSyntaxStyle: () => syntaxStyle, getThinkingSyntaxStyle: () => thinkingSyntaxStyle,
+    sessionStore, transcriptWindow, blinkController, nextTranscriptItemId,
+    getSyntaxStyle: ensureSyntaxStyle, getThinkingSyntaxStyle: ensureThinkingSyntaxStyle,
     isVerbose: () => verboseTranscript,
     setVerbose: (next) => {
       verboseTranscript = next
+      sessionStore.setVerbose(next)
       if (activeTurnLiveTools) activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
       transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
       pruneDestroyedThinkingBlocks()
     },
     toggleVerboseTranscript: () => {
       verboseTranscript = !verboseTranscript
+      sessionStore.setVerbose(verboseTranscript)
       if (activeTurnLiveTools) activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
       transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
       pruneDestroyedThinkingBlocks()
@@ -1205,6 +1255,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     getShowThinking: () => showThinking,
     setShowThinking: (next, remount = false) => {
       showThinking = next
+      sessionStore.setShowThinking(next)
       pruneDestroyedThinkingBlocks()
       if (remount) {
         transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })

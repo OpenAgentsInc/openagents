@@ -1,16 +1,14 @@
 /**
  * Unified modal stack coordinator and Wave 3 modal dispatcher extracted from
- * `chatApp.ts`. Covers active modals only (`/config`, `/permissions`, `/tasks`,
- * `/agents`, `/hooks`, `/diff`, `/export`, `/plan`, `/keybindings`, `/output-style`,
- * `/color`, `/rewind` + `/undo`, `/memory`, `/team`, `/doctor`, `/context`,
- * `/resume`, `/help`, `/shortcuts`, `/btw`, `/mcp`, `/skills`, `/stats`,
- * `/terminal-setup`, `/copy`, `GlobalSearchModal`, `HistorySearchModal`,
- * `TrustDialog`, `PlanApprovalModal`, `QuestionModal`, and safety guards).
+ * `chatApp.ts`. Uses `RenderSlot` so modal/picker container swaps always call
+ * `destroyRecursively()` on evicted OpenTUI nodes, and lazy-loads all 26 heavy
+ * modal modules via `await import(...)` so `import("./tui/chatApp.ts")` does
+ * not parse modal modules before Frame #1.
  */
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as path from "node:path"
-import type { BoxRenderable, CliRenderer } from "@opentui/core"
+import type { BoxRenderable, CliRenderer, Renderable } from "@opentui/core"
 import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { MailboxMessage } from "../agents/mailbox.ts"
 import type { PromptHistoryRecord } from "../chat/history.ts"
@@ -26,18 +24,13 @@ import type { AskUserQuestionRequest, AskUserQuestionResponse } from "../tools/a
 import { ALLOWED_SESSION_COLORS, type SessionAccentColor } from "../tools/configTool.ts"
 import type { PlanApprovalDecision, PlanApprovalRequest } from "../tools/planTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
-import { createBtwModalDescriptor, createBtwStreamRunner, renderBtwModal, type BtwModalState } from "./btwModal.ts"
-import { createContextModalDescriptor, renderContextModal, type ContextModalState } from "./contextModal.ts"
-import { createCopyPickerModalDescriptor, extractCopyableEntries, renderCopyPickerModal } from "./copyPicker.ts"
-import { createDiffModalDescriptor, parseGitDiffIntoFileEntries, renderDiffModal } from "./diffModal.ts"
-import { createDoctorModalDescriptor, renderDoctorModal, type DoctorModalState } from "./doctorModal.ts"
-import { renderElicitationModal, type ElicitationModalState } from "./elicitationModal.ts"
-import { createGlobalSearchModal, renderGlobalSearchModal, type GlobalSearchModalState } from "./globalSearchModal.ts"
-import {
-  createHelpModalDescriptor, createShortcutOverlayDescriptor, renderHelpModal, renderShortcutOverlay,
-  type HelpModalState, type ShortcutOverlayState
-} from "./helpOverlay.ts"
-import { createHistorySearchModal, renderHistorySearchModal, type HistorySearchModalState } from "./historySearchModal.ts"
+import type { BtwModalState } from "./btwModal.ts"
+import type { ContextModalState } from "./contextModal.ts"
+import type { DoctorModalState } from "./doctorModal.ts"
+import type { ElicitationModalState } from "./elicitationModal.ts"
+import type { GlobalSearchModalState } from "./globalSearchModal.ts"
+import type { HelpModalState, ShortcutOverlayState } from "./helpOverlay.ts"
+import type { HistorySearchModalState } from "./historySearchModal.ts"
 import {
   TranscriptSearchController, computePickerVisibleCount, createConfigModalDescriptor,
   createConfigPickerState, createInteractivePickerState, createMcpPickerState,
@@ -47,40 +40,133 @@ import {
   type ConfigModalTabId, type ConfigModalValues, type ConfigSettingKey, type InteractivePickerItem,
   type InteractivePickerState, type McpPickerPayload, type ThemePickerPayload
 } from "./interactivePickers.ts"
-import {
-  computeResumeVisibleCount, createResumePickerState, reduceResumePickerKey, renderResumePicker,
-  type ResumePickerState
-} from "./resumePicker.ts"
 import { getDefaultKeybindingsTemplate, resolveKeybindingsFilePath, type KeymapDispatcher } from "./keymap.ts"
-import { createMcpManagerModalDescriptor, renderMcpManagerModal, type McpManagerModalState } from "./mcpManagerModal.ts"
+import type { McpManagerModalState } from "./mcpManagerModal.ts"
 import {
   createModalStackController, type ModalKeyInput, type ModalKeyResult,
   type ModalOverlayDescriptor, type ModalStackController
 } from "./modalPrimitives.ts"
-import { createAgentsModalDescriptor, renderAgentsModal, type AgentsModalState } from "./modals/agentsModal.ts"
-import { createExportModalDescriptor, renderExportModal, type ExportModalState } from "./modals/exportModal.ts"
-import { createHooksModalDescriptor, renderHooksModal, type HooksModalState } from "./modals/hooksModal.ts"
-import { createMemoryModalDescriptor, renderMemoryModal, type MemoryModalState } from "./modals/memoryModal.ts"
-import {
-  createBypassPermissionsDialogDescriptor, createInvalidSettingsDialogDescriptor,
-  createMCPServerMultiselectDialogDescriptor, createWorktreeExitDialogDescriptor,
-  renderBypassPermissionsDialog, renderInvalidSettingsDialog, renderMCPServerMultiselectDialog,
-  renderWorktreeExitDialog, type BypassPermissionsDialogState, type InvalidSettingsDialogState,
-  type MCPServerMultiselectState, type WorktreeExitDialogState
+import type { AgentsModalState } from "./modals/agentsModal.ts"
+import type { ExportModalState } from "./modals/exportModal.ts"
+import type { HooksModalState } from "./modals/hooksModal.ts"
+import type { MemoryModalState } from "./modals/memoryModal.ts"
+import type {
+  BypassPermissionsDialogState, InvalidSettingsDialogState,
+  MCPServerMultiselectState, WorktreeExitDialogState
 } from "./modals/safetyGuards.ts"
-import { createSkillsModalDescriptor, discoveredSkillToModalItem, renderSkillsModal, type SkillsModalState } from "./modals/skillsModal.ts"
-import { createTeamModalDescriptor, renderTeamModal, type TeamModalState } from "./modals/teamModal.ts"
-import { createPermissionsModalDescriptor, renderPermissionsModal } from "./permissionsModal.ts"
-import { createPlanApprovalModalDescriptor, renderPlanApprovalModal, type PlanApprovalModalState } from "./planApprovalModal.ts"
-import { createQuestionModalDescriptor, renderQuestionModal, type QuestionModalState } from "./questionModal.ts"
-import { renderRewindModal, type RewindModalState } from "./rewindModal.ts"
-import { StatsModalController, mountStatsModal } from "./statsModal.ts"
-import { createTasksModalDescriptor, renderTasksModal, taskStateToModalEntry } from "./tasksModal.ts"
+import type { SkillsModalState } from "./modals/skillsModal.ts"
+import type { TeamMemberView, TeamModalState } from "./modals/teamModal.ts"
+import type { PlanApprovalModalState } from "./planApprovalModal.ts"
+import type { QuestionModalState } from "./questionModal.ts"
+import type { ResumePickerState } from "./resumePicker.ts"
+import type { RewindModalState } from "./rewindModal.ts"
+import { RenderSlot } from "./state/renderSlot.ts"
 import { copyToClipboardUnified } from "./terminalProtocol.ts"
-import { TerminalSetupModalController, mountTerminalSetupModal } from "./terminalSetupModal.ts"
 import type { PsionicThemeTokens, ThemePreferenceName } from "./theme.ts"
-import { createTrustDialogDescriptor, renderTrustDialog, type TrustDialogResult, type TrustDialogState } from "./trustDialog.ts"
+import type { TrustDialogResult, TrustDialogState, createTrustDialogDescriptor } from "./trustDialog.ts"
 import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
+
+interface LazyModalModuleMap {
+  btw: typeof import("./btwModal.ts")
+  context: typeof import("./contextModal.ts")
+  copy: typeof import("./copyPicker.ts")
+  diff: typeof import("./diffModal.ts")
+  doctor: typeof import("./doctorModal.ts")
+  elicitation: typeof import("./elicitationModal.ts")
+  globalSearch: typeof import("./globalSearchModal.ts")
+  helpOverlay: typeof import("./helpOverlay.ts")
+  historySearch: typeof import("./historySearchModal.ts")
+  mcp: typeof import("./mcpManagerModal.ts")
+  agents: typeof import("./modals/agentsModal.ts")
+  export: typeof import("./modals/exportModal.ts")
+  hooks: typeof import("./modals/hooksModal.ts")
+  memory: typeof import("./modals/memoryModal.ts")
+  safetyGuards: typeof import("./modals/safetyGuards.ts")
+  skills: typeof import("./modals/skillsModal.ts")
+  team: typeof import("./modals/teamModal.ts")
+  permissions: typeof import("./permissionsModal.ts")
+  planApproval: typeof import("./planApprovalModal.ts")
+  question: typeof import("./questionModal.ts")
+  resumePicker: typeof import("./resumePicker.ts")
+  rewind: typeof import("./rewindModal.ts")
+  stats: typeof import("./statsModal.ts")
+  tasks: typeof import("./tasksModal.ts")
+  terminalSetup: typeof import("./terminalSetupModal.ts")
+  trustDialog: typeof import("./trustDialog.ts")
+}
+
+type LazyModalKey = keyof LazyModalModuleMap
+
+const resolvedModalCache: Partial<LazyModalModuleMap> = {}
+const inflightModalPromises = new Map<LazyModalKey, Promise<unknown>>()
+
+const LAZY_MODAL_ASYNC_LOADERS: { readonly [K in LazyModalKey]: () => Promise<LazyModalModuleMap[K]> } = {
+  btw: () => import("./btwModal.ts"),
+  context: () => import("./contextModal.ts"),
+  copy: () => import("./copyPicker.ts"),
+  diff: () => import("./diffModal.ts"),
+  doctor: () => import("./doctorModal.ts"),
+  elicitation: () => import("./elicitationModal.ts"),
+  globalSearch: () => import("./globalSearchModal.ts"),
+  helpOverlay: () => import("./helpOverlay.ts"),
+  historySearch: () => import("./historySearchModal.ts"),
+  mcp: () => import("./mcpManagerModal.ts"),
+  agents: () => import("./modals/agentsModal.ts"),
+  export: () => import("./modals/exportModal.ts"),
+  hooks: () => import("./modals/hooksModal.ts"),
+  memory: () => import("./modals/memoryModal.ts"),
+  safetyGuards: () => import("./modals/safetyGuards.ts"),
+  skills: () => import("./modals/skillsModal.ts"),
+  team: () => import("./modals/teamModal.ts"),
+  permissions: () => import("./permissionsModal.ts"),
+  planApproval: () => import("./planApprovalModal.ts"),
+  question: () => import("./questionModal.ts"),
+  resumePicker: () => import("./resumePicker.ts"),
+  rewind: () => import("./rewindModal.ts"),
+  stats: () => import("./statsModal.ts"),
+  tasks: () => import("./tasksModal.ts"),
+  terminalSetup: () => import("./terminalSetupModal.ts"),
+  trustDialog: () => import("./trustDialog.ts")
+}
+
+async function loadModalModule<K extends LazyModalKey>(key: K): Promise<LazyModalModuleMap[K]> {
+  const cached = resolvedModalCache[key]
+  if (cached) return cached
+  const existing = inflightModalPromises.get(key) as Promise<LazyModalModuleMap[K]> | undefined
+  if (existing) return existing
+  const promise = LAZY_MODAL_ASYNC_LOADERS[key]().then((mod) => {
+    resolvedModalCache[key] = mod
+    inflightModalPromises.delete(key)
+    return mod
+  })
+  inflightModalPromises.set(key, promise)
+  return promise
+}
+
+function loadModalModuleSync<K extends LazyModalKey>(key: K): LazyModalModuleMap[K] | undefined {
+  return resolvedModalCache[key]
+}
+
+export async function preloadAllModalModules(): Promise<void> {
+  const keys = Object.keys(LAZY_MODAL_ASYNC_LOADERS) as Array<LazyModalKey>
+  await Promise.all(keys.map((k) => loadModalModule(k)))
+}
+
+export function resetModalModuleCacheForTests(): void {
+  for (const k of Object.keys(resolvedModalCache) as Array<LazyModalKey>) {
+    delete resolvedModalCache[k]
+  }
+  inflightModalPromises.clear()
+}
+
+if (process.env["VITEST"] === "true") {
+  void preloadAllModalModules()
+}
+
+/** Diagnostic helper returning which lazy modal modules have been loaded so far. */
+export function getLoadedModalModuleKeys(): ReadonlyArray<string> {
+  return Object.keys(resolvedModalCache)
+}
 
 interface ChatSessionRc09Seam {
   removePermissionRule?: ((rule: Pick<PermissionRule, "toolName" | "behavior" | "pattern">) => boolean) | undefined
@@ -117,39 +203,157 @@ export interface ChatAppModalCoordinator {
   readonly notifyResize: (cols: number, rows: number) => void
   readonly renderTop: (renderer: CliRenderer, container: BoxRenderable, theme: PsionicThemeTokens) => boolean
   readonly clear: () => void
+  readonly getEvictedNodeCount: (container: BoxRenderable) => number
 }
 
-const MODAL_KIND_RENDERERS: Readonly<
-  Record<string, (r: CliRenderer, c: BoxRenderable, th: PsionicThemeTokens, st: unknown) => void>
-> = {
-  "trust-dialog": (r, c, th, st) => renderTrustDialog(r, c, th, st as TrustDialogState),
-  "rewind-modal": (r, c, th, st) => renderRewindModal(r, c, th, st as RewindModalState),
-  "plan-approval-modal": (r, c, th, st) => renderPlanApprovalModal(r, c, th, st as PlanApprovalModalState),
-  "question-modal": (r, c, th, st) => renderQuestionModal(r, c, th, st as QuestionModalState),
-  context: (r, c, th, st) => renderContextModal(r, c, th, st as ContextModalState),
-  doctor: (r, c, th, st) => renderDoctorModal(r, c, th, st as DoctorModalState),
-  shortcuts: (r, c, th, st) => renderShortcutOverlay(r, c, th, st as ShortcutOverlayState),
-  help: (r, c, th, st) => renderHelpModal(r, c, th, st as HelpModalState),
-  btw: (r, c, th, st) => renderBtwModal(r, c, th, st as BtwModalState),
-  mcp: (r, c, th, st) => renderMcpManagerModal(r, c, th, st as McpManagerModalState),
-  "mcp-elicitation": (r, c, th, st) => renderElicitationModal(r, c, th, st as ElicitationModalState),
-  "hooks-modal": (r, c, th, st) => renderHooksModal(r, c, th, st as HooksModalState),
-  "agents-modal": (r, c, th, st) => renderAgentsModal(r, c, th, st as AgentsModalState),
-  "skills-modal": (r, c, th, st) => renderSkillsModal(r, c, th, st as SkillsModalState),
-  "memory-modal": (r, c, th, st) => renderMemoryModal(r, c, th, st as MemoryModalState),
-  "team-modal": (r, c, th, st) => renderTeamModal(r, c, th, st as TeamModalState),
-  "export-modal": (r, c, th, st) => renderExportModal(r, c, th, st as ExportModalState),
-  "bypass-permissions-dialog": (r, c, th, st) => renderBypassPermissionsDialog(r, c, th, st as BypassPermissionsDialogState),
-  "invalid-settings-dialog": (r, c, th, st) => renderInvalidSettingsDialog(r, c, th, st as InvalidSettingsDialogState),
-  "mcp-server-multiselect-dialog": (r, c, th, st) => renderMCPServerMultiselectDialog(r, c, th, st as MCPServerMultiselectState),
-  "worktree-exit-dialog": (r, c, th, st) => renderWorktreeExitDialog(r, c, th, st as WorktreeExitDialogState),
-  "global-search": (r, c, th, st) => {
-    for (const child of [...c.getChildren()]) c.remove(child)
-    c.add(renderGlobalSearchModal(r, st as GlobalSearchModalState, th))
-  },
-  "history-search": (r, c, th, st) => {
-    for (const child of [...c.getChildren()]) c.remove(child)
-    c.add(renderHistorySearchModal(r, st as HistorySearchModalState, th))
+function renderModalByKind(
+  kind: string,
+  renderer: CliRenderer,
+  container: BoxRenderable,
+  theme: PsionicThemeTokens,
+  state: unknown
+): boolean {
+  switch (kind) {
+    case "trust-dialog": {
+      const mod = loadModalModuleSync("trustDialog")
+      if (!mod) { void loadModalModule("trustDialog"); return false }
+      mod.renderTrustDialog(renderer, container, theme, state as TrustDialogState)
+      return true
+    }
+    case "rewind-modal": {
+      const mod = loadModalModuleSync("rewind")
+      if (!mod) { void loadModalModule("rewind"); return false }
+      mod.renderRewindModal(renderer, container, theme, state as RewindModalState)
+      return true
+    }
+    case "plan-approval-modal": {
+      const mod = loadModalModuleSync("planApproval")
+      if (!mod) { void loadModalModule("planApproval"); return false }
+      mod.renderPlanApprovalModal(renderer, container, theme, state as PlanApprovalModalState)
+      return true
+    }
+    case "question-modal": {
+      const mod = loadModalModuleSync("question")
+      if (!mod) { void loadModalModule("question"); return false }
+      mod.renderQuestionModal(renderer, container, theme, state as QuestionModalState)
+      return true
+    }
+    case "context": {
+      const mod = loadModalModuleSync("context")
+      if (!mod) { void loadModalModule("context"); return false }
+      mod.renderContextModal(renderer, container, theme, state as ContextModalState)
+      return true
+    }
+    case "doctor": {
+      const mod = loadModalModuleSync("doctor")
+      if (!mod) { void loadModalModule("doctor"); return false }
+      mod.renderDoctorModal(renderer, container, theme, state as DoctorModalState)
+      return true
+    }
+    case "shortcuts": {
+      const mod = loadModalModuleSync("helpOverlay")
+      if (!mod) { void loadModalModule("helpOverlay"); return false }
+      mod.renderShortcutOverlay(renderer, container, theme, state as ShortcutOverlayState)
+      return true
+    }
+    case "help": {
+      const mod = loadModalModuleSync("helpOverlay")
+      if (!mod) { void loadModalModule("helpOverlay"); return false }
+      mod.renderHelpModal(renderer, container, theme, state as HelpModalState)
+      return true
+    }
+    case "btw": {
+      const mod = loadModalModuleSync("btw")
+      if (!mod) { void loadModalModule("btw"); return false }
+      mod.renderBtwModal(renderer, container, theme, state as BtwModalState)
+      return true
+    }
+    case "mcp": {
+      const mod = loadModalModuleSync("mcp")
+      if (!mod) { void loadModalModule("mcp"); return false }
+      mod.renderMcpManagerModal(renderer, container, theme, state as McpManagerModalState)
+      return true
+    }
+    case "mcp-elicitation": {
+      const mod = loadModalModuleSync("elicitation")
+      if (!mod) { void loadModalModule("elicitation"); return false }
+      mod.renderElicitationModal(renderer, container, theme, state as ElicitationModalState)
+      return true
+    }
+    case "hooks-modal": {
+      const mod = loadModalModuleSync("hooks")
+      if (!mod) { void loadModalModule("hooks"); return false }
+      mod.renderHooksModal(renderer, container, theme, state as HooksModalState)
+      return true
+    }
+    case "agents-modal": {
+      const mod = loadModalModuleSync("agents")
+      if (!mod) { void loadModalModule("agents"); return false }
+      mod.renderAgentsModal(renderer, container, theme, state as AgentsModalState)
+      return true
+    }
+    case "skills-modal": {
+      const mod = loadModalModuleSync("skills")
+      if (!mod) { void loadModalModule("skills"); return false }
+      mod.renderSkillsModal(renderer, container, theme, state as SkillsModalState)
+      return true
+    }
+    case "memory-modal": {
+      const mod = loadModalModuleSync("memory")
+      if (!mod) { void loadModalModule("memory"); return false }
+      mod.renderMemoryModal(renderer, container, theme, state as MemoryModalState)
+      return true
+    }
+    case "team-modal": {
+      const mod = loadModalModuleSync("team")
+      if (!mod) { void loadModalModule("team"); return false }
+      mod.renderTeamModal(renderer, container, theme, state as TeamModalState)
+      return true
+    }
+    case "export-modal": {
+      const mod = loadModalModuleSync("export")
+      if (!mod) { void loadModalModule("export"); return false }
+      mod.renderExportModal(renderer, container, theme, state as ExportModalState)
+      return true
+    }
+    case "bypass-permissions-dialog": {
+      const mod = loadModalModuleSync("safetyGuards")
+      if (!mod) { void loadModalModule("safetyGuards"); return false }
+      mod.renderBypassPermissionsDialog(renderer, container, theme, state as BypassPermissionsDialogState)
+      return true
+    }
+    case "invalid-settings-dialog": {
+      const mod = loadModalModuleSync("safetyGuards")
+      if (!mod) { void loadModalModule("safetyGuards"); return false }
+      mod.renderInvalidSettingsDialog(renderer, container, theme, state as InvalidSettingsDialogState)
+      return true
+    }
+    case "mcp-server-multiselect-dialog": {
+      const mod = loadModalModuleSync("safetyGuards")
+      if (!mod) { void loadModalModule("safetyGuards"); return false }
+      mod.renderMCPServerMultiselectDialog(renderer, container, theme, state as MCPServerMultiselectState)
+      return true
+    }
+    case "worktree-exit-dialog": {
+      const mod = loadModalModuleSync("safetyGuards")
+      if (!mod) { void loadModalModule("safetyGuards"); return false }
+      mod.renderWorktreeExitDialog(renderer, container, theme, state as WorktreeExitDialogState)
+      return true
+    }
+    case "global-search": {
+      const mod = loadModalModuleSync("globalSearch")
+      if (!mod) { void loadModalModule("globalSearch"); return false }
+      container.add(mod.renderGlobalSearchModal(renderer, state as GlobalSearchModalState, theme))
+      return true
+    }
+    case "history-search": {
+      const mod = loadModalModuleSync("historySearch")
+      if (!mod) { void loadModalModule("historySearch"); return false }
+      container.add(mod.renderHistorySearchModal(renderer, state as HistorySearchModalState, theme))
+      return true
+    }
+    default:
+      return false
   }
 }
 
@@ -158,12 +362,35 @@ export function createChatAppModalCoordinator(options?: {
 }): ChatAppModalCoordinator {
   const stack = createModalStackController()
   const customRenderers = new Map<string, ModalCustomRenderer>()
+  const containerSlots = new WeakMap<BoxRenderable, RenderSlot<Renderable, BoxRenderable>>()
+  const activeContainers = new Set<BoxRenderable>()
+
+  const getSlot = (container: BoxRenderable): RenderSlot<Renderable, BoxRenderable> => {
+    let slot = containerSlots.get(container)
+    if (!slot) {
+      slot = new RenderSlot<Renderable, BoxRenderable>(container)
+      containerSlots.set(container, slot)
+    }
+    activeContainers.add(container)
+    return slot
+  }
+
+  const clearTrackedSlots = (): void => {
+    for (const container of [...activeContainers]) {
+      if (container.isDestroyed) {
+        activeContainers.delete(container)
+        continue
+      }
+      containerSlots.get(container)?.clear()
+    }
+  }
 
   const pruneStaleRenderers = (): void => {
     const activeIds = new Set(stack.list().map((entry) => entry.descriptor.id))
     for (const id of [...customRenderers.keys()]) {
       if (!activeIds.has(id)) customRenderers.delete(id)
     }
+    if (!stack.isOpen()) clearTrackedSlots()
   }
 
   return {
@@ -190,23 +417,32 @@ export function createChatAppModalCoordinator(options?: {
       if (stack.isOpen()) options?.onChange?.()
     },
     renderTop(renderer: CliRenderer, container: BoxRenderable, theme: PsionicThemeTokens): boolean {
+      const slot = getSlot(container)
       const top = stack.top()
       if (!top) {
-        for (const child of [...container.getChildren()]) container.remove(child)
+        slot.clear()
         return false
       }
       const custom = customRenderers.get(top.descriptor.id)
-      if (custom) { custom(renderer, container, theme); return true }
-      const fn = MODAL_KIND_RENDERERS[top.descriptor.kind]
-      if (!fn) return false
-      fn(renderer, container, theme, top.descriptor.getState())
-      return true
+      if (custom) {
+        slot.renderInto((c) => {
+          custom(renderer, c, theme)
+        })
+        return true
+      }
+      let rendered = false
+      slot.renderInto((c) => {
+        rendered = renderModalByKind(top.descriptor.kind, renderer, c, theme, top.descriptor.getState())
+      })
+      return rendered
     },
     clear(): void {
       customRenderers.clear()
       stack.clear()
+      clearTrackedSlots()
       options?.onChange?.()
-    }
+    },
+    getEvictedNodeCount: (container: BoxRenderable) => containerSlots.get(container)?.getEvictedCount() ?? 0
   }
 }
 
@@ -441,21 +677,59 @@ export interface Wave3ModalDispatcherDeps {
   readonly onRedraw?: (() => void) | undefined
 }
 
-export interface Wave3ModalDispatcher {
-  readonly openModal: (
-    modalId: string,
-    options?: {
-      readonly args?: string | undefined; readonly payload?: unknown | undefined
-      readonly initialTab?: ConfigModalTabId | undefined; readonly scope?: ConfigModalScope | undefined
-    }
-  ) => boolean
-  readonly openSafetyGuard: (
-    guard: "bypass-permissions" | "invalid-settings" | "mcp-multiselect" | "worktree-exit",
-    payload?: unknown
-  ) => boolean
+export interface OpenModalOptions {
+  readonly args?: string | undefined
+  readonly payload?: unknown | undefined
+  readonly initialTab?: ConfigModalTabId | undefined
+  readonly scope?: ConfigModalScope | undefined
 }
 
-/** Pure, testable Wave 3 modal dispatcher mapping active modal IDs & safety guards. */
+export type SafetyGuardId =
+  | "bypass-permissions"
+  | "invalid-settings"
+  | "mcp-multiselect"
+  | "worktree-exit"
+
+export interface Wave3ModalDispatcher {
+  readonly openModal: (modalId: string, options?: OpenModalOptions) => boolean
+  readonly openModalAsync: (modalId: string, options?: OpenModalOptions) => Promise<boolean>
+  readonly openSafetyGuard: (guard: SafetyGuardId, payload?: unknown) => boolean
+  readonly openSafetyGuardAsync: (guard: SafetyGuardId, payload?: unknown) => Promise<boolean>
+}
+
+function modalIdToLazyKey(id: string): LazyModalKey | undefined {
+  switch (id) {
+    case "permissions": return "permissions"
+    case "tasks": return "tasks"
+    case "diff": return "diff"
+    case "copy": return "copy"
+    case "context": return "context"
+    case "doctor": return "doctor"
+    case "shortcuts":
+    case "keybindings":
+    case "help": return "helpOverlay"
+    case "plan": return "planApproval"
+    case "btw": return "btw"
+    case "mcp": return "mcp"
+    case "hooks": return "hooks"
+    case "agents": return "agents"
+    case "skills": return "skills"
+    case "memory": return "memory"
+    case "team": return "team"
+    case "export": return "export"
+    case "stats": return "stats"
+    case "terminal-setup": return "terminalSetup"
+    case "search": return "globalSearch"
+    case "history-search": return "historySearch"
+    case "bypass-permissions":
+    case "invalid-settings":
+    case "mcp-multiselect":
+    case "worktree-exit": return "safetyGuards"
+    default: return undefined
+  }
+}
+
+/** Pure, testable Wave 3 modal dispatcher with lazy `await import(...)` modal loading. */
 export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave3ModalDispatcher {
   const effectRunner = deps.effectRunner ?? createUiEffectRunner()
   const redraw = (): void => { deps.onRedraw?.() }
@@ -469,10 +743,14 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
     redraw()
   }
 
-  const openSafetyGuard: Wave3ModalDispatcher["openSafetyGuard"] = (guard, payload) => {
+  const mountSafetyGuardWithMod = (
+    mod: LazyModalModuleMap["safetyGuards"],
+    guard: SafetyGuardId,
+    payload?: unknown
+  ): boolean => {
     const session = deps.getSession()
     if (guard === "bypass-permissions") {
-      const { descriptor } = createBypassPermissionsDialogDescriptor({
+      const { descriptor } = mod.createBypassPermissionsDialogDescriptor({
         currentMode: session?.getPermissionMode() ?? "ask", cwd: deps.getCwd(),
         onResolve: (res) => {
           if (res.confirmed) {
@@ -483,16 +761,16 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           redraw()
         }
       })
-      pushWithRedraw(descriptor)
+      pushWithRedraw(descriptor, (r, c, th) => mod.renderBypassPermissionsDialog(r, c, th, descriptor.getState()))
       return true
     }
     if (guard === "invalid-settings") {
       const warnings = (Array.isArray(payload) ? payload : session?.getSettingsWarnings()) ?? []
-      const { descriptor } = createInvalidSettingsDialogDescriptor({
+      const { descriptor } = mod.createInvalidSettingsDialogDescriptor({
         warnings: warnings as ReadonlyArray<import("../runtime/settingsCascade.ts").SettingsWarning>,
         onResolve: redraw
       })
-      pushWithRedraw(descriptor)
+      pushWithRedraw(descriptor, (r, c, th) => mod.renderInvalidSettingsDialog(r, c, th, descriptor.getState()))
       return true
     }
     if (guard === "mcp-multiselect") {
@@ -503,10 +781,10 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         sourcePath: s.spec.sources[0]?.filePath ?? deps.getCwd(),
         preselected: s.status === "connected"
       }))
-      const { descriptor } = createMCPServerMultiselectDialogDescriptor({
+      const { descriptor } = mod.createMCPServerMultiselectDialogDescriptor({
         servers, configPath: path.join(deps.getCwd(), ".mcp.json"), onResolve: redraw
       })
-      pushWithRedraw(descriptor)
+      pushWithRedraw(descriptor, (r, c, th) => mod.renderMCPServerMultiselectDialog(r, c, th, descriptor.getState()))
       return true
     }
     if (guard === "worktree-exit") {
@@ -514,20 +792,70 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         typeof payload === "object" && payload !== null
           ? (payload as { readonly branchName?: string; readonly worktreePath?: string; readonly statusLines?: ReadonlyArray<string> })
           : {}
-      const { descriptor } = createWorktreeExitDialogDescriptor({
+      const { descriptor } = mod.createWorktreeExitDialogDescriptor({
         branchLabel: meta.branchName ?? "worktree",
         worktreePath: meta.worktreePath ?? deps.getCwd(),
         statusLines: meta.statusLines ?? [],
         onResolve: redraw
       })
-      pushWithRedraw(descriptor)
+      pushWithRedraw(descriptor, (r, c, th) => mod.renderWorktreeExitDialog(r, c, th, descriptor.getState()))
       return true
     }
     return false
   }
 
-  const openModal: Wave3ModalDispatcher["openModal"] = (rawModalId, modalOpts = {}) => {
-    const id = rawModalId.trim().toLowerCase()
+  const openSafetyGuardAsync: Wave3ModalDispatcher["openSafetyGuardAsync"] = async (guard, payload) => {
+    const mod = await loadModalModule("safetyGuards")
+    return mountSafetyGuardWithMod(mod, guard, payload)
+  }
+
+  let pendingProxySeq = 0
+  const pushPendingLazyModal = (
+    id: string,
+    priority: "modal" | "blocking",
+    loadAndMount: () => Promise<boolean>
+  ): void => {
+    const pendingId = `lazy-pending-${id}-${++pendingProxySeq}`
+    const bufferedKeys: Array<ModalKeyInput> = []
+    let cancelled = false
+    const placeholder: ModalOverlayDescriptor<{ readonly loading: true }, undefined> = {
+      id: pendingId,
+      kind: id,
+      title: id,
+      priority,
+      dismissible: priority !== "blocking",
+      getState: () => ({ loading: true }),
+      handleKey: (key) => {
+        if (key.name === "escape" && priority !== "blocking") {
+          cancelled = true
+          return { handled: true, close: true, result: undefined }
+        }
+        bufferedKeys.push(key)
+        return { handled: true }
+      }
+    }
+    pushWithRedraw(placeholder)
+    void loadAndMount().then(() => {
+      if (cancelled) {
+        deps.modalCoordinator.stack.closeById(pendingId)
+        return
+      }
+      deps.modalCoordinator.stack.closeById(pendingId)
+      for (const buffered of bufferedKeys) {
+        deps.modalCoordinator.dispatchKey(buffered)
+      }
+      redraw()
+    })
+  }
+
+  const openSafetyGuard: Wave3ModalDispatcher["openSafetyGuard"] = (guard, payload) => {
+    const mod = loadModalModuleSync("safetyGuards")
+    if (mod) return mountSafetyGuardWithMod(mod, guard, payload)
+    pushPendingLazyModal(guard, "blocking", () => openSafetyGuardAsync(guard, payload))
+    return true
+  }
+
+  const mountLoadedModal = (id: string, modalOpts: OpenModalOptions): boolean => {
     const session = deps.getSession()
     const mcpManager = deps.getMcpManager()
     const cwd = deps.getCwd()
@@ -636,7 +964,9 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       }
 
       case "permissions": {
-        const { controller, descriptor } = createPermissionsModalDescriptor({
+        const mod = loadModalModuleSync("permissions")
+        if (!mod) return false
+        const { controller, descriptor } = mod.createPermissionsModalDescriptor({
           cwd, homeDir, currentMode: session?.getPermissionMode() ?? "ask",
           rules: session?.getPermissionRules() ?? [], additionalDirectories: session?.getAdditionalDirs() ?? [],
           onMutation: (mutation) => {
@@ -658,14 +988,16 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           onChange: redraw,
           onResolve: () => { deps.onUpdateChrome?.(); redraw() }
         })
-        pushWithRedraw(descriptor, (r, c, th) => renderPermissionsModal(r, c, th, { controller, ...vp(r) }))
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderPermissionsModal(r, c, th, { controller, ...vp(r) }))
         return true
       }
 
       case "tasks": {
+        const mod = loadModalModuleSync("tasks")
+        if (!mod) return false
         const runtime = session?.getTaskRuntime()
-        const listEntries = () => (runtime?.listTasks() ?? []).map((task) => taskStateToModalEntry(task))
-        const { controller, descriptor } = createTasksModalDescriptor({
+        const listEntries = () => (runtime?.listTasks() ?? []).map((task) => mod.taskStateToModalEntry(task))
+        const { controller, descriptor } = mod.createTasksModalDescriptor({
           entries: listEntries(),
           onKillTask: (entry) => {
             if (!runtime) return
@@ -677,38 +1009,42 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           onChange: redraw,
           onResolve: () => { deps.onUpdateChrome?.(); redraw() }
         })
-        pushWithRedraw(descriptor, (r, c, th) => renderTasksModal(r, c, th, { controller, ...vp(r) }))
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderTasksModal(r, c, th, { controller, ...vp(r) }))
         return true
       }
 
       case "diff": {
+        const mod = loadModalModuleSync("diff")
+        if (!mod) return false
         const runGitDiff = (gitArgs: ReadonlyArray<string>): string => {
           try {
             return execFileSync("git", gitArgs, { cwd, encoding: "utf8", timeout: 3_000, stdio: ["ignore", "pipe", "pipe"] })
           } catch { return "" }
         }
-        const { controller, descriptor } = createDiffModalDescriptor({
+        const { controller, descriptor } = mod.createDiffModalDescriptor({
           sources: [
-            { id: "uncommitted", label: "Uncommitted", kind: "uncommitted", files: parseGitDiffIntoFileEntries(runGitDiff(["diff"])) },
-            { id: "staged", label: "Staged", kind: "staged", files: parseGitDiffIntoFileEntries(runGitDiff(["diff", "--cached"])) }
+            { id: "uncommitted", label: "Uncommitted", kind: "uncommitted", files: mod.parseGitDiffIntoFileEntries(runGitDiff(["diff"])) },
+            { id: "staged", label: "Staged", kind: "staged", files: mod.parseGitDiffIntoFileEntries(runGitDiff(["diff", "--cached"])) }
           ],
           initialSourceId: modalOpts.args?.toLowerCase().includes("staged") ? "staged" : "uncommitted",
           onChange: redraw, onResolve: redraw
         })
-        pushWithRedraw(descriptor, (r, c, th) => renderDiffModal(r, c, th, { controller, ...vp(r) }))
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderDiffModal(r, c, th, { controller, ...vp(r) }))
         return true
       }
 
       case "copy": {
-        const { controller, descriptor } = createCopyPickerModalDescriptor({
-          entries: extractCopyableEntries(session?.getExportHistory() ?? []),
+        const mod = loadModalModuleSync("copy")
+        if (!mod) return false
+        const { controller, descriptor } = mod.createCopyPickerModalDescriptor({
+          entries: mod.extractCopyableEntries(session?.getExportHistory() ?? []),
           onChange: redraw,
           onResolve: (result) => {
             if (result.copied && result.entry) deps.onNotice?.(`Copied ${result.entry.content.length} chars to clipboard.`)
             redraw()
           }
         })
-        pushWithRedraw(descriptor, (r, c, th) => renderCopyPickerModal(r, c, th, { controller, ...vp(r) }))
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderCopyPickerModal(r, c, th, { controller, ...vp(r) }))
         return true
       }
 
@@ -717,13 +1053,15 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         return false
 
       case "context": {
+        const mod = loadModalModuleSync("context")
+        if (!mod) return false
         const report = session?.getContextBreakdown()
         const fallback = {
           contextWindowTokens: 128_000, usedTokens: 0, usedPercent: 0, freeTokens: 128_000,
           autocompactThresholdTokens: 102_400, untilAutocompactTokens: 102_400,
           gridCols: 10, gridRows: 10, grid: [], categories: [], advisories: []
         }
-        const { descriptor } = createContextModalDescriptor({
+        const { descriptor } = mod.createContextModalDescriptor({
           report, onRefresh: () => session?.getContextBreakdown() ?? report ?? fallback, onChange: redraw,
           onClose: (res) => {
             if (res.action === "compact") deps.onInsertPrompt?.("/compact", true)
@@ -731,16 +1069,18 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             redraw()
           }
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderContextModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "doctor": {
+        const mod = loadModalModuleSync("doctor")
+        if (!mod) return false
         const cached = session?.getLastDoctorReport() ?? {
           ok: true, version: PSIONIC_CODE_VERSION, cwd, generatedAt: new Date().toISOString(),
           durationMs: 0, counts: { pass: 0, warn: 0, fail: 0, total: 0 }, checks: []
         }
-        const { controller, descriptor } = createDoctorModalDescriptor({
+        const { controller, descriptor } = mod.createDoctorModalDescriptor({
           initialReport: cached,
           runChecks: async () => {
             if (session) return (await session.runDoctorDiagnostics()).report
@@ -749,17 +1089,19 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           },
           onChange: redraw, onClose: redraw
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderDoctorModal(r, c, th, descriptor.getState()))
         if (cached.checks.length === 0) void controller.rerun().catch(() => {})
         return true
       }
 
       case "shortcuts": {
-        const { descriptor } = createShortcutOverlayDescriptor({
+        const mod = loadModalModuleSync("helpOverlay")
+        if (!mod) return false
+        const { descriptor } = mod.createShortcutOverlayDescriptor({
           dispatcher: deps.getKeymapDispatcher(), onChange: redraw,
           onClose: (res) => { if (res.action === "open-help") { openModal("help"); return } redraw() }
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderShortcutOverlay(r, c, th, descriptor.getState()))
         return true
       }
 
@@ -777,7 +1119,9 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             .catch(() => {})
           return true
         }
-        const { descriptor } = createHelpModalDescriptor({
+        const mod = loadModalModuleSync("helpOverlay")
+        if (!mod) return false
+        const { descriptor } = mod.createHelpModalDescriptor({
           initialTab: "general", dispatcher: deps.getKeymapDispatcher(), keybindingsPath: kbPath,
           commands: session ? session.getCommandRegistry().listDescriptors() : [],
           skills: session?.getSkills() ?? [], onChange: redraw,
@@ -786,7 +1130,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             redraw()
           }
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderHelpModal(r, c, th, descriptor.getState()))
         return true
       }
 
@@ -804,11 +1148,13 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             .catch(() => {})
           return true
         }
+        const mod = loadModalModuleSync("planApproval")
+        if (!mod) return false
         const planContent =
           planState && planState.content.trim().length > 0
             ? planState.content
             : "# Plan\n\n(No active plan drafted yet. Run `/plan <task>` to draft a plan.)"
-        const { descriptor } = createPlanApprovalModalDescriptor({
+        const { descriptor } = mod.createPlanApprovalModalDescriptor({
           request: {
             sessionId: session?.getSessionId() ?? "session", planPath, planContent,
             allowedPrompts: planState?.allowedPrompts ?? [], revisionCount: planState?.revisionCount ?? 0
@@ -832,12 +1178,14 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             redraw()
           }
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderPlanApprovalModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "help": {
-        const { descriptor } = createHelpModalDescriptor({
+        const mod = loadModalModuleSync("helpOverlay")
+        if (!mod) return false
+        const { descriptor } = mod.createHelpModalDescriptor({
           dispatcher: deps.getKeymapDispatcher(),
           commands: session ? session.getCommandRegistry().listDescriptors() : [],
           skills: session?.getSkills() ?? [], onChange: redraw,
@@ -846,38 +1194,44 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             redraw()
           }
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderHelpModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "btw": {
+        const mod = loadModalModuleSync("btw")
+        if (!mod) return false
         const runner = session
-          ? createBtwStreamRunner((q, opts) => session.runEphemeralSideQuery(q, { signal: opts?.signal }))
+          ? mod.createBtwStreamRunner((q, opts) => session.runEphemeralSideQuery(q, { signal: opts?.signal }), effectRunner)
           : async () => "No active session connected for /btw side query."
-        const { descriptor } = createBtwModalDescriptor({
+        const { descriptor } = mod.createBtwModalDescriptor({
           initialQuestion: modalOpts.args?.trim() || undefined, runQuery: runner, onChange: redraw, onClose: redraw
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderBtwModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "mcp": {
-        const { descriptor } = createMcpManagerModalDescriptor({
+        const mod = loadModalModuleSync("mcp")
+        if (!mod) return false
+        const { descriptor } = mod.createMcpManagerModalDescriptor({
           manager: mcpManager, cwd, homeDir, onChange: redraw,
           onClose: () => { deps.onUpdateChrome?.(); redraw() }
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderMcpManagerModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "hooks": {
+        const mod = loadModalModuleSync("hooks")
+        if (!mod) return false
         const persistAndReload = (hooks: ReadonlyArray<HookDefinition>, touchedSource?: HookConfigSource): void => {
           persistHooksToSettingsByScope(hooks, { cwd, homeDir, ...(touchedSource ? { touchedSource } : {}) })
           session?.reloadHooks()
           session?.reloadSettingsCascade()
           redraw()
         }
-        const { controller, descriptor } = createHooksModalDescriptor({
+        const { controller, descriptor } = mod.createHooksModalDescriptor({
           hooks: session?.getHookRunner?.().getSnapshot() ?? [], cwd, sessionId: session?.getSessionId(),
           onAddHook: (added) => persistAndReload(controller.getState().hooks, added.source),
           onUpdateHook: (_idx, updated) => persistAndReload(controller.getState().hooks, updated.source),
@@ -887,13 +1241,15 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             else redraw()
           }
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderHooksModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "agents": {
+        const mod = loadModalModuleSync("agents")
+        if (!mod) return false
         const seam = session as unknown as ChatSessionRc09Seam | undefined
-        const { descriptor } = createAgentsModalDescriptor({
+        const { descriptor } = mod.createAgentsModalDescriptor({
           customProfiles: session?.getCustomAgentProfiles?.() ?? [], cwd, homeDir,
           onCreateAgent: (payload) => {
             const targetPath = isSafeCustomAgentMarkdownPath(payload.filePath, cwd, homeDir)
@@ -920,25 +1276,29 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           },
           onClose: redraw
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderAgentsModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "skills": {
-        const { descriptor } = createSkillsModalDescriptor({
-          skills: (session?.getSkills() ?? []).map((entry) => discoveredSkillToModalItem(entry)),
+        const mod = loadModalModuleSync("skills")
+        if (!mod) return false
+        const { descriptor } = mod.createSkillsModalDescriptor({
+          skills: (session?.getSkills() ?? []).map((entry) => mod.discoveredSkillToModalItem(entry)),
           onInvoke: (skill, args) => {
             const suffix = args.trim().length > 0 ? ` ${args.trim()}` : " "
             deps.onInsertPrompt?.(`/${skill.name.replace(/^\/+/, "")}${suffix}`, false)
           },
           onClose: redraw
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderSkillsModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "memory": {
-        const { descriptor } = createMemoryModalDescriptor({
+        const mod = loadModalModuleSync("memory")
+        if (!mod) return false
+        const { descriptor } = mod.createMemoryModalDescriptor({
           cwd, homeDir, instructionFiles: session?.getWorkspaceInstructionFiles(),
           autoMemoryEnabled: session?.getSettingsCascade().settings.autoMemory !== false,
           onOpenInEditor: (entry) => { if (deps.onOpenFileInEditor) void deps.onOpenFileInEditor(entry.filePath) },
@@ -949,11 +1309,13 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           onReload: () => { session?.reloadSettingsCascade(); redraw() },
           onClose: redraw
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderMemoryModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "team": {
+        const mod = loadModalModuleSync("team")
+        if (!mod) return false
         const teamMgr = session?.getTeamManager?.()
         const dagTasks = session?.getTaskDagStore().list() ?? []
         const ep = session?.getEndpoint()
@@ -962,7 +1324,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           if (!teamMgr) return 0
           try { return teamMgr.mailbox.readInboxSync(agentId, { teamId: teamMgr.teamId, unreadOnly: true }).length } catch { return 0 }
         }
-        const members: Array<import("./modals/teamModal.ts").TeamMemberView> = []
+        const members: Array<TeamMemberView> = []
         const seen = new Set<string>()
         if (session) {
           const leaderId = teamMgr?.leaderId ?? session.getAgentId()
@@ -1003,7 +1365,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             } catch { /* ignore */ }
           }
         }
-        const { descriptor } = createTeamModalDescriptor({
+        const { descriptor } = mod.createTeamModalDescriptor({
           teamName: teamMgr?.teamId ?? session?.getSessionId() ?? "default",
           members, mailboxMessages,
           tasks: dagTasks.map((t) => ({
@@ -1018,14 +1380,16 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           },
           onClose: redraw
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderTeamModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "export": {
+        const mod = loadModalModuleSync("export")
+        if (!mod) return false
         const ep = session?.getEndpoint()
         const stats = session?.getExportStats()
-        const { descriptor } = createExportModalDescriptor({
+        const { descriptor } = mod.createExportModalDescriptor({
           sessionId: session?.getSessionId() ?? "session", cwd, homeDir,
           model: ep?.model ?? "local/pq4a", provider: ep?.provider,
           history: session?.getExportHistory() ?? [], startedAt: session?.getStartedAt(),
@@ -1048,29 +1412,33 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           },
           onClose: redraw
         })
-        pushWithRedraw(descriptor)
+        pushWithRedraw(descriptor, (r, c, th) => mod.renderExportModal(r, c, th, descriptor.getState()))
         return true
       }
 
       case "stats": {
-        const controller = new StatsModalController({ aggregateOptions: { homeDir }, onChange: redraw, onClose: redraw })
+        const mod = loadModalModuleSync("stats")
+        if (!mod) return false
+        const controller = new mod.StatsModalController({ aggregateOptions: { homeDir }, onChange: redraw, onClose: redraw })
         pushWithRedraw(controller.toOverlayDescriptor(), (r, c, th) => {
-          for (const child of [...c.getChildren()]) c.remove(child)
-          c.add(mountStatsModal(r, controller, th).root)
+          c.add(mod.mountStatsModal(r, controller, th).root)
         })
         return true
       }
 
       case "terminal-setup": {
-        const controller = new TerminalSetupModalController({ onChange: redraw, onClose: redraw })
+        const mod = loadModalModuleSync("terminalSetup")
+        if (!mod) return false
+        const controller = new mod.TerminalSetupModalController({ onChange: redraw, onClose: redraw })
         pushWithRedraw(controller.toOverlayDescriptor(), (r, c, th) => {
-          for (const child of [...c.getChildren()]) c.remove(child)
-          c.add(mountTerminalSetupModal(r, controller, th).root)
+          c.add(mod.mountTerminalSetupModal(r, controller, th).root)
         })
         return true
       }
 
       case "search": {
+        const mod = loadModalModuleSync("globalSearch")
+        if (!mod) return false
         const savedSessions = listSavedSessions({ cwd, homeDir, limit: 50 }).map((s) => ({
           id: s.sessionId, title: s.firstPrompt || s.sessionId,
           summary: `${s.turns} turn${s.turns === 1 ? "" : "s"} · ${s.model}`,
@@ -1079,7 +1447,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         const mcpPrompts = mcpManager.listServers()
           .filter((s) => s.status === "connected" && s.prompts && s.prompts.length > 0)
           .flatMap((s) => (s.prompts ?? []).map((p) => ({ server: s.spec.name, name: p.name, description: p.description, arguments: p.arguments })))
-        const controller = createGlobalSearchModal({
+        const controller = mod.createGlobalSearchModal({
           commands: session ? session.getCommandRegistry().listDescriptors().map((d) => ({ name: d.name, description: d.description, argsHint: d.argumentHint })) : [],
           files: deps.getWorkspaceFiles?.() ?? [], sessions: savedSessions,
           skills: session?.getSkills() ?? [], mcpPrompts, initialQuery: modalOpts.args ?? "",
@@ -1091,17 +1459,25 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           },
           onChange: redraw, onClose: redraw
         })
-        pushWithRedraw(controller.toOverlayDescriptor())
+        const descriptor = controller.toOverlayDescriptor()
+        pushWithRedraw(descriptor, (r, c, th) => {
+          c.add(mod.renderGlobalSearchModal(r, descriptor.getState(), th))
+        })
         return true
       }
 
       case "history-search": {
-        const controller = createHistorySearchModal({
+        const mod = loadModalModuleSync("historySearch")
+        if (!mod) return false
+        const controller = mod.createHistorySearchModal({
           records: deps.getPromptHistoryRecords?.() ?? [], initialQuery: modalOpts.args ?? "",
           onAccept: (res) => deps.onInsertPrompt?.(res.text, res.acceptMode === "submit"),
           onChange: redraw, onClose: redraw
         })
-        pushWithRedraw(controller.toOverlayDescriptor())
+        const descriptor = controller.toOverlayDescriptor()
+        pushWithRedraw(descriptor, (r, c, th) => {
+          c.add(mod.renderHistorySearchModal(r, descriptor.getState(), th))
+        })
         return true
       }
 
@@ -1173,26 +1549,59 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
     }
   }
 
-  return { openModal, openSafetyGuard }
+  const openModalAsync: Wave3ModalDispatcher["openModalAsync"] = async (rawModalId, modalOpts = {}) => {
+    const id = rawModalId.trim().toLowerCase()
+    if (
+      id === "bypass-permissions" ||
+      id === "invalid-settings" ||
+      id === "mcp-multiselect" ||
+      id === "worktree-exit"
+    ) {
+      return openSafetyGuardAsync(id, modalOpts.payload)
+    }
+    const lazyKey = modalIdToLazyKey(id)
+    if (lazyKey) {
+      await loadModalModule(lazyKey)
+    }
+    return mountLoadedModal(id, modalOpts)
+  }
+
+  const openModal: Wave3ModalDispatcher["openModal"] = (rawModalId, modalOpts = {}) => {
+    const id = rawModalId.trim().toLowerCase()
+    const mounted = mountLoadedModal(id, modalOpts)
+    if (mounted) return true
+    const lazyKey = modalIdToLazyKey(id)
+    if (lazyKey) {
+      const priority = lazyKey === "safetyGuards" ? "blocking" : "modal"
+      pushPendingLazyModal(id, priority, () => openModalAsync(id, modalOpts))
+      return true
+    }
+    return false
+  }
+
+  return { openModal, openModalAsync, openSafetyGuard, openSafetyGuardAsync }
 }
 
-export function promptTrustDialog(options: {
+export async function promptTrustDialog(options: {
   readonly modalCoordinator: ChatAppModalCoordinator
   readonly cwd: string
   readonly canonicalPath: string
   readonly artifacts: Parameters<typeof createTrustDialogDescriptor>[0]["artifacts"]
 }): Promise<TrustDialogResult | undefined> {
+  const mod = await loadModalModule("trustDialog")
   return new Promise<TrustDialogResult | undefined>((resolve) => {
     let settled = false
-    const { descriptor } = createTrustDialogDescriptor({
+    const { descriptor } = mod.createTrustDialogDescriptor({
       cwd: options.cwd, canonicalPath: options.canonicalPath, artifacts: options.artifacts, allowSafeMode: true,
       onResolve: (result) => { if (!settled) { settled = true; resolve(result) } }
     })
-    options.modalCoordinator.pushDescriptor(descriptor)
+    options.modalCoordinator.pushDescriptor(descriptor, (r, c, th) =>
+      mod.renderTrustDialog(r, c, th, descriptor.getState())
+    )
   })
 }
 
-export function promptPlanApprovalModal(options: {
+export async function promptPlanApprovalModal(options: {
   readonly modalCoordinator: ChatAppModalCoordinator
   readonly request: PlanApprovalRequest
   readonly viewportLines: number
@@ -1201,9 +1610,10 @@ export function promptPlanApprovalModal(options: {
   readonly onApproved: (decision: PlanApprovalDecision) => void
   readonly onFocusInput: () => void
 }): Promise<PlanApprovalDecision> {
+  const mod = await loadModalModule("planApproval")
   return new Promise<PlanApprovalDecision>((resolve) => {
     let settled = false
-    const { descriptor } = createPlanApprovalModalDescriptor({
+    const { descriptor } = mod.createPlanApprovalModalDescriptor({
       request: options.request, viewportLines: options.viewportLines,
       onOpenInEditor: async (_planPath, currentContent) => {
         const edited = await options.onOpenInEditor(currentContent)
@@ -1222,11 +1632,13 @@ export function promptPlanApprovalModal(options: {
         resolve(decision)
       }
     })
-    options.modalCoordinator.pushDescriptor(descriptor)
+    options.modalCoordinator.pushDescriptor(descriptor, (r, c, th) =>
+      mod.renderPlanApprovalModal(r, c, th, descriptor.getState())
+    )
   })
 }
 
-export function promptQuestionModal(options: {
+export async function promptQuestionModal(options: {
   readonly modalCoordinator: ChatAppModalCoordinator
   readonly request: AskUserQuestionRequest
   readonly previewViewportLines: number
@@ -1234,9 +1646,10 @@ export function promptQuestionModal(options: {
   readonly onChange: () => void
   readonly onFocusInput: () => void
 }): Promise<AskUserQuestionResponse> {
+  const mod = await loadModalModule("question")
   return new Promise<AskUserQuestionResponse>((resolve) => {
     let settled = false
-    const { descriptor } = createQuestionModalDescriptor({
+    const { descriptor } = mod.createQuestionModalDescriptor({
       request: options.request, previewViewportLines: options.previewViewportLines,
       onOpenInEditor: options.onOpenInEditor, onChange: options.onChange,
       onResolve: (response) => {
@@ -1246,7 +1659,9 @@ export function promptQuestionModal(options: {
         resolve(response)
       }
     })
-    options.modalCoordinator.pushDescriptor(descriptor)
+    options.modalCoordinator.pushDescriptor(descriptor, (r, c, th) =>
+      mod.renderQuestionModal(r, c, th, descriptor.getState())
+    )
   })
 }
 
@@ -1295,9 +1710,11 @@ export interface OverlayPickerController {
   readonly refreshConfigPickerIfOpen: (selectedKey: ConfigSettingKey) => void
 }
 
-/** Manages fullscreen non-stack pickers (model, theme, config, MCP, resume) and transcript search overlay. */
+/** Manages fullscreen non-stack pickers (model, theme, config, MCP, resume) and transcript search overlay via `RenderSlot`. */
 export function createOverlayPickerController(deps: OverlayPickerControllerDeps): OverlayPickerController {
   const { renderer, resumePickerBox, overlayPickerBox, transcriptSearch, mcpManager } = deps
+  const resumeSlot = new RenderSlot<Renderable, BoxRenderable>(resumePickerBox)
+  const overlaySlot = new RenderSlot<Renderable, BoxRenderable>(overlayPickerBox)
   let resumePickerState: ResumePickerState | undefined
   let activePickerState: InteractivePickerState<unknown> | undefined
   let themeBeforePicker: ThemePreferenceName | undefined
@@ -1317,6 +1734,7 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
     themeBeforePicker = undefined
     activePickerState = undefined
     if (hadSearch) transcriptSearch.close()
+    overlaySlot.clear()
     deps.onSyncViewport()
     deps.onFocusInput()
     if (opts.cancelled && !deps.isTurnActive()) deps.onStopSpinner("Cancelled", deps.getTheme().text.muted)
@@ -1348,15 +1766,23 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
   const refreshInteractiveOverlay = (): void => {
     const size = getViewportSize()
     if (transcriptSearch.isActive()) {
-      renderTranscriptSearchOverlay(renderer, overlayPickerBox, deps.getTheme(), transcriptSearch, size.width)
+      overlaySlot.renderInto((box) => {
+        renderTranscriptSearchOverlay(renderer, box, deps.getTheme(), transcriptSearch, size.width)
+      })
       renderer.requestRender()
       return
     }
-    if (!activePickerState) return
-    renderInteractivePicker(renderer, overlayPickerBox, deps.getTheme(), {
-      state: activePickerState, viewportWidth: size.width, viewportHeight: size.height,
-      onFocusIndex: (idx) => { if (activePickerState) activePickerState = { ...activePickerState, selectedIndex: idx } },
-      onSelectItem: handleInteractivePickerSelect
+    const pickerState = activePickerState
+    if (!pickerState) {
+      overlaySlot.clear()
+      return
+    }
+    overlaySlot.renderInto((box) => {
+      renderInteractivePicker(renderer, box, deps.getTheme(), {
+        state: pickerState, viewportWidth: size.width, viewportHeight: size.height,
+        onFocusIndex: (idx) => { if (activePickerState) activePickerState = { ...activePickerState, selectedIndex: idx } },
+        onSelectItem: handleInteractivePickerSelect
+      })
     })
     renderer.requestRender()
   }
@@ -1364,6 +1790,7 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
   const openInteractivePicker = (state: InteractivePickerState<unknown>): void => {
     deps.onCloseAutocomplete()
     resumePickerState = undefined
+    resumeSlot.clear()
     transcriptSearch.close()
     deps.onClearPanelAndSubagent()
     activePickerState = state
@@ -1376,6 +1803,7 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
   const closeResumePicker = (opts: { readonly cancelled?: boolean } = {}): void => {
     if (!resumePickerState) return
     resumePickerState = undefined
+    resumeSlot.clear()
     deps.onSyncViewport()
     deps.onFocusInput()
     if (opts.cancelled) deps.onStopSpinner("Resume cancelled", deps.getTheme().text.muted)
@@ -1385,6 +1813,7 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
   const selectResumeSession = (chosen: SavedSessionSummary): void => {
     const showAll = resumePickerState?.showAllProjects ?? false
     resumePickerState = undefined
+    resumeSlot.clear()
     deps.onClearPanelAndSubagent({ clearSubagent: true })
     deps.onSyncViewport()
     const loaded = loadSavedSession(chosen.sessionId, { cwd: showAll ? undefined : process.cwd() })
@@ -1397,12 +1826,25 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
   }
 
   const refreshResumePicker = (): void => {
-    if (!resumePickerState) return
+    const current = resumePickerState
+    if (!current) {
+      resumeSlot.clear()
+      return
+    }
+    const mod = loadModalModuleSync("resumePicker")
+    if (!mod) {
+      void loadModalModule("resumePicker").then(() => {
+        if (resumePickerState) refreshResumePicker()
+      })
+      return
+    }
     const size = getViewportSize()
-    renderResumePicker(renderer, resumePickerBox, deps.getTheme(), {
-      state: resumePickerState, cwd: process.cwd(), viewportWidth: size.width, viewportHeight: size.height,
-      onFocusIndex: (index) => { if (resumePickerState) resumePickerState = { ...resumePickerState, selectedIndex: index } },
-      onSelectSession: selectResumeSession
+    resumeSlot.renderInto((box) => {
+      mod.renderResumePicker(renderer, box, deps.getTheme(), {
+        state: current, cwd: process.cwd(), viewportWidth: size.width, viewportHeight: size.height,
+        onFocusIndex: (index) => { if (resumePickerState) resumePickerState = { ...resumePickerState, selectedIndex: index } },
+        onSelectSession: selectResumeSession
+      })
     })
     renderer.requestRender()
   }
@@ -1410,7 +1852,7 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
   return {
     getResumePickerState: () => resumePickerState,
     getActivePickerState: () => activePickerState,
-    clearResumePickerState: () => { resumePickerState = undefined },
+    clearResumePickerState: () => { resumePickerState = undefined; resumeSlot.clear() },
     refreshInteractiveOverlay,
     refreshResumePicker,
     closeInteractiveOverlay,
@@ -1425,7 +1867,7 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
     openConfigPicker: () => openInteractivePicker(createConfigPickerState(deps.buildConfigSnapshot())),
     openMcpPicker: () => openInteractivePicker(createMcpPickerState(mcpManager.listServers())),
     openTranscriptSearch: (initialQuery = "") => {
-      deps.onCloseAutocomplete(); resumePickerState = undefined; activePickerState = undefined
+      deps.onCloseAutocomplete(); resumePickerState = undefined; resumeSlot.clear(); activePickerState = undefined
       deps.onClearPanelAndSubagent()
       transcriptSearch.open(deps.getSession()?.getExportHistory() ?? [], initialQuery)
       deps.onBlurInput(); deps.onSyncViewport(); renderer.requestRender()
@@ -1441,18 +1883,26 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
       if (sessions.length === 0) {
         deps.onAppendNotice(`No saved sessions found to resume for ${process.cwd()}.`, deps.getTheme().feedback.warning); return
       }
-      resumePickerState = createResumePickerState({ sessions, currentSessionId: deps.getSession()?.getTranscriptSessionId(), showAllProjects: effectiveShowAll })
-      deps.onBlurInput(); deps.onSyncViewport(); renderer.requestRender()
+      void loadModalModule("resumePicker").then((mod) => {
+        resumePickerState = mod.createResumePickerState({
+          sessions,
+          currentSessionId: deps.getSession()?.getTranscriptSessionId(),
+          showAllProjects: effectiveShowAll
+        })
+        deps.onBlurInput(); deps.onSyncViewport(); renderer.requestRender()
+      })
     },
     dispatchResumePickerKey: (keyInput) => {
       if (!resumePickerState) return
-      const reduced = reduceResumePickerKey(resumePickerState, keyInput, computeResumeVisibleCount(getViewportSize().height))
+      const mod = loadModalModuleSync("resumePicker")
+      if (!mod) return
+      const reduced = mod.reduceResumePickerKey(resumePickerState, keyInput, mod.computeResumeVisibleCount(getViewportSize().height))
       resumePickerState = reduced.state
       if (reduced.action.type === "cancel") { closeResumePicker({ cancelled: true }); return }
       if (reduced.action.type === "select") { selectResumeSession(reduced.action.session); return }
       if (reduced.action.type === "toggle-all-projects") {
         const nextShowAll = !resumePickerState.showAllProjects
-        resumePickerState = createResumePickerState({
+        resumePickerState = mod.createResumePickerState({
           sessions: listSavedSessions({ cwd: nextShowAll ? undefined : process.cwd(), limit: 100 }),
           currentSessionId: deps.getSession()?.getTranscriptSessionId(), showAllProjects: nextShowAll, searchQuery: resumePickerState.searchQuery
         })

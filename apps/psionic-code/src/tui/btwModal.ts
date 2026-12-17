@@ -34,6 +34,7 @@ import {
 } from "./modalPrimitives.ts"
 import { copyToClipboardUnified } from "./terminalProtocol.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
+import { createUiEffectRunner, type UiEffectRunner } from "./uiEffectRunner.ts"
 
 export type BtwModalPhase = "input" | "streaming" | "done" | "error" | "aborted"
 
@@ -65,13 +66,16 @@ export type EphemeralSideQueryStreamFn = (
  * for `BtwModalController`. Never touches session history.
  */
 export function createBtwStreamRunner(
-  runEphemeralSideQuery: EphemeralSideQueryStreamFn
+  runEphemeralSideQuery: EphemeralSideQueryStreamFn,
+  effectRunner?: Pick<UiEffectRunner, "run"> | undefined
 ): BtwSideQueryRunner {
+  const runner = effectRunner ?? createUiEffectRunner()
   return async (question, { signal, onDelta, onReasoningDelta }) => {
     let accumulated = ""
     let finalDoneText: string | undefined
     const stream = runEphemeralSideQuery(question, { signal })
-    await Effect.runPromise(
+    await runner.run(
+      "btw.sideQuery",
       Stream.runForEach(stream, (event) =>
         Effect.sync(() => {
           if (signal.aborted) return

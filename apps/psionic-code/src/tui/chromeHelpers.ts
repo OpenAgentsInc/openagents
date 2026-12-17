@@ -518,11 +518,12 @@ export function buildWelcomeHeaderRenderable(options: {
   readonly invalidSettingsCount: number
   readonly untrustedWorkspaceWarning?: string | undefined
   readonly failedMcpServers: number
+  readonly recentSessions?: ReadonlyArray<import("../chat/transcript.ts").SavedSessionSummary> | undefined
 }): WelcomeHeaderHandle {
   const { renderer, theme } = options
   const cols = typeof renderer.width === "number" && renderer.width > 0 ? renderer.width : 100
   if (!options.bare && cols >= 60) {
-    const recent = listSavedSessions({ cwd: options.cwd, limit: 3 })
+    const recent = options.recentSessions ?? listSavedSessions({ cwd: options.cwd, limit: 3 })
     const notices = buildStartupStatusNotices({
       cwd: options.cwd,
       homeDir: os.homedir(),
