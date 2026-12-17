@@ -8,7 +8,7 @@ Start with the bible. It states every rule once and links to the rest.
 
 - **[DESIGN-BIBLE.md](DESIGN-BIBLE.md)**: every rule in one place: the idea, 12 principles, foundations, words, screens, components, accessibility, platforms, review checklist, governance.
 - **[DESIGN-THEORY.md](DESIGN-THEORY.md)**: UI in the limit: the 7 axioms extracted from `OA-Device.png` and `OpenAgents-Deck.pdf`, the 5 corollaries from the reference study, and before-and-after transformations for our 5 worst panels.
-- **[DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)**: full Darklit (`Inter` on `#000000`) specification: type scale, surface and ink ladders, Ring grammar, icon and feature glyph vocabulary, 11 screen blueprints, and `@openagentsinc/ui` contracts.
+- **[DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)**: full Darklit (`Psionic Sans` on `#000000`) specification: type scale, surface and ink ladders, Ring grammar, icon and feature glyph vocabulary, 11 screen blueprints, and `@openagentsinc/ui` contracts.
 - **[COPY-AND-ICON-PLAYBOOK.md](COPY-AND-ICON-PLAYBOOK.md)**: field guide: the 5-second deletion test, text-to-icon substitutions, slot and screen budgets (`pnpm audit:wordiness`), and PR review rules.
 - **[COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md)**: the decision to build our own library instead of Storybook, its architecture, the full component catalogue, and the specification of every component.
 - **[MARK.md](MARK.md)**: the power symbol: exact geometry, the generator (`scripts/generate-mark.mjs`), the generated set in `mark/`, and usage rules.

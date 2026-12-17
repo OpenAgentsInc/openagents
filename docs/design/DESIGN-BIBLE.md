@@ -1,6 +1,6 @@
 # OpenAgents Design Bible
 
-**System:** Darklit (`v2`): Inter on `#000000`
+**System:** Darklit (`v2`): Psionic Sans on `#000000`
 **Date:** 2026-12-07
 **Applies to:** Web, Desktop, iOS, Android, `openagents.com`, Gamebuilder, email, Slack, push, CLI help, and `@openagentsinc/ui`.
 
@@ -40,7 +40,7 @@ Three tests apply to anything on screen:
 | 1 | **Void is the material.** | The ground is `#000000`. Don't fill it. No boxes inside boxes. |
 | 2 | **The Ring is the primitive.** | `○` is an agent, a thread, a step, a node. `◠` is working. `●` is a person or the current item. |
 | 3 | **Icons and topology replace prose.** | A rail, a spline or a glyph says what a sentence would. |
-| 4 | **Two tones of Inter.** | Bright for the thing, gray for its value. Luminance is the hierarchy. |
+| 4 | **Two tones of Psionic Sans.** | Bright for the thing, gray for its value. Luminance is the hierarchy. |
 | 5 | **Presence is motion.** | The Orb moves when the agent listens, thinks or speaks. No text says so. |
 | 6 | **Two layers.** | Layer 0 is what you need now. Layer 1 is one action away. |
 | 7 | **Draw relationships.** | Teams, machines, projects and swarms are graphs, not tables. |
@@ -89,9 +89,9 @@ The theme is named **Darklit**. It is the only theme. There is no light mode.
 
 ### 3.2 Type
 
-- **Inter Variable** is the only interface typeface, with `cv02 cv03 cv04 cv11`.
-- **Monospace** (`JetBrains Mono`, `Commit Mono`) appears only inside code blocks, diffs, terminals and raw values a person copies. Never on labels, tabs, counters, badges or headings.
-- **Numbers** use Inter with `tabular-nums`.
+- **Psionic Sans** (`PsionicSans-Variable.woff2`) is the only interface typeface, with `"kern" 1`.
+- **Psionic Mono** (`PsionicMono-Variable.woff2`) appears only inside code blocks, diffs, terminals and raw values a person copies. Never on labels, tabs, counters, badges or headings.
+- **Numbers** use Psionic Sans with `tabular-nums`.
 
 | Step | Size / line | Weight | Use |
 |---|---|---|---|
@@ -292,7 +292,7 @@ Before you merge a change to any surface:
 - [ ] Ground is `#000000` and nothing is boxed inside a box.
 - [ ] The page doesn't bounce. Only the inner container scrolls.
 - [ ] No drop shadow, glow, gradient or filled color.
-- [ ] Inter everywhere except code content.
+- [ ] Psionic Sans everywhere except code content (`Psionic Mono`).
 - [ ] Nothing under 12 px. No uppercase labels.
 - [ ] Radii are 0, 8, 12, 18 to 20 or 9999.
 - [ ] State is a ring. No spinner, pill or status badge.

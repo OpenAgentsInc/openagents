@@ -6,21 +6,21 @@ Grounded in [DESIGN-THEORY.md](DESIGN-THEORY.md), `OA-Device.png`, and `OpenAgen
 
 ---
 
-## 1. Typography — `Inter` Base
+## 1. Typography — `Psionic Sans` & `Psionic Mono`
 
-`Inter` Variable is the **single UI typeface** for all headings, labels, navigation, prose, buttons, and website pages.
+`Psionic Sans` (`PsionicSans-Variable.woff2`) is the **single UI typeface** for all headings, labels, navigation, prose, buttons, and website pages. `Psionic Mono` (`PsionicMono-Variable.woff2`) is the self-hosted variable monospace typeface for code, diffs, terminals, and raw values.
 
 ```css
---font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
---font-mono: "JetBrains Mono", "Commit Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+--font-sans: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+--font-mono: "Psionic Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 ```
 
 ### OpenType & Rendering Rules
-- Enable clean geometric alternates globally on `body`:
-  `font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;`
+- Enable kerning globally on `html`/`body`:
+  `font-feature-settings: "kern" 1;`
 - Enable `font-variant-numeric: tabular-nums;` on every USD balance (`$48.72`), counter (`12/50`), timer, token readout, and table number.
 - Smooth dark-mode rendering: `-webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;`
-- **Monospace boundary:** Use `--font-mono` *only* inside code blocks, inline code spans, diffs, terminal views, and raw IDs/keys. Never in headings, sidebar rows, marketing copy, or card subtitles.
+- **Monospace boundary:** Use `--font-mono` (`Psionic Mono`) *only* inside code blocks, inline code spans, diffs, terminal views, and raw IDs/keys. Never in headings, sidebar rows, marketing copy, or card subtitles.
 
 ### Type Scale (7 Strict Steps)
 
@@ -35,7 +35,7 @@ Grounded in [DESIGN-THEORY.md](DESIGN-THEORY.md), `OA-Device.png`, and `OpenAgen
 | `--text-code` | `12.5px / 20px` | `400` | `0em` | `--font-mono` code blocks, diffs, terminal |
 
 ### The Two-Tone Inline Pattern (Deck Slides 5–6)
-Replace stacked `Title + Description Paragraph` with a single `Inter` line using brightness contrast:
+Replace stacked `Title + Description Paragraph` with a single `Psionic Sans` line using brightness contrast:
 
 ```html
 <p class="oa-inline-pair">
@@ -263,8 +263,8 @@ Source: [REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md) §1.1.
 
 To enforce this system structurally in code (not just taste):
 
-1. **Typography base (`packages/ui/styles/variables-semantic.css` & `tokens-standalone.css`):**
-   - Bundle/load `Inter Variable` and put `"Inter Variable", "Inter"` first in `--font-sans`.
+1. **Typography base (`packages/ui/styles/fonts.css`, `variables-semantic.css` & `tokens-standalone.css`):**
+   - Self-host `PsionicSans-Variable.woff2` and `PsionicMono-Variable.woff2`, putting `"Psionic Sans"` first in `--font-sans` and `"Psionic Mono"` first in `--font-mono`.
    - Remove unnecessary `--font-mono` overrides on non-code chrome in `ai-elements.css` and `app-shell.css`.
 2. **Darklit default theme (`packages/ui/styles/color-themes.css` & `packages/ui/src/Theme.ts`):**
    - Set default ground to `#000000` (`--oa-void`) with `#09090B` / `#0E0E11` obsidian planes and `rgba(255,255,255,0.08)` hairlines.
@@ -290,7 +290,7 @@ To enforce this system structurally in code (not just taste):
 
 | Surface | Shell | How Darklit Applies |
 |---|---|---|
-| **Web (`apps/web`)** | `@effect/ui` + Tailwind | Directly consumes `packages/ui/styles/` + `Inter Variable` |
+| **Web (`apps/web`)** | `@effect/ui` + Tailwind | Directly consumes `packages/ui/styles/` + `Psionic Sans` & `Psionic Mono` |
 | **Desktop (`apps/desktop`)** | Electron + `apps/web` renderer | Identical renderer; frameless `#000000` macOS/Windows titlebar (`windowBackgroundHex: "#000000"`). Linux keeps the native titlebar. Decided 2026-12-07 (coordinator, owner may revise). |
 | **iOS (`apps/ios`)** | SwiftUI + `apps/web` WKWebView | Directly matches `OA-Device.png` 3-screen mobile ergonomics (390px, `44px` touch targets, `0`-word voice orb screen) |
 | **Android (`apps/android`)** | WebView + `apps/web` mobile bundle | Identical mobile bundle, pure OLED `#000000` navigation/status bars |
