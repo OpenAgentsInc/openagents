@@ -1,4 +1,5 @@
-// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 types & recommended catalog for centralized local MCP manager & diff comments #14345).
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 types & recommended catalog for centralized local MCP manager & diff comments #14345 / #14780).
+import type * as Schema from "effect/Schema"
 
 export type ManagedMcpTransportKind = "stdio" | "http" | "sse"
 
@@ -284,4 +285,155 @@ export interface DiscoveredSkillEntry {
   readonly skillPath: string
   readonly scope: "workspace" | "global"
   readonly sourceDir: ".agents/skills" | ".claude/skills" | ".opencode/skills"
+}
+
+// --- Shared MCP Client Protocol, Resource, Prompt, Elicitation & OAuth Grant Types (#14780) ---
+
+export type McpJsonObject = Readonly<Record<string, Schema.Json>>
+
+export type McpServerStatus = "disconnected" | "connected" | "error" | "disabled"
+
+export interface McpConnectResult {
+  readonly ok: boolean
+  readonly message: string
+}
+
+export interface StoredMcpOAuthGrant {
+  readonly serverKey: string
+  readonly resourceUrl: string
+  readonly issuer: string
+  readonly authorizationEndpoint: string
+  readonly tokenEndpoint: string
+  readonly clientId: string
+  readonly clientSecret?: string | undefined
+  readonly redirectUri: string
+  readonly scopes: ReadonlyArray<string>
+  readonly resourceUri: string
+  readonly accessToken: string
+  readonly refreshToken?: string | undefined
+  readonly tokenType: string
+  readonly expiresAtMs?: number | undefined
+  readonly updatedAtMs: number
+}
+
+export interface McpToolAnnotations {
+  readonly title?: string | undefined
+  readonly readOnlyHint?: boolean | undefined
+  readonly destructiveHint?: boolean | undefined
+  readonly idempotentHint?: boolean | undefined
+  readonly openWorldHint?: boolean | undefined
+}
+
+export interface McpToolSchema {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly inputSchema?: McpJsonObject | undefined
+  readonly annotations?: McpToolAnnotations | undefined
+}
+
+export interface McpServerCapabilities {
+  readonly tools?: boolean | undefined
+  readonly resources?: boolean | undefined
+  readonly prompts?: boolean | undefined
+  readonly logging?: boolean | undefined
+}
+
+export interface McpResourceSchema {
+  readonly serverName: string
+  readonly uri: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly mimeType?: string | undefined
+  readonly size?: number | undefined
+}
+
+export interface McpResourceTemplateSchema {
+  readonly serverName: string
+  readonly uriTemplate: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly mimeType?: string | undefined
+}
+
+export interface McpResourceContentItem {
+  readonly uri: string
+  readonly kind: "text" | "blob"
+  readonly mimeType?: string | undefined
+  readonly text?: string | undefined
+  readonly blob?: string | undefined
+  readonly spilledFilePath?: string | undefined
+  readonly byteLength: number
+  readonly sha256?: string | undefined
+  readonly truncated?: boolean | undefined
+}
+
+export interface McpReadResourceResult {
+  readonly serverName: string
+  readonly uri: string
+  readonly contents: ReadonlyArray<McpResourceContentItem>
+}
+
+export interface ReadMcpResourceOptions {
+  readonly maxInlineTextBytes?: number | undefined
+  readonly maxInlineBlobBytes?: number | undefined
+  readonly blobSpillDir?: string | undefined
+  readonly timeoutMs?: number | undefined
+}
+
+export interface McpPromptArgumentSchema {
+  readonly name: string
+  readonly description?: string | undefined
+  readonly required?: boolean | undefined
+}
+
+export interface McpPromptSchema {
+  readonly serverName: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly arguments?: ReadonlyArray<McpPromptArgumentSchema> | undefined
+}
+
+export interface McpPromptMessage {
+  readonly role: "user" | "assistant"
+  readonly content: string
+  readonly rawContent?: Schema.Json | undefined
+}
+
+export interface McpGetPromptResult {
+  readonly serverName: string
+  readonly promptName: string
+  readonly description?: string | undefined
+  readonly messages: ReadonlyArray<McpPromptMessage>
+}
+
+export type McpElicitationAction = "accept" | "decline" | "cancel"
+
+export interface McpElicitationRequest {
+  readonly serverName: string
+  readonly mode: "form" | "url"
+  readonly message: string
+  readonly requestedSchema?: McpJsonObject | undefined
+  readonly url?: string | undefined
+  readonly elicitationId?: string | undefined
+}
+
+export interface McpElicitationResponse {
+  readonly action: McpElicitationAction
+  readonly content?: Readonly<Record<string, Schema.Json>> | undefined
+}
+
+export type McpElicitationHandler = (
+  request: McpElicitationRequest
+) => Promise<McpElicitationResponse>
+
+export interface McpServerState {
+  readonly spec: DiscoveredLocalMcpServer
+  status: McpServerStatus
+  tools: ReadonlyArray<McpToolSchema>
+  resources?: ReadonlyArray<McpResourceSchema> | undefined
+  resourceTemplates?: ReadonlyArray<McpResourceTemplateSchema> | undefined
+  prompts?: ReadonlyArray<McpPromptSchema> | undefined
+  instructions?: string | undefined
+  capabilities?: McpServerCapabilities | undefined
+  error?: string | undefined
 }

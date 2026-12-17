@@ -193,6 +193,7 @@ export {
   coerceQwen4XmlParameterValue,
   computePsionicTurnTelemetry,
   createPsionicProviderPlugin,
+  createQwen4XmlToolCallStreamNormalizer,
   deriveLocalPsionicSessionTitle,
   DEFAULT_ERGO_BASE_URL,
   DEFAULT_ERGO_CONTEXT_TOKENS,
@@ -258,7 +259,9 @@ export {
   type Qwen4ParamPrimitiveType,
   type Qwen4ToolParamSchemaMap,
   type Qwen4WorkspaceContextPushResult,
-  type Qwen4WorkspaceContextSnippet
+  type Qwen4WorkspaceContextSnippet,
+  type Qwen4XmlToolCallStreamDrainResult,
+  type Qwen4XmlToolCallStreamNormalizer
 } from "./psionicProviderPlugin.ts"
 export {
   resolvePsionicQwen4Endpoint,
@@ -588,8 +591,10 @@ export {
   type ResolvedSourcePosition
 } from "./lspNamespace.ts"
 export {
+  BATCH_DISALLOWED_TOOL_NAMES,
   buildExecuteBatchTool,
   clampExecuteBatchTimeoutMs,
+  createExecuteBatchWorkspaceTool,
   EXECUTE_BATCH_DEFAULT_TIMEOUT_MS,
   EXECUTE_BATCH_DESCRIPTION,
   EXECUTE_BATCH_MAX_TIMEOUT_MS,
@@ -597,8 +602,19 @@ export {
   EXECUTE_BATCH_SPILL_BUDGET,
   EXECUTE_BATCH_SPILL_THRESHOLD_CHARS,
   EXECUTE_BATCH_TOOL_NAME,
+  executeBatchProgram,
+  isCodeModeEnvEnabled,
+  isExecuteBatchTool,
+  parseInnerContentAsJson,
   parseInnerToolOutputForCodeMode,
-  validateExecuteBatchCode
+  splitMcpNamespace,
+  validateExecuteBatchCode,
+  type BatchProgramToolSpec,
+  type CreateExecuteBatchToolOptions,
+  type ExecuteBatchInnerToolInvoker,
+  type ExecuteBatchProgramInput,
+  type ExecuteBatchProgramOutcome,
+  type ExecuteBatchWorkspaceTool
 } from "./tools/executeBatch.ts"
 export {
   buildDarwinSeatbeltProfile,
@@ -1017,10 +1033,16 @@ export {
 } from "./pdfReader.ts"
 export {
   buildReadPdfTool,
+  createReadPdfWorkspaceTool,
+  DEFAULT_PDF_INFO_MAX_PAGES,
+  DEFAULT_PDF_TEXT_MAX_PAGES,
+  EXPLICIT_PDF_TEXT_MAX_PAGES,
+  formatReadPdfToolResultContent,
   isNonPdfProviderId,
   MAX_NATIVE_PDF_ATTACH_BYTES,
   READ_PDF_TOOL_NAME,
   type BuildReadPdfToolOptions,
+  type CreateReadPdfToolOptions,
   type ReadPdfToolInput
 } from "./tools/readPdf.ts"
 export {
@@ -1175,10 +1197,44 @@ export {
   type ManagedMcpOAuthMetadata,
   type ManagedMcpServerRecord,
   type ManagedMcpTransportKind,
+  type McpConnectResult,
+  type McpElicitationAction,
+  type McpElicitationHandler,
+  type McpElicitationRequest,
+  type McpElicitationResponse,
+  type McpGetPromptResult,
+  type McpJsonObject,
   type McpPkceStateBinding,
+  type McpPromptArgumentSchema,
+  type McpPromptMessage,
+  type McpPromptSchema,
+  type McpReadResourceResult,
   type McpRepositoryExclusion,
-  type RecommendedMcpCatalogEntry
+  type McpResourceContentItem,
+  type McpResourceSchema,
+  type McpResourceTemplateSchema,
+  type McpServerCapabilities,
+  type McpServerState,
+  type McpServerStatus,
+  type McpToolAnnotations,
+  type McpToolSchema,
+  type ReadMcpResourceOptions,
+  type RecommendedMcpCatalogEntry,
+  type StoredMcpOAuthGrant
 } from "./mcp/mcpTypes.ts"
+export {
+  convertMcpInputSchema,
+  discoverLocalAgentMcpServers,
+  expandPureEnvReference,
+  isPureEnvReference,
+  parseJsoncText,
+  parseMcpToolAnnotations,
+  PURE_ENV_REFERENCE_REGEX,
+  readScopedMcpServersFile,
+  resolveDiscoveredMcpVariables,
+  type DiscoverLocalAgentMcpOptions,
+  type ReadScopedMcpServersFileOptions
+} from "./mcp/localMcpDiscovery.ts"
 export {
   discoverUnifiedWorkspaceSkills,
   filterEffectiveMcpServersForHarness,
@@ -1230,6 +1286,12 @@ export {
   type DiscoverAndRegisterMcpOAuthOptions,
   type SessionMcpHostOptions
 } from "./mcp/sessionMcpHost.ts"
+export {
+  MCP_SESSION_ID_HEADER,
+  refreshMcpOAuthAccessToken,
+  type RefreshedMcpOAuthGrant,
+  type RefreshMcpOAuthTokenOptions
+} from "./mcp/mcpGatewayHelpers.ts"
 export {
   classifyWebSearchFailure,
   createWebSearchPlugin,
@@ -1384,14 +1446,41 @@ export {
 } from "./tools/fileStateCache.ts"
 
 export {
+  captureLoginShellEnvSnapshot,
+  clearLoginShellEnvSnapshotCache,
+  confineToAllowedRoots,
+  confineToRoot,
   createWorkspaceTools,
+  DEFAULT_BASH_TIMEOUT_MS,
+  DEFAULT_GREP_HEAD_LIMIT,
+  detectImageMediaType,
+  getCachedLoginShellEnvSnapshot,
+  getSessionBashCwd,
+  globToRegExp,
+  isReadOnlyShellCommand,
+  MAX_BASH_TIMEOUT_MS,
+  MAX_READ_IMAGE_BYTES,
+  MAX_READ_IMAGE_DIMENSION,
+  readImageDimensionsFromBuffer,
+  readPwdFileNoFollow,
+  resetSessionBashCwd,
   resolveHostShellSandboxStatus,
   resolveToolPath,
   resolveWorkspacePath,
+  setSessionBashCwd,
   toWireToolDefinitions,
+  validateToolParameters,
+  type AllowedRootsOption,
+  type BackgroundBashLaunchResult,
+  type BackgroundBashRequest,
   type CreateWorkspaceToolsOptions,
+  type ForegroundBashHandle,
+  type ForegroundBashPromotionTarget,
   type HostShellSandboxAuditReceipt,
   type HostShellSandboxStatus,
+  type ImageDimensions,
+  type LoginShellEnvSnapshotOptions,
+  type SupportedImageMediaType,
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
@@ -1401,7 +1490,9 @@ export {
   type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
   type WorkspaceToolParameters,
-  type WorkspaceToolSandboxOptions
+  type WorkspaceToolsOptions,
+  type WorkspaceToolSandboxOptions,
+  type WorkspaceToolValidationResult
 } from "./tools/workspaceTools.ts"
 
 export * from "./sovereign/index.ts"

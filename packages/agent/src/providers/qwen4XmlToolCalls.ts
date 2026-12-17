@@ -353,6 +353,150 @@ export interface PsionicQwen4SseStatus {
   readonly prefillTps?: number | undefined
 }
 
+export interface Qwen4XmlToolCallStreamDrainResult {
+  readonly safeText: string
+  readonly extractedCalls: ReadonlyArray<ParsedQwen4XmlToolCall>
+}
+
+export interface Qwen4XmlToolCallStreamNormalizer {
+  readonly sawNativeToolCalls: () => boolean
+  readonly emittedXmlToolCallsCount: () => number
+  readonly hasPendingContent: () => boolean
+  readonly isInXmlToolCall: () => boolean
+  readonly markNativeToolCalls: () => string
+  readonly push: (
+    contentDelta: string,
+    forceFlushAll?: boolean
+  ) => Qwen4XmlToolCallStreamDrainResult
+  readonly flush: () => Qwen4XmlToolCallStreamDrainResult
+}
+
+/**
+ * Stateful streaming normalizer that buffers partial `<tool_call>` prefixes across arbitrary
+ * SSE chunk boundaries and extracts `<tool_call>\n<function=...>...</tool_call>` blocks into
+ * structured tool calls with JSON-Schema-aware parameter coercion (`#14338`, `#14780`).
+ */
+export const createQwen4XmlToolCallStreamNormalizer = (
+  toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
+): Qwen4XmlToolCallStreamNormalizer => {
+  let pendingContent = ""
+  let inXmlToolCall = false
+  let nativeToolCallsSeen = false
+  let emittedCount = 0
+
+  const drainPendingContent = (forceFlushAll: boolean): Qwen4XmlToolCallStreamDrainResult => {
+    let safeText = ""
+    const extractedCalls: Array<ParsedQwen4XmlToolCall> = []
+
+    while (pendingContent.length > 0) {
+      if (!inXmlToolCall) {
+        const openIdx = pendingContent.indexOf(TOOL_CALL_OPEN_TAG)
+        if (openIdx !== -1) {
+          safeText += pendingContent.slice(0, openIdx)
+          pendingContent = pendingContent.slice(openIdx)
+          inXmlToolCall = true
+          continue
+        }
+        if (forceFlushAll) {
+          safeText += pendingContent
+          pendingContent = ""
+          break
+        }
+        const holdLen = findPartialOpenTagSuffixLength(pendingContent)
+        if (holdLen > 0) {
+          safeText += pendingContent.slice(0, pendingContent.length - holdLen)
+          pendingContent = pendingContent.slice(pendingContent.length - holdLen)
+        } else {
+          safeText += pendingContent
+          pendingContent = ""
+        }
+        break
+      }
+
+      const closeIdx = pendingContent.indexOf(TOOL_CALL_CLOSE_TAG)
+      if (closeIdx !== -1) {
+        const block = pendingContent.slice(0, closeIdx + TOOL_CALL_CLOSE_TAG.length)
+        pendingContent = pendingContent.slice(closeIdx + TOOL_CALL_CLOSE_TAG.length)
+        inXmlToolCall = false
+        const parsed = parsePsionicQwen4XmlToolCalls(
+          block,
+          toolParamTypes,
+          emittedCount + extractedCalls.length
+        )
+        if (parsed.mutated) {
+          extractedCalls.push(...parsed.toolCalls)
+          if (parsed.cleanedContent.length > 0) {
+            safeText += parsed.cleanedContent
+          }
+        } else {
+          safeText += block
+        }
+        continue
+      }
+
+      if (forceFlushAll) {
+        const parsed = parsePsionicQwen4XmlToolCalls(
+          pendingContent,
+          toolParamTypes,
+          emittedCount + extractedCalls.length
+        )
+        if (parsed.mutated) {
+          extractedCalls.push(...parsed.toolCalls)
+          if (parsed.cleanedContent.length > 0) {
+            safeText += parsed.cleanedContent
+          }
+        } else {
+          safeText += pendingContent
+        }
+        pendingContent = ""
+        inXmlToolCall = false
+      }
+      break
+    }
+
+    emittedCount += extractedCalls.length
+    return { safeText, extractedCalls }
+  }
+
+  return {
+    sawNativeToolCalls: () => nativeToolCallsSeen,
+    emittedXmlToolCallsCount: () => emittedCount,
+    hasPendingContent: () => pendingContent.length > 0,
+    isInXmlToolCall: () => inXmlToolCall,
+    markNativeToolCalls: () => {
+      nativeToolCallsSeen = true
+      if (pendingContent.length === 0) return ""
+      const text = pendingContent
+      pendingContent = ""
+      inXmlToolCall = false
+      return text
+    },
+    push: (contentDelta: string, forceFlushAll = false) => {
+      if (nativeToolCallsSeen) {
+        return { safeText: contentDelta, extractedCalls: [] }
+      }
+      if (
+        !forceFlushAll &&
+        pendingContent.length === 0 &&
+        !inXmlToolCall &&
+        !contentDelta.includes("<")
+      ) {
+        return { safeText: contentDelta, extractedCalls: [] }
+      }
+      if (contentDelta.length > 0) {
+        pendingContent += contentDelta
+      }
+      return drainPendingContent(forceFlushAll)
+    },
+    flush: () => {
+      if (nativeToolCallsSeen || pendingContent.length === 0) {
+        return { safeText: "", extractedCalls: [] }
+      }
+      return drainPendingContent(true)
+    }
+  }
+}
+
 const OA_STATUS_COMMENT_PREFIX = ": oa-status "
 
 export const parsePsionicQwen4SseStatusLine = (line: string): PsionicQwen4SseStatus | null => {
@@ -454,91 +598,12 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
     })
   }
 
+  const streamNormalizer = createQwen4XmlToolCallStreamNormalizer(toolParamTypes)
   let lineBuf = ""
-  let pendingContent = ""
-  let inXmlToolCall = false
-  let sawNativeToolCalls = false
   let sawAssistantRole = false
-  let emittedXmlToolCallsCount = 0
   let lastChunkId = "chatcmpl-qwen4"
   let lastChunkModel = "qwen4-35b-a3b"
   let lastChunkCreated = 1
-
-  const drainPendingContent = (forceFlushAll: boolean): {
-    readonly safeText: string
-    readonly extractedCalls: Array<ParsedQwen4XmlToolCall>
-  } => {
-    let safeText = ""
-    const extractedCalls: Array<ParsedQwen4XmlToolCall> = []
-
-    while (pendingContent.length > 0) {
-      if (!inXmlToolCall) {
-        const openIdx = pendingContent.indexOf(TOOL_CALL_OPEN_TAG)
-        if (openIdx !== -1) {
-          safeText += pendingContent.slice(0, openIdx)
-          pendingContent = pendingContent.slice(openIdx)
-          inXmlToolCall = true
-          continue
-        }
-        if (forceFlushAll) {
-          safeText += pendingContent
-          pendingContent = ""
-          break
-        }
-        const holdLen = findPartialOpenTagSuffixLength(pendingContent)
-        if (holdLen > 0) {
-          safeText += pendingContent.slice(0, pendingContent.length - holdLen)
-          pendingContent = pendingContent.slice(pendingContent.length - holdLen)
-        } else {
-          safeText += pendingContent
-          pendingContent = ""
-        }
-        break
-      }
-
-      const closeIdx = pendingContent.indexOf(TOOL_CALL_CLOSE_TAG)
-      if (closeIdx !== -1) {
-        const block = pendingContent.slice(0, closeIdx + TOOL_CALL_CLOSE_TAG.length)
-        pendingContent = pendingContent.slice(closeIdx + TOOL_CALL_CLOSE_TAG.length)
-        inXmlToolCall = false
-        const parsed = parsePsionicQwen4XmlToolCalls(
-          block,
-          toolParamTypes,
-          emittedXmlToolCallsCount + extractedCalls.length
-        )
-        if (parsed.mutated) {
-          extractedCalls.push(...parsed.toolCalls)
-          if (parsed.cleanedContent.length > 0) {
-            safeText += parsed.cleanedContent
-          }
-        } else {
-          safeText += block
-        }
-        continue
-      }
-
-      if (forceFlushAll) {
-        const parsed = parsePsionicQwen4XmlToolCalls(
-          pendingContent,
-          toolParamTypes,
-          emittedXmlToolCallsCount + extractedCalls.length
-        )
-        if (parsed.mutated) {
-          extractedCalls.push(...parsed.toolCalls)
-          if (parsed.cleanedContent.length > 0) {
-            safeText += parsed.cleanedContent
-          }
-        } else {
-          safeText += pendingContent
-        }
-        pendingContent = ""
-        inXmlToolCall = false
-      }
-      break
-    }
-
-    return { safeText, extractedCalls }
-  }
 
   const formatSseData = (obj: Record<string, unknown>): string => `data: ${JSON.stringify(obj)}\n\n`
 
@@ -578,8 +643,9 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
     }
     if (dataPayload === "[DONE]") {
       let prefixOut = ""
-      if (!sawNativeToolCalls && pendingContent.length > 0) {
-        const drained = drainPendingContent(true)
+      if (!streamNormalizer.sawNativeToolCalls() && streamNormalizer.hasPendingContent()) {
+        const baseIdx = streamNormalizer.emittedXmlToolCallsCount()
+        const drained = streamNormalizer.flush()
         if (drained.safeText.length > 0) {
           prefixOut += formatSseData({
             id: lastChunkId,
@@ -599,8 +665,9 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
           })
           sawAssistantRole = true
         }
-        for (const tc of drained.extractedCalls) {
-          const idx = emittedXmlToolCallsCount++
+        for (let i = 0; i < drained.extractedCalls.length; i += 1) {
+          const tc = drained.extractedCalls[i]!
+          const idx = baseIdx + i
           prefixOut += formatSseData({
             id: lastChunkId,
             object: "chat.completion.chunk",
@@ -679,12 +746,9 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
     }
 
     if (Array.isArray(deltaRec["tool_calls"]) && deltaRec["tool_calls"].length > 0) {
-      sawNativeToolCalls = true
+      const text = streamNormalizer.markNativeToolCalls()
       let flushPrefix = ""
-      if (pendingContent.length > 0) {
-        const text = pendingContent
-        pendingContent = ""
-        inXmlToolCall = false
+      if (text.length > 0) {
         flushPrefix = formatSseData({
           id: lastChunkId,
           object: "chat.completion.chunk",
@@ -696,7 +760,7 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
       return `${flushPrefix}${rawBlock}\n\n`
     }
 
-    if (sawNativeToolCalls) {
+    if (streamNormalizer.sawNativeToolCalls()) {
       return `${rawBlock}\n\n`
     }
 
@@ -707,19 +771,16 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
 
     // Fast path: no buffered XML content, no `<` in delta.content, and no prior XML tool calls to rewrite finish_reason.
     if (
-      pendingContent.length === 0 &&
-      !inXmlToolCall &&
-      emittedXmlToolCallsCount === 0 &&
+      !streamNormalizer.hasPendingContent() &&
+      !streamNormalizer.isInXmlToolCall() &&
+      streamNormalizer.emittedXmlToolCallsCount() === 0 &&
       (!hasContentString || !contentChunk.includes("<"))
     ) {
       return `${rawBlock}\n\n`
     }
 
-    if (contentChunk.length > 0) {
-      pendingContent += contentChunk
-    }
-
-    const { safeText, extractedCalls } = drainPendingContent(isFinishing)
+    const baseIdx = streamNormalizer.emittedXmlToolCallsCount()
+    const { safeText, extractedCalls } = streamNormalizer.push(contentChunk, isFinishing)
 
     const otherDeltaFields: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(deltaRec)) {
@@ -744,7 +805,8 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
         ...(safeText.length > 0 ? { content: safeText } : {})
       }
       const nextFinish =
-        emittedXmlToolCallsCount > 0 && (rawFinish === "stop" || rawFinish === "eos")
+        streamNormalizer.emittedXmlToolCallsCount() > 0 &&
+        (rawFinish === "stop" || rawFinish === "eos")
           ? "tool_calls"
           : (rawFinish ?? null)
       if (
@@ -794,8 +856,9 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
       })
     }
 
-    for (const tc of extractedCalls) {
-      const idx = emittedXmlToolCallsCount++
+    for (let i = 0; i < extractedCalls.length; i += 1) {
+      const tc = extractedCalls[i]!
+      const idx = baseIdx + i
       out += formatSseData({
         id: lastChunkId,
         object: parsed["object"] ?? "chat.completion.chunk",
@@ -867,7 +930,7 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
               }
             }
           }
-          if (!sawNativeToolCalls && pendingContent.length > 0) {
+          if (!streamNormalizer.sawNativeToolCalls() && streamNormalizer.hasPendingContent()) {
             out += processSseEventBlock("data: [DONE]")
           }
           if (out.length > 0) {

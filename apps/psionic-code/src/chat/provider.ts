@@ -42,6 +42,22 @@ import {
   type Qwen4WorkspaceContextSnippet
 } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
 import {
+  coerceQwen4XmlParameterValue,
+  createQwen4XmlToolCallStreamNormalizer,
+  extractQwen4ToolParamTypes,
+  normalizePsionicQwen4ChatCompletionPayload,
+  parsePsionicQwen4SseStatusLine,
+  parsePsionicQwen4XmlToolCalls,
+  wrapPsionicQwen4ResponseForToolCalls,
+  type ParsedQwen4XmlToolCall,
+  type ParseQwen4XmlToolCallsResult,
+  type PsionicQwen4SseStatus,
+  type Qwen4ParamPrimitiveType,
+  type Qwen4ToolParamSchemaMap,
+  type Qwen4XmlToolCallStreamDrainResult,
+  type Qwen4XmlToolCallStreamNormalizer
+} from "@openagentsinc/agent/providers/qwen4XmlToolCalls.ts"
+import {
   DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
   DecoderHarnessProfile,
@@ -52,10 +68,24 @@ import type { ToolWireDefinition } from "../tools/workspaceTools.ts"
 import { ToolCallId, TurnId } from "../contracts/ids.ts"
 
 export {
+  coerceQwen4XmlParameterValue,
+  createQwen4XmlToolCallStreamNormalizer,
   DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
   DecoderHarnessProfile,
-  ReasoningEffortProfile
+  extractQwen4ToolParamTypes,
+  normalizePsionicQwen4ChatCompletionPayload,
+  parsePsionicQwen4SseStatusLine,
+  parsePsionicQwen4XmlToolCalls,
+  ReasoningEffortProfile,
+  wrapPsionicQwen4ResponseForToolCalls,
+  type ParsedQwen4XmlToolCall,
+  type ParseQwen4XmlToolCallsResult,
+  type PsionicQwen4SseStatus,
+  type Qwen4ParamPrimitiveType,
+  type Qwen4ToolParamSchemaMap,
+  type Qwen4XmlToolCallStreamDrainResult,
+  type Qwen4XmlToolCallStreamNormalizer
 }
 
 export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: string }): boolean {
@@ -2425,7 +2455,8 @@ export function parseNonStreamingCompletionResponse(
   protocol: ChatWireProtocol,
   rawJson: unknown,
   endpointModel: string,
-  elapsedMs: number = 1
+  elapsedMs: number = 1,
+  tools?: ReadonlyArray<ToolWireDefinition> | undefined
 ): NonStreamingChatTurnResult | undefined {
   if (typeof rawJson !== "object" || rawJson === null || Array.isArray(rawJson)) {
     return undefined
@@ -2589,7 +2620,25 @@ export function parseNonStreamingCompletionResponse(
           }
   }
 
-  const finishReason = typeof choice0?.finish_reason === "string" ? choice0.finish_reason : undefined
+  let finishReason = typeof choice0?.finish_reason === "string" ? choice0.finish_reason : undefined
+  if (toolCalls.length === 0 && rawText.includes("<tool_call>")) {
+    const toolParamTypes =
+      tools && tools.length > 0 ? extractQwen4ToolParamTypes(tools) : undefined
+    const parsedXml = parsePsionicQwen4XmlToolCalls(rawText, toolParamTypes)
+    if (parsedXml.mutated) {
+      rawText = parsedXml.cleanedContent
+      for (const tc of parsedXml.toolCalls) {
+        toolCalls.push({
+          id: tc.id,
+          name: tc.name,
+          arguments: tc.argumentsJson
+        })
+      }
+      if (finishReason === "stop" || finishReason === "eos" || finishReason === undefined) {
+        finishReason = "tool_calls"
+      }
+    }
+  }
   const safeElapsed = Math.max(1, Math.round(elapsedMs))
   const outTok =
     usage?.outputTokens ?? Math.max(1, Math.round((rawText.length + reasoning.length) / 4))
@@ -2663,7 +2712,8 @@ export function requestNonStreamingChatTurn(
         endpoint.protocol,
         json,
         endpoint.model,
-        performance.now() - startedAt
+        performance.now() - startedAt,
+        options.tools
       )
       if (!parsed) {
         throw new ChatProviderError({
@@ -3496,6 +3546,11 @@ async function* iterateSseEvents(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   const thinkSplitter = createThinkTagSplitter()
+  const qwen4ToolParamTypes =
+    !isAnthropic && tools.length > 0 ? extractQwen4ToolParamTypes(tools) : undefined
+  const xmlToolNormalizer = !isAnthropic
+    ? createQwen4XmlToolCallStreamNormalizer(qwen4ToolParamTypes)
+    : undefined
   const toolCallAccumulators = new Map<number, MutableToolCallAccumulator>()
   const emittedReadyIndices = new Set<number>()
   const endpointNormalizedModel = normalizeThoughtSignatureModelId(endpoint.model) || endpoint.model
@@ -3520,6 +3575,59 @@ async function* iterateSseEvents(
     if (firstTokenAt === undefined) {
       firstTokenAt = performance.now()
     }
+  }
+
+  const nextRecoveredXmlToolIndex = (): number => {
+    if (toolCallAccumulators.size === 0) return 0
+    return Math.max(...toolCallAccumulators.keys()) + 1
+  }
+
+  function* emitDrainedXmlNormalizerOutput(
+    drained: Qwen4XmlToolCallStreamDrainResult
+  ): Generator<ChatTurnEvent> {
+    const safeOut =
+      drained.extractedCalls.length > 0
+        ? drained.safeText.trim().length === 0
+          ? ""
+          : drained.safeText.replace(/\s+$/, "")
+        : drained.safeText
+    if (safeOut.length > 0) {
+      markFirstToken()
+      fullText += safeOut
+      yield ChatTurnEvent.cases.Delta.make({ text: safeOut })
+    }
+    for (const tc of drained.extractedCalls) {
+      markFirstToken()
+      const idx = nextRecoveredXmlToolIndex()
+      const acc: MutableToolCallAccumulator = {
+        id: tc.id,
+        name: tc.name,
+        arguments: tc.argumentsJson
+      }
+      toolCallAccumulators.set(idx, acc)
+      emittedReadyIndices.add(idx)
+      yield ChatTurnEvent.cases.ToolCallDraft.make({
+        index: idx,
+        name: tc.name,
+        argChars: tc.argumentsJson.length,
+        deltaChars: tc.argumentsJson.length
+      })
+      yield ChatTurnEvent.cases.ToolCallReady.make({
+        index: idx,
+        call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+      })
+    }
+  }
+
+  function* emitVisibleTextPart(text: string): Generator<ChatTurnEvent> {
+    if (text.length === 0) return
+    if (!xmlToolNormalizer) {
+      markFirstToken()
+      fullText += text
+      yield ChatTurnEvent.cases.Delta.make({ text })
+      return
+    }
+    yield* emitDrainedXmlNormalizerOutput(xmlToolNormalizer.push(text, false))
   }
 
   let streamFinishedCleanly = false
@@ -3549,6 +3657,12 @@ async function* iterateSseEvents(
         buffer = buffer.slice(newlineIndex + 1)
         newlineIndex = buffer.indexOf("\n")
 
+        if (!isAnthropic && line.startsWith(": oa-status ")) {
+          if (parsePsionicQwen4SseStatusLine(line) !== null) {
+            resetIdleTimer()
+          }
+          continue
+        }
         if (!line.startsWith("data:")) continue
         const chunk = parseSseDataPayload(endpoint.protocol, line.slice(5))
         if (!chunk) continue
@@ -3626,13 +3740,20 @@ async function* iterateSseEvents(
           // Immediately flush any trailing text held by the `<think>` suffix guard before
           // tool-call JSON begins streaming, so the last few words never stall behind tool args.
           for (const part of thinkSplitter.flush()) {
-            markFirstToken()
             if (part.kind === "reasoning") {
+              markFirstToken()
               fullReasoning += part.text
               yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
             } else {
-              fullText += part.text
-              yield ChatTurnEvent.cases.Delta.make({ text: part.text })
+              yield* emitVisibleTextPart(part.text)
+            }
+          }
+          if (xmlToolNormalizer) {
+            const heldPrefix = xmlToolNormalizer.markNativeToolCalls()
+            if (heldPrefix.length > 0) {
+              markFirstToken()
+              fullText += heldPrefix
+              yield ChatTurnEvent.cases.Delta.make({ text: heldPrefix })
             }
           }
           const nowMs = performance.now()
@@ -3733,14 +3854,39 @@ async function* iterateSseEvents(
         }
         if (chunk.delta && chunk.delta.length > 0) {
           for (const part of thinkSplitter.push(chunk.delta)) {
-            markFirstToken()
             if (part.kind === "reasoning") {
+              markFirstToken()
               fullReasoning += part.text
               yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
             } else {
-              fullText += part.text
-              yield ChatTurnEvent.cases.Delta.make({ text: part.text })
+              yield* emitVisibleTextPart(part.text)
             }
+          }
+        }
+        if (
+          (chunk.finishReason !== undefined || chunk.done) &&
+          xmlToolNormalizer &&
+          !xmlToolNormalizer.sawNativeToolCalls()
+        ) {
+          if (xmlToolNormalizer.hasPendingContent()) {
+            for (const part of thinkSplitter.flush()) {
+              if (part.kind === "reasoning") {
+                markFirstToken()
+                fullReasoning += part.text
+                yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
+              } else {
+                yield* emitVisibleTextPart(part.text)
+              }
+            }
+            yield* emitDrainedXmlNormalizerOutput(xmlToolNormalizer.flush())
+          }
+          if (
+            xmlToolNormalizer.emittedXmlToolCallsCount() > 0 &&
+            (latestFinishReason === "stop" ||
+              latestFinishReason === "eos" ||
+              latestFinishReason === undefined)
+          ) {
+            latestFinishReason = "tool_calls"
           }
         }
         if (chunk.done) {
@@ -3750,13 +3896,25 @@ async function* iterateSseEvents(
       }
     }
     for (const part of thinkSplitter.flush()) {
-      markFirstToken()
       if (part.kind === "reasoning") {
+        markFirstToken()
         fullReasoning += part.text
         yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
       } else {
-        fullText += part.text
-        yield ChatTurnEvent.cases.Delta.make({ text: part.text })
+        yield* emitVisibleTextPart(part.text)
+      }
+    }
+    if (xmlToolNormalizer && !xmlToolNormalizer.sawNativeToolCalls()) {
+      if (xmlToolNormalizer.hasPendingContent()) {
+        yield* emitDrainedXmlNormalizerOutput(xmlToolNormalizer.flush())
+      }
+      if (
+        xmlToolNormalizer.emittedXmlToolCallsCount() > 0 &&
+        (latestFinishReason === "stop" ||
+          latestFinishReason === "eos" ||
+          latestFinishReason === undefined)
+      ) {
+        latestFinishReason = "tool_calls"
       }
     }
   } finally {
@@ -3830,8 +3988,12 @@ async function* iterateSseEvents(
     finishReason?: string
     truncated?: boolean
   }
+  const finalVisibleText =
+    xmlToolNormalizer && xmlToolNormalizer.emittedXmlToolCallsCount() > 0
+      ? fullText.replace(/\s+$/, "")
+      : fullText
   const doneFields: MutableDoneFields = {
-    text: fullText,
+    text: finalVisibleText,
     reasoning: fullReasoning
   }
   if (latestUsage) doneFields.usage = latestUsage

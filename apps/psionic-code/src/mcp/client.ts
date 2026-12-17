@@ -15,33 +15,75 @@ import http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import {
+  convertMcpInputSchema,
   discoverLocalAgentMcpServers,
-  expandPureEnvReference,
-  parseGenericMcpServersJson,
+  parseMcpToolAnnotations,
+  readScopedMcpServersFile,
+  resolveDiscoveredMcpVariables,
   type DiscoveredLocalMcpServer
 } from "@openagentsinc/agent/mcp/localMcpDiscovery.ts"
 import {
-  MAX_OAUTH_TOKEN_RESPONSE_BYTES,
   buildMcpOAuthAuthorizeUrl,
   createMcpOAuthPkceBinding,
   discoverAndRegisterMcpOAuth,
   exchangeMcpOAuthAuthorizationCode,
-  parseSafeMcpUpstreamUrl,
+  MCP_SESSION_ID_HEADER,
+  refreshMcpOAuthAccessToken,
   type DiscoveredMcpOAuthConfig
 } from "@openagentsinc/agent/mcp/mcpGatewayHelpers.ts"
+import type {
+  McpConnectResult,
+  McpElicitationAction,
+  McpElicitationHandler,
+  McpElicitationRequest,
+  McpElicitationResponse,
+  McpGetPromptResult,
+  McpPromptArgumentSchema,
+  McpPromptMessage,
+  McpPromptSchema,
+  McpReadResourceResult,
+  McpResourceContentItem,
+  McpResourceSchema,
+  McpResourceTemplateSchema,
+  McpServerCapabilities,
+  McpServerState,
+  McpServerStatus,
+  McpToolAnnotations,
+  McpToolSchema,
+  ReadMcpResourceOptions,
+  StoredMcpOAuthGrant
+} from "@openagentsinc/agent/mcp/mcpTypes.ts"
 import * as Effect from "effect/Effect"
-import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
-import type {
-  WorkspaceTool,
-  WorkspaceToolJsonProperty,
-  WorkspaceToolJsonSchemaType,
-  WorkspaceToolParameters
-} from "../tools/workspaceTools.ts"
+import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import { scrubSubprocessEnv } from "../runtime/secretScrub.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
+
+export { convertMcpInputSchema }
+export type {
+  McpConnectResult,
+  McpElicitationAction,
+  McpElicitationHandler,
+  McpElicitationRequest,
+  McpElicitationResponse,
+  McpGetPromptResult,
+  McpPromptArgumentSchema,
+  McpPromptMessage,
+  McpPromptSchema,
+  McpReadResourceResult,
+  McpResourceContentItem,
+  McpResourceSchema,
+  McpResourceTemplateSchema,
+  McpServerCapabilities,
+  McpServerState,
+  McpServerStatus,
+  McpToolAnnotations,
+  McpToolSchema,
+  ReadMcpResourceOptions,
+  StoredMcpOAuthGrant
+}
 
 const MCP_PROTOCOL_VERSION = "2024-11-05"
 const DEFAULT_MCP_TIMEOUT_MS = 15_000
@@ -50,7 +92,6 @@ const MAX_MCP_OUTPUT_CHARS = 8_000
 const DEFAULT_MAX_INLINE_RESOURCE_TEXT_BYTES = 32_768
 const DEFAULT_MAX_INLINE_RESOURCE_BLOB_BYTES = 4_096
 const MAX_PAGINATION_PAGES = 20
-const MAX_SCHEMA_DEPTH = 12
 const MAX_STDERR_CHARS = 4_096
 const DEFAULT_HTTP_MAX_RETRIES = 2
 const DEFAULT_RETRY_BASE_DELAY_MS = 200
@@ -60,23 +101,6 @@ const DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS = 120_000
 const OAUTH_EXPIRY_SKEW_MS = 60_000
 
 const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504])
-
-const VALID_JSON_SCHEMA_TYPES = new Set<WorkspaceToolJsonSchemaType>([
-  "string",
-  "number",
-  "integer",
-  "boolean",
-  "array",
-  "object",
-  "null"
-])
-
-export type McpServerStatus = "disconnected" | "connected" | "error" | "disabled"
-
-export interface McpConnectResult {
-  readonly ok: boolean
-  readonly message: string
-}
 
 type JsonObject = Readonly<Record<string, Schema.Json>>
 
@@ -116,145 +140,9 @@ const StoredMcpOAuthGrantSchema = Schema.Struct({
   expiresAtMs: Schema.optionalKey(Schema.Number),
   updatedAtMs: Schema.Number
 })
-export type StoredMcpOAuthGrant = typeof StoredMcpOAuthGrantSchema.Type
-
 const StoredMcpOAuthStoreFromString = Schema.fromJsonString(
   Schema.Record(Schema.String, StoredMcpOAuthGrantSchema)
 )
-
-const OAuthTokenRefreshPayloadFromString = Schema.fromJsonString(
-  Schema.Struct({
-    access_token: Schema.optionalKey(Schema.String),
-    refresh_token: Schema.optionalKey(Schema.String),
-    token_type: Schema.optionalKey(Schema.String),
-    expires_in: Schema.optionalKey(Schema.Number),
-    scope: Schema.optionalKey(Schema.String),
-    error: Schema.optionalKey(Schema.String),
-    error_description: Schema.optionalKey(Schema.String)
-  })
-)
-
-export interface McpToolAnnotations {
-  readonly title?: string | undefined
-  readonly readOnlyHint?: boolean | undefined
-  readonly destructiveHint?: boolean | undefined
-  readonly idempotentHint?: boolean | undefined
-  readonly openWorldHint?: boolean | undefined
-}
-
-export interface McpToolSchema {
-  readonly name: string
-  readonly description?: string | undefined
-  readonly inputSchema?: JsonObject | undefined
-  readonly annotations?: McpToolAnnotations | undefined
-}
-
-export interface McpServerCapabilities {
-  readonly tools?: boolean | undefined
-  readonly resources?: boolean | undefined
-  readonly prompts?: boolean | undefined
-  readonly logging?: boolean | undefined
-}
-
-export interface McpResourceSchema {
-  readonly serverName: string
-  readonly uri: string
-  readonly name: string
-  readonly description?: string | undefined
-  readonly mimeType?: string | undefined
-  readonly size?: number | undefined
-}
-
-export interface McpResourceTemplateSchema {
-  readonly serverName: string
-  readonly uriTemplate: string
-  readonly name: string
-  readonly description?: string | undefined
-  readonly mimeType?: string | undefined
-}
-
-export interface McpResourceContentItem {
-  readonly uri: string
-  readonly kind: "text" | "blob"
-  readonly mimeType?: string | undefined
-  readonly text?: string | undefined
-  readonly blob?: string | undefined
-  readonly spilledFilePath?: string | undefined
-  readonly byteLength: number
-  readonly sha256?: string | undefined
-  readonly truncated?: boolean | undefined
-}
-
-export interface McpReadResourceResult {
-  readonly serverName: string
-  readonly uri: string
-  readonly contents: ReadonlyArray<McpResourceContentItem>
-}
-
-export interface ReadMcpResourceOptions {
-  readonly maxInlineTextBytes?: number | undefined
-  readonly maxInlineBlobBytes?: number | undefined
-  readonly blobSpillDir?: string | undefined
-  readonly timeoutMs?: number | undefined
-}
-
-export interface McpPromptArgumentSchema {
-  readonly name: string
-  readonly description?: string | undefined
-  readonly required?: boolean | undefined
-}
-
-export interface McpPromptSchema {
-  readonly serverName: string
-  readonly name: string
-  readonly description?: string | undefined
-  readonly arguments?: ReadonlyArray<McpPromptArgumentSchema> | undefined
-}
-
-export interface McpPromptMessage {
-  readonly role: "user" | "assistant"
-  readonly content: string
-  readonly rawContent?: Schema.Json | undefined
-}
-
-export interface McpGetPromptResult {
-  readonly serverName: string
-  readonly promptName: string
-  readonly description?: string | undefined
-  readonly messages: ReadonlyArray<McpPromptMessage>
-}
-
-export type McpElicitationAction = "accept" | "decline" | "cancel"
-
-export interface McpElicitationRequest {
-  readonly serverName: string
-  readonly mode: "form" | "url"
-  readonly message: string
-  readonly requestedSchema?: JsonObject | undefined
-  readonly url?: string | undefined
-  readonly elicitationId?: string | undefined
-}
-
-export interface McpElicitationResponse {
-  readonly action: McpElicitationAction
-  readonly content?: Readonly<Record<string, Schema.Json>> | undefined
-}
-
-export type McpElicitationHandler = (
-  request: McpElicitationRequest
-) => Promise<McpElicitationResponse>
-
-export interface McpServerState {
-  readonly spec: DiscoveredLocalMcpServer
-  status: McpServerStatus
-  tools: ReadonlyArray<McpToolSchema>
-  resources?: ReadonlyArray<McpResourceSchema> | undefined
-  resourceTemplates?: ReadonlyArray<McpResourceTemplateSchema> | undefined
-  prompts?: ReadonlyArray<McpPromptSchema> | undefined
-  instructions?: string | undefined
-  capabilities?: McpServerCapabilities | undefined
-  error?: string | undefined
-}
 
 interface McpExtractedText {
   readonly ok: boolean
@@ -330,10 +218,6 @@ function isJsonArray(value: Schema.Json | undefined): value is ReadonlyArray<Sch
   return Array.isArray(value)
 }
 
-function isValidSchemaType(value: unknown): value is WorkspaceToolJsonSchemaType {
-  return typeof value === "string" && VALID_JSON_SCHEMA_TYPES.has(value as WorkspaceToolJsonSchemaType)
-}
-
 function sleepMs(ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve()
   return new Promise((resolve) => {
@@ -346,161 +230,6 @@ function computeBackoffDelayMs(attempt: number, baseDelayMs: number): number {
   const safeBase = Math.max(0, baseDelayMs)
   if (safeBase === 0) return 0
   return Math.min(MAX_RETRY_BACKOFF_MS, safeBase * 2 ** attempt)
-}
-
-function isPrimitiveEnumValue(
-  value: Schema.Json
-): value is string | number | boolean | null {
-  return (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  )
-}
-
-function convertMcpJsonProperty(
-  propVal: JsonObject,
-  fallbackKey?: string,
-  depth: number = 0
-): WorkspaceToolJsonProperty {
-  let mappedType: WorkspaceToolJsonSchemaType | ReadonlyArray<WorkspaceToolJsonSchemaType>
-  if (isValidSchemaType(propVal.type)) {
-    mappedType = propVal.type
-  } else if (Array.isArray(propVal.type)) {
-    const validTypes = propVal.type.filter(isValidSchemaType)
-    mappedType =
-      validTypes.length === 1
-        ? validTypes[0]!
-        : validTypes.length > 1
-          ? validTypes
-          : "string"
-  } else if (isJsonObject(propVal.items)) {
-    mappedType = "array"
-  } else if (isJsonObject(propVal.properties) || propVal.additionalProperties !== undefined) {
-    mappedType = "object"
-  } else {
-    mappedType = "string"
-  }
-
-  const description =
-    typeof propVal.description === "string" && propVal.description.length > 0
-      ? propVal.description
-      : fallbackKey !== undefined
-        ? `Parameter '${fallbackKey}'`
-        : undefined
-
-  const enumVals = propVal.enum
-  const primitiveEnum =
-    Array.isArray(enumVals) && enumVals.length > 0 && enumVals.every(isPrimitiveEnumValue)
-      ? enumVals
-      : undefined
-
-  const items =
-    depth < MAX_SCHEMA_DEPTH && isJsonObject(propVal.items)
-      ? convertMcpJsonProperty(propVal.items, undefined, depth + 1)
-      : undefined
-
-  let properties: Record<string, WorkspaceToolJsonProperty> | undefined
-  if (depth < MAX_SCHEMA_DEPTH && isJsonObject(propVal.properties)) {
-    properties = {}
-    for (const [childKey, childVal] of Object.entries(propVal.properties)) {
-      if (!isJsonObject(childVal)) continue
-      properties[childKey] = convertMcpJsonProperty(childVal, childKey, depth + 1)
-    }
-  }
-
-  let required: Array<string> | undefined
-  if (Array.isArray(propVal.required)) {
-    const filtered: Array<string> = []
-    for (const item of propVal.required) {
-      if (typeof item === "string" && (!properties || item in properties)) {
-        filtered.push(item)
-      }
-    }
-    if (filtered.length > 0) {
-      required = filtered
-    }
-  }
-
-  let additionalProperties: boolean | WorkspaceToolJsonProperty | undefined
-  if (typeof propVal.additionalProperties === "boolean") {
-    additionalProperties = propVal.additionalProperties
-  } else if (depth < MAX_SCHEMA_DEPTH && isJsonObject(propVal.additionalProperties)) {
-    additionalProperties = convertMcpJsonProperty(propVal.additionalProperties, undefined, depth + 1)
-  }
-
-  return {
-    type: mappedType,
-    ...(description !== undefined ? { description } : {}),
-    ...(primitiveEnum !== undefined ? { enum: primitiveEnum } : {}),
-    ...(items !== undefined ? { items } : {}),
-    ...(properties !== undefined ? { properties } : {}),
-    ...(required !== undefined ? { required } : {}),
-    ...(additionalProperties !== undefined ? { additionalProperties } : {})
-  }
-}
-
-export function convertMcpInputSchema(raw: JsonObject | undefined): WorkspaceToolParameters {
-  const properties: Record<string, WorkspaceToolJsonProperty> = {}
-  const required: Array<string> = []
-
-  const rawProps = raw?.properties
-  if (isJsonObject(rawProps)) {
-    for (const [key, propVal] of Object.entries(rawProps)) {
-      if (!isJsonObject(propVal)) continue
-      properties[key] = convertMcpJsonProperty(propVal, key, 0)
-    }
-  }
-
-  const rawReq = raw?.required
-  if (Array.isArray(rawReq)) {
-    for (const item of rawReq) {
-      if (typeof item === "string" && item in properties) {
-        required.push(item)
-      }
-    }
-  }
-
-  let additionalProperties: boolean | WorkspaceToolJsonProperty | undefined
-  if (typeof raw?.additionalProperties === "boolean") {
-    additionalProperties = raw.additionalProperties
-  } else if (isJsonObject(raw?.additionalProperties)) {
-    additionalProperties = convertMcpJsonProperty(raw.additionalProperties, undefined, 0)
-  }
-
-  return {
-    type: "object",
-    properties,
-    required,
-    ...(additionalProperties !== undefined ? { additionalProperties } : {})
-  }
-}
-
-function parseMcpToolAnnotations(raw: Schema.Json | undefined): McpToolAnnotations | undefined {
-  if (!isJsonObject(raw)) return undefined
-  const title = typeof raw.title === "string" ? raw.title : undefined
-  const readOnlyHint = typeof raw.readOnlyHint === "boolean" ? raw.readOnlyHint : undefined
-  const destructiveHint =
-    typeof raw.destructiveHint === "boolean" ? raw.destructiveHint : undefined
-  const idempotentHint = typeof raw.idempotentHint === "boolean" ? raw.idempotentHint : undefined
-  const openWorldHint = typeof raw.openWorldHint === "boolean" ? raw.openWorldHint : undefined
-  if (
-    title === undefined &&
-    readOnlyHint === undefined &&
-    destructiveHint === undefined &&
-    idempotentHint === undefined &&
-    openWorldHint === undefined
-  ) {
-    return undefined
-  }
-  return {
-    ...(title !== undefined ? { title } : {}),
-    ...(readOnlyHint !== undefined ? { readOnlyHint } : {}),
-    ...(destructiveHint !== undefined ? { destructiveHint } : {}),
-    ...(idempotentHint !== undefined ? { idempotentHint } : {}),
-    ...(openWorldHint !== undefined ? { openWorldHint } : {})
-  }
 }
 
 function extractMcpToolCallText(result: Schema.Json | undefined): McpExtractedText {
@@ -524,29 +253,7 @@ function extractMcpToolCallText(result: Schema.Json | undefined): McpExtractedTe
   return { ok: !isError, text: JSON.stringify(result) }
 }
 
-function resolveEnvPairs(
-  vars:
-    | ReadonlyArray<{
-        readonly name: string
-        readonly value: string
-        readonly sensitive: boolean
-      }>
-    | undefined,
-  baseEnv: Readonly<Record<string, string | undefined>>
-): ReadonlyArray<readonly [string, string]> {
-  if (!vars) return []
-  const pairs: Array<readonly [string, string]> = []
-  for (const v of vars) {
-    if (!v.name) continue
-    if (v.value.length > 0) {
-      const expanded = expandPureEnvReference(v.value, baseEnv)
-      pairs.push([v.name, expanded ?? v.value])
-    } else if (baseEnv[v.name] !== undefined) {
-      pairs.push([v.name, baseEnv[v.name] ?? ""])
-    }
-  }
-  return pairs
-}
+const resolveEnvPairs = resolveDiscoveredMcpVariables
 
 // --- OAuth 2.0 PKCE + RFC 9728/8414/7591 Token Cache & Refresh ---
 
@@ -647,81 +354,27 @@ export async function refreshMcpOAuthGrant(
   if (!grant.refreshToken) {
     throw new Error(`MCP OAuth grant for '${grant.serverKey}' has no refresh_token.`)
   }
-  const tokenUrl = parseSafeMcpUpstreamUrl(grant.tokenEndpoint)
-  if (!tokenUrl) {
-    throw new Error("MCP OAuth tokenEndpoint must use HTTPS (or loopback HTTP).")
-  }
-
   const nowMs = options.nowMs ?? Date.now()
-  const doFetch = options.fetchImpl ?? fetch
-  const form = new URLSearchParams()
-  form.set("grant_type", "refresh_token")
-  form.set("refresh_token", grant.refreshToken)
-  form.set("client_id", grant.clientId)
-  if (grant.clientSecret) {
-    form.set("client_secret", grant.clientSecret)
-  }
-  if (grant.scopes.length > 0) {
-    form.set("scope", grant.scopes.join(" "))
-  }
-  if (grant.resourceUri) {
-    form.set("resource", grant.resourceUri)
-  }
-
-  const resp = await doFetch(tokenUrl.toString(), {
-    method: "POST",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/x-www-form-urlencoded"
-    },
-    body: form.toString(),
-    redirect: "manual",
-    signal: AbortSignal.timeout(DEFAULT_MCP_TIMEOUT_MS)
+  const refreshed = await refreshMcpOAuthAccessToken({
+    tokenEndpoint: grant.tokenEndpoint,
+    refreshToken: grant.refreshToken,
+    clientId: grant.clientId,
+    clientSecret: grant.clientSecret,
+    scopes: grant.scopes,
+    resourceUri: grant.resourceUri,
+    fallbackTokenType: grant.tokenType,
+    timeoutMs: DEFAULT_MCP_TIMEOUT_MS,
+    fetchImpl: options.fetchImpl,
+    nowMs
   })
-
-  if (resp.status >= 300 && resp.status < 400) {
-    throw new Error("MCP OAuth refresh endpoint redirected unexpectedly.")
-  }
-
-  const rawBytes = new Uint8Array(await resp.arrayBuffer())
-  if (rawBytes.byteLength > MAX_OAUTH_TOKEN_RESPONSE_BYTES) {
-    throw new Error("MCP OAuth refresh response exceeded maximum allowed size.")
-  }
-
-  const decoded = Schema.decodeOption(OAuthTokenRefreshPayloadFromString)(
-    Buffer.from(rawBytes).toString("utf8")
-  )
-  if (!resp.ok || Option.isNone(decoded)) {
-    const errCode = Option.isSome(decoded) && decoded.value.error ? decoded.value.error : `http_${resp.status}`
-    throw new Error(`MCP OAuth token refresh failed (${errCode}).`)
-  }
-
-  const body = decoded.value
-  const accessToken = body.access_token?.trim() ?? ""
-  if (!accessToken) {
-    throw new Error("MCP OAuth refresh response did not include an access_token.")
-  }
-  const nextRefresh = body.refresh_token?.trim() || grant.refreshToken
-  const nextTokenType = body.token_type?.trim() || grant.tokenType || "Bearer"
-  const nextScopes =
-    body.scope && body.scope.trim().length > 0
-      ? body.scope
-          .trim()
-          .split(/\s+/)
-          .filter((s) => s.length > 0)
-      : grant.scopes
-  const nextExpiresAtMs =
-    body.expires_in !== undefined && Number.isFinite(body.expires_in) && body.expires_in > 0
-      ? nowMs + Math.round(body.expires_in * 1000)
-      : undefined
 
   const updated: StoredMcpOAuthGrant = {
     ...grant,
-    accessToken,
-    ...(nextRefresh !== undefined ? { refreshToken: nextRefresh } : {}),
-    tokenType: nextTokenType,
-    scopes: nextScopes,
-    ...(nextExpiresAtMs !== undefined ? { expiresAtMs: nextExpiresAtMs } : {}),
+    accessToken: refreshed.accessToken,
+    refreshToken: refreshed.refreshToken,
+    tokenType: refreshed.tokenType,
+    scopes: refreshed.scopes,
+    ...(refreshed.expiresAtMs !== undefined ? { expiresAtMs: refreshed.expiresAtMs } : {}),
     updatedAtMs: nowMs
   }
 
@@ -1291,7 +944,7 @@ export class HttpMcpConnection implements McpTransportConnection {
       headers.set("authorization", `Bearer ${bearerToken.trim()}`)
     }
     if (this.sessionId) {
-      headers.set("mcp-session-id", this.sessionId)
+      headers.set(MCP_SESSION_ID_HEADER, this.sessionId)
     }
     return headers
   }
@@ -1329,7 +982,7 @@ export class HttpMcpConnection implements McpTransportConnection {
         throw err instanceof Error ? err : new Error(String(err))
       }
 
-      const nextSession = res.headers.get("mcp-session-id")
+      const nextSession = res.headers.get(MCP_SESSION_ID_HEADER)
       if (nextSession) this.sessionId = nextSession
 
       if (res.status === 401) {
@@ -1466,76 +1119,20 @@ export class HttpMcpConnection implements McpTransportConnection {
   }
 }
 
-function mapParsedTransport(raw: string | undefined): "stdio" | "http" | undefined {
-  return Match.value(raw).pipe(
-    Match.when("http", () => "http" as const),
-    Match.when("stdio", () => "stdio" as const),
-    Match.orElse(() => undefined)
-  )
-}
-
 function readLocalScopeMcpConfig(cwd: string): ReadonlyArray<DiscoveredLocalMcpServer> {
-  const filePath = path.join(cwd, ".psionic", "mcp.local.json")
-  if (!fs.existsSync(filePath)) return []
-  try {
-    const raw = fs.readFileSync(filePath, "utf8")
-    const parsed = parseGenericMcpServersJson(raw)
-    return parsed.map((srv) => ({
-      key: `psionic-local:${srv.name.toLowerCase()}`,
-      name: srv.name,
-      transport: mapParsedTransport(srv.transport),
-      ...(srv.unsupported !== undefined ? { unsupported: srv.unsupported } : {}),
-      command: srv.command,
-      args: srv.args,
-      env: srv.env,
-      url: srv.url,
-      headers: srv.headers,
-      valuesToEnter: [],
-      dropped: [],
-      disabled: srv.disabled === true,
-      sources: [
-        {
-          agent: "workspace" as const,
-          filePath,
-          displayPath: ".psionic/mcp.local.json"
-        }
-      ]
-    }))
-  } catch {
-    return []
-  }
+  return readScopedMcpServersFile({
+    filePath: path.join(cwd, ".psionic", "mcp.local.json"),
+    displayPath: ".psionic/mcp.local.json",
+    keyPrefix: "psionic-local"
+  })
 }
 
 function readPsionicMcpConfig(homeDir: string): ReadonlyArray<DiscoveredLocalMcpServer> {
-  const filePath = path.join(homeDir, ".openagents", "psionic-code", "mcp.json")
-  if (!fs.existsSync(filePath)) return []
-  try {
-    const raw = fs.readFileSync(filePath, "utf8")
-    const parsed = parseGenericMcpServersJson(raw)
-    return parsed.map((srv) => ({
-      key: `psionic:${srv.name.toLowerCase()}`,
-      name: srv.name,
-      transport: mapParsedTransport(srv.transport),
-      ...(srv.unsupported !== undefined ? { unsupported: srv.unsupported } : {}),
-      command: srv.command,
-      args: srv.args,
-      env: srv.env,
-      url: srv.url,
-      headers: srv.headers,
-      valuesToEnter: [],
-      dropped: [],
-      disabled: srv.disabled === true,
-      sources: [
-        {
-          agent: "workspace" as const,
-          filePath,
-          displayPath: "~/.openagents/psionic-code/mcp.json"
-        }
-      ]
-    }))
-  } catch {
-    return []
-  }
+  return readScopedMcpServersFile({
+    filePath: path.join(homeDir, ".openagents", "psionic-code", "mcp.json"),
+    displayPath: "~/.openagents/psionic-code/mcp.json",
+    keyPrefix: "psionic"
+  })
 }
 
 function isTransientTransportError(error: unknown): boolean {

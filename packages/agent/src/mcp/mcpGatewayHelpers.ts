@@ -378,6 +378,134 @@ export async function exchangeMcpOAuthAuthorizationCode(
   }
 }
 
+export interface RefreshMcpOAuthTokenOptions {
+  readonly tokenEndpoint: string
+  readonly refreshToken: string
+  readonly clientId: string
+  readonly clientSecret?: string | undefined
+  readonly scopes?: ReadonlyArray<string> | undefined
+  readonly resourceUri?: string | undefined
+  readonly fallbackTokenType?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly nowMs?: number | undefined
+}
+
+export interface RefreshedMcpOAuthGrant {
+  readonly accessToken: string
+  readonly refreshToken: string
+  readonly tokenType: string
+  readonly scopes: ReadonlyArray<string>
+  readonly expiresAtMs?: number | undefined
+}
+
+/**
+ * Performs an OAuth 2.0 `refresh_token` exchange against a validated HTTPS / loopback
+ * `tokenEndpoint` with redirect rejection and response-byte caps (#14780).
+ */
+export async function refreshMcpOAuthAccessToken(
+  opts: RefreshMcpOAuthTokenOptions
+): Promise<RefreshedMcpOAuthGrant> {
+  const tokenUrl = parseSafeMcpUpstreamUrl(opts.tokenEndpoint)
+  if (!tokenUrl) {
+    throw new Error("MCP OAuth tokenEndpoint must use HTTPS (or loopback HTTP).")
+  }
+  const refreshToken = opts.refreshToken.trim()
+  if (!refreshToken) {
+    throw new Error("MCP OAuth refresh_token is required.")
+  }
+
+  const now = opts.nowMs ?? Date.now()
+  const doFetch = opts.fetchImpl ?? fetch
+  const scopes = (opts.scopes ?? []).map((s) => s.trim()).filter((s) => s.length > 0)
+  const form = new URLSearchParams()
+  form.set("grant_type", "refresh_token")
+  form.set("refresh_token", refreshToken)
+  form.set("client_id", opts.clientId)
+  if (opts.clientSecret && opts.clientSecret.trim().length > 0) {
+    form.set("client_secret", opts.clientSecret.trim())
+  }
+  if (scopes.length > 0) {
+    form.set("scope", scopes.join(" "))
+  }
+  if (opts.resourceUri && opts.resourceUri.trim().length > 0) {
+    form.set("resource", opts.resourceUri.trim())
+  }
+
+  const resp = await doFetch(tokenUrl.toString(), {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    body: form.toString(),
+    redirect: "manual",
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000)
+  })
+
+  if (resp.status >= 300 && resp.status < 400) {
+    throw new Error("MCP OAuth refresh endpoint redirected unexpectedly.")
+  }
+
+  const rawBytes = new Uint8Array(await resp.arrayBuffer())
+  if (rawBytes.byteLength > MAX_OAUTH_TOKEN_RESPONSE_BYTES) {
+    throw new Error("MCP OAuth refresh response exceeded maximum allowed size.")
+  }
+
+  let bodyObj: Record<string, unknown> | null = null
+  try {
+    const parsed = JSON.parse(Buffer.from(rawBytes).toString("utf8")) as unknown
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      bodyObj = parsed as Record<string, unknown>
+    }
+  } catch {
+    bodyObj = null
+  }
+
+  if (!resp.ok || !bodyObj) {
+    const rawErr = typeof bodyObj?.["error"] === "string" ? bodyObj["error"].trim() : ""
+    const errCode = rawErr || `http_${resp.status}`
+    throw new Error(`MCP OAuth token refresh failed (${errCode}).`)
+  }
+
+  const accessToken =
+    typeof bodyObj["access_token"] === "string" ? bodyObj["access_token"].trim() : ""
+  if (!accessToken) {
+    throw new Error("MCP OAuth refresh response did not include an access_token.")
+  }
+  const nextRefresh =
+    typeof bodyObj["refresh_token"] === "string" && bodyObj["refresh_token"].trim().length > 0
+      ? bodyObj["refresh_token"].trim()
+      : refreshToken
+  const nextTokenType =
+    typeof bodyObj["token_type"] === "string" && bodyObj["token_type"].trim().length > 0
+      ? bodyObj["token_type"].trim()
+      : opts.fallbackTokenType || "Bearer"
+  const nextScopes =
+    typeof bodyObj["scope"] === "string" && bodyObj["scope"].trim().length > 0
+      ? bodyObj["scope"]
+          .trim()
+          .split(/\s+/)
+          .filter((s) => s.length > 0)
+      : scopes
+  const expiresInSec =
+    typeof bodyObj["expires_in"] === "number" &&
+    Number.isFinite(bodyObj["expires_in"]) &&
+    bodyObj["expires_in"] > 0
+      ? bodyObj["expires_in"]
+      : undefined
+
+  return {
+    accessToken,
+    refreshToken: nextRefresh,
+    tokenType: nextTokenType,
+    scopes: nextScopes,
+    ...(expiresInSec !== undefined
+      ? { expiresAtMs: now + Math.round(expiresInSec * 1000) }
+      : {})
+  }
+}
+
 /**
  * Computes effective managed MCP servers for `(repoRoot, harness, overrides)`,
  * applying per-session overrides (#45175) on top of repository exclusions.

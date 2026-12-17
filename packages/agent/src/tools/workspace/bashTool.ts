@@ -1,0 +1,577 @@
+import crypto from "node:crypto"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import * as Schema from "effect/Schema"
+import { isPotentiallyMutatingShellCommand } from "../../harness/workingSetRecall.ts"
+import {
+  captureBareGitPreSnapshot,
+  scrubPlantedBareGitEscape,
+  wrapShellCreateBeforeInvocation
+} from "../../sandbox/hostShellSandbox.ts"
+import { scrubSubprocessEnv } from "../../sandbox/secretScrub.ts"
+import { ShellOutputWatchdog } from "../../sandbox/shellOutputWatchdog.ts"
+import { resolveOpenAgentsSessionsRoot } from "../../sessionArtifacts.ts"
+import {
+  getCachedLoginShellEnvSnapshot,
+  getSessionBashCwd,
+  mergeLoginShellEnv,
+  readPwdFileNoFollow,
+  resolveMaxShellOutputBytes,
+  setSessionBashCwd,
+  spawnWithProcessGroup,
+  wrapCommandWithPwdCapture
+} from "./osSandbox.ts"
+import {
+  confineToAllowedRoots,
+  isWorkspaceConfined,
+  resolveAllowedRootsList,
+  resolveToolPath
+} from "./pathConfinement.ts"
+import { isReadOnlyShellCommand } from "./shellReadOnly.ts"
+import {
+  captureRawOutput,
+  DEFAULT_BASH_TIMEOUT_MS,
+  makeWorkspaceTool,
+  MAX_BASH_OUTPUT_CHARS,
+  MAX_BASH_TIMEOUT_MS,
+  truncateOutput,
+  type ForegroundBashPromotionTarget,
+  type HostShellSandboxAuditReceipt,
+  type HostShellSandboxStatus,
+  type WorkspaceTool
+} from "./types.ts"
+
+const BashInput = Schema.Struct({
+  command: Schema.NonEmptyString,
+  workdir: Schema.optionalKey(Schema.String),
+  timeoutMs: Schema.optionalKey(Schema.Number),
+  dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean),
+  run_in_background: Schema.optionalKey(Schema.Boolean)
+})
+
+export const bashTool: WorkspaceTool = makeWorkspaceTool({
+  name: "bash",
+  description:
+    "Run a shell command with persistent session working directory across calls (unsandboxed / full-access by default; optional host OS sandbox when enabled). Bounded timeout (default 30s, max 600s) and output watchdog enforced.",
+  parameters: {
+    type: "object",
+    properties: {
+      command: { type: "string", description: "Shell command to execute" },
+      workdir: {
+        type: "string",
+        description: "Optional one-shot working directory override (relative, `~/`, or absolute)"
+      },
+      timeoutMs: {
+        type: "number",
+        description: "Optional timeout in milliseconds (default: 30000, max: 600000)"
+      },
+      dangerouslyDisableSandbox: {
+        type: "boolean",
+        description:
+          "Explicitly disable the host OS shell sandbox for this invocation (audited; requires explicit approval and never bypasses permissions)"
+      },
+      run_in_background: {
+        type: "boolean",
+        description:
+          "Run the command asynchronously as a background task and return immediately with { taskId, outputFile, status: 'running' }"
+      }
+    },
+    required: ["command"]
+  },
+  inputSchema: BashInput,
+  readOnly: false,
+  concurrencySafe: false,
+  destructive: true,
+  isReadOnly: (i) => (i !== undefined ? isReadOnlyShellCommand(i.command) : false),
+  isConcurrencySafe: (i) => (i !== undefined ? isReadOnlyShellCommand(i.command) : false),
+  isDestructive: (i) => (i !== undefined ? !isReadOnlyShellCommand(i.command) : true),
+  validate: (i) =>
+    i.command.trim().length > 0
+      ? { ok: true }
+      : { ok: false, error: "Invalid arguments for bash: 'command' must be a non-empty string." },
+  summarize: (i) => {
+    const compact = i.command.replace(/\s+/g, " ").trim()
+    const base = compact.length > 64 ? `${compact.slice(0, 61)}…` : compact
+    const tags: Array<string> = []
+    if (i.run_in_background === true) tags.push("bg")
+    if (i.dangerouslyDisableSandbox === true) tags.push("unsandboxed")
+    return tags.length > 0 ? `${base} [${tags.join(", ")}]` : base
+  },
+  run: async (input, ctx) => {
+    const confine = isWorkspaceConfined(ctx)
+    const extraRoots = resolveAllowedRootsList(ctx.allowedRoots)
+    const shouldPersistCwd =
+      input.run_in_background !== true &&
+      ctx.persistBashCwd !== false &&
+      input.workdir === undefined &&
+      process.platform !== "win32"
+
+    const prevSessionCwd = shouldPersistCwd
+      ? getSessionBashCwd(ctx.sessionId, ctx.cwd)
+      : resolveToolPath(ctx.cwd, undefined, confine, extraRoots)
+
+    const workdir =
+      input.workdir !== undefined
+        ? resolveToolPath(ctx.cwd, input.workdir, confine, extraRoots)
+        : confine
+          ? resolveToolPath(ctx.cwd, prevSessionCwd, true, extraRoots)
+          : prevSessionCwd
+
+    const timeout = Math.max(
+      1000,
+      Math.min(MAX_BASH_TIMEOUT_MS, Math.floor(input.timeoutMs ?? DEFAULT_BASH_TIMEOUT_MS))
+    )
+    const shellBin = process.platform === "darwin" ? "/bin/zsh" : "/bin/sh"
+    const shellFlag = "-c"
+    const mutated =
+      isPotentiallyMutatingShellCommand(input.command) ||
+      /\bgit\s+(?:pull|stash|checkout|reset|rebase|merge|commit|cherry-pick|fetch)\b/i.test(
+        input.command
+      )
+
+    const sandboxOpts = ctx.sandbox
+    const requestedBypass = input.dangerouslyDisableSandbox === true
+    // Unsandboxed / full-access by default when no explicit `ctx.sandbox` config is provided
+    const defaultEnabled =
+      sandboxOpts?.enabled !== undefined
+        ? sandboxOpts.enabled
+        : sandboxOpts !== undefined
+          ? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+          : process.env["OA_ENABLE_HOST_SANDBOX"] === "1" &&
+            process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+    const sandboxEnabled = !requestedBypass && defaultEnabled
+    const maxOutputBytes = resolveMaxShellOutputBytes(sandboxOpts)
+    const sessionsRoot =
+      sandboxOpts?.sessionsRoot ??
+      (sandboxOpts?.homeDir
+        ? path.join(sandboxOpts.homeDir, ".openagents", "sessions")
+        : resolveOpenAgentsSessionsRoot())
+
+    const bareGitSnapshot = captureBareGitPreSnapshot(workdir)
+
+    let effectiveParentEnv: NodeJS.ProcessEnv = process.env
+    if (ctx.loginShellEnvSnapshot) {
+      effectiveParentEnv = mergeLoginShellEnv(ctx.loginShellEnvSnapshot, process.env)
+    } else if (
+      ctx.captureLoginShellEnv === true ||
+      process.env["OA_BASH_LOGIN_ENV_SNAPSHOT"] === "1"
+    ) {
+      const snapshot = await getCachedLoginShellEnvSnapshot()
+      if (Object.keys(snapshot).length > 0) {
+        effectiveParentEnv = mergeLoginShellEnv(snapshot, process.env)
+      }
+    }
+
+    const childEnv = scrubSubprocessEnv(effectiveParentEnv, {
+      scrubEnv: ctx.scrubEnv !== false,
+      envAllowlist: ctx.envAllowlist,
+      extraEnv: { PAGER: "cat", GIT_TERMINAL_PROMPT: "0" }
+    })
+
+    const invocation: {
+      command: string
+      cwd: string
+      timeout: number
+      shell: string
+      env: Record<string, string | undefined>
+    } = {
+      command: input.command,
+      cwd: workdir,
+      timeout,
+      shell: shellBin,
+      env: childEnv
+    }
+
+    // Wrap the inner shell command with `pwd -P` EXIT capture FIRST (before `sandbox-exec`/`bwrap`
+    // wrapping) so `pwd -P` executes inside the sandboxed child shell where `cd` occurred rather
+    // than in an outer launcher shell. Ensure the pwd capture directory exists and is explicitly
+    // writable inside the sandbox profile.
+    let pwdFilePath: string | undefined
+    let fallbackPwdDir: string | undefined
+    if (shouldPersistCwd) {
+      const sidSegment =
+        (ctx.sessionId || childEnv["OPENCODE_SESSION_ID"] || "default").replace(
+          /[^a-zA-Z0-9._-]/g,
+          "_"
+        ) || "default"
+      const preferredPwdDir = path.join(sessionsRoot, sidSegment, "sandbox", "tmp")
+      try {
+        fs.mkdirSync(preferredPwdDir, { recursive: true, mode: 0o700 })
+        const canonicalPwdDir = fs.realpathSync(preferredPwdDir)
+        pwdFilePath = path.join(
+          canonicalPwdDir,
+          `pwd-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
+        )
+      } catch {
+        try {
+          const baseTmp = fs.realpathSync(os.tmpdir())
+          fallbackPwdDir = fs.mkdtempSync(path.join(baseTmp, "oa-bash-pwd-"))
+          pwdFilePath = path.join(
+            fallbackPwdDir,
+            `pwd-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
+          )
+        } catch {
+          pwdFilePath = undefined
+        }
+      }
+      if (pwdFilePath) {
+        try {
+          fs.rmSync(pwdFilePath, { force: true })
+          fs.rmSync(`${pwdFilePath}.part`, { force: true })
+          invocation.command = wrapCommandWithPwdCapture(invocation.command, pwdFilePath)
+        } catch {
+          pwdFilePath = undefined
+        }
+      }
+    }
+
+    const combinedExtraAllowedWriteDirs = [
+      ...(sandboxOpts?.extraAllowedWriteDirs ?? []),
+      ...extraRoots,
+      ...(pwdFilePath ? [path.dirname(pwdFilePath)] : [])
+    ]
+
+    const receipt = wrapShellCreateBeforeInvocation(invocation, {
+      enabled: sandboxEnabled,
+      sessionsRoot,
+      sessionId: ctx.sessionId,
+      workspaceRoot: ctx.cwd,
+      ...(combinedExtraAllowedWriteDirs.length > 0
+        ? { extraAllowedWriteDirs: combinedExtraAllowedWriteDirs }
+        : {}),
+      extraDeniedWriteDirs: sandboxOpts?.extraDeniedWriteDirs,
+      maxShellOutputBytes: maxOutputBytes,
+      homeDir: sandboxOpts?.homeDir,
+      platform: sandboxOpts?.platform,
+      sandboxExecPath: sandboxOpts?.sandboxExecPath,
+      bwrapPath: sandboxOpts?.bwrapPath
+    })
+
+    const effectiveStatus: HostShellSandboxStatus = sandboxEnabled ? receipt.backend : "off"
+    const auditNote = requestedBypass
+      ? "Host OS shell sandbox bypassed via dangerouslyDisableSandbox=true (audited opt-out)."
+      : !sandboxEnabled
+        ? "Host OS shell sandbox disabled by configuration."
+        : receipt.backend === "unsupported"
+          ? "Host OS shell sandbox unavailable on this platform (backend=unsupported)."
+          : undefined
+
+    const sandboxTempFiles = [receipt.pidFilePath, receipt.profilePath].filter(
+      (f): f is string => typeof f === "string" && f.length > 0
+    )
+
+    if (input.run_in_background === true) {
+      if (!ctx.backgroundBash) {
+        for (const tempArtifact of sandboxTempFiles) {
+          try {
+            fs.rmSync(tempArtifact, { force: true })
+          } catch {
+            // Best-effort cleanup
+          }
+        }
+        return {
+          ok: false,
+          preview: "background unavailable",
+          content: "Error: background bash execution is not configured in this session."
+        }
+      }
+      const launched = await ctx.backgroundBash({
+        command: invocation.command,
+        shell: invocation.shell,
+        shellFlag,
+        cwd: invocation.cwd,
+        env: invocation.env,
+        timeoutMs: timeout,
+        rawCommand: input.command,
+        mutated,
+        cleanupFilesOnExit: sandboxTempFiles
+      })
+      const bgAudit: HostShellSandboxAuditReceipt = {
+        receipt,
+        status: effectiveStatus,
+        dangerouslyDisableSandbox: requestedBypass,
+        ...(auditNote !== undefined ? { auditNote } : {}),
+        watchdogTriggered: false,
+        bareGitScrubbed: false
+      }
+      sandboxOpts?.onReceipt?.(bgAudit)
+      return {
+        ok: true,
+        mutated,
+        preview: `backgrounded (${launched.taskId})`,
+        content: JSON.stringify({
+          taskId: launched.taskId,
+          outputFile: launched.outputFile,
+          status: launched.status
+        }),
+        sandboxAudit: bgAudit
+      }
+    }
+
+    const ownsWatchdog = sandboxOpts?.watchdog === undefined
+    const watchdog =
+      sandboxOpts?.watchdog ??
+      new ShellOutputWatchdog({
+        maxOutputBytes,
+        pollIntervalMs: sandboxOpts?.watchdogPollIntervalMs ?? 50,
+        shellOutputDirs: []
+      })
+    const effectiveWatchdogMaxBytes = watchdog.getMaxOutputBytes()
+
+    const outDir = path.join(path.dirname(receipt.sessionScopedTmpDir), "out")
+    fs.mkdirSync(outDir, { recursive: true })
+    const outFilePath = path.join(
+      outDir,
+      `bash-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.out`
+    )
+    let outFd: number | null = null
+    let writtenOutBytes = 0
+    let watchdogTriggered = false
+    let watchdogBytesObserved = 0
+    let childPid: number | undefined
+    let promotedTarget: ForegroundBashPromotionTarget | undefined
+    let unregisterForeground: (() => void) | undefined
+
+    try {
+      outFd = fs.openSync(outFilePath, "w", 0o600)
+      if (receipt.wrapped && receipt.pidFilePath) {
+        watchdog.registerPidFile(receipt.pidFilePath)
+      }
+
+      const res = await spawnWithProcessGroup({
+        command: invocation.shell,
+        args: [shellFlag, invocation.command],
+        cwd: invocation.cwd,
+        timeoutMs: timeout,
+        maxBufferBytes: 1024 * 1024,
+        killOnMaxBuffer: false,
+        env: invocation.env,
+        signal: ctx.signal,
+        onSpawn: (pid) => {
+          childPid = pid
+          watchdog.registerOutputFile(outFilePath, pid, (ev) => {
+            watchdogTriggered = true
+            watchdogBytesObserved = ev.bytesObserved
+          })
+        },
+        onPromotionReady: (promoteFn) => {
+          if (!ctx.registerForegroundBash) return
+          unregisterForeground = ctx.registerForegroundBash({
+            command: input.command,
+            cwd: workdir,
+            getPid: () => childPid,
+            cleanupFilesOnExit: [
+              ...sandboxTempFiles,
+              ...(pwdFilePath ? [pwdFilePath, `${pwdFilePath}.part`] : [])
+            ],
+            promote: (target) => {
+              promotedTarget = target
+              promoteFn(target)
+            }
+          })
+        },
+        onOutputChunk: (chunk) => {
+          if (watchdogTriggered || outFd === null) return
+          try {
+            fs.writeSync(outFd, chunk)
+            writtenOutBytes += chunk.byteLength
+          } catch {
+            // Ignore write errors if the fd was closed during teardown
+          }
+          if (writtenOutBytes > effectiveWatchdogMaxBytes && !watchdogTriggered) {
+            watchdog.scanOnce()
+          }
+        }
+      })
+
+      if (res.promoted && promotedTarget) {
+        const promotedAudit: HostShellSandboxAuditReceipt = {
+          receipt,
+          status: effectiveStatus,
+          dangerouslyDisableSandbox: requestedBypass,
+          ...(auditNote !== undefined ? { auditNote } : {}),
+          watchdogTriggered: false,
+          bareGitScrubbed: false
+        }
+        sandboxOpts?.onReceipt?.(promotedAudit)
+        return {
+          ok: true,
+          mutated,
+          preview: `backgrounded (${promotedTarget.taskId})`,
+          content: JSON.stringify({
+            taskId: promotedTarget.taskId,
+            outputFile: promotedTarget.outputFile,
+            status: "running",
+            promoted: true
+          }),
+          sandboxAudit: promotedAudit
+        }
+      }
+
+      // Persist updated working directory from atomic O_NOFOLLOW-safe pwd file
+      if (shouldPersistCwd && pwdFilePath) {
+        const capturedPwd = readPwdFileNoFollow(pwdFilePath)
+        if (capturedPwd) {
+          try {
+            const candidateDir = confine
+              ? confineToAllowedRoots(ctx.cwd, capturedPwd, extraRoots)
+              : fs.realpathSync(capturedPwd)
+            if (fs.statSync(candidateDir).isDirectory()) {
+              setSessionBashCwd(ctx.sessionId, ctx.cwd, candidateDir)
+              if (candidateDir !== prevSessionCwd) {
+                ctx.onBashCwdChange?.(candidateDir, prevSessionCwd)
+              }
+            }
+          } catch {
+            // Ignore invalid, vanished, or out-of-workspace pwd captures
+          }
+        }
+      }
+
+      const scrubRes = scrubPlantedBareGitEscape(bareGitSnapshot)
+      const sandboxAudit: HostShellSandboxAuditReceipt = {
+        receipt,
+        status: effectiveStatus,
+        dangerouslyDisableSandbox: requestedBypass,
+        ...(auditNote !== undefined ? { auditNote } : {}),
+        watchdogTriggered,
+        ...(watchdogTriggered ? { watchdogBytesObserved } : {}),
+        bareGitScrubbed: scrubRes.scrubbed,
+        ...(scrubRes.details.length > 0 ? { bareGitScrubDetails: scrubRes.details } : {})
+      }
+      sandboxOpts?.onReceipt?.(sandboxAudit)
+
+      const combined = [res.stdout.trimEnd(), res.stderr.trimEnd()]
+        .filter((s) => s.length > 0)
+        .join("\n")
+
+      const trailingNotes: Array<string> = []
+      if (requestedBypass && auditNote) {
+        trailingNotes.push(`[sandbox audit] ${auditNote}`)
+      }
+      if (scrubRes.scrubbed) {
+        trailingNotes.push(`[sandbox bare-git scrub] ${scrubRes.details.join("; ")}`)
+      }
+      const appendNotes = (text: string): string =>
+        trailingNotes.length > 0 ? `${text}\n${trailingNotes.join("\n")}` : text
+
+      if (res.aborted) {
+        const abortedText = appendNotes(
+          combined.length > 0 ? `aborted\n${combined}` : "Command aborted."
+        )
+        const rawOutput = captureRawOutput(abortedText, MAX_BASH_OUTPUT_CHARS)
+        return {
+          content: truncateOutput(abortedText, MAX_BASH_OUTPUT_CHARS),
+          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          preview: "aborted",
+          ok: false,
+          mutated,
+          sandboxAudit
+        }
+      }
+
+      if (watchdogTriggered) {
+        const watchdogHeader = `ShellOutputWatchdog terminated runaway process group: output exceeded limit (${effectiveWatchdogMaxBytes} bytes; observed ${watchdogBytesObserved} bytes).`
+        const fullText = appendNotes(
+          combined.length > 0 ? `${watchdogHeader}\n${combined}` : watchdogHeader
+        )
+        const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+        return {
+          content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
+          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          preview: "output watchdog terminated",
+          ok: false,
+          mutated,
+          sandboxAudit
+        }
+      }
+
+      if (res.error) {
+        return {
+          content: appendNotes(`exit error: ${res.error.message}`),
+          preview: "exit error",
+          ok: false,
+          mutated,
+          sandboxAudit
+        }
+      }
+
+      if (res.exitCode === 0 && !res.timedOut) {
+        const lineCount = combined.length > 0 ? combined.split(/\r?\n/).length : 0
+        const fullText = appendNotes(
+          combined.length > 0 ? `exit 0\n${combined}` : "exit 0 (no output)"
+        )
+        const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+        return {
+          content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
+          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          preview: lineCount > 0 ? `exit 0 · ${lineCount} lines` : "exit 0",
+          ok: true,
+          mutated,
+          sandboxAudit
+        }
+      }
+
+      const statusLabel = res.timedOut
+        ? `timed out after ${timeout}ms`
+        : `exit ${res.exitCode !== null ? String(res.exitCode) : (res.signal ?? "error")}`
+      if (
+        receipt.wrapped &&
+        !res.timedOut &&
+        /Operation not permitted|Read-only file system|Permission denied/i.test(combined)
+      ) {
+        trailingNotes.unshift(
+          `[host sandbox (${receipt.backend})] Blocked by OS sandbox policy (writes confined to ${receipt.canonicalCwd} and ${receipt.sessionScopedTmpDir}; sensitive home paths denied).`
+        )
+      }
+      const fullText = appendNotes(
+        combined.length > 0 ? `${statusLabel}\n${combined}` : statusLabel
+      )
+      const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+      return {
+        content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
+        ...(rawOutput !== undefined ? { rawOutput } : {}),
+        preview: statusLabel,
+        ok: false,
+        mutated,
+        sandboxAudit
+      }
+    } finally {
+      unregisterForeground?.()
+      if (outFd !== null) {
+        try {
+          fs.closeSync(outFd)
+        } catch {
+          // Ignore close errors
+        }
+      }
+      watchdog.unregisterOutputFile(outFilePath)
+      if (!promotedTarget && receipt.pidFilePath) {
+        watchdog.unregisterPidFile(receipt.pidFilePath)
+      }
+      if (ownsWatchdog) {
+        watchdog.dispose()
+      }
+      const artifactsToDelete = promotedTarget
+        ? [outFilePath]
+        : [
+            outFilePath,
+            receipt.pidFilePath,
+            receipt.profilePath,
+            pwdFilePath,
+            ...(pwdFilePath ? [`${pwdFilePath}.part`] : []),
+            fallbackPwdDir
+          ]
+      for (const tempArtifact of artifactsToDelete) {
+        if (tempArtifact) {
+          try {
+            fs.rmSync(tempArtifact, { recursive: true, force: true })
+          } catch {
+            // Best-effort cleanup of per-invocation sandbox artifacts
+          }
+        }
+      }
+    }
+  }
+})

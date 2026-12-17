@@ -2,18 +2,28 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import type * as Schema from "effect/Schema"
+import type {
+  WorkspaceToolJsonProperty,
+  WorkspaceToolJsonSchemaType,
+  WorkspaceToolParameters
+} from "../tools/workspace/types.ts"
 import type {
   DiscoveredLocalMcpServer,
   DiscoveredMcpSource,
   DiscoveredMcpVariable,
-  LocalMcpSourceAgent
+  LocalMcpSourceAgent,
+  McpJsonObject,
+  McpToolAnnotations
 } from "./mcpTypes.ts"
 
 export type {
   DiscoveredLocalMcpServer,
   DiscoveredMcpSource,
   DiscoveredMcpVariable,
-  LocalMcpSourceAgent
+  LocalMcpSourceAgent,
+  McpJsonObject,
+  McpToolAnnotations
 } from "./mcpTypes.ts"
 
 /**
@@ -970,4 +980,266 @@ export function discoverLocalAgentMcpServers(
   }
 
   return results
+}
+
+// --- Shared MCP Schema Conversion, Variable Expansion & Scoped Config Readers (#14780) ---
+
+const MAX_MCP_SCHEMA_DEPTH = 12
+
+const VALID_MCP_JSON_SCHEMA_TYPES = new Set<WorkspaceToolJsonSchemaType>([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "array",
+  "object",
+  "null"
+])
+
+function isMcpJsonObject(value: Schema.Json | undefined): value is McpJsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function isValidMcpSchemaType(value: unknown): value is WorkspaceToolJsonSchemaType {
+  return (
+    typeof value === "string" &&
+    VALID_MCP_JSON_SCHEMA_TYPES.has(value as WorkspaceToolJsonSchemaType)
+  )
+}
+
+function isPrimitiveMcpEnumValue(
+  value: Schema.Json
+): value is string | number | boolean | null {
+  return (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  )
+}
+
+function convertMcpJsonProperty(
+  propVal: McpJsonObject,
+  fallbackKey?: string,
+  depth = 0
+): WorkspaceToolJsonProperty {
+  let mappedType: WorkspaceToolJsonSchemaType | ReadonlyArray<WorkspaceToolJsonSchemaType>
+  if (isValidMcpSchemaType(propVal["type"])) {
+    mappedType = propVal["type"]
+  } else if (Array.isArray(propVal["type"])) {
+    const validTypes = propVal["type"].filter(isValidMcpSchemaType)
+    mappedType =
+      validTypes.length === 1
+        ? validTypes[0]!
+        : validTypes.length > 1
+          ? validTypes
+          : "string"
+  } else if (isMcpJsonObject(propVal["items"])) {
+    mappedType = "array"
+  } else if (
+    isMcpJsonObject(propVal["properties"]) ||
+    propVal["additionalProperties"] !== undefined
+  ) {
+    mappedType = "object"
+  } else {
+    mappedType = "string"
+  }
+
+  const rawDesc = propVal["description"]
+  const description =
+    typeof rawDesc === "string" && rawDesc.length > 0
+      ? rawDesc
+      : fallbackKey !== undefined
+        ? `Parameter '${fallbackKey}'`
+        : undefined
+
+  const enumVals = propVal["enum"]
+  const primitiveEnum =
+    Array.isArray(enumVals) && enumVals.length > 0 && enumVals.every(isPrimitiveMcpEnumValue)
+      ? enumVals
+      : undefined
+
+  const items =
+    depth < MAX_MCP_SCHEMA_DEPTH && isMcpJsonObject(propVal["items"])
+      ? convertMcpJsonProperty(propVal["items"], undefined, depth + 1)
+      : undefined
+
+  let properties: Record<string, WorkspaceToolJsonProperty> | undefined
+  if (depth < MAX_MCP_SCHEMA_DEPTH && isMcpJsonObject(propVal["properties"])) {
+    properties = {}
+    for (const [childKey, childVal] of Object.entries(propVal["properties"])) {
+      if (!isMcpJsonObject(childVal)) continue
+      properties[childKey] = convertMcpJsonProperty(childVal, childKey, depth + 1)
+    }
+  }
+
+  let required: Array<string> | undefined
+  if (Array.isArray(propVal["required"])) {
+    const filtered: Array<string> = []
+    for (const item of propVal["required"]) {
+      if (typeof item === "string" && (!properties || item in properties)) {
+        filtered.push(item)
+      }
+    }
+    if (filtered.length > 0) {
+      required = filtered
+    }
+  }
+
+  let additionalProperties: boolean | WorkspaceToolJsonProperty | undefined
+  if (typeof propVal["additionalProperties"] === "boolean") {
+    additionalProperties = propVal["additionalProperties"]
+  } else if (depth < MAX_MCP_SCHEMA_DEPTH && isMcpJsonObject(propVal["additionalProperties"])) {
+    additionalProperties = convertMcpJsonProperty(
+      propVal["additionalProperties"],
+      undefined,
+      depth + 1
+    )
+  }
+
+  return {
+    type: mappedType,
+    ...(description !== undefined ? { description } : {}),
+    ...(primitiveEnum !== undefined ? { enum: primitiveEnum } : {}),
+    ...(items !== undefined ? { items } : {}),
+    ...(properties !== undefined ? { properties } : {}),
+    ...(required !== undefined ? { required } : {}),
+    ...(additionalProperties !== undefined ? { additionalProperties } : {})
+  }
+}
+
+/**
+ * Converts an arbitrary MCP `inputSchema` JSON object into a bounded, normalized
+ * `WorkspaceToolParameters` definition (preserving nested objects, arrays, and enums).
+ */
+export function convertMcpInputSchema(raw: McpJsonObject | undefined): WorkspaceToolParameters {
+  const properties: Record<string, WorkspaceToolJsonProperty> = {}
+  const required: Array<string> = []
+
+  const rawProps = raw?.["properties"]
+  if (isMcpJsonObject(rawProps)) {
+    for (const [key, propVal] of Object.entries(rawProps)) {
+      if (!isMcpJsonObject(propVal)) continue
+      properties[key] = convertMcpJsonProperty(propVal, key, 0)
+    }
+  }
+
+  const rawReq = raw?.["required"]
+  if (Array.isArray(rawReq)) {
+    for (const item of rawReq) {
+      if (typeof item === "string" && item in properties) {
+        required.push(item)
+      }
+    }
+  }
+
+  let additionalProperties: boolean | WorkspaceToolJsonProperty | undefined
+  if (typeof raw?.["additionalProperties"] === "boolean") {
+    additionalProperties = raw["additionalProperties"]
+  } else if (isMcpJsonObject(raw?.["additionalProperties"])) {
+    additionalProperties = convertMcpJsonProperty(raw["additionalProperties"], undefined, 0)
+  }
+
+  return {
+    type: "object",
+    properties,
+    required,
+    ...(additionalProperties !== undefined ? { additionalProperties } : {})
+  }
+}
+
+export function parseMcpToolAnnotations(
+  raw: Schema.Json | undefined
+): McpToolAnnotations | undefined {
+  if (!isMcpJsonObject(raw)) return undefined
+  const title = typeof raw["title"] === "string" ? raw["title"] : undefined
+  const readOnlyHint = typeof raw["readOnlyHint"] === "boolean" ? raw["readOnlyHint"] : undefined
+  const destructiveHint =
+    typeof raw["destructiveHint"] === "boolean" ? raw["destructiveHint"] : undefined
+  const idempotentHint =
+    typeof raw["idempotentHint"] === "boolean" ? raw["idempotentHint"] : undefined
+  const openWorldHint =
+    typeof raw["openWorldHint"] === "boolean" ? raw["openWorldHint"] : undefined
+  if (
+    title === undefined &&
+    readOnlyHint === undefined &&
+    destructiveHint === undefined &&
+    idempotentHint === undefined &&
+    openWorldHint === undefined
+  ) {
+    return undefined
+  }
+  return {
+    ...(title !== undefined ? { title } : {}),
+    ...(readOnlyHint !== undefined ? { readOnlyHint } : {}),
+    ...(destructiveHint !== undefined ? { destructiveHint } : {}),
+    ...(idempotentHint !== undefined ? { idempotentHint } : {}),
+    ...(openWorldHint !== undefined ? { openWorldHint } : {})
+  }
+}
+
+/**
+ * Expands discovered MCP env/header variables against `baseEnv` on the last hop.
+ */
+export function resolveDiscoveredMcpVariables(
+  vars: ReadonlyArray<DiscoveredMcpVariable> | undefined,
+  baseEnv: Readonly<Record<string, string | undefined>>
+): ReadonlyArray<readonly [string, string]> {
+  if (!vars) return []
+  const pairs: Array<readonly [string, string]> = []
+  for (const v of vars) {
+    if (!v.name) continue
+    if (v.value.length > 0) {
+      const expanded = expandPureEnvReference(v.value, baseEnv)
+      pairs.push([v.name, expanded ?? v.value])
+    } else if (baseEnv[v.name] !== undefined) {
+      pairs.push([v.name, baseEnv[v.name] ?? ""])
+    }
+  }
+  return pairs
+}
+
+export interface ReadScopedMcpServersFileOptions {
+  readonly filePath: string
+  readonly displayPath: string
+  readonly keyPrefix: string
+  readonly agent?: LocalMcpSourceAgent | undefined
+}
+
+/**
+ * Reads a single JSON/JSONC `mcpServers` file (such as `.psionic/mcp.local.json` or
+ * `~/.openagents/psionic-code/mcp.json`) into normalized `DiscoveredLocalMcpServer` entries.
+ */
+export function readScopedMcpServersFile(
+  options: ReadScopedMcpServersFileOptions
+): ReadonlyArray<DiscoveredLocalMcpServer> {
+  if (!fs.existsSync(options.filePath)) return []
+  try {
+    const raw = fs.readFileSync(options.filePath, "utf8")
+    const parsed = parseGenericMcpServersJson(raw)
+    const agent = options.agent ?? "workspace"
+    return parsed.map((srv) => ({
+      key: `${options.keyPrefix}:${srv.name.toLowerCase()}`,
+      name: srv.name,
+      transport: srv.transport === "http" || srv.transport === "stdio" ? srv.transport : undefined,
+      ...(srv.unsupported !== undefined ? { unsupported: srv.unsupported } : {}),
+      command: srv.command,
+      args: srv.args,
+      env: srv.env,
+      url: srv.url,
+      headers: srv.headers,
+      valuesToEnter: [],
+      dropped: [],
+      disabled: srv.disabled === true,
+      sources: [
+        {
+          agent,
+          filePath: options.filePath,
+          displayPath: options.displayPath
+        }
+      ]
+    }))
+  } catch {
+    return []
+  }
 }
