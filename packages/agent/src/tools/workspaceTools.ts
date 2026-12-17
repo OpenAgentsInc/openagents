@@ -1132,14 +1132,50 @@ export function resolveWorkspacePath(
   return confineToAllowedRoots(workspaceRoot, requestedPath, allowedRoots)
 }
 
-function globToRegExp(pattern: string): RegExp {
-  const normalized = pattern.trim().replaceAll("\\", "/").replace(/^\.\//, "")
-  let out = "^"
-  for (let i = 0; i < normalized.length; i += 1) {
-    const ch = normalized[i]
-    const next = normalized[i + 1]
+const MAX_GLOB_BRACE_DEPTH = 16
+
+function findMatchingBraceClose(fragment: string, openIdx: number): number {
+  let depth = 0
+  for (let i = openIdx; i < fragment.length; i += 1) {
+    const ch = fragment[i]
+    if (ch === "{") {
+      depth += 1
+    } else if (ch === "}") {
+      depth -= 1
+      if (depth === 0) {
+        return i
+      }
+    }
+  }
+  return -1
+}
+
+function splitBraceAlternatives(inner: string): Array<string> {
+  const alts: Array<string> = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]
+    if (ch === "{") {
+      depth += 1
+    } else if (ch === "}") {
+      if (depth > 0) depth -= 1
+    } else if (ch === "," && depth === 0) {
+      alts.push(inner.slice(start, i))
+      start = i + 1
+    }
+  }
+  alts.push(inner.slice(start))
+  return alts
+}
+
+function compileGlobFragment(fragment: string, braceDepth = 0): string {
+  let out = ""
+  for (let i = 0; i < fragment.length; i += 1) {
+    const ch = fragment[i]
+    const next = fragment[i + 1]
     if (ch === "*" && next === "*") {
-      if (normalized[i + 2] === "/") {
+      if (fragment[i + 2] === "/") {
         out += "(?:.*/)?"
         i += 2
       } else {
@@ -1151,13 +1187,13 @@ function globToRegExp(pattern: string): RegExp {
     } else if (ch === "?") {
       out += "[^/]"
     } else if (ch === "{") {
-      const closeIdx = normalized.indexOf("}", i + 1)
-      if (closeIdx > i + 1) {
-        const inner = normalized.slice(i + 1, closeIdx)
-        if (!inner.includes("{") && !inner.includes("/")) {
-          const alts = inner
-            .split(",")
-            .map((part) => part.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*").replaceAll("?", "[^/]"))
+      if (braceDepth < MAX_GLOB_BRACE_DEPTH) {
+        const closeIdx = findMatchingBraceClose(fragment, i)
+        if (closeIdx > i + 1) {
+          const inner = fragment.slice(i + 1, closeIdx)
+          const alts = splitBraceAlternatives(inner).map((part) =>
+            compileGlobFragment(part, braceDepth + 1)
+          )
           out += `(?:${alts.join("|")})`
           i = closeIdx
           continue
@@ -1170,8 +1206,12 @@ function globToRegExp(pattern: string): RegExp {
       out += ch
     }
   }
-  out += "$"
-  return new RegExp(out, "i")
+  return out
+}
+
+export function globToRegExp(pattern: string): RegExp {
+  const normalized = pattern.trim().replaceAll("\\", "/").replace(/^\.\//, "")
+  return new RegExp(`^${compileGlobFragment(normalized)}$`, "i")
 }
 
 // --- Persistent Session Bash CWD & Optional Startup Login-Shell Env Snapshot ---
