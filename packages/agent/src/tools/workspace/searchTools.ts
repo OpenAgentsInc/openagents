@@ -398,6 +398,271 @@ export const globTool: WorkspaceTool = makeWorkspaceTool({
   }
 })
 
+export const MAX_GREP_LINE_CHARS = 200
+
+const utf8LineEncoder = new TextEncoder()
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+
+/**
+ * Compute the longest prefix of `text` (returned as a UTF-16 code-unit index) that fits within
+ * `budgetBytes` UTF-8 bytes without splitting a grapheme cluster (surrogate pairs, ZWJ emoji
+ * sequences, regional indicator flag pairs, combining marks, or `\r\n`).
+ *
+ * Adapted from `anomalyco/opencode` (`packages/core/src/tool-output.ts` @ `611984b651`,
+ * MIT License, Copyright (c) Anomaly).
+ */
+export function byteBoundary(text: string, budgetBytes: number): number {
+  const safeBudget = Math.max(0, Math.floor(budgetBytes))
+  const index = utf8LineEncoder.encodeInto(text, new Uint8Array(safeBudget)).read
+  if (index === text.length || index === 0) return index
+  const before = text.charCodeAt(index - 1)
+  const after = text.charCodeAt(index)
+  if (before < 0x80 && after < 0x80) {
+    return before === 13 && after === 10 ? index - 1 : index
+  }
+  const lineStart = text.lastIndexOf("\n", index - 1) + 1
+  let windowEnd = Math.min(text.length, index + 32)
+  if (windowEnd < text.length) {
+    const endCode = text.charCodeAt(windowEnd - 1)
+    if (endCode >= 0xd800 && endCode <= 0xdbff) {
+      windowEnd += 1
+    }
+  }
+  const relCut = index - lineStart
+  const containing = graphemeSegmenter.segment(text.slice(lineStart, windowEnd)).containing(relCut)
+  return lineStart + (containing ? containing.index : relCut)
+}
+
+/**
+ * Advance `startIndex` forward to the nearest grapheme cluster boundary so a tail slice
+ * never starts on a trailing surrogate, ZWJ continuation, or `\n` half of `\r\n`.
+ */
+export function graphemeTailStart(text: string, startIndex: number): number {
+  const clamped = Math.max(0, Math.min(text.length, Math.floor(startIndex)))
+  if (clamped === 0 || clamped === text.length) return clamped
+  const before = text.charCodeAt(clamped - 1)
+  const at = text.charCodeAt(clamped)
+  if (before < 0x80 && at < 0x80) {
+    return before === 13 && at === 10 ? clamped + 1 : clamped
+  }
+  const lineStart = text.lastIndexOf("\n", clamped - 1) + 1
+  let windowEnd = Math.min(text.length, clamped + 32)
+  if (windowEnd < text.length) {
+    const endCode = text.charCodeAt(windowEnd - 1)
+    if (endCode >= 0xd800 && endCode <= 0xdbff) {
+      windowEnd += 1
+    }
+  }
+  const rel = clamped - lineStart
+  const containing = graphemeSegmenter.segment(text.slice(lineStart, windowEnd)).containing(rel)
+  if (!containing || containing.index === rel) return clamped
+  return Math.min(text.length, lineStart + containing.index + containing.segment.length)
+}
+
+function clipHeadCodePointSafe(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  const code = text.charCodeAt(limit - 1)
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit)
+}
+
+function clipTailCodePointSafe(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  const start = text.length - limit
+  const code = text.charCodeAt(start)
+  return text.slice(code >= 0xdc00 && code <= 0xdfff ? start + 1 : start)
+}
+
+/**
+ * Center a long line preview around `at` (UTF-16 index of the first regex submatch) rather
+ * than slicing from column 0, keeping matches inside minified JS/JSON lines visible.
+ *
+ * Adapted from `anomalyco/opencode` (`packages/core/src/ripgrep.ts` & `packages/util/src/text-boundary.ts`
+ * @ `611984b651`, MIT License, Copyright (c) Anomaly).
+ */
+export function around(
+  text: string,
+  at: number,
+  maxChars: number = MAX_GREP_LINE_CHARS
+): string {
+  if (text.length <= maxChars) return text
+  const clampedAt = Math.max(0, Math.min(text.length, Math.floor(at)))
+  const start = Math.max(0, Math.min(Math.floor(clampedAt - maxChars / 2), text.length - maxChars))
+  const rest = clipTailCodePointSafe(text, text.length - start)
+  return (
+    (start > 0 ? "..." : "") +
+    clipHeadCodePointSafe(rest, maxChars) +
+    (rest.length > maxChars ? "..." : "")
+  )
+}
+
+/**
+ * Convert a UTF-8 byte offset (`matchByteOffset` from `rg --json` `submatches[0].start`)
+ * into a UTF-16 character index and return a match-centered preview snippet.
+ */
+export function previewRipgrepLineText(
+  lineText: string,
+  matchByteOffset: number = 0,
+  maxChars: number = MAX_GREP_LINE_CHARS
+): string {
+  if (lineText.length <= maxChars) return lineText
+  const safeBytes = Math.max(0, Math.floor(matchByteOffset))
+  const charAt =
+    Buffer.byteLength(lineText, "utf8") === lineText.length
+      ? safeBytes
+      : utf8LineEncoder.encodeInto(lineText, new Uint8Array(safeBytes)).read
+  return around(lineText, charAt, maxChars)
+}
+
+interface RipgrepJsonDataField {
+  readonly text?: string | undefined
+  readonly bytes?: string | undefined
+}
+
+interface RipgrepJsonEvent {
+  readonly type?: string | undefined
+  readonly data?: {
+    readonly path?: RipgrepJsonDataField | undefined
+    readonly lines?: RipgrepJsonDataField | undefined
+    readonly line_number?: number | undefined
+    readonly submatches?: ReadonlyArray<{
+      readonly start?: number | undefined
+      readonly end?: number | undefined
+    }> | undefined
+  } | undefined
+}
+
+function decodeRipgrepFieldText(field: RipgrepJsonDataField | undefined): string {
+  if (!field) return ""
+  if (typeof field.text === "string") return field.text
+  if (typeof field.bytes === "string") {
+    return Buffer.from(field.bytes, "base64").toString("utf8")
+  }
+  return ""
+}
+
+function stripTrailingLineBreak(value: string): string {
+  if (value.endsWith("\r\n")) return value.slice(0, -2)
+  if (value.endsWith("\n") || value.endsWith("\r")) return value.slice(0, -1)
+  return value
+}
+
+function stripTrailingBytesLineBreak(bytes: Buffer): Buffer {
+  let end = bytes.length
+  if (end > 0 && bytes[end - 1] === 0x0a) end -= 1
+  if (end > 0 && bytes[end - 1] === 0x0d) end -= 1
+  return bytes.subarray(0, end)
+}
+
+function formatRipgrepJsonContentLines(
+  stdout: string,
+  rootReal: string,
+  showLineNumbers: boolean,
+  hasContextFlags: boolean
+): Array<string> {
+  const rootPrefix = `${rootReal}${path.sep}`
+  const slashPrefix = `${rootReal}/`
+  const normalizeDisplayPath = (rawPath: string): string => {
+    if (rawPath.startsWith(rootPrefix)) return rawPath.slice(rootPrefix.length)
+    if (rawPath.startsWith(slashPrefix)) return rawPath.slice(slashPrefix.length)
+    return rawPath
+  }
+
+  const formatted: Array<string> = []
+  let prevFile: string | undefined
+  let prevLineNum: number | undefined
+
+  for (const rawJsonLine of stdout.split(/\r?\n/)) {
+    const trimmed = rawJsonLine.trim()
+    if (trimmed.length === 0) continue
+    let parsed: RipgrepJsonEvent
+    try {
+      parsed = JSON.parse(trimmed) as RipgrepJsonEvent
+    } catch {
+      // Gracefully skip trailing incomplete JSONL line if maxBufferBytes clipped stdout
+      continue
+    }
+
+    const evType = parsed.type
+    if (evType !== "match" && evType !== "context") continue
+    const data = parsed.data
+    if (!data) continue
+
+    const displayPath = normalizeDisplayPath(decodeRipgrepFieldText(data.path))
+    const baseLineNum = typeof data.line_number === "number" ? data.line_number : undefined
+    const sep = evType === "match" ? ":" : "-"
+    const firstMatchByteStart =
+      evType === "match" && typeof data.submatches?.[0]?.start === "number"
+        ? data.submatches[0].start
+        : 0
+
+    if (
+      hasContextFlags &&
+      prevFile === displayPath &&
+      prevLineNum !== undefined &&
+      baseLineNum !== undefined &&
+      baseLineNum > prevLineNum + 1
+    ) {
+      formatted.push("--")
+    }
+
+    const linesField = data.lines
+    if (linesField && typeof linesField.bytes === "string" && typeof linesField.text !== "string") {
+      const rawBytes = stripTrailingBytesLineBreak(Buffer.from(linesField.bytes, "base64"))
+      const decoded = rawBytes.toString("utf8")
+      const clampedStart = Math.max(0, Math.min(rawBytes.length, firstMatchByteStart))
+      const charAt =
+        decoded.length <= MAX_GREP_LINE_CHARS
+          ? 0
+          : rawBytes.subarray(0, clampedStart).toString("utf8").length
+      const snippet = around(decoded, charAt, MAX_GREP_LINE_CHARS)
+      formatted.push(
+        showLineNumbers && baseLineNum !== undefined
+          ? `${displayPath}${sep}${baseLineNum}${sep}${snippet}`
+          : `${displayPath}${sep}${snippet}`
+      )
+      prevFile = displayPath
+      prevLineNum = baseLineNum
+      continue
+    }
+
+    const rawText = stripTrailingLineBreak(decodeRipgrepFieldText(linesField))
+    if (rawText.includes("\n")) {
+      // Multiline match (`-U --multiline-dotall`): format each spanned line and center around match
+      const subLines = rawText.split("\n")
+      let byteCursor = 0
+      subLines.forEach((rawSub, idx) => {
+        const subByteLen = Buffer.byteLength(rawSub, "utf8")
+        const cleanSub = rawSub.endsWith("\r") ? rawSub.slice(0, -1) : rawSub
+        const localByteMatch =
+          firstMatchByteStart >= byteCursor && firstMatchByteStart <= byteCursor + subByteLen
+            ? firstMatchByteStart - byteCursor
+            : 0
+        const snippet = previewRipgrepLineText(cleanSub, localByteMatch, MAX_GREP_LINE_CHARS)
+        const ln = baseLineNum !== undefined ? baseLineNum + idx : undefined
+        formatted.push(
+          showLineNumbers && ln !== undefined
+            ? `${displayPath}${sep}${ln}${sep}${snippet}`
+            : `${displayPath}${sep}${snippet}`
+        )
+        byteCursor += subByteLen + 1 // +1 for `\n`
+        prevFile = displayPath
+        prevLineNum = ln
+      })
+    } else {
+      const snippet = previewRipgrepLineText(rawText, firstMatchByteStart, MAX_GREP_LINE_CHARS)
+      formatted.push(
+        showLineNumbers && baseLineNum !== undefined
+          ? `${displayPath}${sep}${baseLineNum}${sep}${snippet}`
+          : `${displayPath}${sep}${snippet}`
+      )
+      prevFile = displayPath
+      prevLineNum = baseLineNum
+    }
+  }
+
+  return formatted
+}
+
 export const grepTool: WorkspaceTool = makeWorkspaceTool({
   name: "grep",
   description:
@@ -502,6 +767,15 @@ export const grepTool: WorkspaceTool = makeWorkspaceTool({
     const caseInsensitive =
       input["-i"] !== undefined ? input["-i"] === true : input.case_sensitive !== true
 
+    const showLineNumbers = input["-n"] !== false
+    const ctxBoth = input["-C"] ?? input.context
+    const ctxBefore = input["-B"] ?? input.before_context
+    const ctxAfter = input["-A"] ?? input.after_context
+    const hasContextFlags =
+      (typeof ctxBoth === "number" && Number.isFinite(ctxBoth) && ctxBoth > 0) ||
+      (typeof ctxBefore === "number" && Number.isFinite(ctxBefore) && ctxBefore > 0) ||
+      (typeof ctxAfter === "number" && Number.isFinite(ctxAfter) && ctxAfter > 0)
+
     const args: Array<string> = [
       "--color",
       "never",
@@ -516,16 +790,7 @@ export const grepTool: WorkspaceTool = makeWorkspaceTool({
     } else if (outputMode === "count") {
       args.push("--count")
     } else {
-      args.push(
-        input["-n"] === false ? "--no-line-number" : "--line-number",
-        "--no-heading",
-        "--max-columns",
-        "200",
-        "--max-columns-preview"
-      )
-      const ctxBoth = input["-C"] ?? input.context
-      const ctxBefore = input["-B"] ?? input.before_context
-      const ctxAfter = input["-A"] ?? input.after_context
+      args.push("--json")
       if (typeof ctxBoth === "number" && Number.isFinite(ctxBoth) && ctxBoth > 0) {
         args.push("-C", String(Math.floor(ctxBoth)))
       }
@@ -556,7 +821,7 @@ export const grepTool: WorkspaceTool = makeWorkspaceTool({
       args,
       cwd: rootReal,
       timeoutMs: 20_000,
-      maxBufferBytes: 4 * 1024 * 1024,
+      maxBufferBytes: outputMode === "content" ? 16 * 1024 * 1024 : 4 * 1024 * 1024,
       signal: ctx.signal
     })
     if (res.aborted) {
@@ -581,14 +846,17 @@ export const grepTool: WorkspaceTool = makeWorkspaceTool({
     }
 
     const rootPrefix = `${rootReal}${path.sep}`
-    const allLines = res.stdout
-      .split(/\r?\n/)
-      .filter((l) => l.length > 0)
-      .map((line) => {
-        if (line.startsWith(rootPrefix)) return line.slice(rootPrefix.length)
-        if (line.startsWith(`${rootReal}/`)) return line.slice(rootReal.length + 1)
-        return line
-      })
+    const allLines =
+      outputMode === "content"
+        ? formatRipgrepJsonContentLines(res.stdout, rootReal, showLineNumbers, hasContextFlags)
+        : res.stdout
+            .split(/\r?\n/)
+            .filter((l) => l.length > 0)
+            .map((line) => {
+              if (line.startsWith(rootPrefix)) return line.slice(rootPrefix.length)
+              if (line.startsWith(`${rootReal}/`)) return line.slice(rootReal.length + 1)
+              return line
+            })
 
     const shown = allLines.slice(offset, offset + headLimit)
     const hasMore = offset + shown.length < allLines.length

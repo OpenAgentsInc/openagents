@@ -8,11 +8,19 @@
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { FileStateCache } from "@openagentsinc/agent/tools/fileStateCache.ts"
-import type {
-  BackgroundBashLaunchResult,
-  BackgroundBashRequest,
-  ForegroundBashHandle,
-  WorkspaceToolSandboxOptions
+import {
+  isRepairableWorkspaceTool,
+  repairToolInput,
+  withToolInputRepair,
+  type JsonSchemaLike
+} from "@openagentsinc/agent/tools/toolInputRepair.ts"
+import {
+  validateToolParameters,
+  type BackgroundBashLaunchResult,
+  type BackgroundBashRequest,
+  type ForegroundBashHandle,
+  type WorkspaceToolParameters,
+  type WorkspaceToolSandboxOptions
 } from "@openagentsinc/agent/tools/workspaceTools.ts"
 import type { AgentId, SessionId } from "./ids.ts"
 
@@ -108,6 +116,29 @@ export const TOOL_CONTRACT_DEFAULTS = {
   isDestructive: (): boolean => false
 } as const
 
+function compileContractJsonSchema(inputSchema: Schema.Top): JsonSchemaLike {
+  try {
+    const doc = Schema.toJsonSchemaDocument(inputSchema, {
+      onExcessProperty: "error"
+    })
+    if (Object.keys(doc.definitions).length === 0) {
+      return doc.schema as unknown as JsonSchemaLike
+    }
+    return {
+      ...(doc.schema as unknown as Record<string, unknown>),
+      $defs: doc.definitions
+    }
+  } catch {
+    return { type: "object", additionalProperties: true }
+  }
+}
+
+const validateRepairableSchema = (
+  schema: JsonSchemaLike,
+  input: unknown
+): ToolValidationResult =>
+  validateToolParameters(schema as unknown as WorkspaceToolParameters, input)
+
 /**
  * Construct a ToolContract with fail-closed safety and concurrency defaults.
  * Tools must explicitly opt in to parallel execution (`isConcurrencySafe`) and
@@ -116,6 +147,14 @@ export const TOOL_CONTRACT_DEFAULTS = {
 export function defineTool<InputSchema extends Schema.Top, Output, E = never, R = never>(
   options: DefineToolOptions<InputSchema, Output, E, R>
 ): ToolContract<InputSchema, Output, E, R> {
+  let cachedSchema: JsonSchemaLike | undefined
+  const getJsonSchema = (): JsonSchemaLike => {
+    if (!cachedSchema) {
+      cachedSchema = compileContractJsonSchema(options.inputSchema)
+    }
+    return cachedSchema
+  }
+
   return {
     name: options.name,
     description: options.description,
@@ -128,9 +167,21 @@ export function defineTool<InputSchema extends Schema.Top, Output, E = never, R 
     isConcurrencySafe: options.isConcurrencySafe ?? TOOL_CONTRACT_DEFAULTS.isConcurrencySafe,
     isReadOnly: options.isReadOnly ?? TOOL_CONTRACT_DEFAULTS.isReadOnly,
     isDestructive: options.isDestructive ?? TOOL_CONTRACT_DEFAULTS.isDestructive,
-    ...(options.validateInput !== undefined ? { validateInput: options.validateInput } : {}),
+    ...(options.validateInput !== undefined
+      ? {
+          validateInput: (input: unknown, context: ToolExecutionContext): ToolValidationResult => {
+            const repaired = repairToolInput(input, getJsonSchema(), { toolName: options.name }).value
+            return options.validateInput!(repaired, context)
+          }
+        }
+      : {}),
     userFacingName: options.userFacingName ?? (() => options.name),
-    execute: options.execute
+    execute: (input, context) => {
+      const repaired = repairToolInput<InputSchema["Type"]>(input, getJsonSchema(), {
+        toolName: options.name
+      }).value
+      return options.execute(repaired, context)
+    }
   }
 }
 
@@ -139,7 +190,7 @@ const compareByName = (a: { readonly name: string }, b: { readonly name: string 
 
 /**
  * Assemble the active tool pool in deterministic, prompt-cache-preserving order with
- * `uniqBy("name")` collision protection:
+ * `uniqBy("name")` collision protection and idempotent `ToolInputRepair` wrapping:
  * 1. Enabled built-in tools sorted lexicographically by name (built-ins ALWAYS win on collision).
  * 2. Enabled dynamic (MCP/plugin) tools sorted lexicographically by name (deduplicated against
  *    built-ins and earlier dynamic entries).
@@ -155,12 +206,17 @@ export function assembleToolPool<T extends Pick<ToolContract, "name" | "origin" 
   const dynamic: Array<T> = []
   const seenNames = new Set<string>()
 
+  const wrapIfRepairable = (tool: T): T =>
+    isRepairableWorkspaceTool(tool)
+      ? withToolInputRepair(tool, validateRepairableSchema)
+      : tool
+
   // Pass 1: built-ins always claim their names first so MCP/plugin tools can never shadow them.
   for (const tool of tools) {
     if (tool.origin !== "builtin") continue
     if (!tool.isEnabled() || deniedToolNames.has(tool.name) || seenNames.has(tool.name)) continue
     seenNames.add(tool.name)
-    builtins.push(tool)
+    builtins.push(wrapIfRepairable(tool))
   }
 
   // Pass 2: dynamic (MCP/plugin) tools deduplicated by name.
@@ -168,7 +224,7 @@ export function assembleToolPool<T extends Pick<ToolContract, "name" | "origin" 
     if (tool.origin === "builtin") continue
     if (!tool.isEnabled() || deniedToolNames.has(tool.name) || seenNames.has(tool.name)) continue
     seenNames.add(tool.name)
-    dynamic.push(tool)
+    dynamic.push(wrapIfRepairable(tool))
   }
 
   builtins.sort(compareByName)

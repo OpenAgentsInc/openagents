@@ -10,6 +10,12 @@ import {
   EXECUTE_BATCH_SPILL_BUDGET,
   EXECUTE_BATCH_TOOL_NAME
 } from "@openagentsinc/agent/tools/executeBatch.ts"
+import {
+  byteBoundary,
+  graphemeTailStart
+} from "@openagentsinc/agent/tools/workspaceTools.ts"
+
+export { byteBoundary, graphemeTailStart }
 
 export const MAX_TOOL_CONCURRENCY = 10
 
@@ -18,6 +24,9 @@ export const DEFAULT_BASH_INLINE_OUTPUT_CHARS = 6_000
 export const DEFAULT_ROUND_AGGREGATE_OUTPUT_CHARS = 24_000
 export const DEFAULT_SPILL_PREVIEW_HEAD_CHARS = 1_200
 export const DEFAULT_SPILL_PREVIEW_TAIL_CHARS = 800
+export const SPILL_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000 // 7 days
+const SPILL_SWEEP_THROTTLE_MS = 60 * 60 * 1_000 // 1 hour
+const SPILL_DIR_PREFIX = "psionic-code-spill-"
 const MIN_SPILLABLE_CHARS = 512
 
 export interface ToolCallBatch<TCall> {
@@ -167,24 +176,26 @@ export function resolveInlineBudgetChars(toolName: string, override?: number): n
 }
 
 /**
- * Produce a compact line-snapped head/tail preview for an oversized tool output.
+ * Produce a compact line-snapped, grapheme-safe head/tail preview for an oversized tool output.
  */
 export function buildLineSnappedHeadTailPreview(
   text: string,
   headChars: number = DEFAULT_SPILL_PREVIEW_HEAD_CHARS,
   tailChars: number = DEFAULT_SPILL_PREVIEW_TAIL_CHARS
 ): string {
-  if (text.length <= headChars + tailChars + 64) {
+  const totalBytes = Buffer.byteLength(text, "utf8")
+  if (text.length <= headChars + tailChars + 64 && totalBytes <= headChars + tailChars + 64) {
     return text
   }
 
-  let headEnd = Math.min(headChars, text.length)
+  let headEnd = Math.min(byteBoundary(text, headChars), Math.min(headChars, text.length))
+  headEnd = byteBoundary(text.slice(0, Math.min(text.length, headEnd + 16)), Buffer.byteLength(text.slice(0, headEnd), "utf8"))
   const lastNewlineInHead = text.lastIndexOf("\n", headEnd)
-  if (lastNewlineInHead >= Math.floor(headChars * 0.5)) {
+  if (lastNewlineInHead >= Math.floor(headEnd * 0.5) && lastNewlineInHead > 0) {
     headEnd = lastNewlineInHead
   }
 
-  let tailStart = Math.max(headEnd, text.length - tailChars)
+  let tailStart = graphemeTailStart(text, Math.max(headEnd, text.length - tailChars))
   const firstNewlineInTail = text.indexOf("\n", tailStart)
   if (
     firstNewlineInTail >= 0 &&
@@ -192,6 +203,10 @@ export function buildLineSnappedHeadTailPreview(
     text.length - firstNewlineInTail >= Math.floor(tailChars * 0.5)
   ) {
     tailStart = firstNewlineInTail + 1
+  }
+
+  if (tailStart <= headEnd) {
+    return text.slice(0, byteBoundary(text, headChars + tailChars))
   }
 
   const head = text.slice(0, headEnd).trimEnd()
@@ -205,6 +220,132 @@ export function buildLineSnappedHeadTailPreview(
       : `... [${omittedChars} chars omitted; full output persisted on disk] ...`
 
   return `${head}\n${omittedNote}\n${tail}`
+}
+
+export interface SweepStaleSpillOptions {
+  readonly baseTmpDir?: string | undefined
+  readonly spillDir?: string | undefined
+  readonly retentionMs?: number | undefined
+  readonly nowMs?: number | undefined
+}
+
+export interface SweepStaleSpillResult {
+  readonly deletedFiles: number
+  readonly deletedDirs: number
+}
+
+const lastSweepByBaseDir = new Map<string, number>()
+const activeSweepsByBaseDir = new Set<string>()
+
+async function sweepSingleSpillDir(
+  dirPath: string,
+  cutoffMs: number
+): Promise<{ readonly deletedFiles: number; readonly removedDir: boolean }> {
+  let entries: Array<fs.Dirent>
+  try {
+    entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
+  } catch {
+    return { deletedFiles: 0, removedDir: false }
+  }
+
+  let deletedFiles = 0
+  let remainingEntries = 0
+  for (const entry of entries) {
+    const entryPath = path.join(dirPath, entry.name)
+    try {
+      const st = await fs.promises.lstat(entryPath)
+      if (!st.isFile() || st.isSymbolicLink() || !entry.name.endsWith(".txt")) {
+        remainingEntries += 1
+        continue
+      }
+      if (st.mtimeMs < cutoffMs) {
+        await fs.promises.unlink(entryPath)
+        deletedFiles += 1
+      } else {
+        remainingEntries += 1
+      }
+    } catch {
+      // Concurrent deletion or permission error — ignore
+    }
+  }
+
+  let removedDir = false
+  if (remainingEntries === 0 && path.basename(dirPath).startsWith(SPILL_DIR_PREFIX)) {
+    try {
+      const dirStat = await fs.promises.lstat(dirPath)
+      if (dirStat.isDirectory() && !dirStat.isSymbolicLink() && (deletedFiles > 0 || dirStat.mtimeMs < cutoffMs)) {
+        await fs.promises.rmdir(dirPath)
+        removedDir = true
+      }
+    } catch {
+      // Directory became non-empty concurrently — leave intact
+    }
+  }
+
+  return { deletedFiles, removedDir }
+}
+
+/**
+ * Asynchronous 7-day retention sweeper removing stale `.txt` spill files (and empty
+ * `psionic-code-spill-*` session spill directories) older than `retentionMs` (default 7 days).
+ */
+export async function sweepStaleSpillFiles(
+  options: SweepStaleSpillOptions = {}
+): Promise<SweepStaleSpillResult> {
+  const retentionMs =
+    options.retentionMs !== undefined && Number.isFinite(options.retentionMs)
+      ? Math.max(0, options.retentionMs)
+      : SPILL_RETENTION_MS
+  const nowMs = options.nowMs ?? Date.now()
+  const cutoffMs = nowMs - retentionMs
+
+  if (options.spillDir) {
+    const single = await sweepSingleSpillDir(options.spillDir, cutoffMs)
+    return {
+      deletedFiles: single.deletedFiles,
+      deletedDirs: single.removedDir ? 1 : 0
+    }
+  }
+
+  const baseDir = options.baseTmpDir ?? os.tmpdir()
+  let entries: Array<fs.Dirent>
+  try {
+    entries = await fs.promises.readdir(baseDir, { withFileTypes: true })
+  } catch {
+    return { deletedFiles: 0, deletedDirs: 0 }
+  }
+
+  let deletedFiles = 0
+  let deletedDirs = 0
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !entry.name.startsWith(SPILL_DIR_PREFIX)) {
+      continue
+    }
+    const res = await sweepSingleSpillDir(path.join(baseDir, entry.name), cutoffMs)
+    deletedFiles += res.deletedFiles
+    if (res.removedDir) deletedDirs += 1
+  }
+
+  return { deletedFiles, deletedDirs }
+}
+
+function scheduleBackgroundSpillSweep(baseTmpDir: string): void {
+  const now = Date.now()
+  const prev = lastSweepByBaseDir.get(baseTmpDir)
+  if ((prev !== undefined && now - prev < SPILL_SWEEP_THROTTLE_MS) || activeSweepsByBaseDir.has(baseTmpDir)) {
+    return
+  }
+  lastSweepByBaseDir.set(baseTmpDir, now)
+  activeSweepsByBaseDir.add(baseTmpDir)
+  queueMicrotask(() => {
+    void sweepStaleSpillFiles({ baseTmpDir })
+      .catch(() => {
+        // Never surface background GC errors to active turns
+      })
+      .finally(() => {
+        activeSweepsByBaseDir.delete(baseTmpDir)
+      })
+  })
 }
 
 function writeSpillFileAtomically(
@@ -299,14 +440,17 @@ export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolO
   }
 
   const baseBudget = resolveInlineBudgetChars(input.toolName, input.inlineBudgetChars)
-  const exceedsPerToolBudget = input.content.length > baseBudget
+  const contentBytes = Buffer.byteLength(input.content, "utf8")
+  const exceedsPerToolBudget = input.content.length > baseBudget || contentBytes > baseBudget
   const exceedsBatchLineBudget =
     input.toolName === EXECUTE_BATCH_TOOL_NAME &&
     input.content.split("\n").length > EXECUTE_BATCH_SPILL_BUDGET.thresholdLines
+  const roundBudgetFloor =
+    input.roundRemainingChars !== undefined ? Math.max(0, Math.floor(input.roundRemainingChars)) : undefined
   const exceedsRoundBudget =
-    input.roundRemainingChars !== undefined &&
-    input.content.length > Math.max(0, Math.floor(input.roundRemainingChars)) &&
-    input.content.length > MIN_SPILLABLE_CHARS
+    roundBudgetFloor !== undefined &&
+    (input.content.length > roundBudgetFloor || contentBytes > roundBudgetFloor) &&
+    (input.content.length > MIN_SPILLABLE_CHARS || contentBytes > MIN_SPILLABLE_CHARS)
 
   if (!exceedsPerToolBudget && !exceedsBatchLineBudget && !exceedsRoundBudget) {
     return {
@@ -315,8 +459,10 @@ export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolO
     }
   }
 
-  const spillDir = input.spillDir ?? resolveSpillDirectory(input.sessionId, input.baseTmpDir)
+  const effectiveBaseTmpDir = input.baseTmpDir ?? os.tmpdir()
+  const spillDir = input.spillDir ?? resolveSpillDirectory(input.sessionId, effectiveBaseTmpDir)
   const written = writeSpillFileAtomically(spillDir, input.toolCallId, input.toolName, input.content)
+  scheduleBackgroundSpillSweep(effectiveBaseTmpDir)
   const preview = buildLineSnappedHeadTailPreview(
     input.content,
     input.previewHeadChars ?? DEFAULT_SPILL_PREVIEW_HEAD_CHARS,

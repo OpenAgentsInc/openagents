@@ -1432,6 +1432,30 @@ export {
 } from "./tools/githubTools.ts"
 
 export {
+  makeKeyedMutex,
+  makeUnsafeKeyedMutex,
+  type KeyedMutex
+} from "./tools/keyedMutex.ts"
+
+export {
+  DEFAULT_TOOL_NAME_ALIASES,
+  DEFAULT_TOOL_REPAIR_MAX_DEPTH,
+  formatToolRepairNote,
+  isRepairableWorkspaceTool,
+  repairRawToolArgs,
+  repairToolInput,
+  repairToolInputEffect,
+  resolveToolNameAlias,
+  withToolInputRepair,
+  type JsonSchemaLike,
+  type RawToolArgsRepairResult,
+  type RepairableWorkspaceToolShape,
+  type RepairToolInputOptions,
+  type ToolInputRepairResult,
+  type ToolNameAliasResolution
+} from "./tools/toolInputRepair.ts"
+
+export {
   computeFileContentHash,
   DEFAULT_FILE_STATE_MAX_BYTES,
   DEFAULT_FILE_STATE_MAX_ENTRIES,
@@ -1446,6 +1470,9 @@ export {
 } from "./tools/fileStateCache.ts"
 
 export {
+  alignLines,
+  around,
+  byteBoundary,
   captureLoginShellEnvSnapshot,
   clearLoginShellEnvSnapshotCache,
   confineToAllowedRoots,
@@ -1454,13 +1481,23 @@ export {
   DEFAULT_BASH_TIMEOUT_MS,
   DEFAULT_GREP_HEAD_LIMIT,
   detectImageMediaType,
+  fileMutationMutex,
   getCachedLoginShellEnvSnapshot,
   getSessionBashCwd,
   globToRegExp,
+  graphemeTailStart,
+  hasUtf8Bom,
   isReadOnlyShellCommand,
+  isUtf8,
+  joinUtf8Bom,
+  matchEditView,
   MAX_BASH_TIMEOUT_MS,
+  MAX_GREP_LINE_CHARS,
   MAX_READ_IMAGE_BYTES,
   MAX_READ_IMAGE_DIMENSION,
+  missHint,
+  normalizeForMatch,
+  previewRipgrepLineText,
   readImageDimensionsFromBuffer,
   readPwdFileNoFollow,
   resetSessionBashCwd,
@@ -1468,12 +1505,15 @@ export {
   resolveToolPath,
   resolveWorkspacePath,
   setSessionBashCwd,
+  splitUtf8Bom,
   toWireToolDefinitions,
   validateToolParameters,
+  withRegionEndings,
   type AllowedRootsOption,
   type BackgroundBashLaunchResult,
   type BackgroundBashRequest,
   type CreateWorkspaceToolsOptions,
+  type EditRegionMatch,
   type ForegroundBashHandle,
   type ForegroundBashPromotionTarget,
   type HostShellSandboxAuditReceipt,

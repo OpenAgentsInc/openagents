@@ -2,7 +2,10 @@
  * Layer 3 — Local Cron Scheduler Tools (`cron_create`, `cron_list`, `cron_delete`)
  * and Zero-Process Interruptible `sleep` Tool (#14769).
  */
+import * as Deferred from "effect/Deferred"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { CronScheduler, ScheduledTaskScope } from "../runtime/scheduler.ts"
@@ -41,6 +44,28 @@ export class SleepWakeupBus {
 
   getListenerCount(): number {
     return this.listeners.size
+  }
+
+  /**
+   * Event-driven Effect `Deferred` waiter resolving on the next wakeup event with
+   * automatic listener cleanup on completion or fiber interruption.
+   */
+  awaitNext(): Effect.Effect<SleepWakeupEvent> {
+    const bus = this
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const next = yield* Deferred.make<SleepWakeupEvent>()
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            bus.subscribe((event: SleepWakeupEvent) => {
+              Deferred.doneUnsafe(next, Exit.succeed(event))
+            })
+          ),
+          (unsub) => Effect.sync(unsub)
+        )
+        return yield* Deferred.await(next)
+      })
+    )
   }
 
   emit(event: SleepWakeupEvent): void {
@@ -460,112 +485,125 @@ export function createSleepTool(options: CreateSleepToolOptions = {}): Workspace
       const wakeupBus = options.wakeupBus
       const taskRuntime = options.taskRuntime
 
-      return Effect.callback<WorkspaceToolOutput>((resume) => {
-        const startedAt = Date.now()
-        let settled = false
-        let timer: ReturnType<typeof setTimeout> | undefined
-        let unsubBus: (() => void) | undefined
-        let unsubTasks: (() => void) | undefined
+      type SleepResolution = {
+        readonly wokenBy: SleepWakeupSource
+        readonly detail?: string | undefined
+        readonly taskId?: string | undefined
+      }
 
-        const cleanup = (): void => {
-          if (timer !== undefined) {
-            clearTimeout(timer)
-            timer = undefined
-          }
-          if (unsubBus) {
-            unsubBus()
-            unsubBus = undefined
-          }
-          if (unsubTasks) {
-            unsubTasks()
-            unsubTasks = undefined
-          }
-          if (signal) {
-            signal.removeEventListener("abort", onAbort)
-          }
-        }
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const startedAt = Date.now()
 
-        const finish = (
-          wokenBy: SleepWakeupSource,
-          detail?: string,
-          taskId?: string
-        ): void => {
-          if (settled) return
-          settled = true
-          cleanup()
-          const elapsedMs = Date.now() - startedAt
-          const interrupted = wokenBy !== "timeout"
-          const preview = interrupted
-            ? `woken by ${wokenBy} after ${elapsedMs}ms`
-            : `slept ${seconds}s`
-          resume(
-            Effect.succeed({
+          const buildOutput = (res: SleepResolution): WorkspaceToolOutput => {
+            const elapsedMs = Date.now() - startedAt
+            const interrupted = res.wokenBy !== "timeout"
+            const preview = interrupted
+              ? `woken by ${res.wokenBy} after ${elapsedMs}ms`
+              : `slept ${seconds}s`
+            return {
               ok: true,
               preview,
               content: JSON.stringify({
                 ok: true,
-                wokenBy,
+                wokenBy: res.wokenBy,
                 interrupted,
                 requestedSeconds: seconds,
                 elapsedMs,
                 ...(reason ? { reason } : {}),
-                ...(detail ? { detail } : {}),
-                ...(taskId ? { taskId } : {})
+                ...(res.detail ? { detail: res.detail } : {}),
+                ...(res.taskId ? { taskId: res.taskId } : {})
               })
-            })
-          )
-        }
+            }
+          }
 
-        const onAbort = (): void => {
-          finish("abort", "AbortSignal triggered")
-        }
+          if (signal?.aborted) {
+            return buildOutput({ wokenBy: "abort", detail: "AbortSignal already aborted" })
+          }
 
-        if (signal?.aborted) {
-          finish("abort", "AbortSignal already aborted")
-          return
-        }
+          const wakeup = yield* Deferred.make<SleepResolution>()
+          const runningAtStart = taskRuntime
+            ? new Set(
+                taskRuntime
+                  .listTasks()
+                  .filter((t) => t.status === "running")
+                  .map((t) => t.id)
+              )
+            : undefined
 
-        if (signal) {
-          signal.addEventListener("abort", onAbort, { once: true })
-        }
-
-        if (wakeupBus) {
-          unsubBus = wakeupBus.subscribe((event) => {
-            finish(event.source, event.detail, event.taskId)
-          })
-        }
-
-        if (taskRuntime) {
-          const alreadyTerminal = new Set(
-            taskRuntime
-              .listTasks()
-              .filter((t) => t.status !== "running")
-              .map((t) => t.id)
-          )
-          unsubTasks = taskRuntime.subscribe(() => {
+          const checkCompletedWatchedTask = (): SleepResolution | undefined => {
+            if (!taskRuntime || !runningAtStart || runningAtStart.size === 0) return undefined
             for (const t of taskRuntime.listTasks()) {
-              if (t.status !== "running" && !t.notified && !alreadyTerminal.has(t.id)) {
-                finish(
-                  "task_notification",
-                  `<task-notification task-id="${t.id}" status="${t.status}">${t.label}</task-notification>`,
-                  t.id
-                )
-                return
+              if (runningAtStart.has(t.id) && t.status !== "running" && !t.notified) {
+                return {
+                  wokenBy: "task_notification",
+                  detail: `<task-notification task-id="${t.id}" status="${t.status}">${t.label}</task-notification>`,
+                  taskId: t.id
+                }
               }
             }
-          })
-        }
+            return undefined
+          }
 
-        timer = setTimeout(() => {
-          finish("timeout")
-        }, durationMs)
-        timer.unref?.()
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              const onAbort = (): void => {
+                Deferred.doneUnsafe(
+                  wakeup,
+                  Exit.succeed({ wokenBy: "abort", detail: "AbortSignal triggered" })
+                )
+              }
+              if (signal) {
+                signal.addEventListener("abort", onAbort, { once: true })
+              }
+              const unsubBus = wakeupBus
+                ? wakeupBus.subscribe((event) => {
+                    Deferred.doneUnsafe(
+                      wakeup,
+                      Exit.succeed({
+                        wokenBy: event.source,
+                        detail: event.detail,
+                        taskId: event.taskId
+                      })
+                    )
+                  })
+                : undefined
+              const unsubTasks = taskRuntime
+                ? taskRuntime.subscribe(() => {
+                    const hit = checkCompletedWatchedTask()
+                    if (hit) {
+                      Deferred.doneUnsafe(wakeup, Exit.succeed(hit))
+                    }
+                  })
+                : undefined
 
-        return Effect.sync(() => {
-          settled = true
-          cleanup()
+              return () => {
+                unsubBus?.()
+                unsubTasks?.()
+                if (signal) {
+                  signal.removeEventListener("abort", onAbort)
+                }
+              }
+            }),
+            (cleanup) => Effect.sync(cleanup)
+          )
+
+          if (signal?.aborted) {
+            return buildOutput({ wokenBy: "abort", detail: "AbortSignal triggered" })
+          }
+          const immediateHit = checkCompletedWatchedTask()
+          if (immediateHit) {
+            return buildOutput(immediateHit)
+          }
+
+          const raced = yield* Deferred.await(wakeup).pipe(
+            Effect.timeoutOption(Duration.millis(durationMs))
+          )
+          return Option.isSome(raced)
+            ? buildOutput(raced.value)
+            : buildOutput({ wokenBy: "timeout" })
         })
-      })
+      )
     }
   }
 }

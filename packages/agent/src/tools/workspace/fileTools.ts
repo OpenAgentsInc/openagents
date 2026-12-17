@@ -6,7 +6,8 @@ import path from "node:path"
 import { promisify } from "node:util"
 import * as Schema from "effect/Schema"
 import { checkEditIntegrity } from "../../harness/editGrounding.ts"
-import { computeFileContentHash } from "../fileStateCache.ts"
+import { computeFileContentHash, normalizeFileStatePath } from "../fileStateCache.ts"
+import { makeUnsafeKeyedMutex, type KeyedMutex } from "../keyedMutex.ts"
 import { resolveHostShellSandboxStatus } from "./osSandbox.ts"
 import {
   formatToolDisplayPath,
@@ -356,6 +357,7 @@ async function ensureImageWithinMultimodalBudget(
 
 const ReadInput = Schema.Struct({
   filePath: Schema.optionalKey(Schema.String),
+  file_path: Schema.optionalKey(Schema.String),
   path: Schema.optionalKey(Schema.String),
   offset: Schema.optionalKey(Schema.Number),
   limit: Schema.optionalKey(Schema.Number)
@@ -370,17 +372,464 @@ const EnvInfoInput = Schema.Struct({})
 
 const WriteInput = Schema.Struct({
   filePath: Schema.optionalKey(Schema.String),
+  file_path: Schema.optionalKey(Schema.String),
   path: Schema.optionalKey(Schema.String),
   content: Schema.String
 })
 
 const EditInput = Schema.Struct({
   filePath: Schema.optionalKey(Schema.String),
+  file_path: Schema.optionalKey(Schema.String),
   path: Schema.optionalKey(Schema.String),
-  oldString: Schema.NonEmptyString,
-  newString: Schema.String,
-  replaceAll: Schema.optionalKey(Schema.Boolean)
+  oldString: Schema.optionalKey(Schema.String),
+  old_string: Schema.optionalKey(Schema.String),
+  newString: Schema.optionalKey(Schema.String),
+  new_string: Schema.optionalKey(Schema.String),
+  replaceAll: Schema.optionalKey(Schema.Boolean),
+  replace_all: Schema.optionalKey(Schema.Boolean)
 })
+
+// --- UTF-8 Guard, BOM Preservation, 3-Tier LF-View Matching, LCS CRLF & `missHint` ---
+// Adapted from `anomalyco/opencode` (`packages/core/src/tool/plugin/edit.ts` & `file-mutation.ts`
+// @ `611984b651`, MIT License, Copyright (c) Anomaly).
+
+const CRLF = "\r\n"
+const UTF8_BOM_CHAR = "\uFEFF"
+const HINT_MAX_LINES = 12
+const HINT_MAX_LINE_LENGTH = 200
+
+const fatalUtf8Validator = new TextDecoder("utf-8", { fatal: true })
+const utf8BodyDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+/**
+ * Shared host-local per-canonical-filepath mutex serializing concurrent `write`/`edit` mutations.
+ */
+export const fileMutationMutex: KeyedMutex<string> = makeUnsafeKeyedMutex<string>()
+
+export interface EditRegionMatch {
+  readonly start: number
+  readonly end: number
+}
+
+/**
+ * Validate that `bytes` is strictly valid UTF-8 using `TextDecoder("utf-8", { fatal: true })`
+ * so non-UTF-8 / binary files are rejected cleanly instead of corrupting bytes into `U+FFFD`.
+ */
+export function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    fatalUtf8Validator.decode(bytes)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function hasUtf8Bom(bytes: Uint8Array): boolean {
+  return bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+}
+
+export function splitUtf8Bom(text: string): { readonly bom: boolean; readonly text: string } {
+  const stripped = text.replace(/^\uFEFF+/, "")
+  return { bom: stripped.length !== text.length, text: stripped }
+}
+
+export function joinUtf8Bom(text: string, bom: boolean): string {
+  const stripped = splitUtf8Bom(text).text
+  return bom ? UTF8_BOM_CHAR + stripped : stripped
+}
+
+/**
+ * 1-to-1 code-unit length-preserving normalization for typographic curly quotes,
+ * en/em/figure dashes, minus signs, and non-breaking/thin/ideographic spaces.
+ */
+export function normalizeForMatch(value: string): string {
+  return value
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-")
+    .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, " ")
+}
+
+function findOccurrences(content: string, search: string): Array<EditRegionMatch> {
+  if (search.length === 0) return []
+  const result: Array<EditRegionMatch> = []
+  let offset = 0
+  while ((offset = content.indexOf(search, offset)) !== -1) {
+    result.push({ start: offset, end: offset + search.length })
+    offset += search.length
+  }
+  return result
+}
+
+function findLineOccurrences(content: string, search: string): Array<EditRegionMatch> {
+  if (search.length === 0) return []
+  const trailingNewline = search.endsWith("\n")
+  const expected = search.split("\n")
+  if (trailingNewline) expected.pop()
+  if (expected.length === 0) return []
+
+  const lines = [...content.matchAll(/[^\n]*(?:\n|$)/g)]
+    .filter((match) => match[0] !== "")
+    .map((match) => {
+      const start = match.index ?? 0
+      const newline = match[0].endsWith("\n")
+      const text = newline ? match[0].slice(0, -1) : match[0]
+      return {
+        start,
+        end: start + match[0].length,
+        text,
+        contentEnd: start + text.length - (text.endsWith("\r") ? 1 : 0),
+        newline
+      }
+    })
+
+  const candidates = lines.flatMap((line, index) => {
+    const actual = lines.slice(index, index + expected.length)
+    if (actual.length !== expected.length) return []
+    const matchesAll = actual.every(
+      (item, lineIndex) =>
+        normalizeForMatch(item.text.trimEnd()) ===
+        normalizeForMatch((expected[lineIndex] ?? "").trimEnd())
+    )
+    if (!matchesAll) return []
+    const last = actual[actual.length - 1]
+    if (!last || (trailingNewline && !last.newline)) return []
+    return [{ start: line.start, end: trailingNewline ? last.end : last.contentEnd }]
+  })
+
+  return candidates.reduce<Array<EditRegionMatch>>((result, candidate) => {
+    if (result.some((match) => match.end > candidate.start && match.start < candidate.end)) {
+      return result
+    }
+    result.push(candidate)
+    return result
+  }, [])
+}
+
+function hasBareLf(text: string): boolean {
+  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+    if (index === 0 || text.charCodeAt(index - 1) !== 13) return true
+  }
+  return false
+}
+
+function dominantLineEnding(text: string, fallback: string): string {
+  if (!text.includes(CRLF)) return text.includes("\n") ? "\n" : fallback
+  const crlfCount = text.split(CRLF).length - 1
+  const lfCount = text.split("\n").length - 1 - crlfCount
+  if (crlfCount === lfCount) return fallback
+  return crlfCount > lfCount ? CRLF : "\n"
+}
+
+/**
+ * LCS alignment mapping each line index of `after` to the `before` line index whose
+ * line ending it should inherit (kept lines keep their exact ending; in-place changed
+ * lines inherit the replaced line's ending; inserted extra lines fall back).
+ */
+export function alignLines(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>
+): ReadonlyArray<number | undefined> {
+  const width = after.length + 1
+  const table = new Uint32Array((before.length + 1) * width)
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    for (let j = after.length - 1; j >= 0; j -= 1) {
+      const diag = table[(i + 1) * width + j + 1] ?? 0
+      const down = table[(i + 1) * width + j] ?? 0
+      const right = table[i * width + j + 1] ?? 0
+      table[i * width + j] = before[i] === after[j] ? diag + 1 : Math.max(down, right)
+    }
+  }
+  const result: Array<number | undefined> = []
+  const gap = { before: [] as Array<number>, after: [] as Array<number> }
+  const flush = (): void => {
+    gap.after.forEach((j, k) => {
+      result[j] = gap.before[k]
+    })
+    gap.before = []
+    gap.after = []
+  }
+  let i = 0
+  let j = 0
+  while (i < before.length && j < after.length) {
+    if (before[i] === after[j]) {
+      flush()
+      result[j] = i
+      j += 1
+      i += 1
+      continue
+    }
+    if ((table[(i + 1) * width + j] ?? 0) >= (table[i * width + j + 1] ?? 0)) {
+      gap.before.push(i)
+      i += 1
+    } else {
+      gap.after.push(j)
+      j += 1
+    }
+  }
+  while (i < before.length) {
+    gap.before.push(i)
+    i += 1
+  }
+  while (j < after.length) {
+    gap.after.push(j)
+    j += 1
+  }
+  flush()
+  return result
+}
+
+/**
+ * Join `replacement` lines (normalized to `\n`) using per-line endings preserved from
+ * `region` via LCS alignment, falling back to `fallback` for newly inserted lines.
+ */
+export function withRegionEndings(region: string, replacement: string, fallback: string): string {
+  if (!replacement.includes("\n")) return replacement
+  if (!region.includes("\n")) {
+    return fallback === "\n" ? replacement : replacement.replaceAll("\n", fallback)
+  }
+  if (fallback === "\n" && !region.includes(CRLF)) return replacement
+  if (fallback === CRLF && !hasBareLf(region)) return replacement.replaceAll("\n", CRLF)
+  const before = region.split(/\r?\n/)
+  const endings = [...region.matchAll(/\r?\n/g)].map((match) => match[0])
+  const after = replacement.split("\n")
+  const key = (line: string): string => normalizeForMatch(line.trimEnd())
+  const source = alignLines(before.map(key), after.map(key))
+  return after
+    .map((line, index) => {
+      if (index === after.length - 1) return line
+      const srcIdx = source[index]
+      const preserved = srcIdx !== undefined ? endings[srcIdx] : undefined
+      return line + (preserved ?? fallback)
+    })
+    .join("")
+}
+
+function countBefore(positions: ReadonlyArray<number>, offset: number): number {
+  let low = 0
+  let high = positions.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if ((positions[middle] ?? 0) < offset) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
+/**
+ * 3-tier LF-view matcher mapping matched spans back to exact byte/code-unit offsets in `source`
+ * and preserving CRLF / mixed line endings inside replaced regions.
+ */
+export function matchEditView(
+  source: string,
+  oldString: string,
+  newString: string
+): {
+  readonly matches: ReadonlyArray<EditRegionMatch>
+  readonly replace: (match: EditRegionMatch) => string
+} {
+  const hasCr = source.includes("\r")
+  const view = hasCr ? source.replaceAll(CRLF, "\n") : source
+  const search = oldString.replaceAll(CRLF, "\n")
+  const replacement = newString.replaceAll(CRLF, "\n")
+
+  const exact = findOccurrences(view, search)
+  const unicode =
+    exact.length > 0 ? [] : findOccurrences(normalizeForMatch(view), normalizeForMatch(search))
+  const trailing =
+    exact.length > 0 || unicode.length > 0 ? [] : findLineOccurrences(view, search)
+  const found = exact.length > 0 ? exact : unicode.length > 0 ? unicode : trailing
+
+  if (!hasCr) {
+    return {
+      matches: found,
+      replace: () => replacement
+    }
+  }
+
+  const removed = [...source.matchAll(/\r\n/g)].map((match, index) => (match.index ?? 0) - index)
+  const fileEnding = dominantLineEnding(source, "\n")
+  return {
+    matches: found.map((match) => ({
+      start: match.start + countBefore(removed, match.start),
+      end: match.end + countBefore(removed, match.end)
+    })),
+    replace: (match: EditRegionMatch) => {
+      const region = source.slice(match.start, match.end)
+      return withRegionEndings(region, replacement, dominantLineEnding(region, fileEnding))
+    }
+  }
+}
+
+function countNewlinesBefore(text: string, offset: number): number {
+  let count = 0
+  for (let idx = text.indexOf("\n"); idx !== -1 && idx < offset; idx = text.indexOf("\n", idx + 1)) {
+    count += 1
+  }
+  return count
+}
+
+function formatNumberedHintLines(
+  lines: ReadonlyArray<string>,
+  from: number,
+  to: number
+): string {
+  const safeFrom = Math.max(0, from)
+  const safeTo = Math.min(lines.length, Math.min(to, safeFrom + HINT_MAX_LINES))
+  return [
+    "Closest matching lines in file:",
+    ...lines.slice(safeFrom, safeTo).map((line, index) => {
+      const clipped =
+        line.length > HINT_MAX_LINE_LENGTH ? `${line.slice(0, HINT_MAX_LINE_LENGTH)}…` : line
+      return `${String(safeFrom + index + 1).padStart(4, " ")} | ${clipped}`
+    })
+  ].join("\n")
+}
+
+/**
+ * Compute a concise diagnostic hint when `oldString` fails to match:
+ * - Reports `"new_string is already present at line N"` when `newString` is already applied.
+ * - Otherwise runs line-voting similarity (plus identifier-token fallback for single-line typos)
+ *   to return up to 12 numbered closest-matching lines so the model succeeds on the next step
+ *   without an extra `read` round-trip.
+ */
+export function missHint(
+  source: string,
+  oldString: string,
+  newString: string
+): string | undefined {
+  const view = source.replaceAll(CRLF, "\n")
+  const replacement = newString.replaceAll(CRLF, "\n")
+  const normView = normalizeForMatch(view)
+  const normReplacement = normalizeForMatch(replacement)
+  const trimmedReplacement = replacement.trim()
+
+  const key = (line: string): string => normalizeForMatch(line).replace(/\s+/g, " ").trim()
+  const isDistinct = (line: string): boolean => /[\p{L}\p{N}]/u.test(line)
+  const lines = view.split("\n")
+  const search = oldString.replaceAll(CRLF, "\n").split("\n")
+
+  const positions = new Map<string, Array<number>>()
+  lines.forEach((line, index) => {
+    const value = key(line)
+    if (!isDistinct(value)) return
+    const found = positions.get(value)
+    if (found) found.push(index)
+    else positions.set(value, [index])
+  })
+
+  const votes = new Map<number, number>()
+  const wanted = search.filter((line, offset) => {
+    const value = key(line)
+    if (!isDistinct(value)) return false
+    for (const index of positions.get(value) ?? []) {
+      votes.set(index - offset, (votes.get(index - offset) ?? 0) + 1)
+    }
+    return true
+  }).length
+
+  let bestStart = 0
+  let bestCount = 0
+  for (const [candidateStart, voteCount] of votes) {
+    if (voteCount > bestCount) {
+      bestStart = candidateStart
+      bestCount = voteCount
+    }
+  }
+
+  const hasStrongLineVote = wanted > 0 && bestCount > 0 && bestCount * 2 >= wanted
+
+  // Detect already-applied `new_string` and report its exact 1-based line number.
+  if (trimmedReplacement.length > 0 && isDistinct(trimmedReplacement)) {
+    const foundIdx = normView.indexOf(normReplacement)
+    if (
+      foundIdx !== -1 &&
+      (trimmedReplacement.length >= 16 || (!hasStrongLineVote && trimmedReplacement.length >= 4))
+    ) {
+      const foundLine = countNewlinesBefore(view, foundIdx) + 1
+      return `Hint: new_string is already present at line ${foundLine} (this edit may already be applied).`
+    }
+  }
+
+  if (hasStrongLineVote) {
+    const matched = search.flatMap((line, offset) => {
+      const value = key(line)
+      const index = bestStart + offset
+      return value !== "" && index >= 0 && index < lines.length && key(lines[index] ?? "") === value
+        ? [index]
+        : []
+    })
+    if (matched.length > 0) {
+      const firstMatched = matched[0] ?? 0
+      const lastMatched = matched[matched.length - 1] ?? firstMatched
+      const spanStart = Math.max(0, Math.min(firstMatched, bestStart))
+      const desiredSpan = Math.min(
+        HINT_MAX_LINES,
+        Math.max(lastMatched - spanStart + 1, Math.min(search.length, HINT_MAX_LINES))
+      )
+      return formatNumberedHintLines(lines, spanStart, spanStart + desiredSpan)
+    }
+  }
+
+  // Secondary token-overlap line-voting fallback for 1-2 line typos on normal-sized files
+  if (lines.length <= 5_000) {
+    const extractTokens = (text: string): Array<string> =>
+      (normalizeForMatch(text).toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu) ?? [])
+    const searchTokens = [...new Set(extractTokens(oldString))]
+    if (searchTokens.length >= 2) {
+      const searchTokenSet = new Set(searchTokens)
+      const windowLen = Math.max(1, Math.min(search.length, HINT_MAX_LINES))
+      let topWindowStart = -1
+      let topOverlap = 0
+
+      const lineTokenSets = lines.map((line) => {
+        const matched = new Set<string>()
+        for (const tok of extractTokens(line)) {
+          if (searchTokenSet.has(tok)) matched.add(tok)
+        }
+        return matched
+      })
+
+      for (let i = 0; i < lines.length; i += 1) {
+        const endIdx = Math.min(lines.length, i + windowLen)
+        const union = new Set<string>()
+        for (let k = i; k < endIdx; k += 1) {
+          const setK = lineTokenSets[k]
+          if (setK) {
+            for (const tok of setK) union.add(tok)
+          }
+        }
+        if (union.size > topOverlap) {
+          topOverlap = union.size
+          topWindowStart = i
+        }
+      }
+
+      if (topWindowStart >= 0 && topOverlap * 2 >= searchTokens.length) {
+        const from = Math.max(0, topWindowStart - 1)
+        const to = Math.min(lines.length, from + Math.min(windowLen + 2, HINT_MAX_LINES))
+        return formatNumberedHintLines(lines, from, to)
+      }
+    }
+  }
+
+  return undefined
+}
+
+function writeBufferAtomicallySync(targetPath: string, payload: Buffer): void {
+  const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`
+  try {
+    fs.writeFileSync(tmpPath, payload)
+    fs.renameSync(tmpPath, targetPath)
+  } catch (error) {
+    try {
+      fs.rmSync(tmpPath, { force: true })
+    } catch {
+      // Best-effort cleanup
+    }
+    throw error
+  }
+}
 
 export const readTool: WorkspaceTool = makeWorkspaceTool({
   name: "read",
@@ -406,11 +855,11 @@ export const readTool: WorkspaceTool = makeWorkspaceTool({
   concurrencySafe: true,
   destructive: false,
   validate: (i) =>
-    i.filePath?.trim() || i.path?.trim()
+    i.filePath?.trim() || i.file_path?.trim() || i.path?.trim()
       ? { ok: true }
       : { ok: false, error: "Invalid arguments for read: Missing required parameter 'filePath'." },
   summarize: (i) => {
-    const target = i.filePath?.trim() || i.path?.trim() || ""
+    const target = i.filePath?.trim() || i.file_path?.trim() || i.path?.trim() || ""
     if (i.offset !== undefined) {
       const end = i.limit !== undefined ? i.offset + i.limit - 1 : undefined
       return `${target}:${i.offset}${end !== undefined ? `-${end}` : ""}`
@@ -418,7 +867,7 @@ export const readTool: WorkspaceTool = makeWorkspaceTool({
     return target
   },
   run: async (input, ctx) => {
-    const rawPath = input.filePath?.trim() || input.path?.trim()
+    const rawPath = input.filePath?.trim() || input.file_path?.trim() || input.path?.trim()
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
@@ -704,12 +1153,12 @@ export const writeTool: WorkspaceTool = makeWorkspaceTool({
   concurrencySafe: false,
   destructive: true,
   validate: (i) =>
-    i.filePath?.trim() || i.path?.trim()
+    i.filePath?.trim() || i.file_path?.trim() || i.path?.trim()
       ? { ok: true }
       : { ok: false, error: "Invalid arguments for write: Missing required parameter 'filePath'." },
-  summarize: (i) => i.filePath?.trim() || i.path?.trim() || "",
+  summarize: (i) => i.filePath?.trim() || i.file_path?.trim() || i.path?.trim() || "",
   run: async (input, ctx) => {
-    const rawPath = input.filePath?.trim() || input.path?.trim()
+    const rawPath = input.filePath?.trim() || input.file_path?.trim() || input.path?.trim()
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
@@ -719,69 +1168,78 @@ export const writeTool: WorkspaceTool = makeWorkspaceTool({
       isWorkspaceConfined(ctx),
       ctx.allowedRoots
     )
-    if (ctx.fileStateCache && fs.existsSync(resolved)) {
-      const existingStat = fs.statSync(resolved)
-      if (!existingStat.isFile()) {
-        return {
-          content: `Error: '${rawPath}' is not a regular file.`,
-          preview: "not a file",
-          ok: false
-        }
-      }
-      const freshness = ctx.fileStateCache.checkFreshness(resolved, existingStat)
-      if (freshness.status === "unread") {
-        return {
-          content: `Error: File must be read before editing; call read first on '${rawPath}' before overwriting an existing file.`,
-          preview: "read required before write",
-          ok: false
-        }
-      }
-      if (freshness.status === "stale") {
-        return {
-          content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).`,
-          preview: "file modified on disk",
-          ok: false
-        }
-      }
-    }
-    fs.mkdirSync(path.dirname(resolved), { recursive: true })
-    const tmpPath = `${resolved}.${process.pid}.tmp`
-    fs.writeFileSync(tmpPath, input.content, "utf8")
-    fs.renameSync(tmpPath, resolved)
+    const canonicalLockKey = normalizeFileStatePath(resolved)
 
-    const lineCount = input.content.length === 0 ? 0 : input.content.split(/\r?\n/).length
-    const postBuf = Buffer.from(input.content, "utf8")
-    if (ctx.fileStateCache) {
-      const postStat = fs.statSync(resolved)
-      ctx.fileStateCache.recordWrite({
-        path: resolved,
-        mtimeMs: postStat.mtimeMs,
-        size: postStat.size,
-        contentHash: computeFileContentHash(postBuf),
-        byteLength: postBuf.byteLength,
-        readAtMs: Date.now(),
-        lastOp: "write",
-        lineCount
-      })
-    }
-    const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
-    const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
-    const message = integrityWarning
-      ? `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(postBuf.byteLength)}).\n${integrityWarning}`
-      : `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(postBuf.byteLength)}).`
-    return {
-      content: message,
-      preview: integrityWarning ? `${lineCount} lines · syntax warning` : `${lineCount} lines`,
-      ok: true,
-      mutated: true
-    }
+    return fileMutationMutex.withLockPromise(canonicalLockKey, async () => {
+      let preserveExistingBom = false
+      if (fs.existsSync(resolved)) {
+        const existingStat = fs.statSync(resolved)
+        if (!existingStat.isFile()) {
+          return {
+            content: `Error: '${rawPath}' is not a regular file.`,
+            preview: "not a file",
+            ok: false
+          }
+        }
+        const existingBuf = fs.readFileSync(resolved)
+        preserveExistingBom = hasUtf8Bom(existingBuf)
+        if (ctx.fileStateCache) {
+          const freshness = ctx.fileStateCache.checkFreshness(resolved, existingStat, existingBuf)
+          if (freshness.status === "unread") {
+            return {
+              content: `Error: File must be read before editing; call read first on '${rawPath}' before overwriting an existing file.`,
+              preview: "read required before write",
+              ok: false
+            }
+          }
+          if (freshness.status === "stale") {
+            return {
+              content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).`,
+              preview: "file modified on disk",
+              ok: false
+            }
+          }
+        }
+      }
+      fs.mkdirSync(path.dirname(resolved), { recursive: true })
+      const textToWrite = preserveExistingBom ? joinUtf8Bom(input.content, true) : input.content
+      const postBuf = Buffer.from(textToWrite, "utf8")
+      writeBufferAtomicallySync(resolved, postBuf)
+
+      const logicalBody = splitUtf8Bom(textToWrite).text
+      const lineCount = logicalBody.length === 0 ? 0 : logicalBody.split(/\r?\n/).length
+      if (ctx.fileStateCache) {
+        const postStat = fs.statSync(resolved)
+        ctx.fileStateCache.recordWrite({
+          path: resolved,
+          mtimeMs: postStat.mtimeMs,
+          size: postStat.size,
+          contentHash: computeFileContentHash(postBuf),
+          byteLength: postBuf.byteLength,
+          readAtMs: Date.now(),
+          lastOp: "write",
+          lineCount
+        })
+      }
+      const displayPath = formatToolDisplayPath(ctx.cwd, resolved)
+      const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
+      const message = integrityWarning
+        ? `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(postBuf.byteLength)}).\n${integrityWarning}`
+        : `Wrote ${displayPath} (${lineCount} lines, ${formatByteSize(postBuf.byteLength)}).`
+      return {
+        content: message,
+        preview: integrityWarning ? `${lineCount} lines · syntax warning` : `${lineCount} lines`,
+        ok: true,
+        mutated: true
+      }
+    })
   }
 })
 
 export const editTool: WorkspaceTool = makeWorkspaceTool({
   name: "edit",
   description:
-    "Perform an exact string replacement inside an existing file (fail-closed if oldString is missing or matches multiple locations unless replaceAll is true; runs syntax integrity checks).",
+    "Perform a string replacement inside an existing UTF-8 file (preserves CRLF/LF line endings and UTF-8 BOM, matches exact text with typographic quote/dash/space and trailing-whitespace fallback tiers, and runs syntax integrity checks).",
   parameters: {
     type: "object",
     properties: {
@@ -802,100 +1260,191 @@ export const editTool: WorkspaceTool = makeWorkspaceTool({
   readOnly: false,
   concurrencySafe: false,
   destructive: true,
-  validate: (i) =>
-    i.filePath?.trim() || i.path?.trim()
-      ? { ok: true }
-      : { ok: false, error: "Invalid arguments for edit: Missing required parameter 'filePath'." },
-  summarize: (i) => i.filePath?.trim() || i.path?.trim() || "",
+  validate: (i) => {
+    const rawPath = i.filePath?.trim() || i.file_path?.trim() || i.path?.trim()
+    if (!rawPath) {
+      return { ok: false, error: "Invalid arguments for edit: Missing required parameter 'filePath'." }
+    }
+    const oldStr = i.oldString ?? i.old_string
+    if (oldStr === undefined) {
+      return { ok: false, error: "Invalid arguments for edit: Missing required parameter 'oldString'." }
+    }
+    if (oldStr.length === 0) {
+      return {
+        ok: false,
+        error: "Invalid arguments for edit: 'oldString' must not be empty. Use write to create or overwrite a file."
+      }
+    }
+    const newStr = i.newString ?? i.new_string
+    if (newStr === undefined) {
+      return { ok: false, error: "Invalid arguments for edit: Missing required parameter 'newString'." }
+    }
+    return { ok: true }
+  },
+  summarize: (i) => i.filePath?.trim() || i.file_path?.trim() || i.path?.trim() || "",
   run: async (input, ctx) => {
-    const rawPath = input.filePath?.trim() || input.path?.trim()
+    const rawPath = input.filePath?.trim() || input.file_path?.trim() || input.path?.trim()
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
+    const oldStringRaw = input.oldString ?? input.old_string
+    const newStringRaw = input.newString ?? input.new_string
+    const replaceAll = (input.replaceAll ?? input.replace_all) === true
+
+    if (oldStringRaw === undefined || oldStringRaw.length === 0) {
+      return {
+        content: "Error: 'oldString' must not be empty. Use write to create or overwrite a file.",
+        preview: "empty oldString",
+        ok: false
+      }
+    }
+    if (newStringRaw === undefined) {
+      return { content: "Error: 'newString' is required.", preview: "missing newString", ok: false }
+    }
+    if (oldStringRaw === newStringRaw) {
+      return {
+        content: "Error: No changes to apply: oldString and newString are identical.",
+        preview: "identical strings",
+        ok: false
+      }
+    }
+
     const resolved = resolveToolPath(
       ctx.cwd,
       rawPath,
       isWorkspaceConfined(ctx),
       ctx.allowedRoots
     )
-    const stat = fs.statSync(resolved)
-    if (!stat.isFile()) {
-      return {
-        content: `Error: '${rawPath}' is not a regular file.`,
-        preview: "not a file",
-        ok: false
-      }
-    }
-    const rawBuf = fs.readFileSync(resolved)
-    if (ctx.fileStateCache) {
-      const freshness = ctx.fileStateCache.checkFreshness(resolved, stat, rawBuf)
-      if (freshness.status === "unread") {
+    const canonicalLockKey = normalizeFileStatePath(resolved)
+
+    return fileMutationMutex.withLockPromise(canonicalLockKey, async () => {
+      const stat = fs.statSync(resolved)
+      if (!stat.isFile()) {
         return {
-          content: `Error: File must be read before editing; call read first on '${rawPath}'.`,
-          preview: "read required before edit",
+          content: `Error: '${rawPath}' is not a regular file.`,
+          preview: "not a file",
           ok: false
         }
       }
-      if (freshness.status === "stale") {
+      const rawBuf = fs.readFileSync(resolved)
+      if (ctx.fileStateCache) {
+        const freshness = ctx.fileStateCache.checkFreshness(resolved, stat, rawBuf)
+        if (freshness.status === "unread") {
+          return {
+            content: `Error: File must be read before editing; call read first on '${rawPath}'.`,
+            preview: "read required before edit",
+            ok: false
+          }
+        }
+        if (freshness.status === "stale") {
+          return {
+            content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).`,
+            preview: "file modified on disk",
+            ok: false
+          }
+        }
+      }
+
+      if (!isUtf8(rawBuf)) {
         return {
-          content: `Error: File modified on disk since last read; re-read before editing '${rawPath}' (${freshness.reason}).`,
-          preview: "file modified on disk",
+          content: `Error: Unable to edit '${rawPath}': file is not valid UTF-8. It was left unchanged because rewriting it as text would replace invalid bytes with U+FFFD.`,
+          preview: "invalid utf-8",
           ok: false
         }
       }
-    }
-    const original = rawBuf.toString("utf8")
-    const occurrences = original.split(input.oldString).length - 1
-    if (occurrences === 0) {
-      return {
-        content: `Error: oldString was not found in '${rawPath}'. Read the file first to get exact text.`,
-        preview: "target not found",
-        ok: false
+
+      const fileHadBom = hasUtf8Bom(rawBuf)
+      const source = splitUtf8Bom(utf8BodyDecoder.decode(rawBuf)).text
+      const effectiveOldString =
+        fileHadBom && oldStringRaw.startsWith(UTF8_BOM_CHAR)
+          ? oldStringRaw.slice(1)
+          : oldStringRaw
+      const effectiveNewString =
+        fileHadBom && newStringRaw.startsWith(UTF8_BOM_CHAR)
+          ? newStringRaw.slice(1)
+          : newStringRaw
+
+      // Strings that differ only in `\r` explicitly request changing line endings on exact bytes;
+      // every other edit matches against the LF view across 3 tiers and preserves region endings.
+      const endingsOnly =
+        effectiveOldString.replaceAll("\r", "") === effectiveNewString.replaceAll("\r", "")
+      const { matches, replace } = endingsOnly
+        ? {
+            matches: findOccurrences(source, effectiveOldString),
+            replace: () => effectiveNewString
+          }
+        : matchEditView(source, effectiveOldString, effectiveNewString)
+
+      const occurrences = matches.length
+      if (occurrences === 0) {
+        const hint = missHint(source, effectiveOldString, effectiveNewString)
+        return {
+          content: `Error: oldString was not found in '${rawPath}'.${hint ? `\n\n${hint}` : " Read the file first to get exact text."}`,
+          preview: "target not found",
+          ok: false
+        }
       }
-    }
-    if (occurrences > 1 && input.replaceAll !== true) {
-      return {
-        content: `Error: oldString matched ${occurrences} locations in '${rawPath}'. Provide more surrounding context or set replaceAll: true.`,
-        preview: `ambiguous (${occurrences} matches)`,
-        ok: false
+      if (occurrences > 1 && !replaceAll) {
+        return {
+          content: `Error: oldString matched ${occurrences} locations in '${rawPath}'. Provide more surrounding context or set replaceAll: true.`,
+          preview: `ambiguous (${occurrences} matches)`,
+          ok: false
+        }
       }
-    }
 
-    const updated =
-      input.replaceAll === true
-        ? original.replaceAll(input.oldString, () => input.newString)
-        : original.replace(input.oldString, () => input.newString)
-    const tmpPath = `${resolved}.${process.pid}.tmp`
-    fs.writeFileSync(tmpPath, updated, "utf8")
-    fs.renameSync(tmpPath, resolved)
+      const selected = replaceAll ? matches : matches.slice(0, 1)
+      const lastMatch = selected[selected.length - 1]
+      const replacedBody = [
+        ...selected.flatMap((match, index) => [
+          source.slice(selected[index - 1]?.end ?? 0, match.start),
+          replace(match)
+        ]),
+        source.slice(lastMatch?.end ?? 0)
+      ].join("")
 
-    if (ctx.fileStateCache) {
-      const postStat = fs.statSync(resolved)
-      const postBuf = Buffer.from(updated, "utf8")
-      const lineCount = updated.length === 0 ? 0 : updated.split(/\r?\n/).length
-      ctx.fileStateCache.recordWrite({
-        path: resolved,
-        mtimeMs: postStat.mtimeMs,
-        size: postStat.size,
-        contentHash: computeFileContentHash(postBuf),
-        byteLength: postBuf.byteLength,
-        readAtMs: Date.now(),
-        lastOp: "edit",
-        lineCount
-      })
-    }
+      const finalText = fileHadBom ? joinUtf8Bom(replacedBody, true) : replacedBody
+      const postBuf = Buffer.from(finalText, "utf8")
 
-    const rel = formatToolDisplayPath(ctx.cwd, resolved)
-    const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
-    const countLabel = occurrences === 1 ? "1 replacement" : `${occurrences} replacements`
-    const message = integrityWarning
-      ? `Edited ${rel} (${countLabel}).\n${integrityWarning}`
-      : `Edited ${rel} (${countLabel}).`
-    return {
-      content: message,
-      preview: integrityWarning ? `${countLabel} · syntax warning` : countLabel,
-      ok: true,
-      mutated: true
-    }
+      if (postBuf.equals(rawBuf)) {
+        return {
+          content: endingsOnly
+            ? `Error: No changes to apply: '${rawPath}' already has those line endings.`
+            : `Error: No changes to apply: edit leaves '${rawPath}' unchanged.`,
+          preview: "no changes",
+          ok: false
+        }
+      }
+
+      writeBufferAtomicallySync(resolved, postBuf)
+
+      if (ctx.fileStateCache) {
+        const postStat = fs.statSync(resolved)
+        const lineCount = replacedBody.length === 0 ? 0 : replacedBody.split(/\r?\n/).length
+        ctx.fileStateCache.recordWrite({
+          path: resolved,
+          mtimeMs: postStat.mtimeMs,
+          size: postStat.size,
+          contentHash: computeFileContentHash(postBuf),
+          byteLength: postBuf.byteLength,
+          readAtMs: Date.now(),
+          lastOp: "edit",
+          lineCount
+        })
+      }
+
+      const rel = formatToolDisplayPath(ctx.cwd, resolved)
+      const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
+      const appliedCount = selected.length
+      const countLabel = appliedCount === 1 ? "1 replacement" : `${appliedCount} replacements`
+      const message = integrityWarning
+        ? `Edited ${rel} (${countLabel}).\n${integrityWarning}`
+        : `Edited ${rel} (${countLabel}).`
+      return {
+        content: message,
+        preview: integrityWarning ? `${countLabel} · syntax warning` : countLabel,
+        ok: true,
+        mutated: true
+      }
+    })
   }
 })

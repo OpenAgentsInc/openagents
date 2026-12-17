@@ -1,7 +1,10 @@
 /**
  * Layer 3 — Background task control & output tools (`task_output`, `task_stop`) for Psionic Code (#14758, R2-19).
  */
+import * as Deferred from "effect/Deferred"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { TaskRuntime, TaskState } from "../runtime/taskRuntime.ts"
@@ -145,73 +148,86 @@ function clampTaskOutputMaxBytes(raw?: number): number {
   return Math.max(256, Math.min(MAX_TASK_OUTPUT_MAX_BYTES, Math.floor(raw)))
 }
 
-async function waitForTaskWithSignal(
+type TaskWaitWakeReason = "completed" | "aborted"
+
+/**
+ * Event-driven Effect `Deferred` task completion wait (zero busy-polling, deterministic
+ * listener/timer teardown on completion, `AbortSignal`, timeout, or Effect fiber interruption).
+ */
+export function waitForTaskCompletionEffect(
   taskRuntime: TaskRuntime,
   taskId: string,
   timeoutMs: number,
   signal?: AbortSignal
-): Promise<{
+): Effect.Effect<{
   readonly task: TaskState | undefined
   readonly timedOut: boolean
   readonly aborted: boolean
 }> {
-  const initial = taskRuntime.getTask(taskId)
-  if (!initial || initial.status !== "running") {
-    return { task: initial, timedOut: false, aborted: false }
-  }
-  if (signal?.aborted) {
-    return { task: initial, timedOut: false, aborted: true }
-  }
-
-  return new Promise((resolve) => {
-    let settled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    const finish = (timedOut: boolean, aborted: boolean): void => {
-      if (settled) return
-      settled = true
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const initial = taskRuntime.getTask(taskId)
+      if (!initial || initial.status !== "running") {
+        return { task: initial, timedOut: false, aborted: false }
       }
-      unsub()
-      if (signal) {
-        signal.removeEventListener("abort", onAbort)
+      if (signal?.aborted) {
+        return { task: initial, timedOut: false, aborted: true }
       }
-      resolve({
-        task: taskRuntime.getTask(taskId),
-        timedOut,
-        aborted
-      })
-    }
 
-    const onAbort = (): void => {
-      finish(false, true)
-    }
+      const wakeup = yield* Deferred.make<TaskWaitWakeReason>()
 
-    const unsub = taskRuntime.subscribe(() => {
-      const cur = taskRuntime.getTask(taskId)
-      if (!cur || cur.status !== "running") {
-        finish(false, false)
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const onAbort = (): void => {
+            Deferred.doneUnsafe(wakeup, Exit.succeed("aborted" as const))
+          }
+          const unsub = taskRuntime.subscribe(() => {
+            const cur = taskRuntime.getTask(taskId)
+            if (!cur || cur.status !== "running") {
+              Deferred.doneUnsafe(wakeup, Exit.succeed("completed" as const))
+            }
+          })
+          if (signal) {
+            signal.addEventListener("abort", onAbort, { once: true })
+          }
+          return () => {
+            unsub()
+            if (signal) {
+              signal.removeEventListener("abort", onAbort)
+            }
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+
+      // Re-check immediately after subscribing to close any state-transition race window
+      if (signal?.aborted) {
+        return { task: taskRuntime.getTask(taskId), timedOut: false, aborted: true }
+      }
+      const recheck = taskRuntime.getTask(taskId)
+      if (!recheck || recheck.status !== "running") {
+        return { task: recheck, timedOut: false, aborted: false }
+      }
+
+      const raced = yield* Deferred.await(wakeup).pipe(
+        Effect.timeoutOption(Duration.millis(timeoutMs))
+      )
+      const latest = taskRuntime.getTask(taskId)
+      if (Option.isNone(raced)) {
+        const stillRunning = latest?.status === "running"
+        return {
+          task: latest,
+          timedOut: stillRunning,
+          aborted: Boolean(signal?.aborted)
+        }
+      }
+      return {
+        task: latest,
+        timedOut: false,
+        aborted: raced.value === "aborted"
       }
     })
-
-    if (signal) {
-      signal.addEventListener("abort", onAbort, { once: true })
-    }
-
-    // Re-check after subscribing to avoid a missed state transition race
-    const recheck = taskRuntime.getTask(taskId)
-    if (!recheck || recheck.status !== "running") {
-      finish(false, false)
-      return
-    }
-
-    timer = setTimeout(() => {
-      finish(true, false)
-    }, timeoutMs)
-    timer.unref?.()
-  })
+  )
 }
 
 export function createTaskOutputTool(taskRuntime: TaskRuntime): WorkspaceTool {
@@ -269,7 +285,7 @@ export function createTaskOutputTool(taskRuntime: TaskRuntime): WorkspaceTool {
       return id ? `${id} (${mode})` : mode
     },
     executeRaw: (rawArgs, context): Effect.Effect<WorkspaceToolOutput> =>
-      Effect.promise(async (): Promise<WorkspaceToolOutput> => {
+      Effect.gen(function* () {
         const decoded = Schema.decodeOption(TaskOutputInputJson)(rawArgs.trim() || "{}")
         if (Option.isNone(decoded)) {
           return {
@@ -305,7 +321,12 @@ export function createTaskOutputTool(taskRuntime: TaskRuntime): WorkspaceTool {
         let timedOut = false
         let aborted = false
         if (shouldBlock && existing.status === "running") {
-          const waited = await waitForTaskWithSignal(taskRuntime, taskId, timeoutMs, context.signal)
+          const waited = yield* waitForTaskCompletionEffect(
+            taskRuntime,
+            taskId,
+            timeoutMs,
+            context.signal
+          )
           task = waited.task
           timedOut = waited.timedOut
           aborted = waited.aborted

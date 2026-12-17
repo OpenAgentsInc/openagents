@@ -11,13 +11,35 @@ import {
   type FileStateEntry
 } from "@openagentsinc/agent/tools/fileStateCache.ts"
 import {
+  makeKeyedMutex,
+  makeUnsafeKeyedMutex,
+  type KeyedMutex
+} from "@openagentsinc/agent/tools/keyedMutex.ts"
+import {
+  DEFAULT_TOOL_NAME_ALIASES,
+  DEFAULT_TOOL_REPAIR_MAX_DEPTH,
+  formatToolRepairNote,
+  isRepairableWorkspaceTool,
+  repairRawToolArgs,
+  repairToolInput,
+  repairToolInputEffect,
+  resolveToolNameAlias,
+  withToolInputRepair,
+  type JsonSchemaLike,
+  type RawToolArgsRepairResult,
+  type RepairableWorkspaceToolShape,
+  type RepairToolInputOptions,
+  type ToolInputRepairResult,
+  type ToolNameAliasResolution
+} from "@openagentsinc/agent/tools/toolInputRepair.ts"
+import {
   createWorkspaceTools,
   isReadOnlyShellCommand,
   resolveHostShellSandboxStatus,
   resolveToolPath,
   resolveWorkspacePath,
   toWireToolDefinitions,
-  validateToolParameters,
+  validateToolParameters as validateToolParametersStrict,
   type BackgroundBashLaunchResult,
   type BackgroundBashRequest,
   type CreateWorkspaceToolsOptions,
@@ -39,23 +61,53 @@ import {
 } from "@openagentsinc/agent/tools/workspaceTools.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 
+/**
+ * Repair common LLM parameter encoding mistakes against `parameters` before running
+ * fail-closed JSON-Schema validation.
+ */
+export function validateToolParameters(
+  parameters: WorkspaceToolParameters,
+  input: unknown
+): WorkspaceToolValidationResult {
+  const repaired = repairToolInput(input, parameters as unknown as JsonSchemaLike)
+  return validateToolParametersStrict(parameters, repaired.value)
+}
+
 export {
+  DEFAULT_TOOL_NAME_ALIASES,
+  DEFAULT_TOOL_REPAIR_MAX_DEPTH,
   FileStateCache,
+  formatToolRepairNote,
   isReadOnlyShellCommand,
+  isRepairableWorkspaceTool,
+  makeKeyedMutex,
+  makeUnsafeKeyedMutex,
+  repairRawToolArgs,
+  repairToolInput,
+  repairToolInputEffect,
   resolveHostShellSandboxStatus,
+  resolveToolNameAlias,
   resolveToolPath,
   resolveWorkspacePath,
   toWireToolDefinitions,
-  validateToolParameters,
+  validateToolParametersStrict,
+  withToolInputRepair,
   type BackgroundBashLaunchResult,
   type BackgroundBashRequest,
   type CreateWorkspaceToolsOptions,
-  type ForegroundBashHandle,
-  type ForegroundBashPromotionTarget,
   type FileStateCacheOptions,
   type FileStateEntry,
+  type ForegroundBashHandle,
+  type ForegroundBashPromotionTarget,
   type HostShellSandboxAuditReceipt,
   type HostShellSandboxStatus,
+  type JsonSchemaLike,
+  type KeyedMutex,
+  type RawToolArgsRepairResult,
+  type RepairableWorkspaceToolShape,
+  type RepairToolInputOptions,
+  type ToolInputRepairResult,
+  type ToolNameAliasResolution,
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
