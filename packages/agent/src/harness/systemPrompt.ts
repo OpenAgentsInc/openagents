@@ -844,6 +844,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "How to work:",
           "- Answer plain questions directly without tools.",
           "- Use `read`, `grep`, and `edit` instead of `shell` `sed`/`python3` edits; use `shell` for builds, tests, and git.",
+          "- Execute requested edits directly with `edit`/`write`; never stop to present a plan or ask confirmation to do what the user already asked.",
           "- Read target lines before `edit` unless exact lines are already provided in `<step_zero_briefing>`; use `write` for new files and do not re-read unchanged ranges.",
           "- Run targeted verification once via `shell` after edits; stay inside the workspace (no `find /`, `find ~`, `rg ~`, `mdfind`).",
           "- Never run `git commit` or `git push` unless explicitly asked. Ground replies strictly in observed tool output."
@@ -855,6 +856,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "- For plain questions or conversation, answer directly without calling tools.",
           "- Use `read`, `grep`, and `edit` tools instead of `shell` `sed`/`python3` scripts. Reserve `shell` for builds, tests, and git.",
           "- Do not inspect more than ~8–10 slices before starting edits; keep changes scoped to the user's request.",
+          "- Execute requested edits directly with `edit`/`write` once you have read the target file(s); never stop to present a plan or ask confirmation (e.g. \"Want me to proceed?\") to do what the user already asked.",
           "- Read relevant lines with `read` before modifying any file unless exact lines are already provided in `<step_zero_briefing>`. Use `edit` for minimal targeted diffs and `write` for new files; rely on recent tool output without re-reading unchanged ranges.",
           "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
           "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
@@ -1151,6 +1153,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
       "- Keep exploration tightly bounded: read only the target file(s) and direct callers/tests needed for the task (typically 2-4 turns). Do not read peripheral docs or unrelated modules once you know enough to write your first working change.",
       "- Derive root causes and general invariants thoroughly before patching: fix the underlying invariant across all coupled files, sequential/concurrent transitions, and edge cases — never just a single repro symptom.",
       "- Think concisely and iterate from real execution: apply your concrete edits early and run targeted build/test checks right after editing so real execution exposes edge cases quickly.",
+      "- Execute requested changes directly: when the user asks you to edit, remove, add, or fix something, apply the edits with `edit`/`write` immediately after reading the target file(s). Never stop with a list of proposed edits or ask \"Want me to proceed?\" / \"Should I make these changes?\" to do what the user already instructed you to do.",
       "- Always read a file before using `edit` on it. Keep each edit hunk minimal and surgical.",
       "- Never re-read unchanged file ranges or repeat identical grep/glob/git queries already in context. Chain dependent build/test checks with `&&` in one shell call.",
       "- Inspect active tracked workspace files (`# Workspace Structural Map`) first; ignore untracked build leftovers and never excavate deleted files from git history (`git show <rev>:...`) unless the user explicitly asks about git history or retired code.",

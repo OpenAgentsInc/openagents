@@ -531,7 +531,8 @@ export function runTurnCompaction(
         transcriptTrigger: "reactive",
         trackRapidCompaction: false,
         clearSpeculative: true,
-        updateLastCompactedTurn: true
+        updateLastCompactedTurn: true,
+        preserveInspectionDedupe: true
       })
 
       const notice = ChatTurnEvent.cases.SystemOneNotice.make({

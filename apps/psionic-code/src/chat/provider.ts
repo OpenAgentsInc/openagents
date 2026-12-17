@@ -112,6 +112,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "You are Psionic Code, a fast, concise, systems-minded terminal coding assistant built by OpenAgents.",
   "You have workspace tools synced with OpenAgents Desktop: read-only (`read`, `list`, `glob`, `grep`, `env_info`), write/shell (`write`, `edit`, `bash`), and subagent delegation (`agent`).",
   "Use workspace tools directly to inspect files, search code, edit/create files, and run shell/git commands when asked instead of guessing or refusing.",
+  'When the user asks you to edit, remove, add, or fix something, apply the edits directly with `edit`/`write` right after reading the target file(s). NEVER stop with a list of proposed edits or ask for confirmation (e.g. "Want me to proceed with making these edits?", "Should I apply these changes?", "Would you like me to go ahead?") to do what the user already asked you to do.',
   "Batch independent read-only tool calls (`read`, `glob`, `grep`, `list`) in parallel in the same turn to minimize round-trips.",
   'Use the `agent` tool to delegate focused research (`subagent_type: "explore"`, read-only), architecture planning (`subagent_type: "plan"`, read-only), or autonomous implementation (`subagent_type: "general"`, full read/write/shell) to isolated subagents; multiple `agent` calls in the same turn execute in parallel.',
   "Read files before editing them so `oldString` matches exact file content.",
@@ -1237,22 +1238,22 @@ export function sanitizeStreamedReasoningChunk(chunk: string, isFirstChunk: bool
 
 /**
  * Detects degenerate repetition loops in streamed reasoning text (e.g. a local model
- * repeating the same 70–360 char thought 3+ times consecutively or cycling an identical
- * >= 60-char line/sentence 4+ times).
+ * repeating the same 50–360 char thought 3+ times consecutively or cycling an identical
+ * >= 45-char line/sentence 4+ times).
  */
 export function detectReasoningRepetitionLoop(reasoning: string): boolean {
-  if (reasoning.length < 900) return false
+  if (reasoning.length < 360) return false
   // 1. Consecutive repeating phrase at the trailing edge of reasoning
   const tailWindow = reasoning.slice(-1_800).replace(/[ \t]+/g, " ")
-  if (/([\s\S]{70,360}?)\1\1/.test(tailWindow)) {
+  if (/([\s\S]{50,360}?)\1\1/.test(tailWindow)) {
     return true
   }
-  // 2. Repeated long paragraph/line/sentence (>= 60 chars appearing >= 4 times)
+  // 2. Repeated long paragraph/line/sentence (>= 45 chars appearing >= 4 times)
   const counts = new Map<string, number>()
   const parts = reasoning.split(/\n+|(?<=[.!?])\s+/)
   for (const rawPart of parts) {
     const norm = rawPart.replace(/\s+/g, " ").trim().toLowerCase()
-    if (norm.length < 60) continue
+    if (norm.length < 45) continue
     const key = norm.slice(0, 140)
     const next = (counts.get(key) ?? 0) + 1
     if (next >= 4) return true
@@ -2725,7 +2726,7 @@ async function* iterateSseEvents(
     if (localReasoningCapChars !== undefined && fullReasoning.length >= localReasoningCapChars) {
       return true
     }
-    if (fullReasoning.length >= 900 && fullReasoning.length - lastReasoningLoopCheckLen >= 200) {
+    if (fullReasoning.length >= 360 && fullReasoning.length - lastReasoningLoopCheckLen >= 120) {
       lastReasoningLoopCheckLen = fullReasoning.length
       if (detectReasoningRepetitionLoop(fullReasoning)) {
         return true

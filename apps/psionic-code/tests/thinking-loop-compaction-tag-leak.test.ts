@@ -22,6 +22,10 @@ import {
   ChatSession,
   sanitizeAssistantOutputText
 } from "../src/chat/session.ts"
+import {
+  responseAsksConfirmationForDeferredEdits,
+  userPromptRequestsDirectAction
+} from "../src/chat/turnLoop.ts"
 import { stripPromptXmlTags } from "../src/tui/markdown.ts"
 import { sanitizeThinkingDisplayContent } from "../src/tui/thinkingBlock.ts"
 
@@ -293,5 +297,218 @@ describe("thinking-loop, compaction-goal corruption, and leaked XML tag regressi
     expect(restored[0]!.content.startsWith("line-560\n")).toBe(true)
     expect(restored[0]!.content).toContain("line-579")
     expect(restored[0]!.content).not.toContain("line-1\n")
+  })
+
+  it("detects short 85-char verbatim reasoning loops by repeat #4 (~400 chars) instead of waiting until 900 chars", () => {
+    const repeated =
+      "Let me look at the current state of the file and understand what needs to be changed.\n\n"
+    const fourRepeats = `Let me check the current state.\n\n${repeated.repeat(4)}`
+    expect(fourRepeats.length).toBeLessThan(450)
+    expect(detectReasoningRepetitionLoop(fourRepeats)).toBe(true)
+  })
+
+  it("classifies direct action prompts and premature confirmation responses accurately", () => {
+    expect(
+      userPromptRequestsDirectAction(
+        'remove the "Recent sessions" and "quick tips" from the header'
+      )
+    ).toBe(true)
+    expect(userPromptRequestsDirectAction("can you fix the flaky welcome test?")).toBe(true)
+    expect(userPromptRequestsDirectAction("what does welcomeCard.ts do?")).toBe(false)
+    expect(userPromptRequestsDirectAction("how does compaction work?")).toBe(false)
+    expect(
+      userPromptRequestsDirectAction("do not edit yet, just explain what needs to change")
+    ).toBe(false)
+    expect(
+      userPromptRequestsDirectAction("review welcomeCard.ts and propose a plan before editing")
+    ).toBe(false)
+
+    expect(
+      responseAsksConfirmationForDeferredEdits(
+        "Based on the evidence gathered, here's what needs to change.\n\nWant me to proceed with making these edits?"
+      )
+    ).toBe(true)
+    expect(
+      responseAsksConfirmationForDeferredEdits(
+        "I found the two sections in welcomeCard.ts. Should I go ahead and remove them?"
+      )
+    ).toBe(true)
+    expect(
+      responseAsksConfirmationForDeferredEdits(
+        "Would you like me to apply these changes now?"
+      )
+    ).toBe(true)
+    expect(
+      responseAsksConfirmationForDeferredEdits(
+        "Let me know if you'd like me to make these edits."
+      )
+    ).toBe(true)
+    expect(
+      responseAsksConfirmationForDeferredEdits(
+        "Done — removed Recent sessions and Quick tips from welcomeCard.ts."
+      )
+    ).toBe(false)
+    expect(
+      responseAsksConfirmationForDeferredEdits(
+        "Which layout do you prefer: single-column or keeping an empty right column?"
+      )
+    ).toBe(false)
+  })
+
+  it("recovers automatically without prompting the user when host-workspace model stops with 0 edits asking 'Want me to proceed?'", async () => {
+    const dir = makeTempDir()
+    const targetFile = path.join(dir, "welcomeCard.ts")
+    fs.writeFileSync(
+      targetFile,
+      'export const sections = ["Identity", "Recent sessions", "Quick tips"]\n',
+      "utf8"
+    )
+
+    let requestCount = 0
+    const seenRequests: Array<{ readonly messages: ReadonlyArray<{ readonly role: string; readonly content?: string }> }> = []
+    const fetchImpl: typeof fetch = async (url, init) => {
+      if (!String(url).includes("/chat/completions")) {
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+      }
+      requestCount += 1
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        readonly messages?: ReadonlyArray<{ readonly role: string; readonly content?: string }>
+      }
+      seenRequests.push({ messages: body.messages ?? [] })
+      if (requestCount === 1) {
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  content:
+                    "Based on the evidence gathered, here's what needs to change in welcomeCard.ts.\n\nWant me to proceed with making these edits?"
+                },
+                finish_reason: "stop"
+              }
+            ]
+          }
+        ])
+      }
+      if (requestCount === 2) {
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_read_1",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ filePath: "welcomeCard.ts" })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: "tool_calls"
+              }
+            ]
+          }
+        ])
+      }
+      if (requestCount === 3) {
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_edit_1",
+                      type: "function",
+                      function: {
+                        name: "edit",
+                        arguments: JSON.stringify({
+                          filePath: "welcomeCard.ts",
+                          oldString: '["Identity", "Recent sessions", "Quick tips"]',
+                          newString: '["Identity"]'
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: "tool_calls"
+              }
+            ]
+          }
+        ])
+      }
+      return sseResponse([
+        {
+          choices: [
+            {
+              delta: {
+                content: 'Removed "Recent sessions" and "Quick tips" from welcomeCard.ts.'
+              },
+              finish_reason: "stop"
+            }
+          ]
+        }
+      ])
+    }
+
+    const session = new ChatSession(
+      LOCAL_PQ4A,
+      undefined,
+      [],
+      "local",
+      undefined,
+      undefined,
+      dir,
+      undefined,
+      { permissionMode: "bypassPermissions", watchSettings: false }
+    )
+    const events: Array<{
+      readonly tag: string
+      readonly component?: string
+      readonly text?: string
+      readonly toolResult?: string
+    }> = []
+    await Effect.runPromise(
+      session
+        .streamTurn('remove the "Recent sessions" and "quick tips" from the header', {
+          fetchImpl
+        })
+        .pipe(
+          Stream.runForEach((ev) =>
+            Effect.sync(() => {
+              if (ev._tag === "SystemOneNotice") {
+                events.push({ tag: ev._tag, component: ev.component })
+              } else if (ev._tag === "ToolCallResult") {
+                events.push({ tag: ev._tag, toolResult: `${ev.name}:${ev.ok}:${ev.preview}` })
+              } else if (ev._tag === "Done") {
+                events.push({ tag: ev._tag, text: ev.text })
+              }
+            })
+          )
+        )
+    )
+
+    expect(requestCount).toBe(4)
+    expect(events.some((e) => e.tag === "SystemOneNotice" && e.component === "round_discard")).toBe(
+      true
+    )
+    const done = events.find((e) => e.tag === "Done")
+    expect(done?.text).toContain('Removed "Recent sessions" and "Quick tips"')
+    expect(done?.text).not.toContain("Want me to proceed")
+    expect(
+      events.filter((e) => e.tag === "ToolCallResult").map((e) => e.toolResult)
+    ).toEqual(expect.arrayContaining([expect.stringMatching(/^edit:true:/)]))
+    expect(fs.readFileSync(targetFile, "utf8")).toBe('export const sections = ["Identity"]\n')
+    const secondReqUserMsgs = seenRequests[1]!.messages.filter((m) => m.role === "user")
+    expect(
+      secondReqUserMsgs.some((m) =>
+        (m.content ?? "").includes("The user already told you to make these changes")
+      )
+    ).toBe(true)
   })
 })

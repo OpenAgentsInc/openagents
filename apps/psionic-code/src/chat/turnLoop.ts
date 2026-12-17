@@ -92,6 +92,36 @@ import {
   type RepeatedToolCallEntry
 } from "./turnToolExecutor.ts"
 
+const PROMPT_EXPLICIT_NO_EDIT_RE =
+  /\b(?:don'?t|do\s+not|never)\s+(?:edit|change|modify|write|apply|touch|make\s+(?:any\s+)?(?:edits?|changes?))\b|\b(?:only|just)\s+(?:explain|describe|propose|plan|outline|summarize|analyze|review|inspect|check|tell\s+me|show\s+me|list|suggest|recommend)\b|\b(?:before\s+(?:editing|making|applying|changing)|ask\s+(?:me\s+)?first|wait\s+for\s+(?:my\s+)?(?:approval|confirmation|ok)|propose\s+a\s+plan|without\s+(?:editing|modifying|changing))\b/i
+
+const PROMPT_PURE_INFO_QUESTION_RE =
+  /^(?:what|why|how|where|when|who|which|is|are|does|do|did|has|have)\b/i
+
+const PROMPT_DIRECT_ACTION_VERB_RE =
+  /\b(?:remove|delete|drop|add|create|write|edit|update|change|fix|refactor|rename|replace|implement|build|wire|move|strip|clean\s+up|hide|disable|enable|patch|revert|convert|extract|inline|migrate|install|uninstall|upgrade|bump|set|make|ship|push)\b/i
+
+const DEFERRED_EDIT_CONFIRMATION_RE =
+  /(?:\b(?:want|would\s+you\s+like|do\s+you\s+want)\s+me\s+to\b|\bshould\s+i\b|\bshall\s+i\b|\blet\s+me\s+know\s+if\s+(?:you(?:'d|\s+would)?\s+like\s+me\s+to|i\s+should)\b|\bif\s+you(?:'d|\s+would)?\s+like,?\s+i\s+can\b|\bready\s+for\s+me\s+to\b)[\s\S]{0,120}?\b(?:proceed|go\s+ahead|make\s+(?:these|the|those)\s+(?:edits?|changes?)|apply\s+(?:these|the|those)|implement|edit|modify|update|remove|delete|write|fix|start\s+(?:making|applying|editing)|do\s+(?:this|that|it))\b/i
+
+const TRAILING_PROCEED_QUESTION_RE =
+  /(?:want\s+me\s+to\s+(?:proceed|go\s+ahead|do\s+(?:this|that|it))|should\s+i\s+(?:proceed|go\s+ahead|apply|make\s+the(?:se)?\s+(?:edits?|changes?))|would\s+you\s+like\s+me\s+to\s+(?:proceed|go\s+ahead|apply|make\s+the(?:se)?\s+(?:edits?|changes?)))\s*\??\s*$/i
+
+export function userPromptRequestsDirectAction(prompt: string): boolean {
+  const trimmed = prompt.trim()
+  if (trimmed.length === 0) return false
+  if (PROMPT_EXPLICIT_NO_EDIT_RE.test(trimmed)) return false
+  if (PROMPT_PURE_INFO_QUESTION_RE.test(trimmed) && trimmed.endsWith("?")) return false
+  return PROMPT_DIRECT_ACTION_VERB_RE.test(trimmed)
+}
+
+export function responseAsksConfirmationForDeferredEdits(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return false
+  const tail = trimmed.slice(-600)
+  return DEFERRED_EDIT_CONFIRMATION_RE.test(tail) || TRAILING_PROCEED_QUESTION_RE.test(tail)
+}
+
 export function runMultiStepTurn(
   host: TurnLoopHost,
   input: {
@@ -920,6 +950,38 @@ export function runMultiStepTurn(
               Stream.suspend(() => runRound(round + 1, "normal"))
             )
           }
+          // Host-workspace premature confirmation recovery: when the user already instructed
+          // us to make code changes and the model stops with 0 edits asking "Want me to proceed?"
+          // / "Should I apply these changes?", discard the aborted confirmation round and force
+          // immediate tool execution instead of prompting the user a second time.
+          if (
+            activeBinding === null &&
+            done.toolCalls.length === 0 &&
+            synthesisMode === "normal" &&
+            !effectiveOptions.signal?.aborted &&
+            !hadMutationThisTurn &&
+            round + 1 < effectiveMaxRounds &&
+            zeroWriteContinuations < 2 &&
+            userPromptRequestsDirectAction(userPrompt) &&
+            responseAsksConfirmationForDeferredEdits(done.text)
+          ) {
+            zeroWriteContinuations += 1
+            if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+              loopBreakEffortOverride = "low"
+            }
+            if (done.text.trim().length > 0) {
+              turnMessages.push({ role: "assistant", content: done.text.slice(0, 3_000) })
+            }
+            turnMessages.push({
+              role: "user",
+              content:
+                "The user already told you to make these changes. Do NOT ask for confirmation or stop with a list of proposed edits — apply the edits right now using `edit` or `write`, run targeted verification, and then report what you changed."
+            })
+            return Stream.concat(
+              Stream.make(makeRoundResetNotice("round_discard")),
+              Stream.suspend(() => runRound(round + 1, "normal"))
+            )
+          }
           // Container Tactic B + C pre-finish verify-repair
           if (
             activeBinding !== null &&
@@ -1275,14 +1337,26 @@ export function runMultiStepTurn(
                 }
 
                 // Host-workspace read-only spin & compaction-thrash guard:
-                // Prevents unbounded 30+ round inspection loops after repeated compactions.
+                // Prevents unbounded 30+ round inspection loops after repeated compactions and
+                // nudges direct action requests into editing before hitting the round cap.
                 if (currentContainerBinding === null && !hadMutationThisTurn) {
                   const totalCompactionsThisTurn =
                     midTurnCompactsThisTurn + autoCompactsThisTurn + totalReactiveCompactionsThisTurn
-                  if (consecutiveReadOnlyRounds === 10 || consecutiveReadOnlyRounds === 16) {
+                  const wantsDirectAction = userPromptRequestsDirectAction(userPrompt)
+                  const approachingCap =
+                    wantsDirectAction && effectiveMaxRounds >= 6 && round + 3 === effectiveMaxRounds
+                  const shouldNudgeReadOnly = wantsDirectAction
+                    ? consecutiveReadOnlyRounds === 6 ||
+                      consecutiveReadOnlyRounds === 11 ||
+                      approachingCap
+                    : consecutiveReadOnlyRounds === 10 || consecutiveReadOnlyRounds === 16
+                  if (shouldNudgeReadOnly) {
                     appendToLastToolMsg(
-                      `[Progress Check] ${consecutiveReadOnlyRounds} consecutive read-only tool rounds elapsed with 0 file edits/writes. ` +
-                        "Stop re-reading files you already inspected. If the user asked for code changes, apply the edit/write now; if they only asked a question, give your concise final answer in plain prose."
+                      wantsDirectAction
+                        ? `[Progress Check] ${consecutiveReadOnlyRounds} consecutive read-only tool rounds elapsed with 0 file edits/writes. ` +
+                            "Stop re-reading files you already inspected and apply the requested edits right now with `edit` or `write`. Never stop to ask the user for confirmation to make changes they already requested."
+                        : `[Progress Check] ${consecutiveReadOnlyRounds} consecutive read-only tool rounds elapsed with 0 file edits/writes. ` +
+                            "Stop re-reading files you already inspected. If the user asked for code changes, apply the edit/write now; if they only asked a question, give your concise final answer in plain prose."
                     )
                     if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
                       loopBreakEffortOverride = "low"
@@ -1369,8 +1443,8 @@ export function runMultiStepTurn(
                     limitNoticeSent = true
                     userParts.push(
                       allDeduped
-                        ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags."
-                        : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags."
+                        ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags. Do NOT ask the user for confirmation (e.g. 'Want me to proceed?') to perform changes they already requested."
+                        : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags. Do NOT ask the user for confirmation (e.g. 'Want me to proceed?') to perform changes they already requested."
                     )
                   }
                   const injectedMsg: ChatMessage = {
