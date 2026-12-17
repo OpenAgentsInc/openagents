@@ -196,8 +196,6 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
     const wideLines = formatWelcomeCardLines(input, 104)
     expect(wideLines[0]).toContain("┬") // 2-column top border
     expect(wideLines.join("\n")).toContain("http://127.0.0.1:8093/v1")
-    expect(wideLines.join("\n")).toContain("Wire up Wave 3 modals")
-    expect(wideLines.join("\n")).toContain("/resume for more")
     for (const line of wideLines) {
       expect(line.length).toBeLessThanOrEqual(104)
     }
@@ -362,11 +360,11 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
         }
         const wide = renderWelcomeCard(renderer, container, PSIONIC_DARK_THEME, welcomeInput, 104)
         if (wide.mode !== "wide") throw new Error("Expected wide mode")
-        await assertFrame("WelcomeCard wide", ["Psionic Code v0.2.0", "http://127.0.0.1:8093/v1", "Build modals", "home directory"])
+        await assertFrame("WelcomeCard wide", ["Psionic Code v0.2.0", "http://127.0.0.1:8093/v1", "home directory"])
 
         const narrow = renderWelcomeCard(renderer, container, PSIONIC_DARK_THEME, welcomeInput, 64)
         if (narrow.mode !== "narrow") throw new Error("Expected narrow mode")
-        await assertFrame("WelcomeCard narrow", ["Psionic Code v0.2.0", "PQ4A", "Recent sessions"])
+        await assertFrame("WelcomeCard narrow", ["Psionic Code v0.2.0", "PQ4A"])
 
         process.stdout.write("W3D_ALL_11_OPENTUI_COMPONENTS_VERIFIED")
       } finally {

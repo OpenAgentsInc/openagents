@@ -192,28 +192,6 @@ export function computeWelcomeCardLayout(
   if (input.worktreeName) branchParts.push(`worktree:${input.worktreeName}`)
   const branchLine = branchParts.length > 0 ? branchParts.join(" · ") : undefined
 
-  const nowMs = input.nowMs ?? Date.now()
-  const rightBudget = mode === "wide" ? Math.max(28, Math.floor(safeCols * 0.5) - 4) : safeCols - 6
-  const sessions = (input.recentSessions ?? []).slice(0, mode === "wide" ? 3 : 2)
-  const recentLines: Array<string> =
-    sessions.length === 0
-      ? ["No recent sessions for this workspace"]
-      : sessions.map((s) => {
-          const rel = formatRelativeTime(s.updatedAt, nowMs)
-          const prompt = s.firstPrompt.replace(/\s+/g, " ").trim() || "(empty prompt)"
-          const suffix = rel ? ` (${rel})` : ""
-          const maxPrompt = Math.max(10, rightBudget - suffix.length - 4)
-          return `${PSIONIC_GLYPHS.bullet} ${truncateLine(prompt, maxPrompt)}${suffix}`
-        })
-  if (sessions.length > 0) {
-    recentLines.push("/resume for more")
-  }
-
-  const rawTips = input.tips ?? DEFAULT_WELCOME_TIPS
-  const tipLines = rawTips
-    .slice(0, mode === "wide" ? 3 : 2)
-    .map((tip) => truncateLine(`${PSIONIC_GLYPHS.pointer} ${tip}`, rightBudget))
-
   return {
     mode,
     cols: safeCols,
@@ -222,8 +200,8 @@ export function computeWelcomeCardLayout(
     endpointLine: truncateLine(endpointLine, pathBudget + 8),
     workspaceLine,
     ...(branchLine ? { branchLine: truncateLine(branchLine, pathBudget + 8) } : {}),
-    recentLines,
-    tipLines,
+    recentLines: [],
+    tipLines: [],
     notices: input.statusNotices ?? []
   }
 }
@@ -249,13 +227,7 @@ export function formatWelcomeCardLines(
       layout.workspaceLine,
       ...(layout.branchLine ? [layout.branchLine] : [])
     ]
-    const rightRows: Array<string> = [
-      "Recent sessions",
-      ...layout.recentLines,
-      "",
-      "Quick tips",
-      ...layout.tipLines
-    ]
+    const rightRows: Array<string> = []
     const rowCount = Math.max(leftRows.length, rightRows.length)
     lines.push(`┌${"─".repeat(leftWidth + 1)}┬${"─".repeat(rightWidth + 1)}┐`)
     for (let i = 0; i < rowCount; i += 1) {
@@ -272,12 +244,7 @@ export function formatWelcomeCardLines(
       layout.modelLine,
       layout.endpointLine,
       layout.workspaceLine,
-      ...(layout.branchLine ? [layout.branchLine] : []),
-      "─".repeat(Math.min(inner, 24)),
-      "Recent sessions",
-      ...layout.recentLines,
-      "Quick tips",
-      ...layout.tipLines
+      ...(layout.branchLine ? [layout.branchLine] : [])
     ]
     for (const row of stackRows) {
       lines.push(`│ ${truncateLine(row, inner).padEnd(inner, " ")} │`)
@@ -403,58 +370,7 @@ export function renderWelcomeCard(
     )
   }
 
-  // Right (or bottom) activity & tips column
-  const rightCol = new BoxRenderable(renderer, {
-    width: layout.mode === "wide" ? "52%" : "100%",
-    flexDirection: "column",
-    border: layout.mode === "wide",
-    borderStyle: "single",
-    borderColor: theme.border.subtle,
-    paddingLeft: layout.mode === "wide" ? 1 : 0
-  })
-
-  rightCol.add(
-    new TextRenderable(renderer, {
-      content: t`${bold(fg(theme.text.primary)("Recent sessions"))}`,
-      width: "100%",
-      height: 1,
-      truncate: true
-    })
-  )
-  for (const line of layout.recentLines) {
-    rightCol.add(
-      new TextRenderable(renderer, {
-        content: line,
-        fg: line === "/resume for more" ? theme.text.muted : theme.text.secondary,
-        width: "100%",
-        height: 1,
-        truncate: true
-      })
-    )
-  }
-
-  rightCol.add(
-    new TextRenderable(renderer, {
-      content: t`${bold(fg(theme.text.primary)("Quick tips"))}`,
-      width: "100%",
-      height: 1,
-      truncate: true
-    })
-  )
-  for (const tip of layout.tipLines) {
-    rightCol.add(
-      new TextRenderable(renderer, {
-        content: tip,
-        fg: theme.text.muted,
-        width: "100%",
-        height: 1,
-        truncate: true
-      })
-    )
-  }
-
   cardBox.add(leftCol)
-  cardBox.add(rightCol)
   container.add(cardBox)
 
   // Startup StatusNotices

@@ -661,11 +661,11 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
     category: "Core Shell & HUD",
     wave: "Wave 3D",
     description:
-      "Startup 2-column WelcomeCard showing local Psionic model, loopback endpoint, recent sessions, tips, and startup StatusNotices (collapses cleanly under 80 cols).",
+      "Startup 2-column WelcomeCard showing local Psionic model, loopback endpoint, and startup StatusNotices (collapses cleanly under 80 cols).",
     checklist: [
       "Local Psionic model & 127.0.0.1 endpoint shown (zero cloud/USD copy)",
       "2-column split at 120 cols; clean single-column collapse at 76 cols",
-      "Recent sessions & warning notice readable in all themes"
+      "Warning notice readable in all themes"
     ],
     mount: (renderer, container, theme, { width }) => {
       renderWelcomeCard(
