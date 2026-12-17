@@ -25,7 +25,6 @@ import {
   computeSyncOperationDigest,
   recordCommittedDeviceOpSeqInTx,
 } from "./shared/e2eeSync";
-import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   type EncryptionTier,
   INLINE_PAYLOAD_CAP_BYTES,
@@ -581,50 +580,6 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
         createdMs: now,
       })
       .pipe(Effect.orDie);
-
-    const isOpaqueWakeSync =
-      args.encryptionTier === "e2ee_pq" || hasCiphertextEnvelope;
-    if (isOpaqueWakeSync) {
-      for (let i = 0; i < syntheticEvents.length; i++) {
-        const ev = syntheticEvents[i]!;
-        const evSeq = insertedEventSeqs[i] ?? lastEventSeq;
-        if (ev.kind === "approval" && ev.approvalStatus === "requested") {
-          yield* scheduleNotificationTransition({
-            accountId: ownerAccountId,
-            conversationId,
-            ...(turnId.length > 0 ? { turnId } : {}),
-            ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
-            threadTitle: "",
-            triggerKind: "approval_pending",
-            opaqueWake: true,
-            eventSeq: evSeq,
-            nowMs: ev.createdMs,
-          });
-        } else if (ev.kind === "completed") {
-          yield* scheduleNotificationTransition({
-            accountId: ownerAccountId,
-            conversationId,
-            ...(turnId.length > 0 ? { turnId } : {}),
-            threadTitle: "",
-            triggerKind: "turn_completed",
-            opaqueWake: true,
-            eventSeq: evSeq,
-            nowMs: ev.createdMs,
-          });
-        } else if (ev.kind === "failed") {
-          yield* scheduleNotificationTransition({
-            accountId: ownerAccountId,
-            conversationId,
-            ...(turnId.length > 0 ? { turnId } : {}),
-            threadTitle: "",
-            triggerKind: "turn_failed",
-            opaqueWake: true,
-            eventSeq: evSeq,
-            nowMs: ev.createdMs,
-          });
-        }
-      }
-    }
 
     return reply;
   }),
@@ -1240,94 +1195,6 @@ const applySyncInternal = FunctionImpl.make(
           createdMs: now,
         })
         .pipe(Effect.orDie);
-
-      const threadTitle = args.title ?? conv.title ?? "OpenAgents";
-      for (let i = 0; i < items.length; i++) {
-        const ev = items[i]!;
-        const evSeq = insertedEvents[i]?.sequence ?? lastEventSeq;
-        const isOpaqueWake =
-          effectiveEncryptionTier === "e2ee_pq" ||
-          hasCiphertextEnvelope ||
-          ev.ciphertextEnvelope !== undefined;
-
-        if (ev.kind === "approval" && ev.approvalStatus === "requested") {
-          yield* scheduleNotificationTransition({
-            accountId: ownerAccountId,
-            conversationId: resolvedConversationId,
-            ...(conv.projectId !== undefined
-              ? { projectId: conv.projectId }
-              : {}),
-            ...(turnId.length > 0 ? { turnId } : {}),
-            ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
-            threadTitle: isOpaqueWake ? "" : threadTitle,
-            triggerKind: "approval_pending",
-            ...(isOpaqueWake
-              ? { opaqueWake: true, eventSeq: evSeq }
-              : {
-                  detail:
-                    ev.text ||
-                    (ev.toolName.trim().length > 0
-                      ? `Approve ${ev.toolName.trim()}`
-                      : ev.question === true
-                        ? "Agent has a question"
-                        : "Approval required"),
-                }),
-            ...(conv.snoozedUntilMs !== undefined
-              ? { snoozedUntilMs: conv.snoozedUntilMs }
-              : {}),
-            nowMs: ev.createdMs,
-          });
-        } else if (ev.kind === "completed") {
-          yield* scheduleNotificationTransition({
-            accountId: ownerAccountId,
-            conversationId: resolvedConversationId,
-            ...(conv.projectId !== undefined
-              ? { projectId: conv.projectId }
-              : {}),
-            ...(turnId.length > 0 ? { turnId } : {}),
-            threadTitle: isOpaqueWake ? "" : threadTitle,
-            triggerKind: "turn_completed",
-            ...(isOpaqueWake
-              ? { opaqueWake: true, eventSeq: evSeq }
-              : { detail: ev.text || undefined }),
-            ...(conv.snoozedUntilMs !== undefined
-              ? { snoozedUntilMs: conv.snoozedUntilMs }
-              : {}),
-            nowMs: ev.createdMs,
-          });
-        } else if (ev.kind === "failed") {
-          yield* scheduleNotificationTransition({
-            accountId: ownerAccountId,
-            conversationId: resolvedConversationId,
-            ...(conv.projectId !== undefined
-              ? { projectId: conv.projectId }
-              : {}),
-            ...(turnId.length > 0 ? { turnId } : {}),
-            threadTitle: isOpaqueWake ? "" : threadTitle,
-            triggerKind: "turn_failed",
-            ...(isOpaqueWake
-              ? { opaqueWake: true, eventSeq: evSeq }
-              : { detail: ev.text || ev.stopReason || "failed" }),
-            ...(conv.snoozedUntilMs !== undefined
-              ? { snoozedUntilMs: conv.snoozedUntilMs }
-              : {}),
-            nowMs: ev.createdMs,
-          });
-        } else if (ev.kind === "cancelled") {
-          yield* scheduleNotificationTransition({
-            accountId: ownerAccountId,
-            conversationId: resolvedConversationId,
-            ...(conv.projectId !== undefined
-              ? { projectId: conv.projectId }
-              : {}),
-            ...(turnId.length > 0 ? { turnId } : {}),
-            threadTitle: isOpaqueWake ? "" : threadTitle,
-            triggerKind: "turn_cancelled",
-            ...(isOpaqueWake ? { opaqueWake: true, eventSeq: evSeq } : {}),
-            nowMs: ev.createdMs,
-          });
-        }
-      }
 
       return {
         ok: true,

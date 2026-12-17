@@ -476,18 +476,6 @@ const revokeE2eeDevice = FunctionImpl.make(
         revokedSessionCount += 1;
       }
 
-      // 5. Unregister any mobilePushDevices row bound to the revoked device
-      const pushRow = yield* reader
-        .table("mobilePushDevices")
-        .index("by_account_device", (q) =>
-          q.eq("accountId", account.accountId).eq("deviceId", targetDeviceId),
-        )
-        .first()
-        .pipe(Effect.orDie);
-      if (Option.isSome(pushRow)) {
-        yield* writer.table("mobilePushDevices").delete(pushRow.value._id);
-      }
-
       const updatedDevice = yield* reader
         .table("devices")
         .get(targetOpt.value._id)

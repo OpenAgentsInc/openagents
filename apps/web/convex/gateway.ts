@@ -1,19 +1,13 @@
 import registeredFunctions from "../confect/_generated/registeredFunctions/gateway";
 
 export const closeTaskBudgetInternal = registeredFunctions.closeTaskBudgetInternal;
-export const createExperimentInternal = registeredFunctions.createExperimentInternal;
 export const createTaskBudgetInternal = registeredFunctions.createTaskBudgetInternal;
 export const getAutoRechargeInternal = registeredFunctions.getAutoRechargeInternal;
-export const getExperimentInternal = registeredFunctions.getExperimentInternal;
 export const getTaskBudgetInternal = registeredFunctions.getTaskBudgetInternal;
 export const holdTaskBudgetInternal = registeredFunctions.holdTaskBudgetInternal;
-export const listExperimentsInternal = registeredFunctions.listExperimentsInternal;
-export const listFeedbackByAccountInternal = registeredFunctions.listFeedbackByAccountInternal;
-export const listSellerEarningsInternal = registeredFunctions.listSellerEarningsInternal;
 export const listTaskBudgetsInternal = registeredFunctions.listTaskBudgetsInternal;
 export const listUsageReceiptsByAccountInternal = registeredFunctions.listUsageReceiptsByAccountInternal;
 export const patchTaskBudgetInternal = registeredFunctions.patchTaskBudgetInternal;
-export const recordFeedbackInternal = registeredFunctions.recordFeedbackInternal;
 export const recordUsageReceiptInternal = registeredFunctions.recordUsageReceiptInternal;
 export const settleTaskBudgetInternal = registeredFunctions.settleTaskBudgetInternal;
 export const upsertAutoRechargeInternal = registeredFunctions.upsertAutoRechargeInternal;

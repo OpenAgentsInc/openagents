@@ -1,6 +1,5 @@
 import { ConfigProvider, Effect, Option, Redacted } from "effect"
 import { describe, expect, it } from "vitest"
-import { loadApnsPushEnvConfig, loadFcmPushEnvConfig } from "../../confect/shared/notificationsEnvConfig.ts"
 import { loadSandboxBridgeConfig } from "../sandbox/bridgeConfig.ts"
 import {
   directSimpleChatEnvConfig,
@@ -249,26 +248,7 @@ describe("Effect Config & Config.Redacted env parsers (#14523)", () => {
     expect(JSON.stringify(vaultCfg)).not.toContain("vault-secret-old")
   })
 
-  it("parses Confect APNs/FCM push configs and DesktopHostProviderTurnEnvConfig with <redacted> secret masking (#14544)", () => {
-    const apns = loadApnsPushEnvConfig({
-      OA_APNS_KEY_ID: "KEY123",
-      OA_APNS_TEAM_ID: "TEAM456",
-      OA_APNS_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----SECRET_PEM-----END PRIVATE KEY-----",
-      OA_APNS_ENVIRONMENT: "sandbox"
-    })
-    expect(apns.defaultEnvironment).toBe("sandbox")
-    expect(String(Option.getOrThrow(apns.privateKeyPem))).toBe("<redacted>")
-    expect(JSON.stringify(apns)).not.toContain("SECRET_PEM")
-    expect(Redacted.value(Option.getOrThrow(apns.privateKeyPem))).toContain("SECRET_PEM")
-
-    const fcm = loadFcmPushEnvConfig({
-      OA_FCM_PROJECT_ID: "proj-1",
-      OA_FCM_ACCESS_TOKEN: "fcm-oauth-secret-token"
-    })
-    expect(String(Option.getOrThrow(fcm.accessToken))).toBe("<redacted>")
-    expect(JSON.stringify(fcm)).not.toContain("fcm-oauth-secret-token")
-    expect(Redacted.value(Option.getOrThrow(fcm.accessToken))).toBe("fcm-oauth-secret-token")
-
+  it("parses DesktopHostProviderTurnEnvConfig(#14544)", () => {
     const ptDef = loadDesktopHostProviderTurnEnvConfig({})
     expect(ptDef.claudeBin).toBe("claude")
     expect(ptDef.codexBin).toBe("codex")

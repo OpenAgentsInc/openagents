@@ -43,16 +43,6 @@ export type {
   ProjectMcpToolSummary
 } from "@openagentsinc/shared/project-connectors.ts"
 export type {
-  ProposedPlanTask,
-  ProposedProjectPlan
-} from "@openagentsinc/shared/coordinator-planning.ts"
-export type {
-  IssueDetail,
-  IssueListStateFilter,
-  IssueSummary,
-  IssueTrackerKind
-} from "@openagentsinc/shared/issue-trackers.ts"
-export type {
   DiffReviewCommentChip,
   WorkspaceCommitSummary,
   WorkspaceDiffFile,

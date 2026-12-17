@@ -163,47 +163,11 @@ export const resolveConversationTenantAuthorization = (params: {
   DatabaseReader
 > =>
   Effect.gen(function* () {
-    const reader = yield* DatabaseReader;
     const cleanTeam = params.teamId?.trim() ?? "";
-    const cleanProject = params.projectId?.trim() ?? "";
     const needWrite = params.requireWrite ?? true;
 
-    let effectiveTeam = cleanTeam;
-
-    if (cleanProject.length > 0) {
-      const proj = yield* reader
-        .table("projects")
-        .index("by_projectId", (q) => q.eq("projectId", cleanProject))
-        .first()
-        .pipe(Effect.orDie);
-      if (Option.isNone(proj)) {
-        return {
-          authorized: false,
-          effectiveTeamId: null,
-          reason: `Project "${cleanProject}" not found.`,
-        };
-      }
-      const projTeam = proj.value.teamId?.trim() ?? "";
-      if (projTeam.length > 0) {
-        if (cleanTeam.length > 0 && cleanTeam !== projTeam) {
-          return {
-            authorized: false,
-            effectiveTeamId: null,
-            reason: "Project belongs to a different team.",
-          };
-        }
-        effectiveTeam = projTeam;
-      } else if (proj.value.accountId !== params.accountId) {
-        return {
-          authorized: false,
-          effectiveTeamId: null,
-          reason: "Not authorized to access this personal project.",
-        };
-      }
-    }
-
-    if (effectiveTeam.length > 0) {
-      const m = yield* checkTeamMembership(params.accountId, effectiveTeam);
+    if (cleanTeam.length > 0) {
+      const m = yield* checkTeamMembership(params.accountId, cleanTeam);
       if (Option.isNone(m)) {
         return {
           authorized: false,
@@ -214,11 +178,11 @@ export const resolveConversationTenantAuthorization = (params: {
       if (needWrite && m.value.role === "viewer") {
         return {
           authorized: false,
-          effectiveTeamId: effectiveTeam,
+          effectiveTeamId: cleanTeam,
           reason: "Team viewers have read-only access.",
         };
       }
-      return { authorized: true, effectiveTeamId: effectiveTeam };
+      return { authorized: true, effectiveTeamId: cleanTeam };
     }
 
     return { authorized: true, effectiveTeamId: null };
@@ -232,7 +196,7 @@ export const resolveConversationTenantAuthorization = (params: {
 export const resolveEffectiveTeamId = (
   accountId: string,
   teamId?: string | undefined,
-  projectId?: string | undefined,
+  _projectId?: string | undefined,
 ): Effect.Effect<string | undefined, never, DatabaseReader> =>
   Effect.gen(function* () {
     const cleanTeam = teamId?.trim() ?? "";
@@ -240,26 +204,6 @@ export const resolveEffectiveTeamId = (
       const m = yield* checkTeamMembership(accountId, cleanTeam);
       if (Option.isSome(m)) {
         return cleanTeam;
-      }
-    }
-
-    const cleanProject = projectId?.trim() ?? "";
-    if (cleanProject.length > 0) {
-      const reader = yield* DatabaseReader;
-      const proj = yield* reader
-        .table("projects")
-        .index("by_projectId", (q) => q.eq("projectId", cleanProject))
-        .first()
-        .pipe(Effect.orDie);
-      if (
-        Option.isSome(proj) &&
-        proj.value.teamId &&
-        proj.value.teamId.length > 0
-      ) {
-        const m = yield* checkTeamMembership(accountId, proj.value.teamId);
-        if (Option.isSome(m)) {
-          return proj.value.teamId;
-        }
       }
     }
 
@@ -274,29 +218,8 @@ const checkConversationCandidateAccess = (
   Effect.gen(function* () {
     if (doc.deleting === true) return false;
 
-    const reader = yield* DatabaseReader;
-
-    let effectiveTeamId =
+    const effectiveTeamId =
       doc.teamId !== undefined && doc.teamId.length > 0 ? doc.teamId : "";
-
-    if (
-      effectiveTeamId.length === 0 &&
-      doc.projectId !== undefined &&
-      doc.projectId.length > 0
-    ) {
-      const proj = yield* reader
-        .table("projects")
-        .index("by_projectId", (q) => q.eq("projectId", doc.projectId!))
-        .first()
-        .pipe(Effect.orDie);
-      if (
-        Option.isSome(proj) &&
-        proj.value.teamId &&
-        proj.value.teamId.length > 0
-      ) {
-        effectiveTeamId = proj.value.teamId;
-      }
-    }
 
     const role =
       effectiveTeamId.length > 0

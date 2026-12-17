@@ -1,12 +1,73 @@
 import { Option, Schema } from "effect"
 import type { AgentRuntimeCapabilities } from "./agent-runtimes.ts"
 import { recordNonFatalError } from "./error-format.ts"
-import {
-  KnowledgeCanvasItem,
-  KnowledgeDraftItem,
-  KnowledgeSourceItem,
-  type WorkspaceModeKind
-} from "./briefings.ts"
+
+export const WorkspaceModeKind = Schema.Literals(["code", "knowledge"])
+export type WorkspaceModeKind = typeof WorkspaceModeKind.Type
+
+export interface InferWorkspaceModeInput {
+  readonly hasGitRepo?: boolean | null | undefined
+  readonly repoCount?: number | null | undefined
+  readonly workspacePath?: string | null | undefined
+  readonly runtimeHasWorkspaceFs?: boolean | null | undefined
+  readonly explicitMode?: WorkspaceModeKind | null | undefined
+}
+
+const NON_REPO_WORKSPACE_PATH_RE =
+  /^(?:\/?(?:knowledge|briefings?|reader|notes|research|inbox|empty|scratch)(?:\/|$)|\/workspace\/(?:empty|knowledge|briefings?|reader|notes|research)(?:\/|$))/i
+
+export const inferWorkspaceMode = (input: InferWorkspaceModeInput): WorkspaceModeKind => {
+  if (input.explicitMode === "code" || input.explicitMode === "knowledge") {
+    return input.explicitMode
+  }
+  if (input.runtimeHasWorkspaceFs === false) {
+    return "knowledge"
+  }
+  if (input.hasGitRepo === true) {
+    return "code"
+  }
+  if (typeof input.repoCount === "number" && Number.isFinite(input.repoCount)) {
+    if (input.repoCount > 0) return "code"
+    return "knowledge"
+  }
+  if (input.hasGitRepo === false) {
+    return "knowledge"
+  }
+  const cleanPath = (input.workspacePath ?? "").trim()
+  if (cleanPath.length === 0 || cleanPath === "/" || NON_REPO_WORKSPACE_PATH_RE.test(cleanPath)) {
+    return "knowledge"
+  }
+  return "code"
+}
+
+export const KnowledgeSourceItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  url: Schema.String,
+  kind: Schema.Literals(["url", "arxiv", "pdf", "briefing", "citation"]),
+  domain: Schema.String,
+  excerpt: Schema.optional(Schema.String)
+})
+export type KnowledgeSourceItem = typeof KnowledgeSourceItem.Type
+
+export const KnowledgeCanvasItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  versionLabel: Schema.optional(Schema.String),
+  summary: Schema.optional(Schema.String),
+  html: Schema.optional(Schema.String),
+  perspectives: Schema.optional(Schema.Array(Schema.String))
+})
+export type KnowledgeCanvasItem = typeof KnowledgeCanvasItem.Type
+
+export const KnowledgeDraftItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  kind: Schema.Literals(["reply", "note", "brief", "outline"]),
+  body: Schema.String,
+  updatedAtLabel: Schema.optional(Schema.String)
+})
+export type KnowledgeDraftItem = typeof KnowledgeDraftItem.Type
 
 /**
  * Per-thread resizable, maximizable, reorderable multi-tab right panel state model

@@ -101,25 +101,17 @@ const enrichTeamSummary = (teamId: string, role: TeamRole) =>
       .pipe(Effect.orDie);
     if (Option.isNone(teamOpt)) return null;
 
-    const [members, projects] = yield* Effect.all([
-      reader
-        .table("teamMembers")
-        .index("by_team", (q) => q.eq("teamId", teamId))
-        .collect()
-        .pipe(Effect.orDie),
-      reader
-        .table("projects")
-        .index("by_team", (q) => q.eq("teamId", teamId))
-        .collect()
-        .pipe(Effect.orDie),
-    ]);
+    const members = yield* reader
+      .table("teamMembers")
+      .index("by_team", (q) => q.eq("teamId", teamId))
+      .collect()
+      .pipe(Effect.orDie);
 
-    const activeProjects = projects.filter((p) => p.archived !== true);
     return buildTeamSummary(
       teamOpt.value,
       role,
       members.length,
-      activeProjects.length,
+      0,
     );
   });
 
@@ -1202,15 +1194,7 @@ const listPublicInternal = FunctionImpl.make(
       const out: Array<PublicTeamProjectionResult> = [];
       for (const team of publicTeams) {
         if (team.status !== "active") continue;
-        const projects = yield* reader
-          .table("projects")
-          .index("by_team", (q) => q.eq("teamId", team.teamId))
-          .collect()
-          .pipe(Effect.orDie);
-        const publicCount = projects.filter(
-          (p) => p.visibility === "public" && p.archived !== true,
-        ).length;
-        out.push(projectPublicTeam(team, publicCount));
+        out.push(projectPublicTeam(team, 0));
       }
       out.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.name.localeCompare(b.name));
       return out;
@@ -1236,15 +1220,7 @@ const getPublicBySlugInternal = FunctionImpl.make(
       if (Option.isNone(teamOpt) || teamOpt.value.status !== "active") {
         return null;
       }
-      const projects = yield* reader
-        .table("projects")
-        .index("by_team", (q) => q.eq("teamId", teamOpt.value.teamId))
-        .collect()
-        .pipe(Effect.orDie);
-      const publicCount = projects.filter(
-        (p) => p.visibility === "public" && p.archived !== true,
-      ).length;
-      return projectPublicTeam(teamOpt.value, publicCount);
+      return projectPublicTeam(teamOpt.value, 0);
     }),
 );
 

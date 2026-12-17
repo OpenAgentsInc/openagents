@@ -68,3 +68,86 @@ export const AppRoute = Route.union({
   NotFound: Route.make("/*")
 })
 export type AppRoute = typeof AppRoute.Type
+
+export type ParsedOpenAgentsDeepLink =
+  | { readonly kind: "conversation"; readonly conversationId: string }
+  | { readonly kind: "project_thread"; readonly projectId: string; readonly conversationId: string }
+  | { readonly kind: "project"; readonly projectId: string }
+  | { readonly kind: "settings"; readonly section?: string | undefined }
+  | { readonly kind: "environments" }
+  | { readonly kind: "machine"; readonly hostId: string }
+  | {
+      readonly kind: "pair"
+      readonly code?: string | undefined
+      readonly localOrigin?: string | undefined
+      readonly endpointId?: string | undefined
+    }
+  | { readonly kind: "unknown" }
+
+export const parseOpenAgentsDeepLink = (rawUrl: string): ParsedOpenAgentsDeepLink => {
+  const trimmed = rawUrl.trim()
+  if (trimmed.length === 0) return { kind: "unknown" }
+  const normalized = trimmed.startsWith("openagents://")
+    ? trimmed
+    : trimmed.startsWith("/")
+      ? `openagents://${trimmed.replace(/^\/+/, "")}`
+      : trimmed
+  if (!normalized.toLowerCase().startsWith("openagents://")) {
+    return { kind: "unknown" }
+  }
+  const rest = normalized.slice("openagents://".length).split(/[?#]/)[0] ?? ""
+  const segments = rest
+    .split("/")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+  if (segments.length === 0) return { kind: "unknown" }
+
+  const decodeSeg = (seg: string): string => {
+    try {
+      return decodeURIComponent(seg)
+    } catch {
+      return seg
+    }
+  }
+
+  if (segments[0] === "chat" && segments.length >= 2) {
+    return { kind: "conversation", conversationId: decodeSeg(segments[1]!) }
+  }
+  if (segments[0] === "projects" && segments.length >= 4 && segments[2] === "threads") {
+    return {
+      kind: "project_thread",
+      projectId: decodeSeg(segments[1]!),
+      conversationId: decodeSeg(segments[3]!)
+    }
+  }
+  if (segments[0] === "projects" && segments.length >= 2) {
+    return { kind: "project", projectId: decodeSeg(segments[1]!) }
+  }
+  if (segments[0] === "settings") {
+    return {
+      kind: "settings",
+      ...(segments[1] ? { section: decodeSeg(segments[1]) } : {})
+    }
+  }
+  if (segments[0] === "environments") {
+    return { kind: "environments" }
+  }
+  if (segments[0] === "machines" && segments.length >= 2) {
+    return { kind: "machine", hostId: decodeSeg(segments[1]!) }
+  }
+  if (segments[0] === "pair") {
+    const queryPart = normalized.includes("?") ? normalized.slice(normalized.indexOf("?") + 1).split("#")[0] ?? "" : ""
+    const params = new URLSearchParams(queryPart)
+    const code = params.get("code")?.trim() || undefined
+    const localOrigin = params.get("localOrigin")?.trim() || undefined
+    const endpointId = params.get("endpointId")?.trim() || undefined
+    return {
+      kind: "pair",
+      ...(code ? { code } : {}),
+      ...(localOrigin ? { localOrigin } : {}),
+      ...(endpointId ? { endpointId } : {})
+    }
+  }
+  return { kind: "unknown" }
+}
+

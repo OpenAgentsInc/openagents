@@ -20,13 +20,7 @@ import {
   verifyNostrEvent,
   verifySchnorr
 } from "../src/nip-schnorr.ts"
-import {
-  isValidWorktreeBranchName,
-  isValidWorktreeThreadId,
-  parseWorktreeRepoSlug
-} from "../src/node/desktop-worktree.ts"
 import { decodeInferenceRequestBodyStream } from "../src/node/inference-compression.ts"
-import { sha256Hex as repoConfigSha256Hex } from "../src/repo-config.ts"
 import { AppRoute } from "../src/routes.ts"
 import {
   bytesToHex,
@@ -61,7 +55,6 @@ describe("@openagentsinc/shared isomorphic SHA-256, UTF-8 & Schnorr primitives",
       const expected = createHash("sha256").update(input, "utf8").digest("hex")
       expect(sha256Hex(input)).toBe(expected)
       expect(computeSha256Hex(input)).toBe(expected)
-      expect(repoConfigSha256Hex(input)).toBe(expected)
       expect(utf8ByteLength(input)).toBe(Buffer.byteLength(input, "utf8"))
     }
 
@@ -242,19 +235,7 @@ describe("@openagentsinc/shared routes, composer delegates, workspace & node sub
     if (!backslashRes.ok) expect(backslashRes.code).toBe("invalid_path")
   })
 
-  it("validates Node subpath worktree identifiers and decodes identity inference streams", async () => {
-    expect(isValidWorktreeThreadId("thread_14321-shared")).toBe(true)
-    expect(isValidWorktreeThreadId("../bad")).toBe(false)
-    expect(isValidWorktreeBranchName("feat/shared-node-subpath")).toBe(true)
-    expect(isValidWorktreeBranchName("-bad-flag")).toBe(false)
-    expect(parseWorktreeRepoSlug("OpenAgentsInc/openagents")).toEqual({
-      ok: true,
-      owner: "openagentsinc",
-      repo: "openagents",
-      slug: "openagentsinc/openagents",
-      repoDir: "openagents"
-    })
-
+  it("decodes identity inference streams", async () => {
     const payload = JSON.stringify({ model: "gemini-4", stream: true })
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {

@@ -21,7 +21,6 @@ import {
   resolveEffectiveTeamId,
   sanitizeConversationMembersForTeam,
 } from "./shared/conversationAccess";
-import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   INLINE_PAYLOAD_CAP_BYTES,
   resolveCompletedTurnState,
@@ -267,56 +266,6 @@ const listConversationsInternal = FunctionImpl.make(
             return a.externalId.localeCompare(b.externalId);
           })
           .slice(0, maxItems);
-      }
-
-      if (targetTeamId.length === 0 && targetProjectId.length > 0) {
-        const proj = yield* reader
-          .table("projects")
-          .index("by_projectId", (q) => q.eq("projectId", targetProjectId))
-          .first()
-          .pipe(Effect.orDie);
-        if (Option.isSome(proj) && proj.value.teamId && proj.value.teamId.length > 0) {
-          const membership = yield* reader
-            .table("teamMembers")
-            .index("by_team_account", (q) =>
-              q.eq("teamId", proj.value.teamId!).eq("accountId", accountId),
-            )
-            .first()
-            .pipe(Effect.orDie);
-          if (Option.isNone(membership)) {
-            return [];
-          }
-          const role = membership.value.role as ConversationTeamRole;
-          const projRows = yield* reader
-            .table("conversations")
-            .index("by_project", (q) => q.eq("projectId", targetProjectId), "desc")
-            .take(fetchLimit)
-            .pipe(Effect.orDie);
-          return projRows
-            .filter(
-              (doc) =>
-                doc.deleting !== true &&
-                (includeArchived === true || doc.archived === false) &&
-                canListConversationInScope(
-                  {
-                    accountId: doc.accountId,
-                    teamId: doc.teamId ?? proj.value.teamId,
-                    access: doc.access,
-                    memberAccountIds: doc.memberAccountIds,
-                    isShared: doc.isShared,
-                    deleting: doc.deleting,
-                  },
-                  accountId,
-                  role,
-                ),
-            )
-            .sort((a, b) => {
-              if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-              if (a.updatedMs !== b.updatedMs) return b.updatedMs - a.updatedMs;
-              return a.externalId.localeCompare(b.externalId);
-            })
-            .slice(0, maxItems);
-        }
       }
 
       if (includeArchived === true) {
@@ -746,83 +695,6 @@ const appendEventInternal = FunctionImpl.make(
             })
             .pipe(Effect.orDie);
         }
-      }
-
-      if (kind === "approval" && resolvedApprovalStatus === "requested") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          ...(ticket !== undefined ? { ticket } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "approval_pending",
-          detail:
-            clampedText ||
-            (toolName && toolName.trim().length > 0
-              ? `Approve ${toolName.trim()}`
-              : question === true
-                ? "Agent has a question"
-                : "Approval required"),
-          ...(conv.snoozedUntilMs !== undefined
-            ? { snoozedUntilMs: conv.snoozedUntilMs }
-            : {}),
-          nowMs: now,
-        });
-      } else if (
-        kind === "approval" &&
-        (resolvedApprovalStatus === "approved" ||
-          resolvedApprovalStatus === "denied" ||
-          resolvedApprovalStatus === "steered")
-      ) {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_started",
-          detail: "Resuming run",
-          nowMs: now,
-        });
-      } else if (kind === "completed") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_completed",
-          detail: clampedText || undefined,
-          ...(conv.snoozedUntilMs !== undefined
-            ? { snoozedUntilMs: conv.snoozedUntilMs }
-            : {}),
-          nowMs: now,
-        });
-      } else if (kind === "failed") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_failed",
-          detail: clampedText || resolvedStopReason || "failed",
-          ...(conv.snoozedUntilMs !== undefined
-            ? { snoozedUntilMs: conv.snoozedUntilMs }
-            : {}),
-          nowMs: now,
-        });
-      } else if (kind === "cancelled") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_cancelled",
-          nowMs: now,
-        });
       }
 
       return yield* reader

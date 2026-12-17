@@ -39,13 +39,195 @@ import {
   type ReAnchorExample
 } from "./reanchor.ts"
 import { sha256Hex, utf8Compare } from "./sha256.ts"
-import {
-  DEFAULT_FAST_RESOLUTION_BUDGET_MS,
-  VERIFIER_CASCADE_SCHEMA_ID,
-  summarizeCascadeParetoTelemetry,
-  type CascadeDecision,
-  type CascadeParetoTelemetry
-} from "./verifier-cascade.ts"
+
+export const VERIFIER_CASCADE_SCHEMA_ID = "openagents.verifier.cascade.v1" as const
+export const DEFAULT_FAST_RESOLUTION_BUDGET_MS = 1_000
+const DEFAULT_STANDALONE_FRONTIER_COST_USD_PER_PAIR = 0.00079
+
+export const CascadeStage = Schema.Literals([
+  "stage0_deterministic",
+  "stage1_fast_judgment",
+  "stage2_frontier"
+])
+export type CascadeStage = typeof CascadeStage.Type
+
+export const CascadeVerdict = Schema.Literals([
+  "pass",
+  "fail",
+  "prefer_a",
+  "prefer_b",
+  "tie"
+])
+export type CascadeVerdict = typeof CascadeVerdict.Type
+
+export const CascadeDecision = Schema.Struct({
+  schema: Schema.Literal(VERIFIER_CASCADE_SCHEMA_ID),
+  verdict: CascadeVerdict,
+  resolvedStage: CascadeStage,
+  escalatedToFrontier: Schema.Boolean,
+  confidence: Schema.Number,
+  tau: Schema.Number,
+  calibratedProbs: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  rawStage1Probs: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  stage1CalibrationApplied: Schema.Boolean,
+  stage1CalibrationRefusalReason: Schema.optional(
+    Schema.Literals([
+      "identity_mismatch",
+      "digest_mismatch",
+      "insufficient_samples",
+      "invalid_bins",
+      "invalid_probability"
+    ])
+  ),
+  bidirectionalDebiasedProbability: Schema.optional(Schema.Number),
+  bidirectionalPositionBiasDelta: Schema.optional(Schema.Number),
+  stage0LatencyMs: Schema.Number,
+  stage1LatencyMs: Schema.Number,
+  stage2LatencyMs: Schema.Number,
+  totalLatencyMs: Schema.Number,
+  estimatedCostUsd: Schema.Number,
+  resolvedUnder1s: Schema.Boolean,
+  reason: Schema.String
+})
+export type CascadeDecision = typeof CascadeDecision.Type
+
+export const CascadeParetoTelemetry = Schema.Struct({
+  totalItems: Schema.Number,
+  stage0Count: Schema.Number,
+  stage0HitRate: Schema.Number,
+  stage1Count: Schema.Number,
+  stage1HitRate: Schema.Number,
+  stage2Count: Schema.Number,
+  stage2HitRate: Schema.Number,
+  resolvedUnder1sCount: Schema.Number,
+  resolvedUnder1sRate: Schema.Number,
+  zeroCostCount: Schema.Number,
+  zeroCostRate: Schema.Number,
+  cascadeCostUsdPer1000: Schema.Number,
+  standaloneFrontierCostUsdPer1000: Schema.Number,
+  costSavingsUsdPer1000: Schema.Number,
+  costSavingsPct: Schema.Number,
+  latencyP50Ms: Schema.Number,
+  latencyP95Ms: Schema.Number,
+  latencyMeanMs: Schema.Number,
+  calibrationRefusalCount: Schema.Number,
+  accuracy: Schema.optional(Schema.Number)
+})
+export type CascadeParetoTelemetry = typeof CascadeParetoTelemetry.Type
+
+const computeSortedPercentile = (sorted: ReadonlyArray<number>, q: number): number => {
+  if (sorted.length === 0) return 0
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * q) - 1))
+  return sorted[idx]!
+}
+
+export interface SummarizeCascadeParetoOptions {
+  readonly standaloneFrontierCostUsdPerItem?: number | undefined
+  readonly groundTruthVerdicts?: ReadonlyArray<CascadeVerdict> | undefined
+}
+
+export const summarizeCascadeParetoTelemetry = (
+  decisions: ReadonlyArray<CascadeDecision>,
+  options?: SummarizeCascadeParetoOptions
+): CascadeParetoTelemetry => {
+  const totalItems = decisions.length
+  const standalonePerItem =
+    options?.standaloneFrontierCostUsdPerItem ?? DEFAULT_STANDALONE_FRONTIER_COST_USD_PER_PAIR
+  const standaloneFrontierCostUsdPer1000 = standalonePerItem * 1_000
+
+  if (totalItems === 0) {
+    return {
+      totalItems: 0,
+      stage0Count: 0,
+      stage0HitRate: 0,
+      stage1Count: 0,
+      stage1HitRate: 0,
+      stage2Count: 0,
+      stage2HitRate: 0,
+      resolvedUnder1sCount: 0,
+      resolvedUnder1sRate: 0,
+      zeroCostCount: 0,
+      zeroCostRate: 0,
+      cascadeCostUsdPer1000: 0,
+      standaloneFrontierCostUsdPer1000,
+      costSavingsUsdPer1000: standaloneFrontierCostUsdPer1000,
+      costSavingsPct: 0,
+      latencyP50Ms: 0,
+      latencyP95Ms: 0,
+      latencyMeanMs: 0,
+      calibrationRefusalCount: 0
+    }
+  }
+
+  let stage0Count = 0
+  let stage1Count = 0
+  let stage2Count = 0
+  let resolvedUnder1sCount = 0
+  let zeroCostCount = 0
+  let totalCostUsd = 0
+  let totalLatencyMs = 0
+  let calibrationRefusalCount = 0
+  const latencies: Array<number> = []
+
+  for (const d of decisions) {
+    if (d.resolvedStage === "stage0_deterministic") stage0Count += 1
+    else if (d.resolvedStage === "stage1_fast_judgment") stage1Count += 1
+    else stage2Count += 1
+
+    if (d.resolvedUnder1s) resolvedUnder1sCount += 1
+    if (d.estimatedCostUsd === 0) zeroCostCount += 1
+    if (d.stage1CalibrationRefusalReason !== undefined) calibrationRefusalCount += 1
+
+    totalCostUsd += d.estimatedCostUsd
+    totalLatencyMs += d.totalLatencyMs
+    latencies.push(d.totalLatencyMs)
+  }
+
+  latencies.sort((a, b) => a - b)
+  const cascadeCostUsdPer1000 = (totalCostUsd / totalItems) * 1_000
+  const costSavingsUsdPer1000 = standaloneFrontierCostUsdPer1000 - cascadeCostUsdPer1000
+  const costSavingsPct =
+    standaloneFrontierCostUsdPer1000 > 0
+      ? (costSavingsUsdPer1000 / standaloneFrontierCostUsdPer1000) * 100
+      : 0
+
+  let accuracy: number | undefined
+  if (
+    options?.groundTruthVerdicts !== undefined &&
+    options.groundTruthVerdicts.length === totalItems
+  ) {
+    let correct = 0
+    for (let i = 0; i < totalItems; i++) {
+      if (decisions[i]!.verdict === options.groundTruthVerdicts[i]!) {
+        correct += 1
+      }
+    }
+    accuracy = correct / totalItems
+  }
+
+  return {
+    totalItems,
+    stage0Count,
+    stage0HitRate: stage0Count / totalItems,
+    stage1Count,
+    stage1HitRate: stage1Count / totalItems,
+    stage2Count,
+    stage2HitRate: stage2Count / totalItems,
+    resolvedUnder1sCount,
+    resolvedUnder1sRate: resolvedUnder1sCount / totalItems,
+    zeroCostCount,
+    zeroCostRate: zeroCostCount / totalItems,
+    cascadeCostUsdPer1000,
+    standaloneFrontierCostUsdPer1000,
+    costSavingsUsdPer1000,
+    costSavingsPct,
+    latencyP50Ms: computeSortedPercentile(latencies, 0.5),
+    latencyP95Ms: computeSortedPercentile(latencies, 0.95),
+    latencyMeanMs: totalLatencyMs / totalItems,
+    calibrationRefusalCount,
+    ...(accuracy !== undefined ? { accuracy } : {})
+  }
+}
 
 export const TB_SPRT_SCHEMA_ID = "openagents.tb41.sprt.calibration.v1" as const
 export const DEFAULT_TB_CANARY8_TASKS = 8

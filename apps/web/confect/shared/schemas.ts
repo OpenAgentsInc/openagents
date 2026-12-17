@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { NotificationPreferencesSchema } from "./notifications";
 import {
   DesktopHostSwarmEditionSchema,
   DesktopHostSwarmSourceMixSchema,
@@ -31,6 +30,21 @@ export {
   type DesktopHostSwarmTorrentRow,
   type DesktopHostSwarmTorrentState,
 };
+
+export const NotificationPreferencesSchema = Schema.Struct({
+  notificationsEnabled: Schema.Boolean,
+  liveActivitiesEnabled: Schema.Boolean,
+  notifyOnApproval: Schema.Boolean,
+  notifyOnQuestion: Schema.Boolean,
+  notifyOnCompletion: Schema.Boolean,
+  notifyOnFailure: Schema.Boolean,
+  quietHoursEnabled: Schema.Boolean,
+  quietHoursStartMinute: Schema.Number,
+  quietHoursEndMinute: Schema.Number,
+  utcOffsetMinutes: Schema.Number,
+  timezone: Schema.optional(Schema.String),
+});
+export type NotificationPreferences = typeof NotificationPreferencesSchema.Type;
 
 // ---- Hard system limits & recovery constants (docs/v1 + Convex G2/G3 guardrails) ----
 
@@ -1374,6 +1388,10 @@ export const AgentRuntimeCapabilitiesSchema = Schema.Struct({
 });
 export type AgentRuntimeCapabilities =
   typeof AgentRuntimeCapabilitiesSchema.Type;
+
+export const EnvironmentKindSchema = Schema.Literals(["cloud", "self_hosted"]);
+export type EnvironmentKind = typeof EnvironmentKindSchema.Type;
+
 
 
 

@@ -65,7 +65,6 @@ import {
   generateDeviceKeyPair,
   verifyDeviceApprovalQrPayload
 } from "../src/e2ee-key-hierarchy.ts"
-import { E2eeCollabDoc } from "../src/e2ee-collab-doc.ts"
 import {
   admitE2eeWrite,
   admitEncryptionTierTransition,
@@ -690,88 +689,6 @@ describe("Wave E5 PQ-MLS Team Group Ratcheting (Mandatory 50-Member PCS Drill)",
     expect(new TextDecoder().decode(decryptGroupMessage(peerEpoch3, epoch3Msg))).toBe(
       "Epoch 3 with member_50 onboarded"
     )
-  })
-})
-
-describe("Wave E5 Client-Side E2EE Collaborative Docs CRDT (OA3E frames + compaction)", () => {
-  it("converges 3 concurrent offline clients via OA3E frames, compacts snapshots, and refuses tampered frames", () => {
-    const docKey = randomBytes(32)
-    const docId = "doc_e2ee_spec_1"
-
-    const alice = new E2eeCollabDoc(docId, "client_alice")
-    const bob = new E2eeCollabDoc(docId, "client_bob")
-    const carol = new E2eeCollabDoc(docId, "client_carol")
-
-    // Founding text synced to all 3
-    alice.insertText(0, "Hello World")
-    alice.setAttribute("title", "Q4 Architecture")
-    const initFrame = alice.flushEncryptedUpdateFrame({ docKey32: docKey, epochId: 1 })!
-    expect(bob.applyEncryptedUpdateFrame(initFrame, { docKey32: docKey, expectedEpochId: 1 })).toBeGreaterThan(0)
-    expect(carol.applyEncryptedUpdateFrame(initFrame, { docKey32: docKey, expectedEpochId: 1 })).toBeGreaterThan(0)
-
-    // All 3 go offline and perform concurrent edits (inserts, deletes, LWW attributes)
-    alice.insertText(5, " Post-Quantum")
-    alice.setAttribute("status", "draft")
-    const fAlice = alice.flushEncryptedUpdateFrame({ docKey32: docKey, epochId: 1 })!
-
-    bob.deleteText(6, 5) // deletes "World"
-    bob.insertText(6, "OpenAgents")
-    bob.setAttribute("owner", "bob")
-    const fBob = bob.flushEncryptedUpdateFrame({ docKey32: docKey, epochId: 1 })!
-
-    carol.insertText(0, "[E2EE] ")
-    carol.setAttribute("status", "review")
-    const fCarol = carol.flushEncryptedUpdateFrame({ docKey32: docKey, epochId: 1 })!
-
-    // Apply in DIFFERENT orders across replicas to prove commutativity & associativity
-    alice.applyEncryptedUpdateFrame(fBob, { docKey32: docKey })
-    alice.applyEncryptedUpdateFrame(fCarol, { docKey32: docKey })
-
-    bob.applyEncryptedUpdateFrame(fCarol, { docKey32: docKey })
-    bob.applyEncryptedUpdateFrame(fAlice, { docKey32: docKey })
-
-    carol.applyEncryptedUpdateFrame(fAlice, { docKey32: docKey })
-    carol.applyEncryptedUpdateFrame(fBob, { docKey32: docKey })
-    // Idempotent duplicate replay
-    carol.applyEncryptedUpdateFrame(fBob, { docKey32: docKey })
-
-    expect(alice.getText()).toBe(bob.getText())
-    expect(bob.getText()).toBe(carol.getText())
-    expect(alice.getText()).toContain("[E2EE] ")
-    expect(alice.getText()).toContain("Post-Quantum")
-    expect(alice.getText()).toContain("OpenAgents")
-    expect(alice.getText()).not.toContain("World")
-    expect(alice.getAttributes()).toEqual(bob.getAttributes())
-    expect(bob.getAttributes()).toEqual(carol.getAttributes())
-    expect(alice.getTombstoneCount()).toBe(5)
-
-    // Compact into an OA3E-encrypted snapshot with tombstone pruning
-    const snapFrame = alice.createEncryptedSnapshot({
-      docKey32: docKey,
-      epochId: 1,
-      pruneTombstones: true
-    })
-    const dave = new E2eeCollabDoc(docId, "client_dave")
-    dave.loadEncryptedSnapshot(snapFrame, { docKey32: docKey, expectedEpochId: 1 })
-    expect(dave.getText()).toBe(alice.getText())
-    expect(dave.getAttributes()).toEqual(alice.getAttributes())
-    expect(dave.getTombstoneCount()).toBe(0)
-    expect(dave.getTotalNodeCount()).toBeLessThan(alice.getTotalNodeCount())
-
-    // Tamper refusal: flip 1 byte in OA3E ciphertext
-    const tamperedEnv = new Uint8Array(fAlice.envelope)
-    tamperedEnv[tamperedEnv.length - 1] ^= 0x01
-    expect(() =>
-      dave.applyEncryptedUpdateFrame({ ...fAlice, envelope: tamperedEnv }, { docKey32: docKey })
-    ).toThrow(/authentication failed/i)
-
-    // Wrong key / wrong epoch refusal
-    expect(() =>
-      dave.applyEncryptedUpdateFrame(fAlice, { docKey32: randomBytes(32) })
-    ).toThrow(/key commitment verification failed/i)
-    expect(() =>
-      dave.applyEncryptedUpdateFrame(fAlice, { docKey32: docKey, expectedEpochId: 2 })
-    ).toThrow(/epochId mismatch/i)
   })
 })
 

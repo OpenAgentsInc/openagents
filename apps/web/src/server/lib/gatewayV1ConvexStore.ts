@@ -1,10 +1,8 @@
 // Firm reason: 1 (Convex + in-memory persistence adapter for GatewayV1Service — #14710 GW-06).
-import crypto from "node:crypto"
 import { Effect, Ref } from "effect"
 import {
   admitTaskBudget,
-  settleTaskBudget,
-  type GatewayExperimentVariant
+  settleTaskBudget
 } from "@openagentsinc/shared/gateway.ts"
 import type { ConvexAdminClientApi, ConvexAdminError } from "../ConvexAdminClient.ts"
 
@@ -59,40 +57,6 @@ export interface GatewayTaskBudgetRecord {
   readonly createdAtMs: number
   readonly updatedAtMs: number
   readonly closedAtMs: number | null
-}
-
-export interface GatewayExperimentRecord {
-  readonly experimentId: string
-  readonly accountId: string
-  readonly slug: string
-  readonly name: string
-  readonly status: "running" | "paused"
-  readonly variants: ReadonlyArray<GatewayExperimentVariant>
-  readonly createdAtMs: number
-  readonly updatedAtMs: number
-}
-
-export interface GatewayFeedbackRecord {
-  readonly feedbackId: string
-  readonly accountId: string
-  readonly requestId: string
-  readonly score: number
-  readonly passed: boolean | null
-  readonly comment: string | null
-  readonly experimentSlug: string | null
-  readonly experimentVariant: string | null
-  readonly createdAtMs: number
-}
-
-export interface PylonSellerEarningRecord {
-  readonly earningId: string
-  readonly sellerAccountId: string
-  readonly requestId: string
-  readonly model: string
-  readonly modelMerkleRoot: string | null
-  readonly tokensServed: number
-  readonly earnedUsdMicros: number
-  readonly settledAtMs: number
 }
 
 export interface GatewayV1StoreResult<T> {
@@ -153,40 +117,12 @@ export interface GatewayV1Store {
     readonly actualMicros: number
     readonly nowMs: number
   }) => Effect.Effect<void>
-  readonly createExperiment: (
-    rec: GatewayExperimentRecord
-  ) => Effect.Effect<GatewayExperimentRecord>
-  readonly listExperiments: (
-    accountId: string
-  ) => Effect.Effect<ReadonlyArray<GatewayExperimentRecord>>
-  readonly getExperiment: (
-    accountId: string,
-    experimentIdOrSlug: string
-  ) => Effect.Effect<GatewayExperimentRecord | null>
-  readonly recordFeedback: (args: {
-    readonly feedbackId: string
-    readonly accountId: string
-    readonly requestId: string
-    readonly score: number
-    readonly passed: boolean | null
-    readonly comment: string | null
-    readonly createdAtMs: number
-  }) => Effect.Effect<GatewayFeedbackRecord>
-  readonly listFeedbackByAccount: (
-    accountId: string
-  ) => Effect.Effect<ReadonlyArray<GatewayFeedbackRecord>>
-  readonly listSellerEarnings: (
-    sellerAccountId: string
-  ) => Effect.Effect<ReadonlyArray<PylonSellerEarningRecord>>
 }
 
 interface GatewayV1MemoryState {
   readonly receipts: ReadonlyArray<GatewayUsageReceiptRecord>
   readonly autoRechargeByAccount: ReadonlyMap<string, GatewayAutoRechargeConfig>
   readonly taskBudgetsById: ReadonlyMap<string, GatewayTaskBudgetRecord>
-  readonly experimentsById: ReadonlyMap<string, GatewayExperimentRecord>
-  readonly feedback: ReadonlyArray<GatewayFeedbackRecord>
-  readonly sellerEarnings: ReadonlyArray<PylonSellerEarningRecord>
 }
 
 export const makeGatewayV1MemoryStore = (): Effect.Effect<GatewayV1Store> =>
@@ -194,39 +130,16 @@ export const makeGatewayV1MemoryStore = (): Effect.Effect<GatewayV1Store> =>
     const stateRef = yield* Ref.make<GatewayV1MemoryState>({
       receipts: [],
       autoRechargeByAccount: new Map(),
-      taskBudgetsById: new Map(),
-      experimentsById: new Map(),
-      feedback: [],
-      sellerEarnings: []
+      taskBudgetsById: new Map()
     })
 
     return {
       backend: "memory",
       recordUsageReceipt: (receipt) =>
-        Ref.update(stateRef, (cur) => {
-          const nextReceipts = [receipt, ...cur.receipts].slice(0, 10_000)
-          let nextEarnings = cur.sellerEarnings
-          if (
-            receipt.status === "settled" &&
-            receipt.plane === 3 &&
-            receipt.sellerAccountId &&
-            receipt.billedCostUsdMicros > 0
-          ) {
-            const sellerMicros = Math.floor((receipt.billedCostUsdMicros * 80) / 100)
-            const earning: PylonSellerEarningRecord = {
-              earningId: `earn_${crypto.randomBytes(8).toString("hex")}`,
-              sellerAccountId: receipt.sellerAccountId,
-              requestId: receipt.requestId,
-              model: receipt.model,
-              modelMerkleRoot: receipt.modelMerkleRoot,
-              tokensServed: receipt.promptTokens + receipt.completionTokens,
-              earnedUsdMicros: sellerMicros,
-              settledAtMs: receipt.completedAtMs
-            }
-            nextEarnings = [earning, ...cur.sellerEarnings].slice(0, 10_000)
-          }
-          return { ...cur, receipts: nextReceipts, sellerEarnings: nextEarnings }
-        }),
+        Ref.update(stateRef, (cur) => ({
+          ...cur,
+          receipts: [receipt, ...cur.receipts].slice(0, 10_000)
+        })),
       listUsageReceiptsByAccount: (accountId, limit) =>
         Ref.get(stateRef).pipe(
           Effect.map((s) => {
@@ -362,59 +275,7 @@ export const makeGatewayV1MemoryStore = (): Effect.Effect<GatewayV1Store> =>
             updatedAtMs: args.nowMs
           })
           return { ...cur, taskBudgetsById: next }
-        }),
-      createExperiment: (rec) =>
-        Ref.update(stateRef, (cur) => {
-          const next = new Map(cur.experimentsById)
-          next.set(rec.experimentId, rec)
-          return { ...cur, experimentsById: next }
-        }).pipe(Effect.as(rec)),
-      listExperiments: (accountId) =>
-        Ref.get(stateRef).pipe(
-          Effect.map((s) =>
-            Array.from(s.experimentsById.values())
-              .filter((e) => e.accountId === accountId)
-              .sort((a, b) => b.createdAtMs - a.createdAtMs)
-          )
-        ),
-      getExperiment: (accountId, experimentIdOrSlug) =>
-        Ref.get(stateRef).pipe(
-          Effect.map((s) => {
-            const byId = s.experimentsById.get(experimentIdOrSlug)
-            if (byId && byId.accountId === accountId) return byId
-            return (
-              Array.from(s.experimentsById.values()).find(
-                (e) => e.accountId === accountId && e.slug === experimentIdOrSlug
-              ) ?? null
-            )
-          })
-        ),
-      recordFeedback: (args) =>
-        Ref.modify(stateRef, (cur) => {
-          const matched = cur.receipts.find(
-            (r) => r.accountId === args.accountId && r.requestId === args.requestId
-          )
-          const rec: GatewayFeedbackRecord = {
-            feedbackId: args.feedbackId,
-            accountId: args.accountId,
-            requestId: args.requestId,
-            score: args.score,
-            passed: args.passed,
-            comment: args.comment,
-            experimentSlug: matched?.experimentSlug ?? null,
-            experimentVariant: matched?.experimentVariant ?? null,
-            createdAtMs: args.createdAtMs
-          }
-          return [rec, { ...cur, feedback: [rec, ...cur.feedback].slice(0, 10_000) }] as const
-        }),
-      listFeedbackByAccount: (accountId) =>
-        Ref.get(stateRef).pipe(
-          Effect.map((s) => s.feedback.filter((f) => f.accountId === accountId))
-        ),
-      listSellerEarnings: (sellerAccountId) =>
-        Ref.get(stateRef).pipe(
-          Effect.map((s) => s.sellerEarnings.filter((e) => e.sellerAccountId === sellerAccountId))
-        )
+        })
     }
   })
 
@@ -455,8 +316,7 @@ export const makeGatewayV1ConvexStore = (convexAdmin: ConvexAdminClientApi): Gat
         taskBudgetId: receipt.taskBudgetId ?? null,
         sellerAccountId: receipt.sellerAccountId ?? null,
         createdAtMs: receipt.createdAtMs,
-        completedAtMs: receipt.completedAtMs,
-        earningId: `earn_${crypto.randomBytes(8).toString("hex")}`
+        completedAtMs: receipt.completedAtMs
       })
       .pipe(
         Effect.asVoid,
@@ -582,84 +442,5 @@ export const makeGatewayV1ConvexStore = (convexAdmin: ConvexAdminClientApi): Gat
       .pipe(
         Effect.asVoid,
         Effect.catch(() => Effect.void)
-      ),
-
-  createExperiment: (rec) =>
-    convexAdmin
-      .mutation<GatewayExperimentRecord | null>("gateway:createExperimentInternal", {
-        experimentId: rec.experimentId,
-        accountId: rec.accountId,
-        slug: rec.slug,
-        name: rec.name,
-        variants: rec.variants.map((v) => ({
-          name: v.name,
-          model: v.model,
-          weight: v.weight
-        })),
-        nowMs: rec.createdAtMs
-      })
-      .pipe(
-        Effect.map((doc) => doc ?? rec),
-        swallowConvexError(rec)
-      ),
-
-  listExperiments: (accountId) =>
-    convexAdmin
-      .query<ReadonlyArray<GatewayExperimentRecord>>("gateway:listExperimentsInternal", {
-        accountId
-      })
-      .pipe(swallowConvexError<ReadonlyArray<GatewayExperimentRecord>>([])),
-
-  getExperiment: (accountId, experimentIdOrSlug) =>
-    convexAdmin
-      .query<GatewayExperimentRecord | null>("gateway:getExperimentInternal", {
-        accountId,
-        experimentIdOrSlug
-      })
-      .pipe(swallowConvexError<GatewayExperimentRecord | null>(null)),
-
-  recordFeedback: (args) =>
-    convexAdmin
-      .mutation<GatewayFeedbackRecord | null>("gateway:recordFeedbackInternal", args)
-      .pipe(
-        Effect.map(
-          (doc) =>
-            doc ?? {
-              feedbackId: args.feedbackId,
-              accountId: args.accountId,
-              requestId: args.requestId,
-              score: args.score,
-              passed: args.passed,
-              comment: args.comment,
-              experimentSlug: null,
-              experimentVariant: null,
-              createdAtMs: args.createdAtMs
-            }
-        ),
-        swallowConvexError<GatewayFeedbackRecord>({
-          feedbackId: args.feedbackId,
-          accountId: args.accountId,
-          requestId: args.requestId,
-          score: args.score,
-          passed: args.passed,
-          comment: args.comment,
-          experimentSlug: null,
-          experimentVariant: null,
-          createdAtMs: args.createdAtMs
-        })
-      ),
-
-  listFeedbackByAccount: (accountId) =>
-    convexAdmin
-      .query<ReadonlyArray<GatewayFeedbackRecord>>("gateway:listFeedbackByAccountInternal", {
-        accountId
-      })
-      .pipe(swallowConvexError<ReadonlyArray<GatewayFeedbackRecord>>([])),
-
-  listSellerEarnings: (sellerAccountId) =>
-    convexAdmin
-      .query<ReadonlyArray<PylonSellerEarningRecord>>("gateway:listSellerEarningsInternal", {
-        sellerAccountId
-      })
-      .pipe(swallowConvexError<ReadonlyArray<PylonSellerEarningRecord>>([]))
+      )
 })

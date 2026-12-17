@@ -11,7 +11,6 @@ import {
   findAccessibleTurnDoc,
   resolveConversationDocForTurn,
 } from "./shared/conversationAccess";
-import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   CHECKPOINT_INLINE_CAP_BYTES,
   DEFAULT_MAX_RESUME_ATTEMPTS,
@@ -143,17 +142,6 @@ const recordStart = FunctionImpl.make(
           updatedMs: now,
         })
         .pipe(Effect.orDie);
-
-      yield* scheduleNotificationTransition({
-        accountId: ownerAccountId,
-        conversationId,
-        ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-        turnId,
-        threadTitle: conv.title || request.task.slice(0, 80) || "OpenAgents",
-        triggerKind: "turn_started",
-        detail: request.task.slice(0, 120),
-        nowMs: now,
-      });
 
       return yield* reader.table("turns").get(id).pipe(Effect.orDie);
     }),

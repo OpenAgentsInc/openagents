@@ -1,6 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
 import { Ref } from "@confect/core";
-import workpoolTest from "@convex-dev/workpool/test";
 import {
   deriveConversationDek,
   generateDeviceKeyPair,
@@ -92,7 +91,6 @@ afterEach(() => {
 
 const makeHarness = () => {
   const t = convexTest(convexSchema, confectModules);
-  workpoolTest.register(t, "workpool");
 
   const wrap = (tc: ReturnType<typeof t.withIdentity> | typeof t) => ({
     query: <Q extends Ref.AnyQuery>(ref: Q, ...args: Ref.OptionalArgs<Q>) =>
@@ -300,17 +298,6 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
     const alice = h.withIdentity(aliceIdentity);
     const accountId = aliceIdentity.subject!;
     const conversationId = "conv_e4_3device_drill";
-
-    // Register iOS C for push notifications so we also assert opaque wake push in Step 5
-    await Effect.runPromise(
-      alice.mutation(refs.public.notifications.registerDevice, {
-        deviceId: "dev_ios_c",
-        platform: "ios",
-        bundleId: "com.openagents.mobile",
-        apsEnvironment: "production",
-        pushToken: "c".repeat(64),
-      }),
-    );
 
     const passkeyPrfSecret = randomBytes(32);
     const recoveryKit = generateRecoveryKey256();
@@ -681,26 +668,18 @@ describe("Wave E4 Mandatory 3-Device Offline/Desynced E2E Drill", () => {
       expect(finalViewC.some((v) => v.text === expectedText)).toBe(true);
     }
 
-    // Verify raw Convex DB STILL contains ZERO plaintext across all 21 turns & opaque push emitted zero plaintext!
+    // Verify raw Convex DB STILL contains ZERO plaintext across all 21 turns!
     const rawDumpFinal = await h.raw.run(async (ctx) => {
-      const [events, dispatches] = await Promise.all([
-        ctx.db.query("turnEvents").collect(),
-        ctx.db.query("notificationDispatches").collect(),
-      ]);
-      return { events, dispatches };
+      const events = await ctx.db.query("turnEvents").collect();
+      return { events };
     });
     const rawEventsJson = JSON.stringify(rawDumpFinal.events);
     for (const s of [...step1Sentinels, ...desktopBatchTexts, EPOCH2_SECRET_TEXT, ...iosOfflineTexts]) {
       expect(rawEventsJson).not.toContain(s);
     }
-    expect(rawDumpFinal.dispatches.length).toBeGreaterThanOrEqual(1);
-    expect(rawDumpFinal.dispatches[0]!.deliveryMode).toBe("opaque_wake");
-    expect(rawDumpFinal.dispatches[0]!.body).toBe("");
-    expect(rawDumpFinal.dispatches[0]!.title).toBe("");
     const serializedPush = JSON.stringify(capturedPush);
     expect(serializedPush).not.toContain(EPOCH2_SECRET_TEXT);
     expect(serializedPush).not.toContain("PLAINTEXT_MUST_BE_STRIPPED_BY_SERVER");
-    expect(serializedPush).toContain("opaque_wake");
 
     // -----------------------------------------------------------------------
     // STEP 6: Simulate 45-day offline replay: prune syncOperations table completely,

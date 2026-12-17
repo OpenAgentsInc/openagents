@@ -10,9 +10,7 @@ import {
   GATEWAY_BASE_URL,
   GATEWAY_DEDICATED_UPSELL_MONTHLY_USD_MICROS,
   GATEWAY_MODEL_CATALOG,
-  selectStickyExperimentVariant,
   type GatewayCatalogModel,
-  type GatewayExperimentVariant,
   type GatewayPriceCeiling
 } from "@openagentsinc/shared/gateway.ts"
 import {
@@ -24,19 +22,14 @@ import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedger
 import {
   makeGatewayV1ConvexStore,
   makeGatewayV1MemoryStore,
-  type GatewayExperimentRecord,
-  type GatewayFeedbackRecord,
   type GatewayTaskBudgetRecord,
   type GatewayUsageReceiptRecord
 } from "./lib/gatewayV1ConvexStore.ts"
 
 export type {
   GatewayAutoRechargeConfig,
-  GatewayExperimentRecord,
-  GatewayFeedbackRecord,
   GatewayTaskBudgetRecord,
-  GatewayUsageReceiptRecord,
-  PylonSellerEarningRecord
+  GatewayUsageReceiptRecord
 } from "./lib/gatewayV1ConvexStore.ts"
 
 export class GatewayV1Error extends Data.TaggedError("GatewayV1Error")<{
@@ -223,42 +216,6 @@ export interface GatewayV1ServiceApi {
     readonly holdMicros: number
     readonly actualMicros: number
   }) => Effect.Effect<void>
-
-  readonly createExperiment: (input: {
-    readonly accountId: string
-    readonly slug: string
-    readonly name?: string | undefined
-    readonly variants: ReadonlyArray<GatewayExperimentVariant>
-  }) => Effect.Effect<Record<string, unknown>, GatewayV1Error>
-
-  readonly listExperiments: (accountId: string) => Effect.Effect<Record<string, unknown>>
-
-  readonly getExperiment: (
-    accountId: string,
-    experimentId: string
-  ) => Effect.Effect<Record<string, unknown>, GatewayV1Error>
-
-  readonly resolveExperimentVariant: (input: {
-    readonly accountId: string
-    readonly slug: string
-    readonly endUser: string | null
-  }) => Effect.Effect<{
-    readonly experimentId: string
-    readonly slug: string
-    readonly variant: GatewayExperimentVariant
-  } | null>
-
-  readonly recordFeedback: (input: {
-    readonly accountId: string
-    readonly requestId: string
-    readonly score: number
-    readonly passed?: boolean | undefined
-    readonly comment?: string | undefined
-  }) => Effect.Effect<Record<string, unknown>, GatewayV1Error>
-
-  readonly getSellerEarnings: (
-    sellerAccountId: string
-  ) => Effect.Effect<Record<string, unknown>>
 }
 
 const formatTaskBudgetWire = (b: GatewayTaskBudgetRecord): Record<string, unknown> => {
@@ -984,225 +941,6 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
           })
         })
 
-      const createExperiment: GatewayV1ServiceApi["createExperiment"] = (input) =>
-        Effect.gen(function*() {
-          const slug = input.slug.trim().toLowerCase()
-          if (!/^[a-z0-9][a-z0-9_-]{1,63}$/.test(slug)) {
-            return yield* Effect.fail(
-              new GatewayV1Error({
-                status: 400,
-                code: "invalid_experiment_slug",
-                param: "slug",
-                message: "Experiment slug must be 2–64 lowercase alphanumeric, dash, or underscore characters."
-              })
-            )
-          }
-          if (input.variants.length < 2) {
-            return yield* Effect.fail(
-              new GatewayV1Error({
-                status: 400,
-                code: "invalid_variants",
-                param: "variants",
-                message: "An experiment requires at least 2 variants."
-              })
-            )
-          }
-          const nowMs = yield* Clock.currentTimeMillis
-          const experimentId = `exp_${crypto.randomBytes(8).toString("hex")}`
-          const rec = yield* store.createExperiment({
-            experimentId,
-            accountId: input.accountId,
-            slug,
-            name: (input.name ?? "").trim() || slug,
-            status: "running",
-            variants: [...input.variants],
-            createdAtMs: nowMs,
-            updatedAtMs: nowMs
-          })
-          return {
-            id: rec.experimentId,
-            object: "experiment",
-            slug: rec.slug,
-            name: rec.name,
-            status: rec.status,
-            variants: rec.variants,
-            created_at: new Date(rec.createdAtMs).toISOString()
-          }
-        })
-
-      const formatExperimentWithStats = (
-        exp: GatewayExperimentRecord,
-        receipts: ReadonlyArray<GatewayUsageReceiptRecord>,
-        feedback: ReadonlyArray<GatewayFeedbackRecord>
-      ): Record<string, unknown> => {
-        const variantStats = exp.variants.map((v) => {
-          const reqs = receipts.filter(
-            (r) =>
-              r.accountId === exp.accountId &&
-              r.experimentSlug === exp.slug &&
-              r.experimentVariant === v.name &&
-              r.status === "settled"
-          )
-          const fbs = feedback.filter(
-            (f) =>
-              f.accountId === exp.accountId &&
-              f.experimentSlug === exp.slug &&
-              f.experimentVariant === v.name
-          )
-          const spendMicros = reqs.reduce((acc, r) => acc + r.billedCostUsdMicros, 0)
-          const savedMicros = reqs.reduce((acc, r) => acc + r.savedUsdMicros, 0)
-          const avgScore =
-            fbs.length > 0
-              ? Number((fbs.reduce((a, f) => a + f.score, 0) / fbs.length).toFixed(2))
-              : null
-          const passChecked = fbs.filter((f) => f.passed !== null)
-          const passRate =
-            passChecked.length > 0
-              ? Number(
-                  ((passChecked.filter((f) => f.passed === true).length / passChecked.length) * 100).toFixed(1)
-                )
-              : null
-          return {
-            ...v,
-            requests: reqs.length,
-            spend_usd: formatUsdMicrosFixed6(spendMicros),
-            saved_usd: formatUsdMicrosFixed6(savedMicros),
-            feedback_count: fbs.length,
-            avg_score: avgScore,
-            deterministic_pass_rate_pct: passRate
-          }
-        })
-        return {
-          id: exp.experimentId,
-          object: "experiment",
-          slug: exp.slug,
-          name: exp.name,
-          status: exp.status,
-          variants: variantStats,
-          created_at: new Date(exp.createdAtMs).toISOString()
-        }
-      }
-
-      const listExperiments: GatewayV1ServiceApi["listExperiments"] = (accountId) =>
-        Effect.gen(function*() {
-          const [exps, receipts, feedback] = yield* Effect.all([
-            store.listExperiments(accountId),
-            store.listUsageReceiptsByAccount(accountId, 2000),
-            store.listFeedbackByAccount(accountId)
-          ])
-          return {
-            object: "list",
-            data: exps.map((e) => formatExperimentWithStats(e, receipts, feedback))
-          }
-        })
-
-      const getExperiment: GatewayV1ServiceApi["getExperiment"] = (accountId, experimentId) =>
-        Effect.gen(function*() {
-          const exp = yield* store.getExperiment(accountId, experimentId)
-          if (!exp || exp.accountId !== accountId) {
-            return yield* Effect.fail(
-              new GatewayV1Error({
-                status: 404,
-                code: "experiment_not_found",
-                message: `Experiment "${experimentId}" was not found.`
-              })
-            )
-          }
-          const [receipts, feedback] = yield* Effect.all([
-            store.listUsageReceiptsByAccount(accountId, 2000),
-            store.listFeedbackByAccount(accountId)
-          ])
-          return formatExperimentWithStats(exp, receipts, feedback)
-        })
-
-      const resolveExperimentVariant: GatewayV1ServiceApi["resolveExperimentVariant"] = (input) =>
-        Effect.gen(function*() {
-          const slug = input.slug.trim().toLowerCase()
-          const exp = yield* store.getExperiment(input.accountId, slug)
-          if (!exp || exp.status !== "running") return null
-          const stickyKey = input.endUser || input.accountId
-          const variant = selectStickyExperimentVariant(exp.slug, stickyKey, exp.variants)
-          if (!variant) return null
-          return { experimentId: exp.experimentId, slug: exp.slug, variant }
-        })
-
-      const recordFeedback: GatewayV1ServiceApi["recordFeedback"] = (input) =>
-        Effect.gen(function*() {
-          if (!Number.isFinite(input.score) || input.score < 1 || input.score > 5) {
-            return yield* Effect.fail(
-              new GatewayV1Error({
-                status: 400,
-                code: "invalid_score",
-                param: "score",
-                message: "score must be a number between 1 and 5."
-              })
-            )
-          }
-          const nowMs = yield* Clock.currentTimeMillis
-          const rec = yield* store.recordFeedback({
-            feedbackId: `fb_${crypto.randomBytes(8).toString("hex")}`,
-            accountId: input.accountId,
-            requestId: input.requestId,
-            score: input.score,
-            passed: input.passed ?? null,
-            comment: input.comment?.trim() || null,
-            createdAtMs: nowMs
-          })
-          return {
-            id: rec.feedbackId,
-            object: "feedback",
-            request_id: rec.requestId,
-            score: rec.score,
-            passed: rec.passed,
-            comment: rec.comment,
-            experiment_slug: rec.experimentSlug,
-            experiment_variant: rec.experimentVariant,
-            created_at: new Date(rec.createdAtMs).toISOString()
-          }
-        })
-
-      const getSellerEarnings: GatewayV1ServiceApi["getSellerEarnings"] = (sellerAccountId) =>
-        Effect.gen(function*() {
-          const rows = yield* store.listSellerEarnings(sellerAccountId)
-          let totalMicros = 0
-          let totalTokens = 0
-          const byModel = new Map<
-            string,
-            { requests: number; tokens: number; earnedMicros: number; merkleRoot: string | null }
-          >()
-          for (const e of rows) {
-            totalMicros += e.earnedUsdMicros
-            totalTokens += e.tokensServed
-            const acc = byModel.get(e.model) ?? {
-              requests: 0,
-              tokens: 0,
-              earnedMicros: 0,
-              merkleRoot: e.modelMerkleRoot
-            }
-            acc.requests += 1
-            acc.tokens += e.tokensServed
-            acc.earnedMicros += e.earnedUsdMicros
-            byModel.set(e.model, acc)
-          }
-          return {
-            object: "pylon.seller_earnings",
-            currency: "USD",
-            seller_account_id: sellerAccountId,
-            total_requests: rows.length,
-            total_tokens_served: totalTokens,
-            total_earned_usd: formatUsdMicrosFixed6(totalMicros),
-            total_earned_usd_micros: totalMicros,
-            payout_model: "verified_pylon_compute",
-            by_model: Array.from(byModel.entries()).map(([model, v]) => ({
-              model,
-              requests: v.requests,
-              tokens_served: v.tokens,
-              earned_usd: formatUsdMicrosFixed6(v.earnedMicros),
-              model_merkle_root: v.merkleRoot
-            }))
-          }
-        })
-
       return GatewayV1Service.of({
         listCatalogModels,
         listPricingChanges,
@@ -1220,13 +958,7 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
         patchTaskBudget,
         closeTaskBudget,
         holdTaskBudget,
-        settleTaskBudgetHold,
-        createExperiment,
-        listExperiments,
-        getExperiment,
-        resolveExperimentVariant,
-        recordFeedback,
-        getSellerEarnings
+        settleTaskBudgetHold
       })
     })
 

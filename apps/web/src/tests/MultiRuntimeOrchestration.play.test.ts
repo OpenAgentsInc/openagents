@@ -29,11 +29,6 @@ import {
   decodeHandoffCloudEvent,
   extractRemotePrHandoffTarget
 } from "@openagentsinc/shared/context-handoff.ts"
-import {
-  assignRuntimesToPlanTasks,
-  matchRuntimesInPrompt,
-  splitMultiRuntimeTaskClauses
-} from "@openagentsinc/shared/coordinator-decision.ts"
 import { evaluateGoalContinuation } from "@openagentsinc/shared/goal-verification.ts"
 import {
   defaultModelsForProvider,
@@ -206,33 +201,6 @@ const makeMockWorkerBackend = (
   })
 
 describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Handoff & Adaptive Workbench (#47)", () => {
-  it.effect(
-    "dynamically routes Coordinator natural-language delegation ('Have Hermes research the RFC, Devin open the PR, and Grok audit the tests') to connected AgentRuntimeRecord IDs",
-    () =>
-      Effect.scoped(
-        Effect.gen(function*() {
-          const runtimes = makeSampleRuntimes()
-          const prompt = "Have Hermes research the RFC, Devin open the PR, and Grok audit the tests"
-
-          const matched = matchRuntimesInPrompt(prompt, runtimes)
-          expect(matched.map((m) => m.runtimeId)).toEqual(["hermes", "devin", "grok-build"])
-
-          const clauses = splitMultiRuntimeTaskClauses(prompt, runtimes)
-          expect(clauses).toHaveLength(3)
-
-          const assigned = assignRuntimesToPlanTasks(
-            clauses.map((c) => ({ title: c, prompt: c })),
-            runtimes
-          )
-          expect(assigned.map((a) => a.runtimeId)).toEqual(["hermes", "devin", "grok-build"])
-          expect(assigned.map((a) => a.runtimeKind)).toEqual([
-            "acp_local",
-            "remote_api",
-            "acp_registry"
-          ])
-        })
-      )
-  )
 
   it.effect(
     "handles POST /api/sessions/:id/switch-runtime from Devin remote_api thread with 16k portable handoff + oa-chats pointer + automatic remote PR branch checkout",

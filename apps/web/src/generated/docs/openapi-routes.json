@@ -1,5 +1,5 @@
 {
-  "routeCount": 310,
+  "routeCount": 305,
   "tags": [
     {
       "name": "Auth",
@@ -27,7 +27,7 @@
     },
     {
       "name": "Inference & Mesh",
-      "count": 20
+      "count": 19
     },
     {
       "name": "Memory",
@@ -35,7 +35,7 @@
     },
     {
       "name": "Platform",
-      "count": 77
+      "count": 73
     },
     {
       "name": "Platform v1",
@@ -993,14 +993,6 @@
       "authScope": "public",
       "tag": "Inference & Mesh",
       "summary": "Passkey-free 60s SWR-cached PirateFace open-weight model/quant search returning sanitized BEP 52 btmh roots and seeder counts",
-      "source": "apps/web/src/server/routes/routeAuth.ts"
-    },
-    {
-      "method": "GET",
-      "path": "/api/mesh/seller/earnings",
-      "authScope": "authenticated",
-      "tag": "Inference & Mesh",
-      "summary": "Read verified Pylon Compute Seller per-settled-token USD earnings ledger",
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
@@ -2114,38 +2106,6 @@
       "tag": "Platform",
       "summary": "Read dual-queue (interactive_rag vs repo_index_batch) inflight telemetry, Matryoshka policy limits, and upstream FP8 status",
       "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1/experiments",
-      "authScope": "authenticated",
-      "tag": "Platform",
-      "summary": "List sticky A/B routing experiments and variant quality/savings stats",
-      "source": "apps/web/src/server/routes/routeAuth.ts"
-    },
-    {
-      "method": "POST",
-      "path": "/api/v1/experiments",
-      "authScope": "authenticated",
-      "tag": "Platform",
-      "summary": "Create a sticky A/B routing experiment (X-OA-Experiment)",
-      "source": "apps/web/src/server/routes/routeAuth.ts"
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1/experiments/{experimentId}",
-      "authScope": "authenticated",
-      "tag": "Platform",
-      "summary": "Inspect one A/B experiment and deterministic pass-rate / spend statistics",
-      "source": "apps/web/src/server/routes/routeAuth.ts"
-    },
-    {
-      "method": "POST",
-      "path": "/api/v1/feedback",
-      "authScope": "authenticated",
-      "tag": "Platform",
-      "summary": "Score a completed inference request for evidence-gated experiment promotion",
-      "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
       "method": "POST",

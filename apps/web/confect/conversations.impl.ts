@@ -25,7 +25,6 @@ import {
 } from "./shared/conversationAccess";
 import {
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
-  canWriteTeamRole,
   CASCADE_DELETE_BATCH_SIZE,
   SIDEBAR_DEFAULT_LIMIT,
   SIDEBAR_MAX_LIMIT,
@@ -99,47 +98,6 @@ const list = FunctionImpl.make(
               ),
           )
           .slice(0, maxItems);
-      }
-
-      if (targetProject.length > 0) {
-        const proj = yield* reader
-          .table("projects")
-          .index("by_projectId", (q) => q.eq("projectId", targetProject))
-          .first()
-          .pipe(Effect.orDie);
-        if (Option.isSome(proj) && proj.value.teamId && proj.value.teamId.length > 0) {
-          const membership = yield* checkTeamMember(
-            account.accountId,
-            proj.value.teamId,
-          );
-          if (Option.isNone(membership)) return [];
-          const role = membership.value.role as ConversationTeamRole;
-          const scanCap = Math.min(maxItems * 4, SIDEBAR_MAX_LIMIT);
-          const projRows = yield* reader
-            .table("conversations")
-            .index("by_project", (q) => q.eq("projectId", targetProject), "desc")
-            .take(scanCap)
-            .pipe(Effect.orDie);
-          return projRows
-            .filter(
-              (doc) =>
-                doc.deleting !== true &&
-                doc.archived === targetArchived &&
-                canListConversationInScope(
-                  {
-                    accountId: doc.accountId,
-                    teamId: doc.teamId ?? proj.value.teamId,
-                    access: doc.access,
-                    memberAccountIds: doc.memberAccountIds,
-                    isShared: doc.isShared,
-                    deleting: doc.deleting,
-                  },
-                  account.accountId,
-                  role,
-                ),
-            )
-            .slice(0, maxItems);
-        }
       }
 
       // Personal context: strictly isolate personal conversations (teamId unset)
@@ -897,28 +855,14 @@ const autoSettleForMergedPrInternal = FunctionImpl.make(
               Effect.map((doc) => (doc !== null ? [doc] : [])),
             )
           : targetProject.length > 0
-            ? yield* Effect.gen(function* () {
-                const proj = yield* reader
-                  .table("projects")
-                  .index("by_projectId", (q) => q.eq("projectId", targetProject))
-                  .first()
-                  .pipe(Effect.orDie);
-                if (Option.isNone(proj)) return [];
-                const p = proj.value;
-                if (p.teamId && p.teamId.length > 0) {
-                  const membership = yield* checkTeamMember(accountId, p.teamId);
-                  if (Option.isNone(membership) || !canWriteTeamRole(membership.value.role)) {
-                    return [];
-                  }
-                } else if (p.accountId !== accountId) {
-                  return [];
-                }
-                return yield* reader
-                  .table("conversations")
-                  .index("by_project", (q) => q.eq("projectId", targetProject), "desc")
-                  .take(200)
-                  .pipe(Effect.orDie);
-              })
+            ? yield* reader
+                .table("conversations")
+                .index("by_project", (q) => q.eq("projectId", targetProject), "desc")
+                .take(200)
+                .pipe(
+                  Effect.orDie,
+                  Effect.map((rows) => rows.filter((r) => r.accountId === accountId)),
+                )
             : yield* reader
                 .table("conversations")
                 .index(

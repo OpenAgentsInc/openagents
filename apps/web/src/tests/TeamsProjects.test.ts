@@ -5,7 +5,6 @@ import { HttpRouter, HttpServer } from "effect/http"
 import convexSchema from "../../confect/_generated/convexSchema"
 import refs from "../../confect/_generated/refs"
 import confectSchema from "../../confect/_generated/schema"
-import { ProjectAccessDeniedError } from "../../confect/projects.spec"
 import {
   InvalidTeamError,
   TeamAccessDeniedError
@@ -152,52 +151,13 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
             expect(carolAdd.kind).toBe("added")
             expect(carolAdd.member?.role).toBe("viewer")
 
-            // 5. Alice creates a team project (with multi-repo + instructions + defaults)
-            const teamProject = yield* alice.mutation(refs.public.projects.upsert, {
-              teamId: team.id,
-              name: "Control Plane",
-              description: "Effect v4 web + Convex backend",
-              repos: [
-                { slug: "OpenAgentsInc/openagents.com", ref: "main" },
-                { slug: "OpenAgentsInc/openagents", ref: "main" }
-              ],
-              instructions: "Always run pnpm verify before pushing.",
-              defaultModel: "google/gemini-4-neon",
-              pinned: true
-            })
-            expect(teamProject.teamId).toBe(team.id)
-            expect(teamProject.githubRepo).toBe("OpenAgentsInc/openagents.com")
-            expect(teamProject.repos).toHaveLength(2)
-
-            // Viewer (Carol) can read team projects, but CANNOT create or edit them
-            const carolTeamProjects = yield* carol.query(refs.public.projects.list, {
-              teamId: team.id
-            })
-            expect(carolTeamProjects).toHaveLength(1)
-            const viewerWriteAttempt = yield* Effect.result(
-              carol.mutation(refs.public.projects.upsert, {
-                teamId: team.id,
-                name: "Blocked Viewer Project"
-              })
-            )
-            expect(expectFailure(viewerWriteAttempt)).toBeInstanceOf(ProjectAccessDeniedError)
-
-            // Member (Bob) sees Alice's team project and its activity log
-            const bobDetails = yield* bob.query(refs.public.projects.getDetails, {
-              projectId: teamProject.projectId
-            })
-            expect(bobDetails?.project.name).toBe("Control Plane")
-            expect(bobDetails?.activity.length).toBeGreaterThanOrEqual(1)
-
-            // 6. Creator-agnostic team thread sharing + Personal isolation
+            // 5. Creator-agnostic team thread sharing + Personal isolation
             const teamConv = yield* alice.mutation(refs.public.conversations.ensure, {
               externalId: "cnv_team_shared_1",
               title: "Deploy Convex Prod",
-              teamId: team.id,
-              projectId: teamProject.projectId
+              teamId: team.id
             })
             expect(teamConv.teamId).toBe(team.id)
-            expect(teamConv.projectId).toBe(teamProject.projectId)
 
             yield* alice.mutation(refs.public.events.appendEvent, {
               conversationId: teamConv.externalId,
@@ -220,8 +180,7 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
 
             // Team list shows Alice's team conversation to BOTH Alice and Bob (creator-agnostic!)
             const bobTeamList = yield* bob.query(refs.public.conversations.list, {
-              teamId: team.id,
-              projectId: teamProject.projectId
+              teamId: team.id
             })
             expect(bobTeamList.map((x) => x.externalId)).toEqual(["cnv_team_shared_1"])
 
@@ -247,22 +206,6 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
               })
             )
             expect(expectFailure(bobUpdateTeam)).toBeInstanceOf(TeamAccessDeniedError)
-
-            // Archive & restore project + verify threadCount & activity trail
-            const archivedProj = yield* alice.mutation(refs.public.projects.setArchived, {
-              projectId: teamProject.projectId,
-              archived: true
-            })
-            expect(archivedProj.archived).toBe(true)
-            const activeAfterArchive = yield* bob.query(refs.public.projects.list, {
-              teamId: team.id
-            })
-            expect(activeAfterArchive).toHaveLength(0)
-            const withArchived = yield* bob.query(refs.public.projects.list, {
-              teamId: team.id,
-              includeArchived: true
-            })
-            expect(withArchived).toHaveLength(1)
 
             // Carol leaves team on her own (self-leave allowed)
             const left = yield* carol.mutation(refs.public.teams.removeMember, {
@@ -299,10 +242,6 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
             })
             expect(directAdd.kind).toBe("added")
             expect(directAdd.member?.accountId).toBe("wos_user_01MEMBER")
-            const wosProj = yield* wosOwner.mutation(refs.public.projects.upsert, {
-              teamId: wosTeam.id,
-              name: "Shared WorkOS Project"
-            })
             // Create a personal default first, then create a team-scoped default environment
             yield* wosOwner.mutation(refs.public.environments.upsert, {
               envId: "env_openagents_default",
@@ -342,14 +281,6 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
             })
             expect(updatedTeam.defaultEnvironmentId).toBe("env_wos_shared")
 
-            const updatedProj = yield* wosOwner.mutation(refs.public.projects.upsert, {
-              projectId: wosProj.projectId,
-              teamId: wosTeam.id,
-              name: "Shared WorkOS Project",
-              defaultEnvironmentId: teamEnv.envId
-            })
-            expect(updatedProj.defaultEnvironmentId).toBe("env_wos_shared")
-
             // Team member automatically sees team defaultEnvironmentId and shared team environment
             const memberTeams = yield* wosMember.query(refs.public.teams.list)
             const memberTeam = memberTeams.teams.find((t) => t.id === wosTeam.id)
@@ -360,10 +291,6 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
               envId: "env_wos_shared"
             })
             expect(memberEnvGet?.repos).toHaveLength(3)
-            const memberProjects = yield* wosMember.query(refs.public.projects.list, {
-              teamId: wosTeam.id
-            })
-            expect(memberProjects.some((p) => p.projectId === wosProj.projectId)).toBe(true)
           })
       )
     }
@@ -571,17 +498,11 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
               targetAccountId: viewerId,
               targetDisplayName: "Viewer"
             })
-            const project = yield* chris.mutation(refs.public.projects.upsert, {
-              teamId: team.id,
-              name: "SPLICEBOTS"
-            })
-
-            // 3. Chris creates a team/project chat whose externalId collides with "demo"
+            // 3. Chris creates a team chat whose externalId collides with "demo"
             yield* c.mutation(refs.internal.snapshots.ensureConversationInternal, {
               accountId: chrisId,
               externalId: "demo",
               teamId: team.id,
-              projectId: project.projectId,
               title: "Can you start ideating on how Splicebots"
             })
             yield* c.mutation(refs.internal.snapshots.recordTurnStartInternal, {
@@ -720,23 +641,6 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
               conversationId: "demo"
             })
             expect(kikiLatestTurn?.turnId).toBe("trn_kiki_2")
-
-            // 6. Project-only creation (projectId without teamId) auto-inherits project's teamId
-            const projOnlyConv = yield* c.mutation(
-              refs.internal.snapshots.ensureConversationInternal,
-              {
-                accountId: chrisId,
-                externalId: "cnv_proj_only_1",
-                projectId: project.projectId,
-                title: "Auto-inherited Team Thread"
-              }
-            )
-            expect(projOnlyConv.teamId).toBe(team.id)
-            const kikiProjList = yield* c.query(
-              refs.internal.snapshots.listConversationsInternal,
-              { accountId: kikiId, projectId: project.projectId }
-            )
-            expect(kikiProjList.some((x) => x.externalId === "cnv_proj_only_1")).toBe(true)
 
             // 7. Strict RBAC: Viewer can read, Outsider sees NOTHING
             const viewerSnap = yield* viewer.query(refs.public.snapshots.getSessionSnapshot, {

@@ -539,27 +539,6 @@ export interface SwarmDualLedgerSettlerOptions {
   readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
 }
 
-interface ConvexAtomicSettlementDoc {
-  readonly receiptId: string
-  readonly verdict: SwarmSettlementVerdict
-  readonly buyerAccountId: string
-  readonly buyerDebitedMicros: number
-  readonly buyerBalanceAfterMicros: number
-  readonly plan: SwarmUsdSplitPlan
-  readonly legs: ReadonlyArray<SwarmSettlementLeg>
-  readonly totalCreditedMicros: number
-  readonly totalWithheldMicros: number
-  readonly settledAtMs: number
-}
-
-interface ConvexAtomicSettlementOutcome {
-  readonly ok: boolean
-  readonly idempotentReplay: boolean
-  readonly code?: string | undefined
-  readonly message?: string | undefined
-  readonly settlement: ConvexAtomicSettlementDoc | null
-}
-
 /**
  * Creates a live Effect v4 USD-only dual-ledger swarm settler backed by
  * `mesh:settleSwarmTurnAtomicInternal` when `convexAdmin` is provided, with
@@ -567,10 +546,9 @@ interface ConvexAtomicSettlementOutcome {
  */
 export const makeSwarmDualLedgerSettler = (
   creditLedger: CreditLedgerServiceApi,
-  opts?: SwarmDualLedgerSettlerOptions
+  _opts?: SwarmDualLedgerSettlerOptions
 ): Effect.Effect<SwarmDualLedgerSettler> =>
   Effect.gen(function*() {
-    const convexAdmin = opts?.convexAdmin
     const lock = yield* Semaphore.make(1)
     const stateRef = yield* Ref.make<SwarmDualLedgerState>({
       settledByReceiptId: new Map(),
@@ -583,130 +561,6 @@ export const makeSwarmDualLedgerSettler = (
       const plan = yield* computeSwarmUsdSplitPlan(input)
       const receiptId = input.receiptId.trim()
       const buyerAccountId = input.buyerAccountId.trim()
-
-      if (convexAdmin) {
-        const nowMs = yield* Clock.currentTimeMillis
-        const debitKey = swarmBuyerDebitKey(receiptId)
-        const expiresAtMs = nowMs + SWARM_EARNING_GRANT_TTL_MS
-        const grantLegs: Array<{
-          readonly legKey: string
-          readonly role: SwarmSettlementRole
-          readonly stageIdx: number
-          readonly recipientAccountId: string | null
-          readonly allocatedMicros: number
-          readonly isWithheld: boolean
-          readonly grantType: string
-          readonly reason: string
-          readonly expiresAtMs: number
-        }> = []
-
-        const pushLeg = (
-          role: SwarmSettlementRole,
-          stageIdx: number,
-          recipientAccountId: string | null,
-          allocatedMicros: number
-        ) => {
-          if (allocatedMicros <= 0) return
-          const legKey = swarmLegGrantId(receiptId, role, stageIdx)
-          const isWithheld = input.verdict === "strike" && role !== "validator"
-          grantLegs.push({
-            legKey,
-            role,
-            stageIdx,
-            recipientAccountId,
-            allocatedMicros,
-            isWithheld,
-            grantType: swarmRoleGrantType(role),
-            reason: swarmRoleLedgerReason(role, receiptId, stageIdx),
-            expiresAtMs
-          })
-        }
-
-        for (const [i, stage] of input.stages.entries()) {
-          pushLeg("worker", stage.stageIdx, stage.operatorAccountId.trim(), plan.stageWorkerMicros[i] ?? 0)
-        }
-        if (plan.coordinatorMicros > 0) {
-          pushLeg("coordinator", 0, (input.coordinatorAccountId ?? "").trim() || null, plan.coordinatorMicros)
-        }
-        if (plan.validatorMicros > 0) {
-          pushLeg("validator", 0, (input.validatorAccountId ?? "").trim() || null, plan.validatorMicros)
-        }
-        if (plan.loraAuthorMicros > 0) {
-          pushLeg("lora_author", 0, (input.loraAuthorAccountId ?? "").trim() || null, plan.loraAuthorMicros)
-        }
-        if (plan.platformFeeMicros > 0) {
-          pushLeg("platform", 0, null, plan.platformFeeMicros)
-        }
-
-        const atomicRes = yield* convexAdmin
-          .mutation<ConvexAtomicSettlementOutcome>("mesh:settleSwarmTurnAtomicInternal", {
-            receiptId,
-            verdict: input.verdict,
-            buyerAccountId,
-            ...(input.buyerTeamId !== undefined ? { buyerTeamId: input.buyerTeamId } : {}),
-            enforceBalance: creditLedger.enforceBalance,
-            totalBuyerDebitMicros: plan.effectiveBuyerDebitMicros,
-            debitReason:
-              input.verdict === "strike"
-                ? `swarm_strike_validator_fee:${receiptId}`
-                : `swarm_inference_turn:${receiptId}`,
-            model: input.model ?? "openagents/pq4a",
-            ...(input.conversationId !== undefined ? { conversationId: input.conversationId } : {}),
-            turnId: input.turnId ?? debitKey,
-            stopReason: input.verdict === "strike" ? "strike_refunded" : "stop",
-            inputTokens: input.promptTokens,
-            outputTokens: input.completionTokens,
-            cachedTokens: input.cachedTokens,
-            plan: {
-              ...plan,
-              stageWorkerMicros: [...plan.stageWorkerMicros]
-            },
-            grantLegs,
-            nowMs
-          })
-          .pipe(
-            Effect.mapError(
-              (err) =>
-                new SwarmDualLedgerSettlementError({
-                  code: "ledger_unavailable",
-                  status: 503,
-                  message: `Atomic swarm settlement mutation failed: ${String(err)}`
-                })
-            )
-          )
-
-        if (!atomicRes.ok || atomicRes.settlement === null) {
-          const isInsufficient = atomicRes.code === "insufficient_credits"
-          return yield* Effect.fail(
-            new SwarmDualLedgerSettlementError({
-              code: isInsufficient ? "insufficient_credits" : "ledger_unavailable",
-              status: isInsufficient ? 402 : 503,
-              message:
-                atomicRes.message ??
-                (isInsufficient
-                  ? "Insufficient USD credit balance for swarm turn settlement."
-                  : "Failed to persist atomic swarm turn settlement.")
-            })
-          )
-        }
-
-        const doc = atomicRes.settlement
-        return {
-          ok: true,
-          idempotentReplay: atomicRes.idempotentReplay,
-          receiptId: doc.receiptId,
-          verdict: doc.verdict,
-          buyerAccountId: doc.buyerAccountId,
-          buyerDebitedMicros: doc.buyerDebitedMicros,
-          buyerBalanceAfterMicros: doc.buyerBalanceAfterMicros,
-          buyerBalanceFormatted: formatUsdCredits(doc.buyerBalanceAfterMicros),
-          plan: doc.plan,
-          legs: doc.legs,
-          totalCreditedMicros: doc.totalCreditedMicros,
-          totalWithheldMicros: doc.totalWithheldMicros,
-          settledAtMs: doc.settledAtMs
-        } satisfies SwarmTurnSettlementResult
-      }
 
       return yield* lock.withPermits(1)(
         Effect.gen(function*() {
@@ -948,17 +802,7 @@ export const makeSwarmDualLedgerSettler = (
       const [page, state, convexWithheld] = yield* Effect.all([
         creditLedger.listLedgerEntries(cleanAccount, { limit: 200 }),
         Ref.get(stateRef),
-        convexAdmin
-          ? convexAdmin
-              .query<{ readonly accountId: string; readonly withheldCount: number }>(
-                "mesh:getSwarmWithheldCountInternal",
-                { accountId: cleanAccount }
-              )
-              .pipe(
-                Effect.map((r) => r.withheldCount),
-                Effect.orElseSucceed(() => 0)
-              )
-          : Effect.succeed<number | null>(null)
+        Effect.succeed<number | null>(null)
       ])
       let workerEarnedMicros = 0
       let validatorEarnedMicros = 0

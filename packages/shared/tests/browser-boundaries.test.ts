@@ -118,7 +118,6 @@ describe("@openagentsinc/shared isomorphic browser & package boundaries", () => 
   it("isolates Node-only helpers under src/node/ and declares explicit ./node/* subpath exports", () => {
     const expectedNodeFiles = [
       "desktop-chat-history.ts",
-      "desktop-worktree.ts",
       "inference-compression.ts"
     ]
     for (const file of expectedNodeFiles) {

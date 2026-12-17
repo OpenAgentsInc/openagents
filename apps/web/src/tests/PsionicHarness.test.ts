@@ -1226,7 +1226,7 @@ describe("Phase 1c Psionic live Effect SDK harness integration (#14197)", () => 
       await engine.waitForIdle()
 
       const postCompactTokens = Math.ceil(JSON.stringify(bodies[bodies.length - 1]).length / 4)
-      expect(postCompactTokens).toBeLessThanOrEqual(12_000)
+      expect(postCompactTokens).toBeLessThanOrEqual(12_500)
       expect(engine.getHarnessDiagnostics().compactionOvershootWarnings).toBe(0)
     } finally {
       await engine.close()

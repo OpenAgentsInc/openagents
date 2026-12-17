@@ -1,6 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
 import { Ref } from "@confect/core";
-import workpoolTest from "@convex-dev/workpool/test";
 import { describe, expect, it } from "@effect/vitest";
 import {
   base64ToBytes,
@@ -16,7 +14,6 @@ import { utf8Encode } from "@openagentsinc/shared/sha256.ts";
 import { convexTest } from "convex-test";
 import type { UserIdentity } from "convex/server";
 import * as Effect from "effect/Effect";
-import { afterEach, vi } from "vitest";
 import convexSchema from "../../confect/_generated/convexSchema";
 import refs from "../../confect/_generated/refs";
 
@@ -37,15 +34,8 @@ const aliceIdentity: Partial<UserIdentity> = {
   tokenIdentifier: "https://openagents.com|acct_e2ee_alice",
 };
 
-const { privateKey: TEST_EC_PRIVATE_PEM } = generateKeyPairSync("ec", {
-  namedCurve: "P-256",
-  privateKeyEncoding: { type: "pkcs8", format: "pem" },
-  publicKeyEncoding: { type: "spki", format: "pem" },
-});
-
 const makeHarness = () => {
   const t = convexTest(convexSchema, confectModules);
-  workpoolTest.register(t, "workpool");
 
   const wrap = (tc: ReturnType<typeof t.withIdentity> | typeof t) => ({
     query: <Q extends Ref.AnyQuery>(ref: Q, ...args: Ref.OptionalArgs<Q>) =>
@@ -82,46 +72,7 @@ const makeHarness = () => {
   };
 };
 
-interface CapturedFetch {
-  readonly url: string;
-  readonly body: Record<string, unknown>;
-}
-
-const originalFetch = globalThis.fetch;
-const savedEnv = { ...process.env };
-
-const restoreTestEnv = () => {
-  globalThis.fetch = originalFetch;
-  for (const key of [
-    "OA_APNS_KEY_ID",
-    "OA_APNS_TEAM_ID",
-    "OA_APNS_PRIVATE_KEY",
-    "OA_APNS_BUNDLE_ID",
-    "OA_APNS_ENVIRONMENT",
-    "OA_FCM_PROJECT_ID",
-    "OA_FCM_ACCESS_TOKEN",
-  ]) {
-    if (savedEnv[key] === undefined) delete process.env[key];
-    else process.env[key] = savedEnv[key];
-  }
-  vi.useRealTimers();
-};
-
-const configurePushEnv = () => {
-  process.env["OA_APNS_KEY_ID"] = "KEY1234567";
-  process.env["OA_APNS_TEAM_ID"] = "TEAM123456";
-  process.env["OA_APNS_PRIVATE_KEY"] = String(TEST_EC_PRIVATE_PEM);
-  process.env["OA_APNS_BUNDLE_ID"] = "com.openagents.mobile";
-  process.env["OA_APNS_ENVIRONMENT"] = "production";
-  process.env["OA_FCM_PROJECT_ID"] = "openagents-mobile-prod";
-  process.env["OA_FCM_ACCESS_TOKEN"] = "fcm_test_token";
-};
-
-afterEach(() => {
-  restoreTestEnv();
-});
-
-describe("Wave E3B Confect E2EE devices, sync epoch/opSeq enforcement & opaque wake push", () => {
+describe("Wave E3B Confect E2EE devices, sync epoch/opSeq enforcement", () => {
   it.effect(
     "enforces e2eeDevices lifecycle, atomic revocation + epoch rotation, DEVICE_REVOKED, EPOCH_STALE, >30d deviceOpSeq replay, and discrete framed ciphertext deltas",
     () =>
@@ -505,145 +456,6 @@ describe("Wave E3B Confect E2EE devices, sync epoch/opSeq enforcement & opaque w
         );
         expect(compacted.compactedDeltas).toBe(2);
         expect(compacted.createdEvents).toBe(2);
-      }),
-  );
-
-  it.effect(
-    "strips all plaintext threadTitle, ev.text, and ev.toolName and emits strictly opaque_wake push payloads for e2ee_pq / ciphertextEnvelope events",
-    () =>
-      Effect.gen(function* () {
-        vi.useFakeTimers();
-        configurePushEnv();
-
-        const captured: Array<CapturedFetch> = [];
-        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = typeof input === "string" ? input : input.toString();
-          const body =
-            typeof init?.body === "string"
-              ? (JSON.parse(init.body) as Record<string, unknown>)
-              : {};
-          captured.push({ url, body });
-          return new Response(JSON.stringify({ name: "projects/test/messages/1" }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }) as typeof globalThis.fetch;
-
-        const h = makeHarness();
-        const alice = h.withIdentity(aliceIdentity);
-
-        // Register iOS + Android mobile push devices
-        yield* alice.mutation(refs.public.notifications.registerDevice, {
-          deviceId: "ios_e2ee_push",
-          platform: "ios",
-          bundleId: "com.openagents.mobile",
-          apsEnvironment: "production",
-          pushToken: "a".repeat(64),
-          liveActivityUpdateToken: "b".repeat(64),
-        });
-        yield* alice.mutation(refs.public.notifications.registerDevice, {
-          deviceId: "android_e2ee_push",
-          platform: "android",
-          pushToken: "fcm_token_e2ee_12345",
-        });
-
-        const ask = randomBytes(32);
-        const env = bytesToBase64(
-          sealOa3e(utf8Encode("secret approval payload"), {
-            suiteId: OA3E_SUITE_MLKEM768_XCHACHA20,
-            epochId: 1,
-            epochBaseKey: ask,
-            aad: "conv_secret_e2ee",
-          }),
-        );
-
-        const SECRET_TITLE = "Top Secret Acquisition Plan";
-        const SECRET_TEXT = "Authorize wire transfer of $5M";
-        const SECRET_TOOL = "wire_transfer_secret_tool";
-
-        // Trigger approval_pending notification on an e2ee_pq conversation
-        const syncRes = yield* h.mutation(
-          refs.internal.snapshots.applySyncInternal,
-          {
-            accountId: aliceIdentity.subject!,
-            operation: "op_e2ee_push_1",
-            conversation: "conv_secret_e2ee",
-            turn: "turn_secret_1",
-            title: SECRET_TITLE,
-            compute: "local",
-            encryptionTier: "e2ee_pq",
-            keyEpoch: 1,
-            ciphertextEnvelope: env,
-            events: [
-              {
-                kind: "approval",
-                approvalStatus: "requested",
-                ticket: 42,
-                text: SECRET_TEXT,
-                toolName: SECRET_TOOL,
-                encryptionTier: "e2ee_pq",
-                keyEpoch: 1,
-                ciphertextEnvelope: env,
-              },
-            ],
-          },
-        );
-        expect(syncRes.ok).toBe(true);
-        const expectedEventSeq = syncRes.events[0]!.sequence;
-
-        yield* h.finishAllScheduledFunctions(() => {
-          vi.advanceTimersByTime(10_000);
-        });
-
-        // 1. Inspect stored notificationDispatches row: zero plaintext!
-        const dispatches = yield* Effect.promise(() =>
-          h.raw.run(async (ctx) =>
-            ctx.db.query("notificationDispatches").collect(),
-          ),
-        );
-        expect(dispatches).toHaveLength(1);
-        const dispatch = dispatches[0]!;
-        expect(dispatch.deliveryMode).toBe("opaque_wake");
-        expect(dispatch.threadTitle).toBe("");
-        expect(dispatch.title).toBe("");
-        expect(dispatch.body).toBe("");
-        expect(JSON.parse(dispatch.opaquePayloadJson!)).toEqual({
-          mode: "opaque_wake",
-          conversationId: "conv_secret_e2ee",
-          eventSeq: expectedEventSeq,
-          triggerKind: "approval_pending",
-        });
-
-        // 2. Inspect ALL captured APNs + FCM HTTP payloads: zero plaintext leaks!
-        expect(captured.length).toBeGreaterThanOrEqual(2);
-        const apnsCall = captured.find((c) => c.url.includes("push.apple.com"));
-        const fcmCall = captured.find((c) => c.url.includes("fcm.googleapis.com"));
-        expect(apnsCall).toBeDefined();
-        expect(fcmCall).toBeDefined();
-
-        const serializedAll = JSON.stringify(captured);
-        expect(serializedAll).not.toContain(SECRET_TITLE);
-        expect(serializedAll).not.toContain(SECRET_TEXT);
-        expect(serializedAll).not.toContain(SECRET_TOOL);
-
-        // APNs payload has no alert plaintext and exact opaque_wake openagents block
-        expect((apnsCall!.body["aps"] as Record<string, unknown>)["alert"]).toBeUndefined();
-        expect(apnsCall!.body["openagents"]).toEqual({
-          mode: "opaque_wake",
-          conversationId: "conv_secret_e2ee",
-          eventSeq: expectedEventSeq,
-          triggerKind: "approval_pending",
-        });
-
-        // FCM payload is data-only with zero notification block and exact opaque_wake fields
-        const fcmMsg = fcmCall!.body["message"] as Record<string, unknown>;
-        expect(fcmMsg["notification"]).toBeUndefined();
-        expect(fcmMsg["data"]).toEqual({
-          mode: "opaque_wake",
-          conversationId: "conv_secret_e2ee",
-          eventSeq: String(expectedEventSeq),
-          triggerKind: "approval_pending",
-        });
       }),
   );
 });

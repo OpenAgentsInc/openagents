@@ -1,7 +1,17 @@
 import { Context, Data, Effect, Schema } from "effect"
 import { McpSchema, McpServer } from "effect/ai"
-import type { ActionEffectKind, ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
+
+export type ActionEffectKind =
+  | "view"
+  | "read"
+  | "use"
+  | "write"
+  | "create"
+  | "manage"
+  | "grant"
+
+export type ActionScopeKind = "account" | "team" | "project"
 import type { Auth as AuthService, AuthPrincipal } from "../server/Auth.ts"
 import {
   type ClientIdMetadataDocument,

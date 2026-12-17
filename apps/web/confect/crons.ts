@@ -1,6 +1,5 @@
 import { CronJob, CronJobs } from "@confect/server";
 import * as Cron from "effect/Cron";
-import * as Duration from "effect/Duration";
 import refs from "./_generated/refs";
 
 export default CronJobs.make()
@@ -57,30 +56,6 @@ export default CronJobs.make()
       "cleanup expired mcp credentials",
       Cron.parseUnsafe("15 4 * * *"),
       refs.internal.maintenance.cleanupExpiredMcpCredentials,
-      {},
-    ),
-  )
-  .add(
-    CronJob.make(
-      "cleanup stale mobile notification dispatches",
-      Cron.parseUnsafe("30 4 * * *"),
-      refs.internal.notifications.cleanupStaleDispatchesInternal,
-      {},
-    ),
-  )
-  .add(
-    CronJob.make(
-      "dispatch due project routines",
-      Duration.minutes(1),
-      refs.internal.projectWorkspace.dispatchDueRoutinesInternal,
-      {},
-    ),
-  )
-  .add(
-    CronJob.make(
-      "process autonomous merge queue",
-      Duration.minutes(2),
-      refs.internal.projectWorkspace.dispatchMergeQueueTickInternal,
       {},
     ),
   )

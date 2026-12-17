@@ -2,12 +2,6 @@ import { Schema } from "effect"
 import { RuntimeHealthCheckResult } from "@openagentsinc/shared/agent-runtimes.ts"
 import { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
-import {
-  DEFAULT_NOTIFICATION_PREFERENCES,
-  MobilePushDevicePublic,
-  type MobilePushSettingsResult,
-  normalizeNotificationPreferences
-} from "@openagentsinc/shared/mobile-notifications.ts"
 import { OtlpExportConfig } from "@openagentsinc/shared/diagnostics.ts"
 import { ProjectMcpAuthMode } from "@openagentsinc/shared/project-connectors.ts"
 import {
@@ -22,7 +16,6 @@ import {
   TeamsListResponse,
   TeamSummary
 } from "@openagentsinc/shared/teams-projects.ts"
-import { ProjectWorkflowsSnapshot } from "@openagentsinc/shared/workflows.ts"
 
 export const JsonRecordSchema = Schema.Record(Schema.String, Schema.Unknown)
 
@@ -133,50 +126,7 @@ export const ProjectMcpToolsWireSchema = Schema.Struct({
   )
 })
 
-export const ProjectWorkflowsPartialWireSchema = Schema.Struct({
-  projectId: Schema.optional(Schema.String),
-  workflows: Schema.optional(ProjectWorkflowsSnapshot.fields.workflows),
-  runs: Schema.optional(ProjectWorkflowsSnapshot.fields.runs),
-  openQuestions: Schema.optional(ProjectWorkflowsSnapshot.fields.openQuestions),
-  deliveries: Schema.optional(ProjectWorkflowsSnapshot.fields.deliveries),
-  error: Schema.optional(Schema.NullOr(Schema.String))
-})
-
-// ---- Mobile Push Wire Envelopes ----
-
-export const NotificationPreferencesPartialWireSchema = Schema.Struct({
-  notificationsEnabled: Schema.optional(Schema.Boolean),
-  liveActivitiesEnabled: Schema.optional(Schema.Boolean),
-  notifyOnApproval: Schema.optional(Schema.Boolean),
-  notifyOnQuestion: Schema.optional(Schema.Boolean),
-  notifyOnCompletion: Schema.optional(Schema.Boolean),
-  notifyOnFailure: Schema.optional(Schema.Boolean),
-  quietHoursEnabled: Schema.optional(Schema.Boolean),
-  quietHoursStartMinute: Schema.optional(Schema.Number),
-  quietHoursEndMinute: Schema.optional(Schema.Number),
-  utcOffsetMinutes: Schema.optional(Schema.Number),
-  timezone: Schema.optional(Schema.String)
-})
-
-export const MobilePushSettingsWireSchema = Schema.Struct({
-  preferences: Schema.optional(NotificationPreferencesPartialWireSchema),
-  devices: Schema.optional(Schema.Array(MobilePushDevicePublic)),
-  updatedAtMs: Schema.optional(Schema.Number)
-})
-
-export const normalizeMobilePushSettingsWire = (
-  raw: typeof MobilePushSettingsWireSchema.Type,
-  fallbackDevices: ReadonlyArray<MobilePushDevicePublic> = []
-): MobilePushSettingsResult => ({
-  preferences: normalizeNotificationPreferences(
-    DEFAULT_NOTIFICATION_PREFERENCES,
-    raw.preferences
-  ),
-  devices: raw.devices !== undefined ? [...raw.devices] : [...fallbackDevices],
-  updatedAtMs: typeof raw.updatedAtMs === "number" ? raw.updatedAtMs : Date.now()
-})
-
-// ---- Provider Accounts, Runtimes, Diagnostics & Briefings Wire Envelopes ----
+// ---- Provider Accounts, Runtimes & Diagnostics Wire Envelopes ----
 
 export const ProviderAccountsListWireSchema = Schema.Struct({
   accounts: Schema.optional(Schema.Array(Schema.Unknown)),

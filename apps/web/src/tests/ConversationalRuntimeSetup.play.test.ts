@@ -55,10 +55,6 @@ import {
   NATIVE_OPENAGENTS_RUNTIME_ID,
   type AgentRuntimeRecord
 } from "@openagentsinc/shared/agent-runtimes.ts"
-import {
-  detectRuntimeSetupIntent,
-  makeFallbackCoordinatorDecision
-} from "@openagentsinc/shared/coordinator-decision.ts"
 import { makeManagedProviderAccount } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 
@@ -626,79 +622,13 @@ describe("ACP-4 Safety Gates: confirmation required, ManagedPolicy & zero-secret
 // ---- 3. End-to-End Conversational Setup + Coordinator Intent Routing + HTTP Health Check ----
 
 describe("ACP-4 End-to-End Conversational Runtime Setup, Coordinator Routing & Health Check Route (#45)", () => {
-  it("detects natural-language runtime setup intents cleanly without false positives on coding tasks", () => {
-    const multi = detectRuntimeSetupIntent("Connect Grok Build, Muse, and Devin for me")
-    expect(multi).not.toBeNull()
-    expect(multi?.action).toBe("connect")
-    expect(multi?.mentionedRuntimes).toEqual(["grok-build", "muse-code", "devin"])
-    expect(multi?.suggestedTools).toContain("openagents.runtimes.search_registry")
-    expect(multi?.suggestedTools).toContain("openagents.runtimes.register")
-
-    const hermesMac = detectRuntimeSetupIntent("Set up my Hermes research profile on my MacBook")
-    expect(hermesMac).not.toBeNull()
-    expect(hermesMac?.action).toBe("connect")
-    expect(hermesMac?.mentionedRuntimes).toEqual(["hermes"])
-    expect(hermesMac?.hostHint).toBe("desktop")
-    expect(hermesMac?.profileHint).toBe("research")
-
-    const openclawGw = detectRuntimeSetupIntent("Hook up my OpenClaw gateway")
-    expect(openclawGw).not.toBeNull()
-    expect(openclawGw?.action).toBe("connect")
-    expect(openclawGw?.mentionedRuntimes).toEqual(["openclaw-gateway"])
-    expect(openclawGw?.hostHint).toBe("remote")
-
-    const opencodeReg = detectRuntimeSetupIntent("Install opencode from ACP registry")
-    expect(opencodeReg).not.toBeNull()
-    expect(opencodeReg?.action).toBe("connect")
-    expect(opencodeReg?.mentionedRuntimes).toEqual(["opencode"])
-    expect(opencodeReg?.suggestedTools).toContain("openagents.runtimes.install")
-
-    const devinDiag = detectRuntimeSetupIntent("Check why Devin isn't responding and re-auth it")
-    expect(devinDiag).not.toBeNull()
-    expect(devinDiag?.action).toBe("diagnose")
-    expect(devinDiag?.mentionedRuntimes).toEqual(["devin"])
-    expect(devinDiag?.suggestedTools).toEqual([
-      "openagents.runtimes.list",
-      "openagents.runtimes.health_check",
-      "openagents.runtimes.authenticate"
-    ])
-
-    const disconnect = detectRuntimeSetupIntent("Disconnect Hermes")
-    expect(disconnect?.action).toBe("disconnect")
-    expect(disconnect?.mentionedRuntimes).toEqual(["hermes"])
-
-    // Normal coding / project tasks MUST NOT match runtime setup!
-    expect(detectRuntimeSetupIntent("Fix WorkOS auth redirect")).toBeNull()
-    expect(detectRuntimeSetupIntent("Connect GitHub to this repo")).toBeNull()
-    expect(
-      detectRuntimeSetupIntent(
-        "have Codex refactor the backend in the cloud, Gemini audit the UI locally on my Mac, and Claude write the spec"
-      )
-    ).toBeNull()
-
-    // Fallback coordinator routes runtime setup to direct_reply (never spawns a coding branch!)
-    const fb = makeFallbackCoordinatorDecision(
-      {
-        message: "Connect Grok Build and Hermes",
-        activeThreads: [],
-        openPrs: []
-      },
-      1,
-      "offline_test"
-    )
-    expect(fb.action).toBe("direct_reply")
-  })
-
   it.effect(
     "drives end-to-end conversational setup ('Connect Grok Build and Hermes') through Coordinator + MCP tools + POST /api/runtimes/:id/health-check",
     () =>
       Effect.gen(function*() {
         const prompt = "Connect Grok Build and Hermes"
-        const intent = detectRuntimeSetupIntent(prompt)
-        expect(intent?.action).toBe("connect")
-        expect(intent?.mentionedRuntimes).toEqual(["grok-build", "hermes"])
 
-        // 1. ProjectCoordinator dispatches directly to Agent Q without pre-routing hijack (zero coding threads spawned)
+        // 1. Dispatches directly to Agent Q without pre-routing hijack (zero coding threads spawned)
         const dispatched: Array<{ prompt: string }> = []
         const mockWorker = Layer.succeed(
           WorkerBackend,

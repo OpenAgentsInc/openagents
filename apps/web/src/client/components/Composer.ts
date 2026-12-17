@@ -17,7 +17,7 @@ import {
   PromptStashEntry
 } from "@openagentsinc/shared/composer.ts"
 import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
-import { WorkspaceModeKind } from "@openagentsinc/shared/briefings.ts"
+import { WorkspaceModeKind } from "@openagentsinc/shared/right-panel.ts"
 import { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
 import { parseSessionMention } from "@openagentsinc/shared/introspect.ts"
 import { ProviderAccountPublic } from "@openagentsinc/shared/provider-accounts.ts"

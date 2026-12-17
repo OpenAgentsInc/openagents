@@ -22,7 +22,6 @@ import {
   resolveConversationBillingTeamIdInTx,
   usdMicrosToCostMsat,
 } from "./shared/credits";
-import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   EVENTS_DEFAULT_PAGE_LIMIT,
   EVENTS_MAX_PAGE_LIMIT,
@@ -430,95 +429,6 @@ const appendEvent = FunctionImpl.make(
             })
             .pipe(Effect.orDie);
         }
-      }
-
-      // Trigger Convex-driven mobile push & Live Activity dispatch on key event transitions
-      if (kind === "approval" && resolvedApprovalStatus === "requested") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          ...(ticket !== undefined ? { ticket } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "approval_pending",
-          detail:
-            inlineText ||
-            (toolName && toolName.trim().length > 0
-              ? `Approve ${toolName.trim()}`
-              : question === true
-                ? "Agent has a question"
-                : "Approval required"),
-          ...(conv.snoozedUntilMs !== undefined
-            ? { snoozedUntilMs: conv.snoozedUntilMs }
-            : {}),
-          nowMs: now,
-        });
-      } else if (
-        kind === "approval" &&
-        (resolvedApprovalStatus === "approved" ||
-          resolvedApprovalStatus === "denied" ||
-          resolvedApprovalStatus === "steered")
-      ) {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_started",
-          detail: "Resuming run",
-          nowMs: now,
-        });
-      } else if (kind === "started") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_started",
-          detail: inlineText || undefined,
-          nowMs: now,
-        });
-      } else if (kind === "completed") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_completed",
-          detail: inlineText || undefined,
-          ...(conv.snoozedUntilMs !== undefined
-            ? { snoozedUntilMs: conv.snoozedUntilMs }
-            : {}),
-          nowMs: now,
-        });
-      } else if (kind === "failed") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_failed",
-          detail: inlineText || resolvedStopReason || "failed",
-          ...(conv.snoozedUntilMs !== undefined
-            ? { snoozedUntilMs: conv.snoozedUntilMs }
-            : {}),
-          nowMs: now,
-        });
-      } else if (kind === "cancelled") {
-        yield* scheduleNotificationTransition({
-          accountId: ownerAccountId,
-          conversationId: resolvedConversationId,
-          ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {}),
-          ...(turnId.length > 0 ? { turnId } : {}),
-          threadTitle: conv.title || "OpenAgents",
-          triggerKind: "turn_cancelled",
-          nowMs: now,
-        });
       }
 
       return yield* reader

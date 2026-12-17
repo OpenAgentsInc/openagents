@@ -715,12 +715,7 @@ export const GATEWAY_V1_ROUTE_AUTH_SPECS = {
   createKeyTaskBudget: { method: "POST", path: "/api/v1/keys/:keyId/task-budgets", authScope: "authenticated", summary: "Create a per-task USD micro-budget for an autonomous agent run" },
   getKeyTaskBudget: { method: "GET", path: "/api/v1/keys/:keyId/task-budgets/:budgetId", authScope: "authenticated", summary: "Inspect a single per-task USD micro-budget" },
   patchKeyTaskBudget: { method: "PATCH", path: "/api/v1/keys/:keyId/task-budgets/:budgetId", authScope: "authenticated", summary: "Update label or USD cap of an open per-task budget" },
-  closeKeyTaskBudget: { method: "POST", path: "/api/v1/keys/:keyId/task-budgets/:budgetId/close", authScope: "authenticated", summary: "Close a per-task USD budget to prevent further inference holds" },
-  listExperiments: { method: "GET", path: "/api/v1/experiments", authScope: "authenticated", summary: "List sticky A/B routing experiments and variant quality/savings stats" },
-  createExperiment: { method: "POST", path: "/api/v1/experiments", authScope: "authenticated", summary: "Create a sticky A/B routing experiment (X-OA-Experiment)" },
-  getExperiment: { method: "GET", path: "/api/v1/experiments/:experimentId", authScope: "authenticated", summary: "Inspect one A/B experiment and deterministic pass-rate / spend statistics" },
-  createFeedback: { method: "POST", path: "/api/v1/feedback", authScope: "authenticated", summary: "Score a completed inference request for evidence-gated experiment promotion" },
-  pylonSellerEarnings: { method: "GET", path: "/api/mesh/seller/earnings", authScope: "authenticated", summary: "Read verified Pylon Compute Seller per-settled-token USD earnings ledger" }
+  closeKeyTaskBudget: { method: "POST", path: "/api/v1/keys/:keyId/task-budgets/:budgetId/close", authScope: "authenticated", summary: "Close a per-task USD budget to prevent further inference holds" }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
 export const GATEWAY_V1_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(

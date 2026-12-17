@@ -22,7 +22,6 @@ import type { AddressInfo } from "node:net"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { afterEach, describe, expect, it } from "vitest"
-import { createNewSeederIdentity } from "@openagentsinc/agent"
 import { computeAttBindingV2, type AttBindingV2Input } from "@openagentsinc/shared/att-verifier.ts"
 import {
   OA3E_SUITE_ORTHOGONAL_XCP,
@@ -52,7 +51,7 @@ import {
   sha256Hex,
   utf8Encode
 } from "@openagentsinc/shared/sha256.ts"
-import { generateNostrKeypair } from "@openagentsinc/shared/swarm-xp.ts"
+import { generateNostrKeypair } from "@openagentsinc/shared/nip-schnorr.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
@@ -709,7 +708,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
     const dispose = () => webHandler.dispose()
 
     try {
-      const pylonKp = createNewSeederIdentity()
+      const pylonKp = generateNostrKeypair()
       const announceRes = await handler(
         new Request("https://openagents.test/api/mesh/v1/pylons/announce", {
           method: "POST",
@@ -792,8 +791,8 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
 
   it("2. executes PLANE_3 Open-Tier PQ OACI turns (singleton 60s keys cache + mandatory binding_signature_b64), settles atomic 4-leg USD credits (Pylon + LoRA author + validator + idempotent turnId), and publishes 3193/3194 over WSS", async () => {
     const loraSha = "cd".repeat(32)
-    const pylonIdentity = createNewSeederIdentity()
-    const badPylonIdentity = createNewSeederIdentity()
+    const pylonIdentity = generateNostrKeypair()
+    const badPylonIdentity = generateNostrKeypair()
 
     // Tampered binding_signature_b64 on Open-Tier Pylon MUST fail closed (502)
     const tamperedOpenPylon = await startOpenTierOaciPylon({
@@ -875,9 +874,12 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
     )
     expect(directRes1.idempotentReplay).toBe(false)
     expect(directRes2.idempotentReplay).toBe(true)
-    expect(mockConvex.getBalance("acct_direct_op")).toBe(75_000)
-    expect(mockConvex.getBalance("acct_lora_author")).toBe(10_000)
-    expect(mockConvex.getBalance("acct_validator")).toBe(5_000)
+    const opSummary = await Effect.runPromise(creditLedger.getAccountSummary("acct_direct_op"))
+    const loraSummary = await Effect.runPromise(creditLedger.getAccountSummary("acct_lora_author"))
+    const valSummary = await Effect.runPromise(creditLedger.getAccountSummary("acct_validator"))
+    expect(opSummary.balanceUsdMicros).toBe(75_000)
+    expect(loraSummary.balanceUsdMicros).toBe(10_000)
+    expect(valSummary.balanceUsdMicros).toBe(5_000)
 
     const relay = createMockNostrRelay()
     const nostrPublisher = await Effect.runPromise(

@@ -1,4 +1,4 @@
-import { inferWorkspaceMode } from "@openagentsinc/shared/briefings.ts"
+import { inferWorkspaceMode } from "@openagentsinc/shared/right-panel.ts"
 import type { ComposerMentionFile, ComposerMentionPr, ComposerMentionThread, PromptHistoryEntry } from "@openagentsinc/shared/composer.ts"
 import type { EnvironmentRepo, SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
 import type { AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts"

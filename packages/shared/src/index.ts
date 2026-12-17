@@ -7,67 +7,12 @@
 export * from "./att-verifier.ts"
 export * from "./behavioral-surgery.ts"
 export * from "./behavioral-surgery-viz.ts"
-export * from "./colleague-communication.ts"
-export * from "./company-alignment.ts"
 export * from "./decision-calibration.ts"
 export * from "./decision-settings.ts"
 export * from "./e2ee-key-hierarchy.ts"
 export * from "./e2ee-v3-browser.ts"
 export * from "./offline-outbox-core.ts"
-export * from "./operator-identity-policy.ts"
-export * from "./operator-roles.ts"
-export * from "./operator-triage-policy.ts"
 export * from "./reanchor.ts"
-export * from "./router-calibration.ts"
-export * from "./sarah-ep289.ts"
-export {
-  AT_LEVELS,
-  AT_LEVEL_SPECS,
-  AtLevelSchema,
-  EARN_ROGUE_SCOPE_KIND,
-  EARN_XP_RULES,
-  EarnClassSummarySchema,
-  EarnXpRuleSchema,
-  ROGUE_SCOPE_SCHEMA_ID,
-  RogueScopeManifestSchema,
-  XP_CLASSES,
-  XpClassSchema,
-  applyTierXpMultiplier,
-  buildMultiClassAwardEvent,
-  buildRogueScopeManifestEvent,
-  compareAtLevels,
-  deriveAttRebuildUniquenessKey,
-  deriveEarnUniquenessKey,
-  deriveEarnXpLedger,
-  deriveEarnXpLedgerFromEvents,
-  derivePylonCheckUniquenessKey,
-  derivePylonServeUniquenessKey,
-  derivePylonSplitStageUniquenessKey,
-  deriveRogueAuditUniquenessKey,
-  deriveSurgeryForgeUniquenessKey,
-  getAtLevelMultiplier,
-  getAtLevelMultiplierBps,
-  getAtLevelTierNumber,
-  isAtLevel,
-  isEarnXpRule,
-  isXpClass,
-  meetsMinAtLevel,
-  ruleToXpClass,
-  validateRogueScopeManifest,
-  type AtLevel,
-  type AtLevelSpec,
-  type DerivedEarnXpLedger,
-  type EarnClassSummarySnapshot,
-  type EarnClassXpSummary,
-  type EarnPubkeyXpSummary,
-  type EarnUniquenessKeyInput,
-  type EarnXpAwardRecord,
-  type EarnXpRule,
-  type MultiClassAwardEventBody,
-  type RogueScopeManifest,
-  type RogueScopeValidationResult,
-  type XpClass
-} from "./earn-xp.ts"
 export {
   OA3E_AEAD_TAG_BYTES,
   OA3E_COMMIT_TAG_BYTES,
@@ -140,9 +85,7 @@ export {
   type SealOa3eOptions
 } from "./e2ee-v3.ts"
 export * from "./openagents-mode.ts"
-export * from "./verifier-cascade.ts"
 export * from "./tb-sprt-calibration.ts"
-export * from "./step-algebra.ts"
 export * from "./test-time-capabilities.ts"
 export * from "./openagents-handoff.ts"
 export {

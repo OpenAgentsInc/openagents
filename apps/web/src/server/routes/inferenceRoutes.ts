@@ -30,7 +30,7 @@ import {
   type DecodeInferenceBodyResult,
   type SupportedInferenceContentEncoding
 } from "@openagentsinc/shared/node/inference-compression.ts"
-import { generateNostrKeypair } from "@openagentsinc/shared/swarm-xp.ts"
+import { generateNostrKeypair } from "@openagentsinc/shared/nip-schnorr.ts"
 import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
@@ -530,36 +530,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               parsedControls.status
             )
           }
-          let gatewayControls = parsedControls.value
-
-          let activeExperimentSlug: string | null = null
-          let activeExperimentVariant: string | null = null
-          if (gatewayControls.experimentSlug && gatewayV1) {
-            const resolvedExp = yield* gatewayV1.resolveExperimentVariant({
-              accountId: billingAccountId,
-              slug: gatewayControls.experimentSlug,
-              endUser: gatewayControls.endUser
-            })
-            if (resolvedExp) {
-              activeExperimentSlug = resolvedExp.slug
-              activeExperimentVariant = resolvedExp.variant.name
-              if (resolvedExp.variant.model) {
-                rawBodyObj["model"] = resolvedExp.variant.model
-              }
-              if (resolvedExp.variant.ranking) {
-                gatewayControls = { ...gatewayControls, ranking: resolvedExp.variant.ranking }
-              }
-              if (
-                resolvedExp.variant.systemPromptPrefix &&
-                Array.isArray(rawBodyObj["messages"])
-              ) {
-                rawBodyObj["messages"] = [
-                  { role: "system", content: resolvedExp.variant.systemPromptPrefix },
-                  ...(rawBodyObj["messages"] as Array<unknown>)
-                ]
-              }
-            }
-          }
+          const gatewayControls = parsedControls.value
+          const activeExperimentSlug: string | null = null
+          const activeExperimentVariant: string | null = null
 
           const rawRequestedModelStr =
             typeof rawBodyObj["model"] === "string" ? rawBodyObj["model"].trim() : ""

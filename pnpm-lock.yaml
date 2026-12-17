@@ -374,15 +374,6 @@ importers:
       '@confect/server':
         specifier: 10.6.0
         version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0)
-      '@convex-dev/migrations':
-        specifier: ^0.3.9
-        version: 0.3.9(convex-helpers@0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7))(convex@1.51.0(react@19.3.1))
-      '@convex-dev/presence':
-        specifier: ^0.4.1
-        version: 0.4.1(convex@1.51.0(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@convex-dev/workpool':
-        specifier: ^0.5.0
-        version: 0.5.0(@standard-schema/spec@1.1.0)(convex-helpers@0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7))(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
@@ -808,43 +799,6 @@ packages:
       convex: ^1.32.0
       convex-test: '>=0.0.67 <0.1.0'
       effect: 4.2.0
-
-  '@convex-dev/batch-worker@0.2.2':
-    resolution: {integrity: sha512-3knigElzTVhWw1sN28EYkGBTdrJZ03vMj2PJPuFq3V0Tg41i7tcv/EWDBFQWcUaKzBWWVw693hcJtxCF3CRtEw==}
-    peerDependencies:
-      convex: ^1.36.1
-      react: ^18.3.1 || ^19.0.0
-
-  '@convex-dev/batch-worker@0.3.7':
-    resolution: {integrity: sha512-3d5ePCKj8TMXE874Sf7c6n++a0+VfjyxD/ycKLuyMvU4t1m1jeuYzREHtNmOA5eNLqIKxhwvf7Kp/24+sQDmYg==}
-    peerDependencies:
-      convex: ^1.43.0
-
-  '@convex-dev/migrations@0.3.9':
-    resolution: {integrity: sha512-fU+S9FeF7Zb0ley8GHd4L7GgSY8/qFCsSoq64qKiPXp3bgCKf6fDOehlB3c6b3SU3wCtTTroQJStXiSvRVDmOQ==}
-    peerDependencies:
-      convex: ^1.42.0
-      convex-helpers: ^0.1.115
-
-  '@convex-dev/presence@0.4.1':
-    resolution: {integrity: sha512-BXcDnMMFM0+8AZ0H8Tkdvu1/oOOaPcmE3HCgd2naPpTgPllqZRZA6fUdYjHII4/z1rzxtCsq4XN78eyPJyTxoQ==}
-    peerDependencies:
-      convex: ^1.36.1
-      expo-crypto: '>=14.1.0'
-      react: ~18.3.1 || ^19.0.0
-      react-dom: ~18.3.1 || ^19.0.0
-      react-native: '>=0.79.0'
-    peerDependenciesMeta:
-      expo-crypto:
-        optional: true
-      react-native:
-        optional: true
-
-  '@convex-dev/workpool@0.5.0':
-    resolution: {integrity: sha512-BKa4ZPOP22+IQGC09J3WvOI4sY4Yg0C1ZsitjfAYvP9UQRxRz4XnH77HeBwOkYO4TO3/hyy5HfSF5UtWUBBXXQ==}
-    peerDependencies:
-      convex: ^1.47.0
-      convex-helpers: ^0.1.94
 
   '@effect/ai-openai-compat@4.1.0':
     resolution: {integrity: sha512-PD9z2CD1zdLel8qEQUG4NAw+HHvXhy5yRF2pwSN44YiB5iGohrRe5AOTb1VYflJVUjlqyjFzTU3g5JtvAKyLMQ==}
@@ -3512,11 +3466,6 @@ packages:
     resolution: {integrity: sha512-WuyALRjWPDGtt/wzJiadO5AXY+8hZ80hVpe6MyivgraREW751X3SbhRvG3eLKOYN+8VEvqLcf3wdnt44Z4S4SA==}
     engines: {node: '>=10'}
 
-  react-dom@19.3.1:
-    resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
-    peerDependencies:
-      react: ^19.3.1
-
   react-is@17.0.2:
     resolution: {integrity: sha512-w2GsyukL62IJnlaff/nRegPQR94C/XXamvMWmSHRJ4y7Ts/4ocGRmTHvOs8PSE6pB3dWOrD/nueuU5sduBsQ4w==}
 
@@ -3585,9 +3534,6 @@ packages:
   sax@1.6.1:
     resolution: {integrity: sha512-42tBVwLWnaQvW5zc4HbZrTuWccECCZfBi92FDuwtqxasH+JbPB3/FOKb1m222K42R4WxuxzzMsTswfzgtSu64Q==}
     engines: {node: '>=11.0.0'}
-
-  scheduler@0.28.0:
-    resolution: {integrity: sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==}
 
   semver-compare@1.0.0:
     resolution: {integrity: sha512-YM3/ITh2MJ5MtzaM429anh+x2jiLVjqILF4m4oyQB18W7Ggea7BfqdH/wGMK7dDiMghv/6WG7znWMwUDzJiXow==}
@@ -4157,48 +4103,6 @@ snapshots:
       convex: 1.51.0(react@19.3.1)
       convex-test: 0.0.75(convex@1.51.0(react@19.3.1))
       effect: 4.2.0
-
-  '@convex-dev/batch-worker@0.2.2(convex@1.51.0(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      convex: 1.51.0(react@19.3.1)
-      react: 19.3.1
-
-  '@convex-dev/batch-worker@0.3.7(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)':
-    dependencies:
-      convex: 1.51.0(react@19.3.1)
-      convex-helpers: 0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
-    transitivePeerDependencies:
-      - '@standard-schema/spec'
-      - hono
-      - prettier
-      - react
-      - typescript
-      - zod
-
-  '@convex-dev/migrations@0.3.9(convex-helpers@0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7))(convex@1.51.0(react@19.3.1))':
-    dependencies:
-      convex: 1.51.0(react@19.3.1)
-      convex-helpers: 0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
-
-  '@convex-dev/presence@0.4.1(convex@1.51.0(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@convex-dev/batch-worker': 0.2.2(convex@1.51.0(react@19.3.1))(react@19.3.1)
-      convex: 1.51.0(react@19.3.1)
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-
-  '@convex-dev/workpool@0.5.0(@standard-schema/spec@1.1.0)(convex-helpers@0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7))(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)':
-    dependencies:
-      '@convex-dev/batch-worker': 0.3.7(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
-      convex: 1.51.0(react@19.3.1)
-      convex-helpers: 0.1.137(@standard-schema/spec@1.1.0)(convex@1.51.0(react@19.3.1))(hono@4.13.23)(prettier@3.10.1)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
-    transitivePeerDependencies:
-      - '@standard-schema/spec'
-      - hono
-      - prettier
-      - react
-      - typescript
-      - zod
 
   '@effect/ai-openai-compat@4.1.0(effect@4.2.0)':
     dependencies:
@@ -6428,14 +6332,10 @@ snapshots:
 
   quick-lru@5.1.1: {}
 
-  react-dom@19.3.1(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-      scheduler: 0.28.0
-
   react-is@17.0.2: {}
 
-  react@19.3.1: {}
+  react@19.3.1:
+    optional: true
 
   read-binary-file-arch@1.0.6(supports-color@7.2.0):
     dependencies:
@@ -6545,8 +6445,6 @@ snapshots:
       truncate-utf8-bytes: 1.0.2
 
   sax@1.6.1: {}
-
-  scheduler@0.28.0: {}
 
   semver-compare@1.0.0:
     optional: true

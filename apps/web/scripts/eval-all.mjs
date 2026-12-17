@@ -2,17 +2,12 @@
 /**
  * Unified OpenAgents Eval Suite Runner (`pnpm eval:all`).
  *
- * Runs the core live `gemini-decision-1` and Projects v2 behavioral suites by default:
+ * Runs the core live `gemini-decision-1` behavioral suite by default:
  *   - eval:routing        (16 live turn-routing cases)
- *   - eval:coordinator    (25 live coordinator routing + placement cases)
- *   - eval:memory         (18 live auto-memory distillation + 4 deterministic merge checks)
- *   - eval:projects       (7 full Projects v2 end-to-end parity scenarios)
  *
  * Optional flags:
- *   --include-worker      Also runs `eval:truthfulness` + `eval:projects-worker` against real `oa-worker`
+ *   --include-worker      Also runs `eval:truthfulness` against real `oa-worker`
  *   --live                Passes `--live` to worker evals (exercises Cloud Run `oa-sandbox-bridge`)
- *   --include-desktop     Also runs `eval:desktop` multi-host natural-language delegation eval
- *   --offline             Passes `--offline` to `eval:projects` (skips live Gemini Decisions calls in projects suite)
  */
 import { spawn } from "node:child_process"
 import path from "node:path"
@@ -23,67 +18,25 @@ const repoRoot = path.resolve(__dirname, "..")
 
 const args = new Set(process.argv.slice(2))
 const includeWorker = args.has("--include-worker")
-const includeDesktop = args.has("--include-desktop")
 const isLive = args.has("--live")
-const isOffline = args.has("--offline")
 
 const suites = [
   {
     name: "eval:routing",
     cmd: process.execPath,
     args: ["--experimental-strip-types", "scripts/eval-turn-routing.mjs"]
-  },
-  {
-    name: "eval:coordinator",
-    cmd: process.execPath,
-    args: ["--experimental-strip-types", "scripts/eval-coordinator-routing.mjs"]
-  },
-  {
-    name: "eval:memory",
-    cmd: process.execPath,
-    args: ["--experimental-strip-types", "scripts/eval-memory-distillation.mjs"]
-  },
-  {
-    name: "eval:projects",
-    cmd: process.execPath,
-    args: [
-      "--experimental-strip-types",
-      "--import",
-      "./scripts/ts-esm-hooks.mjs",
-      "scripts/eval-projects-v2.mjs",
-      ...(isOffline ? ["--offline"] : [])
-    ]
   }
 ]
 
 if (includeWorker) {
-  suites.push(
-    {
-      name: "eval:truthfulness",
-      cmd: process.execPath,
-      args: [
-        "--experimental-strip-types",
-        "evals/multirepo-truthfulness.eval.ts",
-        ...(isLive ? ["--live"] : [])
-      ]
-    },
-    {
-      name: "eval:projects-worker",
-      cmd: process.execPath,
-      args: [
-        "--experimental-strip-types",
-        "evals/projects-workspace.eval.ts",
-        ...(isLive ? ["--live"] : [])
-      ]
-    }
-  )
-}
-
-if (includeDesktop) {
   suites.push({
-    name: "eval:desktop",
+    name: "eval:truthfulness",
     cmd: process.execPath,
-    args: ["scripts/eval-desktop-delegation.mjs"]
+    args: [
+      "--experimental-strip-types",
+      "evals/multirepo-truthfulness.eval.ts",
+      ...(isLive ? ["--live"] : [])
+    ]
   })
 }
 

@@ -18,10 +18,6 @@ import {
   UnauthenticatedError,
 } from "../../confect/middleware/RequireAccount.spec";
 import {
-  InvalidProjectError,
-  ProjectNotFoundError,
-} from "../../confect/projects.spec";
-import {
   DESKTOP_STDOUT_INLINE_CAP_BYTES,
   INLINE_PAYLOAD_CAP_BYTES,
   sha256Hex,
@@ -199,59 +195,6 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
             expect(freshMe.accountId).toBe("acct_alice_001");
             expect(freshMe.profile?.displayName).toBe("Alice");
           }),
-      );
-    },
-  );
-
-  it.layer(makeTestLayer(), { buildPerTest: true })(
-    "Projects CRUD & repository matching",
-    (test) => {
-      test.effect("creates, matches by repo, validates, and removes projects", () =>
-        Effect.gen(function* () {
-          const c = yield* TestConfect;
-          const alice = c.withIdentity(aliceIdentity);
-          const bob = c.withIdentity(bobIdentity);
-
-          const badRepo = yield* Effect.result(
-            alice.mutation(refs.public.projects.upsert, {
-              name: "Bad",
-              githubRepo: "not-a-valid-slug",
-            }),
-          );
-          expect(expectFailure(badRepo)).toBeInstanceOf(InvalidProjectError);
-
-          const proj = yield* alice.mutation(refs.public.projects.upsert, {
-            projectId: "prj_oa",
-            name: "OpenAgents",
-            githubRepo: "OpenAgentsInc/openagents",
-            instructions: "Follow AGENTS.md",
-          });
-          expect(proj.projectId).toBe("prj_oa");
-
-          const matched = yield* alice.query(refs.public.projects.matchByRepo, {
-            githubRepo: "OpenAgentsInc/openagents",
-          });
-          expect(matched?.projectId).toBe("prj_oa");
-
-          // Tenant isolation: Bob cannot see Alice's project
-          const bobMatched = yield* bob.query(
-            refs.public.projects.matchByRepo,
-            { githubRepo: "OpenAgentsInc/openagents" },
-          );
-          expect(bobMatched).toBeNull();
-
-          yield* alice.mutation(refs.public.projects.remove, {
-            projectId: "prj_oa",
-          });
-          const removeAgain = yield* Effect.result(
-            alice.mutation(refs.public.projects.remove, {
-              projectId: "prj_oa",
-            }),
-          );
-          expect(expectFailure(removeAgain)).toBeInstanceOf(
-            ProjectNotFoundError,
-          );
-        }),
       );
     },
   );

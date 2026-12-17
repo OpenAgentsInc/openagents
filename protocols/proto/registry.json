@@ -67,19 +67,6 @@
       "note": "Agent Q sovereign external delegation receipt, #authority q_auth_delegate_gate policy decision, and Class-E verified worktree patch landing (#14403)."
     },
     {
-      "id": "openagents.agent-q.fastpath.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/coder/agent-q-fastpath-v1.json",
-      "codec": "protocols/proto/coder/agent-q-fastpath-v1.json",
-      "check": "test -f protocols/proto/coder/agent-q-fastpath-v1.json",
-      "step": "new",
-      "files": [
-        "packages/shared/src/agent-q-fastpath.ts"
-      ],
-      "note": "Agent Q fast-path & reflex response rulepack schema, fail-closed #authority q_fastpath_admit gate, and auto-demotion circuit breaker (#14447)."
-    },
-    {
       "id": "openagents.decision.settings.v1",
       "kind": "profile",
       "owner": "protocol",
@@ -525,7 +512,6 @@
       "step": "new",
       "files": [
         "packages/shared/src/behavioral-surgery.ts",
-        "packages/shared/src/company-alignment.ts",
         "apps/desktop/src/main/psionic/qwen4-server-args.ts",
         "apps/desktop/src/main/psionic/qwen4-local.ts"
       ],
@@ -2106,70 +2092,6 @@
       "note": "OpenAgents OS update policy grant materialized at /etc/openagents-os/updates.json (OpenAgentsInc/openagents-os#15)."
     },
     {
-      "id": "openagents.p2p.endpoint-addr.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/p2p/endpoint-addr-v1.json",
-      "codec": "protocols/proto/p2p/endpoint-addr-v1.json",
-      "check": "test -f protocols/proto/p2p/endpoint-addr-v1.json",
-      "step": "new",
-      "files": [
-        "packages/shared/src/p2p-endpoint.ts"
-      ],
-      "tests": [
-        "packages/shared/tests/p2p-endpoint.test.ts"
-      ],
-      "note": "Dial-by-EndpointId address descriptor with Relay/IP/Custom transports and optional PQ ML-KEM-768 key binding (#14440 Wave P0)."
-    },
-    {
-      "id": "openagents.p2p.relay-frame.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/p2p/relay-frame-v1.json",
-      "codec": "protocols/proto/p2p/relay-frame-v1.json",
-      "check": "test -f protocols/proto/p2p/relay-frame-v1.json",
-      "step": "new",
-      "files": [
-        "packages/shared/src/p2p-endpoint.ts"
-      ],
-      "tests": [
-        "packages/shared/tests/p2p-endpoint.test.ts"
-      ],
-      "note": "Key-routed stateless P2P Relay v2 wire frame descriptor with v3 URL-bound challenge auth, EndpointGone, Status, and Restarting (#14440 Wave P0)."
-    },
-    {
-      "id": "openagents.p2p.transfer-permit.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/p2p/transfer-permit-v1.json",
-      "codec": "protocols/proto/p2p/transfer-permit-v1.json",
-      "check": "test -f protocols/proto/p2p/transfer-permit-v1.json",
-      "step": "new",
-      "files": [
-        "packages/shared/src/p2p-endpoint.ts"
-      ],
-      "tests": [
-        "packages/shared/tests/p2p-endpoint.test.ts"
-      ],
-      "note": "Bilateral Brain-signed untrusted sandbox P2P transfer permit enforced in #authority before_connect and after_handshake hooks (#14440 Wave P0)."
-    },
-    {
-      "id": "openagents.p2p.blob-stream.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/p2p/blob-stream-v1.json",
-      "codec": "protocols/proto/p2p/blob-stream-v1.json",
-      "check": "test -f protocols/proto/p2p/blob-stream-v1.json",
-      "step": "new",
-      "files": [
-        "packages/shared/src/p2p-endpoint.ts"
-      ],
-      "tests": [
-        "packages/shared/tests/p2p-endpoint.test.ts"
-      ],
-      "note": "Verified content-addressed P2P blob stream manifest supporting BEP 52 16 KiB SHA-256 Merkle and BLAKE3 Bao streaming (#14440 Wave P0)."
-    },
-    {
       "id": "openagents.mode.state.v1",
       "kind": "profile",
       "owner": "protocol",
@@ -2320,26 +2242,6 @@
       "note": "OpenAgents RSI-as-a-Service Confirm-split promotion receipt with paired McNemar, cluster bootstrap CI, and USD-micros ROI (#14587)."
     },
     {
-      "id": "openagents.rsi.dogfood-receipt.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/coder/rsi-service-v1.json",
-      "codec": "protocols/proto/coder/rsi-service-v1.json",
-      "check": "test -f protocols/proto/coder/rsi-service-v1.json",
-      "step": "new",
-      "files": [
-        "packages/shared/src/rsi-service.ts",
-        "docs/rsi/baselines/dogfood-run1-receipt.json",
-        "docs/rsi/baselines/dogfood-run2-receipt.json",
-        "docs/rsi/baselines/dogfood-run3-sarah-289-receipt.json",
-        "docs/rsi/baselines/dogfood-run4-pq4a-deepseek1214-receipt.json"
-      ],
-      "tests": [
-        "packages/shared/src/rsi-service.test.ts"
-      ],
-      "note": "OpenAgents RSI Phase R9/L3 Dogfood Run #1 & Run #2 auditable multi-shift calibration, DSE 6-invariant, paired ABBA Confirm, ReAnchor & USD-micros receipts (#14596, #14620)."
-    },
-    {
       "id": "coder.route.v3",
       "kind": "profile",
       "owner": "protocol",
@@ -2354,22 +2256,6 @@
         "apps/web/src/tests/OpenAgentsCloudRouter.test.ts"
       ],
       "note": "Structured One Router decision log with model_identity, question_set_digest, raw_probs, station/engine/effort, latency_ms, and optional user_override for offline ReAnchor calibration (#14602 U2)."
-    },
-    {
-      "id": "openagents.step-algebra.graph.v1",
-      "kind": "profile",
-      "owner": "protocol",
-      "schema": "protocols/proto/coder/step-algebra-v1.json",
-      "codec": "protocols/proto/coder/step-algebra-v1.json",
-      "check": "test -f protocols/proto/coder/step-algebra-v1.json",
-      "step": "new",
-      "files": [
-        "packages/shared/src/step-algebra.ts"
-      ],
-      "tests": [
-        "packages/shared/src/step-algebra.test.ts"
-      ],
-      "note": "Compiled Four-Kind Step-Algebra DAG contract (Operation | Judgment | Session | Controller) and Pre-Turn-1 LoRA/Class-E dispatcher policy (#14611 D7)."
     },
     {
       "id": "openagents.multikem.v1",

@@ -19,7 +19,7 @@ import {
   readLocalKeybindingOverrides,
   recordMruThread
 } from "@openagentsinc/shared/keybindings.ts"
-import { parseOpenAgentsDeepLink } from "@openagentsinc/shared/mobile-notifications.ts"
+import { parseOpenAgentsDeepLink } from "@openagentsinc/shared/routes.ts"
 import {
   MANAGED_PROVIDER_ACCOUNT_ID,
   providerDisplayName

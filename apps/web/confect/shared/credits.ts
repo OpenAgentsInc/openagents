@@ -39,25 +39,9 @@ export const resolveConversationBillingTeamIdInTx = (conv: {
   readonly teamId?: string | undefined;
   readonly projectId?: string | undefined;
 }): Effect.Effect<string | undefined, never, DatabaseReader> =>
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const directTeam = (conv.teamId ?? "").trim();
-    if (directTeam.length > 0) return directTeam;
-    const projId = (conv.projectId ?? "").trim();
-    if (projId.length === 0) return undefined;
-    const reader = yield* DatabaseReader;
-    const proj = yield* reader
-      .table("projects")
-      .index("by_projectId", (q) => q.eq("projectId", projId))
-      .first()
-      .pipe(Effect.orDie);
-    if (
-      Option.isSome(proj) &&
-      proj.value.teamId !== undefined &&
-      proj.value.teamId.trim().length > 0
-    ) {
-      return proj.value.teamId.trim();
-    }
-    return undefined;
+    return directTeam.length > 0 ? directTeam : undefined;
   });
 
 /**

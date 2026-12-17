@@ -226,7 +226,8 @@ describe("Issue #14203 & P0 User-Scoped Environment / Sandbox Hardening", () => 
       cloudSandbox: false
     })
     expect(localPrompt).not.toContain("EPHEMERAL Cloud Sandbox")
-    expect(localPrompt).toContain("Git safety: NEVER run `git commit` or `git push`")
+    expect(localPrompt).toContain("Git workflow: Follow workspace instructions")
+    expect(localPrompt).toContain("never run `git commit` or `git push` unless explicitly asked")
 
     const committedNotPushed = {
       ...createEmptyFaithCheckReceipts(),

@@ -1,7 +1,6 @@
 import { Schema } from "effect"
 import { AgentRuntimeKind } from "./agent-runtimes.ts"
 import { BillingAddressSchema } from "./billing.ts"
-import { ProposedProjectPlan } from "./coordinator-planning.ts"
 import { EnvironmentRepo } from "./environments.ts"
 import { GoalSpecInput } from "./goal-verification.ts"
 import {
@@ -603,7 +602,7 @@ export const CoordinatorMessageResponse = Schema.Struct({
   routedThreadId: Schema.NullOr(Schema.String),
   routineId: Schema.NullOr(Schema.String),
   mergedPrIds: Schema.Array(Schema.String),
-  proposedPlan: Schema.optional(Schema.NullOr(ProposedProjectPlan))
+  proposedPlan: Schema.optional(Schema.NullOr(Schema.Unknown))
 })
 export type CoordinatorMessageResponse = typeof CoordinatorMessageResponse.Type
 

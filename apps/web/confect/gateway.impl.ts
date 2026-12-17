@@ -47,29 +47,6 @@ const recordUsageReceiptInternal = FunctionImpl.make(
         })
         .pipe(Effect.orDie);
 
-      if (
-        args.status === "settled" &&
-        args.plane === 3 &&
-        args.sellerAccountId !== null &&
-        args.sellerAccountId.length > 0 &&
-        args.billedCostUsdMicros > 0
-      ) {
-        const sellerMicros = Math.floor((args.billedCostUsdMicros * 80) / 100);
-        yield* writer
-          .table("pylonSellerEarnings")
-          .insert({
-            earningId: args.earningId ?? `earn_${args.requestId}`,
-            sellerAccountId: args.sellerAccountId,
-            requestId: args.requestId,
-            model: args.model,
-            modelMerkleRoot: args.modelMerkleRoot,
-            tokensServed: args.promptTokens + args.completionTokens,
-            earnedUsdMicros: sellerMicros,
-            settledAtMs: args.completedAtMs,
-          })
-          .pipe(Effect.orDie);
-      }
-
       return { ok: true };
     }),
 );
@@ -369,150 +346,6 @@ const settleTaskBudgetInternal = FunctionImpl.make(
     }),
 );
 
-const createExperimentInternal = FunctionImpl.make(
-  schema,
-  gatewaySpec,
-  "createExperimentInternal",
-  ({ experimentId, accountId, slug, name, variants, nowMs }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      const writer = yield* DatabaseWriter;
-      const id = yield* writer
-        .table("gatewayExperiments")
-        .insert({
-          experimentId,
-          accountId,
-          slug,
-          name,
-          status: "running",
-          variants: [...variants],
-          createdAtMs: nowMs,
-          updatedAtMs: nowMs,
-        })
-        .pipe(Effect.orDie);
-      const doc = yield* reader
-        .table("gatewayExperiments")
-        .get(id)
-        .pipe(Effect.orDie);
-      return doc;
-    }),
-);
-
-const listExperimentsInternal = FunctionImpl.make(
-  schema,
-  gatewaySpec,
-  "listExperimentsInternal",
-  ({ accountId }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      const rows = yield* reader
-        .table("gatewayExperiments")
-        .index("by_accountId", (q) => q.eq("accountId", accountId))
-        .collect()
-        .pipe(Effect.orDie);
-      return [...rows].sort((a, b) => b.createdAtMs - a.createdAtMs);
-    }),
-);
-
-const getExperimentInternal = FunctionImpl.make(
-  schema,
-  gatewaySpec,
-  "getExperimentInternal",
-  ({ accountId, experimentIdOrSlug }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      const byId = yield* reader
-        .table("gatewayExperiments")
-        .index("by_experimentId", (q) => q.eq("experimentId", experimentIdOrSlug))
-        .first()
-        .pipe(Effect.orDie);
-      if (Option.isSome(byId) && byId.value.accountId === accountId) {
-        return byId.value;
-      }
-      const bySlug = yield* reader
-        .table("gatewayExperiments")
-        .index("by_accountId_slug", (q) =>
-          q.eq("accountId", accountId).eq("slug", experimentIdOrSlug),
-        )
-        .first()
-        .pipe(Effect.orDie);
-      return Option.getOrNull(bySlug);
-    }),
-);
-
-const recordFeedbackInternal = FunctionImpl.make(
-  schema,
-  gatewaySpec,
-  "recordFeedbackInternal",
-  ({ feedbackId, accountId, requestId, score, passed, comment, createdAtMs }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      const writer = yield* DatabaseWriter;
-      const matched = yield* reader
-        .table("gatewayUsageReceipts")
-        .index("by_requestId", (q) => q.eq("requestId", requestId))
-        .first()
-        .pipe(Effect.orDie);
-      const receipt =
-        Option.isSome(matched) && matched.value.accountId === accountId
-          ? matched.value
-          : null;
-      const id = yield* writer
-        .table("gatewayFeedback")
-        .insert({
-          feedbackId,
-          accountId,
-          requestId,
-          score,
-          passed,
-          comment,
-          experimentSlug: receipt?.experimentSlug ?? null,
-          experimentVariant: receipt?.experimentVariant ?? null,
-          createdAtMs,
-        })
-        .pipe(Effect.orDie);
-      const doc = yield* reader
-        .table("gatewayFeedback")
-        .get(id)
-        .pipe(Effect.orDie);
-      return doc;
-    }),
-);
-
-const listFeedbackByAccountInternal = FunctionImpl.make(
-  schema,
-  gatewaySpec,
-  "listFeedbackByAccountInternal",
-  ({ accountId }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      return yield* reader
-        .table("gatewayFeedback")
-        .index("by_accountId_createdAt", (q) => q.eq("accountId", accountId), "desc")
-        .take(1000)
-        .pipe(Effect.orDie);
-    }),
-);
-
-const listSellerEarningsInternal = FunctionImpl.make(
-  schema,
-  gatewaySpec,
-  "listSellerEarningsInternal",
-  ({ sellerAccountId }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      return yield* reader
-        .table("pylonSellerEarnings")
-        .index(
-          "by_sellerAccountId_settledAt",
-          (q) => q.eq("sellerAccountId", sellerAccountId),
-          "desc",
-        )
-        .take(1000)
-        .pipe(Effect.orDie);
-    }),
-);
-
 const gatewayImpl = GroupImpl.make(schema, gatewaySpec).pipe(
   Layer.provide([
     recordUsageReceiptInternal,
@@ -526,12 +359,6 @@ const gatewayImpl = GroupImpl.make(schema, gatewaySpec).pipe(
     closeTaskBudgetInternal,
     holdTaskBudgetInternal,
     settleTaskBudgetInternal,
-    createExperimentInternal,
-    listExperimentsInternal,
-    getExperimentInternal,
-    recordFeedbackInternal,
-    listFeedbackByAccountInternal,
-    listSellerEarningsInternal,
   ]),
   GroupImpl.finalize,
 );

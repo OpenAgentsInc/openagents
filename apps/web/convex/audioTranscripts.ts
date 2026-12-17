@@ -1,4 +1,0 @@
-import registeredFunctions from "../confect/_generated/registeredFunctions/audioTranscripts";
-
-export const listAudioTranscriptsByAccountInternal = registeredFunctions.listAudioTranscriptsByAccountInternal;
-export const upsertAudioTranscriptInternal = registeredFunctions.upsertAudioTranscriptInternal;

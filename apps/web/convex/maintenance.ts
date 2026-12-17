@@ -1,10 +1,8 @@
 import registeredFunctions from "../confect/_generated/registeredFunctions/maintenance";
 
-export const cleanupDuplicateRoutineConversations = registeredFunctions.cleanupDuplicateRoutineConversations;
 export const cleanupEmptyDraftConversations = registeredFunctions.cleanupEmptyDraftConversations;
 export const cleanupExpiredMcpCredentials = registeredFunctions.cleanupExpiredMcpCredentials;
 export const cleanupExpiredSyncOperations = registeredFunctions.cleanupExpiredSyncOperations;
 export const cleanupExpiredWebhookState = registeredFunctions.cleanupExpiredWebhookState;
 export const cleanupOrphanedStreamDeltas = registeredFunctions.cleanupOrphanedStreamDeltas;
 export const cleanupStaleRevokedSessions = registeredFunctions.cleanupStaleRevokedSessions;
-export const migrateUserFacingIdsToUuids = registeredFunctions.migrateUserFacingIdsToUuids;

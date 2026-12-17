@@ -1,7 +1,9 @@
 import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
-import { EnvironmentKindSchema } from "../shared/protocolPrimitives";
-import { EnvironmentRepoSchema } from "../shared/schemas";
+import {
+  EnvironmentKindSchema,
+  EnvironmentRepoSchema,
+} from "../shared/schemas";
 
 export default Table.make(() =>
   Schema.Struct({

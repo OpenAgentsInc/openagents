@@ -532,7 +532,7 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
     expect(typeof savJson.dedicated_slice_recommended).toBe("boolean")
   })
 
-  it("GW-04 + GW-06: fails closed on unmet price ceiling, unsupported quantization, unconfigured Plane 4, and serves /models/supply + /mesh/seller/earnings", async () => {
+  it("GW-04 + GW-06: fails closed on unmet price ceiling, unsupported quantization, unconfigured Plane 4, and serves /models/supply", async () => {
     const supplyRes = await handler(
       new Request(
         "https://openagents.com/api/v1/models/supply?model=confidential/psionic-qwen4&min_discount_percent=50&zdr=true",
@@ -587,20 +587,9 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
     )
     expect(p4Unconf.status).toBe(503)
     expect(((await p4Unconf.json()) as { code: string }).code).toBe("plane4_provider_unconfigured")
-
-    // Pylon seller earnings endpoint
-    const earnRes = await handler(
-      new Request("https://openagents.com/api/mesh/seller/earnings", {
-        headers: { "x-api-key": reportingOnlyKeySecret }
-      })
-    )
-    expect(earnRes.status).toBe(200)
-    const earnJson = (await earnRes.json()) as { payout_model: string; currency: string }
-    expect(earnJson.payout_model).toBe("verified_pylon_compute")
-    expect(earnJson.currency).toBe("USD")
   })
 
-  it("GW-07: enforces per-task USD budgets (402 on closed/exceeded) and sticky A/B experiments + feedback", async () => {
+  it("GW-07: enforces per-task USD budgets (402 on closed/exceeded)", async () => {
     const tbCreate = await handler(
       new Request(`https://openagents.com/api/v1/keys/${fullKeyId}/task-budgets`, {
         method: "POST",
@@ -653,70 +642,6 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
     )
     expect(closedTurn.status).toBe(402)
     expect(((await closedTurn.json()) as { code: string }).code).toBe("task_budget_exceeded")
-
-    // Sticky A/B experiment + feedback
-    const expRes = await handler(
-      new Request("https://openagents.com/api/v1/experiments", {
-        method: "POST",
-        headers: { "x-api-key": fullKeySecret, "content-type": "application/json" },
-        body: JSON.stringify({
-          slug: "qwen4-cartridge-ab",
-          variants: [
-            { name: "control", weight: 50, model: "confidential/psionic-qwen4" },
-            { name: "terse", weight: 50, model: "confidential/psionic-qwen4", systemPromptPrefix: "Be terse." }
-          ]
-        })
-      })
-    )
-    expect(expRes.status).toBe(201)
-    const exp = (await expRes.json()) as { id: string }
-
-    const expTurn = await handler(
-      new Request("https://openagents.com/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "x-api-key": fullKeySecret,
-          "x-oa-experiment": "qwen4-cartridge-ab",
-          "x-oa-end-user": "dev_99",
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({
-          model: "confidential/psionic-qwen4",
-          messages: [{ role: "user", content: "Run experiment" }]
-        })
-      })
-    )
-    expect(expTurn.status).toBe(200)
-    const assignedVariant = expTurn.headers.get("x-oa-experiment-variant")
-    expect(["control", "terse"]).toContain(assignedVariant)
-    const expTurnBody = (await expTurn.json()) as { request_id: string }
-
-    const fbRes = await handler(
-      new Request("https://openagents.com/api/v1/feedback", {
-        method: "POST",
-        headers: { "x-api-key": fullKeySecret, "content-type": "application/json" },
-        body: JSON.stringify({
-          request_id: expTurnBody.request_id,
-          score: 5,
-          passed: true,
-          comment: "Exact patch on first try"
-        })
-      })
-    )
-    expect(fbRes.status).toBe(201)
-
-    const expInspect = await handler(
-      new Request(`https://openagents.com/api/v1/experiments/${exp.id}`, {
-        headers: { "x-api-key": fullKeySecret }
-      })
-    )
-    expect(expInspect.status).toBe(200)
-    const expStats = (await expInspect.json()) as {
-      variants: Array<{ name: string; feedback_count: number; deterministic_pass_rate_pct: number | null }>
-    }
-    const winning = expStats.variants.find((v) => v.name === assignedVariant)
-    expect(winning?.feedback_count).toBe(1)
-    expect(winning?.deterministic_pass_rate_pct).toBe(100)
   })
 
   it("GW-05: serves /llms-full.txt, /docs/integrations/*.md, and /api/v1/openapi.json pointing to https://openagents.com/api/v1", async () => {
@@ -740,14 +665,11 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
     expect(spec.servers[0]?.url).toBe("https://openagents.com/api/v1")
   })
 
-  it("GW-06: persists usage receipts, auto-recharge, task budgets, experiments, feedback, and Pylon seller earnings across cold restart via ConvexAdminClient", async () => {
+  it("GW-06: persists usage receipts, auto-recharge, and task budgets across cold restart via ConvexAdminClient", async () => {
     // Shared Convex-shaped backing store simulating persistent Convex tables across two fresh GatewayV1Service instances
     const receipts: Array<Record<string, unknown>> = []
     const autoRecharge = new Map<string, Record<string, unknown>>()
     const taskBudgets = new Map<string, Record<string, unknown>>()
-    const experiments = new Map<string, Record<string, unknown>>()
-    const feedback: Array<Record<string, unknown>> = []
-    const sellerEarnings: Array<Record<string, unknown>> = []
 
     const fakeConvex: ConvexAdminClientApi = {
       url: "https://convex.test",
@@ -766,25 +688,6 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
               ) as unknown as T
             case "gateway:getTaskBudgetInternal":
               return (taskBudgets.get(String(args["budgetId"])) ?? null) as unknown as T
-            case "gateway:listExperimentsInternal":
-              return Array.from(experiments.values()).filter(
-                (e) => e["accountId"] === args["accountId"]
-              ) as unknown as T
-            case "gateway:getExperimentInternal": {
-              const idOrSlug = String(args["experimentIdOrSlug"])
-              const byId = experiments.get(idOrSlug)
-              if (byId && byId["accountId"] === args["accountId"]) return byId as unknown as T
-              const bySlug = Array.from(experiments.values()).find(
-                (e) => e["accountId"] === args["accountId"] && e["slug"] === idOrSlug
-              )
-              return (bySlug ?? null) as unknown as T
-            }
-            case "gateway:listFeedbackByAccountInternal":
-              return feedback.filter((f) => f["accountId"] === args["accountId"]) as unknown as T
-            case "gateway:listSellerEarningsInternal":
-              return sellerEarnings.filter(
-                (e) => e["sellerAccountId"] === args["sellerAccountId"]
-              ) as unknown as T
             default:
               throw new Error(`Unexpected Convex query: ${path}`)
           }
@@ -794,24 +697,6 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
           switch (path) {
             case "gateway:recordUsageReceiptInternal": {
               receipts.unshift({ ...args })
-              if (
-                args["status"] === "settled" &&
-                args["plane"] === 3 &&
-                typeof args["sellerAccountId"] === "string" &&
-                args["sellerAccountId"].length > 0 &&
-                Number(args["billedCostUsdMicros"]) > 0
-              ) {
-                sellerEarnings.unshift({
-                  earningId: String(args["earningId"] ?? `earn_${args["requestId"]}`),
-                  sellerAccountId: args["sellerAccountId"],
-                  requestId: args["requestId"],
-                  model: args["model"],
-                  modelMerkleRoot: args["modelMerkleRoot"],
-                  tokensServed: Number(args["promptTokens"]) + Number(args["completionTokens"]),
-                  earnedUsdMicros: Math.floor((Number(args["billedCostUsdMicros"]) * 80) / 100),
-                  settledAtMs: args["completedAtMs"]
-                })
-              }
               return { ok: true } as unknown as T
             }
             case "gateway:upsertAutoRechargeInternal": {
@@ -857,28 +742,6 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
               }
               return { ok: true } as unknown as T
             }
-            case "gateway:createExperimentInternal": {
-              const doc = {
-                ...args,
-                status: "running",
-                createdAtMs: args["nowMs"],
-                updatedAtMs: args["nowMs"]
-              }
-              experiments.set(String(args["experimentId"]), doc)
-              return doc as unknown as T
-            }
-            case "gateway:recordFeedbackInternal": {
-              const matched = receipts.find(
-                (r) => r["accountId"] === args["accountId"] && r["requestId"] === args["requestId"]
-              )
-              const doc = {
-                ...args,
-                experimentSlug: matched?.["experimentSlug"] ?? null,
-                experimentVariant: matched?.["experimentVariant"] ?? null
-              }
-              feedback.unshift(doc)
-              return doc as unknown as T
-            }
             default:
               throw new Error(`Unexpected Convex mutation: ${path}`)
           }
@@ -915,17 +778,6 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
         actualMicros: 250_000
       })
     )
-    const exp = (await Effect.runPromise(
-      gw1.createExperiment({
-        accountId: "acct_persist",
-        slug: "cold-restart-exp",
-        name: "Cold Restart Exp",
-        variants: [
-          { name: "a", model: "psionic-qwen4", weight: 50 },
-          { name: "b", model: "inkling-2-mini", weight: 50 }
-        ]
-      })
-    )) as { id: string }
     await Effect.runPromise(
       gw1.recordUsageReceipt({
         requestId: "req_persist_1",
@@ -955,15 +807,6 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
         completedAtMs: 1_700_000_000_320
       })
     )
-    await Effect.runPromise(
-      gw1.recordFeedback({
-        accountId: "acct_persist",
-        requestId: "req_persist_1",
-        score: 5,
-        passed: true,
-        comment: "Persisted across restart"
-      })
-    )
 
     // Cold restart: brand-new GatewayV1Service instance with zero shared RAM
     const gw2 = await Effect.runPromise(GatewayV1Service.make({ convexAdmin: fakeConvex }))
@@ -986,21 +829,5 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
       gw2.listUsageRequests({ accountId: "acct_persist" })
     )) as { data: Array<{ request_id: string }> }
     expect(reqsAfter.data.map((r) => r.request_id)).toEqual(["req_persist_1"])
-
-    const expAfter = (await Effect.runPromise(
-      gw2.getExperiment("acct_persist", exp.id)
-    )) as {
-      variants: Array<{ name: string; requests: number; feedback_count: number; avg_score: number | null }>
-    }
-    const varA = expAfter.variants.find((v) => v.name === "a")
-    expect(varA?.requests).toBe(1)
-    expect(varA?.feedback_count).toBe(1)
-    expect(varA?.avg_score).toBe(5)
-
-    const sellerAfter = (await Effect.runPromise(
-      gw2.getSellerEarnings("acct_seller_pylon")
-    )) as { total_requests: number; total_earned_usd: string }
-    expect(sellerAfter.total_requests).toBe(1)
-    expect(sellerAfter.total_earned_usd).toBe("0.800000")
   })
 })

@@ -1,14 +1,7 @@
 // Firm reason: 6 (Extracted LocalModelController IPC handlers for BEP 52 Swarm Client actions, PirateFace search, custom transfers, and model publishing #14371).
 import fs from "node:fs"
-import path from "node:path"
 import {
-  answerSwarmXpChallengeFromFile,
-  createNewSeederIdentity,
-  createSignedSeederLinkEvent,
-  deriveSeederIdentitySummary,
   fetchPirateFaceSwarmPyramid,
-  indexLocalFileBep52Merkle,
-  type LocalFileMerkleIndex,
   type PirateFacePyramidSimpleView
 } from "@openagentsinc/agent"
 import type { LocalModelSnapshot } from "@openagentsinc/shared/electron-bridge.ts"
@@ -121,31 +114,6 @@ export function createSwarmControllerBridge(deps: SwarmControllerBridgeDeps) {
         return null
       })) ?? null
     return cachedPfKey
-  }
-
-  let cachedSeederPrivKey: string | null = null
-  const merkleIndexCache = new Map<string, LocalFileMerkleIndex>()
-
-  const loadOrCreateSeederPrivateKey = async (): Promise<string> => {
-    if (cachedSeederPrivKey && /^[0-9a-f]{64}$/.test(cachedSeederPrivKey)) {
-      return cachedSeederPrivKey
-    }
-    const stored = await deps.swarmXpSecretStorage?.load().catch((err) => {
-      recordNonFatalError("desktop/swarm-controller", err, "swarm-xp-key-load")
-      return null
-    })
-    if (stored && /^[0-9a-f]{64}$/.test(stored.trim())) {
-      cachedSeederPrivKey = stored.trim()
-      return cachedSeederPrivKey
-    }
-    const created = createNewSeederIdentity()
-    cachedSeederPrivKey = created.privateKeyHex
-    if (deps.swarmXpSecretStorage) {
-      await deps.swarmXpSecretStorage.save(created.privateKeyHex).catch((err) => {
-        recordNonFatalError("desktop/swarm-controller", err, "swarm-xp-key-save")
-      })
-    }
-    return cachedSeederPrivKey
   }
 
   const handleInvoke = async (
@@ -433,110 +401,6 @@ export function createSwarmControllerBridge(deps: SwarmControllerBridgeDeps) {
       const snapshot = deps.buildSnapshot()
       deps.broadcastNow()
       return { ...res, snapshot }
-    }
-
-    if (method === "localModelGetSwarmXpIdentity") {
-      try {
-        const privKey = await loadOrCreateSeederPrivateKey()
-        const id = deriveSeederIdentitySummary(privKey)
-        const seedablePaths = collectAllSeedablePathsForManager(psionic)
-        return {
-          ok: true,
-          pubkeyHex: id.pubkeyHex,
-          npub: id.npub,
-          seedableFileCount: seedablePaths.length
-        }
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    }
-
-    if (method === "localModelSignSwarmXpLink") {
-      const accountId = typeof params["accountId"] === "string" ? params["accountId"].trim() : ""
-      if (!accountId) {
-        return { ok: false, error: "accountId is required to sign a Seeder Key link." }
-      }
-      try {
-        const privKey = await loadOrCreateSeederPrivateKey()
-        const id = deriveSeederIdentitySummary(privKey)
-        const linkEvent = createSignedSeederLinkEvent({
-          seederPrivateKeyHex: privKey,
-          accountId
-        })
-        return {
-          ok: true,
-          pubkeyHex: id.pubkeyHex,
-          npub: id.npub,
-          linkEvent
-        }
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    }
-
-    if (method === "localModelAnswerSwarmXpChallenge") {
-      const challengeId = typeof params["challengeId"] === "string" ? params["challengeId"].trim() : ""
-      const challengeNonce = typeof params["challengeNonce"] === "string" ? params["challengeNonce"].trim() : ""
-      const btmh = typeof params["btmh"] === "string" ? params["btmh"].trim() : ""
-      const piecesRoot = typeof params["piecesRoot"] === "string" ? params["piecesRoot"].trim() : ""
-      const totalBlocks = typeof params["totalBlocks"] === "number" ? Math.trunc(params["totalBlocks"]) : 0
-      const rawIndices = Array.isArray(params["blockIndices"]) ? params["blockIndices"] : []
-      const blockIndices = rawIndices.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0)
-      if (!challengeId || !challengeNonce || !btmh || !piecesRoot || totalBlocks < 1 || blockIndices.length === 0) {
-        return { ok: false, error: "Invalid Swarm XP challenge payload." }
-      }
-      try {
-        const privKey = await loadOrCreateSeederPrivateKey()
-        const explicitFile = typeof params["filePath"] === "string" ? params["filePath"].trim() : ""
-        const modelsRoot = path.resolve(psionic.store.rootDir)
-        const candidatePaths: Array<string> = []
-        if (explicitFile) {
-          const resolved = path.resolve(explicitFile)
-          if (resolved.startsWith(modelsRoot + path.sep) && fs.existsSync(resolved)) {
-            candidatePaths.push(resolved)
-          }
-        }
-        for (const p of collectAllSeedablePathsForManager(psionic)) {
-          if (!candidatePaths.includes(p)) candidatePaths.push(p)
-        }
-
-        let matchedPath: string | null = null
-        let matchedIdx: LocalFileMerkleIndex | undefined
-        for (const p of candidatePaths) {
-          let idx = merkleIndexCache.get(p)
-          if (!idx) {
-            idx = await indexLocalFileBep52Merkle(p)
-            merkleIndexCache.set(p, idx)
-          }
-          if (idx.piecesRoot === piecesRoot) {
-            matchedPath = p
-            matchedIdx = idx
-            break
-          }
-        }
-        if (!matchedPath || !matchedIdx) {
-          return {
-            ok: false,
-            error: `No verified local model file matches BEP 52 piecesRoot ${piecesRoot.slice(0, 16)}...`
-          }
-        }
-        const answer = await answerSwarmXpChallengeFromFile({
-          filePath: matchedPath,
-          seederPrivateKeyHex: privKey,
-          challenge: {
-            challengeId,
-            challengeNonce,
-            btmh,
-            piecesRoot,
-            totalBlocks: matchedIdx.totalBlocks,
-            blockIndices
-          },
-          precomputedIndex: matchedIdx
-        })
-        return { ok: true, answer }
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
     }
 
     if (method === "localModelSwarmPiratefacePyramid") {

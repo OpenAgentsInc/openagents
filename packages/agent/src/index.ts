@@ -1049,17 +1049,6 @@ export {
   makeShellOutputWatchdogLayer
 } from "./sandbox/shellOutputWatchdog.ts"
 export {
-  answerSwarmXpChallengeFromFile,
-  createNewSeederIdentity,
-  createSignedSeederLinkEvent,
-  deriveSeederIdentitySummary,
-  indexLocalFileBep52Merkle,
-  type LocalFileMerkleIndex,
-  type SwarmSeederIdentitySummary,
-  type SwarmXpChallengeAnswer,
-  type SwarmXpChallengeInput
-} from "./sidecars/swarmXpResponder.ts"
-export {
   buildGitHubTools,
   DEFAULT_GITHUB_API_BASE_URL,
   encodeGitHubRepoPath,

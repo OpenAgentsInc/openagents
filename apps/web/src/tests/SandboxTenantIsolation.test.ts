@@ -296,86 +296,14 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
         tokenIdentifier: "https://openagents.com|wos_user_bob_iso"
       })
 
-      // 1. Alice creates a private personal conversation + her own project & thread
+      // 1. Alice creates a private personal conversation
       yield* alice.mutation(refs.public.conversations.ensure, {
         externalId: "conv-alice-private-1",
         title: "Alice Private Secrets",
         workspace: "/workspace/conv-alice-private-1"
       })
 
-      const aliceProject = yield* alice.mutation(refs.public.projects.upsert, {
-        name: "Alice Private Project",
-        goal: "Only Alice",
-        repos: [{ slug: "acme/alice-repo", ref: "main" }]
-      })
-      const aliceThread = yield* alice.mutation(refs.public.projectWorkspace.spawnThread, {
-        projectId: aliceProject.projectId,
-        externalId: "conv-alice-thread-1",
-        title: "Alice Feature Thread",
-        triageState: "working"
-      })
-      expect(aliceThread.externalId).toBe("conv-alice-thread-1")
-
-      // 2. Bob creates his own project and tries to hijack Alice's private conversation by externalId
-      const bobProject = yield* bob.mutation(refs.public.projects.upsert, {
-        name: "Bob Project",
-        goal: "Attacker project",
-        repos: [{ slug: "acme/bob-repo", ref: "main" }]
-      })
-
-      const hijackPersonal = yield* bob
-        .mutation(refs.public.projectWorkspace.spawnThread, {
-          projectId: bobProject.projectId,
-          externalId: "conv-alice-private-1",
-          title: "Hijack Attempt"
-        })
-        .pipe(Effect.exit)
-      expect(hijackPersonal._tag).toBe("Failure")
-
-      // 3. Bob also cannot hijack Alice's existing project thread conversation
-      const hijackProjectThread = yield* bob
-        .mutation(refs.public.projectWorkspace.spawnThread, {
-          projectId: bobProject.projectId,
-          externalId: "conv-alice-thread-1",
-          title: "Hijack Project Thread"
-        })
-        .pipe(Effect.exit)
-      expect(hijackProjectThread._tag).toBe("Failure")
-
-      // 4. Bob cannot update Alice's thread or ensure Alice's coordinator
-      const bobUpdateAliceThread = yield* bob
-        .mutation(refs.public.projectWorkspace.updateThreadState, {
-          projectId: aliceProject.projectId,
-          conversationId: "conv-alice-thread-1",
-          title: "Pwned"
-        })
-        .pipe(Effect.exit)
-      expect(bobUpdateAliceThread._tag).toBe("Failure")
-
-      const bobCoordinatorAlice = yield* bob
-        .mutation(refs.public.projectWorkspace.ensureCoordinator, {
-          projectId: aliceProject.projectId
-        })
-        .pipe(Effect.exit)
-      expect(bobCoordinatorAlice._tag).toBe("Failure")
-
-      // 5. Bob inserting a merged PR in Bob's project referencing Alice's thread externalId
-      // MUST NOT mutate Alice's thread triage state!
-      yield* bob.mutation(refs.public.projectWorkspace.upsertPullRequest, {
-        projectId: bobProject.projectId,
-        conversationId: "conv-alice-thread-1",
-        repoSlug: "acme/bob-repo",
-        prNumber: 999,
-        title: "Cross-project PR probe",
-        status: "merged"
-      })
-      const aliceWs = yield* alice.query(refs.public.projectWorkspace.getWorkspace, {
-        projectId: aliceProject.projectId
-      })
-      const aliceThrAfter = aliceWs?.threads.find((t) => t.externalId === "conv-alice-thread-1")
-      expect(aliceThrAfter?.triageState).toBe("working")
-
-      // 6. Verify Alice's private conversation is completely untouched and unreadable by Bob
+      // 2. Verify Alice's private conversation is completely untouched and unreadable by Bob
       const aliceConv = yield* alice.query(refs.public.conversations.get, {
         externalId: "conv-alice-private-1"
       })

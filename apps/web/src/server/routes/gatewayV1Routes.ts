@@ -2,8 +2,6 @@
 import { Effect, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
-  CreateExperimentRequestSchema,
-  CreateFeedbackRequestSchema,
   CreateTaskBudgetRequestSchema,
   GATEWAY_BASE_URL,
   PatchTaskBudgetRequestSchema,
@@ -160,13 +158,7 @@ export const buildGatewayOpenApiSpec = (): Record<string, unknown> => ({
     },
     "/keys/{keyId}/task-budgets/{budgetId}/close": {
       post: { summary: "Close a per-task USD budget" }
-    },
-    "/experiments": {
-      get: { summary: "List sticky A/B routing experiments and variant stats" },
-      post: { summary: "Create a sticky A/B routing experiment" }
-    },
-    "/experiments/{experimentId}": { get: { summary: "Inspect one A/B experiment" } },
-    "/feedback": { post: { summary: "Score a completed request for experiment evaluation" } }
+    }
   }
 })
 
@@ -458,80 +450,6 @@ export const GatewayV1Routes = HttpRouter.addAll(
             keyId: keyId === "self" ? (principal.meshApiKeyId ?? "self") : keyId,
             budgetId
           })
-          return yield* jsonResponse(payload, 200)
-        }).pipe(Effect.catch(mapGatewayRouteError))
-      ),
-
-      declareRoute(GATEWAY_V1_ROUTE_AUTH_SPECS.listExperiments, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const payload = yield* gateway.listExperiments(principal.accountId)
-          return yield* jsonResponse(payload, 200)
-        }).pipe(Effect.catch(mapGatewayRouteError))
-      ),
-
-      declareRoute(GATEWAY_V1_ROUTE_AUTH_SPECS.createExperiment, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const raw = yield* req.json.pipe(Effect.orElseSucceed(() => null))
-          const decoded = Schema.decodeUnknownOption(CreateExperimentRequestSchema)(raw)
-          if (decoded._tag === "None") {
-            return yield* Effect.fail(
-              new GatewayV1Error({
-                status: 400,
-                code: "invalid_input",
-                message: "Expected { slug: string, variants: [{ name, weight, model?, ... }] }."
-              })
-            )
-          }
-          const payload = yield* gateway.createExperiment({
-            accountId: principal.accountId,
-            slug: decoded.value.slug,
-            name: decoded.value.name,
-            variants: decoded.value.variants
-          })
-          return yield* jsonResponse(payload, 201)
-        }).pipe(Effect.catch(mapGatewayRouteError))
-      ),
-
-      declareRoute(GATEWAY_V1_ROUTE_AUTH_SPECS.getExperiment, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const experimentId = extractPathParam(req, 0)
-          const payload = yield* gateway.getExperiment(principal.accountId, experimentId)
-          return yield* jsonResponse(payload, 200)
-        }).pipe(Effect.catch(mapGatewayRouteError))
-      ),
-
-      declareRoute(GATEWAY_V1_ROUTE_AUTH_SPECS.createFeedback, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const raw = yield* req.json.pipe(Effect.orElseSucceed(() => null))
-          const decoded = Schema.decodeUnknownOption(CreateFeedbackRequestSchema)(raw)
-          if (decoded._tag === "None") {
-            return yield* Effect.fail(
-              new GatewayV1Error({
-                status: 400,
-                code: "invalid_input",
-                message: "Expected { request_id: string, score: number (1..5), passed?: boolean, comment?: string }."
-              })
-            )
-          }
-          const payload = yield* gateway.recordFeedback({
-            accountId: principal.accountId,
-            requestId: decoded.value.request_id,
-            score: decoded.value.score,
-            passed: decoded.value.passed,
-            comment: decoded.value.comment
-          })
-          return yield* jsonResponse(payload, 201)
-        }).pipe(Effect.catch(mapGatewayRouteError))
-      ),
-
-      declareRoute(GATEWAY_V1_ROUTE_AUTH_SPECS.pylonSellerEarnings, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const payload = yield* gateway.getSellerEarnings(principal.accountId)
           return yield* jsonResponse(payload, 200)
         }).pipe(Effect.catch(mapGatewayRouteError))
       )

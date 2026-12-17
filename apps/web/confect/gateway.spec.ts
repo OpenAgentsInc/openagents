@@ -1,12 +1,8 @@
 import { FunctionSpec, GroupSpec } from "@confect/core";
 import * as Schema from "effect/Schema";
 import gatewayAutoRechargeTable from "./_generated/tables/gatewayAutoRecharge";
-import gatewayExperimentsTable from "./_generated/tables/gatewayExperiments";
-import gatewayFeedbackTable from "./_generated/tables/gatewayFeedback";
 import gatewayTaskBudgetsTable from "./_generated/tables/gatewayTaskBudgets";
 import gatewayUsageReceiptsTable from "./_generated/tables/gatewayUsageReceipts";
-import pylonSellerEarningsTable from "./_generated/tables/pylonSellerEarnings";
-import { GatewayExperimentVariantRowSchema } from "./tables/gatewayExperiments";
 
 const gatewaySpec = GroupSpec.make()
   .addFunction(
@@ -171,66 +167,6 @@ const gatewaySpec = GroupSpec.make()
         nowMs: Schema.Number,
       }),
       returns: () => Schema.Struct({ ok: Schema.Boolean }),
-    }),
-  )
-  .addFunction(
-    FunctionSpec.internalMutation({
-      name: "createExperimentInternal",
-      args: () => ({
-        experimentId: Schema.String,
-        accountId: Schema.String,
-        slug: Schema.String,
-        name: Schema.String,
-        variants: Schema.Array(GatewayExperimentVariantRowSchema),
-        nowMs: Schema.Number,
-      }),
-      returns: () => Schema.NullOr(gatewayExperimentsTable.Doc),
-    }),
-  )
-  .addFunction(
-    FunctionSpec.internalQuery({
-      name: "listExperimentsInternal",
-      args: () => ({ accountId: Schema.String }),
-      returns: () => Schema.Array(gatewayExperimentsTable.Doc),
-    }),
-  )
-  .addFunction(
-    FunctionSpec.internalQuery({
-      name: "getExperimentInternal",
-      args: () => ({
-        accountId: Schema.String,
-        experimentIdOrSlug: Schema.String,
-      }),
-      returns: () => Schema.NullOr(gatewayExperimentsTable.Doc),
-    }),
-  )
-  .addFunction(
-    FunctionSpec.internalMutation({
-      name: "recordFeedbackInternal",
-      args: () => ({
-        feedbackId: Schema.String,
-        accountId: Schema.String,
-        requestId: Schema.String,
-        score: Schema.Number,
-        passed: Schema.NullOr(Schema.Boolean),
-        comment: Schema.NullOr(Schema.String),
-        createdAtMs: Schema.Number,
-      }),
-      returns: () => Schema.NullOr(gatewayFeedbackTable.Doc),
-    }),
-  )
-  .addFunction(
-    FunctionSpec.internalQuery({
-      name: "listFeedbackByAccountInternal",
-      args: () => ({ accountId: Schema.String }),
-      returns: () => Schema.Array(gatewayFeedbackTable.Doc),
-    }),
-  )
-  .addFunction(
-    FunctionSpec.internalQuery({
-      name: "listSellerEarningsInternal",
-      args: () => ({ sellerAccountId: Schema.String }),
-      returns: () => Schema.Array(pylonSellerEarningsTable.Doc),
     }),
   );
 

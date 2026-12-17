@@ -2,7 +2,16 @@ import { createHash } from "node:crypto"
 import { Data, Effect, Redacted } from "effect"
 import type { AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts"
 import type { CloudSyncEventInput } from "@openagentsinc/shared/cloud-wire.ts"
-import type { NotificationTriggerKind } from "@openagentsinc/shared/mobile-notifications.ts"
+
+export type NotificationTriggerKind =
+  | "approval_pending"
+  | "waiting_on_user"
+  | "ready_for_review"
+  | "turn_completed"
+  | "turn_failed"
+  | "turn_started"
+  | "turn_cancelled"
+  | "resolved"
 import {
   redactProviderSecrets,
   sanitizeProviderShortText,

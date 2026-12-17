@@ -18,10 +18,4 @@ export default {
 ["closeTaskBudgetInternal"]: RegisteredConvexFunction.register({ ...definitions["closeTaskBudgetInternal"], handler: forward(definitions["closeTaskBudgetInternal"].handler) }),
 ["holdTaskBudgetInternal"]: RegisteredConvexFunction.register({ ...definitions["holdTaskBudgetInternal"], handler: forward(definitions["holdTaskBudgetInternal"].handler) }),
 ["settleTaskBudgetInternal"]: RegisteredConvexFunction.register({ ...definitions["settleTaskBudgetInternal"], handler: forward(definitions["settleTaskBudgetInternal"].handler) }),
-["createExperimentInternal"]: RegisteredConvexFunction.register({ ...definitions["createExperimentInternal"], handler: forward(definitions["createExperimentInternal"].handler) }),
-["listExperimentsInternal"]: RegisteredConvexFunction.register({ ...definitions["listExperimentsInternal"], handler: forward(definitions["listExperimentsInternal"].handler) }),
-["getExperimentInternal"]: RegisteredConvexFunction.register({ ...definitions["getExperimentInternal"], handler: forward(definitions["getExperimentInternal"].handler) }),
-["recordFeedbackInternal"]: RegisteredConvexFunction.register({ ...definitions["recordFeedbackInternal"], handler: forward(definitions["recordFeedbackInternal"].handler) }),
-["listFeedbackByAccountInternal"]: RegisteredConvexFunction.register({ ...definitions["listFeedbackByAccountInternal"], handler: forward(definitions["listFeedbackByAccountInternal"].handler) }),
-["listSellerEarningsInternal"]: RegisteredConvexFunction.register({ ...definitions["listSellerEarningsInternal"], handler: forward(definitions["listSellerEarningsInternal"].handler) }),
 } as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../gateway.spec")["default"]>;
