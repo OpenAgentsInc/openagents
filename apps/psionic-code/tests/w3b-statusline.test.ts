@@ -47,8 +47,7 @@ describe("Wave 3B — Custom Shell-Script statusLine HUD", () => {
       totalInputTokens: 20_000,
       totalOutputTokens: 5_000,
       cacheHitPercent: 82.4,
-      permissionMode: "acceptEdits",
-      vimMode: "NORMAL"
+      permissionMode: "acceptEdits"
     })
 
     expect(snapshot.model.id).toBe("local/pq4a")

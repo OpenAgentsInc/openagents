@@ -392,7 +392,6 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
       const transcript = createSessionTranscript({
         cwd: tmpDir,
         endpoint,
-        decoderHarness: "fast",
         homeDir: tmpHome
       })
       expect(transcript).toBeDefined()
@@ -426,8 +425,7 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         undefined,
         tools,
         tmpDir,
-        transcript,
-        "fast"
+        transcript
       )
 
       const events = Array.from(
@@ -440,7 +438,6 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
       // Duplicate loop guard keeps tool_choice:"auto" instead of premature hard-masking
       expect(requestBodies[2]).toContain('"tool_choice":"auto"')
       expect(requestBodies[2]).toContain("Duplicate tool call loop detected.")
-      expect(requestBodies[2]).toContain('"decoder_harness":"fast"')
       expect(
         events.some(
           (e) =>
@@ -464,7 +461,6 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
             JSON.parse(line) as {
               readonly type: string
               readonly deduped?: boolean
-              readonly decoderHarness?: string
               readonly harness?: { readonly profile: string; readonly rewinds: number }
             }
         )
@@ -475,7 +471,6 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         "tool_call",
         "assistant_turn"
       ])
-      expect(logLines[0]?.decoderHarness).toBe("fast")
       expect(logLines[3]?.deduped).toBe(true)
       expect(logLines[4]?.harness).toMatchObject({ profile: "fast", rewinds: 1 })
     } finally {

@@ -349,7 +349,6 @@ describe("Issue #14783 — NestedInstructionTracker self-read deduplication and 
       {
         depth: 1,
         enableSubagents: false,
-        enablePlugins: false,
         homeDir: fakeHome,
         memoryDir: memDir,
         managedInstructionsPath: path.join(fakeHome, "no-managed.md"),

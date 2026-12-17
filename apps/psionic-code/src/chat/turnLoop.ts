@@ -1,0 +1,1499 @@
+/**
+ * Multi-round `streamTurn` execution engine: round-by-round compaction triggers, parallel
+ * read-only vs serial mutating tool batch execution, continuation recovery, passive diagnostics,
+ * SystemOne routing/briefing integration, and aborted-turn history commit.
+ */
+import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import { forwardPsionicQwen4WorkspaceContext } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
+import * as Effect from "effect/Effect"
+import * as Match from "effect/Match"
+import * as Queue from "effect/Queue"
+import * as Stream from "effect/Stream"
+import { tbenchCapabilities } from "#capabilities/tbench"
+import { formatTurnId, makeToolCallId } from "../contracts/ids.ts"
+import type { ToolExecutionContext } from "../contracts/tool.ts"
+import { formatTaskNotificationsBlock } from "../runtime/taskRuntime.ts"
+import type { VerifyJudgeDedupState } from "../systemone/containerTactics.ts"
+import { attachConcurrentTurnMonitor } from "../systemone/monitor.ts"
+import {
+  toWireToolDefinitions,
+  type WorkspaceTool,
+  type WorkspaceToolContext
+} from "../tools/workspaceTools.ts"
+import {
+  AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
+  estimateHistoryChars,
+  isContextOverflowError,
+  parseExplicitContextLimitFromError
+} from "./compaction.ts"
+import {
+  evaluateRoundCompactionPlan,
+  runMidTurnCompaction,
+  runSpeculativeCutover,
+  runTurnCompaction,
+  updatePostTurnSpeculativeCompaction,
+  type TurnCompactionMutableState
+} from "./compactionCoordinator.ts"
+import { resolveActiveDecisionEndpoint } from "./decisionGate.ts"
+import { isMutatingToolName } from "./permissions.ts"
+import {
+  ChatProviderError,
+  ChatTurnEvent,
+  isLocalPsionicQwen4Endpoint,
+  PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+  streamChatTurn,
+  type ChatHarnessMetrics,
+  type ChatMessage,
+  type ChatToolCall,
+  type ChatTurnMetrics,
+  type ChatUsage,
+  type ReasoningEffortProfile
+} from "./provider.ts"
+import {
+  hasMalformedToolCallLeak,
+  mergeHarnessMetrics,
+  resolveRoundReasoningEffort,
+  stripMalformedToolCallTags,
+  type StreamTurnOptions,
+  type TurnLoopHost
+} from "./sessionTypes.ts"
+import { StreamingToolExecutor } from "./streamingToolExecutor.ts"
+import type { PsionicParentForkSnapshot } from "./subagent.ts"
+import { MAX_TOOL_CONCURRENCY } from "./toolOutputSpill.ts"
+import { parseJsonArgsStrict, resolvePermissionTarget } from "./toolSurfaceAssembler.ts"
+import {
+  finalizeAbortedTurnCleanup,
+  initializeTurnContext,
+  prepareSystemOnePreTurn,
+  recordModelRoundTelemetry,
+  runContainerInLoopTacticsAndAudit,
+  runContainerPreFinishVerifyRepair,
+  schedulePostTurnBackgroundTasks
+} from "./turnSystemOne.ts"
+import {
+  classifyToolCallForExecutor,
+  executeSingleToolCall,
+  processToolBatchResults,
+  type ExecutedToolCallRecord,
+  type RepeatedToolCallEntry
+} from "./turnToolExecutor.ts"
+
+export function runMultiStepTurn(
+  host: TurnLoopHost,
+  input: {
+    readonly userPrompt: string
+    readonly baseWireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
+    readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>
+    readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
+    readonly toolMap: ReadonlyMap<string, WorkspaceTool>
+    readonly toolContext: ToolExecutionContext & WorkspaceToolContext
+    readonly options: StreamTurnOptions
+  }
+): Stream.Stream<ChatTurnEvent, ChatProviderError> {
+  const {
+    userPrompt,
+    baseWireTools,
+    dynamicToolCandidates,
+    deferredCandidatePool,
+    toolMap,
+    toolContext,
+    options
+  } = input
+  const wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]> = [...baseWireTools]
+  const turnNumber = host.getTurns() + 1
+  const turnId = formatTurnId(host.getSessionId(), turnNumber)
+  const { expanded, memoryPrefetch, turnMessages, newHistoryEntries } = initializeTurnContext(
+    host,
+    { turnNumber, turnId, userPrompt, options }
+  )
+  let inFlightPartialText = ""
+  let inFlightPartialReasoning = ""
+  let inFlightPartialToolCalls: Array<ChatToolCall> = []
+  let turnFailedNonAbort = false
+  const transcriptRecordedToolCallIds = new Set<string>()
+  const executedCalls = new Set<string>()
+  const repeatedToolCalls = new Map<string, RepeatedToolCallEntry>()
+  const zeroMatchQueries = new Map<string, number>()
+  const exhaustiveUnfilteredGreps = new Map<string, string>()
+
+  let totalInput = 0
+  let totalCachedInput = 0
+  let sawCachedInput = false
+  let totalOutput = 0
+  host.setIncompleteTurnSnapshot(undefined, undefined)
+  host.setObservedContext(undefined, 0)
+  host.setActiveTurnTracking(turnMessages, () => ({
+    inputTokens: totalInput,
+    outputTokens: totalOutput
+  }))
+  let sawUsage = false
+  let latestMetrics: ChatTurnMetrics | undefined
+  let aggregatedHarness: ChatHarnessMetrics | undefined
+  let lastNonEmptyText = ""
+  let consecutiveToolErrors = 0
+  let lastRoundHadReadOrSearch = false
+  let lastRoundMutated = false
+  let lastRoundBashFailed = false
+  let limitNoticeSent = false
+  let activeTurnEndpoint = host.getEndpoint()
+  let routedEffortOverride: ReasoningEffortProfile | undefined
+  let truncatedRetries = 0
+  let emptyOrMalformedRetries = 0
+  let midStreamToolRetries = 0
+  let lengthContinuations = 0
+  let stopHookActive = false
+  let autoCompactsThisTurn = 0
+  let midTurnCompactsThisTurn = 0
+  let lastMidTurnCompactRound = Number.NEGATIVE_INFINITY
+  let lastReportedPromptTokens: number | undefined
+  let charsAtLastUsageReport = 0
+  let consecutiveRoundOverflowAttempts = 0
+  let totalReactiveCompactionsThisTurn = 0
+  let zeroWriteContinuations = 0
+  let containerFileWrites = 0
+  let totalToolsExecuted = 0
+  let consecutiveReadOnlyRounds = 0
+  let retryEffortOverride: ReasoningEffortProfile | undefined
+  let loopBreakEffortOverride: ReasoningEffortProfile | undefined
+  let nemotronEffortOverride: ReasoningEffortProfile | undefined
+  let activeDecisionEndpointForTurn: DecisionEndpoint | undefined
+  let containerVerifyRepairPasses = 0
+  let midTurnAuditDone = false
+  let lastPhaseTacticRound = -4
+  let hybridEscalated = false
+  let hadToolErrorThisTurn = false
+  let hadMutationThisTurn = false
+  let lastToolErrorSummary = ""
+  const turnStartedAtMs = Date.now()
+  const effectiveTurnBudgetMs =
+    options.turnBudgetMs !== undefined &&
+    Number.isFinite(options.turnBudgetMs) &&
+    options.turnBudgetMs > 0
+      ? Math.round(options.turnBudgetMs)
+      : (host.turnBudgetMs ?? tbenchCapabilities.parseTurnBudgetMsFromEnv())
+  const selftestTelemetry = tbenchCapabilities.createSelftestTelemetryTracker()
+  const verifyJudgeDedupState: VerifyJudgeDedupState = {
+    auditPassesUsed: 0,
+    maxAuditPasses: 2
+  }
+  const recentToolLabels: Array<string> = []
+  const stepZeroInlined = userPrompt.includes("=== INLINE_SOURCE ===")
+  const taskSummaryForTactics = (() => {
+    const idx = userPrompt.indexOf("Task Instruction:")
+    const raw = idx >= 0 ? userPrompt.slice(idx + "Task Instruction:".length) : userPrompt
+    const cut = raw.indexOf("[Step-0 Container Snapshot]")
+    return (cut >= 0 ? raw.slice(0, cut) : raw).trim().slice(0, 900)
+  })()
+
+  const stepDownEffort = (current: ReasoningEffortProfile | undefined): ReasoningEffortProfile => {
+    if (current === "xhigh") return "high"
+    if (current === "high") return "medium"
+    return "low"
+  }
+
+  let briefingApplied = false
+  const injectBriefingIntoTurn = (briefingBlock: string): void => {
+    if (briefingApplied || briefingBlock.length === 0 || !turnMessages[0]) return
+    if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+      const userMsgIdx = turnMessages.length - 1
+      if (userMsgIdx >= 1 && turnMessages[userMsgIdx]?.role === "user") {
+        turnMessages[userMsgIdx] = {
+          ...turnMessages[userMsgIdx]!,
+          content: `${turnMessages[userMsgIdx]!.content}\n\n${briefingBlock}`
+        }
+      }
+      if (newHistoryEntries[0]?.role === "user") {
+        newHistoryEntries[0] = {
+          ...newHistoryEntries[0],
+          content: `${newHistoryEntries[0].content}\n\n${briefingBlock}`
+        }
+      }
+      briefingApplied = true
+      return
+    }
+    const currentSystem = turnMessages[0].content
+    const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+      ? "\n\n"
+      : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
+    turnMessages[0] = {
+      role: "system",
+      content: `${currentSystem}${separator}${briefingBlock}`
+    }
+    briefingApplied = true
+  }
+
+  const getCompactionMutableState = (): TurnCompactionMutableState => ({
+    turnId,
+    userPrompt,
+    activeTurnEndpoint,
+    activeDecisionEndpoint: activeDecisionEndpointForTurn,
+    turnMessages,
+    newHistoryEntries,
+    executedCalls,
+    zeroMatchQueries,
+    exhaustiveUnfilteredGreps,
+    resetUsageCounters: () => {
+      lastReportedPromptTokens = undefined
+      charsAtLastUsageReport = 0
+    },
+    fetchImpl: options.fetchImpl,
+    signal: options.signal
+  })
+
+  const commitTurnDoneEvent = (doneInput: {
+    readonly finalText: string
+    readonly reasoning: string
+    readonly round: number
+    readonly forcedSynthesis: boolean
+    readonly thoughtSignature?: string | undefined
+    readonly thoughtSignatureModelId?: string | undefined
+    readonly schedulePostTurnWork: boolean
+  }): ChatTurnEvent => {
+    const assistantEntry: ChatMessage = {
+      role: "assistant",
+      content: doneInput.finalText,
+      ...(doneInput.reasoning.length > 0 ? { reasoningContent: doneInput.reasoning } : {}),
+      ...(doneInput.thoughtSignature ? { thoughtSignature: doneInput.thoughtSignature } : {}),
+      ...(doneInput.thoughtSignatureModelId
+        ? { thoughtSignatureModelId: doneInput.thoughtSignatureModelId }
+        : {})
+    }
+    newHistoryEntries.push(assistantEntry)
+    inFlightPartialText = ""
+    inFlightPartialReasoning = ""
+    inFlightPartialToolCalls = []
+    host.getHistory().push(...newHistoryEntries)
+    if (doneInput.schedulePostTurnWork) {
+      host.microCompactState.markTurnCompleted(Date.now())
+    }
+    if (host.getActiveTurnMessages() === turnMessages) {
+      host.setActiveTurnTracking(undefined, undefined)
+    }
+    host.incrementTurns()
+    if (host.depth === 0) {
+      host.turnSnapshots.finishTurn(turnNumber)
+    }
+    if (doneInput.schedulePostTurnWork) {
+      updatePostTurnSpeculativeCompaction(host.compactionHost, activeTurnEndpoint)
+    }
+    if (sawUsage) {
+      host.addTokenUsage(totalInput, totalOutput, sawCachedInput ? totalCachedInput : undefined)
+    }
+    const usage: ChatUsage | undefined = sawUsage
+      ? sawCachedInput
+        ? {
+            inputTokens: totalInput,
+            outputTokens: totalOutput,
+            cachedInputTokens: totalCachedInput
+          }
+        : { inputTokens: totalInput, outputTokens: totalOutput }
+      : undefined
+    const finalDone = {
+      turnId,
+      text: doneInput.finalText,
+      reasoning: doneInput.reasoning,
+      ...(usage !== undefined ? { usage } : {}),
+      ...(latestMetrics !== undefined ? { metrics: latestMetrics } : {})
+    }
+    host.getTranscript()?.recordAssistantTurn({
+      turn: turnNumber,
+      turnId,
+      text: doneInput.finalText,
+      reasoning: doneInput.reasoning,
+      rounds: doneInput.round + 1,
+      forcedSynthesis: doneInput.forcedSynthesis,
+      ...(doneInput.thoughtSignature ? { thoughtSignature: doneInput.thoughtSignature } : {}),
+      ...(doneInput.thoughtSignatureModelId
+        ? { thoughtSignatureModelId: doneInput.thoughtSignatureModelId }
+        : {}),
+      usage,
+      metrics: latestMetrics,
+      harness: latestMetrics?.harness
+    })
+    if (doneInput.schedulePostTurnWork) {
+      schedulePostTurnBackgroundTasks(host, {
+        turnNumber,
+        userPrompt,
+        finalText: doneInput.finalText,
+        editedFiles: selftestTelemetry.snapshot().filesEdited,
+        hadMutationThisTurn,
+        hadToolErrorThisTurn,
+        lastToolErrorSummary,
+        activeDecisionEndpointForTurn
+      })
+    }
+    return ChatTurnEvent.cases.Done.make(finalDone)
+  }
+
+  const runRound = (
+    round: number,
+    synthesisMode: "normal" | "notice" | "hard-none"
+  ): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+    const lastBriefing = host.getLastTurnBriefing()
+    if (
+      round > 0 &&
+      !briefingApplied &&
+      !isLocalPsionicQwen4Endpoint(activeTurnEndpoint) &&
+      lastBriefing?.briefingBlock
+    ) {
+      injectBriefingIntoTurn(lastBriefing.briefingBlock)
+    }
+
+    const compactionPlan = evaluateRoundCompactionPlan(host.compactionHost, {
+      round,
+      activeTurnEndpoint,
+      turnMessages,
+      wireToolCount: wireTools.length,
+      lastReportedPromptTokens,
+      charsAtLastUsageReport,
+      lastMidTurnCompactRound,
+      midTurnCompactsThisTurn,
+      autoCompactsThisTurn
+    })
+
+    const executeRoundBody = (): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+      let roundDone:
+        | {
+            readonly text: string
+            readonly reasoning: string
+            readonly toolCalls: ReadonlyArray<ChatToolCall>
+            readonly thoughtSignature?: string | undefined
+            readonly thoughtSignatureModelId?: string | undefined
+            readonly usage?: ChatUsage | undefined
+            readonly metrics?: ChatTurnMetrics | undefined
+            readonly finishReason?: string | undefined
+            readonly truncated?: boolean | undefined
+          }
+        | undefined
+
+      const toolChoice: "auto" | "none" | undefined = Match.value(synthesisMode).pipe(
+        Match.when("hard-none", () => "none" as const),
+        Match.when("notice", () => "auto" as const),
+        Match.when("normal", () => undefined),
+        Match.exhaustive
+      )
+      const isLocalQwen4 = isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
+      const isContainerBound = host.getContainerBinding() !== null
+      const baseReasoningEffort = host.getReasoningEffort()
+      const effectiveEffort: ReasoningEffortProfile | undefined = retryEffortOverride
+        ? retryEffortOverride
+        : loopBreakEffortOverride && isLocalQwen4
+          ? loopBreakEffortOverride
+          : nemotronEffortOverride && isContainerBound
+            ? nemotronEffortOverride
+            : isLocalQwen4
+              ? resolveRoundReasoningEffort({
+                  baseEffort:
+                    baseReasoningEffort === "auto" &&
+                    routedEffortOverride !== undefined &&
+                    !isContainerBound
+                      ? routedEffortOverride
+                      : baseReasoningEffort,
+                  round,
+                  synthesisMode,
+                  consecutiveToolErrors,
+                  lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
+                  lastRoundMutated,
+                  lastRoundBashFailed
+                })
+              : baseReasoningEffort === "auto"
+                ? routedEffortOverride
+                : baseReasoningEffort
+      if (nemotronEffortOverride !== undefined) nemotronEffortOverride = undefined
+      if (loopBreakEffortOverride !== undefined) loopBreakEffortOverride = undefined
+      const workspaceSnippets = isLocalQwen4
+        ? host.workspaceContext.getSnippets(host.workspaceSessionId)
+        : undefined
+      const effectiveMaxRounds = host.maxToolRounds
+      const canExecuteToolsThisRound =
+        synthesisMode !== "hard-none" && !limitNoticeSent && round < effectiveMaxRounds
+      const currentPermMode = host.getPermissionMode()
+      const decisionSettings = host.getDecisionSettings()
+      const decisionStore = host.decisionStore
+      const decisionCwd = host.getCwd()
+
+      let roundDecisionEndpoint: DecisionEndpoint | undefined
+      let roundForkSnapshot: PsionicParentForkSnapshot | undefined
+      let roundCommitted = false
+      const roundExecutedCalls = new Set<string>()
+      const roundExhaustiveUnfilteredGreps = new Map<string, string>()
+
+      const classifyForRound = (call: ChatToolCall, idx: number) =>
+        classifyToolCallForExecutor(call, idx, {
+          turnNumber,
+          round,
+          turnId,
+          toolMap,
+          deferredCandidatePool,
+          activeTurnEndpoint,
+          worktreeRoot: host.worktreeRoot,
+          evaluateToolPermission: host.evaluateToolPermission
+        })
+
+      const roundExecutor = new StreamingToolExecutor<ExecutedToolCallRecord>({
+        maxConcurrency: MAX_TOOL_CONCURRENCY,
+        turnSignal: options.signal,
+        makeStartEvent: ({ call, index, metadata }) =>
+          ChatTurnEvent.cases.ToolCallStart.make({
+            id:
+              metadata.callId ??
+              makeToolCallId(
+                call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}_${index}`
+              ),
+            turnId,
+            name: call.name,
+            summary: metadata.summary ?? "",
+            rawArgs: call.arguments
+          }),
+        makeCancelledOutcome: ({ call, index, metadata, reason }) => {
+          const callId =
+            metadata.callId ??
+            makeToolCallId(
+              call.id.trim().length > 0 ? call.id : `call_${turnNumber}_${round + 1}_${index}`
+            )
+          const summary = metadata.summary ?? ""
+          const event = ChatTurnEvent.cases.ToolCallResult.make({
+            id: callId,
+            turnId,
+            name: call.name,
+            summary,
+            preview: "aborted",
+            ok: false,
+            durationMs: 0
+          })
+          return {
+            events: [event],
+            result: {
+              call,
+              effectiveName: call.name,
+              effectiveRawArgs: call.arguments,
+              summary,
+              deduped: false,
+              mutated: false,
+              ok: false,
+              preview: "aborted",
+              durationMs: 0,
+              content: `Aborted ${call.name} (${reason}).`
+            }
+          }
+        },
+        execute: (execInput) =>
+          executeSingleToolCall(execInput, {
+            turnNumber,
+            round,
+            turnId,
+            depth: host.depth,
+            toolMap,
+            deferredCandidatePool,
+            toolContext,
+            activeTurnEndpoint,
+            containerBinding: host.getContainerBinding(),
+            getCwd: host.getCwd,
+            getAdditionalDirs: host.getAdditionalDirs,
+            fileStateCache: host.fileStateCache,
+            turnSnapshots: host.turnSnapshots,
+            lspBridge: host.lspBridge,
+            nestedInstructionTracker: host.nestedInstructionTracker,
+            turnAttachmentTracker: host.turnAttachmentTracker,
+            hooks: host.hooks,
+            signal: options.signal,
+            fetchImpl: options.fetchImpl,
+            onApprovalRequest: options.onApprovalRequest,
+            getRoundForkSnapshot: () => roundForkSnapshot,
+            getAuthorizeDeps: () => ({
+              hooks: host.hooks,
+              turnId,
+              activeTurnEndpoint,
+              fetchImpl: options.fetchImpl,
+              signal: options.signal,
+              cwd: decisionCwd,
+              homeDir: host.homeDir,
+              sessionId: host.getSessionId(),
+              coordinatorMode: host.getCoordinatorMode(),
+              containerBinding: host.getContainerBinding(),
+              permissionMode: currentPermMode,
+              worktreeRoot: host.worktreeRoot,
+              recentUserPrompt: userPrompt,
+              roundDecisionEndpoint,
+              decisionSettings,
+              decisionStore,
+              onApprovalRequest: options.onApprovalRequest,
+              mailboxApprovalConfig: host.mailboxApprovalConfig,
+              evaluateToolPermission: host.evaluateToolPermission,
+              setPermissionMode: host.setPermissionMode,
+              addPermissionRule: host.addPermissionRule,
+              removePermissionRule: host.removePermissionRule,
+              addSessionAllowRule: host.addSessionAllowRule
+            }),
+            executedCalls,
+            roundExecutedCalls,
+            repeatedToolCalls,
+            zeroMatchQueries,
+            exhaustiveUnfilteredGreps,
+            roundExhaustiveUnfilteredGreps,
+            markTodoUpdated: () => host.setTodoUpdatedSinceLastTurn(true),
+            recordCachedFileContent: host.recordCachedFileContent,
+            activateMatchingPathSkills: host.activateMatchingPathSkills,
+            recordToolCallResultMeta: host.recordToolCallResultMeta
+          })
+      })
+
+      const earlyFinishedRecords: Array<ExecutedToolCallRecord> = []
+      const drainEarlyFinished = (): Array<ChatTurnEvent> => {
+        const out: Array<ChatTurnEvent> = []
+        for (const finished of roundExecutor.takeFinishedResults()) {
+          earlyFinishedRecords.push(finished.result)
+          out.push(...finished.events)
+        }
+        return out
+      }
+
+      if (round === 0) {
+        const sysMsg = turnMessages[0]?.role === "system" ? turnMessages[0].content : ""
+        host.promptCacheTracker.recordTurn({
+          model: activeTurnEndpoint.model,
+          systemPrompt: typeof sysMsg === "string" ? sysMsg : "",
+          tools: wireTools,
+          messages: turnMessages
+        })
+      }
+
+      const effectiveWireTools =
+        consecutiveRoundOverflowAttempts >= 3 && wireTools.length > 6
+          ? wireTools.filter((t) =>
+              ["bash", "read", "edit", "write", "glob", "grep"].includes(t.name)
+            )
+          : wireTools
+      inFlightPartialText = ""
+      inFlightPartialReasoning = ""
+      inFlightPartialToolCalls = []
+      const effectiveRoundSignal: AbortSignal | undefined =
+        host.apiTimeoutMs !== undefined && host.apiTimeoutMs > 0
+          ? options.signal
+            ? AbortSignal.any([options.signal, AbortSignal.timeout(host.apiTimeoutMs)])
+            : AbortSignal.timeout(host.apiTimeoutMs)
+          : options.signal
+
+      const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
+        tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
+        toolChoice,
+        reasoningEffort: effectiveEffort,
+        workspaceSnippets,
+        sessionId: host.getSessionId(),
+        retry: host.getRetryOptionsForEndpoint(activeTurnEndpoint),
+        signal: effectiveRoundSignal,
+        fetchImpl: options.fetchImpl
+      }).pipe(
+        Stream.flatMap((event): Stream.Stream<ChatTurnEvent> => {
+          if (ChatTurnEvent.guards.Delta(event)) {
+            inFlightPartialText += event.text
+          } else if (ChatTurnEvent.guards.ReasoningDelta(event)) {
+            inFlightPartialReasoning += event.text
+          }
+          if (ChatTurnEvent.guards.Done(event)) {
+            consecutiveRoundOverflowAttempts = 0
+            roundDone = {
+              text: event.text,
+              reasoning: event.reasoning,
+              toolCalls: synthesisMode === "hard-none" ? [] : (event.toolCalls ?? []),
+              thoughtSignature: event.thoughtSignature,
+              thoughtSignatureModelId: event.thoughtSignatureModelId,
+              usage: event.usage,
+              metrics: event.metrics,
+              finishReason: event.finishReason,
+              truncated: event.truncated
+            }
+            return Stream.empty
+          }
+          if (ChatTurnEvent.guards.ToolCallReady(event)) {
+            inFlightPartialToolCalls.push(event.call)
+            if (canExecuteToolsThisRound) {
+              const meta = classifyForRound(event.call, roundExecutor.size())
+              roundExecutor.addTool(event.call, meta)
+            }
+            const early = drainEarlyFinished()
+            return early.length > 0 ? Stream.fromIterable(early) : Stream.empty
+          }
+          const early = canExecuteToolsThisRound ? drainEarlyFinished() : []
+          return early.length > 0 ? Stream.fromIterable([...early, event]) : Stream.make(event)
+        })
+      )
+
+      const afterModel: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.suspend(() => {
+        const done = roundDone
+        if (!done) return Stream.empty
+        if (done.text.trim().length > 0) lastNonEmptyText = done.text
+        if (done.usage) {
+          sawUsage = true
+          totalInput += done.usage.inputTokens
+          totalOutput += done.usage.outputTokens
+          if (done.usage.inputTokens > 0) {
+            lastReportedPromptTokens = done.usage.inputTokens
+            charsAtLastUsageReport = estimateHistoryChars(turnMessages)
+            host.setObservedContext(
+              done.usage.inputTokens + Math.max(0, done.usage.outputTokens),
+              charsAtLastUsageReport
+            )
+          }
+          if (done.usage.cachedInputTokens !== undefined) {
+            sawCachedInput = true
+            totalCachedInput += done.usage.cachedInputTokens
+          }
+          recordModelRoundTelemetry(host, {
+            endpoint: activeTurnEndpoint,
+            turnNumber,
+            round,
+            usage: done.usage
+          })
+        }
+        if (done.metrics) {
+          if (done.metrics.harness) {
+            aggregatedHarness = mergeHarnessMetrics(aggregatedHarness, done.metrics.harness)
+          }
+          latestMetrics =
+            aggregatedHarness !== undefined
+              ? { ...done.metrics, harness: aggregatedHarness }
+              : done.metrics
+        }
+
+        if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
+          // L1 recovery: truncated SSE with zero output/tool calls
+          if (
+            done.truncated === true &&
+            done.toolCalls.length === 0 &&
+            done.text.trim().length === 0 &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            truncatedRetries < 2
+          ) {
+            truncatedRetries += 1
+            retryEffortOverride = stepDownEffort(effectiveEffort)
+            turnMessages.push({
+              role: "user",
+              content:
+                "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
+            })
+            return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
+          // Malformed / empty post-tool round recovery
+          const leakedInReasoning = hasMalformedToolCallLeak(done.reasoning)
+          const leakedInText = hasMalformedToolCallLeak(done.text)
+          const emptyAfterToolRound =
+            done.text.trim().length === 0 && (round > 0 || leakedInReasoning)
+          if (
+            done.toolCalls.length === 0 &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            emptyOrMalformedRetries < 2 &&
+            (emptyAfterToolRound || leakedInText)
+          ) {
+            emptyOrMalformedRetries += 1
+            turnMessages.push({
+              role: "user",
+              content:
+                leakedInReasoning || leakedInText
+                  ? "Your previous response emitted a malformed or truncated tool-call fragment with no executable tool call. Do not emit raw XML tool tags in thinking or prose; invoke the next complete tool call immediately to finish the user's request, or give a concise final answer if all requested work is complete."
+                  : "Your previous response was empty after the tool result. Continue the user's request by invoking the next needed tool immediately, or provide a clear final summary if the work is complete."
+            })
+            return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
+          // Output-length continuation
+          if (
+            done.toolCalls.length === 0 &&
+            done.text.trim().length > 0 &&
+            (done.finishReason === "length" || done.finishReason === "max_tokens") &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            lengthContinuations < 2
+          ) {
+            lengthContinuations += 1
+            turnMessages.push(
+              { role: "assistant", content: done.text },
+              {
+                role: "user",
+                content:
+                  "Your previous response hit the output token limit. Continue directly from where you stopped without repeating earlier text."
+              }
+            )
+            return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
+          // Container F6 recovery: prose planning with 0 writes
+          const activeBinding = host.getContainerBinding()
+          if (
+            activeBinding !== null &&
+            done.toolCalls.length === 0 &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            containerFileWrites === 0 &&
+            zeroWriteContinuations < 2
+          ) {
+            zeroWriteContinuations += 1
+            if (done.text.trim().length > 0) {
+              const planMsg: ChatMessage = { role: "assistant", content: done.text.slice(0, 3_000) }
+              turnMessages.push(planMsg)
+              newHistoryEntries.push(planMsg)
+            }
+            const nudgeMsg: ChatMessage = {
+              role: "user",
+              content:
+                "No workspace files have been written or edited yet. Do not stop with a prose plan — use `write` or `edit` right now to implement the solution and run a self-test script in `bash`."
+            }
+            turnMessages.push(nudgeMsg)
+            newHistoryEntries.push(nudgeMsg)
+            return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
+          // Container Tactic B + C pre-finish verify-repair
+          if (
+            activeBinding !== null &&
+            done.toolCalls.length === 0 &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            (containerFileWrites > 0 || selftestTelemetry.snapshot().filesEdited.length > 0) &&
+            containerVerifyRepairPasses < 2 &&
+            tbenchCapabilities.tacticEnablesVerifyRepair(host.getContainerTacticProfile()) &&
+            decisionSettings.enabled
+          ) {
+            const assistantSnapshot = done.text.trim().length > 0 ? done.text : lastNonEmptyText
+            const preFinishSnap = selftestTelemetry.snapshot()
+            return Stream.unwrap(
+              Effect.gen(function* () {
+                const outcome = yield* runContainerPreFinishVerifyRepair(host, {
+                  activeBinding,
+                  activeTurnEndpoint,
+                  activeDecisionEndpointForTurn,
+                  userPrompt,
+                  taskSummaryForTactics,
+                  assistantSnapshot,
+                  filesEdited: preFinishSnap.filesEdited,
+                  latestTestOutput: preFinishSnap.latestTestOutput,
+                  roundsSinceLastAppEdit: preFinishSnap.roundsSinceLastAppEdit,
+                  suppressTmpSelftestUntilAppEdit: preFinishSnap.suppressTmpSelftestUntilAppEdit,
+                  containerVerifyRepairPasses,
+                  hybridEscalated,
+                  verifyJudgeDedupState,
+                  effectiveTurnBudgetMs,
+                  turnStartedAtMs,
+                  signal: options.signal
+                })
+                hybridEscalated = outcome.hybridEscalated
+                if (outcome.shouldRepair && outcome.repairContent) {
+                  containerVerifyRepairPasses += 1
+                  selftestTelemetry.markSuppressTmpSelftestUntilAppEdit()
+                  if (assistantSnapshot.trim().length > 0) {
+                    const prevAssist: ChatMessage = {
+                      role: "assistant",
+                      content: assistantSnapshot.slice(0, 2_500)
+                    }
+                    turnMessages.push(prevAssist)
+                    newHistoryEntries.push(prevAssist)
+                  }
+                  const repairMsg: ChatMessage = { role: "user", content: outcome.repairContent }
+                  turnMessages.push(repairMsg)
+                  newHistoryEntries.push(repairMsg)
+                  nemotronEffortOverride = "medium"
+                  const nextStream = Stream.suspend(() => runRound(round + 1, "normal"))
+                  return outcome.noticeEvent
+                    ? Stream.concat(Stream.make(outcome.noticeEvent), nextStream)
+                    : nextStream
+                }
+                const doneEvent = commitTurnDoneEvent({
+                  finalText: assistantSnapshot,
+                  reasoning: done.reasoning,
+                  round,
+                  forcedSynthesis: false,
+                  thoughtSignature: done.thoughtSignature,
+                  thoughtSignatureModelId: done.thoughtSignatureModelId,
+                  schedulePostTurnWork: false
+                })
+                return outcome.noticeEvent
+                  ? Stream.make(outcome.noticeEvent, doneEvent)
+                  : Stream.make(doneEvent)
+              })
+            )
+          }
+
+          const rawFinalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
+          const finalText = hasMalformedToolCallLeak(rawFinalText)
+            ? stripMalformedToolCallTags(rawFinalText)
+            : rawFinalText
+          const cleanFinalReasoning = hasMalformedToolCallLeak(done.reasoning)
+            ? stripMalformedToolCallTags(done.reasoning)
+            : done.reasoning
+          const finalizeTurnAndEmitDone = (): Stream.Stream<ChatTurnEvent, ChatProviderError> =>
+            Stream.make(
+              commitTurnDoneEvent({
+                finalText,
+                reasoning: cleanFinalReasoning,
+                round,
+                forcedSynthesis: synthesisMode !== "normal",
+                thoughtSignature: done.thoughtSignature,
+                thoughtSignatureModelId: done.thoughtSignatureModelId,
+                schedulePostTurnWork: true
+              })
+            )
+
+          if (!options.signal?.aborted && host.hooks.hasHooksForEvent("Stop")) {
+            return Stream.unwrap(
+              Effect.gen(function* () {
+                const stopHookRes = yield* host.hooks.emitStop(
+                  {
+                    turnId,
+                    turn: turnNumber,
+                    text: finalText,
+                    stopHookActive,
+                    rounds: round + 1
+                  },
+                  {
+                    endpoint: activeTurnEndpoint,
+                    fetchImpl: options.fetchImpl,
+                    signal: options.signal
+                  }
+                )
+                const stopBlocked =
+                  stopHookRes.composed.decision === "deny" || !stopHookRes.composed.continue
+                if (stopBlocked && !stopHookActive) {
+                  stopHookActive = true
+                  if (finalText.trim().length > 0) {
+                    const prevAssist: ChatMessage = { role: "assistant", content: finalText }
+                    turnMessages.push(prevAssist)
+                    newHistoryEntries.push(prevAssist)
+                  }
+                  const continuationPrompt =
+                    stopHookRes.composed.reason ??
+                    stopHookRes.composed.additionalContext ??
+                    "Stop hook requested continuation before finishing."
+                  const followUpMsg: ChatMessage = { role: "user", content: continuationPrompt }
+                  turnMessages.push(followUpMsg)
+                  newHistoryEntries.push(followUpMsg)
+                  return Stream.suspend(() => runRound(round + 1, "normal"))
+                }
+                return finalizeTurnAndEmitDone()
+              })
+            )
+          }
+
+          return finalizeTurnAndEmitDone()
+        }
+
+        retryEffortOverride = undefined
+        if (limitNoticeSent || round >= effectiveMaxRounds) {
+          const fallbackReminder =
+            "Tool calls are disabled for this final response. Write your concise final answer now using only the evidence gathered above."
+          const lastMsg = turnMessages[turnMessages.length - 1]
+          if (lastMsg && lastMsg.role === "user") {
+            turnMessages[turnMessages.length - 1] = {
+              role: "user",
+              content: `${lastMsg.content}\n${fallbackReminder}`
+            }
+          } else {
+            turnMessages.push({ role: "user", content: fallbackReminder })
+          }
+          return Stream.suspend(() => runRound(round + 1, "hard-none"))
+        }
+
+        const assistantWithCalls: ChatMessage = {
+          role: "assistant",
+          content: done.text,
+          toolCalls: done.toolCalls,
+          ...(done.reasoning.length > 0 ? { reasoningContent: done.reasoning } : {}),
+          ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+          ...(done.thoughtSignatureModelId
+            ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+            : {})
+        }
+        turnMessages.push(assistantWithCalls)
+        newHistoryEntries.push(assistantWithCalls)
+        inFlightPartialText = ""
+        inFlightPartialReasoning = ""
+        inFlightPartialToolCalls = []
+
+        let nextSynthesisMode: "normal" | "notice" =
+          round + 1 >= effectiveMaxRounds ? "notice" : "normal"
+        const activeTranscript = host.getTranscript()
+        const spillSessionId = activeTranscript?.sessionId ?? host.spillSessionId
+        const activeEndpoint = host.getEndpoint()
+        const cloudApiKey = host.getCloudAuth()?.accessToken
+        const currentEffortForGate = host.getReasoningEffort()
+
+        const toolExecutionStream: Stream.Stream<ChatTurnEvent, ChatProviderError> =
+          Stream.callback<ChatTurnEvent, ChatProviderError>((queue) =>
+            Effect.forkScoped(
+              Effect.gen(function* () {
+                roundForkSnapshot = {
+                  provider: activeTurnEndpoint.provider,
+                  model: activeTurnEndpoint.model,
+                  baseUrl: activeTurnEndpoint.baseUrl,
+                  systemPrompt: turnMessages[0]?.content ?? host.getSystemPrompt(),
+                  messages: turnMessages.slice(1).map((m) => ({
+                    ...m,
+                    ...(m.toolCalls ? { toolCalls: m.toolCalls.map((tc) => ({ ...tc })) } : {})
+                  }))
+                }
+
+                const hasMutatingCall = done.toolCalls.some((call) => {
+                  const t = toolMap.get(call.name)
+                  if (!t) return false
+                  const permTarget = resolvePermissionTarget(
+                    call,
+                    t,
+                    deferredCandidatePool,
+                    toolMap
+                  )
+                  const parsed = parseJsonArgsStrict(permTarget.effectiveRawArgs)
+                  const inputReadOnly = permTarget.effectiveTool.isReadOnly(
+                    parsed.ok ? parsed.value : undefined
+                  )
+                  return isMutatingToolName(permTarget.effectiveName, inputReadOnly)
+                })
+                const activeDecisionEndpoint =
+                  decisionSettings.enabled && (hasMutatingCall || consecutiveToolErrors >= 1)
+                    ? yield* resolveActiveDecisionEndpoint(decisionSettings, { cloudApiKey })
+                    : undefined
+                if (activeDecisionEndpoint) {
+                  roundDecisionEndpoint = activeDecisionEndpoint
+                  host.setLastDecisionEndpoint(activeDecisionEndpoint)
+                }
+
+                roundExecutor.reconcile(done.toolCalls, classifyForRound)
+                roundExecutor.markStreamComplete()
+
+                const remainingRecords: Array<ExecutedToolCallRecord> = []
+                yield* Effect.promise(async () => {
+                  for await (const finished of roundExecutor.getRemainingResults()) {
+                    for (const ev of finished.events) {
+                      Queue.offerUnsafe(queue, ev)
+                    }
+                    remainingRecords.push(finished.result)
+                  }
+                })
+
+                const results: Array<ExecutedToolCallRecord> = [
+                  ...earlyFinishedRecords,
+                  ...remainingRecords
+                ]
+                for (const k of roundExecutedCalls) executedCalls.add(k)
+                for (const [q, prev] of roundExhaustiveUnfilteredGreps) {
+                  exhaustiveUnfilteredGreps.set(q, prev)
+                }
+                roundCommitted = true
+
+                const allDeduped = results.length > 0 && results.every((r) => r.deduped)
+                if (allDeduped) {
+                  nextSynthesisMode = "notice"
+                  if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+                    loopBreakEffortOverride = "medium"
+                  }
+                }
+                const currentContainerBinding = host.getContainerBinding()
+                const batchOut = yield* processToolBatchResults(host, {
+                  results,
+                  turnNumber,
+                  turnId,
+                  round,
+                  toolCwd: toolContext.cwd,
+                  spillSessionId,
+                  activeEndpoint,
+                  activeTurnEndpoint,
+                  activeDecisionEndpoint,
+                  currentEffortForGate,
+                  userPrompt,
+                  doneText: done.text,
+                  doneReasoning: done.reasoning,
+                  doneThoughtSignature: done.thoughtSignature,
+                  doneThoughtSignatureModelId: done.thoughtSignatureModelId,
+                  zeroMatchQueries,
+                  repeatedToolCalls,
+                  transcriptRecordedToolCallIds,
+                  turnMessages,
+                  newHistoryEntries,
+                  consecutiveToolErrors,
+                  hadMutationThisTurn,
+                  hadToolErrorThisTurn,
+                  lastToolErrorSummary
+                })
+                const workspaceDirty = batchOut.workspaceDirty
+                const roundHadReadOrSearch = batchOut.roundHadReadOrSearch
+                const roundMutated = batchOut.roundMutated
+                const roundBashFailed = batchOut.roundBashFailed
+                consecutiveToolErrors = batchOut.consecutiveToolErrors
+                hadMutationThisTurn = batchOut.hadMutationThisTurn
+                hadToolErrorThisTurn = batchOut.hadToolErrorThisTurn
+                lastToolErrorSummary = batchOut.lastToolErrorSummary
+                if (batchOut.loopBreakEffortOverride !== undefined) {
+                  loopBreakEffortOverride = batchOut.loopBreakEffortOverride
+                }
+
+                const appendToLastToolMsg = (note: string): void => {
+                  const lastIdx = turnMessages.length - 1
+                  const prevMsg = turnMessages[lastIdx]
+                  if (prevMsg && prevMsg.role === "tool") {
+                    turnMessages[lastIdx] = {
+                      ...prevMsg,
+                      content: `${prevMsg.content}\n\n${note}`
+                    }
+                  }
+                }
+
+                if (results.length > 0 && host.hooks.hasHooksForEvent("PostToolBatch")) {
+                  const postBatchRes = yield* host.hooks.emitPostToolBatch(
+                    {
+                      turnId,
+                      round: round + 1,
+                      results: results.map((r) => ({
+                        toolName: r.call.name,
+                        toolCallId: r.call.id,
+                        ok: r.ok,
+                        preview: r.preview,
+                        mutated: r.mutated,
+                        durationMs: r.durationMs
+                      })),
+                      totalCount: results.length,
+                      failureCount: results.filter((r) => !r.ok).length
+                    },
+                    {
+                      endpoint: activeTurnEndpoint,
+                      fetchImpl: options.fetchImpl,
+                      signal: options.signal
+                    }
+                  )
+                  if (postBatchRes.composed.additionalContext) {
+                    appendToLastToolMsg(postBatchRes.composed.additionalContext)
+                  }
+                }
+
+                lastRoundHadReadOrSearch = roundHadReadOrSearch
+                lastRoundMutated = roundMutated
+                lastRoundBashFailed = roundBashFailed
+                for (const r of results) {
+                  totalToolsExecuted += 1
+                  recentToolLabels.push(`${r.call.name}(${r.summary.slice(0, 48)})${r.ok ? "" : ":ERR"}`)
+                  if (recentToolLabels.length > 16) recentToolLabels.shift()
+                }
+                const roundTelemetry = selftestTelemetry.recordRound(
+                  results.map((r) => ({
+                    toolName: r.call.name,
+                    rawArgs: r.call.arguments,
+                    summary: r.summary,
+                    ok: r.ok,
+                    mutated: r.mutated,
+                    content: r.content
+                  }))
+                )
+                const telemetrySnap = selftestTelemetry.snapshot()
+                if (roundMutated) {
+                  containerFileWrites += 1
+                  consecutiveReadOnlyRounds = 0
+                } else {
+                  consecutiveReadOnlyRounds += 1
+                }
+
+                const tacticsRes = yield* runContainerInLoopTacticsAndAudit(host, {
+                  emitEvent: (ev) => {
+                    Queue.offerUnsafe(queue, ev)
+                  },
+                  currentContainerBinding,
+                  activeTurnEndpoint,
+                  activeDecisionEndpointForTurn,
+                  userPrompt,
+                  taskSummaryForTactics,
+                  stepZeroInlined,
+                  lastNonEmptyText,
+                  round,
+                  effectiveMaxRounds,
+                  results,
+                  recentToolLabels,
+                  containerFileWrites,
+                  consecutiveReadOnlyRounds,
+                  consecutiveToolErrors,
+                  roundBashFailed,
+                  totalToolsExecuted,
+                  lastPhaseTacticRound,
+                  midTurnAuditDone,
+                  containerVerifyRepairPasses,
+                  hybridEscalated,
+                  verifyJudgeDedupState,
+                  effectiveTurnBudgetMs,
+                  turnStartedAtMs,
+                  signal: options.signal,
+                  telemetrySnap,
+                  roundTelemetry,
+                  turnMessagesLength: turnMessages.length,
+                  appendToLastToolMsg
+                })
+                lastPhaseTacticRound = tacticsRes.lastPhaseTacticRound
+                if (tacticsRes.nemotronEffortOverride !== undefined) {
+                  nemotronEffortOverride = tacticsRes.nemotronEffortOverride
+                }
+                midTurnAuditDone = tacticsRes.midTurnAuditDone
+                containerVerifyRepairPasses = tacticsRes.containerVerifyRepairPasses
+                hybridEscalated = tacticsRes.hybridEscalated
+                if (tacticsRes.markSuppressTmpSelftest) {
+                  selftestTelemetry.markSuppressTmpSelftestUntilAppEdit()
+                }
+
+                if (workspaceDirty) {
+                  const snippets = host.workspaceContext.getSnippets(host.workspaceSessionId)
+                  if (snippets.length > 0) {
+                    yield* Effect.promise(() =>
+                      forwardPsionicQwen4WorkspaceContext(activeEndpoint.baseUrl, snippets, {
+                        fetchImpl: options.fetchImpl,
+                        timeoutMs: 120
+                      }).catch(() => undefined)
+                    )
+                  }
+                }
+                const midTurnNotifications = host.taskRuntime.drainPendingNotifications(host.agentId)
+                const midTurnNotificationBlock = formatTaskNotificationsBlock(midTurnNotifications)
+                const midTurnAsyncHookBlock = host.hooks.drainAsyncHookAttachment() ?? ""
+                if (
+                  nextSynthesisMode === "notice" ||
+                  midTurnNotificationBlock.length > 0 ||
+                  midTurnAsyncHookBlock.length > 0
+                ) {
+                  const userParts: Array<string> = []
+                  if (midTurnNotificationBlock.length > 0) userParts.push(midTurnNotificationBlock)
+                  if (midTurnAsyncHookBlock.length > 0) userParts.push(midTurnAsyncHookBlock)
+                  if (nextSynthesisMode === "notice") {
+                    limitNoticeSent = true
+                    userParts.push(
+                      allDeduped
+                        ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now without calling more tools."
+                        : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
+                    )
+                  }
+                  const injectedMsg: ChatMessage = {
+                    role: "user",
+                    content: userParts.join("\n\n")
+                  }
+                  turnMessages.push(injectedMsg)
+                  if (midTurnNotificationBlock.length > 0 || midTurnAsyncHookBlock.length > 0) {
+                    newHistoryEntries.push(injectedMsg)
+                  }
+                }
+                Queue.endUnsafe(queue)
+              })
+            )
+          )
+
+        return Stream.concat(
+          toolExecutionStream,
+          Stream.suspend(() => runRound(round + 1, nextSynthesisMode))
+        )
+      })
+
+      return Stream.concat(modelStream, afterModel).pipe(
+        Stream.catch((err) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              yield* Effect.promise(() => roundExecutor.discard("stream_error"))
+              if (
+                isContextOverflowError(err) &&
+                !options.signal?.aborted &&
+                consecutiveRoundOverflowAttempts < 4 &&
+                totalReactiveCompactionsThisTurn < 24 &&
+                host.compactionHost.getConsecutiveCompactionFailures() <
+                  AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
+                turnMessages.length >= 2
+              ) {
+                consecutiveRoundOverflowAttempts += 1
+                totalReactiveCompactionsThisTurn += 1
+                const explicitLimit = parseExplicitContextLimitFromError(err.message)
+                const observedCeiling =
+                  explicitLimit ??
+                  Math.max(
+                    2_048,
+                    Math.floor(
+                      Math.min(
+                        compactionPlan.estimatedTurnTokens,
+                        compactionPlan.activeMidTurnPromptTokens
+                      ) * 0.78
+                    )
+                  )
+                const prevLearned = host.compactionHost.getLearnedContextWindowTokens()
+                host.compactionHost.setLearnedContextWindowTokens(
+                  prevLearned !== undefined ? Math.min(prevLearned, observedCeiling) : observedCeiling
+                )
+                const attemptNum = consecutiveRoundOverflowAttempts
+                const res = yield* runTurnCompaction(
+                  host.compactionHost,
+                  getCompactionMutableState(),
+                  "reactive_compact",
+                  true,
+                  attemptNum
+                )
+                const canRetryWithLeanTools = attemptNum === 3 && wireTools.length > 6
+                if (!res.compacted && !canRetryWithLeanTools) {
+                  return Stream.fail(err)
+                }
+                const retryStream = Stream.suspend(() => runRound(round, synthesisMode))
+                return res.notice
+                  ? Stream.concat(Stream.make(res.notice), retryStream)
+                  : retryStream
+              }
+              if (
+                roundExecutor.size() > 0 &&
+                !roundCommitted &&
+                !options.signal?.aborted &&
+                err.status === undefined &&
+                midStreamToolRetries < 1
+              ) {
+                midStreamToolRetries += 1
+                const retryNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                  component: "provider_retry",
+                  summary:
+                    "Mid-stream SSE failed after speculative tool start; discarded in-flight tools and retrying round.",
+                  latencyMs: 0,
+                  fallback: false
+                })
+                return Stream.concat(
+                  Stream.make(retryNotice),
+                  Stream.suspend(() => runRound(round, synthesisMode))
+                )
+              }
+              return Stream.fail(err)
+            })
+          )
+        ),
+        Stream.ensuring(
+          Effect.promise(() =>
+            roundCommitted ? Promise.resolve() : roundExecutor.discard("stream_ended")
+          )
+        )
+      )
+    }
+
+    if (compactionPlan.shouldAttemptMidTurnCompact) {
+      return Stream.unwrap(
+        Effect.gen(function* () {
+          const midRes = yield* runMidTurnCompaction(
+            host.compactionHost,
+            getCompactionMutableState(),
+            {
+              reportedBeforeTokens: compactionPlan.activeMidTurnPromptTokens,
+              keepRecentRounds: compactionPlan.midTurnKeepRecentRounds,
+              editCountsByFile: selftestTelemetry.snapshot().editCountsByFile
+            }
+          )
+          if (midRes.compacted) {
+            lastMidTurnCompactRound = round
+            midTurnCompactsThisTurn += 1
+            const body = executeRoundBody()
+            return midRes.notice ? Stream.concat(Stream.make(midRes.notice), body) : body
+          }
+          if (
+            compactionPlan.shouldProactivelyCompact &&
+            midTurnCompactsThisTurn === 0 &&
+            round > compactionPlan.midTurnKeepRecentRounds
+          ) {
+            host.compactionHost.speculativeCompaction.clearSession(host.workspaceSessionId)
+            autoCompactsThisTurn += 1
+            const fallbackRes = yield* runTurnCompaction(
+              host.compactionHost,
+              getCompactionMutableState(),
+              "auto_compact",
+              false
+            )
+            const body = executeRoundBody()
+            return fallbackRes.notice
+              ? Stream.concat(Stream.make(fallbackRes.notice), body)
+              : body
+          }
+          return executeRoundBody()
+        })
+      )
+    }
+    if (compactionPlan.pendingSpeculativeCutover && turnMessages[0]) {
+      const specOutcome = compactionPlan.pendingSpeculativeCutover
+      return Stream.unwrap(
+        Effect.gen(function* () {
+          const cutoverRes = yield* runSpeculativeCutover(
+            host.compactionHost,
+            getCompactionMutableState(),
+            specOutcome
+          )
+          if (!cutoverRes.compacted) {
+            return executeRoundBody()
+          }
+          autoCompactsThisTurn += 1
+          const body = executeRoundBody()
+          return cutoverRes.notice ? Stream.concat(Stream.make(cutoverRes.notice), body) : body
+        })
+      )
+    }
+    if (compactionPlan.shouldProactivelyCompact) {
+      host.compactionHost.speculativeCompaction.clearSession(host.workspaceSessionId)
+      autoCompactsThisTurn += 1
+      return Stream.unwrap(
+        Effect.map(
+          runTurnCompaction(
+            host.compactionHost,
+            getCompactionMutableState(),
+            "auto_compact",
+            false
+          ),
+          (res) => {
+            const body = executeRoundBody()
+            return res.notice ? Stream.concat(Stream.make(res.notice), body) : body
+          }
+        )
+      )
+    }
+    return executeRoundBody()
+  }
+
+  const shouldBriefTurn =
+    host.depth === 0 &&
+    host.getContainerBinding() === null &&
+    host.getDecisionSettings().enabled &&
+    (turnNumber === 1 || host.getHistory().length === 0)
+  const shouldPrepareSystemOne = host.depth === 0
+
+  const turnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = shouldPrepareSystemOne
+    ? Stream.unwrap(
+        Effect.gen(function* () {
+          const prep = yield* prepareSystemOnePreTurn(host, {
+            userPrompt,
+            expandedPromptForModel: expanded.promptForModel,
+            attachedPaths: expanded.attachedPaths,
+            shouldBriefTurn,
+            dynamicToolCandidates,
+            wireTools,
+            turnMessages,
+            injectBriefingIntoTurn
+          })
+          if (prep.activeDecisionEndpoint) {
+            activeDecisionEndpointForTurn = prep.activeDecisionEndpoint
+          }
+          if (prep.blockedError) {
+            return Stream.fail(prep.blockedError)
+          }
+          activeTurnEndpoint = prep.activeTurnEndpoint
+          if (prep.routedEffortOverride !== undefined) {
+            routedEffortOverride = prep.routedEffortOverride
+          }
+          if (prep.preEvents.length > 0) {
+            return Stream.concat(Stream.fromIterable(prep.preEvents), runRound(0, "normal"))
+          }
+          return runRound(0, "normal")
+        })
+      )
+    : runRound(0, "normal")
+
+  const hookWrappedTurnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.unwrap(
+    Effect.gen(function* () {
+      const hookOverrides = {
+        endpoint: activeTurnEndpoint,
+        fetchImpl: options.fetchImpl,
+        signal: options.signal
+      }
+      const sessionStartRes = yield* host.hooks.emitSessionStartIfNeeded(
+        {
+          turnId,
+          mode: host.getMode(),
+          model: host.getEndpoint().model,
+          permissionMode: host.getPermissionMode()
+        },
+        hookOverrides
+      )
+      if (sessionStartRes?.composed.additionalContext && turnMessages[0]) {
+        const currentSystem = turnMessages[0].content
+        const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+          ? "\n\n"
+          : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
+        turnMessages[0] = {
+          role: "system",
+          content: `${currentSystem}${separator}<session_start_hook_context>\n${sessionStartRes.composed.additionalContext}\n</session_start_hook_context>`
+        }
+      }
+
+      const promptHookRes = yield* host.hooks.emitUserPromptSubmit(
+        {
+          turnId,
+          prompt: userPrompt,
+          turn: turnNumber
+        },
+        hookOverrides
+      )
+      if (promptHookRes.composed.decision === "deny" || !promptHookRes.composed.continue) {
+        return Stream.fail(
+          new ChatProviderError({
+            message: promptHookRes.composed.reason ?? "Prompt blocked by UserPromptSubmit hook.",
+            provider: "hook"
+          })
+        )
+      }
+      if (promptHookRes.composed.additionalContext) {
+        const hookSuffix = `\n\n<hook_context>\n${promptHookRes.composed.additionalContext}\n</hook_context>`
+        const userMsgIdx = turnMessages.length - 1
+        if (userMsgIdx >= 0 && turnMessages[userMsgIdx]?.role === "user") {
+          turnMessages[userMsgIdx] = {
+            ...turnMessages[userMsgIdx]!,
+            content: `${turnMessages[userMsgIdx]!.content}${hookSuffix}`
+          }
+        }
+        if (newHistoryEntries[0]?.role === "user") {
+          newHistoryEntries[0] = {
+            ...newHistoryEntries[0],
+            content: `${newHistoryEntries[0].content}${hookSuffix}`
+          }
+        }
+      }
+
+      return turnStream
+    })
+  )
+
+  const monitoredStream =
+    host.depth === 0
+      ? attachConcurrentTurnMonitor(hookWrappedTurnStream, {
+          userPrompt,
+          decisionEndpoint: host.getLastDecisionEndpoint(),
+          settings: host.getDecisionSettings(),
+          store: host.decisionStore
+        })
+      : hookWrappedTurnStream
+
+  return monitoredStream.pipe(
+    Stream.tapError((error) =>
+      Effect.sync(() => {
+        const isAbortErr =
+          Boolean(options.signal?.aborted) || /abort|interrupt|cancel/i.test(error.message)
+        if (!isAbortErr) turnFailedNonAbort = true
+        if (host.depth === 0) {
+          host.turnSnapshots.discardIfEmptyAndUncommitted(turnNumber)
+        }
+        const hadAnyAssistantProgress =
+          inFlightPartialText.length > 0 ||
+          inFlightPartialReasoning.length > 0 ||
+          inFlightPartialToolCalls.length > 0 ||
+          newHistoryEntries.some((m) => m.role === "assistant")
+        if (!isAbortErr || hadAnyAssistantProgress) {
+          host.getTranscript()?.recordError(turnNumber, error.message, turnId)
+        }
+      })
+    ),
+    Stream.ensuring(
+      Effect.sync(() => {
+        host.setActiveTurnFetchImpl(undefined)
+        if (host.getActiveTurnMessages() === turnMessages) {
+          finalizeAbortedTurnCleanup(host, {
+            turnNumber,
+            turnId,
+            turnMessages,
+            newHistoryEntries,
+            inFlightPartialText,
+            inFlightPartialReasoning,
+            inFlightPartialToolCalls,
+            turnFailedNonAbort,
+            signalAborted: Boolean(options.signal?.aborted),
+            commitPartialOnAbort: options.commitPartialOnAbort,
+            totalInput,
+            totalOutput,
+            transcriptRecordedToolCallIds
+          })
+        }
+        memoryPrefetch?.dispose()
+      })
+    )
+  )
+}

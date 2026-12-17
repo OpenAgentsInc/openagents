@@ -23,8 +23,6 @@ import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { AvailableModelOption, ChatMessage, ExecutionMode } from "../chat/provider.ts"
 import type { AgentPermissionMode } from "../chat/permissions.ts"
 import type {
-  DecoderHarnessProfile,
-  EditorMode,
   ReasoningEffortProfile,
   ScreenModePreference
 } from "../chat/preferences.ts"
@@ -658,23 +656,19 @@ export function createThemePickerState(options: {
 }
 
 export type ConfigSettingKey =
-  | "editorMode"
   | "theme"
   | "screenMode"
   | "executionMode"
   | "permissionMode"
   | "reasoningEffort"
-  | "decoderHarness"
   | "showThinking"
 
 export interface ConfigSnapshot {
-  readonly editorMode: EditorMode
   readonly theme: ThemePreferenceName
   readonly screenMode: ScreenModePreference
   readonly executionMode: ExecutionMode
   readonly permissionMode: AgentPermissionMode
   readonly reasoningEffort: ReasoningEffortProfile
-  readonly decoderHarness: DecoderHarnessProfile
   readonly showThinking: boolean
 }
 
@@ -701,13 +695,6 @@ const EFFORT_CYCLE: ReadonlyArray<ReasoningEffortProfile> = [
   "high",
   "xhigh"
 ]
-const HARNESS_CYCLE: ReadonlyArray<DecoderHarnessProfile> = [
-  "auto",
-  "off",
-  "fast",
-  "balanced",
-  "peak"
-]
 
 function cycleNext<T extends string>(list: ReadonlyArray<T>, current: T): T {
   const idx = list.indexOf(current)
@@ -718,14 +705,12 @@ export function createConfigPickerState(
   snapshot: ConfigSnapshot,
   selectedKey?: ConfigSettingKey
 ): InteractivePickerState<ConfigItemPayload> {
-  const nextEditorMode: EditorMode = snapshot.editorMode === "vim" ? "normal" : "vim"
   const nextTheme = cycleNext(THEME_CYCLE, snapshot.theme)
   const nextScreenMode: ScreenModePreference =
     snapshot.screenMode === "alternate-screen" ? "inline" : "alternate-screen"
   const nextExecMode = cycleNext(MODE_CYCLE, snapshot.executionMode)
   const nextPerm = cycleNext(PERM_CYCLE, snapshot.permissionMode)
   const nextEffort = cycleNext(EFFORT_CYCLE, snapshot.reasoningEffort)
-  const nextHarness = cycleNext(HARNESS_CYCLE, snapshot.decoderHarness)
   const nextThinking = snapshot.showThinking ? "off" : "on"
 
   const rows: ReadonlyArray<{
@@ -735,13 +720,6 @@ export function createConfigPickerState(
     readonly nextValue: string
     readonly desc: string
   }> = [
-    {
-      key: "editorMode",
-      title: "Editor Mode",
-      currentValue: snapshot.editorMode,
-      nextValue: nextEditorMode,
-      desc: "Toggle modal Vim editing (normal/insert/visual) in the composer. Also via /vim."
-    },
     {
       key: "theme",
       title: "Theme",
@@ -782,13 +760,6 @@ export function createConfigPickerState(
       desc: cloudCapabilities.cloudEnabled
         ? "Thinking token budget for cloud and local reasoning models."
         : "Thinking token budget for local Psionic reasoning models."
-    },
-    {
-      key: "decoderHarness",
-      title: "Decoder Harness",
-      currentValue: snapshot.decoderHarness,
-      nextValue: nextHarness,
-      desc: "In-decoder loop/structure intervention profile for local Psionic endpoints."
     },
     {
       key: "showThinking",
@@ -1573,11 +1544,9 @@ export const CONFIG_MODAL_SCOPES: ReadonlyArray<ConfigModalScope> = [
 
 export type ConfigModalSettingId =
   | "theme"
-  | "editorMode"
   | "tuiScreenMode"
   | "permissionMode"
   | "reasoningEffort"
-  | "decoderHarness"
   | "verboseTranscript"
   | "showThinking"
   | "autoCompact"
@@ -1601,11 +1570,9 @@ export type ConfigModalSettingValue = string | number | boolean
 
 export interface ConfigModalValues {
   readonly theme: ThemePreferenceName
-  readonly editorMode: EditorMode
   readonly tuiScreenMode: "fullscreen" | "classic"
   readonly permissionMode: AgentPermissionMode
   readonly reasoningEffort: ReasoningEffortProfile
-  readonly decoderHarness: DecoderHarnessProfile
   readonly verboseTranscript: boolean
   readonly showThinking: boolean
   readonly autoCompact: boolean
@@ -1634,11 +1601,9 @@ export interface ConfigModalValues {
 
 export const DEFAULT_CONFIG_MODAL_VALUES: ConfigModalValues = {
   theme: "dark",
-  editorMode: "normal",
   tuiScreenMode: "fullscreen",
   permissionMode: "auto",
   reasoningEffort: "auto",
-  decoderHarness: "auto",
   verboseTranscript: false,
   showThinking: true,
   autoCompact: true,
@@ -1747,14 +1712,6 @@ export const CONFIG_MODAL_SETTINGS: ReadonlyArray<ConfigSettingDescriptor> = [
     description: "Thinking budget for local Psionic reasoning models."
   },
   {
-    id: "decoderHarness",
-    label: "Decoder Harness",
-    category: "Model & Reasoning",
-    kind: "enum",
-    enumValues: ["auto", "off", "fast", "balanced", "peak"],
-    description: "In-decoder structure and loop guard profile for local Psionic servers."
-  },
-  {
     id: "defaultSubagentModel",
     label: "Subagent Model",
     category: "Model & Reasoning",
@@ -1778,14 +1735,6 @@ export const CONFIG_MODAL_SETTINGS: ReadonlyArray<ConfigSettingDescriptor> = [
     max: 95,
     step: 5,
     description: "Context window percentage that triggers automatic compaction."
-  },
-  {
-    id: "editorMode",
-    label: "Editor Mode",
-    category: "Editing & Safety",
-    kind: "enum",
-    enumValues: ["normal", "vim"],
-    description: "Toggle modal Vim editing in the prompt composer."
   },
   {
     id: "permissionMode",
@@ -1891,7 +1840,6 @@ export interface ConfigModalStatusInfo {
   readonly mcpConnectedCount?: number | undefined
   readonly mcpTotalCount?: number | undefined
   readonly activeSkillsCount?: number | undefined
-  readonly activePluginsCount?: number | undefined
   readonly workspaceTrusted?: boolean | undefined
 }
 
@@ -2588,7 +2536,7 @@ export function renderConfigModal(
           ? `${info.mcpConnectedCount ?? 0}/${info.mcpTotalCount} connected`
           : "0 configured"
       ],
-      ["Skills / Plugins", `${info.activeSkillsCount ?? 0} skills · ${info.activePluginsCount ?? 0} plugins`]
+      ["Skills", `${info.activeSkillsCount ?? 0} skills`]
     ]
     for (const [label, val] of rows) {
       bodyBox.add(

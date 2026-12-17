@@ -34,7 +34,7 @@ export const WORKFLOW_TOOL_NAME = "workflow" as const
 const WORKFLOW_TOOL_BRAND = Symbol.for("@openagentsinc/psionic-code/WorkflowWorkspaceTool")
 
 export const WORKFLOW_TOOL_DESCRIPTION =
-  "Run a deterministic, replayable multi-agent JS/TS workflow in a confined VM with append-only journal.jsonl checkpointing. Primitives: `await agent(spec)`, `await parallel(steps, { concurrency?, staggerMs? })`, `await pipeline(steps, initialInput?)`, `await phase(name, fn)`, `log(...)`, and `input`. Pass `resumeRunId` to replay completed steps with 0 duplicate model calls (fails closed if script changed unless `forceNewRun: true`), `maxTokens`/`maxBudgetUsd`/`maxWallClockMs` for hard budget caps, or `run_in_background: true` for a background `local_workflow` task. Load skill `workflow-authoring` for full examples and API docs."
+  "Run a deterministic, replayable multi-agent JS/TS workflow in a confined VM with append-only journal.jsonl checkpointing. Primitives: `await agent(spec)`, `await parallel(steps, { concurrency?, staggerMs? })`, `await pipeline(steps, initialInput?)`, `await phase(name, fn)`, `log(...)`, and `input`. Pass `resumeRunId` to replay completed steps with 0 duplicate model calls (fails closed if script changed unless `forceNewRun: true`), `maxTokens`/`maxBudgetUsd`/`maxWallClockMs` for hard budget caps, or `run_in_background: true` for a background `local_workflow` task."
 
 const WorkflowToolArgsSchema = Schema.Struct({
   script: Schema.NonEmptyString,

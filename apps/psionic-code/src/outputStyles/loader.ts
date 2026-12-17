@@ -2,7 +2,7 @@
  * Layer 3 — Cache-safe Markdown Output Styles (`*.md`).
  *
  * Discovers output styles across precedence tiers:
- *   `built-in < plugin < user < project`
+ *   `built-in < user < project`
  *
  * PROMPT-CACHE INVARIANT:
  * Active `<output_style>` blocks are injected STRICTLY below
@@ -19,13 +19,12 @@ import {
   safeRealpathSync
 } from "../skills/discovery.ts"
 
-export type OutputStyleSource = "built-in" | "plugin" | "user" | "project"
+export type OutputStyleSource = "built-in" | "user" | "project"
 
 const OUTPUT_STYLE_SOURCE_RANK: Readonly<Record<OutputStyleSource, number>> = {
   "built-in": 0,
-  plugin: 1,
-  user: 2,
-  project: 3
+  user: 1,
+  project: 2
 }
 
 export interface OutputStyleDefinition {
@@ -35,7 +34,6 @@ export interface OutputStyleDefinition {
   readonly keepCodingInstructions: boolean
   readonly source: OutputStyleSource
   readonly filePath?: string | undefined
-  readonly pluginName?: string | undefined
 }
 
 export const BUILTIN_OUTPUT_STYLES: ReadonlyArray<OutputStyleDefinition> = [
@@ -78,7 +76,6 @@ export function parseOutputStyleFile(
   filePath: string,
   meta: {
     readonly source: OutputStyleSource
-    readonly pluginName?: string | undefined
   }
 ): OutputStyleDefinition | undefined {
   try {
@@ -113,8 +110,7 @@ export function parseOutputStyleFile(
       instructions,
       keepCodingInstructions,
       source: meta.source,
-      filePath,
-      ...(meta.pluginName !== undefined ? { pluginName: meta.pluginName } : {})
+      filePath
     }
   } catch {
     return undefined
@@ -123,8 +119,7 @@ export function parseOutputStyleFile(
 
 function scanOutputStyleDir(
   dirPath: string,
-  source: OutputStyleSource,
-  pluginName?: string
+  source: OutputStyleSource
 ): ReadonlyArray<OutputStyleDefinition> {
   let entries: Array<fs.Dirent>
   try {
@@ -141,7 +136,7 @@ function scanOutputStyleDir(
     const real = safeRealpathSync(fullPath)
     if (seenRealPaths.has(real)) continue
     seenRealPaths.add(real)
-    const parsed = parseOutputStyleFile(fullPath, { source, pluginName })
+    const parsed = parseOutputStyleFile(fullPath, { source })
     if (parsed) found.push(parsed)
   }
   return found
@@ -150,7 +145,6 @@ function scanOutputStyleDir(
 export interface DiscoverOutputStylesOptions {
   readonly homeDir?: string | undefined
   readonly trustedWorkspace?: boolean | undefined
-  readonly pluginStyles?: ReadonlyArray<OutputStyleDefinition> | undefined
 }
 
 export function discoverOutputStyles(
@@ -170,10 +164,6 @@ export function discoverOutputStyles(
 
   for (const builtin of BUILTIN_OUTPUT_STYLES) {
     upsert(builtin)
-  }
-
-  for (const pluginStyle of options.pluginStyles ?? []) {
-    upsert({ ...pluginStyle, source: "plugin" })
   }
 
   const home = options.homeDir ?? os.homedir()
@@ -229,7 +219,7 @@ export function formatOutputStylesList(
   const lines: Array<string> = [`Output styles (${styles.length} available, active: ${activeStyleName}):`]
   for (const style of styles) {
     const marker = style.name.toLowerCase() === activeKey ? "*" : " "
-    const sourceTag = style.pluginName ? `plugin:${style.pluginName}` : style.source
+    const sourceTag = style.source
     const keepTag = style.keepCodingInstructions ? "" : " · custom-format"
     lines.push(` ${marker} ${style.name.padEnd(14)} [${sourceTag}${keepTag}] — ${style.description}`)
   }

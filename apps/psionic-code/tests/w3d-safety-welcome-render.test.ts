@@ -161,16 +161,14 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
       totalInstructionChars: LARGE_INSTRUCTION_ADVISORY_CHARS + 4000,
       invalidSettingsCount: 1,
       untrustedWorkspaceWarning: "Workspace not yet trusted.",
-      failedMcpServers: 2,
-      hostShellSandboxEnabled: true
+      failedMcpServers: 2
     })
     expect(notices.map((n) => n.code)).toEqual([
       "home_dir_workspace",
       "large_instructions",
       "invalid_settings",
       "untrusted_workspace",
-      "mcp_failures",
-      "sandbox_active"
+      "mcp_failures"
     ])
 
     const input = {
@@ -213,14 +211,12 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
     }
   })
 
-  it("all 10 Wave 3D source files contain zero forbidden cloud/BYOK/non-Psionic/tbench strings", () => {
+  it("all 8 Wave 3D source files contain zero forbidden cloud/BYOK/non-Psionic/tbench strings", () => {
     const ownedFiles = [
-      "src/tui/modals/pluginsModal.ts",
       "src/tui/modals/hooksModal.ts",
       "src/tui/modals/agentsModal.ts",
       "src/tui/modals/skillsModal.ts",
       "src/tui/modals/memoryModal.ts",
-      "src/tui/modals/sandboxModal.ts",
       "src/tui/modals/teamModal.ts",
       "src/tui/modals/exportModal.ts",
       "src/tui/modals/safetyGuards.ts",
@@ -239,17 +235,15 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
     }
   })
 
-  it("renders all 8 management modals, 4 safety guards & wide/narrow WelcomeCard in real OpenTUI", () => {
+  it("renders all 6 management modals, 4 safety guards & wide/narrow WelcomeCard in real OpenTUI", () => {
     const smokeScript = `
       import { createTestRenderer } from "@opentui/core/testing"
       import { BoxRenderable } from "@opentui/core"
       import { PSIONIC_DARK_THEME } from "./src/tui/theme.ts"
-      import { createPluginsModalDescriptor, renderPluginsModal } from "./src/tui/modals/pluginsModal.ts"
       import { createHooksModalDescriptor, renderHooksModal } from "./src/tui/modals/hooksModal.ts"
       import { createAgentsModalDescriptor, renderAgentsModal } from "./src/tui/modals/agentsModal.ts"
       import { createSkillsModalDescriptor, renderSkillsModal } from "./src/tui/modals/skillsModal.ts"
       import { createMemoryModalDescriptor, renderMemoryModal } from "./src/tui/modals/memoryModal.ts"
-      import { createSandboxModalDescriptor, renderSandboxModal } from "./src/tui/modals/sandboxModal.ts"
       import { createTeamModalDescriptor, renderTeamModal } from "./src/tui/modals/teamModal.ts"
       import { createExportModalDescriptor, renderExportModal } from "./src/tui/modals/exportModal.ts"
       import {
@@ -280,18 +274,7 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
           }
         }
 
-        // 1. PluginsModal
-        const plugins = createPluginsModalDescriptor({
-          installed: [{
-            name: "fmt-kit", version: "1.0.0", description: "Formatter", layer: "project",
-            enabled: true, rootDir: "/repo/p", manifestPath: "/repo/p/plugin.json",
-            commandCount: 1, skillCount: 0, agentCount: 0, hookCount: 0, mcpServerCount: 0, lspServerCount: 0
-          }]
-        })
-        renderPluginsModal(renderer, container, PSIONIC_DARK_THEME, plugins.controller.getState())
-        await assertFrame("PluginsModal", ["Plugins", "fmt-kit", "Discover", "Marketplaces"])
-
-        // 2. HooksModal
+        // 1. HooksModal
         const hooks = createHooksModalDescriptor({
           hooks: [{ name: "pre-check", event: "PreToolUse", type: "command", command: "echo hi" }]
         })
@@ -320,12 +303,7 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
         renderMemoryModal(renderer, container, PSIONIC_DARK_THEME, memory.controller.getState())
         await assertFrame("MemoryModal", ["Memory & Instructions", "AGENTS.md", "300 tok"])
 
-        // 6. SandboxModal
-        const sandbox = createSandboxModalDescriptor({ cwd: "/repo" })
-        renderSandboxModal(renderer, container, PSIONIC_DARK_THEME, sandbox.controller.getState())
-        await assertFrame("SandboxModal", ["Unsandboxed full-access bash by default", "Opt-in Host Shell Sandbox"])
-
-        // 7. TeamModal
+        // 6. TeamModal
         const team = createTeamModalDescriptor({
           teamName: "Alpha",
           members: [{
@@ -390,7 +368,7 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
         if (narrow.mode !== "narrow") throw new Error("Expected narrow mode")
         await assertFrame("WelcomeCard narrow", ["Psionic Code v0.2.0", "PQ4A", "Recent sessions"])
 
-        process.stdout.write("W3D_ALL_13_OPENTUI_COMPONENTS_VERIFIED")
+        process.stdout.write("W3D_ALL_11_OPENTUI_COMPONENTS_VERIFIED")
       } finally {
         await setup.dispose()
       }
@@ -400,6 +378,6 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
       encoding: "utf8",
       timeout: 20_000
     })
-    expect(out).toContain("W3D_ALL_13_OPENTUI_COMPONENTS_VERIFIED")
+    expect(out).toContain("W3D_ALL_11_OPENTUI_COMPONENTS_VERIFIED")
   })
 })

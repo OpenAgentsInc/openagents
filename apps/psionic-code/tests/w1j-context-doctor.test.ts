@@ -153,7 +153,7 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     fs.mkdirSync(qwenModelDir, { recursive: true })
     fs.writeFileSync(path.join(qwenModelDir, "Qwen3.5-35B-A3B-Q4_K_M.gguf"), "stub", "utf8")
 
-    // Valid settings, keybindings, MCP config, plugin, and AGENTS.md
+    // Valid settings, keybindings, MCP config, and AGENTS.md
     const userConfigDir = path.join(homeDir, ".openagents", "psionic-code")
     fs.mkdirSync(userConfigDir, { recursive: true })
     fs.writeFileSync(path.join(userConfigDir, "settings.json"), JSON.stringify({ theme: "dark" }), "utf8")
@@ -205,7 +205,7 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
 
     expect(report.ok).toBe(true)
     expect(report.counts.fail).toBe(0)
-    expect(report.counts.total).toBe(9)
+    expect(report.counts.total).toBe(8)
 
     const byId = new Map(report.checks.map((c) => [c.id, c]))
     expect(byId.get("psionic-ports")?.status).toBe("pass")
@@ -215,7 +215,7 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     expect(byId.get("settings-policy")?.status).toBe("pass")
     expect(byId.get("keybindings")?.status).toBe("pass")
     expect(byId.get("mcp")?.status).toBe("pass")
-    expect(byId.get("plugins")?.status).toBe("pass")
+    expect(byId.get("plugins")).toBeUndefined()
     expect(byId.get("instructions")?.status).toBe("pass")
 
     // Verify CLI runner & strict v0.2 zero-cloud / zero-Ollama purity
@@ -251,10 +251,10 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     })
     const parsedJson = JSON.parse(jsonStdout) as { readonly ok: boolean; readonly checks: ReadonlyArray<unknown> }
     expect(parsedJson.ok).toBe(true)
-    expect(parsedJson.checks).toHaveLength(9)
+    expect(parsedJson.checks).toHaveLength(8)
   })
 
-  it("flags invalid JSON configs, non-loopback Decision URL, missing ripgrep, invalid plugins, and oversized instructions", async () => {
+  it("flags invalid JSON configs, non-loopback Decision URL, missing ripgrep, and oversized instructions", async () => {
     const homeDir = makeTempDir("psionic-w1j-bad-home-")
     const cwd = makeTempDir("psionic-w1j-bad-cwd-")
     const managedDir = makeTempDir("psionic-w1j-bad-managed-")
@@ -264,11 +264,6 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     fs.writeFileSync(path.join(userConfigDir, "settings.json"), "{ invalid json", "utf8")
     fs.writeFileSync(path.join(userConfigDir, "keybindings.json"), "{ invalid json", "utf8")
     fs.writeFileSync(path.join(cwd, ".mcp.json"), "{ invalid mcp", "utf8")
-
-    // Invalid plugin manifest
-    const badPluginDir = path.join(userConfigDir, "plugins", "broken-plugin")
-    fs.mkdirSync(badPluginDir, { recursive: true })
-    fs.writeFileSync(path.join(badPluginDir, "plugin.json"), "{ not json", "utf8")
 
     // Oversized AGENTS.md
     fs.writeFileSync(path.join(cwd, "AGENTS.md"), "x".repeat(45_000), "utf8")
@@ -296,7 +291,7 @@ describe("Wave 1J — `/doctor` Local-Psionic Health-Check Engine (`doctorCli.ts
     expect(byId.get("settings-policy")?.status).toBe("fail")
     expect(byId.get("keybindings")?.status).toBe("fail")
     expect(byId.get("mcp")?.status).toBe("fail")
-    expect(byId.get("plugins")?.status).toBe("fail")
+    expect(byId.get("plugins")).toBeUndefined()
     expect(byId.get("instructions")?.status).toBe("warn")
 
     const formatted = formatDoctorReport(report)

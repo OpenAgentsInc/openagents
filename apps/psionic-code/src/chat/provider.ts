@@ -58,9 +58,7 @@ import {
   type Qwen4XmlToolCallStreamNormalizer
 } from "@openagentsinc/agent/providers/qwen4XmlToolCalls.ts"
 import {
-  DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
-  DecoderHarnessProfile,
   ReasoningEffortProfile,
   readStoredPreferences
 } from "./preferences.ts"
@@ -70,9 +68,7 @@ import { ToolCallId, TurnId } from "../contracts/ids.ts"
 export {
   coerceQwen4XmlParameterValue,
   createQwen4XmlToolCallStreamNormalizer,
-  DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
-  DecoderHarnessProfile,
   extractQwen4ToolParamTypes,
   normalizePsionicQwen4ChatCompletionPayload,
   parsePsionicQwen4SseStatusLine,
@@ -146,12 +142,10 @@ export interface RuntimeIdentityContext {
   readonly label?: string | undefined
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
-  readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentModel?: string | undefined
   readonly subagentEffort?: ReasoningEffortProfile | undefined
   readonly availableCloudSubagentModels?: ReadonlyArray<string> | undefined
-  readonly hostShellSandbox?: string | undefined
 }
 
 export function buildDefaultSystemPrompt(
@@ -173,17 +167,11 @@ export function buildDefaultSystemPrompt(
     if (identity.reasoningEffort !== undefined) {
       lines.push(`Reasoning effort: ${identity.reasoningEffort}`)
     }
-    if (isLocalPsionicQwen4Endpoint(identity) && identity.decoderHarness !== undefined) {
-      lines.push(`Decoder harness: ${identity.decoderHarness}`)
-    }
     if (identity.subagentModel) {
       lines.push(`Default subagent model: ${identity.subagentModel}`)
     }
     if (identity.subagentEffort) {
       lines.push(`Default subagent reasoning effort: ${identity.subagentEffort}`)
-    }
-    if (identity.hostShellSandbox !== undefined) {
-      lines.push(`Host shell sandbox: ${identity.hostShellSandbox}`)
     }
     if (identity.availableCloudSubagentModels && identity.availableCloudSubagentModels.length > 0) {
       lines.push(
@@ -2102,7 +2090,6 @@ interface OpenAiRequestBody {
   in_place_effort?: boolean
   anchor_effort?: ReasoningEffortProfile
   coax_symbols?: PsionicCoaxSymbolsPayload
-  decoder_harness?: DecoderHarnessProfile
 }
 
 export function serializeAnthropicSystemBlocks(
@@ -2707,7 +2694,6 @@ export function requestNonStreamingChatTurn(
   options: {
     readonly tools?: ReadonlyArray<ToolWireDefinition> | undefined
     readonly toolChoice?: "auto" | "none" | undefined
-    readonly decoderHarness?: DecoderHarnessProfile | undefined
     readonly reasoningEffort?: ReasoningEffortProfile | undefined
     readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
     readonly sessionId?: string | undefined
@@ -2724,7 +2710,6 @@ export function requestNonStreamingChatTurn(
         messages,
         options.tools ?? [],
         options.toolChoice,
-        options.decoderHarness,
         options.reasoningEffort,
         options.workspaceSnippets,
         false,
@@ -3026,7 +3011,6 @@ function buildProviderRequestSpec(
   messages: ReadonlyArray<ChatMessage>,
   tools: ReadonlyArray<ToolWireDefinition>,
   toolChoice: "auto" | "none" | undefined,
-  decoderHarness: DecoderHarnessProfile | undefined,
   reasoningEffort: ReasoningEffortProfile | undefined,
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
   stream: boolean = true,
@@ -3154,9 +3138,6 @@ function buildProviderRequestSpec(
       openAiPayload.reasoning_effort = wireEffort === "auto" ? "low" : wireEffort
       openAiPayload.in_place_effort = true
       openAiPayload.anchor_effort = "medium"
-      if (decoderHarness !== undefined) {
-        openAiPayload.decoder_harness = decoderHarness
-      }
       if (workspaceSnippets && workspaceSnippets.length > 0) {
         const coaxSymbols = buildPsionicCoaxSymbols(workspaceSnippets)
         if (coaxSymbols !== undefined) {
@@ -3251,7 +3232,6 @@ async function* iterateSseEvents(
   messages: ReadonlyArray<ChatMessage>,
   tools: ReadonlyArray<ToolWireDefinition>,
   toolChoice: "auto" | "none" | undefined,
-  decoderHarness: DecoderHarnessProfile | undefined,
   reasoningEffort: ReasoningEffortProfile | undefined,
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
   signal: AbortSignal,
@@ -3291,7 +3271,6 @@ async function* iterateSseEvents(
     messages,
     tools,
     toolChoice,
-    decoderHarness,
     reasoningEffort,
     workspaceSnippets,
     true,
@@ -3337,7 +3316,6 @@ async function* iterateSseEvents(
       messages,
       tools,
       toolChoice,
-      decoderHarness,
       reasoningEffort,
       workspaceSnippets,
       true,
@@ -3366,7 +3344,6 @@ async function* iterateSseEvents(
           requestNonStreamingChatTurn(candidate, messages, {
             tools,
             toolChoice,
-            decoderHarness,
             reasoningEffort,
             workspaceSnippets,
             sessionId,
@@ -3478,7 +3455,6 @@ async function* iterateSseEvents(
           messages,
           tools,
           toolChoice,
-          decoderHarness,
           reasoningEffort,
           workspaceSnippets,
           true,
@@ -4073,7 +4049,6 @@ export function streamChatTurn(
   options: {
     readonly tools?: ReadonlyArray<ToolWireDefinition> | undefined
     readonly toolChoice?: "auto" | "none" | undefined
-    readonly decoderHarness?: DecoderHarnessProfile | undefined
     readonly reasoningEffort?: ReasoningEffortProfile | undefined
     readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
     readonly sessionId?: string | undefined
@@ -4100,7 +4075,6 @@ export function streamChatTurn(
       messages,
       tools,
       options.toolChoice,
-      options.decoderHarness,
       options.reasoningEffort,
       options.workspaceSnippets,
       controller.signal,

@@ -4,44 +4,49 @@ import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  ComposerKillRing,
-  ComposerUndoStack,
-  FIXED_AUTOCOMPLETE_LABEL_WIDTH,
-  ImageAttachmentRegistry,
-  MAX_INDEXED_FILES,
-  MAX_KILL_RING_SLOTS,
-  PasteRegistry,
   PromptHistoryController,
-  PromptQueue,
-  PromptStash,
-  WorkspaceFileIndex,
   appendPromptHistoryRecord,
+  loadPromptHistoryRecords,
+  resolvePromptHistoryJsonlPath,
+  resolvePromptHistoryPath
+} from "../src/chat/history.ts"
+import {
+  FIXED_AUTOCOMPLETE_LABEL_WIDTH,
+  MAX_INDEXED_FILES,
+  WorkspaceFileIndex,
   applyAutocompleteItem,
   applyAutocompleteTabLcp,
   computeAutocompleteItems,
   computeLongestCommonPrefix,
   computeProgressiveArgHint,
+  extractAtMentionAtCursor,
+  preserveAutocompleteSelection
+} from "../src/tui/autocomplete.ts"
+import {
+  ComposerKillRing,
+  ComposerUndoStack,
+  ImageAttachmentRegistry,
+  MAX_KILL_RING_SLOTS,
+  PasteRegistry,
+  PromptStash,
   deletePillBackward,
   deletePillForward,
   detectImageMediaType,
   downsampleImageIfNeeded,
-  extractAtMentionAtCursor,
   extractDraggedFilePaths,
   findComposerPillSpans,
   getImageDimensions,
   handleComposerPaste,
-  loadPromptHistoryRecords,
   normalizeExternalEditorCommand,
   normalizePastedText,
   openInExternalEditor,
-  preserveAutocompleteSelection,
   readPasteCache,
-  resolvePromptHistoryJsonlPath,
-  resolvePromptHistoryPath,
+  snapCursorOutOfPills,
   snapCursorOutsidePill,
   unescapeDraggedPath,
   writePasteCache
-} from "../src/index.ts"
+} from "../src/tui/composerHelpers.ts"
+import { PromptQueue } from "../src/tui/promptQueue.ts"
 
 function makeMinimalPng(width: number, height: number): Uint8Array {
   const buf = new Uint8Array(24)
@@ -241,6 +246,9 @@ describe("Wave 1E — Kill-Ring, Debounced Pill Undo, $EDITOR, Atomic Pills, Pas
       const midPaste = spans[0]!.start + 5
       expect(snapCursorOutsidePill(text, midPaste, "left")).toBe(spans[0]!.start)
       expect(snapCursorOutsidePill(text, midPaste, "right")).toBe(spans[0]!.end)
+      expect(snapCursorOutOfPills(text, midPaste, "left")).toBe(spans[0]!.start)
+      expect(snapCursorOutOfPills(text, midPaste, "right")).toBe(spans[0]!.end)
+      expect(snapCursorOutOfPills("😀 [Image #1]", 1, "left")).toBe(0)
 
       const bs = deletePillBackward(text, spans[1]!.end)
       expect(bs.deletedPill?.token).toBe("[Image #1]")
@@ -346,8 +354,8 @@ describe("Wave 1E — Cursor-Relative Autocomplete, .ignore/.rgignore, .git/inde
   it("extracts cursor-relative @mentions mid-prompt with quoted spaces and Unicode, while rejecting emails", () => {
     expect(extractAtMentionAtCursor("email me@example.com please", 16)).toBeUndefined()
 
-    const mid = extractAtMentionAtCursor("check @src/vi and fix", 13)
-    expect(mid).toEqual({ query: "src/vi", quoted: false, replaceStart: 6, replaceEnd: 13 })
+    const mid = extractAtMentionAtCursor("check @src/la and fix", 13)
+    expect(mid).toEqual({ query: "src/la", quoted: false, replaceStart: 6, replaceEnd: 13 })
 
     const quoted = extractAtMentionAtCursor('open @"docs/my guide', 20)
     expect(quoted).toEqual({ query: "docs/my guide", quoted: true, replaceStart: 5, replaceEnd: 20 })
@@ -355,14 +363,14 @@ describe("Wave 1E — Cursor-Relative Autocomplete, .ignore/.rgignore, .git/inde
     const unicode = extractAtMentionAtCursor("read @docs/日本語_café", 19)
     expect(unicode?.query).toBe("docs/日本語_café")
 
-    const files = ["src/tui/vim.ts", "docs/my guide.md", "docs/日本語_café.md"]
-    const midItems = computeAutocompleteItems("check @src/vi and fix", {
+    const files = ["src/tui/layout.ts", "docs/my guide.md", "docs/日本語_café.md"]
+    const midItems = computeAutocompleteItems("check @src/la and fix", {
       cursorOffset: 13,
       workspaceFiles: files
     })
-    expect(midItems[0]?.label).toBe("@src/tui/vim.ts")
-    expect(applyAutocompleteItem("check @src/vi and fix", midItems[0]!)).toBe(
-      "check @src/tui/vim.ts  and fix"
+    expect(midItems[0]?.label).toBe("@src/tui/layout.ts")
+    expect(applyAutocompleteItem("check @src/la and fix", midItems[0]!)).toBe(
+      "check @src/tui/layout.ts  and fix"
     )
 
     // Quoted spaces auto-quote replacement
@@ -373,14 +381,14 @@ describe("Wave 1E — Cursor-Relative Autocomplete, .ignore/.rgignore, .git/inde
 
     // Directory entries (`@dir/`) + @agent + @mcp-resource
     const unified = computeAutocompleteItems("use @", {
-      workspaceFiles: ["src/tui/vim.ts"],
+      workspaceFiles: ["src/tui/layout.ts"],
       agents: [{ name: "explore", description: "Fast repo explorer", source: "builtin" }],
       mcpResources: [
         { server: "docs", uri: "file://guide.md", name: "Guide", mimeType: "text/markdown" }
       ],
       limit: 10
     })
-    expect(unified.some((i) => i.kind === "file" && i.label === "@src/tui/vim.ts")).toBe(true)
+    expect(unified.some((i) => i.kind === "file" && i.label === "@src/tui/layout.ts")).toBe(true)
     expect(unified.some((i) => i.kind === "directory" && i.label === "@src/tui/")).toBe(true)
     expect(unified.some((i) => i.kind === "agent" && i.label === "@explore (agent)")).toBe(true)
     expect(unified.some((i) => i.kind === "mcp-resource" && i.label === "@docs:file://guide.md")).toBe(
@@ -398,19 +406,19 @@ describe("Wave 1E — Cursor-Relative Autocomplete, .ignore/.rgignore, .git/inde
       fs.mkdirSync(path.join(tmpDir, "generated"), { recursive: true })
       fs.writeFileSync(path.join(tmpDir, ".ignore"), "*.secret\n")
       fs.writeFileSync(path.join(tmpDir, ".rgignore"), "generated/\n")
-      fs.writeFileSync(path.join(tmpDir, "src/tui/vim.ts"), "export {}\n")
+      fs.writeFileSync(path.join(tmpDir, "src/tui/layout.ts"), "export {}\n")
       fs.writeFileSync(path.join(tmpDir, "src/tui/keymap.ts"), "export {}\n")
       fs.writeFileSync(path.join(tmpDir, "tokens.secret"), "nope\n")
       fs.writeFileSync(path.join(tmpDir, "generated/out.ts"), "nope\n")
 
       execFileSync("git", ["init", "-q"], { cwd: tmpDir })
-      execFileSync("git", ["add", "src/tui/vim.ts", "tokens.secret", "generated/out.ts"], {
+      execFileSync("git", ["add", "src/tui/layout.ts", "tokens.secret", "generated/out.ts"], {
         cwd: tmpDir
       })
 
       const idx = new WorkspaceFileIndex(tmpDir, { useGit: true })
       const files = await idx.warmAsync()
-      expect(files).toContain("src/tui/vim.ts")
+      expect(files).toContain("src/tui/layout.ts")
       expect(files).toContain("src/tui/keymap.ts")
       expect(files).not.toContain("tokens.secret")
       expect(files).not.toContain("generated/out.ts")
@@ -427,9 +435,9 @@ describe("Wave 1E — Cursor-Relative Autocomplete, .ignore/.rgignore, .git/inde
     }
 
     // LCP Tab completion
-    expect(computeLongestCommonPrefix(["@src/tui/vim.ts", "@src/tui/keymap.ts"])).toBe("@src/tui/")
+    expect(computeLongestCommonPrefix(["@src/tui/layout.ts", "@src/tui/keymap.ts"])).toBe("@src/tui/")
     const lcpItems = computeAutocompleteItems("read @src/", {
-      workspaceFiles: ["src/tui/vim.ts", "src/tui/keymap.ts"],
+      workspaceFiles: ["src/tui/layout.ts", "src/tui/keymap.ts"],
       includeDirectories: false
     })
     const lcpRes = applyAutocompleteTabLcp("read @src/", lcpItems)
@@ -453,7 +461,7 @@ describe("Wave 1E — Cursor-Relative Autocomplete, .ignore/.rgignore, .git/inde
     expect(hint1?.activeArgIndex).toBe(0)
     expect(hint1?.formattedHint).toBe("/config ▶ <key> <value>")
 
-    const hint2 = computeProgressiveArgHint("/config editorMode ", [
+    const hint2 = computeProgressiveArgHint("/config theme ", [
       { name: "config", argsHint: "<key> <value>", description: "Update setting" }
     ])
     expect(hint2?.activeArgIndex).toBe(1)

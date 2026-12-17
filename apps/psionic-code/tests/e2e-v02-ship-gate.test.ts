@@ -17,7 +17,7 @@
  *  7. Plan Mode `ExitPlanMode` modal (`enter_plan_mode` -> `exit_plan_mode` -> `PlanApprovalModal`)
  *  8. `AskUserQuestion` modal (`ask_user_question` -> tabbed `QuestionModal` -> structured answer)
  *  9. `webfetch` & `websearch` enabled (with domain filters & 15-min URL cache)
- * 10. Unsandboxed full-access `bash` by default (`hostShellSandboxEnabled === false`)
+ * 10. Full-access `bash` enabled by default
  * 11. HF, PirateFace, NostrFace, Swarm, and GitHub Releases local model pack resolution enabled
  * 12. Locked v0.2 exclusions & 4-layer purity contract (`0.2.0`, 0 cloud/BYOK/OTLP/updater/Ollama/LM Studio,
  *     dev-only `tbench`, `purity-receipt.json` verification)
@@ -427,7 +427,7 @@ print(json.dumps({
   )
 
   it.skipIf(!LIVE_SERVER.available)(
-    "1b. Live headless `-p` turn against :8093 executes real unsandboxed `bash` tool and returns model JSON envelope",
+    "1b. Live headless `-p` turn against :8093 executes real `bash` tool and returns model JSON envelope",
     () => {
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-v02-headless-"))
       const tmpWs = path.join(tmpRoot, "ws")
@@ -1044,7 +1044,7 @@ print(json.dumps({
     expect(searchRes.content).not.toContain("blocked.test")
   })
 
-  it("10. Unsandboxed full-access `bash` is enabled by default (`hostShellSandboxEnabled === false`)", async () => {
+  it("10. Full-access `bash` is enabled by default", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-v02-bash-"))
     const tmpHome = path.join(tmpRoot, "home")
     fs.mkdirSync(tmpHome, { recursive: true })
@@ -1064,7 +1064,7 @@ print(json.dumps({
           loadSettingsPermissions: false
         }
       )
-      expect(session.isHostShellSandboxEnabled()).toBe(false)
+      expect(session.getPermissionMode()).toBe("bypassPermissions")
 
       const bashTool = createDefaultWorkspaceTools().find((t) => t.name === "bash")!
       expect(bashTool).toBeDefined()

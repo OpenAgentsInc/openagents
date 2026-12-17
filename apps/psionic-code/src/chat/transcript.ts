@@ -33,8 +33,7 @@ import {
   ChatUsage,
   type ChatEndpoint,
   type ChatHarnessMetrics,
-  type ChatMessage,
-  type DecoderHarnessProfile
+  type ChatMessage
 } from "./provider.ts"
 
 const ASYNC_FLUSH_DELAY_MS = 50
@@ -552,7 +551,6 @@ type TranscriptRecord =
       readonly provider: string
       readonly model: string
       readonly baseUrl: string
-      readonly decoderHarness?: DecoderHarnessProfile | undefined
     })
   | (DagFields & {
       readonly type: "user_prompt"
@@ -877,7 +875,6 @@ function makeTranscriptWriter(
 export function createSessionTranscript(options: {
   readonly cwd: string
   readonly endpoint: ChatEndpoint
-  readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly homeDir?: string | undefined
   readonly sessionId?: string | undefined
   readonly enabled?: boolean | undefined
@@ -899,31 +896,17 @@ export function createSessionTranscript(options: {
   const filePath = path.join(dir, `${sessionId}.jsonl`)
 
   const startUuid = randomUUID()
-  const startRecord: TranscriptRecord =
-    options.decoderHarness !== undefined
-      ? {
-          type: "session_start",
-          uuid: startUuid,
-          parentUuid: null,
-          ts: now.toISOString(),
-          sessionId,
-          cwd: options.cwd,
-          provider: options.endpoint.provider,
-          model: options.endpoint.model,
-          baseUrl: options.endpoint.baseUrl,
-          decoderHarness: options.decoderHarness
-        }
-      : {
-          type: "session_start",
-          uuid: startUuid,
-          parentUuid: null,
-          ts: now.toISOString(),
-          sessionId,
-          cwd: options.cwd,
-          provider: options.endpoint.provider,
-          model: options.endpoint.model,
-          baseUrl: options.endpoint.baseUrl
-        }
+  const startRecord: TranscriptRecord = {
+    type: "session_start",
+    uuid: startUuid,
+    parentUuid: null,
+    ts: now.toISOString(),
+    sessionId,
+    cwd: options.cwd,
+    provider: options.endpoint.provider,
+    model: options.endpoint.model,
+    baseUrl: options.endpoint.baseUrl
+  }
 
   return makeTranscriptWriter(dir, filePath, sessionId, {
     pendingStartRecord: startRecord,

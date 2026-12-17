@@ -17,7 +17,6 @@ import {
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
-  extractDangerouslyDisableSandbox,
   isFileEditToolName,
   parsePermissionRuleSpec,
   persistPermissionRuleToSettings,
@@ -122,7 +121,6 @@ export interface ApprovalPreview {
   readonly dialogKind: ApprovalToolDialogKind
   readonly queueBadge: string | undefined
   readonly reason: string | undefined
-  readonly sandboxBypassWarning: string | undefined
   readonly suggestedPatternSpec: string | undefined
   readonly supportsAutoAcceptEdits: boolean
   readonly bashAnalysis?: BashApprovalAnalysis | undefined
@@ -259,8 +257,7 @@ const RawToolArgsSchema = Schema.fromJsonString(
     prompt: Schema.optionalKey(Schema.String),
     skill: Schema.optionalKey(Schema.String),
     name: Schema.optionalKey(Schema.String),
-    pattern: Schema.optionalKey(Schema.String),
-    dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean)
+    pattern: Schema.optionalKey(Schema.String)
   })
 )
 
@@ -561,14 +558,8 @@ export function analyzeBashCommandForApproval(rawCommand: string): BashApprovalA
  * - `edit` targeting `src/app.ts` -> `edit:src/*`
  * - `write` targeting `docs/guide.md` -> `write:docs/*`
  * - `webfetch` targeting `https://example.com/a/b` -> `webfetch:https://example.com/*`
- *
- * Returns `undefined` when `dangerouslyDisableSandbox` is requested so sandbox
- * overrides are never suggested as reusable allow rules.
  */
 export function suggestPatternRuleSpec(request: ToolApprovalRequest): string | undefined {
-  if (extractDangerouslyDisableSandbox(request.toolName, request.rawArgs)) {
-    return undefined
-  }
   const args = parseToolArgs(request.rawArgs)
 
   if (request.toolName === "bash") {
@@ -775,8 +766,7 @@ export function buildApprovalDebugLines(
 /**
  * Format a structured preview for a pending `ToolApprovalRequest`:
  * - Tool name, safety classifier verdict / reason, and queue count badge (`1 of N`)
- * - For `bash`: full bounded command preview, AST subcommand breakdown, destructive warnings,
- *   and sandbox override warning
+ * - For `bash`: full bounded command preview, AST subcommand breakdown, and destructive warnings
  * - For `edit` / `write`: Myers syntax-tinted `StructuredInlineDiff` + summary
  * - For `webfetch` / `filesystem` / `skill` / `mcp`: tailored metadata lines
  * - Structured choices (Allow once, Allow for session, Allow pattern rule, Deny)
@@ -801,10 +791,6 @@ export function formatApprovalPreview(
 
   const dialogKind = classifyApprovalToolDialog(request.toolName)
   const args = parseToolArgs(request.rawArgs)
-  const sandboxBypass = extractDangerouslyDisableSandbox(request.toolName, request.rawArgs)
-  const sandboxBypassWarning = sandboxBypass
-    ? "SANDBOX OVERRIDE: dangerouslyDisableSandbox=true — command will run unsandboxed on host"
-    : undefined
   const reason = request.reason?.trim() ? request.reason.trim() : undefined
   const suggestedPatternSpec = suggestPatternRuleSpec(request)
   const supportsAutoAcceptEdits = isFileEditToolName(request.toolName)
@@ -815,9 +801,6 @@ export function formatApprovalPreview(
   }
   if (reason) {
     lines.push({ kind: "meta", text: `Reason: ${reason}` })
-  }
-  if (sandboxBypassWarning) {
-    lines.push({ kind: "warning", text: `! ${sandboxBypassWarning}` })
   }
 
   let bashAnalysis: BashApprovalAnalysis | undefined
@@ -952,8 +935,7 @@ export function formatApprovalPreview(
       index: 2,
       keyHint: "2",
       action: "allow-session",
-      label: `Allow for session (${request.toolName})`,
-      disabled: sandboxBypass
+      label: `Allow for session (${request.toolName})`
     },
     {
       index: 3,
@@ -963,7 +945,7 @@ export function formatApprovalPreview(
         ? `Allow pattern rule (${suggestedPatternSpec}) [e to edit]`
         : "Allow pattern rule (unavailable)",
       patternSpec: suggestedPatternSpec,
-      disabled: sandboxBypass || suggestedPatternSpec === undefined
+      disabled: suggestedPatternSpec === undefined
     },
     {
       index: 4,
@@ -984,7 +966,6 @@ export function formatApprovalPreview(
     dialogKind,
     queueBadge,
     reason,
-    sandboxBypassWarning,
     suggestedPatternSpec,
     supportsAutoAcceptEdits,
     ...(bashAnalysis !== undefined ? { bashAnalysis } : {}),
@@ -1303,11 +1284,6 @@ export class ApprovalQueueController {
   startRuleEditMode(initialScope?: PermissionUpdateScope): boolean {
     const current = this.queue[0]
     if (!current) return false
-    if (extractDangerouslyDisableSandbox(current.request.toolName, current.request.rawArgs)) {
-      this.lastNotice = "Pattern rules are disabled for sandbox override requests."
-      this.onChange?.()
-      return false
-    }
     this.ruleEditMode = true
     this.feedbackMode = false
     this.ruleEditBuffer =
@@ -1334,11 +1310,6 @@ export class ApprovalQueueController {
     const current = this.queue[0]
     if (!current) return undefined
 
-    const sandboxBypass = extractDangerouslyDisableSandbox(
-      current.request.toolName,
-      current.request.rawArgs
-    )
-
     let effectiveAction: ApprovalChoiceAction = action
     let decision: ToolApprovalDecision = "deny"
     let patternSpec: string | undefined
@@ -1349,29 +1320,22 @@ export class ApprovalQueueController {
     if (action === "allow-once") {
       decision = "allow"
     } else if (action === "allow-session") {
-      if (sandboxBypass) {
-        // Never silently grant session-wide approval for sandbox override
-        effectiveAction = "allow-once"
-        decision = "allow"
-      } else {
-        decision = "allow-session"
-        permissionUpdates.push({
-          action: "addRule",
-          scope: "session",
-          rule: {
-            toolName: current.request.toolName,
-            behavior: "allow",
-            source: "session"
-          }
-        })
-      }
+      decision = "allow-session"
+      permissionUpdates.push({
+        action: "addRule",
+        scope: "session",
+        rule: {
+          toolName: current.request.toolName,
+          behavior: "allow",
+          source: "session"
+        }
+      })
     } else if (action === "allow-pattern") {
       const candidateSpec = options?.patternSpec ?? suggestPatternRuleSpec(current.request)
       const targetScope: PermissionUpdateScope = options?.ruleScope ?? "session"
-      const parsed =
-        candidateSpec && !sandboxBypass
-          ? parsePermissionRuleSpec(candidateSpec, "allow", targetScope)
-          : undefined
+      const parsed = candidateSpec
+        ? parsePermissionRuleSpec(candidateSpec, "allow", targetScope)
+        : undefined
       if (parsed && candidateSpec) {
         patternSpec = candidateSpec
         patternRule = parsed
@@ -1689,7 +1653,7 @@ export class ApprovalQueueController {
     if (digit === "2") {
       const opt = choices[1]
       if (opt?.disabled) {
-        this.lastNotice = "Session-wide allow is disabled for sandbox override requests."
+        this.lastNotice = "Session-wide allow is unavailable for this request."
         this.onChange?.()
         return { handled: true, blockedByTypingGuard: false, notice: this.lastNotice }
       }
@@ -1748,7 +1712,7 @@ export class ApprovalQueueController {
       if (lowerChar === "a") {
         const opt = choices[1]
         if (opt?.disabled) {
-          this.lastNotice = "Session-wide allow is disabled for sandbox override requests."
+          this.lastNotice = "Session-wide allow is unavailable for this request."
           this.onChange?.()
           return { handled: true, blockedByTypingGuard: false, notice: this.lastNotice }
         }
@@ -1802,9 +1766,7 @@ export function renderApprovalPanel(
 
   const guardActive = controller.isTypingGuardActive(options?.nowMs, options?.composerText)
   const selectedIdx = controller.getSelectedChoiceIndex()
-  const hasHighSeverityWarning =
-    Boolean(preview.sandboxBypassWarning) ||
-    preview.destructiveWarnings.some((w) => w.severity === "high")
+  const hasHighSeverityWarning = preview.destructiveWarnings.some((w) => w.severity === "high")
 
   container.border = true
   container.borderStyle = "single"

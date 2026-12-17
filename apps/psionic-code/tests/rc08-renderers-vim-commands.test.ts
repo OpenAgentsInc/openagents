@@ -11,13 +11,9 @@ import {
   buildInlineDiffFromPersistedDiff,
   buildStructuredInlineDiffFromToolArgs,
   containsLinkableTarget,
-  createVimState,
   extractPersistedToolDiffMetadata,
   isSafeImmediateSlashCommand,
-  reduceVimKey,
-  type ChatEndpoint,
-  type VimKeyInput,
-  type VimState
+  type ChatEndpoint
 } from "../src/index.ts"
 import {
   createDefaultToolRendererRegistry,
@@ -47,28 +43,7 @@ const baseToolCtx = (overrides: Partial<ToolRenderContext> = {}): ToolRenderCont
   ...overrides
 })
 
-function feedVim(
-  initial: VimState,
-  keys: ReadonlyArray<string | VimKeyInput>
-): VimState {
-  let state = initial
-  for (const k of keys) {
-    const input: VimKeyInput =
-      typeof k === "string"
-        ? k === "<Esc>"
-          ? { name: "escape" }
-          : k === "<BS>"
-            ? { name: "backspace", sequence: "\x7f" }
-            : k === "<Del>"
-              ? { name: "delete" }
-              : { name: k.toLowerCase(), sequence: k, shift: k !== k.toLowerCase() }
-        : k
-    state = reduceVimKey(state, input).state
-  }
-  return state
-}
-
-describe("RC-08 — Diff, ToolRenderers, Markdown Links, PromptQueue, Vim & CommandRegistry", () => {
+describe("RC-08 — Diff, ToolRenderers, Markdown Links, PromptQueue & CommandRegistry", () => {
   it("suppresses duplicate Edit diff truncation line in toolRenderers while preserving standalone diff.ts behavior", () => {
     const oldLines = Array.from({ length: 24 }, (_, i) => `const v${i + 1} = ${i + 1}`)
     const newLines = oldLines.map((line, i) => (i < 20 ? `${line} + 100` : line))
@@ -579,8 +554,6 @@ describe("RC-08 — Diff, ToolRenderers, Markdown Links, PromptQueue, Vim & Comm
       "changelog",
       "stats",
       "keybindings",
-      "ide",
-      "voice",
       "team",
       "terminal-setup",
       "color",
@@ -597,82 +570,11 @@ describe("RC-08 — Diff, ToolRenderers, Markdown Links, PromptQueue, Vim & Comm
     expect(isSafeImmediateSlashCommand("/color status")).toBe(true)
     expect(isSafeImmediateSlashCommand("/color cyan")).toBe(true)
     expect(isSafeImmediateSlashCommand("/keybindings status")).toBe(true)
-    expect(isSafeImmediateSlashCommand("/ide status")).toBe(true)
-    expect(isSafeImmediateSlashCommand("/voice status")).toBe(true)
     expect(isSafeImmediateSlashCommand("/team status")).toBe(true)
 
     // Turn-starting / history-mutating commands remain queued
     expect(isSafeImmediateSlashCommand("/clear")).toBe(false)
     expect(isSafeImmediateSlashCommand("/compact")).toBe(false)
-    expect(isSafeImmediateSlashCommand("/review")).toBe(false)
-  })
-
-  it("cancels pending Vim char-arg operators on Backspace/Escape (r<BS>) and snaps operators around pills", () => {
-    // Bug A: r<BS>, r<Esc>, f<BS>, t<BS> must cancel cleanly instead of inserting 'h' or moving left
-    let rBs = createVimState({ text: "abcdef", cursor: 2, mode: "normal" })
-    rBs = feedVim(rBs, ["r", "<BS>"])
-    expect(rBs.text).toBe("abcdef")
-    expect(rBs.cursor).toBe(2)
-    expect(rBs.pendingPrefix).toBeUndefined()
-
-    let rEsc = createVimState({ text: "abcdef", cursor: 2, mode: "normal" })
-    rEsc = feedVim(rEsc, ["r", "<Esc>"])
-    expect(rEsc.text).toBe("abcdef")
-    expect(rEsc.cursor).toBe(2)
-    expect(rEsc.pendingPrefix).toBeUndefined()
-
-    for (const prefix of ["f", "F", "t", "T"] as const) {
-      let s = createVimState({ text: "ahbchd", cursor: 3, mode: "normal" })
-      s = feedVim(s, [prefix, "<BS>"])
-      expect(s.text).toBe("ahbchd")
-      expect(s.cursor).toBe(3)
-      expect(s.pendingPrefix).toBeUndefined()
-      expect(s.lastFind).toBeUndefined()
-    }
-
-    // Normal Backspace with no pending operator still moves cursor left
-    const moved = feedVim(createVimState({ text: "abcdef", cursor: 2, mode: "normal" }), ["<BS>"])
-    expect(moved.cursor).toBe(1)
-
-    // Bug B: d, c, x, y expand partial overlaps across [Image #N] and [Pasted text #N ...] pills
-    const sample = "See [Image #1] and [Pasted text #2 (14 lines)] end"
-    const imgStart = sample.indexOf("[Image #1]")
-    const pasteStart = sample.indexOf("[Pasted text #2 (14 lines)]")
-
-    // `x` on `[` or inside `[Image #1]` deletes the entire pill token
-    const xOnBracket = feedVim(createVimState({ text: sample, cursor: imgStart, mode: "normal" }), ["x"])
-    expect(xOnBracket.text).toBe("See  and [Pasted text #2 (14 lines)] end")
-    expect(xOnBracket.register.text).toBe("[Image #1]")
-
-    const xInside = feedVim(createVimState({ text: sample, cursor: imgStart + 3, mode: "normal" }), ["x"])
-    expect(xInside.text).toBe("See  and [Pasted text #2 (14 lines)] end")
-
-    // `dw` inside `[Image #1]` never leaves `[Im`
-    const dwInside = feedVim(createVimState({ text: sample, cursor: imgStart + 1, mode: "normal" }), [
-      "d",
-      "w"
-    ])
-    expect(dwInside.text).toBe("See  and [Pasted text #2 (14 lines)] end")
-    expect(dwInside.text).not.toContain("[Im")
-
-    // `cw` inside `[Pasted text #2 (14 lines)]` replaces the whole pill cleanly
-    const cwPaste = feedVim(
-      createVimState({ text: sample, cursor: pasteStart + 8, mode: "normal" }),
-      ["c", "w", "O", "K", "<Esc>"]
-    )
-    expect(cwPaste.text).toBe("See [Image #1] and OK end")
-
-    // `yw` inside `[Image #1]` yanks the entire `[Image #1]` token
-    const ywImg = feedVim(createVimState({ text: sample, cursor: imgStart + 2, mode: "normal" }), [
-      "y",
-      "w"
-    ])
-    expect(ywImg.register.text).toBe("[Image #1]")
-    expect(ywImg.text).toBe(sample)
-
-    // `dw` on `"See "` right before `[Image #1]` does NOT swallow the adjacent pill
-    const dwBefore = feedVim(createVimState({ text: sample, cursor: 0, mode: "normal" }), ["d", "w"])
-    expect(dwBefore.text).toBe("[Image #1] and [Pasted text #2 (14 lines)] end")
   })
 
   it("handles /effort max, bare-only /color modal, bare /export modal, and non-destructive /rename", () => {

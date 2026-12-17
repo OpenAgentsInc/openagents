@@ -49,7 +49,6 @@ const sampleStatusInfo: ConfigModalStatusInfo = {
   mcpConnectedCount: 2,
   mcpTotalCount: 2,
   activeSkillsCount: 4,
-  activePluginsCount: 1,
   workspaceTrusted: true
 }
 

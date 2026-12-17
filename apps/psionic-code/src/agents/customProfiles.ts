@@ -2,7 +2,7 @@
  * Layer 3 — Custom Markdown Agent Profiles (`.agents/agents/*.md` & `.openagents/agents/*.md`).
  *
  * Discovers custom subagent profiles across strict precedence tiers:
- *   `built-in < plugin < user < project < cli < managed`
+ *   `built-in < user < project < cli < managed`
  *
  * Supports YAML frontmatter fields:
  * `name`, `description`, `tools` / `allowed-tools`, `disallowed-tools`,
@@ -28,7 +28,6 @@ import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 
 export const AGENT_PROFILE_TIERS = [
   "built-in",
-  "plugin",
   "user",
   "project",
   "cli",
@@ -38,11 +37,10 @@ export type AgentProfileTier = (typeof AGENT_PROFILE_TIERS)[number]
 
 export const AGENT_PROFILE_TIER_RANK: Readonly<Record<AgentProfileTier, number>> = {
   "built-in": 0,
-  plugin: 1,
-  user: 2,
-  project: 3,
-  cli: 4,
-  managed: 5
+  user: 1,
+  project: 2,
+  cli: 3,
+  managed: 4
 }
 
 export const AgentMemoryScope = Schema.Literals(["user", "project", "session"])
@@ -66,7 +64,6 @@ export interface CustomAgentProfile {
   readonly filePath: string
   readonly realPath: string
   readonly tier: AgentProfileTier
-  readonly pluginName?: string | undefined
   readonly allowedTools?: ReadonlyArray<string> | undefined
   readonly disallowedTools?: ReadonlyArray<string> | undefined
   readonly model?: string | undefined
@@ -112,7 +109,6 @@ export function parseCustomAgentProfileFile(
   filePath: string,
   meta: {
     readonly tier: AgentProfileTier
-    readonly pluginName?: string | undefined
   }
 ): CustomAgentProfile | undefined {
   try {
@@ -171,7 +167,6 @@ export function parseCustomAgentProfileFile(
       filePath,
       realPath: safeRealpathSync(filePath),
       tier: meta.tier,
-      ...(meta.pluginName !== undefined ? { pluginName: meta.pluginName } : {}),
       ...(allowedTools !== undefined ? { allowedTools } : {}),
       ...(disallowedTools !== undefined ? { disallowedTools } : {}),
       ...(model !== undefined ? { model } : {}),
@@ -188,7 +183,6 @@ export function parseCustomAgentProfileFile(
 export interface DiscoverCustomAgentProfilesOptions {
   readonly homeDir?: string | undefined
   readonly trustedWorkspace?: boolean | undefined
-  readonly pluginProfiles?: ReadonlyArray<CustomAgentProfile> | undefined
   readonly cliProfiles?: ReadonlyArray<CustomAgentProfile> | undefined
   readonly cliAgentDirs?: ReadonlyArray<string> | undefined
   readonly managedProfiles?: ReadonlyArray<CustomAgentProfile> | undefined
@@ -198,8 +192,7 @@ export interface DiscoverCustomAgentProfilesOptions {
 
 function scanAgentDir(
   dirPath: string,
-  tier: AgentProfileTier,
-  pluginName?: string
+  tier: AgentProfileTier
 ): ReadonlyArray<CustomAgentProfile> {
   let entries: Array<fs.Dirent>
   try {
@@ -216,7 +209,7 @@ function scanAgentDir(
     const real = safeRealpathSync(fullPath)
     if (seenRealPaths.has(real)) continue
     seenRealPaths.add(real)
-    const parsed = parseCustomAgentProfileFile(fullPath, { tier, pluginName })
+    const parsed = parseCustomAgentProfileFile(fullPath, { tier })
     if (parsed) found.push(parsed)
   }
   return found
@@ -224,7 +217,7 @@ function scanAgentDir(
 
 /**
  * Discover custom Markdown agent profiles across precedence tiers:
- * `built-in < plugin < user < project < cli < managed`.
+ * `built-in < user < project < cli < managed`.
  *
  * Higher-precedence tiers override lower-precedence profiles of the same name
  * (case-insensitive). Within the `project` tier, directories closer to `cwd`
@@ -245,12 +238,7 @@ export function discoverCustomAgentProfiles(
     }
   }
 
-  // 1. Plugin tier
-  for (const p of options.pluginProfiles ?? []) {
-    upsert({ ...p, tier: "plugin" })
-  }
-
-  // 2. User tier
+  // 1. User tier
   const home = options.homeDir ?? os.homedir()
   if (home && home.trim().length > 0) {
     const resolvedHome = path.resolve(home)
@@ -401,7 +389,7 @@ export function formatCustomAgentProfilesSection(
   if (profiles.length === 0) return ""
   const lines: Array<string> = [`Custom agent profiles (${profiles.length}):`]
   for (const p of profiles) {
-    const meta: Array<string> = [p.pluginName ? `plugin:${p.pluginName}` : p.tier]
+    const meta: Array<string> = [p.tier]
     if (p.model) meta.push(`model:${p.model}`)
     if (p.effort) meta.push(`effort:${p.effort}`)
     if (p.permissionMode) meta.push(`perm:${p.permissionMode}`)

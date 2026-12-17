@@ -2,12 +2,12 @@
  * Layer 3 — Built-in `config` tool (`R2-32`).
  *
  * Allows reading and updating an explicit allowlist of non-sensitive local Psionic
- * preferences and session settings (theme, editorMode, tuiScreenMode, reasoningEffort,
- * decoderHarness, outputStyle, color, prefersReducedMotion, verbose, subagentEffort).
+ * preferences and session settings (theme, tuiScreenMode, reasoningEffort,
+ * outputStyle, color, prefersReducedMotion, verbose, subagentEffort, swarmSeeding).
  *
  * Security invariants:
  * - Never exposes or modifies credentials, API keys, tokens, baseUrl, hooks,
- *   managedPolicy, env, sandbox disablement, or permission escalations (e.g.
+ *   managedPolicy, env, or permission escalations (e.g.
  *   `bypassPermissions` / `dangerouslySkipPermissions`).
  * - Persists allowed user-level preferences atomically via `saveStoredPreferences`
  *   when `persist !== false`.
@@ -19,8 +19,6 @@ import * as Schema from "effect/Schema"
 import {
   readStoredPreferences,
   saveStoredPreferences,
-  type DecoderHarnessProfile,
-  type EditorMode,
   type PreferenceThemeName,
   type PreferenceTuiScreenMode,
   type PsionicPreferences,
@@ -32,10 +30,8 @@ export const CONFIG_TOOL_NAME = "config" as const
 
 export const ALLOWED_CONFIG_TOOL_KEYS = [
   "theme",
-  "editorMode",
   "tuiScreenMode",
   "reasoningEffort",
-  "decoderHarness",
   "outputStyle",
   "color",
   "prefersReducedMotion",
@@ -69,7 +65,6 @@ const ALLOWED_THEMES: ReadonlySet<string> = new Set([
   "light-ansi"
 ])
 
-const ALLOWED_EDITOR_MODES: ReadonlySet<string> = new Set(["normal", "vim"])
 const ALLOWED_SCREEN_MODES: ReadonlySet<string> = new Set(["fullscreen", "classic"])
 const ALLOWED_EFFORT_LEVELS: ReadonlySet<string> = new Set([
   "off",
@@ -87,13 +82,6 @@ const ALLOWED_SUBAGENT_EFFORTS: ReadonlySet<string> = new Set([
   "xhigh",
   "auto",
   "inherit"
-])
-const ALLOWED_HARNESSES: ReadonlySet<string> = new Set([
-  "off",
-  "fast",
-  "balanced",
-  "peak",
-  "auto"
 ])
 const ALLOWED_COLORS: ReadonlySet<string> = new Set(ALLOWED_SESSION_COLORS)
 
@@ -179,16 +167,6 @@ export function validateConfigToolValue(
       }
       return { ok: true, value: val }
     }
-    case "editorMode": {
-      const val = String(rawValue).trim().toLowerCase()
-      if (!ALLOWED_EDITOR_MODES.has(val)) {
-        return {
-          ok: false,
-          error: `Invalid editorMode '${val}'. Allowed: normal, vim.`
-        }
-      }
-      return { ok: true, value: val }
-    }
     case "tuiScreenMode": {
       const raw = String(rawValue).trim().toLowerCase()
       const val =
@@ -223,16 +201,6 @@ export function validateConfigToolValue(
         return {
           ok: false,
           error: `Invalid subagentEffort '${raw}'. Allowed: off, low, medium, high, xhigh, auto, inherit.`
-        }
-      }
-      return { ok: true, value: val }
-    }
-    case "decoderHarness": {
-      const val = String(rawValue).trim().toLowerCase()
-      if (!ALLOWED_HARNESSES.has(val)) {
-        return {
-          ok: false,
-          error: `Invalid decoderHarness '${val}'. Allowed: off, fast, balanced, peak, auto.`
         }
       }
       return { ok: true, value: val }
@@ -282,10 +250,8 @@ export function validateConfigToolValue(
 
 const DEFAULT_VALUES: Readonly<Record<AllowedConfigToolKey, string | boolean>> = {
   theme: "auto",
-  editorMode: "normal",
   tuiScreenMode: "fullscreen",
   reasoningEffort: "auto",
-  decoderHarness: "auto",
   outputStyle: "default",
   color: "default",
   prefersReducedMotion: false,
@@ -302,15 +268,11 @@ function readEffectiveConfigSnapshot(
   const live = options.getSnapshot?.() ?? {}
   return {
     theme: String(live.theme ?? stored?.theme ?? DEFAULT_VALUES.theme),
-    editorMode: String(live.editorMode ?? stored?.editorMode ?? DEFAULT_VALUES.editorMode),
     tuiScreenMode: String(
       live.tuiScreenMode ?? stored?.tuiScreenMode ?? DEFAULT_VALUES.tuiScreenMode
     ),
     reasoningEffort: String(
       live.reasoningEffort ?? stored?.reasoningEffort ?? DEFAULT_VALUES.reasoningEffort
-    ),
-    decoderHarness: String(
-      live.decoderHarness ?? stored?.decoderHarness ?? DEFAULT_VALUES.decoderHarness
     ),
     outputStyle: String(live.outputStyle ?? DEFAULT_VALUES.outputStyle),
     color: String(live.color ?? DEFAULT_VALUES.color),
@@ -332,14 +294,10 @@ function buildPreferencesPatch(
   switch (key) {
     case "theme":
       return { theme: value as PreferenceThemeName }
-    case "editorMode":
-      return { editorMode: value as EditorMode }
     case "tuiScreenMode":
       return { tuiScreenMode: value as PreferenceTuiScreenMode }
     case "reasoningEffort":
       return { reasoningEffort: value as ReasoningEffortProfile }
-    case "decoderHarness":
-      return { decoderHarness: value as DecoderHarnessProfile }
     case "subagentEffort":
       return { subagentEffort: String(value) }
     case "swarmSeeding":
@@ -358,7 +316,7 @@ export function createConfigTool(options: ConfigToolSessionHooks = {}): Workspac
     name: CONFIG_TOOL_NAME,
     description:
       "Read or update safe, non-sensitive local Psionic Code preferences and session display settings " +
-      `(${ALLOWED_CONFIG_TOOL_KEYS.join(", ")}). Cannot read or modify credentials, URLs, hooks, sandbox rules, or permission escalations.`,
+      `(${ALLOWED_CONFIG_TOOL_KEYS.join(", ")}). Cannot read or modify credentials, URLs, hooks, or permission escalations.`,
     origin: "builtin",
     parameters: {
       type: "object",

@@ -35,19 +35,11 @@ import { ToastQueueController } from "../src/tui/toastQueue.ts"
 import { renderToolCall } from "../src/tui/toolRenderers.ts"
 import { VirtualizedTranscriptWindow } from "../src/tui/transcriptWindow.ts"
 import { createTrustDialogDescriptor } from "../src/tui/trustDialog.ts"
-import {
-  createVimState,
-  getVimCursorStyle,
-  recordVimInsertKey,
-  reduceVimKey,
-  resetVimForNewTurn,
-  shouldVimInterceptKey
-} from "../src/tui/vim.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const CHAT_APP_SOURCE_PATH = path.resolve(__dirname, "../src/tui/chatApp.ts")
 
-describe("Wave 2C — chatApp.ts Composer, Vim, Kill-Ring & !bash Wiring (1E)", () => {
+describe("Wave 2C — chatApp.ts Composer, Kill-Ring & !bash Wiring (1E)", () => {
   it("supports \\ + Enter continuation newline insertion", () => {
     const applied = applyBackslashEnterContinuation("echo hello\\", 11)
     expect(applied.applied).toBe(true)
@@ -137,35 +129,6 @@ describe("Wave 2C — chatApp.ts Composer, Vim, Kill-Ring & !bash Wiring (1E)", 
     dispatcher.dispatch({ name: "d" })
     expect(slashes).toContain("diff")
     dispatcher.dispose()
-  })
-
-  it("handles Vim Ctrl+[ insert exit, Insert-mode dot-repeat, DECSCUSR cursor style, and resetVimForNewTurn", () => {
-    let state = createVimState({ text: "hello", cursor: 5, mode: "insert" })
-    expect(getVimCursorStyle(state.mode)).toBe("line")
-    expect(shouldVimInterceptKey(state, { name: "[", ctrl: true })).toBe(true)
-
-    // Exit Insert mode with Ctrl+[
-    const exitRes = reduceVimKey(state, { name: "[", ctrl: true })
-    expect(exitRes.consumed).toBe(true)
-    state = exitRes.state
-    expect(state.mode).toBe("normal")
-    expect(getVimCursorStyle(state.mode)).toBe("block")
-
-    // Change word (`cw`) + record Insert keystrokes + Esc
-    let r = reduceVimKey(state, { name: "0", sequence: "0" })
-    r = reduceVimKey(r.state, { name: "c", sequence: "c" })
-    r = reduceVimKey(r.state, { name: "w", sequence: "w" })
-    expect(r.state.mode).toBe("insert")
-    let ins = recordVimInsertKey(r.state, { name: "h", sequence: "h" })
-    ins = recordVimInsertKey(ins, { name: "i", sequence: "i" })
-    const afterInsert = reduceVimKey({ ...ins, text: "hi", cursor: 2 }, { name: "escape" })
-    expect(afterInsert.state.lastEdit).toBeDefined()
-
-    // New turn preserves lastEdit & register
-    const nextTurn = resetVimForNewTurn(afterInsert.state, { mode: "insert" })
-    expect(nextTurn.text).toBe("")
-    expect(nextTurn.lastEdit).toEqual(afterInsert.state.lastEdit)
-    expect(nextTurn.register).toEqual(afterInsert.state.register)
   })
 
   it("detects !bash mode with amber chrome and executes immediate shell escape without LLM turn", async () => {
@@ -664,7 +627,7 @@ describe("Wave 2C — Unified Modal Stack, Esc+Esc Rewind & Structured Approvals
       /(openagentsAuth|customProviders|rsiCloud|telemetry\/otel|remote\/|proxy\/|updateCli|chat\/tbench\.ts|containerTools|containerTactics)/
     )
     // Preserves /export isMidTurn confirmation in activityText
-    expect(src).toContain("const isMidTurn = options.isMidTurn ?? (session?.hasActiveTurn() ?? false)")
+    expect(src).toContain("const isMidTurn = opts.isMidTurn ?? (session?.hasActiveTurn() ?? false)")
     expect(src).toContain("Exported ${path.basename(exported.filePath)}")
     // Preserves backward-compatible launchChatTui export
     expect(src).toContain("export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void>")

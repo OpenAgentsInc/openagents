@@ -297,7 +297,6 @@ export interface EvaluateAgentToolPermissionOptions {
   readonly rules: ReadonlyArray<PermissionRule>
   readonly rawArgs?: string | undefined
   readonly input?: unknown
-  readonly dangerouslyDisableSandbox?: boolean | undefined
   readonly cwd?: string | undefined
   readonly additionalDirs?: ReadonlyArray<string> | undefined
   readonly confineWorkspace?: boolean | undefined
@@ -318,7 +317,6 @@ export function evaluateAgentToolPermission(
     rules: options.rules,
     rawArgs: options.rawArgs,
     input: options.input,
-    dangerouslyDisableSandbox: options.dangerouslyDisableSandbox,
     cwd: options.cwd,
     additionalDirs: options.additionalDirs,
     confineWorkspace: options.confineWorkspace
@@ -605,20 +603,4 @@ export function formatPermissionRulesSummary(rules: ReadonlyArray<PermissionRule
     lines.push(`  … (+${rules.length - 20} more)`)
   }
   return lines.join("\n")
-}
-
-const SandboxBypassArgsSchema = Schema.fromJsonString(
-  Schema.Struct({
-    dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean)
-  })
-)
-
-/**
- * Returns `true` when a `bash` invocation explicitly requests bypassing the host OS shell
- * sandbox (`dangerouslyDisableSandbox: true`). Always requires explicit audited approval.
- */
-export function extractDangerouslyDisableSandbox(toolName: string, rawArgs: string): boolean {
-  if (toolName !== "bash") return false
-  const decoded = Schema.decodeOption(SandboxBypassArgsSchema)(rawArgs.trim() || "{}")
-  return Option.isSome(decoded) && decoded.value.dangerouslyDisableSandbox === true
 }

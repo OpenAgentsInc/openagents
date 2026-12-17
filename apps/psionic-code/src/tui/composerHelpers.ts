@@ -84,20 +84,47 @@ export function findPillAtOffset(
   return undefined
 }
 
+function snapToSurrogateStart(text: string, offset: number): number {
+  if (
+    offset > 0 &&
+    offset < text.length &&
+    text.charCodeAt(offset - 1) >= 0xd800 &&
+    text.charCodeAt(offset - 1) <= 0xdbff &&
+    text.charCodeAt(offset) >= 0xdc00 &&
+    text.charCodeAt(offset) <= 0xdfff
+  ) {
+    return offset - 1
+  }
+  return offset
+}
+
 /**
- * Keeps cursor movement atomic over `[Pasted text #N]` and `[Image #N]` pills:
- * if `offset` lands strictly inside a pill, snaps it to the pill's outer edge
- * in `direction`.
+ * Keeps cursor movement atomic over UTF-16 surrogate pairs and `[Pasted text #N]` /
+ * `[Image #N]` pills: if `offset` lands strictly inside a pill, snaps it to the pill's
+ * outer edge in `direction`.
  */
 export function snapCursorOutsidePill(
   text: string,
   offset: number,
-  direction: "left" | "right"
+  direction: "left" | "right" = "left"
 ): number {
-  const clamped = Math.max(0, Math.min(text.length, offset))
+  if (text.length === 0) return 0
+  const clamped = snapToSurrogateStart(text, Math.max(0, Math.min(text.length, offset)))
   const pill = findPillAtOffset(text, clamped)
   if (!pill) return clamped
   return direction === "left" ? pill.start : pill.end
+}
+
+/**
+ * Alias for `snapCursorOutsidePill` preserving atomic surrogate-pair & pill cursor snapping
+ * for standard composer navigation.
+ */
+export function snapCursorOutOfPills(
+  text: string,
+  cursor: number,
+  direction: "left" | "right" = "left"
+): number {
+  return snapCursorOutsidePill(text, cursor, direction)
 }
 
 /**

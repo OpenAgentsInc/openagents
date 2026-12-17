@@ -358,7 +358,6 @@ const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   ...(cloudCapabilities.cloudEnabled ? ["whoami"] : []),
   "model",
   "models",
-  "harness",
   "effort"
 ])
 
@@ -368,7 +367,6 @@ const ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS = new Set([
   "find",
   "theme",
   "tui",
-  "vim",
   "config",
   "settings",
   "tasks",
@@ -381,8 +379,6 @@ const ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS = new Set([
   "btw",
   "copy",
   "keybindings",
-  "ide",
-  "voice",
   "team",
   "color",
   "exit",
@@ -390,7 +386,7 @@ const ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS = new Set([
   "q"
 ])
 
-const STATUS_OR_LIST_ONLY_COMMANDS = new Set(["hooks", "mcp", "output-style", "plugin", "plugins"])
+const STATUS_OR_LIST_ONLY_COMMANDS = new Set(["hooks", "mcp", "output-style"])
 
 /**
  * Canonical union of slash command names that can execute immediately (either with
@@ -404,7 +400,6 @@ export const SAFE_IMMEDIATE_COMMANDS: ReadonlySet<string> = new Set([
   "agents",
   ...(cloudCapabilities.cloudEnabled ? ["provider", "providers"] : []),
   ...(isWorkspaceTrustFeatureEnabled() ? ["trust"] : []),
-  "sandbox",
   ...(cloudCapabilities.remoteEnabled ? ["remote-control"] : []),
   "codemode",
   "coordinator",
@@ -418,7 +413,6 @@ export const SAFE_IMMEDIATE_COMMANDS: ReadonlySet<string> = new Set([
 ])
 
 const STATUS_SUBCOMMAND_ONLY_COMMANDS = new Set([
-  "sandbox",
   ...(cloudCapabilities.remoteEnabled ? ["remote-control"] : [])
 ])
 

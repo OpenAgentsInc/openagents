@@ -63,8 +63,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
         homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
-        loadSettingsPermissions: false,
-        sandbox: { enabled: false }
+        loadSettingsPermissions: false
       }
     )
 
@@ -202,8 +201,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
         homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
-        loadSettingsPermissions: false,
-        sandbox: { enabled: false }
+        loadSettingsPermissions: false
       }
     )
 
@@ -306,8 +304,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
         homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
-        loadSettingsPermissions: false,
-        sandbox: { enabled: false }
+        loadSettingsPermissions: false
       }
     )
 
@@ -549,8 +546,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
         homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
-        loadSettingsPermissions: false,
-        sandbox: { enabled: false }
+        loadSettingsPermissions: false
       }
     )
 
@@ -664,8 +660,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
         tasksDir,
         decisionSettings: { enabled: false },
         enableBackgroundReviews: true,
-        loadSettingsPermissions: false,
-        sandbox: { enabled: false }
+        loadSettingsPermissions: false
       }
     )
 

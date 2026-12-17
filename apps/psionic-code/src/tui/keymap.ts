@@ -28,7 +28,6 @@ import * as Schema from "effect/Schema"
 export const KeymapContext = Schema.Literals([
   "global",
   "composer",
-  "vim",
   "transcript",
   "autocomplete",
   "historySearch",
@@ -47,7 +46,6 @@ export type KeymapContext = typeof KeymapContext.Type
 export const KEYMAP_CONTEXTS: ReadonlyArray<KeymapContext> = [
   "global",
   "composer",
-  "vim",
   "transcript",
   "autocomplete",
   "historySearch",
@@ -66,7 +64,6 @@ export const CONTEXT_PRIORITIES: Readonly<Record<KeymapContext, number>> = {
   global: 100,
   transcript: 150,
   composer: 200,
-  vim: 220,
   attachments: 240,
   autocomplete: 260,
   historySearch: 280,
@@ -168,7 +165,7 @@ export type PsionicKeyCommand = typeof PsionicKeyCommand.Type
 
 /**
  * Dynamic slash-command keybinding target (e.g. `"command:diff"`, `"command:compact"`,
- * `"command:plugin:lint"`).
+ * `"command:team:lint"`).
  */
 export type SlashKeyCommand = `command:${string}`
 
@@ -962,7 +959,6 @@ const RawKeybindingsDocSchema = Schema.fromJsonString(
     bindings: Schema.optionalKey(Schema.Array(RawOverrideEntrySchema)),
     global: ContextRecordSchema,
     composer: ContextRecordSchema,
-    vim: ContextRecordSchema,
     transcript: ContextRecordSchema,
     autocomplete: ContextRecordSchema,
     historySearch: ContextRecordSchema,

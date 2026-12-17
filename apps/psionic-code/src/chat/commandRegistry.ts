@@ -24,7 +24,6 @@ import {
   formatOutputStylesList,
   type OutputStyleDefinition
 } from "../outputStyles/loader.ts"
-import type { LoadedPluginBundle, PluginLoadResult, RejectedPluginRecord } from "../plugins/loader.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
   BUILTIN_COMMANDS,
@@ -75,9 +74,6 @@ import {
   listLocalTeams
 } from "../tools/teamTools.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
-import { discoverIdeCompanions } from "../ide/lockfileDiscovery.ts"
-import type { IdeContextTracker } from "../ide/ideAttachments.ts"
-import { parseVoiceSlashArgs } from "../voice/pushToTalk.ts"
 import { aggregateLocalStats, buildStatsModalSummaryText } from "../tui/statsModal.ts"
 import { detectTerminalEnvironment } from "../tui/terminalSetupModal.ts"
 import type { LegacyMemoryEntry } from "../memory/extraction.ts"
@@ -90,7 +86,7 @@ import {
   inspectWorkflowRun,
   listWorkflowRuns
 } from "../workflows/journal.ts"
-import type { HostShellSandboxAuditReceipt, WorkspaceTool } from "../tools/workspaceTools.ts"
+import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { TodoStore } from "../tools/extraTools.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
 import { parseExportArgs, type ExportFormat } from "./atif.ts"
@@ -125,7 +121,6 @@ import {
   type PermissionRule
 } from "./permissions.ts"
 import {
-  DecoderHarnessProfile,
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
   isSupportedLocalPq4aModel,
@@ -159,21 +154,6 @@ import {
   type TurnRewindResult,
   type TurnSnapshotStore
 } from "./turnSnapshots.ts"
-
-export interface PluginReloadSummary {
-  readonly version: number
-  readonly plugins: ReadonlyArray<LoadedPluginBundle>
-  readonly rejected: ReadonlyArray<RejectedPluginRecord>
-  readonly counts: {
-    readonly commands: number
-    readonly skills: number
-    readonly agents: number
-    readonly hooks: number
-    readonly mcpServers: number
-    readonly lspServers: number
-    readonly outputStyles: number
-  }
-}
 
 export interface ModalOpenRequest {
   readonly modalId: CommandModalId | string
@@ -284,7 +264,6 @@ export type SlashActionResult =
       readonly switchedEndpoint?: ChatEndpoint | undefined
       readonly switchedSubagentModel?: string | undefined
       readonly switchedSubagentEffort?: string | undefined
-      readonly switchedHarness?: DecoderHarnessProfile | undefined
       readonly switchedEffort?: ReasoningEffortProfile | undefined
       readonly openPicker?: "model" | "theme" | "config" | "mcp" | "find" | undefined
       readonly openModal?: CommandModalId | string | undefined
@@ -327,10 +306,6 @@ export type SlashActionResult =
       readonly action: "open" | "set"
       readonly key?: string | undefined
       readonly value?: string | undefined
-    }
-  | {
-      readonly kind: "vim"
-      readonly action: "toggle" | "on" | "off" | "status"
     }
   | {
       readonly kind: "mcp"
@@ -413,8 +388,6 @@ export interface CommandSessionAdapter {
   readonly getCatalog: () => ReadonlyArray<AvailableModelOption>
   readonly getMode: () => ExecutionMode
   readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
-  readonly getDecoderHarness: () => DecoderHarnessProfile
-  readonly setDecoderHarness: (profile: DecoderHarnessProfile) => void
   readonly getReasoningEffort: () => ReasoningEffortProfile
   readonly setReasoningEffort: (effort: ReasoningEffortProfile) => void
   readonly getSubagentModel: () => string | undefined
@@ -452,9 +425,6 @@ export interface CommandSessionAdapter {
   readonly getPermissionRules: () => ReadonlyArray<PermissionRule>
   readonly formatHooksStatus: () => string
   readonly reloadHooks: () => HookReloadResult
-  readonly setHostShellSandboxEnabled: (enabled: boolean) => void
-  readonly formatSandboxStatusLine: () => string
-  readonly getLastShellSandboxReceipt: () => HostShellSandboxAuditReceipt | undefined
   readonly getGoalStore: () => GoalStore
   readonly getRsiStore: () => RsiLoopStore
   readonly getTodoStore: () => TodoStore
@@ -468,7 +438,6 @@ export interface CommandSessionAdapter {
   readonly getSkills: () => ReadonlyArray<DiscoveredSkillEntry>
   readonly getCustomCommands: () => ReadonlyArray<DiscoveredCustomCommand>
   readonly getCustomAgentProfiles?: (() => ReadonlyArray<CustomAgentProfile>) | undefined
-  readonly reloadPlugins?: (() => PluginReloadSummary) | undefined
   readonly getOutputStyles?: (() => ReadonlyArray<OutputStyleDefinition>) | undefined
   readonly getActiveOutputStyle?: (() => string) | undefined
   readonly setOutputStyle?:
@@ -540,15 +509,12 @@ export interface CommandSessionAdapter {
       })
     | undefined
   readonly getLastAssistantResponse?: (() => string | undefined) | undefined
-  readonly getPluginLoadResult?: (() => PluginLoadResult) | undefined
   readonly getTaskDagStore?: (() => TaskDagStore) | undefined
   readonly getTeamManager?: (() => ImplicitTeamManager | undefined) | undefined
   readonly getSessionColor?: (() => SessionAccentColor) | undefined
   readonly setSessionColor?: ((color: SessionAccentColor) => SessionAccentColor) | undefined
   readonly getPrefersReducedMotion?: (() => boolean) | undefined
   readonly setPrefersReducedMotion?: ((enabled: boolean) => boolean) | undefined
-  readonly getIdeContextTracker?: (() => IdeContextTracker) | undefined
-  readonly isIdeBridgeAttached?: (() => boolean) | undefined
   readonly getLegacyMemoryEntries?: (() => ReadonlyArray<LegacyMemoryEntry>) | undefined
   readonly clear: () => void
   readonly disposeLsp: () => void
@@ -718,38 +684,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: `Invalid mode '${target}'. Use: /mode auto | cloud | local | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
-    }
-  },
-
-  harness: (args, _raw, ctx) => {
-    const target = args.trim().toLowerCase()
-    if (target.length === 0) {
-      return {
-        kind: "output",
-        text: [
-          `Decoder harness profile: ${ctx.getDecoderHarness()}`,
-          "Applies to local Psionic Qwen4 / PQ4A endpoints.",
-          "  off       Disable in-decoder harness interventions",
-          "  fast      Loop detection, auto-rewind, and close-token nudges",
-          "  balanced  Fast + indentation/structure masks and adaptive min-p",
-          "  peak      Full GDN rank/oscillation monitors and aggressive recovery",
-          "  auto      Let psionic-qwen4-serve select the optimal profile (default)",
-          "Usage: /harness <off|fast|balanced|peak|auto>"
-        ].join("\n")
-      }
-    }
-    const decoded = Schema.decodeUnknownOption(DecoderHarnessProfile)(target)
-    if (Option.isSome(decoded)) {
-      ctx.setDecoderHarness(decoded.value)
-      return {
-        kind: "output",
-        text: `Switched decoder harness profile to ${decoded.value}.`,
-        switchedHarness: decoded.value
-      }
-    }
-    return {
-      kind: "output",
-      text: `Invalid harness profile '${target}'. Usage: /harness off | fast | balanced | peak | auto`
     }
   },
 
@@ -944,7 +878,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     const lines = [
       `Mode:        ${cloudCapabilities.cloudEnabled ? ctx.getMode() : "local (Psionic)"}`,
       `Permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
-      `Sandbox:    ${ctx.formatSandboxStatusLine()}`,
       `Coordinator: ${ctx.isCoordinatorMode() ? "on" : "off"} (/coordinator)`,
       `Persistent:  ${ctx.isPersistentMode() ? "on" : "off"} (/persistent)`,
       `Goal:        ${goalLine}`,
@@ -953,7 +886,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       `Endpoint:    ${ep.baseUrl}`,
       `Model:       ${ep.model}`,
       `Subagents:   ${subModel ? `${subModel}` : `inherit (${ep.model})`}${subEffort ? ` · effort: ${subEffort}` : ""}`,
-      `Harness:     ${ctx.getDecoderHarness()}`,
       `Effort:      ${ctx.getReasoningEffort()}`,
       `Catalog:     ${ctx.getCatalog().length} chat model(s) (/model)`,
       `Messages:    ${ctx.getHistoryLength()}`
@@ -965,37 +897,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: lines.join("\n")
-    }
-  },
-
-  sandbox: (args, _raw, ctx) => {
-    const sub = args.trim().toLowerCase()
-    if (sub === "on" || sub === "enable") {
-      ctx.setHostShellSandboxEnabled(true)
-      return {
-        kind: "output",
-        text: `Host shell sandbox enabled (${ctx.formatSandboxStatusLine()}).`
-      }
-    }
-    if (sub === "off" || sub === "disable") {
-      ctx.setHostShellSandboxEnabled(false)
-      return {
-        kind: "output",
-        text: "Host shell sandbox disabled (off). Shell commands will run unsandboxed until re-enabled with /sandbox on."
-      }
-    }
-    const last = ctx.getLastShellSandboxReceipt()
-    const receiptLine = last
-      ? `Last bash:  ${last.receipt.wrapped ? `wrapped (${last.receipt.backend})` : `unwrapped (${last.status})`}${last.dangerouslyDisableSandbox ? " · dangerouslyDisableSandbox=true" : ""}${last.watchdogTriggered ? ` · watchdog killed (${last.watchdogBytesObserved ?? 0}B)` : ""}`
-      : "Last bash:  none"
-    return {
-      kind: "output",
-      text: [
-        `Sandbox:    ${ctx.formatSandboxStatusLine()}`,
-        receiptLine,
-        "Usage: /sandbox [status|on|off]"
-      ].join("\n"),
-      ...(sub.length === 0 ? { openModal: "sandbox" as const } : {})
     }
   },
 
@@ -1096,28 +997,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     return {
       kind: "output",
-      text: "Usage: /config [editorMode <normal|vim> | theme <dark|light|none|auto> | screenMode <alternate-screen|inline>]",
+      text: "Usage: /config [theme <dark|light|none|auto> | screenMode <fullscreen|classic>]",
       openPicker: "config"
-    }
-  },
-
-  vim: (args) => {
-    const sub = args.trim().toLowerCase()
-    if (sub === "on" || sub === "enable" || sub === "true") {
-      return { kind: "vim", action: "on" }
-    }
-    if (sub === "off" || sub === "disable" || sub === "false") {
-      return { kind: "vim", action: "off" }
-    }
-    if (sub === "status") {
-      return { kind: "vim", action: "status" }
-    }
-    if (sub.length === 0) {
-      return { kind: "vim", action: "toggle" }
-    }
-    return {
-      kind: "output",
-      text: "Usage: /vim [on|off|status]"
     }
   },
 
@@ -1976,30 +1857,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     openModal: "skills"
   }),
 
-  "reload-plugins": (_args, _raw, ctx) => {
-    if (!ctx.reloadPlugins) {
-      return { kind: "output", text: "Plugin reloading is not available in this session." }
-    }
-    const summary = ctx.reloadPlugins()
-    const lines: Array<string> = [
-      `Reloaded plugins (v${summary.version}): ${summary.plugins.length} active, ${summary.rejected.length} rejected.`,
-      `Hot-swapped: ${summary.counts.commands} command(s), ${summary.counts.skills} skill(s), ${summary.counts.agents} agent(s), ${summary.counts.hooks} hook(s), ${summary.counts.mcpServers} MCP server(s), ${summary.counts.lspServers} LSP server(s), ${summary.counts.outputStyles} output style(s).`
-    ]
-    if (summary.plugins.length > 0) {
-      lines.push("Loaded plugins:")
-      for (const p of summary.plugins) {
-        lines.push(`  • ${p.name}@${p.version} [${p.layer}]${p.description ? ` — ${p.description}` : ""}`)
-      }
-    }
-    if (summary.rejected.length > 0) {
-      lines.push("Rejected plugins:")
-      for (const r of summary.rejected) {
-        lines.push(`  • ${r.name} [${r.layer} · ${r.code}] — ${r.reason}`)
-      }
-    }
-    return { kind: "output", text: lines.join("\n") }
-  },
-
   "output-style": (args, _raw, ctx) => {
     const styles = ctx.getOutputStyles?.() ?? []
     const active = ctx.getActiveOutputStyle?.() ?? "default"
@@ -2377,40 +2234,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return { kind: "output", text: `Authorized additional workspace directory: ${res.path}` }
   },
 
-  review: (args, _raw, ctx) => {
-    const focus = args.trim()
-    const scopeLine =
-      focus.length > 0
-        ? `Review scope / focus: ${focus}`
-        : `Review uncommitted changes in ${ctx.cwd} (run \`git status\` and \`git diff\`; if working tree is clean, inspect \`git diff HEAD~1..HEAD\`).`
-    return {
-      kind: "prompt",
-      prompt: [
-        "Perform a thorough, concrete code review.",
-        scopeLine,
-        "Check for: correctness bugs, edge cases, race conditions, error-handling gaps, API/type regressions, and missing tests.",
-        "Report findings ordered by severity with exact file paths, line numbers, root cause, and concrete fix suggestions. Do not edit files unless asked."
-      ].join("\n")
-    }
-  },
-
-  "security-review": (args, _raw, ctx) => {
-    const focus = args.trim()
-    const scopeLine =
-      focus.length > 0
-        ? `Security audit scope / focus: ${focus}`
-        : `Audit uncommitted changes in ${ctx.cwd} (run \`git status\` and \`git diff\`; if working tree is clean, inspect recent commits or changed source files).`
-    return {
-      kind: "prompt",
-      prompt: [
-        "Perform a focused security review of the workspace changes.",
-        scopeLine,
-        "Inspect specifically for: command/shell injection, path traversal & symlink races, SSRF / untrusted URL redirects, auth/permission bypasses, credential/secret leaks in logs or commits, unsafe deserialization, and denial-of-service / resource exhaustion.",
-        "List concrete vulnerabilities with severity, file path, line numbers, exploit scenario, and remediation steps. Do not modify files unless requested."
-      ].join("\n")
-    }
-  },
-
   copy: (args, _raw, ctx) => {
     const response = ctx.getLastAssistantResponse?.()
     if (!response || response.trim().length === 0) {
@@ -2508,45 +2331,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
-  plugin: (args, raw, ctx, registry) => {
-    const sub = args.trim().toLowerCase()
-    if (sub === "reload") {
-      return BUILTIN_COMMAND_HANDLERS["reload-plugins"]!(args, raw, ctx, registry)
-    }
-    const loaded = ctx.getPluginLoadResult?.()
-    if (!loaded) {
-      return {
-        kind: "output",
-        text: "No plugin state available in this session. Usage: /plugin [list|status|reload]",
-        openModal: "plugin"
-      }
-    }
-    const lines: Array<string> = [
-      `Plugins (v${loaded.cacheVersion}): ${loaded.plugins.length} active, ${loaded.rejected.length} rejected`,
-      `Contributions: ${loaded.commands.length} command(s), ${loaded.skills.length} skill(s), ${loaded.agents.length} agent(s), ${loaded.hooks.length} hook(s), ${loaded.mcpServers.length} MCP server(s), ${loaded.lspServers.length} LSP server(s), ${loaded.outputStyles.length} output style(s)`
-    ]
-    if (loaded.plugins.length > 0) {
-      lines.push("Loaded plugins:")
-      for (const p of loaded.plugins) {
-        lines.push(`  • ${p.name}@${p.version} [${p.layer}]${p.description ? ` — ${p.description}` : ""}`)
-      }
-    } else {
-      lines.push("  (no plugins loaded)")
-    }
-    if (loaded.rejected.length > 0) {
-      lines.push("Rejected plugins:")
-      for (const r of loaded.rejected) {
-        lines.push(`  • ${r.name} [${r.layer} · ${r.code}] — ${r.reason}`)
-      }
-    }
-    return {
-      kind: "output",
-      text: lines.join("\n"),
-      openModal: "plugin",
-      modalPayload: loaded
-    }
-  },
-
   team: (args, _raw, ctx) => {
     const parts = args
       .trim()
@@ -2598,58 +2382,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       kind: "output",
       text: lines.join("\n"),
       ...(sub.length === 0 ? { openModal: "team" as const } : {})
-    }
-  },
-
-  voice: (args) => {
-    const parsed = parseVoiceSlashArgs(args)
-    const trimmed = args.trim()
-    let text: string
-    if (parsed.action === "enable") {
-      text = "Voice push-to-talk enabled (hold Space in empty composer to dictate via local Metal STT)."
-    } else if (parsed.action === "disable") {
-      text = "Voice push-to-talk disabled."
-    } else if (parsed.action === "set-language") {
-      text = `Voice dictation language set to '${parsed.language.name}' (${parsed.language.code}).`
-    } else if (parsed.action === "languages") {
-      text = "Supported local Metal STT languages: auto, en, es, fr, de, it, pt, nl, ru, zh, ja, ko, ar, hi, tr, pl, sv, da, no, fi, cs, uk, vi."
-    } else if (parsed.action === "invalid") {
-      text = parsed.message
-    } else {
-      text =
-        "Voice dictation (local Metal Whisper/Parakeet): hold Space in the TUI composer to record.\nUsage: /voice [on|off|status|lang <code>|languages]"
-    }
-    return {
-      kind: "output",
-      text,
-      openModal: "voice",
-      modalArgs: trimmed,
-      modalPayload: parsed
-    }
-  },
-
-  ide: (args, _raw, ctx) => {
-    const sub = args.trim().toLowerCase()
-    const discovered = discoverIdeCompanions({ cwd: ctx.cwd, homeDir: ctx.getHomeDir?.() })
-    const connected = ctx.isIdeBridgeAttached?.() === true
-    const lines: Array<string> = [
-      `IDE Bridge: ${connected ? "connected" : "disconnected"} · ${discovered.companions.length} local companion${discovered.companions.length === 1 ? "" : "s"} discovered`
-    ]
-    if (discovered.companions.length === 0) {
-      lines.push("  (no running local IDE companion lockfiles detected in ~/.openagents/ide/)")
-    } else {
-      for (const comp of discovered.companions) {
-        lines.push(
-          `  • ${comp.displayName} (${comp.host}:${comp.port}, pid ${comp.pid}) [${comp.workspaceMatchKind}]`
-        )
-      }
-    }
-    return {
-      kind: "output",
-      text: lines.join("\n"),
-      openModal: "ide",
-      modalArgs: sub,
-      modalPayload: discovered
     }
   },
 
@@ -2709,13 +2441,13 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       `Psionic Code v${PSIONIC_CODE_VERSION} — What's New`,
       "────────────────────────────────────────",
       "Highlights:",
-      "  • v0.2 RC Closure Pack (RC-01..RC-12) — hardened shell AST/sandbox & plan-mode security, deferred built-in tool discovery with 0 MCP servers, settingsCascade + 7 lifecycle hooks + speculative/mid-turn compaction, headless --json-schema, 8-preset --theme, live /config /permissions /agents /hooks /tasks /tui classic, /undo ghost-turn rewind, Ctrl+Z suspend, and Ctrl+X Ctrl+F global search.",
+      "  • v0.2 RC Closure Pack (RC-01..RC-12) — hardened shell AST & plan-mode security, deferred built-in tool discovery with 0 MCP servers, settingsCascade + 7 lifecycle hooks + speculative/mid-turn compaction, headless --json-schema, 8-preset --theme, live /config /permissions /agents /hooks /tasks /tui classic, /undo ghost-turn rewind, Ctrl+Z suspend, and Ctrl+X Ctrl+F global search.",
       "  • PQ4A + DFlash2 Only (Required) — 100% Local Psionic PQ4A inference on 127.0.0.1:8093 with DFlash2 speculative decoding; Inkling, Decision-8B, and all other non-PQ4A models removed from v0.2.",
       "  • Full Coding-Agent Tool Surface & Session Continuity — restored agent (subagents), webfetch, websearch, and todowrite/todoread on the KV-cache-stable 12-tool PQ4A wire surface, persisted headless -p transcripts for export latest / --continue / --fork-session / --session-id, and removed the 3s non-TTY stdin wait on -p prompts.",
       "  • Reliable TUI & CLI Runtime — fixed TUI exit hangs on /exit & Ctrl+C x2, added Ctrl+D empty-composer exit, fixed live footer ctx % meter (system prompt + tools + observed tokens + effective window), and fixed ACP stdio EOF request draining.",
       "  • Cross-Platform Terminal Polish — replaced 24 Linux missing-font tofu glyphs, fixed WelcomeCard live model updates, and added automatic post-tool malformed XML tool-call recovery.",
-      "  • Interactive Modals — 3-tab /config, /model effort slider, 5-tab /permissions, /tasks, /diff, /copy, /resume, /context 10x10 grid, /doctor, ? shortcut overlay, /btw, /mcp, /plugins, /hooks, /agents, /skills, /memory, /sandbox, /team, /export, /stats, /terminal-setup.",
-      "  • Local Metal /voice & /ide Bridge — hold-spacebar push-to-talk dictation, loopback IDE companion discovery, Task DAG board, Jupyter notebook tools, bundled skills, and shell completions."
+      "  • Interactive Modals — 3-tab /config, /model effort slider, 5-tab /permissions, /tasks, /diff, /copy, /resume, /context 10x10 grid, /doctor, ? shortcut overlay, /btw, /mcp, /hooks, /agents, /skills, /memory, /team, /export, /stats, /terminal-setup.",
+      "  • Local Productivity — Task DAG board, Jupyter notebook tools, bundled skills, and shell completions."
     ]
     return {
       kind: "output",
@@ -2878,7 +2610,7 @@ export class CommandRegistry {
     for (const cmd of options.customCommands ?? []) {
       const key = cmd.name.toLowerCase()
       if (this.byKey.has(key)) continue
-      const scopeTag = cmd.pluginName ? `plugin:${cmd.pluginName}` : `custom:${cmd.scope}`
+      const scopeTag = `custom:${cmd.scope}`
       this.register({
         descriptor: {
           name: cmd.name,
@@ -2900,9 +2632,7 @@ export class CommandRegistry {
       if (skill.userInvocable === false) continue
       const key = skill.name.toLowerCase()
       if (this.byKey.has(key)) continue
-      const scopeTag = skill.pluginName
-        ? `plugin:${skill.pluginName}`
-        : `skill:${skill.scope}`
+      const scopeTag = `skill:${skill.scope}`
       const forkSuffix = skill.context === "fork" ? " · fork" : ""
       this.register({
         descriptor: {

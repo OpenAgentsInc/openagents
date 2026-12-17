@@ -62,7 +62,6 @@ const PsionicServerPropsSchema = Schema.Struct({
   model_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  decoder_harness: Schema.optionalKey(Schema.Boolean),
   dflash_ready: Schema.optionalKey(Schema.Boolean),
   draft_k: Schema.optionalKey(Schema.Number),
   max_slots: Schema.optionalKey(Schema.Number),
@@ -89,7 +88,6 @@ export interface PsionicServerProps {
   readonly modelId: string | undefined
   readonly activeLoraId: string | undefined
   readonly activeLoraPath: string | undefined
-  readonly decoderHarness: boolean
   readonly dflashReady: boolean
   readonly draftK: number | undefined
   readonly contextWindowTokens?: number | undefined
@@ -373,7 +371,6 @@ export async function probePsionicServerProps(
     modelId: (propsData?.model_id ?? propsData?.model ?? healthData?.model_id ?? healthData?.model) ?? undefined,
     activeLoraId: (propsData?.active_lora_id ?? healthData?.active_lora_id) ?? undefined,
     activeLoraPath: (propsData?.active_lora_path ?? healthData?.active_lora_path) ?? undefined,
-    decoderHarness: (propsData?.decoder_harness ?? healthData?.decoder_harness) === true,
     dflashReady: (propsData?.dflash_ready ?? healthData?.dflash_ready) === true,
     draftK: propsData?.draft_k ?? healthData?.draft_k,
     ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),

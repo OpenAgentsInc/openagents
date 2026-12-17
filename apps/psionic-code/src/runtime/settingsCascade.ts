@@ -14,7 +14,6 @@ import path from "node:path"
 import type { AgentPermissionMode } from "../chat/permissions.ts"
 import { parsePermissionRulesFromSettingsJson, type PermissionRule } from "../chat/permissions.ts"
 import type {
-  DecoderHarnessProfile,
   PreferenceExecutionMode,
   PreferenceThemeName,
   ReasoningEffortProfile
@@ -56,7 +55,6 @@ export interface BareIsolationPolicy {
   readonly skipLocalSettings: boolean
   readonly skipInstructions: boolean
   readonly skipHooks: boolean
-  readonly skipPlugins: boolean
   readonly skipAutoMemory: boolean
   readonly skipLsp: boolean
   readonly skipMcpDiscovery: boolean
@@ -86,13 +84,6 @@ export interface SettingsPermissionsBlock {
     | undefined
 }
 
-export interface SettingsSandboxBlock {
-  readonly enabled?: boolean | undefined
-  readonly extraAllowedWriteDirs?: ReadonlyArray<string> | undefined
-  readonly extraDeniedWriteDirs?: ReadonlyArray<string> | undefined
-  readonly maxOutputBytes?: number | undefined
-}
-
 export interface SettingsNetworkBlock {
   readonly httpProxy?: string | undefined
   readonly httpsProxy?: string | undefined
@@ -111,7 +102,6 @@ export interface PsionicSettings {
   readonly subagentEffort?: string | undefined
   readonly provider?: string | undefined
   readonly baseUrl?: string | undefined
-  readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly theme?: PreferenceThemeName | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly apiTimeoutMs?: number | undefined
@@ -126,7 +116,6 @@ export interface PsionicSettings {
   readonly additionalDirectories?: ReadonlyArray<string> | undefined
   readonly agent?: string | undefined
   readonly agents?: Readonly<Record<string, unknown>> | undefined
-  readonly pluginDirs?: ReadonlyArray<string> | undefined
   readonly bare?: boolean | undefined
   readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
   readonly toolSurfaceMode?: ToolSurfaceMode | undefined
@@ -139,8 +128,6 @@ export interface PsionicSettings {
   readonly debug?: string | boolean | undefined
   readonly debugFile?: string | undefined
   readonly statusLine?: Readonly<Record<string, unknown>> | undefined
-  readonly disableHostSandbox?: boolean | undefined
-  readonly sandbox?: SettingsSandboxBlock | undefined
   readonly allowAllEnvVars?: boolean | undefined
   readonly scrubSubprocessEnv?: boolean | undefined
   readonly envAllowlist?: ReadonlyArray<string> | undefined
@@ -378,7 +365,6 @@ export function resolveBareIsolationPolicy(options: {
       skipLocalSettings: explicitSources !== undefined && !explicitSources.includes("local"),
       skipInstructions: false,
       skipHooks: false,
-      skipPlugins: false,
       skipAutoMemory: false,
       skipLsp: false,
       skipMcpDiscovery: false,
@@ -392,7 +378,6 @@ export function resolveBareIsolationPolicy(options: {
     skipLocalSettings: explicitSources === undefined ? true : !explicitSources.includes("local"),
     skipInstructions: true,
     skipHooks: true,
-    skipPlugins: true,
     skipAutoMemory: true,
     skipLsp: true,
     skipMcpDiscovery: options.hasExplicitMcpConfig !== true,
@@ -595,10 +580,6 @@ export function migrateSettings(raw: Readonly<Record<string, unknown>>): Setting
   let version = rawVersion
 
   if (version < 1) {
-    if (copy["harness"] !== undefined && copy["decoderHarness"] === undefined) {
-      copy["decoderHarness"] = copy["harness"]
-      delete copy["harness"]
-    }
     if (copy["effort"] !== undefined && copy["reasoningEffort"] === undefined) {
       copy["reasoningEffort"] = copy["effort"]
       delete copy["effort"]
@@ -607,13 +588,9 @@ export function migrateSettings(raw: Readonly<Record<string, unknown>>): Setting
       copy["permissionMode"] = copy["permMode"]
       delete copy["permMode"]
     }
-    if (copy["sandboxDisabled"] !== undefined && copy["disableHostSandbox"] === undefined) {
-      copy["disableHostSandbox"] = Boolean(copy["sandboxDisabled"])
-      delete copy["sandboxDisabled"]
-    }
     version = 1
     copy["schemaVersion"] = 1
-    steps.push("v0->v1: normalized legacy preference/permission/sandbox keys")
+    steps.push("v0->v1: normalized legacy preference/permission keys")
   }
 
   if (version < 2) {
@@ -680,16 +657,6 @@ export function sanitizeProjectLayerSettings(
   ) {
     delete out["permissionMode"]
     rejectField("permissionMode", "project settings cannot enable bypassPermissions")
-  }
-
-  if (out["disableHostSandbox"] === true) {
-    delete out["disableHostSandbox"]
-    rejectField("disableHostSandbox", "project settings cannot disable the host OS shell sandbox")
-  }
-
-  if (isPlainObject(out["sandbox"]) && out["sandbox"]["enabled"] === false) {
-    delete out["sandbox"]["enabled"]
-    rejectField("sandbox.enabled", "project settings cannot disable the host OS shell sandbox")
   }
 
   if (out["allowAllEnvVars"] === true) {

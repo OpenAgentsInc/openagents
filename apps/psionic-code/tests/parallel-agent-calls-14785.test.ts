@@ -57,7 +57,6 @@ async function collectTurnEvents(
           tools,
           toolChoice,
           fetchImpl,
-          decoderHarness: "auto",
           reasoningEffort: "low"
         }
       ),

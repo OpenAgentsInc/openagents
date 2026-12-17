@@ -406,7 +406,7 @@ describe("Pillar 1 — 4-Tier Enterprise Managed Policy", () => {
     expect(rules.length).toBeGreaterThan(0)
     expect(rules.every((r) => r.source === "policy")).toBe(true)
 
-    // 2. allowManagedHooksOnly strips session/user/plugin hooks and keeps ONLY managed policy hooks
+    // 2. allowManagedHooksOnly strips session/user hooks and keeps ONLY managed policy hooks
     const hooks = session.getHookSnapshot()
     expect(hooks.map((h) => h.name)).toEqual(["managed-audit-hook"])
     expect(hooks[0]?.source).toBe("policy")

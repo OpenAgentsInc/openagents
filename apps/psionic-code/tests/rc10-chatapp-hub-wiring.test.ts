@@ -33,14 +33,6 @@ import { DEFAULT_KEYBINDINGS, KeymapDispatcher } from "../src/tui/keymap.ts"
 import { prepareMarkdownForDisplay } from "../src/tui/markdown.ts"
 import type { ModalKeyInput } from "../src/tui/modalPrimitives.ts"
 import { PSIONIC_DARK_THEME } from "../src/tui/theme.ts"
-import { createVimState, reduceVimKey } from "../src/tui/vim.ts"
-import { createMockAudioCaptureAdapter } from "../src/voice/audioCapture.ts"
-import {
-  PushToTalkController,
-  parseVoiceSlashArgs,
-  stripTrailingWarmupSpaces
-} from "../src/voice/pushToTalk.ts"
-import { listSupportedVoiceLanguages } from "../src/voice/streamStt.ts"
 
 const LOCAL_ENDPOINT: ChatEndpoint = {
   provider: "psionic-pq4a",
@@ -365,10 +357,8 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         getCwd: () => cwd,
         getHomeDir: () => homeDir,
         getThemeName: () => "dark",
-        getEditorMode: () => "normal",
         getScreenMode: () => "fullscreen",
         getEffort: () => "high",
-        getHarness: () => "auto",
         getReducedMotion: () => false,
         getVerboseTranscript: () => false,
         getShowThinking: () => true,
@@ -435,7 +425,7 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
       await h.cleanup()
     })
 
-    it("/config hydrates all 24 settings, honors initialTab for /status & /usage, and persists scoped changes", async () => {
+    it("/config hydrates all active settings, honors initialTab for /status & /usage, and persists scoped changes", async () => {
       const h = buildHarness()
 
       expect(h.dispatcher.openModal("status")).toBe(true)
@@ -682,10 +672,8 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         getKeymapDispatcher: () => keymap,
         getCwd: () => repoDir,
         getThemeName: () => "dark",
-        getEditorMode: () => "normal",
         getScreenMode: () => "fullscreen",
         getEffort: () => "high",
-        getHarness: () => "auto",
         getReducedMotion: () => false
       })
 
@@ -731,10 +719,8 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         getCwd: () => cwd,
         getHomeDir: () => homeDir,
         getThemeName: () => "dark",
-        getEditorMode: () => "normal",
         getScreenMode: () => "fullscreen",
         getEffort: () => "high",
-        getHarness: () => "auto",
         getReducedMotion: () => false,
         onNotice: (txt) => notices.push(txt)
       })
@@ -777,10 +763,8 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         getCwd: () => cwd,
         getHomeDir: () => homeDir,
         getThemeName: () => "dark",
-        getEditorMode: () => "normal",
         getScreenMode: () => "fullscreen",
         getEffort: () => "high",
-        getHarness: () => "auto",
         getReducedMotion: () => false,
         onOpenFileInEditor: async (fp) => {
           openedInEditor.push(fp)
@@ -915,7 +899,7 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
     })
   })
 
-  describe("RC-B11 & RC-B12: Live /tui classic Scrollback, XML Strip & /voice Hold-Spacebar", () => {
+  describe("RC-B11: Live /tui classic Scrollback & XML Strip", () => {
     it("toggles externalOutputMode='capture-stdout' on split-footer and restores 'passthrough' on alternate-screen", () => {
       const fakeRenderer: {
         screenMode?: "main-screen" | "alternate-screen" | "split-footer"
@@ -941,62 +925,9 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         "<system-reminder>secret hook note</system-reminder>Hello **world**!\n<task-notification>task-1 done</task-notification>"
       expect(prepareMarkdownForDisplay(raw)).toBe("Hello **world**!")
     })
-
-    it("routes hold-spacebar repeats past initial warmup space, strips warmup space on promote, and cancels on blur", async () => {
-      let nowMs = 1_000
-      let composerText = ""
-      let cursorOffset = 0
-      const mockCapture = createMockAudioCaptureAdapter()
-
-      const ptt = new PushToTalkController({
-        enabled: true,
-        supportsKittyRelease: false,
-        now: () => nowMs,
-        captureAdapter: mockCapture.adapter,
-        onStripWarmupSpaces: (count) => {
-          const s = stripTrailingWarmupSpaces(composerText, count, cursorOffset)
-          composerText = s.text
-          cursorOffset = s.cursorOffset
-        }
-      })
-
-      // 1st Space press in empty composer: starts warmup, lets single space enter composer
-      expect(ptt.shouldRouteComposerKey("space", composerText)).toBe(true)
-      const r1 = ptt.handleKey({ eventType: "press", name: "space", sequence: " " })
-      expect(r1.action).toBe("warmup-started")
-      expect(r1.consumed).toBe(false)
-      composerText = " "
-      cursorOffset = 1
-
-      // Crucial RC-B12 invariant: `shouldRouteComposerKey` stays true even though composerText is `" "`!
-      expect(ptt.shouldRouteComposerKey("space", composerText)).toBe(true)
-
-      // Repeat presses promote warmup -> recording and strip the warmup space cleanly!
-      nowMs += 180
-      ptt.handleKey({ eventType: "repeat", name: "space", sequence: " " })
-      nowMs += 180
-      const r3 = ptt.handleKey({ eventType: "repeat", name: "space", sequence: " " })
-      expect(r3.consumed).toBe(true)
-      expect(ptt.getSnapshot().state).toBe("recording")
-      expect(composerText).toBe("")
-      expect(cursorOffset).toBe(0)
-
-      // Terminal blur stops active hold recording so mic never sticks open
-      ptt.onBlur()
-      await ptt.flushPending()
-      expect(ptt.getSnapshot().state).not.toBe("warmup")
-
-      // Subcommand parsing coverage for /voice status, languages, stop, cancel
-      expect(parseVoiceSlashArgs("status").action).toBe("status")
-      expect(parseVoiceSlashArgs("languages").action).toBe("languages")
-      expect(parseVoiceSlashArgs("stop").action).toBe("stop")
-      expect(parseVoiceSlashArgs("cancel").action).toBe("cancel")
-      expect(listSupportedVoiceLanguages().length).toBeGreaterThan(0)
-      ptt.dispose()
-    })
   })
 
-  describe("RC-B16 & RC-B17: Keymap, GlobalSearch, History Timestamps, Subagent Autocomplete, Vim Wrap & Secondary Modals", () => {
+  describe("RC-B16 & RC-B17: Keymap, GlobalSearch, History Timestamps, Subagent Autocomplete & Secondary Modals", () => {
     it("binds ctrl+z -> global.suspend and ctrl+x ctrl+f -> global.openGlobalSearch without hijacking bare ctrl+p", () => {
       expect(
         DEFAULT_KEYBINDINGS.some((b) => b.key === "ctrl+z" && b.command === "global.suspend")
@@ -1012,8 +943,13 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
       expect(dispatcher.getWarnings()).toEqual([])
 
       const chatAppSrc = fs.readFileSync(path.resolve(__dirname, "../src/tui/chatApp.ts"), "utf8")
+      const composerSrc = fs.readFileSync(
+        path.resolve(__dirname, "../src/tui/composerController.ts"),
+        "utf8"
+      )
       expect(chatAppSrc).not.toContain('if (key.ctrl && !key.meta && key.name === "p")')
-      expect(chatAppSrc).toContain('if (key.ctrl && key.shift && !key.meta && key.name === "p")')
+      expect(composerSrc).not.toContain('if (key.ctrl && !key.meta && key.name === "p")')
+      expect(composerSrc).toContain('if (key.ctrl && key.shift && !key.meta && key.name === "p")')
     })
 
     it("passes sessions & mcpPrompts to GlobalSearchModal and avoids double-slash //skill insertion", async () => {
@@ -1048,10 +984,8 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         getCwd: () => cwd,
         getHomeDir: () => homeDir,
         getThemeName: () => "dark",
-        getEditorMode: () => "normal",
         getScreenMode: () => "fullscreen",
         getEffort: () => "high",
-        getHarness: () => "auto",
         getReducedMotion: () => false,
         onInsertPrompt: (text, submit) => inserted.push({ text, submit })
       })
@@ -1065,7 +999,7 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
       await session.getTaskRuntime().dispose()
     })
 
-    it("preserves real persisted timestamps in PromptHistoryController.getRecords(), includes BUILTIN_SUBAGENT_TYPES in @agent autocomplete, fixes resolveLiveThemePreset argument order, and passes wrapWidth + :help in Vim", () => {
+    it("preserves real persisted timestamps in PromptHistoryController.getRecords(), includes BUILTIN_SUBAGENT_TYPES in @agent autocomplete, and fixes resolveLiveThemePreset argument order", () => {
       const histHome = makeTempDir("psionic-rc10-hist-")
       const projectDir = makeTempDir("psionic-rc10-proj-")
       const historyFile = resolvePromptHistoryJsonlPath(histHome)
@@ -1099,17 +1033,6 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
       const darkResolved = resolveLiveThemePreset("auto", {}, { osColorScheme: "dark" })
       expect(lightResolved.name).toBe("light")
       expect(darkResolved.name).toBe("dark")
-
-      // Vim wrapWidth visual-line motion (`gj`) + `:help` action
-      const longLine = "abcdefghijklmnopqrstuvwxyz0123456789"
-      const vim0 = createVimState({ text: longLine, cursor: 2, mode: "normal" })
-      const gj1 = reduceVimKey(vim0, { name: "g", sequence: "g" }, { wrapWidth: 20 })
-      const gj2 = reduceVimKey(gj1.state, { name: "j", sequence: "j" }, { wrapWidth: 20 })
-      expect(gj2.state.cursor).toBe(22)
-
-      const helpState = createVimState({ text: "hello", cursor: 0, mode: "normal" })
-      const helpRes = reduceVimKey(helpState, { name: "?", sequence: "?" }, { wrapWidth: 80 })
-      expect(helpRes.action).toBe("help")
     })
 
     it("wires doctor auto-rerun on empty checks, memory instructionFiles + onOpenInEditor, team members + mailboxMessages, and context compact/open-mcp", async () => {
@@ -1176,10 +1099,8 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         getCwd: () => cwd,
         getHomeDir: () => homeDir,
         getThemeName: () => "dark",
-        getEditorMode: () => "normal",
         getScreenMode: () => "fullscreen",
         getEffort: () => "high",
-        getHarness: () => "auto",
         getReducedMotion: () => false,
         onOpenFileInEditor: async (fp) => {
           openedFiles.push(fp)

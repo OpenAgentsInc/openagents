@@ -31,10 +31,6 @@ import type {
 } from "../tools/workspaceTools.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
 import {
-  getBundledWorkflowSkillContent,
-  getBundledWorkflowSkills
-} from "../workflows/authoringSkill.ts"
-import {
   BUNDLED_SKILL_NAMES,
   getCuratedBundledSkillContent,
   getCuratedBundledSkills,
@@ -68,17 +64,16 @@ const COMMAND_SUBDIRS = [
 
 export type SkillContextMode = "inline" | "fork"
 
-export type SkillSource = "workspace" | "global" | "plugin" | "bundled"
+export type SkillSource = "workspace" | "global" | "bundled"
 
 export interface DiscoveredSkillEntry {
   readonly name: string
   readonly description: string
   readonly skillPath: string
   readonly realPath?: string | undefined
-  readonly scope: "workspace" | "global" | "plugin"
+  readonly scope: "workspace" | "global"
   readonly source?: SkillSource | undefined
   readonly sourceDir: string
-  readonly pluginName?: string | undefined
   readonly whenToUse?: string | undefined
   readonly paths?: ReadonlyArray<string> | undefined
   readonly context?: SkillContextMode | undefined
@@ -96,8 +91,7 @@ export interface DiscoveredCustomCommand {
   readonly name: string
   readonly description: string
   readonly filePath: string
-  readonly scope: "workspace" | "global" | "plugin"
-  readonly pluginName?: string | undefined
+  readonly scope: "workspace" | "global"
   readonly inlinePrompt?: string | undefined
   readonly argumentHint?: string | undefined
 }
@@ -726,9 +720,8 @@ export function parseSkillFile(
   skillMdPath: string,
   meta: {
     readonly fallbackName: string
-    readonly scope: "workspace" | "global" | "plugin"
+    readonly scope: "workspace" | "global"
     readonly sourceDir: string
-    readonly pluginName?: string | undefined
   }
 ): DiscoveredSkillEntry | undefined {
   try {
@@ -772,7 +765,6 @@ export function parseSkillFile(
       scope: meta.scope,
       source: meta.scope,
       sourceDir: meta.sourceDir,
-      ...(meta.pluginName !== undefined ? { pluginName: meta.pluginName } : {}),
       ...(whenToUse !== undefined ? { whenToUse } : {}),
       ...(paths !== undefined ? { paths } : {}),
       context,
@@ -792,11 +784,10 @@ export function parseSkillFile(
 
 export interface DiscoverSkillsOptions {
   readonly homeDir?: string | undefined
-  readonly pluginSkills?: ReadonlyArray<DiscoveredSkillEntry> | undefined
   /**
    * Include curated bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`)
    * registered with `source: "bundled"` at lowest precedence (overridable by
-   * workspace, global, or plugin skills). Defaults to `true` in `discoverSkills()`
+   * workspace or global skills). Defaults to `true` in `discoverSkills()`
    * and `false` in legacy `discoverAllSkills()` unless explicitly enabled.
    */
   readonly includeBundled?: boolean | undefined
@@ -882,14 +873,6 @@ export function discoverAllSkills(
     }
   }
 
-  for (const pluginSkill of options.pluginSkills ?? []) {
-    tryPush(pluginSkill, "plugin")
-  }
-
-  for (const bundled of getBundledWorkflowSkills()) {
-    tryPush(bundled, "bundled")
-  }
-
   if (options.includeBundled === true) {
     for (const curated of getCuratedBundledSkills()) {
       tryPush(curated, "bundled")
@@ -900,9 +883,9 @@ export function discoverAllSkills(
 }
 
 /**
- * Primary v0.2 skill discovery entrypoint: discovers workspace, global, plugin,
- * workflow, and curated bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`)
- * with `source: "bundled"` (overridable by workspace/global/plugin skills of the same name).
+ * Primary v0.2 skill discovery entrypoint: discovers workspace, global,
+ * and curated bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`)
+ * with `source: "bundled"` (overridable by workspace/global skills of the same name).
  */
 export function discoverSkills(
   cwd: string,
@@ -918,7 +901,6 @@ export function discoverCustomSlashCommands(
   cwd: string,
   options: {
     readonly homeDir?: string | undefined
-    readonly pluginCommands?: ReadonlyArray<DiscoveredCustomCommand> | undefined
   } = {}
 ): ReadonlyArray<DiscoveredCustomCommand> {
   const results: Array<DiscoveredCustomCommand> = []
@@ -985,12 +967,6 @@ export function discoverCustomSlashCommands(
   if (home && home.trim().length > 0) {
     scan(path.resolve(home), "global")
   }
-  for (const pluginCmd of options.pluginCommands ?? []) {
-    const key = pluginCmd.name.trim().toLowerCase()
-    if (key.length === 0 || seen.has(key)) continue
-    seen.add(key)
-    results.push({ ...pluginCmd, name: key })
-  }
   return results
 }
 
@@ -1020,9 +996,7 @@ export function expandCustomCommandPrompt(
 
 export function readSkillBody(skill: DiscoveredSkillEntry): string | undefined {
   try {
-    const bundled =
-      getBundledWorkflowSkillContent(skill.skillPath) ??
-      getCuratedBundledSkillContent(skill.skillPath)
+    const bundled = getCuratedBundledSkillContent(skill.skillPath)
     const raw =
       bundled !== undefined
         ? bundled.trim()
@@ -1283,7 +1257,7 @@ export function createSkillTool(
 
   return {
     name: "skill",
-    description: `Load full SKILL.md instructions for a discovered workspace, global, or plugin skill (skills marked [fork] execute in an isolated forked subagent). Discovered skills: ${initialListing.text}.`,
+    description: `Load full SKILL.md instructions for a discovered workspace, global, or bundled skill (skills marked [fork] execute in an isolated forked subagent). Discovered skills: ${initialListing.text}.`,
     origin: "builtin",
     parameters: {
       type: "object",
@@ -1360,15 +1334,13 @@ export function formatSkillsAndCommandsList(
 ): string {
   const lines: Array<string> = []
   if (skills.length === 0 && commands.length === 0) {
-    return "No skills or custom commands discovered in .agents/{skills,commands}, .openagents/{skills,commands}, or plugins."
+    return "No skills or custom commands discovered in .agents/{skills,commands} or .openagents/{skills,commands}."
   }
   if (skills.length > 0) {
     lines.push(`Skills (${skills.length}):`)
     for (const s of skills) {
       const desc = s.description ? ` — ${s.description.slice(0, 72)}` : ""
-      const badges: Array<string> = [s.scope]
-      if (s.pluginName) badges.push(`plugin:${s.pluginName}`)
-      else badges.push(s.sourceDir)
+      const badges: Array<string> = [s.scope, s.sourceDir]
       if (s.context === "fork") badges.push("fork")
       if (s.paths && s.paths.length > 0) badges.push(`paths:${s.paths.join(",")}`)
       if (s.disableModelInvocation) badges.push("manual-only")
@@ -1379,8 +1351,7 @@ export function formatSkillsAndCommandsList(
     if (lines.length > 0) lines.push("")
     lines.push(`Custom commands (${commands.length}):`)
     for (const c of commands) {
-      const scopeTag = c.pluginName ? `plugin:${c.pluginName}` : c.scope
-      lines.push(`  /${c.name} [${scopeTag}] — ${c.description}`)
+      lines.push(`  /${c.name} [${c.scope}] — ${c.description}`)
     }
   }
   lines.push("")
@@ -1404,10 +1375,6 @@ export interface SkillHotReloadEvent {
 export interface CreateSkillHotReloadWatcherOptions {
   readonly cwd: string
   readonly homeDir?: string | undefined
-  readonly pluginSkills?:
-    | ReadonlyArray<DiscoveredSkillEntry>
-    | (() => ReadonlyArray<DiscoveredSkillEntry>)
-    | undefined
   readonly includeBundled?: boolean | undefined
   readonly extraWatchDirs?: ReadonlyArray<string> | undefined
   readonly debounceMs?: number | undefined
@@ -1526,13 +1493,10 @@ export function createSkillHotReloadWatcher(
 ): SkillHotReloadWatcher {
   const debounceMs = Math.max(10, Math.floor(options.debounceMs ?? DEFAULT_SKILL_HOT_RELOAD_DEBOUNCE_MS))
   const includeBundled = options.includeBundled !== false
-  const resolvePluginSkills = (): ReadonlyArray<DiscoveredSkillEntry> | undefined =>
-    typeof options.pluginSkills === "function" ? options.pluginSkills() : options.pluginSkills
 
   const runDiscovery = (): ReadonlyArray<DiscoveredSkillEntry> =>
     discoverAllSkills(options.cwd, {
       homeDir: options.homeDir,
-      pluginSkills: resolvePluginSkills(),
       includeBundled
     })
 

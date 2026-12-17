@@ -59,19 +59,6 @@ export const V02_CLI_SUBCOMMANDS: ReadonlyArray<CompletionSubcommandSpec> = [
   },
   { name: "doctor", description: "Run local Psionic runtime, tools, settings & MCP diagnostics" },
   {
-    name: "plugin",
-    description: "Validate, list, install, enable, or disable local plugins",
-    subcommands: [
-      { name: "validate", description: "Validate a local plugin directory manifest" },
-      { name: "list", description: "List installed plugins" },
-      { name: "install", description: "Install a plugin from path, repo, or marketplace" },
-      { name: "uninstall", description: "Uninstall a plugin" },
-      { name: "enable", description: "Enable an installed plugin" },
-      { name: "disable", description: "Disable an installed plugin" },
-      { name: "marketplace", description: "Manage local plugin marketplaces" }
-    ]
-  },
-  {
     name: "completion",
     description: "Generate shell completion scripts for bash, zsh, or fish",
     subcommands: [
@@ -108,11 +95,6 @@ export const V02_CLI_FLAGS: ReadonlyArray<CompletionFlagSpec> = [
   { long: "--fallback-model", description: "Fallback local Psionic model on overload", takesArg: true },
   { long: "--subagent-model", description: "Default local model for subagents", takesArg: true },
   { long: "--base-url", description: "Explicit local Psionic loopback URL", takesArg: true },
-  {
-    long: "--harness",
-    description: "PQ4A decoder harness profile",
-    values: ["off", "fast", "balanced", "peak", "auto"]
-  },
   {
     long: "--effort",
     description: "Local Psionic reasoning effort level",
@@ -153,7 +135,6 @@ export const V02_CLI_FLAGS: ReadonlyArray<CompletionFlagSpec> = [
   { long: "--add-dir", description: "Grant workspace tool access to an extra directory", takesDir: true },
   { long: "--agents", description: "Inline JSON object of custom subagent definitions", takesArg: true },
   { long: "--agent", description: "Run main thread with a named agent profile", takesArg: true },
-  { long: "--plugin-dir", description: "Load session-only plugins from a directory", takesDir: true },
   { long: "--settings", description: "Inject ephemeral settings JSON file or inline JSON", takesPath: true },
   {
     long: "--setting-sources",
@@ -225,7 +206,7 @@ export const V02_CLI_FLAGS: ReadonlyArray<CompletionFlagSpec> = [
   { long: "--force", description: "Overwrite existing output file" },
   { long: "--traces", description: "Path to ATIF trace file or directory for replay-policy", takesPath: true },
   { long: "--since-seq", description: "Start streaming daemon events from sequence N", takesArg: true },
-  { long: "--bare", description: "Isolated startup (skip settings, hooks, plugins & MCP)" },
+  { long: "--bare", description: "Isolated startup (skip settings, hooks & MCP)" },
   { long: "--verbose", description: "Enable verbose diagnostics" },
   { long: "--debug", short: "-d", description: "Enable debug logging", takesArg: true },
   { long: "--debug-file", description: "Write debug logs to a file", takesPath: true },

@@ -537,8 +537,6 @@ describe("Wave 2B — Post-Compaction Restoration, Failover, Aborted-Turn Commit
         }
       )
 
-      // Default hostShellSandboxEnabled MUST remain false (unsandboxed full-access bash)
-      expect(session.isHostShellSandboxEnabled()).toBe(false)
       expect(session.getTools().some((t) => t.name === "webfetch")).toBe(true)
       expect(session.getTools().some((t) => t.name === "websearch")).toBe(true)
 

@@ -42,27 +42,20 @@ afterEach(() => {
   }
 })
 
-describe("Wave 4A — CLI plugin, completion & --ide wiring", () => {
-  it("parses plugin, completion, and --ide flags cleanly", () => {
-    const pluginParsed = parseCliArgs(["plugin", "list", "--json"])
-    expect(pluginParsed.mode).toBe("plugin")
-    expect(pluginParsed.pluginArgs).toEqual(["list", "--json"])
-
+describe("Wave 4A — CLI completion & permission flag wiring", () => {
+  it("parses completion subcommand and permission flags cleanly", () => {
     const compParsed = parseCliArgs(["completion", "zsh"])
     expect(compParsed.mode).toBe("completion")
     expect(compParsed.completionArgs).toEqual(["zsh"])
 
-    const ideParsed = parseCliArgs(["--ide", "--permission-mode", "plan"])
-    expect(ideParsed.mode).toBe("tui")
-    expect(ideParsed.ide).toBe(true)
-    expect(ideParsed.permissionMode).toBe("plan")
+    const permParsed = parseCliArgs(["--permission-mode", "plan"])
+    expect(permParsed.mode).toBe("tui")
+    expect(permParsed.permissionMode).toBe("plan")
   })
 
-  it("keeps --help free of forbidden v0.2 tokens while documenting plugin, completion & --ide", () => {
+  it("keeps --help free of forbidden v0.2 tokens while documenting completion", () => {
     const help = formatHelp()
-    expect(help).toContain("plugin")
     expect(help).toContain("completion <bash|zsh|fish>")
-    expect(help).toContain("--ide")
 
     const isCloudProfile =
       typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
@@ -78,7 +71,7 @@ describe("Wave 4A — CLI plugin, completion & --ide wiring", () => {
     }
   })
 
-  it("executes psionic-code completion bash|zsh|fish and plugin --help through main()", async () => {
+  it("executes psionic-code completion bash|zsh|fish through main()", async () => {
     const outChunks: Array<string> = []
     const origWrite = process.stdout.write.bind(process.stdout)
     process.stdout.write = ((chunk: string | Uint8Array) => {
@@ -89,11 +82,6 @@ describe("Wave 4A — CLI plugin, completion & --ide wiring", () => {
       const zshCode = await runCliMain(["completion", "zsh"])
       expect(zshCode).toBe(0)
       expect(outChunks.join("")).toContain("#compdef")
-
-      outChunks.length = 0
-      const pluginHelpCode = await runCliMain(["plugin", "--help"])
-      expect(pluginHelpCode).toBe(0)
-      expect(outChunks.join("")).toContain("psionic-code plugin")
     } finally {
       process.stdout.write = origWrite
     }
@@ -363,7 +351,6 @@ describe("Wave 4A — Session runtime wiring (bareIsolation, !bash context, bund
       expect(iso.enabled).toBe(true)
       expect(iso.skipInstructions).toBe(true)
       expect(iso.skipHooks).toBe(true)
-      expect(iso.skipPlugins).toBe(true)
       expect(iso.skipAutoMemory).toBe(true)
       expect(iso.skipLsp).toBe(true)
       expect(bareSession.getWorkspaceInstructionFiles().length).toBe(0)
@@ -440,15 +427,11 @@ describe("Wave 4A — P3 & Wave 3 slash commands", () => {
         ["/context", "context"],
         ["/doctor", "doctor"],
         ["/btw", "btw"],
-        ["/plugins", "plugin"],
         ["/hooks", "hooks"],
         ["/agents", "agents"],
         ["/skills", "skills"],
         ["/memory", "memory"],
-        ["/sandbox", "sandbox"],
         ["/team", "team"],
-        ["/voice", "voice"],
-        ["/ide", "ide"],
         ["/stats", "stats"],
         ["/terminal-setup", "terminal-setup"]
       ]
@@ -494,7 +477,6 @@ describe("Wave 4A — Wave 3 modal registry dispatch, prefersReducedMotion & CJK
     const mcpManager = new McpManager({ cwd, trustedWorkspace: true })
     const keymap = new KeymapDispatcher()
     const coordinator = createChatAppModalCoordinator()
-    let voiceTriggered = 0
     let resumeTriggered = 0
     let outputStyleTriggered = 0
     let colorTriggered = 0
@@ -507,14 +489,9 @@ describe("Wave 4A — Wave 3 modal registry dispatch, prefersReducedMotion & CJK
       getCwd: () => cwd,
       getHomeDir: () => homeDir,
       getThemeName: () => "dark",
-      getEditorMode: () => "normal",
       getScreenMode: () => "fullscreen",
       getEffort: () => "auto",
-      getHarness: () => "auto",
       getReducedMotion: () => false,
-      onVoiceCommand: () => {
-        voiceTriggered += 1
-      },
       onOpenResumePicker: () => {
         resumeTriggered += 1
       },
@@ -540,15 +517,12 @@ describe("Wave 4A — Wave 3 modal registry dispatch, prefersReducedMotion & CJK
         "shortcuts",
         "btw",
         "mcp",
-        "plugins",
         "hooks",
         "agents",
         "skills",
         "memory",
-        "sandbox",
         "team",
         "export",
-        "ide",
         "stats",
         "terminal-setup",
         "search",
@@ -571,8 +545,6 @@ describe("Wave 4A — Wave 3 modal registry dispatch, prefersReducedMotion & CJK
       }
 
       // Callback-routed modals
-      expect(dispatcher.openModal("voice", { args: "on" })).toBe(true)
-      expect(voiceTriggered).toBe(1)
       expect(dispatcher.openModal("resume")).toBe(true)
       expect(resumeTriggered).toBe(1)
       expect(dispatcher.openModal("output-style")).toBe(true)

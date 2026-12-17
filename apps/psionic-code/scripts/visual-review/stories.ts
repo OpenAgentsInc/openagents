@@ -63,7 +63,6 @@ import { createAgentsModalDescriptor, renderAgentsModal } from "../../src/tui/mo
 import { createExportModalDescriptor, renderExportModal } from "../../src/tui/modals/exportModal.ts"
 import { createHooksModalDescriptor, renderHooksModal } from "../../src/tui/modals/hooksModal.ts"
 import { createMemoryModalDescriptor, renderMemoryModal } from "../../src/tui/modals/memoryModal.ts"
-import { createPluginsModalDescriptor, renderPluginsModal } from "../../src/tui/modals/pluginsModal.ts"
 import {
   createBypassPermissionsDialogDescriptor,
   createInvalidSettingsDialogDescriptor,
@@ -74,7 +73,6 @@ import {
   renderMCPServerMultiselectDialog,
   renderWorktreeExitDialog
 } from "../../src/tui/modals/safetyGuards.ts"
-import { createSandboxModalDescriptor, renderSandboxModal } from "../../src/tui/modals/sandboxModal.ts"
 import { createSkillsModalDescriptor, renderSkillsModal } from "../../src/tui/modals/skillsModal.ts"
 import { createTeamModalDescriptor, renderTeamModal } from "../../src/tui/modals/teamModal.ts"
 import {
@@ -1713,7 +1711,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
             "# Psionic Code v0.2 Ship Gate Plan",
             "",
             "## 1. Final Integration",
-            "- Wire Wave 3 modals (`/config`, `/context`, `/doctor`, `/mcp`, `/voice`, `/ide`) into `chatApp.ts`.",
+            "- Wire Wave 3 modals (`/config`, `/context`, `/doctor`, `/mcp`, `/tasks`, `/diff`) into `chatApp.ts`.",
             "- Register bundled skills (`verify`, `simplify`, `debug`, `batch`, `loop`) and Task DAG tools.",
             "",
             "## 2. Automated Verification",
@@ -1817,7 +1815,6 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
           mcpConnectedCount: 2,
           mcpTotalCount: 3,
           activeSkillsCount: 5,
-          activePluginsCount: 2,
           workspaceTrusted: true
         },
         usageInfo: {
@@ -2244,7 +2241,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
     category: "Core Pickers & Diagnostics",
     wave: "Wave 3B",
     description:
-      "Instant `?` keyboard shortcut reference sheet grouped by context (Global, Composer, Vim, Transcript, Modals) with keybinding conflict warnings.",
+      "Instant `?` keyboard shortcut reference sheet grouped by context (Global, Composer, Transcript, Modals) with keybinding conflict warnings.",
     checklist: [
       "Shortcut keycaps and descriptions align cleanly into columns",
       "Updated Ctrl+X picker chords (not Ctrl+K) are shown accurately",
@@ -2379,84 +2376,6 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
   // =========================================================================
   // Category 5: Management Modals (Wave 3D)
   // =========================================================================
-  {
-    id: "plugins-modal",
-    title: "/plugins — Installed, Discover & Marketplace Modal",
-    category: "Management Modals",
-    wave: "Wave 3D",
-    description:
-      "Multi-tab /plugins modal displaying installed plugins, enabled/disabled toggles, marketplace discovery catalog, and rejected plugin error diagnostics.",
-    checklist: [
-      "Tabs (Installed | Discover | Marketplaces | Errors) switch cleanly",
-      "Enabled/disabled badges and LSP/command counts are readable",
-      "Error tab surfaces rejected plugin diagnostics cleanly"
-    ],
-    mount: (renderer, container, theme) => {
-      const desc = createPluginsModalDescriptor({
-        installed: [
-          {
-            name: "typescript-lsp",
-            version: "1.4.0",
-            description: "Stdio JSON-RPC 2.0 TypeScript language server & call hierarchy",
-            layer: "user",
-            enabled: true,
-            rootDir: "/Users/admin/.openagents/plugins/typescript-lsp",
-            manifestPath: "/Users/admin/.openagents/plugins/typescript-lsp/plugin.json",
-            commandCount: 1,
-            skillCount: 0,
-            agentCount: 0,
-            hookCount: 0,
-            mcpServerCount: 0,
-            lspServerCount: 1
-          },
-          {
-            name: "effect-toolkit",
-            version: "0.9.2",
-            description: "Effect v4 refactoring commands and schema checks",
-            layer: "project",
-            enabled: false,
-            rootDir: `${FIXTURE_CWD}/.psionic/plugins/effect-toolkit`,
-            manifestPath: `${FIXTURE_CWD}/.psionic/plugins/effect-toolkit/plugin.json`,
-            commandCount: 2,
-            skillCount: 1,
-            agentCount: 0,
-            hookCount: 1,
-            mcpServerCount: 0,
-            lspServerCount: 0
-          }
-        ],
-        discover: [
-          {
-            name: "rust-analyzer-lsp",
-            version: "2.1.0",
-            description: "Auto-spawn rust-analyzer stdio LSP for Cargo workspaces",
-            marketplace: "openagents-official",
-            source: "https://registry.openagents.com/plugins/rust-analyzer-lsp",
-            tags: ["lsp", "rust"]
-          }
-        ],
-        marketplaces: [
-          {
-            id: "openagents-official",
-            name: "OpenAgents Official",
-            source: "https://registry.openagents.com/plugins.json",
-            pluginCount: 24,
-            enabled: true
-          }
-        ],
-        errors: [
-          {
-            name: "broken-demo",
-            layer: "user",
-            manifestPath: "/Users/admin/.openagents/plugins/broken-demo/plugin.json",
-            code: "invalid_manifest",
-            reason: "Missing required 'version' field in plugin.json"
-          }
-        ]
-      })
-      return mountDescriptorStory(renderer, container, theme, desc, renderPluginsModal)
-    }
-  },
   {
     id: "hooks-modal",
     title: "/hooks — Lifecycle Hook CRUD Inspector",
@@ -2634,28 +2553,6 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
     }
   },
   {
-    id: "sandbox-modal",
-    title: "/sandbox — Execution Policy (Unsandboxed v0.2 Default)",
-    category: "Management Modals",
-    wave: "Wave 3D",
-    description:
-      "Displays the host shell sandbox configuration clearly reflecting the locked v0.2 default (`hostShellSandboxEnabled: false` — full-access local bash + internet).",
-    checklist: [
-      "Clearly indicates v0.2 default is unsandboxed full-access local bash",
-      "Opt-in backend capability status and network settings are unambiguous",
-      "Zero confusing 'blocked' warnings when unsandboxed default is active"
-    ],
-    mount: (renderer, container, theme) => {
-      const desc = createSandboxModalDescriptor({
-        hostShellSandboxEnabled: false,
-        autoAllowWhenSandboxed: false,
-        platform: "darwin",
-        cwd: FIXTURE_CWD
-      })
-      return mountDescriptorStory(renderer, container, theme, desc, renderSandboxModal)
-    }
-  },
-  {
     id: "team-modal",
     title: "/team — Multi-Agent Team Coordinator & Mailbox",
     category: "Management Modals",
@@ -2673,8 +2570,8 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
         members: [
           {
             id: "3e",
-            name: "worker-3e-voice",
-            role: "Local Metal /voice",
+            name: "worker-3e-renderers",
+            role: "Tool Renderers",
             kind: "teammate",
             status: "running",
             model: "psionic/qwen4-27b-pq4a",
@@ -2682,12 +2579,12 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
             toolCount: 19,
             tokenCount: 18_400,
             unreadMessages: 0,
-            summary: "Building waveformHud.ts"
+            summary: "Splitting toolRenderers.ts"
           },
           {
             id: "3f",
-            name: "worker-3f-ide",
-            role: "IDE Companion Bridge",
+            name: "worker-3f-transcript",
+            role: "Transcript Window",
             kind: "teammate",
             status: "running",
             model: "psionic/qwen4-27b-pq4a",
@@ -2695,7 +2592,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
             toolCount: 14,
             tokenCount: 14_200,
             unreadMessages: 1,
-            summary: "Implementing lockfile discovery"
+            summary: "Optimizing burst eviction"
           },
           {
             id: "3a",
@@ -2713,7 +2610,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
         ],
         tasks: [
           { id: "t-3a", title: "Wave 3A interactive modals", status: "completed", owner: "worker-3a-modals" },
-          { id: "t-3e", title: "Local Metal /voice push-to-talk", status: "in_progress", owner: "worker-3e-voice" },
+          { id: "t-3e", title: "Modularize TUI tool renderers", status: "in_progress", owner: "worker-3e-renderers" },
           { id: "t-4b", title: "Live PTY E2E & v0.2.0 ship gate", status: "pending", blockedBy: ["t-3e"] }
         ],
         mailbox: [

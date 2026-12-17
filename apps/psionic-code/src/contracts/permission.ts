@@ -54,7 +54,6 @@ export const PermissionDecisionReason = Schema.TaggedUnion({
   Mode: { mode: PermissionMode },
   Hook: { hookName: Schema.String, detail: Schema.optionalKey(Schema.String) },
   Classifier: { verdict: Schema.String },
-  SandboxOverride: { detail: Schema.String },
   WorkingDir: { path: Schema.String },
   SafetyCheck: { check: Schema.String },
   SubcommandResults: { summary: Schema.String },
@@ -80,8 +79,6 @@ export interface PermissionRequest {
   readonly rawArgs?: string | undefined
   /** Optional parsed tool input object for extracting primary arguments (`command`, `path`, `filePath`, `url`, `pattern`). */
   readonly input?: unknown
-  /** Explicit host shell sandbox bypass request (`dangerouslyDisableSandbox: true`). */
-  readonly dangerouslyDisableSandbox?: boolean | undefined
   /** Optional primary workspace directory for path confinement checks. */
   readonly cwd?: string | undefined
   /** Optional additional allowed workspace directories (`--add-dir` / `/add-dir`). */
@@ -2843,12 +2840,11 @@ function extractTargetFilePathFromRequest(
 /**
  * Evaluate permission rules and mode with fail-closed, bypass-immune precedence:
  * 1. Explicit deny rule (cannot be bypassed by mode or hooks).
- * 2. Sandbox bypass override (`dangerouslyDisableSandbox`).
- * 3. Explicit ask rule (cannot be silently bypassed by `bypassPermissions`).
- * 4. Protected config/hook path `SafetyCheck` (`ask` in `auto`/`acceptEdits`/`manual`, `deny` in `plan`/`dontAsk`; preserves `bypassPermissions`).
- * 5. Explicit allow rule (for compound `bash` commands, EVERY subcommand must match an allow rule).
- * 6. Workspace + `additionalDirs` path confinement (`WorkingDir`) when `cwd` is provided.
- * 7. Mode policy (`bypassPermissions`, `auto`, `plan`, `acceptEdits`, `dontAsk`, `manual`).
+ * 2. Explicit ask rule (cannot be silently bypassed by `bypassPermissions`).
+ * 3. Protected config/hook path `SafetyCheck` (`ask` in `auto`/`acceptEdits`/`manual`, `deny` in `plan`/`dontAsk`; preserves `bypassPermissions`).
+ * 4. Explicit allow rule (for compound `bash` commands, EVERY subcommand must match an allow rule).
+ * 5. Workspace + `additionalDirs` path confinement (`WorkingDir`) when `cwd` is provided.
+ * 6. Mode policy (`bypassPermissions`, `auto`, `plan`, `acceptEdits`, `dontAsk`, `manual`).
  */
 export function evaluatePermission(request: PermissionRequest): PermissionDecision {
   const inputObj = extractParsedInputRecord(request.input, request.rawArgs)
@@ -2879,23 +2875,6 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
     return {
       behavior: "deny",
       reason: PermissionDecisionReason.cases.Rule.make({ rule: denyRule })
-    }
-  }
-
-  if (request.dangerouslyDisableSandbox === true) {
-    if (request.mode === "plan" || request.mode === "dontAsk") {
-      return {
-        behavior: "deny",
-        reason: PermissionDecisionReason.cases.SandboxOverride.make({
-          detail: "dangerouslyDisableSandbox denied in read-only or non-interactive mode"
-        })
-      }
-    }
-    return {
-      behavior: "ask",
-      reason: PermissionDecisionReason.cases.SandboxOverride.make({
-        detail: "dangerouslyDisableSandbox requires explicit user approval"
-      })
     }
   }
 

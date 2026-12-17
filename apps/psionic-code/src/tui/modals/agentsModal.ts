@@ -265,7 +265,7 @@ export function getVisibleAgentItems(state: AgentsModalState): ReadonlyArray<Age
     kind: "custom",
     name: c.name,
     description: c.description,
-    tierLabel: c.pluginName ? `plugin:${c.pluginName}` : c.tier,
+    tierLabel: c.tier,
     readOnly: (c.allowedTools ?? []).every((tool) => ["read", "list", "glob", "grep", "lsp"].includes(tool)) &&
       (c.allowedTools?.length ?? 0) > 0,
     model: c.model ?? "inherit (local Psionic)",

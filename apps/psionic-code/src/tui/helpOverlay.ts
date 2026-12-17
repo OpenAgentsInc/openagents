@@ -84,7 +84,6 @@ export interface CreateShortcutOverlayOptions {
 const CONTEXT_DISPLAY_LABELS: Readonly<Record<KeymapContext, string>> = {
   global: "Global",
   composer: "Composer",
-  vim: "Vim Mode",
   transcript: "Transcript",
   autocomplete: "Autocomplete",
   historySearch: "History Search",
@@ -426,8 +425,7 @@ export interface HelpCustomEntry {
   readonly name: string
   readonly kind: "command" | "skill"
   readonly description: string
-  readonly scope: "workspace" | "global" | "plugin"
-  readonly pluginName?: string | undefined
+  readonly scope: "workspace" | "global"
   readonly argumentHint?: string | undefined
   readonly filePath: string
 }
@@ -509,8 +507,7 @@ function buildCustomEntries(options: CreateHelpModalOptions): ReadonlyArray<Help
       name: cmd.name,
       kind: "command",
       description: cmd.description,
-      scope: cmd.scope,
-      ...(cmd.pluginName ? { pluginName: cmd.pluginName } : {}),
+      scope: cmd.scope === "global" ? "global" : "workspace",
       ...(cmd.argumentHint ? { argumentHint: cmd.argumentHint } : {}),
       filePath: cmd.filePath
     })
@@ -521,8 +518,7 @@ function buildCustomEntries(options: CreateHelpModalOptions): ReadonlyArray<Help
       name: skill.name,
       kind: "skill",
       description: skill.description,
-      scope: skill.scope,
-      ...(skill.pluginName ? { pluginName: skill.pluginName } : {}),
+      scope: skill.scope === "global" ? "global" : "workspace",
       ...(skill.argumentHint ? { argumentHint: skill.argumentHint } : {}),
       filePath: skill.skillPath
     })
@@ -572,7 +568,7 @@ function filterHelpCollections(
     ),
     filteredCustom: customEntries.filter((entry) =>
       matchesTokens(
-        `/${entry.name} ${entry.kind} ${entry.description} ${entry.scope} ${entry.pluginName ?? ""} ${entry.filePath}`,
+        `/${entry.name} ${entry.kind} ${entry.description} ${entry.scope} ${entry.filePath}`,
         tokens
       )
     )
@@ -999,7 +995,7 @@ export function renderHelpModal(
         const isSelected = idx === state.selectedIndex
         const pointer = isSelected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
         const namePart = `/${entry.name}${entry.argumentHint ? ` ${entry.argumentHint}` : ""}`.padEnd(24)
-        const scopeBadge = entry.pluginName ? `plugin:${entry.pluginName}` : entry.scope
+        const scopeBadge = entry.scope
         container.add(
           new TextRenderable(renderer, {
             content: isSelected

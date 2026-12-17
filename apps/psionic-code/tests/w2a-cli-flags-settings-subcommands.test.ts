@@ -232,7 +232,7 @@ describe("W2A — Verified CLI Wiring Bug Fixes", () => {
 })
 
 describe("W2A — All P0/P1 CLI Flags & System Prompt File Resolution", () => {
-  it("parses session, model, prompt, tool, permission, MCP, workspace, agent, plugin, settings, worktree, tmux & debug flags", () => {
+  it("parses session, model, prompt, tool, permission, MCP, workspace, agent, settings, worktree, tmux & debug flags", () => {
     const parsed = parseCliArgs([
       "-p",
       "run full audit",
@@ -273,9 +273,6 @@ describe("W2A — All P0/P1 CLI Flags & System Prompt File Resolution", () => {
       '{"reviewer":{"description":"Reviews diffs"}}',
       "--agent",
       "reviewer",
-      "--plugin-dir",
-      "/tmp/plug-a",
-      "--plugin-dir=/tmp/plug-b",
       "--settings",
       '{"theme":"light"}',
       "--setting-sources",
@@ -314,7 +311,6 @@ describe("W2A — All P0/P1 CLI Flags & System Prompt File Resolution", () => {
     expect(parsed.addDirs).toEqual(["/tmp/extra-a", "/tmp/extra-b", "/tmp/extra-c"])
     expect(parsed.agents).toEqual({ reviewer: { description: "Reviews diffs" } })
     expect(parsed.agent).toBe("reviewer")
-    expect(parsed.pluginDirs).toEqual(["/tmp/plug-a", "/tmp/plug-b"])
     expect(parsed.settingsArgs).toEqual(['{"theme":"light"}'])
     expect(parsed.settingSources).toEqual(["user", "local"])
     expect(parsed.worktree).toBe("feat-w2a")
@@ -471,7 +467,7 @@ describe("W2A — Settings Cascade: --bare Isolation, --settings, --setting-sour
     )
     fs.writeFileSync(
       path.join(workspace, ".psionic", "settings.local.json"),
-      JSON.stringify({ decoderHarness: "peak" }),
+      JSON.stringify({ autoCompactThresholdPct: 75 }),
       "utf8"
     )
     fs.writeFileSync(extraSettingsFile, JSON.stringify({ theme: "none" }), "utf8")
@@ -491,7 +487,7 @@ describe("W2A — Settings Cascade: --bare Isolation, --settings, --setting-sour
     expect(bareOnly.settings.theme).toBeUndefined()
     expect(bareOnly.settings.model).toBeUndefined()
     expect(bareOnly.settings.reasoningEffort).toBeUndefined()
-    expect(bareOnly.settings.decoderHarness).toBeUndefined()
+    expect(bareOnly.settings.autoCompactThresholdPct).toBeUndefined()
     expect(bareOnly.settings.permissionMode).toBe("ask") // managed policy never bypassed!
     expect(bareOnly.bareIsolation).toMatchObject({
       enabled: true,
@@ -500,7 +496,6 @@ describe("W2A — Settings Cascade: --bare Isolation, --settings, --setting-sour
       skipLocalSettings: true,
       skipInstructions: true,
       skipHooks: true,
-      skipPlugins: true,
       skipAutoMemory: true,
       skipLsp: true,
       skipMcpDiscovery: true,
@@ -519,7 +514,7 @@ describe("W2A — Settings Cascade: --bare Isolation, --settings, --setting-sour
     })
     expect(bareWithExplicit.settings.theme).toBe("none")
     expect(bareWithExplicit.settings.model).toBe("local/explicit-inline")
-    expect(bareWithExplicit.settings.decoderHarness).toBeUndefined()
+    expect(bareWithExplicit.settings.autoCompactThresholdPct).toBeUndefined()
     expect(bareWithExplicit.settings.permissionMode).toBe("ask")
 
     // Explicit --mcp-config relaxes only skipMcpDiscovery in bareIsolation
@@ -545,7 +540,7 @@ describe("W2A — Settings Cascade: --bare Isolation, --settings, --setting-sour
     )
     fs.writeFileSync(
       path.join(workspace, ".psionic", "settings.local.json"),
-      JSON.stringify({ decoderHarness: "fast" }),
+      JSON.stringify({ autoCompactThresholdPct: 70 }),
       "utf8"
     )
 
@@ -568,7 +563,7 @@ describe("W2A — Settings Cascade: --bare Isolation, --settings, --setting-sour
     expect(cascade.activeSources).toEqual(["local"])
     expect(cascade.settings.model).toBeUndefined() // user skipped
     expect(cascade.settings.reasoningEffort).toBeUndefined() // project skipped
-    expect(cascade.settings.decoderHarness).toBe("fast") // local loaded
+    expect(cascade.settings.autoCompactThresholdPct).toBe(70) // local loaded
     expect(
       cascade.permissionRules.some(
         (r) => r.source === "cli" && r.behavior === "allow" && r.toolName === "read"

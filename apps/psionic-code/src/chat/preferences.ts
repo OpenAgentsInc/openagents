@@ -22,9 +22,6 @@ import {
 export const PreferenceExecutionMode = Schema.Literals(["auto", "cloud", "local"])
 export type PreferenceExecutionMode = typeof PreferenceExecutionMode.Type
 
-export const DecoderHarnessProfile = Schema.Literals(["off", "fast", "balanced", "peak", "auto"])
-export type DecoderHarnessProfile = typeof DecoderHarnessProfile.Type
-
 export const PreferenceThemeName = Schema.Literals([
   "dark",
   "light",
@@ -36,9 +33,6 @@ export const PreferenceThemeName = Schema.Literals([
   "light-ansi"
 ])
 export type PreferenceThemeName = typeof PreferenceThemeName.Type
-
-export const EditorMode = Schema.Literals(["normal", "vim"])
-export type EditorMode = typeof EditorMode.Type
 
 /**
  * @deprecated Legacy screen-mode key (`alternate-screen` | `inline`).
@@ -78,8 +72,6 @@ export function resolvePreferenceTuiScreenMode(
   return undefined
 }
 
-export const DEFAULT_DECODER_HARNESS_PROFILE: DecoderHarnessProfile = "auto"
-
 export const ReasoningEffortProfile = Schema.Literals([
   "off",
   "low",
@@ -99,9 +91,7 @@ export const PsionicPreferences = Schema.Struct({
   subagentEffort: Schema.optionalKey(Schema.String),
   provider: Schema.optionalKey(Schema.String),
   baseUrl: Schema.optionalKey(Schema.String),
-  decoderHarness: Schema.optionalKey(DecoderHarnessProfile),
   theme: Schema.optionalKey(PreferenceThemeName),
-  editorMode: Schema.optionalKey(EditorMode),
   screenMode: Schema.optionalKey(ScreenModePreference),
   tuiScreenMode: Schema.optionalKey(PreferenceTuiScreenMode),
   reasoningEffort: Schema.optionalKey(ReasoningEffortProfile),
@@ -345,9 +335,7 @@ interface MutablePreferencesDraft {
   subagentEffort?: string
   provider?: string
   baseUrl?: string
-  decoderHarness?: DecoderHarnessProfile
   theme?: PreferenceThemeName
-  editorMode?: EditorMode
   screenMode?: ScreenModePreference
   tuiScreenMode?: PreferenceTuiScreenMode
   reasoningEffort?: ReasoningEffortProfile
@@ -367,9 +355,7 @@ function buildMergedPreferences(
     patch.subagentEffort !== undefined ? patch.subagentEffort.trim() : existing.subagentEffort
   const provider = patch.provider ?? existing.provider
   const baseUrl = patch.baseUrl ?? existing.baseUrl
-  const decoderHarness = patch.decoderHarness ?? existing.decoderHarness
   const theme = patch.theme ?? existing.theme
-  const editorMode = patch.editorMode ?? existing.editorMode
   // Consolidate legacy `screenMode` onto canonical `tuiScreenMode`:
   // - Canonical `patch.tuiScreenMode` wins and clears stale legacy `screenMode` unless explicitly provided.
   // - Legacy `patch.screenMode` updates canonical `tuiScreenMode` too so `/config` and launch stay in sync.
@@ -404,9 +390,7 @@ function buildMergedPreferences(
   }
   if (provider !== undefined) raw.provider = provider
   if (baseUrl !== undefined) raw.baseUrl = baseUrl
-  if (decoderHarness !== undefined) raw.decoderHarness = decoderHarness
   if (theme !== undefined) raw.theme = theme
-  if (editorMode !== undefined) raw.editorMode = editorMode
   if (screenMode !== undefined) raw.screenMode = screenMode
   if (tuiScreenMode !== undefined) raw.tuiScreenMode = tuiScreenMode
   if (reasoningEffort !== undefined) raw.reasoningEffort = reasoningEffort

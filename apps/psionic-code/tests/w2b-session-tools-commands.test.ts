@@ -211,7 +211,7 @@ describe("Wave 2B — New Wave-1 Tools Wired into ChatSession", () => {
 })
 
 describe("Wave 2B — New Slash Commands & Modal Registration Dispatch Hook", () => {
-  it("handles all 14 new slash commands cleanly with strict local-only /cost and v0.2 cloud gating", async () => {
+  it("handles all active Wave 2B slash commands cleanly with strict local-only /cost and v0.2 cloud gating", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-w2b-cmds-"))
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-w2b-cmds-home-"))
     const extraDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-w2b-extra-"))
@@ -337,20 +337,7 @@ describe("Wave 2B — New Slash Commands & Modal Registration Dispatch Hook", ()
         expect(listDirRes.text).toContain(fs.realpathSync(extraDir))
       }
 
-      // 10. /review & /security-review
-      const revRes = session.handleInput("/review src/chat/session.ts")
-      expect(revRes.kind).toBe("prompt")
-      if (revRes.kind === "prompt") {
-        expect(revRes.prompt).toContain("code review")
-        expect(revRes.prompt).toContain("src/chat/session.ts")
-      }
-      const secRes = session.handleInput("/security-review")
-      expect(secRes.kind).toBe("prompt")
-      if (secRes.kind === "prompt") {
-        expect(secRes.prompt).toContain("security review")
-      }
-
-      // 11. /copy + fenced code block extraction
+      // 10. /copy + fenced code block extraction
       const blocks = extractFencedCodeBlocks("```ts\nconst a = 1\n```\n```sh\necho hi\n```")
       expect(blocks).toHaveLength(2)
       const copyRes = session.handleInput("/copy code")
@@ -360,7 +347,7 @@ describe("Wave 2B — New Slash Commands & Modal Registration Dispatch Hook", ()
         expect(copyRes.text).toContain("code block #1")
       }
 
-      // 12. /keybindings (status + init scaffold)
+      // 11. /keybindings (status + init scaffold)
       const kbStatus = session.handleInput("/keybindings")
       expect(kbStatus.kind).toBe("output")
       if (kbStatus.kind === "output") {
@@ -372,20 +359,7 @@ describe("Wave 2B — New Slash Commands & Modal Registration Dispatch Hook", ()
         expect(kbInit.text).toContain("Created keybindings template")
       }
 
-      // 13. /plugin (and alias /plugins)
-      const pluginRes = session.handleInput("/plugin")
-      expect(pluginRes.kind).toBe("output")
-      if (pluginRes.kind === "output") {
-        expect(pluginRes.openModal).toBe("plugin")
-        expect(pluginRes.text).toContain("Plugins (v")
-      }
-      const pluginsAliasRes = session.handleInput("/plugins reload")
-      expect(pluginsAliasRes.kind).toBe("output")
-      if (pluginsAliasRes.kind === "output") {
-        expect(pluginsAliasRes.text).toContain("Reloaded plugins")
-      }
-
-      // 14. Strict 1:1 parity & local-only cloud gating
+      // 12. Strict 1:1 parity & local-only cloud gating
       expect(Object.keys(BUILTIN_COMMAND_HANDLERS).sort()).toEqual(
         BUILTIN_COMMANDS.map((c) => c.name).sort()
       )
@@ -408,7 +382,7 @@ describe("Wave 2B — New Slash Commands & Modal Registration Dispatch Hook", ()
     }
   })
 
-  it("dispatches registered modal handlers cleanly and preserves them across reloadPlugins()", () => {
+  it("dispatches registered modal handlers cleanly and restores default output on dispose", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-w2b-modal-"))
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-w2b-modal-home-"))
     try {
@@ -432,11 +406,6 @@ describe("Wave 2B — New Slash Commands & Modal Registration Dispatch Hook", ()
 
       const r3 = session.handleInput("/permissions")
       expect(r3).toEqual({ kind: "output", text: "WILDCARD_permissions" })
-
-      // Reloading plugins MUST preserve registered modal handlers!
-      session.reloadPlugins()
-      const r4 = session.handleInput("/context")
-      expect(r4).toEqual({ kind: "output", text: "CUSTOM_MODAL_CONTEXT" })
 
       // Disposing handlers restores default non-modal output
       disposeContext()

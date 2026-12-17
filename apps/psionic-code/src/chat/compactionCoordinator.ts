@@ -1,0 +1,994 @@
+/**
+ * Unified compaction coordinator shared by `/compact`, `reactive_compact`, `auto_compact`,
+ * `runMidTurnCompaction`, and `speculativeCompaction`.
+ *
+ * Centralizes post-compaction restoration, `PreCompact`/`PostCompact` hook gating,
+ * context-window tracking, and transcript compaction recording in a single pipeline.
+ */
+import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import type { SessionId, TurnId } from "../contracts/ids.ts"
+import type { McpManager } from "../mcp/client.ts"
+import { formatInvokedSkillsBlock, type InvokedSkillRecord } from "../skills/discovery.ts"
+import type { TodoStore } from "../tools/extraTools.ts"
+import type { FileStateCache } from "../tools/workspaceTools.ts"
+import {
+  AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES,
+  AUTO_COMPACT_RAPID_REFILL_LIMIT,
+  AUTO_COMPACT_THRESHOLD_RATIO,
+  MID_TURN_COMPACT_COOLDOWN_ROUNDS,
+  MID_TURN_COMPACT_HIGH_WATER_RATIO,
+  MID_TURN_COMPACT_KEEP_RECENT_ROUNDS,
+  buildPostCompactionRestorationMessages,
+  collectRecentFilesForRestoration,
+  compactConversationHistory,
+  compactConversationWithDecision,
+  compactForOverflowRecovery,
+  compactMidTurnMessages,
+  estimateConservativeTokensFromChars,
+  estimateHistoryChars,
+  estimateHistoryTokens,
+  estimateTurnPromptTokensConservative,
+  formatMidTurnCompactionNoticeSummary,
+  repairToolPairInvariants,
+  resolveMidTurnContextBudgetTokens,
+  resolveModelContextWindowTokens,
+  type CompactionResult,
+  type DecisionCompactionResult,
+  type MidTurnCompactionOptions,
+  type PostCompactionMcpInstruction,
+  type PostCompactionMode
+} from "./compaction.ts"
+import {
+  resolveActiveDecisionEndpoint,
+  type DecisionAuditStore,
+  type DecisionGateSettings
+} from "./decisionGate.ts"
+import type { GoalStore } from "./goalMode.ts"
+import type { MicroCompactState } from "./microCompact.ts"
+import type { PlanStore } from "./planStore.ts"
+import { ChatTurnEvent, type ChatEndpoint, type ChatMessage } from "./provider.ts"
+import type { HookDispatchOverrides, SessionHooksBridge } from "./sessionHooksBridge.ts"
+import type { PsionicSpeculativeCompactionController } from "./speculativeCompaction.ts"
+import type { CompactionTrigger, LoadedSession, SessionTranscriptWriter } from "./transcript.ts"
+import type { RewindMode, RewindSelector, TurnRewindResult, TurnSnapshotStore } from "./turnSnapshots.ts"
+
+export interface CompactionHostState {
+  readonly workspaceSessionId: SessionId
+  readonly getCwd: () => string
+  readonly getEndpoint: () => ChatEndpoint
+  readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
+  readonly getSystemPrompt: () => string
+  readonly getHistory: () => Array<ChatMessage>
+  readonly setHistory: (next: Array<ChatMessage>) => void
+  readonly getTurns: () => number
+  readonly getTranscript: () => SessionTranscriptWriter | undefined
+  readonly getMcpManager: () => McpManager | undefined
+  readonly fileStateCache: FileStateCache
+  readonly todoStore: TodoStore
+  readonly planStore: PlanStore
+  readonly goalStore: GoalStore
+  readonly invokedSkills: ReadonlyMap<string, InvokedSkillRecord>
+  readonly microCompactState: MicroCompactState
+  readonly speculativeCompaction: PsionicSpeculativeCompactionController
+  readonly midTurnCompactionOptions: MidTurnCompactionOptions
+  readonly contextWindowTokensOverride: number | undefined
+  readonly getLearnedContextWindowTokens: () => number | undefined
+  readonly setLearnedContextWindowTokens: (value: number | undefined) => void
+  readonly getConsecutiveCompactionFailures: () => number
+  readonly setConsecutiveCompactionFailures: (value: number) => void
+  readonly getRapidCompactionCount: () => number
+  readonly setRapidCompactionCount: (value: number) => void
+  readonly getLastCompactedAtTurn: () => number
+  readonly setLastCompactedAtTurn: (value: number) => void
+  readonly resetObservedContext: () => void
+  readonly decisionSettings: DecisionGateSettings
+  readonly decisionStore: DecisionAuditStore
+  readonly hooks: SessionHooksBridge
+}
+
+export interface TurnCompactionMutableState {
+  readonly turnId: TurnId
+  readonly userPrompt: string
+  readonly activeTurnEndpoint: ChatEndpoint
+  readonly activeDecisionEndpoint: DecisionEndpoint | undefined
+  readonly turnMessages: Array<ChatMessage>
+  readonly newHistoryEntries: Array<ChatMessage>
+  readonly executedCalls: Set<string>
+  readonly zeroMatchQueries: Map<string, number>
+  readonly exhaustiveUnfilteredGreps: Map<string, string>
+  readonly resetUsageCounters: () => void
+  readonly fetchImpl: typeof fetch | undefined
+  readonly signal: AbortSignal | undefined
+}
+
+export type SpeculativeCutoverOutcome = Extract<
+  ReturnType<PsionicSpeculativeCompactionController["evaluateStep"]>,
+  { readonly action: "committed_cutover" }
+>
+
+export interface RoundCompactionPlan {
+  readonly estimatedTurnTokens: number
+  readonly activeMidTurnPromptTokens: number
+  readonly midTurnKeepRecentRounds: number
+  readonly shouldAttemptMidTurnCompact: boolean
+  readonly shouldProactivelyCompact: boolean
+  readonly pendingSpeculativeCutover: SpeculativeCutoverOutcome | undefined
+}
+
+export interface CompactionStepResult {
+  readonly compacted: boolean
+  readonly notice?: ChatTurnEvent | undefined
+}
+
+export function buildPostCompactionMessages(
+  host: CompactionHostState,
+  mode: PostCompactionMode,
+  existingMessages: ReadonlyArray<ChatMessage> = [],
+  options: {
+    readonly overflowAttempt?: number | undefined
+    readonly skipFileReads?: boolean | undefined
+  } = {}
+): ReadonlyArray<ChatMessage> {
+  const overflowAttempt = options.overflowAttempt ?? 1
+  const skipFileReads = options.skipFileReads === true
+  const recentFiles = skipFileReads
+    ? []
+    : collectRecentFilesForRestoration(host.fileStateCache, {
+        cwd: host.getCwd()
+      })
+  const todos = host.todoStore.list().map((item) => ({
+    id: item.id,
+    content: item.content,
+    status: item.status,
+    priority: item.priority
+  }))
+  const planState = host.planStore.getState()
+  const plan =
+    planState.active && planState.content.trim().length > 0
+      ? {
+          path: planState.planPath,
+          content: planState.content,
+          active: planState.active,
+          status: planState.status
+        }
+      : undefined
+  const invokedSkillsBlock =
+    host.invokedSkills.size > 0
+      ? formatInvokedSkillsBlock([...host.invokedSkills.values()])
+      : undefined
+  const mcpInstructions: Array<PostCompactionMcpInstruction> = []
+  const mcpManager = host.getMcpManager()
+  if (mcpManager) {
+    for (const srv of mcpManager.listServers()) {
+      if (srv.status === "connected" && srv.instructions && srv.instructions.trim().length > 0) {
+        mcpInstructions.push({
+          serverName: srv.spec.name,
+          instructions: srv.instructions
+        })
+      }
+    }
+  }
+  return buildPostCompactionRestorationMessages({
+    mode,
+    overflowAttempt,
+    existingMessages,
+    recentFiles,
+    todos,
+    ...(plan !== undefined ? { plan } : {}),
+    ...(invokedSkillsBlock && invokedSkillsBlock.length > 0 ? { invokedSkillsBlock } : {}),
+    ...(mcpInstructions.length > 0 ? { mcpInstructions } : {})
+  })
+}
+
+export function applyManualCompaction(
+  host: CompactionHostState,
+  result: CompactionResult,
+  options: { readonly trigger?: CompactionTrigger | undefined } = {}
+): void {
+  const trigger: CompactionTrigger = options.trigger ?? "manual"
+  const restored = buildPostCompactionMessages(host, trigger, result.compactedMessages)
+  const nextHistory: Array<ChatMessage> = [...result.compactedMessages, ...restored]
+  host.setHistory(nextHistory)
+  host.resetObservedContext()
+  host.microCompactState.clear()
+  host.speculativeCompaction.clearSession(host.workspaceSessionId)
+  host.getTranscript()?.recordCompaction?.({
+    beforeMessages: result.beforeMessages,
+    afterMessages: nextHistory.length,
+    beforeTokens: result.beforeTokens,
+    afterTokens: estimateHistoryTokens(nextHistory),
+    summary: result.summary,
+    trigger,
+    afterTurn: host.getTurns()
+  })
+}
+
+export function compactHistoryWithDecision(
+  host: CompactionHostState,
+  focus?: string,
+  options: {
+    readonly signal?: AbortSignal | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Effect.Effect<DecisionCompactionResult> {
+  return Effect.gen(function* () {
+    const history = host.getHistory()
+    const beforeMessages = history.length
+    const beforeTokens = estimateHistoryTokens(history)
+    const hookOverrides: HookDispatchOverrides = {
+      fetchImpl: options.fetchImpl,
+      signal: options.signal
+    }
+    const preCompactHook = yield* host.hooks.emitPreCompact(
+      {
+        kind: "manual",
+        beforeMessages,
+        beforeTokens,
+        ...(focus !== undefined ? { focus } : {})
+      },
+      hookOverrides
+    )
+    if (preCompactHook.composed.decision === "deny" || !preCompactHook.composed.continue) {
+      const blockReason =
+        preCompactHook.composed.reason ?? "Compaction blocked by PreCompact hook."
+      return {
+        beforeMessages,
+        afterMessages: beforeMessages,
+        beforeTokens,
+        afterTokens: beforeTokens,
+        summary: blockReason,
+        compactedMessages: [...history],
+        usedModel: false,
+        chunks: [],
+        fallback: true
+      }
+    }
+    const effectiveFocus = preCompactHook.composed.additionalContext
+      ? focus
+        ? `${focus}\n\n${preCompactHook.composed.additionalContext}`
+        : preCompactHook.composed.additionalContext
+      : focus
+    const cloudAuth = host.getCloudAuth()
+    const decisionEp = yield* resolveActiveDecisionEndpoint(host.decisionSettings, {
+      cloudOrigin: cloudAuth?.origin,
+      cloudApiKey: cloudAuth?.accessToken
+    })
+    const result = yield* compactConversationWithDecision(host.getEndpoint(), decisionEp, history, {
+      focus: effectiveFocus,
+      decisionSettings: host.decisionSettings,
+      store: host.decisionStore,
+      signal: options.signal,
+      fetchImpl: options.fetchImpl
+    })
+    if (result.beforeMessages > 0) {
+      applyManualCompaction(host, result)
+      yield* host.hooks.emitPostCompact(
+        {
+          kind: "manual",
+          beforeMessages: result.beforeMessages,
+          afterMessages: result.afterMessages,
+          beforeTokens: result.beforeTokens,
+          afterTokens: result.afterTokens,
+          summary: result.summary
+        },
+        hookOverrides
+      )
+    }
+    return result
+  })
+}
+
+function commitCompactedTurnMessages(
+  host: CompactionHostState,
+  turn: TurnCompactionMutableState,
+  input: {
+    readonly systemMsg: ChatMessage
+    readonly nextMessages: ReadonlyArray<ChatMessage>
+    readonly beforeMessages: number
+    readonly beforeTokens: number
+    readonly afterTokens: number
+    readonly summary: string
+    readonly hookKind: "auto_compact" | "reactive_compact"
+    readonly transcriptTrigger: CompactionTrigger
+    readonly trackRapidCompaction: boolean
+    readonly clearSpeculative: boolean
+    readonly updateLastCompactedTurn: boolean
+  }
+): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    turn.turnMessages.length = 0
+    turn.turnMessages.push(input.systemMsg, ...input.nextMessages)
+    host.setHistory([...input.nextMessages])
+    host.microCompactState.clear()
+    turn.newHistoryEntries.length = 0
+    turn.resetUsageCounters()
+    host.resetObservedContext()
+    turn.executedCalls.clear()
+    turn.zeroMatchQueries.clear()
+    turn.exhaustiveUnfilteredGreps.clear()
+    host.setConsecutiveCompactionFailures(0)
+    if (input.clearSpeculative) {
+      host.speculativeCompaction.clearSession(host.workspaceSessionId)
+    }
+    if (input.trackRapidCompaction) {
+      const turns = host.getTurns()
+      if (turns - host.getLastCompactedAtTurn() <= 1) {
+        host.setRapidCompactionCount(host.getRapidCompactionCount() + 1)
+      } else {
+        host.setRapidCompactionCount(1)
+      }
+    }
+    if (input.updateLastCompactedTurn) {
+      host.setLastCompactedAtTurn(host.getTurns())
+    }
+    host.getTranscript()?.recordCompaction?.({
+      beforeMessages: input.beforeMessages,
+      afterMessages: input.nextMessages.length,
+      beforeTokens: input.beforeTokens,
+      afterTokens: input.afterTokens,
+      summary: input.summary,
+      trigger: input.transcriptTrigger,
+      afterTurn: host.getTurns()
+    })
+    yield* host.hooks.emitPostCompact(
+      {
+        turnId: turn.turnId,
+        kind: input.hookKind,
+        beforeMessages: input.beforeMessages,
+        afterMessages: input.nextMessages.length,
+        beforeTokens: input.beforeTokens,
+        afterTokens: input.afterTokens,
+        summary: input.summary
+      },
+      {
+        endpoint: turn.activeTurnEndpoint,
+        fetchImpl: turn.fetchImpl,
+        signal: turn.signal
+      }
+    )
+  })
+}
+
+export function runTurnCompaction(
+  host: CompactionHostState,
+  turn: TurnCompactionMutableState,
+  kind: "auto_compact" | "reactive_compact",
+  aggressive: boolean,
+  overflowAttempt = 1
+): Effect.Effect<CompactionStepResult> {
+  return Effect.gen(function* () {
+    const systemMsg = turn.turnMessages[0]
+    const nonSystem = turn.turnMessages.slice(1)
+    if (!systemMsg || (kind === "auto_compact" && nonSystem.length <= 1) || nonSystem.length === 0) {
+      host.setConsecutiveCompactionFailures(host.getConsecutiveCompactionFailures() + 1)
+      return { compacted: false }
+    }
+
+    const preCompactBeforeTokens = estimateHistoryTokens(nonSystem)
+    const hookOverrides: HookDispatchOverrides = {
+      endpoint: turn.activeTurnEndpoint,
+      fetchImpl: turn.fetchImpl,
+      signal: turn.signal
+    }
+    const preCompactHook = yield* host.hooks.emitPreCompact(
+      {
+        turnId: turn.turnId,
+        kind,
+        beforeMessages: nonSystem.length,
+        beforeTokens: preCompactBeforeTokens,
+        focus: turn.userPrompt.slice(0, 400)
+      },
+      hookOverrides
+    )
+    if (preCompactHook.composed.decision === "deny" || !preCompactHook.composed.continue) {
+      return { compacted: false }
+    }
+    const compactFocus = preCompactHook.composed.additionalContext
+      ? `${turn.userPrompt.slice(0, 400)}\n\n${preCompactHook.composed.additionalContext}`
+      : turn.userPrompt.slice(0, 400)
+
+    // For reactive context/max_seq overflow recovery, NEVER send the already-overflowing
+    // prompt back to the same overflowing endpoint. Run fast deterministic tool-pair-safe
+    // recovery (<2ms) that preserves the latest atomic tool round and shrinks total prompt
+    // size reliably even on small max_seq slots (e.g. 8K TPU/local servers).
+    if (kind === "reactive_compact") {
+      const recovered = compactForOverflowRecovery(nonSystem, {
+        systemContent: systemMsg.content,
+        userPrompt: turn.userPrompt,
+        attempt: overflowAttempt
+      })
+      if (recovered.afterTokens >= recovered.beforeTokens && !recovered.trimmedSystem) {
+        host.setConsecutiveCompactionFailures(host.getConsecutiveCompactionFailures() + 1)
+        return { compacted: false }
+      }
+      const nextSystemMsg: ChatMessage = recovered.trimmedSystem
+        ? { role: "system", content: recovered.systemContent }
+        : systemMsg
+      const restoredReactive = buildPostCompactionMessages(
+        host,
+        "reactive",
+        recovered.compactedMessages,
+        { overflowAttempt }
+      )
+      const reactiveWithRestoration: ReadonlyArray<ChatMessage> =
+        restoredReactive.length > 0 &&
+        (estimateHistoryTokens([...recovered.compactedMessages, ...restoredReactive]) <
+          recovered.beforeTokens ||
+          recovered.trimmedSystem)
+          ? [...recovered.compactedMessages, ...restoredReactive]
+          : recovered.compactedMessages
+      const reactiveAfterTokens = estimateHistoryTokens(reactiveWithRestoration)
+
+      yield* commitCompactedTurnMessages(host, turn, {
+        systemMsg: nextSystemMsg,
+        nextMessages: reactiveWithRestoration,
+        beforeMessages: nonSystem.length,
+        beforeTokens: recovered.beforeTokens,
+        afterTokens: reactiveAfterTokens,
+        summary: recovered.summary,
+        hookKind: kind,
+        transcriptTrigger: "reactive",
+        trackRapidCompaction: false,
+        clearSpeculative: true,
+        updateLastCompactedTurn: true
+      })
+
+      const notice = ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "reactive_compact",
+        summary: `Recovered context overflow: ${nonSystem.length} → ${reactiveWithRestoration.length} msgs (~${recovered.beforeTokens} → ~${reactiveAfterTokens} tok${recovered.trimmedSystem ? ", trimmed workspace instructions" : ""})`,
+        latencyMs: 0,
+        fallback: false
+      })
+      return { compacted: true, notice }
+    }
+
+    const beforeTokens = preCompactBeforeTokens
+    const resultOpt = yield* compactConversationWithDecision(
+      turn.activeTurnEndpoint,
+      turn.activeDecisionEndpoint,
+      nonSystem,
+      {
+        focus: compactFocus,
+        keepRecentCount: aggressive ? 1 : 2,
+        decisionSettings: host.decisionSettings,
+        store: host.decisionStore,
+        signal: turn.signal,
+        fetchImpl: turn.fetchImpl
+      }
+    ).pipe(Effect.option)
+
+    let nextMessages: Array<ChatMessage> | undefined
+    let summaryText = ""
+    let afterTokens = beforeTokens
+
+    if (Option.isSome(resultOpt) && resultOpt.value.afterTokens < beforeTokens) {
+      nextMessages = [...resultOpt.value.compactedMessages]
+      summaryText = resultOpt.value.summary
+      afterTokens = resultOpt.value.afterTokens
+    } else {
+      const baseOpt = yield* compactConversationHistory(turn.activeTurnEndpoint, nonSystem, {
+        focus: turn.userPrompt.slice(0, 400),
+        signal: turn.signal,
+        fetchImpl: turn.fetchImpl
+      }).pipe(Effect.option)
+      if (Option.isSome(baseOpt) && baseOpt.value.afterTokens < beforeTokens) {
+        nextMessages = repairToolPairInvariants(baseOpt.value.compactedMessages)
+        summaryText = baseOpt.value.summary
+        afterTokens = estimateHistoryTokens(nextMessages)
+      } else if (aggressive && nonSystem.length > 1) {
+        const tail = repairToolPairInvariants(nonSystem.slice(-1))
+        const headDigest = nonSystem
+          .slice(0, -1)
+          .map((m) => `- [${m.role}] ${m.content.replace(/\s+/g, " ").slice(0, 120)}`)
+          .slice(-12)
+          .join("\n")
+        const fallbackCompacted: Array<ChatMessage> = [
+          {
+            role: "user",
+            content: `<compacted_context>\nEmergency overflow compaction:\n${headDigest}\n</compacted_context>`
+          },
+          ...tail
+        ]
+        const fallbackTokens = estimateHistoryTokens(fallbackCompacted)
+        if (fallbackTokens < beforeTokens) {
+          nextMessages = fallbackCompacted
+          summaryText = "Emergency overflow compaction (trimmed older turns)."
+          afterTokens = fallbackTokens
+        }
+      }
+    }
+
+    if (!nextMessages || afterTokens >= beforeTokens) {
+      host.setConsecutiveCompactionFailures(host.getConsecutiveCompactionFailures() + 1)
+      return { compacted: false }
+    }
+
+    const restoredAuto = buildPostCompactionMessages(host, "auto", nextMessages)
+    if (restoredAuto.length > 0) {
+      const withRestored = [...nextMessages, ...restoredAuto]
+      const withRestoredTokens = estimateHistoryTokens(withRestored)
+      if (withRestoredTokens < beforeTokens) {
+        nextMessages = withRestored
+        afterTokens = withRestoredTokens
+      } else {
+        const lightRestored = buildPostCompactionMessages(host, "reactive", nextMessages, {
+          overflowAttempt: 2
+        })
+        if (
+          lightRestored.length > 0 &&
+          estimateHistoryTokens([...nextMessages, ...lightRestored]) < beforeTokens
+        ) {
+          nextMessages = [...nextMessages, ...lightRestored]
+          afterTokens = estimateHistoryTokens(nextMessages)
+        }
+      }
+    }
+
+    yield* commitCompactedTurnMessages(host, turn, {
+      systemMsg,
+      nextMessages,
+      beforeMessages: nonSystem.length,
+      beforeTokens,
+      afterTokens,
+      summary: summaryText,
+      hookKind: kind,
+      transcriptTrigger: "auto",
+      trackRapidCompaction: true,
+      clearSpeculative: true,
+      updateLastCompactedTurn: true
+    })
+
+    const notice = ChatTurnEvent.cases.SystemOneNotice.make({
+      component: kind,
+      summary: `Auto-compacted context: ${nonSystem.length} → ${nextMessages.length} msgs (~${beforeTokens} → ~${afterTokens} tok)`,
+      latencyMs: 0,
+      fallback: false
+    })
+    return { compacted: true, notice }
+  })
+}
+
+export function runMidTurnCompaction(
+  host: CompactionHostState,
+  turn: TurnCompactionMutableState,
+  input: {
+    readonly reportedBeforeTokens: number
+    readonly keepRecentRounds: number
+    readonly editCountsByFile: Readonly<Record<string, number>>
+  }
+): Effect.Effect<CompactionStepResult> {
+  return Effect.gen(function* () {
+    const systemMsg = turn.turnMessages[0]
+    if (!systemMsg || systemMsg.role !== "system" || turn.turnMessages.length <= 3) {
+      return { compacted: false }
+    }
+    const candidate = compactMidTurnMessages(turn.turnMessages, {
+      keepRecentRounds: input.keepRecentRounds,
+      editCountsByFile: input.editCountsByFile,
+      reportedBeforeTokens: input.reportedBeforeTokens
+    })
+    if (!candidate.compacted) {
+      return { compacted: false }
+    }
+    const beforeNonSystemCount = turn.turnMessages.length - 1
+    const preCompactHook = yield* host.hooks.emitPreCompact(
+      {
+        turnId: turn.turnId,
+        kind: "auto_compact",
+        beforeMessages: beforeNonSystemCount,
+        beforeTokens: candidate.beforeTokens,
+        focus: turn.userPrompt.slice(0, 400)
+      },
+      {
+        endpoint: turn.activeTurnEndpoint,
+        fetchImpl: turn.fetchImpl,
+        signal: turn.signal
+      }
+    )
+    if (preCompactHook.composed.decision === "deny" || !preCompactHook.composed.continue) {
+      return { compacted: false }
+    }
+
+    const restoredMidTurn = buildPostCompactionMessages(host, "auto", candidate.compactedMessages, {
+      skipFileReads: true
+    })
+    const nextMidTurnMessages: ReadonlyArray<ChatMessage> =
+      restoredMidTurn.length > 0
+        ? [...candidate.compactedMessages, ...restoredMidTurn]
+        : candidate.compactedMessages
+    const finalAfterTokens =
+      restoredMidTurn.length > 0
+        ? estimateTurnPromptTokensConservative([systemMsg, ...nextMidTurnMessages])
+        : candidate.afterTokens
+    const noticeSummary = formatMidTurnCompactionNoticeSummary({
+      beforeTokens: candidate.beforeTokens,
+      afterTokens: finalAfterTokens,
+      archivedToolOutputs: candidate.archivedToolOutputs
+    })
+
+    yield* commitCompactedTurnMessages(host, turn, {
+      systemMsg,
+      nextMessages: nextMidTurnMessages,
+      beforeMessages: beforeNonSystemCount,
+      beforeTokens: candidate.beforeTokens,
+      afterTokens: finalAfterTokens,
+      summary: noticeSummary,
+      hookKind: "auto_compact",
+      transcriptTrigger: "auto",
+      trackRapidCompaction: false,
+      clearSpeculative: true,
+      updateLastCompactedTurn: false
+    })
+
+    const notice = ChatTurnEvent.cases.SystemOneNotice.make({
+      component: "mid_turn_compact",
+      summary: noticeSummary,
+      latencyMs: 0,
+      fallback: false
+    })
+    return { compacted: true, notice }
+  })
+}
+
+export function runSpeculativeCutover(
+  host: CompactionHostState,
+  turn: TurnCompactionMutableState,
+  specOutcome: SpeculativeCutoverOutcome
+): Effect.Effect<CompactionStepResult> {
+  return Effect.gen(function* () {
+    const systemMsg = turn.turnMessages[0]
+    if (!systemMsg) {
+      return { compacted: false }
+    }
+    const preCompactHook = yield* host.hooks.emitPreCompact(
+      {
+        turnId: turn.turnId,
+        kind: "auto_compact",
+        beforeMessages: specOutcome.beforeMessages,
+        beforeTokens: specOutcome.beforeTokens,
+        focus: turn.userPrompt.slice(0, 400)
+      },
+      {
+        endpoint: turn.activeTurnEndpoint,
+        fetchImpl: turn.fetchImpl,
+        signal: turn.signal
+      }
+    )
+    if (preCompactHook.composed.decision === "deny" || !preCompactHook.composed.continue) {
+      return { compacted: false }
+    }
+
+    const restoredSpec = buildPostCompactionMessages(host, "auto", specOutcome.messages)
+    const nextSpecMessages: ReadonlyArray<ChatMessage> =
+      restoredSpec.length > 0 ? [...specOutcome.messages, ...restoredSpec] : specOutcome.messages
+    const afterSpecTokens =
+      restoredSpec.length > 0 ? estimateHistoryTokens(nextSpecMessages) : specOutcome.afterTokens
+
+    yield* commitCompactedTurnMessages(host, turn, {
+      systemMsg,
+      nextMessages: nextSpecMessages,
+      beforeMessages: specOutcome.beforeMessages,
+      beforeTokens: specOutcome.beforeTokens,
+      afterTokens: afterSpecTokens,
+      summary: specOutcome.summary,
+      hookKind: "auto_compact",
+      transcriptTrigger: "auto",
+      trackRapidCompaction: true,
+      clearSpeculative: false,
+      updateLastCompactedTurn: true
+    })
+
+    const notice = ChatTurnEvent.cases.SystemOneNotice.make({
+      component: "auto_compact",
+      summary: `Speculative compaction cutover: ${specOutcome.beforeMessages} → ${nextSpecMessages.length} msgs (~${specOutcome.beforeTokens} → ~${afterSpecTokens} tok, saved ~${Math.round(specOutcome.timeSavedMs)}ms)`,
+      latencyMs: specOutcome.cutoverDurationMs,
+      fallback: false
+    })
+    return { compacted: true, notice }
+  })
+}
+
+export function evaluateRoundCompactionPlan(
+  host: CompactionHostState,
+  input: {
+    readonly round: number
+    readonly activeTurnEndpoint: ChatEndpoint
+    readonly turnMessages: ReadonlyArray<ChatMessage>
+    readonly wireToolCount: number
+    readonly lastReportedPromptTokens: number | undefined
+    readonly charsAtLastUsageReport: number
+    readonly lastMidTurnCompactRound: number
+    readonly midTurnCompactsThisTurn: number
+    readonly autoCompactsThisTurn: number
+  }
+): RoundCompactionPlan {
+  const configuredContextWindow =
+    host.contextWindowTokensOverride ?? resolveModelContextWindowTokens(input.activeTurnEndpoint)
+  const learnedWindow = host.getLearnedContextWindowTokens()
+  const contextWindow =
+    learnedWindow !== undefined
+      ? Math.min(configuredContextWindow, learnedWindow)
+      : configuredContextWindow
+  const estimatedToolSchemaTokens = input.wireToolCount * 140
+  const estimatedTurnTokens = estimateHistoryTokens(input.turnMessages) + estimatedToolSchemaTokens
+  const currentTurnChars = estimateHistoryChars(input.turnMessages)
+  const conservativeTurnTokens =
+    estimateTurnPromptTokensConservative(input.turnMessages) + estimatedToolSchemaTokens
+  const activeMidTurnPromptTokens =
+    input.lastReportedPromptTokens !== undefined
+      ? input.lastReportedPromptTokens +
+        estimateConservativeTokensFromChars(Math.max(0, currentTurnChars - input.charsAtLastUsageReport))
+      : conservativeTurnTokens
+  const midTurnEnabled = host.midTurnCompactionOptions.enabled !== false
+  const midTurnHighWaterRatio =
+    host.midTurnCompactionOptions.highWaterRatio ?? MID_TURN_COMPACT_HIGH_WATER_RATIO
+  const midTurnKeepRecentRounds = Math.max(
+    1,
+    Math.floor(host.midTurnCompactionOptions.keepRecentRounds ?? MID_TURN_COMPACT_KEEP_RECENT_ROUNDS)
+  )
+  const midTurnCooldownRounds = Math.max(
+    1,
+    Math.floor(host.midTurnCompactionOptions.cooldownRounds ?? MID_TURN_COMPACT_COOLDOWN_ROUNDS)
+  )
+  const midTurnContextBudget = resolveMidTurnContextBudgetTokens(input.activeTurnEndpoint, {
+    contextWindowOverride: host.contextWindowTokensOverride,
+    learnedContextWindow: learnedWindow,
+    softBudgetOverride: host.midTurnCompactionOptions.softBudgetTokens
+  })
+  const midTurnThreshold = Math.floor(midTurnContextBudget * midTurnHighWaterRatio)
+  const midTurnCooldownReady = input.round - input.lastMidTurnCompactRound >= midTurnCooldownRounds
+  const shouldAttemptMidTurnCompact =
+    midTurnEnabled &&
+    input.round > 0 &&
+    midTurnCooldownReady &&
+    input.midTurnCompactsThisTurn < 12 &&
+    activeMidTurnPromptTokens >= midTurnThreshold &&
+    input.turnMessages.length > 3
+  const canProactivelyCompact =
+    input.turnMessages.length > 3 &&
+    (host.getHistory().length > 0 || input.turnMessages.length > 4) &&
+    host.getConsecutiveCompactionFailures() < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
+    host.getRapidCompactionCount() < AUTO_COMPACT_RAPID_REFILL_LIMIT &&
+    input.autoCompactsThisTurn < 2
+  const autoCompactThreshold = Math.floor(
+    contextWindow *
+      (host.speculativeCompaction.enabled
+        ? host.speculativeCompaction.persistRatio
+        : AUTO_COMPACT_THRESHOLD_RATIO)
+  )
+  const proactivePromptTokens =
+    input.lastReportedPromptTokens !== undefined ? activeMidTurnPromptTokens : estimatedTurnTokens
+  let pendingSpeculativeCutover: SpeculativeCutoverOutcome | undefined
+  if (
+    !shouldAttemptMidTurnCompact &&
+    host.speculativeCompaction.enabled &&
+    input.turnMessages.length > 2
+  ) {
+    const nonSystem = input.turnMessages.slice(1)
+    const specOutcome = host.speculativeCompaction.evaluateStep({
+      sessionId: host.workspaceSessionId,
+      historyMessages: nonSystem,
+      estimatedPromptTokens: proactivePromptTokens,
+      contextWindowTokens: contextWindow,
+      cwd: host.getCwd(),
+      pinnedUserGoal: host.goalStore.getGoal()?.objective
+    })
+    if (
+      specOutcome.action === "committed_cutover" &&
+      canProactivelyCompact &&
+      specOutcome.afterTokens < specOutcome.beforeTokens &&
+      input.turnMessages[0]
+    ) {
+      pendingSpeculativeCutover = specOutcome
+    }
+  }
+  const shouldProactivelyCompact =
+    pendingSpeculativeCutover === undefined &&
+    canProactivelyCompact &&
+    proactivePromptTokens >= autoCompactThreshold
+  return {
+    estimatedTurnTokens,
+    activeMidTurnPromptTokens,
+    midTurnKeepRecentRounds,
+    shouldAttemptMidTurnCompact,
+    shouldProactivelyCompact,
+    pendingSpeculativeCutover
+  }
+}
+
+export function updatePostTurnSpeculativeCompaction(
+  host: CompactionHostState,
+  activeTurnEndpoint: ChatEndpoint
+): void {
+  const history = host.getHistory()
+  if (!host.speculativeCompaction.enabled || history.length < 2) return
+  const postTurnWindow =
+    host.contextWindowTokensOverride ?? resolveModelContextWindowTokens(activeTurnEndpoint)
+  const postTurnTokens = estimateHistoryTokens([
+    { role: "system", content: host.getSystemPrompt() },
+    ...history
+  ])
+  const postTurnRatio = postTurnWindow > 0 ? postTurnTokens / postTurnWindow : 0
+  if (
+    postTurnRatio >= host.speculativeCompaction.startRatio &&
+    postTurnRatio < host.speculativeCompaction.persistRatio
+  ) {
+    host.speculativeCompaction.evaluateStep({
+      sessionId: host.workspaceSessionId,
+      historyMessages: history,
+      estimatedPromptTokens: postTurnTokens,
+      contextWindowTokens: postTurnWindow,
+      cwd: host.getCwd(),
+      pinnedUserGoal: host.goalStore.getGoal()?.objective
+    })
+  } else {
+    host.speculativeCompaction.validatePrefixOrDiscard(host.workspaceSessionId, history)
+  }
+}
+
+export function formatBashEscapeMessage(entry: {
+  readonly command: string
+  readonly stdout: string
+  readonly stderr: string
+  readonly exitCode: number
+  readonly timedOut?: boolean | undefined
+}): ChatMessage {
+  const blocks: Array<string> = [
+    `<bash-input>${entry.command}</bash-input>`,
+    `<bash-stdout>${entry.stdout}</bash-stdout>`,
+    `<bash-stderr>${entry.stderr}</bash-stderr>`
+  ]
+  if (entry.exitCode !== 0 || entry.timedOut) {
+    blocks.push(
+      `<bash-status exit_code="${entry.exitCode}"${entry.timedOut ? ' timed_out="true"' : ""} />`
+    )
+  }
+  return { role: "user", content: blocks.join("\n") }
+}
+
+export function estimateSessionContextTokens(input: {
+  readonly systemPrompt: string
+  readonly history: ReadonlyArray<ChatMessage>
+  readonly activeTurnMessages: ReadonlyArray<ChatMessage> | undefined
+  readonly totalToolCount: number
+  readonly lastObservedContextTokens: number | undefined
+  readonly lastObservedContextChars: number
+}): number {
+  if (input.activeTurnMessages && input.activeTurnMessages.length > 0) {
+    const estimated = estimateHistoryTokens(input.activeTurnMessages) + input.totalToolCount * 140
+    if (input.lastObservedContextTokens !== undefined) {
+      const currentChars = estimateHistoryChars(input.activeTurnMessages)
+      const deltaTokens = Math.ceil(Math.max(0, currentChars - input.lastObservedContextChars) / 4)
+      return Math.max(estimated, input.lastObservedContextTokens + deltaTokens)
+    }
+    return estimated
+  }
+  const baseOverhead = Math.ceil(input.systemPrompt.length / 4) + input.totalToolCount * 140
+  if (input.history.length === 0) return baseOverhead
+  const estimated = baseOverhead + estimateHistoryTokens(input.history)
+  return input.lastObservedContextTokens !== undefined
+    ? Math.max(estimated, input.lastObservedContextTokens)
+    : estimated
+}
+
+export function executeSessionRewind(input: {
+  readonly options: {
+    readonly selector?: RewindSelector | undefined
+    readonly mode?: RewindMode | undefined
+  }
+  readonly turnSnapshots: TurnSnapshotStore
+  readonly fileStateCache: FileStateCache
+  readonly cwd: string
+  readonly history: ReadonlyArray<ChatMessage>
+  readonly turns: number
+  readonly transcript: SessionTranscriptWriter | undefined
+  readonly setHistory: (next: Array<ChatMessage>) => void
+  readonly setTurns: (next: number) => void
+  readonly resetObservedAndWorkspaceContext: () => void
+  readonly clearDiagnosticCache: () => void
+}): TurnRewindResult {
+  const mode: RewindMode = input.options.mode ?? "both"
+  const selector: RewindSelector = input.options.selector ?? { kind: "steps", steps: 1 }
+  const result = input.turnSnapshots.rewind({
+    selector,
+    mode,
+    fileStateCache: input.fileStateCache,
+    cwd: input.cwd
+  })
+  if (result.rewoundTurns > 0) {
+    let nextTurns = input.turns
+    if (mode === "both" || mode === "conversation-only") {
+      if (result.targetHistorySnapshot !== undefined) {
+        input.setHistory([...result.targetHistorySnapshot])
+      } else if (result.targetHistoryLength !== undefined) {
+        input.setHistory(
+          input.history.slice(0, Math.max(0, Math.min(input.history.length, result.targetHistoryLength)))
+        )
+      }
+      nextTurns = result.targetTurnsCount ?? Math.max(0, input.turns - result.rewoundTurns)
+      input.setTurns(nextTurns)
+      input.resetObservedAndWorkspaceContext()
+    }
+    input.clearDiagnosticCache()
+    input.transcript?.recordRewind?.({
+      targetTurn: result.targetTurn ?? nextTurns,
+      targetUuid: result.targetTranscriptHeadUuid ?? null,
+      mode,
+      rewoundTurns: result.rewoundTurns,
+      restoredFiles: result.restoredFiles.length,
+      removedFiles: result.removedFiles.length
+    })
+  }
+  return result
+}
+
+export function prepareLoadedSessionRestore(loaded: LoadedSession): {
+  readonly history: Array<ChatMessage>
+  readonly sessionStartedAt: string
+  readonly sessionTitle: string | undefined
+  readonly sessionTitlePersisted: boolean
+  readonly turns: number
+  readonly totalInputTokens: number
+  readonly totalOutputTokens: number
+} {
+  const sessionTitle = loaded.sessionName ?? loaded.summary.sessionName ?? loaded.summary.name
+  return {
+    history: repairToolPairInvariants(loaded.history),
+    sessionStartedAt: loaded.summary.startedAt || new Date().toISOString(),
+    sessionTitle,
+    sessionTitlePersisted: sessionTitle !== undefined,
+    turns: loaded.summary.turns,
+    totalInputTokens: loaded.totalInputTokens,
+    totalOutputTokens: loaded.totalOutputTokens
+  }
+}
+
+export interface SessionCompactionTarget {
+  getCwd(): string
+  getEndpoint(): ChatEndpoint
+  getCloudAuth(): OpenAgentsStoredAuth | undefined
+  getResolvedSystemPrompt(): string
+  getFileStateCache(): FileStateCache
+  getTodoStore(): TodoStore
+  getPlanStore(): PlanStore
+  getGoalStore(): GoalStore
+  getMicroCompactState(): MicroCompactState
+  getSpeculativeCompactionController(): PsionicSpeculativeCompactionController
+  getDecisionSettings(): DecisionGateSettings
+}
+
+type PublicCompactionHostKeys =
+  | "getCwd"
+  | "getEndpoint"
+  | "getCloudAuth"
+  | "getSystemPrompt"
+  | "fileStateCache"
+  | "todoStore"
+  | "planStore"
+  | "goalStore"
+  | "microCompactState"
+  | "speculativeCompaction"
+  | "decisionSettings"
+
+export function buildSessionCompactionHost(
+  session: SessionCompactionTarget,
+  priv: Omit<CompactionHostState, PublicCompactionHostKeys>
+): CompactionHostState {
+  return {
+    ...priv,
+    getCwd: () => session.getCwd(),
+    getEndpoint: () => session.getEndpoint(),
+    getCloudAuth: () => session.getCloudAuth(),
+    getSystemPrompt: () => session.getResolvedSystemPrompt(),
+    fileStateCache: session.getFileStateCache(),
+    todoStore: session.getTodoStore(),
+    planStore: session.getPlanStore(),
+    goalStore: session.getGoalStore(),
+    microCompactState: session.getMicroCompactState(),
+    speculativeCompaction: session.getSpeculativeCompactionController(),
+    decisionSettings: session.getDecisionSettings()
+  }
+}

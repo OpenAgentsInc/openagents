@@ -11,7 +11,6 @@ import {
 } from "@opentui/core"
 import type {
   ChatEndpoint,
-  ChatHarnessMetrics,
   ChatTurnMetrics,
   ExecutionMode
 } from "../chat/provider.ts"
@@ -115,22 +114,11 @@ export function formatTurnDurationSummary(options: {
   return `${base} · ${bg} background ${bg === 1 ? "task" : "tasks"} still running`
 }
 
-export function formatHarnessBadge(harness: ChatHarnessMetrics): string {
-  const parts = [`harness:${harness.profile}`]
-  if (harness.rewinds > 0) {
-    parts.push(`${harness.rewinds} ${harness.rewinds === 1 ? "rewind" : "rewinds"}`)
-  } else if (harness.loopsCaught > 0) {
-    parts.push(`${harness.loopsCaught} ${harness.loopsCaught === 1 ? "loop" : "loops"}`)
-  }
-  return parts.join(" · ")
-}
-
 export function formatTurnMetrics(metrics: ChatTurnMetrics): string {
   const prefix = metrics.estimated ? "~" : ""
   const tps = metrics.tokensPerSecond.toFixed(1)
   const tok = `${prefix}${metrics.outputTokens} tok`
-  const harnessPart = metrics.harness ? ` · ${formatHarnessBadge(metrics.harness)}` : ""
-  return `${prefix}${tps} tok/s${harnessPart} · ${tok} · ${formatElapsedSeconds(metrics.elapsedMs)}`
+  return `${prefix}${tps} tok/s · ${tok} · ${formatElapsedSeconds(metrics.elapsedMs)}`
 }
 
 export function formatDisplayPath(cwd: string, homeDir?: string, maxLength = 56): string {
@@ -261,7 +249,6 @@ export function formatFooterLeft(options: {
   readonly goalBadge?: string | undefined
   readonly rsiBadge?: string | undefined
   readonly tbenchBadge?: string | undefined
-  readonly vimBadge?: string | undefined
   readonly usageBadge?: string | undefined
 }): string {
   if (!options.endpoint) {
@@ -298,9 +285,6 @@ export function formatFooterLeft(options: {
   }
   if (options.todoSummary) {
     parts.push(options.todoSummary)
-  }
-  if (options.vimBadge) {
-    parts.push(options.vimBadge)
   }
   if (options.usageBadge) {
     parts.push(options.usageBadge)
@@ -801,7 +785,6 @@ export interface FooterLeftStyledOptions {
   readonly goalBadge?: string | undefined
   readonly rsiBadge?: string | undefined
   readonly todoSummary?: string | undefined
-  readonly vimBadge?: string | undefined
   readonly usageBadge?: string | undefined
 }
 
@@ -809,7 +792,7 @@ export interface FooterLeftStyledOptions {
  * Build a color-coded `StyledText` representation of the footer left HUD
  * combining model, semantic mode pills (never hiding `bypassPermissions`),
  * `!bash` indicator, git/worktree, background shells, MCP health, trust warning,
- * context-window meter, and effort/vim/usage cues.
+ * context-window meter, and effort/usage cues.
  */
 export function buildFooterLeftStyledText(
   options: FooterLeftStyledOptions,
@@ -936,10 +919,6 @@ export function buildFooterLeftStyledText(
   if (options.todoSummary) {
     pushSep()
     chunks.push(fg(theme.text.secondary)(options.todoSummary))
-  }
-  if (options.vimBadge) {
-    pushSep()
-    chunks.push(bold(fg(theme.text.accent)(options.vimBadge)))
   }
   if (options.usageBadge) {
     pushSep()

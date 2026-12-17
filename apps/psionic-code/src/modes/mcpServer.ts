@@ -6,7 +6,7 @@
  * `env_info`, `write`, `edit`, `bash`) over MCP stdio JSON-RPC 2.0:
  *   - Dual framing: supports BOTH newline-delimited JSON-RPC AND `Content-Length` framed JSON-RPC
  *   - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`
- *   - Enforces `FileStateCache` (read-before-edit & staleness checks), host OS shell sandbox,
+ *   - Enforces `FileStateCache` (read-before-edit & staleness checks),
  *     secret env scrubbing, workspace trust gate, and active permission mode / rules!
  */
 import crypto from "node:crypto"
@@ -14,7 +14,6 @@ import * as Effect from "effect/Effect"
 import {
   evaluatePermission,
   extractBlanketDeniedToolNames,
-  extractDangerouslyDisableSandbox,
   isFileEditToolName,
   loadPersistedPermissionRules,
   toContractPermissionMode,
@@ -272,8 +271,7 @@ export function createPsionicMcpServer(
       }
     }
 
-    // Enforce permission mode, rules, and sandbox bypass guard
-    const dangerouslyDisableSandbox = extractDangerouslyDisableSandbox(toolName, rawArgsJson)
+    // Enforce permission mode and rules
     const isReadOnly = tool.isReadOnly(argsObj)
     const permDecision = evaluatePermission({
       toolName,
@@ -282,8 +280,7 @@ export function createPsionicMcpServer(
       mode: toContractPermissionMode(permissionMode),
       rules: getActiveRules(),
       rawArgs: rawArgsJson,
-      input: argsObj,
-      dangerouslyDisableSandbox
+      input: argsObj
     })
 
     const formatPermissionReason = (): string => {
@@ -293,8 +290,6 @@ export function createPsionicMcpServer(
           return `rule [${r.rule.source}] ${r.rule.behavior} ${r.rule.toolName}${r.rule.pattern ? `(${r.rule.pattern})` : ""}`
         case "Mode":
           return `permission mode '${r.mode}'`
-        case "SandboxOverride":
-          return r.detail
         case "SafetyCheck":
           return `safety check: ${r.check}`
         case "Other":
@@ -354,7 +349,7 @@ export function createPsionicMcpServer(
           }
         }
       }
-      if (approval === "allow-session" && !dangerouslyDisableSandbox) {
+      if (approval === "allow-session") {
         sessionAllowRules.push({
           toolName,
           behavior: "allow",

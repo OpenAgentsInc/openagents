@@ -2,7 +2,7 @@
  * Layer 7 — Tabbed `/skills` Interactive Skills Browser & Preview Modal.
  *
  * Built on `TabbedModalFrame` & `ModalOverlayDescriptor` from `modalPrimitives.ts`.
- * Groups discovered & bundled skills by source (`All | Workspace | Global | Plugin | Bundled`),
+ * Groups discovered & bundled skills by source (`All | Workspace | Global | Bundled`),
  * supports live trigger/name/path filtering, scrollable `SKILL.md` preview, and direct invoke.
  */
 import fs from "node:fs"
@@ -28,16 +28,15 @@ import {
 } from "../modalPrimitives.ts"
 import type { PsionicThemeTokens } from "../theme.ts"
 
-export type SkillsModalTabId = "all" | "workspace" | "global" | "plugin" | "bundled"
+export type SkillsModalTabId = "all" | "workspace" | "global" | "bundled"
 
-export type SkillSourceCategory = "workspace" | "global" | "plugin" | "bundled"
+export type SkillSourceCategory = "workspace" | "global" | "bundled"
 
 export interface SkillModalItem {
   readonly name: string
   readonly description: string
   readonly skillPath: string
   readonly source: SkillSourceCategory
-  readonly pluginName?: string | undefined
   readonly whenToUse?: string | undefined
   readonly paths?: ReadonlyArray<string> | undefined
   readonly argumentHint?: string | undefined
@@ -82,13 +81,16 @@ export interface CreateSkillsModalOptions {
 
 export function discoveredSkillToModalItem(entry: DiscoveredSkillEntry): SkillModalItem {
   const isBundled = entry.sourceDir === "<bundled>" || entry.skillPath.startsWith("<bundled>:")
-  const source: SkillSourceCategory = isBundled ? "bundled" : entry.scope
+  const source: SkillSourceCategory = isBundled
+    ? "bundled"
+    : entry.scope === "workspace"
+      ? "workspace"
+      : "global"
   return {
     name: entry.name,
     description: entry.description,
     skillPath: entry.skillPath,
     source,
-    ...(entry.pluginName ? { pluginName: entry.pluginName } : {}),
     ...(entry.whenToUse ? { whenToUse: entry.whenToUse } : {}),
     ...(entry.paths ? { paths: entry.paths } : {}),
     ...(entry.argumentHint ? { argumentHint: entry.argumentHint } : {}),
@@ -134,7 +136,6 @@ export function buildSkillsModalTabs(
     { id: "all", label: "All", badge: String(skills.length) },
     { id: "workspace", label: "Workspace", badge: String(count("workspace")) },
     { id: "global", label: "Global", badge: String(count("global")) },
-    { id: "plugin", label: "Plugin", badge: String(count("plugin")) },
     { id: "bundled", label: "Bundled", badge: String(count("bundled")) }
   ]
 }
@@ -151,8 +152,7 @@ export function filterSkillsForView(state: SkillsModalState): ReadonlyArray<Skil
       s.name.toLowerCase().includes(q) ||
       s.description.toLowerCase().includes(q) ||
       (s.whenToUse?.toLowerCase().includes(q) ?? false) ||
-      (s.paths?.some((p) => p.toLowerCase().includes(q)) ?? false) ||
-      (s.pluginName?.toLowerCase().includes(q) ?? false)
+      (s.paths?.some((p) => p.toLowerCase().includes(q)) ?? false)
   )
 }
 
@@ -501,7 +501,7 @@ export function renderSkillsModal(
       const skill = slice[i]!
       const selected = state.scrollOffset + i === state.selectedIndex
       const pointer = selected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
-      const sourceBadge = skill.pluginName ? `plugin:${skill.pluginName}` : skill.source
+      const sourceBadge = skill.source
       const hint = skill.argumentHint ? ` ${skill.argumentHint}` : ""
       listBox.add(
         new TextRenderable(renderer, {

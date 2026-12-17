@@ -1,1 +1,1 @@
-export { formatElapsedSeconds, formatHarnessBadge, formatTurnMetrics } from "./layout.ts"
+export { formatElapsedSeconds, formatTurnMetrics } from "./layout.ts"

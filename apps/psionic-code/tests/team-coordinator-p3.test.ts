@@ -640,8 +640,7 @@ describe("Issue #14766 — Leader Permission Bubbling & Out-of-Process Mailbox I
         agentId: "leader-perm",
         agentName: "team-leader",
         decisionSettings: { enabled: false },
-        loadSettingsPermissions: false,
-        sandbox: { enabled: false }
+        loadSettingsPermissions: false
       }
     )
 
@@ -769,8 +768,7 @@ describe("Issue #14766 — Leader Permission Bubbling & Out-of-Process Mailbox I
           mailboxPermissionTimeoutMs: 5_000,
           mailboxPermissionPollIntervalMs: 10,
           decisionSettings: { enabled: false },
-          loadSettingsPermissions: false,
-          sandbox: { enabled: false }
+          loadSettingsPermissions: false
         }
       )
 
@@ -981,8 +979,7 @@ describe("Issue #14766 — Coordinator Mode (--coordinator / /coordinator & 4-Ph
         homeDir,
         teamsDir,
         decisionSettings: { enabled: false },
-        loadSettingsPermissions: false,
-        sandbox: { enabled: false }
+        loadSettingsPermissions: false
       }
     )
 

@@ -26,19 +26,15 @@ import {
   createMcpPickerState,
   createModelPickerState,
   createThemePickerState,
-  createVimState,
   detectOsColorScheme,
   estimateSessionUsdSpend,
   filterInteractivePickerItems,
   formatFooterLeft,
   formatFooterUsageMetrics,
-  formatVimModeBadge,
-  getVimVisualRange,
   highlightTranscriptMatch,
   openInExternalEditor,
   readStoredPreferences,
   reduceInteractivePickerKey,
-  reduceVimKey,
   resolveKeybindingsFilePath,
   resolveThemePreset,
   saveStoredPreferences,
@@ -47,32 +43,8 @@ import {
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatMessage,
-  type McpServerState,
-  type VimKeyInput,
-  type VimState
+  type McpServerState
 } from "../src/index.ts"
-
-function feedVim(initial: VimState, keys: ReadonlyArray<string | VimKeyInput>): VimState {
-  let state = initial
-  for (const k of keys) {
-    const input: VimKeyInput =
-      typeof k === "string"
-        ? k === "<Esc>"
-          ? { name: "escape" }
-          : k === "<CR>"
-            ? { name: "return" }
-            : k === "<BS>"
-              ? { name: "backspace" }
-              : { name: k.toLowerCase(), sequence: k, shift: k !== k.toLowerCase() }
-        : k
-    state = reduceVimKey(state, input).state
-  }
-  return state
-}
-
-function feedVimChars(initial: VimState, seq: string): VimState {
-  return feedVim(initial, Array.from(seq))
-}
 
 describe("Pillar 1 — @opentui/keymap Layered Contexts, Chords & User Overrides", () => {
   it("resolves layered context priority across global, composer, approval, picker, and subagent", () => {
@@ -232,111 +204,15 @@ describe("Pillar 1 — @opentui/keymap Layered Contexts, Chords & User Overrides
   })
 })
 
-describe("Pillar 2 — Pure-Functional Vim Editor Mode", () => {
-  it("supports h/j/k/l, w/b/e, 0/^/$, gg/G motions with numeric counts", () => {
-    const text = "  alpha beta gamma\nsecond line here\nthird line"
-    let s = createVimState({ text, cursor: 0, mode: "normal" })
-
-    s = feedVimChars(s, "^")
-    expect(s.cursor).toBe(2) // 'a' of alpha
-
-    s = feedVimChars(s, "2w")
-    expect(s.text.slice(s.cursor, s.cursor + 5)).toBe("gamma")
-
-    s = feedVimChars(s, "b")
-    expect(s.text.slice(s.cursor, s.cursor + 4)).toBe("beta")
-
-    s = feedVimChars(s, "e")
-    expect(s.text[s.cursor]).toBe("a") // end of 'beta'
-
-    s = feedVimChars(s, "0")
-    expect(s.cursor).toBe(0)
-
-    s = feedVimChars(s, "$")
-    expect(s.text[s.cursor]).toBe("a") // end of 'gamma'
-
-    s = feedVimChars(s, "j")
-    expect(s.text.slice(s.cursor)).toContain("e") // on line 2
-
-    s = feedVimChars(s, "G")
-    expect(s.text.slice(s.cursor)).toBe("third line")
-
-    s = feedVimChars(s, "gg")
-    expect(s.cursor).toBe(2)
-
-    s = feedVimChars(s, "3l")
-    expect(s.cursor).toBe(5)
-
-    s = feedVimChars(s, "2h")
-    expect(s.cursor).toBe(3)
-  })
-
-  it("supports operators (dw, d$, diw, dd, 2dd, cw, ciw, cc, yy, yw, x, p), visual delete, undo, and dot-repeat", () => {
-    // 1. dw & dot-repeat & undo
-    let s = createVimState({ text: "one two three four", cursor: 0, mode: "normal" })
-    s = feedVimChars(s, "dw")
-    expect(s.text).toBe("two three four")
-    s = feedVimChars(s, ".")
-    expect(s.text).toBe("three four")
-    s = feedVimChars(s, "u")
-    expect(s.text).toBe("two three four")
-    s = feedVimChars(s, "u")
-    expect(s.text).toBe("one two three four")
-
-    // 2. 2dd, yy, p (linewise yank/delete/paste)
-    let lines = createVimState({ text: "L1\nL2\nL3\nL4", cursor: 0, mode: "normal" })
-    lines = feedVimChars(lines, "2dd")
-    expect(lines.text).toBe("L3\nL4")
-    lines = feedVimChars(lines, "p")
-    expect(lines.text).toBe("L3\nL1\nL2\nL4")
-
-    lines = feedVimChars(lines, "ggyyGp")
-    expect(lines.text).toBe("L3\nL1\nL2\nL4\nL3")
-
-    // 3. cw + typed text + Esc + dot-repeat
-    let ch = createVimState({ text: "foo bar baz", cursor: 0, mode: "normal" })
-    ch = feedVim(ch, ["c", "w", "q", "u", "x", "<Esc>"])
-    expect(ch.mode).toBe("normal")
-    expect(ch.text).toBe("qux bar baz")
-    ch = feedVimChars(ch, "w.")
-    expect(ch.text).toBe("qux qux baz")
-
-    // 4. ciw & diw from middle of word
-    let iw = createVimState({ text: "hello world test", cursor: 8, mode: "normal" }) // inside 'world'
-    iw = feedVim(iw, ["c", "i", "w", "p", "s", "i", "<Esc>"])
-    expect(iw.text).toBe("hello psi test")
-    iw = feedVimChars(iw, "wdiw")
-    expect(iw.text).toBe("hello psi ")
-
-    // 5. d$, x, and visual mode delete
-    let vis = createVimState({ text: "abcdefg", cursor: 1, mode: "normal" })
-    vis = feedVimChars(vis, "vll")
-    expect(vis.mode).toBe("visual")
-    expect(formatVimModeBadge(vis.mode)).toBe("VISUAL")
-    expect(getVimVisualRange(vis)).toEqual({ start: 1, end: 4 })
-    vis = feedVimChars(vis, "d")
-    expect(vis.mode).toBe("normal")
-    expect(vis.text).toBe("aefg")
-    vis = feedVimChars(vis, "x")
-    expect(vis.text).toBe("afg")
-    vis = feedVimChars(vis, "d$")
-    expect(vis.text).toBe("a")
-
-    // 6. Mode switches: i, a, I, A, o, O
-    let m = createVimState({ text: "hi", cursor: 0, mode: "normal" })
-    m = feedVim(m, ["A", "!", "<Esc>", "o", "2", "<Esc>", "O", "1", "<Esc>"])
-    expect(m.text).toBe("hi!\n1\n2")
-  })
-
-  it("persists editorMode and screenMode preferences and dispatches /vim and /config commands", () => {
-    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-vim-prefs-"))
+describe("Pillar 2 — Preferences & /config Dispatch", () => {
+  it("persists screenMode and theme preferences and dispatches /config commands", () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-prefs-"))
     try {
       saveStoredPreferences(
-        { editorMode: "vim", screenMode: "inline", theme: "auto" },
+        { screenMode: "inline", theme: "auto" },
         tmpHome
       )
       const loaded = readStoredPreferences(tmpHome)
-      expect(loaded?.editorMode).toBe("vim")
       expect(loaded?.screenMode).toBe("inline")
       expect(loaded?.theme).toBe("auto")
 
@@ -347,18 +223,8 @@ describe("Pillar 2 — Pure-Functional Vim Editor Mode", () => {
         model: "test-model"
       }
       const session = new ChatSession(mockEndpoint, undefined, [], "local")
-      expect(session.handleInput("/vim")).toEqual({ kind: "vim", action: "toggle" })
-      expect(session.handleInput("/vim on")).toEqual({ kind: "vim", action: "on" })
-      expect(session.handleInput("/vim off")).toEqual({ kind: "vim", action: "off" })
-      expect(session.handleInput("/vim status")).toEqual({ kind: "vim", action: "status" })
       expect(session.handleInput("/config")).toEqual({ kind: "config", action: "open" })
       expect(session.handleInput("/settings")).toEqual({ kind: "config", action: "open" })
-      expect(session.handleInput("/config editorMode vim")).toEqual({
-        kind: "config",
-        action: "set",
-        key: "editorMode",
-        value: "vim"
-      })
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }
@@ -372,14 +238,14 @@ describe("Pillar 3 — Async @file Indexing & Composer Ergonomics", () => {
       fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true })
       fs.mkdirSync(path.join(tmpDir, "node_modules/pkg"), { recursive: true })
       fs.writeFileSync(path.join(tmpDir, "src/index.ts"), "export const x = 1\n")
-      fs.writeFileSync(path.join(tmpDir, "src/vim.ts"), "export const y = 2\n")
+      fs.writeFileSync(path.join(tmpDir, "src/layout.ts"), "export const y = 2\n")
       fs.writeFileSync(path.join(tmpDir, "node_modules/pkg/ignored.js"), "ignored")
 
       // 1. Plain non-git directory uses fs.promises fallback asynchronously
       const fsIndex = new WorkspaceFileIndex(tmpDir, { useGit: false })
       expect(fsIndex.isWarm()).toBe(false)
       let notified = false
-      const coldResult = fsIndex.querySync("vim", {
+      const coldResult = fsIndex.querySync("layout", {
         onUpdated: () => {
           notified = true
         }
@@ -391,22 +257,22 @@ describe("Pillar 3 — Async @file Indexing & Composer Ergonomics", () => {
       const files = await fsIndex.warmAsync()
       expect(notified).toBe(true)
       expect(fsIndex.isWarm()).toBe(true)
-      expect(files).toContain("src/vim.ts")
+      expect(files).toContain("src/layout.ts")
       expect(files).toContain("src/index.ts")
       expect(files.some((f) => f.includes("node_modules"))).toBe(false)
 
-      const items = computeAutocompleteItems("inspect @vim", {
+      const items = computeAutocompleteItems("inspect @layout", {
         workspaceFiles: fsIndex.querySync()
       })
-      expect(items[0]?.label).toBe("@src/vim.ts")
+      expect(items[0]?.label).toBe("@src/layout.ts")
 
       // 2. Git repo uses async `git ls-files`
       execFileSync("git", ["init", "-q"], { cwd: tmpDir })
-      execFileSync("git", ["add", "src/index.ts", "src/vim.ts"], { cwd: tmpDir })
+      execFileSync("git", ["add", "src/index.ts", "src/layout.ts"], { cwd: tmpDir })
       const gitIndex = new WorkspaceFileIndex(tmpDir, { useGit: true })
       const gitFiles = await gitIndex.warmAsync()
       expect(gitFiles).toContain("src/index.ts")
-      expect(gitFiles).toContain("src/vim.ts")
+      expect(gitFiles).toContain("src/layout.ts")
       expect(gitIndex.querySync("index")).toEqual(["src/index.ts"])
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
@@ -520,15 +386,15 @@ describe("Pillar 3 — Async @file Indexing & Composer Ergonomics", () => {
     // 4. ReverseHistorySearch (Ctrl+R)
     const search = new ReverseHistorySearch()
     search.start(
-      ["git status", "fix vitest timeout", "run pnpm check", "fix vim dot repeat"],
+      ["git status", "fix vitest timeout", "run pnpm check", "fix paste pill wrap"],
       "partial draft"
     )
     expect(search.isActive()).toBe(true)
     search.appendChar("f")
     search.appendChar("i")
     search.appendChar("x")
-    expect(search.getState().matches).toEqual(["fix vim dot repeat", "fix vitest timeout"])
-    expect(search.getState().currentMatch).toBe("fix vim dot repeat")
+    expect(search.getState().matches).toEqual(["fix paste pill wrap", "fix vitest timeout"])
+    expect(search.getState().currentMatch).toBe("fix paste pill wrap")
     search.nextMatch()
     expect(search.getState().currentMatch).toBe("fix vitest timeout")
     expect(search.formatPromptBar()).toContain("[2/2]")
@@ -594,22 +460,20 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
 
     // 3. /config picker (Space/Enter toggle)
     const configPicker = createConfigPickerState({
-      editorMode: "normal",
       theme: "dark",
       screenMode: "alternate-screen",
       executionMode: "auto",
       permissionMode: "auto",
       reasoningEffort: "auto",
-      decoderHarness: "auto",
       showThinking: true
     })
-    expect(configPicker.items.some((i) => i.id === "editorMode")).toBe(true)
+    expect(configPicker.items.some((i) => i.id === "theme")).toBe(true)
     expect(configPicker.items.some((i) => i.id === "screenMode")).toBe(true)
     const cfgToggle = reduceInteractivePickerKey(configPicker, { name: "space" })
     expect(cfgToggle.action.type).toBe("select")
     if (cfgToggle.action.type === "select") {
-      expect(cfgToggle.action.item.payload.key).toBe("editorMode")
-      expect(cfgToggle.action.item.payload.nextValue).toBe("vim")
+      expect(cfgToggle.action.item.payload.key).toBe("theme")
+      expect(cfgToggle.action.item.payload.nextValue).toBe("light")
     }
 
     // 4. /mcp picker (connect/disconnect/refresh shortcuts)
@@ -743,26 +607,22 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
         model: "google/gemini-4-neon"
       },
       mode: "auto",
-      vimBadge: "NORMAL",
       usageBadge: badge
     })
-    expect(footerLine).toContain("NORMAL")
     expect(footerLine).toContain("cache 80%")
   })
 
-  it("maintains strict 1:1 BUILTIN_COMMANDS parity including /config and /vim", () => {
+  it("maintains strict 1:1 BUILTIN_COMMANDS parity including /config", () => {
     const builtinNames = BUILTIN_COMMANDS.map((c) => c.name).sort()
     const handlerNames = Object.keys(BUILTIN_COMMAND_HANDLERS).sort()
     const autocompleteNames = BUILTIN_SLASH_COMMANDS.map((c) => c.name).sort()
 
     expect(builtinNames).toContain("config")
-    expect(builtinNames).toContain("vim")
     expect(handlerNames).toEqual(builtinNames)
     expect(autocompleteNames).toEqual(builtinNames)
 
     const registry = new CommandRegistry()
     expect(registry.resolve("config")?.descriptor.name).toBe("config")
     expect(registry.resolve("settings")?.descriptor.name).toBe("config")
-    expect(registry.resolve("vim")?.descriptor.name).toBe("vim")
   })
 })

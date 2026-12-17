@@ -7,8 +7,8 @@
  *   and recent project sessions + quick tips on the right.
  * - Narrow terminals (`cols < 80`): clean single-column stacked layout with zero clipping.
  * - Startup `StatusNotices`: actionable local health notices (`$HOME` workspace warning,
- *   large instruction files, malformed settings, untrusted workspace, MCP failures,
- *   opt-in sandbox status). Strictly local diagnostics only.
+ *   large instruction files, malformed settings, untrusted workspace, MCP failures).
+ *   Strictly local diagnostics only.
  */
 import path from "node:path"
 import {
@@ -43,7 +43,6 @@ export interface WelcomeStatusNotice {
     | "invalid_settings"
     | "untrusted_workspace"
     | "mcp_failures"
-    | "sandbox_active"
     | "custom"
   readonly severity: WelcomeNoticeSeverity
   readonly message: string
@@ -118,7 +117,6 @@ export function buildStartupStatusNotices(options: {
   readonly invalidSettingsCount?: number | undefined
   readonly untrustedWorkspaceWarning?: string | undefined
   readonly failedMcpServers?: number | undefined
-  readonly hostShellSandboxEnabled?: boolean | undefined
 }): ReadonlyArray<WelcomeStatusNotice> {
   const notices: Array<WelcomeStatusNotice> = []
 
@@ -170,15 +168,6 @@ export function buildStartupStatusNotices(options: {
       severity: "warning",
       message: `${n} MCP ${n === 1 ? "server" : "servers"} failed to connect.`,
       hint: "Run /mcp to inspect or reconnect."
-    })
-  }
-
-  if (options.hostShellSandboxEnabled) {
-    notices.push({
-      code: "sandbox_active",
-      severity: "info",
-      message: "Opt-in host shell sandbox is active.",
-      hint: "Run /sandbox to view or toggle."
     })
   }
 

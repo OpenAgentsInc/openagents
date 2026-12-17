@@ -10,8 +10,7 @@
  * 6. Settings cascade & local managed-policy JSON validity
  * 7. User keybindings JSON & conflict/shadowing validity
  * 8. MCP config files & live server health
- * 9. Declarative plugin manifest validity
- * 10. Workspace/user instruction file (`AGENTS.md`/`CLAUDE.md`) sizes
+ * 9. Workspace/user instruction file (`AGENTS.md`/`CLAUDE.md`) sizes
  */
 import { execFile } from "node:child_process"
 import fs from "node:fs"
@@ -31,7 +30,6 @@ import {
   type LocalPsionicProcessProbeDeps
 } from "../chat/localPsionic.ts"
 import type { McpServerState } from "../mcp/client.ts"
-import { loadDeclarativePlugins } from "../plugins/loader.ts"
 import { resolveDefaultManagedSettingsDir } from "../policy/managedPolicy.ts"
 import {
   readSettingsFile,
@@ -814,84 +812,6 @@ function checkMcpConfigAndHealth(
   }
 }
 
-function checkPlugins(
-  cwd: string,
-  homeDir: string,
-  trustWorkspace: boolean
-): DoctorCheckResult {
-  const startedAt = Date.now()
-  const result = loadDeclarativePlugins({
-    cwd,
-    homeDir,
-    trustedWorkspace: trustWorkspace,
-    bypassCache: true
-  })
-  const durationMs = Date.now() - startedAt
-
-  const manifestErrors = result.rejected.filter(
-    (r) =>
-      r.code === "invalid_manifest" ||
-      r.code === "read_error" ||
-      r.code === "unsupported_schema_version" ||
-      r.code === "invalid_name"
-  )
-  const otherRejections = result.rejected.filter(
-    (r) =>
-      r.code !== "invalid_manifest" &&
-      r.code !== "read_error" &&
-      r.code !== "unsupported_schema_version" &&
-      r.code !== "invalid_name"
-  )
-
-  if (manifestErrors.length > 0) {
-    return {
-      id: "plugins",
-      title: "Plugins",
-      category: "extensibility",
-      status: "fail",
-      summary: `${manifestErrors.length} invalid plugin manifest(s) (${result.plugins.length} valid)`,
-      detail: manifestErrors.map((r) => `${r.manifestPath}: [${r.code}] ${r.reason}`).join("\n"),
-      fix: "Fix the invalid plugin.json manifest(s) or remove broken plugin directories.",
-      durationMs,
-      metadata: {
-        loadedCount: result.plugins.length,
-        rejectedCount: result.rejected.length
-      }
-    }
-  }
-
-  if (otherRejections.length > 0) {
-    return {
-      id: "plugins",
-      title: "Plugins",
-      category: "extensibility",
-      status: "warn",
-      summary: `${result.plugins.length} loaded, ${otherRejections.length} skipped/blocked`,
-      detail: otherRejections
-        .map((r) => `${r.name || r.manifestPath}: [${r.code}] ${r.reason}`)
-        .join("\n"),
-      durationMs,
-      metadata: {
-        loadedCount: result.plugins.length,
-        rejectedCount: result.rejected.length
-      }
-    }
-  }
-
-  return {
-    id: "plugins",
-    title: "Plugins",
-    category: "extensibility",
-    status: "pass",
-    summary:
-      result.plugins.length > 0
-        ? `${result.plugins.length} plugin(s) valid`
-        : "No plugins installed",
-    durationMs,
-    metadata: { loadedCount: result.plugins.length, rejectedCount: 0 }
-  }
-}
-
 function checkInstructionSizes(
   cwd: string,
   homeDir: string,
@@ -979,7 +899,6 @@ export async function runDoctorChecks(
     100,
     Math.floor(options.execTimeoutMs ?? DEFAULT_DOCTOR_EXEC_TIMEOUT_MS)
   )
-  const trustWorkspace = options.trustWorkspace !== false
   const largeInstructionAdvisoryChars =
     options.largeInstructionAdvisoryChars ?? LARGE_INSTRUCTION_ADVISORY_CHARS
 
@@ -1019,7 +938,6 @@ export async function runDoctorChecks(
   )
   const keybindingsCheck = checkKeybindings(homeDir)
   const mcpCheck = checkMcpConfigAndHealth(cwd, homeDir, options.mcpServers)
-  const pluginsCheck = checkPlugins(cwd, homeDir, trustWorkspace)
   const instructionsCheck = checkInstructionSizes(
     cwd,
     homeDir,
@@ -1035,7 +953,6 @@ export async function runDoctorChecks(
     settingsCheck,
     keybindingsCheck,
     mcpCheck,
-    pluginsCheck,
     instructionsCheck
   ]
 

@@ -4,8 +4,7 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 import type { CustomAgentProfile } from "../src/agents/customProfiles.ts"
 import { HOOK_EVENT_NAMES, type HookDefinition } from "../src/hooks/schema.ts"
-import type { RejectedPluginRecord } from "../src/plugins/loader.ts"
-import { createModalStackController, type ModalKeyInput } from "../src/tui/modalPrimitives.ts"
+import type { ModalKeyInput } from "../src/tui/modalPrimitives.ts"
 import {
   BUILTIN_SUBAGENT_PROFILES,
   createAgentsModalDescriptor,
@@ -17,12 +16,6 @@ import {
   buildSampleHookPayload,
   createHooksModalDescriptor
 } from "../src/tui/modals/hooksModal.ts"
-import {
-  createPluginsModalDescriptor,
-  type DiscoverPluginEntry,
-  type InstalledPluginViewItem,
-  type PluginMarketplaceEntry
-} from "../src/tui/modals/pluginsModal.ts"
 import {
   createSkillsModalDescriptor,
   type SkillModalItem
@@ -47,145 +40,7 @@ function typeText(handle: (key: ModalKeyInput) => unknown, text: string): void {
   }
 }
 
-describe("Wave 3D — Management Modals (/plugins, /hooks, /agents, /skills)", () => {
-  it("pluginsModal manages Installed/Discover/Marketplaces/Errors tabs, filter, toggle, install & uninstall", () => {
-    const installed: ReadonlyArray<InstalledPluginViewItem> = [
-      {
-        name: "lint-kit",
-        version: "1.2.0",
-        description: "Local linter integration",
-        layer: "project",
-        enabled: true,
-        rootDir: "/repo/.openagents/plugins/lint-kit",
-        manifestPath: "/repo/.openagents/plugins/lint-kit/plugin.json",
-        commandCount: 2,
-        skillCount: 1,
-        agentCount: 0,
-        hookCount: 1,
-        mcpServerCount: 0,
-        lspServerCount: 1
-      },
-      {
-        name: "corp-guard",
-        version: "0.9.0",
-        description: "Managed policy plugin",
-        layer: "managed",
-        enabled: true,
-        rootDir: "/etc/psionic/plugins/corp-guard",
-        manifestPath: "/etc/psionic/plugins/corp-guard/plugin.json",
-        commandCount: 0,
-        skillCount: 0,
-        agentCount: 0,
-        hookCount: 2,
-        mcpServerCount: 0,
-        lspServerCount: 0
-      }
-    ]
-    const discover: ReadonlyArray<DiscoverPluginEntry> = [
-      {
-        name: "rust-analyzer-pack",
-        version: "2.0.1",
-        description: "Rust LSP & cargo skills",
-        marketplace: "local-registry",
-        source: "/tmp/plugins/rust-analyzer-pack",
-        tags: ["rust", "lsp"]
-      }
-    ]
-    const marketplaces: ReadonlyArray<PluginMarketplaceEntry> = [
-      {
-        id: "local-reg",
-        name: "Local Registry",
-        source: "file:///Users/dev/.openagents/marketplaces/local.json",
-        enabled: true,
-        pluginCount: 12
-      }
-    ]
-    const errors: ReadonlyArray<RejectedPluginRecord> = [
-      {
-        name: "broken-plugin",
-        layer: "user",
-        manifestPath: "/tmp/broken/plugin.json",
-        code: "invalid_manifest",
-        reason: "Missing required version field"
-      }
-    ]
-
-    const toggled: Array<{ name: string; enabled: boolean }> = []
-    const uninstalled: Array<string> = []
-    const installedEvents: Array<string> = []
-    const marketToggled: Array<{ id: string; enabled: boolean }> = []
-
-    const { controller, descriptor } = createPluginsModalDescriptor({
-      installed,
-      discover,
-      marketplaces,
-      errors,
-      onToggleEnable: (name, enabled) => toggled.push({ name, enabled }),
-      onUninstall: (name) => uninstalled.push(name),
-      onInstall: (entry) => installedEvents.push(entry.name),
-      onToggleMarketplace: (id, enabled) => marketToggled.push({ id, enabled })
-    })
-
-    const stack = createModalStackController()
-    stack.push(descriptor)
-
-    // Toggle enable/disable on first plugin
-    stack.dispatchKey(k("space", { sequence: " " }))
-    expect(controller.getState().installed[0]?.enabled).toBe(false)
-    expect(toggled).toEqual([{ name: "lint-kit", enabled: false }])
-
-    // Inspect detail & toggle back
-    stack.dispatchKey(k("return"))
-    expect(controller.getState().inspecting).toBe(true)
-    stack.dispatchKey(k("escape"))
-    expect(controller.getState().inspecting).toBe(false)
-
-    // Managed plugin refuses uninstall
-    stack.dispatchKey(k("down"))
-    stack.dispatchKey(k("u"))
-    expect(controller.getState().confirmUninstallName).toBeUndefined()
-    expect(controller.getState().notice).toContain("Managed plugin")
-
-    // Uninstall project plugin with confirmation
-    stack.dispatchKey(k("up"))
-    stack.dispatchKey(k("u"))
-    expect(controller.getState().confirmUninstallName).toBe("lint-kit")
-    stack.dispatchKey(k("y"))
-    expect(uninstalled).toEqual(["lint-kit"])
-    expect(controller.getState().installed.map((p) => p.name)).toEqual(["corp-guard"])
-
-    // Switch to Discover tab and install
-    stack.dispatchKey(k("tab"))
-    expect(controller.getState().activeTabId).toBe("discover")
-    stack.dispatchKey(k("return"))
-    expect(installedEvents).toEqual(["rust-analyzer-pack"])
-    expect(controller.getState().installed.some((p) => p.name === "rust-analyzer-pack")).toBe(true)
-
-    // Switch to Marketplaces tab and toggle
-    stack.dispatchKey(k("tab"))
-    expect(controller.getState().activeTabId).toBe("marketplaces")
-    stack.dispatchKey(k("space", { sequence: " " }))
-    expect(marketToggled).toEqual([{ id: "local-reg", enabled: false }])
-
-    // Switch to Errors tab
-    stack.dispatchKey(k("tab"))
-    expect(controller.getState().activeTabId).toBe("errors")
-    expect(controller.getState().errors.length).toBe(1)
-
-    // Filter mode
-    stack.dispatchKey(k("/", { sequence: "/" }))
-    typeText((key) => stack.dispatchKey(key), "broken")
-    stack.dispatchKey(k("return"))
-    expect(controller.getState().filterQuery).toBe("broken")
-
-    // Esc clears filter first, second Esc closes modal
-    stack.dispatchKey(k("escape"))
-    expect(controller.getState().filterQuery).toBe("")
-    expect(stack.isOpen()).toBe(true)
-    stack.dispatchKey(k("escape"))
-    expect(stack.isOpen()).toBe(false)
-  })
-
+describe("Wave 3D — Management Modals (/hooks, /agents, /skills)", () => {
   it("hooksModal lists all 27 HOOK_EVENT_NAMES, supports CRUD for command/http/prompt/agent & real dryRunHooks", () => {
     const initialHooks: ReadonlyArray<HookDefinition> = [
       {

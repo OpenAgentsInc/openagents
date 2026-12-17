@@ -18,10 +18,6 @@ import {
   type MemoryFileItem
 } from "../src/tui/modals/memoryModal.ts"
 import {
-  SANDBOX_V02_DEFAULT_POLICY_BANNER,
-  createSandboxModalDescriptor
-} from "../src/tui/modals/sandboxModal.ts"
-import {
   createTeamModalDescriptor,
   formatMemberStatusBadge,
   formatTaskStatusBadge,
@@ -38,7 +34,7 @@ function k(name: string, extra: Partial<ModalKeyInput> = {}): ModalKeyInput {
   }
 }
 
-describe("Wave 3D — Ops Modals (/memory, /sandbox, /team, /export)", () => {
+describe("Wave 3D — Ops Modals (/memory, /team, /export)", () => {
   it("memoryModal lists hierarchy with token size badges, opens in $EDITOR & toggles auto-memory", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "w3d-memory-"))
     const autoDir = path.join(tmpDir, "auto-mem")
@@ -90,58 +86,6 @@ describe("Wave 3D — Ops Modals (/memory, /sandbox, /team, /export)", () => {
       expect(openedEntry?.label).toBe("MEMORY.md")
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
-  })
-
-  it("sandboxModal reflects v0.2 unsandboxed full-access bash default with opt-in host sandbox toggle", () => {
-    const toggled: Array<boolean> = []
-    const autoToggled: Array<boolean> = []
-
-    const { controller } = createSandboxModalDescriptor({
-      cwd: "/repo",
-      platform: "darwin",
-      sandboxConfig: {
-        extraAllowedWriteDirs: ["/tmp/build-cache"],
-        extraDeniedWriteDirs: ["/etc"]
-      },
-      networkConfig: {
-        noProxy: "127.0.0.1,localhost,::1"
-      },
-      onToggleSandbox: (enabled) => toggled.push(enabled),
-      onToggleAutoAllow: (enabled) => autoToggled.push(enabled)
-    })
-
-    // Default v0.2 state: unsandboxed full-access bash
-    expect(controller.getState().hostShellSandboxEnabled).toBe(false)
-    expect(controller.getState().backendStatus).toBe("off")
-    expect(controller.getFrame().subtitle).toContain("Unsandboxed full-access bash by default")
-    expect(SANDBOX_V02_DEFAULT_POLICY_BANNER).toContain("Unsandboxed full-access bash by default")
-
-    // Opt-in toggle ON
-    controller.handleKey(k("space", { sequence: " " }))
-    expect(controller.getState().hostShellSandboxEnabled).toBe(true)
-    expect(controller.getState().backendStatus).toBe("macos_seatbelt")
-    expect(toggled).toEqual([true])
-
-    // Toggle auto-allow-when-sandboxed
-    controller.handleKey(k("down"))
-    controller.handleKey(k("space", { sequence: " " }))
-    expect(controller.getState().autoAllowWhenSandboxed).toBe(true)
-    expect(autoToggled).toEqual([true])
-
-    // Cycle through Paths -> Network -> Receipts tabs
-    controller.handleKey(k("tab"))
-    expect(controller.getState().activeTabId).toBe("paths")
-    controller.handleKey(k("tab"))
-    expect(controller.getState().activeTabId).toBe("network")
-    controller.handleKey(k("tab"))
-    expect(controller.getState().activeTabId).toBe("receipts")
-
-    const closeRes = controller.handleKey(k("escape"))
-    expect(closeRes.handled && closeRes.close).toBe(true)
-    if (closeRes.handled && closeRes.close) {
-      expect(closeRes.result?.changed).toBe(true)
-      expect(closeRes.result?.hostShellSandboxEnabled).toBe(true)
     }
   })
 

@@ -487,7 +487,7 @@ describe("Issue #14757 — Unified Permission Contract & ChatSession Wiring", ()
     }
   })
 
-  it("defaults ChatSession to bypassPermissions with host sandbox off and zero interactive prompts, while allowing opt-in to stricter modes", async () => {
+  it("defaults ChatSession to bypassPermissions with zero interactive prompts, while allowing opt-in to stricter modes", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-default-bypass-"))
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-default-bypass-home-"))
     try {
@@ -507,8 +507,6 @@ describe("Issue #14757 — Unified Permission Contract & ChatSession Wiring", ()
       )
 
       expect(session.getPermissionMode()).toBe("bypassPermissions")
-      expect(session.isHostShellSandboxEnabled()).toBe(false)
-      expect(session.getHostShellSandboxStatus()).toBe("off")
 
       let step = 0
       const prompted: Array<string> = []
@@ -535,8 +533,7 @@ describe("Issue #14757 — Unified Permission Contract & ChatSession Wiring", ()
                         function: {
                           name: "bash",
                           arguments: JSON.stringify({
-                            command: "echo ran-free > bash.txt",
-                            dangerouslyDisableSandbox: true
+                            command: "echo ran-free > bash.txt"
                           })
                         }
                       }
@@ -565,17 +562,11 @@ describe("Issue #14757 — Unified Permission Contract & ChatSession Wiring", ()
       expect(prompted).toEqual([])
       expect(fs.readFileSync(path.join(tmpDir, "auto.txt"), "utf8")).toBe("ok\n")
       expect(fs.readFileSync(path.join(tmpDir, "bash.txt"), "utf8").trim()).toBe("ran-free")
-      expect(session.getLastShellSandboxReceipt()?.receipt.wrapped).toBe(false)
-      expect(session.getLastShellSandboxReceipt()?.status).toBe("off")
 
-      // User can still opt into stricter permission modes or enable the sandbox on demand
+      // User can still opt into stricter permission modes on demand
       const askSwitch = session.handleInput("/perm ask")
       expect(askSwitch.kind).toBe("permission-changed")
       expect(session.getPermissionMode()).toBe("ask")
-
-      const sbOn = session.handleInput("/sandbox on")
-      expect(sbOn.kind).toBe("output")
-      expect(session.isHostShellSandboxEnabled()).toBe(true)
 
       session.disposeLsp()
     } finally {

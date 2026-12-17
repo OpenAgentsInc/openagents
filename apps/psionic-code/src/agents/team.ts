@@ -16,7 +16,6 @@ import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   enforcePermissionFloor,
-  extractDangerouslyDisableSandbox,
   type AgentPermissionMode,
   type ToolApprovalDecision,
   type ToolApprovalHandler,
@@ -199,7 +198,7 @@ export interface WorkerApprovalHandlerOptions {
  * - Attaches explicit `workerId` & `workerName` attribution (plus `[worker: ...]` badge in `reason`).
  * - Routes in-process requests directly to the leader's `onApprovalRequest` callback.
  * - Writes back `"allow-session"` rules to the leader with `preserveMode: true` (never silently
- *   weakening the leader's `permissionMode`, and never caching `dangerouslyDisableSandbox`).
+ *   weakening the leader's `permissionMode`).
  * - Falls back cleanly to file-locked mailbox IPC when no in-process callback is attached and
  *   `enableMailboxFallback` is enabled (out-of-process workers).
  */
@@ -229,11 +228,9 @@ export function createWorkerApprovalHandler(
       workerName: req.workerName ?? options.workerName
     }
 
-    const sandboxBypass = extractDangerouslyDisableSandbox(req.toolName, req.rawArgs)
-
     if (options.leaderOnApprovalRequest) {
       const decision = await options.leaderOnApprovalRequest(attributedRequest)
-      if (decision === "allow-session" && !sandboxBypass) {
+      if (decision === "allow-session") {
         options.onLeaderAllowSessionRule?.(req.toolName, { preserveMode: true })
       }
       return decision
@@ -250,7 +247,7 @@ export function createWorkerApprovalHandler(
       pollIntervalMs: options.mailboxPollIntervalMs,
       signal: options.signal
     })
-    if (ipc.decision === "allow-session" && !sandboxBypass) {
+    if (ipc.decision === "allow-session") {
       options.onLeaderAllowSessionRule?.(req.toolName, { preserveMode: true })
     }
     return ipc.decision

@@ -1532,7 +1532,6 @@ export interface HookRunnerOptions {
   readonly cwd: string
   readonly homeDir?: string | undefined
   readonly sessionHooks?: ReadonlyArray<HookDefinition> | undefined
-  readonly pluginHooks?: ReadonlyArray<HookDefinition> | undefined
   readonly managedHooks?: ReadonlyArray<HookDefinition> | undefined
   readonly allowManagedHooksOnly?: boolean | undefined
   readonly loadSettingsHooks?: boolean | undefined
@@ -1631,7 +1630,6 @@ export class HookRunner {
   private readonly cwd: string
   private readonly homeDir: string | undefined
   private readonly sessionHooks: ReadonlyArray<HookDefinition>
-  private pluginHooks: ReadonlyArray<HookDefinition>
   private managedHooks: ReadonlyArray<HookDefinition>
   private allowManagedHooksOnly: boolean
   private readonly loadSettingsHooks: boolean
@@ -1655,9 +1653,6 @@ export class HookRunner {
     this.homeDir = options.homeDir
     this.sessionHooks = Object.freeze(
       (options.sessionHooks ?? []).map((h) => Object.freeze({ ...h, source: h.source ?? "session" }))
-    )
-    this.pluginHooks = Object.freeze(
-      (options.pluginHooks ?? []).map((h) => Object.freeze({ ...h, source: h.source ?? "plugin" }))
     )
     this.managedHooks = Object.freeze(
       (options.managedHooks ?? []).map((h) => Object.freeze({ ...h, source: "policy" as const }))
@@ -1711,7 +1706,6 @@ export class HookRunner {
     const combined: Array<HookDefinition> = [
       ...this.managedHooks,
       ...this.sessionHooks,
-      ...this.pluginHooks,
       ...persisted.hooks.map((h) => Object.freeze({ ...h }))
     ]
 
@@ -1733,16 +1727,6 @@ export class HookRunner {
    * Explicitly reload hook definitions from disk into a fresh immutable snapshot.
    */
   reload(): HookReloadResult {
-    return this.captureSnapshot()
-  }
-
-  /**
-   * Atomically swap plugin-contributed hook definitions and recapture the snapshot.
-   */
-  setPluginHooks(hooks: ReadonlyArray<HookDefinition>): HookReloadResult {
-    this.pluginHooks = Object.freeze(
-      hooks.map((h) => Object.freeze({ ...h, source: h.source ?? "plugin" }))
-    )
     return this.captureSnapshot()
   }
 

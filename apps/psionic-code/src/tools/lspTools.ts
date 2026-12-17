@@ -665,7 +665,7 @@ export class SessionLspBridge {
             .join("; ")}.`
         : " No external stdio LSP servers are currently registered."
     return new LspNamespaceError({
-      message: `LSP operation '${operation}' is unavailable for '${filePath}' (${ext}): no configured stdio LSP server supports this file type.${configured} Register an LSP server via plugin.json \`lspServers\` or \`SessionLspBridge.registerStdioServer()\`.`
+      message: `LSP operation '${operation}' is unavailable for '${filePath}' (${ext}): no configured stdio LSP server supports this file type.${configured} Register an LSP server via \`SessionLspBridge.registerStdioServer()\`.`
     })
   }
 
@@ -1053,7 +1053,7 @@ export function createLspTool(bridge: SessionLspBridge): WorkspaceTool {
   return {
     name: LSP_TOOL_NAME,
     description:
-      "Language Server Protocol code intelligence for TypeScript, Coax, and configured stdio LSP servers (`rust-analyzer`, `pyright`, `gopls`, `clangd`, plugin `lspServers`). Supports 9 operations: `diagnostics`, `definition`, `references`, `symbols`, `hover`, `goToImplementation`, `prepareCallHierarchy`, `incomingCalls`, and `outgoingCalls`.",
+      "Language Server Protocol code intelligence for TypeScript, Coax, and configured stdio LSP servers (`rust-analyzer`, `pyright`, `gopls`, `clangd`). Supports 9 operations: `diagnostics`, `definition`, `references`, `symbols`, `hover`, `goToImplementation`, `prepareCallHierarchy`, `incomingCalls`, and `outgoingCalls`.",
     origin: "builtin",
     parameters: {
       type: "object",

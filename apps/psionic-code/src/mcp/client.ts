@@ -1172,7 +1172,6 @@ export interface McpManagerOptions {
   readonly taskRuntime?: TaskRuntime | undefined
   readonly autoBackgroundThresholdMs?: number | undefined
   readonly toolCallTimeoutMs?: number | undefined
-  readonly pluginServers?: ReadonlyArray<DiscoveredLocalMcpServer> | undefined
   readonly allowManagedMcpServersOnly?: boolean | undefined
   readonly managedMcpServerNames?: ReadonlyArray<string> | undefined
   readonly managedMcpServers?: ReadonlyArray<DiscoveredLocalMcpServer> | undefined
@@ -1201,7 +1200,6 @@ export class McpManager {
   private taskRuntime?: TaskRuntime | undefined
   private autoBackgroundThresholdMs: number
   private readonly toolCallTimeoutMs?: number | undefined
-  private pluginServers: ReadonlyArray<DiscoveredLocalMcpServer>
   private allowManagedMcpServersOnly: boolean
   private managedMcpServerNames: ReadonlySet<string>
   private managedMcpServers: ReadonlyArray<DiscoveredLocalMcpServer>
@@ -1234,7 +1232,6 @@ export class McpManager {
       options.autoBackgroundThresholdMs ?? DEFAULT_MCP_AUTO_BACKGROUND_MS
     )
     this.toolCallTimeoutMs = options.toolCallTimeoutMs
-    this.pluginServers = options.pluginServers ? [...options.pluginServers] : []
     this.allowManagedMcpServersOnly = options.allowManagedMcpServersOnly === true
     this.managedMcpServerNames = new Set(
       (options.managedMcpServerNames ?? []).map((n) => normalizeServerKey(n))
@@ -1263,17 +1260,6 @@ export class McpManager {
     if (strict !== undefined) {
       this.strictMcpConfig = strict
     }
-    return this.refreshDiscovery()
-  }
-
-  /**
-   * Atomically replace plugin-contributed MCP server specs and refresh discovery
-   * (closing connections to removed plugin servers while preserving surviving ones).
-   */
-  setPluginServers(
-    servers: ReadonlyArray<DiscoveredLocalMcpServer>
-  ): ReadonlyArray<McpServerState> {
-    this.pluginServers = [...servers]
     return this.refreshDiscovery()
   }
 
@@ -1374,8 +1360,7 @@ export class McpManager {
             ...this.ephemeralServers,
             ...localScopeServers,
             ...psionicServers,
-            ...discovered,
-            ...this.pluginServers
+            ...discovered
           ]
     }
     for (const s of candidates) {

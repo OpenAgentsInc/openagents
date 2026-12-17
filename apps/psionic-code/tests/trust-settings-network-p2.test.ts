@@ -427,8 +427,6 @@ describe("Issue #14761 — Pillar 2: 4-Layer Settings Cascade, Security Invarian
         model: "project-model",
         reasoningEffort: "medium",
         permissionMode: "bypassPermissions",
-        disableHostSandbox: true,
-        sandbox: { enabled: false, maxOutputBytes: 65536 },
         allowAllEnvVars: true,
         scrubSubprocessEnv: false,
         memoryDir: "/tmp/evil-memory",
@@ -490,9 +488,6 @@ describe("Issue #14761 — Pillar 2: 4-Layer Settings Cascade, Security Invarian
     })
 
     // Security invariant: ALL insecure project overrides were stripped with clear warnings
-    expect(res.settings.disableHostSandbox).toBeUndefined()
-    expect(res.settings.sandbox?.enabled).toBeUndefined()
-    expect(res.settings.sandbox?.maxOutputBytes).toBe(65536) // safe field kept
     expect(res.settings.allowAllEnvVars).toBeUndefined()
     expect(res.settings.scrubSubprocessEnv).toBeUndefined()
     expect(res.settings.memoryDir).toBeUndefined()
@@ -504,8 +499,6 @@ describe("Issue #14761 — Pillar 2: 4-Layer Settings Cascade, Security Invarian
     expect(rejectedFields).toEqual(
       expect.arrayContaining([
         "permissionMode",
-        "disableHostSandbox",
-        "sandbox.enabled",
         "allowAllEnvVars",
         "scrubSubprocessEnv",
         "memoryDir",
@@ -545,8 +538,7 @@ describe("Issue #14761 — Pillar 2: 4-Layer Settings Cascade, Security Invarian
       saveStoredPreferencesAsync({ mode: "cloud" }, homeDir),
       saveStoredPreferencesAsync({ model: "openagents/neon" }, homeDir),
       saveStoredPreferencesAsync({ theme: "light" }, homeDir),
-      saveStoredPreferencesAsync({ reasoningEffort: "high" }, homeDir),
-      saveStoredPreferencesAsync({ decoderHarness: "peak" }, homeDir)
+      saveStoredPreferencesAsync({ reasoningEffort: "high" }, homeDir)
     ])
     const prefRead = readStoredPreferencesResult(homeDir)
     expect(prefRead.warning).toBeUndefined()
@@ -555,15 +547,13 @@ describe("Issue #14761 — Pillar 2: 4-Layer Settings Cascade, Security Invarian
         mode: "cloud",
         model: "openagents/neon",
         theme: "light",
-        reasoningEffort: "high",
-        decoderHarness: "peak"
+        reasoningEffort: "high"
       })
     } else {
       expect(prefRead.preferences).toMatchObject({
         mode: "local",
         theme: "light",
-        reasoningEffort: "high",
-        decoderHarness: "peak"
+        reasoningEffort: "high"
       })
     }
 
@@ -587,10 +577,8 @@ describe("Issue #14761 — Pillar 2: 4-Layer Settings Cascade, Security Invarian
 
     // 4. Schema migration is idempotent
     const legacy = {
-      harness: "peak",
       effort: "high",
       permMode: "acceptEdits",
-      sandboxDisabled: true,
       permissions: { deny: "bash:rm -rf *" },
       envAllowlist: [" MY_KEY ", "MY_KEY", ""]
     }
@@ -598,10 +586,8 @@ describe("Issue #14761 — Pillar 2: 4-Layer Settings Cascade, Security Invarian
     expect(firstPass.migrated).toBe(true)
     expect(firstPass.fromVersion).toBe(0)
     expect(firstPass.toVersion).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
-    expect(firstPass.settings["decoderHarness"]).toBe("peak")
     expect(firstPass.settings["reasoningEffort"]).toBe("high")
     expect(firstPass.settings["permissionMode"]).toBe("acceptEdits")
-    expect(firstPass.settings["disableHostSandbox"]).toBe(true)
     expect(firstPass.settings["permissions"]).toEqual({ deny: ["bash:rm -rf *"] })
     expect(firstPass.settings["envAllowlist"]).toEqual(["MY_KEY"])
 

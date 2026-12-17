@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest"
 import {
   ChatSession,
   ChatTurnEvent,
-  WORKFLOW_AUTHORING_SKILL_NAME,
   WORKFLOW_SCRIPT_MODIFIED_ERROR,
   WORKFLOW_TOOL_DESCRIPTION,
   WORKFLOW_TOOL_NAME,
@@ -960,73 +959,15 @@ return { a: a.output, b: b.output };
     }
   })
 
-  it("keeps workflow tool description compact and bundles workflow-authoring skill discoverable via skill tool and /skills", async () => {
-    const { cwd, homeDir, workflowsDir, cleanup } = makeTempDirs("psionic-wf-skill-")
+  it("keeps workflow tool description compact and omits removed workflow-authoring skill", () => {
+    const { cwd, homeDir, cleanup } = makeTempDirs("psionic-wf-skill-")
     try {
       // Compact tool description (< ~1,000 tokens / ~2,500 chars)
       expect(WORKFLOW_TOOL_DESCRIPTION.length).toBeLessThan(2_500)
-      expect(WORKFLOW_TOOL_DESCRIPTION).toContain(WORKFLOW_AUTHORING_SKILL_NAME)
+      expect(WORKFLOW_TOOL_DESCRIPTION).not.toContain("workflow-authoring")
 
-      // Bundled discovery
       const discovered = discoverAllSkills(cwd, { homeDir })
-      expect(discovered.some((s) => s.name === WORKFLOW_AUTHORING_SKILL_NAME)).toBe(true)
-
-      const session = new ChatSession(
-        mockEndpoint,
-        undefined,
-        [],
-        "local",
-        undefined,
-        createDefaultWorkspaceTools(),
-        cwd,
-        undefined,
-        {
-          homeDir,
-          workflowsDir,
-          decisionSettings: { enabled: false },
-          loadSettingsPermissions: false
-        }
-      )
-
-      // Listed in /skills
-      const skillsOut = session.handleInput("/skills")
-      expect(skillsOut.kind).toBe("output")
-      if (skillsOut.kind === "output") {
-        expect(skillsOut.text).toContain(`/${WORKFLOW_AUTHORING_SKILL_NAME}`)
-      }
-
-      // Loadable via `skill` tool
-      const skillTool = session.getTools().find((t) => t.name === "skill")
-      expect(skillTool).toBeDefined()
-      const loaded = await Effect.runPromise(
-        skillTool!.executeRaw(
-          JSON.stringify({ name: WORKFLOW_AUTHORING_SKILL_NAME }),
-          {
-            cwd,
-            sessionId: session.getSessionId(),
-            agentId: session.getAgentId()
-          }
-        )
-      )
-      expect(loaded.ok).toBe(true)
-      expect(loaded.content).toContain(`<skill name="${WORKFLOW_AUTHORING_SKILL_NAME}"`)
-      expect(loaded.content).toContain("await parallel(")
-      expect(loaded.content).toContain("await pipeline(")
-      expect(loaded.content).toContain("await phase(")
-      expect(loaded.content).toContain("resumeRunId")
-      expect(loaded.content).toContain("scriptSha256")
-      expect(loaded.content).toContain("maxTokens")
-      expect(loaded.content).toContain("maxBudgetUsd")
-
-      // Also expandable via slash command `/workflow-authoring`
-      const expanded = session.handleInput(`/${WORKFLOW_AUTHORING_SKILL_NAME} review src/`)
-      expect(expanded.kind).toBe("prompt")
-      if (expanded.kind === "prompt") {
-        expect(expanded.prompt).toContain("review src/")
-        expect(expanded.prompt).toContain("journal.jsonl")
-      }
-
-      await session.disposeTasks()
+      expect(discovered.some((s) => s.name === "workflow-authoring")).toBe(false)
     } finally {
       cleanup()
     }

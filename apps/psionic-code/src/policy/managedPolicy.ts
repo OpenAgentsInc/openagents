@@ -16,7 +16,6 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import type { DiscoveredLocalMcpServer } from "@openagentsinc/agent/mcp/localMcpDiscovery.ts"
 import { parsePermissionRulesFromSettingsJson, type PermissionRule } from "../chat/permissions.ts"
 import { parseHookDefinitionsFromSettingsJson, type HookDefinition } from "../hooks/schema.ts"
-import type { PluginManagedPolicy } from "../plugins/schema.ts"
 import { deepMergeSettings, type SettingsPermissionsBlock } from "../runtime/settingsCascade.ts"
 
 export type EnterprisePolicySourceTier =
@@ -64,7 +63,6 @@ export interface EnterpriseManagedPolicy {
     | undefined
   readonly managedMcpServers?: ReadonlyArray<string> | undefined
   readonly deniedMcpServers?: ReadonlyArray<string> | undefined
-  readonly pluginPolicy?: PluginManagedPolicy | undefined
   readonly telemetry?: EnterpriseManagedPolicyTelemetry | undefined
   readonly raw?: Readonly<Record<string, unknown>> | undefined
 }
@@ -272,19 +270,6 @@ export function normalizeEnterpriseManagedPolicy(
     }
   }
 
-  let pluginPolicy: PluginManagedPolicy | undefined
-  if (isPlainObject(source["pluginPolicy"])) {
-    const p = source["pluginPolicy"] as Record<string, unknown>
-    const allowlist = asStringArray(p["allowlist"])
-    const denylist = asStringArray(p["denylist"])
-    const disabled = asOptionalBoolean(p["disabled"])
-    pluginPolicy = {
-      ...(allowlist !== undefined ? { allowlist: [...allowlist] } : {}),
-      ...(denylist !== undefined ? { denylist: [...denylist] } : {}),
-      ...(disabled !== undefined ? { disabled } : {})
-    }
-  }
-
   const permissions = isPlainObject(source["permissions"])
     ? (source["permissions"] as SettingsPermissionsBlock)
     : undefined
@@ -352,7 +337,6 @@ export function normalizeEnterpriseManagedPolicy(
     ...(asStringArray(source["deniedMcpServers"]) !== undefined
       ? { deniedMcpServers: asStringArray(source["deniedMcpServers"]) }
       : {}),
-    ...(pluginPolicy !== undefined ? { pluginPolicy } : {}),
     ...(telemetry !== undefined ? { telemetry } : {}),
     raw: source
   }

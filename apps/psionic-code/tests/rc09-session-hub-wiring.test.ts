@@ -1353,12 +1353,12 @@ describe("RC-09 ChatSession Hub Integration", () => {
       expect(sessionWithSchema.getTools().map((t) => t.name)).toContain("synthetic_output")
     })
 
-    it("wires webfetch extractWithPrompt with clean fallback (RC-B15), plugin resolvedLspServers, worktree sessionBashCwd + lspBridge rebind, and lifecycle hooks (RC-B13)", async () => {
+    it("wires webfetch extractWithPrompt with clean fallback (RC-B15), worktree sessionBashCwd + lspBridge rebind, and lifecycle hooks (RC-B13)", async () => {
       const repoDir = makeTempDir("rc09-b13-repo-")
       const homeDir = makeTempDir("rc09-b13-home-")
       const worktreesBaseDir = makeTempDir("rc09-b13-wt-")
 
-      // Initialize real temporary git repo + AGENTS.md + plugin with `${CLAUDE_PLUGIN_ROOT}` LSP server
+      // Initialize real temporary git repo + AGENTS.md
       execFileSync("git", ["init"], { cwd: repoDir, stdio: "ignore" })
       execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoDir })
       execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir })
@@ -1373,29 +1373,6 @@ describe("RC-09 ChatSession Hub Integration", () => {
       execFileSync("git", ["add", "."], { cwd: repoDir })
       execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir, stdio: "ignore" })
 
-      const pluginRootsDir = makeTempDir("rc09-plugins-root-")
-      const pluginDir = path.join(pluginRootsDir, "demo-lsp-plugin")
-      fs.mkdirSync(path.join(pluginDir, "bin"), { recursive: true })
-      const lspBin = path.join(pluginDir, "bin", "custom-lsp")
-      fs.writeFileSync(lspBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
-      fs.writeFileSync(
-        path.join(pluginDir, "plugin.json"),
-        JSON.stringify({
-          name: "demo-lsp-plugin",
-          version: "1.0.0",
-          description: "Plugin with relative LSP path resolved via resolvedLspServers",
-          lspServers: [
-            {
-              id: "demo",
-              command: "./bin/custom-lsp",
-              args: ["--stdio"],
-              extensions: [".demo"]
-            }
-          ]
-        }),
-        "utf8"
-      )
-
       const capturedEvents: Array<HookEventPayload> = []
       const session = new ChatSession(
         TEST_ENDPOINT,
@@ -1409,7 +1386,6 @@ describe("RC-09 ChatSession Hub Integration", () => {
         {
           homeDir,
           worktreesBaseDir,
-          pluginDirs: [pluginRootsDir],
           trustedWorkspace: true,
           persistGoal: false,
           decisionSettings: { enabled: false },
@@ -1443,11 +1419,6 @@ describe("RC-09 ChatSession Hub Integration", () => {
 
       // HookRunner received agentTools (`this.baseTools`)
       expect(session.getHookRunner().getAgentTools().length).toBeGreaterThan(0)
-
-      // Plugin `resolvedLspServers` expanded `${CLAUDE_PLUGIN_ROOT}` rather than raw `${CLAUDE_PLUGIN_ROOT}`
-      const extBackends = session.getLspBridge().getExternalBackends()
-      expect(extBackends.length).toBe(1)
-      expect(extBackends[0]?.command?.[0]).toBe(lspBin)
 
       // TaskDagStore emits TaskCreated & TaskCompleted
       const createdTask = await session.getTaskDagStore().create({ subject: "Wire hub callbacks" })

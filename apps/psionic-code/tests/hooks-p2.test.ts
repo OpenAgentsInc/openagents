@@ -548,7 +548,7 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
     expect(merged.updatedToolOutput).toBe("rewritten")
   })
 
-  it("proves PreToolUse `allow` NEVER overrides explicit deny rule, explicit ask rule, plan mode, SandboxOverride, or Nemotron safety block", () => {
+  it("proves PreToolUse `allow` NEVER overrides explicit deny rule, explicit ask rule, plan mode, or Nemotron safety block", () => {
     const hookAllow = composeHookDecisions([
       {
         hookName: "permissive-hook",
@@ -573,7 +573,6 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
       }),
       safetyAction: "allow",
       worktreeSafe: true,
-      sandboxBypassRequested: false,
       hookDecision: hookAllow
     })
     expect(resDeny.behavior).toBe("deny")
@@ -590,7 +589,6 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
       }),
       safetyAction: "allow",
       worktreeSafe: true,
-      sandboxBypassRequested: false,
       hookDecision: hookAllow
     })
     expect(resAsk.behavior).toBe("ask")
@@ -606,32 +604,11 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
       }),
       safetyAction: "allow",
       worktreeSafe: true,
-      sandboxBypassRequested: false,
       hookDecision: hookAllow
     })
     expect(resPlan.behavior).toBe("deny")
 
-    // 4. SandboxOverride (`dangerouslyDisableSandbox: true`)
-    const resSandbox = arbitratePreToolDecision({
-      permissionDecision: evaluatePermission({
-        toolName: "bash",
-        isReadOnly: false,
-        isFileEdit: false,
-        mode: "auto",
-        rules: [],
-        dangerouslyDisableSandbox: true
-      }),
-      safetyAction: "allow",
-      worktreeSafe: true,
-      sandboxBypassRequested: true,
-      hookDecision: hookAllow
-    })
-    expect(resSandbox.behavior).toBe("ask")
-    if (resSandbox.behavior !== "defer") {
-      expect(resSandbox.reason._tag).toBe("SandboxOverride")
-    }
-
-    // 5. Nemotron safety block
+    // 4. Nemotron safety block
     const resSafety = arbitratePreToolDecision({
       permissionDecision: {
         behavior: "allow",
@@ -640,7 +617,6 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
       safetyAction: "block",
       safetyReason: "Destructive command blocked by Nemotron",
       worktreeSafe: true,
-      sandboxBypassRequested: false,
       hookDecision: hookAllow
     })
     expect(resSafety.behavior).toBe("deny")

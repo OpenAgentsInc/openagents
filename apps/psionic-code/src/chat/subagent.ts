@@ -2035,7 +2035,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         subagent_type: {
           type: "string",
           description:
-            "Subagent profile: built-in ('explore', 'plan', 'general', 'fork', 'verify', 'past_chat') or any custom profile discovered in .agents/agents/*.md or loaded plugins (see /agents). Defaults to 'general'."
+            "Subagent profile: built-in ('explore', 'plan', 'general', 'fork', 'verify', 'past_chat') or any custom profile discovered in .agents/agents/*.md (see /agents). Defaults to 'general'."
         },
         model: {
           type: "string",

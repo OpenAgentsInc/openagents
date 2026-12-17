@@ -25,8 +25,6 @@ export const CommandModalId = Schema.Literals([
   "permissions",
   "tasks",
   "diff",
-  "plugin",
-  "plugins",
   "keybindings",
   "resume",
   "help",
@@ -35,11 +33,8 @@ export const CommandModalId = Schema.Literals([
   "agents",
   "skills",
   "memory",
-  "sandbox",
   "team",
   "export",
-  "voice",
-  "ide",
   "stats",
   "terminal-setup",
   "output-style",
@@ -190,30 +185,17 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "config",
     kind: "local-tui",
-    description: "Open interactive settings (editorMode, theme, screenMode, effort)",
+    description: "Open interactive settings (theme, screenMode, effort)",
     argumentHint: "[key value]",
     aliases: ["settings"],
     submitImmediately: true,
     modal: "config"
   },
   {
-    name: "vim",
-    kind: "local-tui",
-    description: "Toggle Vim modal editing mode in the composer",
-    argumentHint: "[on|off|status]",
-    submitImmediately: true
-  },
-  {
     name: "tui",
     kind: "local-tui",
     description: "Switch TUI screen mode (fullscreen alternate-screen or classic split-footer)",
     argumentHint: "[fullscreen|classic|split-footer]"
-  },
-  {
-    name: "harness",
-    kind: "local",
-    description: "Inspect or switch PQ4A in-decoder harness profile",
-    argumentHint: "off|fast|balanced|peak|auto"
   },
   ...(cloudCapabilities.cloudEnabled
     ? [
@@ -283,13 +265,6 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     modal: "skills"
   },
   {
-    name: "reload-plugins",
-    kind: "local",
-    description:
-      "Reload declarative plugins and hot-swap commands, skills, agents, hooks, MCP, and output styles",
-    submitImmediately: true
-  },
-  {
     name: "output-style",
     kind: "local-tui",
     description: "List or switch cache-safe Markdown output styles (default, concise, explanatory, learning)",
@@ -353,14 +328,6 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true,
     modal: "hooks"
   },
-  {
-    name: "sandbox",
-    kind: "local",
-    description: "Inspect or toggle host OS shell sandbox (status|on|off)",
-    argumentHint: "[status|on|off]",
-    submitImmediately: true,
-    modal: "sandbox"
-  },
   ...(isWorkspaceTrustFeatureEnabled() ? ([TRUST_COMMAND_DESCRIPTOR] as const) : []),
   ...(cloudCapabilities.remoteEnabled
     ? ([
@@ -419,8 +386,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     name: "status",
     kind: "local",
     description: cloudCapabilities.cloudEnabled
-      ? "Show active mode, account, provider, sandbox, and workspace state"
-      : "Show active local Psionic mode, model, sandbox, and workspace state",
+      ? "Show active mode, account, provider, and workspace state"
+      : "Show active local Psionic mode, model, and workspace state",
     submitImmediately: true
   },
   {
@@ -492,20 +459,6 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     argumentHint: "<path>"
   },
   {
-    name: "review",
-    kind: "prompt",
-    description: "Review uncommitted git changes or a branch diff for bugs and regressions",
-    argumentHint: "[target|focus]",
-    submitImmediately: true
-  },
-  {
-    name: "security-review",
-    kind: "prompt",
-    description: "Run a structured security audit on workspace changes",
-    argumentHint: "[target|focus]",
-    submitImmediately: true
-  },
-  {
     name: "copy",
     kind: "local-tui",
     description: "Copy the last assistant response or pick a fenced code block",
@@ -522,37 +475,12 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     modal: "keybindings"
   },
   {
-    name: "plugin",
-    kind: "local-tui",
-    description: "Inspect loaded plugins, LSP/MCP/command contributions, or reload plugins",
-    argumentHint: "[list|status|reload]",
-    aliases: ["plugins"],
-    submitImmediately: true,
-    modal: "plugin"
-  },
-  {
     name: "team",
     kind: "local-tui",
     description: "Inspect or manage multi-agent team roster, mailbox, and shared tasks",
     argumentHint: "[status|list|create <name>|delete <name>]",
     submitImmediately: true,
     modal: "team"
-  },
-  {
-    name: "voice",
-    kind: "local-tui",
-    description: "Configure local Metal push-to-talk voice dictation (hold spacebar)",
-    argumentHint: "[on|off|status|lang <code>]",
-    submitImmediately: true,
-    modal: "voice"
-  },
-  {
-    name: "ide",
-    kind: "local-tui",
-    description: "Discover and connect to a local IDE companion bridge",
-    argumentHint: "[connect|disconnect|status]",
-    submitImmediately: true,
-    modal: "ide"
   },
   {
     name: "stats",

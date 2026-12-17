@@ -1,0 +1,1379 @@
+/**
+ * Tool registration, policy/agent/blanket-deny filtering, `partitionToolSurface` deferred proxy
+ * wiring, and `WorkspaceToolContext` construction (preserving `allowedRoots` confinement and
+ * `ShellOutputWatchdog` / `maxOutputBytes` runaway output protection without host OS sandboxing).
+ */
+import crypto from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
+import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "@openagentsinc/agent/sandbox/hostShellSandbox.ts"
+import { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutputWatchdog.ts"
+import { resetSessionBashCwd, setSessionBashCwd } from "@openagentsinc/agent/tools/workspaceTools.ts"
+import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
+import { filterToolsByPolicy, type CustomAgentProfile } from "../agents/customProfiles.ts"
+import { isToolAllowedInCoordinatorMode } from "../agents/team.ts"
+import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import type { AgentId, SessionId } from "../contracts/ids.ts"
+import { assembleToolPool, type ToolExecutionContext } from "../contracts/tool.ts"
+import type { McpManager } from "../mcp/client.ts"
+import type { CronScheduler } from "../runtime/scheduler.ts"
+import type { TaskRuntime } from "../runtime/taskRuntime.ts"
+import {
+  createSkillTool,
+  expandSkillPrompt,
+  matchesSkillPaths,
+  readSkillBody,
+  type DiscoveredSkillEntry,
+  type SkillForkInvocationInput
+} from "../skills/discovery.ts"
+import {
+  CALL_DYNAMIC_TOOL_NAME,
+  createDeferredDynamicTools,
+  hasDeferredToolSurface,
+  parseDeferredToolInvocation,
+  partitionToolSurface,
+  type ToolSurfaceMode
+} from "../systemone/toolSurface.ts"
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  createAskUserQuestionTool,
+  type AskUserQuestionHandler
+} from "../tools/askUserQuestionTool.ts"
+import {
+  CONFIG_TOOL_NAME,
+  createConfigTool,
+  type SessionAccentColor
+} from "../tools/configTool.ts"
+import { EXECUTE_BATCH_TOOL_NAME } from "../tools/executeBatchTool.ts"
+import {
+  createTodoTools,
+  createWebFetchTool,
+  type TodoStore,
+  type WebFetchDnsLookup
+} from "../tools/extraTools.ts"
+import { createLspTool, LSP_TOOL_NAME, SessionLspBridge } from "../tools/lspTools.ts"
+import {
+  createMcpResourceTools,
+  LIST_MCP_RESOURCES_TOOL_NAME,
+  READ_MCP_RESOURCE_TOOL_NAME
+} from "../tools/mcpResourceTools.ts"
+import {
+  createNotebookTools,
+  NOTEBOOK_EDIT_TOOL_NAME,
+  NOTEBOOK_READ_TOOL_NAME
+} from "../tools/notebookTool.ts"
+import {
+  createReadPdfWorkspaceTool,
+  READ_PDF_TOOL_NAME,
+  type CreateReadPdfToolOptions
+} from "../tools/pdfTool.ts"
+import {
+  createPlanTools,
+  ENTER_PLAN_MODE_TOOL_NAME,
+  EXIT_PLAN_MODE_TOOL_NAME,
+  type PlanApprovalHandler
+} from "../tools/planTools.ts"
+import {
+  createSchedulerTools,
+  CRON_CREATE_TOOL_NAME,
+  SLEEP_TOOL_NAME,
+  type SleepWakeupBus
+} from "../tools/schedulerTools.ts"
+import {
+  createTaskDagTools,
+  SYNTHETIC_OUTPUT_TOOL_NAME,
+  TASK_CREATE_TOOL_NAME,
+  type SyntheticOutputWorkspaceTool,
+  type TaskDagStore
+} from "../tools/taskDagTools.ts"
+import {
+  createTaskOutputTool,
+  createTaskStopTool,
+  TASK_OUTPUT_TOOL_NAME,
+  TASK_STOP_TOOL_NAME
+} from "../tools/taskTools.ts"
+import { LIST_AGENTS_TOOL_NAME, SEND_MESSAGE_TOOL_NAME } from "../tools/teamTools.ts"
+import {
+  createWebSearchWorkspaceTool,
+  WEBSEARCH_TOOL_NAME,
+  type CreateWebSearchToolOptions
+} from "../tools/webSearchTool.ts"
+import { WORKFLOW_TOOL_NAME } from "../tools/workflowTool.ts"
+import {
+  FileStateCache,
+  validateToolParameters,
+  type WorkspaceTool,
+  type WorkspaceToolContext,
+  type WorkspaceToolSandboxOptions
+} from "../tools/workspaceTools.ts"
+import {
+  createWorktreeTools,
+  ENTER_WORKTREE_TOOL_NAME,
+  EXIT_WORKTREE_TOOL_NAME,
+  MainSessionWorktreeManager,
+  type ActiveSessionWorktree
+} from "../tools/worktreeTools.ts"
+import { createGoalTools, type GoalStore } from "./goalMode.ts"
+import {
+  parsePermissionRuleSpec,
+  type AgentPermissionMode,
+  type PermissionRule,
+  type StructuredToolApprovalHandler
+} from "./permissions.ts"
+import type { PlanStore } from "./planStore.ts"
+import {
+  BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+  ChatTurnEvent,
+  isLocalPsionicQwen4Endpoint,
+  streamChatTurn,
+  type ChatEndpoint,
+  type ChatToolCall,
+  type ExecutionMode,
+  type ReasoningEffortProfile
+} from "./provider.ts"
+import { createRsiTools, type RsiLoopStore } from "./rsiMode.ts"
+import { AGENT_TOOL_NAME, type SubagentSessionFactoryInput, type SubagentWorkspaceTool } from "./subagent.ts"
+import { toLegacyToolApprovalHandler, type ChatSessionOptions } from "./sessionTypes.ts"
+import type { HookDefinition } from "../hooks/index.ts"
+
+export interface ResolvedPermissionTarget {
+  readonly effectiveTool: WorkspaceTool
+  readonly effectiveName: string
+  readonly effectiveSummary: string
+  readonly effectiveRawArgs: string
+}
+
+export interface TurnToolSurface {
+  readonly visibleTools: ReadonlyArray<WorkspaceTool>
+  readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>
+  readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
+  readonly toolMap: ReadonlyMap<string, WorkspaceTool>
+}
+
+export interface ContainerExtraToolSlots {
+  readonly containerLogsTool: WorkspaceTool | undefined
+  readonly containerReadImageTool: WorkspaceTool | undefined
+  readonly containerVncScreenshotTool: WorkspaceTool | undefined
+  readonly containerVncActionTool: WorkspaceTool | undefined
+}
+
+export function parseJsonArgsStrict(
+  rawArgs: string
+):
+  | { readonly ok: true; readonly value: Record<string, unknown> }
+  | { readonly ok: false; readonly error: string } {
+  const trimmed = rawArgs.trim()
+  if (trimmed.length === 0) {
+    return { ok: true, value: {} }
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { ok: false, error: "Expected a JSON object for tool arguments." }
+    }
+    return { ok: true, value: parsed as Record<string, unknown> }
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    return { ok: false, error: `Malformed JSON arguments: ${detail}` }
+  }
+}
+
+export function extractToolFilePath(rawArgs: string): string | undefined {
+  const parsed = parseJsonArgsStrict(rawArgs)
+  if (!parsed.ok) return undefined
+  for (const key of ["filePath", "path", "file_path", "notebook_path", "notebookPath"]) {
+    const val = parsed.value[key]
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim()
+    }
+  }
+  return undefined
+}
+
+export function validateToolInputStrict(
+  tool: WorkspaceTool,
+  input: Record<string, unknown>,
+  ctx: WorkspaceToolContext
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (tool.validateInput) {
+    const customCheck = tool.validateInput(input, ctx)
+    if (!customCheck.ok) return customCheck
+    if (tool.name !== "todowrite") {
+      const paramCheck = validateToolParameters(tool.parameters, input)
+      if (!paramCheck.ok) return paramCheck
+    }
+    return { ok: true }
+  }
+  return validateToolParameters(tool.parameters, input)
+}
+
+export function resolvePermissionTarget(
+  call: ChatToolCall,
+  tool: WorkspaceTool,
+  deferredCandidatePool: ReadonlyArray<WorkspaceTool>,
+  toolMap: ReadonlyMap<string, WorkspaceTool>
+): ResolvedPermissionTarget {
+  if (tool.name === CALL_DYNAMIC_TOOL_NAME) {
+    const resolved = parseDeferredToolInvocation(call.arguments, deferredCandidatePool)
+    if (resolved.ok) {
+      return {
+        effectiveTool: resolved.tool,
+        effectiveName: resolved.tool.name,
+        effectiveSummary: resolved.tool.summarizeArgs(resolved.targetRawArgs),
+        effectiveRawArgs: resolved.targetRawArgs
+      }
+    }
+    const fallbackResolved = parseDeferredToolInvocation(call.arguments, [...toolMap.values()])
+    if (fallbackResolved.ok && fallbackResolved.tool.name !== CALL_DYNAMIC_TOOL_NAME) {
+      return {
+        effectiveTool: fallbackResolved.tool,
+        effectiveName: fallbackResolved.tool.name,
+        effectiveSummary: fallbackResolved.tool.summarizeArgs(fallbackResolved.targetRawArgs),
+        effectiveRawArgs: fallbackResolved.targetRawArgs
+      }
+    }
+  }
+  return {
+    effectiveTool: tool,
+    effectiveName: tool.name,
+    effectiveSummary: tool.summarizeArgs(call.arguments),
+    effectiveRawArgs: call.arguments
+  }
+}
+
+export function dedupePermissionRules(
+  rules: ReadonlyArray<PermissionRule>
+): Array<PermissionRule> {
+  const seen = new Set<string>()
+  const out: Array<PermissionRule> = []
+  for (const rule of rules) {
+    const pat = rule.pattern?.trim() ?? ""
+    const key = `${rule.source}|${rule.behavior}|${rule.toolName}|${pat}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(rule)
+  }
+  return out
+}
+
+export function canonicalizeDirForSession(cwd: string, rawDir: string): string | undefined {
+  const trimmed = rawDir.trim()
+  if (trimmed.length === 0) return undefined
+  const resolved = path.resolve(cwd, trimmed)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+export function parseInlineAgentProfiles(
+  raw: Readonly<Record<string, unknown>> | undefined
+): ReadonlyArray<CustomAgentProfile> {
+  if (!raw) return []
+  const profiles: Array<CustomAgentProfile> = []
+  for (const [rawName, rawSpec] of Object.entries(raw)) {
+    const name = rawName.trim()
+    if (!name || typeof rawSpec !== "object" || rawSpec === null || Array.isArray(rawSpec)) {
+      continue
+    }
+    const spec = rawSpec as Record<string, unknown>
+    const description =
+      typeof spec["description"] === "string" && spec["description"].trim().length > 0
+        ? spec["description"].trim()
+        : `Inline CLI agent '${name}'`
+    const systemPrompt =
+      typeof spec["prompt"] === "string"
+        ? spec["prompt"]
+        : typeof spec["systemPrompt"] === "string"
+          ? spec["systemPrompt"]
+          : ""
+    const rawTools = Array.isArray(spec["tools"])
+      ? spec["tools"].filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      : undefined
+    const rawDisallowed = Array.isArray(spec["disallowedTools"])
+      ? spec["disallowedTools"].filter(
+          (t): t is string => typeof t === "string" && t.trim().length > 0
+        )
+      : undefined
+    const model =
+      typeof spec["model"] === "string" && spec["model"].trim().length > 0
+        ? spec["model"].trim()
+        : undefined
+    profiles.push({
+      name,
+      description,
+      systemPrompt,
+      filePath: `<cli-agents>:${name}`,
+      realPath: `<cli-agents>:${name}`,
+      tier: "cli",
+      ...(rawTools && rawTools.length > 0 ? { allowedTools: rawTools } : {}),
+      ...(rawDisallowed && rawDisallowed.length > 0 ? { disallowedTools: rawDisallowed } : {}),
+      ...(model ? { model } : {})
+    })
+  }
+  return profiles
+}
+
+export function computeActiveAgentPermissionRules(
+  profile: CustomAgentProfile | undefined,
+  candidateTools: ReadonlyArray<WorkspaceTool>
+): ReadonlyArray<PermissionRule> {
+  if (!profile) return []
+  const rules: Array<PermissionRule> = []
+  for (const rawSpec of profile.disallowedTools ?? []) {
+    const parsed = parsePermissionRuleSpec(rawSpec, "deny", "cli")
+    if (parsed) rules.push(parsed)
+  }
+  for (const rawSpec of profile.allowedTools ?? []) {
+    const parsed = parsePermissionRuleSpec(rawSpec, "allow", "cli")
+    if (parsed) rules.push(parsed)
+  }
+  if (
+    (profile.allowedTools && profile.allowedTools.length > 0) ||
+    (profile.mcpServers && profile.mcpServers.length > 0)
+  ) {
+    const permittedNames = new Set(
+      filterToolsByPolicy(candidateTools, {
+        allowedTools: profile.allowedTools,
+        mcpServers: profile.mcpServers
+      }).map((t) => t.name)
+    )
+    for (const tool of candidateTools) {
+      if (!permittedNames.has(tool.name)) {
+        rules.push({
+          toolName: tool.name,
+          behavior: "deny",
+          source: "cli"
+        })
+      }
+    }
+  }
+  return dedupePermissionRules(rules)
+}
+
+export function shouldAllowAutoSkillTool(
+  resolvedTools: ReadonlyArray<WorkspaceTool>,
+  policy: {
+    readonly allowedTools?: ReadonlyArray<string> | undefined
+    readonly disallowedTools?: ReadonlyArray<string> | undefined
+  }
+): boolean {
+  if (resolvedTools.some((t) => t.name === "skill")) return false
+  const dummySkillProbe: WorkspaceTool = {
+    name: "skill",
+    description: "",
+    origin: "builtin",
+    parameters: { type: "object", properties: {}, required: [] },
+    readOnly: true,
+    concurrencySafe: true,
+    destructive: false,
+    isEnabled: () => true,
+    isConcurrencySafe: () => true,
+    isReadOnly: () => true,
+    isDestructive: () => false,
+    summarizeArgs: () => "",
+    executeRaw: () => Effect.succeed({ ok: true, preview: "", content: "" })
+  }
+  return filterToolsByPolicy([dummySkillProbe], policy).length > 0
+}
+
+export interface CreateStaticExtraBuiltinsDeps {
+  readonly depth: number
+  readonly resolvedTools: ReadonlyArray<WorkspaceTool>
+  readonly homeDir: string | undefined
+  readonly todoStore: TodoStore
+  readonly taskDagStore: TaskDagStore
+  readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
+  readonly fileStateCache: FileStateCache
+  readonly taskRuntime: TaskRuntime
+  readonly worktreeManager: MainSessionWorktreeManager
+  readonly cronScheduler: CronScheduler
+  readonly sleepWakeupBus: SleepWakeupBus
+  readonly goalStore: GoalStore
+  readonly rsiStore: RsiLoopStore
+  readonly readPdfOptions: CreateReadPdfToolOptions | undefined
+  readonly webSearchOptions: CreateWebSearchToolOptions | undefined
+  readonly hookFetchImpl: typeof fetch | undefined
+  readonly hookLookupImpl: WebFetchDnsLookup | undefined
+  readonly getActiveTurnFetchImpl: () => typeof fetch | undefined
+  readonly getEndpoint: () => ChatEndpoint
+  readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
+  readonly getCwd: () => string
+  readonly getSessionBashCwd: () => string
+  readonly getAdditionalDirs: () => ReadonlyArray<string>
+  readonly isPersistentMode: () => boolean
+  readonly getConfigSnapshot: () => {
+    readonly reasoningEffort: ReasoningEffortProfile
+    readonly outputStyle: string
+    readonly color: SessionAccentColor
+    readonly prefersReducedMotion: boolean
+    readonly subagentEffort: ReasoningEffortProfile | "inherit"
+  }
+  readonly getAvailableOutputStyles: () => ReadonlyArray<string>
+  readonly onApplyConfigSetting: (
+    key: string,
+    value: string | boolean
+  ) =>
+    | { readonly ok: true; readonly value?: string | boolean | undefined }
+    | { readonly ok: false; readonly error: string }
+}
+
+export function createStaticExtraBuiltins(
+  deps: CreateStaticExtraBuiltinsDeps
+): Array<WorkspaceTool> {
+  const extraBuiltins: Array<WorkspaceTool> = []
+  if (deps.depth !== 0) return extraBuiltins
+  const hasTool = (name: string): boolean => deps.resolvedTools.some((t) => t.name === name)
+
+  if (!hasTool("todowrite")) {
+    extraBuiltins.push(...createTodoTools(deps.todoStore))
+  }
+  if (!hasTool("webfetch")) {
+    extraBuiltins.push(
+      createWebFetchTool(
+        (input, init) => (deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl ?? fetch)(input, init),
+        {
+          lookupImpl: deps.hookLookupImpl,
+          extractWithPrompt: async (req) => {
+            try {
+              let extractedText = ""
+              await Effect.runPromise(
+                streamChatTurn(
+                  deps.getEndpoint(),
+                  [
+                    {
+                      role: "system",
+                      content:
+                        "Extract concise, accurate answers from the provided web page Markdown according to the user's extraction prompt. Do not call tools."
+                    },
+                    {
+                      role: "user",
+                      content: `URL: ${req.url}\nExtraction prompt: ${req.prompt}\n\nFetched content:\n${req.content.slice(0, 32_000)}`
+                    }
+                  ],
+                  {
+                    toolChoice: "none",
+                    reasoningEffort: "low",
+                    retry: BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+                    signal: req.signal,
+                    fetchImpl: deps.getActiveTurnFetchImpl() ?? deps.hookFetchImpl
+                  }
+                ).pipe(
+                  Stream.runForEach((ev) =>
+                    Effect.sync(() => {
+                      if (ChatTurnEvent.guards.Delta(ev)) {
+                        extractedText += ev.text
+                      } else if (
+                        ChatTurnEvent.guards.Done(ev) &&
+                        extractedText.trim().length === 0 &&
+                        ev.text.trim().length > 0
+                      ) {
+                        extractedText = ev.text
+                      }
+                    })
+                  )
+                )
+              )
+              const trimmed = extractedText.trim()
+              return trimmed.length > 0 ? trimmed : req.content
+            } catch {
+              return req.content
+            }
+          }
+        }
+      )
+    )
+  }
+  if (!hasTool(READ_PDF_TOOL_NAME)) {
+    extraBuiltins.push(
+      createReadPdfWorkspaceTool({
+        ...deps.readPdfOptions,
+        getProviderId: deps.readPdfOptions?.getProviderId ?? (() => deps.getEndpoint().provider)
+      })
+    )
+  }
+  if (!hasTool(WEBSEARCH_TOOL_NAME)) {
+    extraBuiltins.push(createWebSearchWorkspaceTool(deps.webSearchOptions))
+  }
+  if (!hasTool(TASK_CREATE_TOOL_NAME)) {
+    extraBuiltins.push(...createTaskDagTools(deps.taskDagStore))
+  }
+  if (deps.syntheticOutputTool && !hasTool(SYNTHETIC_OUTPUT_TOOL_NAME)) {
+    extraBuiltins.push(deps.syntheticOutputTool)
+  }
+  if (!hasTool(NOTEBOOK_READ_TOOL_NAME) && !hasTool(NOTEBOOK_EDIT_TOOL_NAME)) {
+    extraBuiltins.push(
+      ...createNotebookTools({
+        fileStateCache: deps.fileStateCache,
+        cwd: () => deps.getSessionBashCwd(),
+        allowedRoots: () => deps.getAdditionalDirs()
+      })
+    )
+  }
+  if (!hasTool(CONFIG_TOOL_NAME)) {
+    extraBuiltins.push(
+      createConfigTool({
+        homeDir: deps.homeDir,
+        getSnapshot: deps.getConfigSnapshot,
+        getAvailableOutputStyles: deps.getAvailableOutputStyles,
+        onApplySetting: (key, value) => deps.onApplyConfigSetting(key, value)
+      })
+    )
+  }
+  if (!hasTool(TASK_STOP_TOOL_NAME)) {
+    extraBuiltins.push(createTaskStopTool(deps.taskRuntime))
+  }
+  if (!hasTool(TASK_OUTPUT_TOOL_NAME)) {
+    extraBuiltins.push(createTaskOutputTool(deps.taskRuntime))
+  }
+  if (!hasTool(ENTER_WORKTREE_TOOL_NAME) && !hasTool(EXIT_WORKTREE_TOOL_NAME)) {
+    extraBuiltins.push(...createWorktreeTools(deps.worktreeManager).tools)
+  }
+  if (!hasTool(CRON_CREATE_TOOL_NAME) && !hasTool(SLEEP_TOOL_NAME)) {
+    extraBuiltins.push(
+      ...createSchedulerTools({
+        scheduler: deps.cronScheduler,
+        wakeupBus: deps.sleepWakeupBus,
+        taskRuntime: deps.taskRuntime
+      })
+    )
+  }
+  if (!hasTool("get_goal")) {
+    extraBuiltins.push(...createGoalTools(deps.goalStore, deps.isPersistentMode))
+  }
+  if (!hasTool("rsi_loop_state")) {
+    extraBuiltins.push(
+      ...createRsiTools({
+        store: deps.rsiStore,
+        getCloudAuth: deps.getCloudAuth,
+        getCwd: deps.getCwd
+      })
+    )
+  }
+  return extraBuiltins
+}
+
+export function buildSessionSkillTool(deps: {
+  readonly allowAutoSkillTool: boolean
+  readonly getSkills: () => ReadonlyArray<DiscoveredSkillEntry>
+  readonly onSkillInvoked: (
+    skill: DiscoveredSkillEntry,
+    body: string,
+    source: "tool" | "slash" | "paths"
+  ) => void
+  readonly executeForkedSkill: (input: SkillForkInvocationInput) => Effect.Effect<{
+    readonly ok: boolean
+    readonly content: string
+    readonly preview: string
+    readonly mutated?: boolean | undefined
+  }>
+}): WorkspaceTool | undefined {
+  if (!deps.allowAutoSkillTool || deps.getSkills().length === 0) return undefined
+  return createSkillTool(deps.getSkills, {
+    onSkillInvoked: deps.onSkillInvoked,
+    executeForkedSkill: deps.executeForkedSkill
+  })
+}
+
+export function buildInteractiveAndMcpTools(deps: {
+  readonly depth: number
+  readonly baseTools: ReadonlyArray<WorkspaceTool>
+  readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
+  readonly planStore: PlanStore
+  readonly getPermissionMode: () => AgentPermissionMode
+  readonly setPermissionMode: (mode: AgentPermissionMode) => void
+  readonly getEffectiveContextWindowTokens: () => number
+  readonly getEstimatedContextTokens: () => number
+  readonly planApprovalHandler: PlanApprovalHandler | undefined
+  readonly clearSession: () => void
+  readonly askUserQuestionHandler: AskUserQuestionHandler | undefined
+  readonly allowAutoLspTool: boolean
+  readonly skipLsp: boolean
+  readonly lspBridge: SessionLspBridge
+  readonly mcpManager: McpManager | undefined
+}): ReadonlyArray<WorkspaceTool> {
+  if (deps.depth !== 0) return []
+  const dynamicBuiltins: Array<WorkspaceTool> = []
+  const baseAndStaticNames = new Set([
+    ...deps.baseTools.map((t) => t.name),
+    ...deps.staticExtraBuiltins.map((t) => t.name)
+  ])
+  if (
+    !baseAndStaticNames.has(ENTER_PLAN_MODE_TOOL_NAME) &&
+    !baseAndStaticNames.has(EXIT_PLAN_MODE_TOOL_NAME)
+  ) {
+    dynamicBuiltins.push(
+      ...createPlanTools({
+        planStore: deps.planStore,
+        getPermissionMode: deps.getPermissionMode,
+        onEnterPlanMode: () => {
+          deps.setPermissionMode("plan")
+        },
+        getContextUsedPercent: () => {
+          const win = Math.max(1, deps.getEffectiveContextWindowTokens())
+          return Math.min(100, Math.round((deps.getEstimatedContextTokens() / win) * 100))
+        },
+        onPlanApprovalRequest: deps.planApprovalHandler,
+        onPlanApproved: (decision) => {
+          if (decision.clearContext) {
+            deps.clearSession()
+          }
+          if (decision.nextPermissionMode) {
+            deps.setPermissionMode(decision.nextPermissionMode)
+          }
+        }
+      })
+    )
+  }
+  if (!baseAndStaticNames.has(ASK_USER_QUESTION_TOOL_NAME)) {
+    dynamicBuiltins.push(
+      createAskUserQuestionTool({
+        onAskUserQuestion: deps.askUserQuestionHandler
+      })
+    )
+  }
+  if (deps.allowAutoLspTool && !deps.skipLsp && !baseAndStaticNames.has(LSP_TOOL_NAME)) {
+    dynamicBuiltins.push(createLspTool(deps.lspBridge))
+  }
+  if (
+    deps.mcpManager &&
+    !baseAndStaticNames.has(LIST_MCP_RESOURCES_TOOL_NAME) &&
+    !baseAndStaticNames.has(READ_MCP_RESOURCE_TOOL_NAME)
+  ) {
+    dynamicBuiltins.push(...createMcpResourceTools(deps.mcpManager))
+  }
+  return dynamicBuiltins
+}
+
+export function assembleSessionTools(deps: {
+  readonly baseTools: ReadonlyArray<WorkspaceTool>
+  readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
+  readonly interactiveAndMcp: ReadonlyArray<WorkspaceTool>
+  readonly skillTool: WorkspaceTool | undefined
+  readonly toolsFilter: ReadonlyArray<string> | undefined
+  readonly activeProfile: CustomAgentProfile | undefined
+  readonly getBlanketDeniedToolNames: (
+    tools: ReadonlyArray<WorkspaceTool>
+  ) => ReadonlySet<string>
+}): {
+  readonly allAssembledTools: ReadonlyArray<WorkspaceTool>
+  readonly tools: ReadonlyArray<WorkspaceTool>
+} {
+  let assembled = assembleToolPool([
+    ...deps.baseTools,
+    ...deps.staticExtraBuiltins,
+    ...deps.interactiveAndMcp,
+    ...(deps.skillTool ? [deps.skillTool] : [])
+  ])
+  if (deps.toolsFilter !== undefined) {
+    const allowSet = new Set(deps.toolsFilter.map((name) => name.trim().toLowerCase()))
+    if (allowSet.size === 0) {
+      assembled = []
+    } else if (!allowSet.has("default")) {
+      assembled = assembled.filter((tool) => allowSet.has(tool.name.toLowerCase()))
+    }
+  }
+  let filtered = deps.activeProfile
+    ? filterToolsByPolicy(assembled, {
+        allowedTools: deps.activeProfile.allowedTools,
+        disallowedTools: deps.activeProfile.disallowedTools,
+        mcpServers: deps.activeProfile.mcpServers
+      })
+    : assembled
+  const blanketDenied = deps.getBlanketDeniedToolNames(filtered)
+  if (blanketDenied.size > 0) {
+    filtered = filtered.filter((tool) => !blanketDenied.has(tool.name))
+  }
+  return {
+    allAssembledTools: assembled,
+    tools: filtered
+  }
+}
+
+export function getActiveContainerExtraTools(
+  containerBinding: SessionContainerBinding | null,
+  slots: ContainerExtraToolSlots
+): ReadonlyArray<WorkspaceTool> {
+  if (!containerBinding) return []
+  const extras: Array<WorkspaceTool> = []
+  if (slots.containerReadImageTool) {
+    extras.push(slots.containerReadImageTool)
+  }
+  if (containerBinding.composeProjectName && slots.containerLogsTool) {
+    extras.push(slots.containerLogsTool)
+  }
+  if (containerBinding.vnc) {
+    if (slots.containerVncScreenshotTool) extras.push(slots.containerVncScreenshotTool)
+    if (slots.containerVncActionTool) extras.push(slots.containerVncActionTool)
+  }
+  return extras
+}
+
+export function resolveTurnToolSurface(deps: {
+  readonly allAssembledTools: ReadonlyArray<WorkspaceTool>
+  readonly tools: ReadonlyArray<WorkspaceTool>
+  readonly codeModeEnabled: boolean
+  readonly executeBatchTool: WorkspaceTool | undefined
+  readonly containerBinding: SessionContainerBinding | null
+  readonly containerExtraSlots: ContainerExtraToolSlots
+  readonly dynamicTools: ReadonlyArray<WorkspaceTool>
+  readonly activeProfile: CustomAgentProfile | undefined
+  readonly getBlanketDeniedToolNames: (
+    tools: ReadonlyArray<WorkspaceTool>
+  ) => ReadonlySet<string>
+  readonly toolSurfaceMode: ToolSurfaceMode
+  readonly goalActive: boolean
+  readonly rsiActive: boolean
+  readonly persistentActive: boolean
+  readonly coordinatorMode: boolean
+  readonly endpoint: ChatEndpoint
+  readonly depth: number
+  readonly permissionMode: AgentPermissionMode
+  readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
+}): TurnToolSurface {
+  const registeredBase =
+    deps.allAssembledTools.length > 0 ? deps.allAssembledTools : deps.tools
+  const registeredWithBatch =
+    deps.codeModeEnabled && deps.executeBatchTool
+      ? [...registeredBase, deps.executeBatchTool]
+      : registeredBase
+  const containerExtras = getActiveContainerExtraTools(
+    deps.containerBinding,
+    deps.containerExtraSlots
+  )
+  const withContainerExtras =
+    containerExtras.length > 0
+      ? [...registeredWithBatch, ...containerExtras]
+      : registeredWithBatch
+  const allRegistered = assembleToolPool(
+    deps.dynamicTools.length === 0
+      ? withContainerExtras
+      : [...withContainerExtras, ...deps.dynamicTools]
+  )
+  const profileFiltered = deps.activeProfile
+    ? filterToolsByPolicy(allRegistered, {
+        allowedTools: deps.activeProfile.allowedTools,
+        disallowedTools: deps.activeProfile.disallowedTools,
+        mcpServers: deps.activeProfile.mcpServers
+      })
+    : allRegistered
+  const blanketDenied = deps.getBlanketDeniedToolNames(allRegistered)
+  const allActive = assembleToolPool(profileFiltered, blanketDenied)
+  const partition = partitionToolSurface(allActive, {
+    surfaceMode: deps.toolSurfaceMode,
+    goalActive: deps.goalActive,
+    rsiActive: deps.rsiActive,
+    persistentActive: deps.persistentActive,
+    coordinatorActive: deps.coordinatorMode,
+    stableLocalSurface: isLocalPsionicQwen4Endpoint(deps.endpoint),
+    depth: deps.depth
+  })
+  const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
+    let filtered =
+      deps.permissionMode === "plan"
+        ? list.filter(
+            (t) =>
+              t.readOnly ||
+              t.name === AGENT_TOOL_NAME ||
+              t.name === SEND_MESSAGE_TOOL_NAME ||
+              t.name === LIST_AGENTS_TOOL_NAME ||
+              t.name === EXECUTE_BATCH_TOOL_NAME ||
+              t.name === WORKFLOW_TOOL_NAME
+          )
+        : list
+    if (deps.coordinatorMode) {
+      filtered = filtered.filter((t) => isToolAllowedInCoordinatorMode(t).allowed)
+    }
+    if (deps.containerBinding !== null) {
+      filtered = filtered.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
+    }
+    return filtered
+  }
+  const visibleBaseList = filterForSession(partition.alwaysVisible)
+  const activeVisibleExtras = filterForSession(containerExtras).filter(
+    (extra) =>
+      !blanketDenied.has(extra.name) &&
+      !visibleBaseList.some((existing) => existing.name === extra.name)
+  )
+  let visibleBase =
+    activeVisibleExtras.length > 0
+      ? [...visibleBaseList, ...activeVisibleExtras]
+      : visibleBaseList
+  const syntheticActive =
+    deps.syntheticOutputTool !== undefined &&
+    allActive.some((t) => t.name === SYNTHETIC_OUTPUT_TOOL_NAME)
+  if (
+    syntheticActive &&
+    deps.syntheticOutputTool &&
+    !visibleBase.some((t) => t.name === SYNTHETIC_OUTPUT_TOOL_NAME)
+  ) {
+    visibleBase = [...visibleBase, deps.syntheticOutputTool]
+  }
+  // Keep full dynamic candidates in `deferredCandidatePool` (excluding only container/coordinator
+  // exclusions) so `call_dynamic_tool` can unwrap mutating tools and return explicit
+  // `plan mode` / permission denials rather than `unknown tool` / `invalid arguments`.
+  let deferredCandidatePool =
+    deps.containerBinding !== null
+      ? partition.dynamicCandidates.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
+      : partition.dynamicCandidates
+  if (deps.coordinatorMode) {
+    deferredCandidatePool = deferredCandidatePool.filter(
+      (t) => isToolAllowedInCoordinatorMode(t).allowed
+    )
+  }
+  if (syntheticActive) {
+    deferredCandidatePool = deferredCandidatePool.filter(
+      (t) => t.name !== SYNTHETIC_OUTPUT_TOOL_NAME
+    )
+  }
+  const dynamicToolCandidates = filterForSession(
+    syntheticActive
+      ? partition.dynamicCandidates.filter((t) => t.name !== SYNTHETIC_OUTPUT_TOOL_NAME)
+      : partition.dynamicCandidates
+  )
+  // Include registered (even blanket-denied) tools in toolMap so hallucinated calls
+  // hit `evaluatePermission()` and return an explicit permission-rule denial.
+  const toolMap = new Map<string, WorkspaceTool>(allRegistered.map((t) => [t.name, t]))
+
+  let visibleTools: ReadonlyArray<WorkspaceTool> = visibleBase
+  if (
+    hasDeferredToolSurface(deferredCandidatePool, {
+      surfaceMode: deps.toolSurfaceMode,
+      depth: deps.depth
+    })
+  ) {
+    const deferredProxies = createDeferredDynamicTools(() => deferredCandidatePool)
+    const existingNames = new Set(visibleBase.map((t) => t.name))
+    const appended: Array<WorkspaceTool> = [...visibleBase]
+    for (const proxy of deferredProxies) {
+      toolMap.set(proxy.name, proxy)
+      if (!existingNames.has(proxy.name)) {
+        appended.push(proxy)
+        existingNames.add(proxy.name)
+      }
+    }
+    visibleTools = appended
+  }
+
+  return {
+    visibleTools: assembleToolPool(visibleTools, blanketDenied),
+    dynamicToolCandidates,
+    deferredCandidatePool,
+    toolMap
+  }
+}
+
+export function resolveConfiguredMaxOutputBytes(configuredMax?: number): number {
+  const envMaxRaw = process.env["OA_MAX_SHELL_OUTPUT_BYTES"]?.trim()
+  const envMax = envMaxRaw ? Number.parseInt(envMaxRaw, 10) : Number.NaN
+  if (typeof configuredMax === "number" && Number.isFinite(configuredMax) && configuredMax > 0) {
+    return configuredMax
+  }
+  if (Number.isFinite(envMax) && envMax > 0) {
+    return envMax
+  }
+  return DEFAULT_MAX_SHELL_OUTPUT_BYTES
+}
+
+export function createSessionShellOutputWatchdog(options?: {
+  readonly maxOutputBytes?: number | undefined
+  readonly watchdogPollIntervalMs?: number | undefined
+}): ShellOutputWatchdog {
+  return new ShellOutputWatchdog({
+    maxOutputBytes: resolveConfiguredMaxOutputBytes(options?.maxOutputBytes),
+    pollIntervalMs: options?.watchdogPollIntervalMs ?? 50,
+    shellOutputDirs: []
+  })
+}
+
+/**
+ * Builds the watchdog-only `WorkspaceToolSandboxOptions` object passed into `WorkspaceToolContext`.
+ * Host OS shell sandboxing (`sandbox-exec`/`bwrap`) is permanently disabled (`enabled: false`),
+ * while `maxOutputBytes` (`ShellOutputWatchdog`) runaway output protection is strictly preserved.
+ */
+export function buildWatchdogOptionsForToolContext(deps: {
+  readonly homeDir: string | undefined
+  readonly additionalDirs: ReadonlyArray<string>
+  readonly maxOutputBytes: number | undefined
+  readonly watchdog: ShellOutputWatchdog
+}): WorkspaceToolSandboxOptions {
+  const sessionsRoot = deps.homeDir
+    ? path.join(deps.homeDir, ".openagents", "sessions")
+    : undefined
+  return {
+    enabled: false,
+    ...(deps.maxOutputBytes !== undefined ? { maxOutputBytes: deps.maxOutputBytes } : {}),
+    ...(sessionsRoot !== undefined ? { sessionsRoot } : {}),
+    ...(deps.homeDir !== undefined ? { homeDir: deps.homeDir } : {}),
+    ...(deps.additionalDirs.length > 0 ? { extraAllowedWriteDirs: [...deps.additionalDirs] } : {}),
+    watchdog: deps.watchdog
+  }
+}
+
+export interface BuildWorkspaceToolContextDeps {
+  readonly cwd: string
+  readonly sessionId: SessionId
+  readonly agentId: AgentId
+  readonly endpoint: ChatEndpoint
+  readonly modelLabel: string | undefined
+  readonly mode: ExecutionMode
+  readonly signal: AbortSignal | undefined
+  readonly homeDir: string | undefined
+  readonly getAdditionalDirs: () => ReadonlyArray<string>
+  readonly maxOutputBytes: number | undefined
+  readonly getWatchdog: () => ShellOutputWatchdog
+  readonly fileStateCache: FileStateCache
+  readonly scrubEnv: boolean
+  readonly envAllowlist: ReadonlyArray<string> | undefined
+  readonly taskRuntime: TaskRuntime
+  readonly onBashCwdChange: (nextCwd: string, previousCwd: string) => void
+}
+
+export function buildWorkspaceToolContext(
+  deps: BuildWorkspaceToolContextDeps
+): ToolExecutionContext & WorkspaceToolContext {
+  const watchdog = deps.getWatchdog()
+  return {
+    cwd: deps.cwd,
+    sessionId: deps.sessionId,
+    agentId: deps.agentId,
+    model: deps.endpoint.model,
+    modelLabel: deps.modelLabel,
+    provider: deps.endpoint.provider,
+    mode: deps.mode,
+    endpointBaseUrl: deps.endpoint.baseUrl,
+    confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1",
+    allowedRoots: () => deps.getAdditionalDirs(),
+    onBashCwdChange: deps.onBashCwdChange,
+    signal: deps.signal,
+    sandbox: buildWatchdogOptionsForToolContext({
+      homeDir: deps.homeDir,
+      additionalDirs: deps.getAdditionalDirs(),
+      maxOutputBytes: deps.maxOutputBytes,
+      watchdog
+    }),
+    fileStateCache: deps.fileStateCache,
+    scrubEnv: deps.scrubEnv,
+    envAllowlist: deps.envAllowlist,
+    backgroundBash: async (req) => {
+      const launched = deps.taskRuntime.launchLocalBash({
+        command: req.command,
+        shell: req.shell,
+        shellFlag: req.shellFlag,
+        cwd: req.cwd,
+        env: req.env,
+        label: req.rawCommand,
+        ownerAgentId: deps.agentId,
+        maxOutputBytes: deps.maxOutputBytes,
+        watchdog,
+        cleanupFilesOnExit: req.cleanupFilesOnExit
+      })
+      return {
+        taskId: launched.id,
+        outputFile: launched.outputFile,
+        status: "running" as const,
+        ...(launched.pid !== undefined ? { pid: launched.pid } : {})
+      }
+    },
+    registerForegroundBash: (handle) =>
+      deps.taskRuntime.registerForegroundTask({
+        id: `fg-bash-${crypto.randomBytes(4).toString("hex")}`,
+        kind: "local_bash",
+        label: handle.command.replace(/\s+/g, " ").trim().slice(0, 80) || "bash",
+        ownerAgentId: deps.agentId,
+        promote: () => {
+          const attached = deps.taskRuntime.attachPromotedLocalBash({
+            label: handle.command.replace(/\s+/g, " ").trim().slice(0, 80) || "bash",
+            command: handle.command,
+            cwd: handle.cwd,
+            ownerAgentId: deps.agentId,
+            pid: handle.getPid(),
+            maxOutputBytes: deps.maxOutputBytes,
+            watchdog,
+            cleanupFilesOnExit: handle.cleanupFilesOnExit
+          })
+          handle.promote({
+            taskId: attached.task.id,
+            outputFile: attached.task.outputFile,
+            appendOutput: attached.appendOutput,
+            registerProcessControl: attached.registerProcessControl,
+            onProcessComplete: attached.complete
+          })
+          return {
+            taskId: attached.task.id,
+            kind: "local_bash",
+            label: attached.task.label,
+            outputFile: attached.task.outputFile,
+            status: "running",
+            ...(attached.task.pid !== undefined ? { pid: attached.task.pid } : {})
+          }
+        }
+      })
+  }
+}
+
+export function buildManagedChildSessionOptions(
+  input: SubagentSessionFactoryInput,
+  parent: {
+    readonly contentReplacementState: import("./toolOutputSpill.ts").ContentReplacementState
+    readonly fileStateCache: FileStateCache
+    readonly spillBaseTmpDir: string | undefined
+    readonly lspBridge: SessionLspBridge
+    readonly permissionRules: ReadonlyArray<PermissionRule>
+    readonly hookSnapshot: ReadonlyArray<HookDefinition>
+    readonly hookFetchImpl: typeof fetch | undefined
+    readonly hookLookupImpl: WebFetchDnsLookup | undefined
+    readonly homeDir: string | undefined
+    readonly teamsDir: string | undefined
+    readonly maxOutputBytes: number | undefined
+    readonly watchdogPollIntervalMs: number | undefined
+    readonly workspaceTrusted: boolean
+    readonly scrubEnvEnabled: boolean
+    readonly envAllowlist: ReadonlyArray<string> | undefined
+    readonly bareMode: boolean
+  }
+): ChatSessionOptions {
+  return {
+    depth: input.depth,
+    maxToolRounds: input.maxToolRounds,
+    enableSubagents: false,
+    reasoningEffort: input.reasoningEffort,
+    contentReplacementState: parent.contentReplacementState.clone(),
+    fileStateCache:
+      input.subagentType === "fork" ? parent.fileStateCache.clone() : new FileStateCache(),
+    spillBaseTmpDir: parent.spillBaseTmpDir,
+    lspBridge: parent.lspBridge,
+    permissionMode: input.permissionMode,
+    permissionModeFloor: input.permissionMode,
+    permissionRules: parent.permissionRules,
+    loadSettingsPermissions: false,
+    hooks: parent.hookSnapshot,
+    loadSettingsHooks: false,
+    hookFetchImpl: parent.hookFetchImpl,
+    hookLookupImpl: parent.hookLookupImpl,
+    inheritedSkills: input.skills,
+    allowedToolsPolicy: input.allowedToolsPolicy,
+    disallowedToolsPolicy: input.disallowedToolsPolicy,
+    initialHistory: input.initialHistory,
+    worktreeRoot: input.worktreeRoot,
+    homeDir: parent.homeDir,
+    teamsDir: parent.teamsDir,
+    maxOutputBytes: parent.maxOutputBytes,
+    watchdogPollIntervalMs: parent.watchdogPollIntervalMs,
+    trustedWorkspace: parent.workspaceTrusted,
+    scrubEnv: parent.scrubEnvEnabled,
+    envAllowlist: parent.envAllowlist,
+    ...(parent.bareMode ? { bare: true } : {})
+  }
+}
+
+export function activateMatchingPathSkillsForSession(deps: {
+  readonly skills: ReadonlyArray<DiscoveredSkillEntry>
+  readonly activatedPathSkills: Set<string>
+  readonly targetFilePath: string
+  readonly toolCwd: string
+  readonly recordInvokedSkill: (
+    skill: DiscoveredSkillEntry,
+    body: string,
+    source: "paths",
+    matchedPath: string
+  ) => void
+}): ReadonlyArray<{ readonly skill: DiscoveredSkillEntry; readonly block: string }> {
+  const activated: Array<{ readonly skill: DiscoveredSkillEntry; readonly block: string }> = []
+  for (const skill of deps.skills) {
+    if (skill.disableModelInvocation === true || !skill.paths || skill.paths.length === 0) continue
+    const key = skill.name.toLowerCase()
+    if (
+      deps.activatedPathSkills.has(key) ||
+      !matchesSkillPaths(skill, deps.targetFilePath, deps.toolCwd)
+    ) {
+      continue
+    }
+    const body = readSkillBody(skill)
+    if (!body) continue
+    deps.activatedPathSkills.add(key)
+    deps.recordInvokedSkill(skill, body, "paths", deps.targetFilePath)
+    activated.push({
+      skill,
+      block: `<skill name="${skill.name}" path="${skill.skillPath}" activated_by="paths" matched_path="${deps.targetFilePath}">\n${body}\n</skill>`
+    })
+  }
+  return activated
+}
+
+export function executeForkedSkillInputForSession(
+  subagentTool: SubagentWorkspaceTool | undefined,
+  input: SkillForkInvocationInput
+): Effect.Effect<{
+  readonly ok: boolean
+  readonly content: string
+  readonly preview: string
+  readonly mutated?: boolean | undefined
+}> {
+  if (!subagentTool) {
+    return Effect.succeed({
+      ok: true,
+      preview: `${input.body.split("\n").length} lines (inline fallback)`,
+      content: `<skill name="${input.skill.name}" path="${input.skill.skillPath}">\n${input.body}\n</skill>`
+    })
+  }
+  const rawAgentArgs: Record<string, unknown> = {
+    description: `skill:${input.skill.name}`,
+    prompt: input.expandedPrompt,
+    subagent_type: input.skill.agent ?? "fork",
+    ...(input.skill.model ? { model: input.skill.model } : {}),
+    ...(input.skill.effort ? { reasoning_effort: input.skill.effort } : {})
+  }
+  return subagentTool.executeWithHooks(JSON.stringify(rawAgentArgs), input.context, {
+    signal: input.signal,
+    fetchImpl: input.fetchImpl,
+    onApprovalRequest: input.onApprovalRequest,
+    onProgress: input.onProgress,
+    ...(input.skill.allowedTools && input.skill.allowedTools.length > 0
+      ? { allowedToolsOverride: input.skill.allowedTools }
+      : {})
+  })
+}
+
+export function runForkedSkillForSession(deps: {
+  readonly skillName: string
+  readonly args: string
+  readonly skills: ReadonlyArray<DiscoveredSkillEntry>
+  readonly subagentTool: SubagentWorkspaceTool | undefined
+  readonly cwd: string
+  readonly sessionId: SessionId
+  readonly agentId: AgentId
+  readonly endpoint: ChatEndpoint
+  readonly mode: ExecutionMode
+  readonly homeDir: string | undefined
+  readonly additionalDirs: ReadonlyArray<string>
+  readonly maxOutputBytes: number | undefined
+  readonly watchdog: ShellOutputWatchdog
+  readonly fileStateCache: FileStateCache
+  readonly scrubEnv: boolean
+  readonly envAllowlist: ReadonlyArray<string> | undefined
+  readonly recordInvokedSkill: (skill: DiscoveredSkillEntry, body: string, source: "slash") => void
+  readonly options: {
+    readonly signal?: AbortSignal | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
+    readonly onProgress?: ((detail: string) => void) | undefined
+  }
+}): Effect.Effect<{
+  readonly ok: boolean
+  readonly content: string
+  readonly preview: string
+  readonly mutated?: boolean | undefined
+}> {
+  const hit = deps.skills.find(
+    (s) => s.name.toLowerCase() === deps.skillName.trim().toLowerCase()
+  )
+  if (!hit) {
+    return Effect.succeed({
+      ok: false,
+      preview: "skill not found",
+      content: `Skill '${deps.skillName}' not found.`
+    })
+  }
+  const body = readSkillBody(hit)
+  const expanded = expandSkillPrompt(hit, deps.args)
+  if (!body || !expanded) {
+    return Effect.succeed({
+      ok: false,
+      preview: "read failed",
+      content: `Failed to read skill '${hit.name}' at ${hit.skillPath}.`
+    })
+  }
+  deps.recordInvokedSkill(hit, body, "slash")
+  const context: WorkspaceToolContext = {
+    cwd: deps.cwd,
+    sessionId: deps.sessionId,
+    agentId: deps.agentId,
+    model: deps.endpoint.model,
+    provider: deps.endpoint.provider,
+    mode: deps.mode,
+    endpointBaseUrl: deps.endpoint.baseUrl,
+    allowedRoots: () => deps.additionalDirs,
+    signal: deps.options.signal,
+    sandbox: buildWatchdogOptionsForToolContext({
+      homeDir: deps.homeDir,
+      additionalDirs: deps.additionalDirs,
+      maxOutputBytes: deps.maxOutputBytes,
+      watchdog: deps.watchdog
+    }),
+    fileStateCache: deps.fileStateCache,
+    scrubEnv: deps.scrubEnv,
+    envAllowlist: deps.envAllowlist
+  }
+  return executeForkedSkillInputForSession(deps.subagentTool, {
+    skill: hit,
+    args: deps.args,
+    expandedPrompt: expanded,
+    body,
+    context,
+    signal: deps.options.signal,
+    fetchImpl: deps.options.fetchImpl,
+    onApprovalRequest: toLegacyToolApprovalHandler(deps.options.onApprovalRequest),
+    onProgress: deps.options.onProgress
+  })
+}
+
+export function applySessionConfigSetting(
+  target: {
+    readonly setReasoningEffort: (effort: ReasoningEffortProfile) => void
+    readonly setOutputStyle: (name: string) => {
+      readonly ok: boolean
+      readonly style?: { readonly name: string } | undefined
+      readonly message: string
+    }
+    readonly setSessionColor: (color: SessionAccentColor) => void
+    readonly setPrefersReducedMotion: (enabled: boolean) => void
+    readonly setSubagentEffort: (effort: ReasoningEffortProfile | undefined) => void
+  },
+  key: string,
+  value: string | boolean
+):
+  | { readonly ok: true; readonly value?: string | boolean | undefined }
+  | { readonly ok: false; readonly error: string } {
+  if (key === "reasoningEffort" && typeof value === "string") {
+    target.setReasoningEffort(value as ReasoningEffortProfile)
+    return { ok: true, value }
+  }
+  if (key === "outputStyle" && typeof value === "string") {
+    const res = target.setOutputStyle(value)
+    return res.ok && res.style
+      ? { ok: true, value: res.style.name }
+      : { ok: false, error: res.message }
+  }
+  if (key === "color" && typeof value === "string") {
+    target.setSessionColor(value as SessionAccentColor)
+    return { ok: true, value }
+  }
+  if (key === "prefersReducedMotion" && typeof value === "boolean") {
+    target.setPrefersReducedMotion(value)
+    return { ok: true, value }
+  }
+  if (key === "subagentEffort" && typeof value === "string") {
+    target.setSubagentEffort(value === "inherit" ? undefined : (value as ReasoningEffortProfile))
+    return { ok: true, value }
+  }
+  return { ok: true, value }
+}
+
+export function addSessionDirectory(
+  cwd: string,
+  additionalDirs: Array<string>,
+  dirPath: string
+): {
+  readonly ok: boolean
+  readonly path?: string | undefined
+  readonly alreadyAdded?: boolean | undefined
+  readonly error?: string | undefined
+} {
+  const trimmed = dirPath.trim()
+  if (trimmed.length === 0) return { ok: false, error: "Directory path must not be empty." }
+  const resolved = path.resolve(cwd, trimmed)
+  let canonical = resolved
+  try {
+    const stat = fs.statSync(resolved)
+    if (!stat.isDirectory()) return { ok: false, error: `Not a directory: ${resolved}` }
+    canonical = fs.realpathSync(resolved)
+  } catch {
+    return { ok: false, error: `Directory does not exist or is unreadable: ${resolved}` }
+  }
+  if (additionalDirs.includes(canonical)) return { ok: true, path: canonical, alreadyAdded: true }
+  additionalDirs.push(canonical)
+  return { ok: true, path: canonical, alreadyAdded: false }
+}
+
+export function removeSessionDirectory(
+  cwd: string,
+  additionalDirs: Array<string>,
+  dirPath: string
+): boolean {
+  const trimmed = dirPath.trim()
+  if (trimmed.length === 0) return false
+  const resolved = path.resolve(cwd, trimmed)
+  const canonical = canonicalizeDirForSession(cwd, trimmed)
+  let removed = false
+  for (let idx = additionalDirs.length - 1; idx >= 0; idx -= 1) {
+    const existing = additionalDirs[idx]!
+    if (existing === canonical || existing === resolved) {
+      additionalDirs.splice(idx, 1)
+      removed = true
+    }
+  }
+  return removed
+}
+
+export function removeSessionPermissionRule(
+  configuredPermissionRules: Array<PermissionRule>,
+  sessionAllowRules: Array<PermissionRule>,
+  rule: Pick<PermissionRule, "toolName" | "behavior"> & { readonly pattern?: string | undefined }
+): { readonly nextConfigured: Array<PermissionRule>; readonly removed: boolean } {
+  const targetPattern = rule.pattern?.trim() || undefined
+  const matchesTarget = (c: PermissionRule): boolean =>
+    c.toolName === rule.toolName &&
+    c.behavior === rule.behavior &&
+    (c.pattern?.trim() || undefined) === targetPattern
+  let removed = false
+  const nextConfigured = configuredPermissionRules.filter((c) => {
+    if (matchesTarget(c)) {
+      removed = true
+      return false
+    }
+    return true
+  })
+  for (let idx = sessionAllowRules.length - 1; idx >= 0; idx -= 1) {
+    if (matchesTarget(sessionAllowRules[idx]!)) {
+      sessionAllowRules.splice(idx, 1)
+      removed = true
+    }
+  }
+  return { nextConfigured, removed }
+}
+
+export function createSessionWorktreeManager(deps: {
+  readonly initialCwd: string
+  readonly getCwd: () => string
+  readonly getSessionId: () => SessionId
+  readonly worktreesBaseDir: string | undefined
+  readonly explicitLspBridgeProvided: boolean
+  readonly getLspBridge: () => SessionLspBridge
+  readonly setLspBridge: (bridge: SessionLspBridge) => void
+  readonly setCwdAndBashCwd: (nextCwd: string) => void
+  readonly rebuildTools: () => void
+  readonly onCwdChanged: (previousCwd: string, nextCwd: string) => void
+  readonly onWorktreeCreate: (worktree: ActiveSessionWorktree) => void
+  readonly onWorktreeRemove: (info: {
+    readonly worktree: ActiveSessionWorktree
+    readonly removed: boolean
+    readonly keptChanges: boolean
+  }) => void
+}): MainSessionWorktreeManager {
+  return new MainSessionWorktreeManager({
+    initialCwd: deps.initialCwd,
+    getCwd: deps.getCwd,
+    worktreesBaseDir: deps.worktreesBaseDir,
+    onCwdChange: (nextCwd, previousCwd) => {
+      deps.setCwdAndBashCwd(nextCwd)
+      const sid = deps.getSessionId()
+      resetSessionBashCwd(sid)
+      setSessionBashCwd(sid, nextCwd, nextCwd)
+      if (!deps.explicitLspBridgeProvided) {
+        const preservedBackends = [...deps.getLspBridge().getExternalBackends()]
+        deps.getLspBridge().dispose()
+        deps.setLspBridge(new SessionLspBridge(nextCwd, { externalBackends: preservedBackends }))
+        deps.rebuildTools()
+      } else {
+        deps.getLspBridge().clearDiagnosticCache()
+      }
+      deps.onCwdChanged(previousCwd, nextCwd)
+    },
+    onWorktreeCreate: deps.onWorktreeCreate,
+    onWorktreeRemove: deps.onWorktreeRemove
+  })
+}

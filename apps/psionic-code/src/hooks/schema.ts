@@ -64,7 +64,6 @@ export type HookDecision = typeof HookDecision.Type
 export const HookConfigSource = Schema.Literals([
   "policy",
   "session",
-  "plugin",
   "localSettings",
   "projectSettings",
   "userSettings"
@@ -1117,7 +1116,6 @@ export interface ToolArbitrationInput {
   readonly safetyReason?: string | undefined
   readonly worktreeSafe: boolean
   readonly worktreeReason?: string | undefined
-  readonly sandboxBypassRequested: boolean
   readonly hookDecision: ComposedHookDecision
 }
 
@@ -1138,42 +1136,35 @@ export type ToolArbitrationOutcome =
 
 /**
  * Non-bypassable arbitration combining Layer 4 `evaluatePermission()`, Nemotron safety gate,
- * worktree confinement, sandbox override, and composed `PreToolUse` hook decisions.
+ * worktree confinement, and composed `PreToolUse` hook decisions.
  *
  * Security invariants (hard, unbypassable):
  * 1. Explicit permission `deny` rule ALWAYS wins.
  * 2. `plan` / `dontAsk` mode `deny` ALWAYS wins.
- * 3. `SandboxOverride` (`dangerouslyDisableSandbox`) NEVER bypassed by hook `"allow"`.
- * 4. Nemotron safety `"block"` ALWAYS wins (NEVER bypassed by hook `"allow"`).
- * 5. Explicit permission `ask` rule, worktree confinement violation, or Nemotron `"prompt_user"`
+ * 3. Nemotron safety `"block"` ALWAYS wins (NEVER bypassed by hook `"allow"`).
+ * 4. Explicit permission `ask` rule, worktree confinement violation, or Nemotron `"prompt_user"`
  *    can NEVER be downgraded to `"allow"` by a hook returning `"allow"`.
- * 6. Hook `"deny"` or `continue: false` blocks execution even under `"auto"` or `"bypassPermissions"`.
- * 7. Hook `"defer"` returns a clean deferred outcome without executing the tool.
- * 8. Hook `"ask"` escalates an otherwise allowed call to interactive approval.
+ * 5. Hook `"deny"` or `continue: false` blocks execution even under `"auto"` or `"bypassPermissions"`.
+ * 6. Hook `"defer"` returns a clean deferred outcome without executing the tool.
+ * 7. Hook `"ask"` escalates an otherwise allowed call to interactive approval.
  */
 export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbitrationOutcome {
-  const { permissionDecision, safetyAction, worktreeSafe, sandboxBypassRequested, hookDecision } =
-    input
+  const { permissionDecision, safetyAction, worktreeSafe, hookDecision } = input
 
-  // 1. Core Layer 4 permission deny (explicit deny rule, plan mode, dontAsk, SandboxOverride deny)
+  // 1. Core Layer 4 permission deny (explicit deny rule, plan mode, dontAsk)
   if (permissionDecision.behavior === "deny") {
     const preview =
-      permissionDecision.reason._tag === "SandboxOverride"
+      permissionDecision.reason._tag === "Mode" && permissionDecision.reason.mode === "plan"
         ? "blocked (plan mode)"
-        : permissionDecision.reason._tag === "Mode" && permissionDecision.reason.mode === "plan"
-          ? "blocked (plan mode)"
-          : permissionDecision.reason._tag === "Mode" &&
-              permissionDecision.reason.mode === "dontAsk"
-            ? "blocked (dontAsk mode)"
-            : "blocked (permission rule)"
+        : permissionDecision.reason._tag === "Mode" &&
+            permissionDecision.reason.mode === "dontAsk"
+          ? "blocked (dontAsk mode)"
+          : "blocked (permission rule)"
     return {
       behavior: "deny",
       reason: permissionDecision.reason,
       preview,
-      detail:
-        permissionDecision.reason._tag === "SandboxOverride"
-          ? permissionDecision.reason.detail
-          : "Blocked by active permission policy."
+      detail: "Blocked by active permission policy."
     }
   }
 
@@ -1215,24 +1206,12 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
     }
   }
 
-  // 5. Non-bypassable ask sources: worktree confinement, SandboxOverride, explicit ask rule, Nemotron prompt_user
+  // 5. Non-bypassable ask sources: worktree confinement, explicit ask rule, Nemotron prompt_user
   if (!worktreeSafe) {
     const detail = input.worktreeReason ?? "worktree confinement violation"
     return {
       behavior: "ask",
       reason: PermissionDecisionReason.cases.WorkingDir.make({ path: detail }),
-      detail
-    }
-  }
-
-  if (sandboxBypassRequested || permissionDecision.reason._tag === "SandboxOverride") {
-    const detail =
-      permissionDecision.reason._tag === "SandboxOverride"
-        ? permissionDecision.reason.detail
-        : "dangerouslyDisableSandbox requested (disabling host OS shell sandbox)"
-    return {
-      behavior: "ask",
-      reason: PermissionDecisionReason.cases.SandboxOverride.make({ detail }),
       detail
     }
   }
@@ -1271,7 +1250,7 @@ export function arbitratePreToolDecision(input: ToolArbitrationInput): ToolArbit
 
   // 7. Default mode-level ask (`manual` / `acceptEdits`):
   //    Hook `"allow"` may approve a routine mode-level ask ONLY because every non-bypassable
-  //    security guard above (deny rules, ask rules, plan/dontAsk, SandboxOverride, Nemotron,
+  //    security guard above (deny rules, ask rules, plan/dontAsk, Nemotron,
   //    and worktree confinement) has already been verified.
   if (permissionDecision.behavior === "ask") {
     if (hookDecision.decision === "allow") {

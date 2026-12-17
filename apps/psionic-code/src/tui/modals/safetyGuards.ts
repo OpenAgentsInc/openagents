@@ -202,7 +202,7 @@ export function renderBypassPermissionsDialog(
   container.add(
     new TextRenderable(renderer, {
       content:
-        "All tool approvals, file writes, and unsandboxed full-access bash commands will run automatically without confirmation.",
+        "All tool approvals, file writes, and bash commands will run automatically without confirmation.",
       fg: theme.text.primary,
       width: "100%",
       wrapMode: "word"

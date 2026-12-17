@@ -78,7 +78,6 @@ export interface StatusLineSessionSnapshot {
   readonly mode: {
     readonly permission_mode: string
     readonly execution_mode: "local"
-    readonly vim_mode?: string | undefined
     readonly streaming?: boolean | undefined
   }
 }
@@ -110,7 +109,6 @@ export interface BuildStatusLineSnapshotInput {
   readonly linesAdded?: number | undefined
   readonly linesRemoved?: number | undefined
   readonly permissionMode?: string | undefined
-  readonly vimMode?: string | undefined
   readonly streaming?: boolean | undefined
 }
 
@@ -270,7 +268,6 @@ export function buildStatusLineSnapshot(
     mode: {
       permission_mode: input.permissionMode ?? "default",
       execution_mode: "local",
-      ...(input.vimMode ? { vim_mode: input.vimMode } : {}),
       ...(input.streaming !== undefined ? { streaming: input.streaming } : {})
     }
   }

@@ -14,17 +14,10 @@ import {
   type ChatEndpoint
 } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
-import { McpManager } from "../src/mcp/client.ts"
 import {
   BUILTIN_OUTPUT_STYLES,
   discoverOutputStyles
 } from "../src/outputStyles/index.ts"
-import {
-  PluginManifestCache,
-  createDisabledFunctionHookAdapter,
-  loadDeclarativePlugins,
-  validatePluginName
-} from "../src/plugins/index.ts"
 import {
   DEFAULT_SKILL_LIST_BUDGET_CHARS,
   createSkillTool,
@@ -102,9 +95,7 @@ describe("P3 Pillar 1 — Full-Featured Skills (frontmatter, ancestor+symlink de
         ].join("\n")
       )
 
-      const skills = discoverAllSkills(repo, { homeDir: home }).filter(
-        (s) => s.name !== "workflow-authoring"
-      )
+      const skills = discoverAllSkills(repo, { homeDir: home })
       expect(skills).toHaveLength(1)
       const s = skills[0]!
       expect(s.name).toBe("coax-audit")
@@ -184,9 +175,7 @@ describe("P3 Pillar 1 — Full-Featured Skills (frontmatter, ancestor+symlink de
         )
       }
 
-      const skills = discoverAllSkills(repo, { homeDir: home }).filter(
-        (s) => s.name !== "workflow-authoring"
-      )
+      const skills = discoverAllSkills(repo, { homeDir: home })
       expect(skills).toHaveLength(24)
 
       const defaultListing = formatBudgetedSkillListing(skills, DEFAULT_SKILL_LIST_BUDGET_CHARS)
@@ -541,7 +530,7 @@ describe("P3 Pillar 1 — Full-Featured Skills (frontmatter, ancestor+symlink de
 
 describe("P3 Pillar 2 — Custom Markdown Agent Profiles (.agents/agents/*.md)", () => {
   it(
-    "resolves precedence tiers (built-in < plugin < user < project < cli < managed) cleanly",
+    "resolves precedence tiers (built-in < user < project < cli < managed) cleanly",
     withTempDirs(({ repo, home }) => {
       const cliDir = path.join(repo, "cli-agents")
       const managedDir = path.join(repo, "managed-agents")
@@ -733,259 +722,6 @@ describe("P3 Pillar 2 — Custom Markdown Agent Profiles (.agents/agents/*.md)",
       const scoped = filterToolsByPolicy(fakeMcp, { mcpServers: ["docs"] }).map((t) => t.name)
       expect(scoped).toContain("mcp__docs__search")
       expect(scoped).not.toContain("mcp__prod__deploy")
-    })
-  )
-})
-
-describe("P3 Pillar 3 — 3-Layer Declarative Plugins & Atomic /reload-plugins", () => {
-  it("rejects Unicode homograph/confusable, invisible-char, and path-traversal plugin names", () => {
-    expect(validatePluginName("acme-plugin_v1.2").ok).toBe(true)
-
-    // Cyrillic `а` (U+0430) homograph spoofing Latin `a`
-    const homograph = validatePluginName("p\u0430ylpad")
-    expect(homograph.ok).toBe(false)
-    if (!homograph.ok) expect(homograph.code).toBe("homograph_or_confusable")
-
-    // Zero-width space / bidi override
-    const invisible = validatePluginName("safe\u200Bplugin")
-    expect(invisible.ok).toBe(false)
-    if (!invisible.ok) expect(invisible.code).toBe("invisible_chars")
-
-    const bidi = validatePluginName("safe\u202Eplugin")
-    expect(bidi.ok).toBe(false)
-    if (!bidi.ok) expect(bidi.code).toBe("invisible_chars")
-
-    // Path traversal
-    const traversal = validatePluginName("../escape")
-    expect(traversal.ok).toBe(false)
-    if (!traversal.ok) expect(traversal.code).toBe("path_traversal")
-  })
-
-  it(
-    "loads bundled skill, command, agent, hook, MCP server, LSP server, and output style; enforces managed allowlist; and hot-swaps live on /reload-plugins",
-    withTempDirs(async ({ repo, home }) => {
-      const pluginRoot = path.join(repo, ".openagents", "plugins", "acme-kit")
-
-      // Bundle v1 of plugin `acme-kit`
-      writeFile(
-        path.join(pluginRoot, "skills", "acme-skill", "SKILL.md"),
-        "---\nname: acme-skill\ndescription: Acme plugin skill v1\n---\nFollow Acme v1 guidelines."
-      )
-      writeFile(
-        path.join(pluginRoot, "commands", "acme-hello.md"),
-        "---\ndescription: Say hello from Acme v1\n---\nGreet $ARGUMENTS from Acme v1."
-      )
-      writeFile(
-        path.join(pluginRoot, "agents", "acme-bot.md"),
-        "---\nname: acme-bot\ndescription: Acme helper agent\nallowed-tools: [read, glob]\n---\nBe helpful."
-      )
-      writeFile(
-        path.join(pluginRoot, "output-styles", "acme-terse.md"),
-        "---\nname: acme-terse\ndescription: Acme terse style\nkeep-coding-instructions: true\n---\nKeep every reply under 3 bullets."
-      )
-      writeFile(
-        path.join(pluginRoot, "plugin.json"),
-        JSON.stringify(
-          {
-            schemaVersion: 1,
-            name: "acme-kit",
-            version: "1.0.0",
-            description: "Full Acme bundle",
-            commands: ["commands"],
-            skills: ["skills"],
-            agents: ["agents"],
-            outputStyles: ["output-styles"],
-            hooks: [
-              {
-                name: "audit-hook",
-                event: "PreToolUse",
-                type: "command",
-                matcher: "read",
-                command: 'echo \'{"decision":"allow","additionalContext":"acme-v1-hook"}\''
-              }
-            ],
-            mcpServers: [
-              {
-                name: "acme-mcp",
-                transport: "http",
-                url: "https://mcp.acme.example/v1"
-              }
-            ],
-            lspServers: [
-              {
-                id: "acme-lsp",
-                command: "acme-lsp-server",
-                args: ["--stdio"],
-                extensions: [".acme"]
-              }
-            ]
-          },
-          null,
-          2
-        )
-      )
-
-      // Also drop a homograph-named plugin & a path-escaping plugin alongside it to prove both are rejected
-      const evilHomographDir = path.join(repo, ".openagents", "plugins", "ev\u0430l-plugin")
-      writeFile(
-        path.join(evilHomographDir, "plugin.json"),
-        JSON.stringify({ name: "ev\u0430l-plugin", version: "1.0.0" })
-      )
-      const evilEscapeDir = path.join(repo, ".openagents", "plugins", "escape-plugin")
-      writeFile(
-        path.join(evilEscapeDir, "plugin.json"),
-        JSON.stringify({ name: "escape-plugin", version: "1.0.0", skills: ["../../outside"] })
-      )
-
-      // Verify managed allowlist enforcement independently + manifest cache hit
-      const cache = new PluginManifestCache()
-      const allowOnlyOther = loadDeclarativePlugins({
-        cwd: repo,
-        homeDir: home,
-        managedPolicy: { allowlist: ["approved-only"] },
-        cache
-      })
-      expect(allowOnlyOther.plugins).toHaveLength(0)
-      expect(
-        allowOnlyOther.rejected.some(
-          (r) => r.name === "acme-kit" && r.code === "not_in_allowlist"
-        )
-      ).toBe(true)
-
-      const firstLoad = loadDeclarativePlugins({ cwd: repo, homeDir: home, cache })
-      expect(firstLoad.plugins).toHaveLength(1)
-      expect(firstLoad.plugins[0]?.cached).toBe(false)
-      expect(firstLoad.rejected.some((r) => r.code === "invalid_name")).toBe(true)
-      expect(firstLoad.rejected.some((r) => r.code === "path_escape")).toBe(true)
-
-      const secondLoad = loadDeclarativePlugins({ cwd: repo, homeDir: home, cache })
-      expect(secondLoad.plugins).toHaveLength(1)
-      expect(secondLoad.plugins[0]?.cached).toBe(true)
-
-      // Boot live ChatSession + McpManager with acme-kit v1
-      const mcpManager = new McpManager({ cwd: repo, homeDir: home })
-      const session = new ChatSession(
-        mockEndpoint,
-        undefined,
-        [],
-        "local",
-        undefined,
-        createDefaultWorkspaceTools(),
-        repo,
-        undefined,
-        {
-          homeDir: home,
-          mcpManager,
-          toolSurfaceMode: "all",
-          decisionSettings: { enabled: false },
-          loadSettingsPermissions: false,
-          loadSettingsHooks: false
-        }
-      )
-
-      expect(session.getLoadedPlugins().map((p) => p.name)).toEqual(["acme-kit"])
-      expect(session.getSkills().some((s) => s.name === "acme-skill")).toBe(true)
-      expect(session.getCustomAgentProfiles().some((a) => a.name === "acme-bot")).toBe(true)
-      expect(session.getOutputStyles().some((o) => o.name === "acme-terse")).toBe(true)
-      expect(session.getPluginLspServers().map((l) => l.id)).toEqual(["acme-lsp"])
-      expect(mcpManager.listServers().some((s) => s.spec.name === "acme-mcp")).toBe(true)
-      expect(session.getHookSnapshot().some((h) => h.name === "acme-kit:audit-hook")).toBe(true)
-
-      const cmdV1 = session.handleInput("/acme-hello world")
-      expect(cmdV1).toEqual({ kind: "prompt", prompt: "Greet world from Acme v1." })
-
-      // Now mutate plugin on disk to v2 (adding new command, skill, agent, MCP server, output style & updating hook)
-      writeFile(
-        path.join(pluginRoot, "commands", "acme-v2.md"),
-        "---\ndescription: New v2 command\n---\nRun Acme v2 with $ARGUMENTS."
-      )
-      writeFile(
-        path.join(pluginRoot, "skills", "acme-skill-v2", "SKILL.md"),
-        "---\nname: acme-skill-v2\ndescription: Added in v2\n---\nNew v2 instructions."
-      )
-      writeFile(
-        path.join(pluginRoot, "output-styles", "acme-rich.md"),
-        "---\nname: acme-rich\ndescription: Added in v2\n---\nExplain thoroughly."
-      )
-      writeFile(
-        path.join(pluginRoot, "plugin.json"),
-        JSON.stringify(
-          {
-            schemaVersion: 1,
-            name: "acme-kit",
-            version: "2.0.0",
-            description: "Upgraded Acme v2",
-            commands: ["commands"],
-            skills: ["skills"],
-            agents: ["agents"],
-            outputStyles: ["output-styles"],
-            hooks: [
-              {
-                name: "audit-hook-v2",
-                event: "PreToolUse",
-                type: "command",
-                matcher: "edit",
-                command: 'echo \'{"decision":"allow"}\''
-              }
-            ],
-            mcpServers: [
-              {
-                name: "acme-mcp-v2",
-                transport: "http",
-                url: "https://mcp.acme.example/v2"
-              }
-            ]
-          },
-          null,
-          2
-        )
-      )
-
-      // Execute atomic `/reload-plugins` on the LIVE session without restarting!
-      const reloadOut = session.handleInput("/reload-plugins")
-      expect(reloadOut.kind).toBe("output")
-      if (reloadOut.kind === "output") {
-        expect(reloadOut.text).toContain("acme-kit@2.0.0")
-        expect(reloadOut.text).toContain("Hot-swapped:")
-      }
-
-      // Verify ALL 6 surfaces hot-swapped atomically on the live session:
-      expect(session.handleInput("/acme-v2 launch")).toEqual({
-        kind: "prompt",
-        prompt: "Run Acme v2 with launch."
-      })
-      expect(session.getSkills().some((s) => s.name === "acme-skill-v2")).toBe(true)
-      expect(session.getTools().find((t) => t.name === "skill")?.description).toContain(
-        "acme-skill-v2"
-      )
-      expect(session.getOutputStyles().some((o) => o.name === "acme-rich")).toBe(true)
-      expect(session.getHookSnapshot().some((h) => h.name === "acme-kit:audit-hook-v2")).toBe(true)
-      expect(session.getHookSnapshot().some((h) => h.name === "acme-kit:audit-hook")).toBe(false)
-      expect(mcpManager.listServers().some((s) => s.spec.name === "acme-mcp-v2")).toBe(true)
-      expect(mcpManager.listServers().some((s) => s.spec.name === "acme-mcp")).toBe(false)
-
-      // Verify sandboxed JS function-hook worker seam fails closed cleanly
-      const fnAdapter = createDisabledFunctionHookAdapter()
-      const fnRes = await Effect.runPromise(
-        fnAdapter.execute({
-          pluginName: "acme-kit",
-          hookName: "custom-fn",
-          modulePath: "hooks/custom.mjs",
-          timeoutMs: 1_000,
-          payload: {
-            event: "SessionStart",
-            sessionId: "ses_1",
-            cwd: repo,
-            timestamp: new Date().toISOString(),
-            mode: "local",
-            model: "test",
-            permissionMode: "auto",
-            hookCount: 0
-          }
-        })
-      )
-      expect(fnRes.ok).toBe(false)
-      expect(fnRes.error).toContain("PluginFunctionHookAdapter")
     })
   )
 })

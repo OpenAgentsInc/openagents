@@ -312,8 +312,7 @@ export function skillsToGlobalSearchItems(
       keywords: [
         skill.name,
         source,
-        ...(skill.paths ?? []),
-        ...(skill.pluginName ? [skill.pluginName] : [])
+        ...(skill.paths ?? [])
       ],
       badge: source,
       preview: [

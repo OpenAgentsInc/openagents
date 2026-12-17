@@ -247,7 +247,7 @@ describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
         if (url.endsWith("/health")) return new Response(JSON.stringify({ status: "ok" }), { status: 200 })
         if (url.endsWith("/props")) {
           return new Response(
-            JSON.stringify({ active_lora_path: loraFile, decoder_harness: true }),
+            JSON.stringify({ active_lora_path: loraFile }),
             { status: 200 }
           )
         }
@@ -297,7 +297,7 @@ describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
         }
         if (url.endsWith("/props")) {
           return new Response(
-            JSON.stringify({ active_lora_path: loraFile, decoder_harness: true }),
+            JSON.stringify({ active_lora_path: loraFile }),
             { status: 200 }
           )
         }

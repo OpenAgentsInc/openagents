@@ -50,7 +50,7 @@ const LEAN_CORE_SET = new Set<string>(LEAN_CORE_TOOL_NAMES)
 // Local Psionic Qwen4/PQ4A freezes its wire tool surface across turns to preserve
 // `# Tools` prefix KV cache (skipping per-turn dynamic tool mutation). Include the
 // high-value coding-agent tools in the stable local surface so directory listing,
-// subagents, unsandboxed web fetch/search, and checklists are always visible on
+// subagents, web fetch/search, and checklists are always visible on
 // the wire without ever mutating `wireTools` mid-session or bloating context.
 export const LOCAL_STABLE_EXTRA_TOOL_NAMES = [
   "list",
@@ -947,9 +947,6 @@ export function buildHeadlessSystemPrompt(
   if (identity) {
     lines.push(`Active model: ${identity.model}`)
     lines.push(`Provider: ${identity.provider}${identity.mode ? ` (mode: ${identity.mode})` : ""}`)
-    if (identity.hostShellSandbox !== undefined) {
-      lines.push(`Host shell sandbox: ${identity.hostShellSandbox}`)
-    }
   }
   return lines.join("\n")
 }

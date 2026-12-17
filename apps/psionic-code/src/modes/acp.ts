@@ -49,10 +49,8 @@ import {
   type ToolApprovalRequest
 } from "../chat/permissions.ts"
 import {
-  DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
   readStoredPreferences,
-  type DecoderHarnessProfile,
   type ReasoningEffortProfile
 } from "../chat/preferences.ts"
 import {
@@ -78,7 +76,7 @@ const AVAILABLE_PERMISSION_MODES: ReadonlyArray<{
   readonly name: string
   readonly description: string
 }> = [
-  { id: "auto", name: "Auto", description: "Automatically run workspace tools inside sandbox" },
+  { id: "auto", name: "Auto", description: "Automatically run workspace tools" },
   { id: "plan", name: "Plan", description: "Read-only exploration mode" },
   { id: "ask", name: "Ask", description: "Prompt before mutating tools or shell commands" },
   { id: "manual", name: "Manual", description: "Prompt before mutating tools or shell commands" },
@@ -477,7 +475,6 @@ export interface PsionicAcpServerOptions {
   readonly model?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
-  readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly trustWorkspace?: boolean | undefined
@@ -819,10 +816,6 @@ export const createPsionicAcpServer = (
                   })
                 )
                 const storedPrefs = readStoredPreferences(options.homeDir)
-                const decoderHarness: DecoderHarnessProfile =
-                  options.decoderHarness ??
-                  storedPrefs?.decoderHarness ??
-                  DEFAULT_DECODER_HARNESS_PROFILE
                 const reasoningEffort: ReasoningEffortProfile =
                   options.reasoningEffort ??
                   storedPrefs?.reasoningEffort ??
@@ -845,7 +838,6 @@ export const createPsionicAcpServer = (
                   cwd,
                   undefined,
                   {
-                    decoderHarness,
                     reasoningEffort,
                     permissionMode: requestedPermissionMode ?? "auto",
                     homeDir: options.homeDir,

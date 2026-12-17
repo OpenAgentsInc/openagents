@@ -186,17 +186,11 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "/theme dark",
       "/tui",
       "/tui classic",
-      "/vim",
-      "/vim status",
-      "/vim on",
       "/config",
       "/settings",
-      "/config editorMode vim",
       "/exit",
       "/quit",
       "/q",
-      "/sandbox",
-      "/sandbox status",
       "/hooks",
       "/hooks status",
       "/hooks list",
@@ -207,7 +201,6 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "/model",
       "/models",
       ...(isCloudFeatureEnabled() ? ["/provider", "/provider list"] : []),
-      "/harness",
       "/effort",
       "/decision",
       "/decision status",
@@ -252,7 +245,6 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "explain this codebase",
       "/tmp/file.ts",
       "/usr/local/bin/node",
-      "/review",
       "/my-custom-skill",
       "/clear",
       "/compact",
@@ -267,13 +259,10 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       "/model neon",
       "/provider add custom https://example.com/v1",
       "/mcp connect github",
-      "/reload-plugins",
       ...(!isWorkspaceTrustFeatureEnabled() ? ["/trust", "/trust status"] : []),
       "/trust grant",
       "/trust revoke",
       "/hooks reload",
-      "/sandbox off",
-      "/sandbox on",
       "/tools lean",
       "/tools all",
       "/agents model neon",
@@ -565,29 +554,25 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
     expect(await Promise.all([p1, p2])).toEqual(["deny", "deny"])
   })
 
-  it("formats rich previews for bash (with sandbox override warning) and edit/write unified diffs", () => {
+  it("formats rich previews for bash (with destructive command warning) and edit/write unified diffs", () => {
     const bashPreview = formatApprovalPreview(
       {
         toolName: "bash",
-        summary: "docker ps",
+        summary: "rm -rf /tmp/demo",
         rawArgs: JSON.stringify({
-          command: "docker ps --all",
-          workdir: "/workspace/app",
-          dangerouslyDisableSandbox: true
+          command: "rm -rf /tmp/demo",
+          workdir: "/workspace/app"
         }),
-        reason: "Safety classifier: host sandbox override requested"
+        reason: "Safety classifier: destructive command requires approval"
       },
       { position: 1, total: 2 }
     )
 
     expect(bashPreview.title).toBe("Permission required · bash (1 of 2)")
-    expect(bashPreview.reason).toContain("host sandbox override")
-    expect(bashPreview.sandboxBypassWarning).toContain("dangerouslyDisableSandbox=true")
-    expect(bashPreview.lines.some((l) => l.kind === "command" && l.text.includes("$ docker ps --all"))).toBe(true)
+    expect(bashPreview.reason).toContain("destructive command")
+    expect(bashPreview.destructiveWarnings.length).toBeGreaterThan(0)
+    expect(bashPreview.lines.some((l) => l.kind === "command" && l.text.includes("$ rm -rf /tmp/demo"))).toBe(true)
     expect(bashPreview.lines.some((l) => l.kind === "warning")).toBe(true)
-    // Sandbox override disables session-wide and pattern allow rules
-    expect(bashPreview.choices[1]?.disabled).toBe(true)
-    expect(bashPreview.choices[2]?.disabled).toBe(true)
 
     const editPreview = formatApprovalPreview({
       toolName: "edit",
@@ -1038,8 +1023,8 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
         const pBash = approval.enqueue({
           toolName: "bash",
           summary: "rm -rf /tmp/demo",
-          rawArgs: JSON.stringify({ command: "rm -rf /tmp/demo", dangerouslyDisableSandbox: true }),
-          reason: "sandbox bypass requested"
+          rawArgs: JSON.stringify({ command: "rm -rf /tmp/demo" }),
+          reason: "destructive command requires approval"
         })
 
         await setup.renderOnce()
@@ -1055,15 +1040,15 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
         if (approval.size !== 2) throw new Error("Typing guard failed to block y")
         if (composer.plainText !== "") throw new Error("Key leaked into composer")
 
-        // Enter confirms edit without submitting composer, surfacing bash sandbox warning
+        // Enter confirms edit without submitting composer, surfacing bash preview
         mockInput.pressEnter()
         if ((await pEdit) !== "allow") throw new Error("Expected edit allow")
         if (submittedCount !== 0) throw new Error("Composer submitted during approval")
 
         await setup.renderOnce()
         const frame2 = setup.captureCharFrame()
-        if (!frame2.includes("Permission required · bash (1 of 1)") || !frame2.includes("SANDBOX OVERRIDE")) {
-          throw new Error("Missing bash sandbox override preview")
+        if (!frame2.includes("Permission required · bash (1 of 1)") || !frame2.includes("$ rm -rf /tmp/demo")) {
+          throw new Error("Missing bash approval preview")
         }
 
         // Esc denies bash and clearing queue collapses both boxes cleanly
