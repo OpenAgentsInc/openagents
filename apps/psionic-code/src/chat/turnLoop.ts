@@ -55,6 +55,7 @@ import {
   type ChatToolCall,
   type ChatTurnMetrics,
   type ChatUsage,
+  type ProviderRecoveryMode,
   type ReasoningEffortProfile
 } from "./provider.ts"
 import {
@@ -240,6 +241,7 @@ export function runMultiStepTurn(
   let totalToolsExecuted = 0
   let consecutiveReadOnlyRounds = 0
   let retryEffortOverride: ReasoningEffortProfile | undefined
+  let retryRecoveryMode: ProviderRecoveryMode | undefined
   let loopBreakEffortOverride: ReasoningEffortProfile | undefined
   let nemotronEffortOverride: ReasoningEffortProfile | undefined
   let activeDecisionEndpointForTurn: DecisionEndpoint | undefined
@@ -275,6 +277,26 @@ export function runMultiStepTurn(
     if (current === "xhigh") return "high"
     if (current === "high") return "medium"
     return "low"
+  }
+
+  const makeRoundResetNotice = (kind: "round_discard" | "round_advance"): ChatTurnEvent =>
+    ChatTurnEvent.cases.SystemOneNotice.make({
+      component: kind,
+      summary: "",
+      latencyMs: 0,
+      fallback: true
+    })
+
+  const appendRecoveryNudgeToTurnMessages = (nudge: string): void => {
+    const lastMsg = turnMessages[turnMessages.length - 1]
+    if (lastMsg && lastMsg.role === "user") {
+      turnMessages[turnMessages.length - 1] = {
+        ...lastMsg,
+        content: `${lastMsg.content}\n\n${nudge}`
+      }
+      return
+    }
+    turnMessages.push({ role: "user", content: nudge })
   }
 
   let briefingApplied = false
@@ -335,10 +357,15 @@ export function runMultiStepTurn(
     readonly thoughtSignatureModelId?: string | undefined
     readonly schedulePostTurnWork: boolean
   }): ChatTurnEvent => {
+    const hasVisibleReply = doneInput.finalText.trim().length > 0
     const assistantEntry: ChatMessage = {
       role: "assistant",
       content: doneInput.finalText,
-      ...(doneInput.reasoning.length > 0 ? { reasoningContent: doneInput.reasoning } : {}),
+      // Never persist degenerate reasoning-only content from an empty response into
+      // conversation history — it poisons the next turn ("try again") with stale/hallucinated thoughts.
+      ...(hasVisibleReply && doneInput.reasoning.length > 0
+        ? { reasoningContent: doneInput.reasoning }
+        : {}),
       ...(doneInput.thoughtSignature ? { thoughtSignature: doneInput.thoughtSignature } : {}),
       ...(doneInput.thoughtSignatureModelId
         ? { thoughtSignatureModelId: doneInput.thoughtSignatureModelId }
@@ -680,12 +707,16 @@ export function runMultiStepTurn(
             : AbortSignal.timeout(host.apiTimeoutMs)
           : effectiveOptions.signal
 
+      const currentRecoveryMode = retryRecoveryMode
+      retryRecoveryMode = undefined
+      if (retryEffortOverride !== undefined) retryEffortOverride = undefined
       const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
         tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
         toolChoice,
         reasoningEffort: effectiveEffort,
         workspaceSnippets,
         sessionId: host.getSessionId(),
+        ...(currentRecoveryMode !== undefined ? { recoveryMode: currentRecoveryMode } : {}),
         retry: host.getRetryOptionsForEndpoint(activeTurnEndpoint),
         signal: effectiveRoundSignal,
         fetchImpl: effectiveOptions.fetchImpl
@@ -789,34 +820,49 @@ export function runMultiStepTurn(
           ) {
             truncatedRetries += 1
             retryEffortOverride = stepDownEffort(effectiveEffort)
-            turnMessages.push({
-              role: "user",
-              content:
-                "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
-            })
-            return Stream.suspend(() => runRound(round + 1, "normal"))
+            retryRecoveryMode = truncatedRetries === 1 ? "escape-attractor" : "fresh-prefill"
+            appendRecoveryNudgeToTurnMessages(
+              "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
+            )
+            return Stream.concat(
+              Stream.make(makeRoundResetNotice("round_discard")),
+              Stream.suspend(() => runRound(round + 1, "normal"))
+            )
           }
-          // Malformed / empty post-tool round recovery
+          // Empty or malformed round recovery (covers round === 0 reasoning-only/empty responses,
+          // post-tool empty/malformed rounds, and empty forced-synthesis rounds).
           const leakedInReasoning = hasMalformedToolCallLeak(done.reasoning)
           const leakedInText = hasMalformedToolCallLeak(done.text)
-          const emptyAfterToolRound =
-            done.text.trim().length === 0 && (round > 0 || leakedInReasoning)
+          const emptyResponseRound = done.text.trim().length === 0
+          const shouldRecoverEmptyOrMalformed =
+            emptyResponseRound ||
+            leakedInText ||
+            (synthesisMode === "normal" && leakedInReasoning)
           if (
-            done.toolCalls.length === 0 &&
-            synthesisMode === "normal" &&
+            (done.toolCalls.length === 0 || synthesisMode === "hard-none") &&
             !effectiveOptions.signal?.aborted &&
             emptyOrMalformedRetries < 2 &&
-            (emptyAfterToolRound || leakedInText)
+            shouldRecoverEmptyOrMalformed
           ) {
             emptyOrMalformedRetries += 1
-            turnMessages.push({
-              role: "user",
-              content:
-                leakedInReasoning || leakedInText
-                  ? "Your previous response emitted a malformed or truncated tool-call fragment with no executable tool call. Do not emit raw XML tool tags in thinking or prose; invoke the next complete tool call immediately to finish the user's request, or give a concise final answer if all requested work is complete."
-                  : "Your previous response was empty after the tool result. Continue the user's request by invoking the next needed tool immediately, or provide a clear final summary if the work is complete."
-            })
-            return Stream.suspend(() => runRound(round + 1, "normal"))
+            retryRecoveryMode =
+              emptyOrMalformedRetries === 1 ? "escape-attractor" : "fresh-prefill"
+            if (isLocalQwen4 && emptyResponseRound && effectiveEffort === "low") {
+              retryEffortOverride = "medium"
+            }
+            const recoveryNudge =
+              leakedInReasoning || leakedInText
+                ? "Your previous response emitted a malformed or truncated tool-call fragment with no executable tool call. Do not emit raw XML tool tags in thinking or prose; invoke the next complete tool call immediately to finish the user's request, or give a concise final answer if all requested work is complete."
+                : synthesisMode === "hard-none"
+                  ? "Your previous final response was empty. Provide a clear, concise final answer now using only the evidence gathered above."
+                  : round === 0
+                    ? "Your previous response returned no visible answer or tool call. Respond directly to the user's request now with a concise answer, or invoke the next needed tool immediately."
+                    : "Your previous response was empty after the tool result. Continue the user's request by invoking the next needed tool immediately, or provide a clear final summary if the work is complete."
+            appendRecoveryNudgeToTurnMessages(recoveryNudge)
+            return Stream.concat(
+              Stream.make(makeRoundResetNotice("round_discard")),
+              Stream.suspend(() => runRound(round + 1, synthesisMode))
+            )
           }
           // Output-length continuation
           if (
@@ -836,7 +882,10 @@ export function runMultiStepTurn(
                   "Your previous response hit the output token limit. Continue directly from where you stopped without repeating earlier text."
               }
             )
-            return Stream.suspend(() => runRound(round + 1, "normal"))
+            return Stream.concat(
+              Stream.make(makeRoundResetNotice("round_advance")),
+              Stream.suspend(() => runRound(round + 1, "normal"))
+            )
           }
           // Container F6 recovery: prose planning with 0 writes
           const activeBinding = host.getContainerBinding()
@@ -861,7 +910,10 @@ export function runMultiStepTurn(
             }
             turnMessages.push(nudgeMsg)
             newHistoryEntries.push(nudgeMsg)
-            return Stream.suspend(() => runRound(round + 1, "normal"))
+            return Stream.concat(
+              Stream.make(makeRoundResetNotice("round_advance")),
+              Stream.suspend(() => runRound(round + 1, "normal"))
+            )
           }
           // Container Tactic B + C pre-finish verify-repair
           if (
@@ -912,7 +964,10 @@ export function runMultiStepTurn(
                   turnMessages.push(repairMsg)
                   newHistoryEntries.push(repairMsg)
                   nemotronEffortOverride = "medium"
-                  const nextStream = Stream.suspend(() => runRound(round + 1, "normal"))
+                  const nextStream = Stream.concat(
+                    Stream.make(makeRoundResetNotice("round_advance")),
+                    Stream.suspend(() => runRound(round + 1, "normal"))
+                  )
                   return outcome.noticeEvent
                     ? Stream.concat(Stream.make(outcome.noticeEvent), nextStream)
                     : nextStream
@@ -986,7 +1041,10 @@ export function runMultiStepTurn(
                   const followUpMsg: ChatMessage = { role: "user", content: continuationPrompt }
                   turnMessages.push(followUpMsg)
                   newHistoryEntries.push(followUpMsg)
-                  return Stream.suspend(() => runRound(round + 1, "normal"))
+                  return Stream.concat(
+                    Stream.make(makeRoundResetNotice("round_advance")),
+                    Stream.suspend(() => runRound(round + 1, "normal"))
+                  )
                 }
                 return finalizeTurnAndEmitDone()
               })
@@ -1009,7 +1067,10 @@ export function runMultiStepTurn(
           } else {
             turnMessages.push({ role: "user", content: fallbackReminder })
           }
-          return Stream.suspend(() => runRound(round + 1, "hard-none"))
+          return Stream.concat(
+            Stream.make(makeRoundResetNotice("round_advance")),
+            Stream.suspend(() => runRound(round + 1, "hard-none"))
+          )
         }
 
         const assistantWithCalls: ChatMessage = {
@@ -1349,7 +1410,10 @@ export function runMultiStepTurn(
                 if (!res.compacted && !canRetryWithLeanTools) {
                   return Stream.fail(err)
                 }
-                const retryStream = Stream.suspend(() => runRound(round, synthesisMode))
+                const retryStream = Stream.concat(
+                  Stream.make(makeRoundResetNotice("round_discard")),
+                  Stream.suspend(() => runRound(round, synthesisMode))
+                )
                 return res.notice
                   ? Stream.concat(Stream.make(res.notice), retryStream)
                   : retryStream
@@ -1370,7 +1434,7 @@ export function runMultiStepTurn(
                   fallback: false
                 })
                 return Stream.concat(
-                  Stream.make(retryNotice),
+                  Stream.make(makeRoundResetNotice("round_discard"), retryNotice),
                   Stream.suspend(() => runRound(round, synthesisMode))
                 )
               }

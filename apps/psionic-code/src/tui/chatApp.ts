@@ -2253,7 +2253,21 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     if (ext.name === "agent") chrome.updateSpinnerVerb(`Subagent · ${ext.detail}`)
                     renderer.requestRender()
                   },
-                  SystemOneNotice: ({ summary }) => {
+                  SystemOneNotice: ({ component, summary }) => {
+                    if (component === "round_discard") {
+                      enteredResponse = false
+                      draftToolCalls.clear()
+                      liveTurn.discardCurrentRoundBlocks()
+                      renderer.requestRender()
+                      return
+                    }
+                    if (component === "round_advance") {
+                      enteredResponse = false
+                      draftToolCalls.clear()
+                      liveTurn.resetRoundBlocksForNextStep()
+                      renderer.requestRender()
+                      return
+                    }
                     const retrySpec = parseRetryCountdownNotice(summary)
                     if (retrySpec) { chrome.stalledRetryTracker.scheduleRetry(retrySpec); chrome.renderSpinnerFrame(); return }
                     if (summary.trim().length > 0) { liveTurn.appendTurnNotice(summary, theme.text.muted); renderer.requestRender() }

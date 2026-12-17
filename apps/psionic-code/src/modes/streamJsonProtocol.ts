@@ -529,7 +529,9 @@ export function isPartialChatTurnEvent(event: ChatTurnEvent): boolean {
   return (
     event._tag === "Delta" ||
     event._tag === "ReasoningDelta" ||
-    event._tag === "ToolCallDraft"
+    event._tag === "ToolCallDraft" ||
+    (event._tag === "SystemOneNotice" &&
+      (event.component === "round_discard" || event.component === "round_advance"))
   )
 }
 

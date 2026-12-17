@@ -880,16 +880,22 @@ export class SplitFooterController {
             if (nextR.length > state.activeReasoning.length && nextR.startsWith(state.activeReasoning)) {
               const delta = nextR.slice(state.activeReasoning.length)
               state.activeReasoning = nextR
-              this.enqueueIfLiveSplitFooter({
-                kind: "reasoning",
-                phase: "progress",
-                text: delta,
-                partId: `step-${state.stepIndex}:reasoning`,
-                turnId
-              })
+              if (!state.activeReasoningFinalized) {
+                this.enqueueIfLiveSplitFooter({
+                  kind: "reasoning",
+                  phase: "progress",
+                  text: delta,
+                  partId: `step-${state.stepIndex}:reasoning`,
+                  turnId
+                })
+              }
             } else if (nextR !== state.activeReasoning) {
+              const wasEmpty = state.activeReasoning.length === 0
               state.activeReasoning = nextR
-              if (nextR.length > 0) {
+              // Only enqueue non-incremental reasoning when nothing has been streamed for
+              // this step yet (single-shot non-streaming Done). Never re-emit a finalized
+              // or already-streamed reasoning block into scrollback out of order.
+              if (wasEmpty && !state.activeReasoningFinalized && nextR.length > 0) {
                 this.enqueueIfLiveSplitFooter({
                   kind: "reasoning",
                   phase: "progress",
@@ -984,6 +990,27 @@ export class SplitFooterController {
             state.activeProseFinalized = false
           }
           inner.resetRoundBlocksForNextStep()
+        },
+        discardCurrentRoundBlocks: () => {
+          if (!state.finalized) {
+            closeActiveReasoningIfNeeded()
+            if (state.activeProse.trim().length > 0 && !state.activeProseFinalized) {
+              state.activeProseFinalized = true
+              this.enqueueIfLiveSplitFooter({
+                kind: "assistant",
+                phase: "final",
+                text: "",
+                partId: `step-${state.stepIndex}:prose`,
+                turnId
+              })
+            }
+            state.stepIndex += 1
+            state.activeReasoning = ""
+            state.activeReasoningFinalized = false
+            state.activeProse = ""
+            state.activeProseFinalized = false
+          }
+          inner.discardCurrentRoundBlocks()
         },
         finalizeTurnItem: (snapshot) => {
           inner.finalizeTurnItem(snapshot)

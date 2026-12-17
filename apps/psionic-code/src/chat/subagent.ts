@@ -1252,8 +1252,30 @@ function streamIntoSubagentRecord(
                 summarizer?.noteActivity()
                 emitProgress(detail)
               },
-              SystemOneNotice: ({ summary }) => {
-                emitProgress(summary)
+              SystemOneNotice: ({ component, summary }) => {
+                if (component === "round_discard") {
+                  if (activeThinking) {
+                    const idx = record.entries.lastIndexOf(activeThinking)
+                    if (idx !== -1) record.entries.splice(idx, 1)
+                    activeThinking = undefined
+                  }
+                  if (activeReply) {
+                    const idx = record.entries.lastIndexOf(activeReply)
+                    if (idx !== -1) record.entries.splice(idx, 1)
+                    activeReply = undefined
+                  }
+                  notify(true)
+                  return
+                }
+                if (component === "round_advance") {
+                  finalizeThinking()
+                  finalizeReply()
+                  activeThinking = undefined
+                  activeReply = undefined
+                  notify(true)
+                  return
+                }
+                if (summary.trim().length > 0) emitProgress(summary)
               },
               ToolCallResult: ({ id, name, summary, preview, ok, durationMs, mutated: m }) => {
                 turnTools += 1

@@ -1828,6 +1828,8 @@ export function parseNonStreamingCompletionResponse(
   }
 }
 
+export type ProviderRecoveryMode = "escape-attractor" | "fresh-prefill"
+
 export function requestNonStreamingChatTurn(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
@@ -1837,6 +1839,7 @@ export function requestNonStreamingChatTurn(
     readonly reasoningEffort?: ReasoningEffortProfile | undefined
     readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
     readonly sessionId?: string | undefined
+    readonly recoveryMode?: ProviderRecoveryMode | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
@@ -1853,7 +1856,8 @@ export function requestNonStreamingChatTurn(
         options.reasoningEffort,
         options.workspaceSnippets,
         false,
-        options.sessionId
+        options.sessionId,
+        options.recoveryMode
       )
       const startedAt = performance.now()
       const res = await fetchImpl(spec.url, {
@@ -2040,7 +2044,8 @@ function buildProviderRequestSpec(
   reasoningEffort: ReasoningEffortProfile | undefined,
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
   stream: boolean = true,
-  sessionId?: string | undefined
+  sessionId?: string | undefined,
+  recoveryMode?: ProviderRecoveryMode | undefined
 ): {
   readonly isAnthropic: boolean
   readonly url: string
@@ -2121,13 +2126,13 @@ function buildProviderRequestSpec(
       // force-inject `<|im_end|>` mid-batch and drop 2nd/3rd/4th parallel tool calls.
       openAiPayload.parallel_tool_calls = true
     }
-    openAiPayload.cache_prompt = true
+    openAiPayload.cache_prompt = recoveryMode === "fresh-prefill" ? false : true
     openAiPayload.preserve_thinking = true
-    openAiPayload.temperature = 0
+    openAiPayload.temperature = recoveryMode !== undefined ? 0.2 : 0
     openAiPayload.top_k = 40
     openAiPayload.top_p = 0.95
-    openAiPayload.repeat_penalty = 1.0
-    openAiPayload.presence_penalty = 0
+    openAiPayload.repeat_penalty = recoveryMode !== undefined ? 1.05 : 1.0
+    openAiPayload.presence_penalty = recoveryMode !== undefined ? 0.2 : 0
     openAiPayload.frequency_penalty = 0
     const wireEffort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
     openAiPayload.reasoning_effort = wireEffort === "auto" ? "low" : wireEffort
@@ -2282,7 +2287,8 @@ async function* iterateSseEvents(
   fetchImpl: typeof fetch,
   retryOptions?: ProviderRetryOptions | undefined,
   sessionId?: string | undefined,
-  runEffect: AmbientEffectRunner = Effect.runPromise
+  runEffect: AmbientEffectRunner = Effect.runPromise,
+  recoveryMode?: ProviderRecoveryMode | undefined
 ): AsyncGenerator<ChatTurnEvent> {
   const maxRetries = Math.max(
     0,
@@ -2305,7 +2311,17 @@ async function* iterateSseEvents(
   abortInFlightPsionicPrewarm(endpoint.baseUrl)
 
   const rebuildSpec = () =>
-    buildProviderRequestSpec(endpoint, messages, tools, toolChoice, reasoningEffort, workspaceSnippets, true, sessionId)
+    buildProviderRequestSpec(
+      endpoint,
+      messages,
+      tools,
+      toolChoice,
+      reasoningEffort,
+      workspaceSnippets,
+      true,
+      sessionId,
+      recoveryMode
+    )
   let spec = rebuildSpec()
   let isAnthropic = spec.isAnthropic
   let systemMessages = spec.systemMessages
@@ -2364,6 +2380,7 @@ async function* iterateSseEvents(
             reasoningEffort,
             workspaceSnippets,
             sessionId,
+            ...(recoveryMode ? { recoveryMode } : {}),
             signal: requestAbort.signal,
             fetchImpl
           })
@@ -3001,6 +3018,7 @@ export function streamChatTurn(
     readonly reasoningEffort?: ReasoningEffortProfile | undefined
     readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
     readonly sessionId?: string | undefined
+    readonly recoveryMode?: ProviderRecoveryMode | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
     readonly retry?: ProviderRetryOptions | undefined
@@ -3029,7 +3047,8 @@ export function streamChatTurn(
           fetchImpl,
           options.retry,
           options.sessionId,
-          runEffect
+          runEffect,
+          options.recoveryMode
         ),
         (error) =>
           error instanceof ChatProviderError

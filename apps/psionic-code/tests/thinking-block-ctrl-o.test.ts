@@ -229,4 +229,93 @@ describe("Ctrl+O thinking block toggle & remount lifecycle", () => {
     })
     expect(out).toContain("CTRL_O_REGRESSION_OK")
   })
+
+  it("evicts discarded round thinking blocks cleanly on retry so thinking is never jumbled across rounds (Bun/OpenTUI)", () => {
+    const script = `
+      import { BoxRenderable } from "@opentui/core"
+      import { createTestRenderer } from "@opentui/core/testing"
+      import { createTuiShellLayout } from "./src/tui/chromeHelpers.ts"
+      import { PSIONIC_DARK_THEME } from "./src/tui/theme.ts"
+      import { createTranscriptController } from "./src/tui/transcriptController.ts"
+
+      const setup = await createTestRenderer({ width: 100, height: 30 })
+      try {
+        const { renderer } = setup
+        const layout = createTuiShellLayout(renderer, PSIONIC_DARK_THEME, "local", "Ask anything…")
+        renderer.root.add(layout.shell)
+
+        const transcript = createTranscriptController({
+          renderer,
+          scrollBox: layout.scrollBox,
+          stickyPromptBar: layout.stickyPromptBar,
+          stickyPromptText: layout.stickyPromptText,
+          jumpToBottomBar: layout.jumpToBottomBar,
+          jumpToBottomText: layout.jumpToBottomText,
+          initialShowThinking: true,
+          isClosing: () => false,
+          getTheme: () => PSIONIC_DARK_THEME,
+          getSession: () => undefined,
+          getReducedMotion: () => true,
+          getCollapsedReadGroups: () => true,
+          getShowTokenSpeed: () => false,
+          emitToScrollbackIfSplitFooter: () => {},
+          buildWelcomeNode: () => new BoxRenderable(renderer, { width: "100%", height: 1 }),
+          onWelcomeUnmounted: () => {},
+          pushToast: () => "t1",
+          updateSpinnerVerb: () => {},
+          onResetSubagentView: () => {},
+          onChromeUpdated: () => {}
+        })
+
+        const liveTurn = transcript.beginLiveTurn(1, "create github issue")
+
+        // Round 0 (failed empty/reasoning-only round) streams stale thinking
+        liveTurn.ensureThinkingBlock()
+        liveTurn.recordThinkingDelta("STALE_JUNK_THINKING_SHOULD_GO_AHEAD")
+        liveTurn.setLiveState({ accumulatedReasoning: "STALE_JUNK_THINKING_SHOULD_GO_AHEAD", reasoningDirty: true })
+        liveTurn.flushStreamBuffers()
+        await setup.renderOnce()
+        if (!setup.captureCharFrame().includes("STALE_JUNK_THINKING_SHOULD_GO_AHEAD")) {
+          throw new Error("Expected initial round thinking to render before discard")
+        }
+
+        // round_discard evicts the failed thinking block and clears accumulators
+        liveTurn.discardCurrentRoundBlocks()
+
+        // Retry round streams clean thinking and final answer
+        liveTurn.ensureThinkingBlock()
+        liveTurn.recordThinkingDelta("CLEAN_RETRIED_THINKING")
+        liveTurn.setLiveState({ accumulatedReasoning: "CLEAN_RETRIED_THINKING", reasoningDirty: true })
+        liveTurn.flushStreamBuffers()
+        const md = liveTurn.ensureReplyBlock()
+        md.content = "Created issue #14817."
+        md.streaming = false
+        liveTurn.recordProseDelta("Created issue #14817.")
+        await setup.renderOnce()
+
+        const frame = setup.captureCharFrame()
+        if (frame.includes("STALE_JUNK_THINKING_SHOULD_GO_AHEAD")) {
+          throw new Error("Discarded round thinking leaked into retried frame!")
+        }
+        if (!frame.includes("CLEAN_RETRIED_THINKING") || !frame.includes("Created issue #14817.")) {
+          throw new Error("Expected clean retried thinking and reply in frame")
+        }
+        const parts = liveTurn.getTurnParts().filter((p) => p.kind === "thinking")
+        if (parts.length !== 1 || parts[0]!.content !== "CLEAN_RETRIED_THINKING") {
+          throw new Error("Unexpected sessionStore thinking parts: " + JSON.stringify(parts))
+        }
+        liveTurn.dispose()
+      } finally {
+        setup.renderer.destroy()
+      }
+      console.log("DISCARD_ROUND_OK")
+    `
+
+    const out = execFileSync("bun", ["-e", script], {
+      cwd: PKG_DIR,
+      encoding: "utf8",
+      timeout: 30_000
+    })
+    expect(out).toContain("DISCARD_ROUND_OK")
+  })
 })

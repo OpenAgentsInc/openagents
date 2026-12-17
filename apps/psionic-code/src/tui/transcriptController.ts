@@ -26,7 +26,7 @@ import {
   LiveThroughputTracker, PSIONIC_GLYPHS, formatTurnMetrics, formatUserMessageForDisplay
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable, prepareMarkdownForDisplay } from "./markdown.ts"
-import { RenderSlot } from "./state/renderSlot.ts"
+import { RenderSlot, evictChildFromContainer } from "./state/renderSlot.ts"
 import {
   createTuiSessionStore, projectTurnPartsToSegments, restoredToolToRenderInput, snapshotToTurnParts,
   type LegacyStaticTurnPreToolStep, type PlannedTurnSegment, type TuiSessionStore,
@@ -483,6 +483,7 @@ export interface LiveTurnBlockHandle {
   readonly flushStreamBuffers: () => void
   readonly finalizeThinkingHeader: () => void
   readonly resetRoundBlocksForNextStep: () => void
+  readonly discardCurrentRoundBlocks: () => void
   readonly finalizeTurnItem: (snapshot: StaticTurnSnapshot) => void
   readonly interruptTurnItem: (cancelledText?: string) => void
   readonly failTurnItem: () => void
@@ -561,6 +562,17 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     const owned = nodeThinkingBlocks.get(ownerNode) ?? []
     owned.push(block)
     nodeThinkingBlocks.set(ownerNode, owned)
+  }
+
+  const unregisterThinkingBlock = (ownerNode: Renderable, block: ThinkingBlockHandle): void => {
+    block.dispose()
+    const owned = nodeThinkingBlocks.get(ownerNode)
+    if (owned) {
+      const idx = owned.indexOf(block)
+      if (idx !== -1) owned.splice(idx, 1)
+    }
+    const gIdx = thinkingBlocks.indexOf(block)
+    if (gIdx !== -1) thinkingBlocks.splice(gIdx, 1)
   }
 
   const disposeNodeThinkingBlocks = (ownerNode: Renderable): void => {
@@ -1153,6 +1165,34 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       throughputTracker.pauseForTools(); lastMetricsAt = 0; metricsText.content = ""
     }
 
+    const discardCurrentRoundBlocks = (): void => {
+      streamFlushScheduler.cancel()
+      if (thinkingBlock) {
+        const prevBlock = thinkingBlock
+        thinkingBlock = undefined
+        unregisterThinkingBlock(turnBox, prevBlock)
+        evictChildFromContainer(turnContent, prevBlock.box)
+      }
+      if (replyBox) {
+        const prevReply = replyBox
+        replyBox = undefined
+        liveMarkdown = undefined
+        evictChildFromContainer(turnContent, prevReply)
+      } else {
+        liveMarkdown = undefined
+      }
+      sessionStore.discardPendingRoundParts(turnItemId)
+      accumulated = ""
+      accumulatedReasoning = ""
+      currentRoundReasoningElapsedMs = undefined
+      reasoningDirty = false
+      replyDirty = false
+      reasoningStartedAt = undefined
+      reasoningFinalized = false
+      lastMetricsAt = 0
+      metricsText.content = ""
+    }
+
     return {
       turnItemId, turnBox, turnContent, metricsText, liveToolManager, preToolSteps, throughputTracker, streamFlushScheduler,
       recordThinkingDelta: (delta) => sessionStore.appendThinkingDelta(turnItemId, delta),
@@ -1188,7 +1228,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       updateLiveMetrics,
       scheduleStreamFlush: (deltaChars, immediate = false) => streamFlushScheduler.notifyChunk(deltaChars, immediate),
       clearStreamFlushTimer: () => streamFlushScheduler.cancel(),
-      flushStreamBuffers, finalizeThinkingHeader, resetRoundBlocksForNextStep,
+      flushStreamBuffers, finalizeThinkingHeader, resetRoundBlocksForNextStep, discardCurrentRoundBlocks,
       finalizeTurnItem: (snapshot) => {
         const completed = sessionStore.completeTurn(turnItemId, {
           finalText: snapshot.reply,

@@ -524,6 +524,7 @@ export interface TuiSessionStore {
   finalizeThinking(turnId: string, elapsedMs?: number, finalContent?: string): void
   appendProseDelta(turnId: string, delta: string): void
   finalizeProse(turnId: string, finalContent?: string): void
+  discardPendingRoundParts(turnId: string): void
   upsertToolPart(turnId: string, call: ToolRenderInput): void
   appendNoticePart(turnId: string, content: string, color?: string): void
   completeTurn(
@@ -805,6 +806,32 @@ function bindTuiSessionStore(
             return { ...turn, parts: nextParts }
           }
           return turn
+        })
+      )
+    },
+
+    discardPendingRoundParts: (turnId) => {
+      update((s) =>
+        updateTurnById(s, turnId, (turn) => {
+          let lastToolOrNoticeIdx = -1
+          for (let i = turn.parts.length - 1; i >= 0; i -= 1) {
+            const p = turn.parts[i]!
+            if (p.kind === "tool" || p.kind === "notice" || p.kind === "metrics") {
+              lastToolOrNoticeIdx = i
+              break
+            }
+          }
+          // Only drop trailing uncommitted thinking/prose parts from the discarded round.
+          const keepEnd = lastToolOrNoticeIdx + 1
+          if (keepEnd >= turn.parts.length) return turn
+          const hasTrailingDraft = turn.parts
+            .slice(keepEnd)
+            .some((p) => p.kind === "thinking" || p.kind === "prose")
+          if (!hasTrailingDraft) return turn
+          return {
+            ...turn,
+            parts: turn.parts.slice(0, keepEnd)
+          }
         })
       )
     },
