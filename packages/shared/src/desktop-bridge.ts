@@ -8,8 +8,10 @@ const decodeDesktopBridgeJsonRecordOption = Schema.decodeUnknownOption(
 )
 import {
   applyCommandResultToMessage,
+  applyDiffToMessage,
   applyReplyToMessage,
   applyRunningToolToMessage,
+  applySubagentToMessage,
   applyThoughtToMessage,
   applyViewResultToMessage,
   markInFlightToolsInterruptedForResume,
@@ -337,6 +339,45 @@ export const reduceWorkerEventToSnapshot = (
 
     case "todos":
       return { ...cur, seq, todos: [...event.todos] }
+
+    case "subagent": {
+      const messages = ensureActiveAssistant(cur, cur.messages, cur.activeTurn || 1, counters, nowMs)
+      const idx = messages.length - 1
+      messages[idx] = applySubagentToMessage(messages[idx]!, event, nowMs)
+      return { ...cur, seq, status: "running", messages, phase: null, phaseDetail: null }
+    }
+
+    case "job": {
+      const { kind: _evKind, ...jobEntry } = event
+      const nextJobs = [...(cur.jobs ?? [])]
+      const existingIdx = nextJobs.findIndex((j) => j.jobId === jobEntry.jobId)
+      if (existingIdx >= 0) {
+        nextJobs[existingIdx] = jobEntry
+      } else {
+        nextJobs.push(jobEntry)
+      }
+      return { ...cur, seq, jobs: nextJobs }
+    }
+
+    case "diff": {
+      const { kind: _evKind, ...diffEntry } = event
+      const nextDiffs = [...(cur.diffs ?? [])]
+      const existingIdx = nextDiffs.findIndex((d) => d.filePath === diffEntry.filePath)
+      if (existingIdx >= 0) {
+        nextDiffs[existingIdx] = diffEntry
+      } else {
+        nextDiffs.push(diffEntry)
+      }
+      const messages = ensureActiveAssistant(cur, cur.messages, cur.activeTurn || 1, counters, nowMs)
+      const idx = messages.length - 1
+      messages[idx] = applyDiffToMessage(messages[idx]!, diffEntry, nowMs)
+      return { ...cur, seq, messages, diffs: nextDiffs }
+    }
+
+    case "context_usage": {
+      const { kind: _evKind, ...usage } = event
+      return { ...cur, seq, contextUsage: usage }
+    }
 
     case "stats": {
       const nextStats = {

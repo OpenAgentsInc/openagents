@@ -685,7 +685,7 @@ describe("oa-worker hillclimbed core algorithms", () => {
   })
 })
 
-describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () => {
+describe("OpenAgentsEngine live Effect SDK harness integration", () => {
   it("runs Edit-Ground, DepSync, TCC Guard, FaithCheck idle correction, Compact-Bench + MemTrace, and byte-stable system prefix end-to-end", async () => {
     const ws = makeTempDir("oa-e2e-harness-ws-")
     const cfgDir = makeTempDir("oa-e2e-harness-cfg-")

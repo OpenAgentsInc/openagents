@@ -148,7 +148,7 @@ export const parseWorkerLineForPersistence = (
       }
     case "command": {
       const exit = asNumber(obj["exit"])
-      const timedOut = asBool(obj["timed_out"])
+      const timedOut = asBool(obj["timed_out"] ?? obj["timedOut"])
       return {
         event: {
           kind: "tool_result",
@@ -185,6 +185,76 @@ export const parseWorkerLineForPersistence = (
         },
         immediate: false
       }
+    case "subagent": {
+      const status = asString(obj["status"], "running")
+      const label = `${asString(obj["agent"], "general")}: ${asString(obj["description"])}`.trim()
+      if (status === "running") {
+        return {
+          event: {
+            kind: "tool_progress",
+            toolName: "Task",
+            toolArgs: label,
+            createdAtMs: nowMs
+          },
+          immediate: false
+        }
+      }
+      return {
+        event: {
+          kind: "tool_result",
+          toolName: "Task",
+          toolArgs: label,
+          text: asString(obj["output"] ?? obj["errorText"]),
+          failed: status === "failed",
+          stopReason: status,
+          createdAtMs: nowMs
+        },
+        immediate: true
+      }
+    }
+    case "job": {
+      const status = asString(obj["status"], "running")
+      if (status === "running") {
+        return {
+          event: {
+            kind: "tool_progress",
+            toolName: "BackgroundJob",
+            toolArgs: asString(obj["command"]),
+            createdAtMs: nowMs
+          },
+          immediate: false
+        }
+      }
+      return {
+        event: {
+          kind: "tool_result",
+          toolName: "BackgroundJob",
+          toolArgs: asString(obj["command"]),
+          text: asString(obj["outputPreview"]),
+          failed: status === "failed",
+          stopReason: status,
+          createdAtMs: nowMs
+        },
+        immediate: true
+      }
+    }
+    case "diff": {
+      const toolName = asString(obj["toolName"]) === "write" ? "Write" : "Edit"
+      const added = Math.max(0, Math.trunc(asNumber(obj["addedLines"])))
+      const removed = Math.max(0, Math.trunc(asNumber(obj["removedLines"])))
+      return {
+        event: {
+          kind: "tool_result",
+          toolName,
+          toolArgs: asString(obj["filePath"]),
+          text: asString(obj["patch"] ?? obj["summary"]),
+          failed: false,
+          stopReason: `+${added}/-${removed}`,
+          createdAtMs: nowMs
+        },
+        immediate: true
+      }
+    }
     case "permit":
       return {
         event: {
@@ -215,8 +285,8 @@ export const parseWorkerLineForPersistence = (
             ),
             cacheWrite: asNumber(obj["cache_write_tokens"] ?? obj["cacheWriteTokens"]),
             reasoning: asNumber(obj["reasoning_tokens"] ?? obj["reasoningTokens"]),
-            ttftMs: asNumber(obj["ttft_ms"]),
-            decodeMs: asNumber(obj["decode_ms"]),
+            ttftMs: asNumber(obj["ttft_ms"] ?? obj["ttftMs"]),
+            decodeMs: asNumber(obj["decode_ms"] ?? obj["decodeMs"]),
             ...(explicitCostMicros > 0 ? { costUsdMicros: Math.trunc(explicitCostMicros) } : {})
           },
           createdAtMs: nowMs

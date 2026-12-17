@@ -479,7 +479,7 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
   })
 })
 
-describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197)", () => {
+describe("Phase 1c Psionic live Effect SDK harness integration (#14197)", () => {
   it("supports mid-thread Neon <-> Psionic switching with compact < 2.2 KB prompt, dynamic spill caps (8K/4K/2.5K), and Compact-Bench + MemTrace", async () => {
     const ws = makeTempDir("oa-psionic-switch-harness-ws-")
     const cfgDir = makeTempDir("oa-psionic-switch-harness-cfg-")

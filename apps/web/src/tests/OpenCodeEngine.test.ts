@@ -93,7 +93,7 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
     })
   })
 
-  it("runs a real @opencode/sdk/effect Neon turn against /api/v1/inference with streaming, Convex projection, and durable SQLite memory", async () => {
+  it("runs a real Effect SDK Neon turn against /api/v1/inference with streaming, Convex projection, and durable SQLite memory", async () => {
     const workspace = makeTempDir("oa-oc-live-ws-")
     const cfgDir = makeTempDir("oa-oc-live-cfg-")
     const dbPath = path.join(makeTempDir("oa-oc-live-db-"), "opencode.db")
@@ -322,7 +322,7 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
     }
   }, 30_000)
 
-  it("streams real @opencode/sdk/effect child subagent lifecycle, activity, autonomous parent wakeup, and SQLite hydration", async () => {
+  it("streams real Effect SDK child subagent lifecycle, activity, autonomous parent wakeup, and SQLite hydration", async () => {
     const workspace = makeTempDir("oa-oc-sub-ws-")
     const cfgDir = makeTempDir("oa-oc-sub-cfg-")
     const dbPath = path.join(makeTempDir("oa-oc-sub-db-"), "opencode.db")
@@ -611,7 +611,7 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
     }
   }, 30_000)
 
-  it("tracks real @opencode/sdk/effect background shell jobs, tails live output, hydrates, and stops cleanly", async () => {
+  it("tracks real Effect SDK background shell jobs, tails live output, hydrates, and stops cleanly", async () => {
     const tmp = makeTempDir("oa-bg-job-")
     const workspace = path.join(tmp, "ws")
     const cfgDir = path.join(tmp, "cfg")

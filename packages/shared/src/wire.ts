@@ -74,9 +74,47 @@ export const ActivityItem = Schema.Struct({
   status: Schema.optional(Schema.String),
   toolCount: Schema.optional(Schema.Number),
   currentAction: Schema.optional(Schema.String),
-  waitingPermission: Schema.optional(Schema.Boolean)
+  waitingPermission: Schema.optional(Schema.Boolean),
+  addedLines: Schema.optional(Schema.Number),
+  removedLines: Schema.optional(Schema.Number),
+  patch: Schema.optional(Schema.String)
 })
 export type ActivityItem = typeof ActivityItem.Type
+
+export const WorkerJobEntry = Schema.Struct({
+  jobId: Schema.String,
+  jobKind: Schema.Literals(["shell", "image", "video", "codemode"]),
+  status: Schema.Literals(["running", "completed", "failed", "stopped"]),
+  title: Schema.String,
+  command: Schema.String,
+  cwd: Schema.optional(Schema.String),
+  pid: Schema.optional(Schema.NullOr(Schema.Number)),
+  exitCode: Schema.optional(Schema.NullOr(Schema.Number)),
+  outputPreview: Schema.optional(Schema.String),
+  startedAtMs: Schema.optional(Schema.Number),
+  endedAtMs: Schema.optional(Schema.NullOr(Schema.Number))
+})
+export type WorkerJobEntry = typeof WorkerJobEntry.Type
+
+export const WorkerFileDiff = Schema.Struct({
+  filePath: Schema.String,
+  toolName: Schema.Literals(["edit", "write"]),
+  addedLines: Schema.Number,
+  removedLines: Schema.Number,
+  summary: Schema.String,
+  patch: Schema.optional(Schema.String)
+})
+export type WorkerFileDiff = typeof WorkerFileDiff.Type
+
+export const WorkerContextUsage = Schema.Struct({
+  usedTokens: Schema.Number,
+  limitTokens: Schema.Number,
+  systemTokens: Schema.optional(Schema.Number),
+  toolTokens: Schema.optional(Schema.Number),
+  historyTokens: Schema.optional(Schema.Number),
+  cachedTokens: Schema.optional(Schema.Number)
+})
+export type WorkerContextUsage = typeof WorkerContextUsage.Type
 
 export const PendingPermit = Schema.Struct({
   ticket: Schema.Number,
@@ -309,6 +347,9 @@ export const SessionSnapshot = Schema.Struct({
   messages: Schema.Array(ChatMessage),
   pendingPermit: Schema.NullOr(PendingPermit),
   todos: Schema.Array(TodoItem),
+  jobs: Schema.optional(Schema.Array(WorkerJobEntry)),
+  diffs: Schema.optional(Schema.Array(WorkerFileDiff)),
+  contextUsage: Schema.optional(Schema.NullOr(WorkerContextUsage)),
   stats: Schema.NullOr(InferenceStats),
   lastError: Schema.NullOr(Schema.String),
   workerPid: Schema.NullOr(Schema.Number),
@@ -434,6 +475,24 @@ export type WorkerEvent =
     readonly usageLimit?: ProviderUsageLimit | undefined
   }
   | { readonly kind: "stream_rollover"; readonly reason?: string | undefined }
+  | {
+    readonly kind: "subagent"
+    readonly subagentId: string
+    readonly agent: string
+    readonly description: string
+    readonly status: "running" | "completed" | "failed" | "stopped"
+    readonly directory?: string | undefined
+    readonly toolCount?: number | undefined
+    readonly currentAction?: string | undefined
+    readonly waitingPermission?: boolean | undefined
+    readonly output?: string | undefined
+    readonly errorText?: string | undefined
+    readonly startedAtMs?: number | undefined
+    readonly durationMs?: number | undefined
+  }
+  | ({ readonly kind: "job" } & WorkerJobEntry)
+  | ({ readonly kind: "diff" } & WorkerFileDiff)
+  | ({ readonly kind: "context_usage" } & WorkerContextUsage)
 
 const asString = (v: unknown, fallback = ""): string => typeof v === "string" ? v : fallback
 const asNumber = (v: unknown, fallback = 0): number => typeof v === "number" && Number.isFinite(v) ? v : fallback
@@ -515,7 +574,7 @@ export const parseWorkerLine = (raw: string): WorkerEvent | null => {
         kind: "command",
         command: asString(obj["command"]),
         exit: asNumber(obj["exit"]),
-        timedOut: asBool(obj["timed_out"]),
+        timedOut: asBool(obj["timed_out"] ?? obj["timedOut"]),
         output: asString(obj["output"])
       }
     case "view":
@@ -570,8 +629,8 @@ export const parseWorkerLine = (raw: string): WorkerEvent | null => {
       const costUsdMicros = asNumber(obj["cost_usd_micros"] ?? obj["costUsdMicros"])
       return {
         kind: "stats",
-        ttftMs: asNumber(obj["ttft_ms"]),
-        decodeMs: asNumber(obj["decode_ms"]),
+        ttftMs: asNumber(obj["ttft_ms"] ?? obj["ttftMs"]),
+        decodeMs: asNumber(obj["decode_ms"] ?? obj["decodeMs"]),
         outputTokens: asNumber(obj["output_tokens"] ?? obj["outputTokens"]),
         ...(inputTokens > 0 ? { inputTokens } : {}),
         ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
@@ -640,6 +699,109 @@ export const parseWorkerLine = (raw: string): WorkerEvent | null => {
       return {
         kind: "stream_rollover",
         ...(reason !== undefined ? { reason } : {})
+      }
+    }
+    case "subagent": {
+      const subagentId = asString(obj["subagentId"] ?? obj["id"]).trim()
+      if (subagentId.length === 0) return null
+      const rawStatus = asString(obj["status"], "running")
+      const status: "running" | "completed" | "failed" | "stopped" =
+        rawStatus === "completed" || rawStatus === "failed" || rawStatus === "stopped"
+          ? rawStatus
+          : "running"
+      const directory = typeof obj["directory"] === "string" && obj["directory"].length > 0 ? obj["directory"] : undefined
+      const toolCount = typeof obj["toolCount"] === "number" && Number.isFinite(obj["toolCount"]) ? obj["toolCount"] : undefined
+      const currentAction = typeof obj["currentAction"] === "string" && obj["currentAction"].length > 0 ? obj["currentAction"] : undefined
+      const waitingPermission = typeof obj["waitingPermission"] === "boolean" ? obj["waitingPermission"] : undefined
+      const output = typeof obj["output"] === "string" && obj["output"].length > 0 ? obj["output"] : undefined
+      const errorText = typeof obj["errorText"] === "string" && obj["errorText"].length > 0 ? obj["errorText"] : undefined
+      const startedAtMs = typeof obj["startedAtMs"] === "number" && Number.isFinite(obj["startedAtMs"]) ? obj["startedAtMs"] : undefined
+      const durationMs = typeof obj["durationMs"] === "number" && Number.isFinite(obj["durationMs"]) ? obj["durationMs"] : undefined
+      return {
+        kind: "subagent",
+        subagentId,
+        agent: asString(obj["agent"], "general"),
+        description: asString(obj["description"]),
+        status,
+        ...(directory !== undefined ? { directory } : {}),
+        ...(toolCount !== undefined ? { toolCount } : {}),
+        ...(currentAction !== undefined ? { currentAction } : {}),
+        ...(waitingPermission !== undefined ? { waitingPermission } : {}),
+        ...(output !== undefined ? { output } : {}),
+        ...(errorText !== undefined ? { errorText } : {}),
+        ...(startedAtMs !== undefined ? { startedAtMs } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {})
+      }
+    }
+    case "job": {
+      const jobId = asString(obj["jobId"] ?? obj["id"]).trim()
+      if (jobId.length === 0) return null
+      const rawJobKind = asString(obj["jobKind"] ?? obj["job_kind"], "shell")
+      const jobKind: "shell" | "image" | "video" | "codemode" =
+        rawJobKind === "image" || rawJobKind === "video" || rawJobKind === "codemode"
+          ? rawJobKind
+          : "shell"
+      const rawStatus = asString(obj["status"], "running")
+      const status: "running" | "completed" | "failed" | "stopped" =
+        rawStatus === "completed" || rawStatus === "failed" || rawStatus === "stopped"
+          ? rawStatus
+          : "running"
+      const cwd = typeof obj["cwd"] === "string" && obj["cwd"].length > 0 ? obj["cwd"] : undefined
+      const pid = typeof obj["pid"] === "number" && Number.isFinite(obj["pid"]) ? obj["pid"] : obj["pid"] === null ? null : undefined
+      const exitCode = typeof obj["exitCode"] === "number" && Number.isFinite(obj["exitCode"]) ? obj["exitCode"] : obj["exitCode"] === null ? null : undefined
+      const outputPreview = typeof obj["outputPreview"] === "string" ? obj["outputPreview"] : undefined
+      const startedAtMs = typeof obj["startedAtMs"] === "number" && Number.isFinite(obj["startedAtMs"]) ? obj["startedAtMs"] : undefined
+      const endedAtMs = typeof obj["endedAtMs"] === "number" && Number.isFinite(obj["endedAtMs"]) ? obj["endedAtMs"] : obj["endedAtMs"] === null ? null : undefined
+      return {
+        kind: "job",
+        jobId,
+        jobKind,
+        title: asString(obj["title"] ?? obj["command"]),
+        command: asString(obj["command"]),
+        status,
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(pid !== undefined ? { pid } : {}),
+        ...(exitCode !== undefined ? { exitCode } : {}),
+        ...(outputPreview !== undefined ? { outputPreview } : {}),
+        ...(startedAtMs !== undefined ? { startedAtMs } : {}),
+        ...(endedAtMs !== undefined ? { endedAtMs } : {})
+      }
+    }
+    case "diff": {
+      const filePath = asString(obj["filePath"] ?? obj["path"]).trim()
+      if (filePath.length === 0) return null
+      const rawTool = asString(obj["toolName"], "edit")
+      const toolName: "edit" | "write" = rawTool === "write" ? "write" : "edit"
+      const addedLines = Math.max(0, Math.trunc(asNumber(obj["addedLines"] ?? obj["added_lines"])))
+      const removedLines = Math.max(0, Math.trunc(asNumber(obj["removedLines"] ?? obj["removed_lines"])))
+      const summary = asString(obj["summary"], `${toolName} ${filePath} (+${addedLines}/-${removedLines})`)
+      const patch = typeof obj["patch"] === "string" && obj["patch"].length > 0 ? obj["patch"] : undefined
+      return {
+        kind: "diff",
+        filePath,
+        toolName,
+        addedLines,
+        removedLines,
+        summary,
+        ...(patch !== undefined ? { patch } : {})
+      }
+    }
+    case "context_usage": {
+      const usedTokens = Math.max(0, Math.trunc(asNumber(obj["usedTokens"] ?? obj["used_tokens"])))
+      const limitTokens = Math.max(0, Math.trunc(asNumber(obj["limitTokens"] ?? obj["limit_tokens"])))
+      if (limitTokens <= 0 && usedTokens <= 0) return null
+      const systemTokens = typeof obj["systemTokens"] === "number" && Number.isFinite(obj["systemTokens"]) ? Math.max(0, Math.trunc(obj["systemTokens"])) : undefined
+      const toolTokens = typeof obj["toolTokens"] === "number" && Number.isFinite(obj["toolTokens"]) ? Math.max(0, Math.trunc(obj["toolTokens"])) : undefined
+      const historyTokens = typeof obj["historyTokens"] === "number" && Number.isFinite(obj["historyTokens"]) ? Math.max(0, Math.trunc(obj["historyTokens"])) : undefined
+      const cachedTokens = typeof obj["cachedTokens"] === "number" && Number.isFinite(obj["cachedTokens"]) ? Math.max(0, Math.trunc(obj["cachedTokens"])) : undefined
+      return {
+        kind: "context_usage",
+        usedTokens,
+        limitTokens,
+        ...(systemTokens !== undefined ? { systemTokens } : {}),
+        ...(toolTokens !== undefined ? { toolTokens } : {}),
+        ...(historyTokens !== undefined ? { historyTokens } : {}),
+        ...(cachedTokens !== undefined ? { cachedTokens } : {})
       }
     }
     default:

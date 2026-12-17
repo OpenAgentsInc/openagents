@@ -639,9 +639,54 @@ export const workerEventToCloudEventInput = (
       }
       return { kind: "completed", text: ev.text, stopReason: ev.ending, createdAtMs: nowMs }
     }
+    case "subagent":
+      return ev.status === "running"
+        ? {
+            kind: "tool_progress",
+            toolName: "Task",
+            toolArgs: `${ev.agent}: ${ev.description}`.trim(),
+            createdAtMs: nowMs
+          }
+        : {
+            kind: "tool_result",
+            toolName: "Task",
+            toolArgs: `${ev.agent}: ${ev.description}`.trim(),
+            text: ev.output ?? ev.errorText ?? "",
+            failed: ev.status === "failed",
+            stopReason: ev.status,
+            createdAtMs: nowMs
+          }
+    case "job":
+      return ev.status === "running"
+        ? {
+            kind: "tool_progress",
+            toolName: "BackgroundJob",
+            toolArgs: ev.command,
+            createdAtMs: nowMs
+          }
+        : {
+            kind: "tool_result",
+            toolName: "BackgroundJob",
+            toolArgs: ev.command,
+            text: ev.outputPreview ?? "",
+            failed: ev.status === "failed",
+            stopReason: ev.status,
+            createdAtMs: nowMs
+          }
+    case "diff":
+      return {
+        kind: "tool_result",
+        toolName: ev.toolName === "write" ? "Write" : "Edit",
+        toolArgs: ev.filePath,
+        text: ev.patch ?? ev.summary,
+        failed: false,
+        stopReason: `+${ev.addedLines}/-${ev.removedLines}`,
+        createdAtMs: nowMs
+      }
     case "ready":
     case "journal":
     case "todos":
+    case "context_usage":
     case "meta":
     case "steer":
     case "stream_rollover":

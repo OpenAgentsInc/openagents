@@ -1,7 +1,7 @@
 /**
  * Loopback BYO provider proxy registration, token broker client, cgroup memory
- * pressure reclamation, and `oa-worker` / `opencode` child process lifecycle
- * management for `src/sandbox/bridge-server.ts`.
+ * pressure reclamation, and `PsionicEngine` (`opencode-worker-cli`) child process
+ * lifecycle management for `src/sandbox/bridge-server.ts` (Wave 4C `#14811`).
  *
  * Pure Node + erasable TypeScript (`node --experimental-strip-types` safe).
  */

@@ -335,9 +335,18 @@ export const probeWorkerAuthEffect = (): Effect.Effect<AuthProbeCache> =>
         authCache = result
         resume(Effect.succeed(result))
       }
+      const cliPath = OPENCODE_WORKER_CLI
+      const authBin =
+        ACTIVE_WORKER_ENGINE === "opencode" && cliPath !== null ? process.execPath : WORKER_BIN
+      const authArgs: ReadonlyArray<string> =
+        ACTIVE_WORKER_ENGINE === "opencode" && cliPath !== null
+          ? cliPath.endsWith(".ts")
+            ? ["--experimental-strip-types", cliPath, "--auth"]
+            : [cliPath, "--auth"]
+          : ["--auth"]
       const child = execFile(
-        WORKER_BIN,
-        ["--auth"],
+        authBin,
+        authArgs,
         {
           timeout: 10_000,
           maxBuffer: 256 * 1024,
@@ -348,7 +357,7 @@ export const probeWorkerAuthEffect = (): Effect.Effect<AuthProbeCache> =>
             done({
               ok: false,
               source: "error",
-              label: (stderr || err.message || "oa-worker --auth failed").trim().slice(0, 240),
+              label: (stderr || err.message || "worker --auth failed").trim().slice(0, 240),
               checkedAt: Date.now()
             })
             return

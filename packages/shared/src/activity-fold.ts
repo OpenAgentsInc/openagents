@@ -1,4 +1,9 @@
-import type { ActivityItem, ChatMessage, ToolCallEntry } from "./wire.ts"
+import type {
+  ActivityItem,
+  ChatMessage,
+  ToolCallEntry,
+  WorkerFileDiff
+} from "./wire.ts"
 
 const durationBetween = (
   startedAtMs: number | undefined,
@@ -284,6 +289,146 @@ export const applyViewResultToMessage = (
     ...msg,
     text: promoted.text,
     tools: [...msg.tools, entry],
+    activity: items,
+    ...(msg.startedAtMs === undefined && nowMs !== undefined && nowMs > 0
+      ? { startedAtMs: nowMs }
+      : {})
+  }
+}
+
+/**
+ * Upserts a structured subagent lifecycle/progress entry (`kind: "subagent"`)
+ * in the assistant message's chronological `activity` timeline.
+ */
+export const applySubagentToMessage = (
+  msg: ChatMessage,
+  subagent: {
+    readonly subagentId: string
+    readonly agent: string
+    readonly description: string
+    readonly status: "running" | "completed" | "failed" | "stopped"
+    readonly directory?: string | undefined
+    readonly toolCount?: number | undefined
+    readonly currentAction?: string | undefined
+    readonly waitingPermission?: boolean | undefined
+    readonly output?: string | undefined
+    readonly errorText?: string | undefined
+    readonly startedAtMs?: number | undefined
+    readonly durationMs?: number | undefined
+  },
+  nowMs?: number
+): ChatMessage => {
+  const closed = closeStreamingThoughts(msg.activity ?? [], nowMs)
+  const promoted = promoteInterimReply(msg, closed)
+  const items = promoted.items
+  const running = subagent.status === "running"
+  const idx = items.findIndex(
+    (it) => it.kind === "subagent" && it.subagentId === subagent.subagentId
+  )
+  const existing = idx >= 0 ? items[idx] : undefined
+  const startedAtMs = subagent.startedAtMs ?? existing?.startedAtMs ?? nowMs
+  const durationMs =
+    subagent.durationMs ?? (!running ? durationBetween(startedAtMs, nowMs) : existing?.durationMs)
+  const outputText =
+    subagent.output ??
+    subagent.errorText ??
+    existing?.output
+
+  const nextItem: ActivityItem = {
+    id: existing?.id ?? `${msg.id}-subagent-${subagent.subagentId}`,
+    kind: "subagent",
+    subagentId: subagent.subagentId,
+    agent: subagent.agent || existing?.agent || "general",
+    description: subagent.description || existing?.description || "",
+    status: subagent.status,
+    running,
+    ...(subagent.directory ?? existing?.directory
+      ? { directory: subagent.directory ?? existing?.directory }
+      : {}),
+    ...(subagent.toolCount !== undefined
+      ? { toolCount: subagent.toolCount }
+      : existing?.toolCount !== undefined
+        ? { toolCount: existing.toolCount }
+        : {}),
+    ...(subagent.currentAction !== undefined
+      ? { currentAction: subagent.currentAction }
+      : !running
+        ? {}
+        : existing?.currentAction !== undefined
+          ? { currentAction: existing.currentAction }
+          : {}),
+    ...(subagent.waitingPermission !== undefined
+      ? { waitingPermission: subagent.waitingPermission }
+      : {}),
+    ...(outputText !== undefined ? { output: outputText } : {}),
+    ...(startedAtMs !== undefined && startedAtMs > 0 ? { startedAtMs } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {})
+  }
+
+  if (idx >= 0) {
+    items[idx] = nextItem
+  } else {
+    items.push(nextItem)
+  }
+
+  return {
+    ...msg,
+    text: promoted.text,
+    activity: items,
+    ...(msg.startedAtMs === undefined && nowMs !== undefined && nowMs > 0
+      ? { startedAtMs: nowMs }
+      : {})
+  }
+}
+
+/**
+ * Attaches structured file diff metadata (`+added/-removed` + unified patch)
+ * to the latest matching edit/write command row in `msg.activity` (or appends one).
+ */
+export const applyDiffToMessage = (
+  msg: ChatMessage,
+  diff: WorkerFileDiff,
+  nowMs?: number
+): ChatMessage => {
+  const closed = closeStreamingThoughts(msg.activity ?? [], nowMs)
+  const promoted = promoteInterimReply(msg, closed)
+  const items = promoted.items
+  let matched = false
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const it = items[i]!
+    if (
+      it.kind === "command" &&
+      (it.path === diff.filePath || (it.command ?? "").includes(diff.filePath))
+    ) {
+      items[i] = {
+        ...it,
+        path: diff.filePath,
+        addedLines: diff.addedLines,
+        removedLines: diff.removedLines,
+        ...(diff.patch !== undefined ? { patch: diff.patch } : {})
+      }
+      matched = true
+      break
+    }
+  }
+  if (!matched) {
+    items.push({
+      id: nextActivityId({ ...msg, activity: items }, "diff"),
+      kind: "command",
+      command: diff.summary,
+      path: diff.filePath,
+      exit: 0,
+      timedOut: false,
+      output: diff.patch ?? diff.summary,
+      running: false,
+      addedLines: diff.addedLines,
+      removedLines: diff.removedLines,
+      ...(diff.patch !== undefined ? { patch: diff.patch } : {})
+    })
+  }
+  return {
+    ...msg,
+    text: promoted.text,
     activity: items,
     ...(msg.startedAtMs === undefined && nowMs !== undefined && nowMs > 0
       ? { startedAtMs: nowMs }

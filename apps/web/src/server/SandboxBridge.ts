@@ -1,11 +1,9 @@
 import { timingSafeEqual } from "node:crypto"
-import { accessSync, constants as fsConstants } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { Context, Data, Duration, Effect, Exit, Layer, Option, Redacted, Scope } from "effect"
 import {
-  loadWorkerBackendEnvConfig,
-  loadWorkerBackendEnvConfigEffect
+  loadWorkerBackendEnvConfig
 } from "./ServerEnvConfig.ts"
 import { serverFetchCompat } from "./http/effectHttp.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
@@ -88,15 +86,10 @@ import {
   type WorkspaceWriteFileResponse
 } from "@openagentsinc/shared/workspace.ts"
 import {
-  probeWorkerAuth,
-  resolveWorkerBin,
-  spawnOaWorker,
+  probeOpenCodeAuth,
+  spawnOpenCodeWorker,
   WorkerProcessError,
   type OaWorkerHandle
-} from "./OaWorkerProcess.ts"
-import {
-  probeOpenCodeAuth,
-  spawnOpenCodeWorker
 } from "./OpenCodeWorkerProcess.ts"
 import { WorkspaceError } from "./WorkspaceService.ts"
 
@@ -347,9 +340,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
   }) => Effect.Effect<AttachedWorkerSession, SandboxBridgeError, Scope.Scope>
 }>()("openagents/WorkerBackend") {
   /**
-   * Local development backend wrapping compiled macOS/Linux `oa-worker` via stdio.
+   * Local development backend running embedded `PsionicEngine` (`ServerFetch.make` + `WebCloudSandboxLayer`).
    */
-  static readonly makeLocal = (binary = resolveWorkerBin()) => {
+  static readonly makeLocal = (_legacyBinary?: string) => {
     const localSessionCwds = new Map<string, string>()
     const localHandoffClient: RemoteHandoffClient = {
       captureSnapshot: (sessionId, opts) =>
@@ -394,9 +387,7 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       handoff: localHandoffClient,
       health: () =>
         Effect.map(
-          loadWorkerBackendEnvConfig().legacyOaWorker
-            ? probeWorkerAuth(binary)
-            : probeOpenCodeAuth(),
+          probeOpenCodeAuth(),
           (worker) => ({
             mode: "local_worker" as const,
             controlPlaneOk: true,
@@ -611,7 +602,7 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
           const spawnManagedOrByoWorker = (
             runtimeKey: string,
             extraEnv?: Readonly<Record<string, string | undefined>> | undefined,
-            stripGoogleAppCredentials?: boolean | undefined
+            _stripGoogleAppCredentials?: boolean | undefined
           ): Effect.Effect<OaWorkerHandle, SandboxBridgeError> =>
             Effect.gen(function*() {
               if (activeHandle && activeRuntimeKey === runtimeKey) {
@@ -626,35 +617,17 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 yield* Scope.close(prevScope, Exit.void).pipe(Effect.ignore)
               }
               const childScope = yield* Scope.make()
-              const useLegacyWorker = (yield* loadWorkerBackendEnvConfigEffect()).legacyOaWorker
-              const spawned = yield* (
-                useLegacyWorker
-                  ? spawnOaWorker({
-                      binary,
-                      cwd: opts.cwd,
-                      ...(extraEnv ? { extraEnv } : {}),
-                      ...(stripGoogleAppCredentials !== undefined
-                        ? { stripGoogleAppCredentials }
-                        : {}),
-                      onEvent: opts.onEvent,
-                      onExit: (code, signal, stderr) => {
-                        if (myToken === activeChildToken) {
-                          opts.onExit(code, signal, stderr)
-                        }
-                      }
-                    })
-                  : spawnOpenCodeWorker({
-                      cwd: opts.cwd,
-                      sessionId: opts.sessionId,
-                      ...(extraEnv ? { extraEnv } : {}),
-                      onEvent: opts.onEvent,
-                      onExit: (code, signal, stderr) => {
-                        if (myToken === activeChildToken) {
-                          opts.onExit(code, signal, stderr)
-                        }
-                      }
-                    })
-              ).pipe(
+              const spawned = yield* spawnOpenCodeWorker({
+                cwd: opts.cwd,
+                sessionId: opts.sessionId,
+                ...(extraEnv ? { extraEnv } : {}),
+                onEvent: opts.onEvent,
+                onExit: (code, signal, stderr) => {
+                  if (myToken === activeChildToken) {
+                    opts.onExit(code, signal, stderr)
+                  }
+                }
+              }).pipe(
                 Effect.provideService(Scope.Scope, childScope),
                 Effect.tapError(() => Scope.close(childScope, Exit.void).pipe(Effect.ignore)),
                 Effect.mapError((err: WorkerProcessError) => new SandboxBridgeError(err.message, 500))
@@ -1875,18 +1848,8 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       })
     }
 
-    if (envCfg.legacyOaWorker) {
-      const localBin = resolveWorkerBin()
-      try {
-        accessSync(localBin, fsConstants.X_OK)
-        return WorkerBackend.makeLocal(localBin)
-      } catch {
-        return WorkerBackend.makeUnattached()
-      }
-    }
-
-    // Default to embedded OpenCode v2 Effect SDK backend (no local oa-worker binary required).
-    return WorkerBackend.makeLocal(resolveWorkerBin())
+    // Embedded PsionicEngine (`ServerFetch.make` + `WebCloudSandboxLayer`) backend.
+    return WorkerBackend.makeLocal()
   })
 
   static readonly layerUnattached = (hint?: string) =>
