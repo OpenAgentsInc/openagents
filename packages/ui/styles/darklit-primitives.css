@@ -91,8 +91,7 @@
     --_dur-ring: var(--oa-dur-ring, 1100ms);
     --_font: var(
       --font-sans,
-      "Inter Variable",
-      "Inter",
+      "Psionic Sans",
       -apple-system,
       BlinkMacSystemFont,
       "Segoe UI",

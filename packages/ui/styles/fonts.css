@@ -1,7 +1,19 @@
-/* Inter Variable, self-hosted from the @fontsource-variable/inter package (OFL-1.1).
- * The bundler copies the woff2 subsets next to the stylesheet, so no font comes
- * from a third-party host. Each face is `font-display: swap` and loads only when
- * its unicode-range is used. The family name is "Inter Variable", first in --font-sans.
- * Monospace (JetBrains Mono, Commit Mono) isn't bundled: code falls back to
- * ui-monospace until those are installed. */
-@import "@fontsource-variable/inter/wght.css";
+/* Psionic Sans & Psionic Mono, self-hosted variable fonts (SIL OFL 1.1).
+ * The bundler copies the woff2 files next to the stylesheet, so no font comes
+ * from a third-party host. Each face is `font-display: swap` and spans weights
+ * 100–900. "Psionic Sans" is first in --font-sans; "Psionic Mono" is first in --font-mono. */
+@font-face {
+  font-family: "Psionic Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../fonts/PsionicSans-Variable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Psionic Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../fonts/PsionicMono-Variable.woff2") format("woff2");
+}

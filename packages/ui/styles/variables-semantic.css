@@ -14,10 +14,10 @@
     Font families
   ============================================= */
   --font-serif: initial;
-  /* Inter Variable is the one interface typeface (self-hosted, see fonts.css).
-     Monospace is for code, diffs, terminals and raw values only. */
-  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", "Commit Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Psionic Sans is the interface typeface; Psionic Mono is the monospace
+     typeface for code, diffs, terminals, raw values and Psionic Code surfaces (self-hosted, see fonts.css). */
+  --font-sans: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Psionic Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* =============================================
     Type scale: the 7 Darklit steps (DESIGN-SYSTEM §1)

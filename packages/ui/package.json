@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "styles",
+    "fonts",
     "DESIGN.md",
     "LICENSE",
     "README.md"
@@ -46,6 +47,8 @@
     "./styles/index.css": "./styles/index.css",
     "./styles/app.css": "./styles/app.css",
     "./styles/mobile.css": "./styles/mobile.css",
+    "./fonts/PsionicSans-Variable.woff2": "./fonts/PsionicSans-Variable.woff2",
+    "./fonts/PsionicMono-Variable.woff2": "./fonts/PsionicMono-Variable.woff2",
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -57,7 +60,6 @@
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
-    "@fontsource-variable/inter": "^5.3.1",
     "@openagentsinc/shared": "workspace:*",
     "@ui-sdk/core": "0.1.0-beta.24",
     "@ui-sdk/web": "0.1.0-beta.24",

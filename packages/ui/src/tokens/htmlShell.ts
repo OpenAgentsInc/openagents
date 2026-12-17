@@ -95,8 +95,8 @@ const darklitRootCss = (tokens: ThemedHtmlTokens): string =>
  * `@openagentsinc/ui` tokens (`--oa-*` plus the `--color-*` names) for sandboxed
  * iframe / protocol / OAuth callback documents.
  *
- * These documents are self-contained, so they can't load the bundled Inter
- * file. They name Inter first and fall back to the system face.
+ * These documents are self-contained, so they can't load the bundled Psionic Sans
+ * file. They name Psionic Sans first and fall back to the system face.
  *
  * `fixedViewport` applies the no-page-bounce rule: `html` never scrolls and
  * `body` is the one fixed, full-size scroll container. It is on for documents

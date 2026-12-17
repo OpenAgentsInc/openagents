@@ -165,14 +165,15 @@ describe("Darklit tokens", () => {
     }
   })
 
-  it("puts Inter Variable first, with the four alternates on html", () => {
+  it("puts Psionic Sans and Psionic Mono first, self-hosted via fonts.css", () => {
     const css = readStyle("variables-semantic.css")
-    expect(css).toContain('--font-sans: "Inter Variable", "Inter",')
-    expect(css).toContain('--font-mono: "JetBrains Mono", "Commit Mono", ui-monospace,')
-    expect(readStyle("globals.css")).toContain(
-      'font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;'
-    )
-    expect(readStyle("fonts.css")).toContain('@import "@fontsource-variable/inter/wght.css";')
+    expect(css).toContain('--font-sans: "Psionic Sans",')
+    expect(css).toContain('--font-mono: "Psionic Mono", ui-monospace,')
+    expect(readStyle("globals.css")).toContain('font-feature-settings: "kern" 1;')
+    const fontsCss = readStyle("fonts.css")
+    expect(fontsCss).toContain('font-family: "Psionic Sans";')
+    expect(fontsCss).toContain('font-family: "Psionic Mono";')
+    expect(fontsCss).not.toContain("@fontsource")
     for (const entry of ["index.css", "app.css", "mobile.css"]) {
       expect(readStyle(entry), entry).toContain('@import "./fonts.css";')
     }

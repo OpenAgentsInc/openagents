@@ -38,8 +38,8 @@ describe("@openagentsinc/ui tokens & dom ports", () => {
     expect(styleTag).toContain("--oa-void:#000000")
     expect(styleTag).toContain("--color-surface:var(--oa-void)")
     expect(styleTag).toContain("--color-text:var(--oa-ink-primary)")
-    expect(styleTag).toContain('--font-sans:"Inter Variable", "Inter"')
-    expect(styleTag).toContain('font-feature-settings:"cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1')
+    expect(styleTag).toContain('--font-sans:"Psionic Sans"')
+    expect(styleTag).toContain('font-feature-settings:"kern" 1')
     expect(styleTag).toContain("padding:12px")
     expect(styleTag).toContain("outline:1px solid var(--color-ring)")
     // Injected into third-party frames, so the document keeps scrolling.

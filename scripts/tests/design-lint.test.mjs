@@ -55,9 +55,10 @@ test("hex literals count outside token files only", () => {
 
 test("monospace families and font-mono classes", () => {
   const css = `
+    @font-face { font-family: "Psionic Mono"; src: url(/fonts/PsionicMono-Variable.woff2) format("woff2"); }
     .a { font-family: var(--font-mono); }
-    .b { font-family: "JetBrains Mono", Menlo, monospace; }
-    .c { font-family: Inter, system-ui, sans-serif; }
+    .b { font-family: "Psionic Mono", Menlo, monospace; }
+    .c { font-family: "Psionic Sans", system-ui, sans-serif; }
   `
   assert.equal(countCss(css).monoFontFamily, 2)
   const ts = 'div([Class("font-mono text-xs")], []); const v = "var(--font-mono)"'

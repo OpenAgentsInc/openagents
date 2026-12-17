@@ -358,7 +358,7 @@ const PAGE_CSS = `
       * { box-sizing: border-box; }
       /* Fixed viewport: the page never scrolls or bounces. The body is the one scroll container. */
       ${DARKLIT_FIXED_VIEWPORT_CSS}
-      body { margin: 0; display: flex; flex-direction: column; color: var(--oa-ink-body); font-family: var(--font-sans); font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; font-size: 14px; line-height: 22px; letter-spacing: -0.006em; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+      body { margin: 0; display: flex; flex-direction: column; color: var(--oa-ink-body); font-family: var(--font-sans); font-feature-settings: "kern" 1; font-size: 14px; line-height: 22px; letter-spacing: -0.006em; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
       main { flex: 1 0 auto; width: 100%; max-width: 768px; margin: 0 auto; padding: 32px 40px 72px; }
       main a { color: var(--oa-ink-primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; text-decoration-color: var(--oa-hairline-strong); transition: text-decoration-color var(--oa-dur-fast) var(--oa-ease); }
       main a:hover { text-decoration-color: var(--oa-ink-primary); }
@@ -498,8 +498,9 @@ ${PRICING_PAGE_CSS}
 ${CONTACT_PAGE_CSS}
 ${SITE_CHROME_CSS}
 ${DARKLIT_SYNTAX_CSS}
-      /* Inter Variable, the same file the app bundles, served from public/fonts. */
-      @font-face { font-family: "Inter Variable"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/fonts/inter-latin-wght-normal.woff2) format("woff2-variations"); }
+      /* Psionic Sans & Psionic Mono, the same files the app bundles, served from public/fonts. */
+      @font-face { font-family: "Psionic Sans"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/fonts/PsionicSans-Variable.woff2) format("woff2"); }
+      @font-face { font-family: "Psionic Mono"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/fonts/PsionicMono-Variable.woff2) format("woff2"); }
     `
 
 const DOCS_CHEVRON_SVG =
@@ -672,6 +673,8 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
     <meta property="og:description" content="${escapeHtml(page.description)}" />
     <meta property="og:url" content="${escapeHtml(canonical)}" />
     <meta property="og:image" content="${escapeHtml(o)}/og/home.jpg" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/PsionicSans-Variable.woff2" />
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/PsionicMono-Variable.woff2" />
     <script type="application/ld+json">${jsonLd}</script>
     <style>${PAGE_CSS}</style>
   </head>

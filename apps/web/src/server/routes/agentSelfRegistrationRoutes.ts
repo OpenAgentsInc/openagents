@@ -116,13 +116,27 @@ export const renderAgentGitHubHtmlPage = (opts: {
       --oa-ink-body: rgb(163 163 163);
       --oa-ink-muted: rgb(115 115 115);
     }
+    @font-face {
+      font-family: "Psionic Sans";
+      font-style: normal;
+      font-display: swap;
+      font-weight: 100 900;
+      src: url(/fonts/PsionicSans-Variable.woff2) format("woff2");
+    }
+    @font-face {
+      font-family: "Psionic Mono";
+      font-style: normal;
+      font-display: swap;
+      font-weight: 100 900;
+      src: url(/fonts/PsionicMono-Variable.woff2) format("woff2");
+    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       min-height: 100%;
       background: var(--oa-void);
       color: var(--oa-ink-primary);
-      font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     body {

@@ -148,12 +148,17 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
     if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.writeFileSync(chromePath, chromeCss)
     assert.strictEqual(fs.readFileSync(chromePath, "utf8"), chromeCss)
 
-    // Server pages load Inter from public/fonts: a copy of the file the app bundles.
-    const fontName = "inter-latin-wght-normal.woff2"
-    const fontSource = path.join(REPO_ROOT, "packages/ui/node_modules/@fontsource-variable/inter/files", fontName)
-    const fontCopy = path.join(REPO_ROOT, "apps/web/public/fonts", fontName)
-    if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.copyFileSync(fontSource, fontCopy)
-    assert.isTrue(fs.readFileSync(fontCopy).equals(fs.readFileSync(fontSource)))
+    // Server pages load Psionic Sans & Psionic Mono from public/fonts: exact copies of packages/ui/fonts.
+    for (const fontName of ["PsionicSans-Variable.woff2", "PsionicMono-Variable.woff2", "OFL.txt"]) {
+      const fontSource = path.join(REPO_ROOT, "packages/ui/fonts", fontName)
+      const fontCopy = path.join(REPO_ROOT, "apps/web/public/fonts", fontName)
+      if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.copyFileSync(fontSource, fontCopy)
+      assert.isTrue(fs.readFileSync(fontCopy).equals(fs.readFileSync(fontSource)), `Font mismatch: ${fontName}`)
+    }
+    assert.isFalse(
+      fs.existsSync(path.join(REPO_ROOT, "apps/web/public/fonts/inter-latin-wght-normal.woff2")),
+      "Retired Inter font file must not remain in apps/web/public/fonts"
+    )
   })
 
   it("verifies zero drift for every /agents/*.md link, oa-desktop subcommand, and /v1/* route referenced", () => {

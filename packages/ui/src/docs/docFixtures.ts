@@ -12,7 +12,7 @@ const svgImage = (label: string, lines: ReadonlyArray<string>): string =>
         lines
           .map((d) => `<path d="${d}" fill="none" stroke="rgb(161,161,166)" stroke-width="3" stroke-linecap="round"/>`)
           .join("") +
-        `<text x="72" y="118" fill="rgb(245,245,247)" font-family="Inter, sans-serif" font-size="40">${label}</text>` +
+        `<text x="72" y="118" fill="rgb(245,245,247)" font-family="Psionic Sans, sans-serif" font-size="40">${label}</text>` +
         `</svg>`
     )
   }`

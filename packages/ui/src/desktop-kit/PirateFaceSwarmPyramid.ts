@@ -104,7 +104,7 @@ export interface PirateFaceSwarmPyramidOptions<Msg> {
   readonly background?: string | undefined
   /** Label ink color. Defaults to `"var(--oa-ink-body)"`. */
   readonly textColor?: string | undefined
-  /** Label font family. Defaults to `"var(--font-sans, 'Inter Variable', Inter, sans-serif)"`. */
+  /** Label font family. Defaults to `"var(--font-sans, 'Psionic Sans', sans-serif)"`. */
   readonly font?: string | undefined
   /** Label size in px. Defaults to `12`. */
   readonly fontSize?: number | undefined
@@ -159,7 +159,7 @@ export const PIRATEFACE_PYRAMID_DEFAULTS = {
   height: 540,
   background: "transparent",
   textColor: "var(--oa-ink-body)",
-  font: "var(--font-sans, 'Inter Variable', Inter, sans-serif)",
+  font: "var(--font-sans, 'Psionic Sans', sans-serif)",
   fontSize: 12,
   hoverFade: 0.15,
   fitPadding: 44,

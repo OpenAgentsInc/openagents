@@ -55,9 +55,9 @@ export const DARKLIT_TOKENS = {
   durBaseMs: 220,
   durRingMs: 1100,
   fontSans:
-    '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  fontMono: '"JetBrains Mono", "Commit Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-  fontFeatureSettings: '"cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1'
+    '"Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  fontMono: '"Psionic Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+  fontFeatureSettings: '"kern" 1'
 } as const
 
 export interface UiColorThemeSwatch {
@@ -92,7 +92,7 @@ export const DARKLIT_THEME: UiColorThemeSpec = {
   id: "darklit",
   label: "Darklit",
   polarity: "dark",
-  description: "Inter on black.",
+  description: "Psionic Sans on black.",
   windowBackgroundHex: DARKLIT_TOKENS.void,
   windowSymbolHex: DARKLIT_TOKENS.inkPrimary,
   swatch: {

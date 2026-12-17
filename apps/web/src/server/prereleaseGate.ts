@@ -474,8 +474,15 @@ export const renderPrereleaseSplashHtml = (options?: {
       overscroll-behavior: none;
       background: var(--oa-void);
       color: var(--oa-ink-primary);
-      font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       -webkit-font-smoothing: antialiased;
+    }
+    @font-face {
+      font-family: "Psionic Sans";
+      font-style: normal;
+      font-display: swap;
+      font-weight: 100 900;
+      src: url(/fonts/PsionicSans-Variable.woff2) format("woff2");
     }
     main {
       position: fixed;
@@ -510,7 +517,7 @@ export const renderPrereleaseSplashHtml = (options?: {
     .countdown {
       display: block;
       margin: 0;
-      font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       font-size: 22px;
       line-height: 28px;
       font-weight: 400;

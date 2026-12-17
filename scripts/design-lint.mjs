@@ -159,9 +159,11 @@ export function countHexLiterals(text) {
 }
 
 const MONO_VALUE_RE = /mono|courier|menlo|consolas/i
+const FONT_FACE_BLOCK_RE = /@font-face\s*\{[^}]*\}/gi
 
 export function countMonoFontFamilies(css) {
-  return declarationValues(css, "font-family").filter((v) => MONO_VALUE_RE.test(v)).length
+  const withoutFontFace = css.replace(FONT_FACE_BLOCK_RE, " ")
+  return declarationValues(withoutFontFace, "font-family").filter((v) => MONO_VALUE_RE.test(v)).length
 }
 
 /** Font sizes under 12px, written in px or rem. */

@@ -322,7 +322,7 @@ const renderGlobalPirateFaceExplorer = <Msg>(
         loading: opts.pyramidLoading === true,
         height: 360,
         fontSize: 12,
-        font: "var(--font-sans, 'Inter Variable', Inter, sans-serif)",
+        font: "var(--font-sans, 'Psionic Sans', sans-serif)",
         testId: "swarm-readonly-pyramid"
       }),
       opts.onCatalogQueryChange !== undefined || opts.onCatalogSearch !== undefined

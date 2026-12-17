@@ -37,8 +37,8 @@ export const DARKLIT = {
   synOperator: "#8e8e98",
   synComment: "#78787e",
   fontSans:
-    '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  fontMono: '"JetBrains Mono", "Commit Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    '"Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  fontMono: '"Psionic Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   radiusControl: "8px",
   radiusCard: "12px"
 } as const
