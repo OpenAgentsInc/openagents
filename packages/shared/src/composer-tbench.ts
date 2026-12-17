@@ -414,7 +414,7 @@ export const BUILTIN_TBENCH_SUBCOMMAND_OPTIONS: ReadonlyArray<TBenchSubcommandAu
  * the live host catalog (or in standalone web/test environments).
  *
  * Strictly restricted to Ch 247 Dev/Anchor splits (`tb41_dev` and `tb2_anchor12_dev` in
- * `docs/agent-q/splits/tb41-splits.json`) so blind `tb41_confirm` and sealed `tb41_vault` /
+ * `evals/terminal-bench/splits/tb41-splits.json`) so blind `tb41_confirm` and sealed `tb41_vault` /
  * `tb2_vault10_holdout` tasks are never surfaced by default autocomplete.
  */
 export const BUILTIN_TBENCH_AUTOCOMPLETE_TASKS: ReadonlyArray<ComposerTBenchTaskOption> = [

@@ -3269,48 +3269,9 @@
         "docs/agent-q/splits/fastpath-bench-v1.json"
       ],
       "tests": [
-        "evals/fastpath-bench/generate-splits.mjs"
+        "packages/agent/tests/agent-q-fastpath-r2.test.ts"
       ],
-      "note": "FastPathBench v1 sealed split manifest written by evals/fastpath-bench/generate-splits.mjs."
-    },
-    {
-      "id": "openagents.agent-q.fastpath-live-abba.v1",
-      "kind": "profile",
-      "owner": "coder",
-      "schema": "protocols/proto/coder/agent-q-fastpath-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
-      "step": "new",
-      "tests": [
-        "evals/fastpath-bench/run-live-abba.mjs"
-      ],
-      "note": "FastPathBench v1 paired live ABBA evaluation receipt written by evals/fastpath-bench/run-live-abba.mjs."
-    },
-    {
-      "id": "openagents.agent-q.fastpath-rung0-report.v1",
-      "kind": "profile",
-      "owner": "coder",
-      "schema": "protocols/proto/coder/agent-q-fastpath-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
-      "step": "new",
-      "tests": [
-        "evals/fastpath-bench/run-rung0.mjs"
-      ],
-      "note": "FastPathBench v1 Rung 0 offline replay report written by evals/fastpath-bench/run-rung0.mjs."
-    },
-    {
-      "id": "openagents.agent-q.fastpath-rung4-replay.v1",
-      "kind": "profile",
-      "owner": "coder",
-      "schema": "protocols/proto/coder/agent-q-fastpath-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
-      "step": "new",
-      "tests": [
-        "evals/fastpath-bench/run-rung4-replay.mjs"
-      ],
-      "note": "FastPathBench v1 Rung 4 shadow-replay evaluation receipt written by evals/fastpath-bench/run-rung4-replay.mjs."
+      "note": "FastPathBench v1 sealed split manifest verified by packages/agent/tests/agent-q-fastpath-r2.test.ts."
     },
     {
       "id": "openagents.agent-q.gpu-lock.v1",
@@ -3320,10 +3281,13 @@
       "codec": "runtime/agent/q_fastpath.coax",
       "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
       "step": "new",
-      "tests": [
-        "evals/fastpath-bench/stats.mjs"
+      "files": [
+        "evals/terminal-bench/run-psionic-code-tb41.mjs"
       ],
-      "note": "Atomic GPU mutex lock record compatible with tb41_runner.mjs written by evals/fastpath-bench/stats.mjs."
+      "tests": [
+        "evals/terminal-bench/run-psionic-code-tb41.mjs"
+      ],
+      "note": "Atomic GPU mutex lock record written by evals/terminal-bench/run-psionic-code-tb41.mjs."
     },
     {
       "id": "company-agent-bench.replay.v1",
@@ -3444,9 +3408,6 @@
       "tests": [
         "runtime/cloud/rsi-loop-policy.coax",
         "packages/shared/src/rsi-service.test.ts",
-        "scripts/run-rsi-dogfood-wave2.ts",
-        "scripts/run-rsi-dogfood-run2.ts",
-        "scripts/run-rsi-dogfood-run4.ts",
         "evals/rsi-dogfood/run-dogfood-run1.ts",
         "evals/rsi-dogfood/run-dogfood-run2.ts",
         "evals/rsi-dogfood/run-dogfood-run4.ts",

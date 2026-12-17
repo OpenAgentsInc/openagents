@@ -3,7 +3,7 @@
  * TB 4.1 `R1` `Canary-8` Wald SPRT Early-Futility Calibration & Stage-1 Fast-Judge ReAnchor Fitter
  * (`packages/shared/src/tb-sprt-calibration.ts`).
  *
- * Implements (`docs/agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md` §4 & §4.1, Issue #14609 D5):
+ * Implements (`evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md` §4 & §4.1, Issue #14609 D5):
  *   1. Exact Wald Sequential Probability Ratio Test (SPRT) log-likelihood ratio tracking over
  *      paired `(Champion, Candidate)` discordant outcomes (`n01` rescues vs `n10` regressions):
  *        LLR_k = n01 * ln(theta1 / theta0) + n10 * ln((1 - theta1) / (1 - theta0))

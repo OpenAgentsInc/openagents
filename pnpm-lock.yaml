@@ -673,9 +673,6 @@ importers:
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../shared
-      '@openagentsinc/wallet':
-        specifier: workspace:*
-        version: link:../wallet
       '@opencode/codemode':
         specifier: 2.5.1
         version: 2.5.1

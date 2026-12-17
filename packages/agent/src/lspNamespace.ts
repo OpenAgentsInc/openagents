@@ -29,7 +29,7 @@ const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<bool
   fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import ts from "typescript"
-import type { DynamicNamespaceRegistration } from "./dynamicTools.ts"
+import type { DynamicNamespaceRegistration } from "./tools/workspace/types.ts"
 
 export const LSP_NAMESPACE = "lsp"
 export const MAX_LSP_FILE_BYTES = 10 * 1024 * 1024 // 10 MiB

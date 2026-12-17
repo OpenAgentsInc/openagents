@@ -41,7 +41,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..")
-const SPLITS_PATH = path.join(REPO_ROOT, "docs", "agent-q", "splits", "tb41-splits.json")
+const SPLITS_PATH = path.join(REPO_ROOT, "evals", "terminal-bench", "splits", "tb41-splits.json")
 
 describe("Terminal-Bench Ch 247 firewall, runtime hardening, 51-way batch runner & GCP fleet", () => {
   it("keeps BUILTIN_TBENCH_AUTOCOMPLETE_TASKS 100% free of sealed Ch 247 blind/vault holdouts", () => {

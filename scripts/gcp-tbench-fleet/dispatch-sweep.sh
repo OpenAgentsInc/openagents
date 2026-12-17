@@ -74,7 +74,7 @@ for wid in "${WORKER_IDS[@]}"; do
   done
 done
 
-echo "=== [4/5] Running distributed Agent Q TB 4.1 sweep ($EXP_ID) ==="
+echo "=== [4/5] Running distributed Psionic Code TB 4.1 sweep ($EXP_ID) ==="
 export OA_TBENCH_AR_PREFIX="us-central1-docker.pkg.dev/${PROJECT}/openagents/tbench"
 RUNNER_ARGS=(
   --split "$SPLIT"
@@ -90,7 +90,7 @@ if [ -n "$ENDPOINTS" ]; then
   RUNNER_ARGS+=(--inference-endpoints "$ENDPOINTS")
 fi
 
-node --experimental-strip-types "$REPO/evals/terminal-bench/run-agent-q-tb41.mjs" "${RUNNER_ARGS[@]}"
+node --conditions=psionic-dev-tbench --experimental-strip-types "$REPO/evals/terminal-bench/run-psionic-code-tb41.mjs" "${RUNNER_ARGS[@]}"
 
 if command -v gcloud >/dev/null 2>&1; then
   gcloud storage cp "$OUT_DIR/summary.json" "gs://openagents-bench-artifacts/agent-q/tbench/${EXP_ID}/summary.json" || true

@@ -118,7 +118,7 @@ class AnnotatedTrace:
 
 
 def load_protected_tb_slugs(repo_root: Path) -> frozenset[str]:
-    splits_path = repo_root / "docs" / "agent-q" / "splits" / "tb41-splits.json"
+    splits_path = repo_root / "evals" / "terminal-bench" / "splits" / "tb41-splits.json"
     if not splits_path.exists():
         return frozenset()
     data = json.loads(splits_path.read_text(encoding="utf-8"))

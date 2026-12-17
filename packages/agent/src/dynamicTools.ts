@@ -68,47 +68,13 @@ const DEFAULT_NAMESPACE_NOTES: Readonly<Record<string, string>> = {
     "Sovereign external coding agent delegates (Google Antigravity ACP and Claude Agent SDK) behind LoopbackProviderProxy and worktree patch verification."
 }
 
-export interface DynamicToolEntry {
-  readonly namespace: string
-  readonly toolName: string
-  readonly description: string
-  readonly inputSchema: Readonly<Record<string, unknown>>
-  /** Canonical OpenCode tool ID passed to `toolCtx.tool.call(targetId, args)`. */
-  readonly targetId: string
-  readonly source: "opencode" | "external"
-  readonly readOnly?: boolean | undefined
-  readonly requiresApproval?: boolean | undefined
-  readonly explicitlyDenied?: boolean | undefined
-}
+import {
+  type DynamicExternalToolSpec,
+  type DynamicNamespaceRegistration,
+  type DynamicToolEntry
+} from "./tools/workspace/types.ts"
 
-export interface DynamicExternalToolSpec {
-  readonly name: string
-  readonly description: string
-  readonly inputSchema?: Readonly<Record<string, unknown>> | Schema.Top | undefined
-  readonly permission?: string | undefined
-  /** Mark tool explicitly read-only (`true`) or mutating (`false`) for Two-Step Smart Mode MCP gating (#14264). */
-  readonly readOnly?: boolean | undefined
-  /** Require Two-Step Smart Mode confirmation + OpenCode interactive permission approval (#14264). */
-  readonly requiresApproval?: boolean | undefined
-  readonly execute: (
-    args: Record<string, unknown>,
-    ctx: { readonly sessionID: string; readonly cwd: string }
-  ) =>
-    | Promise<string | { readonly text: string; readonly metadata?: Readonly<Record<string, unknown>> | undefined }>
-    | string
-    | { readonly text: string; readonly metadata?: Readonly<Record<string, unknown>> | undefined }
-}
-
-export interface DynamicNamespaceRegistration {
-  readonly namespace: string
-  readonly description?: string | undefined
-  readonly instructions?: string | undefined
-  /** Enforce Two-Step Smart Mode approval on non-readOnly tools in this namespace (#14264). */
-  readonly requireApprovalByDefault?: boolean | undefined
-  /** Explicit deny list of tool names in this namespace (`inc-4788`: always fails closed immediately). */
-  readonly deniedTools?: ReadonlyArray<string> | undefined
-  readonly tools: ReadonlyArray<DynamicExternalToolSpec>
-}
+export type { DynamicExternalToolSpec, DynamicNamespaceRegistration, DynamicToolEntry }
 
 export interface GetDynamicToolsInput {
   readonly namespace?: string | undefined

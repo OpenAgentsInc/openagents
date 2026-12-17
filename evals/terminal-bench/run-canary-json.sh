@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Firm reason: 5 (thin RSI-as-a-Service JSON wrapper over canonical Agent Q TB 4.1 Canary-8 batch runner)
+# Firm reason: 5 (thin JSON wrapper over canonical Psionic Code TB 4.1 Canary-8 batch runner)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -17,7 +17,8 @@ if [ "${TB41_SKIP_COMMIT_CHECK:-0}" = "1" ]; then
   EXTRA_ARGS+=(--skip-commit-check)
 fi
 
-exec node --experimental-strip-types "$REPO/evals/terminal-bench/run-agent-q-tb41.mjs" \
+exec node --conditions=psionic-dev-tbench --experimental-strip-types \
+  "$REPO/evals/terminal-bench/run-psionic-code-tb41.mjs" \
   --split tb41_dev_canary8 \
   --mode "$MODE" \
   --timeout-sec "$TIMEOUT_SEC" \

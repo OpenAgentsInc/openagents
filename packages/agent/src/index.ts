@@ -858,7 +858,6 @@ export {
   type ProbeSidecarHealthOptions
 } from "./sidecars/HttpSidecarSupervisor.ts"
 export * from "./engine/agentRuntimeErrors.ts"
-export * from "./runtimeServices.ts"
 export * from "./sidecars/psionicManager.ts"
 export {
   DEFAULT_ERGO_LOCAL_PORT,
@@ -880,22 +879,6 @@ export {
   EffectPubSubEmitter,
   type EffectPubSubEventEnvelope
 } from "./sidecars/effectEventBus.ts"
-export {
-  ChatTemplateOverrideIndexService,
-  LocalModelControllerService,
-  LocalSidecarRouterService,
-  makeChatTemplateOverrideIndexLayer,
-  makeLocalModelControllerLayer,
-  makeLocalSidecarRouterLayer,
-  makeModelProfileStoreLayer,
-  makeOlmicroShadowSidecarLayer,
-  makeSwarmSeedManagerLayer,
-  makeSwarmTransferSupervisorLayer,
-  ModelProfileStoreService,
-  OlmicroShadowSidecarService,
-  SwarmSeedManagerService,
-  SwarmTransferSupervisorService
-} from "./sidecars/sidecarEffectServices.ts"
 export {
   createPirateFaceClient,
   DEFAULT_PIRATEFACE_API_URL,
@@ -1368,10 +1351,6 @@ export {
   type OpenAgentsOsVmmStopRunReply
 } from "./os/openagentsOsBridge.ts"
 export * from "./q/tbench/index.ts"
-export * from "./p2p/addressLookup.ts"
-export * from "./p2p/client.ts"
-export * from "./p2p/sandboxBlobPeer.ts"
-export * from "./p2p/transferCoordinator.ts"
 export {
   type SessionContainerBinding
 } from "./sandbox/containerToolRouter.ts"
@@ -1393,7 +1372,6 @@ export {
   ShellOutputWatchdogService,
   makeShellOutputWatchdogLayer
 } from "./sandbox/shellOutputWatchdog.ts"
-export * from "./agentSubsystemServices.ts"
 export {
   answerSwarmXpChallengeFromFile,
   createNewSeederIdentity,
@@ -1535,7 +1513,6 @@ export {
   type WorkspaceToolValidationResult
 } from "./tools/workspaceTools.ts"
 
-export * from "./sovereign/index.ts"
 export * from "./protocol/index.ts"
 export * from "./server/index.ts"
 export * from "./client/index.ts"

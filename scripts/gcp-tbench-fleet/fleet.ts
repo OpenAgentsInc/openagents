@@ -245,7 +245,7 @@ export const buildGcpTBenchFleetPlan = (options: {
 
   const manifest = loadTBenchSplitsManifest({ splitsFilePath: options.splitsFilePath })
   if (!manifest) {
-    throw new Error("Could not load docs/agent-q/splits/tb41-splits.json")
+    throw new Error("Could not load evals/terminal-bench/splits/tb41-splits.json")
   }
   const { slugs, suite } = resolveSplitTaskSlugs(manifest, options.split)
   const planTasks = slugs.map((slug) => {

@@ -122,8 +122,8 @@ const resolveDefaultSplitsFilePath = (opts?: TBenchCatalogOptions): string | nul
   const candidates = [
     opts?.splitsFilePath?.trim(),
     env["TBENCH_SPLITS_FILE"]?.trim(),
-    path.resolve(process.cwd(), "docs", "agent-q", "splits", "tb41-splits.json"),
-    path.resolve(process.cwd(), "..", "..", "docs", "agent-q", "splits", "tb41-splits.json"),
+    path.resolve(process.cwd(), "evals", "terminal-bench", "splits", "tb41-splits.json"),
+    path.resolve(process.cwd(), "..", "..", "evals", "terminal-bench", "splits", "tb41-splits.json"),
     path.join(resolveOpenAgentsHomeDir(opts), "tbench", "tb41-splits.json")
   ].filter((p): p is string => Boolean(p && p.length > 0))
   for (const cand of candidates) {

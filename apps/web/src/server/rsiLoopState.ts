@@ -821,7 +821,7 @@ export const DOGFOOD_RSI_LOOP_PRESETS: ReadonlyArray<DogfoodRsiLoopPreset> = [
     monthlyCapUsdMicros: 250_000_000,
     minAccountFloorUsdMicros: 5_000_000,
     maxExperimentUsdMicros: 5_000_000,
-    // Champion #0 verified receipt (`docs/agent-q/baselines/tb41-scorecard.md`: 0/23 tb41_dev, 0/13 tb41_confirm).
+    // Champion #0 verified receipt (`evals/terminal-bench/baselines/tb41-scorecard.md`: 0/23 tb41_dev, 0/13 tb41_confirm).
     baselineScoreBps: 0,
     baselineCvBps: 180,
     repoSlug: "OpenAgentsInc/openagents",
@@ -846,7 +846,7 @@ export const DOGFOOD_RSI_LOOP_PRESETS: ReadonlyArray<DogfoodRsiLoopPreset> = [
     baselineCvBps: 120,
     repoSlug: "OpenAgentsInc/openagents",
     goldenTestCmd: "evals/session-history/run.sh friction",
-    benchCmd: "evals/fastpath-bench/run-json.sh"
+    benchCmd: "evals/session-history/run.sh friction"
   },
   {
     slug: "behavioral-surgery",

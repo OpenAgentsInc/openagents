@@ -1,8 +1,8 @@
 # Terminal-Bench 4.1 (`v4.1.0`) — Task Feasibility Audit & Harness Optimization Strategy
 
 **Status:** Living Playbook (**P0 Harness Shipped & Verified** — `2026-12-15`)  
-**Canonical Protocol & Splits:** [`docs/agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../../../docs/agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [`docs/agent-q/splits/tb41-splits.json`](../../../docs/agent-q/splits/tb41-splits.json)  
-**Historical Laws & Dead Ends:** [`docs/agent-q/lessons/tbench-lessons-log.md`](../../../docs/agent-q/lessons/tbench-lessons-log.md) · [`docs/agent-q/baselines/tb41-scorecard.md`](../../../docs/agent-q/baselines/tb41-scorecard.md)
+**Canonical Protocol & Splits:** [`evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../../../evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [`evals/terminal-bench/splits/tb41-splits.json`](../../../evals/terminal-bench/splits/tb41-splits.json)  
+**Historical Laws & Dead Ends:** [`evals/terminal-bench/lessons/tbench-lessons-log.md`](../../../evals/terminal-bench/lessons/tbench-lessons-log.md) · [`evals/terminal-bench/baselines/tb41-scorecard.md`](../../../evals/terminal-bench/baselines/tb41-scorecard.md)
 
 > **Ch 247 Three-Split Firewall:** Terminal-Bench 4.1 (`v4.1.0`, commit `4070d6cef56a7d20cb5dc98d5e10ada88a6b9440`) contains `51` tasks sealed into `tb41_dev` (`24` tasks, including `tb41_dev_canary8` `8` tasks), `tb41_confirm` (`15` blind promotion tasks), and `tb41_vault` (`12` sealed milestone holdout tasks). This document inspects **only `tb41_dev`** (`instruction.md`, `task.toml`, and `environment/` Dockerfiles/compose manifests) and **never** reads `solution/solve.sh`, `tb41_confirm`, or `tb41_vault`.
 
@@ -234,12 +234,12 @@ Every item below maps to an orthogonal architectural layer (`L0`–`L5`), respec
 
 ## 5. Scientific Hillclimbing & Verification Loop
 
-Follow [`docs/agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../../../docs/agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) for every harness change so improvements generalize to blind tasks rather than overfitting `tb41_dev`:
+Follow [`evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../../../evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) for every harness change so improvements generalize to blind tasks rather than overfitting `tb41_dev`:
 
 1. **Rung 0 (CPU-only, `< 45s`):** Unit tests (`apps/psionic-code/tests/tbench.test.ts`, `packages/agent/tests/tbench-catalog-and-runtime.test.ts`), SSE truncation replay tests, and zero task-slug hardcoding checks.
 2. **Rung 1 — Fast Tier-1 + Canary Smoke (`session-window-debug`, `html-js-filter`, `data-anonymization`, then `tb41_dev_canary8` `8 × 1` @ `420s–600s`):**
    - Verify **P0** turns `session-window-debug`, `html-js-filter`, and `data-anonymization` from `0/3` to **`3/3` PASS (`reward = 1.0`)** on both local PQ4A and Cloud Neon before touching P1!
 3. **Rung 2 — Full `tb41_dev` (`23` CPU tasks + `1` GPU-routed) + `tb2_anchor12_dev` (`12` tasks):**
-   - Measure `Pass@1`, mean rounds, mean `T_agent`, `promptTokens`, and leave-one-out feature ablations; append every run (wins and rolled-back negatives) to `docs/agent-q/baselines/experiment_ledger.jsonl` and distill `LAW-TB-*` / `DEAD-TB-*` entries into `docs/agent-q/lessons/tbench-lessons-log.md`.
+   - Measure `Pass@1`, mean rounds, mean `T_agent`, `promptTokens`, and leave-one-out feature ablations; append every run (wins and rolled-back negatives) to `evals/terminal-bench/baselines/experiment_ledger.jsonl` and distill `LAW-TB-*` / `DEAD-TB-*` entries into `evals/terminal-bench/lessons/tbench-lessons-log.md`.
 4. **Rung 3 — Blind Promotion Gate (`tb41_confirm`, `15 × 3` paired `ABBA`, `--blind`):**
    - Only promote harness changes that pass blind McNemar / bootstrap gates without ever inspecting `tb41_confirm` or `tb41_vault` task contents.

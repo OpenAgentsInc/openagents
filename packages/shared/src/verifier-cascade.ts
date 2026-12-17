@@ -3,7 +3,7 @@
  * 3-Stage Verifier Cascade Engine (`packages/shared/src/verifier-cascade.ts`).
  *
  * Implements the JudgeBench-pattern 3-stage verifier cascade (`docs/research/dspy-jev/README.md`,
- * `docs/agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`, `docs/pro/COMPANY_ALIGNED_OPERATORS_SPEC.md` §5 & §8.3,
+ * `evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`, `docs/pro/COMPANY_ALIGNED_OPERATORS_SPEC.md` §5 & §8.3,
  * Issue #14609 D5):
  *
  *   - Stage 0 (Deterministic, `< 5 ms`, `$0.00`):

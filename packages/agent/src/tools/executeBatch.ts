@@ -15,10 +15,15 @@
 import type { CodeMode, Namespace, Tool as CodeModeTool } from "@opencode/codemode"
 import { Tool } from "@opencode/schema/tool"
 import { Duration, Effect, Option, Schema } from "effect"
-import type { DynamicToolEntry, DynamicToolRegistry } from "../dynamicTools.ts"
 import type { ToolSpillBudget } from "../harness/systemPrompt.ts"
 import type { OaHarnessDiagnostics } from "../harness/types.ts"
-import type { WorkspaceTool, WorkspaceToolContext, WorkspaceToolOutput } from "./workspace/types.ts"
+import type {
+  DynamicToolEntry,
+  DynamicToolRegistryLike,
+  WorkspaceTool,
+  WorkspaceToolContext,
+  WorkspaceToolOutput
+} from "./workspace/types.ts"
 
 const extractToolInputJsonSchema = (rawInput: unknown): Readonly<Record<string, unknown>> => {
   if (rawInput === undefined || rawInput === null) {
@@ -345,7 +350,7 @@ export const executeBatchProgram = (
 
 export interface BuildExecuteBatchToolDeps {
   readonly listRegisteredTools: () => Effect.Effect<ReadonlyArray<Tool.Info & { readonly id: string }>>
-  readonly dynamicRegistry: DynamicToolRegistry
+  readonly dynamicRegistry: DynamicToolRegistryLike
   readonly suppressOpenCodeSessionSearch: boolean
   readonly isPsionicSession: (sessionID: string) => boolean
   readonly diagnostics: OaHarnessDiagnostics

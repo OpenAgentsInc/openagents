@@ -10,7 +10,7 @@ import {
   FileStateCache,
   computeFileContentHash,
   normalizeFileStatePath
-} from "@openagentsinc/agent"
+} from "@openagentsinc/agent/tools/fileStateCache.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { createSessionTranscript, parseSessionFile } from "../src/chat/transcript.ts"

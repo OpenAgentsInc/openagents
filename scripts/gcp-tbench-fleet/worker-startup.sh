@@ -80,7 +80,7 @@ git config --system --add safe.directory '*'
 chmod -R a+rX /opt/openagents /opt/openagents-tbench
 
 # 4. Self-test runner import & TypeScript stripping before signaling readiness
-(cd /opt/openagents && TBENCH_DIR=/opt/openagents-tbench/terminal-bench node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs --tasks payments-pipeline-fix --mode plan --json >/dev/null)
+(cd /opt/openagents && TBENCH_DIR=/opt/openagents-tbench/terminal-bench node --conditions=psionic-dev-tbench --experimental-strip-types evals/terminal-bench/run-psionic-code-tb41.mjs --tasks payments-pipeline-fix --mode plan --json >/dev/null)
 
 touch /var/run/oa-tbench-worker.ready
 echo "[oa-tbench-worker] Ready!"

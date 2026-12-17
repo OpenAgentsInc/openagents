@@ -23,19 +23,8 @@ case "$CMD" in
   friction)
     exec "$ROOT/vendor/coax/coax/web/tool.sh" "$HERE/tools/friction.coax" "$@"
     ;;
-  run)
-    TS="$(date -u +%Y%m%dT%H%M%SZ)"
-    SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo nogit)"
-    RUN_DIR="$HERE/results/sh-${TS}-${SHA}"
-    mkdir -p "$RUN_DIR"
-    RC=0
-    BROWSER=/usr/bin/true python3 "$ROOT/evals/lib/run_tasks.py" \
-      --tasks-dir "$HERE/tasks" --out "$RUN_DIR" "$@" || RC=$?
-    "$ROOT/vendor/coax/coax/web/tool.sh" "$HERE/tools/compare.coax" --tasks "$HERE/tasks" --run "$RUN_DIR"
-    exit "$RC"
-    ;;
   *)
-    echo "Usage: $0 <ingest|mine|sanitize|run|compare|friction> [args...]"
+    echo "Usage: $0 <ingest|mine|sanitize|compare|friction> [args...]"
     exit 0
     ;;
 esac

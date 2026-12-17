@@ -696,7 +696,7 @@ export const summarizeTBenchBatchRecords = (input: {
 
 /**
  * Formats an `openagents.agent-q.experiment-ledger.v2` single-line JSONL record
- * compatible with `docs/agent-q/baselines/experiment_ledger.jsonl`.
+ * compatible with `evals/terminal-bench/baselines/experiment_ledger.jsonl`.
  */
 export const buildExperimentLedgerV2Entry = (input: {
   readonly summary: TBenchBatchSummary

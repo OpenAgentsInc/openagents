@@ -1,12 +1,12 @@
 # `q-agentic-pretrain` — Standalone Agent Q Agentic Pre-Training & `AgenticPPL` Lab
 
-Standalone experimental suite implementing **Waves `AP0`–`AP2`** of [`docs/agent-q/AGENTIC_PRETRAINING_SPEC.md`](../../docs/agent-q/AGENTIC_PRETRAINING_SPEC.md), paired with the `#authority` Coax admission & metric contract in [`runtime/agent/q_agentic_bpb.coax`](../../runtime/agent/q_agentic_bpb.coax) (`93` mutants, `0` survivors) and empirical writeup + receipt in [`docs/agent-q/baselines/ap0-ap2-agentic-pretrain-receipt.md`](../../docs/agent-q/baselines/ap0-ap2-agentic-pretrain-receipt.md) ([`JSON`](../../docs/agent-q/baselines/ap0-ap2-agentic-pretrain-receipt.json)).
+Standalone experimental suite implementing **Waves `AP0`–`AP2`** agentic pre-training (`AgenticPPL` & `AgenticBPB`), paired with the `#authority` Coax admission & metric contract in [`runtime/agent/q_agentic_bpb.coax`](../../runtime/agent/q_agentic_bpb.coax) (`93` mutants, `0` survivors).
 
 ## What This Project Implements & Verifies End-to-End
 
 1. **Multi-Harness SWE Trace Ingestion + Ch 247 & SWE-bench Decontamination (`src/q_agentic_pretrain/data.py`):**
    - Streams real multi-turn coding trajectories across all 5 harnesses (`claudecode`, `openhands`, `sweagent`, `minisweagent`, `opencode`) from `nvidia/Open-SWE-Traces` (`CC-BY-4.0`) plus native Agent Q XML + Seam-2 Class-E `<exec_call>` micro-repo trajectories (retaining **both `resolved="1"` and `resolved="0"`** runs with explicit `<trajectory_meta resolved="0|1"/>` outcome conditioning).
-   - Hard-blocks all `51` `TB 4.1` + `22` `TB 2.0` task slugs (`docs/agent-q/splits/tb41-splits.json`), all `12` `SWE-bench Verified` repositories (both via canonicalized `owner/repo` metadata and 8,000-char prompt scan), and `<｜DSML｜...>` markup leaks, splitting `val_openswe` strictly repo-disjoint from `train`.
+   - Hard-blocks all `51` `TB 4.1` + `22` `TB 2.0` task slugs (`evals/terminal-bench/splits/tb41-splits.json`), all `12` `SWE-bench Verified` repositories (both via canonicalized `owner/repo` metadata and 8,000-char prompt scan), and `<｜DSML｜...>` markup leaks, splitting `val_openswe` strictly repo-disjoint from `train`.
    - Annotates every UTF-8 byte into the **9-role loss schedule (`C1`–`C9`)** — separating **in-context copied tool-argument bytes (`C2`)** from **unseen tool-argument bytes (`C1`)** via 6-gram causal prefix matching — and renders paired `[output hidden]` trajectories for contrastive observation-gain scoring.
 2. **`CopyTikTok` Byte-Level BPE & Compile-Away `DualSurface` Lexical Sharing (`tokenizer.py`, `model.py`):**
    - Lossless UTF-8 byte-level BPE (`roundtrip_check == 100%`, monotonic `offsets_check == 100%`).
@@ -37,5 +37,5 @@ uv pip install --python ~/.openagents/agentic-pretrain/.venv/bin/python -e "eval
 ~/.openagents/agentic-pretrain/.venv/bin/q-agentic-pretrain --mode full --stage train_slice1
 ~/.openagents/agentic-pretrain/.venv/bin/q-agentic-pretrain --mode full --stage train_slice2
 ~/.openagents/agentic-pretrain/.venv/bin/q-agentic-pretrain --mode full --stage eval_only \
-  --receipt-out docs/agent-q/baselines/ap0-ap2-agentic-pretrain-receipt.json
+  --receipt-out ~/.openagents/agentic-pretrain/ap0-ap2-agentic-pretrain-receipt.json
 ```

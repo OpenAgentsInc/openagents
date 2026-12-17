@@ -546,7 +546,7 @@ export class TBenchPracticeCoordinator {
       const task = resolved.task
       if (isSealedTBenchSplit(task.ch247Split) && !parsed.allowSealedHoldout) {
         const blockedMsg = [
-          `Blocked by Ch 247 Split Firewall: \`${task.slug}\` belongs to sealed split \`${task.ch247Split}\` (\`docs/agent-q/splits/tb41-splits.json\`).`,
+          `Blocked by Ch 247 Split Firewall: \`${task.slug}\` belongs to sealed split \`${task.ch247Split}\` (\`evals/terminal-bench/splits/tb41-splits.json\`).`,
           "Interactive inspection would burn this blind/vault task out of holdout evaluation.",
           "Pick a `tb41_dev` or `tb2_anchor12_dev` task instead (e.g., `/tbench payments-pipeline-fix`, `/tbench db-wal-recovery`), or pass `--allow-sealed-holdout` if you are intentionally executing a Milestone/Judge run and will record any exposure in `burnedToInSample`."
         ].join(" ")
