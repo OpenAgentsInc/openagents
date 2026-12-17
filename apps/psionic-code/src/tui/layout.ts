@@ -1,6 +1,6 @@
 /**
  * Layer 7 — Pure layout geometry constants and text formatters for Psionic Code's
- * Claude Code-structured fullscreen TUI.
+ * Claude Code-structured fullscreen TUI and OpenTUI `split-footer` (`classic`) mode.
  */
 import {
   StyledText,
@@ -1031,5 +1031,155 @@ export function getComposerChromeStyle(
     glyphColor: theme.text.accent,
     borderColor: options.focused ? theme.border.promptActive : theme.border.prompt,
     placeholder: "Ask anything…"
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Split-Footer (`classic` mode) Sticky Footer Geometry & Mode Separation
+// Adapted from `anomalyco/opencode` (`packages/tui/src/mini/footer.ts` @ `611984b651`, MIT)
+// ---------------------------------------------------------------------------
+
+export const SPLIT_FOOTER_MIN_HEIGHT = 4
+export const SPLIT_FOOTER_INITIAL_HEIGHT = 5
+export const SPLIT_FOOTER_AUTOCOMPLETE_MAX_ROWS = 8
+export const SPLIT_FOOTER_APPROVAL_DEFAULT_ROWS = 9
+export const SPLIT_FOOTER_PICKER_MIN_ROWS = 12
+export const SPLIT_FOOTER_QUESTION_MIN_ROWS = 14
+export const SPLIT_FOOTER_SUBAGENT_MIN_ROWS = 12
+export const SPLIT_FOOTER_RESIZE_DEBOUNCE_MS = 250
+
+export type SplitFooterActiveView =
+  | "composer"
+  | "autocomplete"
+  | "approval"
+  | "picker"
+  | "question"
+  | "subagent"
+
+export interface SplitFooterViewStateInput {
+  readonly hasQuestionOrModal?: boolean | undefined
+  readonly hasPicker?: boolean | undefined
+  readonly isViewingSubagent?: boolean | undefined
+  readonly hasPendingApproval?: boolean | undefined
+  readonly hasAutocomplete?: boolean | undefined
+}
+
+export function resolveSplitFooterActiveView(
+  state: SplitFooterViewStateInput
+): SplitFooterActiveView {
+  if (state.hasQuestionOrModal) return "question"
+  if (state.hasPicker) return "picker"
+  if (state.isViewingSubagent) return "subagent"
+  if (state.hasPendingApproval) return "approval"
+  if (state.hasAutocomplete) return "autocomplete"
+  return "composer"
+}
+
+export interface SplitFooterGeometryInput extends SplitFooterViewStateInput {
+  readonly terminalHeight: number
+  readonly terminalWidth: number
+  readonly composerLines?: number | undefined
+  readonly footerBarRows?: 1 | 2 | undefined
+  readonly hasSpinnerRow?: boolean | undefined
+  readonly hasToast?: boolean | undefined
+  readonly queuedPromptRows?: number | undefined
+  readonly hasStatusLine?: boolean | undefined
+  readonly subagentPanelRows?: number | undefined
+  readonly autocompleteRows?: number | undefined
+  readonly approvalRows?: number | undefined
+  readonly overlayDesiredRows?: number | undefined
+}
+
+export interface SplitFooterGeometryResult {
+  readonly activeView: SplitFooterActiveView
+  /** True only when an interactive modal/picker/subagent view occupies the footer above the dock. */
+  readonly mountViewportInFooter: boolean
+  /** Strict invariant: transcript `scrollBox` is NEVER mounted inside the split-footer region. */
+  readonly mountScrollBoxInFooter: false
+  readonly desiredHeight: number
+  readonly footerHeight: number
+}
+
+/**
+ * Pure dynamic height policy for `split-footer` (`classic`) mode.
+ * Never mounts `scrollBox` inside the footer; resizes `renderer.footerHeight`
+ * dynamically across `composer`, `autocomplete`, `approval`, `picker`, `question`,
+ * and `subagent` states while preserving at least 1 scrollback row above `composer`.
+ */
+export function computeSplitFooterDesiredHeight(
+  input: SplitFooterGeometryInput
+): SplitFooterGeometryResult {
+  const safeTermHeight = Math.max(
+    SPLIT_FOOTER_MIN_HEIGHT,
+    Math.floor(Number.isFinite(input.terminalHeight) && input.terminalHeight > 0 ? input.terminalHeight : 30)
+  )
+  const safeTermWidth = Math.max(
+    16,
+    Math.floor(Number.isFinite(input.terminalWidth) && input.terminalWidth > 0 ? input.terminalWidth : 100)
+  )
+  const activeView = resolveSplitFooterActiveView(input)
+  const clampedComposerLines = Math.max(
+    MIN_COMPOSER_LINES,
+    Math.min(MAX_COMPOSER_LINES, Math.floor(input.composerLines ?? MIN_COMPOSER_LINES))
+  )
+  const inputBoxRows = clampedComposerLines + 2
+  const spinnerRows = input.hasSpinnerRow === false ? 0 : 1
+  const toastRows = input.hasToast ? 1 : 0
+  const queueRows = Math.max(0, Math.floor(input.queuedPromptRows ?? 0))
+  const footerRows = input.footerBarRows ?? (safeTermWidth < NARROW_FOOTER_COLUMNS ? 2 : 1)
+  const statusRows =
+    input.hasStatusLine && safeTermHeight >= SHORT_TERMINAL_ROWS ? 1 : 0
+  const agentPanelRows = Math.max(0, Math.floor(input.subagentPanelRows ?? 0))
+
+  const baseDockRows =
+    toastRows + spinnerRows + queueRows + inputBoxRows + footerRows + statusRows + agentPanelRows
+
+  let desiredHeight = baseDockRows
+  let mountViewportInFooter = false
+
+  if (activeView === "autocomplete") {
+    const acRows = Math.max(
+      2,
+      Math.min(SPLIT_FOOTER_AUTOCOMPLETE_MAX_ROWS, Math.floor(input.autocompleteRows ?? 6))
+    )
+    desiredHeight = baseDockRows + acRows
+  } else if (activeView === "approval") {
+    const appRows = Math.max(
+      4,
+      Math.floor(input.approvalRows ?? SPLIT_FOOTER_APPROVAL_DEFAULT_ROWS)
+    )
+    desiredHeight = baseDockRows + appRows
+  } else if (activeView === "question") {
+    mountViewportInFooter = true
+    const modalRows =
+      input.overlayDesiredRows ??
+      Math.max(SPLIT_FOOTER_QUESTION_MIN_ROWS, Math.min(22, Math.floor(safeTermHeight * 0.72)))
+    desiredHeight = Math.max(baseDockRows + 6, modalRows)
+  } else if (activeView === "picker") {
+    mountViewportInFooter = true
+    const pickerRows =
+      input.overlayDesiredRows ??
+      Math.max(SPLIT_FOOTER_PICKER_MIN_ROWS, Math.min(18, Math.floor(safeTermHeight * 0.65)))
+    desiredHeight = Math.max(baseDockRows + 5, pickerRows)
+  } else if (activeView === "subagent") {
+    mountViewportInFooter = true
+    const subRows =
+      input.overlayDesiredRows ??
+      Math.max(SPLIT_FOOTER_SUBAGENT_MIN_ROWS, Math.min(18, Math.floor(safeTermHeight * 0.65)))
+    desiredHeight = Math.max(baseDockRows + 5, subRows)
+  }
+
+  const maxAllowed = Math.max(
+    1,
+    safeTermHeight - (activeView === "composer" && safeTermHeight > SPLIT_FOOTER_MIN_HEIGHT ? 1 : 0)
+  )
+  const footerHeight = Math.max(1, Math.min(desiredHeight, maxAllowed))
+
+  return {
+    activeView,
+    mountViewportInFooter,
+    mountScrollBoxInFooter: false,
+    desiredHeight,
+    footerHeight
   }
 }

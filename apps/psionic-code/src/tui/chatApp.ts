@@ -55,7 +55,7 @@ import type { PlanApprovalDecision, PlanApprovalRequest } from "../tools/planToo
 import { PSIONIC_CODE_NAME } from "../version.ts"
 import { ApprovalQueueController, renderApprovalPanel } from "./approvalPanel.ts"
 import {
-  applyLiveScreenModeToRenderer, buildWelcomeHeaderRenderable, createChromeController, createTuiShellLayout,
+  buildWelcomeHeaderRenderable, createChromeController, createTuiShellLayout,
   isThemePreferenceName, parseRetryCountdownNotice, resolveEffectiveReducedMotion
 } from "./chromeHelpers.ts"
 import { DEFAULT_COMPOSER_PLACEHOLDER, createComposerController, executeBashEscapeCommand } from "./composerController.ts"
@@ -73,11 +73,14 @@ import { RenderSlot, evictChildFromContainer } from "./state/renderSlot.ts"
 import type { TuiSessionStore } from "./state/sessionStore.ts"
 import { SubagentViewController, renderSubagentChat } from "./subagentView.ts"
 import {
-  DEFAULT_SPLIT_FOOTER_HEIGHT, DesktopNotifier, MODIFY_OTHER_KEYS_ENABLE, StderrInterceptor,
+  DesktopNotifier, MODIFY_OTHER_KEYS_ENABLE, StderrInterceptor,
   TabProgressController, TerminalTitleController, copyToClipboardUnified, preferenceToOpenTuiScreenMode,
-  resolveKeyboardProtocolConfig, resolveTuiScreenMode, shouldEnableMouseCapture, writeOsc52Clipboard,
+  resolveKeyboardProtocolConfig, resolveTuiScreenMode, writeOsc52Clipboard,
   type ResolvedTuiScreenMode
 } from "./terminalProtocol.ts"
+import {
+  SplitFooterController, buildSplitFooterRendererInit, shutdownSplitFooterRenderer
+} from "./splitFooter/index.ts"
 import { clampThemeToColorDepth, detectTerminalColorDepth, resolveThemePreset, type PsionicThemeTokens, type ThemePreferenceName, type ThemePresetName } from "./theme.ts"
 import { createToolCallRenderable, renderToolCall, type ToolRenderInput } from "./toolRenderers.ts"
 import { ChatAppToolStreamManager, createTranscriptController } from "./transcriptController.ts"
@@ -176,13 +179,7 @@ interface ChatSessionWave2BSeam {
 const errorToString = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
-  if (renderer.isDestroyed) {
-    await renderer.closed.catch(() => {})
-    return
-  }
-  if (renderer.externalOutputMode === "capture-stdout") renderer.externalOutputMode = "passthrough"
-  if (!renderer.isDestroyed) renderer.destroy()
-  await renderer.closed.catch(() => {})
+  await shutdownSplitFooterRenderer(renderer)
 }
 
 function configureBundledOpenTuiRenderLib(): void {
@@ -338,17 +335,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let renderer: CliRenderer
   if (options.renderer) {
     renderer = options.renderer
+    if (options.tuiScreenMode === undefined) {
+      const injectedScreenMode = renderer.screenMode === "split-footer" ? "split-footer" : "alternate-screen"
+      resolvedScreenMode = {
+        preference: injectedScreenMode === "split-footer" ? "classic" : "fullscreen",
+        screenMode: injectedScreenMode,
+        source: "cli"
+      }
+    }
   } else {
     try {
+      const rendererModeInit = buildSplitFooterRendererInit(resolvedScreenMode.screenMode, process.env)
       renderer = await createCliRenderer({
-        screenMode: resolvedScreenMode.screenMode,
-        ...(resolvedScreenMode.screenMode === "split-footer"
-          ? { footerHeight: DEFAULT_SPLIT_FOOTER_HEIGHT, externalOutputMode: "capture-stdout" as const }
-          : {}),
+        ...rendererModeInit,
         backgroundColor: theme.surface.ground,
         exitOnCtrlC: false,
-        useKittyKeyboard: keyboardProtocol.useKittyKeyboard ? { disambiguate: true, alternateKeys: true } : null,
-        useMouse: shouldEnableMouseCapture()
+        useKittyKeyboard: keyboardProtocol.useKittyKeyboard ? { disambiguate: true, alternateKeys: true } : null
       })
     } catch (err) {
       stderrInterceptor.dispose()
@@ -437,17 +439,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const tabProgress = new TabProgressController()
   terminalTitle.setState("idle")
 
-  const emitToScrollbackIfSplitFooter = (createSnapshot: () => BoxRenderable): void => {
-    if (
-      resolvedScreenMode.screenMode !== "split-footer" ||
-      renderer.screenMode !== "split-footer" ||
-      renderer.externalOutputMode !== "capture-stdout"
-    ) return
-    try {
-      renderer.writeToScrollback(() => ({ root: createSnapshot(), startOnNewLine: true, trailingNewline: true }))
-    } catch { /* ignore if inactive */ }
-  }
-
   const {
     shell, viewportBox, scrollBox, subagentScrollBox, resumePickerBox, overlayPickerBox, modalOverlayBox,
     stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText, toastSlotBox, transcriptViewportBox,
@@ -516,7 +507,41 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getWelcomeRefs: () => ({ subtitleText: welcomeSubtitleText, cardModelText: welcomeCardModelText, cardEndpointText: welcomeCardEndpointText })
   })
 
-  const transcript = createTranscriptController({
+  let overlayPickersRef: ReturnType<typeof createOverlayPickerController> | undefined
+  let baseTranscriptRef: ReturnType<typeof createTranscriptController> | undefined
+  const splitFooter = new SplitFooterController({
+    renderer,
+    initialMode: resolvedScreenMode.screenMode,
+    refs: {
+      shell, viewportBox, transcriptViewportBox, subagentScrollBox, resumePickerBox,
+      overlayPickerBox, modalOverlayBox, input, footerBar, toastSlotBox, statusLineBox,
+      agentPanelBox, autocompleteBox, queueBarBox, approvalPanelBox
+    },
+    probes: {
+      isClosing: () => closing,
+      hasModalOpen: () => modalCoordinator.isOpen(),
+      hasPickerOpen: () =>
+        Boolean(overlayPickersRef?.getResumePickerState() || overlayPickersRef?.getActivePickerState() || transcriptSearch.isActive()),
+      isViewingSubagent: () => viewingSubagentId !== undefined,
+      hasPendingApproval: () => approvalQueue?.hasPending() ?? false,
+      getApprovalPendingCount: () => approvalQueue?.size ?? 0,
+      getQueuedPromptCount: () => promptQueue.size,
+      getVisibleSubagentCount: () => chrome.getVisibleSubagents().length
+    },
+    getTheme: () => theme,
+    getSession: () => session,
+    getCwd: () => session?.getCwd() ?? process.cwd(),
+    getHomeDir: () => os.homedir(),
+    getGitBranch: () => cachedGitBranch,
+    getShowThinking: () => baseTranscriptRef?.getShowThinking() ?? true,
+    getShowTokenSpeed: () => showTokenSpeedSetting,
+    getCollapsedReadGroups: () => collapsedReadGroupsEnabled,
+    getToolRenderContext: () => baseTranscriptRef!.buildToolRenderContext(),
+    bare: options.bare,
+    env: process.env
+  })
+
+  const baseTranscript = createTranscriptController({
     renderer, scrollBox, stickyPromptBar, stickyPromptText, jumpToBottomBar, jumpToBottomText,
     maxMountedTranscriptItems: options.maxMountedTranscriptItems,
     initialVerbose: options.verbose,
@@ -527,7 +552,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getReducedMotion: () => effectiveReducedMotion,
     getCollapsedReadGroups: () => collapsedReadGroupsEnabled,
     getShowTokenSpeed: () => showTokenSpeedSetting,
-    emitToScrollbackIfSplitFooter,
+    emitToScrollbackIfSplitFooter: () => {},
     buildWelcomeNode: () => {
       const built = buildWelcomeHeaderRenderable({
         renderer, theme, cwd: process.cwd(), displayCwd, bare: options.bare, turnCounter,
@@ -553,6 +578,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     },
     onChromeUpdated: () => chrome.updateChrome()
   })
+  baseTranscriptRef = baseTranscript
+  const transcript = splitFooter.bindTranscript(baseTranscript)
 
   const refreshGitBranchAsync = (): void => {
     try {
@@ -603,6 +630,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const refreshPromptQueueBar = (): void => {
     const cols = typeof renderer.width === "number" && renderer.width > 20 ? renderer.width : 100
     renderPromptQueueBar(renderer, queueBarBox, theme, promptQueue, { maxWidth: cols - 2 })
+    splitFooter.syncStickyFooter()
     renderer.requestRender()
   }
 
@@ -620,6 +648,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         }, remaining + 10)
       }
     }
+    splitFooter.syncStickyFooter()
     renderer.requestRender()
   }
 
@@ -649,7 +678,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       saveStoredPreferences({ tuiScreenMode: canonical, screenMode: screenModePref })
       const nextOpenTuiMode = preferenceToOpenTuiScreenMode(canonical)
       resolvedScreenMode = { preference: canonical, screenMode: nextOpenTuiMode, source: "preference" }
-      const switchedLive = applyLiveScreenModeToRenderer(renderer, nextOpenTuiMode)
+      const switchedLive = splitFooter.switchScreenModeLive(nextOpenTuiMode)
+      syncActiveViewport()
       report(switchedLive ? `Screen mode: ${canonical} (${nextOpenTuiMode})` : `Screen mode: ${canonical} (applies on next launch)`)
     } else if (key === "executionMode") {
       const nextMode = nextValue as ExecutionMode
@@ -706,6 +736,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     onBlurInput: () => input.blur(),
     onRunPrompt: (raw) => runPrompt(raw)
   })
+  overlayPickersRef = overlayPickers
   const { openModelPicker, openThemePicker, openConfigPicker, openMcpPicker, openTranscriptSearch, openResumePicker } = overlayPickers
 
   const syncActiveViewport = (): void => {
@@ -750,6 +781,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const chromeStyle = getComposerChromeStyle(mode, theme, { focused: !turnGuard.isActive() })
       input.placeholder = mode === "bash" ? chromeStyle.placeholder : DEFAULT_COMPOSER_PLACEHOLDER
     }
+    splitFooter.syncStickyFooter()
   }
 
   const setViewedSubagent = (
@@ -1519,7 +1551,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     screenModePref = tuiScreenModeToLegacyScreenMode(action.mode)
     saveStoredPreferences({ tuiScreenMode: action.mode, screenMode: screenModePref })
     resolvedScreenMode = { preference: action.mode, screenMode: nextScreenMode, source: "preference" }
-    const switchedLive = applyLiveScreenModeToRenderer(renderer, nextScreenMode)
+    const switchedLive = splitFooter.switchScreenModeLive(nextScreenMode)
+    syncActiveViewport()
     transcript.appendNotice(
       switchedLive
         ? `Switched TUI screen mode to ${action.mode} (${nextScreenMode}) and saved preference.`
@@ -1677,7 +1710,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         { renderer, turnContent: cardBox, getContext: transcript.buildToolRenderContext }
       )
       transcript.transcriptWindow.updateItem(cardItemId, { pinned: false, estimatedLines: Math.max(2, res.stdout.split("\n").length + res.stderr.split("\n").length) })
-      emitToScrollbackIfSplitFooter(renderBashCard)
+      if (finalToolInput) splitFooter.emitToolResult(finalToolInput)
       if (session) (session as unknown as ChatSessionWave2BSeam).appendBashEscapeContext?.({ command: cmd, stdout: res.stdout, stderr: res.stderr, exitCode: res.exitCode })
       chrome.stopSpinner(
         res.aborted ? `Interrupted !${cmd.slice(0, 40)}` : `!${cmd.slice(0, 40)} exited ${res.exitCode} (${formatDurationHuman(res.durationMs)})`,
