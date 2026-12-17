@@ -1544,11 +1544,23 @@ export function createSkillHotReloadWatcher(
   let pendingChangedPath: string | undefined
   let pendingEventType: string | undefined
   const watchers = new Map<string, fs.FSWatcher>()
+  const fileWatchers = new Map<string, fs.FSWatcher>()
 
   const closeWatcherForDir = (dir: string): void => {
     const existing = watchers.get(dir)
     if (!existing) return
     watchers.delete(dir)
+    try {
+      existing.close()
+    } catch {
+      // Ignore already-closed watcher
+    }
+  }
+
+  const closeWatcherForFile = (filePath: string): void => {
+    const existing = fileWatchers.get(filePath)
+    if (!existing) return
+    fileWatchers.delete(filePath)
     try {
       existing.close()
     } catch {
@@ -1597,6 +1609,42 @@ export function createSkillHotReloadWatcher(
         } catch {
           // Never crash on observer error
         }
+      }
+    }
+
+    // Also attach direct file watchers (`kqueue` on macOS) to discovered `SKILL.md` files
+    // so immediate edits never race asynchronous FSEvents directory stream startup under heavy load.
+    const desiredFiles = new Set<string>()
+    for (const dir of desiredDirs) {
+      const candidateFile = path.join(dir, "SKILL.md")
+      try {
+        if (fs.statSync(candidateFile).isFile()) {
+          desiredFiles.add(candidateFile)
+        }
+      } catch {
+        // Ignore missing or unreadable SKILL.md
+      }
+    }
+    for (const activeFile of [...fileWatchers.keys()]) {
+      if (!desiredFiles.has(activeFile)) {
+        closeWatcherForFile(activeFile)
+      }
+    }
+    for (const filePath of desiredFiles) {
+      if (fileWatchers.has(filePath)) continue
+      try {
+        const fw = fs.watch(filePath, { persistent: false }, (eventType) => {
+          if (disposed) return
+          pendingChangedPath = filePath
+          pendingEventType = eventType
+          scheduleReload()
+        })
+        fw.on("error", () => {
+          closeWatcherForFile(filePath)
+        })
+        fileWatchers.set(filePath, fw)
+      } catch {
+        // Ignore vanished file
       }
     }
   }
@@ -1665,6 +1713,9 @@ export function createSkillHotReloadWatcher(
       pendingEventType = undefined
       for (const dir of [...watchers.keys()]) {
         closeWatcherForDir(dir)
+      }
+      for (const filePath of [...fileWatchers.keys()]) {
+        closeWatcherForFile(filePath)
       }
     }
   }

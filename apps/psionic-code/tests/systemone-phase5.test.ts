@@ -10,6 +10,7 @@ import { DEFAULT_DECISION_GATE_SETTINGS, DecisionAuditStore } from "../src/chat/
 import { ChatTurnEvent } from "../src/chat/provider.ts"
 import { makeToolCallId } from "../src/contracts/ids.ts"
 import { main as runCliMain, parseCliArgs } from "../src/cli.ts"
+import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"
 import {
   harvestGotchaCandidate,
   runBackgroundDiffRiskReview,
@@ -65,6 +66,7 @@ function startMockDecision(
 }
 
 afterEach(async () => {
+  clearActiveCliSettingsContext()
   while (servers.length > 0) {
     const s = servers.pop()
     if (s) await new Promise<void>((r) => s.close(() => r()))
@@ -294,18 +296,29 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
     expect(loraRows[0]?.label).toBe("false")
     expect(loraRows[1]?.label).toBe("true")
 
-    // Exercise the actual CLI entrypoint end-to-end
-    const exitCode = await runCliMain([
-      "replay-policy",
-      "--traces",
-      dir,
-      "--policy",
-      candidatePath,
-      "--export-lora",
-      loraOut,
-      "--export-nip-opt",
-      nipOptOut
-    ])
+    // Exercise the actual CLI entrypoint end-to-end with isolated configDir
+    const isolatedConfigDir = path.join(dir, "cli-config")
+    fs.mkdirSync(isolatedConfigDir, { recursive: true })
+    const prevConfigDir = process.env["PSIONIC_CONFIG_DIR"]
+    process.env["PSIONIC_CONFIG_DIR"] = isolatedConfigDir
+    let exitCode: number
+    try {
+      exitCode = await runCliMain([
+        "replay-policy",
+        "--traces",
+        dir,
+        "--policy",
+        candidatePath,
+        "--export-lora",
+        loraOut,
+        "--export-nip-opt",
+        nipOptOut
+      ])
+    } finally {
+      if (prevConfigDir === undefined) delete process.env["PSIONIC_CONFIG_DIR"]
+      else process.env["PSIONIC_CONFIG_DIR"] = prevConfigDir
+      clearActiveCliSettingsContext()
+    }
     expect(exitCode).toBe(0)
     expect(fs.existsSync(loraOut)).toBe(true)
     expect(fs.existsSync(nipOptOut)).toBe(true)

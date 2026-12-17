@@ -72,8 +72,29 @@ import {
   type VerifyJudgeDedupState
 } from "../src/index.cloud.ts"
 import { DEFAULT_DECISION_GATE_SETTINGS } from "../src/chat/decisionGate.ts"
+import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+
+const fileTempDirs: Array<string> = []
+
+function makeIsolatedSessionDirs(): { readonly cwd: string; readonly homeDir: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "oa-tbench-sess-"))
+  fileTempDirs.push(root)
+  const cwd = path.join(root, "cwd")
+  const homeDir = path.join(root, "home")
+  fs.mkdirSync(cwd, { recursive: true })
+  fs.mkdirSync(homeDir, { recursive: true })
+  return { cwd, homeDir }
+}
+
+afterEach(() => {
+  clearActiveCliSettingsContext()
+  while (fileTempDirs.length > 0) {
+    const dir = fileTempDirs.pop()
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 const mockEndpoint: ChatEndpoint = {
   provider: "psionic-pq4a",
@@ -110,7 +131,11 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
   })
 
   it("routes /bench and /tbench through ChatSession.handleInput and includes tbench badge in footer", () => {
-    const session = new ChatSession(mockEndpoint, "system", [], "local")
+    const { cwd, homeDir } = makeIsolatedSessionDirs()
+    const session = new ChatSession(mockEndpoint, "system", [], "local", undefined, undefined, cwd, undefined, {
+      homeDir,
+      watchSkills: false
+    })
     expect(session.handleInput("/bench fix-git")).toEqual({
       kind: "tbench",
       rawCommand: "/bench fix-git"
@@ -241,6 +266,7 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
         { status: 200, headers: { "content-type": "text/event-stream" } }
       )
 
+    const { cwd, homeDir } = makeIsolatedSessionDirs()
     const session = new ChatSession(
       {
         provider: "psionic-pq4a",
@@ -253,9 +279,14 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
       "local",
       undefined,
       createDefaultWorkspaceTools(),
-      "/tmp",
+      cwd,
       undefined,
-      { reasoningEffort: "medium", decisionSettings: { enabled: false } }
+      {
+        homeDir,
+        watchSkills: false,
+        reasoningEffort: "medium",
+        decisionSettings: { enabled: false }
+      }
     )
     session.bindContainer({
       containerName: "oa-tbench-test-retry",
@@ -518,7 +549,11 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
     ])
 
     // ChatSession exposes `container_logs` ONLY when composeProjectName is bound
-    const session = new ChatSession(mockEndpoint, undefined, [], "local")
+    const { cwd, homeDir } = makeIsolatedSessionDirs()
+    const session = new ChatSession(mockEndpoint, undefined, [], "local", undefined, undefined, cwd, undefined, {
+      homeDir,
+      watchSkills: false
+    })
     expect(session.getTools().some((t) => t.name === CONTAINER_LOGS_TOOL_NAME)).toBe(false)
     session.bindContainer(singleBinding)
     expect(session.getTools().some((t) => t.name === CONTAINER_LOGS_TOOL_NAME)).toBe(false)
@@ -1620,6 +1655,7 @@ const isCloudDecisionEnabled = (): boolean =>
     })
 
     const mockDocker = createMockDockerBin()
+    const { cwd, homeDir } = makeIsolatedSessionDirs()
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -1627,9 +1663,11 @@ const isCloudDecisionEnabled = (): boolean =>
       "local",
       undefined,
       createDefaultWorkspaceTools(),
-      "/tmp",
+      cwd,
       undefined,
       {
+        homeDir,
+        watchSkills: false,
         reasoningEffort: "low",
         containerTacticProfile: "full-local",
         turnBudgetMs: 420_000,
@@ -1830,6 +1868,7 @@ const isCloudDecisionEnabled = (): boolean =>
     })
 
     const mockDocker = createMockDockerBin()
+    const { cwd, homeDir } = makeIsolatedSessionDirs()
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -1837,9 +1876,11 @@ const isCloudDecisionEnabled = (): boolean =>
       "local",
       undefined,
       createDefaultWorkspaceTools(),
-      "/tmp",
+      cwd,
       undefined,
       {
+        homeDir,
+        watchSkills: false,
         reasoningEffort: "low",
         containerTacticProfile: "full-local",
         turnBudgetMs: 420_000,
@@ -2276,7 +2317,11 @@ describe("Container multimodal read_image & VNC bridge tools (#14741)", () => {
   })
 
   it("exposes read_image on container sessions and VNC tools ONLY when binding.vnc is present", async () => {
-    const session = new ChatSession(mockEndpoint, undefined, [], "local")
+    const { cwd, homeDir } = makeIsolatedSessionDirs()
+    const session = new ChatSession(mockEndpoint, undefined, [], "local", undefined, undefined, cwd, undefined, {
+      homeDir,
+      watchSkills: false
+    })
 
     // Unbound host session: none of the container multimodal/VNC tools are exposed
     expect(session.getTools().some((t) => t.name === READ_IMAGE_TOOL_NAME)).toBe(false)

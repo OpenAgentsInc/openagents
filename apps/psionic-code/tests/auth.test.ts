@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import {
   clearStoredOpenAgentsAuth,
   loadValidOpenAgentsAuth,
@@ -13,6 +13,23 @@ import {
   verifyMagicEmailLogin
 } from "../src/auth/openagentsAuth.ts"
 import { resolveChatSelection } from "../src/chat/provider.ts"
+import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"
+
+const cleanupDirs: Array<string> = []
+
+function makeTempHome(prefix = "psi-auth-home-"): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  cleanupDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  clearActiveCliSettingsContext()
+  while (cleanupDirs.length > 0) {
+    const dir = cleanupDirs.pop()
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
   it("normalizes OAuth provider names cleanly", () => {
@@ -144,11 +161,12 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
       throw new Error("offline")
     }
 
+    const emptyHome = makeTempHome("psi-auth-isolated-")
     const cloudOnly = await Effect.runPromise(
       resolveChatSelection({
         mode: "cloud",
         env: { OPENAGENTS_TOKEN: "oa_at_valid" },
-        homeDir: "/nonexistent-home",
+        homeDir: emptyHome,
         fetchImpl: mockFetch
       })
     )
@@ -159,7 +177,7 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
       resolveChatSelection({
         mode: "local",
         env: { OPENAGENTS_TOKEN: "oa_at_valid" },
-        homeDir: "/nonexistent-home",
+        homeDir: emptyHome,
         fetchImpl: mockFetch
       })
     )

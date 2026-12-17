@@ -1,5 +1,9 @@
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { defineConfig } from "vitest/config"
 import { tearVitestPlugin } from "@anomaly/tear/vitest"
+
+const here = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   plugins: [
@@ -10,9 +14,28 @@ export default defineConfig({
       watchdogMs: 60_000
     })
   ],
+  resolve: {
+    alias: {
+      "#capabilities/cloud": path.join(here, "apps/psionic-code/src/capabilities/cloud.disabled.ts"),
+      "#capabilities/tbench": path.join(here, "apps/psionic-code/src/capabilities/tbench.disabled.ts")
+    }
+  },
+  define: {
+    __PSIONIC_BUILD_PROFILE__: JSON.stringify("local-psionic"),
+    __PSIONIC_FEATURE_CLOUD__: "false",
+    __PSIONIC_FEATURE_REMOTE__: "false",
+    __PSIONIC_FEATURE_OTEL__: "false",
+    __PSIONIC_FEATURE_UPDATER__: "false",
+    __PSIONIC_FEATURE_DEV_TBENCH__: "false",
+    __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false"
+  },
   test: {
     maxWorkers: 4,
-    include: ["packages/**/*.dst.ts", "apps/**/*.dst.ts"],
+    include: [
+      "packages/**/*.dst.ts",
+      "apps/**/*.dst.ts",
+      "apps/psionic-code/tests/tear-*.test.ts"
+    ],
     testTimeout: 30_000
   }
 })

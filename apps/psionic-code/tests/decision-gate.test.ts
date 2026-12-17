@@ -31,11 +31,18 @@ import {
   selectRelevantSkillsDecision
 } from "../src/chat/decisionGate.ts"
 import { ChatSession } from "../src/chat/session.ts"
+import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"
 import type { WorkspaceTool } from "../src/tools/workspaceTools.ts"
 
 const cleanupServers: Array<http.Server> = []
 const cleanupChildren: Array<ChildProcess> = []
 const cleanupDirs: Array<string> = []
+
+function makeTempDir(prefix = "oa-dec-gate-"): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  cleanupDirs.push(dir)
+  return dir
+}
 
 async function terminateChildGuaranteed(ch: ChildProcess | undefined): Promise<void> {
   if (!ch || ch.exitCode !== null || ch.signalCode !== null) return
@@ -77,6 +84,7 @@ process.on("exit", () => {
 })
 
 afterEach(async () => {
+  clearActiveCliSettingsContext()
   while (cleanupChildren.length > 0) {
     await terminateChildGuaranteed(cleanupChildren.pop())
   }
@@ -513,6 +521,8 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       }
     }
 
+    const sessionCwd = makeTempDir("oa-dec-cwd-")
+    const sessionHome = makeTempDir("oa-dec-home-")
     const session = new ChatSession(
       {
         provider: "mock",
@@ -525,9 +535,11 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       "local",
       undefined,
       [fakeBashTool],
-      "/tmp",
+      sessionCwd,
       undefined,
       {
+        homeDir: sessionHome,
+        watchSkills: false,
         permissionMode: "auto",
         decisionSettings: {
           enabled: true,
@@ -881,6 +893,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
         return Effect.succeed({ content: "ran", preview: "ran", ok: true, mutated: true })
       }
     }
+    const headlessHome = makeTempDir("oa-dec-headless-home-")
     const headlessSession = new ChatSession(
       { provider: "mock", protocol: "openai", baseUrl: chatSrv.baseUrl, model: "mock-model" },
       undefined,
@@ -890,7 +903,11 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       [fakeBash],
       wsDir,
       undefined,
-      { decisionSettings: { enabled: false, layout: "state_sees_no_questions" } }
+      {
+        homeDir: headlessHome,
+        watchSkills: false,
+        decisionSettings: { enabled: false, layout: "state_sees_no_questions" }
+      }
     )
     headlessSession.setPermissionMode("ask")
     const events = Array.from(

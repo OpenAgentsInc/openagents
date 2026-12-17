@@ -680,7 +680,6 @@ function makeTranscriptWriter(
   let lastRecordedTurn = init.initialLastTurn ?? 0
   let dirCreated = init.materialized
   let flushTimer: ReturnType<typeof setTimeout> | undefined
-  let activeFlushPromise: Promise<void> | undefined
   const pendingChunks: Array<string> = []
 
   const flushSync = (): void => {
@@ -706,53 +705,17 @@ function makeTranscriptWriter(
   }
 
   const scheduleAsyncFlush = (): void => {
-    if (flushTimer !== undefined || activeFlushPromise !== undefined) return
+    if (flushTimer !== undefined) return
     flushTimer = setTimeout(() => {
       flushTimer = undefined
-      void drainAsync()
+      flushSync()
     }, ASYNC_FLUSH_DELAY_MS)
     flushTimer.unref?.()
   }
 
-  const drainAsync = (): Promise<void> => {
-    if (activeFlushPromise !== undefined) return activeFlushPromise
-    if (pendingChunks.length === 0) {
-      pendingWriterFlushes.delete(flushSync)
-      return Promise.resolve()
-    }
-    activeFlushPromise = (async () => {
-      try {
-        while (pendingChunks.length > 0) {
-          const payload = pendingChunks.splice(0, pendingChunks.length).join("")
-          if (!dirCreated) {
-            await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 })
-            dirCreated = true
-          }
-          await fs.promises.appendFile(filePath, payload, { mode: 0o600 })
-        }
-      } catch {
-        // Never crash chat on transcript I/O failure
-      } finally {
-        activeFlushPromise = undefined
-        if (pendingChunks.length === 0) {
-          pendingWriterFlushes.delete(flushSync)
-        } else if (flushTimer === undefined) {
-          scheduleAsyncFlush()
-        }
-      }
-    })()
-    return activeFlushPromise
-  }
-
-  const flush = async (): Promise<void> => {
-    if (flushTimer !== undefined) {
-      clearTimeout(flushTimer)
-      flushTimer = undefined
-    }
-    if (activeFlushPromise !== undefined) {
-      await activeFlushPromise
-    }
-    await drainAsync()
+  const flush = (): Promise<void> => {
+    flushSync()
+    return Promise.resolve()
   }
 
   const nextDagFields = (): { readonly uuid: string; readonly parentUuid: string | null } => {

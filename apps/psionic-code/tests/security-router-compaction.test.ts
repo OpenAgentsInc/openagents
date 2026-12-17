@@ -1,4 +1,7 @@
+import fs from "node:fs"
 import http from "node:http"
+import os from "node:os"
+import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { afterEach, describe, expect, it } from "vitest"
@@ -22,9 +25,21 @@ import {
 } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { buildSubagentSystemPrompt } from "../src/chat/subagent.ts"
+import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"
 import { detectSecretsOrPii, routeTaskExecution } from "../src/systemone/router.ts"
 
 const servers: Array<http.Server> = []
+const tempDirs: Array<string> = []
+
+function makeIsolatedDirs(): { readonly cwd: string; readonly homeDir: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "psi-sec-router-"))
+  tempDirs.push(root)
+  const cwd = path.join(root, "cwd")
+  const homeDir = path.join(root, "home")
+  fs.mkdirSync(cwd, { recursive: true })
+  fs.mkdirSync(homeDir, { recursive: true })
+  return { cwd, homeDir }
+}
 
 function startMockDecision(
   handler: (body: {
@@ -73,9 +88,14 @@ function startMockDecision(
 }
 
 afterEach(async () => {
+  clearActiveCliSettingsContext()
   while (servers.length > 0) {
     const s = servers.pop()
     if (s) await new Promise<void>((r) => s.close(() => r()))
+  }
+  while (tempDirs.length > 0) {
+    const d = tempDirs.pop()
+    if (d) fs.rmSync(d, { recursive: true, force: true })
   }
 })
 
@@ -98,7 +118,10 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     }
 
     // No local model in catalog -> MUST fail closed with 0 bytes sent to cloud
-    const session = new ChatSession(cloudEp, undefined, [], "auto", undefined, [], process.cwd(), undefined, {
+    const iso1 = makeIsolatedDirs()
+    const session = new ChatSession(cloudEp, undefined, [], "auto", undefined, [], iso1.cwd, undefined, {
+      homeDir: iso1.homeDir,
+      watchSkills: false,
       enableSubagents: false,
       decisionSettings: { enabled: false }
     })
@@ -384,7 +407,10 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(isContextOverflowError({ status: 400, message: "context_length_exceeded" })).toBe(true)
     expect(isContextOverflowError({ status: 400, message: "invalid json" })).toBe(false)
 
-    const sessionAuto = new ChatSession(ep, "Static sys", [], "local", undefined, [], "/tmp", undefined, {
+    const isoAuto = makeIsolatedDirs()
+    const sessionAuto = new ChatSession(ep, "Static sys", [], "local", undefined, [], isoAuto.cwd, undefined, {
+      homeDir: isoAuto.homeDir,
+      watchSkills: false,
       enableSubagents: false,
       contextWindowTokens: 400,
       decisionSettings: { enabled: false, layout: "state_sees_no_questions" }
@@ -423,7 +449,10 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(autoEvents.some((e) => e._tag === "Done" && e.text === "Compacted & answered.")).toBe(true)
 
     // 4. Reactive 413 overflow recovery compacts and retries transparently
-    const session413 = new ChatSession(ep, "Static sys", [], "local", undefined, [], "/tmp", undefined, {
+    const iso413 = makeIsolatedDirs()
+    const session413 = new ChatSession(ep, "Static sys", [], "local", undefined, [], iso413.cwd, undefined, {
+      homeDir: iso413.homeDir,
+      watchSkills: false,
       enableSubagents: false,
       contextWindowTokens: 200_000,
       decisionSettings: { enabled: false, layout: "state_sees_no_questions" }
@@ -503,6 +532,7 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
       "data: [DONE]"
     ].join("\n\n")
 
+    const isoNeon = makeIsolatedDirs()
     const session = new ChatSession(
       neonEndpoint,
       undefined,
@@ -510,9 +540,14 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
       "auto",
       undefined,
       [],
-      process.cwd(),
+      isoNeon.cwd,
       undefined,
-      { enableSubagents: false, decisionSettings: { enabled: false } }
+      {
+        homeDir: isoNeon.homeDir,
+        watchSkills: false,
+        enableSubagents: false,
+        decisionSettings: { enabled: false }
+      }
     )
 
     const events = Array.from(
@@ -686,6 +721,7 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
       "</workspace_instructions>"
     ].join("\n")
 
+    const isoDeepseek = makeIsolatedDirs()
     const session = new ChatSession(
       deepseekEp,
       hugeSystem,
@@ -693,9 +729,14 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
       "cloud",
       undefined,
       [fakeBashTool],
-      process.cwd(),
+      isoDeepseek.cwd,
       undefined,
-      { enableSubagents: false, decisionSettings: { enabled: false } }
+      {
+        homeDir: isoDeepseek.homeDir,
+        watchSkills: false,
+        enableSubagents: false,
+        decisionSettings: { enabled: false }
+      }
     )
 
     let requestCount = 0
@@ -837,11 +878,13 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(propsFromHealth?.contextWindowTokens).toBe(16_384)
 
     // 3. resolveChatEndpoint fast-path preserves contextLimit on psionic-pq4a
+    const isoFast = makeIsolatedDirs()
     const fastEndpoint = await Effect.runPromise(
       resolveChatEndpoint({
         mode: "local",
         model: "local/pq4a",
         env: {},
+        homeDir: isoFast.homeDir,
         fetchImpl: async (input) => {
           const url = String(input)
           if (url.endsWith("/props")) {
@@ -939,6 +982,7 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
           ok: true
         })
     }
+    const isoPq4a = makeIsolatedDirs()
     const session = new ChatSession(
       pq4aEndpoint,
       `System instructions\n<workspace_instructions>${"rule ".repeat(900)}</workspace_instructions>`,
@@ -946,9 +990,11 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
       "local",
       undefined,
       [fakeBashTool],
-      "/tmp",
+      isoPq4a.cwd,
       undefined,
       {
+        homeDir: isoPq4a.homeDir,
+        watchSkills: false,
         enableSubagents: false,
         permissionMode: "bypassPermissions",
         contextWindowTokens: 65_536,

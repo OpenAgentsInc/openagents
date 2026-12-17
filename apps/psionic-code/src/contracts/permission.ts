@@ -458,16 +458,17 @@ function extractSubstitutionsFromExpandableText(
     }
     if (ch === "$" && text[i + 1] === "(") {
       if (text[i + 2] === "(") {
-        // Arithmetic expansion $(( ... )): scan inside for nested substitutions
-        const closeIdx = findClosingDoubleParen(text, i + 3)
-        if (closeIdx === -1) {
+        const arithScan = scanDoubleParenConstruct(text, i + 3)
+        if (arithScan.kind === "unterminated") {
           setParseError(state, "Unterminated arithmetic expansion $((...))")
           return
         }
-        const inner = text.slice(i + 3, closeIdx)
-        extractSubstitutionsFromExpandableText(inner, origin, state, depth + 1)
-        i = closeIdx + 2
-        continue
+        if (arithScan.kind === "arithmetic") {
+          const inner = text.slice(i + 3, arithScan.closeIndex)
+          extractSubstitutionsFromExpandableText(inner, origin, state, depth + 1)
+          i = arithScan.closeIndex + 2
+          continue
+        }
       }
       const scanned = scanBalancedParens(text, i + 2)
       state.hasSubstitution = true
@@ -496,7 +497,49 @@ function extractSubstitutionsFromExpandableText(
   }
 }
 
-function findClosingDoubleParen(src: string, startIndex: number): number {
+function stripCommandSubsForArithCheck(expr: string): string {
+  let out = ""
+  let i = 0
+  while (i < expr.length) {
+    if (expr[i] === "$" && expr[i + 1] === "(") {
+      const scanned = scanBalancedParens(expr, i + 2)
+      out += "0"
+      i = scanned.nextIndex
+      continue
+    }
+    if (expr[i] === "`") {
+      const scanned = scanBacktick(expr, i + 1)
+      out += "0"
+      i = scanned.nextIndex
+      continue
+    }
+    out += expr[i]!
+    i += 1
+  }
+  return out
+}
+
+function looksLikePureArithmetic(rawInner: string): boolean {
+  const stripped = stripCommandSubsForArithCheck(rawInner).trim()
+  if (stripped.length === 0) return true
+  // Quotes, escapes, semicolons, or newlines inside ((...)) indicate shell commands, not pure C arithmetic
+  if (/['"\\;\r\n]/.test(stripped)) return false
+  // Command word followed by CLI flag (`rm -rf`, `cmd --check`, `ls -1`) vs binary minus (`a - b`)
+  if (/\b[A-Za-z_][A-Za-z0-9_]*\s+--?[A-Za-z0-9]/.test(stripped)) return false
+  // Adjacent command/argument words separated by whitespace without an arithmetic operator (`echo ok`, `rm /tmp/x`)
+  if (/[A-Za-z0-9_]\s+[A-Za-z0-9_./~$-]/.test(stripped)) return false
+  // Must contain at least one digit or arithmetic operator (`((1))`, `((i++))`, `((a + b))`), so bare `((cmd))` parses as nested subshell
+  if (!/[0-9+\-*/%=!<>&|^?:~,]/.test(stripped)) return false
+  return true
+}
+
+function scanDoubleParenConstruct(
+  src: string,
+  startIndex: number
+):
+  | { readonly kind: "arithmetic"; readonly closeIndex: number }
+  | { readonly kind: "not-double-paren" }
+  | { readonly kind: "unterminated" } {
   let i = startIndex
   let parenDepth = 0
   while (i < src.length) {
@@ -521,16 +564,23 @@ function findClosingDoubleParen(src: string, startIndex: number): number {
       continue
     }
     if (ch === ")") {
-      if (parenDepth === 0 && src[i + 1] === ")") {
-        return i
+      if (parenDepth === 0) {
+        if (src[i + 1] === ")") {
+          const inner = src.slice(startIndex, i)
+          return looksLikePureArithmetic(inner)
+            ? { kind: "arithmetic", closeIndex: i }
+            : { kind: "not-double-paren" }
+        }
+        // Inner `(` closed with a single `)` before outer `)`: nested subshell `( (a) && (b) )`!
+        return { kind: "not-double-paren" }
       }
-      if (parenDepth > 0) parenDepth -= 1
+      parenDepth -= 1
       i += 1
       continue
     }
     i += 1
   }
-  return -1
+  return { kind: "unterminated" }
 }
 
 function normalizeWordTokenForCommand(word: {
@@ -764,19 +814,21 @@ function extractSubstitutionsFromArrayLiteral(
     }
     if (ch === "$" && text[i + 1] === "(") {
       if (text[i + 2] === "(") {
-        const closeArith = findClosingDoubleParen(text, i + 3)
-        if (closeArith === -1) {
+        const arithScan = scanDoubleParenConstruct(text, i + 3)
+        if (arithScan.kind === "unterminated") {
           setParseError(state, "Unterminated arithmetic expansion $((...))")
           return
         }
-        extractSubstitutionsFromExpandableText(
-          text.slice(i + 3, closeArith),
-          "substitution",
-          state,
-          depth + 1
-        )
-        i = closeArith + 2
-        continue
+        if (arithScan.kind === "arithmetic") {
+          extractSubstitutionsFromExpandableText(
+            text.slice(i + 3, arithScan.closeIndex),
+            "substitution",
+            state,
+            depth + 1
+          )
+          i = arithScan.closeIndex + 2
+          continue
+        }
       }
       const scanned = scanBalancedParens(text, i + 2)
       state.hasSubstitution = true
@@ -990,8 +1042,8 @@ function emitDerivedSubcommands(
     return
   }
 
-  // 2. `command` builtin: skip `-p` / `--` (do NOT unwrap `-v` / `-V` lookup queries)
-  if (exe === "command") {
+  // 2. `command` builtin / `/usr/bin/command`: skip `-p` / `--` (do NOT unwrap `-v` / `-V` lookup queries)
+  if (base === "command") {
     let k = 1
     while (k < execWords.length) {
       const tok = execWords[k]!.unquoted
@@ -1038,6 +1090,10 @@ function emitDerivedSubcommands(
       }
       if (tok === "-a") {
         k += 2
+        continue
+      }
+      if (tok.startsWith("-a") && tok.length > 2) {
+        k += 1
         continue
       }
       break
@@ -1396,9 +1452,46 @@ function parseShellSegment(
         while (i < src.length) {
           const ach = src[i]!
           if (ach === "\\") {
-            const nxt = src[i + 1] ?? ""
-            inner += nxt
+            if (i + 1 >= src.length) {
+              i += 1
+              break
+            }
+            const nxt = src[i + 1]!
             i += 2
+            if (nxt === "a") inner += "\x07"
+            else if (nxt === "b") inner += "\b"
+            else if (nxt === "e" || nxt === "E") inner += "\x1b"
+            else if (nxt === "f") inner += "\f"
+            else if (nxt === "n") inner += "\n"
+            else if (nxt === "r") inner += "\r"
+            else if (nxt === "t") inner += "\t"
+            else if (nxt === "v") inner += "\v"
+            else if (nxt === "\\" || nxt === "'" || nxt === '"' || nxt === "?") inner += nxt
+            else if (nxt === "x") {
+              const hex = /^[0-9a-fA-F]{1,2}/.exec(src.slice(i))?.[0] ?? ""
+              if (hex.length > 0) {
+                inner += String.fromCodePoint(Number.parseInt(hex, 16))
+                i += hex.length
+              } else {
+                inner += "x"
+              }
+            } else if (nxt === "u" || nxt === "U") {
+              const maxHex = nxt === "u" ? 4 : 8
+              const hex = new RegExp(`^[0-9a-fA-F]{1,${maxHex}}`).exec(src.slice(i))?.[0] ?? ""
+              if (hex.length > 0) {
+                const cp = Number.parseInt(hex, 16)
+                inner += cp <= 0x10ffff ? String.fromCodePoint(cp) : "\ufffd"
+                i += hex.length
+              } else {
+                inner += nxt
+              }
+            } else if (nxt >= "0" && nxt <= "7") {
+              const restOct = /^[0-7]{0,2}/.exec(src.slice(i))?.[0] ?? ""
+              inner += String.fromCodePoint(Number.parseInt(nxt + restOct, 8) & 0xff)
+              i += restOct.length
+            } else {
+              inner += nxt
+            }
             continue
           }
           if (ach === "'") {
@@ -1441,17 +1534,19 @@ function parseShellSegment(
           }
           if (dch === "$" && src[i + 1] === "(") {
             if (src[i + 2] === "(") {
-              const closeArith = findClosingDoubleParen(src, i + 3)
-              if (closeArith === -1) {
+              const arithScan = scanDoubleParenConstruct(src, i + 3)
+              if (arithScan.kind === "unterminated") {
                 setParseError(state, "Unterminated arithmetic expansion $((...))")
                 i = src.length
                 break
               }
-              const arithInner = src.slice(i + 3, closeArith)
-              extractSubstitutionsFromExpandableText(arithInner, "substitution", state, depth + 1)
-              inner += src.slice(i, closeArith + 2)
-              i = closeArith + 2
-              continue
+              if (arithScan.kind === "arithmetic") {
+                const arithInner = src.slice(i + 3, arithScan.closeIndex)
+                extractSubstitutionsFromExpandableText(arithInner, "substitution", state, depth + 1)
+                inner += src.slice(i, arithScan.closeIndex + 2)
+                i = arithScan.closeIndex + 2
+                continue
+              }
             }
             const scanned = scanBalancedParens(src, i + 2)
             state.hasSubstitution = true
@@ -1497,21 +1592,23 @@ function parseShellSegment(
       }
       if (ch === "$" && src[i + 1] === "(") {
         if (src[i + 2] === "(") {
-          const closeArith = findClosingDoubleParen(src, i + 3)
-          if (closeArith === -1) {
+          const arithScan = scanDoubleParenConstruct(src, i + 3)
+          if (arithScan.kind === "unterminated") {
             setParseError(state, "Unterminated arithmetic expansion $((...))")
             rawTok += src.slice(i)
             unquotedTok += src.slice(i)
             i = src.length
             break
           }
-          const arithInner = src.slice(i + 3, closeArith)
-          extractSubstitutionsFromExpandableText(arithInner, "substitution", state, depth + 1)
-          const slice = src.slice(i, closeArith + 2)
-          rawTok += slice
-          unquotedTok += slice
-          i = closeArith + 2
-          continue
+          if (arithScan.kind === "arithmetic") {
+            const arithInner = src.slice(i + 3, arithScan.closeIndex)
+            extractSubstitutionsFromExpandableText(arithInner, "substitution", state, depth + 1)
+            const slice = src.slice(i, arithScan.closeIndex + 2)
+            rawTok += slice
+            unquotedTok += slice
+            i = arithScan.closeIndex + 2
+            continue
+          }
         }
         const scanned = scanBalancedParens(src, i + 2)
         state.hasSubstitution = true
@@ -1653,19 +1750,21 @@ function parseShellSegment(
     // Subshell `(...)` or arithmetic command `((...))`
     if (ch === "(") {
       if (src[i + 1] === "(") {
-        const closeArith = findClosingDoubleParen(src, i + 2)
-        if (closeArith === -1) {
+        const arithScan = scanDoubleParenConstruct(src, i + 2)
+        if (arithScan.kind === "unterminated") {
           setParseError(state, "Unterminated arithmetic command ((...))")
           break
         }
-        const arithInner = src.slice(i + 2, closeArith)
-        extractSubstitutionsFromExpandableText(arithInner, "substitution", state, depth + 1)
-        const cmd = ensureCmd()
-        const tok = src.slice(i, closeArith + 2)
-        cmd.rawParts.push(tok)
-        cmd.words.push({ raw: tok, unquoted: tok })
-        i = closeArith + 2
-        continue
+        if (arithScan.kind === "arithmetic") {
+          const arithInner = src.slice(i + 2, arithScan.closeIndex)
+          extractSubstitutionsFromExpandableText(arithInner, "substitution", state, depth + 1)
+          const cmd = ensureCmd()
+          const tok = src.slice(i, arithScan.closeIndex + 2)
+          cmd.rawParts.push(tok)
+          cmd.words.push({ raw: tok, unquoted: tok })
+          i = arithScan.closeIndex + 2
+          continue
+        }
       }
       // Subshell at command boundary
       flushCmd()
@@ -1923,6 +2022,26 @@ export function parseShellCommandAst(command: string): ParsedShellAst {
  */
 export function splitShellCommands(command: string): ReadonlyArray<ParsedShellCommand> {
   return parseShellCommandAst(command).commands
+}
+
+export const parseShellAst = parseShellCommandAst
+
+/**
+ * Extract all executable subcommand names (`argv[0]`) across top-level commands,
+ * pipelines, subshells, command/process substitutions, wrappers (`env`, `command`,
+ * `builtin`, `nohup`, `nice`, `timeout`, `exec`, `time`), `sh -c`, `eval`,
+ * `find -exec`, and `xargs`.
+ */
+export function extractShellSubcommands(command: string): ReadonlyArray<string> {
+  const ast = parseShellCommandAst(command)
+  const names: Array<string> = []
+  for (const sub of ast.commands) {
+    const exe = sub.argv[0]?.trim()
+    if (exe && exe.length > 0) {
+      names.push(exe)
+    }
+  }
+  return names
 }
 
 function isUnsafeWriteRedirect(redirect: ShellRedirect): boolean {

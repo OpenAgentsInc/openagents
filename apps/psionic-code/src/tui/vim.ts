@@ -193,10 +193,13 @@ export function getVimVisualRange(
 ): { readonly start: number; readonly end: number } | undefined {
   if (state.mode !== "visual" || state.visualAnchor === undefined) return undefined
   if (state.text.length === 0) return { start: 0, end: 0 }
-  const a = Math.max(0, Math.min(state.text.length - 1, state.visualAnchor))
-  const b = Math.max(0, Math.min(state.text.length - 1, state.cursor))
+  const maxStart = stepCharBackward(state.text, state.text.length)
+  const a = snapToSurrogateStart(state.text, Math.max(0, Math.min(maxStart, state.visualAnchor)))
+  const b = snapToSurrogateStart(state.text, Math.max(0, Math.min(maxStart, state.cursor)))
   const start = Math.min(a, b)
-  const end = Math.min(state.text.length, Math.max(a, b) + 1)
+  const hi = Math.max(a, b)
+  const pillAtHi = findPillAtStart(state.text, hi)
+  const end = Math.min(state.text.length, pillAtHi ? pillAtHi.end : charEndAt(state.text, hi))
   return { start, end }
 }
 
@@ -239,17 +242,149 @@ function getLineAtOffset(spans: ReadonlyArray<LineSpan>, offset: number): LineSp
   return spans[0]!
 }
 
-function clampCursor(text: string, cursor: number, mode: VimMode): number {
+const COMPOSER_PILL_SPAN_RE = /\[Pasted text #\d+[^\]\r\n]*\]|\[Image #\d+\]/g
+
+function isHighSurrogateCode(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff
+}
+
+function isLowSurrogateCode(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff
+}
+
+function isSurrogatePairAt(text: string, index: number): boolean {
+  return (
+    index >= 0 &&
+    index + 1 < text.length &&
+    isHighSurrogateCode(text.charCodeAt(index)) &&
+    isLowSurrogateCode(text.charCodeAt(index + 1))
+  )
+}
+
+function snapToSurrogateStart(text: string, offset: number): number {
+  if (
+    offset > 0 &&
+    offset < text.length &&
+    isHighSurrogateCode(text.charCodeAt(offset - 1)) &&
+    isLowSurrogateCode(text.charCodeAt(offset))
+  ) {
+    return offset - 1
+  }
+  return offset
+}
+
+function charEndAt(text: string, offset: number): number {
+  if (offset < 0) return 0
+  if (offset >= text.length) return text.length
+  const start = snapToSurrogateStart(text, offset)
+  return start + (isSurrogatePairAt(text, start) ? 2 : 1)
+}
+
+function stepCharBackward(text: string, offset: number): number {
+  if (offset <= 0 || text.length === 0) return 0
+  const clamped = Math.min(text.length, offset)
+  const snapped = snapToSurrogateStart(text, clamped)
+  if (snapped < clamped) return snapped
+  return snapToSurrogateStart(text, clamped - 1)
+}
+
+function scalarAt(text: string, pos: number): string | undefined {
+  if (pos < 0 || pos >= text.length) return undefined
+  const cp = text.codePointAt(pos)
+  return cp === undefined ? undefined : String.fromCodePoint(cp)
+}
+
+function advanceScalarsInRange(
+  text: string,
+  start: number,
+  maxEnd: number,
+  count: number
+): { readonly end: number; readonly advanced: number } {
+  let pos = snapToSurrogateStart(text, Math.max(0, Math.min(maxEnd, start)))
+  let advanced = 0
+  while (advanced < count && pos < maxEnd) {
+    const next = charEndAt(text, pos)
+    if (next > maxEnd) break
+    pos = next
+    advanced += 1
+  }
+  return { end: pos, advanced }
+}
+
+function findPillContainingStrictly(
+  text: string,
+  offset: number
+): { readonly start: number; readonly end: number } | undefined {
+  if (text.length === 0 || !text.includes("[")) return undefined
+  COMPOSER_PILL_SPAN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = COMPOSER_PILL_SPAN_RE.exec(text)) !== null) {
+    const start = match.index
+    const end = start + match[0].length
+    if (offset > start && offset < end) {
+      return { start, end }
+    }
+  }
+  return undefined
+}
+
+function findPillAtStart(
+  text: string,
+  offset: number
+): { readonly start: number; readonly end: number } | undefined {
+  if (text.length === 0 || text[offset] !== "[") return undefined
+  COMPOSER_PILL_SPAN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = COMPOSER_PILL_SPAN_RE.exec(text)) !== null) {
+    if (match.index === offset) {
+      return { start: match.index, end: match.index + match[0].length }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Snaps `cursor` out of UTF-16 surrogate-pair interiors and atomic composer pills
+ * (`[Image #N]`, `[Pasted text #N ...]`), respecting Vim normal/visual vs insert bounds.
+ */
+export function snapCursorOutOfPills(
+  text: string,
+  cursor: number,
+  mode: VimMode = "normal",
+  direction: "left" | "right" = "left"
+): number {
   if (text.length === 0) return 0
   if (mode === "insert") {
-    return Math.max(0, Math.min(text.length, cursor))
+    const bounded = snapToSurrogateStart(text, Math.max(0, Math.min(text.length, cursor)))
+    const pill = findPillContainingStrictly(text, bounded)
+    if (!pill) return bounded
+    return direction === "right" ? pill.end : pill.start
   }
-  const bounded = Math.max(0, Math.min(text.length - 1, cursor))
+  const maxStart = stepCharBackward(text, text.length)
+  let bounded = snapToSurrogateStart(text, Math.max(0, Math.min(maxStart, cursor)))
   // In normal/visual mode, don't sit on '\n' if the line has characters before it
   if (text[bounded] === "\n" && bounded > 0 && text[bounded - 1] !== "\n") {
-    return bounded - 1
+    bounded = stepCharBackward(text, bounded)
   }
-  return bounded
+  const pill = findPillContainingStrictly(text, bounded)
+  if (!pill) return bounded
+  if (direction === "right") {
+    const spans = getLineSpans(text)
+    const line = getLineAtOffset(spans, pill.start)
+    if (pill.end < line.end) {
+      return pill.end
+    }
+  }
+  return pill.start
+}
+
+function clampCursor(
+  text: string,
+  cursor: number,
+  mode: VimMode,
+  direction: "left" | "right" = "left"
+): number {
+  return snapCursorOutOfPills(text, cursor, mode, direction)
 }
 
 function isWordChar(ch: string | undefined): boolean {
@@ -272,27 +407,37 @@ function charClass(ch: string | undefined): 0 | 1 | 2 {
 
 function moveWordForward(text: string, cursor: number, count: number, bigWord: boolean): number {
   if (text.length === 0) return 0
-  let pos = Math.max(0, Math.min(text.length - 1, cursor))
+  const maxStart = stepCharBackward(text, text.length)
+  let pos = snapToSurrogateStart(text, Math.max(0, Math.min(maxStart, cursor)))
   for (let step = 0; step < count; step += 1) {
-    if (pos >= text.length - 1) return text.length - 1
-    if (bigWord) {
-      while (pos < text.length && !isWhitespace(text[pos])) {
-        pos += 1
+    if (pos >= maxStart) return snapCursorOutOfPills(text, maxStart, "normal", "left")
+    const pillHere = findPillAtStart(text, pos) ?? findPillContainingStrictly(text, pos)
+    if (pillHere) {
+      pos = pillHere.end
+    } else if (bigWord) {
+      while (pos < text.length && !isWhitespace(scalarAt(text, pos))) {
+        const pill = findPillAtStart(text, pos)
+        if (pill) break
+        pos = charEndAt(text, pos)
       }
     } else {
-      const startClass = charClass(text[pos])
+      const startClass = charClass(scalarAt(text, pos))
       if (startClass !== 0) {
-        while (pos < text.length && charClass(text[pos]) === startClass) {
-          pos += 1
+        while (pos < text.length && charClass(scalarAt(text, pos)) === startClass) {
+          const pill = findPillAtStart(text, pos)
+          if (pill) break
+          pos = charEndAt(text, pos)
         }
       }
     }
-    while (pos < text.length && isWhitespace(text[pos])) {
-      pos += 1
+    while (pos < text.length && isWhitespace(scalarAt(text, pos))) {
+      pos = charEndAt(text, pos)
     }
-    if (pos >= text.length) return Math.max(0, text.length - 1)
+    if (pos >= text.length) {
+      return snapCursorOutOfPills(text, maxStart, "normal", "left")
+    }
   }
-  return pos
+  return snapCursorOutOfPills(text, pos, "normal", "left")
 }
 
 function moveWordForwardForOperator(
@@ -303,30 +448,30 @@ function moveWordForwardForOperator(
   bigWord: boolean
 ): number {
   if (text.length === 0) return 0
-  let pos = Math.max(0, Math.min(text.length, cursor))
+  let pos = snapToSurrogateStart(text, Math.max(0, Math.min(text.length, cursor)))
   for (let step = 0; step < count; step += 1) {
     if (pos >= text.length) return text.length
     const isLast = step === count - 1
-    const isBlank = isWhitespace(text[pos])
+    const isBlank = isWhitespace(scalarAt(text, pos))
     if (!isBlank) {
       if (bigWord) {
-        while (pos < text.length && !isWhitespace(text[pos])) {
-          pos += 1
+        while (pos < text.length && !isWhitespace(scalarAt(text, pos))) {
+          pos = charEndAt(text, pos)
         }
       } else {
-        const startClass = charClass(text[pos])
-        while (pos < text.length && charClass(text[pos]) === startClass) {
-          pos += 1
+        const startClass = charClass(scalarAt(text, pos))
+        while (pos < text.length && charClass(scalarAt(text, pos)) === startClass) {
+          pos = charEndAt(text, pos)
         }
       }
       if (!isLast || includeTrailingWhitespace) {
-        while (pos < text.length && text[pos] !== "\n" && isWhitespace(text[pos])) {
-          pos += 1
+        while (pos < text.length && text[pos] !== "\n" && isWhitespace(scalarAt(text, pos))) {
+          pos = charEndAt(text, pos)
         }
       }
     } else {
-      while (pos < text.length && text[pos] !== "\n" && isWhitespace(text[pos])) {
-        pos += 1
+      while (pos < text.length && text[pos] !== "\n" && isWhitespace(scalarAt(text, pos))) {
+        pos = charEndAt(text, pos)
       }
       if (!includeTrailingWhitespace && isLast) {
         // `cw`/`cW` starting on whitespace deletes only the whitespace run
@@ -339,48 +484,83 @@ function moveWordForwardForOperator(
 
 function moveWordBackward(text: string, cursor: number, count: number, bigWord: boolean): number {
   if (text.length === 0) return 0
-  let pos = Math.max(0, Math.min(text.length - 1, cursor))
+  const maxStart = stepCharBackward(text, text.length)
+  let pos = snapToSurrogateStart(text, Math.max(0, Math.min(maxStart, cursor)))
   for (let step = 0; step < count; step += 1) {
     if (pos <= 0) return 0
-    pos -= 1
-    while (pos > 0 && isWhitespace(text[pos])) {
-      pos -= 1
+    pos = stepCharBackward(text, pos)
+    while (pos > 0 && isWhitespace(scalarAt(text, pos))) {
+      pos = stepCharBackward(text, pos)
+    }
+    const insidePill = findPillContainingStrictly(text, pos)
+    if (insidePill) {
+      pos = insidePill.start
+      continue
     }
     if (bigWord) {
-      while (pos > 0 && !isWhitespace(text[pos - 1])) {
-        pos -= 1
+      while (pos > 0) {
+        const prev = stepCharBackward(text, pos)
+        if (isWhitespace(scalarAt(text, prev)) || findPillContainingStrictly(text, prev)) break
+        pos = prev
       }
     } else {
-      const cls = charClass(text[pos])
-      while (pos > 0 && charClass(text[pos - 1]) === cls) {
-        pos -= 1
+      const cls = charClass(scalarAt(text, pos))
+      while (pos > 0) {
+        const prev = stepCharBackward(text, pos)
+        if (charClass(scalarAt(text, prev)) !== cls || findPillContainingStrictly(text, prev)) {
+          break
+        }
+        pos = prev
       }
     }
   }
-  return pos
+  return snapCursorOutOfPills(text, pos, "normal", "left")
 }
 
 function moveWordEnd(text: string, cursor: number, count: number, bigWord: boolean): number {
   if (text.length === 0) return 0
-  let pos = Math.max(0, Math.min(text.length - 1, cursor))
+  const maxStart = stepCharBackward(text, text.length)
+  let pos = snapToSurrogateStart(text, Math.max(0, Math.min(maxStart, cursor)))
   for (let step = 0; step < count; step += 1) {
-    if (pos >= text.length - 1) return text.length - 1
-    pos += 1
-    while (pos < text.length - 1 && isWhitespace(text[pos])) {
-      pos += 1
+    if (pos >= maxStart) return snapCursorOutOfPills(text, maxStart, "normal", "left")
+    const startPill = findPillAtStart(text, pos)
+    if (startPill && startPill.end < text.length) {
+      pos = startPill.end
+    } else {
+      pos = Math.min(maxStart, charEndAt(text, pos))
+    }
+    while (pos < maxStart && isWhitespace(scalarAt(text, pos))) {
+      pos = Math.min(maxStart, charEndAt(text, pos))
+    }
+    const landedPill = findPillAtStart(text, pos) ?? findPillContainingStrictly(text, pos)
+    if (landedPill) {
+      pos = landedPill.start
+      continue
     }
     if (bigWord) {
-      while (pos < text.length - 1 && !isWhitespace(text[pos + 1])) {
-        pos += 1
+      while (pos < maxStart) {
+        const next = charEndAt(text, pos)
+        if (next >= text.length || isWhitespace(scalarAt(text, next)) || findPillAtStart(text, next)) {
+          break
+        }
+        pos = next
       }
     } else {
-      const cls = charClass(text[pos])
-      while (pos < text.length - 1 && charClass(text[pos + 1]) === cls) {
-        pos += 1
+      const cls = charClass(scalarAt(text, pos))
+      while (pos < maxStart) {
+        const next = charEndAt(text, pos)
+        if (
+          next >= text.length ||
+          charClass(scalarAt(text, next)) !== cls ||
+          findPillAtStart(text, next)
+        ) {
+          break
+        }
+        pos = next
       }
     }
   }
-  return pos
+  return snapCursorOutOfPills(text, pos, "normal", "left")
 }
 
 // --- Visual-Line (`gj` / `gk`) Motions ---
@@ -521,45 +701,76 @@ function findWordTextObject(
   bigWord: boolean
 ): TextObjectRange {
   if (text.length === 0) return { start: 0, end: 0 }
-  const pos = Math.max(0, Math.min(text.length - 1, cursor))
+  const maxStart = stepCharBackward(text, text.length)
+  const pos = snapToSurrogateStart(text, Math.max(0, Math.min(maxStart, cursor)))
   let start = pos
-  let end = pos + 1
+  let end = charEndAt(text, pos)
 
   if (bigWord) {
-    if (isWhitespace(text[pos])) {
-      while (start > 0 && text[start - 1] !== "\n" && isWhitespace(text[start - 1])) start -= 1
-      while (end < text.length && text[end] !== "\n" && isWhitespace(text[end])) end += 1
+    if (isWhitespace(scalarAt(text, pos))) {
+      while (start > 0) {
+        const prev = stepCharBackward(text, start)
+        if (text[prev] === "\n" || !isWhitespace(scalarAt(text, prev))) break
+        start = prev
+      }
+      while (end < text.length && text[end] !== "\n" && isWhitespace(scalarAt(text, end))) {
+        end = charEndAt(text, end)
+      }
       if (around) {
-        while (end < text.length && !isWhitespace(text[end])) end += 1
+        while (end < text.length && !isWhitespace(scalarAt(text, end))) {
+          end = charEndAt(text, end)
+        }
       }
       return { start, end }
     }
-    while (start > 0 && !isWhitespace(text[start - 1])) start -= 1
-    while (end < text.length && !isWhitespace(text[end])) end += 1
+    while (start > 0) {
+      const prev = stepCharBackward(text, start)
+      if (isWhitespace(scalarAt(text, prev))) break
+      start = prev
+    }
+    while (end < text.length && !isWhitespace(scalarAt(text, end))) {
+      end = charEndAt(text, end)
+    }
   } else {
-    const cls = charClass(text[pos])
+    const cls = charClass(scalarAt(text, pos))
     if (cls === 0) {
-      while (start > 0 && text[start - 1] !== "\n" && isWhitespace(text[start - 1])) start -= 1
-      while (end < text.length && text[end] !== "\n" && isWhitespace(text[end])) end += 1
+      while (start > 0) {
+        const prev = stepCharBackward(text, start)
+        if (text[prev] === "\n" || !isWhitespace(scalarAt(text, prev))) break
+        start = prev
+      }
+      while (end < text.length && text[end] !== "\n" && isWhitespace(scalarAt(text, end))) {
+        end = charEndAt(text, end)
+      }
       if (around && end < text.length && text[end] !== "\n") {
-        const nextCls = charClass(text[end])
-        while (end < text.length && charClass(text[end]) === nextCls) end += 1
+        const nextCls = charClass(scalarAt(text, end))
+        while (end < text.length && charClass(scalarAt(text, end)) === nextCls) {
+          end = charEndAt(text, end)
+        }
       }
       return { start, end }
     }
-    while (start > 0 && charClass(text[start - 1]) === cls) start -= 1
-    while (end < text.length && charClass(text[end]) === cls) end += 1
+    while (start > 0) {
+      const prev = stepCharBackward(text, start)
+      if (charClass(scalarAt(text, prev)) !== cls) break
+      start = prev
+    }
+    while (end < text.length && charClass(scalarAt(text, end)) === cls) {
+      end = charEndAt(text, end)
+    }
   }
 
   if (around) {
     const origEnd = end
-    while (end < text.length && text[end] !== "\n" && isWhitespace(text[end])) {
-      end += 1
+    while (end < text.length && text[end] !== "\n" && isWhitespace(scalarAt(text, end))) {
+      end = charEndAt(text, end)
     }
     if (end === origEnd) {
       // No trailing whitespace on line; include leading whitespace on same line if any
-      while (start > 0 && text[start - 1] !== "\n" && isWhitespace(text[start - 1])) {
-        start -= 1
+      while (start > 0) {
+        const prev = stepCharBackward(text, start)
+        if (text[prev] === "\n" || !isWhitespace(scalarAt(text, prev))) break
+        start = prev
       }
     }
   }
@@ -1031,8 +1242,6 @@ function applyLinewiseOperator(
   })
 }
 
-const COMPOSER_PILL_SPAN_RE = /\[Pasted text #\d+[^\]\r\n]*\]|\[Image #\d+\]/g
-
 function expandRangeAroundComposerPills(
   text: string,
   start: number,
@@ -1078,8 +1287,11 @@ function applyRangeOperator(
     return applyIndentLineRange(state, operator, startLine, endLine, recordedKeys)
   }
 
-  const rawStart = Math.max(0, Math.min(state.text.length, Math.min(start, end)))
-  const rawEnd = Math.max(rawStart, Math.min(state.text.length, Math.max(start, end)))
+  const clampedLo = Math.max(0, Math.min(state.text.length, Math.min(start, end)))
+  const clampedHi = Math.max(clampedLo, Math.min(state.text.length, Math.max(start, end)))
+  const rawStart = snapToSurrogateStart(state.text, clampedLo)
+  const snappedHi = snapToSurrogateStart(state.text, clampedHi)
+  const rawEnd = snappedHi < clampedHi ? charEndAt(state.text, snappedHi) : clampedHi
   const { start: safeStart, end: safeEnd } = expandRangeAroundComposerPills(
     state.text,
     rawStart,
@@ -1141,11 +1353,39 @@ function applyToggleCaseRange(
   nextCursor: number,
   recordedKeys: ReadonlyArray<VimKeyInput>
 ): VimState {
-  const safeStart = Math.max(0, Math.min(state.text.length, Math.min(start, end)))
-  const safeEnd = Math.max(safeStart, Math.min(state.text.length, Math.max(start, end)))
+  const safeStart = snapToSurrogateStart(
+    state.text,
+    Math.max(0, Math.min(state.text.length, Math.min(start, end)))
+  )
+  const safeEnd = snapToSurrogateStart(
+    state.text,
+    Math.max(safeStart, Math.min(state.text.length, Math.max(start, end)))
+  )
   if (safeEnd <= safeStart) return clearPending(state)
-  const toggled = Array.from(state.text.slice(safeStart, safeEnd), toggleCharCase).join("")
-  const nextText = `${state.text.slice(0, safeStart)}${toggled}${state.text.slice(safeEnd)}`
+
+  // Preserve atomic composer pills verbatim while toggling case outside pills
+  let cursorPos = safeStart
+  let rebuilt = ""
+  COMPOSER_PILL_SPAN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = COMPOSER_PILL_SPAN_RE.exec(state.text)) !== null) {
+    const pStart = match.index
+    const pEnd = pStart + match[0].length
+    if (pEnd <= cursorPos) continue
+    if (pStart >= safeEnd) break
+    if (pStart > cursorPos) {
+      rebuilt += Array.from(state.text.slice(cursorPos, pStart), toggleCharCase).join("")
+    }
+    const overlapStart = Math.max(cursorPos, pStart)
+    const overlapEnd = Math.min(safeEnd, pEnd)
+    rebuilt += state.text.slice(overlapStart, overlapEnd)
+    cursorPos = overlapEnd
+  }
+  if (cursorPos < safeEnd) {
+    rebuilt += Array.from(state.text.slice(cursorPos, safeEnd), toggleCharCase).join("")
+  }
+
+  const nextText = `${state.text.slice(0, safeStart)}${rebuilt}${state.text.slice(safeEnd)}`
   return clearPending({
     ...state,
     mode: "normal",
@@ -1217,26 +1457,60 @@ function computeMotionTarget(
   const col = cursor - current.start
 
   if (motion === "h") {
-    return { target: Math.max(current.start, cursor - count), inclusive: false, linewise: false }
+    let pos = cursor
+    for (let step = 0; step < count && pos > current.start; step += 1) {
+      pos = Math.max(current.start, stepCharBackward(text, pos))
+      const insidePill = findPillContainingStrictly(text, pos)
+      if (insidePill) {
+        pos = Math.max(current.start, insidePill.start)
+      }
+    }
+    return { target: pos, inclusive: false, linewise: false }
   }
   if (motion === "l") {
-    const maxColOffset = current.end > current.start ? current.end - 1 : current.start
-    return { target: Math.min(maxColOffset, cursor + count), inclusive: false, linewise: false }
+    const maxColOffset = current.end > current.start ? stepCharBackward(text, current.end) : current.start
+    let pos = cursor
+    for (let step = 0; step < count && pos < maxColOffset; step += 1) {
+      const pillAtStart = findPillAtStart(text, pos)
+      const rawNext = pillAtStart ? pillAtStart.end : charEndAt(text, pos)
+      if (rawNext >= current.end) {
+        if (!pillAtStart) {
+          pos = maxColOffset
+        }
+        break
+      }
+      const insidePill = findPillContainingStrictly(text, rawNext)
+      if (insidePill) {
+        if (insidePill.end < current.end) {
+          pos = insidePill.end
+        } else {
+          pos = insidePill.start
+          break
+        }
+      } else {
+        pos = Math.min(maxColOffset, rawNext)
+      }
+    }
+    return { target: pos, inclusive: false, linewise: false }
   }
   if (motion === "j") {
     const targetLine = spans[Math.min(spans.length - 1, current.lineIndex + count)]!
-    const maxCol = Math.max(0, targetLine.text.length - 1)
+    const maxColOffset =
+      targetLine.end > targetLine.start ? stepCharBackward(text, targetLine.end) : targetLine.start
+    const rawTarget = Math.min(maxColOffset, targetLine.start + col)
     return {
-      target: targetLine.start + Math.min(col, maxCol),
+      target: snapCursorOutOfPills(text, rawTarget, "normal", "left"),
       inclusive: true,
       linewise: true
     }
   }
   if (motion === "k") {
     const targetLine = spans[Math.max(0, current.lineIndex - count)]!
-    const maxCol = Math.max(0, targetLine.text.length - 1)
+    const maxColOffset =
+      targetLine.end > targetLine.start ? stepCharBackward(text, targetLine.end) : targetLine.start
+    const rawTarget = Math.min(maxColOffset, targetLine.start + col)
     return {
-      target: targetLine.start + Math.min(col, maxCol),
+      target: snapCursorOutOfPills(text, rawTarget, "normal", "left"),
       inclusive: true,
       linewise: true
     }
@@ -1280,7 +1554,10 @@ function computeMotionTarget(
     return { target: firstNonWhitespaceOnLine(current), inclusive: false, linewise: false }
   }
   if (motion === "$") {
-    const endPos = current.end > current.start ? current.end - 1 : current.start
+    const endPos =
+      current.end > current.start
+        ? snapCursorOutOfPills(text, stepCharBackward(text, current.end), "normal", "left")
+        : current.start
     return { target: endPos, inclusive: true, linewise: false }
   }
   if (motion === "gg") {
@@ -1334,7 +1611,7 @@ function reduceInsertMode(
   if (isVimInsertExitKey(key)) {
     const spans = getLineSpans(state.text)
     const cur = getLineAtOffset(spans, state.cursor)
-    const stepBack = state.cursor > cur.start ? state.cursor - 1 : state.cursor
+    const stepBack = state.cursor > cur.start ? stepCharBackward(state.text, state.cursor) : state.cursor
     const finalizedEdit: VimRecordedEdit | undefined =
       !isReplay && state.recordingInsert
         ? {
@@ -1346,7 +1623,7 @@ function reduceInsertMode(
       state: clearPending({
         ...state,
         mode: "normal",
-        cursor: clampCursor(state.text, stepBack, "normal"),
+        cursor: clampCursor(state.text, stepBack, "normal", "left"),
         lastEdit: finalizedEdit,
         recordingInsert: undefined
       }),
@@ -1370,9 +1647,10 @@ function reduceInsertMode(
     if (state.cursor <= 0) {
       return { state: recordInsertKey(state), consumed: true, action: "none" }
     }
+    const prevScalar = stepCharBackward(state.text, state.cursor)
     const { start: delStart, end: delEnd } = expandRangeAroundComposerPills(
       state.text,
-      state.cursor - 1,
+      prevScalar,
       state.cursor
     )
     const nextText = `${state.text.slice(0, delStart)}${state.text.slice(delEnd)}`
@@ -1380,7 +1658,7 @@ function reduceInsertMode(
       state: recordInsertKey({
         ...state,
         text: nextText,
-        cursor: delStart
+        cursor: clampCursor(nextText, delStart, "insert", "left")
       }),
       consumed: true,
       action: "none"
@@ -1391,17 +1669,18 @@ function reduceInsertMode(
     if (state.cursor >= state.text.length) {
       return { state: recordInsertKey(state), consumed: true, action: "none" }
     }
+    const nextScalar = charEndAt(state.text, state.cursor)
     const { start: delStart, end: delEnd } = expandRangeAroundComposerPills(
       state.text,
       state.cursor,
-      state.cursor + 1
+      nextScalar
     )
     const nextText = `${state.text.slice(0, delStart)}${state.text.slice(delEnd)}`
     return {
       state: recordInsertKey({
         ...state,
         text: nextText,
-        cursor: delStart
+        cursor: clampCursor(nextText, delStart, "insert", "left")
       }),
       consumed: true,
       action: "none"
@@ -1459,7 +1738,9 @@ function applyFindResult(
     const op = stateWithFind.pendingOperator
     const forward = kind === "f" || kind === "t"
     const start = forward ? stateWithFind.cursor : target
-    const end = forward ? Math.min(stateWithFind.text.length, target + 1) : stateWithFind.cursor
+    const end = forward
+      ? Math.min(stateWithFind.text.length, charEndAt(stateWithFind.text, target))
+      : stateWithFind.cursor
     return {
       state: applyRangeOperator(stateWithFind, op, start, end, recordedKeys),
       consumed: true,
@@ -1469,7 +1750,12 @@ function applyFindResult(
   return {
     state: clearPending({
       ...stateWithFind,
-      cursor: clampCursor(stateWithFind.text, target, stateWithFind.mode)
+      cursor: clampCursor(
+        stateWithFind.text,
+        target,
+        stateWithFind.mode,
+        kind === "f" || kind === "t" ? "right" : "left"
+      )
     }),
     consumed: true,
     action: "none"
@@ -1566,12 +1852,24 @@ function reduceVimKeyInternal(
     const { count } = getEffectiveCount(state)
     const spans = getLineSpans(state.text)
     const cur = getLineAtOffset(spans, state.cursor)
-    if (state.text.length === 0 || state.cursor + count > cur.end) {
+    const { end: rawEnd, advanced } = advanceScalarsInRange(
+      state.text,
+      state.cursor,
+      cur.end,
+      count
+    )
+    if (state.text.length === 0 || advanced < count) {
       return { state: clearPending(state), consumed: true, action: "none" }
     }
+    const { start: repStart, end: repEnd } = expandRangeAroundComposerPills(
+      state.text,
+      state.cursor,
+      rawEnd
+    )
     const replacement = ch.repeat(count)
-    const nextText = `${state.text.slice(0, state.cursor)}${replacement}${state.text.slice(state.cursor + count)}`
-    const nextCursor = clampCursor(nextText, state.cursor + count - 1, "normal")
+    const nextText = `${state.text.slice(0, repStart)}${replacement}${state.text.slice(repEnd)}`
+    const lastRepScalar = stepCharBackward(nextText, repStart + replacement.length)
+    const nextCursor = clampCursor(nextText, lastRepScalar, "normal")
     return {
       state: clearPending({
         ...state,
@@ -1702,7 +2000,10 @@ function reduceVimKeyInternal(
         }
         const lo = Math.min(state.cursor, motion.target)
         const hi = Math.max(state.cursor, motion.target)
-        const end = motion.inclusive ? Math.min(state.text.length, hi + 1) : hi
+        const pillAtHi = findPillAtStart(state.text, hi)
+        const end = motion.inclusive
+          ? Math.min(state.text.length, pillAtHi ? pillAtHi.end : charEndAt(state.text, hi))
+          : hi
         return {
           state: applyRangeOperator(state, state.pendingOperator, lo, end, nextPendingKeys),
           consumed: true,
@@ -1866,7 +2167,10 @@ function reduceVimKeyInternal(
       }
       const lo = Math.min(state.cursor, motion.target)
       const hi = Math.max(state.cursor, motion.target)
-      const end = motion.inclusive ? Math.min(state.text.length, hi + 1) : hi
+      const pillAtHi = findPillAtStart(state.text, hi)
+      const end = motion.inclusive
+        ? Math.min(state.text.length, pillAtHi ? pillAtHi.end : charEndAt(state.text, hi))
+        : hi
       return {
         state: applyRangeOperator(state, op, lo, end, nextPendingKeys),
         consumed: true,
@@ -1966,7 +2270,7 @@ function reduceVimKeyInternal(
   if (ch === "s") {
     const spans = getLineSpans(state.text)
     const cur = getLineAtOffset(spans, state.cursor)
-    const end = Math.min(cur.end, state.cursor + count)
+    const { end } = advanceScalarsInRange(state.text, state.cursor, cur.end, count)
     return {
       state: applyRangeOperator(state, "c", state.cursor, end, nextPendingKeys),
       consumed: true,
@@ -1981,7 +2285,7 @@ function reduceVimKeyInternal(
     }
     const spans = getLineSpans(state.text)
     const cur = getLineAtOffset(spans, state.cursor)
-    const end = Math.min(cur.end, state.cursor + count)
+    const { end } = advanceScalarsInRange(state.text, state.cursor, cur.end, count)
     if (end <= state.cursor) {
       return { state: clearPending(state), consumed: true, action: "none" }
     }
@@ -1998,11 +2302,12 @@ function reduceVimKeyInternal(
     }
     const spans = getLineSpans(state.text)
     const cur = getLineAtOffset(spans, state.cursor)
-    const end = Math.min(cur.end, state.cursor + count)
+    const { end } = advanceScalarsInRange(state.text, state.cursor, cur.end, count)
     if (end <= state.cursor) {
       return { state: clearPending(state), consumed: true, action: "none" }
     }
-    const nextCursor = Math.min(Math.max(cur.start, cur.end - 1), end)
+    const lineLastScalar = cur.end > cur.start ? stepCharBackward(state.text, cur.end) : cur.start
+    const nextCursor = Math.min(lineLastScalar, end)
     return {
       state: applyToggleCaseRange(state, state.cursor, end, nextCursor, nextPendingKeys),
       consumed: true,
@@ -2055,12 +2360,24 @@ function reduceVimKeyInternal(
       }
     }
     const repeated = state.register.text.repeat(count)
+    const pillAtCur = findPillAtStart(state.text, state.cursor)
     const insertAt =
       ch === "p"
-        ? Math.min(state.text.length, state.text.length === 0 ? 0 : state.cursor + 1)
+        ? Math.min(
+            state.text.length,
+            state.text.length === 0
+              ? 0
+              : pillAtCur
+                ? pillAtCur.end
+                : charEndAt(state.text, state.cursor)
+          )
         : state.cursor
     const nextText = `${state.text.slice(0, insertAt)}${repeated}${state.text.slice(insertAt)}`
-    const nextCursor = clampCursor(nextText, insertAt + repeated.length - 1, "normal")
+    const nextCursor = clampCursor(
+      nextText,
+      stepCharBackward(nextText, insertAt + repeated.length),
+      "normal"
+    )
     return {
       state: clearPending({
         ...state,
@@ -2136,13 +2453,17 @@ function reduceVimKeyInternal(
   if (ch === "a") {
     const spans = getLineSpans(state.text)
     const cur = getLineAtOffset(spans, state.cursor)
-    const nextCursor = state.text.length === 0 ? 0 : Math.min(cur.end, state.cursor + 1)
+    const pillAtCur = findPillAtStart(state.text, state.cursor)
+    const nextCursor =
+      state.text.length === 0
+        ? 0
+        : Math.min(cur.end, pillAtCur ? pillAtCur.end : charEndAt(state.text, state.cursor))
     const undoStack = pushUndo(state)
     return {
       state: clearPending({
         ...state,
         mode: "insert",
-        cursor: nextCursor,
+        cursor: clampCursor(state.text, nextCursor, "insert", "right"),
         undoStack,
         recordingInsert: { triggerKeys: nextPendingKeys, insertKeys: [] }
       }),

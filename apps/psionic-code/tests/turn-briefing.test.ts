@@ -13,6 +13,7 @@ import {
   type ChatEndpoint
 } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
+import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"
 import {
   buildTurnBriefing,
   extractPromptIdentifiers,
@@ -111,7 +112,14 @@ function startDecisionServer(
   })
 }
 
+function makeTempHome(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-turn-briefing-home-"))
+  tempDirs.push(dir)
+  return dir
+}
+
 afterEach(async () => {
+  clearActiveCliSettingsContext()
   while (servers.length > 0) {
     const s = servers.pop()
     if (s) {
@@ -230,7 +238,10 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
     }
 
     // 1. /decision on
+    const homeDir = makeTempHome()
     const sessionOn = new ChatSession(endpoint, undefined, [], "local", undefined, [], repo, undefined, {
+      homeDir,
+      watchSkills: false,
       enableSubagents: false,
       decisionSettings: { enabled: true, explicitBaseUrl: srv.baseUrl }
     })
@@ -246,6 +257,8 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
 
     // 2. /decision off
     const sessionOff = new ChatSession(endpoint, undefined, [], "local", undefined, [], repo, undefined, {
+      homeDir: makeTempHome(),
+      watchSkills: false,
       enableSubagents: false,
       decisionSettings: { enabled: false, explicitBaseUrl: srv.baseUrl }
     })
@@ -391,6 +404,8 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
       repo,
       undefined,
       {
+        homeDir: makeTempHome(),
+        watchSkills: false,
         enableSubagents: false,
         decisionSettings: { enabled: true, explicitBaseUrl: slowUrl }
       }

@@ -623,14 +623,28 @@ export function repairToolPairInvariants(
         followingTools.push(messages[j]!)
         j += 1
       }
-      const toolIdsPresent = new Set(
-        followingTools.map((t) => t.toolCallId).filter((id): id is string => Boolean(id))
-      )
-      const matchedCalls = msg.toolCalls.filter((tc) => toolIdsPresent.has(tc.id))
-      const matchedCallIds = new Set(matchedCalls.map((tc) => tc.id))
-      const matchedTools = followingTools.filter(
-        (t) => t.toolCallId !== undefined && matchedCallIds.has(t.toolCallId)
-      )
+      const firstToolByCallId = new Map<string, ChatMessage>()
+      for (const toolMsg of followingTools) {
+        const id = toolMsg.toolCallId?.trim()
+        if (id && id.length > 0 && !firstToolByCallId.has(id)) {
+          firstToolByCallId.set(
+            id,
+            id === toolMsg.toolCallId ? toolMsg : { ...toolMsg, toolCallId: id }
+          )
+        }
+      }
+      const seenCallIds = new Set<string>()
+      const matchedCalls: Array<NonNullable<ChatMessage["toolCalls"]>[number]> = []
+      const matchedTools: Array<ChatMessage> = []
+      for (const tc of msg.toolCalls) {
+        const id = tc.id.trim()
+        if (id.length === 0 || seenCallIds.has(id)) continue
+        const pairedTool = firstToolByCallId.get(id)
+        if (!pairedTool) continue
+        seenCallIds.add(id)
+        matchedCalls.push(id === tc.id ? tc : { ...tc, id })
+        matchedTools.push(pairedTool)
+      }
       if (matchedCalls.length > 0) {
         out.push({ ...msg, toolCalls: matchedCalls })
         out.push(...matchedTools)
@@ -639,6 +653,14 @@ export function repairToolPairInvariants(
         out.push(plainAssistant)
       }
       i = j
+      continue
+    }
+    if (msg.role === "assistant" && msg.toolCalls !== undefined && msg.toolCalls.length === 0) {
+      if (msg.content.trim().length > 0 || Boolean(msg.reasoningContent)) {
+        const { toolCalls: _dropped, ...plainAssistant } = msg
+        out.push(plainAssistant)
+      }
+      i += 1
       continue
     }
     if (msg.role === "tool") {
@@ -1299,7 +1321,7 @@ export function compactMidTurnMessages(
     return {
       compacted: false,
       reason: "missing_system",
-      compactedMessages: turnMessages.slice(1),
+      compactedMessages: repairToolPairInvariants(turnMessages),
       ledger: "",
       beforeMessages: turnMessages.length,
       afterMessages: turnMessages.length,
@@ -1331,7 +1353,7 @@ export function compactMidTurnMessages(
     return {
       compacted: false,
       reason: "insufficient_rounds",
-      compactedMessages: nonSystem,
+      compactedMessages: repairToolPairInvariants(nonSystem),
       ledger: "",
       beforeMessages: turnMessages.length,
       afterMessages: turnMessages.length,
@@ -1361,7 +1383,7 @@ export function compactMidTurnMessages(
     return {
       compacted: false,
       reason: "insufficient_rounds",
-      compactedMessages: nonSystem,
+      compactedMessages: repairToolPairInvariants(nonSystem),
       ledger: "",
       beforeMessages: turnMessages.length,
       afterMessages: turnMessages.length,
@@ -1587,7 +1609,7 @@ export function compactMidTurnMessages(
     return {
       compacted: false,
       reason: "no_reduction",
-      compactedMessages: nonSystem,
+      compactedMessages: repairToolPairInvariants(nonSystem),
       ledger: ledgerText,
       beforeMessages: turnMessages.length,
       afterMessages: turnMessages.length,

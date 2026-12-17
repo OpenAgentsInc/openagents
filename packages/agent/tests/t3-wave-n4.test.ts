@@ -1,5 +1,6 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — Wave T3-N4 E2E tests #14419)
 import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -69,6 +70,9 @@ const initTestRepo = (prefix = "oa-t3-n4-repo-"): string => {
   git(dir, ["commit", "-m", "initial commit"])
   return dir
 }
+
+const makeUniqueSessionId = (prefix: string): string =>
+  `${prefix}_${randomUUID().replaceAll("-", "").slice(0, 12)}`
 
 afterEach(() => {
   while (tempDirs.length > 0) {
@@ -159,7 +163,8 @@ describe("Wave T3-N4 (#14419): Symbolic Ledger Rewind, SessionCheckpointLane & H
 
   it("settles turns immediately while capturing turn-end and stopped-turn checkpoints on FIFO lane (#49138)", async () => {
     const repo = initTestRepo()
-    const lane = new SessionCheckpointLane({ sessionId: "sess_fifo_01" })
+    const fifoSessionId = makeUniqueSessionId("sess_fifo")
+    const lane = new SessionCheckpointLane({ sessionId: fifoSessionId })
 
     lane.markTurnStarted("turn-1")
     expect(lane.isTurnActivelyMutating()).toBe(true)
@@ -195,8 +200,8 @@ describe("Wave T3-N4 (#14419): Symbolic Ledger Rewind, SessionCheckpointLane & H
 
     const refs = await listGitCheckpoints(repo)
     const ids = refs.map((r) => r.checkpointId)
-    expect(ids).toContain("sess_fifo_01-seq-1")
-    expect(ids).toContain("sess_fifo_01-seq-2")
+    expect(ids).toContain(`${fifoSessionId}-seq-1`)
+    expect(ids).toContain(`${fifoSessionId}-seq-2`)
   })
 
   it("unblocks queued follow-ups when checkpoint capture times out instead of wedging session (#48912)", async () => {
@@ -208,7 +213,7 @@ describe("Wave T3-N4 (#14419): Symbolic Ledger Rewind, SessionCheckpointLane & H
 
     let callIndex = 0
     const lane = new SessionCheckpointLane({
-      sessionId: "sess_timeout_01",
+      sessionId: makeUniqueSessionId("sess_timeout"),
       defaultBarrierTimeoutMs: 40,
       saveCheckpointImpl: async (opts) => {
         callIndex += 1
@@ -250,7 +255,7 @@ describe("Wave T3-N4 (#14419): Symbolic Ledger Rewind, SessionCheckpointLane & H
 
   it("enforces #authority cp_auth_can_restore preflight BEFORE touching files (shared checkout, busy git, active turn, no rollback)", async () => {
     const repo = initTestRepo()
-    const lane = new SessionCheckpointLane({ sessionId: "sess_guard_01" })
+    const lane = new SessionCheckpointLane({ sessionId: makeUniqueSessionId("sess_guard") })
 
     const h1 = lane.enqueueTurnEndCheckpoint({ turnId: "t1", seq: 1, cwd: repo })
     await h1.capturePromise
@@ -309,7 +314,7 @@ describe("Wave T3-N4 (#14419): Symbolic Ledger Rewind, SessionCheckpointLane & H
 
   it("coordinates Edit from here: stops post-targetSeq subagents, withdraws Interactions, rewinds ledger, and restores files (#49964, #46957)", async () => {
     const repo = initTestRepo()
-    const lane = new SessionCheckpointLane({ sessionId: "sess_rewind_e2e" })
+    const lane = new SessionCheckpointLane({ sessionId: makeUniqueSessionId("sess_rewind_e2e") })
 
     // Seq 1: baseline edit + subagent 1 + interaction 1
     fs.writeFileSync(path.join(repo, "src/app.ts"), "export const version = 1;\n")
@@ -463,7 +468,7 @@ describe("Wave T3-N4 (#14419): Symbolic Ledger Rewind, SessionCheckpointLane & H
     const packRes = await createWorkspaceHandoffPackage({
       cwd: machineA,
       outDir: bundleOutDir,
-      handoffId: "handoff_roundtrip_01",
+      handoffId: makeUniqueSessionId("handoff_roundtrip"),
       peerFullAccess: false,
       messages: [
         { role: "user", text: "/compact continue implementing feature", createdAtMs: 1000 },
