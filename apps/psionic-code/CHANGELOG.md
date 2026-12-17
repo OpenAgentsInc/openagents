@@ -2,6 +2,13 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.0-rc.5] - 2026-12-16
+
+### Fixed
+- **v0.2 RC Security, Shell AST & Sandbox Hardening (`RC-01..RC-04`):** Closed shell AST & sandbox gaps including Zsh `=(cmd)` subshell extraction, unquoted/escaped/wrapper/`sh -c`/`eval`/`find -exec`/`xargs` command normalization, bare-only `env` read-only check, Seatbelt/`bwrap` inner `pwd -P` persistence, `allowedRoots` confinement, and bypass-immune protected-path `SafetyCheck`. Hardened `exit_plan_mode` (`readOnly=false`, fail-closed interactive approval, sanitized `allowedPrompts`), notebook root/unread guards, `TaskDagStore` `boardDir` alias, batch disallowed sync, and LSP `workspace/configuration` replies + `-32801` retry.
+- **Deferred Built-In Tool Discovery & ChatSession Hub (`RC-05..RC-09`):** Made deferred built-in tools reachable via `get_dynamic_tools` / `call_dynamic_tool` even with 0 MCP servers (with `select:` exact lookup, hybrid lexical/BM25 scoring, and inner `executeWithHooks` unwrap). Wired `settingsCascade` (`permissionRules`, `--bare`, `--agent`, `additionalDirs`), speculative & mid-turn compaction restoration with `PreCompact`/`PostCompact` hooks, `commitAbortedTurns=true` default, subagent approval feedback, enterprise `managedPolicy`, conditional `synthetic_output`, `webfetch` `extractWithPrompt`, worktree `CwdChanged`/LSP rebind, and 7 lifecycle hooks.
+- **CLI, Headless, Voice & TUI Modal Hub (`RC-10..RC-12`):** Added SHA-256 fail-closed gating on remote subcommands (0 forbidden bundle strings), 8-preset `--theme`, headless `--json-schema` `structuredOutput`, multi-round `Ctrl+O`/scroll remount, `/tasks` `Effect.runPromise` stop, `/config` 24-setting sync, `/permissions` live sync, `/agents` & `/hooks` disk CRUD, `/diff`, `/export`, `/plan`, `/keybindings`, `/output-style`, `/color`, Rewind ghost-turn rebuild + `/undo`, live `/tui classic`, `/voice` default capture + warmup, `Ctrl+Z` suspend, and `Ctrl+X Ctrl+F` global search.
+
 ## [0.2.0-rc.4] - 2026-12-16
 
 ### Fixed

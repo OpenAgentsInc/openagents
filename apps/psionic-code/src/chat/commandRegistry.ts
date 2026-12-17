@@ -2704,6 +2704,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       `Psionic Code v${PSIONIC_CODE_VERSION} — What's New`,
       "────────────────────────────────────────",
       "Highlights:",
+      "  • v0.2 RC Closure Pack (RC-01..RC-12) — hardened shell AST/sandbox & plan-mode security, deferred built-in tool discovery with 0 MCP servers, settingsCascade + 7 lifecycle hooks + speculative/mid-turn compaction, headless --json-schema, 8-preset --theme, live /config /permissions /agents /hooks /tasks /tui classic, /undo ghost-turn rewind, Ctrl+Z suspend, and Ctrl+X Ctrl+F global search.",
       "  • PQ4A + DFlash2 Only (Required) — 100% Local Psionic PQ4A inference on 127.0.0.1:8093 with DFlash2 speculative decoding; Inkling, Decision-8B, and all other non-PQ4A models removed from v0.2.",
       "  • Full Coding-Agent Tool Surface & Session Continuity — restored agent (subagents), webfetch, websearch, and todowrite/todoread on the KV-cache-stable 12-tool PQ4A wire surface, persisted headless -p transcripts for export latest / --continue / --fork-session / --session-id, and removed the 3s non-TTY stdin wait on -p prompts.",
       "  • Reliable TUI & CLI Runtime — fixed TUI exit hangs on /exit & Ctrl+C x2, added Ctrl+D empty-composer exit, fixed live footer ctx % meter (system prompt + tools + observed tokens + effective window), and fixed ACP stdio EOF request draining.",
