@@ -136,7 +136,7 @@ export const renderAgentGitHubHtmlPage = (opts: {
       min-height: 100%;
       background: var(--oa-void);
       color: var(--oa-ink-primary);
-      font-family: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Psionic Sans", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     body {

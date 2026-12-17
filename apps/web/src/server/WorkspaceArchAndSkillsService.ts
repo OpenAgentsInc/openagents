@@ -860,7 +860,7 @@ export const makeWorkspaceArchAndSkillsServiceImpl = (deps: {
       "<!doctype html>",
       '<html lang="en"><head><meta charset="utf-8" />',
       `<title>${escapeHtml(sanitizedGraph.title)} — OpenAgents Blueprint</title>`,
-      "<style>body{background:rgb(9,9,11);color:rgb(244,244,245);font-family:ui-sans-serif,system-ui,sans-serif;margin:0;padding:32px;}pre{background:rgb(24,24,27);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:16px;overflow:auto;color:rgb(228,228,231);font-size:13px;}button{background:rgb(24,24,27);color:rgb(244,244,245);border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;}</style>",
+      '<style>@font-face{font-family:"Psionic Sans";font-style:normal;font-display:swap;font-weight:100 900;src:url(/fonts/PsionicSans-Variable.woff2) format("woff2");}@font-face{font-family:"Psionic Mono";font-style:normal;font-display:swap;font-weight:100 900;src:url(/fonts/PsionicMono-Variable.woff2) format("woff2");}body{background:rgb(9,9,11);color:rgb(244,244,245);font-family:"Psionic Sans",sans-serif;margin:0;padding:32px;}pre{background:rgb(24,24,27);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:16px;overflow:auto;color:rgb(228,228,231);font-family:"Psionic Mono",monospace;font-size:13px;}button{background:rgb(24,24,27);color:rgb(244,244,245);border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:8px 14px;font-family:"Psionic Sans",sans-serif;font-size:13px;cursor:pointer;}</style>',
       "</head><body>",
       `<h1>${escapeHtml(sanitizedGraph.title)}</h1>`,
       `<div id="schematic">${svg}</div>`,

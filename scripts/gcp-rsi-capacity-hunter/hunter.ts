@@ -459,7 +459,7 @@ export function buildGrabNotificationEmail(opts: {
   ].join("\n")
 
   const html = `
-<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:640px;color:#111;">
+<div style="font-family:'Psionic Sans',sans-serif;max-width:640px;color:#111;">
   <h2 style="margin:0 0 12px;">Flex-Start Capacity Grabbed: ${profile.displayName}</h2>
   <p style="margin:0 0 14px;color:#333;">OpenAgents RSI Capacity Hunter secured a live slot in <strong>${grab.zone}</strong> and launched your workload automatically.</p>
   <table style="border-collapse:collapse;width:100%;font-size:14px;margin-bottom:16px;">
@@ -811,7 +811,7 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
         `Guardrails: MAX_ACTIVE_VMS=${config.maxActiveVms}, MAX_MONTHLY_USD=$${config.maxMonthlyUsd}, PROFILE_COOLDOWN_HOURS=${config.profileCooldownHours}h.`,
         `State ledger: gs://${config.bucket}/${config.prefix}/state.json`
       ].join("\n"),
-      html: `<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:640px;color:#111;">
+      html: `<div style="font-family:'Psionic Sans',sans-serif;max-width:640px;color:#111;">
         <h2 style="margin:0 0 10px;">OpenAgents GCP RSI Capacity Hunter is Live</h2>
         <p>Running every 15 minutes in <code>${config.project}</code> (<code>us-central1</code>) watching for DWS Flex-Start capacity across our RSI-as-a-Service &amp; Sarah Voice Coding profiles.</p>
         <ul>
@@ -975,7 +975,7 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
         `Artifacts: ${grab.outputGcs}`,
         receipt ? `\nReceipt:\n${JSON.stringify(receipt, null, 2)}` : ""
       ].join("\n"),
-      html: `<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:640px;">
+      html: `<div style="font-family:'Psionic Sans',sans-serif;max-width:640px;">
         <h3>RSI Flex-Start Run Completed: <code>${grab.vmName}</code></h3>
         <p>Loop: <strong>${grab.loopId}</strong> · Exit Code: <strong>${String(exitCode)}</strong></p>
         <p>Artifacts: <code>${grab.outputGcs}</code></p>

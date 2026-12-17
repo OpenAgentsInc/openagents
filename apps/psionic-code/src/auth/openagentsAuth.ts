@@ -99,7 +99,7 @@ const AuthMeJson = Schema.fromJsonString(AuthMeResponse)
 const OAUTH_DONE_HTML = `<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>Psionic Code — Logged in</title></head>
-<body style="background:#000;color:#f4f4f6;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
+<body style="background:#000;color:#f4f4f6;font-family:'Psionic Sans',sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
   <div style="text-align:center;max-width:420px;padding:32px;border:1px solid #2c2c34;border-radius:12px;background:#0b0b0d">
     <h1 style="font-size:18px;margin:0 0 8px">Psionic Code logged in</h1>
     <p style="color:#a1a1aa;font-size:14px;margin:0">You can close this tab and return to your terminal.</p>

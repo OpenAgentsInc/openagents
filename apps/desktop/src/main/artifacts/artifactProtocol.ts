@@ -106,7 +106,7 @@ function renderOfflineMermaidSvg(source) {
     pos.set(id, { x: width / 2, y: y + 22 });
     svgNodes += '<g class="oa-mmd-node" data-node-id="' + escapeHtml(id) + '">' +
       '<rect x="170" y="' + y + '" width="300" height="44" rx="8" fill="${DARKLIT_TOKENS.surface2}" stroke="${DARKLIT_TOKENS.hairlineStrong}" stroke-width="1" />' +
-      '<text x="320" y="' + (y + 27) + '" text-anchor="middle" fill="${DARKLIT_TOKENS.inkPrimary}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">' +
+      '<text x="320" y="' + (y + 27) + '" text-anchor="middle" fill="${DARKLIT_TOKENS.inkPrimary}" font-family="Psionic Mono, monospace" font-size="13">' +
       escapeHtml(label) + "</text></g>";
   });
   let svgEdges = "";

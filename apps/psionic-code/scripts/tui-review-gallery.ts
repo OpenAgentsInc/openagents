@@ -330,7 +330,7 @@ export function buildReviewWorkbenchHtml(manifest: GalleryManifest): string {
     html, body {
       margin: 0; padding: 0; height: 100%;
       background: var(--ground); color: var(--text);
-      font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Psionic Sans", sans-serif;
       font-size: 13px; line-height: 1.45;
     }
     .app { display: grid; grid-template-columns: 300px 1fr; height: 100vh; overflow: hidden; }
@@ -413,7 +413,7 @@ export function buildReviewWorkbenchHtml(manifest: GalleryManifest): string {
     .term-scroll { overflow-x: auto; }
     .term-frame {
       margin: 0; padding: 10px 12px;
-      font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+      font-family: "Psionic Mono", monospace;
       font-size: 12px; line-height: 1.28; white-space: pre; tab-size: 2;
     }
     .term-error { color: #fca5a5; background: #2a0a0d; }
@@ -448,7 +448,7 @@ export function buildReviewWorkbenchHtml(manifest: GalleryManifest): string {
     }
     .export-pre {
       flex: 1; overflow: auto; background: #050507; border: 1px solid var(--border); border-radius: 6px;
-      padding: 12px; font-family: "JetBrains Mono", Menlo, monospace; font-size: 11.5px; white-space: pre-wrap; margin: 0;
+      padding: 12px; font-family: "Psionic Mono", monospace; font-size: 11.5px; white-space: pre-wrap; margin: 0;
     }
   </style>
 </head>

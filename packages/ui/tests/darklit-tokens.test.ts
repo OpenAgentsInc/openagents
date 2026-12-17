@@ -165,10 +165,10 @@ describe("Darklit tokens", () => {
     }
   })
 
-  it("puts Psionic Sans and Psionic Mono first, self-hosted via fonts.css", () => {
+  it("puts Psionic Sans and Psionic Mono exclusively in font stacks, self-hosted via fonts.css", () => {
     const css = readStyle("variables-semantic.css")
-    expect(css).toContain('--font-sans: "Psionic Sans",')
-    expect(css).toContain('--font-mono: "Psionic Mono", ui-monospace,')
+    expect(css).toContain('--font-sans: "Psionic Sans", sans-serif;')
+    expect(css).toContain('--font-mono: "Psionic Mono", monospace;')
     expect(readStyle("globals.css")).toContain('font-feature-settings: "kern" 1;')
     const fontsCss = readStyle("fonts.css")
     expect(fontsCss).toContain('font-family: "Psionic Sans";')

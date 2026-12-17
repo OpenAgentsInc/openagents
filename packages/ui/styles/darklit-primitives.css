@@ -89,14 +89,7 @@
     --_dur-fast: var(--oa-dur-fast, 140ms);
     --_dur-base: var(--oa-dur-base, 220ms);
     --_dur-ring: var(--oa-dur-ring, 1100ms);
-    --_font: var(
-      --font-sans,
-      "Psionic Sans",
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      sans-serif
-    );
+    --_font: var(--font-sans, "Psionic Sans", sans-serif);
     --_text-heading: var(--text-heading, 0.9375rem);
     --_text-body: var(--text-body, 0.875rem);
     --_text-ui: var(--text-ui, 0.8125rem);

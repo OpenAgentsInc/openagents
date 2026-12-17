@@ -57,10 +57,12 @@ test("monospace families and font-mono classes", () => {
   const css = `
     @font-face { font-family: "Psionic Mono"; src: url(/fonts/PsionicMono-Variable.woff2) format("woff2"); }
     .a { font-family: var(--font-mono); }
-    .b { font-family: "Psionic Mono", Menlo, monospace; }
-    .c { font-family: "Psionic Sans", system-ui, sans-serif; }
+    .b { font-family: "Psionic Mono", monospace; }
+    .c { font-family: "Psionic Sans", sans-serif; }
   `
   assert.equal(countCss(css).monoFontFamily, 2)
+  assert.equal(countCss(css).nonPsionicFonts, 0)
+  assert.equal(countCss('.x { font-family: "Inter", -apple-system, sans-serif; }').nonPsionicFonts, 1)
   const ts = 'div([Class("font-mono text-xs")], []); const v = "var(--font-mono)"'
   assert.equal(countTs(ts).fontMonoClass, 1)
 })

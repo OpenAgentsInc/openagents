@@ -445,7 +445,7 @@ const FIXTURE_HARNESS_HTML = `<!doctype html>
   <meta charset="utf-8" />
   <title>OpenAgents Client Metrics Harness</title>
   <style>
-    body { margin: 0; font-family: system-ui, sans-serif; display: flex; height: 100vh; background: #0a0a0a; color: #fafafa; }
+    body { margin: 0; font-family: "Psionic Sans", sans-serif; display: flex; height: 100vh; background: #0a0a0a; color: #fafafa; }
     aside { width: 240px; border-right: 1px solid #262626; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
     aside button { text-align: left; padding: 8px 10px; background: #141414; color: #fafafa; border: 1px solid #262626; cursor: pointer; }
     main { flex: 1; display: flex; flex-direction: column; min-height: 0; }

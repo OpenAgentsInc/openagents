@@ -541,7 +541,7 @@ const renderContactSheet = async (page, outDir, captured, runMeta) => {
       padding: 24px;
       background: #000000;
       color: #fafafa;
-      font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: "Psionic Sans", sans-serif;
     }
     header {
       display: flex;

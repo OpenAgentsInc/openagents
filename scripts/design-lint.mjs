@@ -76,7 +76,8 @@ export const MEASURES = [
   { id: "headerMultipleBadges", label: "More than one badge in a header", target: 0 },
   { id: "multiMidDots", label: "Two or more mid-dots in one UI string", target: 0 },
   { id: "allCapsUiStrings", label: "ALL-CAPS UI copy strings (TS)", target: 0 },
-  { id: "retiredTerms", label: "Retired theme or kit terms in UI strings", target: 0 }
+  { id: "retiredTerms", label: "Retired theme or kit terms in UI strings", target: 0 },
+  { id: "nonPsionicFonts", label: "Non-Psionic font declarations or imports", target: 0 }
 ]
 
 export function emptyCounts() {
@@ -160,10 +161,27 @@ export function countHexLiterals(text) {
 
 const MONO_VALUE_RE = /mono|courier|menlo|consolas/i
 const FONT_FACE_BLOCK_RE = /@font-face\s*\{[^}]*\}/gi
+const ALLOWED_FONT_FACE_RE = /font-family\s*:\s*["']?Psionic (?:Sans|Mono)["']?/i
+const BANNED_FONT_FAMILY_TOKEN_RE =
+  /(?:(?<![A-Za-z0-9_-])(?:-apple-system|BlinkMacSystemFont|ui-sans-serif|ui-monospace|system-ui|SFMono(?:-Regular)?)(?![A-Za-z0-9_-])|\b(?:Inter(?:\s+Variable|\s+var)?|Geist(?:\s*Mono|\s*Sans)?|JetBrains\s*Mono|Berkeley\s*Mono|Fira\s*Code|IBM\s*Plex|Space\s*Grotesk|Plus\s*Jakarta|Monaspace|Roboto|SF\s*(?:Mono|Pro)|Menlo|Monaco|Consolas|Courier|Liberation\s*Mono|DejaVu|Segoe\s*UI|Helvetica|Arial)\b)/i
 
 export function countMonoFontFamilies(css) {
   const withoutFontFace = css.replace(FONT_FACE_BLOCK_RE, " ")
   return declarationValues(withoutFontFace, "font-family").filter((v) => MONO_VALUE_RE.test(v)).length
+}
+
+export function countNonPsionicFontsCss(css) {
+  let n = count(css, /(?:fonts\.googleapis\.com|fonts\.gstatic\.com|rsms\.me\/inter|@fontsource)/gi)
+  for (const m of css.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
+    if (!ALLOWED_FONT_FACE_RE.test(m[1] ?? "")) n++
+  }
+  const withoutFontFace = css.replace(FONT_FACE_BLOCK_RE, " ")
+  for (const prop of ["font-family", "--font-sans", "--font-mono"]) {
+    for (const v of declarationValues(withoutFontFace, prop)) {
+      if (BANNED_FONT_FAMILY_TOKEN_RE.test(v) || /^(?:sans-serif|monospace|serif)$/i.test(v.trim())) n++
+    }
+  }
+  return n
 }
 
 /** Font sizes under 12px, written in px or rem. */
@@ -232,6 +250,7 @@ export function countCss(source, { tokenFile = false } = {}) {
   c.gradients = count(css, GRADIENT_RE)
   c.spinners = count(css, SPINNER_RE)
   c.bounceEasings = countBounceEasings(css)
+  c.nonPsionicFonts = countNonPsionicFontsCss(css)
   return c
 }
 
@@ -273,6 +292,10 @@ export function countTs(source, { tokenFile = false, relPath = "" } = {}) {
     }
   }
   c.retiredTerms = count(ts, RETIRED_TERMS_RE)
+  c.nonPsionicFonts = count(ts, /(?:fonts\.googleapis\.com|fonts\.gstatic\.com|rsms\.me\/inter|@fontsource)/gi)
+  for (const m of ts.matchAll(/(?:\bfontFamily|\bfontStack|font-family|\.font)\s*[:=]\s*(["'`][^"'`\n]+["'`])/g)) {
+    if (BANNED_FONT_FAMILY_TOKEN_RE.test(m[1])) c.nonPsionicFonts++
+  }
   return c
 }
 

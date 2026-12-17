@@ -38,9 +38,10 @@
     "effect:diagnostics": "pnpm effect:diagnostics:packages && pnpm effect:diagnostics:psionic-code && pnpm effect:diagnostics:desktop && pnpm effect:diagnostics:confect && pnpm effect:diagnostics:web",
     "audit:wordiness": "node scripts/wordiness-audit.mjs",
     "audit:wordiness:check": "node scripts/wordiness-audit.mjs --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words 7000 --max-bloat 22 --top 5",
+    "check:fonts": "node scripts/check-psionic-fonts.mjs",
     "design:lint": "node scripts/design-lint.mjs",
-    "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check",
-    "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs",
+    "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check && node scripts/check-psionic-fonts.mjs",
+    "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs scripts/tests/check-psionic-fonts.test.mjs",
     "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm lint && pnpm check:packages && pnpm check:tsrs:packages && pnpm effect:diagnostics && pnpm doctest && pnpm test:packages && pnpm test:tear && pnpm --dir apps/psionic-code test:local && pnpm --dir apps/psionic-code test:cloud && pnpm --dir apps/psionic-code verify:purity -- --skip-binary-layers --out-dir /tmp/psionic-code-purity-verify && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {

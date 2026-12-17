@@ -76,7 +76,7 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     expect(isPrereleaseBypassPath("/.well-known/openid-configuration")).toBe(true)
     expect(isPrereleaseBypassPath("/.well-known/oauth-authorization-server")).toBe(true)
     expect(isPrereleaseBypassPath("/assets/index.js")).toBe(true)
-    expect(isPrereleaseBypassPath("/fonts/inter.woff2")).toBe(true)
+    expect(isPrereleaseBypassPath("/fonts/PsionicSans-Variable.woff2")).toBe(true)
     expect(isPrereleaseBypassPath("/update/api/latest/desktop/openagents/latest-mac.yml")).toBe(true)
     expect(isPrereleaseBypassPath("/AGENTS.md")).toBe(true)
     expect(isPrereleaseBypassPath("/skill.md")).toBe(true)

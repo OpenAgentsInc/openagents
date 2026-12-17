@@ -474,7 +474,7 @@ export const renderPrereleaseSplashHtml = (options?: {
       overscroll-behavior: none;
       background: var(--oa-void);
       color: var(--oa-ink-primary);
-      font-family: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Psionic Sans", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     @font-face {
@@ -517,7 +517,7 @@ export const renderPrereleaseSplashHtml = (options?: {
     .countdown {
       display: block;
       margin: 0;
-      font-family: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: "Psionic Sans", sans-serif;
       font-size: 22px;
       line-height: 28px;
       font-weight: 400;

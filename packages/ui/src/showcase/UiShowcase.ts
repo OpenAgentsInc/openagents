@@ -126,7 +126,7 @@ Renders **bold**, *italic*, \`inline code\`, and structured lists with semantic 
 > Built on Effect v4 and \`@effect/ui\` with zero React runtime.`
 
 const demoImageDataUri =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='120' viewBox='0 0 320 120'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%230285ff'/%3E%3Cstop offset='100%25' stop-color='%23924ff7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='320' height='120' rx='12' fill='url(%23g)'/%3E%3Ctext x='24' y='68' fill='white' font-family='system-ui' font-size='20' font-weight='600'%3EOpenAgents UI%3C/text%3E%3C/svg%3E"
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='120' viewBox='0 0 320 120'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%230285ff'/%3E%3Cstop offset='100%25' stop-color='%23924ff7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='320' height='120' rx='12' fill='url(%23g)'/%3E%3Ctext x='24' y='68' fill='white' font-family='Psionic Sans, sans-serif' font-size='20' font-weight='600'%3EOpenAgents UI%3C/text%3E%3C/svg%3E"
 
 const ShowcaseSection = <Msg>(
   h: Html.H<Msg>,

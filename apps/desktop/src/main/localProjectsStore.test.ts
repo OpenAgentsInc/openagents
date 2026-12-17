@@ -97,11 +97,11 @@ describe("Local-First Parity Stores (Wave T3, #14461)", () => {
 
       const revised = mem.revise({
         key: "ui_theme",
-        value: "Darklit Inter Variable",
+        value: "Darklit Psionic Sans",
         scope: "user"
       })
       expect(revised.ok).toBe(true)
-      expect(mem.listFacts()[0]?.value).toBe("Darklit Inter Variable")
+      expect(mem.listFacts()[0]?.value).toBe("Darklit Psionic Sans")
 
       const exportRes = mem.exportPromotableFacts(["ui_theme"])
       expect(exportRes.clean).toHaveLength(1)

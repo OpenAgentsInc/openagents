@@ -1063,7 +1063,7 @@
 }
 
 .oa-pm-editor :not(pre) > code {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--font-mono, "Psionic Mono", monospace);
   font-size: 0.85em;
   background-color: var(--oa-composer-accent);
   border-radius: var(--oa-radius-control);
@@ -1076,7 +1076,7 @@
   border-radius: 0.5rem;
   border: 1px solid var(--oa-composer-outline);
   background-color: var(--oa-composer-input-bg);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--font-mono, "Psionic Mono", monospace);
   font-size: 0.8125rem;
   line-height: 1.45;
   overflow-x: auto;
@@ -1092,7 +1092,7 @@
 }
 
 .oa-typed-emphasis-code {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--font-mono, "Psionic Mono", monospace);
   font-size: 0.85em;
   background-color: var(--oa-composer-accent);
   border-radius: var(--oa-radius-control);
@@ -1100,7 +1100,7 @@
 }
 
 .oa-typed-emphasis-delim {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono, "Psionic Mono", monospace);
   letter-spacing: -1ch;
   line-height: 0;
   -webkit-text-fill-color: transparent;

@@ -195,7 +195,7 @@ const escapeHtml = (raw: string): string =>
     .replace(/'/g, "&#39;")
 
 const renderMcpOAuthResultHtml = (title: string, detail: string, ok: boolean): string =>
-  `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0a0a;color:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,sans-serif}main{max-width:420px;padding:28px 32px;border:1px solid #262626;border-radius:16px;background:#141414}h1{margin:0 0 8px;font-size:16px;font-weight:600;color:${ok ? "#f5f5f5" : "#f87171"}}p{margin:0;font-size:13px;line-height:1.5;color:#a3a3a3}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></body></html>`
+  `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0a0a;color:#f5f5f5;font-family:"Psionic Sans",sans-serif}main{max-width:420px;padding:28px 32px;border:1px solid #262626;border-radius:16px;background:#141414}h1{margin:0 0 8px;font-size:16px;font-weight:600;color:${ok ? "#f5f5f5" : "#f87171"}}p{margin:0;font-size:13px;line-height:1.5;color:#a3a3a3}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></body></html>`
 
 const completeMcpOAuthBinding = async (
   ctx: IdeInvokeContext,

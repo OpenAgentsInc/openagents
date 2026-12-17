@@ -16,8 +16,7 @@ export const DARKLIT_OUTBOUND = {
   /** Solid stand-in for the hairline where rgba() is dropped. */
   hairlineSolid: "#141414",
   hairline: "rgba(255,255,255,0.08)",
-  fontStack:
-    "'Psionic Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+  fontStack: "'Psionic Sans',sans-serif"
 } as const
 
 /** Path of the hosted mark, served from `apps/web/public/email/mark.png`. */

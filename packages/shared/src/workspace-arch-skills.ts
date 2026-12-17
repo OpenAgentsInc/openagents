@@ -469,8 +469,8 @@ export const renderDeterministicSchematicSvg = (
     "    </marker>",
     "  </defs>",
     `  <rect x="0" y="0" width="${layout.width}" height="${layout.height}" fill="#09090b" />`,
-    `  <text x="32" y="36" fill="#f4f4f5" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="600">${escapeXml(layout.title)}</text>`,
-    `  <text x="32" y="54" fill="#a1a1aa" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12">${escapeXml(graph.scope_label)} | ${layout.nodes.length} resources | ${formatUsdMicrosShort(graph.total_usd_spend_micros)} USD</text>`
+    `  <text x="32" y="36" fill="#f4f4f5" font-family="Psionic Sans, sans-serif" font-size="16" font-weight="600">${escapeXml(layout.title)}</text>`,
+    `  <text x="32" y="54" fill="#a1a1aa" font-family="Psionic Mono, monospace" font-size="12">${escapeXml(graph.scope_label)} | ${layout.nodes.length} resources | ${formatUsdMicrosShort(graph.total_usd_spend_micros)} USD</text>`
   ]
 
   for (const edge of layout.edges) {
@@ -491,10 +491,10 @@ export const renderDeterministicSchematicSvg = (
       `    <rect x="0" y="0" width="${node.width}" height="${node.height}" rx="6" ry="6" fill="#18181b" stroke="#27272a" stroke-width="1" />`
     )
     lines.push(
-      `    <text x="14" y="28" fill="#f4f4f5" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="500">${escapeXml(label)}</text>`
+      `    <text x="14" y="28" fill="#f4f4f5" font-family="Psionic Sans, sans-serif" font-size="14" font-weight="500">${escapeXml(label)}</text>`
     )
     lines.push(
-      `    <text x="14" y="50" fill="#a1a1aa" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12">${escapeXml(meta)}</text>`
+      `    <text x="14" y="50" fill="#a1a1aa" font-family="Psionic Mono, monospace" font-size="12">${escapeXml(meta)}</text>`
     )
     lines.push("  </g>")
   }

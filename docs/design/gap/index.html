@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#000000">
 <title>OpenAgents design gap</title>
-<link rel="preconnect" href="https://rsms.me/">
-<link rel="stylesheet" href="https://rsms.me/inter/inter.css">
 <style>
+@font-face{font-family:"Psionic Sans";src:url("../psionic-typeface/fonts/PsionicSans-Variable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Psionic Mono";src:url("../psionic-typeface/fonts/PsionicMono-Variable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
 :root{
   --void:#000;--s0:#09090B;--s1:#0E0E11;--s2:#141418;--s3:#1C1C21;
   --hs:rgba(255,255,255,.05);--h:rgba(255,255,255,.08);--hx:rgba(255,255,255,.16);
@@ -16,7 +16,7 @@
   --ease:cubic-bezier(.22,1,.36,1);
 }
 *{box-sizing:border-box}
-html{background:var(--void);color:var(--b);font-family:"Inter var",Inter,-apple-system,system-ui,sans-serif;font-feature-settings:"cv02","cv03","cv04","cv11";font-size:14px;line-height:22px;-webkit-font-smoothing:antialiased;scroll-behavior:smooth}
+html{background:var(--void);color:var(--b);font-family:"Psionic Sans",sans-serif;font-size:14px;line-height:22px;-webkit-font-smoothing:antialiased;scroll-behavior:smooth}
 html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 body{margin:0}
 #scroll{position:fixed;inset:0;overflow-y:auto;overscroll-behavior:none;scroll-behavior:smooth;background:var(--void)}
@@ -67,11 +67,11 @@ section{padding:72px 0;border-bottom:1px solid var(--hs)}
 .fails{padding:10px 16px;border-top:1px solid var(--hs);font-size:12px;color:var(--m)}
 .fails b{color:var(--b);font-weight:400}
 /* ---- "now" look: Institute Noir values from the audit ---- */
-.now{--bg:#0a0a0c;--side:#020203;--bd:#2a2a2e;--tx:#e6e6e6;--mu:#8a8a90;--em:#10b981;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg)!important;color:var(--tx);font-family:-apple-system,system-ui,sans-serif}
+.now{--bg:#0a0a0c;--side:#020203;--bd:#2a2a2e;--tx:#e6e6e6;--mu:#8a8a90;--em:#10b981;--mono:"Psionic Mono",monospace;background:var(--bg)!important;color:var(--tx);font-family:"Psionic Sans",sans-serif}
 .now .card{border:1px solid var(--bd);background:#111114;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .now .badge{display:inline-block;font:600 10px/16px var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:1px 6px;border-radius:4px}
 .now .g{background:rgba(16,185,129,.18);color:#34d399}.now .y{background:rgba(245,158,11,.18);color:#fbbf24}.now .r{background:#dc2626;color:#fff}.now .bl{background:rgba(59,130,246,.2);color:#60a5fa}.now .gr{background:#222;color:#aaa}
-.now .btn{font:600 12px/1 -apple-system,sans-serif;padding:8px 12px;border-radius:6px;border:1px solid var(--bd);background:#1a1a1e;color:var(--tx)}
+.now .btn{font:600 12px/1 "Psionic Sans",sans-serif;padding:8px 12px;border-radius:6px;border:1px solid var(--bd);background:#1a1a1e;color:var(--tx)}
 .now .btn.pri{background:var(--em);border-color:var(--em);color:#04130d}
 .now .mono{font-family:var(--mono);font-size:11px;color:var(--mu)}
 .now .eyebrow{font:600 10px/1 var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--mu)}
@@ -92,7 +92,7 @@ table{width:100%;border-collapse:collapse;font-size:13px;margin-top:24px}
 th{text-align:left;color:var(--m);font-weight:400;padding:8px 12px 8px 0;border-bottom:1px solid var(--h)}
 td{padding:9px 12px 9px 0;border-bottom:1px solid var(--hs);vertical-align:top}
 td:first-child{color:var(--p)}td.r,th.r{text-align:right}
-td code,p code{font:12.5px/20px "JetBrains Mono",ui-monospace,Menlo,monospace;color:var(--b)}
+td code,p code{font:12.5px/20px "Psionic Mono",monospace;color:var(--b)}
 /* roadmap */
 .phases{display:grid;grid-template-columns:repeat(10,1fr);gap:1px;background:var(--h);border:1px solid var(--h);border-radius:12px;overflow:hidden;margin-top:32px}
 .ph{background:var(--void);padding:14px 12px 16px;display:flex;flex-direction:column;gap:6px;min-height:230px}
@@ -159,7 +159,7 @@ footer{padding:40px 0 80px;color:var(--m);font-size:12px}
   <div class="cmp">
     <div class="now"><div class="hd"><b>Now</b><span>system stack, mono chrome</span></div><div class="stage"><div class="col">
       <div class="eyebrow">Workspace · Settings</div>
-      <div style="font:700 18px/1.3 -apple-system,sans-serif">Connected Accounts</div>
+      <div style="font:700 18px/1.3 'Psionic Sans',sans-serif">Connected Accounts</div>
       <div style="font-size:12px;color:var(--mu)">Manage the provider accounts that OpenAgents can use to run models on your behalf across devices.</div>
       <div class="mono" style="font-size:10px">3 ACTIVE · 12.4K TOKENS · 9.5PX META</div></div></div>
       <div class="fails">Fails: <b>Inter not loaded · mono in 135 of 166 font rules · 125 sizes under 12 px · 68 uppercase uses</b></div></div>
@@ -183,8 +183,8 @@ footer{padding:40px 0 80px;color:var(--m);font-size:12px}
   <div class="case"><div class="meta"><h3>Settings row</h3><span>C11, C12, C13</span></div>
   <div class="cmp">
     <div class="now"><div class="hd"><b>Now</b><span>99 descriptions</span></div><div class="stage"><div class="col">
-      <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center;box-shadow:none"><div style="flex:1"><div style="font:600 13px/1.4 -apple-system,system-ui,sans-serif">External Delegates — Claude Code (Agent SDK)</div><div style="font-size:11.5px;color:var(--mu);line-height:1.45">Delegate specialized complex tasks to Claude Code via the delegate_claude tool. Requires the Claude Code CLI to be installed and authenticated on this machine.</div></div><span class="badge g">Enabled</span></div>
-      <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center;box-shadow:none"><div style="flex:1"><div style="font:600 13px/1.4 -apple-system,system-ui,sans-serif">Slack signing secret (AES-256-GCM Encrypted, Write-Only)</div><div class="mono">SLACK_SIGNING_SECRET · https://openagents.com/api/slack/events</div></div><span class="btn">Rotate</span></div></div></div>
+      <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center;box-shadow:none"><div style="flex:1"><div style="font:600 13px/1.4 'Psionic Sans',sans-serif">External Delegates — Claude Code (Agent SDK)</div><div style="font-size:11.5px;color:var(--mu);line-height:1.45">Delegate specialized complex tasks to Claude Code via the delegate_claude tool. Requires the Claude Code CLI to be installed and authenticated on this machine.</div></div><span class="badge g">Enabled</span></div>
+      <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center;box-shadow:none"><div style="flex:1"><div style="font:600 13px/1.4 'Psionic Sans',sans-serif">Slack signing secret (AES-256-GCM Encrypted, Write-Only)</div><div class="mono">SLACK_SIGNING_SECRET · https://openagents.com/api/slack/events</div></div><span class="btn">Rotate</span></div></div></div>
       <div class="fails">Fails: <b>bordered cards · subtitles · cipher, env var and URL on the surface</b></div></div>
     <div class="v2"><div class="hd"><b>v2</b><span>flat rows, hints on focus</span></div><div class="stage"><div class="col" style="gap:0">
       <div class="row"><span class="ring ok"></span><b>Claude Code</b><span class="sp"></span><span>On</span></div>
@@ -255,7 +255,7 @@ footer{padding:40px 0 80px;color:var(--m);font-size:12px}
   <div class="cmp">
     <div class="now"><div class="hd"><b>Now</b><span>631-word voice funnel</span></div><div class="stage"><div class="col" style="align-items:center;text-align:center">
       <div style="width:70px;height:70px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#34d399,#064e3b);box-shadow:0 0 40px rgba(16,185,129,.5)"></div>
-      <div style="font:600 14px/1.3 -apple-system,system-ui,sans-serif">Listening…</div>
+      <div style="font:600 14px/1.3 'Psionic Sans',sans-serif">Listening…</div>
       <div style="font-size:11.5px;color:var(--mu);max-width:34ch">Speak naturally. Sarah can hear you and will respond when you pause. Tap the orb to mute.</div>
       <div style="display:flex;gap:6px"><span class="badge gr">Preset: Warm</span><span class="badge gr">Thinking: High</span></div></div></div>
       <div class="fails">Fails: <b>caption · glow · coloured orb · instructions · badges</b></div></div>

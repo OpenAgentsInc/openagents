@@ -209,7 +209,7 @@ export const AttachPsionicCodeMatrix = Mount.makeStream(
             ctx.fillStyle = palette.voidBg
             ctx.fillRect(0, 0, width, height)
 
-            ctx.font = '400 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+            ctx.font = '400 13px "Psionic Mono", monospace'
             ctx.textAlign = "center"
             ctx.textBaseline = "middle"
 

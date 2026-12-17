@@ -104,7 +104,7 @@ const startTestAppServer = () =>
     res.end(`<!doctype html>
 <html>
   <head><title>Demo Preview App</title></head>
-  <body style="margin:0;padding:24px;font-family:sans-serif;">
+  <body style="margin:0;padding:24px;font-family:'Psionic Sans',sans-serif;">
     <h1 id="heading">Hello Live Preview</h1>
     <button id="submit-btn" class="primary-cta" style="width:160px;height:44px;">Save Changes</button>
     <input id="name-input" type="text" placeholder="Type name" />

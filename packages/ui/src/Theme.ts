@@ -54,9 +54,8 @@ export const DARKLIT_TOKENS = {
   durFastMs: 140,
   durBaseMs: 220,
   durRingMs: 1100,
-  fontSans:
-    '"Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  fontMono: '"Psionic Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+  fontSans: '"Psionic Sans", sans-serif',
+  fontMono: '"Psionic Mono", monospace',
   fontFeatureSettings: '"kern" 1'
 } as const
 

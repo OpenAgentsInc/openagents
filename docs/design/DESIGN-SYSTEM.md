@@ -11,8 +11,8 @@ Grounded in [DESIGN-THEORY.md](DESIGN-THEORY.md), `OA-Device.png`, and `OpenAgen
 `Psionic Sans` (`PsionicSans-Variable.woff2`) is the **single UI typeface** for all headings, labels, navigation, prose, buttons, and website pages. `Psionic Mono` (`PsionicMono-Variable.woff2`) is the self-hosted variable monospace typeface for code, diffs, terminals, and raw values.
 
 ```css
---font-sans: "Psionic Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
---font-mono: "Psionic Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+--font-sans: "Psionic Sans", sans-serif;
+--font-mono: "Psionic Mono", monospace;
 ```
 
 ### OpenType & Rendering Rules
@@ -187,7 +187,7 @@ Every product noun has one glyph and one name. The glyph is the same in navigati
 
 ### 5.1 Sidebar / Navigation (`OA-Device.png` Left)
 - **Top row:** `+ New` (left) + `<` collapse chevron (right).
-- **Body:** Flat list of `○` + concise thread/agent titles (`13px Inter`, `#A1A1A6`, hover `#F5F5F7`). No timestamps, no model badges, no subtitles, no horizontal dividers between rows.
+- **Body:** Flat list of `○` + concise thread/agent titles (`13px Psionic Sans`, `#A1A1A6`, hover `#F5F5F7`). No timestamps, no model badges, no subtitles, no horizontal dividers between rows.
 - **Footer (3 items max):** `○ Profile`, `sliders Settings`, `Credits` (with quiet tabular `$48.72` on hover or right edge).
 
 ### 5.2 Idle / Voice Presence Screen (`OA-Device.png` Center)
@@ -197,14 +197,14 @@ Every product noun has one glyph and one name. The glyph is the same in navigati
 - **Visible words:** **0** (or optional whisper-quiet `New conversation` / `Ask anything` on text-first desktop).
 
 ### 5.3 Active Thread & Execution Rail (`OA-Device.png` Right)
-- **Header:** `>` chevron + thread title (`15px Inter`, `#F5F5F7`). Zero toolbar icon soup; secondary actions live behind a single right `···`.
-- **Messages:** Bubble-free `Inter` `14px/22px` in `#A1A1A6` (assistant) and `#F5F5F7` (user). No avatars, no role labels, no boxes.
+- **Header:** `>` chevron + thread title (`15px Psionic Sans`, `#F5F5F7`). Zero toolbar icon soup; secondary actions live behind a single right `···`.
+- **Messages:** Bubble-free `Psionic Sans` `14px/22px` in `#A1A1A6` (assistant) and `#F5F5F7` (user). No avatars, no role labels, no boxes.
 - **Execution Rail:** `1px` vertical hairline (`--oa-hairline`) on the left connecting `◠` (active) and `○` (complete/next) steps with **2-word titles** (`Coding agent..`, `Running tests..`, `Opening PR..`). Clicking a step expands tool output inline (Layer 1).
 - **Composer Pill:** Single `48px` dark bar (`--oa-surface-1`, `1px` `--oa-hairline`, `radius: 18px`): left `waveform` icon, placeholder `Ask anything`, right `↑` arrow. Model/folder selectors sit as whisper-quiet ghost icons or inside `···` — never colorful pill clusters.
 - **Focus mode:** One shortcut hides both sidebars and the header actions. The Ring and the composer stay. The Ring opens the connector tree (§5.7).
 
 ### 5.4 Spatial Graph & Inspector (`OpenAgents-Deck.pdf` Slide 4)
-- **Left rail:** Minimal mode list (`12px Inter`, active item highlighted `#F5F5F7` with `1px` horizontal tick).
+- **Left rail:** Minimal mode list (`12px Psionic Sans`, active item highlighted `#F5F5F7` with `1px` horizontal tick).
 - **Center canvas:** Radial `#000000` graph with subtle concentric halo (`#0D0D0F`), central machined Ring, and `1px` Bezier splines branching to `○` nodes.
 - **Right inspector (Layer 1, on-demand only):** `260px` obsidian card (`--oa-surface-1`, `1px` `--oa-hairline`, `12px` radius):
   - `○ Node Name` + `1px` divider
@@ -222,7 +222,7 @@ Every product noun has one glyph and one name. The glyph is the same in navigati
 - **Advanced / technical fields** (manifest YAML, OTLP endpoints, swarm upload limits, cipher specs) stay collapsed behind a single `Advanced` disclosure or `···`.
 
 ### 5.6 Public Website (`openagents.com` — Deck Slides 1, 2, 5, 6, 8)
-- **Hero (`/`):** Pure `#000000`, the power-symbol mark ([MARK.md](MARK.md)), 4–6 word `Inter` display headline (`One agent. Every device.`), 1-line subtitle (`≤ 14` words), single OS-detected download row, quiet secondary links.
+- **Hero (`/`):** Pure `#000000`, the power-symbol mark ([MARK.md](MARK.md)), 4–6 word `Psionic Sans` display headline (`One agent. Every device.`), 1-line subtitle (`≤ 14` words), single OS-detected download row, quiet secondary links.
 - **Feature & Pricing Sections (`/`, `/pricing`, `/about`):** Adopt the **Deck Slide 5–6 Radial Spline Layout** — central OpenAgents Ring branching via `1px` Bezier curves into 4–6 **two-tone single-line statements** (`Local` `free forever, bring your own keys` · `Cloud` `pay-as-you-go USD credits`). Zero 4-column enterprise prose tables.
 
 ### 5.7 Connector Tree Navigation
