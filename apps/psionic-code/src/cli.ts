@@ -1,836 +1,376 @@
 #!/usr/bin/env bun
 /**
- * Layer 8 — Cold-start CLI entrypoint for Psionic Code.
- *
- * Fast-paths (`--version`, `--help`) deliberately avoid importing heavy engine or OpenTUI
- * modules so startup latency stays near zero.
+ * Layer 8 — Declarative `effect/cli` entrypoint for Psionic Code.
+ * Adapted from `anomalyco/opencode` (`packages/cli/src/index.ts` @ `611984b651`, MIT).
  */
+import path from "node:path"
 import { pathToFileURL } from "node:url"
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Layer from "effect/Layer"
+import { defaultTeardown } from "effect/Runtime"
+import * as CliConfig from "effect/cli/CliConfig"
+import * as CliError from "effect/cli/CliError"
+import * as CliOutput from "effect/cli/CliOutput"
+import * as GlobalFlag from "effect/cli/GlobalFlag"
 import type { ExecutionMode } from "./chat/provider.ts"
-import {
-  buildCliSettingsContext,
-  formatHelp,
-  formatVersion,
-  isGatedRemoteSubcommand,
-  matchesCliDebugFilter,
-  parseCliArgs,
-  resolveEffectiveSystemPrompt,
-  writeCliDebugLog,
-  type CliResult,
-  type ParseCliArgsOptions,
-  type ParsedCliArgs,
-  type WriteCliDebugLogOptions
-} from "./cliArgs.ts"
+import { Commands, normalizeCliArgv } from "./cli/commands.ts"
+import { Runtime } from "./cli/runtime.ts"
+import { buildCliSettingsContext, checkGatedSubcommandError, formatHelp, formatVersion, isGatedRemoteSubcommand, matchesCliDebugFilter, parseCliArgs, resolveCapturedInvocation, resolveEffectiveSystemPrompt, writeCliDebugLog, type CliResult, type ParseCliArgsOptions, type ParsedCliArgs, type SharedConfigInput, type WriteCliDebugLogOptions } from "./cliArgs.ts"
 import { isWorkspaceTrustFeatureEnabled } from "./features.ts"
+import { ensureLoopbackNoProxy } from "./runtime/network.ts"
+import { ShutdownDeadline, restoreTerminalSync } from "./runtime/shutdown.ts"
 import { StartupProfiler } from "./telemetry/startupProfiler.ts"
+import { PSIONIC_CODE_BIN, PSIONIC_CODE_VERSION } from "./version.ts"
 
-export {
-  buildCliSettingsContext,
-  formatHelp,
-  formatVersion,
-  matchesCliDebugFilter,
-  parseCliArgs,
-  resolveEffectiveSystemPrompt,
-  writeCliDebugLog,
-  type CliResult,
-  type ParseCliArgsOptions,
-  type ParsedCliArgs,
-  type WriteCliDebugLogOptions
+ensureLoopbackNoProxy()
+delete process.env["OSC7577_TOKEN"]
+
+export { buildCliSettingsContext, formatHelp, formatVersion, matchesCliDebugFilter, parseCliArgs, resolveEffectiveSystemPrompt, writeCliDebugLog, type CliResult, type ParseCliArgsOptions, type ParsedCliArgs, type WriteCliDebugLogOptions }
+
+export function redactCliArgsForLog(args: ReadonlyArray<string>): ReadonlyArray<string> {
+  const secretFlags = new Set(["--api-key", "--token"])
+  const addIdx = args.findIndex((a, idx) => (a === "provider" || a === "providers") && args[idx + 1] === "add")
+  const secretStart = addIdx === -1 ? args.length : addIdx + 3
+  const out: Array<string> = []
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!, eq = arg.indexOf("=")
+    if (i >= secretStart) out.push("<redacted>")
+    else if (eq > 0 && secretFlags.has(arg.slice(0, eq))) out.push(`${arg.slice(0, eq)}=<redacted>`)
+    else if (secretFlags.has(arg)) { out.push(arg); if (i + 1 < args.length) { out.push("<redacted>"); i += 1 } }
+    else out.push(arg)
+  }
+  return out
 }
 
-/**
- * Synchronous fast-path evaluator for `--version`, `--help`, and argument validation.
- */
 export function runCli(argv: ReadonlyArray<string>): CliResult {
-  const parsed = parseCliArgs(argv)
-  if (parsed.mode === "version") {
-    return { exitCode: 0, stdout: `${formatVersion()}\n`, stderr: "" }
-  }
-  if (parsed.mode === "help") {
-    return { exitCode: 0, stdout: `${formatHelp()}\n`, stderr: "" }
-  }
-  if (parsed.mode === "error") {
-    return { exitCode: 2, stdout: "", stderr: `${parsed.error ?? "Invalid arguments"}\n` }
-  }
-  if (typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) {
-    return { exitCode: 0, stdout: "", stderr: "" }
-  }
-  if (isGatedRemoteSubcommand(parsed.mode)) {
-    return {
-      exitCode: 2,
-      stdout: "",
-      stderr: `${parsed.mode} is not included in Psionic Code v0.2 (local Psionic build).\n`
-    }
-  }
+  const p = parseCliArgs(argv)
+  if (p.mode === "version") return { exitCode: 0, stdout: `${formatVersion()}\n`, stderr: "" }
+  if (p.mode === "help") return { exitCode: 0, stdout: `${formatHelp()}\n`, stderr: "" }
+  if (p.mode === "error") return { exitCode: 2, stdout: "", stderr: `${p.error ?? "Invalid arguments"}\n` }
+  if (!(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) && isGatedRemoteSubcommand(p.mode)) return { exitCode: 2, stdout: "", stderr: `${p.mode} is not included in Psionic Code v0.2 (local Psionic build).\n` }
   return { exitCode: 0, stdout: "", stderr: "" }
 }
 
-function isOpenTuiRuntimeSupported(): boolean {
+const isOpenTuiRuntimeSupported = (): boolean => {
   if ("Bun" in globalThis) return true
-  const parts = process.versions.node.split(".").map((n) => Number.parseInt(n, 10))
-  const major = parts[0] ?? 0
-  const minor = parts[1] ?? 0
-  return major > 26 || (major === 26 && minor >= 4)
+  const [maj = 0, min = 0] = process.versions.node.split(".").map((n) => Number.parseInt(n, 10))
+  return maj > 26 || (maj === 26 && min >= 4)
 }
 
-export interface CreateCliWorkspaceTrustPrompterOptions {
-  readonly write?: ((chunk: string) => void) | undefined
-  readonly readLine?: ((prompt: string) => Promise<string>) | undefined
-  readonly allowSafeMode?: boolean | undefined
-  readonly onDecision?:
-    | ((result: {
-        readonly trusted: boolean
-        readonly action: "trust" | "safe-mode" | "exit"
-        readonly canonicalPath: string
-      }) => void)
-    | undefined
-}
+export interface CreateCliWorkspaceTrustPrompterOptions { readonly write?: ((chunk: string) => void) | undefined; readonly readLine?: ((prompt: string) => Promise<string>) | undefined; readonly allowSafeMode?: boolean | undefined; readonly onDecision?: ((result: { readonly trusted: boolean; readonly action: "trust" | "safe-mode" | "exit"; readonly canonicalPath: string }) => void) | undefined }
 
-/**
- * Creates a `promptForWorkspaceTrust` callback backed by `inspectTrustDialogRisks` and
- * `createWorkspaceTrustPrompter` from `src/tui/trustDialog.ts`.
- */
-export function createCliWorkspaceTrustPrompter(
-  options: CreateCliWorkspaceTrustPrompterOptions = {}
-): (request: { readonly cwd: string; readonly canonicalPath: string }) => Promise<boolean> {
-  return async (request: {
-    readonly cwd: string
-    readonly canonicalPath: string
-  }): Promise<boolean> => {
-    const { createWorkspaceTrustPrompter, inspectTrustDialogRisks } = await import(
-      "./tui/trustDialog.ts"
-    )
-    const inspection = inspectTrustDialogRisks(request.canonicalPath)
+export function createCliWorkspaceTrustPrompter(options: CreateCliWorkspaceTrustPrompterOptions = {}) {
+  return async (request: { readonly cwd: string; readonly canonicalPath: string }): Promise<boolean> => {
+    const { createWorkspaceTrustPrompter, inspectTrustDialogRisks } = await import("./tui/trustDialog.ts")
     const write = options.write ?? ((chunk: string) => process.stderr.write(chunk))
-    const readLine =
-      options.readLine ??
-      (async (promptText: string): Promise<string> => {
-        const readline = await import("node:readline/promises")
-        const rl = readline.createInterface({
-          input: process.stdin,
-          output: process.stderr
-        })
-        try {
-          return await rl.question(promptText)
-        } finally {
-          rl.close()
-        }
-      })
-
-    const prompter = createWorkspaceTrustPrompter(
-      async (descriptor, controller) => {
-        const state = controller.getState()
-        write(`\n${descriptor.title}\n`)
-        write(`Workspace: ${state.canonicalPath}\n`)
-        if (state.inspection.items.length > 0) {
-          write("Detected workspace files:\n")
-          for (const item of state.inspection.items.slice(0, state.maxVisibleRiskItems)) {
-            const detail = item.detail ? ` (${item.detail})` : ""
-            write(`  - [${item.category.toUpperCase()}] ${item.relativePath}${detail}\n`)
-          }
-          if (state.inspection.items.length > state.maxVisibleRiskItems) {
-            write(
-              `  ... and ${state.inspection.items.length - state.maxVisibleRiskItems} more item(s)\n`
-            )
-          }
-        }
-        write("\n")
-        for (const opt of state.options) {
-          write(`  [${opt.index}] ${opt.label} — ${opt.description}\n`)
-        }
-        const answer = (await readLine(`\nSelect [1-${state.options.length}] (default 1): `))
-          .trim()
-          .toLowerCase()
-        let keyInput: {
-          readonly name: string
-          readonly sequence: string
-          readonly ctrl: boolean
-          readonly meta: boolean
-          readonly shift: boolean
-        }
-        if (answer === "" || answer === "1" || answer === "y" || answer === "yes") {
-          keyInput = { name: "1", sequence: "1", ctrl: false, meta: false, shift: false }
-        } else if (
-          (answer === "2" || answer === "s" || answer === "safe") &&
-          state.options.length >= 2
-        ) {
-          keyInput = { name: "2", sequence: "2", ctrl: false, meta: false, shift: false }
-        } else if (answer === "3" || answer === "n" || answer === "no" || answer === "q") {
-          const exitIndex = String(state.options.length)
-          keyInput = { name: exitIndex, sequence: exitIndex, ctrl: false, meta: false, shift: false }
-        } else {
-          keyInput = { name: "escape", sequence: "\x1b", ctrl: false, meta: false, shift: false }
-        }
-        const handled = controller.handleKey(keyInput)
-        const result = handled.handled && handled.close ? handled.result : undefined
-        if (result) {
-          options.onDecision?.({
-            trusted: result.trusted,
-            action: result.action,
-            canonicalPath: result.canonicalPath
-          })
-        }
-        return result
-      },
-      { allowSafeMode: options.allowSafeMode ?? true }
-    )
-
-    return prompter({
-      cwd: request.cwd,
-      canonicalPath: request.canonicalPath,
-      artifacts: inspection.artifacts
+    const readLine = options.readLine ?? (async (promptText: string) => {
+      const rl = (await import("node:readline/promises")).createInterface({ input: process.stdin, output: process.stderr })
+      try { return await rl.question(promptText) } finally { rl.close() }
     })
-  }
-}
-
-function applyCliRuntimeEnv(
-  parsed: ParsedCliArgs,
-  resolvedAppendSystemPrompt?: string
-): void {
-  if (parsed.bare) {
-    process.env["PSIONIC_BARE"] = "1"
-  }
-  if (parsed.verbose) {
-    process.env["PSIONIC_VERBOSE"] = "1"
-  }
-  if (parsed.debug !== undefined) {
-    process.env["PSIONIC_DEBUG"] = parsed.debug === true ? "*" : parsed.debug
-  }
-  if (parsed.debugToStderr) {
-    process.env["PSIONIC_DEBUG_TO_STDERR"] = "1"
-  }
-  if (parsed.debugFile) {
-    process.env["PSIONIC_DEBUG_FILE"] = parsed.debugFile
-  }
-  if (resolvedAppendSystemPrompt !== undefined) {
-    process.env["PSIONIC_APPEND_SYSTEM_PROMPT"] = resolvedAppendSystemPrompt
-  }
-  if (parsed.fallbackModel) {
-    process.env["PSIONIC_FALLBACK_MODEL"] = parsed.fallbackModel
-  }
-  if (parsed.sessionId) {
-    process.env["PSIONIC_SESSION_ID"] = parsed.sessionId
-  }
-  if (parsed.sessionName) {
-    process.env["PSIONIC_SESSION_NAME"] = parsed.sessionName
-  }
-  if (parsed.forkSession) {
-    process.env["PSIONIC_FORK_SESSION"] = "1"
-  }
-  if (parsed.noSessionPersistence) {
-    process.env["PSIONIC_NO_SESSION_PERSISTENCE"] = "1"
-  }
-  if (parsed.tmux) {
-    process.env["PSIONIC_TMUX"] = parsed.tmux === "classic" ? "classic" : "1"
-  }
-}
-
-export async function main(argv: ReadonlyArray<string>): Promise<number> {
-  const profiler = new StartupProfiler()
-  const stdinIsPiped = process.stdin.isTTY !== true
-  const stdoutIsTTY = process.stdout.isTTY === true
-  const parsed = profiler.measureSync("parse-args", () => parseCliArgs(argv, { stdinIsPiped }))
-  if (parsed.mode === "version") {
-    profiler.measureSync("version-fast-path", () => {
-      process.stdout.write(`${formatVersion()}\n`)
-    })
-    profiler.writeReport()
-    return 0
-  }
-  if (parsed.mode === "help") {
-    profiler.measureSync("help-fast-path", () => {
-      process.stdout.write(`${formatHelp()}\n`)
-    })
-    profiler.writeReport()
-    return 0
-  }
-  if (parsed.mode === "error") {
-    process.stderr.write(`${parsed.error ?? "Invalid arguments"}\n`)
-    profiler.writeReport()
-    return 2
-  }
-  if (parsed.verbose) {
-    process.env["PSIONIC_VERBOSE"] = "1"
-  }
-  if (parsed.debug !== undefined) {
-    process.env["PSIONIC_DEBUG"] = parsed.debug === true ? "*" : parsed.debug
-  }
-  if (parsed.debugToStderr) {
-    process.env["PSIONIC_DEBUG_TO_STDERR"] = "1"
-  }
-  if (parsed.debugFile) {
-    process.env["PSIONIC_DEBUG_FILE"] = parsed.debugFile
-  }
-  const headlessDebug = parsed.mode === "print"
-  writeCliDebugLog(
-    "startup",
-    `parsed mode=${parsed.mode} executionMode=${parsed.executionMode} cwd=${parsed.cwd ?? process.cwd()}`,
-    { headless: headlessDebug }
-  )
-  if (parsed.mode === "update") {
-    if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__) {
-      const { runUpdateCli } = await profiler.measureAsync(
-        "import-update-cli",
-        () => import("./modes/updateCli.ts")
-      )
-      const code = await runUpdateCli({
-        checkOnly: parsed.updateCheckOnly,
-        targetVersion: parsed.updateVersion,
-        releaseUrl: parsed.updateReleaseUrl,
-        json: parsed.json
-      })
-      profiler.writeReport()
-      return code
-    }
-    process.stderr.write(
-      "update is not included in Psionic Code v0.2 (local Psionic build). Upgrade via npm: npm i -g psionic-code\n"
-    )
-    profiler.writeReport()
-    return 2
-  }
-  await profiler.measureAsync("network-init", async () => {
-    const { ensureLoopbackNoProxy } = await import("./runtime/network.ts")
-    ensureLoopbackNoProxy()
-    if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
-      const { installLocalInferenceFetchGuard } = await import("./runtime/localInferenceGuard.ts")
-      installLocalInferenceFetchGuard()
-    }
-  })
-  if (parsed.mode === "mcp-cli") {
-    const { runMcpCli } = await import("./modes/mcpCli.ts")
-    return runMcpCli(parsed.mcpCliArgs ?? [], {
-      cwd: parsed.cwd
-    })
-  }
-  if (parsed.mode === "completion") {
-    const { runCompletionCli } = await import("./modes/completionCli.ts")
-    return runCompletionCli(parsed.completionArgs ?? [], {
-      cwd: parsed.cwd
-    })
-  }
-  if (parsed.mode === "doctor") {
-    const { runDoctorCli } = await import("./modes/doctorCli.ts")
-    return runDoctorCli({
-      cwd: parsed.cwd,
-      json: parsed.json,
-      verbose: parsed.verbose,
-      trustWorkspace: parsed.trustWorkspace
-    })
-  }
-  if (parsed.mode === "login") {
-    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
-      const { runLoginCli } = await import("./modes/authCli.ts")
-      return runLoginCli({
-        email: parsed.email,
-        provider: parsed.oauthProvider,
-        apiKey: parsed.apiKey,
-        noBrowser: parsed.noBrowser
-      })
-    }
-    process.stderr.write("login is not included in Psionic Code v0.2 (local Psionic build).\n")
-    return 2
-  }
-  if (parsed.mode === "logout") {
-    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
-      const { runLogoutCli } = await import("./modes/authCli.ts")
-      return runLogoutCli()
-    }
-    process.stderr.write("logout is not included in Psionic Code v0.2 (local Psionic build).\n")
-    return 2
-  }
-  if (parsed.mode === "whoami") {
-    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
-      const { runWhoamiCli } = await import("./modes/authCli.ts")
-      return runWhoamiCli()
-    }
-    process.stderr.write("whoami is not included in Psionic Code v0.2 (local Psionic build).\n")
-    return 2
-  }
-  if (parsed.mode === "export") {
-    const { runExportCli } = await import("./modes/exportCli.ts")
-    return runExportCli({
-      selector: parsed.exportSelector,
-      outputPath: parsed.exportOutput,
-      format: parsed.exportFormat,
-      redact: parsed.exportRedact,
-      force: parsed.exportForce,
-      json: parsed.json
-    })
-  }
-  if (parsed.mode === "replay-policy") {
-    if (!parsed.replayTracesPath) {
-      process.stderr.write(
-        "Usage: psionic-code replay-policy --traces <file|dir> [--policy <file>] [--export-lora <file.jsonl>] [--export-nip-opt <file.json>] [--json]\n"
-      )
-      return 2
-    }
-    const fsMod = await import("node:fs")
-    const { buildDefaultPolicyManifest, loadPolicyManifestFile } = await import(
-      "./systemone/manifest.ts"
-    )
-    const {
-      buildSignedNipOptRecord,
-      exportCalibrationLoraRows,
-      loadSpansFromAtifPath,
-      replayPolicyOverAtifTraces
-    } = await import("./systemone/replayOptimizer.ts")
-    let candidate = buildDefaultPolicyManifest()
-    if (parsed.policyPath) {
-      const loaded = loadPolicyManifestFile(parsed.policyPath)
-      if (!loaded.ok) {
-        process.stderr.write(`${loaded.error}\n`)
-        return 2
+    return createWorkspaceTrustPrompter(async (descriptor, controller) => {
+      const state = controller.getState()
+      write(`\n${descriptor.title}\nWorkspace: ${state.canonicalPath}\n`)
+      if (state.inspection.items.length > 0) {
+        write("Detected workspace files:\n")
+        for (const item of state.inspection.items.slice(0, state.maxVisibleRiskItems)) write(`  - [${item.category.toUpperCase()}] ${item.relativePath}${item.detail ? ` (${item.detail})` : ""}\n`)
+        if (state.inspection.items.length > state.maxVisibleRiskItems) write(`  ... and ${state.inspection.items.length - state.maxVisibleRiskItems} more item(s)\n`)
       }
-      candidate = loaded.manifest
-    }
-    const report = replayPolicyOverAtifTraces(parsed.replayTracesPath, candidate)
-    if (parsed.exportLoraPath) {
-      const loadedSpans = loadSpansFromAtifPath(parsed.replayTracesPath)
-      const rows = exportCalibrationLoraRows(loadedSpans.items)
-      fsMod.writeFileSync(
-        parsed.exportLoraPath,
-        rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length > 0 ? "\n" : ""),
-        "utf8"
-      )
-    }
-    const nipOpt = buildSignedNipOptRecord(report, process.env.OA_NIP_OPT_SECRET)
-    if (parsed.exportNipOptPath) {
-      fsMod.writeFileSync(parsed.exportNipOptPath, `${JSON.stringify(nipOpt, null, 2)}\n`, "utf8")
-    }
-    if (parsed.json) {
-      process.stdout.write(`${JSON.stringify({ report, nipOpt })}\n`)
-    } else {
-      process.stdout.write(
-        `Offline Policy Replay ($0 executor): scanned ${report.traceFilesScanned} trace(s), replayed ${report.spansReplayed} span(s), flips=${report.verdictFlips}, brier=${report.baselineBrier.toFixed(4)} -> ${report.candidateBrier.toFixed(4)} (${report.accepted ? "ACCEPTED" : "REJECTED"})\n`
-      )
-    }
-    return report.accepted ? 0 : 1
+      write("\n")
+      for (const optItem of state.options) write(`  [${optItem.index}] ${optItem.label} — ${optItem.description}\n`)
+      const ans = (await readLine(`\nSelect [1-${state.options.length}] (default 1): `)).trim().toLowerCase()
+      const seq = ans === "" || ans === "1" || ans === "y" || ans === "yes" ? "1" : (ans === "2" || ans === "s" || ans === "safe") && state.options.length >= 2 ? "2" : ans === "3" || ans === "n" || ans === "no" || ans === "q" ? String(state.options.length) : "\x1b"
+      const handled = controller.handleKey({ name: seq === "\x1b" ? "escape" : seq, sequence: seq, ctrl: false, meta: false, shift: false })
+      const result = handled.handled && handled.close ? handled.result : undefined
+      if (result) options.onDecision?.({ trusted: result.trusted, action: result.action, canonicalPath: result.canonicalPath })
+      return result
+    }, { allowSafeMode: options.allowSafeMode ?? true })({ cwd: request.cwd, canonicalPath: request.canonicalPath, artifacts: inspectTrustDialogRisks(request.canonicalPath).artifacts })
   }
-  if (parsed.mode === "setup") {
-    const { runFirstRunOnboarding } = await import("./modes/setupCli.ts")
-    const outcome = await runFirstRunOnboarding({
-      force: true,
-      requestedMode: parsed.explicitMode ? parsed.executionMode : undefined
-    })
-    return outcome.action === "cancelled" ? 1 : 0
-  }
-  if (parsed.mode === "models") {
-    const { runModelsCli } = await import("./modes/setupCli.ts")
-    return runModelsCli({
-      subcommand: parsed.modelsSubcommand,
-      packId: parsed.modelsPackId
-    })
-  }
-  if (parsed.mode === "provider") {
-    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
-      const { executeCustomProviderCommand } = await import("./chat/customProviders.ts")
-      const result = executeCustomProviderCommand(parsed.providerArgs ?? [])
-      const stream = result.ok ? process.stdout : process.stderr
-      stream.write(`${result.output}\n`)
-      return result.ok ? 0 : 2
-    }
-    process.stderr.write("provider is not included in Psionic Code v0.2 (local Psionic build).\n")
-    return 2
-  }
+}
 
-  // Load settings cascade env overrides (`PSIONIC_CONFIG_DIR`, `PSIONIC_MODEL`, `PSIONIC_EFFORT_LEVEL`, `PSIONIC_API_TIMEOUT_MS`)
-  const { readPsionicEnvOverrides, setActiveCliSettingsContext } = await import(
-    "./runtime/settingsCascade.ts"
-  )
+class CliRunState extends Context.Service<CliRunState, { readonly profiler: StartupProfiler; setExitCode(code: number): void; markTuiActive(): void }>()("psionic/CliRunState") {}
+
+function applyDebugAndRuntimeEnv(p: ParsedCliArgs, resolvedAppend?: string): void {
+  const envPairs: ReadonlyArray<readonly [string, string | undefined]> = [
+    ["PSIONIC_BARE", p.bare ? "1" : undefined], ["PSIONIC_VERBOSE", p.verbose ? "1" : undefined],
+    ["PSIONIC_DEBUG", p.debug !== undefined ? (p.debug === true ? "*" : p.debug) : undefined],
+    ["PSIONIC_DEBUG_TO_STDERR", p.debugToStderr ? "1" : undefined], ["PSIONIC_DEBUG_FILE", p.debugFile],
+    ["PSIONIC_APPEND_SYSTEM_PROMPT", resolvedAppend], ["PSIONIC_FALLBACK_MODEL", p.fallbackModel],
+    ["PSIONIC_SESSION_ID", p.sessionId], ["PSIONIC_SESSION_NAME", p.sessionName],
+    ["PSIONIC_FORK_SESSION", p.forkSession ? "1" : undefined], ["PSIONIC_NO_SESSION_PERSISTENCE", p.noSessionPersistence ? "1" : undefined],
+    ["PSIONIC_TMUX", p.tmux ? (p.tmux === "classic" ? "classic" : "1") : undefined]
+  ]
+  for (const [k, v] of envPairs) if (v !== undefined) process.env[k] = v
+}
+
+async function ensureNetworkGuards(): Promise<void> {
+  ensureLoopbackNoProxy()
+  if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__)) {
+    ;(await import("./runtime/localInferenceGuard.ts")).installLocalInferenceFetchGuard()
+  }
+}
+
+async function prepareSessionContext(parsed: ParsedCliArgs, headless: boolean) {
+  const { readPsionicEnvOverrides, setActiveCliSettingsContext } = await import("./runtime/settingsCascade.ts")
   const envOverrides = readPsionicEnvOverrides(process.env)
-  const effectiveModelFromEnvOrCli = parsed.model ?? envOverrides.model
-  const effectiveEffortFromEnvOrCli = parsed.reasoningEffort ?? envOverrides.effortLevel
-
   let effectiveCwd = parsed.cwd ?? process.cwd()
   if (parsed.worktree !== undefined) {
-    const { createIsolatedWorktree } = await import("./chat/worktreeIsolation.ts")
-    const wt = createIsolatedWorktree({
-      parentCwd: effectiveCwd,
-      subagentId: typeof parsed.worktree === "string" ? parsed.worktree : "cli-session"
-    })
-    if (!wt.ok) {
-      process.stderr.write(`${wt.error}\n`)
-      return 2
-    }
+    const wt = (await import("./chat/worktreeIsolation.ts")).createIsolatedWorktree({ parentCwd: effectiveCwd, subagentId: typeof parsed.worktree === "string" ? parsed.worktree : "cli-session" })
+    if (!wt.ok) { process.stderr.write(`${wt.error}\n`); return { ok: false as const, code: 2 } }
     effectiveCwd = wt.worktree.childCwd
   }
-
   const promptResolution = await resolveEffectiveSystemPrompt(parsed, effectiveCwd)
-  if (!promptResolution.ok) {
-    process.stderr.write(`${promptResolution.error}\n`)
-    return 2
+  if (!promptResolution.ok) { process.stderr.write(`${promptResolution.error}\n`); return { ok: false as const, code: 2 } }
+  applyDebugAndRuntimeEnv(parsed, promptResolution.appendSystemPrompt)
+  setActiveCliSettingsContext(buildCliSettingsContext(parsed, { env: process.env, resolvedAppendSystemPrompt: promptResolution.appendSystemPrompt }))
+  writeCliDebugLog("session", `configured context cwd=${effectiveCwd} bare=${Boolean(parsed.bare)} continue=${Boolean(parsed.continueSession)} resume=${parsed.resume ?? "none"}`, { headless })
+  return { ok: true as const, effectiveCwd, envOverrides, effectiveModel: parsed.model ?? envOverrides.model, effectiveEffort: parsed.reasoningEffort ?? envOverrides.effortLevel, promptResolution }
+}
+
+async function runChatOrPrint(parsed: ParsedCliArgs, runState: Context.Service.Shape<typeof CliRunState>): Promise<number> {
+  if (parsed.mode === "error") { process.stderr.write(`${parsed.error ?? "Invalid arguments"}\n`); return 2 }
+  const stdinIsPiped = process.stdin.isTTY !== true, stdoutIsTTY = process.stdout.isTTY === true, printRequested = parsed.mode === "print"
+  applyDebugAndRuntimeEnv(parsed)
+  writeCliDebugLog("startup", `parsed mode=${parsed.mode} executionMode=${parsed.executionMode} cwd=${parsed.cwd ?? process.cwd()}`, { headless: printRequested })
+  if (!printRequested && parsed.serverMode === true && parsed.standalone !== true) {
+    return (await import("./daemon/client.ts")).runDaemonCliCommand({ action: "start", daemonDir: parsed.daemonDir, port: parsed.daemonPort, json: parsed.json })
+  }
+  const ctx = await prepareSessionContext(parsed, printRequested)
+  if (!ctx.ok) return ctx.code
+
+  const sharedTurnOpts = {
+    baseUrl: parsed.baseUrl, subagentModel: parsed.subagentModel,
+    systemPrompt: ctx.promptResolution.baseSystemPrompt, appendSystemPrompt: ctx.promptResolution.appendSystemPrompt,
+    reasoningEffort: ctx.effectiveEffort, subagentEffort: parsed.subagentEffort, permissionMode: parsed.permissionMode,
+    continueSession: parsed.continueSession, forkSession: parsed.forkSession, sessionId: parsed.sessionId,
+    sessionName: parsed.sessionName, noSessionPersistence: parsed.noSessionPersistence,
+    goal: parsed.goal, goalBudget: parsed.goalBudget, rsi: parsed.rsi, rsiBench: parsed.rsiBench,
+    rsiCapUsdMicros: parsed.rsiCapUsdMicros, rsiCloud: parsed.rsiCloud, maxContinuations: parsed.maxContinuations,
+    persistent: parsed.persistent, coordinatorMode: parsed.coordinator, trustWorkspace: parsed.trustWorkspace
   }
 
-  applyCliRuntimeEnv(parsed, promptResolution.appendSystemPrompt)
-  setActiveCliSettingsContext(
-    buildCliSettingsContext(parsed, {
-      env: process.env,
-      resolvedAppendSystemPrompt: promptResolution.appendSystemPrompt
-    })
-  )
-  writeCliDebugLog(
-    "session",
-    `configured context cwd=${effectiveCwd} bare=${Boolean(parsed.bare)} continue=${Boolean(parsed.continueSession)} resume=${parsed.resume ?? "none"}`,
-    { headless: headlessDebug }
-  )
-
-  if (parsed.mode === "acp") {
-    writeCliDebugLog("mode", "dispatching acp server", { headless: true })
-    const { runAcpServer } = await import("./modes/acp.ts")
-    return runAcpServer({
-      cwd: effectiveCwd,
-      mode: parsed.explicitMode ? parsed.executionMode : undefined,
-      baseUrl: parsed.baseUrl,
-      model: effectiveModelFromEnvOrCli,
-      systemPrompt: promptResolution.baseSystemPrompt,
-      reasoningEffort: effectiveEffortFromEnvOrCli,
-      permissionMode: parsed.permissionMode,
-      trustWorkspace: parsed.trustWorkspace
-    })
-  }
-  if (parsed.mode === "mcp-serve") {
-    const { runMcpStdioServer } = await import("./modes/mcpServer.ts")
-    return runMcpStdioServer({
-      cwd: effectiveCwd,
-      permissionMode: parsed.permissionMode,
-      trustWorkspace: parsed.trustWorkspace
-    })
-  }
-  if (parsed.mode === "daemon") {
-    const { runDaemonCliCommand } = await import("./daemon/client.ts")
-    return runDaemonCliCommand({
-      action: parsed.daemonSubcommand ?? "status",
-      daemonDir: parsed.daemonDir,
-      port: parsed.daemonPort,
-      json: parsed.json
-    })
-  }
-  if (
-    parsed.mode === "ps" ||
-    parsed.mode === "attach" ||
-    parsed.mode === "logs" ||
-    parsed.mode === "stop" ||
-    parsed.mode === "respawn" ||
-    parsed.mode === "rm"
-  ) {
-    const { runDaemonCliCommand } = await import("./daemon/client.ts")
-    return runDaemonCliCommand({
-      action: parsed.mode === "stop" ? "stop-session" : parsed.mode,
-      sessionId: parsed.daemonSessionId,
-      daemonDir: parsed.daemonDir,
-      sinceSeq: parsed.sinceSeq,
-      limit: parsed.logsLimit,
-      json: parsed.json
-    })
-  }
-  if (typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) {
-    if (parsed.mode === "self-hosted-runner") {
-      const { runSelfHostedRunnerCli } = await import("./remote/runner.ts")
-      return runSelfHostedRunnerCli({
-        coordinatorUrl: parsed.runnerCoordinatorUrl,
-        authToken: parsed.runnerAuthToken,
-        mode: parsed.runnerMode,
-        cwd: effectiveCwd,
-        pollIntervalMs: parsed.runnerPollIntervalMs,
-        once: parsed.runnerOnce,
-        json: parsed.json
-      })
-    }
-  } else if (isGatedRemoteSubcommand(parsed.mode)) {
-    process.stderr.write(
-      `${parsed.mode} is not included in Psionic Code v0.2 (local Psionic build).\n`
-    )
-    return 2
-  }
-  if (parsed.mode === "tui" && parsed.serverMode === true && parsed.standalone !== true) {
-    const { runDaemonCliCommand } = await import("./daemon/client.ts")
-    return runDaemonCliCommand({
-      action: "start",
-      daemonDir: parsed.daemonDir,
-      port: parsed.daemonPort,
-      json: parsed.json
-    })
-  }
-
-  const executeHeadlessMode = async (preReadStdinText?: string): Promise<number> => {
+  const runHeadlessFlow = async (preReadStdinText?: string): Promise<number> => {
     let customMcpManager: import("./mcp/client.ts").McpManager | undefined
-    let effectiveMcpServers: ReadonlyArray<string> | undefined = parsed.bare
-      ? undefined
-      : parsed.mcpServers
-
-    if ((parsed.mcpConfigs && parsed.mcpConfigs.length > 0) || parsed.strictMcpConfig) {
-      const { resolveMcpManagerConfigOptions } = await import("./modes/mcpCli.ts")
-      const resolvedMcp = resolveMcpManagerConfigOptions({
-        cwd: effectiveCwd,
-        mcpConfigs: parsed.mcpConfigs,
-        strictMcpConfig: parsed.strictMcpConfig
-      })
-      if (resolvedMcp.errors.length > 0) {
-        for (const err of resolvedMcp.errors) {
-          process.stderr.write(`${err}\n`)
-        }
-        return 2
-      }
+    let effectiveMcpServers = parsed.bare ? undefined : parsed.mcpServers
+    if (parsed.mcpConfigs?.length || parsed.strictMcpConfig) {
+      const resolvedMcp = (await import("./modes/mcpCli.ts")).resolveMcpManagerConfigOptions({ cwd: ctx.effectiveCwd, mcpConfigs: parsed.mcpConfigs, strictMcpConfig: parsed.strictMcpConfig })
+      if (resolvedMcp.errors.length > 0) { for (const err of resolvedMcp.errors) process.stderr.write(`${err}\n`); return 2 }
       const { McpManager } = await import("./mcp/client.ts")
-      customMcpManager = new McpManager({
-        cwd: effectiveCwd,
-        trustedWorkspace: !isWorkspaceTrustFeatureEnabled() || (parsed.trustWorkspace ?? false),
-        ephemeralServers: resolvedMcp.ephemeralServers,
-        strictMcpConfig: resolvedMcp.strictMcpConfig
-      })
-      if (parsed.mcpServers && parsed.mcpServers.length > 0) {
-        effectiveMcpServers = parsed.mcpServers
-      } else if (resolvedMcp.ephemeralServers.length > 0) {
-        effectiveMcpServers = resolvedMcp.ephemeralServers.map((s) => s.name)
-      }
+      customMcpManager = new McpManager({ cwd: ctx.effectiveCwd, trustedWorkspace: !isWorkspaceTrustFeatureEnabled() || (parsed.trustWorkspace ?? false), ephemeralServers: resolvedMcp.ephemeralServers, strictMcpConfig: resolvedMcp.strictMcpConfig })
+      effectiveMcpServers = parsed.mcpServers?.length ? parsed.mcpServers : resolvedMcp.ephemeralServers.length > 0 ? resolvedMcp.ephemeralServers.map((s) => s.name) : effectiveMcpServers
     }
-
-    const { combinePromptWithStdin, detectNonTtyAutoPrint, runHeadlessPrompt } = await import(
-      "./modes/headless.ts"
-    )
+    const { combinePromptWithStdin, detectNonTtyAutoPrint, runHeadlessPrompt } = await import("./modes/headless.ts")
     const isStreamJsonInput = parsed.inputFormat === "stream-json"
     let stdinText = preReadStdinText
     if (!isStreamJsonInput && stdinText === undefined && stdinIsPiped) {
-      const hasExplicitPrompt = Boolean(parsed.prompt && parsed.prompt.trim().length > 0)
-      const detected = await detectNonTtyAutoPrint({
-        stdinIsTTY: false,
-        stdoutIsTTY,
-        hasPositionalPrompt: hasExplicitPrompt,
-        explicitPrintFlag: true,
-        inputFormat: parsed.inputFormat,
-        ...(hasExplicitPrompt ? { peekTimeoutMs: 120 } : {}),
-        writeStderr: hasExplicitPrompt
-          ? undefined
-          : (chunk) => {
-              process.stderr.write(chunk)
-            }
-      })
-      stdinText = detected.stdinText
+      const hasExplicit = Boolean(parsed.prompt?.trim())
+      stdinText = (await detectNonTtyAutoPrint({ stdinIsTTY: false, stdoutIsTTY, hasPositionalPrompt: hasExplicit, explicitPrintFlag: true, inputFormat: parsed.inputFormat, ...(hasExplicit ? { peekTimeoutMs: 120 } : {}), writeStderr: hasExplicit ? undefined : (c) => { process.stderr.write(c) } })).stdinText
     }
-    const effectivePrompt = isStreamJsonInput
-      ? (parsed.prompt ?? "")
-      : combinePromptWithStdin(parsed.prompt, stdinText)
-    if (
-      !isStreamJsonInput &&
-      effectivePrompt.trim().length === 0 &&
-      !parsed.goal &&
-      !parsed.rsi
-    ) {
-      process.stderr.write('Missing prompt text for -p/--print. Example: psionic-code -p "hello"\n')
-      return 2
+    const effectivePrompt = isStreamJsonInput ? (parsed.prompt ?? "") : combinePromptWithStdin(parsed.prompt, stdinText)
+    if (!isStreamJsonInput && !effectivePrompt.trim() && !parsed.goal && !parsed.rsi) {
+      process.stderr.write('Missing prompt text for -p/--print. Example: psionic-code -p "hello"\n'); return 2
     }
-
-    writeCliDebugLog(
-      "mode",
-      `dispatching headless mode outputFormat=${parsed.outputFormat ?? (parsed.json ? "stream-json" : "text")}`,
-      { headless: true }
-    )
+    writeCliDebugLog("mode", `dispatching headless mode outputFormat=${parsed.outputFormat ?? (parsed.json ? "stream-json" : "text")}`, { headless: true })
     return runHeadlessPrompt({
-      mode: parsed.explicitMode ? parsed.executionMode : undefined,
-      prompt: effectivePrompt,
-      inputFormat: parsed.inputFormat,
-      includePartialMessages: parsed.includePartialMessages,
-      includeHookEvents: parsed.includeHookEvents,
-      stdinStream: isStreamJsonInput ? process.stdin : undefined,
-      resumeSessionId: parsed.resume,
-      continueSession: parsed.continueSession,
-      forkSession: parsed.forkSession,
-      sessionId: parsed.sessionId,
-      sessionName: parsed.sessionName,
-      noSessionPersistence: parsed.noSessionPersistence,
-      cwd: effectiveCwd,
-      baseUrl: parsed.baseUrl,
-      model: effectiveModelFromEnvOrCli,
-      subagentModel: parsed.subagentModel,
-      systemPrompt: promptResolution.baseSystemPrompt,
-      appendSystemPrompt: promptResolution.appendSystemPrompt,
-      reasoningEffort: effectiveEffortFromEnvOrCli,
-      subagentEffort: parsed.subagentEffort,
-      permissionMode: parsed.permissionMode,
-      goal: parsed.goal,
-      goalBudget: parsed.goalBudget,
-      rsi: parsed.rsi,
-      rsiBench: parsed.rsiBench,
-      rsiCapUsdMicros: parsed.rsiCapUsdMicros,
-      rsiCloud: parsed.rsiCloud,
-      maxContinuations: parsed.maxContinuations,
-      maxTurns: parsed.maxTurns,
-      maxBudgetUsd: parsed.maxBudgetUsd,
-      jsonSchema: parsed.jsonSchema,
-      outputFormat: parsed.outputFormat,
-      persistent: parsed.persistent,
-      coordinatorMode: parsed.coordinator,
-      policyPath: parsed.policyPath,
-      mcpServers: effectiveMcpServers,
-      mcpManager: customMcpManager,
-      hooks: parsed.bare ? [] : undefined,
-      trustWorkspace: parsed.trustWorkspace,
-      json: parsed.json
+      ...sharedTurnOpts, mode: parsed.explicitMode ? parsed.executionMode : undefined, prompt: effectivePrompt,
+      inputFormat: parsed.inputFormat, includePartialMessages: parsed.includePartialMessages, includeHookEvents: parsed.includeHookEvents,
+      stdinStream: isStreamJsonInput ? process.stdin : undefined, resumeSessionId: parsed.resume, cwd: ctx.effectiveCwd,
+      model: ctx.effectiveModel, maxTurns: parsed.maxTurns, maxBudgetUsd: parsed.maxBudgetUsd, jsonSchema: parsed.jsonSchema,
+      outputFormat: parsed.outputFormat, policyPath: parsed.policyPath, mcpServers: effectiveMcpServers, mcpManager: customMcpManager,
+      hooks: parsed.bare ? [] : undefined, json: parsed.json
     })
   }
 
-  if (parsed.mode === "print") {
-    return executeHeadlessMode()
-  }
-
-  // Non-TTY piped stdin / non-TTY stdout auto-print detection (R2-06)
+  if (printRequested) return runHeadlessFlow()
   if (stdinIsPiped || !stdoutIsTTY) {
-    const { detectNonTtyAutoPrint } = await import("./modes/headless.ts")
-    const detection = await detectNonTtyAutoPrint({
-      stdinIsTTY: !stdinIsPiped,
-      stdoutIsTTY,
-      hasPositionalPrompt: Boolean(parsed.prompt && parsed.prompt.trim().length > 0),
-      explicitPrintFlag: false,
-      inputFormat: parsed.inputFormat,
-      writeStderr: (chunk) => {
-        process.stderr.write(chunk)
-      }
-    })
-    if (
-      detection.shouldAutoPrint &&
-      (parsed.inputFormat === "stream-json" ||
-        (detection.stdinText && detection.stdinText.trim().length > 0) ||
-        (parsed.prompt && parsed.prompt.trim().length > 0) ||
-        parsed.goal !== undefined ||
-        parsed.rsi !== undefined)
-    ) {
-      return executeHeadlessMode(detection.stdinText)
-    }
+    const det = await (await import("./modes/headless.ts")).detectNonTtyAutoPrint({ stdinIsTTY: !stdinIsPiped, stdoutIsTTY, hasPositionalPrompt: Boolean(parsed.prompt?.trim()), explicitPrintFlag: false, inputFormat: parsed.inputFormat, writeStderr: (c) => { process.stderr.write(c) } })
+    if (det.shouldAutoPrint && (parsed.inputFormat === "stream-json" || Boolean(det.stdinText?.trim()) || Boolean(parsed.prompt?.trim()) || parsed.goal !== undefined || parsed.rsi !== undefined)) return runHeadlessFlow(det.stdinText)
   }
-
   if (!isOpenTuiRuntimeSupported()) {
-    process.stderr.write(
-      `@opentui/core native FFI requires Bun >=1.3.14 or Node >=26.4.0 (detected Node ${process.versions.node}).\n` +
-        `Run the interactive TUI with: pnpm --dir apps/psionic-code dev   (or: bun apps/psionic-code/src/cli.ts)\n` +
-        `Headless chat works on Node 24 directly: node --experimental-strip-types apps/psionic-code/src/cli.ts -p "hello"\n`
-    )
+    process.stderr.write(`@opentui/core native FFI requires Bun >=1.3.14 or Node >=26.4.0 (detected Node ${process.versions.node}).\nRun the interactive TUI with: pnpm --dir apps/psionic-code dev   (or: bun apps/psionic-code/src/cli.ts)\nHeadless chat works on Node 24 directly: node --experimental-strip-types apps/psionic-code/src/cli.ts -p "hello"\n`)
     return 2
   }
-
-  if (effectiveCwd !== process.cwd()) {
-    process.chdir(effectiveCwd)
-  }
-
-  let effectiveMode: ExecutionMode | undefined = parsed.explicitMode
-    ? parsed.executionMode
-    : undefined
-  let effectiveModel: string | undefined = effectiveModelFromEnvOrCli
-
+  if (ctx.effectiveCwd !== process.cwd()) process.chdir(ctx.effectiveCwd)
+  let effectiveMode: ExecutionMode | undefined = parsed.explicitMode ? parsed.executionMode : undefined
+  let effectiveModel: string | undefined = ctx.effectiveModel
   if (!parsed.bare) {
-    const { needsFirstRunOnboarding, runFirstRunOnboarding } = await profiler.measureAsync(
-      "import-setup-cli",
-      () => import("./modes/setupCli.ts")
-    )
-    if (
-      needsFirstRunOnboarding({
-        explicitMode: parsed.explicitMode,
-        executionMode: parsed.executionMode,
-        baseUrl: parsed.baseUrl
-      })
-    ) {
-      const onboarding = await runFirstRunOnboarding({
-        requestedMode: parsed.explicitMode ? parsed.executionMode : undefined
-      })
-      if (onboarding.action === "cancelled") {
-        profiler.writeReport()
-        return 0
-      }
-      if (onboarding.mode && !effectiveMode) {
-        effectiveMode = onboarding.mode
-      }
-      if (onboarding.model && !effectiveModel) {
-        effectiveModel = onboarding.model
-      }
+    const { needsFirstRunOnboarding, runFirstRunOnboarding } = await runState.profiler.measureAsync("import-setup-cli", () => import("./modes/setupCli.ts"))
+    if (needsFirstRunOnboarding({ explicitMode: parsed.explicitMode, executionMode: parsed.executionMode, baseUrl: parsed.baseUrl })) {
+      const onboarding = await runFirstRunOnboarding({ requestedMode: parsed.explicitMode ? parsed.executionMode : undefined })
+      if (onboarding.action === "cancelled") { runState.profiler.writeReport(); return 0 }
+      if (onboarding.mode && !effectiveMode) effectiveMode = onboarding.mode
+      if (onboarding.model && !effectiveModel) effectiveModel = onboarding.model
     }
   }
-
-  let trustDialogRequestedExit = false
-  const promptForWorkspaceTrust =
-    isWorkspaceTrustFeatureEnabled() &&
-    !stdinIsPiped &&
-    stdoutIsTTY &&
-    !parsed.trustWorkspace &&
-    !parsed.bare
-      ? createCliWorkspaceTrustPrompter({
-          onDecision: (decision) => {
-            if (decision.action === "exit") {
-              trustDialogRequestedExit = true
-            }
-          }
-        })
-      : undefined
-
-  const { launchChatTui } = await profiler.measureAsync("import-tui", () =>
-    import("./tui/chatApp.ts")
-  )
-  profiler.writeReport()
-  writeCliDebugLog(
-    "mode",
-    `dispatching interactive tui model=${effectiveModel ?? "default"} verbose=${Boolean(parsed.verbose)}`
-  )
+  const promptForWorkspaceTrust = isWorkspaceTrustFeatureEnabled() && !stdinIsPiped && stdoutIsTTY && !parsed.trustWorkspace && !parsed.bare ? createCliWorkspaceTrustPrompter() : undefined
+  const { launchChatTui } = await runState.profiler.measureAsync("import-tui", () => import("./tui/chatApp.ts"))
+  runState.profiler.writeReport(); runState.markTuiActive()
+  writeCliDebugLog("mode", `dispatching interactive tui model=${effectiveModel ?? "default"} verbose=${Boolean(parsed.verbose)}`)
   await launchChatTui({
-    mode: effectiveMode,
-    baseUrl: parsed.baseUrl,
-    model: effectiveModel,
-    fallbackModel: parsed.fallbackModel,
-    subagentModel: parsed.subagentModel,
-    systemPrompt: promptResolution.baseSystemPrompt,
-    appendSystemPrompt: promptResolution.appendSystemPrompt,
-    reasoningEffort: effectiveEffortFromEnvOrCli,
-    subagentEffort: parsed.subagentEffort,
-    permissionMode: parsed.permissionMode,
-    dangerouslySkipPermissions: parsed.dangerouslySkipPermissions,
-    allowDangerouslySkipPermissions: parsed.allowDangerouslySkipPermissions,
-    tools: parsed.tools,
-    additionalDirectories: parsed.addDirs,
-    agent: parsed.agent,
-    agents: parsed.agents,
-    apiTimeoutMs: envOverrides.apiTimeoutMs,
-    mcpServers: parsed.mcpServers,
-    mcpConfigs: parsed.mcpConfigs,
-    strictMcpConfig: parsed.strictMcpConfig,
-    bare: parsed.bare,
-    verbose: parsed.verbose,
-    continueSession: parsed.continueSession,
-    resume: parsed.resume,
-    forkSession: parsed.forkSession,
-    sessionId: parsed.sessionId,
-    sessionName: parsed.sessionName,
-    noSessionPersistence: parsed.noSessionPersistence,
-    themeName: parsed.themeName,
-    tuiScreenMode: parsed.tuiScreenMode,
-    goal: parsed.goal,
-    goalBudget: parsed.goalBudget,
-    rsi: parsed.rsi,
-    rsiBench: parsed.rsiBench,
-    rsiCapUsdMicros: parsed.rsiCapUsdMicros,
-    rsiCloud: parsed.rsiCloud,
-    maxContinuations: parsed.maxContinuations,
-    persistent: parsed.persistent,
-    coordinatorMode: parsed.coordinator,
-    trustWorkspace: parsed.trustWorkspace,
-    promptForWorkspaceTrust
+    ...sharedTurnOpts, mode: effectiveMode, model: effectiveModel, fallbackModel: parsed.fallbackModel,
+    dangerouslySkipPermissions: parsed.dangerouslySkipPermissions, allowDangerouslySkipPermissions: parsed.allowDangerouslySkipPermissions,
+    tools: parsed.tools, additionalDirectories: parsed.addDirs, agent: parsed.agent, agents: parsed.agents, apiTimeoutMs: ctx.envOverrides.apiTimeoutMs,
+    mcpServers: parsed.mcpServers, mcpConfigs: parsed.mcpConfigs, strictMcpConfig: parsed.strictMcpConfig, bare: parsed.bare, verbose: parsed.verbose,
+    resume: parsed.resume, themeName: parsed.themeName, tuiScreenMode: parsed.tuiScreenMode, promptForWorkspaceTrust
   })
-  return trustDialogRequestedExit ? 0 : 0
+  return 0
 }
 
-const isDirectExecution =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href
+const routeHandler = (subPath: ReadonlyArray<string>, run: (parsed: ParsedCliArgs, state: Context.Service.Shape<typeof CliRunState>) => Promise<number>, initNet = true) =>
+  async () => ({
+    default: (input: any) => Effect.gen(function* () {
+      const state = yield* CliRunState
+      const shared: SharedConfigInput = subPath.length === 0 ? (input as SharedConfigInput) : yield* Commands.spec
+      const parsed = resolveCapturedInvocation({ path: [PSIONIC_CODE_BIN, ...subPath], input: input as Record<string, unknown>, shared }, { stdinIsPiped: process.stdin.isTTY !== true })
+      state.setExitCode(yield* Effect.promise(async () => { if (initNet) await ensureNetworkGuards(); return run(parsed, state) }))
+    })
+  })
+
+const mcpSubHandler = (sub: string) => routeHandler(["mcp", sub], async (p) => (await import("./modes/mcpCli.ts")).runMcpCli(p.mcpCliArgs ?? [], { cwd: p.cwd }))
+const daemonActionHandler = (subPath: ReadonlyArray<string>, action: "start" | "status" | "stop" | "ps" | "attach" | "logs" | "stop-session" | "respawn" | "rm") =>
+  routeHandler(subPath, async (p) => (await import("./daemon/client.ts")).runDaemonCliCommand({ action, sessionId: p.daemonSessionId, daemonDir: p.daemonDir, port: p.daemonPort, sinceSeq: p.sinceSeq, limit: p.logsLimit, json: p.json }))
+
+type DeadLoader = () => Promise<{ default: (input: any) => Effect.Effect<void> }>
+
+export const Handlers = Runtime.handlers(Commands, {
+  $: routeHandler([], runChatOrPrint),
+  setup: routeHandler(["setup"], async (p) => (await (await import("./modes/setupCli.ts")).runFirstRunOnboarding({ force: true, requestedMode: p.explicitMode ? p.executionMode : undefined })).action === "cancelled" ? 1 : 0),
+  models: routeHandler(["models"], async (p) => (await import("./modes/setupCli.ts")).runModelsCli({ subcommand: p.modelsSubcommand, packId: p.modelsPackId })),
+  ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    ? {
+        provider: routeHandler(["provider"], async (p) => { const res = (await import("./chat/customProviders.ts")).executeCustomProviderCommand(p.providerArgs ?? []); (res.ok ? process.stdout : process.stderr).write(`${res.output}\n`); return res.ok ? 0 : 2 }),
+        login: routeHandler(["login"], async (p) => (await import("./modes/authCli.ts")).runLoginCli({ email: p.email, provider: p.oauthProvider, apiKey: p.apiKey, noBrowser: p.noBrowser })),
+        logout: routeHandler(["logout"], async () => (await import("./modes/authCli.ts")).runLogoutCli()),
+        whoami: routeHandler(["whoami"], async () => (await import("./modes/authCli.ts")).runWhoamiCli())
+      }
+    : ({} as { readonly provider: DeadLoader; readonly login: DeadLoader; readonly logout: DeadLoader; readonly whoami: DeadLoader })),
+  resume: routeHandler(["resume"], runChatOrPrint),
+  export: routeHandler(["export"], async (p) => (await import("./modes/exportCli.ts")).runExportCli({ selector: p.exportSelector, outputPath: p.exportOutput, format: p.exportFormat, redact: p.exportRedact, force: p.exportForce, json: p.json })),
+  "replay-policy": routeHandler(["replay-policy"], async (p) => {
+    if (!p.replayTracesPath) { process.stderr.write("Usage: psionic-code replay-policy --traces <file|dir> [--policy <file>] [--export-lora <file.jsonl>] [--export-nip-opt <file.json>] [--json]\n"); return 2 }
+    const [fsMod, { buildDefaultPolicyManifest, loadPolicyManifestFile }, { buildSignedNipOptRecord, exportCalibrationLoraRows, loadSpansFromAtifPath, replayPolicyOverAtifTraces }] =
+      await Promise.all([import("node:fs"), import("./systemone/manifest.ts"), import("./systemone/replayOptimizer.ts")])
+    let candidate = buildDefaultPolicyManifest()
+    if (p.policyPath) { const loaded = loadPolicyManifestFile(p.policyPath); if (!loaded.ok) { process.stderr.write(`${loaded.error}\n`); return 2 }; candidate = loaded.manifest }
+    const report = replayPolicyOverAtifTraces(p.replayTracesPath, candidate)
+    if (p.exportLoraPath) { const rows = exportCalibrationLoraRows(loadSpansFromAtifPath(p.replayTracesPath).items); fsMod.writeFileSync(p.exportLoraPath, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length > 0 ? "\n" : ""), "utf8") }
+    const nipOpt = buildSignedNipOptRecord(report, process.env["OA_NIP_OPT_SECRET"])
+    if (p.exportNipOptPath) fsMod.writeFileSync(p.exportNipOptPath, `${JSON.stringify(nipOpt, null, 2)}\n`, "utf8")
+    process.stdout.write(p.json ? `${JSON.stringify({ report, nipOpt })}\n` : `Offline Policy Replay ($0 executor): scanned ${report.traceFilesScanned} trace(s), replayed ${report.spansReplayed} span(s), flips=${report.verdictFlips}, brier=${report.baselineBrier.toFixed(4)} -> ${report.candidateBrier.toFixed(4)} (${report.accepted ? "ACCEPTED" : "REJECTED"})\n`)
+    return report.accepted ? 0 : 1
+  }, false),
+  acp: routeHandler(["acp"], async (p) => {
+    const ctx = await prepareSessionContext(p, true); if (!ctx.ok) return ctx.code
+    writeCliDebugLog("mode", "dispatching acp server", { headless: true })
+    return (await import("./modes/acp.ts")).runAcpServer({ cwd: ctx.effectiveCwd, mode: p.explicitMode ? p.executionMode : undefined, baseUrl: p.baseUrl, model: ctx.effectiveModel, systemPrompt: ctx.promptResolution.baseSystemPrompt, reasoningEffort: ctx.effectiveEffort, permissionMode: p.permissionMode, trustWorkspace: p.trustWorkspace })
+  }),
+  mcp: {
+    $: routeHandler(["mcp"], async (p) => (await import("./modes/mcpCli.ts")).runMcpCli(["--help"], { cwd: p.cwd })),
+    serve: routeHandler(["mcp", "serve"], async (p) => {
+      const ctx = await prepareSessionContext(p, true); if (!ctx.ok) return ctx.code
+      return (await import("./modes/mcpServer.ts")).runMcpStdioServer({ cwd: ctx.effectiveCwd, permissionMode: p.permissionMode, trustWorkspace: p.trustWorkspace })
+    }),
+    add: mcpSubHandler("add"), "add-json": mcpSubHandler("add-json"), remove: mcpSubHandler("remove"),
+    list: mcpSubHandler("list"), get: mcpSubHandler("get"), "reset-project-choices": mcpSubHandler("reset-project-choices")
+  },
+  completion: routeHandler(["completion"], async (p) => (await import("./modes/completionCli.ts")).runCompletionCli(p.completionArgs ?? [], { cwd: p.cwd })),
+  doctor: routeHandler(["doctor"], async (p) => { applyDebugAndRuntimeEnv(p); return (await import("./modes/doctorCli.ts")).runDoctorCli({ cwd: p.cwd, json: p.json, verbose: p.verbose, trustWorkspace: p.trustWorkspace }) }),
+  ...(typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__
+    ? {
+        update: routeHandler(["update"], async (p, state) => {
+          const { runUpdateCli } = await state.profiler.measureAsync("import-update-cli", () => import("./modes/updateCli.ts"))
+          const code = await runUpdateCli({ checkOnly: p.updateCheckOnly, targetVersion: p.updateVersion, releaseUrl: p.updateReleaseUrl, json: p.json })
+          state.profiler.writeReport(); return code
+        }, false)
+      }
+    : ({} as { readonly update: DeadLoader })),
+  daemon: { start: daemonActionHandler(["daemon", "start"], "start"), status: daemonActionHandler(["daemon", "status"], "status"), stop: daemonActionHandler(["daemon", "stop"], "stop") },
+  ps: daemonActionHandler(["ps"], "ps"), attach: daemonActionHandler(["attach"], "attach"), logs: daemonActionHandler(["logs"], "logs"),
+  stop: daemonActionHandler(["stop"], "stop-session"), respawn: daemonActionHandler(["respawn"], "respawn"), rm: daemonActionHandler(["rm"], "rm"),
+  ...(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__
+    ? {
+        "self-hosted-runner": routeHandler(["self-hosted-runner"], async (p) => {
+          const ctx = await prepareSessionContext(p, true); if (!ctx.ok) return ctx.code
+          return (await import("./remote/runner.ts")).runSelfHostedRunnerCli({ coordinatorUrl: p.runnerCoordinatorUrl, authToken: p.runnerAuthToken, mode: p.runnerMode, cwd: ctx.effectiveCwd, pollIntervalMs: p.runnerPollIntervalMs, once: p.runnerOnce, json: p.json })
+        })
+      }
+    : ({} as { readonly "self-hosted-runner": DeadLoader }))
+})
+
+function buildCliEffect(argv: ReadonlyArray<string>, state: { code: number; tuiActive: boolean; profiler: StartupProfiler }) {
+  const formatter = CliOutput.defaultFormatter({ inheritedFlags: "summary", globalFlags: "summary" })
+  const presenter = CliOutput.layerPresenter({
+    present: (ev) => Effect.sync(() => {
+      if (ev._tag === "Version") state.profiler.measureSync("version-fast-path", () => { process.stdout.write(`${formatVersion()}\n`) })
+      else if (ev._tag === "Help") state.profiler.measureSync("help-fast-path", () => { process.stdout.write(`${formatter.formatHelpDoc(ev.helpDoc)}\n`) })
+      else if (ev._tag === "InvalidInvocation") process.stderr.write(`${ev.errors.map((e) => e.message).join("\n")}\n`)
+      state.profiler.writeReport()
+    })
+  })
+  return Effect.gen(function* () {
+    const gatedError = checkGatedSubcommandError(argv)
+    if (gatedError) { process.stderr.write(`${gatedError}\n`); state.profiler.writeReport(); state.code = 2; return }
+    const normalized = state.profiler.measureSync("parse-args", () => normalizeCliArgv(argv))
+    yield* Runtime.runWith(Commands, Handlers, { version: PSIONIC_CODE_VERSION, renderErrors: true })(normalized)
+  }).pipe(
+    Effect.provideService(CliRunState, { profiler: state.profiler, setExitCode: (c) => { state.code = c }, markTuiActive: () => { state.tuiActive = true } }),
+    Effect.provide(Layer.mergeAll(presenter, CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Version] })))
+  )
+}
+
+export async function main(argv: ReadonlyArray<string>): Promise<number> {
+  const state = { code: 0, tuiActive: false, profiler: new StartupProfiler() }
+  const exit = await Effect.runPromiseExit(buildCliEffect(argv, state).pipe(Effect.provide(NodeServices.layer)))
+  if (Exit.isFailure(exit)) {
+    if (Cause.hasInterruptsOnly(exit.cause)) return 130
+    if (CliError.isCliError(Cause.squash(exit.cause))) return 2
+    process.stderr.write(`${Cause.pretty(exit.cause)}\n`)
+    return 1
+  }
+  return state.code
+}
+
+const isDirectExecution = process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 
 if (isDirectExecution) {
-  void main(process.argv.slice(2)).then((code) => {
-    process.exitCode = code
-    const exitNow = (): void => {
-      process.exit(code)
-    }
-    if (process.stdout.writableLength > 0 || process.stderr.writableLength > 0) {
-      const timer = setTimeout(exitNow, 250)
-      timer.unref?.()
-      process.stdout.write("", () => {
-        process.stderr.write("", exitNow)
-      })
-    } else {
-      exitNow()
-    }
-  })
+  const rawArgs = process.argv.slice(2), loggedArgs = redactCliArgsForLog(rawArgs)
+  const state = { code: 0, tuiActive: false, profiler: new StartupProfiler() }
+  let terminated = false
+
+  Effect.gen(function* () {
+    yield* ShutdownDeadline.install()
+    const onSigterm = (): void => { terminated = true }
+    process.once("SIGTERM", onSigterm)
+    const runFork = Effect.runForkWith(yield* Effect.context<never>())
+    const onUncaught = (cause: Error, origin: string): void => { if (state.tuiActive) restoreTerminalSync(); runFork(Effect.logError("uncaught exception", { cause, origin, args: loggedArgs })) }
+    const onUnhandled = (cause: unknown): void => { runFork(Effect.logError("unhandled rejection", { cause, args: loggedArgs })) }
+    process.on("uncaughtException", onUncaught); process.on("unhandledRejection", onUnhandled)
+    yield* Effect.addFinalizer(() => Effect.sync(() => { process.off("SIGTERM", onSigterm); process.off("uncaughtException", onUncaught); process.off("unhandledRejection", onUnhandled) }))
+    yield* buildCliEffect(rawArgs, state)
+  }).pipe(
+    Effect.provide(NodeServices.layer), Effect.scoped,
+    Effect.tapCause((cause) => Effect.sync(() => {
+      if (state.tuiActive) restoreTerminalSync()
+      if (!Cause.hasInterruptsOnly(cause) && !CliError.isCliError(Cause.squash(cause))) process.stderr.write(`${Cause.pretty(cause)}\n`)
+    })),
+    NodeRuntime.runMain({
+      disableErrorReporting: true,
+      teardown: (exit) => {
+        const isCliErr = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) && CliError.isCliError(Cause.squash(exit.cause))
+        defaultTeardown(exit, (code) => {
+          const status = isCliErr ? 2 : code === 0 ? state.code || (process.exitCode ?? 0) : code === 130 && terminated ? 143 : code
+          if (state.tuiActive && status !== 0) restoreTerminalSync()
+          const exitNow = (): void => process.exit(status)
+          if (process.stdout.writableLength > 0 || process.stderr.writableLength > 0) {
+            setTimeout(exitNow, 250).unref?.()
+            process.stdout.write("", () => { process.stderr.write("", exitNow) })
+          } else exitNow()
+        })
+      }
+    })
+  )
 }

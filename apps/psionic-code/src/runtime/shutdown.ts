@@ -1,11 +1,14 @@
 /**
- * Process-lifetime graceful shutdown coordinator for Psionic Code.
+ * Process-lifetime graceful shutdown coordinator, terminal restoration,
+ * pending teardown tracker, and Effect `ShutdownDeadline` for Psionic Code.
  *
- * Guarantees idempotent, LIFO-ordered cleanup of terminal state, MCP children,
- * active streams, and container sessions on `SIGTERM`, `SIGHUP`, `SIGINT`, or
- * explicit exit, bounded by a hard failsafe timer so teardown can never hang.
+ * `Teardown` and `ShutdownDeadline` are adapted from `anomalyco/opencode`
+ * (`packages/util/src/teardown.ts` and `packages/cli/src/shutdown-deadline.ts`
+ * @ `611984b651`), Copyright (c) Anomaly, licensed under the MIT License.
  */
 import fs from "node:fs"
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
 
 export type ShutdownSignal = "SIGINT" | "SIGTERM" | "SIGHUP"
 
@@ -21,6 +24,147 @@ export interface ShutdownCoordinatorOptions {
   readonly timeoutMs?: number | undefined
   readonly onTimeout?: (() => void) | undefined
 }
+
+export interface PendingTeardownItem {
+  readonly label: string
+  readonly ms: number
+}
+
+const teardownEntries = new Set<{ readonly label: string; readonly since: number }>()
+
+/**
+ * Tracks active layer/process cleanup work so `ShutdownDeadline` can report
+ * exactly which finalizer kept the process alive if teardown hangs.
+ */
+export const Teardown = {
+  track(label: string, now = Date.now()): () => void {
+    const entry = { label, since: now }
+    teardownEntries.add(entry)
+    return () => {
+      teardownEntries.delete(entry)
+    }
+  },
+  pending(now = Date.now()): Array<PendingTeardownItem> {
+    return Array.from(teardownEntries, (entry) => ({
+      label: entry.label,
+      ms: Math.max(0, now - entry.since)
+    }))
+  },
+  clear(): void {
+    teardownEntries.clear()
+  }
+} as const
+
+export interface ShutdownDeadlineOptions {
+  readonly deadline?: Duration.Input | undefined
+  readonly logFlush?: Duration.Input | undefined
+  readonly hasTty?: boolean | undefined
+  readonly writeStderr?: ((text: string) => void) | undefined
+  readonly exit?: ((code: number) => void) | undefined
+  readonly restoreTerminal?: (() => void) | undefined
+  readonly forwardSigterm?: (() => void) | undefined
+}
+
+/** Default bound after SIGTERM/SIGINT before reporting stuck finalizers and exiting. */
+export const SHUTDOWN_DEADLINE = Duration.seconds(10)
+const SHUTDOWN_LOG_FLUSH = Duration.millis(250)
+
+export function formatShutdownDeadlineReport(
+  reason: string,
+  pending: ReadonlyArray<PendingTeardownItem>
+): string {
+  const lines = pending.map((item) => `  ${(item.ms / 1000).toFixed(1)}s  ${item.label}`)
+  return [
+    `${reason}; exiting. Still pending:`,
+    ...(lines.length > 0
+      ? lines
+      : ["  nothing tracked; the stuck finalizer is outside any tracked layer"]),
+    ""
+  ].join("\n")
+}
+
+/**
+ * Bounds signal-initiated Effect teardown, preserves synchronous terminal restoration
+ * (`restoreTerminalSync`), exits immediately on a second signal during shutdown, and
+ * forwards `SIGHUP` -> `SIGTERM` strictly when attached to a TTY so `nohup` background
+ * daemons are never killed.
+ */
+export const ShutdownDeadline = {
+  DEADLINE: SHUTDOWN_DEADLINE,
+  LOG_FLUSH: SHUTDOWN_LOG_FLUSH,
+  report: formatShutdownDeadlineReport,
+  install: Effect.fnUntraced(function* (options: ShutdownDeadlineOptions = {}) {
+    const deadline = Duration.fromInputUnsafe(options.deadline ?? SHUTDOWN_DEADLINE)
+    const logFlush = Duration.fromInputUnsafe(options.logFlush ?? SHUTDOWN_LOG_FLUSH)
+    const writeStderr = options.writeStderr ?? ((text: string) => process.stderr.write(text))
+    const exit = options.exit ?? ((code: number) => process.exit(code))
+    const restore = options.restoreTerminal ?? (() => restoreTerminalSync())
+    const forwardSigterm = options.forwardSigterm ?? (() => process.kill(process.pid, "SIGTERM"))
+    const hangup = options.hasTty ?? Boolean(process.stdin.isTTY || process.stdout.isTTY)
+
+    const fork = Effect.runForkWith(yield* Effect.context<never>())
+    let started = false
+
+    const expire = (signal: NodeJS.Signals) =>
+      Effect.gen(function* () {
+        yield* Effect.logDebug("shutdown started", { signal })
+        yield* Effect.sleep(deadline)
+        const pending = Teardown.pending()
+        restore()
+        writeStderr(
+          formatShutdownDeadlineReport(
+            `shutdown did not finish within ${Duration.format(deadline)}`,
+            pending
+          )
+        )
+        yield* Effect.logError("shutdown deadline exceeded", {
+          deadline: Duration.format(deadline),
+          pending: pending.map((item) => `${item.label} for ${item.ms}ms`)
+        })
+        yield* Effect.sleep(logFlush)
+        yield* Effect.sync(() => exit(1))
+      })
+
+    const onSignal = (signal: NodeJS.Signals): void => {
+      if (started) {
+        restore()
+        writeStderr(
+          formatShutdownDeadlineReport(`received ${signal} again during shutdown`, Teardown.pending())
+        )
+        exit(1)
+        return
+      }
+      started = true
+      fork(expire(signal))
+    }
+
+    const onSigterm = (): void => onSignal("SIGTERM")
+    const onSigint = (): void => onSignal("SIGINT")
+    const onHangup = (): void => {
+      forwardSigterm()
+    }
+
+    const off = (): void => {
+      process.off("SIGTERM", onSigterm)
+      process.off("SIGINT", onSigint)
+      if (hangup) process.off("SIGHUP", onHangup)
+    }
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        process.on("SIGTERM", onSigterm)
+        process.on("SIGINT", onSigint)
+        if (hangup) process.on("SIGHUP", onHangup)
+      }),
+      () =>
+        Effect.sync(() => {
+          if (!started) off()
+        })
+    )
+
+    return { off }
+  })
+} as const
 
 /**
  * Complete synchronous terminal reset sequence for emergency or clean exit:
@@ -60,7 +204,13 @@ export interface DrainTtyInputOptions {
   /** Injectable `fs.openSync` for deterministic unit testing. */
   readonly openSyncImpl?: ((path: string, flags: number) => number) | undefined
   /** Injectable `fs.readSync` for deterministic unit testing. */
-  readonly readSyncImpl?: ((fd: number, buffer: Buffer, offset: number, length: number, position: number | null) => number) | undefined
+  readonly readSyncImpl?: (
+    fd: number,
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number | null
+  ) => number
   /** Injectable `fs.closeSync` for deterministic unit testing. */
   readonly closeSyncImpl?: ((fd: number) => void) | undefined
 }
@@ -78,9 +228,7 @@ export function drainTtyInputSync(options: DrainTtyInputOptions = {}): number {
       fs.readSync(fd, buf, off, len, pos))
   const closeSync = options.closeSyncImpl ?? ((fd: number) => fs.closeSync(fd))
 
-  const oNonBlock =
-    typeof fs.constants.O_NONBLOCK === "number" ? fs.constants.O_NONBLOCK : 0
-  // Without O_NONBLOCK on platforms lacking it (e.g. Windows without mock), skip to avoid blocking.
+  const oNonBlock = typeof fs.constants.O_NONBLOCK === "number" ? fs.constants.O_NONBLOCK : 0
   if (oNonBlock === 0 && !options.openSyncImpl) {
     return 0
   }
@@ -99,7 +247,6 @@ export function drainTtyInputSync(options: DrainTtyInputOptions = {}): number {
       try {
         bytesRead = readSync(fd, scratch, 0, chunkBytes, null)
       } catch {
-        // EAGAIN / EWOULDBLOCK / EIO — input queue is drained.
         break
       }
       if (bytesRead <= 0) {
@@ -193,26 +340,28 @@ export class ShutdownCoordinator {
     } = {}
   ): Promise<number> {
     if (this.inFlight) return this.inFlight
-    const exitCode =
-      reason.exitCode ?? (reason.signal ? SIGNAL_EXIT_CODES[reason.signal] : 0)
+    const exitCode = reason.exitCode ?? (reason.signal ? SIGNAL_EXIT_CODES[reason.signal] : 0)
 
     this.inFlight = (async (): Promise<number> => {
       const snapshot = [...this.finalizers].reverse()
+      const settleTrackers: Array<() => void> = []
       const runAll = async (): Promise<void> => {
         for (const entry of snapshot) {
+          const done = Teardown.track(entry.name)
+          settleTrackers.push(done)
           try {
             await entry.fn()
           } catch {
             // Isolate individual finalizer failures so remaining cleanups still run
+          } finally {
+            done()
           }
         }
       }
 
       let timer: ReturnType<typeof setTimeout> | undefined
-      let timedOut = false
       const timeoutPromise = new Promise<void>((resolve) => {
         timer = setTimeout(() => {
-          timedOut = true
           try {
             this.onTimeout?.()
           } catch {
@@ -225,9 +374,7 @@ export class ShutdownCoordinator {
 
       await Promise.race([runAll(), timeoutPromise])
       if (timer !== undefined) clearTimeout(timer)
-      if (timedOut) {
-        // Failsafe triggered before all finalizers settled; proceed with exit code.
-      }
+      for (const settle of settleTrackers) settle()
       this.completed = true
       return exitCode
     })()

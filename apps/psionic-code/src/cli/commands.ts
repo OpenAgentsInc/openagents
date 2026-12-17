@@ -1,0 +1,280 @@
+/**
+ * Declarative `effect/cli` command & flag specification for Psionic Code.
+ * Adapted from `anomalyco/opencode` (`packages/cli/src/commands/commands.ts` @ `611984b651`, MIT).
+ */
+import type * as Option from "effect/Option"
+import * as Argument from "effect/cli/Argument"
+import * as Flag from "effect/cli/Flag"
+import * as GlobalFlag from "effect/cli/GlobalFlag"
+import type { ExportFormat } from "../chat/atif.ts"
+import type { AgentPermissionMode } from "../chat/permissions.ts"
+import type { PreferenceThemeName, ReasoningEffortProfile } from "../chat/preferences.ts"
+import type { ExecutionMode } from "../chat/provider.ts"
+import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
+import type { HeadlessInputFormat, HeadlessOutputFormat } from "../modes/streamJsonProtocol.ts"
+import type { RunnerExecutionMode } from "../remote/runner.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
+import type { SettingSourceName } from "../runtime/settingsCascade.ts"
+import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME } from "../version.ts"
+import { CliFlag } from "./flag.ts"
+import { Spec } from "./spec.ts"
+
+const errMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+const intOpt = (name: string, check: (n: number) => boolean, expected: string, desc: string, hidden = false) => {
+  const f = Flag.Int(name).pipe(Flag.mapTryCatch((n) => { if (!Number.isInteger(n) || !check(n)) throw new Error(expected); return n }, errMsg), Flag.withDescription(desc), Flag.optional)
+  return hidden ? f.pipe(Flag.withHidden) : f
+}
+const choiceOpt = <A extends string>(name: string, allowed: ReadonlySet<A>, expected: string, desc: string, alias?: string) =>
+  CliFlag.parsedOpt(name, (raw): A => { const l = raw.trim().toLowerCase() as A; if (allowed.has(l)) return l; throw new Error(expected) }, desc, alias)
+
+export const PrintLogs = GlobalFlag.Setting("print-logs")({ flag: CliFlag.boolDef("print-logs", "Print diagnostic logs to stderr") })
+
+const PERM_MAP: Readonly<Record<string, AgentPermissionMode>> = {
+  auto: "auto", plan: "plan", ask: "ask", manual: "manual",
+  acceptedits: "acceptEdits", "accept-edits": "acceptEdits", accept_edits: "acceptEdits",
+  dontask: "dontAsk", "dont-ask": "dontAsk", dont_ask: "dontAsk",
+  bypasspermissions: "bypassPermissions", "bypass-permissions": "bypassPermissions", bypass_permissions: "bypassPermissions"
+}
+const EFFORT_SET = new Set<ReasoningEffortProfile>(["off", "low", "medium", "high", "xhigh", "auto"])
+const THEME_SET = new Set<PreferenceThemeName>(["dark", "light", "dark-daltonized", "light-daltonized", "dark-ansi", "light-ansi", "none", "auto"])
+const MCP_PASSTHROUGH = new Set(["add", "add-json", "remove", "list", "get", "reset-project-choices"])
+
+function parseEffort(raw: string): ReasoningEffortProfile {
+  const norm = (raw.trim().toLowerCase() === "max" ? "xhigh" : raw.trim().toLowerCase()) as ReasoningEffortProfile
+  if (EFFORT_SET.has(norm)) return norm
+  throw new Error("off, low, medium, high, xhigh (or max), or auto")
+}
+
+export const splitCommaEntries = (values: ReadonlyArray<string>): Array<string> =>
+  values.flatMap((raw) => raw.split(",").map((s) => s.trim()).filter(Boolean))
+
+function splitPassthroughTail(prefix: ReadonlyArray<string>, rest: ReadonlyArray<string>, extractCwd: boolean): ReadonlyArray<string> {
+  if (rest.length === 1 && (rest[0] === "--help" || rest[0] === "-h")) return [...prefix, rest[0]]
+  if (!extractCwd) return [...prefix, "--", ...rest]
+  const kept: Array<string> = []
+  let cwdOpt: string | undefined
+  for (let i = 0; i < rest.length; i += 1) {
+    const tok = rest[i]!
+    if (tok === "--cwd" && rest[i + 1] && !rest[i + 1]!.startsWith("-")) cwdOpt = `--cwd=${rest[++i]!}`
+    else if (tok.startsWith("--cwd=")) cwdOpt = tok
+    else kept.push(tok)
+  }
+  return [...prefix, ...(cwdOpt ? [cwdOpt] : []), "--", ...kept]
+}
+
+export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<string> {
+  const args = argv[0] === "--" ? argv.slice(1) : argv, first = args[0]
+  if (first === "mcp" && args[1] && MCP_PASSTHROUGH.has(args[1])) return splitPassthroughTail(["mcp", args[1]], args.slice(2), true)
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ && (first === "provider" || first === "providers")) return splitPassthroughTail([first], args.slice(1), false)
+  if (first === "completion" || first === "completions") return splitPassthroughTail([first], args.slice(1), true)
+  const isRunner = typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ && first === "self-hosted-runner"
+  const out: Array<string> = []
+  for (let i = 0; i < args.length; i += 1) {
+    const tok = args[i]!, next = args[i + 1]
+    if (tok === "--") { out.push(...args.slice(i)); break }
+    if (tok === "-V") { out.push("--version"); continue }
+    if (tok === "-d2e") { out.push("--debug-to-stderr"); continue }
+    if (isRunner && (tok === "--mode" || tok.startsWith("--mode="))) { out.push(tok === "--mode" ? "--runner-mode" : `--runner-mode=${tok.slice(7)}`); continue }
+    if ((tok === "-r" || tok === "--resume") && next !== undefined && !next.startsWith("-")) { out.push(`--resume=${next}`); i += 1; continue }
+    if ((tok === "-w" || tok === "--worktree") && next !== undefined && !next.startsWith("-") && !/\s/.test(next)) { out.push(`--worktree=${next}`); i += 1; continue }
+    if ((tok === "-d" || tok === "--debug") && next !== undefined && !next.startsWith("-") && /^[A-Za-z0-9_,.*:!/-]+$/.test(next)) { out.push(`--debug=${next}`); i += 1; continue }
+    if (tok === "--mcp" && next !== undefined && !next.startsWith("-")) { out.push(`--mcp=${next}`); i += 1; continue }
+    out.push(tok)
+  }
+  return out
+}
+
+interface CloudOnlyFlagTypes {
+  readonly cloud: Flag.Flag<boolean>; readonly rsiCap: Flag.Flag<Option.Option<number>>; readonly rsiCloud: Flag.Flag<Option.Option<boolean>>
+  readonly maxBudgetUsd: Flag.Flag<Option.Option<number>>; readonly email: Flag.Flag<Option.Option<string>>
+  readonly oauthProvider: Flag.Flag<Option.Option<string>>; readonly apiKey: Flag.Flag<Option.Option<string>>; readonly noBrowser: Flag.Flag<boolean>
+}
+
+const trustFlag = CliFlag.boolOpt("trust-workspace", "Explicitly trust the current workspace")
+const modeFlag = CliFlag.parsedOpt("mode", (raw): ExecutionMode => {
+  const l = raw.trim().toLowerCase()
+  if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+    if (l === "auto" || l === "cloud" || l === "local") return l
+    throw new Error("auto, cloud, or local")
+  }
+  if (l === "local") return "local"
+  throw new Error(`--mode ${raw} is not included in Psionic Code v0.2 (local Psionic build). Only local mode is supported.`)
+}, "Select execution mode")
+
+export const SharedFlags = {
+  local: CliFlag.boolDef("local", "Local Psionic inference mode"),
+  mode: typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? modeFlag : modeFlag.pipe(Flag.withHidden),
+  ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+    ? {
+        cloud: CliFlag.boolDef("cloud", "Force Cloud mode (OpenAgents Gateway / BYOK providers)"),
+        rsiCap: CliFlag.parsedOpt("rsi-cap", (raw) => {
+          const m = /^\$?(\d+(?:\.\d{1,2})?)$/.exec(raw.trim()), d = m?.[1] ? Number.parseFloat(m[1]) : Number.NaN
+          if (!Number.isFinite(d) || d <= 0) throw new Error("positive USD amount like $25 or 40")
+          return Math.round(d * 1_000_000)
+        }, "Monthly Cloud USD credit cap for --rsi"),
+        rsiCloud: CliFlag.boolOpt("rsi-cloud", "Run --rsi against OpenAgents Cloud RSI-as-a-Service"),
+        maxBudgetUsd: CliFlag.parsedOpt("max-budget-usd", (raw) => {
+          const d = Number.parseFloat(raw.trim().replace(/^\$/, ""))
+          if (!Number.isFinite(d) || d <= 0) throw new Error("positive USD number (e.g. 0.50 or $2)")
+          return d
+        }, "Maximum estimated USD spend cap in headless mode"),
+        email: CliFlag.rawOpt("email", "Headless 6-digit Magic Auth email login"),
+        oauthProvider: CliFlag.rawOpt("provider", "OAuth provider: authkit, google, or apple"),
+        apiKey: CliFlag.rawOpt("api-key", "Save an OpenAgents API key"),
+        noBrowser: CliFlag.boolDef("no-browser", "Print the login URL without auto-opening a browser")
+      }
+    : ({} as CloudOnlyFlagTypes)),
+  server: CliFlag.boolOpt("server", "Run or connect via managed background daemon"),
+  standalone: CliFlag.boolOpt("standalone", "Force standalone single-process mode (bypass daemon)"),
+  bare: CliFlag.boolOpt("bare", "Isolated startup (skips user/project settings, instructions, hooks & MCP)"),
+  model: CliFlag.trimmedOpt("model", "Select local PQ4A model (default: local/pq4a)", "m"),
+  fallbackModel: CliFlag.trimmedOpt("fallback-model", "Fallback local Psionic model on overload"),
+  subagentModel: CliFlag.trimmedOpt("subagent-model", "Default model for subagents (e.g. local/pq4a, inherit)"),
+  baseUrl: CliFlag.parsedOpt("base-url", (raw) => {
+    const val = raw.trim()
+    if (!val) throw new Error("non-empty URL")
+    if (!(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) && !isStrictLoopbackUrl(val)) {
+      throw new Error(`Blocked non-loopback --base-url '${val}'. Psionic Code v0.2 only allows local Psionic loopback URLs (http://127.0.0.1, http://localhost, http://[::1]).`)
+    }
+    return val
+  }, "Explicit local Psionic loopback URL (e.g. http://127.0.0.1:8093/v1)"),
+  effort: CliFlag.parsedOpt("effort", parseEffort, "Reasoning level: off, low, medium, high, xhigh, auto"),
+  subagentEffort: CliFlag.parsedOpt("subagent-effort", (raw): ReasoningEffortProfile | "inherit" => raw.trim().toLowerCase() === "inherit" ? "inherit" : parseEffort(raw), "Subagent reasoning level: off, low, medium, high, xhigh, auto, inherit"),
+  theme: choiceOpt("theme", THEME_SET, "dark, light, dark-daltonized, light-daltonized, dark-ansi, light-ansi, none, or auto", "Color theme preset"),
+  fullscreen: CliFlag.boolDef("fullscreen", "Run TUI in alternate-screen fullscreen mode"),
+  classic: CliFlag.boolDef("classic", "Run TUI in classic split-footer mode", "split-footer"),
+  goal: CliFlag.trimmedOpt("goal", "Start an autonomous multi-turn thread goal"),
+  goalBudget: CliFlag.parsedOpt("goal-budget", (raw) => {
+    const m = /^(\d+(?:\.\d+)?)(k|m)?$/.exec(raw.trim().toLowerCase().replaceAll("_", "").replaceAll(",", "")), n = m?.[1] ? Number.parseFloat(m[1]) : Number.NaN
+    if (!m || !Number.isFinite(n) || n <= 0) throw new Error("token budget like 200k or 1m")
+    return m[2] === "m" ? Math.round(n * 1_000_000) : m[2] === "k" ? Math.round(n * 1_000) : Math.round(n)
+  }, "Token budget for --goal / --rsi (e.g. 200k, 1m)"),
+  rsi: CliFlag.trimmedOpt("rsi", "Start an autonomous local RSI loop"),
+  rsiBench: CliFlag.trimmedOpt("rsi-bench", "Reproducible benchmark command for --rsi"),
+  maxContinuations: intOpt("max-continuations", (n) => n >= 1 && n <= 200, "integer 1..200", "Max automatic continuation turns (default: 16)"),
+  persistent: CliFlag.boolOpt("persistent", "Start session in persistent mode"),
+  coordinator: CliFlag.boolOpt("coordinator", "Start session in Coordinator Mode"),
+  policy: CliFlag.rawOpt("policy", "Load a custom System One PolicyManifest JSON file"),
+  mcp: Flag.String("mcp").pipe(Flag.withOptionalValue("all"), Flag.mapTryCatch((v) => { const t = v.trim(); if (!t) throw new Error("MCP server name(s)"); return t }, errMsg), Flag.withMetavar("names|all"), Flag.withDescription("Connect discovered MCP server(s)"), Flag.atMost(256)),
+  mcpConfig: CliFlag.trimmedList("mcp-config", "Load ephemeral MCP server JSON file or inline JSON"),
+  strictMcpConfig: CliFlag.boolOpt("strict-mcp-config", "Ignore discovered MCP configs except --mcp-config"),
+  addDir: CliFlag.trimmedList("add-dir", "Grant workspace tool access to an extra directory"),
+  agents: CliFlag.parsedOpt("agents", (raw) => {
+    const trimmed = raw.trim(), parsed: unknown = JSON.parse(trimmed)
+    if (!trimmed || typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("JSON object mapping agent names to definitions")
+    return { raw, parsed: parsed as Readonly<Record<string, unknown>> }
+  }, "Inline JSON object of custom subagent definitions"),
+  agent: CliFlag.trimmedOpt("agent", "Run main thread with a named agent profile"),
+  settings: CliFlag.trimmedList("settings", "Inject ephemeral settings JSON file or inline JSON"),
+  settingSources: CliFlag.parsedOpt("setting-sources", (raw): ReadonlyArray<SettingSourceName> => {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.toLowerCase() === "none") return []
+    const seen = new Set<SettingSourceName>()
+    for (const p of trimmed.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+      if (p !== "user" && p !== "project" && p !== "local") throw new Error("comma-separated values from: user, project, local")
+      seen.add(p)
+    }
+    return (["user", "project", "local"] as const).filter((s) => seen.has(s))
+  }, "Restrict settings layers: user,project,local"),
+  worktree: CliFlag.optionalValue("worktree", "name").pipe(Flag.withAlias("w"), Flag.withDescription("Start session in an isolated git worktree")),
+  tmux: Flag.String("tmux").pipe(Flag.withOptionalValue(""), Flag.withMetavar("classic"), Flag.mapTryCatch((raw): true | "classic" => {
+    const val = raw.trim().toLowerCase()
+    if (val === "classic") return "classic"
+    if (!val || val === "auto" || val === "default") return true
+    throw new Error("--tmux or --tmux=classic")
+  }, errMsg), Flag.withDescription("Launch worktree session in a tmux pane"), Flag.optional),
+  trustWorkspace: isWorkspaceTrustFeatureEnabled() ? trustFlag : trustFlag.pipe(Flag.withHidden),
+  continueSession: CliFlag.boolOpt("continue", "Continue the most recent session in the current directory", "c"),
+  resume: CliFlag.optionalValue("resume", "id").pipe(Flag.withAlias("r"), Flag.withDescription("Resume a saved session by ID, index, or latest")),
+  forkSession: CliFlag.boolOpt("fork-session", "Fork a new session ID when resuming"),
+  sessionId: CliFlag.parsedOpt("session-id", (raw) => {
+    const val = raw.trim()
+    if (!val || /[\s/\\]/.test(val)) throw new Error("non-empty identifier without whitespace or path separators")
+    return val
+  }, "Pin an explicit session ID"),
+  sessionName: CliFlag.trimmedOpt("name", "Set a display name for this session", "n"),
+  noSessionPersistence: CliFlag.boolOpt("no-session-persistence", "Disable saving session transcript to disk"),
+  systemPrompt: CliFlag.rawOpt("system-prompt", "Replace default system prompt", "system"),
+  appendSystemPrompt: Flag.String("append-system-prompt").pipe(Flag.mapTryCatch((raw) => { if (!raw) throw new Error("non-empty value"); return raw }, errMsg), Flag.withDescription("Append text to default system prompt"), Flag.atMost(256)),
+  systemPromptFile: CliFlag.trimmedOpt("system-prompt-file", "Load replacement system prompt from file"),
+  appendSystemPromptFile: CliFlag.trimmedOpt("append-system-prompt-file", "Append system prompt text loaded from file"),
+  permissionMode: CliFlag.parsedOpt("permission-mode", (raw) => {
+    const m = PERM_MAP[raw.trim().toLowerCase()]
+    if (!m) throw new Error("auto, plan, ask, manual, acceptEdits, dontAsk, or bypassPermissions")
+    return m
+  }, "Permission mode", "perm"),
+  allowedTools: CliFlag.trimmedList("allowedTools", "Allow tool pattern(s)", "allowed-tools"),
+  disallowedTools: CliFlag.trimmedList("disallowedTools", "Deny tool pattern(s)", "disallowed-tools"),
+  tools: Flag.String("tools").pipe(Flag.withDescription("Restrict built-in tool set ('', 'default', or comma-separated names)"), Flag.atMost(256)),
+  dangerouslySkipPermissions: CliFlag.boolOpt("dangerously-skip-permissions", "Bypass all permission prompts"),
+  allowDangerouslySkipPermissions: CliFlag.boolOpt("allow-dangerously-skip-permissions", "Permit switching into bypassPermissions"),
+  permissionPromptTool: CliFlag.trimmedOpt("permission-prompt-tool", "Delegate headless approvals to a named MCP tool"),
+  print: Flag.Boolean("print").pipe(Flag.withAlias("p"), Flag.withAlias("headless"), Flag.withDescription("Run a non-interactive prompt to stdout (reads piped stdin when non-TTY)"), Flag.withoutNegation, Flag.withDefault(false)),
+  outputFormat: choiceOpt("output-format", new Set<HeadlessOutputFormat>(["text", "json", "stream-json"]), "text, json, or stream-json", "Headless output format: text, json, or stream-json"),
+  inputFormat: choiceOpt("input-format", new Set<HeadlessInputFormat>(["text", "stream-json"]), "text or stream-json", "Headless stdin format: text or stream-json"),
+  includePartialMessages: Flag.Boolean("include-partial-messages").pipe(Flag.withDescription("Include streaming deltas in stream-json output"), Flag.optional),
+  includeHookEvents: CliFlag.boolOpt("include-hook-events", "Include hook lifecycle events in stream-json output"),
+  json: CliFlag.boolDef("json", "Structured JSON / stream-json output"),
+  jsonSchema: CliFlag.trimmedOpt("json-schema", "Inline JSON Schema or .json file path for validated output"),
+  maxTurns: intOpt("max-turns", (n) => n >= 1, "positive integer >= 1", "Maximum turn cap in headless mode"),
+  cwd: CliFlag.trimmedOpt("cwd", "Working directory override"),
+  output: CliFlag.rawOpt("output", "Output file path for export", "o"),
+  format: CliFlag.parsedOpt("format", (raw): ExportFormat => {
+    const l = raw.trim().toLowerCase()
+    if (l === "atif" || l === "json") return "atif"
+    if (l === "jsonl" || l === "atif-jsonl") return "jsonl"
+    if (l === "md" || l === "markdown") return "markdown"
+    throw new Error("atif, jsonl, or md")
+  }, "Export format: atif, jsonl, or md", "f"),
+  atif: CliFlag.boolDef("atif", "ATIF JSON export").pipe(Flag.withHidden),
+  jsonl: CliFlag.boolDef("jsonl", "ATIF JSONL export", "atif-jsonl").pipe(Flag.withHidden),
+  md: CliFlag.boolDef("md", "Markdown export", "markdown").pipe(Flag.withHidden),
+  noRedact: CliFlag.boolDef("no-redact", "Skip default secret redaction on export", "raw"),
+  force: CliFlag.boolDef("force", "Overwrite an existing file at an explicit --output path"),
+  daemonDir: CliFlag.trimmedOpt("daemon-dir", "Managed daemon state directory"),
+  daemonPort: intOpt("daemon-port", (n) => n >= 0 && n <= 65535, "integer 0..65535", "Managed daemon loopback HTTP port"),
+  sinceSeq: intOpt("since-seq", (n) => n >= 0, "non-negative integer", "Event sequence cursor", true),
+  limit: intOpt("limit", (n) => n >= 1, "positive integer", "Maximum log entries", true),
+  verbose: CliFlag.boolOpt("verbose", "Enable verbose output and diagnostics"),
+  debug: CliFlag.optionalValue("debug", "filter").pipe(Flag.withAlias("d"), Flag.withDescription("Enable debug logging (optional comma-separated category filter)")),
+  debugToStderr: CliFlag.boolOpt("debug-to-stderr", "Mirror debug log lines to stderr").pipe(Flag.withHidden),
+  debugFile: CliFlag.trimmedOpt("debug-file", "Write debug logs to a file")
+} as const
+
+const mcpSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description, params: { args: Argument.String("args").pipe(Argument.variadic()) } })
+const daemonSessionSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description, params: { sessionId: Argument.String("session-id").pipe(Argument.withDescription("Managed daemon session ID")) } })
+const leafSub = <const Name extends string>(name: Name, description: string) => Spec.make(name, { description })
+
+export const Commands = Spec.make(PSIONIC_CODE_BIN, {
+  description: `${PSIONIC_CODE_NAME} — Effect v4 terminal coding agent`,
+  params: { prompt: Argument.String("prompt").pipe(Argument.withDescription("Prompt text to run"), Argument.variadic({ min: 0 })) },
+  sharedFlags: SharedFlags,
+  examples: [
+    { command: `${PSIONIC_CODE_BIN} -p "explain this module"`, description: "Run a non-interactive streaming chat turn" },
+    { command: `PSIONIC_CONFIG_DIR=~/.openagents/psionic-code PSIONIC_MODEL=local/pq4a PSIONIC_EFFORT_LEVEL=high PSIONIC_API_TIMEOUT_MS=120000 ${PSIONIC_CODE_BIN}`, description: "Environment variable overrides" }
+  ],
+  commands: [
+    leafSub("setup", "Run local Psionic PQ4A first-run setup wizard"),
+    Spec.make("models", { description: "List or install local PQ4A + DFlash2 model pack", params: { subcommand: Argument.String("action").pipe(Argument.optional), packId: Argument.String("pack").pipe(Argument.optional) } }),
+    ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+      ? [Spec.make("provider", { aliases: ["providers"], description: "Manage custom providers", params: { args: Argument.String("args").pipe(Argument.variadic()) } }), leafSub("login", "Log in to OpenAgents Cloud"), leafSub("logout", "Log out of OpenAgents Cloud"), leafSub("whoami", "Show logged-in OpenAgents account & credits")]
+      : []),
+    Spec.make("resume", { description: "Resume a saved session or import an ATIF trajectory", params: { target: Argument.String("id").pipe(Argument.optional), prompt: Argument.String("prompt").pipe(Argument.variadic()) } }),
+    Spec.make("export", { description: "Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)", params: { selector: Argument.String("id").pipe(Argument.optional) } }),
+    Spec.make("replay-policy", { description: "Replay ATIF-v1.8 traces under a PolicyManifest ($0 executor)", params: { traces: CliFlag.rawOpt("traces", "Path to ATIF trace file or directory"), exportLora: CliFlag.rawOpt("export-lora", "Write calibration LoRA JSONL rows"), exportNipOpt: CliFlag.rawOpt("export-nip-opt", "Write signed NIP-OPT JSON record") } }),
+    leafSub("acp", "Run bidirectional ACP JSON-RPC 2.0 server over stdio"),
+    Spec.make("mcp", { description: "Manage MCP servers (mcp <add|add-json|remove|list|get|reset-project-choices> or serve)", commands: [leafSub("serve", "Run MCP stdio JSON-RPC 2.0 server exposing workspace tools"), mcpSub("add", "Register an MCP server"), mcpSub("add-json", "Register an MCP server from raw JSON"), mcpSub("remove", "Remove a configured MCP server"), mcpSub("list", "List configured MCP servers"), mcpSub("get", "Inspect a configured MCP server"), mcpSub("reset-project-choices", "Reset saved project MCP approval choices")] }),
+    Spec.make("completion", { aliases: ["completions"], description: "Generate shell completion scripts (completion <bash|zsh|fish>)", params: { args: Argument.String("shell").pipe(Argument.variadic()) } }),
+    leafSub("doctor", "Run local Psionic runtime, tools, settings & MCP diagnostics"),
+    ...(typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__
+      ? [Spec.make("update", { description: "Check for or install a verified Psionic Code binary update", params: { check: CliFlag.boolDef("check", "Check for updates without installing"), targetVersion: CliFlag.trimmedOpt("version", "Target release version"), releaseUrl: CliFlag.trimmedOpt("release-url", "Custom release manifest URL") } })]
+      : []),
+    Spec.make("daemon", { description: "Manage background session daemon (start|status|stop)", commands: [leafSub("start", "Start background session daemon"), leafSub("status", "Show background session daemon status"), leafSub("stop", "Stop background session daemon")] }),
+    leafSub("ps", "List sessions running on the managed daemon"),
+    daemonSessionSub("attach", "Attach to a managed daemon session stream"), daemonSessionSub("logs", "Inspect buffered event logs for a daemon session"),
+    daemonSessionSub("stop", "Stop a managed daemon session"), daemonSessionSub("respawn", "Respawn a managed daemon session"), daemonSessionSub("rm", "Remove a managed daemon session"),
+    ...(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__
+      ? [Spec.make("self-hosted-runner", { description: "Run self-hosted remote work-unit runner", params: { url: CliFlag.trimmedOpt("url", "Remote coordinator URL", "coordinator-url"), token: CliFlag.trimmedOpt("token", "Runner authentication token"), runnerMode: choiceOpt("runner-mode", new Set<RunnerExecutionMode>(["worktree", "same-dir"]), "worktree or same-dir", "Runner isolation mode"), pollMs: intOpt("poll-ms", (ms) => ms >= 25, "integer >= 25", "Coordinator poll interval in ms"), once: CliFlag.boolDef("once", "Process a single work unit and exit") } })]
+      : [])
+  ]
+})
