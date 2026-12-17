@@ -12,6 +12,10 @@
     "./operator-triage-policy.ts": "./src/operator-triage-policy.ts",
     "./node/*.ts": "./src/node/*.ts",
     "./node/*": "./src/node/*.ts",
+    "./effect": "./src/effect/index.ts",
+    "./effect/index.ts": "./src/effect/index.ts",
+    "./effect/*.ts": "./src/effect/*.ts",
+    "./effect/*": "./src/effect/*.ts",
     "./*.ts": "./src/*.ts",
     "./*": "./src/*.ts"
   },

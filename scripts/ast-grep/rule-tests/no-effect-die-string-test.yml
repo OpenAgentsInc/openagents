@@ -1,0 +1,10 @@
+id: no-effect-die-string
+valid:
+  - |
+    import * as Effect from "effect/Effect"
+    const ok = Effect.die(new Error("boom"))
+  - Effect.die(new Error("boom"))
+  - Effect.fail("boom")
+invalid:
+  - Effect.die("boom")
+  - Effect.die(`boom ${value}`)

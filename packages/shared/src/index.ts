@@ -171,3 +171,16 @@ export {
 } from "./pq-mls-team.ts"
 export * from "./pq-zk-membership.ts"
 export * from "./mesh.ts"
+export {
+  EffectFlock,
+  LayerNode,
+  Teardown,
+  appTags,
+  makeGlobalNode,
+  makeLocationNode,
+  withoutParentSpan,
+  type GlobalGraph,
+  type GlobalTag,
+  type LocationGraph,
+  type LocationTag
+} from "./effect/index.ts"
