@@ -122,6 +122,32 @@ export function responseAsksConfirmationForDeferredEdits(text: string): boolean 
   return DEFERRED_EDIT_CONFIRMATION_RE.test(tail) || TRAILING_PROCEED_QUESTION_RE.test(tail)
 }
 
+const WORKSPACE_AUTO_COMMIT_PUSH_RE =
+  /\bALWAYS\s+(?:commit(?:\s+and\s+push)?|push(?:\s+(?:your\s+)?(?:completed,?\s+)?(?:verified\s+)?commits?)?)\b[\s\S]{0,140}\b(?:origin\/main|main|remote|directly)\b|\bnever\s+(?:leave\s+(?:finished|completed)\s+work\s+unpushed|ask\s+permission\s+to\s+(?:commit|push))\b/i
+
+const PROMPT_FORBIDS_COMMIT_OR_PUSH_RE =
+  /\b(?:don'?t|do\s+not|never|no|without)\s+(?:commit|push|committing|pushing)\b|\blocal[- ]only\b|\bopen\s+a\s+pr\b|\bside\s+branch\b/i
+
+const COMMIT_PUSH_CONFIRMATION_RE =
+  /(?:\b(?:want|would\s+you\s+like|do\s+you\s+want)\s+me\s+to\b|\bshould\s+i\b|\bshall\s+i\b|\blet\s+me\s+know\s+if\s+(?:you(?:'d|\s+would)?\s+like\s+me\s+to|i\s+should)\b|\bif\s+you(?:'d|\s+would)?\s+like,?\s+i\s+can\b)[\s\S]{0,100}?\b(?:commit|push)\b/i
+
+export function workspaceInstructionsRequireAutoCommitPush(systemContent: string): boolean {
+  if (!systemContent) return false
+  const wsBlocks = systemContent.match(/<workspace_instructions\b[^>]*>[\s\S]*?<\/workspace_instructions>/gi)
+  if (!wsBlocks || wsBlocks.length === 0) return false
+  return wsBlocks.some((block) => WORKSPACE_AUTO_COMMIT_PUSH_RE.test(block))
+}
+
+export function userPromptForbidsCommitOrPush(prompt: string): boolean {
+  return PROMPT_FORBIDS_COMMIT_OR_PUSH_RE.test(prompt)
+}
+
+export function responseAsksConfirmationToCommitOrPush(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return false
+  return COMMIT_PUSH_CONFIRMATION_RE.test(trimmed.slice(-500))
+}
+
 export function runMultiStepTurn(
   host: TurnLoopHost,
   input: {
@@ -268,6 +294,7 @@ export function runMultiStepTurn(
   let consecutiveRoundOverflowAttempts = 0
   let totalReactiveCompactionsThisTurn = 0
   let zeroWriteContinuations = 0
+  let autoCommitContinuations = 0
   let containerFileWrites = 0
   let totalToolsExecuted = 0
   let consecutiveReadOnlyRounds = 0
@@ -976,6 +1003,41 @@ export function runMultiStepTurn(
               role: "user",
               content:
                 "The user already told you to make these changes. Do NOT ask for confirmation or stop with a list of proposed edits — apply the edits right now using `edit` or `write`, run targeted verification, and then report what you changed."
+            })
+            return Stream.concat(
+              Stream.make(makeRoundResetNotice("round_discard")),
+              Stream.suspend(() => runRound(round + 1, "normal"))
+            )
+          }
+          // Host-workspace AGENTS.md auto-commit/push enforcement: when workspace instructions
+          // explicitly direct always committing & pushing completed verified work and the model
+          // stops after editing to ask "Would you like me to commit/push these changes?",
+          // discard that confirmation prompt and continue immediately to commit & push.
+          const currentSystemContent =
+            turnMessages[0]?.role === "system" ? turnMessages[0].content : ""
+          if (
+            activeBinding === null &&
+            done.toolCalls.length === 0 &&
+            synthesisMode === "normal" &&
+            !effectiveOptions.signal?.aborted &&
+            hadMutationThisTurn &&
+            round + 1 < effectiveMaxRounds &&
+            autoCommitContinuations < 1 &&
+            !userPromptForbidsCommitOrPush(userPrompt) &&
+            workspaceInstructionsRequireAutoCommitPush(currentSystemContent) &&
+            responseAsksConfirmationToCommitOrPush(done.text)
+          ) {
+            autoCommitContinuations += 1
+            if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+              loopBreakEffortOverride = "low"
+            }
+            if (done.text.trim().length > 0) {
+              turnMessages.push({ role: "assistant", content: done.text.slice(0, 3_000) })
+            }
+            turnMessages.push({
+              role: "user",
+              content:
+                "Workspace instructions (AGENTS.md) explicitly require committing and pushing completed, verified changes without asking permission. Do NOT ask 'Would you like me to commit/push these changes?' — stage only the files you changed, commit with the required trailers, rebase onto origin/main, push now, and report the final result with the pushed commit SHA."
             })
             return Stream.concat(
               Stream.make(makeRoundResetNotice("round_discard")),

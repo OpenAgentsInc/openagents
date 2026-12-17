@@ -847,7 +847,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "- Execute requested edits directly with `edit`/`write`; never stop to present a plan or ask confirmation to do what the user already asked.",
           "- Read target lines before `edit` unless exact lines are already provided in `<step_zero_briefing>`; use `write` for new files and do not re-read unchanged ranges.",
           "- Run targeted verification once via `shell` after edits; stay inside the workspace (no `find /`, `find ~`, `rg ~`, `mdfind`).",
-          "- Never run `git commit` or `git push` unless explicitly asked. Ground replies strictly in observed tool output."
+          "- Follow workspace instructions (AGENTS.md) on git commits/pushes; otherwise never run `git commit` or `git push` unless asked. Ground replies strictly in observed tool output."
         ].join("\n")
       : [
           identityLine,
@@ -861,7 +861,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
           "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
           "- Inspect current tracked workspace files (`Landmarks:` / active directories) first; ignore untracked build leftovers and never excavate deleted git history (`git show <rev>:...`) unless the user explicitly asks about git history or retired code.",
-          "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
+          "- Follow workspace instructions (AGENTS.md) on git commits and pushes (if they direct you to commit and push completed work, do so without asking); otherwise never run `git commit` or `git push` unless explicitly asked.",
           ...(isAgentQ
             ? [
                 "- For bounded exact arithmetic/schema/diff/lint/anchor checks (`<= 4 KiB`), you may emit `<exec_call module=\"oa-exec-conf-lint\">[openB,closeB,openK,closeK,quoteP,missSemi]</exec_call>` (or `oa-exec-regex-nfa` / `oa-exec-edit-anchor`) for zero-turn SHA-256 verified evaluation."
@@ -1160,10 +1160,10 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
       "- Thorough verification before stopping: after your final edit, run the test suite against the current files on disk, audit every explicit requirement and downstream consumer, clean up any temporary files, and report ONLY verified tool results.",
       ...(isCloudSandbox
         ? [
-            "- Cloud Sandbox Git Persistence: You are running inside an EPHEMERAL Cloud Sandbox container. Local `git commit` commits stay inside the temporary container and do NOT appear on GitHub until pushed. NEVER run `git commit` or `git push` unless the user's current message asks you to commit, save changes to the repository, or push. When the user DOES ask you to commit or save changes to a connected GitHub repository, you MUST both commit AND push (`git push origin <branch>`); if pushing directly to the default branch is rejected, create and push a descriptive feature branch and report the pushed branch name and commit SHA. If `git push` fails or the user explicitly asks for a local-only commit, you MUST explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub (including the exact push error if push failed)."
+            "- Cloud Sandbox Git Persistence: You are running inside an EPHEMERAL Cloud Sandbox container. Local `git commit` commits stay inside the temporary container and do NOT appear on GitHub until pushed. Follow workspace instructions (`AGENTS.md`) if they require committing and pushing completed work; otherwise never run `git commit` or `git push` unless the user's current message asks you to commit, save changes to the repository, or push. When committing or saving changes to a connected GitHub repository, you MUST both commit AND push (`git push origin <branch>`); if pushing directly to the default branch is rejected, create and push a descriptive feature branch and report the pushed branch name and commit SHA. If `git push` fails or the user explicitly asks for a local-only commit, you MUST explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub (including the exact push error if push failed)."
           ]
         : [
-            "- Git safety: NEVER run `git commit` or `git push` unless the user's current message explicitly asks you to commit or push."
+            "- Git workflow: Follow workspace instructions (`AGENTS.md` / `CLAUDE.md`) for git commits and pushes — if they instruct you to always commit and push completed, verified changes (e.g. directly to `origin/main`), do so automatically without asking permission. If workspace instructions do not specify auto-commit/push, never run `git commit` or `git push` unless explicitly asked."
           ]),
       "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.",
       "- PDFs: `read` handles PDFs natively (attaching both visual PDF input and extracted text); use `read_pdf` (`mode: \"info\" | \"text\" | \"search\" | \"visual\"`, `pages: \"1-5\"`) for page ranges, full-text search, or high-DPI PNG renders of Figma/Skia/scanned boards — never hand-roll Python zlib/CMap PDF decoders.",

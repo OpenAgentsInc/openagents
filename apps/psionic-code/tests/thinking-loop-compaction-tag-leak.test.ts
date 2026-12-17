@@ -10,7 +10,10 @@ import {
   type CompactableMessage
 } from "@openagentsinc/agent/oaHarnessCore.ts"
 import { FileStateCache, computeFileContentHash } from "@openagentsinc/agent/tools/fileStateCache.ts"
-import { collectRecentFilesForRestoration } from "../src/chat/compaction.ts"
+import {
+  collectRecentFilesForRestoration,
+  trimSystemPromptForOverflow
+} from "../src/chat/compaction.ts"
 import {
   createThinkTagSplitter,
   detectReasoningRepetitionLoop,
@@ -24,7 +27,10 @@ import {
 } from "../src/chat/session.ts"
 import {
   responseAsksConfirmationForDeferredEdits,
-  userPromptRequestsDirectAction
+  responseAsksConfirmationToCommitOrPush,
+  userPromptForbidsCommitOrPush,
+  userPromptRequestsDirectAction,
+  workspaceInstructionsRequireAutoCommitPush
 } from "../src/chat/turnLoop.ts"
 import { stripPromptXmlTags } from "../src/tui/markdown.ts"
 import { sanitizeThinkingDisplayContent } from "../src/tui/thinkingBlock.ts"
@@ -508,6 +514,183 @@ describe("thinking-loop, compaction-goal corruption, and leaked XML tag regressi
     expect(
       secondReqUserMsgs.some((m) =>
         (m.content ?? "").includes("The user already told you to make these changes")
+      )
+    ).toBe(true)
+  })
+
+  it("preserves AGENTS.md ALWAYS-push rules across trimSystemPromptForOverflow and auto-recovers when model asks 'Would you like me to commit these changes?'", async () => {
+    const bigAgentsSystem = [
+      "Core system prompt.",
+      '<workspace_instructions path="AGENTS.md">',
+      "## Critical Contract (Read First)",
+      "- **ALWAYS push your completed, verified commits directly to `origin/main` (`git push origin HEAD:main`) unless explicitly directed otherwise** — never ask permission to push.",
+      "- End every commit message with `Co-Authored-By: <model>` and `Agent: <id>`. Never use `--no-verify`.",
+      "Filler documentation paragraph.\n".repeat(400),
+      "</workspace_instructions>"
+    ].join("\n")
+
+    const trimmed = trimSystemPromptForOverflow(bigAgentsSystem, 4_000)
+    expect(trimmed.trimmed).toBe(true)
+    expect(trimmed.content).toContain("ALWAYS push your completed, verified commits directly to `origin/main`")
+    expect(trimmed.content).toContain("Co-Authored-By:")
+    expect(workspaceInstructionsRequireAutoCommitPush(trimmed.content)).toBe(true)
+    expect(
+      workspaceInstructionsRequireAutoCommitPush(
+        '<workspace_instructions path="AGENTS.md">\nRun tests before PRs.\n</workspace_instructions>'
+      )
+    ).toBe(false)
+
+    expect(responseAsksConfirmationToCommitOrPush("Done!\n\nWould you like me to commit these changes?")).toBe(true)
+    expect(responseAsksConfirmationToCommitOrPush("Want me to commit and push this to origin/main?")).toBe(true)
+    expect(responseAsksConfirmationToCommitOrPush("Committed and pushed to origin/main as abc1234.")).toBe(false)
+    expect(userPromptForbidsCommitOrPush("fix this locally, don't push")).toBe(true)
+    expect(userPromptForbidsCommitOrPush('remove "Recent sessions" from the header')).toBe(false)
+
+    // End-to-end ChatSession test with real AGENTS.md on disk
+    const dir = makeTempDir()
+    fs.writeFileSync(
+      path.join(dir, "AGENTS.md"),
+      [
+        "# AGENTS",
+        "## Critical Contract (Read First)",
+        "- ALWAYS push your completed, verified commits directly to `origin/main` (`git push origin HEAD:main`) unless explicitly directed otherwise — never leave finished work unpushed or ask permission to push."
+      ].join("\n"),
+      "utf8"
+    )
+    const targetFile = path.join(dir, "welcomeCard.ts")
+    fs.writeFileSync(targetFile, 'export const sections = ["Identity", "Recent sessions"]\n', "utf8")
+
+    let chatCalls = 0
+    const seenMessages: Array<ReadonlyArray<{ readonly role: string; readonly content?: string }>> = []
+    const fetchImpl: typeof fetch = async (url, init) => {
+      if (!String(url).includes("/chat/completions")) {
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+      }
+      chatCalls += 1
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        readonly messages?: ReadonlyArray<{ readonly role: string; readonly content?: string }>
+      }
+      seenMessages.push(body.messages ?? [])
+      if (chatCalls === 1) {
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_read_agents",
+                      type: "function",
+                      function: {
+                        name: "read",
+                        arguments: JSON.stringify({ filePath: "welcomeCard.ts" })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: "tool_calls"
+              }
+            ]
+          }
+        ])
+      }
+      if (chatCalls === 2) {
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_edit_agents",
+                      type: "function",
+                      function: {
+                        name: "edit",
+                        arguments: JSON.stringify({
+                          filePath: "welcomeCard.ts",
+                          oldString: '["Identity", "Recent sessions"]',
+                          newString: '["Identity"]'
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: "tool_calls"
+              }
+            ]
+          }
+        ])
+      }
+      if (chatCalls === 3) {
+        return sseResponse([
+          {
+            choices: [
+              {
+                delta: {
+                  content:
+                    'Removed "Recent sessions" from welcomeCard.ts.\n\nWould you like me to commit these changes?'
+                },
+                finish_reason: "stop"
+              }
+            ]
+          }
+        ])
+      }
+      return sseResponse([
+        {
+          choices: [
+            {
+              delta: {
+                content: 'Removed "Recent sessions" and pushed to origin/main as 1234567.'
+              },
+              finish_reason: "stop"
+            }
+          ]
+        }
+      ])
+    }
+
+    const session = new ChatSession(
+      LOCAL_PQ4A,
+      undefined,
+      [],
+      "local",
+      undefined,
+      undefined,
+      dir,
+      undefined,
+      { permissionMode: "bypassPermissions", watchSettings: false }
+    )
+    const events: Array<{ readonly tag: string; readonly component?: string; readonly text?: string }> = []
+    await Effect.runPromise(
+      session
+        .streamTurn('remove "Recent sessions" from welcomeCard.ts', { fetchImpl })
+        .pipe(
+          Stream.runForEach((ev) =>
+            Effect.sync(() => {
+              if (ev._tag === "SystemOneNotice") {
+                events.push({ tag: ev._tag, component: ev.component })
+              } else if (ev._tag === "Done") {
+                events.push({ tag: ev._tag, text: ev.text })
+              }
+            })
+          )
+        )
+    )
+
+    expect(chatCalls).toBe(4)
+    expect(events.some((e) => e.tag === "SystemOneNotice" && e.component === "round_discard")).toBe(
+      true
+    )
+    const done = events.find((e) => e.tag === "Done")
+    expect(done?.text).toContain("pushed to origin/main")
+    expect(done?.text).not.toContain("Would you like me to commit")
+    const fourthReqUserMsgs = seenMessages[3]!.filter((m) => m.role === "user")
+    expect(
+      fourthReqUserMsgs.some((m) =>
+        (m.content ?? "").includes("Workspace instructions (AGENTS.md) explicitly require committing and pushing")
       )
     ).toBe(true)
   })

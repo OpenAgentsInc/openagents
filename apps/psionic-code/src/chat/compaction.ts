@@ -567,6 +567,23 @@ function groupAtomicMessages(
   return groups
 }
 
+const CRITICAL_WORKSPACE_RULE_LINE_RE =
+  /\b(?:ALWAYS\s+(?:commit|push)|never\s+(?:leave\s+(?:finished|completed)\s+work\s+unpushed|ask\s+permission\s+to\s+(?:commit|push)|use\s+--no-verify)|Co-Authored-By:|Agent:\s*<|git\s+push\s+origin\s+HEAD:main|Critical\s+Contract)\b/i
+
+function extractCriticalWorkspaceRuleSummary(wsBody: string, maxChars = 700): string {
+  const kept: Array<string> = []
+  let total = 0
+  for (const rawLine of wsBody.split("\n")) {
+    const line = rawLine.trim()
+    if (line.length === 0 || !CRITICAL_WORKSPACE_RULE_LINE_RE.test(line)) continue
+    const clipped = line.length > 260 ? `${line.slice(0, 257)}...` : line
+    if (total + clipped.length + 1 > maxChars) break
+    kept.push(clipped)
+    total += clipped.length + 1
+  }
+  return kept.join("\n")
+}
+
 export function trimSystemPromptForOverflow(
   systemContent: string,
   maxChars = 4_000
@@ -574,14 +591,22 @@ export function trimSystemPromptForOverflow(
   if (systemContent.length <= maxChars) {
     return { content: systemContent, trimmed: false }
   }
-  // Prefer trimming large embedded `<workspace_instructions>` (e.g. AGENTS.md) first
-  // while keeping core runtime instructions intact.
-  const wsOpen = systemContent.indexOf("<workspace_instructions>")
-  const wsClose = systemContent.indexOf("</workspace_instructions>")
-  if (wsOpen >= 0 && wsClose > wsOpen) {
+  // Prefer trimming large embedded `<workspace_instructions ...>` (e.g. AGENTS.md) first
+  // while preserving core runtime instructions and critical standing git/contract rules.
+  const wsMatch = /<workspace_instructions\b[^>]*>/.exec(systemContent)
+  const wsOpen = wsMatch ? wsMatch.index : -1
+  const wsClose = wsOpen >= 0 ? systemContent.indexOf("</workspace_instructions>", wsOpen) : -1
+  if (wsMatch && wsOpen >= 0 && wsClose > wsOpen) {
+    const openTag = wsMatch[0]
     const before = systemContent.slice(0, wsOpen)
+    const wsBody = systemContent.slice(wsOpen + openTag.length, wsClose)
     const after = systemContent.slice(wsClose + "</workspace_instructions>".length)
-    const candidate = `${before}<workspace_instructions>\n[Trimmed automatically during context-overflow recovery; use read/grep on AGENTS.md if needed.]\n</workspace_instructions>${after}`
+    const preservedRules = extractCriticalWorkspaceRuleSummary(wsBody)
+    const trimmedBody =
+      preservedRules.length > 0
+        ? `[Trimmed automatically during context-overflow recovery; preserved critical standing rules below — use read/grep on AGENTS.md for full details.]\n${preservedRules}`
+        : "[Trimmed automatically during context-overflow recovery; use read/grep on AGENTS.md if needed.]"
+    const candidate = `${before}${openTag}\n${trimmedBody}\n</workspace_instructions>${after}`
     if (candidate.length < systemContent.length) {
       if (candidate.length <= maxChars) {
         return { content: candidate, trimmed: true }
