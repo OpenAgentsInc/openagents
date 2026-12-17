@@ -41,8 +41,8 @@
     "@openagentsinc/agent": "workspace:*",
     "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
-    "@opentui/core": "0.8.1",
-    "@opentui/keymap": "0.8.1",
+    "@opentui/core": "0.9.18",
+    "@opentui/keymap": "0.9.18",
     "effect": "catalog:effect"
   },
   "devDependencies": {

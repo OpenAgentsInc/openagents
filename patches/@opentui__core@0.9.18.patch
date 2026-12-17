@@ -1,0 +1,16 @@
+diff --git a/types.d.ts b/types.d.ts
+index 73e49e4ffba40f3032a8265e8546a57c64a619f8..bbdee4e1f3441141f5a928c6204e6ecece5de2bd 100644
+--- a/types.d.ts
++++ b/types.d.ts
+@@ -174,9 +174,9 @@ export interface RenderContext extends EventEmitter {
+     dropLive: () => void;
+     onAnimationTick: (fps: number, callback: AnimationTickCallback, options?: AnimationTickOptions) => () => void;
+     /** Selection highlight for renderables that set no `selectionBg` of their own. */
+-    readonly selectionBg?: RGBA;
++    readonly selectionBg?: RGBA | undefined;
+     /** Selected text colour for renderables that set no `selectionFg` of their own. */
+-    readonly selectionFg?: RGBA;
++    readonly selectionFg?: RGBA | undefined;
+     hasSelection: boolean;
+     getSelection: () => Selection | null;
+     requestSelectionUpdate: () => void;

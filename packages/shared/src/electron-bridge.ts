@@ -615,7 +615,7 @@ export interface LocalModelVariantSnapshot {
   readonly baseVariantId: string | null
   readonly requiresHFToken: boolean
   readonly overlayKind: "lora" | "maple" | null
-  readonly modelFamily?: "inkling-2-mini" | "qwen4-35b-a3b" | undefined
+  readonly modelFamily?: "inkling-2-mini" | "qwen4-35b-a3b" | "nemotron-3.5-decision-8b" | undefined
   readonly gpuResidentBytes?: number | undefined
   readonly pleMmapBytes?: number | undefined
   readonly shardCount?: number | undefined

@@ -13,6 +13,7 @@
 import { execFileSync } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -32,7 +33,7 @@ const PKG_JSON = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), 
   readonly description: string
   readonly dependencies: Readonly<Record<string, string>>
 }
-const OPENTUI_VERSION = PKG_JSON.dependencies["@opentui/core"] ?? "0.8.1"
+const OPENTUI_VERSION = PKG_JSON.dependencies["@opentui/core"] ?? "0.9.18"
 
 export interface PlatformTargetSpec {
   readonly slug: string
@@ -419,13 +420,39 @@ function copyIfPresent(src: string, dest: string, executable: boolean): boolean 
  * never need `node_modules/@opentui` at runtime.
  */
 function resolveOpenTuiNativeLib(spec: PlatformTargetSpec): string {
+  const corePkgJsonPath = path.join(APP_DIR, "node_modules", "@opentui", "core", "package.json")
+  if (fs.existsSync(corePkgJsonPath)) {
+    try {
+      const coreReq = createRequire(fs.realpathSync(corePkgJsonPath))
+      const targetPkgJsonPath = coreReq.resolve(`${spec.opentuiPkg}/package.json`)
+      const targetPkgJson = JSON.parse(fs.readFileSync(targetPkgJsonPath, "utf8")) as {
+        readonly version?: string
+      }
+      const libPath = path.join(path.dirname(targetPkgJsonPath), spec.opentuiLibFile)
+      if (targetPkgJson.version === OPENTUI_VERSION && fs.existsSync(libPath)) {
+        return libPath
+      }
+    } catch {
+      // Cross-target optionalDependency not installed locally; fall through to local/tarball lookup.
+    }
+  }
+
   const localCandidates = [
     path.join(APP_DIR, "node_modules", spec.opentuiPkg, spec.opentuiLibFile),
     path.join(APP_DIR, "node_modules", "@opentui", "core", "node_modules", spec.opentuiPkg, spec.opentuiLibFile),
     path.resolve(APP_DIR, "..", "..", "node_modules", spec.opentuiPkg, spec.opentuiLibFile)
   ]
   for (const cand of localCandidates) {
-    if (fs.existsSync(cand)) return cand
+    if (!fs.existsSync(cand)) continue
+    try {
+      const candPkgJsonPath = path.join(path.dirname(cand), "package.json")
+      const candPkgJson = JSON.parse(fs.readFileSync(candPkgJsonPath, "utf8")) as {
+        readonly version?: string
+      }
+      if (candPkgJson.version === OPENTUI_VERSION) return cand
+    } catch {
+      // Ignore candidate without matching package.json
+    }
   }
 
   const cacheDir = path.join(

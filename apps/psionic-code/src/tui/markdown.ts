@@ -23,8 +23,10 @@ import {
   type BoxOptions,
   type CliRenderer,
   type CodeOptions,
+  type MarkdownBlock,
   type MarkdownOptions,
   type MarkdownTableOptions,
+  type RenderNodeContext,
   type Renderable,
   type SyntaxStyle,
   type TextChunk
@@ -415,26 +417,47 @@ export function buildLinkedStyledText(
 // --- Narrow Terminal Vertical Key-Value Table Fallback ---
 
 export interface MarkdownTableTokenLike {
-  readonly type: "table"
-  readonly header?: ReadonlyArray<string | { readonly text?: string | undefined }> | undefined
-  readonly rows?: ReadonlyArray<ReadonlyArray<string | { readonly text?: string | undefined }>> | undefined
+  readonly type?: "table" | undefined
+  readonly kind?: string | undefined
+  readonly header?: ReadonlyArray<string | { readonly text?: string | undefined; readonly raw?: string | undefined }> | undefined
+  readonly rows?: ReadonlyArray<ReadonlyArray<string | { readonly text?: string | undefined; readonly raw?: string | undefined }>> | undefined
+  readonly children?: ReadonlyArray<MarkdownBlock> | undefined
 }
 
-function cellText(cell: string | { readonly text?: string | undefined } | undefined): string {
+function cellText(
+  cell: string | { readonly text?: string | undefined; readonly raw?: string | undefined } | undefined
+): string {
   if (cell === undefined) return ""
   if (typeof cell === "string") return cell.trim()
+  if (typeof cell.raw === "string" && cell.raw.trim().length > 0) return cell.raw.trim()
   return typeof cell.text === "string" ? cell.text.trim() : ""
 }
 
 export function extractMarkdownTableData(
   token: MarkdownTableTokenLike
 ): { readonly headers: ReadonlyArray<string>; readonly rows: ReadonlyArray<ReadonlyArray<string>> } | undefined {
-  if (!Array.isArray(token.header) || token.header.length === 0) return undefined
-  const headers = token.header.map((c) => cellText(c))
-  const rows = Array.isArray(token.rows)
-    ? token.rows.map((row) => (Array.isArray(row) ? row.map((c) => cellText(c)) : []))
-    : []
-  return { headers, rows }
+  if (Array.isArray(token.header) && token.header.length > 0) {
+    const headers = token.header.map((c) => cellText(c))
+    const rows = Array.isArray(token.rows)
+      ? token.rows.map((row) => (Array.isArray(row) ? row.map((c) => cellText(c)) : []))
+      : []
+    return { headers, rows }
+  }
+  if (token.children && token.children.length > 0) {
+    const rowBlocks = token.children.filter((child) => child.kind === "row")
+    if (rowBlocks.length === 0) return undefined
+    const readBlockCell = (cell: MarkdownBlock): string =>
+      cell.raw.trim().length > 0 ? cell.raw.trim() : cell.text.trim()
+    const headers = rowBlocks[0]!.children
+      .filter((child) => child.kind === "cell")
+      .map(readBlockCell)
+    if (headers.length === 0) return undefined
+    const rows = rowBlocks.slice(1).map((row) =>
+      row.children.filter((child) => child.kind === "cell").map(readBlockCell)
+    )
+    return { headers, rows }
+  }
+  return undefined
 }
 
 /**
@@ -631,23 +654,11 @@ function buildHeadingStyledText(
 }
 
 interface MarkdownCodeBlockToken {
-  readonly type: "code"
+  readonly type?: "code" | undefined
+  readonly kind?: string | undefined
   readonly raw?: string | undefined
   readonly text?: string | undefined
   readonly lang?: string | undefined
-}
-
-interface MarkdownCodeBlockHooks {
-  createCodeRenderable: (
-    token: MarkdownCodeBlockToken,
-    id: string,
-    marginBottom?: number
-  ) => Renderable
-  applyCodeBlockRenderable: (
-    renderable: Renderable,
-    token: MarkdownCodeBlockToken,
-    marginBottom: number
-  ) => void
 }
 
 function resolveCodeCardFiletype(
@@ -1112,27 +1123,100 @@ function splitSyntheticListLines(raw: string): ReadonlyArray<MarkdownListItemTok
   }))
 }
 
+function stripMarkdownHeadingMarkers(raw: string): string {
+  return raw.replace(/^ {0,3}#{1,6}[ \t]+/, "").replace(/[ \t]+#+[ \t]*$/, "").trim()
+}
+
+function markdownBlockToNestedToken(block: MarkdownBlock): MarkdownNestedTokenLike {
+  if (block.kind === "quote") {
+    const spacedChildren: Array<MarkdownNestedTokenLike> = []
+    for (let i = 0; i < block.children.length; i += 1) {
+      if (i > 0) spacedChildren.push({ type: "space" })
+      spacedChildren.push(markdownBlockToNestedToken(block.children[i]!))
+    }
+    return {
+      type: "blockquote",
+      raw: block.raw,
+      tokens: spacedChildren
+    }
+  }
+  if (block.kind === "list") {
+    const items: Array<MarkdownListItemTokenLike> = block.children
+      .filter((child) => child.kind === "item")
+      .map((item) => ({
+        type: "list_item",
+        raw: item.raw,
+        ...(item.checked !== undefined ? { task: true, checked: item.checked } : {}),
+        tokens: item.children.map(markdownBlockToNestedToken)
+      }))
+    return {
+      type: "list",
+      raw: block.raw,
+      ordered: block.ordered === true,
+      ...(block.start !== undefined && block.start > 0 ? { start: block.start } : {}),
+      items
+    }
+  }
+  if (block.kind === "heading") {
+    const cleaned = stripMarkdownHeadingMarkers(block.raw)
+    return {
+      type: "heading",
+      raw: block.raw,
+      text: cleaned.length > 0 ? cleaned : block.text,
+      ...(block.level !== undefined ? { depth: block.level } : {})
+    }
+  }
+  if (block.kind === "code") {
+    return {
+      type: "code",
+      raw: block.raw,
+      text: block.text,
+      ...(block.lang !== undefined ? { lang: block.lang } : {})
+    }
+  }
+  return {
+    type: block.kind,
+    raw: block.raw,
+    text: block.raw.length > 0 ? block.raw : block.text
+  }
+}
+
 export function createPsionicMarkdownNodeRenderer(
   renderer: CliRenderer,
   syntaxStyle: SyntaxStyle,
   theme: PsionicThemeTokens,
   options: PsionicMarkdownNodeRendererOptions = {}
-): NonNullable<MarkdownOptions["renderNode"]> {
+): (
+  token: MarkdownBlock | { readonly type: string; readonly raw?: string | undefined },
+  context?: RenderNodeContext
+) => Renderable | undefined {
   const linkOptions: MarkdownLinkOptions = {
     cwd: options.cwd,
     enabled: options.enableLinks,
     env: options.env,
     baseFg: options.fg ?? theme.text.primary
   }
-  // Used with `internalBlockMode: "top-level"` so OpenTUI freezes each completed
-  // top-level block (zero re-highlight flash on headings/paragraphs while streaming)
-  // AND computes exact 1-line `marginTop` / `0` `marginBottom` between every block.
-  // Fenced `code` blocks intentionally return `undefined` here so `MarkdownRenderable`
-  // routes them through our `canUpdateInPlace: true` boxed-card hooks installed in
-  // `createPsionicMarkdownRenderable` — rendering the rounded card immediately on the
-  // opening fence and updating its inner `CodeRenderable` in-place with zero flicker.
-  return (token): Renderable | undefined => {
-    if (token.type === "hr") {
+  return (
+    token: MarkdownBlock | { readonly type: string; readonly raw?: string | undefined },
+    _context?: RenderNodeContext
+  ): Renderable | undefined => {
+    const rawAny = token as unknown as {
+      readonly kind?: string | undefined
+      readonly type?: string | undefined
+      readonly level?: number | undefined
+      readonly depth?: number | undefined
+      readonly raw?: string | undefined
+      readonly text?: string | undefined
+      readonly children?: ReadonlyArray<MarkdownBlock> | undefined
+    }
+    const kind =
+      typeof rawAny.kind === "string"
+        ? rawAny.kind
+        : typeof rawAny.type === "string"
+          ? rawAny.type
+          : ""
+
+    if (kind === "rule" || kind === "hr") {
       return new BoxRenderable(renderer, {
         width: "100%",
         height: 1,
@@ -1143,9 +1227,23 @@ export function createPsionicMarkdownNodeRenderer(
       })
     }
 
-    if (token.type === "heading") {
-      const depth = "depth" in token && typeof token.depth === "number" ? token.depth : 2
-      const headingText = "text" in token && typeof token.text === "string" ? token.text : ""
+    if (kind === "heading") {
+      const depth =
+        typeof rawAny.level === "number"
+          ? rawAny.level
+          : typeof rawAny.depth === "number"
+            ? rawAny.depth
+            : 2
+      const fromRaw =
+        typeof rawAny.raw === "string" && typeof rawAny.kind === "string"
+          ? stripMarkdownHeadingMarkers(rawAny.raw)
+          : ""
+      const headingText =
+        fromRaw.length > 0
+          ? fromRaw
+          : typeof rawAny.text === "string"
+            ? rawAny.text
+            : ""
       const color = headingColorForDepth(depth, theme)
 
       return new TextRenderable(renderer, {
@@ -1156,8 +1254,8 @@ export function createPsionicMarkdownNodeRenderer(
       })
     }
 
-    if (token.type === "table") {
-      const tableData = extractMarkdownTableData(token as MarkdownTableTokenLike)
+    if (kind === "table") {
+      const tableData = extractMarkdownTableData(token as unknown as MarkdownTableTokenLike)
       const termWidth = typeof renderer.width === "number" ? renderer.width : 0
       if (
         tableData &&
@@ -1181,14 +1279,16 @@ export function createPsionicMarkdownNodeRenderer(
       return undefined
     }
 
-    if (token.type === "paragraph") {
+    if (kind === "paragraph") {
       const linksActive = options.enableLinks ?? isOsc8Enabled(options.env)
       const paragraphText =
-        "text" in token && typeof token.text === "string"
-          ? token.text
-          : typeof token.raw === "string"
-            ? token.raw
-            : ""
+        typeof rawAny.kind === "string" && typeof rawAny.raw === "string" && rawAny.raw.length > 0
+          ? rawAny.raw
+          : typeof rawAny.text === "string"
+            ? rawAny.text
+            : typeof rawAny.raw === "string"
+              ? rawAny.raw
+              : ""
       if (linksActive && containsLinkableTarget(paragraphText, options.cwd)) {
         return new TextRenderable(renderer, {
           content: buildLinkedStyledText(paragraphText, theme, linkOptions),
@@ -1199,30 +1299,38 @@ export function createPsionicMarkdownNodeRenderer(
       }
     }
 
-    if (token.type === "blockquote") {
+    if (kind === "quote" || kind === "blockquote") {
       const linksActive = options.enableLinks ?? isOsc8Enabled(options.env)
-      const searchable = collectLinkSearchableText(token as unknown as MarkdownNestedTokenLike)
+      const nested =
+        typeof rawAny.kind === "string" && Array.isArray(rawAny.children)
+          ? markdownBlockToNestedToken(token as MarkdownBlock)
+          : (token as unknown as MarkdownNestedTokenLike)
+      const searchable = collectLinkSearchableText(nested)
       if (linksActive && containsLinkableTarget(searchable, options.cwd)) {
         return buildLinkedBlockquoteRenderable(
           renderer,
           syntaxStyle,
           theme,
-          token as unknown as MarkdownNestedTokenLike,
+          nested,
           linkOptions,
           0
         )
       }
     }
 
-    if (token.type === "list") {
+    if (kind === "list") {
       const linksActive = options.enableLinks ?? isOsc8Enabled(options.env)
-      const searchable = collectLinkSearchableText(token as unknown as MarkdownNestedTokenLike)
+      const nested =
+        typeof rawAny.kind === "string" && Array.isArray(rawAny.children)
+          ? markdownBlockToNestedToken(token as MarkdownBlock)
+          : (token as unknown as MarkdownNestedTokenLike)
+      const searchable = collectLinkSearchableText(nested)
       if (linksActive && containsLinkableTarget(searchable, options.cwd)) {
         return buildLinkedListRenderable(
           renderer,
           syntaxStyle,
           theme,
-          token as unknown as MarkdownNestedTokenLike,
+          nested,
           linkOptions,
           0
         )
@@ -1253,6 +1361,17 @@ export function createPsionicMarkdownRenderable(
   const initialContent = prepareMarkdownForDisplay(options.content ?? "", {
     stripXmlTags: options.stripXmlTags
   })
+  const nodeRenderer = createPsionicMarkdownNodeRenderer(renderer, syntaxStyle, theme, {
+    cwd: options.cwd,
+    enableLinks: options.enableLinks,
+    env: options.env,
+    fg: options.fg ?? theme.text.primary,
+    narrowTableMaxRowLines: options.narrowTableMaxRowLines,
+    narrowTableMinColumnWidth: options.narrowTableMinColumnWidth
+  })
+  let mdRef: MarkdownRenderable | undefined
+  let codeCardSeq = 0
+  const codeCardsByIndex = new Map<number, BoxRenderable>()
   const mdOptions: MarkdownOptions = {
     content: "",
     syntaxStyle,
@@ -1260,47 +1379,41 @@ export function createPsionicMarkdownRenderable(
     conceal: true,
     concealCode: false,
     streaming: options.streaming ?? true,
-    internalBlockMode: "top-level",
     tableOptions: createPsionicTableOptions(theme),
-    renderNode: createPsionicMarkdownNodeRenderer(renderer, syntaxStyle, theme, {
-      cwd: options.cwd,
-      enableLinks: options.enableLinks,
-      env: options.env,
-      fg: options.fg ?? theme.text.primary,
-      narrowTableMaxRowLines: options.narrowTableMaxRowLines,
-      narrowTableMinColumnWidth: options.narrowTableMinColumnWidth
-    }),
+    renderBlock: (block, context) => {
+      if (block.kind === "code") {
+        const activeStreaming =
+          (mdRef ? mdRef.streaming : (options.streaming ?? true)) && block.closed !== true
+        const activeStyle = context.syntaxStyle ?? mdRef?.syntaxStyle ?? syntaxStyle
+        const existing = codeCardsByIndex.get(block.index)
+        if (existing && !existing.isDestroyed && existing.parent !== null) {
+          updateCodeCardRenderable(existing, activeStyle, theme, block, 0, activeStreaming)
+          return existing
+        }
+        codeCardSeq += 1
+        const card = buildCodeCardRenderable(
+          renderer,
+          activeStyle,
+          theme,
+          block,
+          `psionic-md-code-${block.index}-${codeCardSeq}`,
+          0,
+          activeStreaming
+        )
+        codeCardsByIndex.set(block.index, card)
+        return card
+      }
+      return nodeRenderer(block, context)
+    },
     width: "100%"
   }
   if (options.id !== undefined) {
     mdOptions.id = options.id
   }
   const md = new MarkdownRenderable(renderer, mdOptions)
-  const hooks = md as unknown as MarkdownCodeBlockHooks
-  hooks.createCodeRenderable = (token, id, marginBottom = 0) =>
-    buildCodeCardRenderable(
-      renderer,
-      md.syntaxStyle ?? syntaxStyle,
-      theme,
-      token,
-      id,
-      marginBottom,
-      md.streaming
-    )
-  hooks.applyCodeBlockRenderable = (renderable, token, marginBottom) =>
-    updateCodeCardRenderable(
-      renderable,
-      md.syntaxStyle ?? syntaxStyle,
-      theme,
-      token,
-      marginBottom,
-      md.streaming
-    )
+  mdRef = md
   if (initialContent.length > 0) {
     md.content = initialContent
-    // OpenTUI sets `drawUnstyledText = false` on internal CodeRenderables when `streaming: false`,
-    // which leaves finalized/remounted turns & thinking blocks invisible until tree-sitter resolves
-    // (or permanently blank if no markdown grammar is loaded). Ensure fallback text paints immediately.
     for (const child of md.getChildren()) {
       if ("drawUnstyledText" in child) {
         ;(child as { drawUnstyledText: boolean }).drawUnstyledText = true
