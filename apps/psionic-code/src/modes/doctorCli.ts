@@ -22,7 +22,14 @@ import {
   LARGE_INSTRUCTION_ADVISORY_CHARS,
   discoverWorkspaceInstructions
 } from "../chat/instructions.ts"
-import { discoverInstalledLocalPsionicModels } from "../chat/localPsionic.ts"
+import {
+  discoverInstalledLocalPsionicModels,
+  isEphemeralTempPath,
+  isStaleOrEphemeralServerBinary,
+  probeListeningProcessExecutable,
+  type ListeningProcessInfo,
+  type LocalPsionicProcessProbeDeps
+} from "../chat/localPsionic.ts"
 import type { McpServerState } from "../mcp/client.ts"
 import { loadDeclarativePlugins } from "../plugins/loader.ts"
 import { resolveDefaultManagedSettingsDir } from "../policy/managedPolicy.ts"
@@ -117,6 +124,12 @@ export interface RunDoctorChecksOptions {
   readonly trustWorkspace?: boolean | undefined
   readonly mcpServers?: ReadonlyArray<McpServerState> | undefined
   readonly largeInstructionAdvisoryChars?: number | undefined
+  readonly probeListeningProcess?:
+    | ((port: number) => Promise<ListeningProcessInfo | undefined>)
+    | undefined
+  readonly processProbeDeps?:
+    | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
+    | undefined
 }
 
 async function defaultExecImpl(
@@ -314,11 +327,23 @@ async function checkPsionicBinaries(
 
 async function checkPsionicServingPorts(
   fetchImpl: typeof fetch,
-  timeoutMs: number
+  timeoutMs: number,
+  options: {
+    readonly expectedBinaryPath?: string | undefined
+    readonly probeListeningProcess?:
+      | ((port: number) => Promise<ListeningProcessInfo | undefined>)
+      | undefined
+    readonly processProbeDeps?:
+      | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
+      | undefined
+    readonly allowDefaultProcessProbe: boolean
+  }
 ): Promise<DoctorCheckResult> {
   const startedAt = Date.now()
   const probes = await Promise.all(
     LOCAL_PSIONIC_SERVING_PORTS.map(async (spec) => {
+      let reachable = false
+      let modelIds: ReadonlyArray<string> = []
       const modelsProbe = await probeLoopbackJson(`${spec.baseUrl}/v1/models`, fetchImpl, timeoutMs)
       if (modelsProbe.ok) {
         const rawData =
@@ -327,18 +352,58 @@ async function checkPsionicServingPorts(
           Array.isArray((modelsProbe.body as { readonly data?: unknown }).data)
             ? ((modelsProbe.body as { readonly data: ReadonlyArray<{ readonly id?: string }> }).data)
             : []
-        const modelIds = rawData
+        modelIds = rawData
           .map((m) => (typeof m?.id === "string" ? m.id : ""))
           .filter((id) => id.length > 0)
-        return { spec, reachable: true, modelIds }
-      }
-      if (spec.port === 8093) {
+        reachable = true
+      } else if (spec.port === 8093) {
         const propsProbe = await probeLoopbackJson(`${spec.baseUrl}/props`, fetchImpl, timeoutMs)
         if (propsProbe.ok) {
-          return { spec, reachable: true, modelIds: [] as ReadonlyArray<string> }
+          reachable = true
         }
       }
-      return { spec, reachable: false, modelIds: [] as ReadonlyArray<string> }
+      if (!reachable) {
+        return {
+          spec,
+          reachable: false,
+          modelIds: [] as ReadonlyArray<string>,
+          proc: undefined as ListeningProcessInfo | undefined,
+          staleReason: undefined as string | undefined,
+          staleDetail: undefined as string | undefined
+        }
+      }
+      const proc =
+        options.probeListeningProcess !== undefined
+          ? await options.probeListeningProcess(spec.port)
+          : options.allowDefaultProcessProbe
+            ? await probeListeningProcessExecutable(spec.port, options.processProbeDeps)
+            : undefined
+
+      let staleReason: string | undefined
+      let staleDetail: string | undefined
+      if (proc) {
+        if (options.expectedBinaryPath) {
+          const assessment = isStaleOrEphemeralServerBinary(
+            proc.executablePath,
+            options.expectedBinaryPath,
+            {
+              ...options.processProbeDeps,
+              runningExistsOnDisk: proc.existsOnDisk
+            }
+          )
+          if (assessment.stale) {
+            staleReason = assessment.reason
+            staleDetail = assessment.detail
+          }
+        } else if (!proc.existsOnDisk) {
+          staleReason = "deleted-binary"
+          staleDetail = `running binary no longer exists on disk (${proc.executablePath})`
+        } else if (isEphemeralTempPath(proc.executablePath, options.processProbeDeps)) {
+          staleReason = "ephemeral-temp-path"
+          staleDetail = `running from ephemeral temp path (${proc.executablePath})`
+        }
+      }
+      return { spec, reachable: true, modelIds, proc, staleReason, staleDetail }
     })
   )
 
@@ -346,24 +411,60 @@ async function checkPsionicServingPorts(
   const durationMs = Date.now() - startedAt
 
   if (live.length > 0) {
+    const staleLive = live.filter((p) => p.staleReason !== undefined)
     const liveSummary = live
       .map((p) => {
         const modelsPart = p.modelIds.length > 0 ? ` [${p.modelIds.slice(0, 2).join(", ")}]` : ""
         return `:${p.spec.port} ${p.spec.name}${modelsPart}`
       })
       .join(", ")
+    const detailLines = live
+      .filter((p) => p.proc !== undefined)
+      .map((p) => {
+        const base = `:${p.spec.port} PID ${p.proc!.pid} → ${p.proc!.executablePath}`
+        return p.staleDetail ? `${base} (WARNING: ${p.staleDetail})` : base
+      })
+
+    if (staleLive.length > 0) {
+      const firstStale = staleLive[0]!
+      const pidHint = firstStale.proc ? ` (PID ${firstStale.proc.pid})` : ""
+      return {
+        id: "psionic-ports",
+        title: "Local Psionic Loopback Servers",
+        category: "runtime",
+        status: "warn",
+        summary: `${live.length} live local server(s), stale binary on :${firstStale.spec.port}: ${firstStale.staleReason}`,
+        detail: detailLines.join("\n"),
+        fix: options.expectedBinaryPath
+          ? `Restart psionic-code or stop stale server${pidHint} so :${firstStale.spec.port} launches ${options.expectedBinaryPath}.`
+          : `Stop stale server${pidHint} on :${firstStale.spec.port} and relaunch from ~/.openagents/bin/psionic-qwen4-serve.`,
+        durationMs,
+        metadata: {
+          livePorts: live.map((p) => ({
+            port: p.spec.port,
+            provider: p.spec.provider,
+            models: p.modelIds,
+            ...(p.proc ? { pid: p.proc.pid, binaryPath: p.proc.executablePath } : {}),
+            ...(p.staleReason ? { staleReason: p.staleReason } : {})
+          }))
+        }
+      }
+    }
+
     return {
       id: "psionic-ports",
       title: "Local Psionic Loopback Servers",
       category: "runtime",
       status: "pass",
       summary: `${live.length} live local server(s): ${liveSummary}`,
+      ...(detailLines.length > 0 ? { detail: detailLines.join("\n") } : {}),
       durationMs,
       metadata: {
         livePorts: live.map((p) => ({
           port: p.spec.port,
           provider: p.spec.provider,
-          models: p.modelIds
+          models: p.modelIds,
+          ...(p.proc ? { pid: p.proc.pid, binaryPath: p.proc.executablePath } : {})
         }))
       }
     }
@@ -882,6 +983,16 @@ export async function runDoctorChecks(
   const largeInstructionAdvisoryChars =
     options.largeInstructionAdvisoryChars ?? LARGE_INSTRUCTION_ADVISORY_CHARS
 
+  const binarySearchDirs = resolveBinarySearchDirs(homeDir, env, options.binaryDirs)
+  let expectedQwen4Binary: string | undefined
+  try {
+    expectedQwen4Binary =
+      discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv)[0]?.binaryPath ??
+      findBinaryInDirs("psionic-qwen4-serve", binarySearchDirs, platform)
+  } catch {
+    expectedQwen4Binary = findBinaryInDirs("psionic-qwen4-serve", binarySearchDirs, platform)
+  }
+
   const [
     binariesCheck,
     portsCheck,
@@ -889,7 +1000,12 @@ export async function runDoctorChecks(
     gitCheck
   ] = await Promise.all([
     checkPsionicBinaries(homeDir, env, platform, options.binaryDirs),
-    checkPsionicServingPorts(fetchImpl, probeTimeoutMs),
+    checkPsionicServingPorts(fetchImpl, probeTimeoutMs, {
+      expectedBinaryPath: expectedQwen4Binary,
+      probeListeningProcess: options.probeListeningProcess,
+      processProbeDeps: options.processProbeDeps,
+      allowDefaultProcessProbe: options.fetchImpl === undefined
+    }),
     checkRipgrep(cwd, execImpl, execTimeoutMs),
     checkGit(cwd, execImpl, execTimeoutMs)
   ])

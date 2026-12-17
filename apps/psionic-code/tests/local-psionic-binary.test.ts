@@ -1,0 +1,423 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { describe, expect, it } from "vitest"
+import {
+  ensureLocalPsionicServer,
+  isEphemeralTempPath,
+  isStaleOrEphemeralServerBinary,
+  probeListeningProcessExecutable,
+  stopManagedPsionicServers,
+  type InstalledLocalPsionicModel,
+  type ListeningProcessInfo
+} from "../src/chat/localPsionic.ts"
+import { runDoctorChecks, type DoctorExecImpl } from "../src/modes/doctorCli.ts"
+
+describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
+  it("detects ephemeral temp paths across /tmp, /private/tmp, /var/folders, and os.tmpdir()", () => {
+    const customTmp = "/custom/temp/root"
+    const deps = {
+      platform: "darwin" as const,
+      tmpDir: customTmp,
+      realpathSync: (p: string) => p
+    }
+    expect(
+      isEphemeralTempPath(
+        "/private/tmp/oa-rc4-mac-verify/pkg/node_modules/@openagentsinc/psionic-code-darwin-arm64/bin/psionic-qwen4-serve",
+        deps
+      )
+    ).toBe(true)
+    expect(isEphemeralTempPath("/tmp/verify-bin/psionic-qwen4-serve", deps)).toBe(true)
+    expect(isEphemeralTempPath("/var/folders/ab/cd123/T/psionic-qwen4-serve", deps)).toBe(true)
+    expect(isEphemeralTempPath("/private/var/folders/ab/cd123/T/psionic-qwen4-serve", deps)).toBe(
+      true
+    )
+    expect(isEphemeralTempPath("/custom/temp/root/stage/psionic-qwen4-serve", deps)).toBe(true)
+    expect(isEphemeralTempPath("/Users/alice/.openagents/bin/psionic-qwen4-serve", deps)).toBe(
+      false
+    )
+    expect(
+      isEphemeralTempPath(
+        "/Users/alice/work/openagents/apps/psionic-code/bin/psionic-qwen4-serve",
+        deps
+      )
+    ).toBe(false)
+  })
+
+  it("probes listening executable via lsof + ps -ww on macOS and /proc/<pid>/exe on Linux", async () => {
+    const darwinInfo = await probeListeningProcessExecutable(8093, {
+      platform: "darwin",
+      existsSync: (p) => p.includes("oa-rc4-mac-verify"),
+      execFile: async (cmd, args) => {
+        if (cmd === "lsof" && args.includes("tcp:8093")) {
+          return { stdout: "5192\n" }
+        }
+        if (cmd === "ps" && args.includes("comm=")) {
+          return {
+            stdout:
+              "/private/tmp/oa-rc4-mac-verify/pkg/node_modules/@openagentsinc/psionic-code-darwin-arm64/bin/psionic-qwen4-serve\n"
+          }
+        }
+        throw new Error(`unexpected command ${cmd} ${args.join(" ")}`)
+      }
+    })
+    expect(darwinInfo).toEqual({
+      pid: 5192,
+      executablePath:
+        "/private/tmp/oa-rc4-mac-verify/pkg/node_modules/@openagentsinc/psionic-code-darwin-arm64/bin/psionic-qwen4-serve",
+      existsOnDisk: true
+    })
+
+    // Fallback to `ps -ww -o args=` when `comm=` only returns a short basename
+    const fallbackInfo = await probeListeningProcessExecutable(8093, {
+      platform: "darwin",
+      existsSync: () => true,
+      execFile: async (cmd, args) => {
+        if (cmd === "lsof") return { stdout: "7777\n" }
+        if (cmd === "ps" && args.includes("comm=")) return { stdout: "psionic-qwen4-serve\n" }
+        if (cmd === "ps" && args.includes("args=")) {
+          return {
+            stdout: "/Users/alice/.openagents/bin/psionic-qwen4-serve --model /m.gguf --port 8093\n"
+          }
+        }
+        throw new Error("unexpected")
+      }
+    })
+    expect(fallbackInfo).toEqual({
+      pid: 7777,
+      executablePath: "/Users/alice/.openagents/bin/psionic-qwen4-serve",
+      existsOnDisk: true
+    })
+
+    // Linux /proc/<pid>/exe with (deleted) suffix
+    const linuxDeleted = await probeListeningProcessExecutable(8093, {
+      platform: "linux",
+      readlink: () => "/home/alice/.openagents/bin/psionic-qwen4-serve (deleted)",
+      existsSync: () => true,
+      execFile: async (cmd) => {
+        if (cmd === "lsof") return { stdout: "4242\n" }
+        throw new Error("unexpected")
+      }
+    })
+    expect(linuxDeleted).toEqual({
+      pid: 4242,
+      executablePath: "/home/alice/.openagents/bin/psionic-qwen4-serve",
+      existsOnDisk: false
+    })
+
+    // Fail-open when lsof errors or returns empty
+    const failOpen = await probeListeningProcessExecutable(8093, {
+      platform: "darwin",
+      execFile: async () => {
+        throw new Error("lsof unavailable")
+      }
+    })
+    expect(failOpen).toBeUndefined()
+  })
+
+  it("classifies ephemeral, deleted, mismatched, symlink-equal, and fail-open binaries accurately", () => {
+    const expected = "/Users/alice/.openagents/bin/psionic-qwen4-serve"
+    const existing = new Set<string>([
+      expected,
+      "/private/tmp/oa-rc4-mac-verify/bin/psionic-qwen4-serve",
+      "/opt/old/psionic-qwen4-serve",
+      "/Users/alice/symlink-to-expected"
+    ])
+    const realpaths: Record<string, string> = {
+      "/Users/alice/symlink-to-expected": expected
+    }
+    const deps = {
+      platform: "darwin" as const,
+      tmpDir: "/var/folders/xx/yy/T",
+      existsSync: (p: string) => existing.has(p),
+      realpathSync: (p: string) => realpaths[p] ?? p
+    }
+
+    // Fail-open when running binary path could not be probed
+    expect(isStaleOrEphemeralServerBinary(undefined, expected, deps).stale).toBe(false)
+
+    // Ephemeral temp path
+    const ephemeral = isStaleOrEphemeralServerBinary(
+      "/private/tmp/oa-rc4-mac-verify/bin/psionic-qwen4-serve",
+      expected,
+      deps
+    )
+    expect(ephemeral.stale).toBe(true)
+    expect(ephemeral.reason).toBe("ephemeral-temp-path")
+
+    // Deleted binary
+    const deleted = isStaleOrEphemeralServerBinary(
+      "/Users/alice/.openagents/bin/psionic-qwen4-serve-old",
+      expected,
+      deps
+    )
+    expect(deleted.stale).toBe(true)
+    expect(deleted.reason).toBe("deleted-binary")
+
+    // Mismatched non-temp path
+    const mismatch = isStaleOrEphemeralServerBinary(
+      "/opt/old/psionic-qwen4-serve",
+      expected,
+      deps
+    )
+    expect(mismatch.stale).toBe(true)
+    expect(mismatch.reason).toBe("binary-path-mismatch")
+
+    // Exact match through symlink (realpathSync equality)
+    expect(
+      isStaleOrEphemeralServerBinary("/Users/alice/symlink-to-expected", expected, deps).stale
+    ).toBe(false)
+
+    // Explicit PSIONIC_QWEN4_BIN pointing to the exact same temp path does not loop-restart
+    const explicitTemp = "/private/tmp/oa-rc4-mac-verify/bin/psionic-qwen4-serve"
+    expect(isStaleOrEphemeralServerBinary(explicitTemp, explicitTemp, deps).stale).toBe(false)
+  })
+
+  it("restarts stale /private/tmp server in ensureLocalPsionicServer and preserves healthy matching or fail-open servers", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-stale-restart-"))
+    const fakeBin = path.join(tmp, "psionic-qwen4-serve")
+    const loraFile = path.join(tmp, "adapter_model.safetensors")
+    const startedMarker = path.join(tmp, "started.marker")
+    fs.writeFileSync(loraFile, "fake-lora")
+    fs.writeFileSync(
+      fakeBin,
+      [
+        "#!/usr/bin/env sh",
+        'for a in "$@"; do',
+        '  if [ "$a" = "--help" ]; then',
+        '    echo "Usage: psionic-qwen4-serve --model --host --port --dflash2 --max-slots --lora --auto-prefix-cache"',
+        "    exit 0",
+        "  fi",
+        "done",
+        `printf 'booted\\n' > "${startedMarker}"`,
+        "sleep 30"
+      ].join("\n"),
+      { mode: 0o755 }
+    )
+
+    const spec: InstalledLocalPsionicModel = {
+      id: "local/pq4a",
+      label: "PQ4A — Psionic Qwen 4 Abliterated (Local · v24_L11_24)",
+      binaryPath: fakeBin,
+      kernelsPath: undefined,
+      modelPath: "/models/qwen4.gguf",
+      mtpPath: undefined,
+      dflashDir: undefined,
+      mmprojPath: undefined,
+      loraPath: loraFile,
+      loraInstalled: true,
+      port: 18996,
+      kind: "pq4a"
+    }
+
+    // Use a custom tmpDir that does NOT include `tmp`, so `fakeBin` acts as the canonical non-temp
+    // expected binary while `/private/tmp/oa-rc4-mac-verify/...` is flagged as ephemeral!
+    const probeDeps = {
+      platform: "darwin" as const,
+      tmpDir: "/var/folders/test/T",
+      existsSync: (p: string) =>
+        p === fakeBin || p.startsWith("/private/tmp/oa-rc4-mac-verify/") || fs.existsSync(p),
+      realpathSync: (p: string) => {
+        try {
+          return fs.realpathSync(p)
+        } catch {
+          return p
+        }
+      }
+    }
+
+    // Note: on macOS os.tmpdir() is /var/folders/..., so fakeBin in os.tmpdir() WOULD match
+    // /var/folders/ if we didn't give it a non-temp canonical path via realpathSync!
+    const nonTempExpectedPath = "/opt/openagents/bin/psionic-qwen4-serve"
+    const canonicalProbeDeps = {
+      ...probeDeps,
+      existsSync: (p: string) =>
+        p === fakeBin ||
+        p === nonTempExpectedPath ||
+        p.startsWith("/private/tmp/oa-rc4-mac-verify/") ||
+        fs.existsSync(p),
+      realpathSync: (p: string) => (p === fakeBin ? nonTempExpectedPath : p)
+    }
+
+    try {
+      // 1. Fail-open: probeListeningProcess returns undefined -> reuses healthy server without stopping
+      let stopCalls = 0
+      const healthyFetch = (async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url.endsWith("/health")) return new Response(JSON.stringify({ status: "ok" }), { status: 200 })
+        if (url.endsWith("/props")) {
+          return new Response(
+            JSON.stringify({ active_lora_path: loraFile, decoder_harness: true }),
+            { status: 200 }
+          )
+        }
+        return new Response("not found", { status: 404 })
+      }) as typeof fetch
+
+      const reusedUrl = await ensureLocalPsionicServer(spec, {
+        homeDir: tmp,
+        fetchImpl: healthyFetch,
+        probeListeningProcess: async () => undefined,
+        stopExistingOnPort: async () => {
+          stopCalls += 1
+        },
+        processProbeDeps: canonicalProbeDeps
+      })
+      expect(reusedUrl).toBe("http://127.0.0.1:18996/v1")
+      expect(stopCalls).toBe(0)
+      expect(fs.existsSync(startedMarker)).toBe(false)
+
+      // 2. Matching binary -> reuses healthy server without stopping
+      const matchingProc: ListeningProcessInfo = {
+        pid: 1234,
+        executablePath: nonTempExpectedPath,
+        existsOnDisk: true
+      }
+      await ensureLocalPsionicServer(spec, {
+        homeDir: tmp,
+        fetchImpl: healthyFetch,
+        probeListeningProcess: async () => matchingProc,
+        stopExistingOnPort: async () => {
+          stopCalls += 1
+        },
+        processProbeDeps: canonicalProbeDeps
+      })
+      expect(stopCalls).toBe(0)
+
+      // 3. Stale /private/tmp binary -> stops stale server and spawns spec.binaryPath!
+      let stoppedStale = false
+      const progress: Array<string> = []
+      const restartFetch = (async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url.endsWith("/health")) {
+          if (!stoppedStale || fs.existsSync(startedMarker)) {
+            return new Response(JSON.stringify({ status: "ok" }), { status: 200 })
+          }
+          throw new Error("stopped")
+        }
+        if (url.endsWith("/props")) {
+          return new Response(
+            JSON.stringify({ active_lora_path: loraFile, decoder_harness: true }),
+            { status: 200 }
+          )
+        }
+        return new Response("not found", { status: 404 })
+      }) as typeof fetch
+
+      const restartedUrl = await ensureLocalPsionicServer(spec, {
+        homeDir: tmp,
+        fetchImpl: restartFetch,
+        timeoutMs: 8_000,
+        onProgress: (m) => progress.push(m),
+        probeListeningProcess: async () => ({
+          pid: 5192,
+          executablePath:
+            "/private/tmp/oa-rc4-mac-verify/pkg/node_modules/@openagentsinc/psionic-code-darwin-arm64/bin/psionic-qwen4-serve",
+          existsOnDisk: true
+        }),
+        stopExistingOnPort: async () => {
+          stopCalls += 1
+          stoppedStale = true
+        },
+        processProbeDeps: canonicalProbeDeps
+      })
+
+      expect(restartedUrl).toBe("http://127.0.0.1:18996/v1")
+      expect(stopCalls).toBe(1)
+      expect(fs.existsSync(startedMarker)).toBe(true)
+      expect(progress.some((m) => m.includes("Restarting local Psionic server") && m.includes("ephemeral temp path"))).toBe(true)
+    } finally {
+      stopManagedPsionicServers()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("surfaces stale /private/tmp binary warning in /doctor psionic-ports check", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-doctor-stale-"))
+    const binDir = path.join(tmp, ".openagents", "bin")
+    const cwd = path.join(tmp, "repo")
+    const managedDir = path.join(tmp, "managed")
+    fs.mkdirSync(binDir, { recursive: true })
+    fs.mkdirSync(cwd, { recursive: true })
+    fs.mkdirSync(managedDir, { recursive: true })
+    const expectedBin = path.join(binDir, "psionic-qwen4-serve")
+    fs.writeFileSync(expectedBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url === "http://127.0.0.1:8093/v1/models") {
+        return new Response(JSON.stringify({ data: [{ id: "qwen4-35b-a3b" }] }), { status: 200 })
+      }
+      throw new Error("unreachable")
+    }) as typeof fetch
+
+    const execImpl: DoctorExecImpl = async (cmd, args) => {
+      if (cmd === "rg") return { ok: true, stdout: "ripgrep 14.1.0", stderr: "", code: 0 }
+      if (cmd === "git" && args[0] === "--version") {
+        return { ok: true, stdout: "git version 2.45.0", stderr: "", code: 0 }
+      }
+      if (cmd === "git" && args[0] === "rev-parse") {
+        return { ok: true, stdout: "main", stderr: "", code: 0 }
+      }
+      return { ok: false, stdout: "", stderr: "", code: 1 }
+    }
+
+    const nonTempExpected = "/opt/openagents/bin/psionic-qwen4-serve"
+    const processProbeDeps = {
+      platform: "darwin" as const,
+      tmpDir: "/var/folders/test/T",
+      existsSync: (p: string) =>
+        p === expectedBin ||
+        p === nonTempExpected ||
+        p.startsWith("/private/tmp/oa-rc4-mac-verify/") ||
+        fs.existsSync(p),
+      realpathSync: (p: string) => (p === expectedBin ? nonTempExpected : p)
+    }
+
+    try {
+      const staleReport = await runDoctorChecks({
+        cwd,
+        homeDir: tmp,
+        managedSettingsDir: managedDir,
+        env: { PATH: binDir },
+        fetchImpl,
+        execImpl,
+        probeListeningProcess: async () => ({
+          pid: 5192,
+          executablePath:
+            "/private/tmp/oa-rc4-mac-verify/pkg/node_modules/@openagentsinc/psionic-code-darwin-arm64/bin/psionic-qwen4-serve",
+          existsOnDisk: true
+        }),
+        processProbeDeps
+      })
+      const stalePorts = staleReport.checks.find((c) => c.id === "psionic-ports")
+      expect(stalePorts?.status).toBe("warn")
+      expect(stalePorts?.summary).toContain("stale binary on :8093")
+      expect(stalePorts?.summary).toContain("ephemeral-temp-path")
+      expect(stalePorts?.detail).toContain("PID 5192")
+      expect(stalePorts?.detail).toContain("/private/tmp/oa-rc4-mac-verify/")
+      expect(stalePorts?.fix).toContain("PID 5192")
+
+      const cleanReport = await runDoctorChecks({
+        cwd,
+        homeDir: tmp,
+        managedSettingsDir: managedDir,
+        env: { PATH: binDir },
+        fetchImpl,
+        execImpl,
+        probeListeningProcess: async () => ({
+          pid: 8888,
+          executablePath: nonTempExpected,
+          existsOnDisk: true
+        }),
+        processProbeDeps
+      })
+      const cleanPorts = cleanReport.checks.find((c) => c.id === "psionic-ports")
+      expect(cleanPorts?.status).toBe("pass")
+      expect(cleanPorts?.detail).toContain("PID 8888")
+      expect(cleanPorts?.detail).toContain(nonTempExpected)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})
