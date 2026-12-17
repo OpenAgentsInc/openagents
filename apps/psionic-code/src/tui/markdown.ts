@@ -45,8 +45,35 @@ import {
   type TreeSitterClient
 } from "@opentui/core"
 import * as Match from "effect/Match"
+import { inlineLatexText, renderInlineLatex } from "./renderers/latex/inline.ts"
+import { createLatexCodeBlockRenderer, type LatexOptions } from "./renderers/latex/markdown.ts"
+import { renderLatex } from "./renderers/latex/render.ts"
+import {
+  createMermaidCodeBlockRenderer,
+  createMermaidMarkdownRenderer,
+  type MermaidMarkdownRendererOptions
+} from "./renderers/merman/markdown.ts"
+import {
+  createDiagramPalette,
+  resolvePsionicDiagramPalette,
+  type DiagramPalette
+} from "./renderers/merman/palette.ts"
 import { isOsc8Enabled, sanitizeOsc8Url } from "./terminalProtocol.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
+
+export {
+  createDiagramPalette,
+  createLatexCodeBlockRenderer,
+  createMermaidCodeBlockRenderer,
+  createMermaidMarkdownRenderer,
+  inlineLatexText,
+  renderInlineLatex,
+  renderLatex,
+  resolvePsionicDiagramPalette,
+  type DiagramPalette,
+  type LatexOptions,
+  type MermaidMarkdownRendererOptions
+}
 
 const LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   ts: "typescript", mts: "typescript", cts: "typescript", typescript: "typescript", tsx: "tsx",
@@ -395,23 +422,74 @@ export function buildLinkedStyledText(
   return new StyledText(buildLinkedStyledChunks(text, theme, options))
 }
 
+function typedMathDelimiterText(
+  source: string,
+  tex: string,
+  from: number
+): { readonly text: string; readonly end: number } | undefined {
+  return [`$${tex}$`, `\\(${tex}\\)`]
+    .map((text) => ({ text, start: source.indexOf(text, from) }))
+    .filter((match) => match.start >= 0)
+    .sort((a, b) => a.start - b.start)
+    .map((match) => ({ text: match.text, end: match.start + match.text.length }))[0]
+}
+
+const INLINE_DOUBLE_DOLLAR_MATH_RE = /(?<!\\)\$\$([^\$\n]+?)(?<!\\)\$\$/g
+const INLINE_PAREN_MATH_RE = /\\\(([^\n]+?)\\\)/g
+const INLINE_SINGLE_DOLLAR_MATH_RE = /(?<![\\$0-9A-Za-z])\$(?!\s|\$)([^\$\n]+?)(?<![\\$\s])\$(?![0-9A-Za-z$])/g
+const CURRENCY_LIKE_PROSE_RE = /^\d[\d,.]*(?:\s+[A-Za-z]{2,}|%)/
+
+function replaceUnparsedInlineMathSegment(segment: string, allowSingleDollar: boolean): string {
+  let out = segment
+  if (out.includes("$$")) {
+    out = out.replace(INLINE_DOUBLE_DOLLAR_MATH_RE, (full, inner: string) => inlineLatexText(inner) ?? full)
+  }
+  if (out.includes("\\(")) {
+    out = out.replace(INLINE_PAREN_MATH_RE, (full, inner: string) => inlineLatexText(inner) ?? full)
+  }
+  if (allowSingleDollar && out.includes("$")) {
+    out = out.replace(INLINE_SINGLE_DOLLAR_MATH_RE, (full, inner: string) => {
+      if (CURRENCY_LIKE_PROSE_RE.test(inner)) return full
+      return inlineLatexText(inner) ?? full
+    })
+  }
+  return out
+}
+
+/**
+ * Currency- and code-span-safe inline math formatter for standalone prose strings
+ * (headings, vertical narrow-table cells, and direct inline-hook unit inputs).
+ * Leaves `$10.00`, `$100 and $200`, and `` `$PATH` `` untouched.
+ */
+export function formatInlineMathProse(text: string): string {
+  if (!text.includes("$") && !text.includes("\\(")) return text
+  return text
+    .split(/(`+[^`\n]*?`+)/g)
+    .map((part, idx) => (idx % 2 === 1 ? part : replaceUnparsedInlineMathSegment(part, true)))
+    .join("")
+}
+
 export function createPsionicMarkdownInlineHook(
   theme: PsionicThemeTokens,
   options: {
     readonly cwd?: string | undefined
     readonly enabled?: boolean | undefined
     readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly enableMath?: boolean | undefined
     readonly extraHook?: MarkdownInlineHook | undefined
   } = {}
 ): MarkdownInlineHook {
   const effectiveCwd = options.cwd ?? process.cwd()
   const linksEnabled = options.enabled ?? isOsc8Enabled(options.env)
+  const mathEnabled = options.enableMath !== false
   const linkColor = RGBA.fromHex(theme.syntax.link)
 
   return (spans: MarkdownInlineSpan[], context: MarkdownInlineContext): MarkdownInlineSpan[] => {
     const sourceLinks = [...context.source.matchAll(/\[([^\]]+)\]\(([^)\n]+)\)/g)].map((m) => ({
       label: m[1] ?? "", target: m[2] ?? "", used: false
     }))
+    const hasNativeMathSpans = spans.some((s) => s.math !== undefined)
+    let mathSearchFrom = 0
     const rewritten: Array<MarkdownInlineSpan> = []
 
     for (const span of spans) {
@@ -419,32 +497,54 @@ export function createPsionicMarkdownInlineHook(
         rewritten.push(span)
         continue
       }
-      if (span.link?.url) {
-        const safeUrl = linksEnabled ? resolveLinkTargetUrl(span.link.url, effectiveCwd) : undefined
-        if (safeUrl) rewritten.push({ ...span, link: { url: safeUrl } })
-        else { const { link: _drop, ...rest } = span; rewritten.push(rest) }
+      if (span.math !== undefined) {
+        if (!mathEnabled || !context.conceal) {
+          rewritten.push(span)
+          continue
+        }
+        const typed = typedMathDelimiterText(context.source, span.math, mathSearchFrom)
+        mathSearchFrom = typed?.end ?? mathSearchFrom
+        const renderedMath = inlineLatexText(span.math)
+        rewritten.push({
+          ...span,
+          text: renderedMath ?? typed?.text ?? span.text
+        })
         continue
       }
-      const matchedMd = sourceLinks.find((e) => !e.used && e.label === span.text)
+      const workingSpan =
+        mathEnabled && context.conceal && !span.link?.url && (span.text.includes("$") || span.text.includes("\\("))
+          ? {
+              ...span,
+              text: replaceUnparsedInlineMathSegment(span.text, !hasNativeMathSpans)
+            }
+          : span
+
+      if (workingSpan.link?.url) {
+        const safeUrl = linksEnabled ? resolveLinkTargetUrl(workingSpan.link.url, effectiveCwd) : undefined
+        if (safeUrl) rewritten.push({ ...workingSpan, link: { url: safeUrl } })
+        else { const { link: _drop, ...rest } = workingSpan; rewritten.push(rest) }
+        continue
+      }
+      const matchedMd = sourceLinks.find((e) => !e.used && e.label === workingSpan.text)
       if (matchedMd) {
         matchedMd.used = true
         const safeUrl = linksEnabled ? resolveLinkTargetUrl(matchedMd.target, effectiveCwd) : undefined
         rewritten.push(
           safeUrl
-            ? { ...span, fg: linkColor, attributes: (span.attributes ?? 0) | TextAttributes.UNDERLINE, link: { url: safeUrl } }
-            : span
+            ? { ...workingSpan, fg: linkColor, attributes: (workingSpan.attributes ?? 0) | TextAttributes.UNDERLINE, link: { url: safeUrl } }
+            : workingSpan
         )
         continue
       }
-      if (!linksEnabled || span.text.length === 0) {
-        rewritten.push(span)
+      if (!linksEnabled || workingSpan.text.length === 0) {
+        rewritten.push(workingSpan)
         continue
       }
 
       let lastIdx = 0, anyMatch = false
       SPAN_AUTOLINK_RE.lastIndex = 0
       let m: RegExpExecArray | null
-      while ((m = SPAN_AUTOLINK_RE.exec(span.text)) !== null) {
+      while ((m = SPAN_AUTOLINK_RE.exec(workingSpan.text)) !== null) {
         const [full, bareUrl, ghRef, fileRef] = m
         let label = full, trailing = ""
         let resolvedUrl: string | undefined
@@ -459,19 +559,19 @@ export function createPsionicMarkdownInlineHook(
         }
         if (!resolvedUrl) continue
         anyMatch = true
-        if (m.index > lastIdx) rewritten.push({ ...span, text: span.text.slice(lastIdx, m.index) })
+        if (m.index > lastIdx) rewritten.push({ ...workingSpan, text: workingSpan.text.slice(lastIdx, m.index) })
         rewritten.push({
-          ...span,
+          ...workingSpan,
           text: label,
           fg: linkColor,
-          attributes: (span.attributes ?? 0) | TextAttributes.UNDERLINE,
+          attributes: (workingSpan.attributes ?? 0) | TextAttributes.UNDERLINE,
           link: { url: resolvedUrl }
         })
-        if (trailing) rewritten.push({ ...span, text: trailing })
+        if (trailing) rewritten.push({ ...workingSpan, text: trailing })
         lastIdx = m.index + full.length
       }
-      if (!anyMatch) rewritten.push(span)
-      else if (lastIdx < span.text.length) rewritten.push({ ...span, text: span.text.slice(lastIdx) })
+      if (!anyMatch) rewritten.push(workingSpan)
+      else if (lastIdx < workingSpan.text.length) rewritten.push({ ...workingSpan, text: workingSpan.text.slice(lastIdx) })
     }
 
     return options.extraHook ? options.extraHook(rewritten, context) : rewritten
@@ -573,8 +673,9 @@ export function buildVerticalKeyValueTableRenderable(
   const maxKeyLen = Math.min(24, headers.reduce((m, h) => Math.max(m, h.length), 0))
   rows.forEach((row, r) => {
     headers.forEach((h, c) => {
-      const keyLabel = `${h ?? `Col ${c + 1}`}:`.padEnd(maxKeyLen + 2, " ")
-      const valueChunks = buildLinkedStyledChunks(row[c] ?? "", theme, { ...options, baseFg: theme.text.primary })
+      const keyLabel = `${formatInlineMathProse(h ?? `Col ${c + 1}`)}:`.padEnd(maxKeyLen + 2, " ")
+      const cellStr = formatInlineMathProse(row[c] ?? "")
+      const valueChunks = buildLinkedStyledChunks(cellStr, theme, { ...options, baseFg: theme.text.primary })
       container.add(new TextRenderable(renderer, {
         content: new StyledText([bold(fg(theme.text.muted)(keyLabel)), ...valueChunks]),
         width: "100%", wrapMode: "word"
@@ -608,9 +709,11 @@ function buildHeadingStyledText(
   rawText: string,
   color: string,
   theme: PsionicThemeTokens,
-  linkOptions?: MarkdownLinkOptions
+  linkOptions?: MarkdownLinkOptions,
+  enableMath = true
 ): StyledText {
-  const cleaned = rawText.replace(/^\*\*(.+)\*\*$/, "$1").trim()
+  const baseCleaned = rawText.replace(/^\*\*(.+)\*\*$/, "$1").trim()
+  const cleaned = enableMath ? formatInlineMathProse(baseCleaned) : baseCleaned
   if (linkOptions && containsLinkableTarget(cleaned, linkOptions.cwd)) {
     return buildLinkedStyledText(cleaned, theme, { ...linkOptions, baseFg: color, baseBold: true })
   }
@@ -690,6 +793,7 @@ function updateCodeCardRenderable(
 export interface PsionicMarkdownNodeRendererOptions {
   readonly cwd?: string | undefined
   readonly enableLinks?: boolean | undefined
+  readonly enableMath?: boolean | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly fg?: string | undefined
   readonly narrowTableMaxRowLines?: number | undefined
@@ -711,6 +815,7 @@ export function createPsionicMarkdownNodeRenderer(
     env: options.env,
     baseFg: options.fg ?? theme.text.primary
   }
+  const enableMath = options.enableMath !== false
   return (token) => {
     const rawAny = token as unknown as {
       readonly kind?: string; readonly type?: string; readonly level?: number; readonly depth?: number;
@@ -727,7 +832,7 @@ export function createPsionicMarkdownNodeRenderer(
       const fromRaw = typeof rawAny.raw === "string" && rawAny.kind ? rawAny.raw.replace(/^ {0,3}#{1,6}[ \t]+/, "").replace(/[ \t]+#+[ \t]*$/, "").trim() : ""
       const text = fromRaw.length > 0 ? fromRaw : (rawAny.text ?? "")
       return new TextRenderable(renderer, {
-        content: buildHeadingStyledText(text, headingColorForDepth(depth, theme), theme, linkOptions),
+        content: buildHeadingStyledText(text, headingColorForDepth(depth, theme), theme, linkOptions, enableMath),
         marginTop: 0, width: "100%", wrapMode: "word"
       })
     }
@@ -752,6 +857,9 @@ export interface CreatePsionicMarkdownOptions {
   readonly fg?: string | undefined
   readonly cwd?: string | undefined
   readonly enableLinks?: boolean | undefined
+  readonly enableLatex?: boolean | undefined
+  readonly enableMermaid?: boolean | undefined
+  readonly mermaidOptions?: MermaidMarkdownRendererOptions | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly stripXmlTags?: boolean | undefined
   readonly narrowTableMaxRowLines?: number | undefined
@@ -772,17 +880,47 @@ export function createPsionicMarkdownRenderable(
   const effectiveCwd = options.cwd ?? process.cwd()
   const initialContent = prepareMarkdownForDisplay(options.content ?? "", { stripXmlTags: options.stripXmlTags })
   const treeSitterClient = resolvePsionicTreeSitterClient(renderer, options.treeSitterClient)
-  const customCodeRenderer = options.codeBlockRenderers
-    ? createPsionicCodeBlockRenderer(Array.isArray(options.codeBlockRenderers) ? options.codeBlockRenderers : [options.codeBlockRenderers])
-    : undefined
+  const enableLatex = options.enableLatex !== false
+  const enableMermaid = options.enableMermaid !== false
+
+  const builtInCodeRenderers: Record<string, MarkdownCodeBlockRenderer> = {}
+  if (enableLatex) {
+    const latexBlockRenderer = createLatexCodeBlockRenderer(renderer, () => ({
+      text: options.fg ?? theme.text.primary,
+      subdued: theme.text.muted
+    }))
+    builtInCodeRenderers["latex"] = latexBlockRenderer
+    builtInCodeRenderers["math"] = latexBlockRenderer
+    builtInCodeRenderers["tex"] = latexBlockRenderer
+  }
+  if (enableMermaid) {
+    builtInCodeRenderers["mermaid"] = createMermaidCodeBlockRenderer(renderer, () => ({
+      compact: true,
+      colors: resolvePsionicDiagramPalette(theme),
+      ...options.mermaidOptions
+    }))
+  }
+
+  const callerRendererSources = options.codeBlockRenderers
+    ? Array.isArray(options.codeBlockRenderers)
+      ? options.codeBlockRenderers
+      : [options.codeBlockRenderers]
+    : []
+  const customCodeRenderer = createPsionicCodeBlockRenderer([builtInCodeRenderers, ...callerRendererSources])
+  const effectiveExtensions = options.extensions ?? (enableLatex ? (["math"] as const) : undefined)
+
   const nodeRenderer = createPsionicMarkdownNodeRenderer(renderer, syntaxStyle, theme, {
-    cwd: effectiveCwd, enableLinks: options.enableLinks, env: options.env,
+    cwd: effectiveCwd, enableLinks: options.enableLinks, enableMath: enableLatex, env: options.env,
     fg: options.fg ?? theme.text.primary,
     narrowTableMaxRowLines: options.narrowTableMaxRowLines,
     narrowTableMinColumnWidth: options.narrowTableMinColumnWidth
   })
   const inlineHook = createPsionicMarkdownInlineHook(theme, {
-    cwd: effectiveCwd, enabled: options.enableLinks, env: options.env, extraHook: options.inlineHook
+    cwd: effectiveCwd,
+    enabled: options.enableLinks,
+    env: options.env,
+    enableMath: enableLatex,
+    extraHook: options.inlineHook
   })
 
   let mdRef: MarkdownRenderable | undefined
@@ -800,7 +938,7 @@ export function createPsionicMarkdownRenderable(
     tableOptions: createPsionicTableOptions(theme),
     ...(treeSitterClient ? { treeSitterClient } : {}),
     ...(options.inlineHookFilter !== undefined ? { inlineHookFilter: options.inlineHookFilter } : {}),
-    ...(options.extensions !== undefined ? { extensions: options.extensions } : {}),
+    ...(effectiveExtensions !== undefined ? { extensions: effectiveExtensions } : {}),
     inlineHook,
     renderBlock: (block, context) => {
       if (block.kind === "code") {

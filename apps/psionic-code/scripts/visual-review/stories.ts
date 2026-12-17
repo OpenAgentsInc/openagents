@@ -1423,6 +1423,90 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
       container.add(md)
     }
   },
+  {
+    id: "markdown-latex-math",
+    title: "Markdown LaTeX Math (2D Display & Currency-Safe Inline)",
+    category: "Transcript, Diffs & Tools",
+    wave: "Wave 5",
+    description:
+      "Pure @opentui/core 2D Unicode display equations (fractions, radicals, integrals, matrices) and inline $...$ / \\(...\\) math while keeping prose currency ($10.00 to $25.00) and `$PATH` code spans untouched.",
+    checklist: [
+      "2D fractions, square roots, integrals, and matrices align cleanly across rows",
+      "Inline math ($E = mc^2$, \\(\\alpha + \\beta\\)) renders in-line without breaking prose",
+      "Prose dollar amounts ($10.00 to $25.00) and `$PATH` / `$HOME` spans remain literal",
+      "Wide equations stay clipped/scrollable inside narrow 76-col viewports without overflow"
+    ],
+    mount: (renderer, container, theme) => {
+      container.padding = 1
+      const syntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
+      const md = createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
+        id: "md-latex-review",
+        streaming: false,
+        content: [
+          "## Quantization & Attention Math ($\\mathbb{R}^d$)",
+          "",
+          "Inline energy $E = mc^2$, scale $\\frac{1}{\\sqrt{d_k}}$, and angle \\(\\alpha + \\beta \\le \\pi\\).",
+          "",
+          "Hardware budget: Costs $10.00 to $25.00 ($100 and $200 tiers) with `$PATH` and `$HOME` intact.",
+          "",
+          "```math",
+          "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}",
+          "```",
+          "",
+          "$$",
+          "\\int_{0}^{\\infty} e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}, \\quad A = \\begin{pmatrix} a_{11} & a_{12} \\\\ a_{21} & a_{22} \\end{pmatrix}",
+          "$$"
+        ].join("\n")
+      })
+      container.add(md)
+    }
+  },
+  {
+    id: "markdown-mermaid-diagrams",
+    title: "Markdown Mermaid Diagrams (Flowchart, Sequence & State)",
+    category: "Transcript, Diffs & Tools",
+    wave: "Wave 5",
+    description:
+      "Pure @opentui/core terminal Mermaid renderer supporting responsive flowcharts, sequence diagrams, and state machines with Darklit v2 semantic palette tokens.",
+    checklist: [
+      "Horizontal flowchart folds responsively inside narrow 76-col viewports",
+      "Sequence diagram lifelines, arrows, and labels align cleanly in terminal cells",
+      "State diagram transitions and borders preserve contrast in Darklit, Light, and Daltonized themes"
+    ],
+    mount: (renderer, container, theme) => {
+      container.padding = 1
+      const syntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
+      const md = createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
+        id: "md-mermaid-review",
+        streaming: false,
+        content: [
+          "## Local Turn Execution Pipeline",
+          "",
+          "```mermaid",
+          "flowchart LR",
+          "  Prompt[User Prompt] --> Loop[Agent Loop] --> PQ4A[Local Qwen4 PQ4A] --> Tools[Tool Dispatch]",
+          "```",
+          "",
+          "```mermaid",
+          "sequenceDiagram",
+          "  participant TUI as OpenTUI",
+          "  participant Engine as Effect Loop",
+          "  TUI->>Engine: submitTurn(prompt)",
+          "  Engine-->>TUI: streamDelta(tokens)",
+          "```",
+          "",
+          "```mermaid",
+          "stateDiagram-v2",
+          "  direction LR",
+          "  [*] --> Idle",
+          "  Idle --> Streaming: prompt",
+          "  Streaming --> Idle: complete",
+          "```"
+        ].join("\n")
+      })
+      container.add(md)
+    }
+  },
 
   // =========================================================================
   // Category 3: Blocking Approvals & Flows (Wave 1H)
