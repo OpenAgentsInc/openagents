@@ -1,8 +1,8 @@
 import path from "node:path"
-import type { OpenCode } from "@opencode/sdk/effect"
 import type { AcpMcpServer } from "@openagentsinc/effect-acp"
 import type { Session } from "@opencode/schema"
 import { Effect, Layer, ManagedRuntime, type Scope } from "effect"
+import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
 import { DynamicToolRegistry } from "../dynamicTools.ts"
 import { LspWorkspaceManager } from "../lspNamespace.ts"
 import { AGENT_Q_MODEL_OPTION_ID } from "../agentQProviderPlugin.ts"
@@ -102,7 +102,7 @@ export interface TurnPerfState {
 }
 
 export interface OpenAgentsEngineCallbacks {
-  start(): Promise<OpenCode.Interface>
+  start(): Promise<PsionicRuntimeBackend>
   setAuthHeader(header: string | null): void
   emit(event: OpenAgentsEngineEvent): void
   resolveActiveProviderAndContext(sessionID?: string): ActiveProviderAndContext
@@ -141,8 +141,8 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   timezoneOverride: string
 
   hostScope: Scope.Closeable | null
-  opencode: OpenCode.Interface | null
-  bootPromise: Promise<OpenCode.Interface> | null
+  opencode: PsionicRuntimeBackend | null
+  bootPromise: Promise<PsionicRuntimeBackend> | null
   closed: boolean
 
   activeConversationId: string

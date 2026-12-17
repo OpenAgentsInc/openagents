@@ -60,6 +60,7 @@ import {
   dispatchProgrammaticHttpRequest,
   type ProgrammaticControlHttpSurface
 } from "./programmaticHttpRouter.ts"
+import { dispatchProgrammaticWebRequest } from "./programmaticWebAdapter.ts"
 import {
   synthesizeAgentQSessionInteraction,
   type SynthesizedAgentQInteractionResult
@@ -1463,5 +1464,13 @@ export class AgentQControlCoordinator {
    */
   async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
     return await dispatchProgrammaticHttpRequest(this, req, res)
+  }
+
+  /**
+   * Web `Request -> Promise<Response | null>` entrypoint for unified `PsionicServer` /
+   * `ServerFetch` transport (`Wave 4B` / `#14810`).
+   */
+  async handleWebRequest(request: Request): Promise<Response | null> {
+    return await dispatchProgrammaticWebRequest(this, request)
   }
 }

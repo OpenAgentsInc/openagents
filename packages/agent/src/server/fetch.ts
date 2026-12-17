@@ -49,6 +49,10 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly subscriberCapacity?: number | undefined
   /** SSE `: heartbeat\n\n` comment interval in ms (default: `15000`). */
   readonly heartbeatIntervalMs?: number | undefined
+  /** Optional authenticated Web `Request -> Promise<Response | null>` extension handler (e.g. `/v1/*` programmatic routes). */
+  readonly fallbackWebHandler?:
+    | ((request: Request) => Promise<Response | null>)
+    | undefined
 }
 
 export interface ServerFetchHandle {
@@ -350,7 +354,26 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
         return yield* router.asHttpEffect()
       })
     : router.asHttpEffect()
-  const handler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
+  const coreHandler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
+  const handler = options.fallbackWebHandler
+    ? async (request: Request): Promise<Response> => {
+        if (options.token) {
+          const provided = extractBearerToken(request.headers.get("authorization") ?? undefined)
+          if (!provided || !constantTimeEquals(provided, options.token)) {
+            return new Response(
+              JSON.stringify({
+                _tag: "UnauthorizedServerError",
+                message: "Valid Authorization bearer token is required"
+              }),
+              { status: 401, headers: { "content-type": "application/json" } }
+            )
+          }
+        }
+        const custom = await options.fallbackWebHandler!(request)
+        if (custom !== null) return custom
+        return coreHandler(request)
+      }
+    : coreHandler
   return {
     handler,
     context,

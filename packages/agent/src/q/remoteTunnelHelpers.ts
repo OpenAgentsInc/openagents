@@ -273,7 +273,7 @@ export interface StartedLoopbackTunnelBridge {
 
 /**
  * Starts a local loopback-only (`127.0.0.1:0`) authenticated HTTP/SSE bridge forwarding
- * directly into the E2EE ChaCha20-Poly1305 tunnel so `@opencode/sdk/effect` streams natively.
+ * directly into the E2EE ChaCha20-Poly1305 tunnel so `PsionicEngine` streams natively.
  */
 export const startRemoteTunnelLoopbackBridge = async (
   virtualOrigin: string,

@@ -1,9 +1,5 @@
 import fs from "node:fs"
-import {
-  AbsolutePath,
-  Location,
-  type OpenCode
-} from "@opencode/sdk/effect"
+import type { PsionicRuntimeBackend } from "./engine/psionic-backend/index.ts"
 import {
   Agent,
   Session
@@ -151,8 +147,8 @@ export class OpenAgentsEngine {
     | null
   private readonly fastPathTurnCountByConv = new Map<string, number>()
 
-  /** Effect-native start using `@opencode/sdk/effect` `OpenCode.create` inside an owned `Scope`. */
-  readonly startEffect: Effect.Effect<OpenCode.Interface, AgentEngineBootError>
+  /** Effect-native start backed by `PsionicEngine` + `DesktopCloudAndDelegatesLayer` inside an owned `Scope`. */
+  readonly startEffect: Effect.Effect<PsionicRuntimeBackend, AgentEngineBootError>
 
   constructor(options: OpenAgentsEngineOptions) {
     this.fastPath =
@@ -677,7 +673,7 @@ export class OpenAgentsEngine {
     }
   }
 
-  async start(): Promise<OpenCode.Interface> {
+  async start(): Promise<PsionicRuntimeBackend> {
     if (this.ctx.closed) throw new Error("OpenAgentsEngine is closed.")
     if (this.ctx.opencode) return this.ctx.opencode
     if (this.ctx.bootPromise) return this.ctx.bootPromise
@@ -978,7 +974,7 @@ export class OpenAgentsEngine {
   }
 
   private ensureSessionEffect(
-    oc: OpenCode.Interface,
+    oc: PsionicRuntimeBackend,
     opts?: {
       readonly conversationId?: string | undefined
       readonly model?: string | undefined
@@ -1003,7 +999,7 @@ export class OpenAgentsEngine {
 
       if (!sessionId && convId.length > 0) {
         const listed = yield* oc.sessions
-          .list({ directory: AbsolutePath.make(targetCwd), limit: 50 })
+          .list({ directory: targetCwd, limit: 50 })
           .pipe(Effect.catch(() => Effect.succeed(null)))
         const sessions = listed && Array.isArray(listed.data) ? listed.data : []
         const matched = sessions.find((item) => {
@@ -1024,7 +1020,7 @@ export class OpenAgentsEngine {
       if (!sessionId) {
         const autoTitle = ctx.options.autoTitle === true
         const created = yield* oc.sessions.create({
-          location: Location.Ref.make({ directory: AbsolutePath.make(targetCwd) }),
+          location: { directory: targetCwd },
           ...(!autoTitle
             ? { title: convId ? `OpenAgents ${convId.slice(0, 12)}` : "OpenAgents" }
             : {}),

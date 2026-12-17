@@ -1,5 +1,9 @@
 // Firm reason: 6 (Electron main OpenAgentsEngine event-to-renderer projection, notifications, and badge synchronization #14325).
-import type { OpenAgentsEngine, OpenAgentsEngineEvent } from "@openagentsinc/agent"
+import type {
+  OpenAgentsEngine,
+  OpenAgentsEngineEvent,
+  PsionicServerEvent
+} from "@openagentsinc/agent"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import type { getDesktopLogger } from "./logging.ts"
@@ -21,7 +25,7 @@ export function createDesktopEngineEventHandler(
 
   return (event: OpenAgentsEngineEvent): void => {
     if (event.kind === "ready") {
-      logger.info("engine", "OpenCode v2 Effect SDK engine ready")
+      logger.info("engine", "PsionicEngine runtime ready")
       return
     }
     const curRt = deps.getRuntime()
@@ -156,5 +160,44 @@ export function createDesktopEngineEventHandler(
       }
     }
     windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
+  }
+}
+
+export function createPsionicDaemonServerEventHandler(deps: {
+  readonly logger: ReturnType<typeof getDesktopLogger>
+  readonly windowBus: DesktopWindowBus
+  readonly getRuntime: () => DesktopRuntime | null
+}): (event: PsionicServerEvent) => void {
+  return (event: PsionicServerEvent): void => {
+    const curRt = deps.getRuntime()
+    if (!curRt) return
+    if (event.type === "session.log") {
+      const logRec = event.data as Record<string, unknown>
+      const logType = typeof logRec["type"] === "string" ? logRec["type"] : ""
+      if (logType === "approval_required" || logType === "approval_requested") {
+        const approval = logRec["approval"] as Record<string, unknown> | undefined
+        const approvalId =
+          typeof logRec["approvalID"] === "string"
+            ? logRec["approvalID"]
+            : typeof approval?.["approvalID"] === "string"
+              ? approval["approvalID"]
+              : ""
+        if (approvalId) {
+          curRt.pendingApprovalIds.add(approvalId)
+          setDesktopBadgeCount(curRt.pendingApprovalIds.size)
+          requestWindowAttention(deps.windowBus.primaryWindow())
+        }
+      } else if (logType === "approval_resolved" || logType === "approval_settled") {
+        const approvalId = typeof logRec["approvalID"] === "string" ? logRec["approvalID"] : ""
+        if (approvalId) {
+          curRt.pendingApprovalIds.delete(approvalId)
+          setDesktopBadgeCount(curRt.pendingApprovalIds.size)
+        }
+      }
+    }
+    deps.windowBus.pushIdeEventToWeb({
+      kind: "psionic_daemon_event",
+      event
+    })
   }
 }

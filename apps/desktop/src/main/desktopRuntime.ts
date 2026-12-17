@@ -3,6 +3,7 @@ import type {
   AgentQControlCoordinator,
   AntigravityDelegateManager,
   AntigravityDelegateStatus,
+  DesktopPsionicServerAttachment,
   DetachedAgentRunnerClient,
   OpenAgentsEngine,
   OpenAgentsEngineEvent,
@@ -192,6 +193,7 @@ export interface DesktopRuntime {
   readonly localMemoryBridge?: LocalMemoryBridge | undefined
   readonly mcpStore: DesktopMcpAndReviewStore
   readonly sessionMcpHost: SessionMcpHost
+  readonly psionicServerAttachment?: DesktopPsionicServerAttachment | undefined
   readonly detachedRunner: DetachedAgentRunnerClient
   readonly coworkVmManager?: CoworkVmManager | undefined
   prefs: DesktopPrefs

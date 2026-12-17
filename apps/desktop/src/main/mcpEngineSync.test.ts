@@ -79,7 +79,7 @@ describe("Linear MCP truthfulness and OpenAgentsEngine sync", () => {
               })
           }
         }
-      } as unknown as import("@opencode/sdk/effect").OpenCode.Interface
+      } as unknown as import("@openagentsinc/agent").PsionicRuntimeBackend
 
       const ctx = createOpenAgentsEngineContext(
         { cwd: "/tmp/arena-os" },

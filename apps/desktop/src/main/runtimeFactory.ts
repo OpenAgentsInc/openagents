@@ -9,6 +9,7 @@ import {
   ClaudeDelegateManager,
   DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
   DEFAULT_CLAUDE_DELEGATE_CONFIG,
+  DesktopPsionicServerAttachment,
   DetachedAgentRunnerClient,
   detectOpenAgentsOs,
   ErgoLocalSupervisor,
@@ -553,6 +554,8 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     }
   })
   sessionMcpHostRef = sessionMcpHost
+  const psionicServerAttachment = new DesktopPsionicServerAttachment()
+  psionicServerAttachment.registerMcpCloser(() => sessionMcpHost.close())
 
   const trustedCwds = new Set<string>()
   for (const candidate of [persistedCwd.cwd, ...persistedCwd.recentCwds]) {
@@ -617,6 +620,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     mcpStore,
     hostControlBackend,
     sessionMcpHost,
+    psionicServerAttachment,
     detachedRunner,
     trustedCwds,
     cwdSwitcher
@@ -657,6 +661,7 @@ export async function exportDesktopRuntimeDiagnostics(
       },
       prefs: rt.prefs,
       engine: rt.engine.getDiagnostics(),
+      psionicDaemon: rt.psionicServerAttachment?.getSnapshot() ?? null,
       psionic: psionicDiag,
       openAgentsOs,
       updater: getUpdateSnapshot(),

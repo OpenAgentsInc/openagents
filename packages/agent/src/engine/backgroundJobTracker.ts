@@ -1,4 +1,4 @@
-import type { OpenCode } from "@opencode/sdk/effect"
+import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
 import { Shell } from "@opencode/schema"
 import { Effect, Exit, Scope } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
@@ -340,7 +340,7 @@ export function emitBackgroundJobUpdate(
 
 export async function fetchShellMetaAndTail(
   ctx: OpenAgentsEngineContext,
-  oc: OpenCode.Interface,
+  oc: PsionicRuntimeBackend,
   job: TrackedBackgroundJobState
 ): Promise<void> {
   if (job.kind !== "shell" || !job.shellId.startsWith("sh_")) return
@@ -636,7 +636,7 @@ export async function stopJob(
   }
 }
 
-export function getClient(ctx: OpenAgentsEngineContext): OpenCode.Interface | null {
+export function getClient(ctx: OpenAgentsEngineContext): PsionicRuntimeBackend | null {
   return ctx.opencode
 }
 

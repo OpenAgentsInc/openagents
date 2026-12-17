@@ -1,4 +1,4 @@
-import type { OpenCode } from "@opencode/sdk/effect"
+import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
 import type { Session } from "@opencode/schema"
 import { Effect } from "effect"
 import { AgentTurnError } from "./agentRuntimeErrors.ts"
@@ -18,7 +18,7 @@ import { parseModelRef } from "./openCodeLayer.ts"
  */
 export function resolveAgentQTurnRouteOrFailEffect(input: {
   readonly ctx: OpenAgentsEngineContext
-  readonly oc: OpenCode.Interface
+  readonly oc: PsionicRuntimeBackend
   readonly sessionID: Session.ID
   readonly targetProviderID: string
   readonly targetConvId: string

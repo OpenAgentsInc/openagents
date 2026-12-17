@@ -1539,3 +1539,20 @@ export * from "./sovereign/index.ts"
 export * from "./protocol/index.ts"
 export * from "./server/index.ts"
 export * from "./client/index.ts"
+export {
+  buildDesktopCloudAndDelegatesPlugins,
+  DesktopCloudAndDelegatesService,
+  makeDesktopCloudAndDelegatesLayer,
+  PsionicBackendService,
+  type DesktopCloudAndDelegatesLayerOptions,
+  type DesktopCloudAndDelegatesRuntime,
+  type PsionicRuntimeBackend
+} from "./psionic-engine/layers/desktopCloudAndDelegates.ts"
+export {
+  DesktopPsionicServerAttachment,
+  disposeDesktopServerAttachment,
+  makeEnginePsionicSessionDriver,
+  resolveDefaultPsionicSessionsDir,
+  type DesktopServerAttachmentOptions,
+  type DesktopServerAttachmentSnapshot
+} from "./engine/psionicServerAttachment.ts"

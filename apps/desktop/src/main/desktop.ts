@@ -12,6 +12,7 @@ import {
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
   DEFAULT_SUBQ_BASE_URL,
+  disposeDesktopServerAttachment,
   ERGO_API_KEY_SECRET_NAME,
   FIREWORKS_DEFAULT_BASE_URL,
   isAgentQModelSelection,
@@ -20,6 +21,7 @@ import {
   makeDefaultSubqEndpointStatus,
   OpenAgentsEngine,
   removeDesktopControlManifest,
+  resolveDefaultPsionicSessionsDir,
   resolveEffectiveErgoEndpointUrl,
   resolveFireworksApiKey,
   resolveLoginShellEnv,
@@ -47,7 +49,10 @@ import {
   runDesktopIpcEffect,
   type DesktopMainManagedRuntime
 } from "./mainRuntime.ts"
-import { createDesktopEngineEventHandler } from "./engineEventBridge.ts"
+import {
+  createDesktopEngineEventHandler,
+  createPsionicDaemonServerEventHandler
+} from "./engineEventBridge.ts"
 import { syncDesktopMcpServersToEngine } from "./ipc/antigravityAndMcpIpc.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
@@ -152,6 +157,9 @@ async function disposeDesktopRuntimeResources(rt: DesktopRuntime): Promise<void>
     Promise.resolve(rt.desktopHostSwarmSync?.dispose()),
     rt.coworkVmManager?.disposeAll(),
     rt.agentQControl.tbench.disposeAll(),
+    disposeDesktopServerAttachment(rt.psionicServerAttachment, {
+      stopOwnedDaemon: getPendingQuitScope() === "quit"
+    }),
     rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
     rt.claudeDelegate.close(),
     rt.antigravityDelegate.close(),
@@ -230,6 +238,7 @@ function ensureRuntime(): DesktopRuntime {
 
   const engine = new OpenAgentsEngine({
     cwd: c.persistedCwd.cwd,
+    sessionsDir: resolveDefaultPsionicSessionsDir(),
     apiOrigin: authManager.apiOrigin,
     requireAuth: true,
     resolveAgentQUnavailableFallback: async (input) =>
@@ -653,6 +662,7 @@ function ensureRuntime(): DesktopRuntime {
     localMemoryBridge: c.localMemoryBridge,
     mcpStore: c.mcpStore,
     sessionMcpHost: c.sessionMcpHost,
+    psionicServerAttachment: c.psionicServerAttachment,
     detachedRunner: c.detachedRunner,
     coworkVmManager: c.coworkVmManager,
     prefs: c.initialPrefs,
@@ -687,6 +697,28 @@ function ensureRuntime(): DesktopRuntime {
   }
 
   engine.setModel(rt.prefs.selectedModel)
+  c.psionicServerAttachment.registerDialogCloser(() => {
+    if (!rt) return
+    rt.pendingApprovalIds.clear()
+    rt.pendingQuestions?.clear()
+    setDesktopBadgeCount(0)
+  })
+  void c.psionicServerAttachment
+    .attach({
+      directory: c.persistedCwd.cwd,
+      version: getDisplayAppVersion(),
+      sessionsDir: resolveDefaultPsionicSessionsDir(),
+      autostart: true,
+      engine,
+      onServerEvent: createPsionicDaemonServerEventHandler({
+        logger: c.logger,
+        windowBus,
+        getRuntime: () => rt
+      })
+    })
+    .catch((err) => {
+      recordNonFatalError("desktop/main", err, "attach-psionic-service-daemon")
+    })
   void syncExternalAgentDelegatesNamespace(engine, {
     claude: claudeDelegate,
     antigravity: antigravityDelegate

@@ -17,13 +17,16 @@
  * await handle.close()
  * ```
  */
-import { randomBytes, timingSafeEqual } from "node:crypto"
-import http from "node:http"
-import type { AddressInfo } from "node:net"
+import { randomBytes } from "node:crypto"
 import os from "node:os"
 import path from "node:path"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Scope from "effect/Scope"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { makeEnginePsionicSessionDriver } from "../engine/psionicServerAttachment.ts"
+import { start as startServerProcess } from "../server/serverProcess.ts"
 import {
   AGENT_Q_MODEL_OPTION_ID,
   type AgentQBackendMode
@@ -797,40 +800,27 @@ export async function createProgrammaticAgentQ(
   })
   coordinatorRef = coordinator
   const bearerToken = opts?.bearerToken?.trim() || randomBytes(32).toString("hex")
-
-  const server = http.createServer((req, res) => {
-    const rawAuth = req.headers["authorization"]
-    const headerVal = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth
-    if (!headerVal || !headerVal.startsWith("Bearer ")) {
-      res.writeHead(401, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: "Unauthorized" }))
-      return
-    }
-    const provided = Buffer.from(headerVal.slice("Bearer ".length).trim(), "utf8")
-    const expected = Buffer.from(bearerToken, "utf8")
-    if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
-      res.writeHead(401, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: "Unauthorized" }))
-      return
-    }
-    void coordinator.handleHttpRequest(req, res).then((handled) => {
-      if (!handled && !res.headersSent) {
-        res.writeHead(404, { "content-type": "application/json" })
-        res.end(JSON.stringify({ error: "Not Found" }))
+  const serverScope = Effect.runSync(Scope.make())
+  const startedServer = await Effect.runPromise(
+    startServerProcess({
+      token: bearerToken,
+      serviceFile: false,
+      sanitizeEnv: false,
+      defaultDirectory: cwd,
+      driver: makeEnginePsionicSessionDriver(engine),
+      fallbackWebHandler: async (req) => {
+        const res = await coordinator.handleWebRequest(req)
+        if (res !== null) return res
+        const parsed = new URL(req.url)
+        if (!parsed.pathname.startsWith("/api/")) {
+          return Response.json({ error: "Not Found" }, { status: 404 })
+        }
+        return null
       }
-    })
-  })
+    }).pipe(Scope.provide(serverScope))
+  )
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", reject)
-      resolve()
-    })
-  })
-
-  const port = (server.address() as AddressInfo).port
-  const baseUrl = `http://127.0.0.1:${port}`
+  const baseUrl = startedServer.registration.url
   const client = new AgentQClient({ baseUrl, bearerToken })
 
   return {
@@ -845,8 +835,8 @@ export async function createProgrammaticAgentQ(
     ...(mcpHost ? { mcpHost } : {}),
     close: async () => {
       coordinator.dispose()
-      server.closeAllConnections?.()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await Effect.runPromise(startedServer.stop.pipe(Effect.ignore))
+      await Effect.runPromise(Scope.close(serverScope, Exit.void).pipe(Effect.ignore))
       await Promise.allSettled([
         antigravityDelegate?.close(),
         claudeDelegate?.close(),

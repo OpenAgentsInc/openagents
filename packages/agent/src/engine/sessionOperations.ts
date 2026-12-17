@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { AbsolutePath, Location, type OpenCode } from "@opencode/sdk/effect"
+import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
 import {
   Form,
   Mcp,
@@ -478,7 +478,7 @@ export function toOpenCodeMcpServerConfig(
 export async function syncManagedMcpServers(
   ctx: OpenAgentsEngineContext,
   servers: ReadonlyArray<AcpMcpServer>,
-  opts?: { readonly ocOverride?: OpenCode.Interface | null | undefined }
+  opts?: { readonly ocOverride?: PsionicRuntimeBackend | null | undefined }
 ): Promise<SyncManagedMcpResult> {
   ctx.managedMcpDeclarations = [...servers]
   const oc = opts?.ocOverride ?? ctx.opencode
@@ -557,7 +557,7 @@ export async function askSideQuestion(
   try {
     const created = await ctx.runPromise(
       oc.sessions.create({
-        location: Location.Ref.make({ directory: AbsolutePath.make(ctx.cwd) }),
+        location: { directory: ctx.cwd },
         title: `BTW: ${clean.slice(0, 40)}`,
         model: targetRef
       })
@@ -611,7 +611,7 @@ export async function askSideQuestion(
 
 export function persistSessionTranscriptMirrorEffect(
   ctx: OpenAgentsEngineContext,
-  oc: OpenCode.Interface,
+  oc: PsionicRuntimeBackend,
   sid: Session.ID,
   knownParentSessionId?: string
 ): Effect.Effect<void, never> {

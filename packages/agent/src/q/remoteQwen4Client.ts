@@ -1029,7 +1029,7 @@ export class RemoteQwen4Client {
       }
     } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
 
-    // 3. Spin up authenticated 127.0.0.1:0 bridge enforcing SPKI pin for @opencode/sdk/effect
+    // 3. Spin up authenticated 127.0.0.1:0 bridge enforcing SPKI pin for PsionicEngine
     const bridgeToken = crypto.randomBytes(32).toString("hex")
     const bridgeServer = http.createServer((req, res) => {
       const supplied = String(req.headers["x-oa-bridge-token"] ?? "")

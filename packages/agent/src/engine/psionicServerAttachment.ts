@@ -1,0 +1,518 @@
+/**
+ * `DesktopPsionicServerAttachment` — Shared `~/.openagents/psionic-code/service.json`
+ * daemon continuity (`after=<seq>&follow=true` replay, `#sqlite` catalog sharing,
+ * `409` idempotent approval settlement) and `611984b651`-style atomic per-server
+ * `forgetServer` teardown (`Wave 4B` / `#14810`).
+ */
+import os from "node:os"
+import path from "node:path"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
+import * as Layer from "effect/Layer"
+import * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
+import {
+  resolve as resolveServerConnection,
+  type ResolvedServerConnection
+} from "../client/serverConnection.ts"
+import { makeSharedEvents } from "../client/sharedEvents.ts"
+import type { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
+import { InvalidRequestError } from "../protocol/errors.ts"
+import type {
+  ApprovalDecision,
+  PsionicServerEvent,
+  SessionLogEntry
+} from "../protocol/events.ts"
+import type { SessionSummaryInfo } from "../protocol/session.ts"
+import {
+  SessionCatalogService,
+  sessionCatalogLayer
+} from "../psionic-engine/sqlite/index.ts"
+import { resolveDefaultPsionicServiceDir } from "../server/serverProcess.ts"
+import type {
+  PsionicSessionDriver,
+  PsionicSessionInstance
+} from "../server/sessionTypes.ts"
+
+export function resolveDefaultPsionicSessionsDir(homeDir: string = os.homedir()): string {
+  return path.join(resolveDefaultPsionicServiceDir(homeDir), "sessions")
+}
+
+export function makeEnginePsionicSessionDriver(
+  engine: OpenAgentsEngine,
+  options?: { readonly sessionsDir?: string | undefined }
+): PsionicSessionDriver {
+  const sessionsDir = options?.sessionsDir
+  return {
+    createSession: (ctx) =>
+      Effect.sync((): PsionicSessionInstance => {
+        let title = ctx.request.title?.trim() || "OpenAgents Session"
+        let model = ctx.request.model?.trim() || engine.getModel()
+        let permissionMode = ctx.request.permissionMode?.trim() || "default"
+        let reasoningEffort = ctx.request.reasoningEffort?.trim()
+        return {
+          getTitle: () => title,
+          setTitle: (next) => {
+            title = next
+          },
+          getModel: () => model,
+          setModel: (next) => {
+            model = next
+          },
+          getProvider: () => (model.includes("/") ? model.split("/")[0]! : "openagents"),
+          getBaseUrl: () => "http://127.0.0.1/v1",
+          getPermissionMode: () => permissionMode,
+          setPermissionMode: (next) => {
+            permissionMode = next
+          },
+          getReasoningEffort: () => reasoningEffort,
+          setReasoningEffort: (next) => {
+            reasoningEffort = next
+          },
+          runTurn: (turnCtx) =>
+            Effect.gen(function* () {
+              let accumulated = ""
+              const unsub = engine.addEventListener((ev) => {
+                const evConvId = "conversationId" in ev ? ev.conversationId : undefined
+                if (evConvId && evConvId !== turnCtx.sessionID) return
+                if (ev.kind === "reply") {
+                  accumulated += ev.text
+                  void Effect.runPromise(
+                    turnCtx.emitTurnEvent({ type: "text_delta", delta: ev.text })
+                  )
+                } else if (ev.kind === "thought") {
+                  void Effect.runPromise(
+                    turnCtx.emitTurnEvent({ type: "thinking_delta", delta: ev.text })
+                  )
+                } else if (ev.kind === "permission_asked") {
+                  void Effect.runPromise(
+                    turnCtx
+                      .requestApproval({
+                        approvalID: ev.id,
+                        toolName: ev.action,
+                        summary: ev.message || ev.action,
+                        rawArgs: JSON.stringify({ resources: ev.resources }),
+                        kind: "permission"
+                      })
+                      .pipe(
+                        Effect.tap((settled) =>
+                          Effect.promise(() =>
+                            engine.replyPermission(
+                              ev.id,
+                              settled.decision === "allow-session"
+                                ? "always"
+                                : settled.decision === "allow"
+                                  ? "once"
+                                  : "reject",
+                              ev.sessionId,
+                              settled.feedback
+                            )
+                          )
+                        ),
+                        Effect.ignore
+                      )
+                  )
+                }
+              })
+              const onAbort = () => {
+                void engine.interrupt(turnCtx.sessionID).catch(() => undefined)
+              }
+              turnCtx.signal.addEventListener("abort", onAbort, { once: true })
+              try {
+                yield* Effect.tryPromise({
+                  try: async () => {
+                    await engine.sendPrompt(turnCtx.prompt, {
+                      conversationId: turnCtx.sessionID,
+                      model,
+                      cwd: ctx.cwd
+                    })
+                    await engine.waitForIdle(turnCtx.sessionID)
+                  },
+                  catch: (e) =>
+                    new InvalidRequestError({
+                      message: e instanceof Error ? e.message : String(e)
+                    })
+                })
+                return { text: accumulated }
+              } finally {
+                turnCtx.signal.removeEventListener("abort", onAbort)
+                unsub()
+              }
+            })
+        }
+      }),
+    ...(sessionsDir
+      ? {
+          listPersistedSessions: (directory?: string) =>
+            Effect.gen(function* () {
+              const scope = yield* Scope.make()
+              try {
+                const ctx = yield* Layer.buildWithScope(
+                  sessionCatalogLayer({ sessionsDir }),
+                  scope
+                )
+                const catalog = Context.get(ctx, SessionCatalogService)
+                const rows = yield* catalog.listSessions({
+                  ...(directory ? { cwd: directory } : {}),
+                  includeEmpty: true,
+                  limit: 100
+                })
+                return rows.map(
+                  (r): SessionSummaryInfo => ({
+                    id: r.sessionId,
+                    title: r.sessionName ?? (r.firstPrompt.slice(0, 64) || "Psionic Session"),
+                    status: "idle",
+                    cwd: r.cwd,
+                    model: r.model,
+                    provider: r.provider,
+                    baseUrl: "http://127.0.0.1/v1",
+                    permissionMode: "default",
+                    createdAt: r.startedAt,
+                    updatedAt: r.updatedAt,
+                    turns: r.turns,
+                    respawnCount: 0,
+                    latestSeq: 0,
+                    oldestBufferedSeq: 0,
+                    bufferedEventCount: 0,
+                    subscriberCount: 0,
+                    totalInputTokens: r.totalTokens,
+                    totalOutputTokens: 0,
+                    pendingApprovals: []
+                  })
+                )
+              } finally {
+                yield* Scope.close(scope, Exit.void)
+              }
+            }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SessionSummaryInfo>))
+        }
+      : {})
+  }
+}
+
+export interface DesktopServerAttachmentOptions {
+  readonly directory: string
+  readonly version?: string | undefined
+  readonly serviceFile?: string | undefined
+  readonly serviceDir?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly sessionsDir?: string | undefined
+  readonly autostart?: boolean | undefined
+  readonly engine?: OpenAgentsEngine | undefined
+  readonly driver?: PsionicSessionDriver | undefined
+  readonly onServerEvent?: ((ev: PsionicServerEvent) => void) | undefined
+  readonly onSessionLogEntry?: ((entry: SessionLogEntry) => void) | undefined
+}
+
+export interface DesktopServerAttachmentSnapshot {
+  readonly connected: boolean
+  readonly url: string
+  readonly serverId: string
+  readonly mode: string
+  readonly activeSseFiberCount: number
+  readonly activeLogStreamCount: number
+  readonly activePollerCount: number
+  readonly registeredMcpCount: number
+  readonly pendingDialogCount: number
+}
+
+export class DesktopPsionicServerAttachment {
+  private scope: Scope.Closeable | null = null
+  private connection: ResolvedServerConnection | null = null
+  private sharedEventsFiber: Fiber.Fiber<void, unknown> | null = null
+  private readonly logStreams = new Map<
+    string,
+    { readonly fiber: Fiber.Fiber<void, unknown>; readonly abort: AbortController }
+  >()
+  private readonly lastSeenSeqBySession = new Map<string, number>()
+  private readonly mcpClosers = new Set<() => Promise<void> | void>()
+  private readonly dialogClosers = new Set<() => void>()
+  private readonly trackedPollers = new Set<ReturnType<typeof setInterval>>()
+  private disposed = false
+
+  async attach(options: DesktopServerAttachmentOptions): Promise<ResolvedServerConnection> {
+    if (this.connection && !this.disposed) return this.connection
+    this.disposed = false
+    const scope = Effect.runSync(Scope.make())
+    this.scope = scope
+
+    const sessionsDir =
+      options.sessionsDir ?? resolveDefaultPsionicSessionsDir(options.homeDir)
+    const driver =
+      options.driver ??
+      (options.engine
+        ? makeEnginePsionicSessionDriver(options.engine, { sessionsDir })
+        : undefined)
+
+    const conn = await Effect.runPromise(
+      resolveServerConnection({
+        autostart: options.autostart !== false,
+        mismatch: "replace",
+        directory: options.directory,
+        version: options.version ?? "1.0.0",
+        serviceFile: options.serviceFile,
+        serviceDir: options.serviceDir,
+        homeDir: options.homeDir,
+        serverOptions: {
+          version: options.version ?? "1.0.0",
+          defaultDirectory: options.directory,
+          ...(driver ? { driver } : {})
+        }
+      }).pipe(Scope.provide(scope))
+    )
+    this.connection = conn
+
+    const shared = await Effect.runPromise(
+      makeSharedEvents(conn.client, {
+        reconnectDelayMs: 250,
+        maxAttempts: 8
+      }).pipe(Scope.provide(scope))
+    )
+
+    this.sharedEventsFiber = Effect.runFork(
+      shared.events.pipe(
+        Stream.runForEach((ev) =>
+          Effect.sync(() => {
+            options.onServerEvent?.(ev)
+          })
+        ),
+        Effect.ignore,
+        Scope.provide(scope)
+      )
+    )
+
+    return conn
+  }
+
+  getConnection(): ResolvedServerConnection | null {
+    return this.connection
+  }
+
+  getLastSeenSeq(sessionID: string): number {
+    return this.lastSeenSeqBySession.get(sessionID) ?? 0
+  }
+
+  registerMcpCloser(closer: () => Promise<void> | void): () => void {
+    this.mcpClosers.add(closer)
+    return () => {
+      this.mcpClosers.delete(closer)
+    }
+  }
+
+  registerDialogCloser(closer: () => void): () => void {
+    this.dialogClosers.add(closer)
+    return () => {
+      this.dialogClosers.delete(closer)
+    }
+  }
+
+  registerPoller(timer: ReturnType<typeof setInterval>): () => void {
+    this.trackedPollers.add(timer)
+    return () => {
+      clearInterval(timer)
+      this.trackedPollers.delete(timer)
+    }
+  }
+
+  async listSessions(opts?: {
+    readonly directory?: string | undefined
+    readonly includeCatalog?: boolean | undefined
+  }): Promise<ReadonlyArray<SessionSummaryInfo>> {
+    if (!this.connection) return []
+    return Effect.runPromise(
+      this.connection.client.listSessions({
+        directory: opts?.directory,
+        includeCatalog: opts?.includeCatalog ?? true
+      })
+    )
+  }
+
+  followSession(
+    sessionID: string,
+    opts?: {
+      readonly afterSeq?: number | undefined
+      readonly follow?: boolean | undefined
+      readonly onEntry?: ((entry: SessionLogEntry) => void) | undefined
+    }
+  ): () => Promise<void> {
+    if (!this.connection || !this.scope || this.disposed) {
+      return async () => {}
+    }
+    const existing = this.logStreams.get(sessionID)
+    if (existing) {
+      existing.abort.abort()
+      this.logStreams.delete(sessionID)
+    }
+    const abort = new AbortController()
+    const startAfter = opts?.afterSeq ?? this.getLastSeenSeq(sessionID)
+    const conn = this.connection
+    const fiber = Effect.runFork(
+      conn.client
+        .followSessionLog(sessionID, {
+          afterSeq: startAfter,
+          follow: opts?.follow ?? true,
+          reconnect: opts?.follow !== false,
+          signal: abort.signal
+        })
+        .pipe(
+          Stream.runForEach((entry) =>
+            Effect.sync(() => {
+              const prev = this.lastSeenSeqBySession.get(sessionID) ?? 0
+              if (entry.seq > prev) {
+                this.lastSeenSeqBySession.set(sessionID, entry.seq)
+              }
+              opts?.onEntry?.(entry)
+            })
+          ),
+          Effect.ignore,
+          Effect.ensuring(
+            Effect.sync(() => {
+              const cur = this.logStreams.get(sessionID)
+              if (cur?.abort === abort) {
+                this.logStreams.delete(sessionID)
+              }
+            })
+          )
+        )
+    )
+    this.logStreams.set(sessionID, { fiber, abort })
+    return async () => {
+      abort.abort()
+      this.logStreams.delete(sessionID)
+      await Effect.runPromise(Fiber.interrupt(fiber).pipe(Effect.ignore))
+    }
+  }
+
+  async replaySessionAfter(
+    sessionID: string,
+    afterSeq?: number
+  ): Promise<ReadonlyArray<SessionLogEntry>> {
+    if (!this.connection) return []
+    const cursor = afterSeq ?? this.getLastSeenSeq(sessionID)
+    const entries: Array<SessionLogEntry> = []
+    await Effect.runPromise(
+      this.connection.client
+        .followSessionLog(sessionID, {
+          afterSeq: cursor,
+          follow: false,
+          reconnect: false
+        })
+        .pipe(
+          Stream.runForEach((entry) =>
+            Effect.sync(() => {
+              if (entry.seq > (this.lastSeenSeqBySession.get(sessionID) ?? 0)) {
+                this.lastSeenSeqBySession.set(sessionID, entry.seq)
+              }
+              entries.push(entry)
+            })
+          )
+        )
+    )
+    return entries
+  }
+
+  async settleApproval(
+    sessionID: string,
+    approvalID: string,
+    decision: ApprovalDecision,
+    opts?: { readonly source?: string | undefined; readonly feedback?: string | undefined }
+  ): Promise<{ readonly settled: boolean; readonly alreadySettled: boolean }> {
+    if (!this.connection) return { settled: false, alreadySettled: false }
+    const exit = await Effect.runPromiseExit(
+      this.connection.client.settleApproval(sessionID, approvalID, {
+        decision,
+        source: opts?.source ?? "desktop",
+        ...(opts?.feedback ? { feedback: opts.feedback } : {})
+      })
+    )
+    if (Exit.isSuccess(exit)) {
+      return { settled: true, alreadySettled: false }
+    }
+    const err = exit.cause
+    const errStr = JSON.stringify(err)
+    if (errStr.includes("ApprovalAlreadySettledError")) {
+      return { settled: false, alreadySettled: true }
+    }
+    throw new Error(`Failed to settle approval ${approvalID}: ${errStr}`)
+  }
+
+  getSnapshot(): DesktopServerAttachmentSnapshot {
+    return {
+      connected: Boolean(this.connection && !this.disposed),
+      url: this.connection?.url ?? "",
+      serverId: this.connection?.health.id ?? "",
+      mode: this.connection?.mode ?? "disconnected",
+      activeSseFiberCount: (this.sharedEventsFiber ? 1 : 0) + this.logStreams.size,
+      activeLogStreamCount: this.logStreams.size,
+      activePollerCount: this.trackedPollers.size,
+      registeredMcpCount: this.mcpClosers.size,
+      pendingDialogCount: this.dialogClosers.size
+    }
+  }
+
+  /**
+   * Upstream `611984b651`-style atomic per-server disconnect & teardown:
+   * cancels all active SSE fibers (`subscribeEvents` + `followSessionLog`), clears all
+   * tracked pollers, closes per-server MCP OAuth/relay hosts, dismisses pending approval
+   * & question dialogs, and optionally stops an owned `ServerProcess`.
+   */
+  async forgetServer(opts?: { readonly stopOwnedDaemon?: boolean | undefined }): Promise<void> {
+    if (this.disposed && !this.scope && !this.connection) return
+    this.disposed = true
+
+    for (const timer of this.trackedPollers) {
+      clearInterval(timer)
+    }
+    this.trackedPollers.clear()
+
+    for (const closeDialog of [...this.dialogClosers]) {
+      try {
+        closeDialog()
+      } catch {
+        // Best-effort UI cleanup
+      }
+    }
+    this.dialogClosers.clear()
+
+    const logEntries = [...this.logStreams.values()]
+    this.logStreams.clear()
+    for (const item of logEntries) {
+      item.abort.abort()
+    }
+    if (logEntries.length > 0) {
+      await Effect.runPromise(
+        Fiber.interruptAll(logEntries.map((i) => i.fiber)).pipe(Effect.ignore)
+      )
+    }
+
+    const evFiber = this.sharedEventsFiber
+    this.sharedEventsFiber = null
+    if (evFiber) {
+      await Effect.runPromise(Fiber.interrupt(evFiber).pipe(Effect.ignore))
+    }
+
+    const mcpList = [...this.mcpClosers]
+    this.mcpClosers.clear()
+    if (mcpList.length > 0) {
+      await Promise.allSettled(mcpList.map((fn) => Promise.resolve(fn())))
+    }
+
+    const conn = this.connection
+    this.connection = null
+    if (opts?.stopOwnedDaemon === true && conn?.startedProcess) {
+      await Effect.runPromise(conn.startedProcess.stop.pipe(Effect.ignore))
+    }
+
+    const scope = this.scope
+    this.scope = null
+    if (scope) {
+      await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
+    }
+  }
+}
+
+export const disposeDesktopServerAttachment = (
+  attachment: DesktopPsionicServerAttachment | null | undefined,
+  opts?: { readonly stopOwnedDaemon?: boolean | undefined }
+): Promise<void> => (attachment ? attachment.forgetServer(opts) : Promise.resolve())

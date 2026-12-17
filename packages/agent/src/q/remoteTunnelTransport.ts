@@ -29,7 +29,7 @@ const tunnelRuntime = ManagedRuntime.make(Layer.empty)
  *     `CANCEL_STREAM (0x05)`, `15 s` `PING/PONG (0x06/0x07)`, and `HOST_TELEMETRY (0x08)`.
  *   - Exposes both an in-process `fetchImpl` AND an optional loopback authenticated bridge
  *     (`127.0.0.1:0` + per-session 256-bit `x-oa-bridge-token`) so standard HTTP clients
- *     including `@opencode/sdk/effect` stream natively over the E2EE tunnel.
+ *     and `PsionicEngine` stream natively over the E2EE tunnel.
  */
 import crypto from "node:crypto"
 import dgram from "node:dgram"
@@ -1398,7 +1398,7 @@ export class RemoteTunnelTransport {
 
   /**
    * Starts a local loopback-only (`127.0.0.1:0`) authenticated HTTP/SSE bridge forwarding
-   * directly into the E2EE ChaCha20-Poly1305 tunnel so `@opencode/sdk/effect` streams natively.
+   * directly into the E2EE ChaCha20-Poly1305 tunnel so `PsionicEngine` streams natively.
    */
   async ensureLoopbackBridge(): Promise<{
     readonly baseUrl: string

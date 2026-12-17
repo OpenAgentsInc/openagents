@@ -92,7 +92,7 @@ export interface ResolvedAgentQInferenceRoute {
   readonly hostId: string
   readonly hostLabel: string
   readonly baseUrl: string
-  /** Optional authenticated loopback bridge URL (`http://127.0.0.1:<p>`) for E2EE tunnel / SPKI-pinned HTTPS requests through `@opencode/sdk/effect`. */
+  /** Optional authenticated loopback bridge URL (`http://127.0.0.1:<p>`) for E2EE tunnel / SPKI-pinned HTTPS requests through `PsionicEngine`. */
   readonly transportUrl?: string | undefined
   readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   readonly fetchImpl?: typeof fetch | undefined

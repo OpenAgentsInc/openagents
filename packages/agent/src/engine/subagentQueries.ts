@@ -1,4 +1,4 @@
-import { AbsolutePath, type OpenCode } from "@opencode/sdk/effect"
+import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
 import { Session } from "@opencode/schema"
 import { Effect } from "effect"
 import {
@@ -65,7 +65,7 @@ export function queueConversationContextNote(
 
 export async function resolveParentSessionId(
   ctx: OpenAgentsEngineContext,
-  oc: OpenCode.Interface,
+  oc: PsionicRuntimeBackend,
   conversationId?: string,
   knownChildIds?: ReadonlyArray<string>
 ): Promise<Session.ID | null> {
@@ -78,7 +78,7 @@ export async function resolveParentSessionId(
     }
     const listed = await ctx.runPromise(
       oc.sessions
-        .list({ directory: AbsolutePath.make(ctx.cwd), limit: 50 })
+        .list({ directory: ctx.cwd, limit: 50 })
         .pipe(Effect.catch(() => Effect.succeed(null)))
     )
     const sessions = listed && Array.isArray(listed.data) ? listed.data : []

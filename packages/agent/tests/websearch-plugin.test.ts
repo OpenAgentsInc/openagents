@@ -5,7 +5,6 @@ import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { Plugin } from "@opencode/plugin/effect"
-import { OpenCode } from "@opencode/sdk/effect"
 import { Duration, Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import { handleOpenCodeEvent } from "../src/engine/eventProjector.ts"
@@ -19,7 +18,9 @@ import {
   OPENAGENTS_WEBSEARCH_PROVIDER_ID,
   OpenAgentsEngine,
   orderWebSearchCandidates,
-  type OpenAgentsEngineEvent
+  PsionicBackendService,
+  type OpenAgentsEngineEvent,
+  type PsionicRuntimeBackend
 } from "../src/index.ts"
 
 const cleanupDirs: Array<string> = []
@@ -83,7 +84,7 @@ const writeSseChunk = (
   )
 }
 
-const waitForOpenCodeBoot = (oc: OpenCode.Interface) =>
+const waitForOpenCodeBoot = (oc: PsionicRuntimeBackend) =>
   Effect.gen(function* () {
     for (let i = 0; i < 150; i += 1) {
       const [models, plugins] = yield* Effect.all([oc.model.list(), oc.plugin.list()])
@@ -247,7 +248,7 @@ describe("webSearchPlugin OpenCode integration", () => {
     })
 
     const prog = Effect.gen(function* () {
-      const oc = yield* OpenCode.Service
+      const oc = yield* PsionicBackendService
       yield* waitForOpenCodeBoot(oc)
 
       // First query: mock-slow times out at 500ms -> mock-429 fails -> mock-fast succeeds!
@@ -312,7 +313,7 @@ describe("webSearchPlugin OpenCode integration", () => {
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const oc = yield* OpenCode.Service
+        const oc = yield* PsionicBackendService
         yield* waitForOpenCodeBoot(oc)
         const res = yield* oc.websearch.query({ query: "override check" })
         expect(res.data.providerID).toBe("mock-pinned")
@@ -338,7 +339,7 @@ describe("webSearchPlugin OpenCode integration", () => {
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const oc = yield* OpenCode.Service
+        const oc = yield* PsionicBackendService
         yield* waitForOpenCodeBoot(oc)
         const res = yield* oc.websearch.query({ query: "should be disabled" }).pipe(Effect.result)
         expect(res._tag).toBe("Failure")

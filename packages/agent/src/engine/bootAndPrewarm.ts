@@ -1,15 +1,12 @@
-import { OpenCode } from "@opencode/sdk/effect"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { AgentEngineBootError } from "./agentRuntimeErrors.ts"
+import { PsionicBackendService, type PsionicRuntimeBackend } from "./psionic-backend/index.ts"
 import { canonicalDir } from "./sessionContextParsers.ts"
 import {
   AGENT_Q_MODEL_ID,
   AGENT_Q_PROVIDER_ID
 } from "../agentQProviderPlugin.ts"
-import {
-  FIREWORKS_PROVIDER_ID,
-  type FireworksProviderPluginOptions
-} from "../fireworksProviderPlugin.ts"
+import { type FireworksProviderPluginOptions } from "../fireworksProviderPlugin.ts"
 import {
   OPENAGENTS_PROVIDER_ID,
   resolveInferenceEndpointUrl
@@ -27,10 +24,7 @@ import {
   type PsionicProviderPluginOptions,
   type PsionicTurnStatusUpdate
 } from "../psionicProviderPlugin.ts"
-import {
-  SUBQ_PROVIDER_ID,
-  type SubqProviderPluginOptions
-} from "../subqProviderPlugin.ts"
+import { type SubqProviderPluginOptions } from "../subqProviderPlugin.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import {
   DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS,
@@ -411,7 +405,7 @@ export async function prewarmInferenceConnection(
 
 export function bootEffect(
   ctx: OpenAgentsEngineContext
-): Effect.Effect<OpenCode.Interface, AgentEngineBootError> {
+): Effect.Effect<PsionicRuntimeBackend, AgentEngineBootError> {
   return Effect.gen(function* () {
     const scope = yield* Scope.make()
     ctx.hostScope = scope
@@ -627,7 +621,7 @@ export function bootEffect(
     })
 
     const services = yield* Layer.buildWithScope(layer, scope).pipe(
-      Effect.mapError((err) =>
+      Effect.mapError((err: unknown) =>
         err instanceof AgentEngineBootError
           ? err
           : new AgentEngineBootError({
@@ -636,12 +630,9 @@ export function bootEffect(
             })
       )
     )
-    const oc = Context.get(services, OpenCode.Service)
+    const oc = Context.get(services, PsionicBackendService)
 
-    yield* waitForProviderReady(ctx, oc)
-
-    // Subscribe to OpenCode's Effect Stream of live server events in the host Scope,
-    // and wait for the initial `server.connected` handshake before accepting prompts.
+    // Subscribe to PsionicEngine's live event stream in the host Scope (immediate readiness; zero 40ms poll).
     const streamConnected = yield* Deferred.make<void>()
     yield* oc.events.subscribe().pipe(
       Stream.runForEach((event) =>
@@ -677,31 +668,4 @@ export function bootEffect(
       })
     )
   )
-}
-
-export function waitForProviderReady(
-  ctx: OpenAgentsEngineContext,
-  oc: OpenCode.Interface
-): Effect.Effect<void> {
-  return Effect.gen(function* () {
-    const deadline = Date.now() + 15_000
-    while (Date.now() < deadline && !ctx.closed) {
-      const ready = yield* oc.model.list().pipe(
-        Effect.map((res) => {
-          const models = Array.isArray(res.data) ? res.data : []
-          const hasNeon = models.some((m) => m.providerID === OPENAGENTS_PROVIDER_ID)
-          const hasPsionic =
-            !ctx.options.psionic || models.some((m) => m.providerID === PSIONIC_PROVIDER_ID)
-          const hasSubq =
-            !ctx.options.subq || models.some((m) => m.providerID === SUBQ_PROVIDER_ID)
-          const hasFireworks =
-            !ctx.options.fireworks || models.some((m) => m.providerID === FIREWORKS_PROVIDER_ID)
-          return hasNeon && hasPsionic && hasSubq && hasFireworks
-        }),
-        Effect.catch(() => Effect.succeed(false))
-      )
-      if (ready) return
-      yield* Effect.sleep(Duration.millis(40))
-    }
-  })
 }
