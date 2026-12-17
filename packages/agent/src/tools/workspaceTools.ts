@@ -203,6 +203,8 @@ export interface ForegroundBashHandle {
   readonly promote: (target: ForegroundBashPromotionTarget) => void
 }
 
+export type AllowedRootsOption = ReadonlyArray<string> | (() => ReadonlyArray<string>)
+
 export interface WorkspaceToolContext {
   readonly cwd: string
   readonly sessionId: string
@@ -213,10 +215,16 @@ export interface WorkspaceToolContext {
   readonly mode?: string | undefined
   readonly endpointBaseUrl?: string | undefined
   /**
-   * When true, strictly confines file/shell tools inside `cwd` and enables the TCC/broad-scan
-   * workspace guard. Defaults to `process.env["OA_AGENT_CONFINE_CWD"] === "1"` (false / unconfined).
+   * When true, strictly confines file/shell tools inside `cwd` (plus `allowedRoots`) and enables
+   * the TCC/broad-scan workspace guard. Defaults to `process.env["OA_AGENT_CONFINE_CWD"] === "1"`
+   * (false / unconfined).
    */
   readonly confineWorkspace?: boolean | undefined
+  /**
+   * Additional directories (`--add-dir` / `/add-dir`) allowed alongside `cwd` when
+   * `confineWorkspace` is enabled. Accepts a static list or a live getter function.
+   */
+  readonly allowedRoots?: AllowedRootsOption | undefined
   readonly signal?: AbortSignal | undefined
   /** Optional host shell sandbox & output watchdog settings. */
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
@@ -412,7 +420,6 @@ const SAFE_READ_ONLY_SHELL_BINS = new Set([
   "date",
   "echo",
   "printf",
-  "env",
   "stat",
   "file",
   "rg",
@@ -438,24 +445,135 @@ const SAFE_READ_ONLY_GIT_SUBCOMMANDS = new Set([
   "grep"
 ])
 
+function tokenizeSimpleShellWords(
+  command: string
+): { readonly ok: boolean; readonly tokens: ReadonlyArray<string> } {
+  const tokens: Array<string> = []
+  let i = 0
+  while (i < command.length) {
+    while (i < command.length && (command[i] === " " || command[i] === "\t")) {
+      i += 1
+    }
+    if (i >= command.length) break
+    let current = ""
+    let hasContent = false
+    while (i < command.length && command[i] !== " " && command[i] !== "\t") {
+      const ch = command[i]!
+      hasContent = true
+      if (ch === "\\") {
+        if (i + 1 >= command.length) {
+          return { ok: false, tokens: [] }
+        }
+        current += command[i + 1]!
+        i += 2
+        continue
+      }
+      if (ch === "'") {
+        const close = command.indexOf("'", i + 1)
+        if (close === -1) {
+          return { ok: false, tokens: [] }
+        }
+        current += command.slice(i + 1, close)
+        i = close + 1
+        continue
+      }
+      if (ch === "$" && command[i + 1] === "'") {
+        i += 2
+        let closedAnsi = false
+        while (i < command.length) {
+          if (command[i] === "\\") {
+            if (i + 1 >= command.length) return { ok: false, tokens: [] }
+            current += command[i + 1]!
+            i += 2
+            continue
+          }
+          if (command[i] === "'") {
+            i += 1
+            closedAnsi = true
+            break
+          }
+          current += command[i]!
+          i += 1
+        }
+        if (!closedAnsi) return { ok: false, tokens: [] }
+        continue
+      }
+      if (ch === '"') {
+        i += 1
+        let closedDq = false
+        while (i < command.length) {
+          const dch = command[i]!
+          if (dch === "\\") {
+            if (i + 1 >= command.length) return { ok: false, tokens: [] }
+            current += command[i + 1]!
+            i += 2
+            continue
+          }
+          if (dch === '"') {
+            i += 1
+            closedDq = true
+            break
+          }
+          current += dch
+          i += 1
+        }
+        if (!closedDq) return { ok: false, tokens: [] }
+        continue
+      }
+      current += ch
+      i += 1
+    }
+    if (hasContent) {
+      tokens.push(current)
+    }
+  }
+  return { ok: true, tokens }
+}
+
 /**
  * Conservative, fail-closed classifier identifying strictly read-only shell commands
- * (no shell chaining, piping, substitution, or redirection) safe for parallel execution
- * and read-only classification.
+ * (no shell chaining, piping, substitution, process substitution, or redirection) safe
+ * for parallel execution and read-only classification.
  */
 export function isReadOnlyShellCommand(command: string): boolean {
   const trimmed = command.trim()
   if (trimmed.length === 0) return false
-  if (/[\n\r;|&`><]|\$\(/.test(trimmed)) return false
-  if (isPotentiallyMutatingShellCommand(trimmed)) return false
+  if (/[\n\r;|&`><()]|\$\(|(?:^|[\s=:])=\(/.test(trimmed)) return false
 
-  const tokens = trimmed.split(/\s+/)
+  const lexed = tokenizeSimpleShellWords(trimmed)
+  if (!lexed.ok || lexed.tokens.length === 0) return false
+
+  const tokens = lexed.tokens
+  const normalizedJoined = tokens.join(" ")
+  if (
+    isPotentiallyMutatingShellCommand(trimmed) ||
+    isPotentiallyMutatingShellCommand(normalizedJoined)
+  ) {
+    return false
+  }
+
   const bin = tokens[0]
   if (!bin) return false
-  if (SAFE_READ_ONLY_SHELL_BINS.has(bin)) return true
+
+  // `env` is ONLY read-only & concurrency-safe with zero flags/args (bare `env`).
+  if (bin === "env" || bin === "/usr/bin/env" || bin === "/bin/env") {
+    return tokens.length === 1
+  }
+
+  if (SAFE_READ_ONLY_SHELL_BINS.has(bin)) {
+    if (bin === "rg" || bin === "grep") {
+      return !tokens.slice(1).some((t) => t === "--pre" || t.startsWith("--pre="))
+    }
+    return true
+  }
 
   if (bin === "find") {
-    return !/\s-(?:exec|execdir|ok|okdir|delete|fls|fprint|fprintf)\b/.test(trimmed)
+    if (/\s-(?:exec|execdir|ok|okdir|delete|fls|fprint|fprint0|fprintf)\b/.test(trimmed)) {
+      return false
+    }
+    return !tokens
+      .slice(1)
+      .some((t) => /^-(?:exec|execdir|ok|okdir|delete|fls|fprint|fprint0|fprintf)$/.test(t))
   }
 
   if (bin === "git") {
@@ -499,6 +617,11 @@ export interface CreateWorkspaceToolsOptions {
    * absolute or `~/` paths outside the workspace work directly).
    */
   readonly confineWorkspace?: boolean | undefined
+  /**
+   * Additional canonicalized root directories (`--add-dir` / `/add-dir`) permitted alongside
+   * `ctx.cwd` when `confineWorkspace` is enabled. Accepts an array or a live getter function.
+   */
+  readonly allowedRoots?: AllowedRootsOption | undefined
   /** Optional default host shell sandbox & output watchdog options applied to created tools. */
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
   /** Strip sensitive parent credentials from child subprocesses (default: `true`). */
@@ -506,6 +629,8 @@ export interface CreateWorkspaceToolsOptions {
   /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
   readonly envAllowlist?: ReadonlyArray<string> | undefined
 }
+
+export type WorkspaceToolsOptions = CreateWorkspaceToolsOptions
 
 function truncateOutput(text: string, maxChars = MAX_TOOL_OUTPUT_CHARS): string {
   if (text.length <= maxChars) return text
@@ -791,17 +916,179 @@ function expandHomePrefix(rawPath: string): string {
   return rawPath
 }
 
+function resolveAllowedRootsList(option?: AllowedRootsOption): ReadonlyArray<string> {
+  if (!option) return []
+  const raw = typeof option === "function" ? option() : option
+  return raw.map((r) => r.trim()).filter((r) => r.length > 0)
+}
+
+function isPathInsideCanonicalRoot(candidate: string, canonicalRoot: string): boolean {
+  const rel = path.relative(canonicalRoot, candidate)
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))
+}
+
+function canonicalizeExistingOrMissingRoot(absPath: string): string {
+  if (fs.existsSync(absPath)) {
+    return fs.realpathSync(absPath)
+  }
+  const suffixParts: Array<string> = []
+  let cur = absPath
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur)
+    if (parent === cur) return absPath
+    suffixParts.unshift(path.basename(cur))
+    cur = parent
+  }
+  const realAncestor = fs.realpathSync(cur)
+  return suffixParts.length > 0 ? path.join(realAncestor, ...suffixParts) : realAncestor
+}
+
+function resolveCanonicalAllowedRoots(
+  workspaceRoot: string,
+  allowedRoots?: AllowedRootsOption
+): ReadonlyArray<string> {
+  const rootReal = fs.realpathSync(workspaceRoot)
+  const canonicalRoots: Array<string> = [rootReal]
+  for (const extra of resolveAllowedRootsList(allowedRoots)) {
+    const expanded = expandHomePrefix(extra)
+    const abs = path.isAbsolute(expanded)
+      ? path.resolve(expanded)
+      : path.resolve(rootReal, expanded)
+    try {
+      const canon = canonicalizeExistingOrMissingRoot(abs)
+      if (!canonicalRoots.includes(canon)) {
+        canonicalRoots.push(canon)
+      }
+    } catch {
+      // Ignore unreadable or broken allowedRoot entry
+    }
+  }
+  return canonicalRoots
+}
+
+function confineTargetAgainstCanonicalRoots(
+  lexicalTarget: string,
+  requestedLabel: string,
+  canonicalRoots: ReadonlyArray<string>,
+  depth = 0
+): string {
+  if (depth > 16) {
+    throw new Error(`Symlink loop while resolving workspace path: ${requestedLabel}`)
+  }
+
+  if (fs.existsSync(lexicalTarget)) {
+    const targetReal = fs.realpathSync(lexicalTarget)
+    if (!canonicalRoots.some((root) => isPathInsideCanonicalRoot(targetReal, root))) {
+      let isSymlinkEscape = false
+      try {
+        if (fs.lstatSync(lexicalTarget).isSymbolicLink()) {
+          isSymlinkEscape = true
+        } else {
+          const parentReal = canonicalizeExistingOrMissingRoot(path.dirname(lexicalTarget))
+          isSymlinkEscape = canonicalRoots.some((root) =>
+            isPathInsideCanonicalRoot(parentReal, root)
+          )
+        }
+      } catch {
+        isSymlinkEscape = canonicalRoots.some((root) =>
+          isPathInsideCanonicalRoot(lexicalTarget, root)
+        )
+      }
+      throw new Error(
+        isSymlinkEscape
+          ? `Symlink target escapes workspace root: ${requestedLabel}`
+          : `Path escapes workspace root: ${requestedLabel}`
+      )
+    }
+    return targetReal
+  }
+
+  // Walk missing suffix segments, catching dangling symlinks at leaf or intermediate ancestors
+  const suffixSegments: Array<string> = []
+  let cur = lexicalTarget
+  while (!fs.existsSync(cur)) {
+    let curLstat: fs.Stats | undefined
+    try {
+      curLstat = fs.lstatSync(cur)
+    } catch {
+      curLstat = undefined
+    }
+    if (curLstat?.isSymbolicLink()) {
+      const rawLink = fs.readlinkSync(cur)
+      const resolvedLink = path.resolve(path.dirname(cur), rawLink)
+      const confinedLink = confineTargetAgainstCanonicalRoots(
+        resolvedLink,
+        requestedLabel,
+        canonicalRoots,
+        depth + 1
+      )
+      const combined =
+        suffixSegments.length > 0 ? path.join(confinedLink, ...suffixSegments) : confinedLink
+      if (!canonicalRoots.some((root) => isPathInsideCanonicalRoot(combined, root))) {
+        throw new Error(`Symlink target escapes workspace root: ${requestedLabel}`)
+      }
+      return combined
+    }
+    const parent = path.dirname(cur)
+    if (parent === cur) break
+    suffixSegments.unshift(path.basename(cur))
+    cur = parent
+  }
+
+  const ancestorReal = fs.existsSync(cur) ? fs.realpathSync(cur) : cur
+  const canonicalTarget =
+    suffixSegments.length > 0 ? path.join(ancestorReal, ...suffixSegments) : ancestorReal
+
+  if (!canonicalRoots.some((root) => isPathInsideCanonicalRoot(canonicalTarget, root))) {
+    const wasLexicallyInAnyRoot = canonicalRoots.some((root) =>
+      isPathInsideCanonicalRoot(lexicalTarget, root)
+    )
+    throw new Error(
+      wasLexicallyInAnyRoot
+        ? `Parent symlink escapes workspace root: ${requestedLabel}`
+        : `Path escapes workspace root: ${requestedLabel}`
+    )
+  }
+
+  return canonicalTarget
+}
+
 /**
- * Resolve a tool path: strictly confined when `confine === true`, or allowing explicit
- * absolute, `~/`, and relative paths anywhere on disk when unconfined (default).
+ * Resolve a path strictly within `workspaceRoot` OR any canonicalized directory in
+ * `allowedRoots`, rejecting `..` traversal and symlink escapes (including dangling symlinks)
+ * outside all allowed roots.
+ */
+export function confineToAllowedRoots(
+  workspaceRoot: string,
+  requestedPath?: string,
+  allowedRoots?: AllowedRootsOption
+): string {
+  const canonicalRoots = resolveCanonicalAllowedRoots(workspaceRoot, allowedRoots)
+  const rootReal = canonicalRoots[0]!
+  const raw = requestedPath?.trim()
+  if (!raw || raw === ".") return rootReal
+  const expanded = expandHomePrefix(raw)
+  const lexicalTarget = path.isAbsolute(expanded)
+    ? path.resolve(expanded)
+    : path.resolve(rootReal, expanded)
+  return confineTargetAgainstCanonicalRoots(lexicalTarget, requestedPath ?? ".", canonicalRoots)
+}
+
+export const confineToRoot = confineToAllowedRoots
+
+/**
+ * Resolve a tool path: strictly confined when `confine === true` (permitting `workspaceRoot`
+ * and any `allowedRoots`), or allowing explicit absolute, `~/`, and relative paths anywhere
+ * on disk when unconfined (default).
  */
 export function resolveToolPath(
   workspaceRoot: string,
   requestedPath?: string,
-  confine = false
+  confine = false,
+  allowedRoots?: AllowedRootsOption
 ): string {
   if (confine) {
-    return resolveWorkspacePath(workspaceRoot, requestedPath)
+    return confineToAllowedRoots(workspaceRoot, requestedPath, allowedRoots)
   }
   const rootReal = fs.realpathSync(workspaceRoot)
   const raw = requestedPath?.trim()
@@ -834,40 +1121,15 @@ function formatToolDisplayPath(workspaceRoot: string, resolvedPath: string): str
 }
 
 /**
- * Resolve a path strictly within `workspaceRoot`, rejecting `..` traversal and
- * symlink escapes outside the workspace root (including for not-yet-created files).
+ * Resolve a path strictly within `workspaceRoot` (and optional `allowedRoots`), rejecting
+ * `..` traversal and symlink escapes outside all allowed roots (including for not-yet-created files).
  */
-export function resolveWorkspacePath(workspaceRoot: string, requestedPath?: string): string {
-  const rootReal = fs.realpathSync(workspaceRoot)
-  const raw = requestedPath?.trim()
-  const target = !raw || raw === "." ? rootReal : path.resolve(rootReal, raw)
-  const rel = path.relative(rootReal, target)
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw new Error(`Path escapes workspace root: ${requestedPath ?? "."}`)
-  }
-  if (fs.existsSync(target)) {
-    const targetReal = fs.realpathSync(target)
-    const realRel = path.relative(rootReal, targetReal)
-    if (realRel.startsWith("..") || path.isAbsolute(realRel)) {
-      throw new Error(`Symlink target escapes workspace root: ${requestedPath ?? "."}`)
-    }
-    return targetReal
-  }
-  // Verify deepest existing ancestor doesn't symlink outside workspaceRoot
-  let ancestor = path.dirname(target)
-  while (!fs.existsSync(ancestor)) {
-    const parent = path.dirname(ancestor)
-    if (parent === ancestor) break
-    ancestor = parent
-  }
-  if (fs.existsSync(ancestor)) {
-    const ancestorReal = fs.realpathSync(ancestor)
-    const ancRel = path.relative(rootReal, ancestorReal)
-    if (ancRel.startsWith("..") || path.isAbsolute(ancRel)) {
-      throw new Error(`Parent symlink escapes workspace root: ${requestedPath ?? "."}`)
-    }
-  }
-  return target
+export function resolveWorkspacePath(
+  workspaceRoot: string,
+  requestedPath?: string,
+  allowedRoots?: AllowedRootsOption
+): string {
+  return confineToAllowedRoots(workspaceRoot, requestedPath, allowedRoots)
 }
 
 function globToRegExp(pattern: string): RegExp {
@@ -1689,8 +1951,15 @@ function makeWorkspaceTool<S extends PureInputSchema>(config: {
       }
 
       if (isWorkspaceConfined(ctx)) {
+        const extraRoots = resolveAllowedRootsList(ctx.allowedRoots)
         const tccRefusal = checkBroadOrTccScan(config.name, decoded.value, ctx.cwd, os.homedir(), {
-          confineCwd: true
+          confineCwd: true,
+          ...(extraRoots.length > 0
+            ? {
+                allowedReadPrefixes: extraRoots,
+                allowedWritePrefixes: extraRoots
+              }
+            : {})
         })
         if (tccRefusal) {
           return Effect.succeed({
@@ -1831,7 +2100,12 @@ const readTool = makeWorkspaceTool({
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
-    const resolved = resolveToolPath(ctx.cwd, rawPath, isWorkspaceConfined(ctx))
+    const resolved = resolveToolPath(
+      ctx.cwd,
+      rawPath,
+      isWorkspaceConfined(ctx),
+      ctx.allowedRoots
+    )
     const stat = fs.statSync(resolved)
     if (!stat.isFile()) {
       return {
@@ -1976,7 +2250,12 @@ const listTool = makeWorkspaceTool({
   destructive: false,
   summarize: (i) => i.path?.trim() || ".",
   run: async (input, ctx) => {
-    const resolved = resolveToolPath(ctx.cwd, input.path, isWorkspaceConfined(ctx))
+    const resolved = resolveToolPath(
+      ctx.cwd,
+      input.path,
+      isWorkspaceConfined(ctx),
+      ctx.allowedRoots
+    )
     const stat = fs.statSync(resolved)
     if (!stat.isDirectory()) {
       return {
@@ -2035,8 +2314,9 @@ const globTool = makeWorkspaceTool({
   destructive: false,
   summarize: (i) => i.pattern,
   run: async (input, ctx) => {
+    const confine = isWorkspaceConfined(ctx)
     const rootReal = fs.realpathSync(ctx.cwd)
-    const startDir = resolveToolPath(ctx.cwd, input.path, isWorkspaceConfined(ctx))
+    const startDir = resolveToolPath(ctx.cwd, input.path, confine, ctx.allowedRoots)
     const startInsideRoot =
       startDir === rootReal || startDir.startsWith(`${rootReal}${path.sep}`)
     const limit = Math.max(
@@ -2095,6 +2375,18 @@ const globTool = makeWorkspaceTool({
 
     if (candidates === undefined) {
       candidates = walkGlobFallback(startDir, rootReal, startInsideRoot, regex)
+    }
+
+    if (confine) {
+      const canonicalRoots = resolveCanonicalAllowedRoots(ctx.cwd, ctx.allowedRoots)
+      candidates = candidates.filter((item) => {
+        try {
+          const itemReal = fs.realpathSync(item.fullPath)
+          return canonicalRoots.some((root) => isPathInsideCanonicalRoot(itemReal, root))
+        } catch {
+          return false
+        }
+      })
     }
 
     const withMtime = candidates.map((item) => {
@@ -2195,7 +2487,12 @@ const grepTool = makeWorkspaceTool({
       return { content: "Error: 'pattern' is required.", preview: "missing pattern", ok: false }
     }
     const rootReal = fs.realpathSync(ctx.cwd)
-    const searchTarget = resolveToolPath(ctx.cwd, input.path, isWorkspaceConfined(ctx))
+    const searchTarget = resolveToolPath(
+      ctx.cwd,
+      input.path,
+      isWorkspaceConfined(ctx),
+      ctx.allowedRoots
+    )
     const outputMode = input.output_mode ?? "content"
     const rawLimit =
       input.head_limit !== undefined
@@ -2421,7 +2718,12 @@ const writeTool = makeWorkspaceTool({
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
-    const resolved = resolveToolPath(ctx.cwd, rawPath, isWorkspaceConfined(ctx))
+    const resolved = resolveToolPath(
+      ctx.cwd,
+      rawPath,
+      isWorkspaceConfined(ctx),
+      ctx.allowedRoots
+    )
     if (ctx.fileStateCache && fs.existsSync(resolved)) {
       const existingStat = fs.statSync(resolved)
       if (!existingStat.isFile()) {
@@ -2512,7 +2814,12 @@ const editTool = makeWorkspaceTool({
     if (!rawPath) {
       return { content: "Error: 'filePath' is required.", preview: "missing path", ok: false }
     }
-    const resolved = resolveToolPath(ctx.cwd, rawPath, isWorkspaceConfined(ctx))
+    const resolved = resolveToolPath(
+      ctx.cwd,
+      rawPath,
+      isWorkspaceConfined(ctx),
+      ctx.allowedRoots
+    )
     const stat = fs.statSync(resolved)
     if (!stat.isFile()) {
       return {
@@ -2580,7 +2887,7 @@ const editTool = makeWorkspaceTool({
       })
     }
 
-    const rel = path.relative(fs.realpathSync(ctx.cwd), resolved)
+    const rel = formatToolDisplayPath(ctx.cwd, resolved)
     const integrityWarning = checkEditIntegrity(ctx.cwd, resolved)
     const countLabel = occurrences === 1 ? "1 replacement" : `${occurrences} replacements`
     const message = integrityWarning
@@ -2645,6 +2952,7 @@ const bashTool = makeWorkspaceTool({
   },
   run: async (input, ctx) => {
     const confine = isWorkspaceConfined(ctx)
+    const extraRoots = resolveAllowedRootsList(ctx.allowedRoots)
     const shouldPersistCwd =
       input.run_in_background !== true &&
       ctx.persistBashCwd !== false &&
@@ -2653,13 +2961,13 @@ const bashTool = makeWorkspaceTool({
 
     const prevSessionCwd = shouldPersistCwd
       ? getSessionBashCwd(ctx.sessionId, ctx.cwd)
-      : resolveToolPath(ctx.cwd, undefined, confine)
+      : resolveToolPath(ctx.cwd, undefined, confine, extraRoots)
 
     const workdir =
       input.workdir !== undefined
-        ? resolveToolPath(ctx.cwd, input.workdir, confine)
+        ? resolveToolPath(ctx.cwd, input.workdir, confine, extraRoots)
         : confine
-          ? resolveToolPath(ctx.cwd, prevSessionCwd, true)
+          ? resolveToolPath(ctx.cwd, prevSessionCwd, true, extraRoots)
           : prevSessionCwd
 
     const timeout = Math.max(
@@ -2727,12 +3035,63 @@ const bashTool = makeWorkspaceTool({
       env: childEnv
     }
 
+    // Wrap the inner shell command with `pwd -P` EXIT capture FIRST (before `sandbox-exec`/`bwrap`
+    // wrapping) so `pwd -P` executes inside the sandboxed child shell where `cd` occurred rather
+    // than in an outer launcher shell. Ensure the pwd capture directory exists and is explicitly
+    // writable inside the sandbox profile.
+    let pwdFilePath: string | undefined
+    let fallbackPwdDir: string | undefined
+    if (shouldPersistCwd) {
+      const sidSegment =
+        (ctx.sessionId || childEnv["OPENCODE_SESSION_ID"] || "default").replace(
+          /[^a-zA-Z0-9._-]/g,
+          "_"
+        ) || "default"
+      const preferredPwdDir = path.join(sessionsRoot, sidSegment, "sandbox", "tmp")
+      try {
+        fs.mkdirSync(preferredPwdDir, { recursive: true, mode: 0o700 })
+        const canonicalPwdDir = fs.realpathSync(preferredPwdDir)
+        pwdFilePath = path.join(
+          canonicalPwdDir,
+          `pwd-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
+        )
+      } catch {
+        try {
+          const baseTmp = fs.realpathSync(os.tmpdir())
+          fallbackPwdDir = fs.mkdtempSync(path.join(baseTmp, "oa-bash-pwd-"))
+          pwdFilePath = path.join(
+            fallbackPwdDir,
+            `pwd-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
+          )
+        } catch {
+          pwdFilePath = undefined
+        }
+      }
+      if (pwdFilePath) {
+        try {
+          fs.rmSync(pwdFilePath, { force: true })
+          fs.rmSync(`${pwdFilePath}.part`, { force: true })
+          invocation.command = wrapCommandWithPwdCapture(invocation.command, pwdFilePath)
+        } catch {
+          pwdFilePath = undefined
+        }
+      }
+    }
+
+    const combinedExtraAllowedWriteDirs = [
+      ...(sandboxOpts?.extraAllowedWriteDirs ?? []),
+      ...extraRoots,
+      ...(pwdFilePath ? [path.dirname(pwdFilePath)] : [])
+    ]
+
     const receipt = wrapShellCreateBeforeInvocation(invocation, {
       enabled: sandboxEnabled,
       sessionsRoot,
       sessionId: ctx.sessionId,
       workspaceRoot: ctx.cwd,
-      extraAllowedWriteDirs: sandboxOpts?.extraAllowedWriteDirs,
+      ...(combinedExtraAllowedWriteDirs.length > 0
+        ? { extraAllowedWriteDirs: combinedExtraAllowedWriteDirs }
+        : {}),
       extraDeniedWriteDirs: sandboxOpts?.extraDeniedWriteDirs,
       maxShellOutputBytes: maxOutputBytes,
       homeDir: sandboxOpts?.homeDir,
@@ -2740,22 +3099,6 @@ const bashTool = makeWorkspaceTool({
       sandboxExecPath: sandboxOpts?.sandboxExecPath,
       bwrapPath: sandboxOpts?.bwrapPath
     })
-
-    let pwdFilePath: string | undefined
-    if (shouldPersistCwd) {
-      try {
-        fs.mkdirSync(receipt.sessionScopedTmpDir, { recursive: true, mode: 0o700 })
-        pwdFilePath = path.join(
-          receipt.sessionScopedTmpDir,
-          `pwd-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.tmp`
-        )
-        fs.rmSync(pwdFilePath, { force: true })
-        fs.rmSync(`${pwdFilePath}.part`, { force: true })
-        invocation.command = wrapCommandWithPwdCapture(invocation.command, pwdFilePath)
-      } catch {
-        pwdFilePath = undefined
-      }
-    }
 
     const effectiveStatus: HostShellSandboxStatus = sandboxEnabled ? receipt.backend : "off"
     const auditNote = requestedBypass
@@ -2924,7 +3267,7 @@ const bashTool = makeWorkspaceTool({
         if (capturedPwd) {
           try {
             const candidateDir = confine
-              ? resolveWorkspacePath(ctx.cwd, capturedPwd)
+              ? confineToAllowedRoots(ctx.cwd, capturedPwd, extraRoots)
               : fs.realpathSync(capturedPwd)
             if (fs.statSync(candidateDir).isDirectory()) {
               setSessionBashCwd(ctx.sessionId, ctx.cwd, candidateDir)
@@ -3069,12 +3412,13 @@ const bashTool = makeWorkspaceTool({
             receipt.pidFilePath,
             receipt.profilePath,
             pwdFilePath,
-            ...(pwdFilePath ? [`${pwdFilePath}.part`] : [])
+            ...(pwdFilePath ? [`${pwdFilePath}.part`] : []),
+            fallbackPwdDir
           ]
       for (const tempArtifact of artifactsToDelete) {
         if (tempArtifact) {
           try {
-            fs.rmSync(tempArtifact, { force: true })
+            fs.rmSync(tempArtifact, { recursive: true, force: true })
           } catch {
             // Best-effort cleanup of per-invocation sandbox artifacts
           }
@@ -3106,6 +3450,7 @@ export function createWorkspaceTools(
   const sorted = baseList.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   if (
     typeof options.confineWorkspace !== "boolean" &&
+    options.allowedRoots === undefined &&
     options.sandbox === undefined &&
     typeof options.scrubEnv !== "boolean" &&
     options.envAllowlist === undefined
@@ -3113,6 +3458,7 @@ export function createWorkspaceTools(
     return sorted
   }
   const defaultConfine = options.confineWorkspace
+  const defaultAllowedRoots = options.allowedRoots
   const defaultSandbox = options.sandbox
   const defaultScrubEnv = options.scrubEnv
   const defaultEnvAllowlist = options.envAllowlist
@@ -3123,11 +3469,19 @@ export function createWorkspaceTools(
         defaultSandbox !== undefined || ctx.sandbox !== undefined
           ? { ...defaultSandbox, ...ctx.sandbox }
           : undefined
+      const mergedAllowedRoots: AllowedRootsOption | undefined =
+        defaultAllowedRoots !== undefined && ctx.allowedRoots !== undefined
+          ? () => [
+              ...resolveAllowedRootsList(defaultAllowedRoots),
+              ...resolveAllowedRootsList(ctx.allowedRoots)
+            ]
+          : (ctx.allowedRoots ?? defaultAllowedRoots)
       return tool.executeRaw(rawArgs, {
         ...ctx,
         ...(defaultConfine !== undefined
           ? { confineWorkspace: ctx.confineWorkspace ?? defaultConfine }
           : {}),
+        ...(mergedAllowedRoots !== undefined ? { allowedRoots: mergedAllowedRoots } : {}),
         ...(mergedSandbox !== undefined ? { sandbox: mergedSandbox } : {}),
         ...(defaultScrubEnv !== undefined
           ? { scrubEnv: ctx.scrubEnv ?? defaultScrubEnv }

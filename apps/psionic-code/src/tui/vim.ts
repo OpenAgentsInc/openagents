@@ -1031,6 +1031,37 @@ function applyLinewiseOperator(
   })
 }
 
+const COMPOSER_PILL_SPAN_RE = /\[Pasted text #\d+[^\]\r\n]*\]|\[Image #\d+\]/g
+
+function expandRangeAroundComposerPills(
+  text: string,
+  start: number,
+  end: number
+): { readonly start: number; readonly end: number } {
+  if (text.length === 0 || !text.includes("[")) {
+    return { start, end }
+  }
+  let lo = start
+  let hi = end
+  COMPOSER_PILL_SPAN_RE.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = COMPOSER_PILL_SPAN_RE.exec(text)) !== null) {
+    const pillStart = match.index
+    const pillEnd = pillStart + match[0].length
+    const overlaps =
+      hi > lo ? lo < pillEnd && hi > pillStart : lo > pillStart && lo < pillEnd
+    if (overlaps) {
+      if (pillStart < lo) lo = pillStart
+      if (pillEnd > hi) hi = pillEnd
+    }
+  }
+  return { start: lo, end: hi }
+}
+
+function isPendingCharArgPrefix(prefix: VimPendingPrefix | undefined): boolean {
+  return prefix === "r" || prefix === "f" || prefix === "F" || prefix === "t" || prefix === "T"
+}
+
 function applyRangeOperator(
   state: VimState,
   operator: VimOperator,
@@ -1047,8 +1078,13 @@ function applyRangeOperator(
     return applyIndentLineRange(state, operator, startLine, endLine, recordedKeys)
   }
 
-  const safeStart = Math.max(0, Math.min(state.text.length, Math.min(start, end)))
-  const safeEnd = Math.max(safeStart, Math.min(state.text.length, Math.max(start, end)))
+  const rawStart = Math.max(0, Math.min(state.text.length, Math.min(start, end)))
+  const rawEnd = Math.max(rawStart, Math.min(state.text.length, Math.max(start, end)))
+  const { start: safeStart, end: safeEnd } = expandRangeAroundComposerPills(
+    state.text,
+    rawStart,
+    rawEnd
+  )
   const snippet = state.text.slice(safeStart, safeEnd)
   const register: VimRegister = { text: snippet, linewise: false }
 
@@ -1334,12 +1370,17 @@ function reduceInsertMode(
     if (state.cursor <= 0) {
       return { state: recordInsertKey(state), consumed: true, action: "none" }
     }
-    const nextText = `${state.text.slice(0, state.cursor - 1)}${state.text.slice(state.cursor)}`
+    const { start: delStart, end: delEnd } = expandRangeAroundComposerPills(
+      state.text,
+      state.cursor - 1,
+      state.cursor
+    )
+    const nextText = `${state.text.slice(0, delStart)}${state.text.slice(delEnd)}`
     return {
       state: recordInsertKey({
         ...state,
         text: nextText,
-        cursor: state.cursor - 1
+        cursor: delStart
       }),
       consumed: true,
       action: "none"
@@ -1350,11 +1391,17 @@ function reduceInsertMode(
     if (state.cursor >= state.text.length) {
       return { state: recordInsertKey(state), consumed: true, action: "none" }
     }
-    const nextText = `${state.text.slice(0, state.cursor)}${state.text.slice(state.cursor + 1)}`
+    const { start: delStart, end: delEnd } = expandRangeAroundComposerPills(
+      state.text,
+      state.cursor,
+      state.cursor + 1
+    )
+    const nextText = `${state.text.slice(0, delStart)}${state.text.slice(delEnd)}`
     return {
       state: recordInsertKey({
         ...state,
-        text: nextText
+        text: nextText,
+        cursor: delStart
       }),
       consumed: true,
       action: "none"
@@ -1474,6 +1521,23 @@ function reduceVimKeyInternal(
       return { state: clearPending(state), consumed: true, action: "submit" }
     }
     return { state: clearPending(state), consumed: true, action: "none" }
+  }
+
+  // Cancel pending character-argument operators (`r<ch>`, `f/F/t/T<ch>`) cleanly on
+  // Backspace, Delete, or navigation keys BEFORE `specialAlias` maps Backspace -> `'h'`.
+  if (isPendingCharArgPrefix(state.pendingPrefix)) {
+    if (
+      key.name === "backspace" ||
+      key.name === "delete" ||
+      key.name === "left" ||
+      key.name === "right" ||
+      key.name === "up" ||
+      key.name === "down" ||
+      key.sequence === "\x7f" ||
+      key.sequence === "\b"
+    ) {
+      return { state: clearPending(state), consumed: true, action: "none" }
+    }
   }
 
   // Arrow keys & Backspace/Delete aliases in normal/visual mode

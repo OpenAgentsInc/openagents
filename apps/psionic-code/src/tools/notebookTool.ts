@@ -13,14 +13,15 @@
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
-  resolveToolPath,
   type FileStateCache,
   type WorkspaceTool,
+  type WorkspaceToolContext,
   type WorkspaceToolOutput
 } from "./workspaceTools.ts"
 
@@ -663,7 +664,130 @@ export function applyNotebookEdit(
 // --- Workspace Tool Factories (`notebook_read`, `notebook_edit`) ---
 
 export interface NotebookToolOptions {
+  readonly cwd?: string | (() => string) | undefined
+  readonly allowedRoots?: ReadonlyArray<string> | (() => ReadonlyArray<string>) | undefined
+  readonly confineToRoot?: boolean | undefined
   readonly fileStateCache?: FileStateCache | undefined
+}
+
+export type NotebookToolsOptions = NotebookToolOptions
+
+function expandNotebookHomePrefix(rawPath: string): string {
+  const home = os.homedir()
+  if (rawPath === "~" || rawPath === "~/") return home
+  if (rawPath.startsWith("~/")) return path.join(home, rawPath.slice(2))
+  if (rawPath === "$HOME" || rawPath === "${HOME}") return home
+  if (rawPath.startsWith("$HOME/")) return path.join(home, rawPath.slice(6))
+  if (rawPath.startsWith("${HOME}/")) return path.join(home, rawPath.slice(8))
+  return rawPath
+}
+
+function canonicalizeNotebookPath(targetPath: string, hopsRemaining = 16): string {
+  if (hopsRemaining <= 0) {
+    throw new Error(`Too many symbolic link levels resolving notebook path: ${targetPath}`)
+  }
+  const resolved = path.resolve(targetPath)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    try {
+      const lstat = fs.lstatSync(resolved)
+      if (lstat.isSymbolicLink()) {
+        const linkTarget = fs.readlinkSync(resolved)
+        const nextPath = path.resolve(path.dirname(resolved), linkTarget)
+        return canonicalizeNotebookPath(nextPath, hopsRemaining - 1)
+      }
+    } catch {
+      // Target does not exist yet — walk up to deepest existing ancestor below.
+    }
+
+    const trailingSegments: Array<string> = []
+    let cursor = resolved
+    while (true) {
+      const parent = path.dirname(cursor)
+      if (parent === cursor) {
+        return resolved
+      }
+      trailingSegments.unshift(path.basename(cursor))
+      cursor = parent
+      try {
+        const ancestorReal = fs.realpathSync(cursor)
+        return path.join(ancestorReal, ...trailingSegments)
+      } catch {
+        try {
+          const ancestorStat = fs.lstatSync(cursor)
+          if (ancestorStat.isSymbolicLink()) {
+            const linkTarget = fs.readlinkSync(cursor)
+            const nextAncestor = path.resolve(path.dirname(cursor), linkTarget)
+            const canonicalAncestor = canonicalizeNotebookPath(nextAncestor, hopsRemaining - 1)
+            return path.join(canonicalAncestor, ...trailingSegments)
+          }
+        } catch {
+          // Continue walking up
+        }
+      }
+    }
+  }
+}
+
+function isWithinCanonicalRoot(candidate: string, root: string): boolean {
+  if (candidate === root) return true
+  const rel = path.relative(root, candidate)
+  return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)
+}
+
+function resolveNotebookToolPath(
+  rawPath: string,
+  context: WorkspaceToolContext,
+  options: NotebookToolOptions
+): string {
+  const optionCwd = typeof options.cwd === "function" ? options.cwd() : options.cwd
+  const effectiveCwd = (
+    optionCwd !== undefined && optionCwd.trim().length > 0 ? optionCwd : context.cwd
+  )?.trim()
+  const baseDir = effectiveCwd && effectiveCwd.length > 0 ? effectiveCwd : process.cwd()
+
+  const trimmed = rawPath.trim()
+  if (trimmed.length === 0) {
+    throw new Error("Notebook path must be a non-empty string.")
+  }
+  const expanded = expandNotebookHomePrefix(trimmed)
+  const rawResolved = path.isAbsolute(expanded)
+    ? path.resolve(expanded)
+    : path.resolve(baseDir, expanded)
+  const canonicalCandidate = canonicalizeNotebookPath(rawResolved)
+
+  const shouldConfine =
+    options.confineToRoot ??
+    (context.confineWorkspace === true || Boolean(effectiveCwd && effectiveCwd.length > 0))
+
+  if (shouldConfine) {
+    const canonicalRoots: Array<string> = []
+    if (effectiveCwd && effectiveCwd.length > 0) {
+      canonicalRoots.push(canonicalizeNotebookPath(effectiveCwd))
+    }
+    const rawAllowedRoots =
+      typeof options.allowedRoots === "function" ? options.allowedRoots() : options.allowedRoots
+    for (const rawRoot of rawAllowedRoots ?? []) {
+      const trimmedRoot = rawRoot.trim()
+      if (trimmedRoot.length === 0) continue
+      const expandedRoot = expandNotebookHomePrefix(trimmedRoot)
+      const absRoot = path.isAbsolute(expandedRoot)
+        ? path.resolve(expandedRoot)
+        : path.resolve(baseDir, expandedRoot)
+      canonicalRoots.push(canonicalizeNotebookPath(absRoot))
+    }
+    const permitted =
+      canonicalRoots.length > 0 &&
+      canonicalRoots.some((root) => isWithinCanonicalRoot(canonicalCandidate, root))
+    if (!permitted) {
+      throw new Error(
+        `Notebook path escapes allowed workspace root(s): ${rawPath}`
+      )
+    }
+  }
+
+  return canonicalCandidate
 }
 
 const NotebookReadArgsSchema = Schema.Struct({
@@ -768,17 +892,18 @@ export function createNotebookReadTool(options: NotebookToolOptions = {}): Works
           }
         }
         try {
-          const resolved = resolveToolPath(context.cwd, rawPath, true)
+          const resolved = resolveNotebookToolPath(rawPath, context, options)
           const result = readNotebookFile(resolved, {
             cellStart: args.cell_start,
             cellEnd: args.cell_end,
             includeOutputs: args.include_outputs
           })
-          if (options.fileStateCache) {
+          const fileStateCache = options.fileStateCache ?? context.fileStateCache
+          if (fileStateCache) {
             try {
               const stat = fs.statSync(resolved)
               const rawBuf = fs.readFileSync(resolved)
-              options.fileStateCache.recordRead({
+              fileStateCache.recordRead({
                 path: resolved,
                 mtimeMs: stat.mtimeMs,
                 size: stat.size,
@@ -916,16 +1041,31 @@ export function createNotebookEditTool(options: NotebookToolOptions = {}): Works
           }
         }
         try {
-          const resolved = resolveToolPath(context.cwd, rawPath)
-          if (options.fileStateCache) {
-            const freshness = options.fileStateCache.checkFreshness(resolved)
+          const resolved = resolveNotebookToolPath(rawPath, context, options)
+          const fileStateCache = options.fileStateCache ?? context.fileStateCache
+          if (fileStateCache && fs.existsSync(resolved)) {
+            const existingStat = fs.statSync(resolved)
+            if (!existingStat.isFile()) {
+              return {
+                ok: false,
+                preview: "not a file",
+                content: `Error: '${rawPath}' is not a regular notebook file.`
+              }
+            }
+            const existingBuf = fs.readFileSync(resolved)
+            const freshness = fileStateCache.checkFreshness(resolved, existingStat, existingBuf)
+            if (freshness.status === "unread") {
+              return {
+                ok: false,
+                preview: "unread notebook",
+                content: `Error: Notebook '${rawPath}' is unread and must be read before editing. Call \`notebook_read\` or \`read\` first.`
+              }
+            }
             if (freshness.status === "stale") {
               return {
                 ok: false,
                 preview: "stale notebook",
-                content:
-                  freshness.reason ??
-                  `Notebook '${rawPath}' has been modified on disk since it was last read. Re-read with \`notebook_read\` before editing.`
+                content: `Notebook '${rawPath}' has been modified on disk since it was last read (${freshness.reason}). Re-read with \`notebook_read\` before editing.`
               }
             }
           }
@@ -936,11 +1076,11 @@ export function createNotebookEditTool(options: NotebookToolOptions = {}): Works
             cellType: args.cell_type ?? args.cellType,
             newSource: args.new_source ?? args.newSource
           })
-          if (options.fileStateCache) {
+          if (fileStateCache) {
             try {
               const stat = fs.statSync(resolved)
               const updatedBuf = fs.readFileSync(resolved)
-              options.fileStateCache.recordWrite({
+              fileStateCache.recordWrite({
                 path: resolved,
                 mtimeMs: stat.mtimeMs,
                 size: stat.size,

@@ -242,7 +242,8 @@ export interface MarkdownLinkOptions {
 function resolveLinkTargetUrl(rawTarget: string, cwd?: string): string | undefined {
   const trimmed = rawTarget.trim()
   if (trimmed.length === 0) return undefined
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+  const isRootFileLineRef = /^[A-Za-z_][A-Za-z0-9_.-]*\.[A-Za-z]{1,10}:\d+(?::\d+)?$/.test(trimmed)
+  if (!isRootFileLineRef && /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
     return sanitizeOsc8Url(trimmed)
   }
   if (!cwd) return undefined
@@ -280,20 +281,24 @@ function trimUrlTrailingPunctuation(raw: string): readonly [string, string] {
   return [url, trailing]
 }
 
-const INLINE_TOKEN_RE =
-  /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[([^\]]+)\]\(([^)\n]+)\))|(\b(?:https?|file):\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)|(\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+\b)|((?:\.\.?\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?)/g
+const WORKSPACE_FILE_PATH_SOURCE =
+  "(?<![A-Za-z0-9_.-:@/])(?:(?:\\/|\\.\\.?\\/)?(?:@?[A-Za-z0-9_.-]+\\/)+[A-Za-z0-9_.-]+\\.[A-Za-z0-9]{1,10}(?::\\d+(?::\\d+)?)?|[A-Za-z_][A-Za-z0-9_.-]*\\.[A-Za-z]{1,10}:\\d+(?::\\d+)?)"
+
+const WORKSPACE_FILE_PATH_TEST_RE = new RegExp(WORKSPACE_FILE_PATH_SOURCE)
+
+const INLINE_TOKEN_RE = new RegExp(
+  "(`[^`\\n]+`)|(\\*\\*[^*\\n]+\\*\\*)|(\\[([^\\]]+)\\]\\(([^)\\n]+)\\))|(\\b(?:https?|file):\\/\\/[^\\s<>()]+(?:\\([^\\s<>()]*\\)[^\\s<>()]*)*)|(\\b[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+#\\d+\\b)|(" +
+    WORKSPACE_FILE_PATH_SOURCE +
+    ")",
+  "g"
+)
 
 export function containsLinkableTarget(text: string, cwd?: string): boolean {
   if (text.length === 0) return false
   if (/\[[^\]]+\]\([^)\n]+\)/.test(text)) return true
   if (/\b(?:https?|file):\/\//.test(text)) return true
   if (/\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+\b/.test(text)) return true
-  if (
-    cwd &&
-    /(?:^|[\s(`"'[])(?:\.\.?\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?)?/.test(
-      text
-    )
-  ) {
+  if (cwd && WORKSPACE_FILE_PATH_TEST_RE.test(text)) {
     return true
   }
   return false
@@ -765,9 +770,351 @@ export interface PsionicMarkdownNodeRendererOptions {
   readonly narrowTableMinColumnWidth?: number | undefined
 }
 
+interface MarkdownListItemTokenLike {
+  readonly type?: string | undefined
+  readonly raw?: string | undefined
+  readonly text?: string | undefined
+  readonly task?: boolean | undefined
+  readonly checked?: boolean | undefined
+  readonly tokens?: ReadonlyArray<MarkdownNestedTokenLike> | undefined
+}
+
+interface MarkdownNestedTokenLike {
+  readonly type: string
+  readonly raw?: string | undefined
+  readonly text?: string | undefined
+  readonly depth?: number | undefined
+  readonly lang?: string | undefined
+  readonly ordered?: boolean | undefined
+  readonly start?: number | string | undefined
+  readonly items?: ReadonlyArray<MarkdownListItemTokenLike> | undefined
+  readonly tokens?: ReadonlyArray<MarkdownNestedTokenLike> | undefined
+}
+
+function collectLinkSearchableText(token: MarkdownNestedTokenLike): string {
+  if (token.type === "code") return ""
+  const parts: Array<string> = []
+  if (typeof token.text === "string" && token.text.length > 0) {
+    parts.push(token.text)
+  } else if (typeof token.raw === "string" && token.raw.length > 0) {
+    parts.push(token.raw)
+  }
+  if (Array.isArray(token.items)) {
+    for (const item of token.items) {
+      if (typeof item.text === "string" && item.text.length > 0) {
+        parts.push(item.text)
+      } else if (typeof item.raw === "string" && item.raw.length > 0) {
+        parts.push(item.raw)
+      }
+      if (Array.isArray(item.tokens)) {
+        for (const child of item.tokens) {
+          const sub = collectLinkSearchableText(child)
+          if (sub.length > 0) parts.push(sub)
+        }
+      }
+    }
+  }
+  if (Array.isArray(token.tokens)) {
+    for (const child of token.tokens) {
+      const sub = collectLinkSearchableText(child)
+      if (sub.length > 0) parts.push(sub)
+    }
+  }
+  return parts.join("\n")
+}
+
+function buildLinkedBlockquoteRenderable(
+  renderer: CliRenderer,
+  syntaxStyle: SyntaxStyle,
+  theme: PsionicThemeTokens,
+  token: MarkdownNestedTokenLike,
+  linkOptions: MarkdownLinkOptions,
+  marginTop: number = 0
+): BoxRenderable {
+  const quoteLinkOptions: MarkdownLinkOptions = {
+    ...linkOptions,
+    baseFg: theme.text.secondary
+  }
+  const box = new BoxRenderable(renderer, {
+    width: "100%",
+    flexDirection: "column",
+    flexShrink: 0,
+    marginTop,
+    border: ["left"],
+    borderStyle: "single",
+    borderColor: theme.border.subtle,
+    paddingLeft: 1
+  })
+
+  if (Array.isArray(token.tokens) && token.tokens.length > 0) {
+    let pendingMarginTop = 0
+    for (let i = 0; i < token.tokens.length; i += 1) {
+      const child = token.tokens[i]!
+      if (child.type === "space") {
+        pendingMarginTop = 1
+        continue
+      }
+      if (child.type === "list") {
+        box.add(
+          buildLinkedListRenderable(
+            renderer,
+            syntaxStyle,
+            theme,
+            child,
+            quoteLinkOptions,
+            pendingMarginTop
+          )
+        )
+        pendingMarginTop = 0
+        continue
+      }
+      if (child.type === "blockquote") {
+        box.add(
+          buildLinkedBlockquoteRenderable(
+            renderer,
+            syntaxStyle,
+            theme,
+            child,
+            quoteLinkOptions,
+            pendingMarginTop
+          )
+        )
+        pendingMarginTop = 0
+        continue
+      }
+      if (child.type === "code") {
+        const card = buildCodeCardRenderable(
+          renderer,
+          syntaxStyle,
+          theme,
+          child as MarkdownCodeBlockToken,
+          `psionic-bq-code-${i}`,
+          0,
+          false
+        )
+        card.marginTop = pendingMarginTop
+        box.add(card)
+        pendingMarginTop = 0
+        continue
+      }
+      if (child.type === "heading") {
+        const depth = typeof child.depth === "number" ? child.depth : 2
+        const color = headingColorForDepth(depth, theme)
+        box.add(
+          new TextRenderable(renderer, {
+            content: buildHeadingStyledText(child.text ?? child.raw ?? "", color, theme, quoteLinkOptions),
+            marginTop: pendingMarginTop,
+            width: "100%",
+            wrapMode: "word"
+          })
+        )
+        pendingMarginTop = 0
+        continue
+      }
+      const childText =
+        typeof child.text === "string"
+          ? child.text
+          : typeof child.raw === "string"
+            ? child.raw
+            : ""
+      if (childText.length > 0) {
+        box.add(
+          new TextRenderable(renderer, {
+            content: buildLinkedStyledText(childText, theme, quoteLinkOptions),
+            marginTop: pendingMarginTop,
+            width: "100%",
+            wrapMode: "word"
+          })
+        )
+        pendingMarginTop = 0
+      }
+    }
+    if (box.getChildren().length > 0) {
+      return box
+    }
+  }
+
+  const rawText =
+    typeof token.text === "string"
+      ? token.text
+      : typeof token.raw === "string"
+        ? token.raw.replace(/^ {0,3}>\s?/gm, "").trimEnd()
+        : ""
+  box.add(
+    new TextRenderable(renderer, {
+      content: buildLinkedStyledText(rawText, theme, quoteLinkOptions),
+      marginTop: 0,
+      width: "100%",
+      wrapMode: "word"
+    })
+  )
+  return box
+}
+
+function buildLinkedListRenderable(
+  renderer: CliRenderer,
+  syntaxStyle: SyntaxStyle,
+  theme: PsionicThemeTokens,
+  token: MarkdownNestedTokenLike,
+  linkOptions: MarkdownLinkOptions,
+  marginTop: number = 0
+): BoxRenderable {
+  const listBox = new BoxRenderable(renderer, {
+    width: "100%",
+    flexDirection: "column",
+    flexShrink: 0,
+    marginTop
+  })
+
+  const rawItems: ReadonlyArray<MarkdownListItemTokenLike> =
+    Array.isArray(token.items) && token.items.length > 0
+      ? token.items
+      : splitSyntheticListLines(token.raw ?? token.text ?? "")
+
+  const ordered = token.ordered === true
+  const startNum =
+    token.start === "" || token.start === undefined || token.start === null
+      ? 1
+      : Number(token.start) || 1
+  const markerWidth = Math.max(
+    1,
+    ...rawItems.map((_, idx) => (ordered ? `${startNum + idx}.` : "-").length)
+  )
+
+  for (let idx = 0; idx < rawItems.length; idx += 1) {
+    const item = rawItems[idx]!
+    const marker = ordered ? `${startNum + idx}.` : "-"
+    const looseBottom = typeof item.raw === "string" && /\n[ \t]*\n$/.test(item.raw) ? 1 : 0
+
+    const row = new BoxRenderable(renderer, {
+      width: "100%",
+      flexDirection: "row",
+      flexShrink: 0,
+      marginTop: 0,
+      marginBottom: looseBottom
+    })
+
+    row.add(
+      new TextRenderable(renderer, {
+        content: `${marker.padStart(markerWidth, " ")} `,
+        fg: theme.text.muted,
+        width: markerWidth + 1,
+        flexShrink: 0,
+        selectable: false
+      })
+    )
+
+    const contentCol = new BoxRenderable(renderer, {
+      flexDirection: "column",
+      flexGrow: 1,
+      flexShrink: 1
+    })
+    row.add(contentCol)
+
+    const taskPrefix = item.task === true ? (item.checked === true ? "[x] " : "[ ] ") : ""
+    let taskPrefixConsumed = taskPrefix.length === 0
+
+    if (Array.isArray(item.tokens) && item.tokens.length > 0) {
+      let pendingMarginTop = 0
+      for (let c = 0; c < item.tokens.length; c += 1) {
+        const child = item.tokens[c]!
+        if (child.type === "checkbox") continue
+        if (child.type === "space") {
+          pendingMarginTop = 1
+          continue
+        }
+        if (child.type === "list") {
+          contentCol.add(
+            buildLinkedListRenderable(renderer, syntaxStyle, theme, child, linkOptions, 0)
+          )
+          pendingMarginTop = 0
+          continue
+        }
+        if (child.type === "blockquote") {
+          contentCol.add(
+            buildLinkedBlockquoteRenderable(
+              renderer,
+              syntaxStyle,
+              theme,
+              child,
+              linkOptions,
+              pendingMarginTop
+            )
+          )
+          pendingMarginTop = 0
+          continue
+        }
+        if (child.type === "code") {
+          const card = buildCodeCardRenderable(
+            renderer,
+            syntaxStyle,
+            theme,
+            child as MarkdownCodeBlockToken,
+            `psionic-li-${idx}-code-${c}`,
+            0,
+            false
+          )
+          card.marginTop = pendingMarginTop
+          contentCol.add(card)
+          pendingMarginTop = 0
+          continue
+        }
+        const childTextRaw =
+          typeof child.text === "string"
+            ? child.text
+            : typeof child.raw === "string"
+              ? child.raw.trimEnd()
+              : ""
+        const prefix = taskPrefixConsumed ? "" : taskPrefix
+        taskPrefixConsumed = true
+        contentCol.add(
+          new TextRenderable(renderer, {
+            content: buildLinkedStyledText(`${prefix}${childTextRaw}`, theme, linkOptions),
+            marginTop: pendingMarginTop,
+            width: "100%",
+            wrapMode: "word"
+          })
+        )
+        pendingMarginTop = 0
+      }
+    } else {
+      const fallbackText =
+        typeof item.text === "string"
+          ? item.text
+          : typeof item.raw === "string"
+            ? item.raw.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").trimEnd()
+            : ""
+      contentCol.add(
+        new TextRenderable(renderer, {
+          content: buildLinkedStyledText(`${taskPrefix}${fallbackText}`, theme, linkOptions),
+          marginTop: 0,
+          width: "100%",
+          wrapMode: "word"
+        })
+      )
+    }
+
+    listBox.add(row)
+  }
+
+  return listBox
+}
+
+function splitSyntheticListLines(raw: string): ReadonlyArray<MarkdownListItemTokenLike> {
+  const lines = raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+  return lines.map((line) => ({
+    type: "list_item",
+    raw: line,
+    text: line.replace(/^(?:[-*+]|\d+\.)\s+/, "")
+  }))
+}
+
 export function createPsionicMarkdownNodeRenderer(
   renderer: CliRenderer,
-  _syntaxStyle: SyntaxStyle,
+  syntaxStyle: SyntaxStyle,
   theme: PsionicThemeTokens,
   options: PsionicMarkdownNodeRendererOptions = {}
 ): NonNullable<MarkdownOptions["renderNode"]> {
@@ -852,6 +1199,36 @@ export function createPsionicMarkdownNodeRenderer(
       }
     }
 
+    if (token.type === "blockquote") {
+      const linksActive = options.enableLinks ?? isOsc8Enabled(options.env)
+      const searchable = collectLinkSearchableText(token as unknown as MarkdownNestedTokenLike)
+      if (linksActive && containsLinkableTarget(searchable, options.cwd)) {
+        return buildLinkedBlockquoteRenderable(
+          renderer,
+          syntaxStyle,
+          theme,
+          token as unknown as MarkdownNestedTokenLike,
+          linkOptions,
+          0
+        )
+      }
+    }
+
+    if (token.type === "list") {
+      const linksActive = options.enableLinks ?? isOsc8Enabled(options.env)
+      const searchable = collectLinkSearchableText(token as unknown as MarkdownNestedTokenLike)
+      if (linksActive && containsLinkableTarget(searchable, options.cwd)) {
+        return buildLinkedListRenderable(
+          renderer,
+          syntaxStyle,
+          theme,
+          token as unknown as MarkdownNestedTokenLike,
+          linkOptions,
+          0
+        )
+      }
+    }
+
     return undefined
   }
 }
@@ -867,6 +1244,7 @@ export function createPsionicMarkdownRenderable(
     readonly fg?: string | undefined
     readonly cwd?: string | undefined
     readonly enableLinks?: boolean | undefined
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
     readonly stripXmlTags?: boolean | undefined
     readonly narrowTableMaxRowLines?: number | undefined
     readonly narrowTableMinColumnWidth?: number | undefined
@@ -887,6 +1265,7 @@ export function createPsionicMarkdownRenderable(
     renderNode: createPsionicMarkdownNodeRenderer(renderer, syntaxStyle, theme, {
       cwd: options.cwd,
       enableLinks: options.enableLinks,
+      env: options.env,
       fg: options.fg ?? theme.text.primary,
       narrowTableMaxRowLines: options.narrowTableMaxRowLines,
       narrowTableMinColumnWidth: options.narrowTableMinColumnWidth

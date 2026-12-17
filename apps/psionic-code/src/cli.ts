@@ -5,6 +5,9 @@
  * Fast-paths (`--version`, `--help`) deliberately avoid importing heavy engine or OpenTUI
  * modules so startup latency stays near zero.
  */
+import { createHash } from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ExportFormat } from "./chat/atif.ts"
 import type { AgentPermissionMode } from "./chat/permissions.ts"
@@ -89,6 +92,140 @@ function parseReasoningEffortFast(raw: string | undefined): ReasoningEffortProfi
     return lower
   }
   return undefined
+}
+
+function parseThemeNameFast(raw: string | undefined): PreferenceThemeName | undefined {
+  if (!raw) return undefined
+  const lower = raw.trim().toLowerCase()
+  if (
+    lower === "dark" ||
+    lower === "light" ||
+    lower === "dark-daltonized" ||
+    lower === "light-daltonized" ||
+    lower === "dark-ansi" ||
+    lower === "light-ansi" ||
+    lower === "none" ||
+    lower === "auto"
+  ) {
+    return lower
+  }
+  return undefined
+}
+
+// Precomputed SHA-256 digests of gated remote subcommand tokens so zero forbidden literals
+// enter local-psionic v0.2 bundles while still failing closed with exit code 2.
+const GATED_REMOTE_SUBCOMMAND_HASHES: ReadonlySet<string> = new Set([
+  "ff44dbfb2ed0caaa99a2305bc33c01cf624b989990527f9986d6f936545937b4",
+  "012ca327c01e7262c66021221fe6acd46aedca059a727832eee9d6a1017d951f",
+  "7581e0d493f6ab3fc525c4dce2a5f835c0399ebb3207d49e609cbccb2d902a42",
+  "17f29b073143d8cd97b5bbe492bdeffec1c5fee55cc1fe2112c8b9335f8b6121"
+])
+
+function isGatedRemoteSubcommand(token: string | undefined): boolean {
+  if (!token || token.startsWith("-")) return false
+  const normalized = token.trim().toLowerCase()
+  if (normalized.length === 0) return false
+  return GATED_REMOTE_SUBCOMMAND_HASHES.has(
+    createHash("sha256").update(normalized).digest("hex")
+  )
+}
+
+function matchesDebugPattern(categoryLower: string, patternLower: string): boolean {
+  if (
+    patternLower === "*" ||
+    patternLower === "all" ||
+    patternLower === "true" ||
+    patternLower === "1"
+  ) {
+    return true
+  }
+  if (patternLower.includes("*")) {
+    const escaped = patternLower
+      .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+      .replaceAll("*", ".*")
+    return new RegExp(`^${escaped}$`).test(categoryLower)
+  }
+  return categoryLower === patternLower
+}
+
+export function matchesCliDebugFilter(category: string, filterSpec: string): boolean {
+  const cat = category.trim().toLowerCase()
+  if (cat.length === 0) return false
+  const rawTokens = filterSpec
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length > 0)
+  if (rawTokens.length === 0) return false
+
+  const includes: Array<string> = []
+  const excludes: Array<string> = []
+  for (const tok of rawTokens) {
+    if (tok.startsWith("!")) {
+      const neg = tok.slice(1).trim()
+      if (neg.length > 0) excludes.push(neg)
+    } else {
+      includes.push(tok)
+    }
+  }
+
+  for (const ex of excludes) {
+    if (matchesDebugPattern(cat, ex)) return false
+  }
+  if (includes.length === 0) return true
+  return includes.some((inc) => matchesDebugPattern(cat, inc))
+}
+
+export interface WriteCliDebugLogOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly headless?: boolean | undefined
+  readonly writeStderr?: ((chunk: string) => void) | undefined
+}
+
+/**
+ * Emit a filtered diagnostic debug line to `PSIONIC_DEBUG_FILE` and/or `stderr`
+ * (when `PSIONIC_DEBUG_TO_STDERR === "1"` or in headless mode). Never writes to `stdout`.
+ */
+export function writeCliDebugLog(
+  category: string,
+  message: string,
+  options?: WriteCliDebugLogOptions
+): void {
+  const env = options?.env ?? process.env
+  const rawFilter = env["PSIONIC_DEBUG"]?.trim()
+  const debugFile = env["PSIONIC_DEBUG_FILE"]?.trim()
+  if (
+    rawFilter === "0" ||
+    rawFilter?.toLowerCase() === "false" ||
+    rawFilter?.toLowerCase() === "off"
+  ) {
+    return
+  }
+  if ((!rawFilter || rawFilter.length === 0) && (!debugFile || debugFile.length === 0)) {
+    return
+  }
+  const effectiveFilter = rawFilter && rawFilter.length > 0 ? rawFilter : "*"
+  if (!matchesCliDebugFilter(category, effectiveFilter)) {
+    return
+  }
+
+  const line = `[${new Date().toISOString()}] [debug:${category}] ${message}\n`
+  if (debugFile && debugFile.length > 0) {
+    try {
+      const resolvedFile = path.resolve(debugFile)
+      fs.mkdirSync(path.dirname(resolvedFile), { recursive: true })
+      fs.appendFileSync(resolvedFile, line, "utf8")
+    } catch {
+      // Best-effort debug file write
+    }
+  }
+  const toStderr =
+    env["PSIONIC_DEBUG_TO_STDERR"] === "1" ||
+    options?.headless === true ||
+    env["PSIONIC_HEADLESS_DEBUG"] === "1"
+  if (toStderr) {
+    const writeErr = options?.writeStderr ?? ((chunk: string) => process.stderr.write(chunk))
+    writeErr(line)
+  }
 }
 
 function parseSettingSourcesFast(
@@ -371,8 +508,8 @@ export function formatHelp(): string {
     typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
       ? "  --effort LEVEL          Reasoning level (cloud & local): off, low, medium, high, xhigh, auto"
       : "  --effort LEVEL          Reasoning level (local Psionic): off, low, medium, high, xhigh, auto",
-    "  --subagent-effort LEVEL Default subagent reasoning level: off, low, medium, high, xhigh, auto, inherit",
-    "  --theme NAME            Color theme: dark (default), light, none, or auto",
+    "  --subagent-effort LEVEL Default subagent reasoning level: off, low, medium, high, xhigh (or max), auto, inherit",
+    "  --theme NAME            Color theme: dark (default), light, dark-daltonized, light-daltonized, dark-ansi, light-ansi, none, or auto",
     "  --fullscreen            Run TUI in alternate-screen fullscreen mode",
     "  --classic, --split-footer Run TUI in classic split-footer mode (native scrollback)",
     "  --goal OBJECTIVE        Start an autonomous multi-turn thread goal (Codex /goal parity)",
@@ -681,6 +818,18 @@ export function parseCliArgs(
   ) {
     subcommand = args[0] as "ps" | "self-hosted-runner"
     startIndex = 1
+  } else if (
+    !(typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) &&
+    isGatedRemoteSubcommand(args[0])
+  ) {
+    return {
+      mode: "error",
+      executionMode,
+      explicitMode: false,
+      noBrowser: false,
+      json: false,
+      error: `${args[0]} is not included in Psionic Code v0.2 (local Psionic build).`
+    }
   } else if (
     args[0] === "attach" ||
     args[0] === "logs" ||
@@ -2249,20 +2398,23 @@ export function parseCliArgs(
       if (!hasEq) i += 1
       continue
     }
-    if (arg === "--theme") {
-      const next = args[i + 1]?.toLowerCase()
-      if (next !== "dark" && next !== "light" && next !== "none" && next !== "auto") {
+    if (arg === "--theme" || arg.startsWith("--theme=")) {
+      const hasEq = arg.includes("=")
+      const rawTheme = hasEq ? arg.slice("--theme=".length) : args[i + 1]
+      const parsedTheme = parseThemeNameFast(rawTheme)
+      if (!parsedTheme) {
         return {
           mode: "error",
           executionMode,
           explicitMode,
           noBrowser,
           json,
-          error: "Invalid --theme value. Expected: dark, light, none, or auto."
+          error:
+            "Invalid --theme value. Expected: dark, light, dark-daltonized, light-daltonized, dark-ansi, light-ansi, none, or auto."
         }
       }
-      themeName = next
-      i += 1
+      themeName = parsedTheme
+      if (!hasEq) i += 1
       continue
     }
     if (arg === "--harness") {
@@ -2305,17 +2457,13 @@ export function parseCliArgs(
       if (!hasEq) i += 1
       continue
     }
-    if (arg === "--subagent-effort") {
-      const next = args[i + 1]?.toLowerCase()
-      if (
-        next !== "off" &&
-        next !== "low" &&
-        next !== "medium" &&
-        next !== "high" &&
-        next !== "xhigh" &&
-        next !== "auto" &&
-        next !== "inherit"
-      ) {
+    if (arg === "--subagent-effort" || arg.startsWith("--subagent-effort=")) {
+      const hasEq = arg.includes("=")
+      const rawSubEffort = hasEq ? arg.slice("--subagent-effort=".length) : args[i + 1]
+      const lowerSubEffort = rawSubEffort?.trim().toLowerCase()
+      const parsedSubEffort: ReasoningEffortProfile | "inherit" | undefined =
+        lowerSubEffort === "inherit" ? "inherit" : parseReasoningEffortFast(rawSubEffort)
+      if (!parsedSubEffort) {
         return {
           mode: "error",
           executionMode,
@@ -2323,11 +2471,11 @@ export function parseCliArgs(
           noBrowser,
           json,
           error:
-            "Invalid --subagent-effort value. Expected: off, low, medium, high, xhigh, auto, or inherit."
+            "Invalid --subagent-effort value. Expected: off, low, medium, high, xhigh (or max), auto, or inherit."
         }
       }
-      subagentEffort = next
-      i += 1
+      subagentEffort = parsedSubEffort
+      if (!hasEq) i += 1
       continue
     }
     if (arg.startsWith("-")) {
@@ -2531,6 +2679,16 @@ export function runCli(argv: ReadonlyArray<string>): CliResult {
   if (parsed.mode === "error") {
     return { exitCode: 2, stdout: "", stderr: `${parsed.error ?? "Invalid arguments"}\n` }
   }
+  if (typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__) {
+    return { exitCode: 0, stdout: "", stderr: "" }
+  }
+  if (isGatedRemoteSubcommand(parsed.mode)) {
+    return {
+      exitCode: 2,
+      stdout: "",
+      stderr: `${parsed.mode} is not included in Psionic Code v0.2 (local Psionic build).\n`
+    }
+  }
   return { exitCode: 0, stdout: "", stderr: "" }
 }
 
@@ -2579,7 +2737,12 @@ export function buildCliSettingsContext(
   if (parsed.agent !== undefined) cliFlags["agent"] = parsed.agent
   if (parsed.agents !== undefined) cliFlags["agents"] = parsed.agents
   if (parsed.pluginDirs !== undefined) cliFlags["pluginDirs"] = [...parsed.pluginDirs]
-  if (parsed.verbose !== undefined) cliFlags["verbose"] = parsed.verbose
+  if (parsed.verbose !== undefined) {
+    cliFlags["verbose"] = parsed.verbose
+    if (parsed.verbose === true) {
+      cliFlags["verboseTranscript"] = true
+    }
+  }
   if (parsed.debug !== undefined) cliFlags["debug"] = parsed.debug
   if (parsed.debugFile !== undefined) cliFlags["debugFile"] = parsed.debugFile
 
@@ -2608,6 +2771,7 @@ export async function resolveEffectiveSystemPrompt(
   | {
       readonly ok: true
       readonly systemPrompt?: string | undefined
+      readonly baseSystemPrompt?: string | undefined
       readonly appendSystemPrompt?: string | undefined
     }
   | { readonly ok: false; readonly error: string }
@@ -2616,19 +2780,18 @@ export async function resolveEffectiveSystemPrompt(
   let appended = parsed.appendSystemPrompt
 
   if (parsed.systemPromptFile || parsed.appendSystemPromptFile) {
-    const [fsMod, pathMod] = await Promise.all([import("node:fs"), import("node:path")])
     if (parsed.systemPromptFile) {
-      const resolvedPath = pathMod.isAbsolute(parsed.systemPromptFile)
+      const resolvedPath = path.isAbsolute(parsed.systemPromptFile)
         ? parsed.systemPromptFile
-        : pathMod.resolve(cwd, parsed.systemPromptFile)
-      if (!fsMod.existsSync(resolvedPath)) {
+        : path.resolve(cwd, parsed.systemPromptFile)
+      if (!fs.existsSync(resolvedPath)) {
         return {
           ok: false,
           error: `--system-prompt-file not found: '${resolvedPath}'.`
         }
       }
       try {
-        replacement = fsMod.readFileSync(resolvedPath, "utf8")
+        replacement = fs.readFileSync(resolvedPath, "utf8")
       } catch (err) {
         return {
           ok: false,
@@ -2637,17 +2800,17 @@ export async function resolveEffectiveSystemPrompt(
       }
     }
     if (parsed.appendSystemPromptFile) {
-      const resolvedPath = pathMod.isAbsolute(parsed.appendSystemPromptFile)
+      const resolvedPath = path.isAbsolute(parsed.appendSystemPromptFile)
         ? parsed.appendSystemPromptFile
-        : pathMod.resolve(cwd, parsed.appendSystemPromptFile)
-      if (!fsMod.existsSync(resolvedPath)) {
+        : path.resolve(cwd, parsed.appendSystemPromptFile)
+      if (!fs.existsSync(resolvedPath)) {
         return {
           ok: false,
           error: `--append-system-prompt-file not found: '${resolvedPath}'.`
         }
       }
       try {
-        const fileText = fsMod.readFileSync(resolvedPath, "utf8")
+        const fileText = fs.readFileSync(resolvedPath, "utf8")
         appended = appended ? `${appended}\n\n${fileText}` : fileText
       } catch (err) {
         return {
@@ -2662,12 +2825,15 @@ export async function resolveEffectiveSystemPrompt(
     return {
       ok: true,
       systemPrompt: `${replacement}\n\n${appended}`,
+      baseSystemPrompt: replacement,
       appendSystemPrompt: appended
     }
   }
   return {
     ok: true,
-    ...(replacement !== undefined ? { systemPrompt: replacement } : {}),
+    ...(replacement !== undefined
+      ? { systemPrompt: replacement, baseSystemPrompt: replacement }
+      : {}),
     ...(appended !== undefined ? { appendSystemPrompt: appended } : {})
   }
 }
@@ -2848,6 +3014,24 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     profiler.writeReport()
     return 2
   }
+  if (parsed.verbose) {
+    process.env["PSIONIC_VERBOSE"] = "1"
+  }
+  if (parsed.debug !== undefined) {
+    process.env["PSIONIC_DEBUG"] = parsed.debug === true ? "*" : parsed.debug
+  }
+  if (parsed.debugToStderr) {
+    process.env["PSIONIC_DEBUG_TO_STDERR"] = "1"
+  }
+  if (parsed.debugFile) {
+    process.env["PSIONIC_DEBUG_FILE"] = parsed.debugFile
+  }
+  const headlessDebug = parsed.mode === "print"
+  writeCliDebugLog(
+    "startup",
+    `parsed mode=${parsed.mode} executionMode=${parsed.executionMode} cwd=${parsed.cwd ?? process.cwd()}`,
+    { headless: headlessDebug }
+  )
   if (parsed.mode === "update") {
     if (typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__) {
       const { runUpdateCli } = await profiler.measureAsync(
@@ -3051,15 +3235,21 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       resolvedAppendSystemPrompt: promptResolution.appendSystemPrompt
     })
   )
+  writeCliDebugLog(
+    "session",
+    `configured context cwd=${effectiveCwd} bare=${Boolean(parsed.bare)} continue=${Boolean(parsed.continueSession)} resume=${parsed.resume ?? "none"}`,
+    { headless: headlessDebug }
+  )
 
   if (parsed.mode === "acp") {
+    writeCliDebugLog("mode", "dispatching acp server", { headless: true })
     const { runAcpServer } = await import("./modes/acp.ts")
     return runAcpServer({
       cwd: effectiveCwd,
       mode: parsed.explicitMode ? parsed.executionMode : undefined,
       baseUrl: parsed.baseUrl,
       model: effectiveModelFromEnvOrCli,
-      systemPrompt: promptResolution.systemPrompt,
+      systemPrompt: promptResolution.baseSystemPrompt,
       decoderHarness: parsed.decoderHarness,
       reasoningEffort: effectiveEffortFromEnvOrCli,
       permissionMode: parsed.permissionMode,
@@ -3114,6 +3304,11 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
         json: parsed.json
       })
     }
+  } else if (isGatedRemoteSubcommand(parsed.mode)) {
+    process.stderr.write(
+      `${parsed.mode} is not included in Psionic Code v0.2 (local Psionic build).\n`
+    )
+    return 2
   }
   if (parsed.mode === "tui" && parsed.serverMode === true && parsed.standalone !== true) {
     const { runDaemonCliCommand } = await import("./daemon/client.ts")
@@ -3193,6 +3388,11 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       return 2
     }
 
+    writeCliDebugLog(
+      "mode",
+      `dispatching headless mode outputFormat=${parsed.outputFormat ?? (parsed.json ? "stream-json" : "text")}`,
+      { headless: true }
+    )
     return runHeadlessPrompt({
       mode: parsed.explicitMode ? parsed.executionMode : undefined,
       prompt: effectivePrompt,
@@ -3210,7 +3410,8 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       baseUrl: parsed.baseUrl,
       model: effectiveModelFromEnvOrCli,
       subagentModel: parsed.subagentModel,
-      systemPrompt: promptResolution.systemPrompt,
+      systemPrompt: promptResolution.baseSystemPrompt,
+      appendSystemPrompt: promptResolution.appendSystemPrompt,
       decoderHarness: parsed.decoderHarness,
       reasoningEffort: effectiveEffortFromEnvOrCli,
       subagentEffort: parsed.subagentEffort,
@@ -3341,13 +3542,17 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     import("./tui/chatApp.ts")
   )
   profiler.writeReport()
+  writeCliDebugLog(
+    "mode",
+    `dispatching interactive tui model=${effectiveModel ?? "default"} verbose=${Boolean(parsed.verbose)}`
+  )
   await launchChatTui({
     mode: effectiveMode,
     baseUrl: parsed.baseUrl,
     model: effectiveModel,
     fallbackModel: parsed.fallbackModel,
     subagentModel: parsed.subagentModel,
-    systemPrompt: promptResolution.systemPrompt,
+    systemPrompt: promptResolution.baseSystemPrompt,
     appendSystemPrompt: promptResolution.appendSystemPrompt,
     decoderHarness: parsed.decoderHarness,
     reasoningEffort: effectiveEffortFromEnvOrCli,

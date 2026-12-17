@@ -47,8 +47,9 @@ import type {
 } from "../tools/workspaceTools.ts"
 import {
   enforcePermissionFloor,
+  toLegacyToolApprovalDecision,
   type AgentPermissionMode,
-  type ToolApprovalHandler
+  type StructuredToolApprovalHandler
 } from "./permissions.ts"
 import {
   ChatTurnEvent,
@@ -345,10 +346,12 @@ export interface SubagentRuntimeHooks {
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly onProgress?: ((detail: string) => void) | undefined
-  readonly onApprovalRequest?: ToolApprovalHandler | undefined
+  readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
   readonly parentForkSnapshot?: PsionicParentForkSnapshot | undefined
   readonly allowedToolsOverride?: ReadonlyArray<string> | undefined
 }
+
+export type SubagentExecuteHooks = SubagentRuntimeHooks
 
 export interface SubagentSessionFactoryInput {
   readonly endpoint: ChatEndpoint
@@ -377,7 +380,7 @@ export interface SubagentSessionLike {
     options?: {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
-      readonly onApprovalRequest?: ToolApprovalHandler | undefined
+      readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
     }
   ): Stream.Stream<ChatTurnEvent, { readonly message: string }>
 }
@@ -432,9 +435,9 @@ export interface SubagentToolDeps {
     | ((info: {
         readonly workerId: AgentId
         readonly workerName: string
-        readonly leaderHandler?: ToolApprovalHandler | undefined
+        readonly leaderHandler?: StructuredToolApprovalHandler | undefined
         readonly signal?: AbortSignal | undefined
-      }) => ToolApprovalHandler | undefined)
+      }) => StructuredToolApprovalHandler | undefined)
     | undefined
   readonly createChildSession: (input: SubagentSessionFactoryInput) => SubagentSessionLike
 }
@@ -1250,7 +1253,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         deps.getDefaultSubagentEffort?.()
       )
 
-      const wrappedApprovalForChild = (signal?: AbortSignal): ToolApprovalHandler | undefined =>
+      const wrappedApprovalForChild = (
+        signal?: AbortSignal
+      ): StructuredToolApprovalHandler | undefined =>
         deps.wrapApprovalHandler
           ? deps.wrapApprovalHandler({
               workerId: subagentId,
@@ -1293,7 +1298,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
                 workerName: args.description
               })
             )
-            if (decision === "deny") {
+            if (toLegacyToolApprovalDecision(decision) === "deny") {
               worktreeGateNote =
                 "Repository .coder/worktree.json setup script was denied by user and skipped."
             }

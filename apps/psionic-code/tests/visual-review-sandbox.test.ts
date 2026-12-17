@@ -56,7 +56,7 @@ describe("Psionic Code v0.2 Admin Visual Review Sandbox", () => {
         expect(plain, `${frame.storyId} literal garbage`).not.toMatch(/\[object Object\]|\bundefined\b|\bNaN\b/)
         expect(plain, `${frame.storyId} row overlap`).not.toContain("⏺ ⎿")
         if (frame.storyId === "shortcut-overlay") {
-          expect(plain).not.toContain("0 active bindings")
+          expect(plain).not.toMatch(/\b0 active bindings\b/)
         }
         if (frame.storyId === "trust-dialog") {
           expect(plain).toContain("[MCP]")

@@ -155,12 +155,21 @@ export interface StructuredInlineDiff {
   readonly filePath: string
   readonly toolName: "edit" | "write"
   readonly language?: DiffLanguage | undefined
+  readonly startLine?: number | undefined
   readonly addedLines: number
   readonly removedLines: number
   readonly summary: string
   readonly hunks: ReadonlyArray<UnifiedDiffHunk>
   readonly lines: ReadonlyArray<ClassifiedDiffLine>
   readonly truncated: boolean
+}
+
+export interface InlineDiffOptions {
+  readonly maxLines?: number | undefined
+  readonly contextLines?: number | undefined
+  readonly maxWordEditRatio?: number | undefined
+  readonly startLine?: number | undefined
+  readonly omitTruncationLine?: boolean | undefined
 }
 
 export interface DiffRenderOptions {
@@ -1058,6 +1067,7 @@ function flattenHunksToClassifiedLines(
     readonly filePath?: string | undefined
     readonly language?: DiffLanguage | undefined
     readonly maxLines?: number | undefined
+    readonly omitTruncationLine?: boolean | undefined
   } = {}
 ): {
   readonly lines: ReadonlyArray<ClassifiedDiffLine>
@@ -1094,12 +1104,14 @@ function flattenHunksToClassifiedLines(
   const maxLines = options.maxLines
   if (maxLines !== undefined && allLines.length > maxLines) {
     const sliced = allLines.slice(0, maxLines)
-    const remaining = allLines.length - maxLines
-    sliced.push({
-      kind: "context",
-      text: `… (+${remaining} more diff ${remaining === 1 ? "line" : "lines"})`,
-      content: `… (+${remaining} more diff ${remaining === 1 ? "line" : "lines"})`
-    })
+    if (!options.omitTruncationLine) {
+      const remaining = allLines.length - maxLines
+      sliced.push({
+        kind: "context",
+        text: `… (+${remaining} more diff ${remaining === 1 ? "line" : "lines"})`,
+        content: `… (+${remaining} more diff ${remaining === 1 ? "line" : "lines"})`
+      })
+    }
     return { lines: sliced, truncated: true }
   }
 
@@ -1114,11 +1126,7 @@ function flattenHunksToClassifiedLines(
 export function buildStructuredInlineDiffFromToolArgs(
   toolName: string,
   rawArgs: string,
-  options: {
-    readonly maxLines?: number | undefined
-    readonly contextLines?: number | undefined
-    readonly maxWordEditRatio?: number | undefined
-  } = {}
+  options: InlineDiffOptions = {}
 ): StructuredInlineDiff | undefined {
   if (toolName !== "edit" && toolName !== "write") return undefined
   const decoded = Schema.decodeOption(EditToolDiffArgsSchema)(rawArgs.trim() || "{}")
@@ -1127,9 +1135,11 @@ export function buildStructuredInlineDiffFromToolArgs(
   const args = decoded.value
   const filePath = (args.filePath ?? args.file_path ?? args.path ?? "").trim()
   const language = detectDiffLanguage(filePath)
-  const rawStart = args.startLine ?? args.start_line
+  const rawStart = options.startLine ?? args.startLine ?? args.start_line
   const startLine =
-    rawStart !== undefined && Number.isInteger(rawStart) && rawStart >= 1 ? rawStart : 1
+    rawStart !== undefined && Number.isFinite(rawStart) && Math.floor(rawStart) >= 1
+      ? Math.floor(rawStart)
+      : 1
   const contextLines = options.contextLines ?? DEFAULT_DIFF_CONTEXT_LINES
   const maxWordEditRatio = options.maxWordEditRatio ?? WORD_DIFF_MAX_EDIT_RATIO
 
@@ -1149,12 +1159,14 @@ export function buildStructuredInlineDiffFromToolArgs(
     const flattened = flattenHunksToClassifiedLines(unified.hunks, {
       filePath,
       language,
-      maxLines: options.maxLines
+      maxLines: options.maxLines,
+      omitTruncationLine: options.omitTruncationLine
     })
     return {
       filePath,
       toolName: "edit",
       ...(language !== undefined ? { language } : {}),
+      ...(startLine > 1 ? { startLine } : {}),
       addedLines: unified.addedLines,
       removedLines: unified.removedLines,
       summary: unified.summary,
@@ -1180,12 +1192,14 @@ export function buildStructuredInlineDiffFromToolArgs(
     const flattened = flattenHunksToClassifiedLines(unified.hunks, {
       filePath,
       language,
-      maxLines: options.maxLines
+      maxLines: options.maxLines,
+      omitTruncationLine: options.omitTruncationLine
     })
     return {
       filePath,
       toolName: "write",
       ...(language !== undefined ? { language } : {}),
+      ...(startLine > 1 ? { startLine } : {}),
       addedLines: unified.addedLines,
       removedLines: unified.removedLines,
       summary: unified.summary,
@@ -1228,7 +1242,7 @@ export function buildStructuredInlineDiffFromToolArgs(
     })
   }
   const truncated = written.length > limit
-  if (truncated) {
+  if (truncated && !options.omitTruncationLine) {
     const remaining = written.length - limit
     classified.push({
       kind: "context",
@@ -1241,6 +1255,7 @@ export function buildStructuredInlineDiffFromToolArgs(
     filePath,
     toolName: "write",
     ...(language !== undefined ? { language } : {}),
+    ...(startLine > 1 ? { startLine } : {}),
     addedLines: written.length,
     removedLines: 0,
     summary: formatDiffSummary(written.length, 0),
@@ -1278,33 +1293,109 @@ export function buildInlineDiffFromToolArgs(
  */
 export function buildInlineDiffFromPersistedDiff(
   persisted: PersistedToolDiffMetadata,
-  options: {
-    readonly maxLines?: number | undefined
-    readonly maxWordEditRatio?: number | undefined
-  } = {}
+  options: InlineDiffOptions = {}
 ): StructuredInlineDiff {
   const language = detectDiffLanguage(persisted.filePath)
   const maxWordEditRatio = options.maxWordEditRatio ?? WORD_DIFF_MAX_EDIT_RATIO
 
-  const hydratedHunks: Array<UnifiedDiffHunk> = persisted.hunks.map((hunk) => ({
-    oldStart: hunk.oldStart,
-    oldCount: hunk.oldCount,
-    newStart: hunk.newStart,
-    newCount: hunk.newCount,
-    header: hunk.header,
-    lines: attachPairedWordSegments(hunk.lines, maxWordEditRatio)
-  }))
+  const persistedBase =
+    persisted.startLine !== undefined &&
+    Number.isFinite(persisted.startLine) &&
+    Math.floor(persisted.startLine) >= 1
+      ? Math.floor(persisted.startLine)
+      : undefined
+  const optionBase =
+    options.startLine !== undefined &&
+    Number.isFinite(options.startLine) &&
+    Math.floor(options.startLine) >= 1
+      ? Math.floor(options.startLine)
+      : undefined
+
+  const effectiveStartLine = optionBase ?? persistedBase ?? 1
+  const firstHunk = persisted.hunks[0]
+  let lineOffset = 0
+  if (firstHunk) {
+    if (optionBase !== undefined) {
+      const actualHunkBase =
+        persistedBase !== undefined &&
+        (firstHunk.oldStart >= persistedBase || firstHunk.newStart >= persistedBase)
+          ? persistedBase
+          : 1
+      lineOffset = optionBase - actualHunkBase
+    } else if (
+      persistedBase !== undefined &&
+      persistedBase > 1 &&
+      firstHunk.oldStart < persistedBase &&
+      firstHunk.newStart < persistedBase
+    ) {
+      lineOffset = persistedBase - 1
+    }
+  }
+
+  const hydratedHunks: Array<UnifiedDiffHunk> = persisted.hunks.map((hunk) => {
+    const oldStart = Math.max(1, hunk.oldStart + lineOffset)
+    const newStart = Math.max(1, hunk.newStart + lineOffset)
+    let oldCursor = oldStart
+    let newCursor = newStart
+    const numberedLines: Array<UnifiedDiffLine> = hunk.lines.map((line) => {
+      if (line.kind === "context") {
+        const oldLineNumber =
+          line.oldLineNumber !== undefined ? line.oldLineNumber + lineOffset : oldCursor
+        const newLineNumber =
+          line.newLineNumber !== undefined ? line.newLineNumber + lineOffset : newCursor
+        oldCursor = oldLineNumber + 1
+        newCursor = newLineNumber + 1
+        return {
+          kind: "context" as const,
+          content: line.content,
+          oldLineNumber,
+          newLineNumber
+        }
+      }
+      if (line.kind === "del") {
+        const oldLineNumber =
+          line.oldLineNumber !== undefined ? line.oldLineNumber + lineOffset : oldCursor
+        oldCursor = oldLineNumber + 1
+        return {
+          kind: "del" as const,
+          content: line.content,
+          oldLineNumber
+        }
+      }
+      const newLineNumber =
+        line.newLineNumber !== undefined ? line.newLineNumber + lineOffset : newCursor
+      newCursor = newLineNumber + 1
+      return {
+        kind: "add" as const,
+        content: line.content,
+        newLineNumber
+      }
+    })
+    return {
+      oldStart,
+      oldCount: hunk.oldCount,
+      newStart,
+      newCount: hunk.newCount,
+      header:
+        lineOffset !== 0
+          ? `@@ -${oldStart},${hunk.oldCount} +${newStart},${hunk.newCount} @@`
+          : hunk.header,
+      lines: attachPairedWordSegments(numberedLines, maxWordEditRatio)
+    }
+  })
 
   const flattened = flattenHunksToClassifiedLines(hydratedHunks, {
     filePath: persisted.filePath,
     language,
-    maxLines: options.maxLines
+    maxLines: options.maxLines,
+    omitTruncationLine: options.omitTruncationLine
   })
 
   return {
     filePath: persisted.filePath,
     toolName: persisted.toolName,
     ...(language !== undefined ? { language } : {}),
+    ...(effectiveStartLine > 1 ? { startLine: effectiveStartLine } : {}),
     addedLines: persisted.addedLines,
     removedLines: persisted.removedLines,
     summary: persisted.summary || formatDiffSummary(persisted.addedLines, persisted.removedLines),

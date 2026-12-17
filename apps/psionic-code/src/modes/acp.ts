@@ -62,6 +62,11 @@ import {
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
+import type {
+  PlanApprovalDecision,
+  PlanApprovalHandler,
+  PlanApprovalRequest
+} from "../tools/planTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import { installStdoutGuard, ndjsonSafeStringify } from "./headless.ts"
 
@@ -480,6 +485,7 @@ export interface PsionicAcpServerOptions {
   readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly permissionRequestTimeoutMs?: number | undefined
+  readonly onPlanApprovalRequest?: PlanApprovalHandler | undefined
   readonly onTransportClosed?: (() => void) | undefined
   readonly createSession?:
     | ((input: {
@@ -673,6 +679,116 @@ export const createPsionicAcpServer = (
           }
         }
 
+        const sessionId = `acp_${crypto.randomUUID()}`
+
+        const onPlanApprovalRequest: PlanApprovalHandler = async (
+          req: PlanApprovalRequest
+        ): Promise<PlanApprovalDecision> => {
+          const activeAbort = sessions.get(sessionId)?.activeAbort
+          if (activeAbort?.signal.aborted) {
+            return {
+              approved: false,
+              option: "cancel",
+              clearContext: false,
+              feedback: "Plan approval requires interactive confirmation."
+            }
+          }
+          if (options.onPlanApprovalRequest) {
+            return options.onPlanApprovalRequest(req)
+          }
+          permSeq += 1
+          const toolCallId = `plan_perm_${permSeq}`
+          const toolCallSummary = {
+            toolCallId,
+            title: req.title ? `exit_plan_mode(${req.title})` : "exit_plan_mode(submit plan)",
+            name: "exit_plan_mode",
+            status: "pending",
+            rawInput: {
+              planPath: req.planPath,
+              ...(req.title ? { title: req.title } : {}),
+              allowedPrompts: req.allowedPrompts
+            }
+          }
+          try {
+            const response = await Effect.runPromise(
+              rpc.request(
+                CLIENT_METHODS.session_request_permission,
+                {
+                  sessionId,
+                  title: req.title
+                    ? `Approve plan "${req.title}" and exit Plan Mode?`
+                    : "Approve implementation plan and exit Plan Mode?",
+                  description: req.planContent,
+                  toolCall: toolCallSummary,
+                  subject: {
+                    type: "tool_call",
+                    toolCall: toolCallSummary
+                  },
+                  options: [
+                    {
+                      optionId: "allow_once",
+                      name: "Approve plan (ask before edits)",
+                      kind: "allow_once"
+                    },
+                    {
+                      optionId: "allow_always",
+                      name: "Approve plan (accept edits)",
+                      kind: "allow_always"
+                    },
+                    {
+                      optionId: "reject_once",
+                      name: "Keep in Plan Mode",
+                      kind: "reject_once"
+                    }
+                  ]
+                },
+                {
+                  timeoutMs:
+                    options.permissionRequestTimeoutMs ?? DEFAULT_PERMISSION_REQUEST_TIMEOUT_MS
+                }
+              )
+            )
+            const rec = asRecord(response)
+            const feedback =
+              typeof rec?.["feedback"] === "string" && rec["feedback"].trim().length > 0
+                ? rec["feedback"].trim()
+                : undefined
+            const decision = interpretPermissionResponse(response)
+            if (decision === "allow-session") {
+              return {
+                approved: true,
+                option: "keep-context-auto-accept",
+                clearContext: false,
+                nextPermissionMode: "acceptEdits",
+                ...(feedback ? { feedback } : {})
+              }
+            }
+            if (decision === "allow") {
+              return {
+                approved: true,
+                option: "manual-approve",
+                clearContext: false,
+                nextPermissionMode: "ask",
+                ...(feedback ? { feedback } : {})
+              }
+            }
+            return {
+              approved: false,
+              option: "feedback",
+              clearContext: false,
+              feedback: feedback ?? "Plan approval requires interactive confirmation."
+            }
+          } catch {
+            // Fail-closed if client declines, disconnects, or does not implement request_permission
+            return {
+              approved: false,
+              option: "feedback",
+              clearContext: false,
+              feedback: "Plan approval requires interactive confirmation."
+            }
+          }
+        }
+
         const session = options.createSession
           ? yield* Effect.tryPromise({
               try: async () =>
@@ -735,6 +851,7 @@ export const createPsionicAcpServer = (
                     homeDir: options.homeDir,
                     decisionSettings: options.decisionSettings,
                     trustedWorkspace,
+                    onPlanApprovalRequest,
                     headless: true
                   }
                 )
@@ -745,6 +862,14 @@ export const createPsionicAcpServer = (
                 )
             })
 
+        if (
+          options.createSession &&
+          (session as unknown as { readonly planApprovalHandler?: unknown }).planApprovalHandler ===
+            undefined
+        ) {
+          session.setPlanApprovalHandler(onPlanApprovalRequest)
+        }
+
         if (requestedPermissionMode !== undefined) {
           session.setPermissionMode(requestedPermissionMode)
         }
@@ -752,7 +877,6 @@ export const createPsionicAcpServer = (
           session.setModel(requestedModel)
         }
 
-        const sessionId = `acp_${crypto.randomUUID()}`
         const managed: ManagedAcpSession = {
           sessionId,
           session,

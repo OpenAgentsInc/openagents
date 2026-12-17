@@ -251,6 +251,8 @@ export function extractPersistedToolDiffMetadata(
     readonly maxLines?: number | undefined
     readonly maxChars?: number | undefined
     readonly contextLines?: number | undefined
+    readonly startLine?: number | undefined
+    readonly oldContent?: string | undefined
   } = {}
 ): PersistedToolDiffMetadata | undefined {
   if (toolName !== "edit" && toolName !== "write") return undefined
@@ -262,11 +264,11 @@ export function extractPersistedToolDiffMetadata(
   const maxLines = Math.max(1, options.maxLines ?? DEFAULT_PERSISTED_DIFF_MAX_LINES)
   const maxChars = Math.max(256, options.maxChars ?? DEFAULT_PERSISTED_DIFF_MAX_CHARS)
   const contextLines = Math.max(0, options.contextLines ?? DEFAULT_PERSISTED_DIFF_CONTEXT_LINES)
-  const rawStart = args.startLine ?? args.start_line
+  const rawStart = options.startLine ?? args.startLine ?? args.start_line
   const startLine =
     rawStart !== undefined && Number.isInteger(rawStart) && rawStart >= 1 ? rawStart : 1
 
-  const oldRaw = args.oldString ?? args.old_string
+  const oldRaw = options.oldContent ?? args.oldString ?? args.old_string
   const newRaw =
     toolName === "edit" ? (args.newString ?? args.new_string ?? "") : (args.content ?? "")
 
@@ -463,10 +465,13 @@ export interface SessionTranscriptWriter {
     readonly removedFiles: number
   }) => void
   readonly getLastUuid?: () => string | null
+  readonly recordSessionRename?: (name: string | undefined) => void
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
 }
+
+export type SessionTranscript = SessionTranscriptWriter
 
 export interface SavedSessionSummary {
   readonly sessionId: SessionId
@@ -479,6 +484,8 @@ export interface SavedSessionSummary {
   readonly turns: number
   readonly firstPrompt: string
   readonly totalTokens: number
+  readonly name?: string | undefined
+  readonly sessionName?: string | undefined
 }
 
 export interface RestoredToolCall {
@@ -511,6 +518,7 @@ export interface LoadedSession {
   readonly totalInputTokens: number
   readonly totalOutputTokens: number
   readonly lastUuid?: string | undefined
+  readonly sessionName?: string | undefined
 }
 
 function formatFileStamp(date: Date): string {
@@ -605,6 +613,12 @@ type TranscriptRecord =
       readonly rewoundTurns: number
       readonly restoredFiles: number
       readonly removedFiles: number
+    })
+  | (DagFields & {
+      readonly type: "session_rename"
+      readonly ts: string
+      readonly timestamp: string
+      readonly name: string | null
     })
   | (DagFields & {
       readonly type: "turn_error"
@@ -852,6 +866,22 @@ function makeTranscriptWriter(
     },
     getLastUuid() {
       return lastUuid
+    },
+    recordSessionRename(name) {
+      const iso = new Date().toISOString()
+      const cleaned = name?.trim()
+      const normalized = cleaned && cleaned.length > 0 ? cleaned.slice(0, 120) : null
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "session_rename",
+          ...dag,
+          ts: iso,
+          timestamp: iso,
+          name: normalized
+        },
+        { materialize: true, syncFlush: true }
+      )
     },
     recordError(turn, message, turnId) {
       if (!materialized) return
@@ -1192,6 +1222,14 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       removedFiles: Schema.optionalKey(Schema.Number)
     }),
     Schema.Struct({
+      type: Schema.Literal("session_rename"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      timestamp: Schema.optionalKey(Schema.String),
+      name: Schema.optionalKey(Schema.NullOr(Schema.String))
+    }),
+    Schema.Struct({
       type: Schema.Literal("turn_error"),
       uuid: Schema.optionalKey(Schema.String),
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1251,6 +1289,13 @@ const SummaryLineSchema = Schema.fromJsonString(
       uuid: Schema.optionalKey(Schema.String),
       ts: Schema.optionalKey(Schema.String),
       targetTurn: Schema.optionalKey(Schema.Number)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("session_rename"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      timestamp: Schema.optionalKey(Schema.String),
+      name: Schema.optionalKey(Schema.NullOr(Schema.String))
     }),
     Schema.Struct({
       type: Schema.Literal("turn_error"),
@@ -1394,6 +1439,7 @@ function readSessionSummaryFast(
   let startedAt = ""
   let updatedAt = ""
   let firstPrompt = ""
+  let sessionName: string | undefined
   let sawSessionStart = false
   let validRecords = 0
   let headTokens = 0
@@ -1409,7 +1455,13 @@ function readSessionSummaryFast(
     if (Option.isNone(decoded)) return false
     const rec = decoded.value
     validRecords += 1
-    if (rec.ts) updatedAt = rec.ts
+    const recTs = rec.type === "session_rename" ? (rec.ts ?? rec.timestamp) : rec.ts
+    if (recTs) updatedAt = recTs
+    if (rec.type === "session_rename") {
+      const cleaned = rec.name?.trim()
+      sessionName = cleaned && cleaned.length > 0 ? cleaned : undefined
+      return true
+    }
     if (rec.type === "session_start") {
       sawSessionStart = true
       sessionId = rec.sessionId || fallbackId
@@ -1521,8 +1573,9 @@ function readSessionSummaryFast(
     startedAt: finalStartedAt,
     updatedAt: finalUpdatedAt,
     turns,
-    firstPrompt,
-    totalTokens
+    firstPrompt: sessionName ?? firstPrompt,
+    totalTokens,
+    ...(sessionName !== undefined ? { name: sessionName, sessionName } : {})
   }
 }
 
@@ -1569,6 +1622,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   let startedAt = ""
   let updatedAt = ""
   let firstPrompt = ""
+  let sessionName: string | undefined
   let totalInputTokens = 0
   let totalOutputTokens = 0
   let lastUuid: string | undefined
@@ -1623,8 +1677,15 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   }
 
   for (const rec of records) {
-    if (rec.ts) updatedAt = rec.ts
+    const recTs = rec.type === "session_rename" ? (rec.ts ?? rec.timestamp) : rec.ts
+    if (recTs) updatedAt = recTs
     if (rec.uuid) lastUuid = rec.uuid
+
+    if (rec.type === "session_rename") {
+      const cleaned = rec.name?.trim()
+      sessionName = cleaned && cleaned.length > 0 ? cleaned : undefined
+      continue
+    }
 
     if (rec.type === "session_start") {
       sessionId = rec.sessionId || fallbackId
@@ -1644,8 +1705,20 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       if (firstPrompt.length === 0) {
         firstPrompt = normalizePromptPreview(rec.prompt)
       }
+      const prevTail = history[history.length - 1]
+      const supersedesUncommittedPrompt =
+        rec.turn >= 1 &&
+        rec.turn === lastSeenTurn &&
+        prevTail !== undefined &&
+        prevTail.role === "user" &&
+        !prevTail.content.startsWith("<bash-input>") &&
+        !rec.prompt.startsWith("<bash-input>")
       if (rec.turn > lastSeenTurn) lastSeenTurn = rec.turn
-      history.push({ role: "user", content: rec.prompt })
+      if (supersedesUncommittedPrompt) {
+        history[history.length - 1] = { role: "user", content: rec.prompt }
+      } else {
+        history.push({ role: "user", content: rec.prompt })
+      }
       turnMap.set(rec.turn, {
         prompt: rec.prompt,
         reasoning: "",
@@ -1934,15 +2007,17 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       startedAt: startedAt || updatedAt,
       updatedAt: updatedAt || startedAt,
       turns: restoredTurns.length,
-      firstPrompt,
-      totalTokens: totalInputTokens + totalOutputTokens
+      firstPrompt: sessionName ?? firstPrompt,
+      totalTokens: totalInputTokens + totalOutputTokens,
+      ...(sessionName !== undefined ? { name: sessionName, sessionName } : {})
     },
     history: repairedHistory,
     restoredTurns,
     ...(compactionBoundaries.length > 0 ? { compactionBoundaries } : {}),
     totalInputTokens,
     totalOutputTokens,
-    ...(lastUuid !== undefined ? { lastUuid } : {})
+    ...(lastUuid !== undefined ? { lastUuid } : {}),
+    ...(sessionName !== undefined ? { sessionName } : {})
   }
 }
 
@@ -1989,7 +2064,7 @@ export function listSavedSessions(
   for (const candidate of candidates) {
     const summary = readSessionSummaryFast(candidate.filePath, candidate.stat, options.cwd)
     if (!summary) continue
-    if (!options.includeEmpty && summary.turns === 0) continue
+    if (options.includeEmpty !== true && summary.turns === 0 && !summary.sessionName) continue
     if (options.cwd && summary.cwd !== options.cwd) continue
     results.push(summary)
     if (results.length >= maxItems) break
@@ -2033,12 +2108,20 @@ export function loadSavedSession(
     if (seen.has(item.sessionId)) continue
     seen.add(item.sessionId)
     const idLower = item.sessionId.toLowerCase()
-    if (idLower === lower || idLower.endsWith(lower) || idLower.includes(lower)) {
+    const titleLower = item.sessionName?.toLowerCase()
+    if (
+      idLower === lower ||
+      idLower.endsWith(lower) ||
+      idLower.includes(lower) ||
+      (titleLower !== undefined && (titleLower === lower || titleLower.includes(lower)))
+    ) {
       return parseSessionFile(item.filePath)
     }
   }
   return undefined
 }
+
+export const loadSessionTranscript = loadSavedSession
 
 export function exportConversationMarkdown(options: {
   readonly sessionId: string

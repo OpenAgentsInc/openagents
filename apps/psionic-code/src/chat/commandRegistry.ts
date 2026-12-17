@@ -318,6 +318,7 @@ export type SlashActionResult =
       readonly redact: boolean
       readonly allSubagents: boolean
       readonly force: boolean
+      readonly openModal?: "export" | undefined
     }
   | { readonly kind: "theme"; readonly name: PreferenceThemeName }
   | { readonly kind: "tui-mode"; readonly mode?: "fullscreen" | "classic" | undefined }
@@ -527,6 +528,8 @@ export interface CommandSessionAdapter {
   readonly getFileStateCache?: (() => FileStateCache) | undefined
   readonly getSessionName?: (() => string | undefined) | undefined
   readonly setSessionName?: ((name: string | undefined) => string | undefined) | undefined
+  readonly autoGenerateSessionName?: (() => string | undefined) | undefined
+  readonly isHeadless?: (() => boolean) | undefined
   readonly getAdditionalDirs?: (() => ReadonlyArray<string>) | undefined
   readonly addDirectory?:
     | ((dirPath: string) => {
@@ -762,13 +765,14 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           "  low     256-token concise thinking (default for fast coding)",
           "  medium  1024-token balanced thinking",
           "  high    4096-token deep reasoning",
-          "  xhigh   8192-token maximum reasoning",
+          "  xhigh   8192-token maximum reasoning (alias: max)",
           "  auto    Server-routed effort (escalates on tool errors)",
-          "Usage: /effort <off|low|medium|high|xhigh|auto>"
+          "Usage: /effort <off|low|medium|high|xhigh|max|auto>"
         ].join("\n")
       }
     }
-    const decoded = Schema.decodeUnknownOption(ReasoningEffortProfile)(target)
+    const normalized = target === "max" ? "xhigh" : target
+    const decoded = Schema.decodeUnknownOption(ReasoningEffortProfile)(normalized)
     if (Option.isSome(decoded)) {
       ctx.setReasoningEffort(decoded.value)
       return {
@@ -779,7 +783,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     return {
       kind: "output",
-      text: `Invalid reasoning effort '${target}'. Usage: /effort off | low | medium | high | xhigh | auto`
+      text: `Invalid reasoning effort '${target}'. Usage: /effort off | low | medium | high | xhigh | max | auto`
     }
   },
 
@@ -1016,18 +1020,21 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
 
   fork: () => ({ kind: "fork" }),
 
-  export: (args) => {
+  export: (args, _raw, ctx) => {
+    const trimmed = args.trim()
     const exportArgs = parseExportArgs(args)
     if (exportArgs.error) {
       return { kind: "output", text: exportArgs.error }
     }
+    const shouldOpenModal = trimmed.length === 0 && ctx.isHeadless?.() !== true
     return {
       kind: "export",
       outputPath: exportArgs.outputPath,
       format: exportArgs.format,
       redact: exportArgs.redact,
       allSubagents: exportArgs.allSubagents,
-      force: exportArgs.force
+      force: exportArgs.force,
+      ...(shouldOpenModal ? { openModal: "export" as const } : {})
     }
   },
 
@@ -1219,7 +1226,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           kind: "output",
           text: [
             `Default subagent reasoning effort: ${ctx.getSubagentEffort() ?? `inherit (${ctx.getReasoningEffort()})`}`,
-            "Usage: /agents effort <off | low | medium | high | xhigh | auto | inherit>"
+            "Usage: /agents effort <off | low | medium | high | xhigh | max | auto | inherit>"
           ].join("\n")
         }
       }
@@ -1231,7 +1238,8 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           switchedSubagentEffort: ""
         }
       }
-      const decoded = Schema.decodeUnknownOption(ReasoningEffortProfile)(target)
+      const normalized = target === "max" ? "xhigh" : target
+      const decoded = Schema.decodeUnknownOption(ReasoningEffortProfile)(normalized)
       if (Option.isSome(decoded)) {
         ctx.setSubagentEffort(decoded.value)
         return {
@@ -1242,7 +1250,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
       return {
         kind: "output",
-        text: `Invalid subagent reasoning effort '${target}'. Usage: /agents effort off | low | medium | high | xhigh | auto | inherit`
+        text: `Invalid subagent reasoning effort '${target}'. Usage: /agents effort off | low | medium | high | xhigh | max | auto | inherit`
       }
     }
     const cloudSubModels = cloudCapabilities.cloudEnabled
@@ -2292,22 +2300,44 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
   rename: (args, _raw, ctx) => {
     const trimmed = args.trim()
     if (trimmed.length === 0) {
+      if (ctx.autoGenerateSessionName) {
+        const autoTitle = ctx.autoGenerateSessionName()?.trim()
+        if (autoTitle) {
+          return {
+            kind: "output",
+            text: `Renamed session to "${autoTitle}".`
+          }
+        }
+      }
       const current = ctx.getSessionName?.()
       return {
         kind: "output",
         text: current
-          ? `Session name: ${current}\nUsage: /rename <new-name>  (or '/rename clear' to unset)`
-          : "Session has no custom name.\nUsage: /rename <new-name>"
+          ? `Session name: ${current}\nUsage: /rename <new-name>  (or '/rename --clear' to unset)`
+          : "Session has no custom name.\nUsage: /rename <new-name>  (or '/rename --clear' to unset)"
       }
     }
     if (!ctx.setSessionName) {
       return { kind: "output", text: "Session renaming is not available in this session." }
     }
-    if (trimmed.toLowerCase() === "clear" || trimmed.toLowerCase() === "reset") {
+    const lower = trimmed.toLowerCase()
+    if (lower === "clear" || lower === "--clear" || lower === "reset" || lower === "--reset") {
       ctx.setSessionName(undefined)
+      const transcriptWriter = ctx.getTranscript() as
+        | (SessionTranscriptWriter & {
+            readonly recordSessionRename?: ((name: string | undefined) => void) | undefined
+          })
+        | undefined
+      transcriptWriter?.recordSessionRename?.(undefined)
       return { kind: "output", text: "Cleared custom session name." }
     }
     const updated = ctx.setSessionName(trimmed)
+    const transcriptWriter = ctx.getTranscript() as
+      | (SessionTranscriptWriter & {
+          readonly recordSessionRename?: ((name: string | undefined) => void) | undefined
+        })
+      | undefined
+    transcriptWriter?.recordSessionRename?.(updated ?? trimmed)
     return {
       kind: "output",
       text: `Renamed session to "${updated ?? trimmed}".`
@@ -2733,7 +2763,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           `Available: ${ALLOWED_SESSION_COLORS.join(", ")}`,
           "Usage: /color <default|cyan|violet|emerald|amber|rose|blue>"
         ].join("\n"),
-        openModal: "color",
+        ...(target.length === 0 ? { openModal: "color" as const } : {}),
         modalPayload: { current, options: ALLOWED_SESSION_COLORS }
       }
     }
@@ -3010,7 +3040,7 @@ export class CommandRegistry {
     }
     const result = entry.execute(parsed.args, rawInput, ctx, this)
     const modalId =
-      result.kind === "output" && result.openModal
+      "openModal" in result && result.openModal
         ? result.openModal
         : parsed.args.length === 0 && entry.descriptor.modal
           ? entry.descriptor.modal

@@ -116,12 +116,12 @@ export const V02_CLI_FLAGS: ReadonlyArray<CompletionFlagSpec> = [
   {
     long: "--effort",
     description: "Local Psionic reasoning effort level",
-    values: ["off", "low", "medium", "high", "xhigh", "auto"]
+    values: ["off", "low", "medium", "high", "xhigh", "max", "auto"]
   },
   {
     long: "--subagent-effort",
     description: "Default subagent reasoning effort level",
-    values: ["off", "low", "medium", "high", "xhigh", "auto", "inherit"]
+    values: ["off", "low", "medium", "high", "xhigh", "max", "auto", "inherit"]
   },
   {
     long: "--theme",
@@ -162,7 +162,10 @@ export const V02_CLI_FLAGS: ReadonlyArray<CompletionFlagSpec> = [
   },
   { long: "--worktree", short: "-w", description: "Start session in an isolated git worktree", takesArg: true },
   { long: "--tmux", description: "Launch worktree session in a tmux pane" },
-  { long: "--trust-workspace", description: "Explicitly trust the current workspace" },
+  ...(typeof __PSIONIC_FEATURE_WORKSPACE_TRUST__ !== "undefined" &&
+  __PSIONIC_FEATURE_WORKSPACE_TRUST__
+    ? [{ long: "--trust-workspace", description: "Explicitly trust the current workspace" }]
+    : []),
   { long: "--continue", short: "-c", description: "Continue the most recent session in cwd" },
   { long: "--resume", short: "-r", description: "Resume a saved session by ID or index", takesArg: true },
   { long: "--fork-session", description: "Fork a new session ID when resuming" },

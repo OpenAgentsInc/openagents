@@ -603,11 +603,66 @@ export interface LocalMetalSttClientOptions {
   readonly now?: (() => number) | undefined
 }
 
+export const DEFAULT_LOCAL_STT_PROBE_TIMEOUT_MS = 300
+
 export const DEFAULT_LOCAL_STT_URLS: ReadonlyArray<string> = [
-  "http://127.0.0.1:8095",
-  "http://127.0.0.1:18795",
-  "http://127.0.0.1:8096"
+  "http://127.0.0.1:18795/v1/audio/transcriptions",
+  "http://127.0.0.1:8095/v1/audio/transcriptions",
+  "http://127.0.0.1:8096/v1/audio/transcriptions"
 ]
+
+function extractLoopbackOrigin(rawUrl: string): string {
+  const validated = assertLocalSttLoopbackUrl(rawUrl)
+  return new URL(validated).origin
+}
+
+function buildTranscriptionEndpointUrl(
+  baseOrFullUrl: string,
+  endpointPath = "/v1/audio/transcriptions"
+): string {
+  const trimmed = baseOrFullUrl.trim().replace(/\/+$/, "")
+  const normalizedPath = endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`
+  if (trimmed.endsWith(normalizedPath)) {
+    return trimmed
+  }
+  if (trimmed.endsWith("/v1") && normalizedPath.startsWith("/v1/")) {
+    return `${trimmed}${normalizedPath.slice(3)}`
+  }
+  return `${trimmed}${normalizedPath}`
+}
+
+async function probeDefaultLocalSttEndpoint(options?: {
+  readonly candidates?: ReadonlyArray<string> | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly probeTimeoutMs?: number | undefined
+}): Promise<string | undefined> {
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch
+  if (typeof fetchFn !== "function") return undefined
+  const candidates = options?.candidates ?? DEFAULT_LOCAL_STT_URLS
+  const timeoutMs = Math.max(50, Math.floor(options?.probeTimeoutMs ?? DEFAULT_LOCAL_STT_PROBE_TIMEOUT_MS))
+
+  for (const candidate of candidates) {
+    if (!isStrictLoopbackUrl(candidate)) continue
+    let origin: string
+    try {
+      origin = extractLoopbackOrigin(candidate)
+    } catch {
+      continue
+    }
+    try {
+      const res = await fetchFn(`${origin}/health`, {
+        method: "GET",
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      if (res.ok) {
+        return origin
+      }
+    } catch {
+      // try next loopback port
+    }
+  }
+  return undefined
+}
 
 /**
  * Strictly validates that an STT HTTP URL is a local loopback `http://` endpoint.
@@ -652,12 +707,20 @@ export function resolveLocalTranscribeBinaryPath(options?: {
   }
 
   const binDir = path.join(os.homedir(), ".openagents", "bin")
-  for (const name of [
+  const binaryNames = [
     `psionic-transcribe-serve${exeSuffix}`,
     `psionic-transcribe${exeSuffix}`,
     `openagents-dictate${exeSuffix}`
-  ]) {
+  ]
+  for (const name of binaryNames) {
     candidates.push(path.join(binDir, name))
+  }
+
+  const pathDirs = (env["PATH"] ?? "").split(path.delimiter).filter(Boolean)
+  for (const dir of pathDirs) {
+    for (const name of binaryNames) {
+      candidates.push(path.join(dir, name))
+    }
   }
 
   for (const candidate of candidates) {
@@ -703,6 +766,8 @@ export async function discoverLocalSttBackend(options?: {
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly existsSync?: ((p: string) => boolean) | undefined
+  readonly probeTimeoutMs?: number | undefined
+  readonly candidates?: ReadonlyArray<string> | undefined
 }): Promise<LocalSttBackendInfo> {
   const env = options?.env ?? process.env
   const engine = options?.engine ?? "psionic-transcribe"
@@ -723,28 +788,23 @@ export async function discoverLocalSttBackend(options?: {
     }
   }
 
-  // Probe default local transcribe loopback ports when a fetch implementation is provided or present.
-  const fetchFn = options?.fetchImpl ?? globalThis.fetch
-  if (typeof fetchFn === "function" && options?.fetchImpl !== undefined) {
-    for (const candidate of DEFAULT_LOCAL_STT_URLS) {
-      if (!isStrictLoopbackUrl(candidate)) continue
-      try {
-        const res = await fetchFn(`${candidate}/health`, {
-          method: "GET",
-          signal: AbortSignal.timeout(400)
-        })
-        if (res.ok) {
-          return {
-            available: true,
-            transport: "loopback-http",
-            engine,
-            label: `local ${engine}`,
-            endpointUrl: candidate,
-            diagnostic: `Detected running local Metal STT server at ${candidate}.`
-          }
-        }
-      } catch {
-        // try next port
+  // If caller explicitly pinned a CLI binary without providing a custom HTTP fetch probe,
+  // honor the explicit binary immediately without probing live loopback sockets.
+  const hasExplicitBinary = Boolean(options?.binaryPath?.trim())
+  if (!hasExplicitBinary || options?.fetchImpl !== undefined) {
+    const detectedOrigin = await probeDefaultLocalSttEndpoint({
+      candidates: options?.candidates,
+      fetchImpl: options?.fetchImpl,
+      probeTimeoutMs: options?.probeTimeoutMs
+    })
+    if (detectedOrigin) {
+      return {
+        available: true,
+        transport: "loopback-http",
+        engine,
+        label: `local ${engine}`,
+        endpointUrl: detectedOrigin,
+        diagnostic: `Detected running local Metal STT server at ${detectedOrigin}.`
       }
     }
   }
@@ -957,6 +1017,28 @@ export class LocalMetalSttClient {
       })
     }
 
+    const hasExplicitBinary = Boolean(this.options.binaryPath?.trim())
+    if (!hasExplicitBinary || this.options.fetchImpl !== undefined) {
+      const detectedOrigin = await probeDefaultLocalSttEndpoint({
+        fetchImpl: this.options.fetchImpl
+      })
+      if (detectedOrigin) {
+        return this.transcribeViaLoopbackHttp({
+          baseUrl: detectedOrigin,
+          audioBytes: request.audioBytes,
+          contentType: request.contentType,
+          language: normalizedLang,
+          mode,
+          codeAware,
+          stripFillers,
+          timeoutMs,
+          startedAt,
+          signal: request.signal,
+          onPartial: request.onPartial
+        })
+      }
+    }
+
     const binaryPath = resolveLocalTranscribeBinaryPath({
       explicitPath: this.options.binaryPath,
       env,
@@ -996,13 +1078,12 @@ export class LocalMetalSttClient {
     readonly signal?: AbortSignal | undefined
     readonly onPartial?: ((partial: { readonly text: string; readonly seq: number }) => void) | undefined
   }): Promise<LocalSttTranscribeResult> {
-    const endpointPath = this.options.endpointPath ?? "/v1/audio/transcriptions"
-    const normalizedPath = endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`
+    const endpointUrl = buildTranscriptionEndpointUrl(params.baseUrl, this.options.endpointPath)
     const query = new URLSearchParams()
     query.set("mode", params.mode)
     query.set("language", params.language.isAuto ? "auto" : params.language.code)
     query.set("response_format", "verbose_json")
-    const fullUrl = `${params.baseUrl}${normalizedPath}?${query.toString()}`
+    const fullUrl = `${endpointUrl}?${query.toString()}`
 
     // Re-validate full URL before sending any bytes.
     assertLocalSttLoopbackUrl(fullUrl)

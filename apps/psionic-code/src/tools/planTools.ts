@@ -73,11 +73,94 @@ export interface EnterPlanModeToolOptions {
 
 export interface ExitPlanModeToolOptions {
   readonly planStore: PlanStore
+  readonly getPermissionMode?: (() => AgentPermissionMode) | undefined
   readonly getContextUsedPercent?: (() => number | undefined) | undefined
   readonly onPlanApprovalRequest?: PlanApprovalHandler | undefined
   readonly onPlanApproved?:
-    | ((decision: PlanApprovalDecision, planPath: string, planContent: string) => void | Promise<void>)
+    | ((
+        decision: PlanApprovalDecision,
+        planPath: string,
+        planContent: string,
+        allowedPrompts: ReadonlyArray<PlanAllowedPrompt>
+      ) => void | Promise<void>)
     | undefined
+}
+
+export const NON_INTERACTIVE_PLAN_APPROVAL_FEEDBACK =
+  "Interactive plan approval is unavailable in non-interactive mode; remain in plan mode." as const
+
+const SHELL_METACHAR_OR_WILDCARD_RE = /[;&|`$()<>\\"'\*]/
+const LEADING_ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
+
+const DANGEROUS_ALLOWED_PROMPT_BINARIES = new Set([
+  "rm",
+  "sudo",
+  "su",
+  "dd",
+  "mkfs",
+  "chmod",
+  "chown",
+  "curl",
+  "wget",
+  "sh",
+  "bash",
+  "zsh",
+  "env",
+  "command",
+  "eval",
+  "exec"
+])
+
+/**
+ * Validate and normalize an `allowedPrompts[].prompt` prefix before persisting or
+ * granting session permission rules (`RC-B02`).
+ *
+ * Returns the trimmed single-line prompt string when safe, or `null` when empty,
+ * containing wildcards (`*`), shell metacharacters, path traversal (`..`), leading
+ * `KEY=VALUE` env overrides, or dangerous binaries.
+ */
+export function sanitizeAllowedPromptPrefix(rawPrompt: string): string | null {
+  if (typeof rawPrompt !== "string") return null
+  if (/[\n\r\0]/.test(rawPrompt)) return null
+  const trimmed = rawPrompt.trim().replace(/[ \t]+/g, " ")
+  if (trimmed.length === 0) return null
+  if (SHELL_METACHAR_OR_WILDCARD_RE.test(trimmed)) return null
+  if (trimmed.includes("..")) return null
+
+  const tokens = trimmed.split(" ")
+  const firstToken = tokens[0]
+  if (!firstToken || LEADING_ENV_ASSIGNMENT_RE.test(firstToken)) return null
+
+  const slashIdx = firstToken.lastIndexOf("/")
+  const baseBin = (slashIdx >= 0 ? firstToken.slice(slashIdx + 1) : firstToken).toLowerCase()
+  if (
+    baseBin.length === 0 ||
+    DANGEROUS_ALLOWED_PROMPT_BINARIES.has(baseBin) ||
+    baseBin.startsWith("mkfs.")
+  ) {
+    return null
+  }
+
+  return trimmed
+}
+
+export function sanitizeAllowedPrompts(
+  prompts: ReadonlyArray<PlanAllowedPrompt> | undefined
+): ReadonlyArray<PlanAllowedPrompt> {
+  if (!prompts || prompts.length === 0) return []
+  const sanitized: Array<PlanAllowedPrompt> = []
+  const seen = new Set<string>()
+  for (const item of prompts) {
+    const tool = item.tool.trim()
+    if (tool.length === 0 || !/^[a-zA-Z0-9_:-]+$/.test(tool)) continue
+    const cleanPrompt = sanitizeAllowedPromptPrefix(item.prompt)
+    if (cleanPrompt === null) continue
+    const key = `${tool}\0${cleanPrompt}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    sanitized.push({ tool, prompt: cleanPrompt })
+  }
+  return sanitized
 }
 
 const EnterPlanModeArgsSchema = Schema.Struct({
@@ -218,11 +301,11 @@ export function createExitPlanModeTool(options: ExitPlanModeToolOptions): Worksp
       },
       required: []
     },
-    readOnly: true,
+    readOnly: false,
     concurrencySafe: false,
     destructive: false,
     isEnabled: () => true,
-    isReadOnly: () => true,
+    isReadOnly: () => false,
     isConcurrencySafe: () => false,
     isDestructive: () => false,
     validateInput: (input) => {
@@ -255,18 +338,70 @@ export function createExitPlanModeTool(options: ExitPlanModeToolOptions): Worksp
         }
 
         const inlinePlan = decoded.value.plan
-        const allowedPrompts = decoded.value.allowedPrompts ?? decoded.value.allowed_prompts
+        const rawAllowedPrompts = decoded.value.allowedPrompts ?? decoded.value.allowed_prompts
+        const sanitizedInlinePrompts =
+          rawAllowedPrompts !== undefined ? sanitizeAllowedPrompts(rawAllowedPrompts) : undefined
+
+        const currentMode = options.getPermissionMode?.()
+        if (!options.onPlanApprovalRequest || currentMode === "dontAsk") {
+          const wasPlanActive = options.planStore.isActive()
+          if (
+            (wasPlanActive || currentMode === "plan") &&
+            inlinePlan !== undefined &&
+            inlinePlan.trim().length > 0
+          ) {
+            options.planStore.writePlan(inlinePlan, {
+              ...(sanitizedInlinePrompts !== undefined
+                ? { allowedPrompts: sanitizedInlinePrompts }
+                : {})
+            })
+          }
+          if (wasPlanActive) {
+            options.planStore.rejectPlan(NON_INTERACTIVE_PLAN_APPROVAL_FEEDBACK, {
+              cancelPlanMode: false
+            })
+          }
+          return {
+            ok: false,
+            preview: "plan approval unavailable (non-interactive)",
+            content: JSON.stringify({
+              ok: false,
+              approved: false,
+              status: "rejected",
+              option: "cancel",
+              planPath: options.planStore.getPlanPath(),
+              feedback: NON_INTERACTIVE_PLAN_APPROVAL_FEEDBACK,
+              message: NON_INTERACTIVE_PLAN_APPROVAL_FEEDBACK
+            })
+          }
+        }
 
         const reloaded =
           inlinePlan !== undefined
             ? options.planStore.requestApproval({
                 content: inlinePlan,
-                allowedPrompts
+                ...(sanitizedInlinePrompts !== undefined
+                  ? { allowedPrompts: sanitizedInlinePrompts }
+                  : {})
               })
             : options.planStore.requestApproval({
                 content: options.planStore.reloadFromDisk().content,
-                allowedPrompts
+                ...(sanitizedInlinePrompts !== undefined
+                  ? { allowedPrompts: sanitizedInlinePrompts }
+                  : {})
               })
+
+        const sanitizedPrompts = sanitizeAllowedPrompts(reloaded.allowedPrompts)
+        if (
+          sanitizedPrompts.length !== reloaded.allowedPrompts.length ||
+          sanitizedPrompts.some(
+            (entry, idx) =>
+              entry.tool !== reloaded.allowedPrompts[idx]?.tool ||
+              entry.prompt !== reloaded.allowedPrompts[idx]?.prompt
+          )
+        ) {
+          options.planStore.writePlan(reloaded.content, { allowedPrompts: sanitizedPrompts })
+        }
 
         if (reloaded.content.trim().length === 0) {
           options.planStore.rejectPlan("Plan file is empty")
@@ -283,19 +418,12 @@ export function createExitPlanModeTool(options: ExitPlanModeToolOptions): Worksp
           planPath: reloaded.planPath,
           planContent: reloaded.content,
           ...(reloaded.title ? { title: reloaded.title } : {}),
-          allowedPrompts: reloaded.allowedPrompts,
+          allowedPrompts: sanitizedPrompts,
           revisionCount: reloaded.revisionCount,
           ...(contextUsedPercent !== undefined ? { contextUsedPercent } : {})
         }
 
-        const decision: PlanApprovalDecision = options.onPlanApprovalRequest
-          ? await options.onPlanApprovalRequest(request)
-          : {
-              approved: true,
-              option: "keep-context-auto-accept",
-              clearContext: false,
-              nextPermissionMode: "acceptEdits"
-            }
+        const decision: PlanApprovalDecision = await options.onPlanApprovalRequest(request)
 
         let finalContent = reloaded.content
         if (
@@ -323,6 +451,7 @@ export function createExitPlanModeTool(options: ExitPlanModeToolOptions): Worksp
             content: JSON.stringify({
               ok: false,
               approved: false,
+              status: "rejected",
               option: decision.option,
               planPath: reloaded.planPath,
               ...(decision.feedback ? { feedback: decision.feedback } : {}),
@@ -332,7 +461,7 @@ export function createExitPlanModeTool(options: ExitPlanModeToolOptions): Worksp
         }
 
         options.planStore.approvePlan({ feedback: decision.feedback })
-        await options.onPlanApproved?.(decision, reloaded.planPath, finalContent)
+        await options.onPlanApproved?.(decision, reloaded.planPath, finalContent, sanitizedPrompts)
 
         return {
           ok: true,
@@ -349,7 +478,7 @@ export function createExitPlanModeTool(options: ExitPlanModeToolOptions): Worksp
               : {}),
             planPath: reloaded.planPath,
             ...(decision.feedback ? { feedback: decision.feedback } : {}),
-            allowedPrompts: reloaded.allowedPrompts,
+            allowedPrompts: sanitizedPrompts,
             message:
               "User approved the implementation plan. You have exited Plan Mode and may now implement the approved plan."
           })

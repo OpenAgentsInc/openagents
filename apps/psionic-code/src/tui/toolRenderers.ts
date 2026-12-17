@@ -1,6 +1,6 @@
 /**
  * Layer 7 — Per-Tool Renderer Registry, Live Streaming Bash Tail,
- * CollapsedReadSearchGroup (700ms debounce), Blinking Active `⏺` Indicator,
+ * CollapsedReadSearchGroup (700ms debounce), Blinking Active `●` Indicator,
  * Semantic Outcome Badges, and OpenTUI Renderable Builders.
  *
  * Implements R2-09 & R2-29 renderers:
@@ -200,6 +200,7 @@ export interface ToolRenderInput {
   readonly state: ToolVisualState
   readonly outcome?: ToolOutcomeStatus | undefined
   readonly preview?: string | undefined
+  readonly output?: string | undefined
   readonly fullOutput?: string | undefined
   readonly stdout?: string | undefined
   readonly stderr?: string | undefined
@@ -272,7 +273,7 @@ export interface ToolRenderPlan {
 export type ToolRendererFn = (input: ToolRenderInput, ctx: ToolRenderContext) => ToolRenderPlan
 
 // ---------------------------------------------------------------------------
-// 1. Formatters, Parsing, Links & Blinking Active `⏺` Controller
+// 1. Formatters, Parsing, Links & Blinking Active `●` Controller
 // ---------------------------------------------------------------------------
 
 export function formatCompactDuration(ms: number): string {
@@ -531,6 +532,14 @@ export function getFriendlyToolName(rawName: string): string {
   if (lower === "exit_plan_mode") return "ExitPlanMode"
   if (lower === "plan") return "Plan"
   if (lower === "ask_user_question") return "AskUserQuestion"
+  if (lower === "notebook_read" || lower === "notebookread") return "NotebookRead"
+  if (lower === "notebook_edit" || lower === "notebookedit") return "NotebookEdit"
+  if (lower === "skill") return "Skill"
+  if (lower === "cron_create" || lower === "croncreate") return "CronCreate"
+  if (lower === "cron_list" || lower === "cronlist") return "CronList"
+  if (lower === "cron_delete" || lower === "crondelete") return "CronDelete"
+  if (lower === "enter_worktree" || lower === "enterworktree") return "EnterWorktree"
+  if (lower === "exit_worktree" || lower === "exitworktree") return "ExitWorktree"
   if (lower === "todowrite" || lower === "todo_write") return "TodoWrite"
   if (lower === "todoread" || lower === "todo_read") return "TodoRead"
   if (lower === "get_dynamic_tools" || lower === "tool_search") return "ToolSearch"
@@ -562,7 +571,7 @@ export interface BlinkingIndicatorOptions {
 }
 
 /**
- * 500ms blink-phase driver for active running `⏺` tool indicators.
+ * 500ms blink-phase driver for active running `●` tool indicators.
  * Automatically holds solid bright accent when `prefersReducedMotion` is enabled.
  */
 export class BlinkingIndicatorController {
@@ -1145,12 +1154,22 @@ export function renderEditTool(input: ToolRenderInput, ctx: ToolRenderContext): 
   }
 
   const maxDiffLines = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_EDIT_COLLAPSED_DIFF_LINES
+  const argStartLine =
+    readNumberArg(args, ["startLine", "start_line"]) ?? input.readInfo?.startLine
   const rawArgs =
     input.rawArgs ?? (input.args ? JSON.stringify(input.args) : undefined)
   const inlineDiff = input.persistedDiff
-    ? buildInlineDiffFromPersistedDiff(input.persistedDiff, { maxLines: maxDiffLines })
+    ? buildInlineDiffFromPersistedDiff(input.persistedDiff, {
+        maxLines: maxDiffLines,
+        ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
+        omitTruncationLine: true
+      })
     : rawArgs
-      ? buildStructuredInlineDiffFromToolArgs("edit", rawArgs, { maxLines: maxDiffLines })
+      ? buildStructuredInlineDiffFromToolArgs("edit", rawArgs, {
+          maxLines: maxDiffLines,
+          ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
+          omitTruncationLine: true
+        })
       : undefined
 
   const lines: Array<ToolRenderLine> = []
@@ -1186,9 +1205,11 @@ export function renderEditTool(input: ToolRenderInput, ctx: ToolRenderContext): 
       showLineNumbers: true,
       showSummary: false
     })
-    const totalHunkLines = inlineDiff.hunks.reduce((sum, h) => sum + h.lines.length, 0)
+    const totalFlattenedLines =
+      inlineDiff.hunks.reduce((sum, h) => sum + h.lines.length, 0) +
+      Math.max(0, inlineDiff.hunks.length - 1)
     const truncated = inlineDiff.truncated
-      ? Math.max(1, totalHunkLines - Math.min(totalHunkLines, maxDiffLines))
+      ? Math.max(1, totalFlattenedLines - Math.min(totalFlattenedLines, maxDiffLines))
       : 0
     if (truncated > 0 && !ctx.verbose) {
       lines.push(
@@ -1262,10 +1283,20 @@ export function renderWriteTool(input: ToolRenderInput, ctx: ToolRenderContext):
   // Overwrite path: use real Myers diff via `diff.ts`
   if (hasOverwrite) {
     const maxDiffLines = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_EDIT_COLLAPSED_DIFF_LINES
+    const argStartLine =
+      readNumberArg(args, ["startLine", "start_line"]) ?? input.readInfo?.startLine
     const inlineDiff = input.persistedDiff
-      ? buildInlineDiffFromPersistedDiff(input.persistedDiff, { maxLines: maxDiffLines })
+      ? buildInlineDiffFromPersistedDiff(input.persistedDiff, {
+          maxLines: maxDiffLines,
+          ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
+          omitTruncationLine: true
+        })
       : rawArgs
-        ? buildStructuredInlineDiffFromToolArgs("write", rawArgs, { maxLines: maxDiffLines })
+        ? buildStructuredInlineDiffFromToolArgs("write", rawArgs, {
+            maxLines: maxDiffLines,
+            ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
+            omitTruncationLine: true
+          })
         : undefined
     if (inlineDiff) {
       lines.push(
@@ -1288,9 +1319,11 @@ export function renderWriteTool(input: ToolRenderInput, ctx: ToolRenderContext):
         showLineNumbers: true,
         showSummary: false
       })
-      const totalHunkLines = inlineDiff.hunks.reduce((sum, h) => sum + h.lines.length, 0)
+      const totalFlattenedLines =
+        inlineDiff.hunks.reduce((sum, h) => sum + h.lines.length, 0) +
+        Math.max(0, inlineDiff.hunks.length - 1)
       const truncated = inlineDiff.truncated
-        ? Math.max(1, totalHunkLines - Math.min(totalHunkLines, maxDiffLines))
+        ? Math.max(1, totalFlattenedLines - Math.min(totalFlattenedLines, maxDiffLines))
         : 0
       if (truncated > 0 && !ctx.verbose) {
         lines.push(
@@ -2250,13 +2283,59 @@ export function renderLspTool(input: ToolRenderInput, ctx: ToolRenderContext): T
   })
 }
 
+function readRawToolOutput(input: ToolRenderInput): string | undefined {
+  return input.fullOutput ?? input.output ?? input.stdout
+}
+
+function tryParseJsonObject(raw: string | undefined): Record<string, unknown> | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith("{")) return undefined
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    // Ignore malformed JSON
+  }
+  return undefined
+}
+
 /** `Plan` (`enter_plan_mode`, `exit_plan_mode`, `plan`) renderer (`S3-29`). */
 export function renderPlanTool(input: ToolRenderInput, ctx: ToolRenderContext): ToolRenderPlan {
   const lower = normalizeToolName(input.name)
   const info = input.planInfo
   const args = parseToolArgsObject(input)
+  const rawOut = readRawToolOutput(input)
+  const parsed = tryParseJsonObject(rawOut)
+
+  const parsedPlanPath = parsed
+    ? readStringArg(parsed, ["planFilePath", "planPath", "plan_path", "path"])
+    : undefined
+  const parsedTitle = parsed ? readStringArg(parsed, ["title"]) : undefined
+  const parsedStatus = parsed ? readStringArg(parsed, ["status"]) : undefined
+  const parsedNextMode = parsed
+    ? readStringArg(parsed, ["nextPermissionMode", "next_permission_mode", "permissionMode"])
+    : undefined
+  const parsedPlanMd = parsed
+    ? readStringArg(parsed, ["plan", "planMarkdown", "plan_markdown", "planContent"])
+    : undefined
+  const parsedFeedback = parsed ? readStringArg(parsed, ["feedback"]) : undefined
+  const parsedMessage = parsed ? readStringArg(parsed, ["message", "error"]) : undefined
+  const parsedApproved =
+    parsed && typeof parsed["approved"] === "boolean"
+      ? parsed["approved"]
+      : parsedStatus === "approved"
+        ? true
+        : parsedStatus === "rejected" || parsedStatus === "revised" || parsedStatus === "cancelled"
+          ? false
+          : undefined
+
   const planPath =
-    info?.planPath ?? readStringArg(args, ["planPath", "plan_path", "path"])
+    info?.planPath ??
+    parsedPlanPath ??
+    readStringArg(args, ["planFilePath", "planPath", "plan_path", "path"])
   const headerLinkUrl =
     ctx.enableLinks !== false ? buildFileLinkUrl(planPath, ctx.cwd) : undefined
 
@@ -2266,10 +2345,48 @@ export function renderPlanTool(input: ToolRenderInput, ctx: ToolRenderContext): 
     : lower === "exit_plan_mode" || info?.action === "exit"
       ? "ExitPlanMode"
       : "Plan"
-  const argSummary = info?.title ?? planPath ?? input.summary ?? ""
+  const title = info?.title ?? parsedTitle ?? readStringArg(args, ["title"])
+  const argSummary = title ?? planPath ?? input.summary ?? ""
 
   if (isEnter) {
-    const text = planPath ? `Entered plan mode · ${planPath}` : "Entered plan mode"
+    const pendingEnter = buildPendingStateLines(input, "Entering plan mode…")
+    if (pendingEnter) {
+      return finalizePlan(input, ctx, { displayName, argSummary, headerLinkUrl, lines: pendingEnter })
+    }
+    const effectiveEnterState = resolveEffectiveVisualState(input.state, input.outcome)
+    if (
+      effectiveEnterState === "error" ||
+      effectiveEnterState === "warning" ||
+      (parsed && parsed["ok"] === false)
+    ) {
+      const errText =
+        parsedMessage ??
+        (parsed === undefined ? rawOut?.trim() : undefined) ??
+        input.stderr?.trim() ??
+        input.preview?.trim() ??
+        "Plan mode declined"
+      return finalizePlan(input, ctx, {
+        displayName,
+        argSummary,
+        headerLinkUrl,
+        badge: {
+          label: effectiveEnterState === "error" ? "Error" : "Declined",
+          tone: effectiveEnterState === "error" ? "error" : "warning"
+        },
+        lines: [
+          makeLine(
+            PSIONIC_GLYPHS.resultConnector,
+            errText,
+            effectiveEnterState === "error" ? "error" : "warning"
+          )
+        ]
+      })
+    }
+    const statusSuffix =
+      parsedStatus && parsedStatus !== "drafting" ? ` (${parsedStatus})` : ""
+    const text = planPath
+      ? `Entered plan mode${statusSuffix} · ${planPath}`
+      : `Entered plan mode${statusSuffix}`
     return finalizePlan(input, ctx, {
       displayName,
       argSummary,
@@ -2284,17 +2401,53 @@ export function renderPlanTool(input: ToolRenderInput, ctx: ToolRenderContext): 
     return finalizePlan(input, ctx, { displayName, argSummary, headerLinkUrl, lines: pending })
   }
 
+  const effectiveState = resolveEffectiveVisualState(input.state, input.outcome)
+  if (effectiveState === "error" && info === undefined && parsed === undefined) {
+    const errText = (input.stderr ?? rawOut ?? input.preview ?? "Exit plan mode failed").trim()
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary,
+      headerLinkUrl,
+      badge: { label: "Error", tone: "error" },
+      lines: [makeLine(PSIONIC_GLYPHS.resultConnector, errText, "error")]
+    })
+  }
+
   const lines: Array<ToolRenderLine> = []
-  const approved = info?.approved ?? (input.outcome !== "rejected" && input.state !== "error")
+  const approved =
+    info?.approved ??
+    parsedApproved ??
+    (input.outcome !== "rejected" &&
+      input.state !== "error" &&
+      !(parsed && parsed["ok"] === false))
+  const isCancelled =
+    parsedStatus === "cancelled" || (parsed && parsed["option"] === "cancel")
   const badge: ToolStatusBadge = approved
     ? { label: info?.decisionLabel ?? "Plan approved", tone: "success" }
-    : { label: info?.decisionLabel ?? "Plan revised", tone: "warning" }
+    : {
+        label: info?.decisionLabel ?? (isCancelled ? "Plan cancelled" : "Plan revised"),
+        tone: "warning"
+      }
 
-  const headerLine = planPath
-    ? `${approved ? "Approved plan" : "Plan not approved"} · ${planPath}`
-    : approved
-      ? "Plan approved"
-      : "Plan revision requested"
+  const headerParts: Array<string> = []
+  if (planPath) {
+    headerParts.push(`${approved ? "Approved plan" : "Plan not approved"} · ${planPath}`)
+  } else {
+    headerParts.push(
+      approved ? "Plan approved" : isCancelled ? "Plan review cancelled" : "Plan revision requested"
+    )
+  }
+  if (approved && parsedNextMode) {
+    headerParts.push(`mode: ${parsedNextMode}`)
+  }
+  if (approved && parsed && parsed["clearContext"] === true) {
+    headerParts.push("context cleared")
+  }
+  if (!approved && parsedStatus && parsedStatus !== "rejected" && parsedStatus !== "revised") {
+    headerParts.push(parsedStatus)
+  }
+  const headerLine = headerParts.join(" · ")
+
   lines.push(
     makeLine(
       PSIONIC_GLYPHS.resultConnector,
@@ -2304,7 +2457,11 @@ export function renderPlanTool(input: ToolRenderInput, ctx: ToolRenderContext): 
     )
   )
 
-  const planMd = info?.planMarkdown ?? input.fullOutput
+  const inlineArgPlan = readStringArg(args, ["plan"])
+  const planMd =
+    info?.planMarkdown ??
+    parsedPlanMd ??
+    (parsed !== undefined ? inlineArgPlan : (rawOut ?? inlineArgPlan))
   const mdLines = splitNonTrailingLines(planMd)
   const cap = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_COLLAPSED_OUTPUT_LINES
   const shown = mdLines.slice(0, cap)
@@ -2315,7 +2472,7 @@ export function renderPlanTool(input: ToolRenderInput, ctx: ToolRenderContext): 
       makeLine("     ", formatTruncationHint(hidden), "muted", { isTruncationHint: true })
     )
   }
-  appendFeedbackLine(lines, input.feedback)
+  appendFeedbackLine(lines, input.feedback ?? parsedFeedback)
 
   return finalizePlan(input, ctx, {
     displayName,
@@ -2327,12 +2484,185 @@ export function renderPlanTool(input: ToolRenderInput, ctx: ToolRenderContext): 
   })
 }
 
+export const renderPlanModeTool: ToolRendererFn = renderPlanTool
+
+function formatQuestionAnswerValue(val: unknown): string | undefined {
+  if (typeof val === "string") {
+    const trimmed = val.trim()
+    return trimmed.length > 0 ? trimmed : undefined
+  }
+  if (typeof val === "number" || typeof val === "boolean") {
+    return String(val)
+  }
+  if (Array.isArray(val)) {
+    const parts = val
+      .map((item) =>
+        typeof item === "string"
+          ? item.trim()
+          : typeof item === "number" || typeof item === "boolean"
+            ? String(item)
+            : ""
+      )
+      .filter((s) => s.length > 0)
+    return parts.length > 0 ? parts.join(", ") : undefined
+  }
+  if (val && typeof val === "object") {
+    const obj = val as Record<string, unknown>
+    return (
+      formatQuestionAnswerValue(obj["value"]) ??
+      formatQuestionAnswerValue(obj["answer"]) ??
+      formatQuestionAnswerValue(obj["selectedLabels"]) ??
+      formatQuestionAnswerValue(obj["selected"])
+    )
+  }
+  return undefined
+}
+
+const RESERVED_QUESTION_PAYLOAD_KEYS = new Set([
+  "ok",
+  "status",
+  "summary",
+  "questions",
+  "details",
+  "answers",
+  "declined",
+  "declineReason",
+  "decline_reason",
+  "note",
+  "error"
+])
+
+function extractParsedQuestionInfo(
+  input: ToolRenderInput,
+  args: Readonly<Record<string, unknown>>
+): AskUserQuestionRenderInfo | undefined {
+  const rawOut = readRawToolOutput(input)
+  const parsed = tryParseJsonObject(rawOut)
+  if (!parsed) return undefined
+
+  const status = typeof parsed["status"] === "string" ? parsed["status"] : undefined
+  if (
+    parsed["declined"] === true ||
+    status === "cancelled" ||
+    status === "declined" ||
+    status === "chat"
+  ) {
+    const reason =
+      readStringArg(parsed, ["declineReason", "decline_reason", "note", "error"]) ??
+      (status === "chat" ? "User chose to chat about this" : "User declined questions")
+    return { declined: true, declineReason: reason }
+  }
+
+  interface QuestionSpec {
+    readonly question: string
+    readonly header?: string | undefined
+    readonly id?: string | undefined
+  }
+  const rawQuestionsSource = Array.isArray(parsed["questions"])
+    ? parsed["questions"]
+    : Array.isArray(args["questions"])
+      ? args["questions"]
+      : []
+  const questionSpecs: Array<QuestionSpec> = []
+  for (const item of rawQuestionsSource) {
+    if (item && typeof item === "object" && !Array.isArray(item)) {
+      const rec = item as Record<string, unknown>
+      const q = readStringArg(rec, ["question", "prompt", "header", "id"])
+      if (q) {
+        questionSpecs.push({
+          question: q,
+          header: readStringArg(rec, ["header"]),
+          id: readStringArg(rec, ["id"])
+        })
+      }
+    }
+  }
+
+  const resolvedAnswers: Array<AskUserQuestionAnswerItem> = []
+
+  // 1. Structured `details: [{ question, header, value, selectedLabels }]`
+  if (Array.isArray(parsed["details"])) {
+    for (const detail of parsed["details"]) {
+      if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+        const d = detail as Record<string, unknown>
+        const q = readStringArg(d, ["question", "header"])
+        const a = formatQuestionAnswerValue(d["value"] ?? d["selectedLabels"] ?? d["answer"])
+        if (q && a) {
+          resolvedAnswers.push({ question: q, answer: a })
+        }
+      }
+    }
+  }
+
+  // 2. Array `answers: [{ question, answer }]`
+  if (resolvedAnswers.length === 0 && Array.isArray(parsed["answers"])) {
+    for (let i = 0; i < parsed["answers"].length; i += 1) {
+      const entry = parsed["answers"][i]
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const rec = entry as Record<string, unknown>
+        const q =
+          readStringArg(rec, ["question", "header"]) ?? questionSpecs[i]?.question
+        const a = formatQuestionAnswerValue(rec["answer"] ?? rec["value"] ?? rec["selected"])
+        if (q && a) {
+          resolvedAnswers.push({ question: q, answer: a })
+        }
+      }
+    }
+  }
+
+  // 3. Record `answers: Record<string, string | string[]>` or direct top-level map
+  const mapCandidate: Record<string, unknown> | undefined =
+    resolvedAnswers.length === 0 &&
+    parsed["answers"] &&
+    typeof parsed["answers"] === "object" &&
+    !Array.isArray(parsed["answers"])
+      ? (parsed["answers"] as Record<string, unknown>)
+      : resolvedAnswers.length === 0 && parsed["ok"] !== false
+        ? Object.fromEntries(
+            Object.entries(parsed).filter(([k]) => !RESERVED_QUESTION_PAYLOAD_KEYS.has(k))
+          )
+        : undefined
+
+  if (mapCandidate && Object.keys(mapCandidate).length > 0) {
+    const consumedKeys = new Set<string>()
+    for (let i = 0; i < questionSpecs.length; i += 1) {
+      const spec = questionSpecs[i]!
+      const candidateKeys = [
+        spec.question,
+        ...(spec.id ? [spec.id] : []),
+        ...(spec.header ? [spec.header] : []),
+        String(i)
+      ]
+      for (const key of candidateKeys) {
+        if (Object.prototype.hasOwnProperty.call(mapCandidate, key) && !consumedKeys.has(key)) {
+          const formatted = formatQuestionAnswerValue(mapCandidate[key])
+          if (formatted) {
+            consumedKeys.add(key)
+            resolvedAnswers.push({ question: spec.question, answer: formatted })
+            break
+          }
+        }
+      }
+    }
+    for (const [key, rawVal] of Object.entries(mapCandidate)) {
+      if (consumedKeys.has(key)) continue
+      const formatted = formatQuestionAnswerValue(rawVal)
+      if (formatted) {
+        resolvedAnswers.push({ question: key, answer: formatted })
+      }
+    }
+  }
+
+  return resolvedAnswers.length > 0 ? { answers: resolvedAnswers } : undefined
+}
+
 /** `AskUserQuestion` renderer (`S3-31`). */
 export function renderAskUserQuestionTool(
   input: ToolRenderInput,
   ctx: ToolRenderContext
 ): ToolRenderPlan {
-  const info = input.questionInfo
+  const args = parseToolArgsObject(input)
+  const info = input.questionInfo ?? extractParsedQuestionInfo(input, args)
   const argSummary = input.summary ?? ""
 
   if (input.state === "running" || input.state === "awaiting-approval") {
@@ -2370,14 +2700,526 @@ export function renderAskUserQuestionTool(
       )
     })
   } else {
-    const fallback = (input.preview ?? input.fullOutput ?? "Answered").trim()
-    lines.push(makeLine(PSIONIC_GLYPHS.resultConnector, fallback, "secondary"))
+    const rawOut = readRawToolOutput(input)
+    const parsed = tryParseJsonObject(rawOut)
+    const parsedFallback = parsed
+      ? readStringArg(parsed, ["summary", "error", "note"])
+      : undefined
+    const fallback = (
+      parsedFallback ??
+      input.preview ??
+      (parsed === undefined ? rawOut : undefined) ??
+      "Answered"
+    ).trim()
+    lines.push(
+      makeLine(
+        PSIONIC_GLYPHS.resultConnector,
+        fallback,
+        resolveEffectiveVisualState(input.state, input.outcome) === "error" ? "error" : "secondary"
+      )
+    )
   }
 
   return finalizePlan(input, ctx, {
     displayName: "AskUserQuestion",
     argSummary,
     lines
+  })
+}
+
+/** `NotebookRead` / `NotebookEdit` compact card renderer (`S3-30`). */
+export function renderNotebookTool(
+  input: ToolRenderInput,
+  ctx: ToolRenderContext
+): ToolRenderPlan {
+  const lower = normalizeToolName(input.name)
+  const isEdit = lower === "notebook_edit" || lower === "notebookedit"
+  const displayName = isEdit ? "NotebookEdit" : "NotebookRead"
+  const args = parseToolArgsObject(input)
+  const rawOut = readRawToolOutput(input)
+  const parsed = tryParseJsonObject(rawOut)
+
+  const notebookPath =
+    readStringArg(args, ["notebook_path", "notebookPath", "file_path", "filePath", "path"]) ??
+    (parsed ? readStringArg(parsed, ["notebookPath", "notebook_path", "path"]) : undefined) ??
+    input.summary ??
+    ""
+  const headerLinkUrl =
+    ctx.enableLinks !== false ? buildFileLinkUrl(notebookPath, ctx.cwd) : undefined
+
+  const cellStart = readNumberArg(args, ["cell_start", "cellStart"])
+  const cellEnd = readNumberArg(args, ["cell_end", "cellEnd"])
+  const rangeSuffix =
+    !isEdit && cellStart !== undefined && cellEnd !== undefined
+      ? `:${cellStart}-${cellEnd}`
+      : !isEdit && cellStart !== undefined
+        ? `:${cellStart}`
+        : ""
+  const argSummary = `${notebookPath}${rangeSuffix}`.trim()
+
+  const pending = buildPendingStateLines(
+    input,
+    isEdit ? "Editing notebook…" : "Reading notebook…"
+  )
+  if (pending) {
+    return finalizePlan(input, ctx, { displayName, argSummary, headerLinkUrl, lines: pending })
+  }
+
+  const timing =
+    input.durationMs !== undefined ? ` · ${formatCompactDuration(input.durationMs)}` : ""
+  const effectiveState = resolveEffectiveVisualState(input.state, input.outcome)
+  if (effectiveState === "error" || (parsed && parsed["ok"] === false)) {
+    const errText = (
+      (parsed ? readStringArg(parsed, ["error", "message"]) : undefined) ??
+      input.stderr ??
+      (parsed === undefined ? rawOut : undefined) ??
+      input.preview ??
+      (isEdit ? "Notebook edit failed" : "Notebook read failed")
+    ).trim()
+    const lines: Array<ToolRenderLine> = [
+      makeLine(PSIONIC_GLYPHS.resultConnector, `${errText}${timing}`, "error")
+    ]
+    appendFeedbackLine(lines, input.feedback)
+    return finalizePlan(input, ctx, { displayName, argSummary, headerLinkUrl, lines })
+  }
+
+  if (isEdit) {
+    const editMode =
+      (parsed ? readStringArg(parsed, ["editMode", "edit_mode"]) : undefined) ??
+      readStringArg(args, ["edit_mode", "editMode"]) ??
+      "replace"
+    const cellIndex =
+      (parsed ? readNumberArg(parsed, ["cellIndex", "cell_index", "targetIndex"]) : undefined) ??
+      readNumberArg(args, ["cell_number", "cellNumber", "cell_index", "cellIndex"])
+    const cellId =
+      (parsed ? readStringArg(parsed, ["cellId", "cell_id"]) : undefined) ??
+      readStringArg(args, ["cell_id", "cellId"])
+    const cellType =
+      (parsed ? readStringArg(parsed, ["cellType", "cell_type"]) : undefined) ??
+      readStringArg(args, ["cell_type", "cellType"])
+    const countBefore = parsed ? readNumberArg(parsed, ["cellCountBefore"]) : undefined
+    const countAfter = parsed ? readNumberArg(parsed, ["cellCountAfter"]) : undefined
+
+    const verb =
+      editMode === "insert" ? "Inserted" : editMode === "delete" ? "Deleted" : "Updated"
+    const cellParts: Array<string> = [cellType ? `${cellType} cell` : "cell"]
+    if (cellIndex !== undefined) cellParts.push(`#${cellIndex}`)
+    if (cellId) cellParts.push(`(${cellId})`)
+    const deltaPart =
+      countBefore !== undefined && countAfter !== undefined && countBefore !== countAfter
+        ? ` · ${countBefore} → ${countAfter} cells`
+        : ""
+    const summaryLine = `${verb} ${cellParts.join(" ")}${deltaPart}${timing}`
+
+    const lines: Array<ToolRenderLine> = [
+      makeLine(PSIONIC_GLYPHS.resultConnector, summaryLine, "secondary")
+    ]
+    const newSource = readStringArg(args, ["new_source", "newSource"])
+    if (ctx.verbose && newSource) {
+      const srcLines = splitNonTrailingLines(newSource).slice(0, MAX_VERBOSE_OUTPUT_LINES)
+      for (const srcLine of srcLines) {
+        lines.push(makeLine("     ", srcLine, "muted"))
+      }
+    }
+    appendFeedbackLine(lines, input.feedback)
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary,
+      headerLinkUrl,
+      badge: { label: editMode, tone: "info" },
+      lines
+    })
+  }
+
+  // `notebook_read`
+  const previewCountMatch = /\((\d+)\s+cells?\)/i.exec(input.preview ?? "")
+  const parsedCellCount = parsed ? readNumberArg(parsed, ["cellCount", "count"]) : undefined
+  const headingMatches = rawOut ? rawOut.match(/^#{2,3}\s+Cell\s+\d+/gim) : null
+  const cellCount =
+    parsedCellCount ??
+    (previewCountMatch ? Number.parseInt(previewCountMatch[1]!, 10) : undefined) ??
+    (headingMatches ? headingMatches.length : undefined)
+
+  const summaryLine =
+    cellCount !== undefined
+      ? `Read ${cellCount} ${cellCount === 1 ? "cell" : "cells"}${timing}`
+      : `${(input.preview ?? "Read notebook").trim()}${timing}`
+
+  const lines: Array<ToolRenderLine> = [
+    makeLine(PSIONIC_GLYPHS.resultConnector, summaryLine, "secondary")
+  ]
+  let truncated = 0
+  if (ctx.verbose && rawOut && parsed === undefined) {
+    const bodyLines = splitNonTrailingLines(rawOut)
+    const shown = bodyLines.slice(0, MAX_VERBOSE_OUTPUT_LINES)
+    for (const l of shown) {
+      lines.push(makeLine("     ", l, "muted"))
+    }
+    truncated = Math.max(0, bodyLines.length - shown.length)
+  }
+  appendFeedbackLine(lines, input.feedback)
+  return finalizePlan(input, ctx, {
+    displayName,
+    argSummary,
+    headerLinkUrl,
+    lines,
+    truncatedLineCount: truncated
+  })
+}
+
+/** `Skill` (`skill`) compact card renderer (`S3-33`). */
+export function renderSkillTool(input: ToolRenderInput, ctx: ToolRenderContext): ToolRenderPlan {
+  const displayName = "Skill"
+  const args = parseToolArgsObject(input)
+  const rawOut = readRawToolOutput(input)
+  const parsed = tryParseJsonObject(rawOut)
+
+  const xmlNameMatch = rawOut ? /<skill\b[^>]*\bname="([^"]+)"/.exec(rawOut) : null
+  const xmlPathMatch = rawOut ? /<skill\b[^>]*\bpath="([^"]+)"/.exec(rawOut) : null
+  const rawSkillName =
+    readStringArg(args, ["name", "skill", "skill_name", "skillName"]) ??
+    (parsed ? readStringArg(parsed, ["name", "skill"]) : undefined) ??
+    xmlNameMatch?.[1] ??
+    input.summary ??
+    ""
+  const cleanName = rawSkillName.trim().replace(/^\/+/, "")
+  const skillArgs = readStringArg(args, ["args", "prompt"])
+  const skillPath =
+    xmlPathMatch?.[1] ?? (parsed ? readStringArg(parsed, ["path", "skillPath"]) : undefined)
+  const headerLinkUrl =
+    ctx.enableLinks !== false ? buildFileLinkUrl(skillPath, ctx.cwd) : undefined
+
+  const argSummary = cleanName
+    ? `/${cleanName}${skillArgs ? ` ${truncateText(skillArgs, 48)}` : ""}`
+    : ""
+
+  const pending = buildPendingStateLines(
+    input,
+    cleanName ? `Loading /${cleanName}…` : "Loading skill…"
+  )
+  if (pending) {
+    return finalizePlan(input, ctx, { displayName, argSummary, headerLinkUrl, lines: pending })
+  }
+
+  const timing =
+    input.durationMs !== undefined ? ` · ${formatCompactDuration(input.durationMs)}` : ""
+  const effectiveState = resolveEffectiveVisualState(input.state, input.outcome)
+  if (effectiveState === "error" || (parsed && parsed["ok"] === false)) {
+    const errText = (
+      (parsed ? readStringArg(parsed, ["error", "message"]) : undefined) ??
+      input.stderr ??
+      (parsed === undefined ? rawOut : undefined) ??
+      input.preview ??
+      "Skill failed"
+    ).trim()
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary,
+      headerLinkUrl,
+      lines: [makeLine(PSIONIC_GLYPHS.resultConnector, `${errText}${timing}`, "error")]
+    })
+  }
+
+  const unwrappedBody = rawOut
+    ? rawOut.replace(/^<skill\b[^>]*>\n?/, "").replace(/\n?<\/skill>\s*$/, "")
+    : undefined
+  const bodyLines = splitNonTrailingLines(unwrappedBody)
+  const previewLinesMatch = /^(\d+)\s+lines?$/i.exec((input.preview ?? "").trim())
+  const lineCount = previewLinesMatch
+    ? Number.parseInt(previewLinesMatch[1]!, 10)
+    : bodyLines.length
+
+  const summaryText = cleanName
+    ? `Loaded skill /${cleanName}${lineCount > 0 ? ` (${lineCount} ${lineCount === 1 ? "line" : "lines"})` : ""}${timing}`
+    : `Loaded skill${lineCount > 0 ? ` (${lineCount} ${lineCount === 1 ? "line" : "lines"})` : ""}${timing}`
+
+  const lines: Array<ToolRenderLine> = [
+    makeLine(PSIONIC_GLYPHS.resultConnector, summaryText, "secondary", { linkUrl: headerLinkUrl })
+  ]
+  let truncated = 0
+  if (ctx.verbose && bodyLines.length > 0 && parsed === undefined) {
+    const shown = bodyLines.slice(0, MAX_VERBOSE_OUTPUT_LINES)
+    for (const l of shown) {
+      lines.push(makeLine("     ", l, "muted"))
+    }
+    truncated = Math.max(0, bodyLines.length - shown.length)
+  }
+  appendFeedbackLine(lines, input.feedback)
+  return finalizePlan(input, ctx, {
+    displayName,
+    argSummary,
+    headerLinkUrl,
+    lines,
+    truncatedLineCount: truncated
+  })
+}
+
+/** `CronCreate` / `CronList` / `CronDelete` compact card renderer (`S3-34`). */
+export function renderCronTool(input: ToolRenderInput, ctx: ToolRenderContext): ToolRenderPlan {
+  const lower = normalizeToolName(input.name)
+  const isCreate = lower === "cron_create" || lower === "croncreate"
+  const isDelete = lower === "cron_delete" || lower === "crondelete"
+  const displayName = isCreate ? "CronCreate" : isDelete ? "CronDelete" : "CronList"
+
+  const args = parseToolArgsObject(input)
+  const rawOut = readRawToolOutput(input)
+  const parsed = tryParseJsonObject(rawOut)
+  const timing =
+    input.durationMs !== undefined ? ` · ${formatCompactDuration(input.durationMs)}` : ""
+
+  const pending = buildPendingStateLines(
+    input,
+    isCreate ? "Scheduling task…" : isDelete ? "Deleting scheduled task…" : "Listing schedules…"
+  )
+  if (pending) {
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary: input.summary ?? "",
+      lines: pending
+    })
+  }
+
+  const effectiveState = resolveEffectiveVisualState(input.state, input.outcome)
+  if (effectiveState === "error" || (parsed && parsed["ok"] === false)) {
+    const errText = (
+      (parsed ? readStringArg(parsed, ["error", "message"]) : undefined) ??
+      input.stderr ??
+      (parsed === undefined ? rawOut : undefined) ??
+      input.preview ??
+      `${displayName} failed`
+    ).trim()
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary: input.summary ?? "",
+      lines: [makeLine(PSIONIC_GLYPHS.resultConnector, `${errText}${timing}`, "error")]
+    })
+  }
+
+  if (isCreate) {
+    const taskObj =
+      parsed && parsed["task"] && typeof parsed["task"] === "object" && !Array.isArray(parsed["task"])
+        ? (parsed["task"] as Record<string, unknown>)
+        : parsed
+    const expr =
+      (taskObj ? readStringArg(taskObj, ["expression", "cron", "schedule"]) : undefined) ??
+      readStringArg(args, ["expression", "cron", "schedule"]) ??
+      ""
+    const scope =
+      (taskObj ? readStringArg(taskObj, ["scope"]) : undefined) ??
+      readStringArg(args, ["scope"]) ??
+      "session"
+    const taskId = taskObj ? readStringArg(taskObj, ["id"]) : undefined
+    const label =
+      (taskObj ? readStringArg(taskObj, ["label"]) : undefined) ??
+      readStringArg(args, ["label"])
+    const promptText =
+      (taskObj ? readStringArg(taskObj, ["prompt"]) : undefined) ??
+      readStringArg(args, ["prompt"])
+    const nextFire = parsed ? readStringArg(parsed, ["nextFireAtIso", "nextFireAt"]) : undefined
+
+    const argSummary = expr ? `${expr} · ${scope}` : input.summary ?? ""
+    const detailParts: Array<string> = [
+      `Scheduled${taskId ? ` ${taskId}` : ""}${expr ? ` (${expr})` : ""}`
+    ]
+    if (label) {
+      detailParts.push(label)
+    } else if (promptText) {
+      detailParts.push(`"${truncateText(promptText, 48)}"`)
+    }
+    if (nextFire) {
+      detailParts.push(`next ${nextFire}`)
+    }
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary,
+      badge: {
+        label: scope === "durable" ? "Durable schedule" : "Session schedule",
+        tone: "info"
+      },
+      lines: [
+        makeLine(
+          PSIONIC_GLYPHS.resultConnector,
+          `${detailParts.join(" · ")}${timing}`,
+          "secondary"
+        )
+      ]
+    })
+  }
+
+  if (isDelete) {
+    const deletedObj =
+      parsed &&
+      parsed["deleted"] &&
+      typeof parsed["deleted"] === "object" &&
+      !Array.isArray(parsed["deleted"])
+        ? (parsed["deleted"] as Record<string, unknown>)
+        : parsed
+    const id =
+      (deletedObj ? readStringArg(deletedObj, ["id"]) : undefined) ??
+      readStringArg(args, ["id", "task_id", "taskId"]) ??
+      input.summary ??
+      ""
+    const expr = deletedObj ? readStringArg(deletedObj, ["expression"]) : undefined
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary: id,
+      lines: [
+        makeLine(
+          PSIONIC_GLYPHS.resultConnector,
+          `Deleted scheduled task${id ? ` ${id}` : ""}${expr ? ` (${expr})` : ""}${timing}`,
+          "secondary"
+        )
+      ]
+    })
+  }
+
+  // `cron_list`
+  const scopeFilter = readStringArg(args, ["scope"])
+  const tasksArr = parsed && Array.isArray(parsed["tasks"]) ? parsed["tasks"] : []
+  const count =
+    (parsed ? readNumberArg(parsed, ["count"]) : undefined) ?? tasksArr.length
+  const missedCount =
+    parsed && Array.isArray(parsed["missedTasks"]) ? parsed["missedTasks"].length : 0
+  const missedSuffix = missedCount > 0 ? ` · ${missedCount} missed` : ""
+  const headerText =
+    count === 0
+      ? `No scheduled tasks${missedSuffix}${timing}`
+      : `${count} scheduled ${count === 1 ? "task" : "tasks"}${missedSuffix}${timing}`
+
+  const lines: Array<ToolRenderLine> = [
+    makeLine(PSIONIC_GLYPHS.resultConnector, headerText, "secondary")
+  ]
+  const cap = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_COLLAPSED_OUTPUT_LINES
+  const shown = tasksArr.slice(0, cap)
+  for (const item of shown) {
+    if (item && typeof item === "object" && !Array.isArray(item)) {
+      const rec = item as Record<string, unknown>
+      const id = readStringArg(rec, ["id"]) ?? "task"
+      const expr = readStringArg(rec, ["expression"]) ?? ""
+      const itemScope = readStringArg(rec, ["scope"]) ?? "session"
+      const itemPrompt = readStringArg(rec, ["label", "prompt"])
+      const rowText = `${id}${expr ? ` · ${expr}` : ""} [${itemScope}]${itemPrompt ? ` — ${truncateText(itemPrompt, 48)}` : ""}`
+      lines.push(makeLine("     ", rowText, "muted"))
+    }
+  }
+  const hidden = Math.max(0, tasksArr.length - shown.length)
+  if (hidden > 0) {
+    lines.push(
+      makeLine("     ", formatTruncationHint(hidden), "muted", { isTruncationHint: true })
+    )
+  }
+  return finalizePlan(input, ctx, {
+    displayName,
+    argSummary: scopeFilter ?? "",
+    lines,
+    truncatedLineCount: hidden
+  })
+}
+
+/** `EnterWorktree` / `ExitWorktree` compact card renderer (`S3-35`). */
+export function renderWorktreeTool(
+  input: ToolRenderInput,
+  ctx: ToolRenderContext
+): ToolRenderPlan {
+  const lower = normalizeToolName(input.name)
+  const isEnter = lower === "enter_worktree" || lower === "enterworktree"
+  const displayName = isEnter ? "EnterWorktree" : "ExitWorktree"
+
+  const args = parseToolArgsObject(input)
+  const rawOut = readRawToolOutput(input)
+  const parsed = tryParseJsonObject(rawOut)
+  const timing =
+    input.durationMs !== undefined ? ` · ${formatCompactDuration(input.durationMs)}` : ""
+
+  const pending = buildPendingStateLines(
+    input,
+    isEnter ? "Creating worktree…" : "Exiting worktree…"
+  )
+  if (pending) {
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary: input.summary ?? "",
+      lines: pending
+    })
+  }
+
+  const refusedDirty = parsed && parsed["refusedDirty"] === true
+  const effectiveState = resolveEffectiveVisualState(input.state, input.outcome)
+  if (refusedDirty || effectiveState === "error" || (parsed && parsed["ok"] === false)) {
+    const errText = (
+      (parsed ? readStringArg(parsed, ["error", "message"]) : undefined) ??
+      input.stderr ??
+      (parsed === undefined ? rawOut : undefined) ??
+      input.preview ??
+      `${displayName} failed`
+    ).trim()
+    const tone: ToolRenderTone = refusedDirty ? "warning" : "error"
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary: input.summary ?? "",
+      badge: refusedDirty
+        ? { label: "Dirty worktree", tone: "warning" }
+        : { label: "Error", tone: "error" },
+      lines: [makeLine(PSIONIC_GLYPHS.resultConnector, `${errText}${timing}`, tone)]
+    })
+  }
+
+  if (isEnter) {
+    const wtPath =
+      (parsed ? readStringArg(parsed, ["worktreePath", "cwd", "path"]) : undefined) ??
+      readStringArg(args, ["worktreePath", "path"])
+    const branch =
+      (parsed ? readStringArg(parsed, ["branch", "branchName"]) : undefined) ??
+      readStringArg(args, ["branch"])
+    const name =
+      (parsed ? readStringArg(parsed, ["name"]) : undefined) ?? readStringArg(args, ["name"])
+    const headerLinkUrl =
+      ctx.enableLinks !== false ? buildFileLinkUrl(wtPath, ctx.cwd) : undefined
+    const argSummary = name ?? branch ?? wtPath ?? input.summary ?? ""
+    const branchNote = branch ? `branch ${branch}` : "detached"
+    const targetLabel = wtPath ?? name ?? "worktree"
+    return finalizePlan(input, ctx, {
+      displayName,
+      argSummary,
+      headerLinkUrl,
+      badge: { label: branch ? `branch:${branch}` : "detached", tone: "info" },
+      lines: [
+        makeLine(
+          PSIONIC_GLYPHS.resultConnector,
+          `Entered worktree ${targetLabel} (${branchNote})${timing}`,
+          "info",
+          { linkUrl: headerLinkUrl }
+        )
+      ]
+    })
+  }
+
+  // `exit_worktree`
+  const action =
+    (parsed ? readStringArg(parsed, ["action"]) : undefined) ??
+    readStringArg(args, ["action"]) ??
+    "remove"
+  const wtPath = parsed ? readStringArg(parsed, ["worktreePath", "path"]) : undefined
+  const restoredCwd = parsed ? readStringArg(parsed, ["restoredCwd", "cwd"]) : undefined
+  const branch = parsed ? readStringArg(parsed, ["branch", "branchName"]) : undefined
+  const headerLinkUrl =
+    ctx.enableLinks !== false ? buildFileLinkUrl(restoredCwd ?? wtPath, ctx.cwd) : undefined
+  const verb = action === "keep" ? "Exited and kept worktree" : "Removed worktree"
+  const summaryText = `${verb}${wtPath ? ` ${wtPath}` : ""}${branch ? ` (${branch})` : ""}${restoredCwd ? ` → ${restoredCwd}` : ""}${timing}`
+
+  return finalizePlan(input, ctx, {
+    displayName,
+    argSummary: action,
+    headerLinkUrl,
+    badge: {
+      label: action === "keep" ? "Worktree kept" : "Worktree removed",
+      tone: "success"
+    },
+    lines: [
+      makeLine(PSIONIC_GLYPHS.resultConnector, summaryText, "secondary", {
+        linkUrl: headerLinkUrl
+      })
+    ]
   })
 }
 
@@ -2553,6 +3395,13 @@ export function createDefaultToolRendererRegistry(): ToolRendererRegistry {
     .registerPrefix("lsp_", renderLspTool)
     .register(["enter_plan_mode", "exit_plan_mode", "plan"], renderPlanTool)
     .register("ask_user_question", renderAskUserQuestionTool)
+    .register(["notebook_read", "notebookread", "notebook_edit", "notebookedit"], renderNotebookTool)
+    .register("skill", renderSkillTool)
+    .register(
+      ["cron_create", "croncreate", "cron_list", "cronlist", "cron_delete", "crondelete"],
+      renderCronTool
+    )
+    .register(["enter_worktree", "enterworktree", "exit_worktree", "exitworktree"], renderWorktreeTool)
     .register(
       ["todowrite", "todo_write", "todoread", "todo_read", "get_dynamic_tools", "tool_search"],
       renderSilentAtRestTool
@@ -2569,6 +3418,8 @@ export function renderToolCall(
 ): ToolRenderPlan {
   return registry.render(input, ctx)
 }
+
+export const dispatchToolRenderer = renderToolCall
 
 // ---------------------------------------------------------------------------
 // 7. CollapsedReadSearchGroup (700ms Debounced Active Target + Ctrl+O Expand)
@@ -2942,7 +3793,7 @@ export function createToolCallRenderable(
     paddingRight: 1
   })
 
-  // Row 1: `⏺ ` (selectable: false) + bold friendly name + `(args)` + optional badge
+  // Row 1: `● ` (selectable: false) + bold friendly name + `(args)` + optional badge
   const headerRow = new BoxRenderable(renderer, {
     width: "100%",
     flexDirection: "row",
@@ -2983,8 +3834,7 @@ export function createToolCallRenderable(
   )
   root.add(headerRow)
 
-  // Detail lines (`  ⎿  `, `  ├─ `, `  └─ `, `     `) with `selectable: false` gutters
-  for (const line of plan.lines) {
+  const appendLineRow = (line: ToolRenderLine): void => {
     const row = new BoxRenderable(renderer, {
       width: "100%",
       flexDirection: "row",
@@ -3021,6 +3871,14 @@ export function createToolCallRenderable(
     root.add(row)
   }
 
+  const hasDiffBlock = Boolean(plan.inlineDiff && plan.inlineDiff.lines.length > 0)
+
+  // Detail lines (`  └  `, `  ├─ `, `  └─ `, `     `) with `selectable: false` gutters
+  for (const line of plan.lines) {
+    if (hasDiffBlock && line.isTruncationHint) continue
+    appendLineRow(line)
+  }
+
   // Inline Myers diff block (Edit / Write overwrite)
   if (plan.inlineDiff && plan.inlineDiff.lines.length > 0) {
     root.add(
@@ -3032,6 +3890,11 @@ export function createToolCallRenderable(
         language: plan.inlineDiff.language
       })
     )
+    for (const line of plan.lines) {
+      if (line.isTruncationHint) {
+        appendLineRow(line)
+      }
+    }
   }
 
   return root

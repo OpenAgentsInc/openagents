@@ -55,6 +55,12 @@ export {
   type AsyncHookStatus
 }
 
+declare module "./schema.ts" {
+  interface HookExecutionResult {
+    readonly systemMessage?: string | undefined
+  }
+}
+
 export const DEFAULT_HOOK_TIMEOUT_MS = 10_000
 export const DEFAULT_AGENT_HOOK_TIMEOUT_MS = 30_000
 export const MIN_HOOK_TIMEOUT_MS = 50
@@ -110,7 +116,11 @@ function combineSignals(
 }
 
 function parseHookOutputJson(rawText: string):
-  | { readonly ok: true; readonly output: HookOutput }
+  | {
+      readonly ok: true
+      readonly output: HookOutput
+      readonly systemMessage?: string | undefined
+    }
   | { readonly ok: false; readonly error: string } {
   const trimmed = rawText.trim()
   if (trimmed.length === 0) {
@@ -123,14 +133,43 @@ function parseHookOutputJson(rawText: string):
     .replace(/\s*```$/i, "")
     .trim()
 
-  const tryDecode = (candidate: string): HookOutput | undefined => {
+  const tryDecode = (
+    candidate: string
+  ):
+    | {
+        readonly output: HookOutput
+        readonly systemMessage?: string | undefined
+      }
+    | undefined => {
     try {
       const parsed: unknown = JSON.parse(candidate)
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         return undefined
       }
       const decoded = Schema.decodeUnknownOption(HookOutputSchema)(parsed)
-      return Option.isSome(decoded) ? decoded.value : undefined
+      if (Option.isNone(decoded)) return undefined
+      const rec = parsed as Record<string, unknown>
+      const rawSysMsg = rec["systemMessage"]
+      const systemMessage =
+        typeof rawSysMsg === "string" && rawSysMsg.trim().length > 0
+          ? rawSysMsg.trim()
+          : undefined
+      let output = decoded.value
+      if (
+        output.additionalContext === undefined &&
+        typeof rec["hookSpecificOutput"] === "object" &&
+        rec["hookSpecificOutput"] !== null &&
+        !Array.isArray(rec["hookSpecificOutput"])
+      ) {
+        const hso = rec["hookSpecificOutput"] as Record<string, unknown>
+        if (typeof hso["additionalContext"] === "string" && hso["additionalContext"].trim().length > 0) {
+          output = { ...output, additionalContext: hso["additionalContext"] }
+        }
+      }
+      return {
+        output,
+        ...(systemMessage !== undefined ? { systemMessage } : {})
+      }
     } catch {
       return undefined
     }
@@ -138,7 +177,7 @@ function parseHookOutputJson(rawText: string):
 
   const direct = tryDecode(unfenced)
   if (direct !== undefined) {
-    return { ok: true, output: direct }
+    return { ok: true, ...direct }
   }
 
   // Fallback for noisy scripts that emit log lines before a final JSON line
@@ -148,7 +187,7 @@ function parseHookOutputJson(rawText: string):
     if (line.startsWith("{") && line.endsWith("}")) {
       const parsedLine = tryDecode(line)
       if (parsedLine !== undefined) {
-        return { ok: true, output: parsedLine }
+        return { ok: true, ...parsedLine }
       }
     }
   }
@@ -241,6 +280,7 @@ export interface AgentHookExecutorInput {
   readonly model: string
   readonly maxTurns: number
   readonly allowedTools: ReadonlyArray<string>
+  readonly agentTools?: ReadonlyArray<WorkspaceTool> | undefined
   readonly payload: HookEventPayload
   readonly cwd: string
   readonly endpoint?: ChatEndpoint | undefined
@@ -249,8 +289,9 @@ export interface AgentHookExecutorInput {
 }
 
 export interface AgentHookExecutorOutput {
-  readonly output?: HookOutput | undefined
+  readonly output?: (HookOutput & { readonly systemMessage?: string | undefined }) | undefined
   readonly rawText?: string | undefined
+  readonly systemMessage?: string | undefined
   readonly turnsUsed?: number | undefined
   readonly toolCallsUsed?: number | undefined
 }
@@ -459,6 +500,9 @@ export function executeCommandHook(
               ...(parsed.ok && parsed.output.additionalContext !== undefined
                 ? { additionalContext: parsed.output.additionalContext }
                 : {}),
+              ...(parsed.ok && parsed.systemMessage !== undefined
+                ? { systemMessage: parsed.systemMessage }
+                : {}),
               exitCode: 2
             })
             return
@@ -498,6 +542,9 @@ export function executeCommandHook(
             ...(out.reason !== undefined ? { reason: out.reason } : {}),
             ...(out.additionalContext !== undefined
               ? { additionalContext: out.additionalContext }
+              : {}),
+            ...(parsed.systemMessage !== undefined
+              ? { systemMessage: parsed.systemMessage }
               : {}),
             ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
             ...(out.updatedToolOutput !== undefined
@@ -679,6 +726,9 @@ export function executeHttpHook(
         ...(out.additionalContext !== undefined
           ? { additionalContext: out.additionalContext }
           : {}),
+        ...(parsed.systemMessage !== undefined
+          ? { systemMessage: parsed.systemMessage }
+          : {}),
         ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
         ...(out.updatedToolOutput !== undefined
           ? { updatedToolOutput: out.updatedToolOutput }
@@ -732,7 +782,14 @@ function extractPromptLlmText(rawBody: string): string {
       }
     }
     // Direct HookOutput JSON object
-    if ("decision" in obj || "reason" in obj || "additionalContext" in obj || "continue" in obj) {
+    if (
+      "decision" in obj ||
+      "reason" in obj ||
+      "additionalContext" in obj ||
+      "systemMessage" in obj ||
+      "hookSpecificOutput" in obj ||
+      "continue" in obj
+    ) {
       return rawBody
     }
   } catch {
@@ -834,6 +891,9 @@ export function executePromptHook(
         ...(out.additionalContext !== undefined
           ? { additionalContext: out.additionalContext }
           : {}),
+        ...(parsed.systemMessage !== undefined
+          ? { systemMessage: parsed.systemMessage }
+          : {}),
         ...(out.continue !== undefined ? { continue: out.continue } : {})
       }
     } catch (err) {
@@ -932,6 +992,10 @@ export function executeAgentHook(
     hook.tools && hook.tools.length > 0
       ? [...hook.tools]
       : [...DEFAULT_AGENT_HOOK_TOOL_ALLOWLIST]
+  const allowedSet = new Set(allowedTools)
+  const scopedTools = (context.agentTools ?? []).filter(
+    (t) => t.readOnly && allowedSet.has(t.name)
+  )
   const model = hook.model?.trim() || context.endpoint?.model || "local/pq4a"
 
   // Path A: Injected scoped local agent executor (e.g. from ChatSession or tests)
@@ -950,6 +1014,7 @@ export function executeAgentHook(
           model,
           maxTurns,
           allowedTools,
+          agentTools: scopedTools,
           payload,
           cwd: context.cwd,
           endpoint: context.endpoint,
@@ -957,6 +1022,10 @@ export function executeAgentHook(
           timeoutMs
         })
         let out: HookOutput
+        let systemMessage: string | undefined =
+          typeof execResult.systemMessage === "string" && execResult.systemMessage.trim().length > 0
+            ? execResult.systemMessage.trim()
+            : undefined
         if (execResult.output !== undefined) {
           const decoded = Schema.decodeUnknownOption(HookOutputSchema)(execResult.output)
           if (Option.isNone(decoded)) {
@@ -968,12 +1037,22 @@ export function executeAgentHook(
             )
           }
           out = decoded.value
+          if (
+            systemMessage === undefined &&
+            typeof execResult.output.systemMessage === "string" &&
+            execResult.output.systemMessage.trim().length > 0
+          ) {
+            systemMessage = execResult.output.systemMessage.trim()
+          }
         } else {
           const parsed = parseHookOutputJson(execResult.rawText ?? "")
           if (!parsed.ok) {
             return makeFailureResult(hook, hookName, Date.now() - startedAt, parsed.error)
           }
           out = parsed.output
+          if (systemMessage === undefined && parsed.systemMessage !== undefined) {
+            systemMessage = parsed.systemMessage
+          }
         }
         return {
           hookName,
@@ -986,6 +1065,7 @@ export function executeAgentHook(
           ...(out.additionalContext !== undefined
             ? { additionalContext: out.additionalContext }
             : {}),
+          ...(systemMessage !== undefined ? { systemMessage } : {}),
           ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
           ...(out.updatedToolOutput !== undefined
             ? { updatedToolOutput: out.updatedToolOutput }
@@ -1037,10 +1117,6 @@ export function executeAgentHook(
     headers["authorization"] = `Bearer ${endpoint.apiKey}`
   }
 
-  const allowedSet = new Set(allowedTools)
-  const scopedTools = (context.agentTools ?? []).filter(
-    (t) => t.readOnly && allowedSet.has(t.name)
-  )
   const toolByName = new Map<string, WorkspaceTool>(scopedTools.map((t) => [t.name, t]))
   const wireTools = scopedTools.map((t) => ({
     type: "function" as const,
@@ -1147,6 +1223,9 @@ export function executeAgentHook(
           ...(out.reason !== undefined ? { reason: out.reason } : {}),
           ...(out.additionalContext !== undefined
             ? { additionalContext: out.additionalContext }
+            : {}),
+          ...(parsed.systemMessage !== undefined
+            ? { systemMessage: parsed.systemMessage }
             : {}),
           ...(out.updatedInput !== undefined ? { updatedInput: out.updatedInput } : {}),
           ...(out.updatedToolOutput !== undefined
@@ -1489,6 +1568,59 @@ const EMPTY_COMPOSED_DECISION: ComposedHookDecision = Object.freeze({
 const MAX_RECENT_RECEIPTS = 64
 
 /**
+ * Format drained async hook completions into a ready-to-inject `<system-reminder>` block
+ * summarizing `additionalContext`, `systemMessage`, and non-zero exit / failure diagnostics.
+ * Returns `undefined` when no completed async hooks produced actionable output.
+ */
+export function formatAsyncHookSystemReminder(
+  completions: ReadonlyArray<AsyncHookCompletion>
+): string | undefined {
+  const meaningful = completions.filter((c) => {
+    if (c.status === "aborted") return false
+    const r = c.result
+    return (
+      !r.ok ||
+      (r.exitCode !== undefined && r.exitCode !== 0) ||
+      (r.additionalContext !== undefined && r.additionalContext.trim().length > 0) ||
+      (r.systemMessage !== undefined && r.systemMessage.trim().length > 0) ||
+      (r.reason !== undefined && r.reason.trim().length > 0) ||
+      (r.error !== undefined && r.error.trim().length > 0) ||
+      r.decision !== undefined
+    )
+  })
+  if (meaningful.length === 0) return undefined
+
+  const lines: Array<string> = [
+    "<system-reminder>",
+    `<async-hook-results count="${meaningful.length}">`
+  ]
+  for (const item of meaningful) {
+    const r = item.result
+    const outcome = r.decision ?? (r.ok ? "ok" : "error")
+    const exitPart =
+      r.exitCode !== undefined && r.exitCode !== 0 ? ` exit=${r.exitCode}` : ""
+    lines.push(
+      `[hook:${item.hookName} event=${item.event} backend=${item.backend} outcome=${outcome}${exitPart} duration=${r.durationMs}ms]`
+    )
+    if (r.additionalContext && r.additionalContext.trim().length > 0) {
+      lines.push(r.additionalContext.trim())
+    }
+    if (r.systemMessage && r.systemMessage.trim().length > 0) {
+      lines.push(`System message: ${r.systemMessage.trim()}`)
+    }
+    if (r.reason && r.reason.trim().length > 0) {
+      lines.push(`Reason: ${r.reason.trim()}`)
+    }
+    if (!r.ok && r.error && r.error.trim().length > 0 && r.error.trim() !== r.reason?.trim()) {
+      lines.push(`Error: ${r.error.trim()}`)
+    }
+  }
+  lines.push("</async-hook-results>")
+  lines.push("</system-reminder>")
+  return lines.join("\n")
+}
+
+/**
  * Immutable startup-snapshot lifecycle hook runner.
  *
  * Security invariant: hooks are captured ONCE at session startup into a frozen array.
@@ -1508,7 +1640,7 @@ export class HookRunner {
   private readonly defaultLookupImpl: WebFetchDnsLookup | undefined
   private readonly defaultEnv: Readonly<Record<string, string | undefined>> | undefined
   private readonly defaultAgentExecutor: AgentHookExecutor | undefined
-  private readonly defaultAgentTools: ReadonlyArray<WorkspaceTool> | undefined
+  private defaultAgentTools: ReadonlyArray<WorkspaceTool> | undefined
   private readonly asyncRegistry: AsyncHookRegistry
   private readonly ownsAsyncRegistry: boolean
 
@@ -1614,6 +1746,18 @@ export class HookRunner {
     return this.captureSnapshot()
   }
 
+  /**
+   * Attach or update the workspace tools exposed to `type: "agent"` hooks
+   * (automatically filtered to read-only + hook tool allowlist at execution time).
+   */
+  setAgentTools(tools: ReadonlyArray<WorkspaceTool>): void {
+    this.defaultAgentTools = Object.freeze([...tools])
+  }
+
+  getAgentTools(): ReadonlyArray<WorkspaceTool> {
+    return this.defaultAgentTools ?? []
+  }
+
   getSnapshot(): ReadonlyArray<HookDefinition> {
     return this.snapshot
   }
@@ -1647,7 +1791,8 @@ export class HookRunner {
   }
 
   drainAsyncHookAttachment(): string | undefined {
-    return this.asyncRegistry.drainNextTurnAttachment()
+    const drained = this.asyncRegistry.drainCompleted()
+    return formatAsyncHookSystemReminder(drained)
   }
 
   async waitForAsyncHooks(timeoutMs?: number): Promise<ReadonlyArray<AsyncHookCompletion>> {

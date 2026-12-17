@@ -25,12 +25,14 @@ import {
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import {
+  BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
   ChatTurnEvent,
   streamChatTurn,
   stripImagesOutsideActiveWindow,
   summarizeStrippedImageAttachments,
   type ChatEndpoint,
-  type ChatMessage
+  type ChatMessage,
+  type ProviderRetryOptions
 } from "./provider.ts"
 
 export interface CompactionResult {
@@ -149,6 +151,7 @@ export function compactConversationHistory(
     readonly focus?: string | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
+    readonly retry?: ProviderRetryOptions | undefined
   } = {}
 ): Effect.Effect<CompactionResult> {
   return Effect.gen(function* () {
@@ -190,7 +193,8 @@ export function compactConversationHistory(
     const modelAttempt = yield* streamChatTurn(endpoint, compactionMessages, {
       toolChoice: "none",
       signal: options.signal,
-      fetchImpl: options.fetchImpl
+      fetchImpl: options.fetchImpl,
+      retry: options.retry ?? BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS
     }).pipe(
       Stream.runForEach((event) =>
         Effect.sync(() => {
@@ -690,6 +694,7 @@ export function compactConversationWithDecision(
     readonly store?: DecisionAuditStore | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
+    readonly retry?: ProviderRetryOptions | undefined
   } = {}
 ): Effect.Effect<DecisionCompactionResult> {
   return Effect.gen(function* () {
@@ -908,7 +913,8 @@ export function compactConversationWithDecision(
       const base = yield* compactConversationHistory(endpoint, history, {
         focus: options.focus,
         signal: options.signal,
-        fetchImpl: options.fetchImpl
+        fetchImpl: options.fetchImpl,
+        retry: options.retry
       })
       return { ...base, chunks, fallback }
     }

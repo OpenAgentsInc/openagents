@@ -4,7 +4,7 @@
  * Implements R2-24 (S2-41, S2-44):
  * - Hold-spacebar push-to-talk supporting BOTH:
  *   1. Native Kitty keyboard protocol press/repeat/release events, AND
- *   2. Auto-repeat release timeout fallback (default 200ms) with warmup-space stripping
+ *   2. Auto-repeat release timeout fallback (default 650ms) with warmup-space stripping
  *      for terminals without Kitty key-release reporting.
  * - Toggle mode (`/voice` start/stop) and `/voice` subcommand parser (`on|off|status|lang <code>`)
  * - States: `idle` -> `warmup` -> `recording` -> `processing` -> `idle` (plus `error`)
@@ -13,12 +13,14 @@
  * - Max recording duration cutoff (default 60s, matching `runtime/dictation/dictation-policy.coax`)
  * - Clean idempotent `dispose()` with zero leaked timers or open mic handles
  */
-import type {
-  AudioCaptureAdapter,
-  AudioCaptureError,
-  AudioCaptureHandle,
-  CapturedAudioClip,
-  MicPreflightResult
+import {
+  createLocalAudioCaptureAdapter,
+  type AudioCaptureAdapter,
+  type AudioCaptureError,
+  type AudioCaptureHandle,
+  type CapturedAudioClip,
+  type LocalAudioCaptureOptions,
+  type MicPreflightResult
 } from "./audioCapture.ts"
 import {
   LocalMetalSttClient,
@@ -97,6 +99,9 @@ export interface PushToTalkTimerScheduler {
   readonly clearTimeout: (handle: unknown) => void
 }
 
+export const DEFAULT_WARMUP_MS = 250
+export const DEFAULT_AUTO_RELEASE_MS = 650
+
 export interface PushToTalkOptions {
   /** Whether hold-spacebar push-to-talk is armed (default: `true`). */
   readonly enabled?: boolean | undefined
@@ -104,7 +109,7 @@ export interface PushToTalkOptions {
   readonly supportsKittyRelease?: boolean | undefined
   /** Minimum hold duration before warmup promotes to recording (default: `250ms`). */
   readonly warmupMs?: number | undefined
-  /** Auto-release timeout when Kitty key-release is unavailable (default: `200ms`). */
+  /** Auto-release timeout when Kitty key-release is unavailable (default: `650ms`). */
   readonly autoReleaseMs?: number | undefined
   /** Number of space repeats in fallback mode that also confirms a hold (default: `2`). */
   readonly minRepeatsForHold?: number | undefined
@@ -114,8 +119,10 @@ export interface PushToTalkOptions {
   readonly language?: string | undefined
   /** Code-aware normalization toggle (default: `true`). */
   readonly codeAware?: boolean | undefined
-  /** Optional audio capture adapter (real local or mock). */
+  /** Optional audio capture adapter (defaults to `createLocalAudioCaptureAdapter()`). */
   readonly captureAdapter?: AudioCaptureAdapter | undefined
+  /** Optional local capture options forwarded when `captureAdapter` defaults to `createLocalAudioCaptureAdapter()`. */
+  readonly captureOptions?: LocalAudioCaptureOptions | undefined
   /** Optional local Metal STT client. */
   readonly sttClient?: LocalMetalSttClient | undefined
   /** Optional HUD controller (created automatically if omitted). */
@@ -127,6 +134,8 @@ export interface PushToTalkOptions {
   readonly timers?: PushToTalkTimerScheduler | undefined
   readonly onStateChange?: ((snapshot: PushToTalkSnapshot) => void) | undefined
   readonly onTranscript?: ((event: VoiceTranscriptEvent) => void) | undefined
+  /** Invoked when `"warmup" -> "recording"` confirms a hold gesture and warmup space(s) should be removed from composer. */
+  readonly onStripWarmupSpaces?: ((count: number) => void) | undefined
   readonly onError?: ((message: string, code?: string) => void) | undefined
 }
 
@@ -224,6 +233,37 @@ export function applyVoiceDraftUpdate(
   }
 }
 
+/**
+ * Removes up to `count` trailing warmup space characters immediately before `cursorOffset`
+ * (or from the end of `text` when `cursorOffset` is omitted) when hold-spacebar promotes
+ * `"warmup" -> "recording"`.
+ */
+export function stripTrailingWarmupSpaces(
+  text: string,
+  count: number,
+  cursorOffset = text.length
+): { readonly text: string; readonly cursorOffset: number; readonly stripped: number } {
+  const target = Math.max(0, Math.floor(count))
+  const clampedCursor = Math.max(0, Math.min(text.length, Math.floor(cursorOffset)))
+  if (target === 0 || text.length === 0) {
+    return { text, cursorOffset: clampedCursor, stripped: 0 }
+  }
+  let removeStart = clampedCursor
+  let stripped = 0
+  while (stripped < target && removeStart > 0 && text[removeStart - 1] === " ") {
+    removeStart -= 1
+    stripped += 1
+  }
+  if (stripped === 0) {
+    return { text, cursorOffset: clampedCursor, stripped: 0 }
+  }
+  return {
+    text: `${text.slice(0, removeStart)}${text.slice(clampedCursor)}`,
+    cursorOffset: removeStart,
+    stripped
+  }
+}
+
 function isSpaceKey(key: PushToTalkKeyEvent): boolean {
   const name = key.name.toLowerCase()
   return name === "space" || name === " " || key.sequence === " "
@@ -241,13 +281,14 @@ export class PushToTalkController {
   private readonly maxDurationMs: number
   private readonly codeAware: boolean
   private readonly requireSpeechActivity: boolean
-  private readonly captureAdapter: AudioCaptureAdapter | undefined
+  private readonly captureAdapter: AudioCaptureAdapter
   private readonly sttClient: LocalMetalSttClient | undefined
   private readonly hud: VoiceWaveformHudController
   private readonly now: () => number
   private readonly timers: PushToTalkTimerScheduler
   private readonly listeners = new Set<(snapshot: PushToTalkSnapshot) => void>()
   private readonly onTranscript: ((event: VoiceTranscriptEvent) => void) | undefined
+  private readonly onStripWarmupSpaces: ((count: number) => void) | undefined
   private readonly onError: ((message: string, code?: string) => void) | undefined
 
   private supportsKittyRelease: boolean
@@ -259,9 +300,11 @@ export class PushToTalkController {
   private stateStartedAt = 0
   private warmupStartedAt = 0
   private warmupRepeatCount = 0
+  private warmupSpacesInserted = 0
   private rms = 0
   private interimText = ""
   private lastTranscript: string | undefined
+  private lastCapturedClip: CapturedAudioClip | undefined
   private lastError: string | undefined
   private disposed = false
 
@@ -277,16 +320,22 @@ export class PushToTalkController {
   constructor(options: PushToTalkOptions = {}) {
     this.enabled = options.enabled ?? true
     this.supportsKittyRelease = options.supportsKittyRelease ?? false
-    this.warmupMs = Math.max(50, Math.floor(options.warmupMs ?? 250))
-    this.autoReleaseMs = Math.max(50, Math.floor(options.autoReleaseMs ?? 200))
+    this.warmupMs = Math.max(50, Math.floor(options.warmupMs ?? DEFAULT_WARMUP_MS))
+    this.autoReleaseMs = Math.max(50, Math.floor(options.autoReleaseMs ?? DEFAULT_AUTO_RELEASE_MS))
     this.minRepeatsForHold = Math.max(1, Math.floor(options.minRepeatsForHold ?? 2))
     this.maxDurationMs = Math.max(1_000, Math.floor(options.maxDurationMs ?? 60_000))
     this.codeAware = options.codeAware ?? true
     this.requireSpeechActivity = options.requireSpeechActivity ?? false
     this.language = normalizeVoiceLanguage(options.language)
-    this.captureAdapter = options.captureAdapter
-    this.sttClient = options.sttClient
     this.now = options.now ?? (() => Date.now())
+    this.captureAdapter =
+      options.captureAdapter ??
+      createLocalAudioCaptureAdapter({
+        maxDurationMs: this.maxDurationMs,
+        now: this.now,
+        ...options.captureOptions
+      })
+    this.sttClient = options.sttClient
     this.timers = options.timers ?? {
       setTimeout: (fn, ms) => {
         const t = setTimeout(fn, ms)
@@ -307,6 +356,7 @@ export class PushToTalkController {
       this.listeners.add(options.onStateChange)
     }
     this.onTranscript = options.onTranscript
+    this.onStripWarmupSpaces = options.onStripWarmupSpaces
     this.onError = options.onError
   }
 
@@ -362,19 +412,65 @@ export class PushToTalkController {
     return this.language
   }
 
-  async runPreflight(): Promise<MicPreflightResult> {
-    if (!this.captureAdapter) {
-      return {
-        ok: false,
-        platform: process.platform,
-        backend: undefined,
-        commandPath: undefined,
-        device: undefined,
-        permissionStatus: "unavailable",
-        errorCode: "NO_CAPTURE_BACKEND",
-        diagnostic: "No audio capture adapter configured."
-      }
+  getCaptureAdapter(): AudioCaptureAdapter {
+    return this.captureAdapter
+  }
+
+  getAutoReleaseMs(): number {
+    return this.autoReleaseMs
+  }
+
+  getWarmupSpacesInserted(): number {
+    return this.warmupSpacesInserted
+  }
+
+  getLastCapturedClip(): CapturedAudioClip | undefined {
+    return this.lastCapturedClip
+  }
+
+  /**
+   * Returns `true` while an active hold-spacebar gesture is in `warmup` or `recording`.
+   */
+  isHoldSpaceActive(): boolean {
+    return (
+      !this.disposed &&
+      this.enabled &&
+      (this.state === "warmup" || (this.state === "recording" && this.mode === "hold"))
+    )
+  }
+
+  /**
+   * Determines whether `chatApp.ts` should route a composer spacebar key event into
+   * `PushToTalkController.handleKey(...)`.
+   *
+   * Unlike checking `composerPlainText.length === 0` alone (which deadlocks after
+   * fallback press #1 inserts a single warmup space), this stays `true` throughout
+   * `warmup` and `recording` as well as when the composer contains only the warmup
+   * space(s) inserted during the current hold gesture.
+   */
+  shouldRouteComposerKey(keyName: string, composerPlainText = ""): boolean {
+    if (this.disposed || !this.enabled) return false
+    const lower = keyName.toLowerCase()
+    const isSpace = lower === "space" || keyName === " "
+    if (!isSpace) return false
+    if (
+      composerPlainText.length === 0 ||
+      this.state === "warmup" ||
+      this.state === "recording"
+    ) {
+      return true
     }
+    if (
+      this.warmupSpacesInserted > 0 &&
+      composerPlainText.length <= this.warmupSpacesInserted &&
+      /^ +$/.test(composerPlainText)
+    ) {
+      return true
+    }
+    return false
+  }
+
+  async runPreflight(): Promise<MicPreflightResult> {
     return this.captureAdapter.preflight()
   }
 
@@ -467,6 +563,7 @@ export class PushToTalkController {
 
     // eventType === "release"
     if (this.state === "warmup") {
+      this.warmupSpacesInserted = 0
       this.clearAllTimers()
       this.transitionTo("idle", { clearError: true })
       return { consumed: false, action: "released-tap", stripWarmupSpaces: 0 }
@@ -483,6 +580,7 @@ export class PushToTalkController {
   private handleFallbackSpaceKey(eventType: PushToTalkKeyEventType): PushToTalkKeyResult {
     if (eventType === "release") {
       if (this.state === "warmup") {
+        this.warmupSpacesInserted = 0
         this.clearAllTimers()
         this.transitionTo("idle", { clearError: true })
         return { consumed: false, action: "released-tap", stripWarmupSpaces: 0 }
@@ -497,7 +595,7 @@ export class PushToTalkController {
     if (this.state === "idle" || this.state === "error") {
       this.beginWarmup(false)
       // Composer keeps the single space if it turns out to be a short tap; if hold confirms,
-      // `stripWarmupSpaces` tells the composer how many warmup spaces to delete.
+      // `stripWarmupSpaces` and `onStripWarmupSpaces` remove the initial warmup space.
       return { consumed: false, action: "warmup-started", stripWarmupSpaces: 0 }
     }
 
@@ -506,9 +604,7 @@ export class PushToTalkController {
       this.armAutoReleaseTimer()
       const elapsed = this.now() - this.warmupStartedAt
       if (elapsed >= this.warmupMs || this.warmupRepeatCount >= this.minRepeatsForHold) {
-        // The first space was not consumed (returned consumed: false), so composer has 1 warmup space
-        // plus any unconsumed spaces; subsequent repeats during warmup are consumed below.
-        const toStrip = 1
+        const toStrip = Math.max(1, this.warmupSpacesInserted)
         this.promoteWarmupToRecording("hold")
         return { consumed: true, action: "recording-started", stripWarmupSpaces: toStrip }
       }
@@ -554,6 +650,7 @@ export class PushToTalkController {
   async stop(): Promise<SttFinalEvent | undefined> {
     if (this.disposed) return undefined
     if (this.state === "warmup") {
+      this.warmupSpacesInserted = 0
       this.clearAllTimers()
       this.transitionTo("idle", { clearError: true })
       return undefined
@@ -573,6 +670,7 @@ export class PushToTalkController {
   cancel(_reason = "cancelled"): void {
     if (this.disposed) return
     this.ticket += 1
+    this.warmupSpacesInserted = 0
     this.clearAllTimers()
     const hadInterim = this.interimText.length > 0
     this.interimText = ""
@@ -658,6 +756,7 @@ export class PushToTalkController {
     this.mode = "hold"
     this.warmupStartedAt = this.now()
     this.warmupRepeatCount = 0
+    this.warmupSpacesInserted = isKitty ? 0 : 1
     this.rms = 0
     this.interimText = ""
     this.transitionTo("warmup", { clearError: true })
@@ -683,7 +782,8 @@ export class PushToTalkController {
       this.autoReleaseTimer = undefined
       if (this.disposed) return
       if (this.state === "warmup") {
-        // Single short space tap — no repeat arrived.
+        // Single short space tap — no repeat arrived; leave the single space in composer.
+        this.warmupSpacesInserted = 0
         this.transitionTo("idle", { clearError: true })
         return
       }
@@ -696,11 +796,16 @@ export class PushToTalkController {
   private promoteWarmupToRecording(mode: PushToTalkMode): void {
     if (this.disposed) return
     this.clearAllTimers()
+    const spacesToStrip = this.warmupSpacesInserted
+    this.warmupSpacesInserted = 0
     this.ticket += 1
     const activeTicket = this.ticket
     this.mode = mode
     this.rms = 0
     this.interimText = ""
+    if (spacesToStrip > 0) {
+      this.onStripWarmupSpaces?.(spacesToStrip)
+    }
     this.transitionTo("recording", { clearError: true })
 
     if (mode === "hold" && !this.supportsKittyRelease) {
@@ -717,10 +822,6 @@ export class PushToTalkController {
   }
 
   private async startCaptureAndStt(activeTicket: number): Promise<void> {
-    if (!this.captureAdapter) {
-      return
-    }
-
     let sttSession: LocalSttStreamSession | undefined
     if (this.sttClient) {
       sttSession = this.sttClient.startStream(
@@ -803,6 +904,7 @@ export class PushToTalkController {
       if (handle) {
         try {
           clip = await handle.stop()
+          this.lastCapturedClip = clip
         } catch (err) {
           if (this.disposed || this.ticket !== activeTicket) return undefined
           this.enterError(err instanceof Error ? err.message : String(err), "CAPTURE_STOP_ERROR")

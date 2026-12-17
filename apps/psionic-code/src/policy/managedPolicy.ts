@@ -63,6 +63,7 @@ export interface EnterpriseManagedPolicy {
     | ReadonlyArray<Readonly<Record<string, unknown>>>
     | undefined
   readonly managedMcpServers?: ReadonlyArray<string> | undefined
+  readonly deniedMcpServers?: ReadonlyArray<string> | undefined
   readonly pluginPolicy?: PluginManagedPolicy | undefined
   readonly telemetry?: EnterpriseManagedPolicyTelemetry | undefined
   readonly raw?: Readonly<Record<string, unknown>> | undefined
@@ -106,6 +107,23 @@ export interface LoadEnterpriseManagedPolicyOptions {
   // Low-level exec seam for deterministic tests
   readonly execFileSyncImpl?: typeof execFileSync | undefined
   /** Skip real host `/Library/Managed Preferences` / Windows registry / `/etc` probes when testing isolated tiers. */
+  readonly disableSystemProbes?: boolean | undefined
+}
+
+export interface LoadLocalEnterpriseManagedPolicySyncOptions {
+  readonly cwd?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly systemPolicyDir?: string | undefined
+  readonly managedSettingsDir?: string | undefined
+  readonly managedSettingsPath?: string | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly platform?: NodeJS.Platform | undefined
+  readonly macOsMdmPlistPath?: string | undefined
+  readonly readOsMdmPolicySync?: (() => Readonly<Record<string, unknown>> | undefined) | undefined
+  readonly readWindowsHkcuPolicySync?:
+    | (() => Readonly<Record<string, unknown>> | undefined)
+    | undefined
+  readonly execFileSyncImpl?: typeof execFileSync | undefined
   readonly disableSystemProbes?: boolean | undefined
 }
 
@@ -330,6 +348,9 @@ export function normalizeEnterpriseManagedPolicy(
     ...(mcpServers !== undefined ? { mcpServers } : {}),
     ...(asStringArray(source["managedMcpServers"]) !== undefined
       ? { managedMcpServers: asStringArray(source["managedMcpServers"]) }
+      : {}),
+    ...(asStringArray(source["deniedMcpServers"]) !== undefined
+      ? { deniedMcpServers: asStringArray(source["deniedMcpServers"]) }
       : {}),
     ...(pluginPolicy !== undefined ? { pluginPolicy } : {}),
     ...(telemetry !== undefined ? { telemetry } : {}),
@@ -765,6 +786,98 @@ export async function loadEnterpriseManagedPolicy(
   }
 }
 
+/**
+ * Synchronous local-only Enterprise Managed Policy loader (Tiers 2–4, zero network I/O):
+ *   2. OS MDM (macOS `/Library/Managed Preferences/com.openagents.psionic-code.plist` / Windows HKLM)
+ *   3. System Managed Settings Files (`managed-settings.json` + alphabetical `managed-settings.d/*.json`)
+ *   4. Windows HKCU registry seam
+ *
+ * Returns `undefined` cleanly when no managed policy files or OS MDM keys exist on disk
+ * (<0.5ms fast path on standard developer/user machines).
+ */
+export function loadLocalEnterpriseManagedPolicySync(
+  options: LoadLocalEnterpriseManagedPolicySyncOptions = {}
+): EnterpriseManagedPolicy | undefined {
+  const env = options.env ?? process.env
+  const platform = options.platform ?? process.platform
+  const execImpl = options.execFileSyncImpl ?? execFileSync
+  const warnings: Array<string> = []
+
+  const explicitFilesDir = options.systemPolicyDir ?? options.managedSettingsDir
+  const hasExplicitFilesOverride =
+    explicitFilesDir !== undefined || options.managedSettingsPath !== undefined
+  const hasExplicitMdmOverride =
+    options.macOsMdmPlistPath !== undefined || options.readOsMdmPolicySync !== undefined
+  const hasExplicitHkcuOverride = options.readWindowsHkcuPolicySync !== undefined
+  const allowHostProbes =
+    options.disableSystemProbes !== true &&
+    !hasExplicitFilesOverride &&
+    !hasExplicitMdmOverride &&
+    !hasExplicitHkcuOverride
+
+  // Tier 2: OS MDM (macOS Managed Preferences plist / Windows HKLM)
+  try {
+    let mdmRaw: Readonly<Record<string, unknown>> | undefined
+    if (options.readOsMdmPolicySync) {
+      mdmRaw = options.readOsMdmPolicySync()
+    } else if (options.macOsMdmPlistPath !== undefined) {
+      mdmRaw = readMacOsMdmPlist(options.macOsMdmPlistPath, execImpl)
+    } else if (allowHostProbes) {
+      if (platform === "darwin") {
+        mdmRaw = readMacOsMdmPlist(DEFAULT_MACOS_MDM_PLIST_PATH, execImpl)
+      } else if (platform === "win32") {
+        mdmRaw = readWindowsRegistryPolicy(
+          "HKLM\\SOFTWARE\\Policies\\OpenAgents\\PsionicCode",
+          execImpl
+        )
+      }
+    }
+    if (mdmRaw && isPlainObject(mdmRaw) && Object.keys(mdmRaw).length > 0) {
+      return normalizeEnterpriseManagedPolicy(mdmRaw)
+    }
+  } catch {
+    // Ignore local MDM probe errors and fall through to Tier 3
+  }
+
+  // Tier 3: Managed Settings Files (`managed-settings.json` + alphabetical `managed-settings.d/*.json`)
+  if (hasExplicitFilesOverride || allowHostProbes) {
+    const baseDir = explicitFilesDir
+      ? path.resolve(explicitFilesDir)
+      : options.managedSettingsPath
+        ? path.dirname(path.resolve(options.managedSettingsPath))
+        : resolveDefaultManagedSettingsDir(platform, env)
+    const baseFile = options.managedSettingsPath
+      ? path.resolve(options.managedSettingsPath)
+      : path.join(baseDir, "managed-settings.json")
+    const dropInDir = path.join(baseDir, "managed-settings.d")
+
+    const filesResult = loadManagedFilesTier(baseFile, dropInDir, warnings)
+    if (filesResult.policy) {
+      return filesResult.policy
+    }
+  }
+
+  // Tier 4: Windows HKCU
+  try {
+    let hkcuRaw: Readonly<Record<string, unknown>> | undefined
+    if (options.readWindowsHkcuPolicySync) {
+      hkcuRaw = options.readWindowsHkcuPolicySync()
+    } else if (allowHostProbes && platform === "win32") {
+      hkcuRaw = readWindowsRegistryPolicy(
+        "HKCU\\SOFTWARE\\Policies\\OpenAgents\\PsionicCode",
+        execImpl
+      )
+    }
+    if (hkcuRaw && isPlainObject(hkcuRaw) && Object.keys(hkcuRaw).length > 0) {
+      return normalizeEnterpriseManagedPolicy(hkcuRaw)
+    }
+  } catch {
+    // Ignore local HKCU probe errors
+  }
+
+  return undefined
+}
+
 // ---------------------------------------------------------------------------
 // Semver Comparison & Constraint Evaluators
 // ---------------------------------------------------------------------------
@@ -1064,15 +1177,35 @@ export function filterHooksForPolicy(
   return hooks.filter((h) => h.source === "policy")
 }
 
+export function extractDeniedMcpServerNames(
+  policy: EnterpriseManagedPolicy | undefined
+): ReadonlySet<string> {
+  const names = new Set<string>()
+  if (!policy?.deniedMcpServers) return names
+  for (const name of policy.deniedMcpServers) {
+    const trimmed = name.trim().toLowerCase()
+    if (trimmed.length > 0) names.add(trimmed)
+  }
+  return names
+}
+
 export function filterMcpServersForPolicy(
   servers: ReadonlyArray<DiscoveredLocalMcpServer>,
   policy: EnterpriseManagedPolicy | undefined
 ): ReadonlyArray<DiscoveredLocalMcpServer> {
-  if (policy?.allowManagedMcpServersOnly !== true) {
-    return servers
+  if (!policy) return servers
+  const deniedPatterns = policy.deniedMcpServers ?? []
+  const afterDeny =
+    deniedPatterns.length > 0
+      ? servers.filter(
+          (srv) => !deniedPatterns.some((pat) => matchesWildcardPattern(srv.name, pat))
+        )
+      : servers
+  if (policy.allowManagedMcpServersOnly !== true) {
+    return afterDeny
   }
   const managedNames = extractManagedMcpServerNames(policy)
-  return servers.filter((srv) => {
+  return afterDeny.filter((srv) => {
     const lowerName = srv.name.trim().toLowerCase()
     if (managedNames.has(lowerName)) return true
     return srv.sources.some(

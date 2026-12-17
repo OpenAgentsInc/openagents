@@ -219,6 +219,10 @@ import {
 } from "../tools/workflowTool.ts"
 import { resolveWorkflowsRoot } from "../workflows/journal.ts"
 import {
+  resetSessionBashCwd,
+  setSessionBashCwd
+} from "@openagentsinc/agent/tools/workspaceTools.ts"
+import {
   FileStateCache,
   createDefaultWorkspaceTools,
   resolveHostShellSandboxStatus,
@@ -327,6 +331,8 @@ import {
   discoverSubdirectoryGotchas,
   formatCompactionImmuneGotchasBlock,
   formatDynamicToolCatalogBlock,
+  hasDeferredToolSurface,
+  mergeDeferredToolCandidates,
   parseDeferredToolInvocation,
   partitionToolSurface,
   selectDynamicToolsDecision,
@@ -379,9 +385,9 @@ import {
   isMutatingToolName,
   loadPersistedPermissionRules,
   normalizeToolApprovalDecision,
+  parsePermissionRuleSpec,
   persistPermissionRuleToSettings,
   toContractPermissionMode,
-  toLegacyToolApprovalDecision,
   type PermissionDecision,
   type PermissionRule,
   type StructuredToolApprovalHandler,
@@ -392,6 +398,7 @@ import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
   buildAbortedTurnHistoryCommit,
   buildDefaultSystemPrompt,
+  buildOpenAgentsCloudEndpoint,
   buildSessionRetryOptions,
   ChatProviderError,
   ChatTurnEvent,
@@ -399,11 +406,14 @@ import {
   DEFAULT_REASONING_EFFORT,
   DecoderHarnessProfile,
   isLocalPsionicQwen4Endpoint,
+  matchCatalogModel,
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
+  optionToEndpoint,
   prewarmPsionicQwen4Prefix,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   ReasoningEffortProfile,
+  resolveKnownCloudModel,
   resolveLocalPsionicFallbackEndpoints,
   type AbortedTurnCommitResult,
   type AvailableModelOption,
@@ -478,6 +488,7 @@ import {
   extractManagedMcpServerNames,
   extractManagedPermissionRules,
   filterPermissionRulesForPolicy,
+  loadLocalEnterpriseManagedPolicySync,
   type EnterpriseManagedPolicy,
   type EnterprisePolicyEvaluation,
   type ModelGovernanceCheckResult
@@ -1099,10 +1110,8 @@ export interface ChatSessionOptions {
   /** Optional callback notified when provider retry or failover triggers. */
   readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
   /**
-   * When `true`, commit structurally valid partial aborted-turn messages (with synthetic
+   * When `true` (default), commit structurally valid partial aborted-turn messages (with synthetic
    * interrupted `tool_result` blocks for dangling `tool_use`) directly into `this.history`.
-   * Defaults to `false` so `49a3b82066` post-abort `/export` behavior stays backward-compatible
-   * while `getExportHistory()` and `getLastAbortedTurnCommit()` always preserve the valid commit.
    */
   readonly commitAbortedTurns?: boolean | undefined
   /** Enable Layer-1 prefix-preserving microcompaction across turns (default: `true`). */
@@ -1137,6 +1146,8 @@ export interface ChatSessionOptions {
   readonly toolsFilter?: ReadonlyArray<string> | undefined
   /** Active named agent profile (`--agent`). */
   readonly activeAgent?: string | undefined
+  /** True when the caller explicitly selected a model on the CLI (`--model`). */
+  readonly explicitModel?: boolean | undefined
   /** Inline JSON custom agent definitions (`--agents`). */
   readonly inlineAgents?: Readonly<Record<string, unknown>> | undefined
   /** Optional JSON Schema for `synthetic_output` structured validation (`--json-schema`). */
@@ -1237,13 +1248,37 @@ function parseInlineAgentProfiles(
 function extractToolFilePath(rawArgs: string): string | undefined {
   const parsed = parseJsonArgsStrict(rawArgs)
   if (!parsed.ok) return undefined
-  for (const key of ["filePath", "path", "file_path"]) {
+  for (const key of ["filePath", "path", "file_path", "notebook_path", "notebookPath"]) {
     const val = parsed.value[key]
     if (typeof val === "string" && val.trim().length > 0) {
       return val.trim()
     }
   }
   return undefined
+}
+
+function dedupePermissionRules(rules: ReadonlyArray<PermissionRule>): Array<PermissionRule> {
+  const seen = new Set<string>()
+  const out: Array<PermissionRule> = []
+  for (const rule of rules) {
+    const pat = rule.pattern?.trim() ?? ""
+    const key = `${rule.source}|${rule.behavior}|${rule.toolName}|${pat}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(rule)
+  }
+  return out
+}
+
+function canonicalizeDirForSession(cwd: string, rawDir: string): string | undefined {
+  const trimmed = rawDir.trim()
+  if (trimmed.length === 0) return undefined
+  const resolved = path.resolve(cwd, trimmed)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    return resolved
+  }
 }
 
 function parseJsonArgsStrict(
@@ -1303,15 +1338,19 @@ export class ChatSession {
   private readonly containerVncActionTool: WorkspaceTool | undefined
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly staticExtraBuiltins: ReadonlyArray<WorkspaceTool>
+  private allAssembledTools: ReadonlyArray<WorkspaceTool> = []
   private tools: ReadonlyArray<WorkspaceTool>
   private subagentTool: SubagentWorkspaceTool | undefined
   private readonly allowAutoSkillTool: boolean
+  private readonly allowAutoLspTool: boolean
   private readonly executeBatchTool: ExecuteBatchWorkspaceTool | undefined
   private codeModeEnabled: boolean
   private dynamicTools: ReadonlyArray<WorkspaceTool> = []
   private cwd: string
+  private sessionBashCwd: string
   private readonly additionalDirs: Array<string> = []
   private sessionTitle: string | undefined
+  private sessionTitlePersisted = false
   private readonly planStore: PlanStore
   private planApprovalHandler: PlanApprovalHandler | undefined
   private askUserQuestionHandler: AskUserQuestionHandler | undefined
@@ -1332,6 +1371,9 @@ export class ChatSession {
   private readonly apiTimeoutMs: number | undefined
   private readonly toolsFilter: ReadonlyArray<string> | undefined
   private readonly activeAgentName: string | undefined
+  private readonly explicitModelOverride: boolean
+  private readonly bareMode: boolean
+  private activeTurnFetchImpl: typeof fetch | undefined
   private readonly taskDagStore: TaskDagStore
   private readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
   private skillHotReloadWatcher: SkillHotReloadWatcher | undefined
@@ -1371,7 +1413,7 @@ export class ChatSession {
   private readonly workflowsDir: string
   private readonly enableBackgroundReviews: boolean | undefined
   private readonly todoStore: TodoStore
-  private readonly lspBridge: SessionLspBridge
+  private lspBridge: SessionLspBridge
   private readonly memoryStore: PsionicMemoryStore
   private memoryPromptSectionSnapshot: string
   private readonly memoryConsolidator: MemoryConsolidator
@@ -1478,7 +1520,7 @@ export class ChatSession {
     catalog: ReadonlyArray<AvailableModelOption> = [],
     mode: ExecutionMode = "auto",
     cloudAuth?: OpenAgentsStoredAuth,
-    tools: ReadonlyArray<WorkspaceTool> = createDefaultWorkspaceTools(),
+    tools?: ReadonlyArray<WorkspaceTool>,
     cwd: string = process.cwd(),
     transcript?: SessionTranscriptWriter,
     sessionOptionsOrHarness?: ChatSessionOptions | DecoderHarnessProfile
@@ -1493,27 +1535,32 @@ export class ChatSession {
       sessionOptions?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
     this.endpoint = endpoint
     this.cwd = cwd
+    this.sessionBashCwd = cwd
     this.sessionTitle = sessionOptions?.sessionName?.trim() || undefined
     for (const rawDir of sessionOptions?.additionalDirs ?? []) {
       const trimmedDir = rawDir.trim()
       if (trimmedDir.length > 0) {
-        const resolved = path.resolve(this.cwd, trimmedDir)
-        if (!this.additionalDirs.includes(resolved)) {
-          this.additionalDirs.push(resolved)
+        const canonical = canonicalizeDirForSession(this.cwd, trimmedDir)
+        if (canonical && !this.additionalDirs.includes(canonical)) {
+          this.additionalDirs.push(canonical)
         }
       }
     }
+    const resolvedTools: ReadonlyArray<WorkspaceTool> =
+      tools ??
+      createDefaultWorkspaceTools({
+        allowedRoots: () => this.additionalDirs
+      })
     this.fallbackEndpoints = sessionOptions?.fallbackEndpoints
     this.retryOptionsOverride = sessionOptions?.retryOptions
     this.onRetryCallback = sessionOptions?.onRetry
-    this.enableLocalLlmMemory = sessionOptions?.enableLocalLlmMemory === true
     this.localLlmMemoryCaller = sessionOptions?.localLlmMemoryCaller
     this.sessionColor = sessionOptions?.sessionColor ?? "default"
     this.prefersReducedMotion =
       sessionOptions?.prefersReducedMotion ??
       (process.env["PSIONIC_REDUCED_MOTION"] === "1" || process.env["REDUCE_MOTION"] === "1")
     this.ideContextTracker = sessionOptions?.ideContextTracker ?? new IdeContextTracker()
-    this.commitAbortedTurns = sessionOptions?.commitAbortedTurns === true
+    this.commitAbortedTurns = sessionOptions?.commitAbortedTurns ?? true
     this.microCompactEnabled = sessionOptions?.microCompactEnabled !== false
     this.explicitSystemPrompt = systemPrompt
     this.catalog = catalog
@@ -1533,7 +1580,7 @@ export class ChatSession {
     this.subagentEffort = sessionOptions?.subagentEffort
     this.cloudAuth = cloudCapabilities.cloudEnabled ? cloudAuth : undefined
     const wrappedTools = tbenchCapabilities.wrapWorkspaceToolsForContainer(
-      tools,
+      resolvedTools,
       () => this.containerBinding
     )
     const containerExtras = tbenchCapabilities.createContainerExtraTools(
@@ -1595,19 +1642,67 @@ export class ChatSession {
       })
     this.planApprovalHandler = sessionOptions?.onPlanApprovalRequest
     this.askUserQuestionHandler = sessionOptions?.onAskUserQuestion
+    const explicitLspBridgeProvided = sessionOptions?.lspBridge !== undefined
+    this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
     this.worktreeManager =
       sessionOptions?.worktreeManager ??
       new MainSessionWorktreeManager({
         initialCwd: this.cwd,
         getCwd: () => this.cwd,
         worktreesBaseDir: sessionOptions?.worktreesBaseDir,
-        onCwdChange: (nextCwd) => {
+        onCwdChange: (nextCwd, previousCwd) => {
           this.cwd = nextCwd
+          this.sessionBashCwd = nextCwd
+          const sid = this.getSessionId()
+          resetSessionBashCwd(sid)
+          setSessionBashCwd(sid, nextCwd, nextCwd)
+          if (!explicitLspBridgeProvided) {
+            const preservedBackends = [...this.lspBridge.getExternalBackends()]
+            this.lspBridge.dispose()
+            this.lspBridge = new SessionLspBridge(nextCwd, {
+              externalBackends: preservedBackends
+            })
+            this.rebuildTools()
+          } else {
+            this.lspBridge.clearDiagnosticCache()
+          }
+          if (previousCwd !== nextCwd) {
+            this.scheduleBackgroundHook({
+              ...this.buildHookBaseFields(),
+              event: "CwdChanged",
+              previousCwd,
+              nextCwd,
+              source: "worktree"
+            })
+          }
+        },
+        onWorktreeCreate: (worktree) => {
+          this.scheduleBackgroundHook({
+            ...this.buildHookBaseFields(),
+            event: "WorktreeCreate",
+            worktreePath: worktree.worktreePath,
+            repoRoot: worktree.repoRoot,
+            ...(worktree.branchName !== undefined ? { branch: worktree.branchName } : {}),
+            ...(worktree.baseHead ? { headSha: worktree.baseHead } : {}),
+            ...(worktree.name ? { name: worktree.name } : {})
+          })
+        },
+        onWorktreeRemove: (info) => {
+          this.scheduleBackgroundHook({
+            ...this.buildHookBaseFields(),
+            event: "WorktreeRemove",
+            worktreePath: info.worktree.worktreePath,
+            repoRoot: info.worktree.repoRoot,
+            ...(info.worktree.branchName !== undefined
+              ? { branch: info.worktree.branchName }
+              : {}),
+            keptChanges: info.keptChanges,
+            removed: info.removed
+          })
         }
       })
     this.turnAttachmentsEnabled =
       this.depth === 0 && sessionOptions?.enableTurnAttachments !== false
-    this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
     this.memoryStore = new PsionicMemoryStore({
       cwd: this.cwd,
       sessionId: this.workspaceSessionId,
@@ -1703,6 +1798,17 @@ export class ChatSession {
     })
     const bareIsolation = this.settingsCascade.bareIsolation
     const cascadedSettings = this.settingsCascade.settings
+    this.bareMode = this.settingsCascade.bare
+    this.explicitModelOverride =
+      sessionOptions?.explicitModel === true || Boolean(mergedCliFlags?.model?.trim())
+    this.enableLocalLlmMemory =
+      sessionOptions?.enableLocalLlmMemory ?? cascadedSettings.enableLocalLlmMemory ?? false
+    if (sessionOptions?.toolSurfaceMode === undefined && cascadedSettings.toolSurfaceMode) {
+      this.toolSurfaceMode = cascadedSettings.toolSurfaceMode
+    }
+    if (sessionOptions?.reasoningEffort === undefined && cascadedSettings.reasoningEffort) {
+      this.reasoningEffort = cascadedSettings.reasoningEffort
+    }
     this.fallbackModel =
       sessionOptions?.fallbackModel?.trim() || cascadedSettings.fallbackModel?.trim() || undefined
     this.appendSystemPromptText =
@@ -1716,9 +1822,9 @@ export class ChatSession {
     for (const rawDir of cascadedSettings.additionalDirectories ?? []) {
       const trimmedDir = rawDir.trim()
       if (trimmedDir.length > 0) {
-        const resolved = path.resolve(this.cwd, trimmedDir)
-        if (!this.additionalDirs.includes(resolved)) {
-          this.additionalDirs.push(resolved)
+        const canonical = canonicalizeDirForSession(this.cwd, trimmedDir)
+        if (canonical && !this.additionalDirs.includes(canonical)) {
+          this.additionalDirs.push(canonical)
         }
       }
     }
@@ -1727,15 +1833,39 @@ export class ChatSession {
       new TaskDagStore({
         boardId: this.workspaceSessionId,
         homeDir: this.homeDir,
-        ...(sessionOptions?.taskDagDir ? { boardDir: sessionOptions.taskDagDir } : {})
+        ...(sessionOptions?.taskDagDir ? { boardDir: sessionOptions.taskDagDir } : {}),
+        onTaskCreated: (task) => {
+          this.scheduleBackgroundHook({
+            ...this.buildHookBaseFields(),
+            event: "TaskCreated",
+            taskId: task.id,
+            taskKind: "task_dag",
+            label: task.subject,
+            ...(task.owner !== undefined ? { ownerAgentId: task.owner } : {})
+          })
+        },
+        onTaskCompleted: (task) => {
+          const createdMs = Date.parse(task.createdAt)
+          const updatedMs = Date.parse(task.updatedAt)
+          const durationMs =
+            Number.isFinite(createdMs) && Number.isFinite(updatedMs)
+              ? Math.max(0, updatedMs - createdMs)
+              : 0
+          this.scheduleBackgroundHook({
+            ...this.buildHookBaseFields(),
+            event: "TaskCompleted",
+            taskId: task.id,
+            taskKind: "task_dag",
+            label: task.subject,
+            status: "completed",
+            durationMs
+          })
+        }
       })
     this.syntheticOutputTool =
-      this.depth === 0
+      this.depth === 0 && sessionOptions?.jsonSchema !== undefined
         ? createSyntheticOutputTool({
-            schema: sessionOptions?.jsonSchema ?? {
-              type: "object",
-              additionalProperties: true
-            }
+            schema: sessionOptions.jsonSchema
           })
         : undefined
     const cascadeDisableSandbox =
@@ -1766,22 +1896,15 @@ export class ChatSession {
         this.permissionModeFloor ??
         "bypassPermissions"
     )
-    const persistedRules =
-      !this.loadSettingsPermissionsEnabled
-        ? []
-        : loadPersistedPermissionRules({
-            cwd: this.cwd,
-            homeDir: this.homeDir,
-            trustedWorkspace: this.workspaceTrusted,
-            managedSettingsPath: this.managedSettingsPath
-          })
-    this.enterprisePolicy = sessionOptions?.enterprisePolicy
-    const managedPolicyPermissionRules = extractManagedPermissionRules(this.enterprisePolicy)
+    this.enterprisePolicy =
+      sessionOptions?.enterprisePolicy ??
+      loadLocalEnterpriseManagedPolicySync({
+        cwd: this.cwd,
+        homeDir: this.homeDir,
+        managedSettingsPath: this.managedSettingsPath
+      })
     this.configuredPermissionRules = [
-      ...filterPermissionRulesForPolicy(
-        [...managedPolicyPermissionRules, ...this.explicitPermissionRules, ...persistedRules],
-        this.enterprisePolicy
-      )
+      ...this.computeConfiguredPermissionRules(this.settingsCascade)
     ]
     this.costLedger = sessionOptions?.costLedger ?? new CostLedger()
     this.promptCacheTracker = sessionOptions?.promptCacheTracker ?? new PromptCacheTracker()
@@ -1853,8 +1976,10 @@ export class ChatSession {
         })
       }
     }
-    if (!bareIsolation.skipLsp && this.pluginLoadResult.lspServers.length > 0) {
-      registerPluginLspBackends(this.lspBridge, this.pluginLoadResult.lspServers, {
+    const initialPluginLspServers =
+      this.pluginLoadResult.resolvedLspServers ?? this.pluginLoadResult.lspServers
+    if (!bareIsolation.skipLsp && initialPluginLspServers.length > 0) {
+      registerPluginLspBackends(this.lspBridge, initialPluginLspServers, {
         scrubEnv: this.scrubEnvEnabled,
         envAllowlist: this.envAllowlist
       })
@@ -1869,8 +1994,10 @@ export class ChatSession {
       loadSettingsHooks: bareIsolation.skipHooks ? false : sessionOptions?.loadSettingsHooks,
       trustWorkspaceHooks: sessionOptions?.trustWorkspaceHooks ?? this.workspaceTrusted,
       fetchImpl: this.hookFetchImpl,
-      lookupImpl: this.hookLookupImpl
+      lookupImpl: this.hookLookupImpl,
+      agentTools: this.baseTools
     })
+    this.hookRunner.setAgentTools(this.baseTools)
     if (sessionOptions?.watchSettings === true) {
       this.settingsWatcher = watchSettingsCascade({
         cwd: this.cwd,
@@ -1918,6 +2045,15 @@ export class ChatSession {
       cwd: this.cwd,
       initialInstructionPaths: this.workspaceInstructions.map((f) => f.filePath)
     })
+    if (this.workspaceInstructions.length > 0) {
+      this.scheduleBackgroundHook({
+        ...this.buildHookBaseFields(),
+        event: "InstructionsLoaded",
+        files: this.workspaceInstructions.map((f) => f.filePath),
+        totalChars: this.workspaceInstructions.reduce((sum, f) => sum + f.content.length, 0),
+        scopes: [...new Set(this.workspaceInstructions.map((f) => f.scope))]
+      })
+    }
     if (bareIsolation.skipAutoMemory) {
       this.memoryPromptSectionSnapshot = ""
       this.legacyMemoryEntries = []
@@ -1986,6 +2122,34 @@ export class ChatSession {
             managedSettingsPath: this.managedSettingsPath
           })
         : []
+    const startupActiveProfile = this.getActiveAgentProfile()
+    if (startupActiveProfile) {
+      if (
+        startupActiveProfile.model &&
+        startupActiveProfile.model.toLowerCase() !== "inherit" &&
+        !this.explicitModelOverride
+      ) {
+        this.applyAgentProfileModel(startupActiveProfile.model)
+      }
+      if (
+        startupActiveProfile.effort &&
+        startupActiveProfile.effort !== "inherit" &&
+        sessionOptions?.reasoningEffort === undefined &&
+        cascadedSettings.effortLevel === undefined
+      ) {
+        this.reasoningEffort = startupActiveProfile.effort
+      }
+      if (
+        startupActiveProfile.permissionMode &&
+        sessionOptions?.permissionMode === undefined &&
+        cascadedSettings.permissionMode === undefined
+      ) {
+        this.permissionMode = enforcePermissionFloor(
+          this.permissionModeFloor ?? "bypassPermissions",
+          startupActiveProfile.permissionMode
+        )
+      }
+    }
     this.outputStyles =
       this.depth === 0
         ? mergeBuiltinLearningOutputStyle(
@@ -2023,21 +2187,76 @@ export class ChatSession {
       executeRaw: () => Effect.succeed({ ok: true, preview: "", content: "" })
     }
     this.allowAutoSkillTool =
-      !tools.some((t) => t.name === "skill") &&
+      !resolvedTools.some((t) => t.name === "skill") &&
       filterToolsByPolicy([dummySkillProbe], {
         allowedTools: sessionOptions?.allowedToolsPolicy,
         disallowedTools: sessionOptions?.disallowedToolsPolicy
       }).length > 0
+    this.allowAutoLspTool =
+      this.depth === 0 && !resolvedTools.some((t) => t.name === LSP_TOOL_NAME)
 
     const extraBuiltins: Array<WorkspaceTool> = []
     if (this.depth === 0) {
-      if (!tools.some((t) => t.name === "todowrite")) {
+      if (!resolvedTools.some((t) => t.name === "todowrite")) {
         extraBuiltins.push(...createTodoTools(this.todoStore))
       }
-      if (!tools.some((t) => t.name === "webfetch")) {
-        extraBuiltins.push(createWebFetchTool())
+      if (!resolvedTools.some((t) => t.name === "webfetch")) {
+        extraBuiltins.push(
+          createWebFetchTool(
+            (input, init) => (this.activeTurnFetchImpl ?? this.hookFetchImpl ?? fetch)(input, init),
+            {
+              lookupImpl: this.hookLookupImpl,
+              extractWithPrompt: async (req) => {
+                try {
+                  let extractedText = ""
+                  await Effect.runPromise(
+                    streamChatTurn(
+                      this.endpoint,
+                      [
+                        {
+                          role: "system",
+                          content:
+                            "Extract concise, accurate answers from the provided web page Markdown according to the user's extraction prompt. Do not call tools."
+                        },
+                        {
+                          role: "user",
+                          content: `URL: ${req.url}\nExtraction prompt: ${req.prompt}\n\nFetched content:\n${req.content.slice(0, 32_000)}`
+                        }
+                      ],
+                      {
+                        toolChoice: "none",
+                        reasoningEffort: "low",
+                        retry: BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
+                        signal: req.signal,
+                        fetchImpl: this.activeTurnFetchImpl ?? this.hookFetchImpl
+                      }
+                    ).pipe(
+                      Stream.runForEach((ev) =>
+                        Effect.sync(() => {
+                          if (ChatTurnEvent.guards.Delta(ev)) {
+                            extractedText += ev.text
+                          } else if (
+                            ChatTurnEvent.guards.Done(ev) &&
+                            extractedText.trim().length === 0 &&
+                            ev.text.trim().length > 0
+                          ) {
+                            extractedText = ev.text
+                          }
+                        })
+                      )
+                    )
+                  )
+                  const trimmed = extractedText.trim()
+                  return trimmed.length > 0 ? trimmed : req.content
+                } catch {
+                  return req.content
+                }
+              }
+            }
+          )
+        )
       }
-      if (!tools.some((t) => t.name === READ_PDF_TOOL_NAME)) {
+      if (!resolvedTools.some((t) => t.name === READ_PDF_TOOL_NAME)) {
         extraBuiltins.push(
           createReadPdfWorkspaceTool({
             ...sessionOptions?.readPdfOptions,
@@ -2046,25 +2265,31 @@ export class ChatSession {
           })
         )
       }
-      if (!tools.some((t) => t.name === WEBSEARCH_TOOL_NAME)) {
+      if (!resolvedTools.some((t) => t.name === WEBSEARCH_TOOL_NAME)) {
         extraBuiltins.push(createWebSearchWorkspaceTool(sessionOptions?.webSearchOptions))
       }
-      if (!bareIsolation.skipLsp && !tools.some((t) => t.name === LSP_TOOL_NAME)) {
-        extraBuiltins.push(createLspTool(this.lspBridge))
-      }
-      if (!tools.some((t) => t.name === TASK_CREATE_TOOL_NAME)) {
+      if (!resolvedTools.some((t) => t.name === TASK_CREATE_TOOL_NAME)) {
         extraBuiltins.push(...createTaskDagTools(this.taskDagStore))
       }
-      if (this.syntheticOutputTool && !tools.some((t) => t.name === SYNTHETIC_OUTPUT_TOOL_NAME)) {
+      if (
+        this.syntheticOutputTool &&
+        !resolvedTools.some((t) => t.name === SYNTHETIC_OUTPUT_TOOL_NAME)
+      ) {
         extraBuiltins.push(this.syntheticOutputTool)
       }
       if (
-        !tools.some((t) => t.name === NOTEBOOK_READ_TOOL_NAME) &&
-        !tools.some((t) => t.name === NOTEBOOK_EDIT_TOOL_NAME)
+        !resolvedTools.some((t) => t.name === NOTEBOOK_READ_TOOL_NAME) &&
+        !resolvedTools.some((t) => t.name === NOTEBOOK_EDIT_TOOL_NAME)
       ) {
-        extraBuiltins.push(...createNotebookTools({ fileStateCache: this.fileStateCache }))
+        extraBuiltins.push(
+          ...createNotebookTools({
+            fileStateCache: this.fileStateCache,
+            cwd: () => this.sessionBashCwd,
+            allowedRoots: () => this.additionalDirs
+          })
+        )
       }
-      if (!tools.some((t) => t.name === CONFIG_TOOL_NAME)) {
+      if (!resolvedTools.some((t) => t.name === CONFIG_TOOL_NAME)) {
         extraBuiltins.push(
           createConfigTool({
             homeDir: this.homeDir,
@@ -2111,21 +2336,21 @@ export class ChatSession {
           })
         )
       }
-      if (!tools.some((t) => t.name === TASK_STOP_TOOL_NAME)) {
+      if (!resolvedTools.some((t) => t.name === TASK_STOP_TOOL_NAME)) {
         extraBuiltins.push(createTaskStopTool(this.taskRuntime))
       }
-      if (!tools.some((t) => t.name === TASK_OUTPUT_TOOL_NAME)) {
+      if (!resolvedTools.some((t) => t.name === TASK_OUTPUT_TOOL_NAME)) {
         extraBuiltins.push(createTaskOutputTool(this.taskRuntime))
       }
       if (
-        !tools.some((t) => t.name === ENTER_WORKTREE_TOOL_NAME) &&
-        !tools.some((t) => t.name === EXIT_WORKTREE_TOOL_NAME)
+        !resolvedTools.some((t) => t.name === ENTER_WORKTREE_TOOL_NAME) &&
+        !resolvedTools.some((t) => t.name === EXIT_WORKTREE_TOOL_NAME)
       ) {
         extraBuiltins.push(...createWorktreeTools(this.worktreeManager).tools)
       }
       if (
-        !tools.some((t) => t.name === CRON_CREATE_TOOL_NAME) &&
-        !tools.some((t) => t.name === SLEEP_TOOL_NAME)
+        !resolvedTools.some((t) => t.name === CRON_CREATE_TOOL_NAME) &&
+        !resolvedTools.some((t) => t.name === SLEEP_TOOL_NAME)
       ) {
         extraBuiltins.push(
           ...createSchedulerTools({
@@ -2135,10 +2360,10 @@ export class ChatSession {
           })
         )
       }
-      if (!tools.some((t) => t.name === "get_goal")) {
+      if (!resolvedTools.some((t) => t.name === "get_goal")) {
         extraBuiltins.push(...createGoalTools(this.goalStore, () => this.persistentMode))
       }
-      if (!tools.some((t) => t.name === "rsi_loop_state")) {
+      if (!resolvedTools.some((t) => t.name === "rsi_loop_state")) {
         extraBuiltins.push(
           ...createRsiTools({
             store: this.rsiStore,
@@ -2262,7 +2487,7 @@ export class ChatSession {
       ]
       for (const teamTool of teamTools) {
         if (
-          !tools.some((t) => t.name === teamTool.name) &&
+          !resolvedTools.some((t) => t.name === teamTool.name) &&
           !extraBuiltins.some((t) => t.name === teamTool.name)
         ) {
           extraBuiltins.push(teamTool)
@@ -2270,8 +2495,8 @@ export class ChatSession {
       }
     } else if (
       this.depth === 0 &&
-      !tools.some((t) => t.name === TEAM_CREATE_TOOL_NAME) &&
-      !tools.some((t) => t.name === TEAM_DELETE_TOOL_NAME)
+      !resolvedTools.some((t) => t.name === TEAM_CREATE_TOOL_NAME) &&
+      !resolvedTools.some((t) => t.name === TEAM_DELETE_TOOL_NAME)
     ) {
       extraBuiltins.push(
         ...createTeamLifecycleTools({
@@ -2283,7 +2508,7 @@ export class ChatSession {
     const shouldAttachAgent =
       this.depth === 0 &&
       sessionOptions?.enableSubagents !== false &&
-      !tools.some((tool) => tool.name === AGENT_TOOL_NAME)
+      !resolvedTools.some((tool) => tool.name === AGENT_TOOL_NAME)
 
     let attachedSubagentTool: import("./subagent.ts").SubagentWorkspaceTool | undefined
     if (shouldAttachAgent) {
@@ -2325,23 +2550,25 @@ export class ChatSession {
         },
         registry: this.subagents,
         taskRuntime: this.taskRuntime,
-        wrapApprovalHandler: ({ workerId, workerName, leaderHandler, signal }) =>
-          this.teamManager
-            ? createWorkerApprovalHandler({
-                workerId,
-                workerName,
-                workerSessionId: this.getSessionId(),
-                leaderId: this.agentId,
-                teamId: this.teamManager.teamId,
-                mailbox: this.teamManager.mailbox,
-                leaderOnApprovalRequest: leaderHandler,
-                onLeaderAllowSessionRule: (toolName, _opts) => {
-                  this.addSessionAllowRule(toolName)
-                },
-                enableMailboxFallback: false,
-                signal
-              })
-            : leaderHandler,
+        wrapApprovalHandler: ({ workerId, workerName, leaderHandler, signal }) => {
+          if (!leaderHandler) return undefined
+          return async (req) => {
+            if (signal?.aborted) return "deny"
+            const label = workerName.trim() || workerId
+            const rawDecision = await leaderHandler({
+              ...req,
+              summary: `[worker: ${label}] ${req.summary}`,
+              reason: `${req.reason} (requested by subagent '${label}')`,
+              workerId,
+              workerName: label
+            })
+            const normalized = normalizeToolApprovalDecision(rawDecision)
+            if (normalized.kind === "allow-session") {
+              this.addSessionAllowRule(req.toolName)
+            }
+            return rawDecision
+          }
+        },
         onSubagentStart: (info) => {
           this.teamManager?.recordSubagentLifecycle({
             agentId: info.subagentId,
@@ -2393,7 +2620,7 @@ export class ChatSession {
     if (
       this.depth === 0 &&
       attachedSubagentTool &&
-      !tools.some((tool) => tool.name === WORKFLOW_TOOL_NAME)
+      !resolvedTools.some((tool) => tool.name === WORKFLOW_TOOL_NAME)
     ) {
       extraBuiltins.push(
         createWorkflowTool({
@@ -2406,7 +2633,7 @@ export class ChatSession {
     }
 
     this.executeBatchTool =
-      this.depth === 0 && !tools.some((t) => t.name === EXECUTE_BATCH_TOOL_NAME)
+      this.depth === 0 && !resolvedTools.some((t) => t.name === EXECUTE_BATCH_TOOL_NAME)
         ? createExecuteBatchWorkspaceTool({
             isEnabled: () => this.codeModeEnabled,
             getAvailableTools: () => this.getTools(),
@@ -2419,6 +2646,128 @@ export class ChatSession {
     this.staticExtraBuiltins = extraBuiltins
     this.tools = []
     this.rebuildTools()
+  }
+
+  private computeConfiguredPermissionRules(
+    cascade: SettingsCascadeResult
+  ): ReadonlyArray<PermissionRule> {
+    const managedPolicyPermissionRules = extractManagedPermissionRules(this.enterprisePolicy)
+    if (!this.loadSettingsPermissionsEnabled) {
+      return filterPermissionRulesForPolicy(
+        dedupePermissionRules([
+          ...managedPolicyPermissionRules,
+          ...this.explicitPermissionRules
+        ]),
+        this.enterprisePolicy
+      )
+    }
+    if (
+      cascade.bare &&
+      cascade.bareIsolation.skipUserSettings &&
+      cascade.bareIsolation.skipProjectSettings &&
+      cascade.bareIsolation.skipLocalSettings
+    ) {
+      return filterPermissionRulesForPolicy(
+        dedupePermissionRules([
+          ...managedPolicyPermissionRules,
+          ...this.explicitPermissionRules,
+          ...cascade.permissionRules
+        ]),
+        this.enterprisePolicy
+      )
+    }
+    const allowedRuleSources = new Set<string>(["policy", "cli"])
+    for (const src of cascade.activeSources) {
+      if (src === "user") allowedRuleSources.add("userSettings")
+      else if (src === "project") allowedRuleSources.add("projectSettings")
+      else if (src === "local") allowedRuleSources.add("localSettings")
+      else allowedRuleSources.add(src)
+    }
+    const persistedRules = loadPersistedPermissionRules({
+      cwd: this.cwd,
+      homeDir: this.homeDir,
+      trustedWorkspace: this.workspaceTrusted,
+      managedSettingsPath: this.managedSettingsPath
+    }).filter((rule) => allowedRuleSources.has(rule.source))
+    return filterPermissionRulesForPolicy(
+      dedupePermissionRules([
+        ...managedPolicyPermissionRules,
+        ...this.explicitPermissionRules,
+        ...cascade.permissionRules,
+        ...persistedRules
+      ]),
+      this.enterprisePolicy
+    )
+  }
+
+  private applyAgentProfileModel(requestedModel: string): void {
+    const trimmed = requestedModel.trim()
+    if (trimmed.length === 0 || trimmed.toLowerCase() === "inherit") return
+    const matched = matchCatalogModel(this.catalog, trimmed)
+    if (matched) {
+      if (checkModelAllowed(matched.id, matched.provider, this.enterprisePolicy).allowed) {
+        this.endpoint = optionToEndpoint(matched)
+        this.learnedContextWindowTokens = undefined
+      }
+      return
+    }
+    if (cloudCapabilities.cloudEnabled && this.mode !== "local" && this.cloudAuth) {
+      const knownCloud = resolveKnownCloudModel(trimmed)
+      if (knownCloud) {
+        const cloudEndpoint = buildOpenAgentsCloudEndpoint(this.cloudAuth, knownCloud.id)
+        if (
+          checkModelAllowed(cloudEndpoint.model, cloudEndpoint.provider, this.enterprisePolicy)
+            .allowed
+        ) {
+          this.endpoint = cloudEndpoint
+          this.learnedContextWindowTokens = undefined
+          return
+        }
+      }
+    }
+    if (
+      this.catalog.length === 0 &&
+      checkModelAllowed(trimmed, this.endpoint.provider, this.enterprisePolicy).allowed
+    ) {
+      this.endpoint = { ...this.endpoint, model: trimmed }
+      this.learnedContextWindowTokens = undefined
+    }
+  }
+
+  private getActiveAgentPermissionRules(): ReadonlyArray<PermissionRule> {
+    const profile = this.getActiveAgentProfile()
+    if (!profile) return []
+    const rules: Array<PermissionRule> = []
+    for (const rawSpec of profile.disallowedTools ?? []) {
+      const parsed = parsePermissionRuleSpec(rawSpec, "deny", "cli")
+      if (parsed) rules.push(parsed)
+    }
+    for (const rawSpec of profile.allowedTools ?? []) {
+      const parsed = parsePermissionRuleSpec(rawSpec, "allow", "cli")
+      if (parsed) rules.push(parsed)
+    }
+    if (
+      (profile.allowedTools && profile.allowedTools.length > 0) ||
+      (profile.mcpServers && profile.mcpServers.length > 0)
+    ) {
+      const candidateTools = [...this.allAssembledTools, ...this.dynamicTools]
+      const permittedNames = new Set(
+        filterToolsByPolicy(candidateTools, {
+          allowedTools: profile.allowedTools,
+          mcpServers: profile.mcpServers
+        }).map((t) => t.name)
+      )
+      for (const tool of candidateTools) {
+        if (!permittedNames.has(tool.name)) {
+          rules.push({
+            toolName: tool.name,
+            behavior: "deny",
+            source: "cli"
+          })
+        }
+      }
+    }
+    return dedupePermissionRules(rules)
   }
 
   private buildSessionSkillTool(): WorkspaceTool | undefined {
@@ -2473,6 +2822,13 @@ export class ChatSession {
       )
     }
     if (
+      this.allowAutoLspTool &&
+      !this.settingsCascade.bareIsolation.skipLsp &&
+      !baseAndStaticNames.has(LSP_TOOL_NAME)
+    ) {
+      dynamicBuiltins.push(createLspTool(this.lspBridge))
+    }
+    if (
       this.mcpManager &&
       !baseAndStaticNames.has(LIST_MCP_RESOURCES_TOOL_NAME) &&
       !baseAndStaticNames.has(READ_MCP_RESOURCE_TOOL_NAME)
@@ -2483,6 +2839,7 @@ export class ChatSession {
   }
 
   private rebuildTools(): void {
+    this.hookRunner.setAgentTools(this.baseTools)
     const skillTool = this.buildSessionSkillTool()
     const interactiveAndMcp = this.buildInteractiveAndMcpTools()
     let assembled = assembleToolPool([
@@ -2499,7 +2856,20 @@ export class ChatSession {
         assembled = assembled.filter((tool) => allowSet.has(tool.name.toLowerCase()))
       }
     }
-    this.tools = assembled
+    this.allAssembledTools = assembled
+    const activeProfile = this.getActiveAgentProfile()
+    let filtered = activeProfile
+      ? filterToolsByPolicy(assembled, {
+          allowedTools: activeProfile.allowedTools,
+          disallowedTools: activeProfile.disallowedTools,
+          mcpServers: activeProfile.mcpServers
+        })
+      : assembled
+    const blanketDenied = this.getBlanketDeniedToolNames(filtered)
+    if (blanketDenied.size > 0) {
+      filtered = filtered.filter((tool) => !blanketDenied.has(tool.name))
+    }
+    this.tools = filtered
   }
 
   private getActiveModelLabel(): string | undefined {
@@ -2611,7 +2981,16 @@ export class ChatSession {
     if (memoryBlock.length > 0) {
       sections.push(memoryBlock)
     }
-    const dynamicCatalogBlock = formatDynamicToolCatalogBlock(this.dynamicTools)
+    const catalogTools =
+      this.toolSurfaceMode === "lean" && this.depth === 0
+        ? mergeDeferredToolCandidates(
+            this.resolveTurnToolSurface().dynamicToolCandidates,
+            []
+          )
+        : this.dynamicTools.filter(
+            (t) => !this.getBlanketDeniedToolNames(this.dynamicTools).has(t.name)
+          )
+    const dynamicCatalogBlock = formatDynamicToolCatalogBlock(catalogTools)
     if (dynamicCatalogBlock.length > 0) {
       sections.push(dynamicCatalogBlock)
     }
@@ -3070,20 +3449,32 @@ export class ChatSession {
     readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
     readonly toolMap: ReadonlyMap<string, WorkspaceTool>
   } {
-    const baseWithBatch =
+    const registeredBase =
+      this.allAssembledTools.length > 0 ? this.allAssembledTools : this.tools
+    const registeredWithBatch =
       this.codeModeEnabled && this.executeBatchTool
-        ? [...this.tools, this.executeBatchTool]
-        : this.tools
+        ? [...registeredBase, this.executeBatchTool]
+        : registeredBase
     const containerExtras = this.getActiveContainerExtraTools()
     const withContainerExtras =
-      containerExtras.length > 0 ? [...baseWithBatch, ...containerExtras] : baseWithBatch
+      containerExtras.length > 0
+        ? [...registeredWithBatch, ...containerExtras]
+        : registeredWithBatch
     const allRegistered = assembleToolPool(
       this.dynamicTools.length === 0
         ? withContainerExtras
         : [...withContainerExtras, ...this.dynamicTools]
     )
+    const activeProfile = this.getActiveAgentProfile()
+    const profileFiltered = activeProfile
+      ? filterToolsByPolicy(allRegistered, {
+          allowedTools: activeProfile.allowedTools,
+          disallowedTools: activeProfile.disallowedTools,
+          mcpServers: activeProfile.mcpServers
+        })
+      : allRegistered
     const blanketDenied = this.getBlanketDeniedToolNames(allRegistered)
-    const allActive = assembleToolPool(allRegistered, blanketDenied)
+    const allActive = assembleToolPool(profileFiltered, blanketDenied)
     const partition = partitionToolSurface(allActive, {
       surfaceMode: this.toolSurfaceMode,
       goalActive: this.goalStore.getGoal() !== undefined,
@@ -3120,12 +3511,22 @@ export class ChatSession {
         !blanketDenied.has(extra.name) &&
         !visibleBaseList.some((existing) => existing.name === extra.name)
     )
-    const visibleBase =
+    let visibleBase =
       activeVisibleExtras.length > 0
         ? [...visibleBaseList, ...activeVisibleExtras]
         : visibleBaseList
+    const syntheticActive =
+      this.syntheticOutputTool !== undefined &&
+      allActive.some((t) => t.name === SYNTHETIC_OUTPUT_TOOL_NAME)
+    if (
+      syntheticActive &&
+      this.syntheticOutputTool &&
+      !visibleBase.some((t) => t.name === SYNTHETIC_OUTPUT_TOOL_NAME)
+    ) {
+      visibleBase = [...visibleBase, this.syntheticOutputTool]
+    }
     // Keep full dynamic candidates in `deferredCandidatePool` (excluding only container/coordinator
-    // exclusions) so `call_dynamic_tool` can unwrap mutating MCP tools and return explicit
+    // exclusions) so `call_dynamic_tool` can unwrap mutating tools and return explicit
     // `plan mode` / permission denials rather than `unknown tool` / `invalid arguments`.
     let deferredCandidatePool =
       this.containerBinding !== null
@@ -3136,13 +3537,27 @@ export class ChatSession {
         (t) => isToolAllowedInCoordinatorMode(t).allowed
       )
     }
-    const dynamicToolCandidates = filterForSession(partition.dynamicCandidates)
+    if (syntheticActive) {
+      deferredCandidatePool = deferredCandidatePool.filter(
+        (t) => t.name !== SYNTHETIC_OUTPUT_TOOL_NAME
+      )
+    }
+    const dynamicToolCandidates = filterForSession(
+      syntheticActive
+        ? partition.dynamicCandidates.filter((t) => t.name !== SYNTHETIC_OUTPUT_TOOL_NAME)
+        : partition.dynamicCandidates
+    )
     // Include registered (even blanket-denied) tools in toolMap so hallucinated calls
     // hit `evaluatePermission()` and return an explicit permission-rule denial.
     const toolMap = new Map<string, WorkspaceTool>(allRegistered.map((t) => [t.name, t]))
 
     let visibleTools: ReadonlyArray<WorkspaceTool> = visibleBase
-    if (this.depth === 0 && this.dynamicTools.length > 0 && deferredCandidatePool.length > 0) {
+    if (
+      hasDeferredToolSurface(deferredCandidatePool, {
+        surfaceMode: this.toolSurfaceMode,
+        depth: this.depth
+      })
+    ) {
       const deferredProxies = createDeferredDynamicTools(() => deferredCandidatePool)
       const existingNames = new Set(visibleBase.map((t) => t.name))
       const appended: Array<WorkspaceTool> = [...visibleBase]
@@ -3422,19 +3837,8 @@ export class ChatSession {
     this.settingsCascade = next
     const s = next.settings
     if (this.loadSettingsPermissionsEnabled) {
-      const persisted = loadPersistedPermissionRules({
-        cwd: this.cwd,
-        homeDir: this.homeDir,
-        trustedWorkspace: this.workspaceTrusted,
-        managedSettingsPath: this.managedSettingsPath
-      })
-      const managedRules = extractManagedPermissionRules(this.enterprisePolicy)
-      this.configuredPermissionRules = [
-        ...filterPermissionRulesForPolicy(
-          [...managedRules, ...this.explicitPermissionRules, ...persisted],
-          this.enterprisePolicy
-        )
-      ]
+      this.configuredPermissionRules = [...this.computeConfiguredPermissionRules(next)]
+      this.rebuildTools()
     }
     if (s.permissionMode !== undefined) {
       this.permissionMode = enforcePermissionFloor(
@@ -3453,11 +3857,20 @@ export class ChatSession {
   }
 
   reloadSettingsCascade(): SettingsCascadeResult {
+    const activeCliContext = getActiveCliSettingsContext()
+    const mergedCliFlags: Partial<PsionicSettings> | undefined =
+      activeCliContext?.cliFlags || this.cliSettingsFlags
+        ? { ...activeCliContext?.cliFlags, ...this.cliSettingsFlags }
+        : undefined
     const next = loadSettingsCascade({
       cwd: this.cwd,
       homeDir: this.homeDir,
+      configDir: activeCliContext?.configDir,
       trustedWorkspace: this.workspaceTrusted,
-      cliFlags: this.cliSettingsFlags,
+      cliFlags: mergedCliFlags,
+      extraSettings: activeCliContext?.extraSettings,
+      settingSources: activeCliContext?.settingSources,
+      bare: this.bareMode,
       managedSettingsPath: this.managedSettingsPath
     })
     this.applyReloadedSettingsCascade(next)
@@ -3600,6 +4013,10 @@ export class ChatSession {
     const sessionsRoot =
       this.sandboxConfig?.sessionsRoot ??
       (this.homeDir ? path.join(this.homeDir, ".openagents", "sessions") : undefined)
+    const extraWriteDirs = [
+      ...(this.sandboxConfig?.extraAllowedWriteDirs ?? []),
+      ...this.additionalDirs
+    ]
     return {
       ...this.sandboxConfig,
       enabled: this.containerBinding === null ? this.hostShellSandboxEnabled : false,
@@ -3607,6 +4024,7 @@ export class ChatSession {
       ...(this.sandboxConfig?.homeDir !== undefined || this.homeDir !== undefined
         ? { homeDir: this.sandboxConfig?.homeDir ?? this.homeDir }
         : {}),
+      ...(extraWriteDirs.length > 0 ? { extraAllowedWriteDirs: extraWriteDirs } : {}),
       watchdog: this.getOrCreateShellOutputWatchdog(),
       onReceipt: (audit) => {
         this.recordShellSandboxReceipt(audit)
@@ -4036,7 +4454,7 @@ export class ChatSession {
     options: {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
-      readonly onApprovalRequest?: ToolApprovalHandler | undefined
+      readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
       readonly onProgress?: ((detail: string) => void) | undefined
     } = {}
   ): Effect.Effect<{
@@ -4085,13 +4503,29 @@ export class ChatSession {
       context,
       signal: options.signal,
       fetchImpl: options.fetchImpl,
-      onApprovalRequest: options.onApprovalRequest,
+      onApprovalRequest: options.onApprovalRequest as unknown as ToolApprovalHandler | undefined,
       onProgress: options.onProgress
     })
   }
 
   getCustomAgentProfiles(): ReadonlyArray<CustomAgentProfile> {
     return this.customAgentProfiles
+  }
+
+  reloadCustomAgentProfiles(): ReadonlyArray<CustomAgentProfile> {
+    if (this.depth === 0) {
+      this.customAgentProfiles = discoverCustomAgentProfiles(this.cwd, {
+        homeDir: this.homeDir,
+        trustedWorkspace: this.workspaceTrusted,
+        pluginProfiles: this.pluginLoadResult.agents,
+        cliProfiles: this.cliAgentProfiles,
+        cliAgentDirs: this.cliAgentDirs,
+        managedAgentDirs: this.managedAgentDirs,
+        managedSettingsPath: this.managedSettingsPath
+      })
+      this.rebuildTools()
+    }
+    return this.getCustomAgentProfiles()
   }
 
   getOutputStyles(): ReadonlyArray<OutputStyleDefinition> {
@@ -4242,8 +4676,9 @@ export class ChatSession {
     if (this.mcpManager) {
       this.mcpManager.setPluginServers(nextPlugins.mcpServers)
     }
-    if (nextPlugins.lspServers.length > 0) {
-      registerPluginLspBackends(this.lspBridge, nextPlugins.lspServers, {
+    const reloadedLspServers = nextPlugins.resolvedLspServers ?? nextPlugins.lspServers
+    if (!this.settingsCascade.bareIsolation.skipLsp && reloadedLspServers.length > 0) {
+      registerPluginLspBackends(this.lspBridge, reloadedLspServers, {
         scrubEnv: this.scrubEnvEnabled,
         envAllowlist: this.envAllowlist
       })
@@ -4296,8 +4731,13 @@ export class ChatSession {
   }
 
   getPermissionRules(): ReadonlyArray<PermissionRule> {
+    const agentRules = this.getActiveAgentPermissionRules()
     return filterPermissionRulesForPolicy(
-      [...this.configuredPermissionRules, ...this.sessionAllowRules],
+      dedupePermissionRules([
+        ...this.configuredPermissionRules,
+        ...agentRules,
+        ...this.sessionAllowRules
+      ]),
       this.enterprisePolicy
     )
   }
@@ -4311,6 +4751,39 @@ export class ChatSession {
     } else {
       this.configuredPermissionRules.push(rule)
     }
+    this.rebuildTools()
+  }
+
+  removePermissionRule(
+    rule: Pick<PermissionRule, "toolName" | "behavior"> & {
+      readonly pattern?: string | undefined
+    }
+  ): boolean {
+    const targetPattern = rule.pattern?.trim() || undefined
+    const matchesTarget = (candidate: PermissionRule): boolean =>
+      candidate.toolName === rule.toolName &&
+      candidate.behavior === rule.behavior &&
+      (candidate.pattern?.trim() || undefined) === targetPattern
+
+    let removed = false
+    const nextConfigured = this.configuredPermissionRules.filter((candidate) => {
+      if (matchesTarget(candidate)) {
+        removed = true
+        return false
+      }
+      return true
+    })
+    this.configuredPermissionRules = nextConfigured
+
+    for (let idx = this.sessionAllowRules.length - 1; idx >= 0; idx -= 1) {
+      if (matchesTarget(this.sessionAllowRules[idx]!)) {
+        this.sessionAllowRules.splice(idx, 1)
+        removed = true
+      }
+    }
+
+    this.rebuildTools()
+    return removed
   }
 
   addSessionAllowRule(toolName: string, pattern?: string): void {
@@ -4383,7 +4856,14 @@ export class ChatSession {
       rules: this.getPermissionRules(),
       rawArgs: opts.rawArgs,
       input: opts.parsedInput,
-      dangerouslyDisableSandbox: opts.dangerouslyDisableSandbox
+      dangerouslyDisableSandbox: opts.dangerouslyDisableSandbox,
+      ...(this.containerBinding === null
+        ? {
+            cwd: this.sessionBashCwd,
+            additionalDirs: this.additionalDirs,
+            confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1"
+          }
+        : {})
     })
   }
 
@@ -4708,6 +5188,8 @@ export class ChatSession {
   setSessionName(name: string | undefined): string | undefined {
     const cleaned = name?.trim()
     this.sessionTitle = cleaned && cleaned.length > 0 ? cleaned.slice(0, 120) : undefined
+    this.sessionTitlePersisted = true
+    this.transcript?.recordSessionRename?.(this.sessionTitle)
     return this.sessionTitle
   }
 
@@ -4741,6 +5223,22 @@ export class ChatSession {
     }
     this.additionalDirs.push(canonical)
     return { ok: true, path: canonical, alreadyAdded: false }
+  }
+
+  removeDirectory(dirPath: string): boolean {
+    const trimmed = dirPath.trim()
+    if (trimmed.length === 0) return false
+    const resolved = path.resolve(this.cwd, trimmed)
+    const canonical = canonicalizeDirForSession(this.cwd, trimmed)
+    let removed = false
+    for (let idx = this.additionalDirs.length - 1; idx >= 0; idx -= 1) {
+      const existing = this.additionalDirs[idx]!
+      if (existing === canonical || existing === resolved) {
+        this.additionalDirs.splice(idx, 1)
+        removed = true
+      }
+    }
+    return removed
   }
 
   getLastAssistantResponse(): string | undefined {
@@ -4954,12 +5452,41 @@ export class ChatSession {
 
   private buildPostCompactionMessages(
     mode: PostCompactionMode,
-    existingMessages: ReadonlyArray<ChatMessage>,
-    overflowAttempt = 1
+    existingOrOptions?:
+      | ReadonlyArray<ChatMessage>
+      | {
+          readonly overflowAttempt?: number | undefined
+          readonly skipFileReads?: boolean | undefined
+        },
+    overflowAttemptOrOptions:
+      | number
+      | {
+          readonly overflowAttempt?: number | undefined
+          readonly skipFileReads?: boolean | undefined
+        } = 1
   ): ReadonlyArray<ChatMessage> {
-    const recentFiles = collectRecentFilesForRestoration(this.fileStateCache, {
-      cwd: this.cwd
-    })
+    const existingMessages: ReadonlyArray<ChatMessage> = Array.isArray(existingOrOptions)
+      ? existingOrOptions
+      : []
+    const parsedOptions: {
+      readonly overflowAttempt?: number | undefined
+      readonly skipFileReads?: boolean | undefined
+    } =
+      !Array.isArray(existingOrOptions) && existingOrOptions !== undefined
+        ? (existingOrOptions as {
+            readonly overflowAttempt?: number | undefined
+            readonly skipFileReads?: boolean | undefined
+          })
+        : typeof overflowAttemptOrOptions === "number"
+          ? { overflowAttempt: overflowAttemptOrOptions }
+          : overflowAttemptOrOptions
+    const overflowAttempt = parsedOptions.overflowAttempt ?? 1
+    const skipFileReads = parsedOptions.skipFileReads === true
+    const recentFiles = skipFileReads
+      ? []
+      : collectRecentFilesForRestoration(this.fileStateCache, {
+          cwd: this.cwd
+        })
     const todos = this.todoStore.list().map((item) => ({
       id: item.id,
       content: item.content,
@@ -5098,6 +5625,8 @@ export class ChatSession {
   restoreLoadedSession(loaded: LoadedSession, nextTranscript?: SessionTranscriptWriter): void {
     this.history = repairToolPairInvariants(loaded.history)
     this.sessionStartedAt = loaded.summary.startedAt || new Date().toISOString()
+    this.sessionTitle = loaded.sessionName ?? loaded.summary.sessionName ?? loaded.summary.name
+    this.sessionTitlePersisted = this.sessionTitle !== undefined
     this.lastIncompleteTurnMessages = undefined
     this.lastIncompleteTurnUsage = undefined
     this.lastObservedContextTokens = undefined
@@ -5437,6 +5966,7 @@ export class ChatSession {
       getIdeContextTracker: () => this.ideContextTracker,
       isIdeBridgeAttached: () => this.ideBridgeAttached,
       getLegacyMemoryEntries: () => this.legacyMemoryEntries,
+      isHeadless: () => this.headlessMode,
       clear: () => this.clear(),
       disposeLsp: () => this.disposeLsp()
     }
@@ -5553,7 +6083,7 @@ export class ChatSession {
     const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
       this.resolveTurnToolSurface()
     const wireTools = toWireToolDefinitions(visibleTools)
-    const toolContext: ToolExecutionContext = {
+    const toolContext: ToolExecutionContext & WorkspaceToolContext = {
       cwd: this.cwd,
       sessionId: this.getSessionId(),
       agentId: this.agentId,
@@ -5562,6 +6092,20 @@ export class ChatSession {
       provider: this.endpoint.provider,
       mode: this.mode,
       endpointBaseUrl: this.endpoint.baseUrl,
+      confineWorkspace: process.env["OA_AGENT_CONFINE_CWD"] === "1",
+      allowedRoots: () => this.additionalDirs,
+      onBashCwdChange: (nextCwd: string, previousCwd: string) => {
+        this.sessionBashCwd = nextCwd
+        if (nextCwd !== previousCwd) {
+          this.scheduleBackgroundHook({
+            ...this.buildHookBaseFields(),
+            event: "CwdChanged",
+            previousCwd,
+            nextCwd,
+            source: "bash"
+          })
+        }
+      },
       signal: options.signal,
       sandbox: this.buildActiveSandboxOptions(),
       fileStateCache: this.fileStateCache,
@@ -5640,7 +6184,7 @@ export class ChatSession {
     dynamicToolCandidates: ReadonlyArray<WorkspaceTool>,
     deferredCandidatePool: ReadonlyArray<WorkspaceTool>,
     toolMap: ReadonlyMap<string, WorkspaceTool>,
-    toolContext: ToolExecutionContext,
+    toolContext: ToolExecutionContext & WorkspaceToolContext,
     options: {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
@@ -5654,6 +6198,11 @@ export class ChatSession {
     const turnNumber = this.turns + 1
     const turnId = formatTurnId(this.getSessionId(), turnNumber)
     this.activeTurnId = turnId
+    this.activeTurnFetchImpl = options.fetchImpl
+    if (this.sessionTitle && !this.sessionTitlePersisted && this.transcript?.recordSessionRename) {
+      this.sessionTitlePersisted = true
+      this.transcript.recordSessionRename(this.sessionTitle)
+    }
     this.decisionStore.setTurnNumber(turnNumber)
     const preTurnTranscriptHeadUuid = this.transcript?.getLastUuid?.() ?? null
     if (this.depth === 0) {
@@ -5702,9 +6251,12 @@ export class ChatSession {
       this.lastTurnAttachments = attachmentRes
       turnAttachmentBlock = attachmentRes.formattedBlock
     }
-    const preTurnBlocks = [preTurnNotificationBlock, turnAttachmentBlock].filter(
-      (b) => b.length > 0
-    )
+    const preTurnAsyncHookBlock = this.hookRunner.drainAsyncHookAttachment() ?? ""
+    const preTurnBlocks = [
+      preTurnNotificationBlock,
+      preTurnAsyncHookBlock,
+      turnAttachmentBlock
+    ].filter((b) => b.length > 0)
     const initialUserPromptForModel =
       preTurnBlocks.length > 0
         ? `${preTurnBlocks.join("\n\n")}\n\n${expanded.promptForModel}`
@@ -5743,6 +6295,8 @@ export class ChatSession {
     let inFlightPartialText = ""
     let inFlightPartialReasoning = ""
     let inFlightPartialToolCalls: Array<ChatToolCall> = []
+    let turnFailedNonAbort = false
+    const transcriptRecordedToolCallIds = new Set<string>()
     const executedCalls = new Set<string>()
     const repeatedToolCalls = new Map<
       string,
@@ -6147,9 +6701,23 @@ export class ChatSession {
         }
 
         const beforeNonSystemCount = turnMessages.length - 1
+        const restoredMidTurn = sessionSelf.buildPostCompactionMessages(
+          "auto",
+          candidate.compactedMessages,
+          { skipFileReads: true }
+        )
+        const nextMidTurnMessages: ReadonlyArray<ChatMessage> =
+          restoredMidTurn.length > 0
+            ? [...candidate.compactedMessages, ...restoredMidTurn]
+            : candidate.compactedMessages
+        const finalAfterTokens =
+          restoredMidTurn.length > 0
+            ? estimateTurnPromptTokensConservative([systemMsg, ...nextMidTurnMessages])
+            : candidate.afterTokens
         turnMessages.length = 0
-        turnMessages.push(systemMsg, ...candidate.compactedMessages)
-        sessionSelf.history = [...candidate.compactedMessages]
+        turnMessages.push(systemMsg, ...nextMidTurnMessages)
+        sessionSelf.history = [...nextMidTurnMessages]
+        sessionSelf.microCompactState.clear()
         newHistoryEntries.length = 0
         executedCalls.clear()
         zeroMatchQueries.clear()
@@ -6165,14 +6733,14 @@ export class ChatSession {
 
         const noticeSummary = formatMidTurnCompactionNoticeSummary({
           beforeTokens: candidate.beforeTokens,
-          afterTokens: candidate.afterTokens,
+          afterTokens: finalAfterTokens,
           archivedToolOutputs: candidate.archivedToolOutputs
         })
         sessionSelf.transcript?.recordCompaction?.({
           beforeMessages: beforeNonSystemCount,
-          afterMessages: candidate.compactedMessages.length,
+          afterMessages: nextMidTurnMessages.length,
           beforeTokens: candidate.beforeTokens,
-          afterTokens: candidate.afterTokens,
+          afterTokens: finalAfterTokens,
           summary: noticeSummary,
           trigger: "auto",
           afterTurn: sessionSelf.turns
@@ -6190,9 +6758,9 @@ export class ChatSession {
             event: "PostCompact",
             kind: "auto_compact",
             beforeMessages: beforeNonSystemCount,
-            afterMessages: candidate.compactedMessages.length,
+            afterMessages: nextMidTurnMessages.length,
             beforeTokens: candidate.beforeTokens,
-            afterTokens: candidate.afterTokens,
+            afterTokens: finalAfterTokens,
             summary: noticeSummary
           },
           { endpoint: activeTurnEndpoint, fetchImpl: options.fetchImpl, signal: options.signal }
@@ -6261,6 +6829,7 @@ export class ChatSession {
         turnMessages.length > 3
       const canProactivelyCompact =
         turnMessages.length > 3 &&
+        (this.history.length > 0 || turnMessages.length > 4) &&
         this.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
         this.rapidCompactionCount < AUTO_COMPACT_RAPID_REFILL_LIMIT &&
         autoCompactsThisTurn < 2
@@ -6272,10 +6841,14 @@ export class ChatSession {
       )
       const proactivePromptTokens =
         lastReportedPromptTokens !== undefined
-          ? Math.max(estimatedTurnTokens, activeMidTurnPromptTokens)
+          ? activeMidTurnPromptTokens
           : estimatedTurnTokens
-      let speculativeCutoverNotice: ChatTurnEvent | undefined
-      let speculativeCutoverApplied = false
+      let pendingSpeculativeCutover:
+        | Extract<
+            ReturnType<PsionicSpeculativeCompactionController["evaluateStep"]>,
+            { readonly action: "committed_cutover" }
+          >
+        | undefined
       if (!shouldAttemptMidTurnCompact && this.speculativeCompaction.enabled && turnMessages.length > 2) {
         const nonSystem = turnMessages.slice(1)
         const specOutcome = this.speculativeCompaction.evaluateStep({
@@ -6292,41 +6865,11 @@ export class ChatSession {
           specOutcome.afterTokens < specOutcome.beforeTokens &&
           turnMessages[0]
         ) {
-          const systemMsg = turnMessages[0]
-          turnMessages.length = 0
-          turnMessages.push(systemMsg, ...specOutcome.messages)
-          this.history = [...specOutcome.messages]
-          this.lastObservedContextTokens = undefined
-          this.lastObservedContextChars = 0
-          newHistoryEntries.length = 0
-          this.consecutiveCompactionFailures = 0
-          if (this.turns - this.lastCompactedAtTurn <= 1) {
-            this.rapidCompactionCount += 1
-          } else {
-            this.rapidCompactionCount = 1
-          }
-          this.lastCompactedAtTurn = this.turns
-          autoCompactsThisTurn += 1
-          speculativeCutoverApplied = true
-          this.transcript?.recordCompaction?.({
-            beforeMessages: specOutcome.beforeMessages,
-            afterMessages: specOutcome.afterMessages,
-            beforeTokens: specOutcome.beforeTokens,
-            afterTokens: specOutcome.afterTokens,
-            summary: specOutcome.summary,
-            trigger: "auto",
-            afterTurn: this.turns
-          })
-          speculativeCutoverNotice = ChatTurnEvent.cases.SystemOneNotice.make({
-            component: "auto_compact",
-            summary: `Speculative compaction cutover: ${specOutcome.beforeMessages} → ${specOutcome.afterMessages} msgs (~${specOutcome.beforeTokens} → ~${specOutcome.afterTokens} tok, saved ~${Math.round(specOutcome.timeSavedMs)}ms)`,
-            latencyMs: specOutcome.cutoverDurationMs,
-            fallback: false
-          })
+          pendingSpeculativeCutover = specOutcome
         }
       }
       const shouldProactivelyCompact =
-        !speculativeCutoverApplied &&
+        pendingSpeculativeCutover === undefined &&
         canProactivelyCompact &&
         proactivePromptTokens >= autoCompactThreshold
 
@@ -6423,6 +6966,20 @@ export class ChatSession {
               effectiveRawArgs: resolved.targetRawArgs
             }
           }
+          const fallbackResolved = parseDeferredToolInvocation(call.arguments, [
+            ...toolMap.values()
+          ])
+          if (
+            fallbackResolved.ok &&
+            fallbackResolved.tool.name !== CALL_DYNAMIC_TOOL_NAME
+          ) {
+            return {
+              effectiveTool: fallbackResolved.tool,
+              effectiveName: fallbackResolved.tool.name,
+              effectiveSummary: fallbackResolved.tool.summarizeArgs(fallbackResolved.targetRawArgs),
+              effectiveRawArgs: fallbackResolved.targetRawArgs
+            }
+          }
         }
         return {
           effectiveTool: tool,
@@ -6434,6 +6991,8 @@ export class ChatSession {
 
       interface ExecutedToolCallRecord {
         readonly call: ChatToolCall
+        readonly effectiveName: string
+        readonly effectiveRawArgs: string
         readonly summary: string
         readonly deduped: boolean
         readonly mutated: boolean
@@ -7001,8 +7560,9 @@ export class ChatSession {
         const summary = metadata.summary ?? (tool ? tool.summarizeArgs(call.arguments) : "")
         const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
         const grepMeta = call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
-        const callToolContext: ToolExecutionContext = {
+        const callToolContext: ToolExecutionContext & WorkspaceToolContext = {
           ...toolContext,
+          cwd: sessionSelf.cwd,
           signal: toolSignal
         }
 
@@ -7065,6 +7625,8 @@ export class ChatSession {
               events: [event],
               result: {
                 call,
+                effectiveName: call.name,
+                effectiveRawArgs: call.arguments,
                 summary,
                 deduped: false,
                 mutated: false,
@@ -7091,6 +7653,8 @@ export class ChatSession {
               events: [event],
               result: {
                 call,
+                effectiveName: call.name,
+                effectiveRawArgs: call.arguments,
                 summary,
                 deduped: true,
                 mutated: false,
@@ -7124,6 +7688,8 @@ export class ChatSession {
               events: [event],
               result: {
                 call,
+                effectiveName: call.name,
+                effectiveRawArgs: call.arguments,
                 summary,
                 deduped: true,
                 mutated: false,
@@ -7158,6 +7724,8 @@ export class ChatSession {
                 events: [event],
                 result: {
                   call,
+                  effectiveName: call.name,
+                  effectiveRawArgs: call.arguments,
                   summary,
                   deduped: true,
                   mutated: false,
@@ -7188,6 +7756,8 @@ export class ChatSession {
               events: [event],
               result: {
                 call,
+                effectiveName: call.name,
+                effectiveRawArgs: call.arguments,
                 summary,
                 deduped: false,
                 mutated: false,
@@ -7219,6 +7789,8 @@ export class ChatSession {
               events: [event],
               result: {
                 call,
+                effectiveName: call.name,
+                effectiveRawArgs: call.arguments,
                 summary,
                 deduped: false,
                 mutated: false,
@@ -7230,7 +7802,12 @@ export class ChatSession {
             }
           }
 
-          if (tool.name === CALL_DYNAMIC_TOOL_NAME && tool.validateInput) {
+          const permTarget = resolvePermissionTarget(call, tool)
+          if (
+            tool.name === CALL_DYNAMIC_TOOL_NAME &&
+            permTarget.effectiveTool === tool &&
+            tool.validateInput
+          ) {
             const outerValidation = tool.validateInput(outerParsed.value, callToolContext)
             if (!outerValidation.ok) {
               const durationMs = Date.now() - started
@@ -7247,6 +7824,8 @@ export class ChatSession {
                 events: [event],
                 result: {
                   call,
+                  effectiveName: call.name,
+                  effectiveRawArgs: call.arguments,
                   summary,
                   deduped: false,
                   mutated: false,
@@ -7258,8 +7837,6 @@ export class ChatSession {
               }
             }
           }
-
-          const permTarget = resolvePermissionTarget(call, tool)
           const effectiveParsed =
             permTarget.effectiveTool === tool
               ? outerParsed
@@ -7280,6 +7857,8 @@ export class ChatSession {
               events: [event],
               result: {
                 call,
+                effectiveName: permTarget.effectiveName,
+                effectiveRawArgs: permTarget.effectiveRawArgs,
                 summary,
                 deduped: false,
                 mutated: false,
@@ -7310,6 +7889,8 @@ export class ChatSession {
               events: [event],
               result: {
                 call,
+                effectiveName: permTarget.effectiveName,
+                effectiveRawArgs: permTarget.effectiveRawArgs,
                 summary,
                 deduped: false,
                 mutated: false,
@@ -7369,6 +7950,8 @@ export class ChatSession {
               events: [event],
               result: {
                 call,
+                effectiveName: permTarget.effectiveName,
+                effectiveRawArgs: authResult.effectiveRawArgs,
                 summary,
                 deduped: false,
                 mutated: false,
@@ -7395,32 +7978,84 @@ export class ChatSession {
                   })
 
           let pendingTurnSnapshot: PendingPreEditSnapshot | undefined
+          let preEditTextContent: string | undefined
+          let preEditExisted = false
+          let resolvedMutatedTargetPath: string | undefined
           if (
-            sessionSelf.depth === 0 &&
             sessionSelf.containerBinding === null &&
-            (call.name === "write" || call.name === "edit")
+            (permTarget.effectiveName === "write" ||
+              permTarget.effectiveName === "edit" ||
+              permTarget.effectiveName === NOTEBOOK_EDIT_TOOL_NAME)
           ) {
-            const targetPath = extractMutatedFilePath(executedCallArgs)
+            const targetPath = extractToolFilePath(executedEffectiveRawArgs)
             if (targetPath) {
               try {
                 const resolvedTarget = resolveToolPath(
                   callToolContext.cwd,
                   targetPath,
-                  process.env["OA_AGENT_CONFINE_CWD"] === "1"
+                  process.env["OA_AGENT_CONFINE_CWD"] === "1",
+                  sessionSelf.additionalDirs
                 )
-                pendingTurnSnapshot = sessionSelf.turnSnapshots.preparePreEditSnapshot(
-                  turnNumber,
-                  resolvedTarget
-                )
+                resolvedMutatedTargetPath = resolvedTarget
+                if (sessionSelf.depth === 0) {
+                  pendingTurnSnapshot = sessionSelf.turnSnapshots.preparePreEditSnapshot(
+                    turnNumber,
+                    resolvedTarget
+                  )
+                }
+                if (pendingTurnSnapshot) {
+                  preEditExisted = pendingTurnSnapshot.existed
+                  const snapBuf = pendingTurnSnapshot.buffer
+                  if (
+                    snapBuf &&
+                    snapBuf.byteLength <= 512 * 1024 &&
+                    !snapBuf.subarray(0, Math.min(snapBuf.byteLength, 8_192)).includes(0)
+                  ) {
+                    preEditTextContent = snapBuf.toString("utf8")
+                  }
+                } else if (fs.existsSync(resolvedTarget)) {
+                  const stat = fs.statSync(resolvedTarget)
+                  if (stat.isFile()) {
+                    preEditExisted = true
+                    if (stat.size <= 512 * 1024) {
+                      const rawBuf = fs.readFileSync(resolvedTarget)
+                      if (!rawBuf.subarray(0, Math.min(rawBuf.byteLength, 8_192)).includes(0)) {
+                        preEditTextContent = rawBuf.toString("utf8")
+                      }
+                    }
+                  }
+                }
               } catch {
                 // Path errors are reported directly by the tool
               }
             }
           }
 
-          const legacyApprovalHandler: ToolApprovalHandler | undefined = options.onApprovalRequest
-            ? async (req) => toLegacyToolApprovalDecision(await options.onApprovalRequest!(req))
-            : undefined
+          let editStartLine: number | undefined
+          if (permTarget.effectiveName === "edit" && preEditTextContent !== undefined) {
+            const oldStr =
+              typeof executedEffectiveInput["oldString"] === "string"
+                ? executedEffectiveInput["oldString"]
+                : typeof executedEffectiveInput["old_string"] === "string"
+                  ? executedEffectiveInput["old_string"]
+                  : undefined
+            if (oldStr && oldStr.length > 0) {
+              const normalizedPre = preEditTextContent.replace(/\r\n/g, "\n")
+              const normalizedOld = oldStr.replace(/\r\n/g, "\n")
+              const matchIdx = normalizedPre.indexOf(normalizedOld)
+              if (matchIdx >= 0) {
+                let lineNum = 1
+                for (let idx = 0; idx < matchIdx; idx += 1) {
+                  if (normalizedPre.charCodeAt(idx) === 10) lineNum += 1
+                }
+                editStartLine = lineNum
+              }
+            }
+          }
+
+          const structuredApprovalHandler = options.onApprovalRequest
+          const forwardedToolApprovalHandler =
+            structuredApprovalHandler as unknown as ToolApprovalHandler | undefined
 
           // Live streaming Bash output chunks (`ToolCallProgress`) via watchdog output-file tailing
           let bashProgressChunksEmitted = 0
@@ -7453,7 +8088,7 @@ export class ChatSession {
             }
           }
           let executionToolContext: ToolExecutionContext = callToolContext
-          if (call.name === "bash" && callToolContext.sandbox?.watchdog) {
+          if (permTarget.effectiveName === "bash" && callToolContext.sandbox?.watchdog) {
             const realWatchdog = callToolContext.sandbox.watchdog
             const streamingWatchdog = new Proxy(realWatchdog, {
               get(target, prop, receiver) {
@@ -7487,34 +8122,46 @@ export class ChatSession {
 
           let output: import("../tools/workspaceTools.ts").WorkspaceToolOutput
           try {
-            output = isSubagentTool(tool)
-              ? yield* tool.executeWithHooks(executedCallArgs, executionToolContext, {
-                  signal: toolSignal,
-                  fetchImpl: options.fetchImpl,
-                  onApprovalRequest: legacyApprovalHandler,
-                  parentForkSnapshot: roundForkSnapshot,
-                  onProgress: (detail) => {
-                    emitProgress(detail)
-                  }
-                })
-              : isSkillTool(tool)
-                ? yield* tool.executeWithHooks(executedCallArgs, executionToolContext, {
+            output = isSubagentTool(permTarget.effectiveTool)
+              ? yield* permTarget.effectiveTool.executeWithHooks(
+                  executedEffectiveRawArgs,
+                  executionToolContext,
+                  {
                     signal: toolSignal,
                     fetchImpl: options.fetchImpl,
-                    onApprovalRequest: legacyApprovalHandler,
+                    onApprovalRequest: structuredApprovalHandler,
+                    parentForkSnapshot: roundForkSnapshot,
                     onProgress: (detail) => {
                       emitProgress(detail)
                     }
-                  })
-                : isSendMessageTool(tool)
-                  ? yield* tool.executeWithHooks(executedCallArgs, executionToolContext, {
+                  }
+                )
+              : isSkillTool(permTarget.effectiveTool)
+                ? yield* permTarget.effectiveTool.executeWithHooks(
+                    executedEffectiveRawArgs,
+                    executionToolContext,
+                    {
                       signal: toolSignal,
                       fetchImpl: options.fetchImpl,
-                      onApprovalRequest: legacyApprovalHandler,
+                      onApprovalRequest: forwardedToolApprovalHandler,
                       onProgress: (detail) => {
                         emitProgress(detail)
                       }
-                    })
+                    }
+                  )
+                : isSendMessageTool(permTarget.effectiveTool)
+                  ? yield* permTarget.effectiveTool.executeWithHooks(
+                      executedEffectiveRawArgs,
+                      executionToolContext,
+                      {
+                        signal: toolSignal,
+                        fetchImpl: options.fetchImpl,
+                        onApprovalRequest: forwardedToolApprovalHandler,
+                        onProgress: (detail) => {
+                          emitProgress(detail)
+                        }
+                      }
+                    )
                   : isWorkflowTool(permTarget.effectiveTool)
                     ? yield* permTarget.effectiveTool.executeWithHooks(
                         executedEffectiveRawArgs,
@@ -7522,7 +8169,7 @@ export class ChatSession {
                         {
                           signal: toolSignal,
                           fetchImpl: options.fetchImpl,
-                          onApprovalRequest: legacyApprovalHandler,
+                          onApprovalRequest: forwardedToolApprovalHandler,
                           parentForkSnapshot: roundForkSnapshot,
                           onProgress: (detail) => {
                             emitProgress(detail)
@@ -7555,7 +8202,12 @@ export class ChatSession {
                             return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
                           })
                       )
-                    : yield* tool.executeRaw(executedCallArgs, executionToolContext)
+                    : permTarget.effectiveTool !== tool
+                      ? yield* permTarget.effectiveTool.executeRaw(
+                          executedEffectiveRawArgs,
+                          executionToolContext
+                        )
+                      : yield* tool.executeRaw(executedCallArgs, executionToolContext)
           } finally {
             if (bashTailTimer) {
               clearInterval(bashTailTimer)
@@ -7564,7 +8216,7 @@ export class ChatSession {
             flushBashOutputTail()
           }
 
-          if (call.name === "bash" && bashProgressChunksEmitted === 0) {
+          if (permTarget.effectiveName === "bash" && bashProgressChunksEmitted === 0) {
             const bashPreviewMeta = parseBashToolResultMetadata(
               output.content,
               output.preview,
@@ -7576,13 +8228,31 @@ export class ChatSession {
             }
           }
 
-          if (call.name === "todowrite" && output.ok) {
+          if (permTarget.effectiveName === "todowrite" && output.ok) {
             sessionSelf.todoUpdatedSinceLastTurn = true
             sessionSelf.turnAttachmentTracker.recordTodoUpdated()
           }
 
           if (pendingTurnSnapshot && output.ok && output.mutated) {
             sessionSelf.turnSnapshots.commitPreEditSnapshot(turnNumber, pendingTurnSnapshot)
+          }
+
+          if (
+            output.ok &&
+            output.mutated &&
+            resolvedMutatedTargetPath &&
+            (permTarget.effectiveName === "write" ||
+              permTarget.effectiveName === "edit" ||
+              permTarget.effectiveName === NOTEBOOK_EDIT_TOOL_NAME)
+          ) {
+            sessionSelf.scheduleBackgroundHook({
+              ...sessionSelf.buildHookBaseFields(turnId),
+              event: "FileChanged",
+              filePath: resolvedMutatedTargetPath,
+              changeKind:
+                permTarget.effectiveName === "write" && !preEditExisted ? "created" : "modified",
+              source: permTarget.effectiveName
+            })
           }
 
           const durationMs = Date.now() - started
@@ -7601,8 +8271,10 @@ export class ChatSession {
             // same dedupeKey itself so identical bash loops cannot reset their own counter).
             const isTrueWorkspaceMutation =
               output.ok &&
-              (call.name !== "bash" ||
-                !isNonMutatingInspectionBashCommand(extractBashCommandFromRawArgs(executedCallArgs)))
+              (permTarget.effectiveName !== "bash" ||
+                !isNonMutatingInspectionBashCommand(
+                  extractBashCommandFromRawArgs(executedEffectiveRawArgs)
+                ))
             if (isTrueWorkspaceMutation) {
               for (const existingKey of repeatedToolCalls.keys()) {
                 if (existingKey !== dedupeKey) {
@@ -7616,15 +8288,20 @@ export class ChatSession {
           // (once per session per file, appended to tool output so the static prompt prefix stays cache-exact)
           if (
             output.ok &&
-            (call.name === "read" || call.name === "edit" || call.name === "write")
+            (permTarget.effectiveName === "read" ||
+              permTarget.effectiveName === "edit" ||
+              permTarget.effectiveName === "write" ||
+              permTarget.effectiveName === NOTEBOOK_READ_TOOL_NAME ||
+              permTarget.effectiveName === NOTEBOOK_EDIT_TOOL_NAME)
           ) {
-            const touchedFilePath = extractToolFilePath(executedCallArgs)
+            const touchedFilePath = extractToolFilePath(executedEffectiveRawArgs)
             if (touchedFilePath) {
               try {
                 const resolvedTouched = resolveToolPath(
                   callToolContext.cwd,
                   touchedFilePath,
-                  process.env["OA_AGENT_CONFINE_CWD"] === "1"
+                  process.env["OA_AGENT_CONFINE_CWD"] === "1",
+                  sessionSelf.additionalDirs
                 )
                 const rawDisk = fs.readFileSync(resolvedTouched)
                 if (
@@ -7650,6 +8327,18 @@ export class ChatSession {
                 touchedFilePath,
                 callToolContext.cwd
               )
+              if (nestedContext.instructions.length > 0) {
+                sessionSelf.scheduleBackgroundHook({
+                  ...sessionSelf.buildHookBaseFields(turnId),
+                  event: "InstructionsLoaded",
+                  files: nestedContext.instructions.map((f) => f.filePath),
+                  totalChars: nestedContext.instructions.reduce(
+                    (sum, f) => sum + f.content.length,
+                    0
+                  ),
+                  scopes: [...new Set(nestedContext.instructions.map((f) => f.scope))]
+                })
+              }
               if (nestedContext.formattedBlock.length > 0) {
                 content = `${content}\n\n${nestedContext.formattedBlock}`
                 effectiveRawOutput = undefined
@@ -7660,10 +8349,10 @@ export class ChatSession {
           // Passive post-edit LSP diagnostics (host workspace only, lazy & deduplicated)
           if (
             output.ok &&
-            (call.name === "write" || call.name === "edit") &&
+            (permTarget.effectiveName === "write" || permTarget.effectiveName === "edit") &&
             sessionSelf.containerBinding === null
           ) {
-            const mutatedPath = extractMutatedFilePath(executedCallArgs)
+            const mutatedPath = extractToolFilePath(executedEffectiveRawArgs)
             if (mutatedPath && sessionSelf.lspBridge.supportsPassiveDiagnostics(mutatedPath)) {
               const passive = yield* sessionSelf.lspBridge.collectPassivePostEditDiagnostics(
                 mutatedPath,
@@ -7757,11 +8446,23 @@ export class ChatSession {
           }
 
           const persistedDiff =
-            output.ok && (call.name === "edit" || call.name === "write")
-              ? extractPersistedToolDiffMetadata(call.name, executedCallArgs)
+            output.ok &&
+            (permTarget.effectiveName === "edit" || permTarget.effectiveName === "write")
+              ? extractPersistedToolDiffMetadata(
+                  permTarget.effectiveName,
+                  executedEffectiveRawArgs,
+                  {
+                    ...(editStartLine !== undefined ? { startLine: editStartLine } : {}),
+                    ...(permTarget.effectiveName === "write" &&
+                    preEditExisted &&
+                    preEditTextContent !== undefined
+                      ? { oldContent: preEditTextContent }
+                      : {})
+                  }
+                )
               : undefined
           const richMeta: RichToolCallResultMetadata =
-            call.name === "bash"
+            permTarget.effectiveName === "bash"
               ? {
                   ...parseBashToolResultMetadata(
                     output.content,
@@ -7796,6 +8497,8 @@ export class ChatSession {
             events: [event],
             result: {
               call,
+              effectiveName: permTarget.effectiveName,
+              effectiveRawArgs: executedEffectiveRawArgs,
               summary: executedSummary,
               deduped: false,
               mutated: output.mutated === true,
@@ -7847,6 +8550,8 @@ export class ChatSession {
             events: [event],
             result: {
               call,
+              effectiveName: call.name,
+              effectiveRawArgs: call.arguments,
               summary,
               deduped: false,
               mutated: false,
@@ -8759,17 +9464,21 @@ export class ChatSession {
                   }
                   const isContainerHandledOutput =
                     sessionSelf.containerBinding !== null &&
-                    (r.call.name === "bash" ||
-                      r.call.name === "read" ||
-                      r.call.name === tbenchCapabilities.readImageToolName ||
-                      r.call.name === tbenchCapabilities.visualCaptureToolName ||
-                      r.call.name === tbenchCapabilities.visualActionToolName ||
-                      r.call.name === "grep" ||
-                      r.call.name === "glob" ||
-                      r.call.name === "list" ||
-                      r.call.name === "write" ||
-                      r.call.name === "edit")
-                  if (!r.deduped && !isContainerHandledOutput) {
+                    (r.effectiveName === "bash" ||
+                      r.effectiveName === "read" ||
+                      r.effectiveName === tbenchCapabilities.readImageToolName ||
+                      r.effectiveName === tbenchCapabilities.visualCaptureToolName ||
+                      r.effectiveName === tbenchCapabilities.visualActionToolName ||
+                      r.effectiveName === "grep" ||
+                      r.effectiveName === "glob" ||
+                      r.effectiveName === "list" ||
+                      r.effectiveName === "write" ||
+                      r.effectiveName === "edit")
+                  const isReadLikeSpillExempt =
+                    r.effectiveName === "read" ||
+                    r.effectiveName === NOTEBOOK_READ_TOOL_NAME ||
+                    r.effectiveName === READ_PDF_TOOL_NAME
+                  if (!r.deduped && !isContainerHandledOutput && !isReadLikeSpillExempt) {
                     const spillSource =
                       r.rawOutput !== undefined && resultContent === r.content
                         ? r.rawOutput
@@ -8777,7 +9486,7 @@ export class ChatSession {
                     try {
                       const spillRes = spillToolOutputIfNeeded({
                         toolCallId: r.call.id,
-                        toolName: r.call.name,
+                        toolName: r.effectiveName,
                         content: spillSource,
                         sessionId: spillSessionId,
                         state: contentReplacementState,
@@ -8816,13 +9525,15 @@ export class ChatSession {
                     }
                   }
                   if (
-                    r.call.name === "read" ||
-                    r.call.name === tbenchCapabilities.readImageToolName ||
-                    r.call.name === tbenchCapabilities.visualCaptureToolName ||
-                    r.call.name === "grep" ||
-                    r.call.name === "glob" ||
-                    r.call.name === "list" ||
-                    r.call.name === LSP_TOOL_NAME
+                    r.effectiveName === "read" ||
+                    r.effectiveName === NOTEBOOK_READ_TOOL_NAME ||
+                    r.effectiveName === READ_PDF_TOOL_NAME ||
+                    r.effectiveName === tbenchCapabilities.readImageToolName ||
+                    r.effectiveName === tbenchCapabilities.visualCaptureToolName ||
+                    r.effectiveName === "grep" ||
+                    r.effectiveName === "glob" ||
+                    r.effectiveName === "list" ||
+                    r.effectiveName === LSP_TOOL_NAME
                   ) {
                     roundHadReadOrSearch = true
                   }
@@ -8830,24 +9541,26 @@ export class ChatSession {
                     roundMutated = true
                     hadMutationThisTurn = true
                   }
-                  if (r.call.name === "bash" && !r.ok) {
+                  if (r.effectiveName === "bash" && !r.ok) {
                     roundBashFailed = true
                   }
                   if (r.ok) {
                     consecutiveToolErrors = 0
                     if (
                       isLocalPsionicQwen4Endpoint(activeEndpoint) &&
-                      (r.call.name === "read" || r.call.name === "edit" || r.call.name === "write")
+                      (r.effectiveName === "read" ||
+                        r.effectiveName === "edit" ||
+                        r.effectiveName === "write")
                     ) {
                       let parsedInput: unknown
                       try {
-                        parsedInput = JSON.parse(r.call.arguments)
+                        parsedInput = JSON.parse(r.effectiveRawArgs)
                       } catch {
                         parsedInput = undefined
                       }
                       if (
                         workspaceContext.recordToolCompletion(workspaceSessionId, {
-                          tool: r.call.name,
+                          tool: r.effectiveName,
                           input: parsedInput,
                           result: r.content
                         })
@@ -8918,6 +9631,7 @@ export class ChatSession {
                       : {}),
                     ...(r.diff !== undefined ? { diff: r.diff } : {})
                   })
+                  transcriptRecordedToolCallIds.add(r.call.id)
                   const toolMsgImages =
                     r.images && r.images.length > 0
                       ? r.images.map((img) => ({
@@ -9313,10 +10027,19 @@ export class ChatSession {
                 )
                 const midTurnNotificationBlock =
                   formatTaskNotificationsBlock(midTurnNotifications)
-                if (nextSynthesisMode === "notice" || midTurnNotificationBlock.length > 0) {
+                const midTurnAsyncHookBlock =
+                  sessionSelf.hookRunner.drainAsyncHookAttachment() ?? ""
+                if (
+                  nextSynthesisMode === "notice" ||
+                  midTurnNotificationBlock.length > 0 ||
+                  midTurnAsyncHookBlock.length > 0
+                ) {
                   const userParts: Array<string> = []
                   if (midTurnNotificationBlock.length > 0) {
                     userParts.push(midTurnNotificationBlock)
+                  }
+                  if (midTurnAsyncHookBlock.length > 0) {
+                    userParts.push(midTurnAsyncHookBlock)
                   }
                   if (nextSynthesisMode === "notice") {
                     limitNoticeSent = true
@@ -9331,7 +10054,7 @@ export class ChatSession {
                     content: userParts.join("\n\n")
                   }
                   turnMessages.push(injectedMsg)
-                  if (midTurnNotificationBlock.length > 0) {
+                  if (midTurnNotificationBlock.length > 0 || midTurnAsyncHookBlock.length > 0) {
                     newHistoryEntries.push(injectedMsg)
                   }
                 }
@@ -9435,7 +10158,11 @@ export class ChatSession {
               const body = executeRoundBody()
               return midRes.notice ? Stream.concat(Stream.make(midRes.notice), body) : body
             }
-            if (shouldProactivelyCompact) {
+            if (
+              shouldProactivelyCompact &&
+              midTurnCompactsThisTurn === 0 &&
+              round > midTurnKeepRecentRounds
+            ) {
               sessionSelf.speculativeCompaction.clearSession(sessionSelf.workspaceSessionId)
               autoCompactsThisTurn += 1
               const fallbackRes = yield* runTurnCompaction("auto_compact", false)
@@ -9448,8 +10175,104 @@ export class ChatSession {
           })
         )
       }
-      if (speculativeCutoverNotice) {
-        return Stream.concat(Stream.make(speculativeCutoverNotice), executeRoundBody())
+      if (pendingSpeculativeCutover && turnMessages[0]) {
+        const specOutcome = pendingSpeculativeCutover
+        return Stream.unwrap(
+          Effect.gen(function* () {
+            const systemMsg = turnMessages[0]
+            if (!systemMsg) {
+              return executeRoundBody()
+            }
+            const preCompactHook = yield* sessionSelf.dispatchHook(
+              {
+                ...sessionSelf.buildHookBaseFields(turnId),
+                event: "PreCompact",
+                kind: "auto_compact",
+                beforeMessages: specOutcome.beforeMessages,
+                beforeTokens: specOutcome.beforeTokens,
+                focus: userPrompt.slice(0, 400)
+              },
+              {
+                endpoint: activeTurnEndpoint,
+                fetchImpl: options.fetchImpl,
+                signal: options.signal
+              }
+            )
+            if (
+              preCompactHook.composed.decision === "deny" ||
+              !preCompactHook.composed.continue
+            ) {
+              return executeRoundBody()
+            }
+
+            const restoredSpec = sessionSelf.buildPostCompactionMessages(
+              "auto",
+              specOutcome.messages
+            )
+            const nextSpecMessages: ReadonlyArray<ChatMessage> =
+              restoredSpec.length > 0
+                ? [...specOutcome.messages, ...restoredSpec]
+                : specOutcome.messages
+            const afterSpecTokens =
+              restoredSpec.length > 0
+                ? estimateHistoryTokens(nextSpecMessages)
+                : specOutcome.afterTokens
+
+            turnMessages.length = 0
+            turnMessages.push(systemMsg, ...nextSpecMessages)
+            sessionSelf.history = [...nextSpecMessages]
+            sessionSelf.microCompactState.clear()
+            newHistoryEntries.length = 0
+            executedCalls.clear()
+            zeroMatchQueries.clear()
+            exhaustiveUnfilteredGreps.clear()
+            lastReportedPromptTokens = undefined
+            charsAtLastUsageReport = 0
+            sessionSelf.lastObservedContextTokens = undefined
+            sessionSelf.lastObservedContextChars = 0
+            sessionSelf.consecutiveCompactionFailures = 0
+            if (sessionSelf.turns - sessionSelf.lastCompactedAtTurn <= 1) {
+              sessionSelf.rapidCompactionCount += 1
+            } else {
+              sessionSelf.rapidCompactionCount = 1
+            }
+            sessionSelf.lastCompactedAtTurn = sessionSelf.turns
+            autoCompactsThisTurn += 1
+            sessionSelf.transcript?.recordCompaction?.({
+              beforeMessages: specOutcome.beforeMessages,
+              afterMessages: nextSpecMessages.length,
+              beforeTokens: specOutcome.beforeTokens,
+              afterTokens: afterSpecTokens,
+              summary: specOutcome.summary,
+              trigger: "auto",
+              afterTurn: sessionSelf.turns
+            })
+            const cutoverNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+              component: "auto_compact",
+              summary: `Speculative compaction cutover: ${specOutcome.beforeMessages} → ${nextSpecMessages.length} msgs (~${specOutcome.beforeTokens} → ~${afterSpecTokens} tok, saved ~${Math.round(specOutcome.timeSavedMs)}ms)`,
+              latencyMs: specOutcome.cutoverDurationMs,
+              fallback: false
+            })
+            yield* sessionSelf.dispatchHook(
+              {
+                ...sessionSelf.buildHookBaseFields(turnId),
+                event: "PostCompact",
+                kind: "auto_compact",
+                beforeMessages: specOutcome.beforeMessages,
+                afterMessages: nextSpecMessages.length,
+                beforeTokens: specOutcome.beforeTokens,
+                afterTokens: afterSpecTokens,
+                summary: specOutcome.summary
+              },
+              {
+                endpoint: activeTurnEndpoint,
+                fetchImpl: options.fetchImpl,
+                signal: options.signal
+              }
+            )
+            return Stream.concat(Stream.make(cutoverNotice), executeRoundBody())
+          })
+        )
       }
       if (shouldProactivelyCompact) {
         this.speculativeCompaction.clearSession(this.workspaceSessionId)
@@ -9611,9 +10434,10 @@ export class ChatSession {
                 turnOneDecisionSettings,
                 sessionSelf.decisionStore
               )
-              // When deferred discovery tools (`get_dynamic_tools` + `call_dynamic_tool`) are
-              // attached, never mutate top-level `wireTools` on offline lexical fallback so the
-              // prompt/tool prefix stays byte-identical across turns.
+              // When MCP dynamic tools are registered (`dynamicTools.length > 0`), never
+              // mutate top-level `wireTools` on offline lexical fallback; when `dynamicTools`
+              // is empty on non-PQ4A endpoints, matched built-in tools (e.g. `lsp`) may attach
+              // directly alongside `get_dynamic_tools` + `call_dynamic_tool`.
               const allowDirectAttach =
                 toolSel.selectedTools.length > 0 &&
                 (!toolSel.fallback || sessionSelf.dynamicTools.length === 0)
@@ -9775,14 +10599,27 @@ export class ChatSession {
     return monitoredStream.pipe(
       Stream.tapError((error) =>
         Effect.sync(() => {
+          const isAbortErr =
+            Boolean(options.signal?.aborted) || /abort|interrupt|cancel/i.test(error.message)
+          if (!isAbortErr) {
+            turnFailedNonAbort = true
+          }
           if (this.depth === 0) {
             this.turnSnapshots.discardIfEmptyAndUncommitted(turnNumber)
           }
-          this.transcript?.recordError(turnNumber, error.message, turnId)
+          const hadAnyAssistantProgress =
+            inFlightPartialText.length > 0 ||
+            inFlightPartialReasoning.length > 0 ||
+            inFlightPartialToolCalls.length > 0 ||
+            newHistoryEntries.some((m) => m.role === "assistant")
+          if (!isAbortErr || hadAnyAssistantProgress) {
+            this.transcript?.recordError(turnNumber, error.message, turnId)
+          }
         })
       ),
       Stream.ensuring(
         Effect.sync(() => {
+          this.activeTurnFetchImpl = undefined
           if (this.activeTurnMessages === turnMessages) {
             // Turn ended via abort or provider error before normal commit: build a
             // structurally valid partial commit (preserving completed rounds, streamed
@@ -9801,9 +10638,13 @@ export class ChatSession {
                 : {})
             })
             this.lastAbortedTurnCommit = abortedCommit
+            const isAbortTermination = Boolean(options.signal?.aborted) || !turnFailedNonAbort
             const shouldCommitDirectly =
-              this.commitAbortedTurns || options.commitPartialOnAbort === true
-            if (shouldCommitDirectly && abortedCommit.committedMessages.length > 0) {
+              (this.commitAbortedTurns || options.commitPartialOnAbort === true) &&
+              isAbortTermination &&
+              abortedCommit.preservedPartialAssistant &&
+              abortedCommit.committedMessages.length > 0
+            if (shouldCommitDirectly) {
               this.history.push(...abortedCommit.committedMessages)
               this.turns += 1
               if (totalInput > 0 || totalOutput > 0) {
@@ -9812,8 +10653,91 @@ export class ChatSession {
               }
               this.lastIncompleteTurnMessages = undefined
               this.lastIncompleteTurnUsage = undefined
+
+              if (this.transcript) {
+                let committedRound = 0
+                let idx = 0
+                const committedMsgs = abortedCommit.committedMessages
+                while (idx < committedMsgs.length) {
+                  const msg = committedMsgs[idx]!
+                  if (msg.role !== "assistant") {
+                    idx += 1
+                    continue
+                  }
+                  committedRound += 1
+                  if (msg.toolCalls && msg.toolCalls.length > 0) {
+                    const toolMsgById = new Map<string, ChatMessage>()
+                    let scan = idx + 1
+                    while (scan < committedMsgs.length && committedMsgs[scan]!.role === "tool") {
+                      const tMsg = committedMsgs[scan]!
+                      if (tMsg.toolCallId) toolMsgById.set(tMsg.toolCallId, tMsg)
+                      scan += 1
+                    }
+                    let wroteAssistantHeader = msg.toolCalls.some((c) =>
+                      transcriptRecordedToolCallIds.has(c.id)
+                    )
+                    for (const call of msg.toolCalls) {
+                      if (transcriptRecordedToolCallIds.has(call.id)) continue
+                      const toolMsg = toolMsgById.get(call.id)
+                      this.transcript.recordToolCall({
+                        turn: turnNumber,
+                        turnId,
+                        round: committedRound,
+                        id: call.id,
+                        name: call.name,
+                        arguments: call.arguments,
+                        summary: "",
+                        deduped: false,
+                        ok: false,
+                        preview: "interrupted",
+                        durationMs: 0,
+                        content:
+                          toolMsg?.content ?? "[Request interrupted by user for tool use]",
+                        ...(!wroteAssistantHeader && msg.content.length > 0
+                          ? { assistantContent: msg.content }
+                          : {}),
+                        ...(!wroteAssistantHeader && msg.reasoningContent
+                          ? { assistantReasoning: msg.reasoningContent }
+                          : {}),
+                        ...(!wroteAssistantHeader && msg.thoughtSignature
+                          ? { assistantThoughtSignature: msg.thoughtSignature }
+                          : {}),
+                        ...(!wroteAssistantHeader && msg.thoughtSignatureModelId
+                          ? { assistantThoughtSignatureModelId: msg.thoughtSignatureModelId }
+                          : {}),
+                        ...(call.thoughtSignature
+                          ? { callThoughtSignature: call.thoughtSignature }
+                          : {}),
+                        ...(call.thoughtSignatureModelId
+                          ? { callThoughtSignatureModelId: call.thoughtSignatureModelId }
+                          : {})
+                      })
+                      wroteAssistantHeader = true
+                      transcriptRecordedToolCallIds.add(call.id)
+                    }
+                    idx = scan
+                    continue
+                  }
+                  if (
+                    msg.content.trim().length > 0 ||
+                    (msg.reasoningContent && msg.reasoningContent.trim().length > 0)
+                  ) {
+                    this.transcript.recordAssistantTurn({
+                      turn: turnNumber,
+                      turnId,
+                      text: msg.content,
+                      reasoning: msg.reasoningContent ?? "",
+                      rounds: committedRound,
+                      forcedSynthesis: false
+                    })
+                  }
+                  idx += 1
+                }
+                this.transcript.flushSync()
+              }
             } else {
               const partial =
+                abortedCommit.preservedPartialAssistant &&
                 abortedCommit.committedMessages.length > 0
                   ? [...this.history, ...abortedCommit.committedMessages]
                   : turnMessages.filter((m) => m.role !== "system")

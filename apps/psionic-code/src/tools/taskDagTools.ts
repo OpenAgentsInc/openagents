@@ -72,6 +72,8 @@ export interface TaskDagStoreOptions {
   readonly boardId?: string | undefined
   /** Explicit directory where `board.json` is stored (overrides `homeDir` + `boardId`). */
   readonly dir?: string | undefined
+  /** Alias for `dir` (`options.dir ?? options.boardDir`). */
+  readonly boardDir?: string | undefined
   /** Home directory override for tests (default: `os.homedir()`). */
   readonly homeDir?: string | undefined
   /** Optional deterministic clock for tests. */
@@ -127,10 +129,13 @@ export function sanitizeTaskBoardId(raw: string | undefined): string {
 export function resolveTaskBoardDir(options: {
   readonly boardId?: string | undefined
   readonly dir?: string | undefined
+  readonly boardDir?: string | undefined
   readonly homeDir?: string | undefined
 } = {}): string {
-  if (options.dir && options.dir.trim().length > 0) {
-    return path.resolve(options.dir)
+  const explicitDir =
+    options.dir && options.dir.trim().length > 0 ? options.dir : options.boardDir
+  if (explicitDir && explicitDir.trim().length > 0) {
+    return path.resolve(explicitDir.trim())
   }
   const homeDir = options.homeDir ?? os.homedir()
   const boardId = sanitizeTaskBoardId(options.boardId)

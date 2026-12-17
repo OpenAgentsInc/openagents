@@ -20,6 +20,7 @@ import type {
   ReasoningEffortProfile
 } from "../chat/preferences.ts"
 import type { PermissionRuleSource } from "../contracts/permission.ts"
+import type { ToolSurfaceMode } from "../systemone/toolSurface.ts"
 import {
   atomicWriteFileWithBackup,
   isWorkspaceTrusted,
@@ -39,8 +40,13 @@ export const ALL_SETTING_SOURCES: ReadonlyArray<SettingSourceName> = ["user", "p
 export interface PsionicEnvOverrides {
   readonly configDir?: string | undefined
   readonly model?: string | undefined
+  readonly fallbackModel?: string | undefined
   readonly effortLevel?: ReasoningEffortProfile | undefined
   readonly apiTimeoutMs?: number | undefined
+  readonly autoCompact?: boolean | undefined
+  readonly autoMemory?: boolean | undefined
+  readonly enableLocalLlmMemory?: boolean | undefined
+  readonly toolSurfaceMode?: ToolSurfaceMode | undefined
 }
 
 export interface BareIsolationPolicy {
@@ -123,6 +129,12 @@ export interface PsionicSettings {
   readonly pluginDirs?: ReadonlyArray<string> | undefined
   readonly bare?: boolean | undefined
   readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
+  readonly toolSurfaceMode?: ToolSurfaceMode | undefined
+  readonly autoCompact?: boolean | undefined
+  readonly autoCompactThresholdPct?: number | undefined
+  readonly autoMemory?: boolean | undefined
+  readonly enableLocalLlmMemory?: boolean | undefined
+  readonly verboseTranscript?: boolean | undefined
   readonly verbose?: boolean | undefined
   readonly debug?: string | boolean | undefined
   readonly debugFile?: string | undefined
@@ -250,25 +262,61 @@ function parsePositiveIntEnvValue(raw: string | undefined): number | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
 }
 
+function parseBooleanEnvValue(raw: string | undefined): boolean | undefined {
+  if (!raw) return undefined
+  const lower = raw.trim().toLowerCase()
+  if (lower === "1" || lower === "true") return true
+  if (lower === "0" || lower === "false") return false
+  return undefined
+}
+
 /**
  * Read supported Psionic Code v0.2 environment variable overrides:
  * - `PSIONIC_CONFIG_DIR`
  * - `PSIONIC_MODEL`
+ * - `PSIONIC_FALLBACK_MODEL`
  * - `PSIONIC_EFFORT_LEVEL` (accepts `off|low|medium|high|xhigh|max|auto`)
  * - `PSIONIC_API_TIMEOUT_MS` (positive integer ms)
+ * - `PSIONIC_DISABLE_AUTO_COMPACT` (`1|true` -> `autoCompact: false`)
+ * - `PSIONIC_DISABLE_AUTO_MEMORY` (`1|true` -> `autoMemory: false`)
+ * - `PSIONIC_AUTO_MEMORY_LLM` (`1|true` -> `true`, `0|false` -> `false`)
+ * - `PSIONIC_SIMPLE` (`1|true` -> `toolSurfaceMode: "lean"`, `autoMemory: false` if not explicitly set)
  */
 export function readPsionicEnvOverrides(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): PsionicEnvOverrides {
   const rawConfigDir = env["PSIONIC_CONFIG_DIR"]?.trim()
   const rawModel = env["PSIONIC_MODEL"]?.trim()
+  const rawFallbackModel = env["PSIONIC_FALLBACK_MODEL"]?.trim()
   const effortLevel = parseEffortEnvValue(env["PSIONIC_EFFORT_LEVEL"])
   const apiTimeoutMs = parsePositiveIntEnvValue(env["PSIONIC_API_TIMEOUT_MS"])
+  const disableAutoCompact = parseBooleanEnvValue(env["PSIONIC_DISABLE_AUTO_COMPACT"]) === true
+  const disableAutoMemory = parseBooleanEnvValue(env["PSIONIC_DISABLE_AUTO_MEMORY"]) === true
+  const enableLocalLlmMemory = parseBooleanEnvValue(env["PSIONIC_AUTO_MEMORY_LLM"])
+  const simpleMode = parseBooleanEnvValue(env["PSIONIC_SIMPLE"]) === true
+
+  const autoCompact: boolean | undefined = disableAutoCompact ? false : undefined
+  let autoMemory: boolean | undefined = disableAutoMemory ? false : undefined
+  let toolSurfaceMode: ToolSurfaceMode | undefined
+  if (simpleMode) {
+    toolSurfaceMode = "lean"
+    if (autoMemory === undefined) {
+      autoMemory = false
+    }
+  }
+
   return {
     ...(rawConfigDir && rawConfigDir.length > 0 ? { configDir: path.resolve(rawConfigDir) } : {}),
     ...(rawModel && rawModel.length > 0 ? { model: rawModel } : {}),
+    ...(rawFallbackModel && rawFallbackModel.length > 0
+      ? { fallbackModel: rawFallbackModel }
+      : {}),
     ...(effortLevel !== undefined ? { effortLevel } : {}),
-    ...(apiTimeoutMs !== undefined ? { apiTimeoutMs } : {})
+    ...(apiTimeoutMs !== undefined ? { apiTimeoutMs } : {}),
+    ...(autoCompact !== undefined ? { autoCompact } : {}),
+    ...(autoMemory !== undefined ? { autoMemory } : {}),
+    ...(enableLocalLlmMemory !== undefined ? { enableLocalLlmMemory } : {}),
+    ...(toolSurfaceMode !== undefined ? { toolSurfaceMode } : {})
   }
 }
 
@@ -999,11 +1047,22 @@ export function loadSettingsCascade(options: LoadSettingsCascadeOptions): Settin
     })
   }
 
-  // 3.75. Environment overrides (`PSIONIC_MODEL`, `PSIONIC_EFFORT_LEVEL`, `PSIONIC_API_TIMEOUT_MS`)
+  // 3.75. Environment overrides (`PSIONIC_MODEL`, `PSIONIC_FALLBACK_MODEL`, `PSIONIC_EFFORT_LEVEL`, `PSIONIC_API_TIMEOUT_MS`, `PSIONIC_DISABLE_AUTO_COMPACT`, `PSIONIC_DISABLE_AUTO_MEMORY`, `PSIONIC_AUTO_MEMORY_LLM`, `PSIONIC_SIMPLE`)
   const envPatch: Record<string, unknown> = {}
   if (envOverrides.model !== undefined) envPatch["model"] = envOverrides.model
+  if (envOverrides.fallbackModel !== undefined) {
+    envPatch["fallbackModel"] = envOverrides.fallbackModel
+  }
   if (envOverrides.effortLevel !== undefined) envPatch["reasoningEffort"] = envOverrides.effortLevel
   if (envOverrides.apiTimeoutMs !== undefined) envPatch["apiTimeoutMs"] = envOverrides.apiTimeoutMs
+  if (envOverrides.autoCompact !== undefined) envPatch["autoCompact"] = envOverrides.autoCompact
+  if (envOverrides.autoMemory !== undefined) envPatch["autoMemory"] = envOverrides.autoMemory
+  if (envOverrides.enableLocalLlmMemory !== undefined) {
+    envPatch["enableLocalLlmMemory"] = envOverrides.enableLocalLlmMemory
+  }
+  if (envOverrides.toolSurfaceMode !== undefined) {
+    envPatch["toolSurfaceMode"] = envOverrides.toolSurfaceMode
+  }
   if (Object.keys(envPatch).length > 0) {
     merged = deepMergeSettings(merged, envPatch)
   }

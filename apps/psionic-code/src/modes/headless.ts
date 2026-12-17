@@ -46,6 +46,7 @@ import {
 } from "../chat/provider.ts"
 import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
+import { writeCliDebugLog } from "../cli.ts"
 import {
   createSessionTranscript,
   loadSavedSession,
@@ -3007,6 +3008,7 @@ export interface HeadlessRunOptions {
   readonly subagentModel?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
+  readonly appendSystemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
@@ -3109,6 +3111,11 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
 
   try {
     const effectiveCwd = options.cwd ?? process.cwd()
+    writeCliDebugLog(
+      "headless",
+      `starting headless run outputFormat=${outputFormat} inputFormat=${inputFormat} cwd=${effectiveCwd}`,
+      { headless: true, writeStderr }
+    )
 
     let stdinText = options.stdinText
     if (!isBidirectional && stdinText === undefined && options.stdinStream !== undefined) {
@@ -3305,9 +3312,19 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             sessionId: options.sessionId
           })
 
+    const effectiveAppendSystemPrompt =
+      options.appendSystemPrompt ?? process.env["PSIONIC_APPEND_SYSTEM_PROMPT"]
+    const normalizedExplicitSystemPrompt =
+      options.systemPrompt !== undefined &&
+      effectiveAppendSystemPrompt !== undefined &&
+      effectiveAppendSystemPrompt.length > 0 &&
+      options.systemPrompt.endsWith(`\n\n${effectiveAppendSystemPrompt}`)
+        ? options.systemPrompt.slice(0, -`\n\n${effectiveAppendSystemPrompt}`.length)
+        : options.systemPrompt
+
     const session = new ChatSession(
       endpoint,
-      options.systemPrompt,
+      normalizedExplicitSystemPrompt,
       catalog,
       mode,
       cloudAuth,
@@ -3335,9 +3352,23 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         scrubEnv: options.scrubEnv,
         envAllowlist: options.envAllowlist,
         hooks: options.hooks,
+        ...(effectiveAppendSystemPrompt !== undefined
+          ? { appendSystemPrompt: effectiveAppendSystemPrompt }
+          : {}),
+        ...(loadedJsonSchema ? { jsonSchema: loadedJsonSchema.schema } : {}),
         ...(options.sessionName ? { sessionName: options.sessionName } : {}),
         headless: true
       }
+    )
+
+    if (loadedJsonSchema) {
+      session.setToolSurfaceMode("all")
+    }
+
+    writeCliDebugLog(
+      "session",
+      `initialized headless session id=${String(session.getSessionId())} provider=${endpoint.provider} model=${endpoint.model} persist=${persistEnabled}`,
+      { headless: true, writeStderr }
     )
 
     if (loadedSession) {
@@ -3392,7 +3423,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
 
     const formatPromptWithSchema = (prompt: string): string =>
       loadedJsonSchema
-        ? `${prompt}\n\nRespond ONLY with a single valid JSON value conforming strictly to this JSON Schema (no markdown fences or commentary):\n${loadedJsonSchema.rawSchemaJson}`
+        ? `${prompt}\n\nCall \`synthetic_output\` with arguments matching this JSON Schema, or respond ONLY with a single valid JSON value conforming strictly to this JSON Schema (no markdown fences or commentary):\n${loadedJsonSchema.rawSchemaJson}`
         : prompt
 
     let initialPrompt = combinedPrompt
@@ -3799,6 +3830,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         }
         const nextMsg = await streamReader.nextUserMessage(processAbort.signal)
         if (!nextMsg) return undefined
+        session.getSyntheticOutputTool?.()?.resetValidatedOutput()
         return loadedJsonSchema ? formatPromptWithSchema(nextMsg.prompt) : nextMsg.prompt
       }
 
@@ -3930,6 +3962,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         const statsBefore = session.getStats()
         let turnText = ""
         turnsExecuted += 1
+        writeCliDebugLog("turn", `turn #${turnsExecuted} start`, {
+          headless: true,
+          writeStderr
+        })
 
         const perTurnAbort = new AbortController()
         const onProcessAbort = (): void => perTurnAbort.abort()
@@ -4250,15 +4286,35 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             }
           }
 
-          // Validate structured output against --json-schema with bounded repair retries
+          // Validate structured output against --json-schema (preferring `synthetic_output` tool result,
+          // falling back cleanly to assistant text JSON extraction + bounded repair retries).
           if (loadedJsonSchema) {
-            const extracted = extractJsonFromModelOutput(turnText)
-            const validationErrors: ReadonlyArray<string> = extracted.ok
-              ? validateJsonAgainstSchema(extracted.value, loadedJsonSchema.schema)
-              : [extracted.error]
+            const syntheticValidated = session.getSyntheticOutputTool?.()?.getLastValidatedOutput()
+            const candidateResult:
+              | { readonly ok: true; readonly value: unknown; readonly fromTool: boolean }
+              | { readonly ok: false; readonly error: string } =
+              syntheticValidated !== undefined
+                ? { ok: true, value: syntheticValidated, fromTool: true }
+                : (() => {
+                    const extracted = extractJsonFromModelOutput(turnText)
+                    return extracted.ok
+                      ? { ok: true, value: extracted.value, fromTool: false }
+                      : extracted
+                  })()
 
-            if (validationErrors.length === 0 && extracted.ok) {
-              structuredOutput = extracted.value
+            const validationErrors: ReadonlyArray<string> = candidateResult.ok
+              ? validateJsonAgainstSchema(candidateResult.value, loadedJsonSchema.schema)
+              : [candidateResult.error]
+
+            if (validationErrors.length === 0 && candidateResult.ok) {
+              structuredOutput = candidateResult.value
+              if (candidateResult.fromTool && lastTurnText.trim().length === 0) {
+                const serialized = JSON.stringify(candidateResult.value)
+                lastTurnText = serialized
+                if (outputFormat === "text") {
+                  writeStdout(`${serialized}\n`)
+                }
+              }
             } else if (schemaRepairAttempts < maxSchemaRetries) {
               if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
                 return emitBudgetExceededAndReturn("max_turns")

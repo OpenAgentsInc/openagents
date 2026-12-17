@@ -93,6 +93,7 @@ export const PsionicKeyCommand = Schema.Literals([
   "global.openThemePicker",
   "global.openConfigPicker",
   "global.openMcpPicker",
+  "global.openGlobalSearch",
   "global.openHelp",
   "global.openRewind",
   "global.suspend",
@@ -261,6 +262,18 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<Omit<KeybindingSpec, "source">> 
     key: "ctrl+x ctrl+p",
     command: "global.openMcpPicker",
     description: "Open interactive MCP server overlay"
+  },
+  {
+    context: "global",
+    key: "ctrl+x ctrl+f",
+    command: "global.openGlobalSearch",
+    description: "Open unified global search palette"
+  },
+  {
+    context: "global",
+    key: "ctrl+z",
+    command: "global.suspend",
+    description: "Suspend Psionic Code to background shell"
   },
   {
     context: "global",

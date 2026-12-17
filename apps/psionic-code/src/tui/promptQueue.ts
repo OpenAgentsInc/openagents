@@ -342,7 +342,6 @@ const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   "context",
   "doctor",
   "files",
-  "keybindings",
   "todos",
   "skills",
   "tools",
@@ -350,6 +349,12 @@ const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   "transcript",
   "checkpoints",
   "sessions",
+  "version",
+  "release-notes",
+  "changelog",
+  "whats-new",
+  "stats",
+  "terminal-setup",
   ...(cloudCapabilities.cloudEnabled ? ["whoami"] : []),
   "model",
   "models",
@@ -373,12 +378,44 @@ const ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS = new Set([
   "perm",
   "permission",
   "persistent",
+  "btw",
+  "copy",
+  "keybindings",
+  "ide",
+  "voice",
+  "team",
+  "color",
   "exit",
   "quit",
   "q"
 ])
 
-const STATUS_OR_LIST_ONLY_COMMANDS = new Set(["hooks", "mcp", "output-style"])
+const STATUS_OR_LIST_ONLY_COMMANDS = new Set(["hooks", "mcp", "output-style", "plugin", "plugins"])
+
+/**
+ * Canonical union of slash command names that can execute immediately (either with
+ * zero args or safe subcommands/args) during an active streaming turn.
+ */
+export const SAFE_IMMEDIATE_COMMANDS: ReadonlySet<string> = new Set([
+  ...ALWAYS_SAFE_NO_ARG_COMMANDS,
+  ...ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS,
+  ...STATUS_OR_LIST_ONLY_COMMANDS,
+  "diff",
+  "agents",
+  ...(cloudCapabilities.cloudEnabled ? ["provider", "providers"] : []),
+  ...(isWorkspaceTrustFeatureEnabled() ? ["trust"] : []),
+  "sandbox",
+  ...(cloudCapabilities.remoteEnabled ? ["remote-control"] : []),
+  "codemode",
+  "coordinator",
+  "decision",
+  "memory",
+  "goal",
+  "rsi",
+  "rewind",
+  "undo",
+  "mode"
+])
 
 const STATUS_SUBCOMMAND_ONLY_COMMANDS = new Set([
   "sandbox",

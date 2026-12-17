@@ -17,9 +17,12 @@ import {
   PermissionBehavior,
   evaluatePermission,
   extractBlanketDeniedToolNames,
+  isPathWithinAllowedDirs,
+  isProtectedConfigOrHookPath,
   normalizePermissionMode,
   type PermissionDecision,
   type PermissionMode,
+  type PermissionRequest,
   type PermissionRule,
   type PermissionRuleSource
 } from "../contracts/permission.ts"
@@ -27,9 +30,12 @@ import {
 export {
   evaluatePermission,
   extractBlanketDeniedToolNames,
+  isPathWithinAllowedDirs,
+  isProtectedConfigOrHookPath,
   normalizePermissionMode,
   type PermissionDecision,
   type PermissionMode,
+  type PermissionRequest,
   type PermissionRule,
   type PermissionRuleSource
 }
@@ -239,12 +245,84 @@ export function enforcePermissionFloor(
 }
 
 export function isFileEditToolName(name: string): boolean {
-  return name === "write" || name === "edit" || name === "patch"
+  return name === "write" || name === "edit" || name === "patch" || name === "notebook_edit"
 }
 
 export function isMutatingToolName(name: string, readOnly: boolean): boolean {
   if (readOnly) return false
-  return name === "write" || name === "edit" || name === "bash" || name.startsWith("mcp__")
+  return (
+    name === "write" ||
+    name === "edit" ||
+    name === "notebook_edit" ||
+    name === "bash" ||
+    name.startsWith("mcp__")
+  )
+}
+
+export interface FilePathConfinementOptions {
+  readonly filePath: string
+  readonly cwd: string
+  readonly additionalDirs?: ReadonlyArray<string> | undefined
+}
+
+export interface FilePathConfinementResult {
+  readonly allowed: boolean
+  readonly reason?: string | undefined
+}
+
+/**
+ * Verify that `filePath` resolves inside `cwd` OR any canonicalized directory in
+ * `additionalDirs` (`--add-dir` / `/add-dir`), rejecting `..` traversal and symlink escapes.
+ */
+export function checkFilePathConfinement(
+  options: FilePathConfinementOptions
+): FilePathConfinementResult {
+  if (isPathWithinAllowedDirs(options.filePath, options.cwd, options.additionalDirs)) {
+    return { allowed: true }
+  }
+  return {
+    allowed: false,
+    reason: `Path '${options.filePath}' escapes workspace '${options.cwd}'${
+      options.additionalDirs && options.additionalDirs.length > 0
+        ? ` and additionalDirs (${options.additionalDirs.join(", ")})`
+        : ""
+    }.`
+  }
+}
+
+export interface EvaluateAgentToolPermissionOptions {
+  readonly toolName: string
+  readonly isReadOnly: boolean
+  readonly mode: AgentPermissionMode
+  readonly rules: ReadonlyArray<PermissionRule>
+  readonly rawArgs?: string | undefined
+  readonly input?: unknown
+  readonly dangerouslyDisableSandbox?: boolean | undefined
+  readonly cwd?: string | undefined
+  readonly additionalDirs?: ReadonlyArray<string> | undefined
+  readonly confineWorkspace?: boolean | undefined
+}
+
+/**
+ * Layer 2 permission evaluation bridge accepting `AgentPermissionMode` (including `"ask"`),
+ * protected config/hook path safety checks, and optional `cwd` + `additionalDirs` confinement.
+ */
+export function evaluateAgentToolPermission(
+  options: EvaluateAgentToolPermissionOptions
+): PermissionDecision {
+  return evaluatePermission({
+    toolName: options.toolName,
+    isReadOnly: options.isReadOnly,
+    isFileEdit: isFileEditToolName(options.toolName),
+    mode: toContractPermissionMode(options.mode),
+    rules: options.rules,
+    rawArgs: options.rawArgs,
+    input: options.input,
+    dangerouslyDisableSandbox: options.dangerouslyDisableSandbox,
+    cwd: options.cwd,
+    additionalDirs: options.additionalDirs,
+    confineWorkspace: options.confineWorkspace
+  })
 }
 
 /**
@@ -297,7 +375,8 @@ const SettingsPermissionsSchema = Schema.Struct({
       rules: Schema.optionalKey(Schema.Array(RawRuleObjectSchema)),
       allow: Schema.optionalKey(Schema.Array(Schema.String)),
       ask: Schema.optionalKey(Schema.Array(Schema.String)),
-      deny: Schema.optionalKey(Schema.Array(Schema.String))
+      deny: Schema.optionalKey(Schema.Array(Schema.String)),
+      additionalDirectories: Schema.optionalKey(Schema.Array(Schema.String))
     })
   )
 })
@@ -337,6 +416,16 @@ export function parsePermissionRulesFromSettingsJson(
   addShorthand(perms.ask, "ask")
   addShorthand(perms.allow, "allow")
   return rules
+}
+
+export function parseAdditionalDirectoriesFromSettingsJson(
+  rawJson: string
+): ReadonlyArray<string> {
+  const decoded = Schema.decodeOption(SettingsPermissionsFromJson)(rawJson)
+  if (Option.isNone(decoded)) return []
+  const dirs = decoded.value.permissions?.additionalDirectories
+  if (!dirs) return []
+  return dirs.map((d) => d.trim()).filter((d) => d.length > 0)
 }
 
 /**

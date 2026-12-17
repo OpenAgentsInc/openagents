@@ -739,11 +739,13 @@ describe("Issue #14774 — Post-Abort /export Retains Rounds, Token Metrics, and
 
       // Turn is no longer active
       expect(session.hasActiveTurn()).toBe(false)
-      // Committed history is still empty (turn aborted before commit)
-      expect(session.getHistory().length).toBe(0)
+      // Default `commitAbortedTurns: true` commits completed rounds + synthetic interrupted tool_result directly
+      expect(session.getHistory().length).toBeGreaterThanOrEqual(3)
 
-      // Post-abort `/export` MUST still capture all completed rounds + token totals!
+      // Post-abort `/export` MUST capture all completed rounds + token totals without duplicating committed messages!
       const exportHistory = session.getExportHistory()
+      expect(exportHistory.length).toBe(session.getHistory().length)
+      expect(exportHistory.filter((m) => m.role === "user" && m.content.includes("diagnose git stash conflict")).length).toBe(1)
       const exportStats = session.getExportStats()
       expect(exportHistory.length).toBeGreaterThanOrEqual(3)
       expect(exportHistory[0]?.role).toBe("user")

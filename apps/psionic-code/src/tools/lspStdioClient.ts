@@ -52,6 +52,23 @@ import type {
 const DEFAULT_LSP_TIMEOUT_MS = 15_000
 const DEFAULT_DIAGNOSTICS_WAIT_MS = 150
 const MAX_LSP_STDERR_CHARS = 4_096
+const DEFAULT_CONTENT_MODIFIED_RETRY_DELAYS_MS = [100, 250, 250] as const
+
+export const LSP_ERROR_CONTENT_MODIFIED = -32801 as const
+
+export class LspJsonRpcError extends Error {
+  readonly code: number
+  readonly data?: unknown
+
+  constructor(code: number, message: string, data?: unknown) {
+    super(message)
+    this.name = "LspJsonRpcError"
+    this.code = code
+    if (data !== undefined) {
+      this.data = data
+    }
+  }
+}
 
 const EXTENSION_LANGUAGE_IDS: Readonly<Record<string, string>> = {
   ".rs": "rust",
@@ -213,6 +230,7 @@ export interface LspStdioClientOptions {
   readonly languageIds?: Readonly<Record<string, string>> | undefined
   readonly requestTimeoutMs?: number | undefined
   readonly diagnosticsWaitMs?: number | undefined
+  readonly contentModifiedRetryDelaysMs?: ReadonlyArray<number> | undefined
 }
 
 interface OpenDocumentState {
@@ -526,6 +544,7 @@ export class LspStdioClient {
         : {}),
       capabilities: {
         workspace: {
+          configuration: true,
           workspaceFolders: true,
           symbol: { dynamicRegistration: false }
         },
@@ -618,17 +637,19 @@ export class LspStdioClient {
     }
 
     // Response to our request
-    if (typeof msg.id === "number") {
-      const waiter = this.pending.get(msg.id)
+    if (typeof msg.id === "number" || typeof msg.id === "string") {
+      const numericId = typeof msg.id === "number" ? msg.id : Number.parseInt(msg.id, 10)
+      const waiter = Number.isInteger(numericId) ? this.pending.get(numericId) : undefined
       if (!waiter) return
       clearTimeout(waiter.timer)
-      this.pending.delete(msg.id)
+      this.pending.delete(numericId)
       if (isRecord(msg.error)) {
+        const code = typeof msg.error.code === "number" ? msg.error.code : -1
         const message =
           typeof msg.error.message === "string"
             ? msg.error.message
-            : `LSP error ${String(msg.error.code ?? -1)}`
-        waiter.reject(new Error(message))
+            : `LSP error ${String(code)}`
+        waiter.reject(new LspJsonRpcError(code, message, msg.error.data))
       } else {
         waiter.resolve(msg.result)
       }
@@ -637,14 +658,19 @@ export class LspStdioClient {
 
   private handleServerRequest(id: unknown, method: string, params: unknown): void {
     if (method === "workspace/configuration") {
-      const items = isRecord(params) && Array.isArray(params.items) ? params.items : []
-      this.writeFrame({ jsonrpc: "2.0", id, result: items.map(() => ({})) })
+      const result =
+        isRecord(params) && Array.isArray(params.items)
+          ? params.items.map(() => null)
+          : [null]
+      this.writeFrame({ jsonrpc: "2.0", id, result })
       return
     }
     if (
       method === "client/registerCapability" ||
       method === "client/unregisterCapability" ||
-      method === "window/workDoneProgress/create"
+      method === "window/workDoneProgress/create" ||
+      method === "workspace/diagnostic/refresh" ||
+      method === "workspace/Diagnostic/refresh"
     ) {
       this.writeFrame({ jsonrpc: "2.0", id, result: null })
       return
@@ -653,11 +679,7 @@ export class LspStdioClient {
       this.writeFrame({ jsonrpc: "2.0", id, result: { applied: false } })
       return
     }
-    this.writeFrame({
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32601, message: `Unsupported client method '${method}'` }
-    })
+    this.writeFrame({ jsonrpc: "2.0", id, result: null })
   }
 
   private handlePublishDiagnostics(params: unknown): void {
@@ -714,9 +736,47 @@ export class LspStdioClient {
     }
   }
 
+  private async sleepBackoff(delayMs: number): Promise<void> {
+    if (delayMs <= 0) return
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, delayMs)
+      timer.unref?.()
+    })
+  }
+
   async request(method: string, params?: unknown, timeoutMs?: number): Promise<unknown> {
     await this.start()
-    return this.sendRawRequest(method, params, timeoutMs)
+    const retryDelays =
+      this.options.contentModifiedRetryDelaysMs ?? DEFAULT_CONTENT_MODIFIED_RETRY_DELAYS_MS
+
+    let attempt = 0
+    while (true) {
+      try {
+        return await this.sendRawRequest(method, params, timeoutMs)
+      } catch (err) {
+        const isContentModified =
+          err instanceof LspJsonRpcError && err.code === LSP_ERROR_CONTENT_MODIFIED
+        if (!isContentModified || attempt >= retryDelays.length || !this.isRunning()) {
+          throw err
+        }
+        const delayMs = retryDelays[attempt] ?? 100
+        attempt += 1
+        await this.sleepBackoff(delayMs)
+        if (!this.isRunning()) {
+          throw err
+        }
+        // Re-sync any open documents whose disk contents changed concurrently
+        for (const docPath of [...this.openDocs.keys()]) {
+          if (fs.existsSync(docPath)) {
+            try {
+              await this.ensureDocumentSynced(docPath)
+            } catch {
+              // Ignore transient sync error during retry
+            }
+          }
+        }
+      }
+    }
   }
 
   async ensureDocumentSynced(absPath: string): Promise<{

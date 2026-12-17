@@ -49,7 +49,7 @@ const ExecuteBatchArgsJson = Schema.fromJsonString(
   })
 )
 
-const DISALLOWED_INNER_BATCH_TOOLS = new Set([
+export const BATCH_DISALLOWED_TOOL_NAMES: ReadonlySet<string> = new Set([
   EXECUTE_BATCH_TOOL_NAME,
   "execute",
   "agent",
@@ -58,8 +58,16 @@ const DISALLOWED_INNER_BATCH_TOOLS = new Set([
   "call_dynamic_tool",
   "todowrite",
   "question",
+  "ask_user_question",
+  "enter_plan_mode",
+  "exit_plan_mode",
+  "enter_worktree",
+  "exit_worktree",
+  "synthetic_output",
   "ack_notification"
 ])
+
+const DISALLOWED_INNER_BATCH_TOOLS = BATCH_DISALLOWED_TOOL_NAMES
 
 export function isCodeModeEnvEnabled(
   env: Readonly<Record<string, string | undefined>> = process.env

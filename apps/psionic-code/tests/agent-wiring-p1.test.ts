@@ -201,6 +201,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
+          toolsFilter: [],
           contextWindowTokens: 1_000,
           decisionSettings: { enabled: false },
           speculativeCompaction: {
@@ -307,6 +308,7 @@ describe("Issue #14753 — P1 Agent Capability Wiring in Psionic Code", () => {
           enableSubagents: false,
           enableMemory: false,
           memoryDir: memDir,
+          toolsFilter: [],
           contextWindowTokens: 1_000,
           decisionSettings: { enabled: false },
           speculativeCompaction: {

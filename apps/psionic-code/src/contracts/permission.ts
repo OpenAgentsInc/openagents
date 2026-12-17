@@ -4,6 +4,9 @@
  * Security invariant: explicit deny rules ALWAYS win, even under `bypassPermissions` or
  * an approving hook.
  */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import * as Schema from "effect/Schema"
 
 export const PermissionMode = Schema.Literals([
@@ -79,6 +82,12 @@ export interface PermissionRequest {
   readonly input?: unknown
   /** Explicit host shell sandbox bypass request (`dangerouslyDisableSandbox: true`). */
   readonly dangerouslyDisableSandbox?: boolean | undefined
+  /** Optional primary workspace directory for path confinement checks. */
+  readonly cwd?: string | undefined
+  /** Optional additional allowed workspace directories (`--add-dir` / `/add-dir`). */
+  readonly additionalDirs?: ReadonlyArray<string> | undefined
+  /** When true, enforces strict confinement of read/search paths inside `cwd` + `additionalDirs`. */
+  readonly confineWorkspace?: boolean | undefined
 }
 
 const URL_SCHEME_PREFIXES = new Set([
@@ -99,6 +108,8 @@ const PRIMARY_ARG_KEYS = [
   "filePath",
   "path",
   "file_path",
+  "notebook_path",
+  "notebookPath",
   "url",
   "pattern",
   "query",
@@ -185,7 +196,6 @@ const SHELL_PREFIX_KEYWORDS = new Set([
   "while",
   "until",
   "!",
-  "time",
   "coproc"
 ])
 
@@ -523,7 +533,26 @@ function findClosingDoubleParen(src: string, startIndex: number): number {
   return -1
 }
 
-function finalizeSimpleCommand(cmd: MutableShellCommand): ParsedShellCommand | undefined {
+function normalizeWordTokenForCommand(word: {
+  readonly raw: string
+  readonly unquoted: string
+}): string {
+  if (
+    word.raw !== word.unquoted &&
+    word.unquoted.length > 0 &&
+    /^[A-Za-z0-9_./:@%+=-]+$/.test(word.unquoted)
+  ) {
+    return word.unquoted
+  }
+  return word.raw
+}
+
+function finalizeSimpleCommandWithWords(
+  cmd: MutableShellCommand
+): {
+  readonly finalized: ParsedShellCommand
+  readonly execWords: ReadonlyArray<{ readonly raw: string; readonly unquoted: string }>
+} | undefined {
   const raw = cmd.rawParts.join("").trim()
   if (raw.length === 0 && cmd.words.length === 0 && cmd.redirects.length === 0) {
     return undefined
@@ -535,12 +564,11 @@ function finalizeSimpleCommand(cmd: MutableShellCommand): ParsedShellCommand | u
   while (words.length > 0 && SHELL_STANDALONE_STRUCTURAL_KEYWORDS.has(words[0]!.unquoted)) {
     words.shift()
   }
-  // Strip case pattern label (e.g. `foo)` or `*)`)
+  // Strip case pattern label (e.g. `foo)` or `*)`), never stripping `arr=(...)` / `<(...)` / `=(...)`
   if (
     words.length > 0 &&
     words[0]!.raw.endsWith(")") &&
-    !words[0]!.raw.startsWith("$(") &&
-    !words[0]!.raw.startsWith("(")
+    !words[0]!.raw.includes("(")
   ) {
     words.shift()
   }
@@ -562,13 +590,12 @@ function finalizeSimpleCommand(cmd: MutableShellCommand): ParsedShellCommand | u
     if (
       words.length > 0 &&
       words[0]!.raw.endsWith(")") &&
-      !words[0]!.raw.startsWith("$(") &&
-      !words[0]!.raw.startsWith("(")
+      !words[0]!.raw.includes("(")
     ) {
       words.shift()
     }
   }
-  // Strip leading control-flow prefixes (`if`, `then`, `elif`, `do`, `while`, `until`, `!`, `time`)
+  // Strip leading control-flow prefixes (`if`, `then`, `elif`, `do`, `while`, `until`, `!`, `coproc`)
   while (words.length > 0 && SHELL_PREFIX_KEYWORDS.has(words[0]!.unquoted)) {
     words.shift()
   }
@@ -593,20 +620,666 @@ function finalizeSimpleCommand(cmd: MutableShellCommand): ParsedShellCommand | u
   const argv = execWords.map((w) => w.unquoted)
   const command =
     execWords.length > 0
-      ? execWords.map((w) => w.raw).join(" ")
+      ? execWords.map(normalizeWordTokenForCommand).join(" ")
       : envAssignments.length > 0
         ? envAssignments.join(" ")
         : raw
 
   return {
-    raw,
-    argv,
-    command,
-    envAssignments,
-    redirects: cmd.redirects,
-    heredocs: cmd.heredocs,
-    origin: cmd.origin,
-    ...(cmd.precededBy !== undefined ? { precededBy: cmd.precededBy } : {})
+    finalized: {
+      raw,
+      argv,
+      command,
+      envAssignments,
+      redirects: cmd.redirects,
+      heredocs: cmd.heredocs,
+      origin: cmd.origin,
+      ...(cmd.precededBy !== undefined ? { precededBy: cmd.precededBy } : {})
+    },
+    execWords
+  }
+}
+
+function hasSeenCommandWordInPrefix(
+  words: ReadonlyArray<{ readonly raw: string; readonly unquoted: string }>
+): boolean {
+  let idx = 0
+  while (
+    idx < words.length &&
+    (SHELL_STANDALONE_STRUCTURAL_KEYWORDS.has(words[idx]!.unquoted) ||
+      SHELL_PREFIX_KEYWORDS.has(words[idx]!.unquoted))
+  ) {
+    idx += 1
+  }
+  while (idx < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[idx]!.raw)) {
+    idx += 1
+  }
+  return idx < words.length
+}
+
+/**
+ * Scan inside a leading bash array literal `NAME=( ... )` for any active command or process
+ * substitutions (`$(...)`, `` `...` ``, `<(...)`, `>(...)`, and Zsh `=(...)`), respecting
+ * single-quoted literal segments.
+ */
+function extractSubstitutionsFromArrayLiteral(
+  text: string,
+  state: ShellParseState,
+  depth: number
+): void {
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]!
+    if (ch === "\\") {
+      i += 2
+      continue
+    }
+    if (ch === "'") {
+      const close = text.indexOf("'", i + 1)
+      if (close === -1) {
+        setParseError(state, "Unterminated single quote in array literal")
+        return
+      }
+      i = close + 1
+      continue
+    }
+    if (ch === "$" && text[i + 1] === "'") {
+      i += 2
+      let closedAnsi = false
+      while (i < text.length) {
+        if (text[i] === "\\") {
+          i += 2
+          continue
+        }
+        if (text[i] === "'") {
+          i += 1
+          closedAnsi = true
+          break
+        }
+        i += 1
+      }
+      if (!closedAnsi) {
+        setParseError(state, "Unterminated ANSI-C quote in array literal")
+        return
+      }
+      continue
+    }
+    if (ch === '"') {
+      i += 1
+      let dqContent = ""
+      let closedDq = false
+      while (i < text.length) {
+        const dch = text[i]!
+        if (dch === "\\") {
+          dqContent += text.slice(i, i + 2)
+          i += 2
+          continue
+        }
+        if (dch === '"') {
+          i += 1
+          closedDq = true
+          break
+        }
+        dqContent += dch
+        i += 1
+      }
+      if (!closedDq) {
+        setParseError(state, "Unterminated double quote in array literal")
+      }
+      extractSubstitutionsFromExpandableText(dqContent, "substitution", state, depth + 1)
+      continue
+    }
+    if (ch === "#" && (i === 0 || isWhitespaceChar(text[i - 1]) || text[i - 1] === "\n")) {
+      const nl = text.indexOf("\n", i)
+      i = nl === -1 ? text.length : nl + 1
+      continue
+    }
+    if ((ch === "<" || ch === ">") && text[i + 1] === "(") {
+      const scanned = scanBalancedParens(text, i + 2)
+      state.hasSubstitution = true
+      if (!scanned.closed) {
+        setParseError(state, `Unterminated process substitution ${ch}(...)`)
+      }
+      parseShellSegment(scanned.content, "process-substitution", state, depth + 1)
+      i = scanned.nextIndex
+      continue
+    }
+    if (
+      ch === "=" &&
+      text[i + 1] === "(" &&
+      (i === 0 ||
+        isWhitespaceChar(text[i - 1]) ||
+        text[i - 1] === "\n" ||
+        text[i - 1] === "=" ||
+        text[i - 1] === ":")
+    ) {
+      const scanned = scanBalancedParens(text, i + 2)
+      state.hasSubstitution = true
+      if (!scanned.closed) {
+        setParseError(state, "Unterminated process substitution =(...)")
+      }
+      parseShellSegment(scanned.content, "process-substitution", state, depth + 1)
+      i = scanned.nextIndex
+      continue
+    }
+    if (ch === "$" && text[i + 1] === "(") {
+      if (text[i + 2] === "(") {
+        const closeArith = findClosingDoubleParen(text, i + 3)
+        if (closeArith === -1) {
+          setParseError(state, "Unterminated arithmetic expansion $((...))")
+          return
+        }
+        extractSubstitutionsFromExpandableText(
+          text.slice(i + 3, closeArith),
+          "substitution",
+          state,
+          depth + 1
+        )
+        i = closeArith + 2
+        continue
+      }
+      const scanned = scanBalancedParens(text, i + 2)
+      state.hasSubstitution = true
+      if (!scanned.closed) {
+        setParseError(state, "Unterminated command substitution $(...)")
+      }
+      parseShellSegment(scanned.content, "substitution", state, depth + 1)
+      i = scanned.nextIndex
+      continue
+    }
+    if (ch === "`") {
+      const scanned = scanBacktick(text, i + 1)
+      state.hasSubstitution = true
+      if (!scanned.closed) {
+        setParseError(state, "Unterminated backtick command substitution")
+      }
+      parseShellSegment(scanned.content, "substitution", state, depth + 1)
+      i = scanned.nextIndex
+      continue
+    }
+    i += 1
+  }
+}
+
+/**
+ * Returns true if a raw shell word contains an unescaped `$` (parameter/command expansion)
+ * or backtick outside single quotes / ANSI-C `$'...'` quotes, meaning its runtime string
+ * value is dynamically constructed before `sh -c` / `eval` sees it.
+ */
+function hasDynamicOuterExpansion(rawWord: string): boolean {
+  let i = 0
+  while (i < rawWord.length) {
+    const ch = rawWord[i]!
+    if (ch === "\\") {
+      i += 2
+      continue
+    }
+    if (ch === "'") {
+      const close = rawWord.indexOf("'", i + 1)
+      if (close === -1) return true
+      i = close + 1
+      continue
+    }
+    if (ch === "$" && rawWord[i + 1] === "'") {
+      i += 2
+      while (i < rawWord.length) {
+        if (rawWord[i] === "\\") {
+          i += 2
+          continue
+        }
+        if (rawWord[i] === "'") {
+          i += 1
+          break
+        }
+        i += 1
+      }
+      continue
+    }
+    if (ch === "`") {
+      return true
+    }
+    if (ch === "$") {
+      const next = rawWord[i + 1]
+      if (next !== undefined && next !== '"' && !isWhitespaceChar(next)) {
+        return true
+      }
+    }
+    i += 1
+  }
+  return false
+}
+
+const SHELL_INTERPRETER_BINS = new Set(["sh", "bash", "zsh", "dash", "ksh"])
+const XARGS_LONG_OPTS_WITH_ARG = new Set([
+  "--eof",
+  "--replace",
+  "--max-lines",
+  "--max-args",
+  "--max-procs",
+  "--max-chars",
+  "--delimiter",
+  "--arg-file",
+  "--process-slot-var"
+])
+
+function resolveExecutableBasename(exe: string): string {
+  const trimmed = exe.trim()
+  if (!trimmed.includes("/")) return trimmed
+  const parts = trimmed.split("/")
+  return parts[parts.length - 1] ?? trimmed
+}
+
+function emitSynthesizedSubcommand(
+  words: ReadonlyArray<{ readonly raw: string; readonly unquoted: string }>,
+  origin: ShellCommandOrigin,
+  state: ShellParseState,
+  depth: number
+): void {
+  if (depth > MAX_SHELL_PARSE_DEPTH || words.length === 0) {
+    if (depth > MAX_SHELL_PARSE_DEPTH) {
+      setParseError(state, "Maximum shell nesting depth exceeded")
+    }
+    return
+  }
+  const synth: MutableShellCommand = {
+    rawParts: [words.map((w) => w.raw).join(" ")],
+    words: [...words],
+    redirects: [],
+    heredocs: [],
+    origin
+  }
+  const res = finalizeSimpleCommandWithWords(synth)
+  if (!res) return
+  state.commands.push(res.finalized)
+  emitDerivedSubcommands(res.execWords, origin, state, depth + 1)
+}
+
+/**
+ * Unwrap transparent command-prefix wrappers (`env`, `command`, `builtin`, `exec`, `nohup`,
+ * `nice`, `time`, `timeout`) and extract nested subcommands from `sh/bash/zsh -c <script>`,
+ * `eval <args...>`, `find ... -exec <cmd...> \;`, and `xargs <cmd...>`.
+ */
+function emitDerivedSubcommands(
+  execWords: ReadonlyArray<{ readonly raw: string; readonly unquoted: string }>,
+  origin: ShellCommandOrigin,
+  state: ShellParseState,
+  depth: number
+): void {
+  if (depth > MAX_SHELL_PARSE_DEPTH || execWords.length === 0) {
+    if (depth > MAX_SHELL_PARSE_DEPTH) {
+      setParseError(state, "Maximum shell nesting depth exceeded")
+    }
+    return
+  }
+
+  const exe = execWords[0]!.unquoted
+  const base = resolveExecutableBasename(exe)
+
+  // 1. `env` wrapper: skip `-i`, `-`, `-0`, `-v`, `-u VAR`, `--unset=VAR`, `-C DIR`, `KEY=VAL`, `--`
+  if (base === "env") {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "--") {
+        k += 1
+        break
+      }
+      if (
+        tok === "-" ||
+        tok === "-i" ||
+        tok === "-0" ||
+        tok === "-v" ||
+        tok === "--ignore-environment" ||
+        tok === "--null" ||
+        tok === "--debug" ||
+        /^-[i0v]+$/.test(tok)
+      ) {
+        k += 1
+        continue
+      }
+      if (
+        tok === "-u" ||
+        tok === "--unset" ||
+        tok === "-C" ||
+        tok === "--chdir" ||
+        tok === "-P" ||
+        /^-[i0v]*[uCP]$/.test(tok)
+      ) {
+        k += 2
+        continue
+      }
+      if (tok === "-S" || tok === "--split-string") {
+        const splitScript = execWords[k + 1]
+        if (!splitScript) {
+          setParseError(state, "Missing argument after env -S")
+          return
+        }
+        if (hasDynamicOuterExpansion(splitScript.raw)) {
+          setParseError(state, "Dynamic expansion in env -S cannot be statically verified")
+        }
+        state.hasSubstitution = true
+        parseShellSegment(splitScript.unquoted, "substitution", state, depth + 1)
+        return
+      }
+      if (tok.startsWith("--split-string=")) {
+        const splitBody = tok.slice("--split-string=".length)
+        if (hasDynamicOuterExpansion(execWords[k]!.raw)) {
+          setParseError(state, "Dynamic expansion in env --split-string cannot be statically verified")
+        }
+        state.hasSubstitution = true
+        parseShellSegment(splitBody, "substitution", state, depth + 1)
+        return
+      }
+      if (
+        tok.startsWith("--unset=") ||
+        tok.startsWith("--chdir=") ||
+        /^-[i0v]*[uCP].+$/.test(tok)
+      ) {
+        k += 1
+        continue
+      }
+      if (ENV_ASSIGNMENT_RE.test(tok)) {
+        k += 1
+        continue
+      }
+      break
+    }
+    if (k < execWords.length) {
+      emitSynthesizedSubcommand(execWords.slice(k), origin, state, depth)
+    }
+    return
+  }
+
+  // 2. `command` builtin: skip `-p` / `--` (do NOT unwrap `-v` / `-V` lookup queries)
+  if (exe === "command") {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "--") {
+        k += 1
+        break
+      }
+      if (/^-p+$/.test(tok)) {
+        k += 1
+        continue
+      }
+      if (/^-p*[vV][pvV]*$/.test(tok)) {
+        return
+      }
+      break
+    }
+    if (k < execWords.length) {
+      emitSynthesizedSubcommand(execWords.slice(k), origin, state, depth)
+    }
+    return
+  }
+
+  // 3. `builtin` / `nohup`
+  if (exe === "builtin" || base === "nohup") {
+    const k = execWords[1]?.unquoted === "--" ? 2 : 1
+    if (k < execWords.length) {
+      emitSynthesizedSubcommand(execWords.slice(k), origin, state, depth)
+    }
+    return
+  }
+
+  // 4. `exec`
+  if (exe === "exec") {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "--") {
+        k += 1
+        break
+      }
+      if (tok === "-c" || tok === "-l" || tok === "-cl" || tok === "-lc") {
+        k += 1
+        continue
+      }
+      if (tok === "-a") {
+        k += 2
+        continue
+      }
+      break
+    }
+    if (k < execWords.length) {
+      emitSynthesizedSubcommand(execWords.slice(k), origin, state, depth)
+    }
+    return
+  }
+
+  // 5. `nice`
+  if (base === "nice") {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "--") {
+        k += 1
+        break
+      }
+      if (tok === "-n" || tok === "--adjustment") {
+        k += 2
+        continue
+      }
+      if (
+        /^-n[+-]?\d+$/.test(tok) ||
+        /^--adjustment=[+-]?\d+$/.test(tok) ||
+        /^-[+-]?\d+$/.test(tok)
+      ) {
+        k += 1
+        continue
+      }
+      break
+    }
+    if (k < execWords.length) {
+      emitSynthesizedSubcommand(execWords.slice(k), origin, state, depth)
+    }
+    return
+  }
+
+  // 6. `time`
+  if (base === "time") {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "--") {
+        k += 1
+        break
+      }
+      if (
+        tok === "-p" ||
+        tok === "-l" ||
+        tok === "-v" ||
+        tok === "-q" ||
+        tok === "--portability" ||
+        tok === "--verbose" ||
+        tok === "--quiet"
+      ) {
+        k += 1
+        continue
+      }
+      if (tok === "-f" || tok === "--format" || tok === "-o" || tok === "--output") {
+        k += 2
+        continue
+      }
+      if (tok.startsWith("--format=") || tok.startsWith("--output=")) {
+        k += 1
+        continue
+      }
+      break
+    }
+    if (k < execWords.length) {
+      emitSynthesizedSubcommand(execWords.slice(k), origin, state, depth)
+    }
+    return
+  }
+
+  // 7. `timeout`: skip `-k X`, `-s SIG`, flags, and positional duration
+  if (base === "timeout") {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "--") {
+        k += 1
+        break
+      }
+      if (tok === "-k" || tok === "--kill-after" || tok === "-s" || tok === "--signal") {
+        k += 2
+        continue
+      }
+      if (
+        tok.startsWith("--kill-after=") ||
+        tok.startsWith("--signal=") ||
+        /^-[ks].+$/.test(tok) ||
+        tok.startsWith("-")
+      ) {
+        k += 1
+        continue
+      }
+      break
+    }
+    // Consume the mandatory DURATION positional argument, leaving COMMAND [ARG...]
+    if (k < execWords.length) {
+      k += 1
+    }
+    if (k < execWords.length) {
+      emitSynthesizedSubcommand(execWords.slice(k), origin, state, depth)
+    }
+    return
+  }
+
+  // 8. Nested shell interpreters: `sh -c <script>`, `bash -c <script>`, `zsh -c <script>`, etc.
+  if (SHELL_INTERPRETER_BINS.has(base)) {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "--") break
+      if (tok === "-o" || tok === "+o" || tok === "--rcfile" || tok === "--init-file") {
+        k += 2
+        continue
+      }
+      if (tok === "-c" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(tok)) {
+        const scriptWord = execWords[k + 1]
+        if (!scriptWord) {
+          setParseError(state, `Missing script argument after ${base} ${tok}`)
+          return
+        }
+        state.hasSubstitution = true
+        if (hasDynamicOuterExpansion(scriptWord.raw)) {
+          setParseError(
+            state,
+            `Dynamic variable/command expansion in ${base} -c script cannot be statically verified`
+          )
+        }
+        const beforeLen = state.commands.length
+        parseShellSegment(scriptWord.unquoted, "substitution", state, depth + 1)
+        for (let idx = beforeLen; idx < state.commands.length; idx += 1) {
+          const addedExe = state.commands[idx]?.argv[0] ?? ""
+          if (addedExe.includes("$") || addedExe.includes("`")) {
+            setParseError(
+              state,
+              `Dynamic command word '${addedExe}' in ${base} -c script cannot be statically verified`
+            )
+          }
+        }
+        return
+      }
+      if (tok.startsWith("-") || tok.startsWith("+")) {
+        k += 1
+        continue
+      }
+      break
+    }
+    return
+  }
+
+  // 9. `eval <args...>`
+  if (exe === "eval") {
+    const startIdx = execWords[1]?.unquoted === "--" ? 2 : 1
+    const evalArgs = execWords.slice(startIdx)
+    if (evalArgs.length === 0) return
+    state.hasSubstitution = true
+    if (evalArgs.some((w) => hasDynamicOuterExpansion(w.raw))) {
+      setParseError(state, "Dynamic variable/command expansion in eval cannot be statically verified")
+    }
+    const evalScript = evalArgs.map((w) => w.unquoted).join(" ")
+    if (hasDynamicOuterExpansion(evalScript)) {
+      setParseError(state, "Dynamic variable expansion inside eval script cannot be statically verified")
+    }
+    if (evalScript.trim().length > 0) {
+      parseShellSegment(evalScript, "substitution", state, depth + 1)
+    }
+    return
+  }
+
+  // 10. `find ... -exec/-execdir/-ok/-okdir <cmd...> \; | +`
+  if (base === "find") {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "-exec" || tok === "-execdir" || tok === "-ok" || tok === "-okdir") {
+        let end = k + 1
+        let terminated = false
+        while (end < execWords.length) {
+          const endTok = execWords[end]!.unquoted
+          if (endTok === ";" || (endTok === "+" && end > k + 1)) {
+            terminated = true
+            break
+          }
+          end += 1
+        }
+        if (!terminated) {
+          setParseError(state, `Unterminated find ${tok} clause`)
+        }
+        const innerWords = execWords.slice(k + 1, end)
+        if (innerWords.length > 0) {
+          state.hasSubstitution = true
+          emitSynthesizedSubcommand(innerWords, "substitution", state, depth)
+        }
+        k = end + 1
+        continue
+      }
+      k += 1
+    }
+    return
+  }
+
+  // 11. `xargs [options...] <cmd...>`
+  if (base === "xargs") {
+    let k = 1
+    while (k < execWords.length) {
+      const tok = execWords[k]!.unquoted
+      if (tok === "--") {
+        k += 1
+        break
+      }
+      if (!tok.startsWith("-") || tok === "-") {
+        break
+      }
+      if (tok.startsWith("--")) {
+        if (tok.includes("=")) {
+          k += 1
+        } else if (XARGS_LONG_OPTS_WITH_ARG.has(tok)) {
+          k += 2
+        } else {
+          k += 1
+        }
+        continue
+      }
+      if (/^-[0oprtvx]+$/.test(tok)) {
+        k += 1
+        continue
+      }
+      if (/^-[0oprtvx]*[EIJLnPsSdRa]$/.test(tok)) {
+        k += 2
+        continue
+      }
+      k += 1
+    }
+    if (k < execWords.length) {
+      state.hasSubstitution = true
+      emitSynthesizedSubcommand(execWords.slice(k), "substitution", state, depth)
+    }
   }
 }
 
@@ -658,9 +1331,10 @@ function parseShellSegment(
     ) {
       caseDepth += 1
     }
-    const finalized = finalizeSimpleCommand(current)
-    if (finalized) {
-      state.commands.push(finalized)
+    const finalizedRes = finalizeSimpleCommandWithWords(current)
+    if (finalizedRes) {
+      state.commands.push(finalizedRes.finalized)
+      emitDerivedSubcommands(finalizedRes.execWords, finalizedRes.finalized.origin, state, depth + 1)
     }
     current = undefined
   }
@@ -1147,18 +1821,47 @@ function parseShellSegment(
     // Regular word (may contain quotes, escapes, `$()`, backticks, `arr=(...)`)
     const cmd = ensureCmd()
     const token = readSingleToken()
-    // Handle bash array assignment `VAR=(elem1 elem2)` cleanly
+    // Handle leading bash array assignment `VAR=(elem1 elem2)` vs Zsh `=(cmd)` process substitution:
+    // ONLY treat `NAME=(...)` as a bash array assignment when `token.raw` is a valid unquoted
+    // `NAME=` identifier AND we are still in the leading variable-assignment prefix BEFORE any
+    // command word has been seen in `cmd`. Otherwise (`=(cmd)` or `git status =(rm -rf /)` or
+    // `git status foo=(rm -rf /)`), parse `(...)` via `parseShellSegment` as an executed subcommand!
     if (token.raw.endsWith("=") && src[i] === "(") {
+      const isLeadingArrayAssignment =
+        /^[A-Za-z_][A-Za-z0-9_]*=$/.test(token.raw) && !hasSeenCommandWordInPrefix(cmd.words)
       const scanned = scanBalancedParens(src, i + 1)
-      if (!scanned.closed) {
-        setParseError(state, "Unterminated array literal (...)")
+      if (isLeadingArrayAssignment) {
+        if (!scanned.closed) {
+          setParseError(state, "Unterminated array literal (...)")
+        }
+        extractSubstitutionsFromArrayLiteral(scanned.content, state, depth + 1)
+        const fullRaw = scanned.closed
+          ? `${token.raw}(${scanned.content})`
+          : `${token.raw}(${scanned.content}`
+        const fullUnquoted = scanned.closed
+          ? `${token.unquoted}(${scanned.content})`
+          : `${token.unquoted}(${scanned.content}`
+        cmd.rawParts.push(fullRaw)
+        cmd.words.push({ raw: fullRaw, unquoted: fullUnquoted })
+        i = scanned.nextIndex
+        if (!scanned.closed) break
+        continue
       }
-      extractSubstitutionsFromExpandableText(scanned.content, "substitution", state, depth + 1)
-      const fullRaw = `${token.raw}(${scanned.content})`
-      const fullUnquoted = `${token.unquoted}(${scanned.content})`
+      state.hasSubstitution = true
+      if (!scanned.closed) {
+        setParseError(state, "Unterminated process substitution =(...)")
+      }
+      parseShellSegment(scanned.content, "process-substitution", state, depth + 1)
+      const fullRaw = scanned.closed
+        ? `${token.raw}(${scanned.content})`
+        : `${token.raw}(${scanned.content}`
+      const fullUnquoted = scanned.closed
+        ? `${token.unquoted}(${scanned.content})`
+        : `${token.unquoted}(${scanned.content}`
       cmd.rawParts.push(fullRaw)
       cmd.words.push({ raw: fullRaw, unquoted: fullUnquoted })
       i = scanned.nextIndex
+      if (!scanned.closed) break
       continue
     }
     if (token.raw.length > 0) {
@@ -1271,10 +1974,15 @@ function matchSubcommandAgainstPattern(
     effectivePat = paramMatch[1]!.trim()
   }
 
+  const normalizedArgvCommand = sub.argv.length > 0 ? sub.argv.join(" ") : sub.command
   const withEnvCommand =
     sub.envAssignments.length > 0
       ? `${sub.envAssignments.join(" ")} ${sub.command}`.trim()
       : sub.command
+  const withEnvNormalizedCommand =
+    sub.envAssignments.length > 0
+      ? `${sub.envAssignments.join(" ")} ${normalizedArgvCommand}`.trim()
+      : normalizedArgvCommand
 
   if (behavior === "allow") {
     // Fail closed on unsafe file-write redirections unless the allow pattern explicitly includes `>`
@@ -1290,12 +1998,14 @@ function matchSubcommandAgainstPattern(
     return matchGlobOrExact(effectivePat, sub.raw) || matchGlobOrExact(effectivePat, sub.command)
   }
 
-  // For deny/ask rules, match defensively against raw, env-prefixed, and env-stripped command forms
-  // so `FOO=1 rm -rf /` is still caught by `deny: bash:rm -rf *`.
+  // For deny/ask rules, match defensively against raw, env-prefixed, command, and unquoted argv forms
+  // so `FOO=1 rm -rf /`, `"rm" -rf /`, `'rm' -rf /`, and `\rm -rf /` cannot bypass `deny: bash:rm *`.
   return (
     matchGlobOrExact(effectivePat, sub.raw) ||
     matchGlobOrExact(effectivePat, withEnvCommand) ||
-    matchGlobOrExact(effectivePat, sub.command)
+    matchGlobOrExact(effectivePat, sub.command) ||
+    matchGlobOrExact(effectivePat, normalizedArgvCommand) ||
+    matchGlobOrExact(effectivePat, withEnvNormalizedCommand)
   )
 }
 
@@ -1768,12 +2478,258 @@ export function ruleMatches(
   return false
 }
 
+const PROTECTED_BASENAMES = new Set([
+  ".gitconfig",
+  ".bashrc",
+  ".bash_profile",
+  ".bash_login",
+  ".zshrc",
+  ".zshenv",
+  ".zprofile",
+  ".zlogin",
+  ".profile",
+  ".mcp.json"
+])
+
+function matchesNormalizedProtectedSegments(rawPath: string): boolean {
+  const trimmed = rawPath.trim()
+  if (trimmed.length === 0) return false
+  const slashNorm = trimmed.replaceAll("\\", "/").replace(/\/+/g, "/").replace(/\/+$/, "")
+  if (slashNorm.length === 0) return false
+  const posixNorm = path.posix.normalize(slashNorm)
+  const lower = posixNorm.toLowerCase()
+  const segments = lower.split("/").filter((s) => s.length > 0 && s !== ".")
+  if (segments.length === 0) return false
+
+  const base = segments[segments.length - 1]!
+  if (PROTECTED_BASENAMES.has(base)) {
+    return true
+  }
+
+  // `.git/hooks/*`, `.git/hooks`, `.git/config`, `.git/config.lock`, worktrees/submodules
+  const gitIdx = segments.lastIndexOf(".git")
+  if (gitIdx !== -1) {
+    const afterGit = segments.slice(gitIdx + 1)
+    if (afterGit.length > 0) {
+      if (
+        afterGit[0] === "hooks" ||
+        afterGit[0] === "config" ||
+        afterGit[0] === "config.lock" ||
+        afterGit.includes("hooks") ||
+        afterGit[afterGit.length - 1] === "config" ||
+        afterGit[afterGit.length - 1] === "config.lock"
+      ) {
+        return true
+      }
+    }
+  }
+
+  const len = segments.length
+  if (len >= 2) {
+    const parent = segments[len - 2]!
+    if (
+      (parent === ".claude" || parent === ".psionic" || parent === ".openagents") &&
+      (base === "settings.json" ||
+        base === "settings.local.json" ||
+        base === "managed-settings.json")
+    ) {
+      return true
+    }
+  }
+  if (len >= 3) {
+    const grandParent = segments[len - 3]!
+    const parent = segments[len - 2]!
+    if (
+      grandParent === ".openagents" &&
+      parent === "psionic-code" &&
+      (base === "settings.json" || base === "settings.local.json")
+    ) {
+      return true
+    }
+  }
+
+  return false
+}
+
+function expandHomeForPermissionPath(rawPath: string): string {
+  const home = os.homedir()
+  if (rawPath === "~" || rawPath === "~/") return home
+  if (rawPath.startsWith("~/")) return path.join(home, rawPath.slice(2))
+  if (rawPath === "$HOME" || rawPath === "${HOME}") return home
+  if (rawPath.startsWith("$HOME/")) return path.join(home, rawPath.slice(6))
+  if (rawPath.startsWith("${HOME}/")) return path.join(home, rawPath.slice(8))
+  return rawPath
+}
+
+function canonicalizePathPreservingMissingSuffix(absPath: string): string | undefined {
+  try {
+    if (fs.existsSync(absPath)) {
+      return fs.realpathSync(absPath)
+    }
+  } catch {
+    // Fall through to ancestor walk
+  }
+
+  const suffixParts: Array<string> = []
+  let cur = absPath
+  for (let depth = 0; depth < 32; depth += 1) {
+    let lstat: fs.Stats | undefined
+    try {
+      lstat = fs.lstatSync(cur)
+    } catch {
+      lstat = undefined
+    }
+    if (lstat?.isSymbolicLink()) {
+      try {
+        const linkTarget = path.resolve(path.dirname(cur), fs.readlinkSync(cur))
+        const canonLink = canonicalizePathPreservingMissingSuffix(linkTarget)
+        if (!canonLink) return undefined
+        return suffixParts.length > 0 ? path.join(canonLink, ...suffixParts) : canonLink
+      } catch {
+        return undefined
+      }
+    }
+    try {
+      if (fs.existsSync(cur)) {
+        const realCur = fs.realpathSync(cur)
+        return suffixParts.length > 0 ? path.join(realCur, ...suffixParts) : realCur
+      }
+    } catch {
+      return undefined
+    }
+    const parent = path.dirname(cur)
+    if (parent === cur) break
+    suffixParts.unshift(path.basename(cur))
+    cur = parent
+  }
+  return absPath
+}
+
+/**
+ * Returns `true` if `filePath` targets a protected shell startup file, git hook/config,
+ * `.mcp.json`, or `.claude` / `.psionic` / `.openagents` settings file whose mutation
+ * requires explicit user approval in `auto` and `acceptEdits` modes.
+ */
+export function isProtectedConfigOrHookPath(filePath: string, cwd?: string): boolean {
+  const trimmed = filePath.trim()
+  if (trimmed.length === 0) return false
+  if (matchesNormalizedProtectedSegments(trimmed)) {
+    return true
+  }
+
+  const expanded = expandHomeForPermissionPath(trimmed)
+  if (expanded !== trimmed && matchesNormalizedProtectedSegments(expanded)) {
+    return true
+  }
+
+  if (path.isAbsolute(expanded) || cwd !== undefined) {
+    try {
+      const abs = path.isAbsolute(expanded)
+        ? path.resolve(expanded)
+        : path.resolve(expandHomeForPermissionPath(cwd!), expanded)
+      if (matchesNormalizedProtectedSegments(abs)) {
+        return true
+      }
+      const canonical = canonicalizePathPreservingMissingSuffix(abs)
+      if (canonical && matchesNormalizedProtectedSegments(canonical)) {
+        return true
+      }
+    } catch {
+      // Best-effort filesystem canonicalization
+    }
+  }
+
+  return false
+}
+
+function isCanonicalSubpathOrEqual(candidate: string, root: string): boolean {
+  const rel = path.relative(root, candidate)
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))
+}
+
+/**
+ * Returns `true` when `filePath` resolves inside `cwd` OR any directory in `additionalDirs`,
+ * rejecting `..` traversal and symlink escapes (including dangling symlinks) outside all
+ * allowed roots.
+ */
+export function isPathWithinAllowedDirs(
+  filePath: string,
+  cwd: string,
+  additionalDirs?: ReadonlyArray<string>
+): boolean {
+  const trimmed = filePath.trim()
+  const baseCwd = expandHomeForPermissionPath(cwd.trim())
+  const canonicalCwd = canonicalizePathPreservingMissingSuffix(path.resolve(baseCwd))
+  if (!canonicalCwd) return false
+  if (trimmed.length === 0 || trimmed === ".") return true
+
+  const allowedRoots: Array<string> = [canonicalCwd]
+  for (const extra of additionalDirs ?? []) {
+    const trimmedExtra = extra.trim()
+    if (!trimmedExtra) continue
+    const expandedExtra = expandHomeForPermissionPath(trimmedExtra)
+    const absExtra = path.isAbsolute(expandedExtra)
+      ? path.resolve(expandedExtra)
+      : path.resolve(canonicalCwd, expandedExtra)
+    const canonExtra = canonicalizePathPreservingMissingSuffix(absExtra)
+    if (canonExtra && !allowedRoots.includes(canonExtra)) {
+      allowedRoots.push(canonExtra)
+    }
+  }
+
+  const expandedTarget = expandHomeForPermissionPath(trimmed)
+  const absTarget = path.isAbsolute(expandedTarget)
+    ? path.resolve(expandedTarget)
+    : path.resolve(canonicalCwd, expandedTarget)
+  const canonicalTarget = canonicalizePathPreservingMissingSuffix(absTarget)
+  if (!canonicalTarget) return false
+
+  return allowedRoots.some((root) => isCanonicalSubpathOrEqual(canonicalTarget, root))
+}
+
+const MUTATING_FILE_TOOL_NAMES = new Set(["write", "edit", "notebook_edit", "patch"])
+const FILE_PATH_TOOL_NAMES = new Set([
+  "read",
+  "write",
+  "edit",
+  "notebook_read",
+  "notebook_edit",
+  "patch",
+  "list",
+  "glob",
+  "grep"
+])
+
+function extractTargetFilePathFromRequest(
+  inputObj: Record<string, unknown> | undefined,
+  rawArgs: string | undefined
+): string | undefined {
+  if (inputObj) {
+    for (const key of ["filePath", "file_path", "path", "notebook_path", "notebookPath"] as const) {
+      const val = inputObj[key]
+      if (typeof val === "string" && val.trim().length > 0) {
+        return val.trim()
+      }
+    }
+  }
+  if (!inputObj && typeof rawArgs === "string") {
+    const trimmed = rawArgs.trim()
+    if (trimmed.length > 0 && !trimmed.startsWith("{")) {
+      return trimmed
+    }
+  }
+  return undefined
+}
+
 /**
  * Evaluate permission rules and mode with fail-closed, bypass-immune precedence:
  * 1. Explicit deny rule (cannot be bypassed by mode or hooks).
- * 2. Explicit ask rule (cannot be silently bypassed by `bypassPermissions`).
- * 3. Explicit allow rule (for compound `bash` commands, EVERY subcommand must match an allow rule).
- * 4. Mode policy (`bypassPermissions`, `auto`, `plan`, `acceptEdits`, `dontAsk`, `manual`).
+ * 2. Sandbox bypass override (`dangerouslyDisableSandbox`).
+ * 3. Explicit ask rule (cannot be silently bypassed by `bypassPermissions`).
+ * 4. Protected config/hook path `SafetyCheck` (`ask` in `auto`/`acceptEdits`/`manual`, `deny` in `plan`/`dontAsk`; preserves `bypassPermissions`).
+ * 5. Explicit allow rule (for compound `bash` commands, EVERY subcommand must match an allow rule).
+ * 6. Workspace + `additionalDirs` path confinement (`WorkingDir`) when `cwd` is provided.
+ * 7. Mode policy (`bypassPermissions`, `auto`, `plan`, `acceptEdits`, `dontAsk`, `manual`).
  */
 export function evaluatePermission(request: PermissionRequest): PermissionDecision {
   const inputObj = extractParsedInputRecord(request.input, request.rawArgs)
@@ -1842,6 +2798,38 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
     }
   }
 
+  const toolLower = request.toolName.trim().toLowerCase()
+  const isMutatingFileTool =
+    MUTATING_FILE_TOOL_NAMES.has(toolLower) || (request.isFileEdit && !request.isReadOnly)
+  const targetFilePath =
+    isMutatingFileTool || FILE_PATH_TOOL_NAMES.has(toolLower)
+      ? extractTargetFilePathFromRequest(inputObj, request.rawArgs)
+      : undefined
+
+  // Bypass-immune protected config/hook path safetyCheck:
+  // Forces `"ask"` in `"auto"`, `"acceptEdits"`, and `"manual"` (even when broad allow rules exist),
+  // `"deny"` in `"plan"` / `"dontAsk"`, while keeping explicit `"bypassPermissions"` CI runs intact.
+  if (
+    isMutatingFileTool &&
+    targetFilePath !== undefined &&
+    isProtectedConfigOrHookPath(targetFilePath, request.cwd)
+  ) {
+    if (request.mode === "plan" || request.mode === "dontAsk") {
+      return {
+        behavior: "deny",
+        reason: PermissionDecisionReason.cases.Mode.make({ mode: request.mode })
+      }
+    }
+    if (request.mode !== "bypassPermissions") {
+      return {
+        behavior: "ask",
+        reason: PermissionDecisionReason.cases.SafetyCheck.make({
+          check: `Protected config or hook path requires explicit user approval: ${targetFilePath}`
+        })
+      }
+    }
+  }
+
   if (compoundEval?.overallBehavior === "allow") {
     if (compoundEval.subcommandResults.length > 1) {
       return {
@@ -1867,6 +2855,27 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
     }
   }
 
+  // Workspace + `additionalDirs` confinement check when `cwd` is supplied
+  if (
+    request.cwd !== undefined &&
+    targetFilePath !== undefined &&
+    (isMutatingFileTool || request.confineWorkspace === true) &&
+    !isPathWithinAllowedDirs(targetFilePath, request.cwd, request.additionalDirs)
+  ) {
+    if (request.mode === "plan" || request.mode === "dontAsk") {
+      return {
+        behavior: "deny",
+        reason: PermissionDecisionReason.cases.WorkingDir.make({ path: targetFilePath })
+      }
+    }
+    if (request.mode !== "bypassPermissions") {
+      return {
+        behavior: "ask",
+        reason: PermissionDecisionReason.cases.WorkingDir.make({ path: targetFilePath })
+      }
+    }
+  }
+
   switch (request.mode) {
     case "bypassPermissions":
       return {
@@ -1880,7 +2889,12 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
       }
     case "plan":
       return {
-        behavior: request.isReadOnly ? "allow" : "deny",
+        behavior:
+          request.isReadOnly ||
+          toolLower === "exit_plan_mode" ||
+          toolLower === "ask_user_question"
+            ? "allow"
+            : "deny",
         reason: PermissionDecisionReason.cases.Mode.make({ mode: request.mode })
       }
     case "acceptEdits":

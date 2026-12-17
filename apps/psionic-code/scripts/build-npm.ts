@@ -232,7 +232,8 @@ export function writeChecksumsManifest(
 
 export type NpmBuildProfile = "local-psionic" | "dev" | "cloud"
 
-function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
+export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
+  const workspaceTrustDefine = `__PSIONIC_FEATURE_WORKSPACE_TRUST__=${profile !== "local-psionic"}`
   if (profile === "cloud") {
     return [
       "--conditions=psionic-cloud",
@@ -250,7 +251,7 @@ function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
       "--define",
       "__PSIONIC_FEATURE_DEV_TBENCH__=true",
       "--define",
-      "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
+      workspaceTrustDefine
     ]
   }
   if (profile === "dev") {
@@ -269,7 +270,7 @@ function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
       "--define",
       "__PSIONIC_FEATURE_DEV_TBENCH__=true",
       "--define",
-      "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
+      workspaceTrustDefine
     ]
   }
   return LOCAL_PSIONIC_DEFINE_ARGS

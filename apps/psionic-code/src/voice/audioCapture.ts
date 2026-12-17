@@ -941,14 +941,14 @@ export function createLocalAudioCaptureAdapter(
       })
 
       const terminateChild = async (): Promise<void> => {
-        if (child.exitCode === null && !child.killed) {
+        if (child.exitCode === null && child.signalCode === null) {
           try {
             child.kill("SIGINT")
           } catch {
             // ignore
           }
           const killTimer = setTimeout(() => {
-            if (child.exitCode === null && !child.killed) {
+            if (child.exitCode === null && child.signalCode === null) {
               try {
                 child.kill("SIGKILL")
               } catch {

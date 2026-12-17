@@ -94,25 +94,35 @@ import {
   resolveChatSelection,
   type ChatEndpoint,
   type ChatImageAttachment,
+  type ChatMessage,
   type ChatTurnMetrics,
   type ExecutionMode
 } from "../chat/provider.ts"
 import type { SlashActionResult } from "../chat/commandRegistry.ts"
+import { resolvePlanFilePath } from "../chat/planStore.ts"
 import { ChatSession } from "../chat/session.ts"
 import { ShutdownCoordinator, drainTtyInputSync, restoreTerminalSync } from "../runtime/shutdown.ts"
 import type { TBenchProgressCallbacks } from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
-import { runSubagentFollowUp } from "../chat/subagent.ts"
+import { BUILTIN_SUBAGENT_TYPES, runSubagentFollowUp } from "../chat/subagent.ts"
 import {
   createSessionTranscript,
+  extractPersistedToolDiffMetadata,
   listSavedSessions,
   loadSavedSession,
   openExistingSessionTranscript,
+  parseSessionFile,
   type CompactionBoundaryMarker,
   type LoadedSession,
   type PersistedToolDiffMetadata,
+  type RestoredSessionTurn,
   type RestoredToolCall,
   type SavedSessionSummary
 } from "../chat/transcript.ts"
+import { makeToolCallId } from "../contracts/ids.ts"
+import type { CustomAgentProfile } from "../agents/customProfiles.ts"
+import type { MailboxMessage } from "../agents/mailbox.ts"
+import { HOOK_EVENT_NAMES, type HookConfigSource, type HookDefinition } from "../hooks/schema.ts"
+import { resolveUserSettingsPath, updateSettingsFileSync } from "../runtime/settingsCascade.ts"
 import { McpManager } from "../mcp/client.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import { ensureLoopbackNoProxy } from "../runtime/network.ts"
@@ -178,7 +188,7 @@ import {
   type ContextWindowMeter,
   type ResponsiveFooterLayout
 } from "./layout.ts"
-import { createPsionicMarkdownRenderable } from "./markdown.ts"
+import { createPsionicMarkdownRenderable, prepareMarkdownForDisplay } from "./markdown.ts"
 import {
   createModalStackController,
   type ModalKeyInput,
@@ -271,6 +281,7 @@ import {
   computePickerVisibleCount,
   createConfigModalDescriptor,
   createConfigPickerState,
+  createInteractivePickerState,
   createMcpPickerState,
   createModelPickerModalDescriptor,
   createModelPickerState,
@@ -282,6 +293,11 @@ import {
   renderInteractivePicker,
   renderTranscriptSearchOverlay,
   type ConfigItemPayload,
+  type ConfigModalScope,
+  type ConfigModalSettingId,
+  type ConfigModalSettingValue,
+  type ConfigModalTabId,
+  type ConfigModalValues,
   type ConfigSettingKey,
   type InteractivePickerItem,
   type InteractivePickerState,
@@ -359,6 +375,7 @@ import {
   type HooksModalState
 } from "./modals/hooksModal.ts"
 import {
+  BUILTIN_SUBAGENT_PROFILES,
   createAgentsModalDescriptor,
   renderAgentsModal,
   type AgentsModalState
@@ -410,9 +427,10 @@ import {
 import {
   PushToTalkController,
   applyVoiceDraftUpdate,
-  parseVoiceSlashArgs
+  parseVoiceSlashArgs,
+  stripTrailingWarmupSpaces
 } from "../voice/pushToTalk.ts"
-import { LocalMetalSttClient } from "../voice/streamStt.ts"
+import { LocalMetalSttClient, listSupportedVoiceLanguages } from "../voice/streamStt.ts"
 import {
   VoiceWaveformHudController,
   resolvePrefersReducedMotion
@@ -447,9 +465,13 @@ import {
   mountTerminalSetupModal
 } from "./terminalSetupModal.ts"
 import { resolveMcpManagerConfigOptions } from "../modes/mcpCli.ts"
-import { ALLOWED_SESSION_COLORS } from "../tools/configTool.ts"
+import { ALLOWED_SESSION_COLORS, type SessionAccentColor } from "../tools/configTool.ts"
 import type { PromptHistoryRecord } from "../chat/history.ts"
-import { KeymapDispatcher } from "./keymap.ts"
+import {
+  KeymapDispatcher,
+  getDefaultKeybindingsTemplate,
+  resolveKeybindingsFilePath
+} from "./keymap.ts"
 import {
   AdaptiveFlushScheduler,
   VirtualizedTranscriptWindow,
@@ -601,6 +623,18 @@ interface ChatSessionWave2BSeam {
         readonly exitCode: number
       }) => void)
     | undefined
+}
+
+/**
+ * Defensive structural type for concurrent RC-09 `ChatSession` methods so `chatApp.ts`
+ * compiles cleanly independent of sibling write timing and calls the live methods once present.
+ */
+interface ChatSessionRc09Seam {
+  removePermissionRule?:
+    | ((rule: Pick<PermissionRule, "toolName" | "behavior" | "pattern">) => boolean)
+    | undefined
+  removeDirectory?: ((dirPath: string) => boolean) | undefined
+  reloadCustomAgentProfiles?: (() => ReadonlyArray<CustomAgentProfile>) | undefined
 }
 
 interface ToolTreeRow {
@@ -1289,6 +1323,15 @@ export class ChatAppToolStreamManager {
     return this.orderedInputs.map((item) => this.entries.get(item.id)?.input ?? item)
   }
 
+  /**
+   * Close any active read/search burst group when a new LLM reasoning/prose round
+   * begins so subsequent tool calls mount below the new round's blocks in chronological order.
+   */
+  breakBurstGroup(): void {
+    this.activeBurstGroup = undefined
+    this.activeBurstWrapper = undefined
+  }
+
   startTool(
     params: {
       readonly id: string
@@ -1606,6 +1649,8 @@ export class ChatAppToolStreamManager {
  */
 export const WAVE3_MODAL_IDS = [
   "config",
+  "status",
+  "usage",
   "model",
   "permissions",
   "tasks",
@@ -1616,6 +1661,8 @@ export const WAVE3_MODAL_IDS = [
   "doctor",
   "help",
   "shortcuts",
+  "keybindings",
+  "plan",
   "btw",
   "mcp",
   "plugin",
@@ -1633,8 +1680,10 @@ export const WAVE3_MODAL_IDS = [
   "terminal-setup",
   "search",
   "history-search",
+  "theme",
   "output-style",
   "color",
+  "rewind",
   "bypass-permissions",
   "invalid-settings",
   "mcp-multiselect",
@@ -1913,6 +1962,557 @@ export function createChatAppModalCoordinator(options?: {
   }
 }
 
+export interface StaticTurnPreToolStep {
+  readonly reasoning?: string | undefined
+  readonly reasoningElapsedMs?: number | undefined
+  readonly prose?: string | undefined
+  readonly toolCountBeforeNext?: number | undefined
+}
+
+export interface StaticTurnSnapshot {
+  readonly reasoning: string
+  readonly reasoningElapsedMs?: number | undefined
+  readonly preToolSteps?: ReadonlyArray<StaticTurnPreToolStep> | undefined
+  readonly tools: ReadonlyArray<ToolRenderInput>
+  readonly reply: string
+  readonly metrics?: ChatTurnMetrics | undefined
+  readonly compactionBefore?: ReadonlyArray<CompactionBoundaryMarker> | undefined
+  readonly compactionAfter?: ReadonlyArray<CompactionBoundaryMarker> | undefined
+}
+
+export type PlannedStaticTurnSegment =
+  | { readonly kind: "compaction-before"; readonly marker: CompactionBoundaryMarker }
+  | {
+      readonly kind: "thinking"
+      readonly content: string
+      readonly elapsedMs?: number | undefined
+    }
+  | { readonly kind: "prose"; readonly content: string }
+  | { readonly kind: "tools"; readonly calls: ReadonlyArray<ToolRenderInput> }
+  | { readonly kind: "metrics"; readonly metrics: ChatTurnMetrics }
+  | { readonly kind: "compaction-after"; readonly marker: CompactionBoundaryMarker }
+
+/**
+ * Compute exact chronological segments for `buildStaticTurnBox`, preserving every
+ * pre-tool `ThinkingBlock` (with `elapsedMs`), intermediate Markdown prose block,
+ * interleaved tool slice, and final post-tool thinking + reply across `Ctrl+O` and
+ * scroll-eviction remounts (`RC-B07`).
+ */
+export function planStaticTurnSegments(
+  turn: StaticTurnSnapshot,
+  options: { readonly showThinking?: boolean | undefined } = {}
+): ReadonlyArray<PlannedStaticTurnSegment> {
+  const showThinking = options.showThinking !== false
+  const out: Array<PlannedStaticTurnSegment> = []
+
+  if (turn.compactionBefore) {
+    for (const marker of turn.compactionBefore) {
+      out.push({ kind: "compaction-before", marker })
+    }
+  }
+
+  const preSteps = turn.preToolSteps ?? []
+  if (preSteps.length > 0) {
+    let toolCursor = 0
+    for (const step of preSteps) {
+      const targetIdx = Math.max(
+        toolCursor,
+        Math.min(turn.tools.length, step.toolCountBeforeNext ?? toolCursor)
+      )
+      if (targetIdx > toolCursor) {
+        out.push({ kind: "tools", calls: turn.tools.slice(toolCursor, targetIdx) })
+        toolCursor = targetIdx
+      }
+      const stepReasoning = (step.reasoning ?? "").trim()
+      if (showThinking && stepReasoning.length > 0) {
+        out.push({
+          kind: "thinking",
+          content: stepReasoning,
+          ...(step.reasoningElapsedMs !== undefined ? { elapsedMs: step.reasoningElapsedMs } : {})
+        })
+      }
+      const stepProse = prepareMarkdownForDisplay(step.prose ?? "").trim()
+      if (stepProse.length > 0) {
+        out.push({ kind: "prose", content: stepProse })
+      }
+    }
+    if (toolCursor < turn.tools.length) {
+      out.push({ kind: "tools", calls: turn.tools.slice(toolCursor) })
+    }
+  } else {
+    const singleReasoning = turn.reasoning.trim()
+    if (showThinking && singleReasoning.length > 0) {
+      out.push({
+        kind: "thinking",
+        content: singleReasoning,
+        ...(turn.reasoningElapsedMs !== undefined ? { elapsedMs: turn.reasoningElapsedMs } : {})
+      })
+    }
+    if (turn.tools.length > 0) {
+      out.push({ kind: "tools", calls: turn.tools })
+    }
+  }
+
+  if (preSteps.length > 0) {
+    const finalReasoning = turn.reasoning.trim()
+    if (showThinking && finalReasoning.length > 0) {
+      out.push({
+        kind: "thinking",
+        content: finalReasoning,
+        ...(turn.reasoningElapsedMs !== undefined ? { elapsedMs: turn.reasoningElapsedMs } : {})
+      })
+    }
+  }
+
+  const finalReply = prepareMarkdownForDisplay(turn.reply).trim()
+  if (finalReply.length > 0) {
+    out.push({ kind: "prose", content: finalReply })
+  }
+
+  if (turn.metrics) {
+    out.push({ kind: "metrics", metrics: turn.metrics })
+  }
+
+  if (turn.compactionAfter) {
+    for (const marker of turn.compactionAfter) {
+      out.push({ kind: "compaction-after", marker })
+    }
+  }
+
+  return out
+}
+
+export function resolveSessionColorBorderToken(
+  color: SessionAccentColor | undefined,
+  theme: PsionicThemeTokens
+): string | undefined {
+  switch (color) {
+    case "cyan":
+      return theme.syntax.type
+    case "violet":
+      return theme.syntax.fn
+    case "emerald":
+      return theme.feedback.success
+    case "amber":
+      return theme.feedback.warning
+    case "rose":
+      return theme.feedback.error
+    case "blue":
+      return theme.text.accent
+    case "default":
+    case undefined:
+      return undefined
+  }
+}
+
+export function applyLiveScreenModeToRenderer(
+  renderer: {
+    screenMode?: "main-screen" | "alternate-screen" | "split-footer"
+    footerHeight?: number
+    externalOutputMode?: string
+  },
+  nextScreenMode: "alternate-screen" | "split-footer"
+): boolean {
+  try {
+    if (nextScreenMode === "split-footer") {
+      renderer.footerHeight = DEFAULT_SPLIT_FOOTER_HEIGHT
+      renderer.externalOutputMode = "capture-stdout"
+    } else if (renderer.externalOutputMode === "capture-stdout") {
+      renderer.externalOutputMode = "passthrough"
+    }
+    renderer.screenMode = nextScreenMode
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function resolveLiveThemePreset(
+  nextName: ThemePreferenceName,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  resolveOpts?: { readonly osColorScheme?: "dark" | "light" | undefined }
+): ReturnType<typeof resolveThemePreset> {
+  const detectOpts =
+    resolveOpts?.osColorScheme !== undefined
+      ? { osc11Response: resolveOpts.osColorScheme === "light" ? "#ffffff" : "#000000" }
+      : undefined
+  return resolveThemePreset(nextName, env, detectOpts)
+}
+
+export function buildAgentAutocompleteOptions(
+  customProfiles: ReadonlyArray<Pick<CustomAgentProfile, "name" | "description">> = []
+): ReadonlyArray<AgentAutocompleteOption> {
+  const byName = new Map<string, AgentAutocompleteOption>()
+  for (const builtin of BUILTIN_SUBAGENT_PROFILES) {
+    byName.set(builtin.name.toLowerCase(), {
+      name: builtin.name,
+      description: builtin.description
+    })
+  }
+  for (const typeName of BUILTIN_SUBAGENT_TYPES) {
+    if (!byName.has(typeName.toLowerCase())) {
+      byName.set(typeName.toLowerCase(), {
+        name: typeName,
+        description: `Built-in '${typeName}' specialist subagent`
+      })
+    }
+  }
+  for (const profile of customProfiles) {
+    byName.set(profile.name.toLowerCase(), {
+      name: profile.name,
+      description: profile.description
+    })
+  }
+  return [...byName.values()]
+}
+
+export function resolveScopeSettingsFilePath(
+  scope: Exclude<ConfigModalScope, "session">,
+  options: { readonly cwd: string; readonly homeDir?: string | undefined }
+): { readonly filePath: string; readonly layer: "user" | "project" | "local" } {
+  if (scope === "userSettings") {
+    return { filePath: resolveUserSettingsPath(options.homeDir), layer: "user" }
+  }
+  if (scope === "projectSettings") {
+    const openAgentsCandidate = path.join(options.cwd, ".openagents", "settings.json")
+    const psionicCandidate = path.join(options.cwd, ".psionic", "settings.json")
+    const filePath =
+      !fs.existsSync(psionicCandidate) && fs.existsSync(openAgentsCandidate)
+        ? openAgentsCandidate
+        : psionicCandidate
+    return { filePath, layer: "project" }
+  }
+  const openAgentsLocal = path.join(options.cwd, ".openagents", "settings.local.json")
+  const psionicLocal = path.join(options.cwd, ".psionic", "settings.local.json")
+  const filePath =
+    !fs.existsSync(psionicLocal) && fs.existsSync(openAgentsLocal)
+      ? openAgentsLocal
+      : psionicLocal
+  return { filePath, layer: "local" }
+}
+
+export function persistSettingsPatchToScope(
+  patch: Readonly<Record<string, unknown>>,
+  scope: ConfigModalScope,
+  options: { readonly cwd: string; readonly homeDir?: string | undefined }
+): string | undefined {
+  if (scope === "session" || Object.keys(patch).length === 0) {
+    return undefined
+  }
+  const { filePath, layer } = resolveScopeSettingsFilePath(scope, options)
+  updateSettingsFileSync(
+    filePath,
+    (current) => {
+      const next: Record<string, unknown> = { ...current }
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined) {
+          delete next[k]
+        } else {
+          next[k] = v
+        }
+      }
+      return next
+    },
+    { layer }
+  )
+  return filePath
+}
+
+function serializeHooksForScopeMap(
+  hooks: ReadonlyArray<HookDefinition>
+): Record<string, ReadonlyArray<Record<string, unknown>>> {
+  const byEvent: Record<string, Array<Record<string, unknown>>> = {}
+  for (const hook of hooks) {
+    if (!HOOK_EVENT_NAMES.includes(hook.event)) continue
+    const entry: Record<string, unknown> = { type: hook.type }
+    if (hook.name !== undefined) entry["name"] = hook.name
+    if (hook.matcher !== undefined) entry["matcher"] = hook.matcher
+    if (hook.if !== undefined) entry["if"] = hook.if
+    if (hook.command !== undefined) entry["command"] = hook.command
+    if (hook.url !== undefined) entry["url"] = hook.url
+    if (hook.headers !== undefined) entry["headers"] = hook.headers
+    if (hook.envAllowlist !== undefined) entry["envAllowlist"] = hook.envAllowlist
+    if (hook.prompt !== undefined) entry["prompt"] = hook.prompt
+    if (hook.model !== undefined) entry["model"] = hook.model
+    if (hook.timeoutMs !== undefined) entry["timeoutMs"] = hook.timeoutMs
+    if (hook.onFailure !== undefined) entry["onFailure"] = hook.onFailure
+    if (hook.async !== undefined) entry["async"] = hook.async
+    if (hook.maxTurns !== undefined) entry["maxTurns"] = hook.maxTurns
+    if (hook.tools !== undefined) entry["tools"] = hook.tools
+    let list = byEvent[hook.event]
+    if (!list) {
+      list = []
+      byEvent[hook.event] = list
+    }
+    list.push(entry)
+  }
+  return byEvent
+}
+
+export function persistHooksToSettingsByScope(
+  allHooks: ReadonlyArray<HookDefinition>,
+  options: {
+    readonly cwd: string
+    readonly homeDir?: string | undefined
+    readonly touchedSource?: HookConfigSource | undefined
+  }
+): ReadonlyArray<string> {
+  const normalizeEditableScope = (
+    src: HookConfigSource | undefined
+  ): Exclude<ConfigModalScope, "session"> | undefined => {
+    if (src === "policy" || src === "plugin") return undefined
+    if (src === "userSettings" || src === "projectSettings" || src === "localSettings") {
+      return src
+    }
+    return "localSettings"
+  }
+
+  const targetScopes = new Set<Exclude<ConfigModalScope, "session">>()
+  if (options.touchedSource) {
+    const mapped = normalizeEditableScope(options.touchedSource)
+    if (mapped) targetScopes.add(mapped)
+  } else {
+    targetScopes.add("localSettings")
+    targetScopes.add("projectSettings")
+    targetScopes.add("userSettings")
+  }
+
+  const written: Array<string> = []
+  for (const scope of targetScopes) {
+    const matching = allHooks.filter((h) => normalizeEditableScope(h.source) === scope)
+    const serializedMap = serializeHooksForScopeMap(matching)
+    const filePath =
+      scope === "localSettings"
+        ? path.join(options.cwd, ".psionic", "settings.local.json")
+        : resolveScopeSettingsFilePath(scope, options).filePath
+    const layer =
+      scope === "userSettings" ? "user" : scope === "projectSettings" ? "project" : "local"
+    if (matching.length === 0 && !fs.existsSync(filePath)) {
+      continue
+    }
+    updateSettingsFileSync(
+      filePath,
+      (current) => {
+        const next: Record<string, unknown> = { ...current }
+        if (Object.keys(serializedMap).length === 0) {
+          delete next["hooks"]
+        } else {
+          next["hooks"] = serializedMap
+        }
+        return next
+      },
+      { layer }
+    )
+    written.push(filePath)
+  }
+  return written
+}
+
+function isSafeCustomAgentMarkdownPath(
+  filePath: string,
+  cwd: string,
+  homeDir?: string
+): boolean {
+  const resolved = path.resolve(filePath)
+  if (!resolved.endsWith(".md")) return false
+  const allowedRoots = [
+    path.resolve(cwd, ".agents", "agents"),
+    path.resolve(cwd, ".openagents", "agents"),
+    path.resolve(cwd, ".psionic", "agents"),
+    ...(homeDir
+      ? [
+          path.resolve(homeDir, ".openagents", "psionic-code", "agents"),
+          path.resolve(homeDir, ".openagents", "agents"),
+          path.resolve(homeDir, ".agents", "agents")
+        ]
+      : [])
+  ]
+  return allowedRoots.some((root) => {
+    const rel = path.relative(root, resolved)
+    return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)
+  })
+}
+
+export interface ReconstructedHistoryTurn extends RestoredSessionTurn {
+  readonly preToolSteps?: ReadonlyArray<StaticTurnPreToolStep> | undefined
+}
+
+export function reconstructTurnsFromChatHistory(
+  history: ReadonlyArray<ChatMessage>
+): ReadonlyArray<ReconstructedHistoryTurn> {
+  const turns: Array<{
+    turn: number
+    prompt: string
+    reasoning: string
+    preToolSteps: Array<StaticTurnPreToolStep>
+    tools: Array<RestoredToolCall>
+    reply: string
+  }> = []
+  const toolResultById = new Map<string, string>()
+  for (const msg of history) {
+    if (msg.role === "tool" && msg.toolCallId) {
+      toolResultById.set(msg.toolCallId, msg.content)
+    }
+  }
+  for (const msg of history) {
+    if (msg.role === "user") {
+      if (msg.content.startsWith("<bash-input>")) continue
+      turns.push({
+        turn: turns.length + 1,
+        prompt: msg.content,
+        reasoning: "",
+        preToolSteps: [],
+        tools: [],
+        reply: ""
+      })
+      continue
+    }
+    if (msg.role === "assistant") {
+      let current = turns[turns.length - 1]
+      if (!current) {
+        current = {
+          turn: 1,
+          prompt: "",
+          reasoning: "",
+          preToolSteps: [],
+          tools: [],
+          reply: ""
+        }
+        turns.push(current)
+      }
+      if (msg.toolCalls && msg.toolCalls.length > 0) {
+        const preReasoning = msg.reasoningContent?.trim() ?? ""
+        const preProse = msg.content.trim()
+        if (preReasoning.length > 0 || preProse.length > 0) {
+          current.preToolSteps.push({
+            ...(preReasoning.length > 0 ? { reasoning: preReasoning } : {}),
+            ...(preProse.length > 0 ? { prose: msg.content } : {}),
+            toolCountBeforeNext: current.tools.length
+          })
+        }
+        for (const call of msg.toolCalls) {
+          const rawOut = toolResultById.get(call.id) ?? ""
+          const firstLine =
+            rawOut
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .find((l) => l.length > 0) ?? "ok"
+          const diff =
+            call.name === "edit" || call.name === "write"
+              ? extractPersistedToolDiffMetadata(call.name, call.arguments)
+              : undefined
+          current.tools.push({
+            id: makeToolCallId(call.id),
+            name: call.name,
+            summary: call.name,
+            ok: true,
+            preview: firstLine.slice(0, 120),
+            durationMs: 0,
+            arguments: call.arguments,
+            ...(diff ? { diff } : {})
+          })
+        }
+      } else {
+        if (msg.reasoningContent && msg.reasoningContent.trim().length > 0) {
+          current.reasoning = msg.reasoningContent.trim()
+        }
+        if (msg.content.trim().length > 0) {
+          current.reply = msg.content
+        }
+      }
+    }
+  }
+  return turns.map((t) => ({
+    turn: t.turn,
+    prompt: t.prompt,
+    reasoning: t.reasoning,
+    ...(t.preToolSteps.length > 0 ? { preToolSteps: t.preToolSteps } : {}),
+    tools: t.tools,
+    reply: t.reply
+  }))
+}
+
+export function createSearchablePickerModalDescriptor<T>(options: {
+  readonly id: string
+  readonly title: string
+  readonly items: ReadonlyArray<InteractivePickerItem<T>>
+  readonly initialSelectedId?: string | undefined
+  readonly showPreview?: boolean | undefined
+  readonly onSelect: (payload: T, item: InteractivePickerItem<T>) => void
+  readonly onCancel?: (() => void) | undefined
+  readonly onChange?: (() => void) | undefined
+}): {
+  readonly getState: () => InteractivePickerState<T>
+  readonly descriptor: ModalOverlayDescriptor<InteractivePickerState<T>, T | undefined>
+  readonly customRender: ModalCustomRenderer
+} {
+  let state = createInteractivePickerState<T>({
+    kind: "config",
+    title: options.title,
+    items: options.items,
+    initialSelectedId: options.initialSelectedId,
+    showPreview: options.showPreview ?? true,
+    allowMidStream: true
+  })
+  let visibleRows = 8
+
+  const descriptor: ModalOverlayDescriptor<InteractivePickerState<T>, T | undefined> = {
+    id: options.id,
+    kind: options.id,
+    title: options.title,
+    priority: "modal",
+    dismissible: true,
+    getState: () => state,
+    onResize: (_cols, rows) => {
+      visibleRows = computePickerVisibleCount(Math.max(12, rows - 7), state.showPreview)
+    },
+    handleKey: (key) => {
+      const reduced = reduceInteractivePickerKey(state, key, visibleRows)
+      state = reduced.state
+      if (reduced.action.type === "cancel") {
+        options.onCancel?.()
+        return { handled: true, close: true, result: undefined }
+      }
+      if (reduced.action.type === "select") {
+        options.onSelect(reduced.action.item.payload, reduced.action.item)
+        return { handled: true, close: true, result: reduced.action.item.payload }
+      }
+      options.onChange?.()
+      return { handled: true, redraw: true }
+    }
+  }
+
+  const customRender: ModalCustomRenderer = (renderer, container, theme) => {
+    renderInteractivePicker(renderer, container, theme, {
+      state: state as InteractivePickerState<unknown>,
+      viewportWidth: Math.max(40, renderer.width - 6),
+      viewportHeight: Math.max(10, renderer.height - 8),
+      onFocusIndex: (idx) => {
+        state = { ...state, selectedIndex: idx }
+        options.onChange?.()
+      },
+      onSelectItem: (chosen) => {
+        options.onSelect(chosen.payload as T, chosen as InteractivePickerItem<T>)
+      }
+    })
+  }
+
+  return {
+    getState: () => state,
+    descriptor,
+    customRender
+  }
+}
+
+function extractStatusLineCommandFromSetting(raw: unknown): string {
+  if (typeof raw === "string") return raw
+  if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+    const cmd = (raw as Record<string, unknown>)["command"]
+    if (typeof cmd === "string") return cmd
+  }
+  return ""
+}
+
 export interface Wave3ModalDispatcherDeps {
   readonly modalCoordinator: ChatAppModalCoordinator
   readonly getSession: () => ChatSession | undefined
@@ -1926,6 +2526,12 @@ export interface Wave3ModalDispatcherDeps {
   readonly getEffort: () => ReasoningEffortProfile
   readonly getHarness: () => DecoderHarnessProfile
   readonly getReducedMotion: () => boolean
+  readonly getVerboseTranscript?: (() => boolean) | undefined
+  readonly getShowThinking?: (() => boolean) | undefined
+  readonly getCopyOnSelect?: (() => boolean) | undefined
+  readonly getCollapsedReadGroups?: (() => boolean) | undefined
+  readonly getDiffContextLines?: (() => number) | undefined
+  readonly getShowTokenSpeed?: (() => boolean) | undefined
   readonly getConnectedIdeId?: (() => string | undefined) | undefined
   readonly getPromptHistoryRecords?: (() => ReadonlyArray<PromptHistoryRecord>) | undefined
   readonly getWorkspaceFiles?: (() => ReadonlyArray<string>) | undefined
@@ -1937,8 +2543,15 @@ export interface Wave3ModalDispatcherDeps {
   readonly onOpenOutputStylePicker?: (() => void) | undefined
   readonly onOpenColorPicker?: (() => void) | undefined
   readonly onOpenRewindModal?: (() => void) | undefined
+  readonly onOpenFileInEditor?: ((filePath: string) => Promise<boolean | void> | void) | undefined
   readonly onApplyModelSelection?: ((modelId: string, effort?: ReasoningEffortProfile) => void) | undefined
-  readonly onApplyConfigChanges?: ((changes: Partial<Record<string, unknown>>) => void) | undefined
+  readonly onApplyConfigChanges?:
+    | ((
+        changes: Partial<Record<ConfigModalSettingId | string, ConfigModalSettingValue | unknown>>,
+        scope?: ConfigModalScope
+      ) => void)
+    | undefined
+  readonly onUpdateChrome?: (() => void) | undefined
   readonly onNotice?: ((text: string) => void) | undefined
   readonly onInsertPrompt?: ((text: string, submit?: boolean) => void) | undefined
   readonly onRedraw?: (() => void) | undefined
@@ -1950,6 +2563,8 @@ export interface Wave3ModalDispatcher {
     options?: {
       readonly args?: string | undefined
       readonly payload?: unknown | undefined
+      readonly initialTab?: ConfigModalTabId | undefined
+      readonly scope?: ConfigModalScope | undefined
     }
   ) => boolean
   readonly openSafetyGuard: (
@@ -1984,6 +2599,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         onResolve: (res) => {
           if (res.confirmed) {
             session?.setPermissionMode("bypassPermissions")
+            deps.onUpdateChrome?.()
             deps.onNotice?.("Permission mode set to bypassPermissions.")
           }
           deps.onRedraw?.()
@@ -2052,17 +2668,113 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
     const homeDir = deps.getHomeDir?.()
 
     switch (id) {
+      case "status":
+      case "usage":
       case "config": {
         const ep = session?.getEndpoint()
         const stats = session?.getStats()
         const cachedInput = session?.getCachedInputTokens() ?? 0
+        const cascadeSettings = session?.getSettingsCascade().settings
+        const storedPrefs = readStoredPreferences(homeDir)
+        const argLower = modalOpts.args?.trim().toLowerCase()
+        const initialTab: ConfigModalTabId =
+          modalOpts.initialTab ??
+          (id === "status" || argLower === "status"
+            ? "status"
+            : id === "usage" || argLower === "usage"
+              ? "usage"
+              : "config")
+        const rawNotifChannel = cascadeSettings?.["notificationChannel"]
+        const notificationChannel: ConfigModalValues["notificationChannel"] =
+          rawNotifChannel === "iterm2" ||
+          rawNotifChannel === "kitty" ||
+          rawNotifChannel === "ghostty" ||
+          rawNotifChannel === "terminal_bell" ||
+          rawNotifChannel === "disabled"
+            ? rawNotifChannel
+            : "auto"
+
         const { controller, descriptor } = createConfigModalDescriptor({
+          initialTab,
+          ...(modalOpts.scope ? { scope: modalOpts.scope } : {}),
           values: {
             theme: deps.getThemeName(),
             editorMode: deps.getEditorMode(),
             tuiScreenMode: deps.getScreenMode(),
-            reasoningEffort: deps.getEffort(),
-            decoderHarness: deps.getHarness()
+            permissionMode:
+              session?.getPermissionMode() ?? cascadeSettings?.permissionMode ?? "auto",
+            reasoningEffort: session?.getReasoningEffort() ?? deps.getEffort(),
+            decoderHarness: session?.getDecoderHarness() ?? deps.getHarness(),
+            verboseTranscript:
+              deps.getVerboseTranscript?.() ??
+              Boolean(cascadeSettings?.verboseTranscript ?? cascadeSettings?.verbose ?? false),
+            showThinking:
+              deps.getShowThinking?.() ??
+              (typeof cascadeSettings?.["showThinking"] === "boolean"
+                ? cascadeSettings["showThinking"]
+                : true),
+            autoCompact:
+              typeof cascadeSettings?.autoCompact === "boolean"
+                ? cascadeSettings.autoCompact
+                : true,
+            autoCompactThresholdPct:
+              typeof cascadeSettings?.autoCompactThresholdPct === "number"
+                ? cascadeSettings.autoCompactThresholdPct
+                : 80,
+            copyOnSelect:
+              deps.getCopyOnSelect?.() ??
+              (typeof cascadeSettings?.["copyOnSelect"] === "boolean"
+                ? cascadeSettings["copyOnSelect"]
+                : true),
+            mouseCapture:
+              typeof cascadeSettings?.["mouseCapture"] === "boolean"
+                ? cascadeSettings["mouseCapture"]
+                : true,
+            osc8Hyperlinks:
+              typeof cascadeSettings?.["osc8Hyperlinks"] === "boolean"
+                ? cascadeSettings["osc8Hyperlinks"]
+                : true,
+            desktopNotifications:
+              typeof cascadeSettings?.["desktopNotifications"] === "boolean"
+                ? cascadeSettings["desktopNotifications"]
+                : true,
+            notificationChannel,
+            tabProgressBar:
+              typeof cascadeSettings?.["tabProgressBar"] === "boolean"
+                ? cascadeSettings["tabProgressBar"]
+                : true,
+            dynamicWindowTitle:
+              typeof cascadeSettings?.["dynamicWindowTitle"] === "boolean"
+                ? cascadeSettings["dynamicWindowTitle"]
+                : true,
+            reduceMotion: session?.getPrefersReducedMotion() ?? deps.getReducedMotion(),
+            showTokenSpeed:
+              deps.getShowTokenSpeed?.() ??
+              (typeof cascadeSettings?.["showTokenSpeed"] === "boolean"
+                ? cascadeSettings["showTokenSpeed"]
+                : true),
+            collapsedReadGroups:
+              deps.getCollapsedReadGroups?.() ??
+              (typeof cascadeSettings?.["collapsedReadGroups"] === "boolean"
+                ? cascadeSettings["collapsedReadGroups"]
+                : true),
+            swarmSeeding:
+              typeof storedPrefs?.swarmSeeding === "boolean"
+                ? storedPrefs.swarmSeeding
+                : typeof cascadeSettings?.["swarmSeeding"] === "boolean"
+                  ? cascadeSettings["swarmSeeding"]
+                  : false,
+            diffContextLines:
+              deps.getDiffContextLines?.() ??
+              (typeof cascadeSettings?.["diffContextLines"] === "number"
+                ? cascadeSettings["diffContextLines"]
+                : 3),
+            defaultSubagentModel:
+              session?.getSubagentModel() ||
+              cascadeSettings?.subagentModel ||
+              storedPrefs?.subagentModel ||
+              "inherit",
+            statusLineCommand: extractStatusLineCommandFromSetting(cascadeSettings?.statusLine)
           },
           statusInfo: {
             version: PSIONIC_CODE_VERSION,
@@ -2073,7 +2785,10 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             cwd,
             permissionMode: session?.getPermissionMode() ?? "ask",
             mcpConnectedCount: mcpManager.listServers().filter((s) => s.status === "connected").length,
-            mcpTotalCount: mcpManager.listServers().length
+            mcpTotalCount: mcpManager.listServers().length,
+            activeSkillsCount: session?.getSkills().length ?? 0,
+            activePluginsCount: session?.getPluginLoadResult?.().plugins.length ?? 0,
+            workspaceTrusted: session?.isWorkspaceTrusted()
           },
           usageInfo: {
             turns: stats?.turns ?? 0,
@@ -2081,6 +2796,8 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             inputTokens: stats?.totalInputTokens ?? 0,
             outputTokens: stats?.totalOutputTokens ?? 0,
             cachedInputTokens: cachedInput,
+            contextUsedTokens: session?.getEstimatedContextTokens(),
+            contextWindowTokens: session?.getEffectiveContextWindowTokens(),
             sessionDurationMs: session?.getSessionDurationMs() ?? 0,
             models: ep
               ? [
@@ -2095,9 +2812,12 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                 ]
               : []
           },
+          onChange: () => {
+            deps.onRedraw?.()
+          },
           onResolve: (result) => {
             if (result.applied && Object.keys(result.changes).length > 0) {
-              deps.onApplyConfigChanges?.(result.changes)
+              deps.onApplyConfigChanges?.(result.changes, result.scope)
             }
             deps.onRedraw?.()
           }
@@ -2119,6 +2839,9 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           models,
           activeModel: ep ? { id: ep.model, baseUrl: ep.baseUrl } : undefined,
           reasoningEffort: deps.getEffort(),
+          onChange: () => {
+            deps.onRedraw?.()
+          },
           onResolve: (result) => {
             if (!result.cancelled && result.selectedModel) {
               deps.onApplyModelSelection?.(result.selectedModel.id, result.reasoningEffort)
@@ -2150,11 +2873,40 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           rules: session?.getPermissionRules() ?? [],
           additionalDirectories: session?.getAdditionalDirs() ?? [],
           onMutation: (mutation) => {
+            const seam = session as unknown as ChatSessionRc09Seam | undefined
             if (mutation.kind === "set-mode" && mutation.mode) {
               session?.setPermissionMode(mutation.mode)
+            } else if (mutation.kind === "add-rule" && mutation.rule) {
+              session?.addPermissionRule(mutation.rule)
+            } else if (mutation.kind === "edit-rule") {
+              if (mutation.previousRule) {
+                seam?.removePermissionRule?.(mutation.previousRule)
+              }
+              if (mutation.rule) {
+                session?.addPermissionRule(mutation.rule)
+              }
+              if (!seam?.removePermissionRule && mutation.scope && mutation.scope !== "session") {
+                session?.reloadSettingsCascade()
+              }
+            } else if (mutation.kind === "delete-rule" && mutation.rule) {
+              if (seam?.removePermissionRule) {
+                seam.removePermissionRule(mutation.rule)
+              } else if (mutation.scope && mutation.scope !== "session") {
+                session?.reloadSettingsCascade()
+              }
+            } else if (mutation.kind === "add-dir" && mutation.directory) {
+              session?.addDirectory(mutation.directory)
+            } else if (mutation.kind === "remove-dir" && mutation.directory) {
+              seam?.removeDirectory?.(mutation.directory)
             }
+            deps.onUpdateChrome?.()
+            deps.onRedraw?.()
+          },
+          onChange: () => {
+            deps.onRedraw?.()
           },
           onResolve: () => {
+            deps.onUpdateChrome?.()
             deps.onRedraw?.()
           }
         })
@@ -2174,11 +2926,23 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         const { controller, descriptor } = createTasksModalDescriptor({
           entries,
           onKillTask: (entry) => {
-            runtime?.stopTask(entry.id)
+            if (runtime) {
+              void Effect.runPromise(runtime.stopTask(entry.id))
+                .then(() => {
+                  controller.refresh()
+                  deps.onUpdateChrome?.()
+                  deps.onRedraw?.()
+                })
+                .catch(() => {})
+            }
           },
           onRefreshEntries: () =>
             (runtime?.listTasks() ?? []).map((task) => taskStateToModalEntry(task)),
+          onChange: () => {
+            deps.onRedraw?.()
+          },
           onResolve: () => {
+            deps.onUpdateChrome?.()
             deps.onRedraw?.()
           }
         })
@@ -2193,28 +2957,40 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       }
 
       case "diff": {
-        let diffText = ""
-        try {
-          const args = modalOpts.args?.includes("staged") ? ["diff", "--cached"] : ["diff"]
-          diffText = execFileSync("git", args, {
-            cwd,
-            encoding: "utf8",
-            timeout: 3_000,
-            stdio: ["ignore", "pipe", "pipe"]
-          })
-        } catch {
-          diffText = ""
+        const runGitDiff = (gitArgs: ReadonlyArray<string>): string => {
+          try {
+            return execFileSync("git", gitArgs, {
+              cwd,
+              encoding: "utf8",
+              timeout: 3_000,
+              stdio: ["ignore", "pipe", "pipe"]
+            })
+          } catch {
+            return ""
+          }
         }
-        const files = parseGitDiffIntoFileEntries(diffText)
+        const uncommittedFiles = parseGitDiffIntoFileEntries(runGitDiff(["diff"]))
+        const stagedFiles = parseGitDiffIntoFileEntries(runGitDiff(["diff", "--cached"]))
+        const preferStaged = Boolean(modalOpts.args?.toLowerCase().includes("staged"))
         const { controller, descriptor } = createDiffModalDescriptor({
           sources: [
             {
               id: "uncommitted",
-              label: modalOpts.args?.includes("staged") ? "Staged" : "Uncommitted",
-              kind: modalOpts.args?.includes("staged") ? "staged" : "uncommitted",
-              files
+              label: "Uncommitted",
+              kind: "uncommitted",
+              files: uncommittedFiles
+            },
+            {
+              id: "staged",
+              label: "Staged",
+              kind: "staged",
+              files: stagedFiles
             }
           ],
+          initialSourceId: preferStaged ? "staged" : "uncommitted",
+          onChange: () => {
+            deps.onRedraw?.()
+          },
           onResolve: () => {
             deps.onRedraw?.()
           }
@@ -2234,6 +3010,9 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         const entries = extractCopyableEntries(history)
         const { controller, descriptor } = createCopyPickerModalDescriptor({
           entries,
+          onChange: () => {
+            deps.onRedraw?.()
+          },
           onResolve: (result) => {
             if (result.copied && result.entry) {
               deps.onNotice?.(`Copied ${result.entry.content.length} chars to clipboard.`)
@@ -2263,7 +3042,31 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         const report = session?.getContextBreakdown()
         const { descriptor } = createContextModalDescriptor({
           report,
-          onClose: () => {
+          onRefresh: () =>
+            session?.getContextBreakdown() ??
+            report ?? {
+              contextWindowTokens: 128_000,
+              usedTokens: 0,
+              usedPercent: 0,
+              freeTokens: 128_000,
+              autocompactThresholdTokens: 102_400,
+              untilAutocompactTokens: 102_400,
+              gridCols: 10,
+              gridRows: 10,
+              grid: [],
+              categories: [],
+              advisories: []
+            },
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: (res) => {
+            if (res.action === "compact") {
+              deps.onInsertPrompt?.("/compact", true)
+            } else if (res.action === "open-mcp") {
+              openModal("mcp")
+              return
+            }
             deps.onRedraw?.()
           }
         })
@@ -2281,7 +3084,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           counts: { pass: 0, warn: 0, fail: 0, total: 0 },
           checks: []
         }
-        const { descriptor } = createDoctorModalDescriptor({
+        const { controller, descriptor } = createDoctorModalDescriptor({
           initialReport: cached,
           runChecks: async () => {
             if (session) {
@@ -2299,13 +3102,141 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           }
         })
         pushWithRedraw(descriptor)
+        if (cached.checks.length === 0) {
+          void controller.rerun().catch(() => {})
+        }
         return true
       }
 
       case "shortcuts": {
         const { descriptor } = createShortcutOverlayDescriptor({
           dispatcher: deps.getKeymapDispatcher(),
-          onClose: () => {
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: (res) => {
+            if (res.action === "open-help") {
+              openModal("help")
+              return
+            }
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "keybindings": {
+        const kbPath = resolveKeybindingsFilePath(homeDir)
+        const argLower = modalOpts.args?.trim().toLowerCase()
+        if (argLower === "edit" && deps.onOpenFileInEditor) {
+          try {
+            if (!fs.existsSync(kbPath)) {
+              fs.mkdirSync(path.dirname(kbPath), { recursive: true, mode: 0o700 })
+              fs.writeFileSync(kbPath, getDefaultKeybindingsTemplate(), {
+                encoding: "utf8",
+                mode: 0o600
+              })
+            }
+          } catch {
+            // Best-effort template creation before launching $EDITOR
+          }
+          void Promise.resolve(deps.onOpenFileInEditor(kbPath))
+            .then(() => {
+              deps.getKeymapDispatcher().reloadKeybindings()
+              deps.onRedraw?.()
+            })
+            .catch(() => {})
+          return true
+        }
+        const { descriptor } = createHelpModalDescriptor({
+          initialTab: "general",
+          dispatcher: deps.getKeymapDispatcher(),
+          keybindingsPath: kbPath,
+          commands: session ? session.getCommandRegistry().listDescriptors() : [],
+          skills: session?.getSkills() ?? [],
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onClose: (res) => {
+            if (res.action === "run-command" && res.commandName) {
+              deps.onInsertPrompt?.(`/${res.commandName.replace(/^\/+/, "")}`, false)
+            }
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor)
+        return true
+      }
+
+      case "plan": {
+        const planStore = session?.getPlanStore()
+        const planState = planStore?.reloadFromDisk()
+        const planPath =
+          planState?.planPath ??
+          resolvePlanFilePath({
+            sessionId: session?.getSessionId() ?? "session",
+            homeDir
+          })
+        const argLower = modalOpts.args?.trim().toLowerCase()
+        if (argLower === "open" && deps.onOpenFileInEditor) {
+          try {
+            fs.mkdirSync(path.dirname(planPath), { recursive: true })
+            if (!fs.existsSync(planPath)) {
+              fs.writeFileSync(planPath, planState?.content ?? "# Plan\n\n", "utf8")
+            }
+          } catch {
+            // Best-effort plan file initialization
+          }
+          void Promise.resolve(deps.onOpenFileInEditor(planPath))
+            .then(() => {
+              planStore?.reloadFromDisk()
+              deps.onUpdateChrome?.()
+              deps.onRedraw?.()
+            })
+            .catch(() => {})
+          return true
+        }
+        const planContent =
+          planState && planState.content.trim().length > 0
+            ? planState.content
+            : "# Plan\n\n(No active plan drafted yet. Run `/plan <task>` to draft a plan.)"
+        const { descriptor } = createPlanApprovalModalDescriptor({
+          request: {
+            sessionId: session?.getSessionId() ?? "session",
+            planPath,
+            planContent,
+            allowedPrompts: planState?.allowedPrompts ?? [],
+            revisionCount: planState?.revisionCount ?? 0
+          },
+          onOpenInEditor: deps.onOpenFileInEditor
+            ? async (targetPath, currentContent) => {
+                try {
+                  fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+                  if (!fs.existsSync(targetPath)) {
+                    fs.writeFileSync(targetPath, currentContent, "utf8")
+                  }
+                } catch {
+                  // ignore
+                }
+                await deps.onOpenFileInEditor?.(targetPath)
+                try {
+                  return planStore?.reloadFromDisk().content ?? fs.readFileSync(targetPath, "utf8")
+                } catch {
+                  return undefined
+                }
+              }
+            : undefined,
+          onChange: () => {
+            deps.onRedraw?.()
+          },
+          onResolve: (decision) => {
+            if (decision.approved && session) {
+              if (decision.nextPermissionMode) {
+                session.setPermissionMode(decision.nextPermissionMode)
+              }
+              deps.onUpdateChrome?.()
+            }
             deps.onRedraw?.()
           }
         })
@@ -2318,9 +3249,12 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           dispatcher: deps.getKeymapDispatcher(),
           commands: session ? session.getCommandRegistry().listDescriptors() : [],
           skills: session?.getSkills() ?? [],
+          onChange: () => {
+            deps.onRedraw?.()
+          },
           onClose: (res) => {
             if (res.action === "run-command" && res.commandName) {
-              deps.onInsertPrompt?.(`/${res.commandName.replace(/^\//, "")}`, false)
+              deps.onInsertPrompt?.(`/${res.commandName.replace(/^\/+/, "")}`, false)
             }
             deps.onRedraw?.()
           }
@@ -2358,6 +3292,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             deps.onRedraw?.()
           },
           onClose: () => {
+            deps.onUpdateChrome?.()
             deps.onRedraw?.()
           }
         })
@@ -2377,6 +3312,8 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           errors: loaded?.rejected ?? [],
           onReloadPlugins: () => {
             session?.reloadPlugins()
+            deps.onUpdateChrome?.()
+            deps.onRedraw?.()
           },
           onClose: () => {
             deps.onRedraw?.()
@@ -2387,11 +3324,46 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       }
 
       case "hooks": {
-        const { descriptor } = createHooksModalDescriptor({
+        const { controller, descriptor } = createHooksModalDescriptor({
           hooks: session?.getHookRunner?.().getSnapshot() ?? [],
           cwd,
           sessionId: session?.getSessionId(),
-          onClose: () => {
+          onAddHook: (added) => {
+            persistHooksToSettingsByScope(controller.getState().hooks, {
+              cwd,
+              homeDir,
+              touchedSource: added.source
+            })
+            session?.reloadHooks()
+            session?.reloadSettingsCascade()
+            deps.onRedraw?.()
+          },
+          onUpdateHook: (_idx, updated) => {
+            persistHooksToSettingsByScope(controller.getState().hooks, {
+              cwd,
+              homeDir,
+              touchedSource: updated.source
+            })
+            session?.reloadHooks()
+            session?.reloadSettingsCascade()
+            deps.onRedraw?.()
+          },
+          onDeleteHook: (_idx, removed) => {
+            persistHooksToSettingsByScope(controller.getState().hooks, {
+              cwd,
+              homeDir,
+              touchedSource: removed.source
+            })
+            session?.reloadHooks()
+            session?.reloadSettingsCascade()
+            deps.onRedraw?.()
+          },
+          onClose: (result) => {
+            if (result?.changed) {
+              persistHooksToSettingsByScope(result.hooks, { cwd, homeDir })
+              session?.reloadHooks()
+              session?.reloadSettingsCascade()
+            }
             deps.onRedraw?.()
           }
         })
@@ -2400,10 +3372,45 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       }
 
       case "agents": {
+        const seam = session as unknown as ChatSessionRc09Seam | undefined
         const { descriptor } = createAgentsModalDescriptor({
           customProfiles: session?.getCustomAgentProfiles?.() ?? [],
           cwd,
           homeDir,
+          onCreateAgent: (payload) => {
+            const targetPath = isSafeCustomAgentMarkdownPath(payload.filePath, cwd, homeDir)
+              ? path.resolve(payload.filePath)
+              : payload.scope === "user" && homeDir
+                ? path.join(homeDir, ".openagents", "psionic-code", "agents", `${payload.name}.md`)
+                : path.join(cwd, ".psionic", "agents", `${payload.name}.md`)
+            try {
+              fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+              fs.writeFileSync(targetPath, payload.markdown, { encoding: "utf8", mode: 0o600 })
+              seam?.reloadCustomAgentProfiles?.()
+              deps.onNotice?.(`Created custom agent '${payload.name}' (${targetPath}).`)
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err)
+              deps.onNotice?.(`Failed to write agent '${payload.name}': ${msg}`)
+            }
+            deps.onRedraw?.()
+          },
+          onDeleteAgent: (profile) => {
+            if (
+              profile.tier !== "managed" &&
+              profile.tier !== "plugin" &&
+              isSafeCustomAgentMarkdownPath(profile.filePath, cwd, homeDir)
+            ) {
+              try {
+                if (fs.existsSync(profile.filePath)) {
+                  fs.unlinkSync(profile.filePath)
+                }
+              } catch {
+                // ignore unlink failure
+              }
+            }
+            seam?.reloadCustomAgentProfiles?.()
+            deps.onRedraw?.()
+          },
           onClose: () => {
             deps.onRedraw?.()
           }
@@ -2418,7 +3425,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           skills: items,
           onInvoke: (skill, args) => {
             const suffix = args.trim().length > 0 ? ` ${args.trim()}` : " "
-            deps.onInsertPrompt?.(`/${skill.name}${suffix}`, false)
+            deps.onInsertPrompt?.(`/${skill.name.replace(/^\/+/, "")}${suffix}`, false)
           },
           onClose: () => {
             deps.onRedraw?.()
@@ -2432,6 +3439,22 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         const { descriptor } = createMemoryModalDescriptor({
           cwd,
           homeDir,
+          instructionFiles: session?.getWorkspaceInstructionFiles(),
+          autoMemoryEnabled: session?.getSettingsCascade().settings.autoMemory !== false,
+          onOpenInEditor: (entry) => {
+            if (deps.onOpenFileInEditor) {
+              void deps.onOpenFileInEditor(entry.filePath)
+            }
+          },
+          onToggleAutoMemory: (enabled) => {
+            persistSettingsPatchToScope({ autoMemory: enabled }, "userSettings", { cwd, homeDir })
+            session?.reloadSettingsCascade()
+            deps.onRedraw?.()
+          },
+          onReload: () => {
+            session?.reloadSettingsCascade()
+            deps.onRedraw?.()
+          },
           onClose: () => {
             deps.onRedraw?.()
           }
@@ -2446,6 +3469,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
           cwd,
           onToggleSandbox: (enabled) => {
             session?.setHostShellSandboxEnabled(enabled)
+            deps.onUpdateChrome?.()
           },
           onClose: () => {
             deps.onRedraw?.()
@@ -2458,8 +3482,98 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       case "team": {
         const teamMgr = session?.getTeamManager?.()
         const dagTasks = session?.getTaskDagStore().list() ?? []
+        const ep = session?.getEndpoint()
+        const stats = session?.getStats()
+        const countUnreadSafe = (agentId: string): number => {
+          if (!teamMgr) return 0
+          try {
+            return teamMgr.mailbox.readInboxSync(agentId, {
+              teamId: teamMgr.teamId,
+              unreadOnly: true
+            }).length
+          } catch {
+            return 0
+          }
+        }
+        const members: Array<import("./modals/teamModal.ts").TeamMemberView> = []
+        const seenMemberIds = new Set<string>()
+        if (session) {
+          const leaderId = teamMgr?.leaderId ?? session.getAgentId()
+          seenMemberIds.add(leaderId)
+          members.push({
+            id: leaderId,
+            name: "leader",
+            role: session.isCoordinatorMode() ? "coordinator" : "leader",
+            kind: "leader",
+            status: session.hasActiveTurn() ? "running" : "idle",
+            model: ep?.model ?? "local/pq4a",
+            turnCount: stats?.turns ?? 0,
+            toolCount: 0,
+            tokenCount: (stats?.totalInputTokens ?? 0) + (stats?.totalOutputTokens ?? 0),
+            unreadMessages: countUnreadSafe(leaderId)
+          })
+        }
+        for (const tm of teamMgr?.listTeammates() ?? []) {
+          seenMemberIds.add(tm.id)
+          members.push({
+            id: tm.id,
+            name: tm.name,
+            role: tm.role,
+            kind: "teammate",
+            status: tm.status,
+            model: tm.model,
+            turnCount: tm.turnCount,
+            toolCount: 0,
+            tokenCount: 0,
+            unreadMessages: countUnreadSafe(tm.id),
+            worktreePath: tm.worktreePath
+          })
+        }
+        for (const sub of session?.getSubagentRegistry().listAll() ?? []) {
+          if (seenMemberIds.has(sub.id)) continue
+          seenMemberIds.add(sub.id)
+          members.push({
+            id: sub.id,
+            name: sub.description || sub.id,
+            role: sub.subagentType,
+            kind: "subagent",
+            status:
+              sub.status === "running"
+                ? "running"
+                : sub.status === "failed"
+                  ? "failed"
+                  : sub.status === "stopped"
+                    ? "stopped"
+                    : "completed",
+            model: sub.model,
+            turnCount: 1,
+            toolCount: sub.toolCount,
+            tokenCount: sub.tokenCount,
+            unreadMessages: countUnreadSafe(sub.id),
+            worktreePath: sub.worktreePath
+          })
+        }
+        const mailboxMessages: Array<MailboxMessage> = []
+        const seenMsgIds = new Set<string>()
+        if (teamMgr) {
+          for (const member of members) {
+            try {
+              const msgs = teamMgr.mailbox.readInboxSync(member.id, { teamId: teamMgr.teamId })
+              for (const m of msgs) {
+                if (!seenMsgIds.has(m.id)) {
+                  seenMsgIds.add(m.id)
+                  mailboxMessages.push(m)
+                }
+              }
+            } catch {
+              // ignore unreadable inbox
+            }
+          }
+        }
         const { descriptor } = createTeamModalDescriptor({
           teamName: teamMgr?.teamId ?? session?.getSessionId() ?? "default",
+          members,
+          mailboxMessages,
           tasks: dagTasks.map((t) => ({
             id: t.id,
             title: t.subject,
@@ -2471,6 +3585,23 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
                   : "pending",
             owner: t.owner
           })),
+          onStopMember: (memberId) => {
+            session?.getSubagentRegistry().stopOrDismiss(memberId)
+            deps.onUpdateChrome?.()
+            deps.onRedraw?.()
+          },
+          onStopTask: (taskId) => {
+            if (session) {
+              void session
+                .getTaskDagStore()
+                .update({ taskId, status: "deleted" })
+                .then(() => {
+                  deps.onRedraw?.()
+                })
+                .catch(() => {})
+            }
+            deps.onRedraw?.()
+          },
           onClose: () => {
             deps.onRedraw?.()
           }
@@ -2491,6 +3622,16 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
             if (res.destination === "clipboard" && res.content) {
               copyToClipboardUnified(res.content)
               deps.onNotice?.("Copied exported session to clipboard.")
+            } else if (res.destination === "file" && res.content && res.filePath) {
+              try {
+                const resolvedPath = path.resolve(cwd, res.filePath)
+                fs.mkdirSync(path.dirname(resolvedPath), { recursive: true })
+                fs.writeFileSync(resolvedPath, res.content, "utf8")
+                deps.onNotice?.(`Exported session to ${resolvedPath}.`)
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(errorToString(err))
+                deps.onNotice?.(`Export failed: ${msg}`)
+              }
             }
           },
           onClose: () => {
@@ -2567,6 +3708,24 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       }
 
       case "search": {
+        const savedSessions = listSavedSessions({ cwd, homeDir, limit: 50 }).map((s) => ({
+          id: s.sessionId,
+          title: s.firstPrompt || s.sessionId,
+          summary: `${s.turns} turn${s.turns === 1 ? "" : "s"} · ${s.model}`,
+          updatedAt: s.updatedAt,
+          turnCount: s.turns
+        }))
+        const mcpPrompts = mcpManager
+          .listServers()
+          .filter((s) => s.status === "connected" && s.prompts && s.prompts.length > 0)
+          .flatMap((s) =>
+            (s.prompts ?? []).map((p) => ({
+              server: s.spec.name,
+              name: p.name,
+              description: p.description,
+              arguments: p.arguments
+            }))
+          )
         const controller = createGlobalSearchModal({
           commands: session
             ? session.getCommandRegistry().listDescriptors().map((desc) => ({
@@ -2576,15 +3735,21 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
               }))
             : [],
           files: deps.getWorkspaceFiles?.() ?? [],
+          sessions: savedSessions,
           skills: session?.getSkills() ?? [],
+          mcpPrompts,
           initialQuery: modalOpts.args ?? "",
           onSelect: (item) => {
             if (item.category === "commands") {
-              deps.onInsertPrompt?.(`/${item.title.replace(/^\//, "")}`, false)
+              deps.onInsertPrompt?.(`/${item.title.replace(/^\/+/, "")}`, false)
             } else if (item.category === "files") {
-              deps.onInsertPrompt?.(`@${item.title} `, false)
+              deps.onInsertPrompt?.(`@${item.title.replace(/^@+/, "")} `, false)
             } else if (item.category === "skills") {
-              deps.onInsertPrompt?.(`/${item.title} `, false)
+              deps.onInsertPrompt?.(`/${item.title.replace(/^\/+/, "")} `, false)
+            } else if (item.category === "sessions") {
+              deps.onInsertPrompt?.(`/resume ${item.id}`, true)
+            } else if (item.category === "mcp") {
+              deps.onInsertPrompt?.(`/${item.title.replace(/^\/+/, "")} `, false)
             }
           },
           onChange: () => {
@@ -2623,13 +3788,93 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       }
 
       case "output-style": {
-        deps.onOpenOutputStylePicker?.()
-        return Boolean(deps.onOpenOutputStylePicker)
+        if (deps.onOpenOutputStylePicker) {
+          deps.onOpenOutputStylePicker()
+          return true
+        }
+        const styles = session?.getOutputStyles() ?? []
+        const activeStyle = session?.getActiveOutputStyle() ?? "default"
+        const pickerItems: ReadonlyArray<InteractivePickerItem<string>> = styles.map((s) => ({
+          id: s.name,
+          title: s.name,
+          subtitle: s.description || "Output style",
+          badge: s.source,
+          active: s.name.toLowerCase() === activeStyle.toLowerCase(),
+          previewLines: [
+            s.description || `Output style '${s.name}'`,
+            ...(s.instructions ? s.instructions.split(/\r?\n/).slice(0, 5) : [])
+          ],
+          searchText: `${s.name} ${s.description} ${s.source}`,
+          payload: s.name
+        }))
+        const { descriptor, customRender } = createSearchablePickerModalDescriptor({
+          id: "output-style-picker",
+          title: "Output Style",
+          items: pickerItems,
+          initialSelectedId: activeStyle,
+          onSelect: (chosenName) => {
+            if (session) {
+              const res = session.setOutputStyle(chosenName)
+              deps.onNotice?.(res.message)
+              deps.onUpdateChrome?.()
+            }
+            deps.onRedraw?.()
+          },
+          onCancel: () => {
+            deps.onRedraw?.()
+          },
+          onChange: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor, customRender)
+        return true
       }
 
       case "color": {
-        deps.onOpenColorPicker?.()
-        return Boolean(deps.onOpenColorPicker)
+        if (deps.onOpenColorPicker) {
+          deps.onOpenColorPicker()
+          return true
+        }
+        const currentColor = session?.getSessionColor() ?? "default"
+        const pickerItems: ReadonlyArray<InteractivePickerItem<SessionAccentColor>> =
+          ALLOWED_SESSION_COLORS.map((colorName) => ({
+            id: colorName,
+            title: colorName,
+            subtitle:
+              colorName === "default"
+                ? "Default Psionic composer border"
+                : `Tint composer border with ${colorName} accent`,
+            active: colorName === currentColor,
+            previewLines: [
+              `Session accent color: ${colorName}`,
+              colorName === "default"
+                ? "Uses standard Psionic theme prompt border."
+                : "Highlights the composer border to distinguish parallel terminal sessions."
+            ],
+            searchText: `color ${colorName} accent border`,
+            payload: colorName
+          }))
+        const { descriptor, customRender } = createSearchablePickerModalDescriptor({
+          id: "session-color-picker",
+          title: "Session Accent Color",
+          items: pickerItems,
+          initialSelectedId: currentColor,
+          onSelect: (chosenColor) => {
+            session?.setSessionColor(chosenColor)
+            deps.onNotice?.(`Session accent color switched to '${chosenColor}'.`)
+            deps.onUpdateChrome?.()
+            deps.onRedraw?.()
+          },
+          onCancel: () => {
+            deps.onRedraw?.()
+          },
+          onChange: () => {
+            deps.onRedraw?.()
+          }
+        })
+        pushWithRedraw(descriptor, customRender)
+        return true
       }
 
       case "rewind": {
@@ -2649,6 +3894,10 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
   }
 
   return { openModal, openSafetyGuard }
+}
+
+function errorToString(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
 }
 
 async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
@@ -2725,7 +3974,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const doubleEscDetector = new DoubleEscDetector()
   const toastQueue = new ToastQueueController()
   const stalledRetryTracker = new StalledRetryTracker()
-  const effectiveReducedMotion = resolveEffectiveReducedMotion(
+  let effectiveReducedMotion = resolveEffectiveReducedMotion(
     options.prefersReducedMotion,
     process.env
   )
@@ -2741,7 +3990,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let statusLineController: StatusLineController | undefined
   let voiceController: PushToTalkController | undefined
   let ghostController: GhostSuggestionController | undefined
-  let verboseTranscript = false
+  let verboseTranscript = Boolean(options.verbose)
+  let copyOnSelectEnabled = true
+  let collapsedReadGroupsEnabled = true
+  let diffContextLinesSetting = 3
+  let showTokenSpeedSetting = true
   let activeComposerMode: ComposerMode = "prompt"
   let cachedGitBranch: string | undefined
   let currentStickyPrompt = ""
@@ -2926,6 +4179,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     activeFlushScheduler?.setTerminalFocused(false)
     terminalTitle.setFocused(false)
     desktopNotifier.setFocused(false)
+    voiceController?.onBlur()
   })
 
   let syntaxStyle: SyntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
@@ -3343,7 +4597,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   let lastAutoCopiedSelection = ""
   renderer.on("selection", (selection) => {
-    if (closing || !selection || selection.isDragging) return
+    if (closing || !copyOnSelectEnabled || !selection || selection.isDragging) return
     const text = selection.getSelectedText()
     if (text.length === 0 || text === lastAutoCopiedSelection) return
     lastAutoCopiedSelection = text
@@ -3761,13 +5015,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
-  const collectAgentAutocompleteOptions = (): ReadonlyArray<AgentAutocompleteOption> => {
-    const profiles = session?.getCustomAgentProfiles() ?? []
-    return profiles.map((p) => ({
-      name: p.name,
-      description: p.description
-    }))
-  }
+  const collectAgentAutocompleteOptions = (): ReadonlyArray<AgentAutocompleteOption> =>
+    buildAgentAutocompleteOptions(session?.getCustomAgentProfiles() ?? [])
 
   const collectMcpResourceAutocompleteOptions = (): ReadonlyArray<McpResourceAutocompleteOption> => {
     const out: Array<McpResourceAutocompleteOption> = []
@@ -3844,9 +5093,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     theme,
     verbose: verboseTranscript,
     blinkOn: blinkController.isBlinkOn(),
-    prefersReducedMotion: options.prefersReducedMotion,
+    prefersReducedMotion: effectiveReducedMotion,
     maxWidth: Math.max(40, (renderer.width || 100) - 4),
-    cwd: process.cwd(),
+    cwd: session?.getCwd() ?? process.cwd(),
     enableLinks: true
   })
 
@@ -3861,7 +5110,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     resolveOpts?: { readonly osColorScheme?: "dark" | "light" | undefined }
   ): void => {
     activeThemePreference = nextName
-    const nextResolved = resolveThemePreset(nextName, resolveOpts)
+    const nextResolved = resolveLiveThemePreset(nextName, process.env, resolveOpts)
     activeThemeName = nextResolved.name
     theme = clampThemeToColorDepth(nextResolved.tokens, terminalColorDepth)
     syntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
@@ -4102,16 +5351,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         screenMode: nextOpenTuiMode,
         source: "preference"
       }
-      let switchedLive = false
-      try {
-        if (nextOpenTuiMode === "split-footer") {
-          renderer.footerHeight = DEFAULT_SPLIT_FOOTER_HEIGHT
-        }
-        renderer.screenMode = nextOpenTuiMode
-        switchedLive = true
-      } catch {
-        switchedLive = false
-      }
+      const switchedLive = applyLiveScreenModeToRenderer(renderer, nextOpenTuiMode)
       reportSettingChange(
         switchedLive
           ? `Screen mode: ${canonicalTuiMode} (${nextOpenTuiMode})`
@@ -4531,9 +5771,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         input.placeholder = chromeStyle.placeholder
       }
     } else {
+      const sessionBorder = resolveSessionColorBorderToken(session?.getSessionColor(), theme)
       promptGlyph.content = PSIONIC_GLYPHS.pointer
-      promptGlyph.fg = busy ? theme.text.subtle : theme.text.primary
-      inputBox.borderColor = busy ? theme.border.subtle : theme.border.prompt
+      promptGlyph.fg = busy ? theme.text.subtle : (sessionBorder ?? theme.text.primary)
+      inputBox.borderColor = sessionBorder ?? (busy ? theme.border.subtle : theme.border.prompt)
       if (
         !modalCoordinator.isOpen() &&
         !resumePickerState &&
@@ -4627,6 +5868,33 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     footerLeftText.content = hud.leftStyled
     footerRightText.content = hud.rightText
 
+    if (activeComposerMode !== "bash") {
+      const busy = turnGuard.isActive()
+      const sessionBorder = resolveSessionColorBorderToken(session?.getSessionColor(), theme)
+      promptGlyph.fg = busy ? theme.text.subtle : (sessionBorder ?? theme.text.primary)
+      inputBox.borderColor = sessionBorder ?? (busy ? theme.border.subtle : theme.border.prompt)
+    }
+
+    if (statusLineController && session && active) {
+      const statsNow = session.getStats()
+      statusLineController.updateSnapshot(
+        buildStatusLineSnapshot({
+          sessionId: session.getSessionId(),
+          sessionName: session.getSessionName(),
+          modelId: active.model,
+          provider: active.provider,
+          cwd: session.getCwd(),
+          permissionMode: session.getPermissionMode(),
+          usedTokens: session.getEstimatedContextTokens(),
+          totalTokens: session.getEffectiveContextWindowTokens(),
+          totalInputTokens: statsNow.totalInputTokens,
+          totalOutputTokens: statsNow.totalOutputTokens,
+          cacheReadTokens: session.getCachedInputTokens(),
+          gitBranch: cachedGitBranch
+        })
+      )
+    }
+
     if (welcomeSubtitleText) {
       welcomeSubtitleText.content = active
         ? t`${bold(fg(theme.text.secondary)(formatModelDisplayName(active)))} ${fg(theme.text.muted)(`· ${formatEndpointBackend(active)}`)}`
@@ -4703,8 +5971,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
     bodyCol.add(
       createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
-        content: markdown,
-        streaming: false
+        content: prepareMarkdownForDisplay(markdown),
+        streaming: false,
+        cwd: session?.getCwd() ?? process.cwd()
       })
     )
     row.add(bodyCol)
@@ -4944,6 +6213,28 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
+  const openFileInSuspendedEditor = async (filePath: string): Promise<boolean> => {
+    let initialContent = ""
+    try {
+      if (fs.existsSync(filePath)) {
+        initialContent = fs.readFileSync(filePath, "utf8")
+      }
+    } catch {
+      initialContent = ""
+    }
+    const edited = await runSuspendedExternalEditor(initialContent)
+    if (!edited.ok) return false
+    if (edited.changed || !fs.existsSync(filePath)) {
+      try {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true })
+        fs.writeFileSync(filePath, edited.text, "utf8")
+      } catch {
+        return false
+      }
+    }
+    return true
+  }
+
   const openTrustDialogModal = (): Promise<TrustDialogResult | undefined> =>
     new Promise<TrustDialogResult | undefined>((resolve) => {
       let settled = false
@@ -5000,6 +6291,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           mode: result.action
         })
         if (rewound.rewoundTurns > 0) {
+          if (result.action !== "code-only") {
+            rebuildTranscriptFromSession()
+          }
           const restoredCount = rewound.restoredFiles.length + rewound.removedFiles.length
           const summary = `Rewound ${rewound.rewoundTurns} turn${rewound.rewoundTurns === 1 ? "" : "s"} (${result.action})${restoredCount > 0 ? ` · ${restoredCount} file${restoredCount === 1 ? "" : "s"} updated` : ""}.`
           appendNotice(summary, theme.feedback.success)
@@ -5078,11 +6372,23 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     })
   )
 
+  let voiceWarmupStrippedInCallback = false
   voiceController = new PushToTalkController({
     enabled: false,
+    supportsKittyRelease: keyboardProtocol.useKittyKeyboard,
     sttClient: localSttClient,
     hudController: voiceHud,
     prefersReducedMotion: effectiveReducedMotion,
+    onStripWarmupSpaces: (count) => {
+      if (closing) return
+      const s = stripTrailingWarmupSpaces(input.plainText, count, input.cursorOffset)
+      if (s.stripped > 0) {
+        voiceWarmupStrippedInCallback = true
+        setComposerText(s.text, s.cursorOffset)
+        parkImeCursor()
+        renderer.requestRender()
+      }
+    },
     onStateChange: (snapshot) => {
       if (closing) return
       if (snapshot.hud.visible) {
@@ -5121,11 +6427,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             argsHint: desc.argumentHint
           }))
         : [],
-    getHistoryRecords: () =>
-      promptHistory.getAll().map((display) => ({
-        display,
-        timestamp: Date.now()
-      })),
+    getHistoryRecords: () => promptHistory.getRecords(),
     theme,
     onChange: (ghostState) => {
       if (closing) return
@@ -5145,24 +6447,105 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       appendNotice("No output styles available.", theme.text.muted)
       return
     }
-    const nextIdx =
-      (styles.findIndex((s) => s.name.toLowerCase() === active.toLowerCase()) + 1) % styles.length
-    const chosen = styles[nextIdx]
-    if (chosen && session) {
-      const res = session.setOutputStyle(chosen.name)
-      appendNotice(res.message, theme.feedback.info)
-      updateChrome()
-    }
+    closeAutocomplete()
+    const pickerItems: ReadonlyArray<InteractivePickerItem<string>> = styles.map((s) => ({
+      id: s.name,
+      title: s.name,
+      subtitle: s.description || "Output style",
+      badge: s.source,
+      active: s.name.toLowerCase() === active.toLowerCase(),
+      previewLines: [
+        s.description || `Output style '${s.name}'`,
+        ...(s.instructions ? s.instructions.split(/\r?\n/).slice(0, 5) : [])
+      ],
+      searchText: `${s.name} ${s.description} ${s.source}`,
+      payload: s.name
+    }))
+    const { descriptor, customRender } = createSearchablePickerModalDescriptor({
+      id: "output-style-picker",
+      title: "Output Style",
+      items: pickerItems,
+      initialSelectedId: active,
+      onSelect: (chosenName) => {
+        if (session) {
+          const res = session.setOutputStyle(chosenName)
+          appendNotice(res.message, theme.feedback.info)
+          updateChrome()
+        }
+        syncActiveViewport()
+        input.focus()
+        renderer.requestRender()
+      },
+      onCancel: () => {
+        syncActiveViewport()
+        input.focus()
+        renderer.requestRender()
+      },
+      onChange: () => {
+        if (!closing && modalCoordinator.isOpen()) {
+          modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+          renderer.requestRender()
+        }
+      }
+    })
+    modalCoordinator.pushDescriptor(descriptor, customRender)
+    syncActiveViewport()
+    renderer.requestRender()
   }
 
   const openColorPicker = (): void => {
     if (!session) return
+    closeAutocomplete()
     const current = session.getSessionColor()
-    const idx = ALLOWED_SESSION_COLORS.indexOf(current)
-    const nextColor = ALLOWED_SESSION_COLORS[(idx + 1) % ALLOWED_SESSION_COLORS.length]!
-    session.setSessionColor(nextColor)
-    appendNotice(`Session accent color switched to '${nextColor}'.`, theme.text.accent)
-    updateChrome()
+    const pickerItems: ReadonlyArray<InteractivePickerItem<SessionAccentColor>> =
+      ALLOWED_SESSION_COLORS.map((colorName) => ({
+        id: colorName,
+        title: colorName,
+        subtitle:
+          colorName === "default"
+            ? "Default Psionic composer border"
+            : `Tint composer border with ${colorName} accent`,
+        active: colorName === current,
+        previewLines: [
+          `Session accent color: ${colorName}`,
+          colorName === "default"
+            ? "Uses standard Psionic theme prompt border."
+            : "Highlights the composer border to distinguish parallel terminal sessions."
+        ],
+        searchText: `color ${colorName} accent border`,
+        payload: colorName
+      }))
+    const { descriptor, customRender } = createSearchablePickerModalDescriptor({
+      id: "session-color-picker",
+      title: "Session Accent Color",
+      items: pickerItems,
+      initialSelectedId: current,
+      onSelect: (chosenColor) => {
+        if (session) {
+          session.setSessionColor(chosenColor)
+          appendNotice(`Session accent color switched to '${chosenColor}'.`, theme.text.accent)
+          syncComposerVisualState()
+          updateChrome()
+        }
+        syncActiveViewport()
+        input.focus()
+        renderer.requestRender()
+      },
+      onCancel: () => {
+        syncActiveViewport()
+        input.focus()
+        renderer.requestRender()
+      },
+      onChange: () => {
+        if (!closing && modalCoordinator.isOpen()) {
+          modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
+          renderer.requestRender()
+        }
+      }
+    })
+    modalCoordinator.pushDescriptor(descriptor, customRender)
+    syncActiveViewport()
+    renderer.requestRender()
   }
 
   const handleVoiceSlash = (rawArgs?: string): void => {
@@ -5179,6 +6562,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       voiceController.setEnabled(false)
       pushToast({ key: "voice-off", tier: "info", message: "Voice push-to-talk disabled." })
     } else if (parsed.action === "toggle") {
+      const snap = voiceController.getSnapshot()
+      if (snap.state === "recording" || snap.state === "warmup") {
+        void voiceController.stop()
+        return
+      }
       const next = !voiceController.isEnabled()
       voiceController.setEnabled(next)
       pushToast({
@@ -5195,6 +6583,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         tier: "info",
         message: `Voice language: ${parsed.language.name} (${parsed.language.code}).`
       })
+    } else if (parsed.action === "status") {
+      const snap = voiceController.getSnapshot()
+      const lang = `${snap.language.name} (${snap.language.code})`
+      appendNotice(
+        `Voice push-to-talk: ${snap.enabled ? "armed" : "disabled"} · state=${snap.state} · language=${lang}`,
+        theme.feedback.info
+      )
+    } else if (parsed.action === "languages") {
+      const langs = listSupportedVoiceLanguages()
+        .map((l) => `  ${l.code.padEnd(5)} ${l.name} (${l.nativeName})`)
+        .join("\n")
+      appendNotice(`Supported voice dictation languages:\n${langs}`, theme.text.secondary)
+    } else if (parsed.action === "stop") {
+      void voiceController.stop().then((finalEv) => {
+        if (!closing && !finalEv) {
+          pushToast({ key: "voice-stop", tier: "info", message: "Stopped voice recording." })
+        }
+      })
+    } else if (parsed.action === "cancel") {
+      voiceController.cancel("slash-cancel")
+      pushToast({ key: "voice-cancel", tier: "info", message: "Cancelled voice recording." })
+    } else if (parsed.action === "invalid") {
+      pushToast({ key: "voice-invalid", tier: "warning", message: parsed.message })
     }
   }
 
@@ -5212,9 +6623,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getEffort: () => activeEffort,
     getHarness: () => activeHarness,
     getReducedMotion: () => effectiveReducedMotion,
+    getVerboseTranscript: () => verboseTranscript,
+    getShowThinking: () => showThinking,
+    getCopyOnSelect: () => copyOnSelectEnabled,
+    getCollapsedReadGroups: () => collapsedReadGroupsEnabled,
+    getDiffContextLines: () => diffContextLinesSetting,
+    getShowTokenSpeed: () => showTokenSpeedSetting,
     getConnectedIdeId: () => activeIdeCompanionId,
-    getPromptHistoryRecords: () =>
-      promptHistory.getAll().map((display) => ({ display, timestamp: Date.now() })),
+    getPromptHistoryRecords: () => promptHistory.getRecords(),
     getWorkspaceFiles: () => workspaceFileIndex.getFiles().slice(0, 500),
     onConnectIde: (companion) => connectIdeCompanion(companion),
     onDisconnectIde: () => disconnectIdeCompanion(),
@@ -5224,6 +6640,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     onOpenOutputStylePicker: () => openOutputStylePicker(),
     onOpenColorPicker: () => openColorPicker(),
     onOpenRewindModal: () => openRewindModal(),
+    onOpenFileInEditor: (filePath) => openFileInSuspendedEditor(filePath),
+    onUpdateChrome: () => updateChrome(),
     onApplyModelSelection: (modelId, effort) => {
       if (effort) {
         activeEffort = effort
@@ -5232,28 +6650,173 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       void runPrompt(`/model ${modelId}`)
     },
-    onApplyConfigChanges: (changes) => {
+    onApplyConfigChanges: (changes, scope = "userSettings") => {
+      const settingsPatch: Record<string, unknown> = {}
+      const prefsPatch: Record<string, unknown> = {}
+      let needsTranscriptRemount = false
+
       if (typeof changes["theme"] === "string") {
-        applyThemeTokensLive(changes["theme"] as ThemePreferenceName)
-        saveStoredPreferences({ theme: changes["theme"] as ThemePreferenceName })
+        const nextTheme = changes["theme"] as ThemePreferenceName
+        applyThemeTokensLive(nextTheme)
+        prefsPatch["theme"] = nextTheme
+        settingsPatch["theme"] = nextTheme
       }
       if (typeof changes["editorMode"] === "string") {
         editorMode = changes["editorMode"] as EditorMode
-        saveStoredPreferences({ editorMode })
+        vimState = createVimState({
+          text: input.plainText,
+          cursor: input.cursorOffset,
+          mode: editorMode === "vim" ? "normal" : "insert"
+        })
         applyVimCursorStyle()
+        prefsPatch["editorMode"] = editorMode
+        settingsPatch["editorMode"] = editorMode
+      }
+      if (typeof changes["tuiScreenMode"] === "string") {
+        const nextMode = changes["tuiScreenMode"] as PreferenceTuiScreenMode
+        executeTuiModeAction({ kind: "tui-mode", mode: nextMode })
+        settingsPatch["tuiScreenMode"] = nextMode
+      }
+      if (typeof changes["permissionMode"] === "string") {
+        const nextPerm = changes["permissionMode"] as AgentPermissionMode
+        session?.setPermissionMode(nextPerm)
+        settingsPatch["permissionMode"] = nextPerm
       }
       if (typeof changes["reasoningEffort"] === "string") {
         activeEffort = changes["reasoningEffort"] as ReasoningEffortProfile
         session?.setReasoningEffort(activeEffort)
-        saveStoredPreferences({ reasoningEffort: activeEffort })
+        prefsPatch["reasoningEffort"] = activeEffort
+        settingsPatch["reasoningEffort"] = activeEffort
       }
       if (typeof changes["decoderHarness"] === "string") {
         activeHarness = changes["decoderHarness"] as DecoderHarnessProfile
         session?.setDecoderHarness(activeHarness)
-        saveStoredPreferences({ decoderHarness: activeHarness })
+        prefsPatch["decoderHarness"] = activeHarness
+        settingsPatch["decoderHarness"] = activeHarness
+      }
+      if (typeof changes["verboseTranscript"] === "boolean") {
+        verboseTranscript = changes["verboseTranscript"]
+        if (activeTurnLiveTools) {
+          activeTurnLiveTools.rerenderAll(renderer, buildToolRenderContext())
+        }
+        needsTranscriptRemount = true
+        settingsPatch["verboseTranscript"] = verboseTranscript
+      }
+      if (typeof changes["showThinking"] === "boolean") {
+        showThinking = changes["showThinking"]
+        needsTranscriptRemount = true
+        settingsPatch["showThinking"] = showThinking
+      }
+      if (typeof changes["reduceMotion"] === "boolean") {
+        effectiveReducedMotion = changes["reduceMotion"]
+        session?.setPrefersReducedMotion(effectiveReducedMotion)
+        settingsPatch["reduceMotion"] = effectiveReducedMotion
       }
       if (typeof changes["outputStyle"] === "string") {
         session?.setOutputStyle(changes["outputStyle"])
+        settingsPatch["outputStyle"] = changes["outputStyle"]
+      }
+      if (typeof changes["defaultSubagentModel"] === "string") {
+        const rawSubModel = changes["defaultSubagentModel"].trim()
+        const normalized =
+          rawSubModel.length === 0 || rawSubModel.toLowerCase() === "inherit"
+            ? undefined
+            : rawSubModel
+        activeSubagentModel = normalized
+        session?.setSubagentModel(normalized)
+        prefsPatch["subagentModel"] = normalized ?? ""
+        settingsPatch["subagentModel"] = normalized ?? "inherit"
+      }
+      if (typeof changes["copyOnSelect"] === "boolean") {
+        copyOnSelectEnabled = changes["copyOnSelect"]
+        settingsPatch["copyOnSelect"] = copyOnSelectEnabled
+      }
+      if (typeof changes["collapsedReadGroups"] === "boolean") {
+        collapsedReadGroupsEnabled = changes["collapsedReadGroups"]
+        needsTranscriptRemount = true
+        settingsPatch["collapsedReadGroups"] = collapsedReadGroupsEnabled
+      }
+      if (typeof changes["diffContextLines"] === "number") {
+        diffContextLinesSetting = changes["diffContextLines"]
+        settingsPatch["diffContextLines"] = diffContextLinesSetting
+      }
+      if (typeof changes["showTokenSpeed"] === "boolean") {
+        showTokenSpeedSetting = changes["showTokenSpeed"]
+        needsTranscriptRemount = true
+        settingsPatch["showTokenSpeed"] = showTokenSpeedSetting
+      }
+      if (typeof changes["swarmSeeding"] === "boolean") {
+        prefsPatch["swarmSeeding"] = changes["swarmSeeding"]
+        settingsPatch["swarmSeeding"] = changes["swarmSeeding"]
+      }
+      if (typeof changes["autoCompact"] === "boolean") {
+        settingsPatch["autoCompact"] = changes["autoCompact"]
+      }
+      if (typeof changes["autoCompactThresholdPct"] === "number") {
+        settingsPatch["autoCompactThresholdPct"] = changes["autoCompactThresholdPct"]
+      }
+      for (const passthroughKey of [
+        "mouseCapture",
+        "osc8Hyperlinks",
+        "desktopNotifications",
+        "notificationChannel",
+        "tabProgressBar",
+        "dynamicWindowTitle"
+      ] as const) {
+        if (changes[passthroughKey] !== undefined) {
+          settingsPatch[passthroughKey] = changes[passthroughKey]
+        }
+      }
+      if (typeof changes["statusLineCommand"] === "string") {
+        const nextCmd = changes["statusLineCommand"].trim()
+        settingsPatch["statusLine"] =
+          nextCmd.length > 0 ? { type: "command", command: nextCmd } : undefined
+        statusLineController?.dispose()
+        statusLineController = undefined
+        for (const child of [...statusLineBox.getChildren()]) {
+          statusLineBox.remove(child)
+        }
+        statusLineBox.visible = false
+        statusLineBox.height = 0
+        if (nextCmd.length > 0 && trustGate.trusted) {
+          const parsedSl = parseStatusLineConfig({ type: "command", command: nextCmd })
+          if (parsedSl) {
+            statusLineController = new StatusLineController({
+              config: parsedSl,
+              cwd: process.cwd(),
+              trustedWorkspace: trustGate.trusted,
+              onUpdate: (slState) => {
+                if (closing) return
+                renderStatusLineSlot(renderer, statusLineBox, theme, slState)
+                renderer.requestRender()
+              }
+            })
+          }
+        }
+      }
+
+      if (scope !== "session") {
+        if (Object.keys(prefsPatch).length > 0) {
+          saveStoredPreferences(prefsPatch as Parameters<typeof saveStoredPreferences>[0])
+        }
+        try {
+          persistSettingsPatchToScope(settingsPatch, scope, {
+            cwd: process.cwd(),
+            homeDir: os.homedir()
+          })
+          session?.reloadSettingsCascade()
+        } catch (err) {
+          pushToast({
+            key: "config-save-err",
+            tier: "warning",
+            message: `Could not persist settings (${scope}): ${errorToString(err)}`
+          })
+        }
+      }
+
+      if (needsTranscriptRemount) {
+        transcriptWindow.remountVisible({ preserveScroll: true, includePinned: false })
+        pruneDestroyedThinkingBlocks()
       }
       updateChrome()
     },
@@ -5372,6 +6935,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   approvalQueue = new ApprovalQueueController({
     cwd: process.cwd(),
+    passthroughComposerOnTypingGuard: true,
+    persistRulesInternally: false,
     activeRules: () => session?.getPermissionRules() ?? [],
     onChange: () => {
       refreshApprovalPanel()
@@ -5583,15 +7148,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   )
 
-  interface StaticTurnSnapshot {
-    readonly reasoning: string
-    readonly tools: ReadonlyArray<ToolRenderInput>
-    readonly reply: string
-    readonly metrics?: ChatTurnMetrics | undefined
-    readonly compactionBefore?: ReadonlyArray<CompactionBoundaryMarker> | undefined
-    readonly compactionAfter?: ReadonlyArray<CompactionBoundaryMarker> | undefined
-  }
-
   const createCompactionDividerNode = (marker: CompactionBoundaryMarker): BoxRenderable => {
     const row = new BoxRenderable(renderer, {
       width: "100%",
@@ -5621,93 +7177,101 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       flexDirection: "column",
       gap: 1
     })
-    if (turn.compactionBefore) {
-      for (const marker of turn.compactionBefore) {
-        turnBox.add(createCompactionDividerNode(marker))
-      }
-    }
-    if (turn.reasoning.trim().length > 0) {
-      const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
-        content: turn.reasoning.trim(),
-        streaming: false,
-        finalized: true,
-        initialOpen: verboseTranscript
-      })
-      registerThinkingBlock(turnBox, block)
-      turnBox.add(block.box)
-    }
     const toolCtx = buildToolRenderContext()
-    const segments = verboseTranscript
-      ? turn.tools.map((call) => ({ kind: "single" as const, call }))
-      : partitionToolCallsWithBursts(turn.tools)
-    for (const seg of segments) {
-      if (seg.kind === "read-search-burst") {
-        const group = new CollapsedReadSearchGroup({
-          id: `static-burst-${turn.tools.length}-${seg.calls[0]?.id ?? "0"}`
-        })
-        for (const call of seg.calls) {
-          group.addCall(call)
-        }
-        turnBox.add(createCollapsedReadSearchGroupRenderable(renderer, group, toolCtx))
-        group.dispose()
-      } else {
-        const plan = renderToolCall(seg.call, toolCtx)
-        const node = createToolCallRenderable(renderer, plan, theme)
-        if (node) {
-          turnBox.add(node)
-        }
+    const plannedSegments = planStaticTurnSegments(turn, { showThinking })
+    let burstSliceCounter = 0
+
+    for (const seg of plannedSegments) {
+      if (seg.kind === "compaction-before" || seg.kind === "compaction-after") {
+        turnBox.add(createCompactionDividerNode(seg.marker))
+        continue
       }
-    }
-    if (turn.reply.trim().length > 0) {
-      const replyRow = new BoxRenderable(renderer, {
-        width: "100%",
-        flexDirection: "row",
-        alignItems: "flex-start",
-        paddingLeft: 1,
-        paddingRight: 1
-      })
-      replyRow.add(
-        new TextRenderable(renderer, {
-          content: PSIONIC_GLYPHS.bullet,
-          fg: theme.text.primary,
-          width: 2,
-          flexShrink: 0,
+      if (seg.kind === "thinking") {
+        const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
+          content: seg.content,
+          ...(seg.elapsedMs !== undefined ? { elapsedMs: seg.elapsedMs } : {}),
+          streaming: false,
+          finalized: true,
+          initialOpen: verboseTranscript
+        })
+        registerThinkingBlock(turnBox, block)
+        turnBox.add(block.box)
+        continue
+      }
+      if (seg.kind === "tools") {
+        burstSliceCounter += 1
+        const toolSegments =
+          verboseTranscript || !collapsedReadGroupsEnabled
+            ? seg.calls.map((call) => ({ kind: "single" as const, call }))
+            : partitionToolCallsWithBursts(seg.calls)
+        for (const tSeg of toolSegments) {
+          if (tSeg.kind === "read-search-burst") {
+            const group = new CollapsedReadSearchGroup({
+              id: `static-burst-${burstSliceCounter}-${tSeg.calls[0]?.id ?? "0"}`
+            })
+            for (const call of tSeg.calls) {
+              group.addCall(call)
+            }
+            turnBox.add(createCollapsedReadSearchGroupRenderable(renderer, group, toolCtx))
+            group.dispose()
+          } else {
+            const plan = renderToolCall(tSeg.call, toolCtx)
+            const node = createToolCallRenderable(renderer, plan, theme)
+            if (node) {
+              turnBox.add(node)
+            }
+          }
+        }
+        continue
+      }
+      if (seg.kind === "prose") {
+        const replyRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        replyRow.add(
+          new TextRenderable(renderer, {
+            content: PSIONIC_GLYPHS.bullet,
+            fg: theme.text.primary,
+            width: 2,
+            flexShrink: 0,
+            height: 1,
+            selectable: false
+          })
+        )
+        const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
+        bodyCol.add(
+          createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
+            content: seg.content,
+            streaming: false,
+            cwd: session?.getCwd() ?? process.cwd()
+          })
+        )
+        replyRow.add(bodyCol)
+        turnBox.add(replyRow)
+        continue
+      }
+      if (seg.kind === "metrics" && showTokenSpeedSetting) {
+        const fRow = new BoxRenderable(renderer, {
+          width: "100%",
           height: 1,
-          selectable: false
+          flexDirection: "row",
+          justifyContent: "flex-end",
+          paddingLeft: 1,
+          paddingRight: 2
         })
-      )
-      const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
-      bodyCol.add(
-        createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
-          content: turn.reply,
-          streaming: false
-        })
-      )
-      replyRow.add(bodyCol)
-      turnBox.add(replyRow)
-    }
-    if (turn.metrics) {
-      const fRow = new BoxRenderable(renderer, {
-        width: "100%",
-        height: 1,
-        flexDirection: "row",
-        justifyContent: "flex-end",
-        paddingLeft: 1,
-        paddingRight: 2
-      })
-      fRow.add(
-        new TextRenderable(renderer, {
-          content: formatTurnMetrics(turn.metrics),
-          fg: theme.text.muted,
-          height: 1,
-          selectable: false
-        })
-      )
-      turnBox.add(fRow)
-    }
-    if (turn.compactionAfter) {
-      for (const marker of turn.compactionAfter) {
-        turnBox.add(createCompactionDividerNode(marker))
+        fRow.add(
+          new TextRenderable(renderer, {
+            content: formatTurnMetrics(seg.metrics),
+            fg: theme.text.muted,
+            height: 1,
+            selectable: false
+          })
+        )
+        turnBox.add(fRow)
       }
     }
     return turnBox
@@ -5752,6 +7316,60 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     updateChrome()
     renderer.requestRender()
+  }
+
+  function rebuildTranscriptFromSession(): void {
+    if (!session) return
+    viewingSubagentId = undefined
+    panelSelectedIndex = undefined
+    subagentViewController.dispose()
+    syncActiveViewport()
+    disposeThinkingBlocks()
+    transcriptWindow.clear()
+    currentStickyPrompt = ""
+    appendWelcomeHeader()
+
+    const reconstructed = reconstructTurnsFromChatHistory(session.getExportHistory())
+    const tPath = session.getTranscriptPath()
+    let parsedTurns: ReadonlyArray<RestoredSessionTurn> | undefined
+    if (tPath && fs.existsSync(tPath)) {
+      const parsed = parseSessionFile(tPath)
+      if (parsed && parsed.restoredTurns.length === reconstructed.length) {
+        parsedTurns = parsed.restoredTurns
+      }
+    }
+
+    for (let i = 0; i < reconstructed.length; i += 1) {
+      const histTurn = reconstructed[i]!
+      const persistedTurn = parsedTurns?.[i]
+      const turn = persistedTurn ?? histTurn
+      if (turn.prompt.length > 0) {
+        appendUserMessage(turn.prompt)
+      }
+      const toolInputs: ReadonlyArray<ToolRenderInput> = turn.tools.map((tc) => {
+        const base = restoredToolCallToRenderInput(tc)
+        if (base.persistedDiff) {
+          void buildInlineDiffFromPersistedDiff(base.persistedDiff)
+        }
+        return base
+      })
+      const snapshot: StaticTurnSnapshot = {
+        reasoning: turn.reasoning,
+        ...(histTurn.preToolSteps ? { preToolSteps: histTurn.preToolSteps } : {}),
+        tools: toolInputs,
+        reply: turn.reply,
+        metrics: turn.metrics,
+        compactionBefore: turn.compactionBefore,
+        compactionAfter: turn.compactionAfter
+      }
+      transcriptWindow.push({
+        id: nextTranscriptItemId("turn"),
+        kind: "turn",
+        estimatedLines: Math.max(3, turn.tools.length * 2 + turn.reply.split("\n").length),
+        createNode: () => buildStaticTurnBox(snapshot)
+      })
+    }
+    syncScrollOverlays()
   }
 
   // Paint immediately before resolving the endpoint (deferred paint-before-connect boot).
@@ -6305,16 +7923,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       screenMode: nextScreenMode,
       source: "preference"
     }
-    let switchedLive = false
-    try {
-      if (nextScreenMode === "split-footer") {
-        renderer.footerHeight = DEFAULT_SPLIT_FOOTER_HEIGHT
-      }
-      renderer.screenMode = nextScreenMode
-      switchedLive = true
-    } catch {
-      switchedLive = false
-    }
+    const switchedLive = applyLiveScreenModeToRenderer(renderer, nextScreenMode)
     appendNotice(
       switchedLive
         ? `Switched TUI screen mode to ${action.mode} (${nextScreenMode}) and saved preference.`
@@ -6716,8 +8325,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         undefined,
         activeHarness
       )
-    if (/^\/rewind\s*$/i.test(trimmed)) {
+    if (/^\/(?:rewind|undo)\s*$/i.test(trimmed)) {
       openRewindModal()
+      return
+    }
+    if (/^\/status\s*$/i.test(trimmed) && wave3Modals.openModal("config", { initialTab: "status" })) {
+      return
+    }
+    if (/^\/usage\s*$/i.test(trimmed) && wave3Modals.openModal("config", { initialTab: "usage" })) {
       return
     }
 
@@ -6727,6 +8342,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "export") {
+      if (action.openModal === "export" && wave3Modals.openModal("export")) {
+        return
+      }
       executeExportAction(action, { isMidTurn: true })
       return
     }
@@ -6765,7 +8383,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "diff") {
-      if (!action.staged && wave3Modals.openModal("diff")) {
+      if (wave3Modals.openModal("diff", { args: action.staged ? "staged" : "" })) {
         return
       }
       await executeDiffAction(action)
@@ -6924,8 +8542,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         activeHarness
       )
 
-    if (/^\/rewind\s*$/i.test(trimmed)) {
+    if (/^\/(?:rewind|undo)\s*$/i.test(trimmed)) {
       openRewindModal()
+      return
+    }
+    if (
+      session &&
+      /^\/status\s*$/i.test(trimmed) &&
+      wave3Modals.openModal("config", { initialTab: "status" })
+    ) {
+      return
+    }
+    if (
+      session &&
+      /^\/usage\s*$/i.test(trimmed) &&
+      wave3Modals.openModal("config", { initialTab: "usage" })
+    ) {
       return
     }
 
@@ -7141,6 +8773,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "export") {
+      if (action.openModal === "export" && wave3Modals.openModal("export")) {
+        return
+      }
       executeExportAction(action, { isMidTurn: false })
       return
     }
@@ -7196,6 +8831,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "rewind") {
+      if (action.ok && (action.rewoundTurns ?? 0) > 0 && action.mode !== "code-only") {
+        rebuildTranscriptFromSession()
+      }
       appendNotice(action.text, action.ok ? theme.feedback.success : theme.feedback.warning)
       updateChrome()
       return
@@ -7312,6 +8950,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "diff") {
+      if (wave3Modals.openModal("diff", { args: action.staged ? "staged" : "" })) {
+        return
+      }
       await executeDiffAction(action)
       return
     }
@@ -7549,8 +9190,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const turnItemId = nextTranscriptItemId(`turn-${turnId}`)
       const liveToolManager = new ChatAppToolStreamManager()
       activeTurnLiveTools = liveToolManager
+      const preToolSteps: Array<StaticTurnPreToolStep> = []
+      let currentRoundReasoningElapsedMs: number | undefined
       let finalizedReasoningSnapshot = ""
+      let finalizedReasoningElapsedMs: number | undefined
       let finalizedMetricsSnapshot: ChatTurnMetrics | undefined
+      let hadToolError = false
+      const turnEditedFiles: Array<string> = []
+      const turnToolNames: Array<string> = []
       transcriptWindow.push({
         id: turnItemId,
         kind: "turn",
@@ -7560,6 +9207,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         createNode: () =>
           buildStaticTurnBox({
             reasoning: finalizedReasoningSnapshot,
+            reasoningElapsedMs: finalizedReasoningElapsedMs,
+            preToolSteps: preToolSteps.length > 0 ? [...preToolSteps] : undefined,
             tools: liveToolManager.getCompletedInputs(),
             reply: turnFinalText,
             metrics: finalizedMetricsSnapshot
@@ -7642,7 +9291,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         liveMarkdown = createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
           id: `psionic-reply-md-${turnId}-${stepIndex}`,
           content: "",
-          streaming: true
+          streaming: true,
+          cwd: session?.getCwd() ?? process.cwd()
         })
         bodyCol.add(liveMarkdown)
         replyBox.add(bullet)
@@ -7680,7 +9330,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           didUpdate = true
         }
         if (replyDirty && liveMarkdown) {
-          liveMarkdown.content = accumulated
+          liveMarkdown.content = prepareMarkdownForDisplay(accumulated)
           replyDirty = false
           didUpdate = true
         }
@@ -7717,15 +9367,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (!thinkingBlock || reasoningFinalized) return
         reasoningFinalized = true
         const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : 0
+        currentRoundReasoningElapsedMs = elapsedMs
         thinkingBlock.finalize(elapsedMs, accumulatedReasoning)
       }
 
       const resetRoundBlocksForNextStep = (): void => {
         flushStreamBuffers()
         finalizeThinkingHeader()
+        const roundReasoning = accumulatedReasoning.trim()
+        const roundProse = accumulated.trim()
+        if (roundReasoning.length > 0 || roundProse.length > 0) {
+          preToolSteps.push({
+            ...(roundReasoning.length > 0 ? { reasoning: roundReasoning } : {}),
+            ...(roundReasoning.length > 0 && currentRoundReasoningElapsedMs !== undefined
+              ? { reasoningElapsedMs: currentRoundReasoningElapsedMs }
+              : {}),
+            ...(roundProse.length > 0 ? { prose: accumulated } : {}),
+            toolCountBeforeNext: liveToolManager.getCompletedInputs().length
+          })
+          liveToolManager.breakBurstGroup()
+        }
         if (liveMarkdown) {
           if (accumulated.length > 0) {
-            liveMarkdown.content = accumulated
+            liveMarkdown.content = prepareMarkdownForDisplay(accumulated)
           }
           liveMarkdown.streaming = false
         }
@@ -7735,6 +9399,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         liveMarkdown = undefined
         accumulated = ""
         accumulatedReasoning = ""
+        currentRoundReasoningElapsedMs = undefined
         reasoningDirty = false
         replyDirty = false
         reasoningStartedAt = undefined
@@ -7939,6 +9604,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                           getContext: buildToolRenderContext
                         }
                       )
+                      turnToolNames.push(ext.name)
+                      if (!ext.ok) {
+                        hadToolError = true
+                      }
+                      if (ext.persistedDiff?.filePath) {
+                        turnEditedFiles.push(ext.persistedDiff.filePath)
+                      }
                       const stillRunning = liveToolManager.getRunningCount()
                       stalledRetryTracker.setActiveToolsCount(stillRunning)
                       if (stillRunning === 0) {
@@ -7957,25 +9629,38 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                         showThinking &&
                         reasoning.length > 0 &&
                         (accumulatedReasoning.length > 0 ||
-                          (!thinkingBlock && liveToolManager.getCompletedInputs().length === 0))
+                          (!thinkingBlock &&
+                            preToolSteps.length === 0 &&
+                            liveToolManager.getCompletedInputs().length === 0))
                       ) {
                         accumulatedReasoning = reasoning
                         finalizedReasoningSnapshot = reasoning.trim()
                         const block = ensureThinkingBlock()
                         block.setContent(accumulatedReasoning.trim())
                         finalizeThinkingHeader()
+                        finalizedReasoningElapsedMs = currentRoundReasoningElapsedMs
+                      } else if (accumulatedReasoning.trim().length > 0) {
+                        finalizedReasoningSnapshot = accumulatedReasoning.trim()
+                        finalizeThinkingHeader()
+                        finalizedReasoningElapsedMs = currentRoundReasoningElapsedMs
                       }
                       accumulated = text
                       turnFinalText = text
                       const md = ensureReplyBlock()
-                      md.content = accumulated.length > 0 ? accumulated : "(empty response)"
+                      const displayFinal = prepareMarkdownForDisplay(accumulated)
+                      md.content = displayFinal.length > 0 ? displayFinal : "(empty response)"
                       md.streaming = false
-                      if (metrics) {
+                      if (metrics && showTokenSpeedSetting) {
                         finalizedMetricsSnapshot = metrics
                         metricsText.content = formatTurnMetrics(metrics)
+                      } else if (metrics) {
+                        finalizedMetricsSnapshot = metrics
+                        metricsText.content = ""
                       }
                       const finalSnapshot: StaticTurnSnapshot = {
                         reasoning: finalizedReasoningSnapshot,
+                        reasoningElapsedMs: finalizedReasoningElapsedMs,
+                        preToolSteps: preToolSteps.length > 0 ? [...preToolSteps] : undefined,
                         tools: liveToolManager.getCompletedInputs(),
                         reply: turnFinalText,
                         metrics: finalizedMetricsSnapshot
@@ -7984,7 +9669,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                         pinned: false,
                         estimatedLines: Math.max(
                           3,
-                          finalSnapshot.tools.length * 2 + turnFinalText.split("\n").length
+                          preToolSteps.length * 3 +
+                            finalSnapshot.tools.length * 2 +
+                            turnFinalText.split("\n").length
                         )
                       })
                       emitToScrollbackIfSplitFooter(() => buildStaticTurnBox(finalSnapshot))
@@ -7993,6 +9680,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       desktopNotifier.notifyTurnComplete(Date.now() - turnStartedAt)
                       stopSpinner()
                       updateChrome()
+                      void ghostController
+                        ?.requestNextPrompt(
+                          {
+                            lastUserPrompt: promptToSend,
+                            lastAssistantResponse: turnFinalText,
+                            editedFiles: turnEditedFiles,
+                            toolNames: turnToolNames,
+                            hadToolError,
+                            planActive: Boolean(session?.getPlanStore().getState().active)
+                          },
+                          {
+                            currentInput: input.plainText,
+                            isStreaming: false
+                          }
+                        )
+                        .catch(() => {})
                     }
                   })
                 })
@@ -8016,6 +9719,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             !activeTurnReceivedFirstToken &&
             accumulated.length === 0 &&
             accumulatedReasoning.length === 0 &&
+            preToolSteps.length === 0 &&
             liveToolManager.getCompletedInputs().length === 0
           if (preTtft && lastSubmittedPromptSnapshot && input.plainText.trim().length === 0) {
             transcriptWindow.removeById(turnItemId)
@@ -8036,10 +9740,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               finalizedReasoningSnapshot = accumulatedReasoning.trim()
               thinkingBlock.setContent(accumulatedReasoning.trim())
               finalizeThinkingHeader()
+              finalizedReasoningElapsedMs = currentRoundReasoningElapsedMs
             }
             const md = ensureReplyBlock()
             turnFinalText = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
-            md.content = turnFinalText
+            md.content = prepareMarkdownForDisplay(turnFinalText)
             md.streaming = false
             transcriptWindow.updateItem(turnItemId, { pinned: false })
             stopSpinner("Interrupted.", theme.feedback.warning)
@@ -8052,10 +9757,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           if (
             accumulated.length === 0 &&
             accumulatedReasoning.length === 0 &&
+            preToolSteps.length === 0 &&
             liveToolManager.getCompletedInputs().length === 0
           ) {
             transcriptWindow.removeById(turnItemId)
           } else {
+            if (thinkingBlock && accumulatedReasoning.length > 0) {
+              finalizedReasoningSnapshot = accumulatedReasoning.trim()
+              finalizeThinkingHeader()
+              finalizedReasoningElapsedMs = currentRoundReasoningElapsedMs
+            }
             if (replyBox && accumulated.length === 0) {
               turnContent.remove(replyBox)
             }
@@ -8160,6 +9871,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (editorMode === "vim") {
       vimState = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
     }
+    approvalQueue.setComposerText(input.plainText)
     syncComposerVisualState()
   }
 
@@ -8272,7 +9984,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (panelSelectedIndex !== undefined) return
-    if (approvalQueue.hasPending()) return
+    if (
+      approvalQueue.hasPending() &&
+      !approvalQueue.isTypingGuardActive(undefined, input.plainText)
+    ) {
+      return
+    }
     if (autocompleteItems.length > 0) {
       const selected = autocompleteItems[autocompleteIndex]
       if (selected && !selected.isHint) {
@@ -8833,7 +10550,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "global.openModelPicker") {
-      openModelPicker()
+      if (!wave3Modals.openModal("model")) {
+        openModelPicker()
+      }
       return true
     }
     if (command === "global.openThemePicker") {
@@ -8841,11 +10560,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "global.openConfigPicker") {
-      openConfigPicker()
+      if (!wave3Modals.openModal("config")) {
+        openConfigPicker()
+      }
       return true
     }
     if (command === "global.openMcpPicker") {
-      openMcpPicker()
+      if (!wave3Modals.openModal("mcp")) {
+        openMcpPicker()
+      }
+      return true
+    }
+    if (command === "global.openGlobalSearch") {
+      wave3Modals.openModal("search", { args: input.plainText })
       return true
     }
     if (command === "global.openRewind") {
@@ -9013,14 +10740,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     // 2.5. Queued non-blocking permission approval modal with typing guard
     if (approvalQueue.hasPending()) {
-      const handled = approvalQueue.handleKey(key, { composerText: input.plainText })
+      const handled = approvalQueue.handleKey(key, {
+        composerText: input.plainText,
+        passthroughComposerOnTypingGuard: true
+      })
       if (handled.handled) {
         key.preventDefault()
         return
       }
     }
 
-    // 2.6. Wave 3 global shortcuts: `?` quick shortcuts on empty input, `Ctrl+P` global search,
+    // 2.6. Wave 3 global shortcuts: `?` quick shortcuts on empty input, `Ctrl+Shift+P` global search,
     // hold-Spacebar `/voice` push-to-talk, and GhostSuggestion Tab/Right accept.
     if (!resumePickerState && !activePickerState && !modalCoordinator.isOpen()) {
       if (
@@ -9036,7 +10766,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         void finishAndExit()
         return
       }
-      if (key.ctrl && !key.meta && key.name === "p") {
+      if (key.ctrl && key.shift && !key.meta && key.name === "p") {
         key.preventDefault()
         wave3Modals.openModal("search", { args: input.plainText })
         return
@@ -9054,16 +10784,52 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       if (
         voiceController?.isEnabled() &&
+        key.name === "escape" &&
+        voiceController.getSnapshot().state !== "idle"
+      ) {
+        const escRes = voiceController.handleKey({
+          eventType: "press",
+          name: "escape",
+          sequence: key.sequence
+        })
+        if (escRes.consumed) {
+          key.preventDefault()
+          return
+        }
+      }
+      if (
+        voiceController?.isEnabled() &&
         !key.ctrl &&
         !key.meta &&
-        (key.name === "space" || key.sequence === " ") &&
-        input.plainText.length === 0
+        voiceController.shouldRouteComposerKey(key.name || key.sequence || "", input.plainText)
       ) {
+        voiceWarmupStrippedInCallback = false
         const res = voiceController.handleKey({
-          eventType: key.repeated ? "repeat" : "press",
+          eventType:
+            (key as { readonly eventType?: string }).eventType === "release"
+              ? "release"
+              : key.repeated
+                ? "repeat"
+                : "press",
           name: "space",
           sequence: " "
         })
+        if (
+          res.stripWarmupSpaces &&
+          res.stripWarmupSpaces > 0 &&
+          !voiceWarmupStrippedInCallback
+        ) {
+          const s = stripTrailingWarmupSpaces(
+            input.plainText,
+            res.stripWarmupSpaces,
+            input.cursorOffset
+          )
+          if (s.stripped > 0) {
+            setComposerText(s.text, s.cursorOffset)
+            parkImeCursor()
+            renderer.requestRender()
+          }
+        }
         if (res.consumed) {
           key.preventDefault()
           return
@@ -9089,7 +10855,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     // 3. Determine active keymap layer context
-    const currentContext = approvalQueue.hasPending()
+    const approvalCapturesFocus =
+      approvalQueue.hasPending() && !approvalQueue.isTypingGuardActive(undefined, input.plainText)
+    const currentContext = approvalCapturesFocus
       ? "approval"
       : resumePickerState || activePickerState
         ? "picker"
@@ -9237,13 +11005,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       if (shouldVimInterceptKey(vimState, vimKey)) {
         const synced = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
-        const reduced = reduceVimKey(synced, vimKey)
+        const reduced = reduceVimKey(synced, vimKey, {
+          wrapWidth: Math.max(20, (input.width || renderer.width || 80) - 6)
+        })
         if (reduced.consumed) {
           key.preventDefault()
           vimState = reduced.state
           applyVimCursorStyle()
           if (reduced.action === "submit") {
             submitCurrentComposer()
+            return
+          }
+          if (reduced.action === "help") {
+            wave3Modals.openModal("shortcuts")
             return
           }
           if (input.plainText !== vimState.text || input.cursorOffset !== vimState.cursor) {
@@ -9326,7 +11100,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     // 7. Fallback non-shortcut input for active overlays / approval / subagent panel / history
-    if (approvalQueue.hasPending()) {
+    if (
+      approvalQueue.hasPending() &&
+      !approvalQueue.isTypingGuardActive(undefined, input.plainText)
+    ) {
       key.preventDefault()
       return
     }
@@ -9439,6 +11216,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         key.name === "backspace" ||
         key.name === "delete")
     ) {
+      approvalQueue.setComposerText(input.plainText)
       approvalQueue.recordComposerKeystroke()
     }
   })
