@@ -123,18 +123,12 @@ import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
 import { INITIAL_APP_SWARM_UI_STATE } from "./app/swarmSchemas.ts"
 import { swarmHandlers } from "./app/update/swarmHandlers.ts"
-import { qwen4VizHandlers } from "./app/update/qwen4VizHandlers.ts"
 import { surgeryStudioHandlers } from "./app/update/surgeryStudioHandlers.ts"
 import { chatInfoHandlers } from "./app/update/chatInfoHandlers.ts"
 import {
   appChatInfoDiffKey,
   makeAppChatInfoDiffSubscription
 } from "./app/views/chatInfoView.ts"
-import {
-  __setQwen4VizLoaderForTests,
-  getActiveMountedQwen4VizScene,
-  isAppQwen4InferenceVizEligible
-} from "./app/qwen4VizHelpers.ts"
 import { renderAppAppView } from "./app/views/mainShellView.ts"
 
 export {
@@ -213,10 +207,7 @@ export {
   StartAppOAuth,
   startNativeWindowDrag,
   SubmitAppPrompt,
-  VerifyAppMagicAuth,
-  __setQwen4VizLoaderForTests,
-  getActiveMountedQwen4VizScene,
-  isAppQwen4InferenceVizEligible
+  VerifyAppMagicAuth
 }
 
 export const OpenAgentsApp = Html.component({
@@ -354,14 +345,6 @@ export const OpenAgentsApp = Html.component({
       rightPaneMode: "closed" as const,
       rightPaneExpanded: false,
       rightPaneWidthPx: RIGHT_PANE_DEFAULT_WIDTH_PX,
-      qwen4VizFocus: "overview" as const,
-      qwen4VizSelectedLayer: 1,
-      qwen4VizAccent: "cyan" as const,
-      qwen4VizFrozen: false,
-      qwen4VizDetailsOpen: false,
-      qwen4VizPoppedOut: false,
-      qwen4VizSeq: 0,
-      qwen4VizNativeFrame: null,
       surgeryStudioMode: "surface" as const,
       surgeryStudioFamily: "qwen4" as const,
       surgeryStudioArmId: "arm3_psionic" as const,
@@ -447,7 +430,6 @@ export const OpenAgentsApp = Html.component({
     ...voiceAndTeamsHandlers,
     ...projectsSubagentsAndLocalModelHandlers,
     ...swarmHandlers,
-    ...qwen4VizHandlers,
     ...surgeryStudioHandlers,
     ...chatInfoHandlers
   },

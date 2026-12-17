@@ -7,10 +7,9 @@
 | Brand home | `landing-brand` | Returns to OpenAgents home (optional) | Public top navigation |
 | Public top nav links | `landing-nav-*` | Navigates to Docs, Pricing, Download (optional) | Public top navigation |
 | Log in | `landing-login` | Opens `/login` (optional) | Public top navigation |
-| Visualization mode | `status-view-mode*` | Switches between 3D, Vector, and List views (optional) | Status header toolbar |
+| Visualization mode | `status-view-mode*` | Switches between Vector and List views (optional) | Status header toolbar |
 | Time window | `status-window*` | Switches telemetry window between Live, 15m, 1h, and 24h (optional) | Status header toolbar |
 | Freeze / Resume | `status-freeze-toggle` | Freezes or resumes live SSE snapshot updates (optional) | Status header toolbar |
-| Camera presets | `status-camera-*` | Moves 3D camera between Overview, Planes, Hotspots, and Flow bookmarks (optional) | Bottom bar of 3D stage |
 | Vector topology node | `status-vector-node-*` | Selects a device unit in SVG DataflowGraph and opens Layer-1 inspector (optional) | Vector SVG stage |
 | Vector surface node | `status-vector-surface-*` | Toggles surface conduit filter in SVG DataflowGraph (optional) | Vector SVG stage |
 | Vector plane container | `status-vector-plane-*` | Selects primary device inside a compute plane container (optional) | Vector SVG stage |
@@ -28,4 +27,4 @@
 
 ## Findings
 
-- Added in `#14690`: Public `/status` Darklit v2 network observatory with `@openagentsinc/effect-3d` 3D grid, Darklit SVG topology fallback, accessible List view, live `tok/s` across API & products, and deterministic overwhelmed/under-provisioned diagnostics.
+- Added in `#14690` (slimmed in `#14814`): Public `/status` Darklit v2 network observatory with Darklit SVG topology, accessible List view, live `tok/s` across API & products, and deterministic overwhelmed/under-provisioned diagnostics.

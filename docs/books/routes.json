@@ -174,67 +174,6 @@
       ]
     },
     {
-      "id": "nostr-event-client",
-      "title": "Sign and verify an event, then replay a client connection",
-      "book": "nostr",
-      "scope": "Sign a complete event with a published BIP-340 test key, verify its ID/signature and altered-field refusals, then drive the pure client connection through scripted handshakes, reconnects, verified events, duplicate/stale reports, acknowledgments and shutdown.",
-      "limitations": [
-        "Signing material is a committed public test vector. No user key, Keychain, wallet, entropy source or external signer is opened.",
-        "Transport bytes and times are scripted in memory. No socket is opened or relay contacted; native TLS, browser secret handling, durable storage, live interoperability and deployed relays are separate profiles.",
-        "The Pylon consumes the shared signer and relay state machine through its own real transport and admission paths. This offline route does not establish that consumer or production relay readiness."
-      ],
-      "prerequisites": {
-        "compiler": "An existing Coax executable with native C emission, supplied with --coax. Receipts bind its actual bytes and options; the runner does not build it.",
-        "commands": [
-          "python3",
-          "cc"
-        ],
-        "hardware": "CPU terminal; retained observations are Apple silicon/macOS. Another host requires its own matching receipt. No GPU or browser is required.",
-        "data": [],
-        "network": false
-      },
-      "chapters": [
-        "docs/books/bitcoin/ch023-verify-a-schnorr-signature.md",
-        "docs/books/bitcoin/ch024-sign-with-schnorr.md",
-        "docs/books/nostr/ch017-json-you-can-sign.md",
-        "docs/books/nostr/ch021-events-ids-and-signatures.md",
-        "docs/books/nostr/ch024-relay-messages.md",
-        "docs/books/nostr/ch029-a-relay-connection.md"
-      ],
-      "evidence": [
-        "docs/books/nostr/examples.json",
-        "docs/verification/coax-nostr-event-2026-10-28.md",
-        "vendor/psionic/psionic/lib/pylon/run.coax"
-      ],
-      "steps": [
-        {
-          "id": "event-sign-verify",
-          "kind": "coax-run",
-          "source": "protocols/nostr/examples/events.coax",
-          "stdout": "protocols/nostr/fixtures/events.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 240,
-          "run_steps": 250000000
-        },
-        {
-          "id": "scripted-client",
-          "kind": "coax-run",
-          "source": "protocols/nostr/examples/relay-connection.coax",
-          "stdout": "protocols/nostr/fixtures/relay-connection.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        }
-      ]
-    },
-    {
       "id": "executor-network-flywheel",
       "title": "Executor Network: exact replay, 3-leg settlement, and quarantined decentralized training",
       "book": "psionic",
@@ -260,8 +199,6 @@
         "vendor/coax/books/coax/ch23-verification-boundaries.md",
         "vendor/psionic/books/psionic/ch234-exact-replay-as-a-verification-class.md",
         "vendor/psionic/books/psionic/ch238-pay-for-verified-work.md",
-        "docs/books/bitcoin/ch123-paying-for-requests.md",
-        "docs/books/nostr/ch082-pylons-environments-and-deploys.md",
         "vendor/psionic/books/psionic/ch272-bounded-training-windows-and-diloco.md",
         "vendor/psionic/books/psionic/ch273-byzantine-verification-for-public-training.md",
         "vendor/psionic/books/psionic/ch274-the-quarantine-optimizer.md"
@@ -282,18 +219,6 @@
           "kind": "coax-run",
           "source": "vendor/psionic/psionic/examples/exact-replay.coax",
           "stdout": "vendor/psionic/psionic/fixtures/exact-replay.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "two-leg-settlement",
-          "kind": "coax-run",
-          "source": "protocols/bitcoin/examples/paying-for-requests.coax",
-          "stdout": "protocols/bitcoin/fixtures/paying-for-requests.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -330,153 +255,6 @@
           "kind": "coax-run",
           "source": "vendor/psionic/psionic/examples/quarantine-opt.coax",
           "stdout": "vendor/psionic/psionic/fixtures/quarantine-opt.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        }
-      ]
-    },
-    {
-      "id": "bitcoin-crypto-settlement",
-      "title": "Bitcoin: HMAC-SHA256, BIP-340 Schnorr verification, addresses, and 3-leg settlement",
-      "book": "bitcoin",
-      "scope": "Run bounded CPU Bitcoin From Scratch examples in debug and release: RFC 4231 HMAC-SHA256, BIP-340 Schnorr signature verification, Bech32/Bech32m/Base58Check addresses, and Ch 123 #authority 3-leg author-royalty Spark/Lightning settlement admission (#13961).",
-      "limitations": [
-        "Uses committed public test vectors and synthetic settlement requests. No live Bitcoin node, wallet seed, or mainnet satoshis are touched.",
-        "Passing this CPU route does not qualify live Lightning channel state, hardware signers, or Breez Spark network transport."
-      ],
-      "prerequisites": {
-        "compiler": "An existing Coax executable with native C emission, supplied with --coax. Receipts bind its actual bytes and options; the runner does not build it.",
-        "commands": [
-          "python3",
-          "cc"
-        ],
-        "hardware": "CPU terminal; no GPU, network, or wallet secret is required.",
-        "data": [],
-        "network": false
-      },
-      "chapters": [
-        "docs/books/bitcoin/ch008-hmac-sha256.md",
-        "docs/books/bitcoin/ch023-verify-a-schnorr-signature.md",
-        "docs/books/bitcoin/ch029-addresses.md",
-        "docs/books/bitcoin/ch123-paying-for-requests.md"
-      ],
-      "evidence": [
-        "docs/books/bitcoin/examples.json",
-        "vendor/psionic/psionic/lib/peer/executor-settlement.coax"
-      ],
-      "steps": [
-        {
-          "id": "hmac-sha256",
-          "kind": "coax-run",
-          "source": "protocols/bitcoin/examples/hmac-sha256.coax",
-          "stdout": "protocols/bitcoin/fixtures/hmac-sha256.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "schnorr-verify",
-          "kind": "coax-run",
-          "source": "protocols/bitcoin/examples/schnorr-verify.coax",
-          "stdout": "protocols/bitcoin/fixtures/schnorr-verify.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 180
-        },
-        {
-          "id": "addresses",
-          "kind": "coax-run",
-          "source": "protocols/bitcoin/examples/addresses.coax",
-          "stdout": "protocols/bitcoin/fixtures/addresses.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "paying-for-requests",
-          "kind": "coax-run",
-          "source": "protocols/bitcoin/examples/paying-for-requests.coax",
-          "stdout": "protocols/bitcoin/fixtures/paying-for-requests.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        }
-      ]
-    },
-    {
-      "id": "coder-harness-memory",
-      "title": "Coder: openagents/core query loop, transcript DAG + AJR1 journal, and memory lifecycle",
-      "book": "coder",
-      "scope": "Run the CPU Coder book examples in debug and release against the real product modules: Ch 1 openagents/core/query_loop.coax turn state machine, Ch 2 transcript_dag.coax + AJR1 hash-chained journal.coax, and Ch 19 openagents/core/memory.coax governance + hash-chained remember/revise/forget memory log.",
-      "limitations": [
-        "Runs scripted local turns, in-memory DAG/journal frames, and in-memory facts with no external model API, GPU inference, or shell subprocesses.",
-        "Does not qualify live oa-worker coding benchmarks (gBench / Terminal-Bench) or desktop host integration."
-      ],
-      "prerequisites": {
-        "compiler": "An existing Coax executable with native C emission, supplied with --coax. Receipts bind its actual bytes and options; the runner does not build it.",
-        "commands": [
-          "python3",
-          "cc"
-        ],
-        "hardware": "CPU terminal; no GPU, network, or API key is required.",
-        "data": [],
-        "network": false
-      },
-      "chapters": [
-        "docs/books/coder/ch001-the-simplest-loop.md",
-        "docs/books/coder/ch002-model-visible-means-logged.md",
-        "docs/books/coder/ch019-remember-a-fact-then-revise-it.md"
-      ],
-      "evidence": [
-        "docs/books/coder/examples.json",
-        "docs/books/coder/chapters.json"
-      ],
-      "steps": [
-        {
-          "id": "query-loop",
-          "kind": "coax-run",
-          "source": "docs/books/coder/examples/query-loop.coax",
-          "stdout": "docs/books/coder/examples/query-loop.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "transcript-log",
-          "kind": "coax-run",
-          "source": "docs/books/coder/examples/transcript-log.coax",
-          "stdout": "docs/books/coder/examples/transcript-log.out",
-          "exit_status": 0,
-          "modes": [
-            "debug",
-            "release"
-          ],
-          "timeout": 120
-        },
-        {
-          "id": "memory-lifecycle",
-          "kind": "coax-run",
-          "source": "docs/books/coder/examples/memory-lifecycle.coax",
-          "stdout": "docs/books/coder/examples/memory-lifecycle.out",
           "exit_status": 0,
           "modes": [
             "debug",

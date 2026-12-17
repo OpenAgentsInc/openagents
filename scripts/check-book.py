@@ -45,19 +45,15 @@ BOOKS = {
     # book directory, example programs, project README, least source listings
     "psionic": ("books/psionic", "vendor/psionic/psionic/examples", "vendor/psionic/psionic/README.md", 3),
     "aethyr": ("books/metaverse-engine", "metaverse/engine/examples", "metaverse/engine/README.md", 0),
-    "nostr": ("docs/books/nostr", "protocols/nostr/examples", "protocols/nostr/README.md", 0),
-    "coder": ("docs/books/coder", "docs/books/coder/examples", None, 1),
-    "bitcoin": ("docs/books/bitcoin", "protocols/bitcoin/examples", "protocols/bitcoin/README.md", 0),
     "everglade": ("books/everglade", "metaverse/everglade/examples", "metaverse/everglade/README.md", 0),
     "claude-code": ("docs/books/claude-code", None, None, 0),
 }
 ALIASES = {"metaverse-engine": "aethyr", "cc": "claude-code"}
-ALL_BOOKS = ("coax", "psionic", "aethyr", "nostr", "coder", "bitcoin", "everglade", "claude-code")
+ALL_BOOKS = ("coax", "psionic", "claude-code")
 # Books whose example programs are inventoried by another book (currently none).
 BORROWED = {}
 # Fences a book may use besides jai, shell and text.
 FENCES = {
-    "coder": ("```json", "```sh"),
     "everglade": ("```json", "```sh", "```python"),
     "claude-code": ("```ts", "```tsx", "```js", "```json", "```sh", "```bash", "```markdown", "```mermaid"),
 }
@@ -84,22 +80,7 @@ SUPERSEDED = {
 # the kinds; the pinned README and NIP texts must agree with it; and only the
 # files below may name a kind or an ecash word, each for its stated reason.
 # A file is added here only with an owner decision recorded in NEEDS_OWNER.md.
-EXCLUDED = {
-    "nostr": {
-        "table": "vendor/coax/coax/lib/nostr/ecash.coax",
-        "readme": "protocols/nostr/nips/official/README.md",
-        "nips": ("60", "61", "87"),
-        "other": {0: "NIP-01 metadata", 5: "NIP-09 deletion"},
-        "scan": ("vendor/coax/coax/lib/nostr", "protocols/nostr/examples"),
-        "allowed": {
-            "vendor/coax/coax/lib/nostr/ecash.coax": "chapter 74: recognizes the kinds, builds nothing",
-            "vendor/coax/coax/lib/nostr/nip15.coax": "chapter 66: refuses cashu payment options",
-            "protocols/nostr/examples/ecash-excluded.coax": "chapter 74's example",
-            "protocols/nostr/examples/checks/ecash-excluded.coax": "chapter 74's checks",
-            "protocols/nostr/examples/markets-orders.coax": "chapter 66's example: shows the cashu refusal",
-        },
-    },
-}
+EXCLUDED = {}
 
 
 def path(name):
@@ -152,7 +133,7 @@ def check(name="psionic"):
         registry.BOOKS["coax"] = "vendor/coax/books/coax"
     if not (ROOT / "books/psionic/chapters.json").is_file() and (ROOT / "vendor/psionic/books/psionic/chapters.json").is_file():
         registry.BOOKS["psionic"] = "vendor/psionic/books/psionic"
-    for _b in ("nostr", "coder", "bitcoin", "claude-code"):
+    for _b in ("claude-code",):
         if not (ROOT / f"books/{_b}/chapters.json").is_file() and (ROOT / f"docs/books/{_b}/chapters.json").is_file():
             registry.BOOKS[_b] = f"docs/books/{_b}"
     errors = registry.registry_problems(name, ROOT)

@@ -768,8 +768,9 @@ export function runAudit(root = DEFAULT_ROOT) {
       }
     }
   }
-  // Sheets that no stylesheet imports and no source file loads.
-  const orphans = Object.keys(sheets).filter((file) => !index.cssRefs.has(path.basename(file)))
+  // Sheets that no stylesheet imports and no source file loads (excluding standalone package.json exports).
+  const STANDALONE_EXPORTS = new Set(["packages/ui/styles/tokens-standalone.css"])
+  const orphans = Object.keys(sheets).filter((file) => !STANDALONE_EXPORTS.has(file) && !index.cssRefs.has(path.basename(file)))
   const shadowed = findShadowed(root, sheets)
   return { index, sheets, overlap, tokenResets, orphans, shadowed, importOrder: checkImportOrder(root) }
 }

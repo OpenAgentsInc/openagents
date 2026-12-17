@@ -3,7 +3,7 @@
 #load "@coax/nostr/event.coax";
 #load "@coax/crypto/schnorr_fast.coax";
 #load "@coax/nostr/message.coax";
-#load "../../protocols/nostr/relay/filter_read.coax";
+#load "filter_read.coax";
 #load "@coax/nostr/nip19-core.coax";
 #load "@psionic/pylon/beacon.coax";
 #authority;

@@ -62,17 +62,9 @@ import { renderSwarmClientPane } from "./swarmClientView.ts"
 import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
 import { renderAppChatInfoSidebar } from "./chatInfoView.ts"
 import {
-  renderQwen4DebugRightPane,
   renderSurgeryStudioRightPane
 } from "./subagentsAndJobsViews.ts"
-import {
-  isAppQwen4InferenceVizEligible,
-  isQwen4PopoutWindowMode
-} from "../qwen4VizHelpers.ts"
 import { isSurgeryPopoutWindowMode } from "../surgeryStudioHelpers.ts"
-import {
-  renderQwen4VizPane
-} from "./qwen4VizPaneView.ts"
 import { renderSurgeryStudioPane } from "./surgeryStudioPaneView.ts"
 import {
   renderActiveSurgicalLoraBanner,
@@ -215,12 +207,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
         .attrs({ "data-testid": "app-surgery-studio-popout-shell" })
         .children(renderSurgeryStudioPane(h, model, false))
     }
-    if (isQwen4PopoutWindowMode()) {
-      return h.main
-        .class("oa-qwen4-popout-shell")
-        .attrs({ "data-testid": "app-qwen4-viz-popout-shell" })
-        .children(renderQwen4VizPane(h, model, false))
-    }
     if (model.authState === "checking") {
       return h.main
         .class("lw-page")
@@ -287,8 +273,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const activePendingQuestions = selectActivePendingQuestions(model)
     const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
 
-    const showQwen4HudPill = isAppQwen4InferenceVizEligible(model)
-
     const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
     const activeSubstrateScope: "account" | "team" | "project" =
       activeProjectId.length > 0 ? "project" : "account"
@@ -299,27 +283,18 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const showApprovalsPane = !model.focusMode && model.rightPaneMode === "approvals"
     const showSurgeryStudioPane =
       !model.focusMode && !showApprovalsPane && model.rightPaneMode === "surgery_studio"
-    const showQwen4DebugPane =
-      !model.focusMode &&
-      !showApprovalsPane &&
-      !showSurgeryStudioPane &&
-      showQwen4HudPill &&
-      model.rightPaneMode === "qwen4_inference"
     const showChatInfoSidebar =
       !model.focusMode &&
       !showApprovalsPane &&
       !showSurgeryStudioPane &&
-      !showQwen4DebugPane &&
       model.chatInfoOpen
     const rightPaneMode = showApprovalsPane
       ? ("approvals" as const)
       : showSurgeryStudioPane
         ? ("surgery_studio" as const)
-        : showQwen4DebugPane
-          ? ("qwen4_inference" as const)
-          : showChatInfoSidebar
-            ? ("chat_info" as const)
-            : ("closed" as const)
+        : showChatInfoSidebar
+          ? ("chat_info" as const)
+          : ("closed" as const)
 
     const centerNode =
       model.activeView === "swarm" || model.activeView === "mesh"
@@ -1065,9 +1040,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
           )
       : showSurgeryStudioPane
         ? renderSurgeryStudioRightPane(h, model)
-        : showQwen4DebugPane
-          ? renderQwen4DebugRightPane(h, model)
-          : showChatInfoSidebar
+        : showChatInfoSidebar
             ? renderAppChatInfoSidebar(h, model, isBusy)
             : null
 
@@ -1076,7 +1049,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
       sidebarOpen: model.sidebarOpen,
       focusMode: model.focusMode,
       rightPaneMode,
-      qwen4VizOpen: showQwen4DebugPane,
       header: renderAppHeader(h, model, isBusy),
       sidebar: renderAppSidebar(h, model, {
         isLocalOnly,

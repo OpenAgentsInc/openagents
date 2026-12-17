@@ -185,15 +185,12 @@ export default defineConfig({
       "pkg:effect-acp": {
         command: "pnpm --dir packages/effect-acp build"
       },
-      "pkg:effect-3d": {
-        command: "pnpm --dir packages/effect-3d build"
-      },
       "pkg:voice": {
         command: "pnpm --dir packages/voice build"
       },
       "vp:build:packages": {
         command: "pnpm build:packages",
-        dependsOn: ["pkg:ui", "pkg:effect-acp", "pkg:effect-3d", "pkg:voice"]
+        dependsOn: ["pkg:ui", "pkg:effect-acp", "pkg:voice"]
       },
       "vp:build:web": {
         command: "pnpm --dir apps/web build",
@@ -207,12 +204,8 @@ export default defineConfig({
         command: "pnpm --dir apps/desktop build",
         dependsOn: ["vp:build:packages"]
       },
-      "vp:build:gamebuilder": {
-        command: "pnpm --dir apps/gamebuilder build",
-        dependsOn: ["pkg:effect-3d"]
-      },
       "vp:lint": {
-        command: "effect-tsgo --tsrs-lint=7.1.0-rc.2 vp lint packages apps/desktop/src apps/gamebuilder/src apps/web/src"
+        command: "effect-tsgo --tsrs-lint=7.1.0-rc.2 vp lint packages apps/desktop/src apps/web/src"
       }
     }
   }

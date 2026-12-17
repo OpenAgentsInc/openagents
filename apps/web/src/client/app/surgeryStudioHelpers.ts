@@ -1,73 +1,17 @@
-// Firm reason: 6 (Effect 3D canvas Mount.makeStream bridge, popout detection, and Electron IPC commands for the Behavioral Surgery 3D Studio).
-import { Command, Mount } from "effect/ui"
-import { Effect, Queue, Schema, Stream } from "effect"
+// Firm reason: 6 (Popout detection, snapshot resolution, and Electron/Cloud IPC commands for Behavioral Surgery Studio).
+import { Command } from "effect/ui"
+import { Effect, Schema } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   SURGERY_MODEL_FAMILIES,
   buildArmManifest,
   makeDefaultSurgeryStudioSnapshot,
   type SurgeryModelFamily,
-  type SurgeryStudioSnapshot,
-  type SurgeryViewerAccent,
-  type SurgeryVizMode
+  type SurgeryStudioSnapshot
 } from "@openagentsinc/shared/behavioral-surgery-viz.ts"
-import type {
-  MountSurgeryVizOptions,
-  MountedSurgeryVizScene,
-  SurgeryVizSceneCallbacks
-} from "../surgery-viz/index.ts"
 import { getAppIdeBridge, isElectronLocalModelHost } from "./bridge.ts"
 import { AppMsg } from "./msg.ts"
 import type { AppModel } from "./schemas.ts"
-
-export type SurgeryVizModule = {
-  readonly mountSurgeryVizScene: (
-    container: HTMLElement,
-    callbacks?: SurgeryVizSceneCallbacks,
-    options?: MountSurgeryVizOptions
-  ) => Promise<MountedSurgeryVizScene>
-}
-
-const defaultLoadSurgeryVizModule = (): Promise<SurgeryVizModule> =>
-  import("../surgery-viz/index.ts")
-
-let activeLoadSurgeryVizModule: () => Promise<SurgeryVizModule> = defaultLoadSurgeryVizModule
-let activeMountedSurgeryScene: MountedSurgeryVizScene | null = null
-let pendingLatestSurgeryState: {
-  readonly snapshot: SurgeryStudioSnapshot
-  readonly mode: SurgeryVizMode
-  readonly selectedLayer: number
-  readonly accent: SurgeryViewerAccent
-  readonly frozen: boolean
-  readonly showLabels: boolean
-} | null = null
-
-export const __setSurgeryVizLoaderForTests = (
-  loader: (() => Promise<SurgeryVizModule>) | null
-): void => {
-  activeLoadSurgeryVizModule = loader ?? defaultLoadSurgeryVizModule
-}
-
-export const getActiveMountedSurgeryVizScene = (): MountedSurgeryVizScene | null =>
-  activeMountedSurgeryScene
-
-export const syncMountedSurgeryVizScene = (state: {
-  readonly snapshot: SurgeryStudioSnapshot
-  readonly mode: SurgeryVizMode
-  readonly selectedLayer: number
-  readonly accent: SurgeryViewerAccent
-  readonly frozen: boolean
-  readonly showLabels: boolean
-}): void => {
-  pendingLatestSurgeryState = state
-  if (!activeMountedSurgeryScene) return
-  activeMountedSurgeryScene.setSnapshot(state.snapshot)
-  activeMountedSurgeryScene.setMode(state.mode)
-  activeMountedSurgeryScene.setSelectedLayer(state.selectedLayer)
-  activeMountedSurgeryScene.setAccentMode(state.accent)
-  activeMountedSurgeryScene.setFrozen(state.frozen)
-  activeMountedSurgeryScene.setShowLabels(state.showLabels)
-}
 
 export const isSurgeryPopoutWindowMode = (): boolean => {
   if (typeof window === "undefined") return false
@@ -97,90 +41,6 @@ export const resolveEffectiveSurgerySnapshot = (model: AppModel): SurgeryStudioS
         })
   return base
 }
-
-export type SurgeryCanvasSignal =
-  | { readonly kind: "mode"; readonly mode: SurgeryVizMode; readonly layerIndex?: number }
-  | { readonly kind: "arm"; readonly armId: "arm1_base" | "arm2_spellbreaker" | "arm3_psionic" }
-  | { readonly kind: "toggle_accent" }
-  | { readonly kind: "toggle_freeze" }
-
-export const AttachSurgeryEffect3dCanvas = Mount.makeStream(
-  "openagents/AttachSurgeryEffect3dCanvas",
-  {},
-  (hostEl: HTMLElement) =>
-    Stream.callback<SurgeryCanvasSignal>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          let cancelled = false
-          let mounted: MountedSurgeryVizScene | null = null
-
-          void activeLoadSurgeryVizModule()
-            .then(async (mod) => {
-              if (cancelled) return
-              const init = pendingLatestSurgeryState
-              const scene = await mod.mountSurgeryVizScene(
-                hostEl,
-                {
-                  onSelectMode: (mode, layerIndex) => {
-                    if (cancelled) return
-                    Queue.offerUnsafe(queue, {
-                      kind: "mode",
-                      mode,
-                      ...(layerIndex !== undefined ? { layerIndex } : {})
-                    })
-                  },
-                  onSelectArm: (armId) => {
-                    if (cancelled) return
-                    Queue.offerUnsafe(queue, { kind: "arm", armId })
-                  },
-                  onToggleAccent: () => {
-                    if (!cancelled) Queue.offerUnsafe(queue, { kind: "toggle_accent" })
-                  },
-                  onToggleFreeze: () => {
-                    if (!cancelled) Queue.offerUnsafe(queue, { kind: "toggle_freeze" })
-                  }
-                },
-                init
-                  ? {
-                      initialSnapshot: init.snapshot,
-                      initialMode: init.mode,
-                      initialLayer: init.selectedLayer,
-                      initialAccent: init.accent
-                    }
-                  : undefined
-              )
-              if (cancelled) {
-                await scene.dispose()
-                return
-              }
-              mounted = scene
-              activeMountedSurgeryScene = scene
-              if (pendingLatestSurgeryState) {
-                syncMountedSurgeryVizScene(pendingLatestSurgeryState)
-              }
-            })
-            .catch((err) => {
-              recordNonFatalError("web/surgery-studio", err, "mount-3d-scene")
-            })
-
-          return () => {
-            cancelled = true
-            if (activeMountedSurgeryScene === mounted) {
-              activeMountedSurgeryScene = null
-            }
-            if (mounted) {
-              const toDispose = mounted
-              mounted = null
-              void toDispose.dispose().catch((err) => {
-                recordNonFatalError("web/surgery-studio", err, "dispose-3d-scene")
-              })
-            }
-          }
-        }),
-        (cleanup) => Effect.sync(cleanup)
-      )
-    )
-)
 
 export const fetchSurgeryStudioSnapshotCmd = Command.make(
   "openagents/FetchSurgeryStudioSnapshot",

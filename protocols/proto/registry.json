@@ -1504,26 +1504,6 @@
       "note": "Real-time Tailscale direct-stream change notification frame carrying zero transcript secrets (#13993)."
     },
     {
-      "id": "nostr.relay-key.v1",
-      "kind": "profile",
-      "owner": "nostr",
-      "schema": "protocols/proto/nostr/relay-key-v1.json",
-      "codec": "protocols/nostr/relay/relay_key_policy.coax",
-      "check": "vendor/coax/coax/bin/coax test protocols/nostr/relay/relay_key_policy.coax --library",
-      "step": "C13",
-      "note": "Exactly 32 raw big-endian secp256k1 secret-scalar bytes in an owned regular 0400/0600 file, no prefix, newline or rotation. Shared signer validates the scalar; host refuses symlinks and erases its owned buffers. --identity emits only its x-only public key."
-    },
-    {
-      "id": "nostr.relay.messages.v1",
-      "kind": "external",
-      "owner": "nostr",
-      "schema": "",
-      "codec": "protocols/nostr/relay/message_server.coax",
-      "check": "vendor/coax/coax/bin/coax test protocols/nostr/relay/message_server.coax --library",
-      "step": "C13",
-      "note": "NIP-01 server frames and optional NIP-67 EOSE finish hint, per protocols/nostr/nips/official/01.md and 67.md. One server writer; clients ignore optional trailing fields. Full queries get finish; a capped query omits the inconclusive hint."
-    },
-    {
       "id": "nostr-nips",
       "kind": "external",
       "owner": "nostr",
@@ -1586,9 +1566,7 @@
       "codec": "vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax",
       "check": "",
       "step": "unaudited",
-      "tests": [
-        "protocols/nostr/examples/work-control.coax"
-      ],
+      "tests": [],
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
     {
@@ -1640,8 +1618,6 @@
       "check": "",
       "step": "unaudited",
       "tests": [
-        "protocols/nostr/examples/checks/pylon-mesh.coax",
-        "protocols/nostr/examples/pylon-mesh.coax",
         "vendor/psionic/psionic/examples/pylon-job.coax"
       ],
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -1654,9 +1630,7 @@
       "codec": "vendor/coax/coax/lib/nostr/run/journal.coax",
       "check": "",
       "step": "unaudited",
-      "tests": [
-        "protocols/nostr/examples/run-journal.coax"
-      ],
+      "tests": [],
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
     {
@@ -1667,9 +1641,7 @@
       "codec": "vendor/coax/coax/lib/nostr/ctrl/fingerprint.coax",
       "check": "",
       "step": "unaudited",
-      "tests": [
-        "protocols/nostr/examples/work-control.coax"
-      ],
+      "tests": [],
       "note": "Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
     {
@@ -1695,22 +1667,6 @@
         "runtime/agent/intel/answers.coax",
         "runtime/agent/workmem/weak.coax",
         "runtime/agent/workmem/workmem.coax",
-        "protocols/nostr/coax-nostr/ecdh-owned-guards/",
-        "protocols/nostr/coax-nostr/ecdh-owned/build.py",
-        "protocols/nostr/coax-nostr/ecdh-public-guards/",
-        "protocols/nostr/coax-nostr/ecdh/prove_fused.py",
-        "protocols/nostr/coax-nostr/field-guards/prove.py",
-        "protocols/nostr/coax-nostr/fuzz/",
-        "protocols/nostr/coax-nostr/guard-binding/run.py",
-        "protocols/nostr/coax-nostr/large-source-audit/aggregate.py",
-        "protocols/nostr/coax-nostr/load32/prove.py",
-        "protocols/nostr/coax-nostr/phrase-gate/build.ts",
-        "protocols/nostr/coax-nostr/public-guard-binding/",
-        "protocols/nostr/coax-nostr/public-view-check/aggregate.py",
-        "protocols/nostr/coax-nostr/secret-check/aggregate.py",
-        "protocols/nostr/coax-nostr/signer-verification/",
-        "protocols/nostr/coax-nostr/timing/run.py",
-        "protocols/nostr/coax-nostr/total-field/prove.py",
         "vendor/coax/coax/tests/unicode-tools/tables.py"
       ],
       "note": "The compiler's and its audit tools' evidence records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -1746,8 +1702,7 @@
         "vendor/coax/coax/tests/nostr/vault_fixtures.coax",
         "vendor/coax/coax/tests/nostr/att_vault_reference.py",
         "vendor/coax/coax/tests/nostr/vault_wallet_reference.py",
-        "protocols/proto/nostr/fixtures/wallet-backup-v1.vectors.json",
-        "protocols/nostr/examples/attested-vault.coax"
+        "protocols/proto/nostr/fixtures/wallet-backup-v1.vectors.json"
       ],
       "note": "NIP-VAULT key slots (openagents.vault-slot.v1) and objects (openagents.vault-object.v1): vault.coax reads, vault-seal.coax writes. A family: every id that starts this way."
     },
@@ -3518,22 +3473,20 @@
     {
       "id": "openagents.zk.rln.v1",
       "kind": "profile",
-      "owner": "nostr",
+      "owner": "toolchain",
       "schema": "protocols/proto/crypto/zk-rln-v1.json",
-      "codec": "protocols/nostr/relay/relay_oblivious.coax",
-      "check": "vendor/coax/coax/bin/coax test protocols/nostr/relay/relay_oblivious.coax --library",
+      "codec": "vendor/coax/coax/lib/crypto/blake3.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/crypto/pq_zk_membership.coax --library",
       "step": "new",
       "files": [
         "runtime/crypto/pq_zk_membership.coax",
-        "protocols/nostr/relay/relay_oblivious.coax",
         "packages/shared/src/pq-zk-membership.ts"
       ],
       "tests": [
         "runtime/crypto/pq_zk_membership.coax",
-        "protocols/nostr/relay/relay_oblivious.coax",
         "packages/shared/tests/pq-zk-membership.test.ts"
       ],
-      "note": "RFC-003 §9 hash-based post-quantum ZK membership & Rate-Limiting Nullifier (PQ-RLN) 43,040-byte Goldilocks FRI-STARK proof, #authority pq_zk_admit_signal & obl_admit_pq_rln_event relay admission with automatic double-signal secret-recovery slashing (#14616)."
+      "note": "RFC-003 \u00a79 hash-based post-quantum ZK membership & Rate-Limiting Nullifier (PQ-RLN) 43,040-byte Goldilocks FRI-STARK proof, #authority pq_zk_admit_signal & obl_admit_pq_rln_event relay admission with automatic double-signal secret-recovery slashing (#14616)."
     },
     {
       "id": "openagents.pylon.wakeup-beacon.v1",

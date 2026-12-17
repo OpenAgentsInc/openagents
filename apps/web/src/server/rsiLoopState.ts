@@ -865,7 +865,7 @@ export const DOGFOOD_RSI_LOOP_PRESETS: ReadonlyArray<DogfoodRsiLoopPreset> = [
     baselineScoreBps: 9_150,
     baselineCvBps: 95,
     repoSlug: "OpenAgentsInc/psionic",
-    goldenTestCmd: "./vendor/coax/coax/bin/coax test runtime/gbench/policy.coax --library",
+    goldenTestCmd: "pnpm test:packages",
     benchCmd: "evals/parity-bench/run-json.sh"
   },
   {

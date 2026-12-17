@@ -17,7 +17,6 @@ import {
   postNativeMessage,
   syncDesktopIdePreferences,
 } from "../bridge.ts"
-import { isAppQwen4InferenceVizEligible } from "../qwen4VizHelpers.ts"
 import {
   fetchAppJobDetailCmd,
   fetchAppProjectWorkspaceCmd,
@@ -1051,14 +1050,6 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
 
     // Unified right split pane update handlers
     SwitchedRightPaneMode: ($, { mode }) => {
-      if (mode === "qwen4_inference") {
-        if (!isAppQwen4InferenceVizEligible($.model)) return $.model
-        return $.evolve({
-          activeView: "chat" as const,
-          settingsOpen: false,
-          rightPaneMode: "qwen4_inference" as const
-        })
-      }
       if (mode === "jobs") {
         const target =
           ($.model.activeJobId !== null

@@ -22,7 +22,6 @@ process.chdir(dir)
 // 0. Ensure dist-exporting workspace packages are built on clean clones/worktrees before Rolldown bundles Desktop.
 const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm"
 for (const [pkgName, markerRel] of [
-  ["effect-3d", path.join("dist", "sim.js")],
   ["effect-acp", path.join("dist", "index.js")],
   ["voice", path.join("dist", "index.js")]
 ] as const) {
@@ -103,15 +102,6 @@ try {
   await cp(swSrc, path.join(outRendererDir, "sw.js"))
 } catch {
   // optional
-}
-
-// Copy built GameBuilder web bundle into out/renderer/gamebuilder/ when present.
-const gameBuilderDistDir = path.join(repoRoot, "apps", "gamebuilder", "dist", "web")
-if (existsSync(path.join(gameBuilderDistDir, "index.html"))) {
-  const outGameBuilderDir = path.join(outRendererDir, "gamebuilder")
-  await rm(outGameBuilderDir, { recursive: true, force: true })
-  await mkdir(outGameBuilderDir, { recursive: true })
-  await cp(gameBuilderDistDir, outGameBuilderDir, { recursive: true })
 }
 
 for (const rel of ["out/main/index.js", "out/preload/index.cjs", "out/renderer/index.html"]) {

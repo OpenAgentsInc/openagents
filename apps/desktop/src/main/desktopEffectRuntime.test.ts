@@ -37,7 +37,6 @@ import {
   DesktopMcpStoreService,
   DesktopStoreService,
   DesktopWindowRegistryService,
-  GamebuilderBridgeService,
   LocalProjectsStoreService,
   LocalTranscriptsStoreService,
   makeAgentQSplitRouterLayer,
@@ -53,7 +52,6 @@ import {
   makeDesktopMcpStoreLayer,
   makeDesktopStoreLayer,
   makeDesktopWindowRegistryLayer,
-  makeGamebuilderBridgeLayer,
   makeLocalProjectsStoreLayer,
   makeLocalTranscriptsStoreLayer,
   makeProInteractionResumeBridgeLayer,
@@ -282,8 +280,7 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
         psionic: {} as Parameters<typeof makeQwen4TelemetryHubLayer>[0]["psionic"],
         qwen4Local: {} as Parameters<typeof makeQwen4TelemetryHubLayer>[0]["qwen4Local"],
         pushFrame: () => {}
-      }),
-      makeGamebuilderBridgeLayer({ worldsDir: path.join(tmp, "worlds") })
+      })
     )
 
     const rt = ManagedRuntime.make(extendedLayer)
@@ -298,7 +295,6 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
         const splitRouter = yield* AgentQSplitRouterService
         const swarmSync = yield* DesktopHostSwarmSyncService
         const qwen4Hub = yield* Qwen4TelemetryHubService
-        const gamebuilder = yield* GamebuilderBridgeService
 
         expect(store.getPrefs().selectedModel).toBeTruthy()
         expect(projects.listProjects()).toEqual([])
@@ -309,7 +305,6 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
         expect(splitRouter).toBeDefined()
         expect(swarmSync).toBeDefined()
         expect(qwen4Hub).toBeDefined()
-        expect(gamebuilder).toBeDefined()
       })
     )
     await rt.dispose()

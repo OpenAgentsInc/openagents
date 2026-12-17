@@ -15,7 +15,7 @@ omissions remain observable. Exhausted graph budgets and changing file
 snapshots cannot publish a silently partial branch. Pages have explicit
 boundaries and a decreasing earlier-page cursor. This is a local data
 reader, not a new permission grant or a sanitizer for arbitrary retained
-text. Profile and limits: `docs/books/coder/ch014-forks-subagents-and-jobs.md`.
+text. Profile and limits: `OpenAgentsInc/coax-coder` (`docs/books/coder/ch014-forks-subagents-and-jobs.md`).
 
 Every Codex/agent session that advertises this reader passes existing hooks and ceiling
 decisions; calls do not inherit a new filesystem permission. CLI, MCP and

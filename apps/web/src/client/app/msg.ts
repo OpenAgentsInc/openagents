@@ -20,11 +20,6 @@ import {
   ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
 import {
-  Qwen4FocusId,
-  Qwen4InferenceTelemetryFrame,
-  Qwen4ViewerAccent
-} from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
-import {
   SurgeryModelFamilySchema,
   SurgeryVizModeSchema
 } from "@openagentsinc/shared/behavioral-surgery-viz.ts"
@@ -653,28 +648,10 @@ export const AppMsg = UiSchema.TaggedEnum({
 
   // Unified right split pane & Qwen4-35B-A3B Effect 3D Inference Visualizer
   SwitchedRightPaneMode: {
-    mode: Schema.Literals(["subagent", "jobs", "qwen4_inference", "surgery_studio"])
+    mode: Schema.Literals(["subagent", "jobs", "surgery_studio"])
   },
   ToggledRightPaneExpanded: {},
   RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean },
-  ToggledQwen4InferenceViz: {},
-  ClosedQwen4InferenceViz: {},
-  Qwen4VizSelectedFocus: {
-    focusId: Qwen4FocusId,
-    layerIndex: Schema.optional(Schema.Number)
-  },
-  Qwen4VizSelectedLayer: { layerIndex: Schema.Number },
-  Qwen4VizToggledFreeze: {},
-  Qwen4VizToggledDetails: { open: Schema.Boolean },
-  Qwen4VizToggledAccent: {},
-  Qwen4VizRequestedPopout: { poppedOut: Schema.Boolean },
-  Qwen4VizPopoutSettled: { poppedOut: Schema.Boolean },
-  Qwen4VizTelemetryReceived: { frame: Qwen4InferenceTelemetryFrame },
-  Qwen4VizPrefsSynced: {
-    accentMode: Schema.optional(Qwen4ViewerAccent),
-    defaultFocus: Schema.optional(Qwen4FocusId),
-    widthPx: Schema.optional(Schema.Number)
-  },
 
   // Behavioral Surgery 3D Studio (@openagentsinc/effect-3d)
   ToggledSurgeryStudio: {},

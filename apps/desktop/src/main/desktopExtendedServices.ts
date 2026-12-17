@@ -6,11 +6,6 @@ import {
 } from "./computer-use/computerUseGate.ts"
 import { DesktopServiceError } from "./effectErrors.ts"
 import {
-  createGameBuilderDesktopBridge,
-  type GameBuilderDesktopBridge,
-  type GameBuilderDesktopBridgeDeps
-} from "./gamebuilderBridge.ts"
-import {
   createLocalProjectsStore,
   type LocalProjectsStore,
   type LocalProjectsStoreOptions
@@ -210,18 +205,3 @@ export const makeQwen4TelemetryHubLayer = (
     Effect.sync(() => new Qwen4TelemetryHub(deps))
   )
 
-export class GamebuilderBridgeService extends Context.Service<
-  GamebuilderBridgeService,
-  GameBuilderDesktopBridge
->()("@openagentsinc/desktop/GamebuilderBridgeService") {}
-
-export const makeGamebuilderBridgeLayer = (
-  deps?: GameBuilderDesktopBridgeDeps
-): Layer.Layer<GamebuilderBridgeService, DesktopServiceError> =>
-  Layer.effect(
-    GamebuilderBridgeService,
-    Effect.try({
-      try: () => createGameBuilderDesktopBridge(deps),
-      catch: (err) => toExtendedServiceError("GamebuilderBridge", err)
-    })
-  )

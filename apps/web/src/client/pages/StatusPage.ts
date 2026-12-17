@@ -4,14 +4,13 @@
  * Darklit v2 (`#000000` ground, `Inter Variable` with `tabular-nums`, `RingGlyph` grammar,
  * `InlinePair`, `InspectorCard <= 35 words`, `Advanced` disclosure, zero boxes-inside-boxes).
  *
- * Supports three synchronized views:
- *   - `3D`: `@openagentsinc/effect-3d` WebGPU / Canvas2D live network grid with animated conduits
+ * Supports two synchronized views:
  *   - `Vector`: Darklit SVG interactive topology & flow pulses
  *   - `List`: Accessible plane & device directory
  */
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Mount, Subscription, UiSchema } from "effect/ui"
+import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   Advanced,
@@ -52,18 +51,11 @@ import {
 } from "@openagentsinc/shared/status.ts"
 import landerContent from "../content/lander.json" with { type: "json" }
 import {
-  AttachStatusEffect3dCanvas,
-  selectStatus3dNode,
-  setStatus3dBookmark,
-  syncMountedStatus3dScene,
-  type Status3dCanvasSignal
-} from "../status-viz/mount3d.ts"
-import {
   renderStatusVectorGraph,
   renderThroughputSparkline
-} from "../status-viz/StatusVectorGraph.ts"
+} from "./StatusVectorGraph.ts"
 
-const StatusViewModeSchema = Schema.Literals(["3d", "vector", "list"])
+const StatusViewModeSchema = Schema.Literals(["vector", "list"])
 type StatusViewMode = typeof StatusViewModeSchema.Type
 
 const StatusDeviceFilterSchema = Schema.Literals([
@@ -76,7 +68,6 @@ const StatusDeviceFilterSchema = Schema.Literals([
 ])
 type StatusDeviceFilter = typeof StatusDeviceFilterSchema.Type
 
-const StatusBackendLabelSchema = Schema.Literals(["pending", "webgpu", "canvas2d", "headless"])
 const StatusUsagePeriodSchema = Schema.Literals(["24h", "7d", "30d", "90d"])
 const StatusUsageMetricSchema = Schema.Literals(["tokens", "spend", "requests"])
 
@@ -94,10 +85,8 @@ const StatusPageModel = Schema.Struct({
   deviceFilter: StatusDeviceFilterSchema,
   selectedNodeId: Schema.NullOr(Schema.String),
   activeSurfaceFilter: Schema.NullOr(StatusSurfaceSchema),
-  cameraBookmark: Schema.Number,
   frozen: Schema.Boolean,
   streamConnected: Schema.Boolean,
-  backendKind: StatusBackendLabelSchema,
   loading: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   snapshot: Schema.NullOr(StatusSnapshotSchema),
@@ -115,14 +104,11 @@ const StatusPageMessage = UiSchema.TaggedEnum({
   SetDeviceFilter: { filter: StatusDeviceFilterSchema },
   SelectDevice: { nodeId: Schema.NullOr(Schema.String) },
   SelectSurface: { surface: Schema.NullOr(StatusSurfaceSchema) },
-  SetCameraBookmark: { index: Schema.Number },
   ToggleFrozen: {},
   ToggleAdvanced: {},
   ReceivedSnapshot: { snapshot: StatusSnapshotSchema },
   FailedSnapshot: { message: Schema.String },
   StreamStatusChanged: { connected: Schema.Boolean },
-  SceneBackendReady: { backend: Schema.Literals(["webgpu", "canvas2d", "headless"]) },
-  SceneFallbackToVector: {},
   SetUsagePeriod: { period: StatusUsagePeriodSchema },
   SetUsageMetric: { metric: StatusUsageMetricSchema },
   SelectUsageBucket: { bucketStartMs: Schema.NullOr(Schema.Number) },
@@ -247,14 +233,6 @@ const planeRing = (
   }
 }
 
-const defaultViewMode = (): StatusViewMode => {
-  if (typeof window === "undefined") return "vector"
-  const narrow = typeof window.innerWidth === "number" && window.innerWidth < 768
-  const reduced =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  return narrow || reduced ? "vector" : "3d"
-}
 
 const filterDevices = (
   devices: ReadonlyArray<StatusDeviceNode>,
@@ -289,16 +267,6 @@ const pressureSortRank = (pressure: DevicePressureState): number => {
   }
 }
 
-const map3dSignal = (signal: Status3dCanvasSignal): StatusPageMessage => {
-  if (signal.kind === "select") {
-    return StatusPageMessage.SelectDevice({ nodeId: signal.nodeId })
-  }
-  if (signal.kind === "backend") {
-    return StatusPageMessage.SceneBackendReady({ backend: signal.backend })
-  }
-  return StatusPageMessage.SceneFallbackToVector()
-}
-
 export const StatusPage = Html.component({
   name: "StatusPage",
   props: Schema.Struct({}),
@@ -315,15 +283,13 @@ export const StatusPage = Html.component({
   }
 }).make({
   init: () => ({
-    viewMode: defaultViewMode(),
+    viewMode: "vector" as const,
     window: "live" as const,
     deviceFilter: "all" as const,
     selectedNodeId: null,
     activeSurfaceFilter: null,
-    cameraBookmark: 0,
     frozen: false,
     streamConnected: false,
-    backendKind: "pending" as const,
     loading: true,
     error: null,
     snapshot: null,
@@ -367,33 +333,15 @@ export const StatusPage = Html.component({
 
     SetDeviceFilter: ($, { filter }) => $.evolve({ deviceFilter: filter }),
 
-    SelectDevice: ($, { nodeId }) => {
-      selectStatus3dNode(nodeId)
-      return $.evolve({
+    SelectDevice: ($, { nodeId }) =>
+      $.evolve({
         selectedNodeId: nodeId,
         advancedOpen: false
-      })
-    },
+      }),
 
     SelectSurface: ($, { surface }) => $.evolve({ activeSurfaceFilter: surface }),
 
-    SetCameraBookmark: ($, { index }) => {
-      setStatus3dBookmark(index)
-      return $.evolve({ cameraBookmark: index })
-    },
-
-    ToggleFrozen: ($) => {
-      const nextFrozen = !$.model.frozen
-      if ($.model.snapshot) {
-        syncMountedStatus3dScene({
-          snapshot: $.model.snapshot,
-          selectedNodeId: $.model.selectedNodeId,
-          bookmarkIndex: $.model.cameraBookmark,
-          frozen: nextFrozen
-        })
-      }
-      return $.evolve({ frozen: nextFrozen })
-    },
+    ToggleFrozen: ($) => $.evolve({ frozen: !$.model.frozen }),
 
     ToggleAdvanced: ($) => $.evolve({ advancedOpen: !$.model.advancedOpen }),
 
@@ -401,12 +349,6 @@ export const StatusPage = Html.component({
       if ($.model.frozen && $.model.snapshot !== null) {
         return $.model
       }
-      syncMountedStatus3dScene({
-        snapshot,
-        selectedNodeId: $.model.selectedNodeId,
-        bookmarkIndex: $.model.cameraBookmark,
-        frozen: $.model.frozen
-      })
       return $.evolve({
         loading: false,
         error: null,
@@ -421,14 +363,6 @@ export const StatusPage = Html.component({
       }),
 
     StreamStatusChanged: ($, { connected }) => $.evolve({ streamConnected: connected }),
-
-    SceneBackendReady: ($, { backend }) => $.evolve({ backendKind: backend }),
-
-    SceneFallbackToVector: ($) =>
-      $.evolve({
-        viewMode: "vector" as const,
-        backendKind: "pending" as const
-      }),
 
     SetUsagePeriod: ($, { period }) =>
       $.evolve({ usagePeriod: period, selectedUsageBucketMs: null }),
@@ -521,7 +455,6 @@ export const StatusPage = Html.component({
                     pill: true,
                     testId: "status-view-mode",
                     options: [
-                      { value: "3d", label: "3D" },
                       { value: "vector", label: "Vector" },
                       { value: "list", label: "List" }
                     ],
@@ -625,46 +558,7 @@ export const StatusPage = Html.component({
                 snap !== null
                   ? h.div.class("oa-status-stage-layout").children(
                       h.div.class("oa-status-stage-surface").children(
-                        model.viewMode === "3d"
-                          ? h.div.class("oa-status-3d-wrap").children(
-                              h.div
-                                .key("status-3d-canvas-host")
-                                .class("oa-status-3d-host")
-                                .attrs({ "data-testid": "status-3d-host" })
-                                .onMount(
-                                  AttachStatusEffect3dCanvas({}).pipe(Mount.map(map3dSignal))
-                                ),
-                              h.div.class("oa-status-3d-bar").children(
-                                ...(["Overview", "Planes", "Hotspots", "Flow"] as const).map(
-                                  (label, index) =>
-                                    Button(h, {
-                                      key: `cam-${label}`,
-                                      variant: "ghost",
-                                      size: "sm",
-                                      selected: model.cameraBookmark === index,
-                                      className:
-                                        model.cameraBookmark === index
-                                          ? "oa-status-cam-btn oa-status-cam-btn-active"
-                                          : "oa-status-cam-btn",
-                                      attrs: {
-                                        "data-testid": `status-camera-${label.toLowerCase()}`
-                                      },
-                                      onClick: StatusPageMessage.SetCameraBookmark({ index }),
-                                      children: label
-                                    })
-                                ),
-                                h.span
-                                  .class("oa-status-backend-meta")
-                                  .children(
-                                    model.backendKind === "webgpu"
-                                      ? "WebGPU"
-                                      : model.backendKind === "canvas2d"
-                                        ? "Canvas"
-                                        : "3D"
-                                  )
-                              )
-                            )
-                          : model.viewMode === "vector"
+                        model.viewMode === "vector"
                             ? h.div.class("oa-status-vector-wrap").children(
                                 renderStatusVectorGraph(h, {
                                   snapshot: snap,

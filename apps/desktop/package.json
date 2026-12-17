@@ -32,7 +32,6 @@
     "@openagentsinc/voice": "workspace:*",
     "@openagentsinc/wallet": "workspace:*",
     "@openagentsinc/web": "workspace:*",
-    "@openagentsinc/worlds": "workspace:*",
     "@opencode/plugin": "2.5.1",
     "@opencode/schema": "2.5.1",
     "effect": "catalog:effect",

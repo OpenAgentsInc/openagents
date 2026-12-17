@@ -574,7 +574,7 @@ export const runRsiDogfoodRun2 = async (opts?: RunDogfoodRun2Options) => {
       touched_watched_files: [
         "apps/web/src/server/AgentOnboardingDocs.ts",
         "apps/web/public/AGENTS.md",
-        "docs/books/bitcoin/ch004-sha-256.md"
+        "docs/books/claude-code/ch001-atoms-types-stores-and-primitives.md"
       ],
       ambiguity_bps: 900
     })

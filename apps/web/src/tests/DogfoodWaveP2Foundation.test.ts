@@ -324,7 +324,7 @@ describe("Dogfood Wave P2 (#14498): Two-Hop Release Refinery & Deploy-Triggered 
       // (c) High ambiguity / book check failure -> creates real InteractionService `[ASK]`!
       const syncAsk = await invokeAs(aliceToken, "openagents.dogfood.docs_preflight_and_sync", {
         tree_sha256: "ffff9999eeee8888dddd7777cccc6666",
-        touched_watched_files: ["docs/books/coder/01-intro.md"],
+        touched_watched_files: ["docs/books/claude-code/ch001-atoms-types-stores-and-primitives.md"],
         book_check_failed: true,
         ambiguity_bps: 8_500
       })

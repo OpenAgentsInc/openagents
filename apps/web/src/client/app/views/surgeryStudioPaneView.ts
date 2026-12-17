@@ -1,5 +1,4 @@
-// Firm reason: 6 (Darklit v2 Behavioral Surgery 3D Studio view: 5-mode rail, unobstructed @openagentsinc/effect-3d viewport, 3-arm hot-swap bar, fail-closed gate inspector, and USD-only Marketplace/Commission drawers).
-import { Mount } from "effect/ui"
+// Firm reason: 6 (Darklit v2 Behavioral Surgery Studio view: 5-mode rail, Darklit SVG projection preview, 3-arm hot-swap bar, fail-closed gate inspector, and USD-only Marketplace/Commission drawers).
 import { Html } from "effect/ui/html"
 import {
   Advanced,
@@ -19,6 +18,7 @@ import {
   SURGERY_MODE_SPECS,
   SURGERY_VIZ_MODES,
   type SurgeryModelFamily,
+  type SurgeryStudioSnapshot,
   type SurgeryVizMode
 } from "@openagentsinc/shared/behavioral-surgery-viz.ts"
 import {
@@ -29,10 +29,8 @@ import { isElectronLocalModelHost } from "../bridge.ts"
 import { AppMsg } from "../msg.ts"
 import type { AppModel } from "../schemas.ts"
 import {
-  AttachSurgeryEffect3dCanvas,
   isSurgeryPopoutWindowMode,
-  resolveEffectiveSurgerySnapshot,
-  syncMountedSurgeryVizScene
+  resolveEffectiveSurgerySnapshot
 } from "../surgeryStudioHelpers.ts"
 
 const raw = (h: Html.H<AppMsg>, value: string, testId?: string) =>
@@ -55,20 +53,150 @@ const admissionRing = (admitted: boolean, busy: boolean): RingGlyphOptions =>
       ? { state: "semantic", tone: "ok", label: "Admitted" }
       : { state: "semantic", tone: "alert", label: "Blocked" }
 
+const renderSurgeryProjectionPreview = (
+  h: Html.H<AppMsg>,
+  snap: SurgeryStudioSnapshot,
+  model: AppModel
+) => {
+  const mode = model.surgeryStudioMode
+  const modeSpec = SURGERY_MODE_SPECS[mode]
+  const activeStroke =
+    model.surgeryStudioAccent === "cyan" ? "var(--oa-sem-info)" : "var(--oa-ink-primary)"
+
+  const body =
+    mode === "surface"
+      ? snap.layers.map((layer, idx) => {
+          const x = 18 + idx * 12.8
+          const hPx = Math.max(6, Math.min(168, Math.round(layer.maxRelDelta * 1200)))
+          const y = 192 - hPx
+          const selected = layer.layerIndex === model.surgeryStudioSelectedLayer
+          return h.rect
+            .key(`layer-${layer.layerIndex}`)
+            .attrs({
+              x: x.toFixed(1),
+              y: String(y),
+              width: "9",
+              height: String(hPx),
+              rx: "2",
+              fill: selected ? activeStroke : "var(--oa-surface-3)",
+              stroke: selected ? activeStroke : "var(--oa-hairline-strong)",
+              "stroke-width": "1"
+            })
+            .on("click", () => AppMsg.SurgeryStudioSelectedLayer({ layerIndex: layer.layerIndex }))
+        })
+      : mode === "projection"
+        ? (() => {
+            const ptsBase = snap.projection.topKBaseProbs
+              .map((p, i) => `${(24 + i * 16).toFixed(1)},${(190 - Math.min(160, p * 320)).toFixed(1)}`)
+              .join(" ")
+            const ptsAdapt = snap.projection.topKAdaptedProbs
+              .map((p, i) => `${(24 + i * 16).toFixed(1)},${(190 - Math.min(160, p * 320)).toFixed(1)}`)
+              .join(" ")
+            return [
+              h.polyline.key("base").attrs({
+                points: ptsBase,
+                fill: "none",
+                stroke: "var(--oa-ink-faint)",
+                "stroke-width": "1.5"
+              }),
+              h.polyline.key("adapt").attrs({
+                points: ptsAdapt,
+                fill: "none",
+                stroke: activeStroke,
+                "stroke-width": "2"
+              })
+            ]
+          })()
+        : mode === "pipeline"
+          ? snap.pipeline.stages.map((st, idx) => {
+              const x = 18 + idx * 88
+              return h.g.key(`stage-${idx}`).children(
+                h.rect.attrs({
+                  x: String(x),
+                  y: "76",
+                  width: "76",
+                  height: "64",
+                  rx: "8",
+                  fill: "var(--oa-surface-1)",
+                  stroke: st.progress >= 1 ? "var(--oa-sem-ok)" : activeStroke,
+                  "stroke-width": "1"
+                }),
+                model.surgeryStudioShowLabels
+                  ? h.svgText
+                      .attrs({
+                        x: String(x + 38),
+                        y: "112",
+                        fill: "var(--oa-ink-body)",
+                        "font-size": "12",
+                        "text-anchor": "middle"
+                      })
+                      .children(st.label)
+                  : null
+              )
+            })
+          : mode === "gates"
+            ? snap.gates.map((gate, idx) => {
+                const x = 28 + idx * 74
+                const hPx = Math.max(12, Math.min(156, Math.round(gate.fill * 150)))
+                const tone =
+                  gate.status === "pass" ? "var(--oa-sem-ok)" : "var(--oa-sem-alert)"
+                return h.rect.key(`gate-${gate.gateNumber}`).attrs({
+                  x: String(x),
+                  y: String(190 - hPx),
+                  width: "48",
+                  height: String(hPx),
+                  rx: "4",
+                  fill: "var(--oa-surface-2)",
+                  stroke: tone,
+                  "stroke-width": "1.5"
+                })
+              })
+            : snap.arms.map((arm, idx) => {
+                const cx = 110 + idx * 170
+                const cy = Math.round(184 - Math.min(140, (1 - arm.voiceRefusalRate) * 140))
+                const selected = arm.armId === snap.selectedArmId
+                const stroke = arm.admitted ? "var(--oa-sem-ok)" : "var(--oa-sem-alert)"
+                return h.circle
+                  .key(arm.armId)
+                  .attrs({
+                    cx: String(cx),
+                    cy: String(cy),
+                    r: selected ? "14" : "10",
+                    fill: selected ? "var(--oa-surface-3)" : "var(--oa-surface-1)",
+                    stroke,
+                    "stroke-width": selected ? "2" : "1.5"
+                  })
+                  .on("click", () => AppMsg.SurgeryStudioSelectedArm({ armId: arm.armId }))
+              })
+
+  return h.svg
+    .class("oa-surgery-viz-canvas")
+    .attrs({
+      viewBox: "0 0 560 220",
+      role: "img",
+      "aria-label": modeSpec.fullTitle,
+      "data-testid": "app-surgery-viz-svg",
+      "data-mode": mode
+    })
+    .children(
+      h.line.attrs({
+        x1: "16",
+        y1: "192",
+        x2: "544",
+        y2: "192",
+        stroke: "var(--oa-hairline)",
+        "stroke-width": "1"
+      }),
+      ...body
+    )
+}
+
 export const renderSurgeryStudioPane = (
   h: Html.H<AppMsg>,
   model: AppModel,
   showStandaloneControls: boolean
 ) => {
   const snap = resolveEffectiveSurgerySnapshot(model)
-  syncMountedSurgeryVizScene({
-    snapshot: snap,
-    mode: model.surgeryStudioMode,
-    selectedLayer: model.surgeryStudioSelectedLayer,
-    accent: model.surgeryStudioAccent,
-    frozen: model.surgeryStudioFrozen,
-    showLabels: model.surgeryStudioShowLabels
-  })
 
   const mode = model.surgeryStudioMode
   const modeSpec = SURGERY_MODE_SPECS[mode]
@@ -101,11 +229,10 @@ export const renderSurgeryStudioPane = (
     },
     {
       value: "labels",
-      label: model.surgeryStudioShowLabels ? "Hide 3D labels" : "Show 3D labels"
+      label: model.surgeryStudioShowLabels ? "Hide labels" : "Show labels"
     },
     { value: "freeze", label: model.surgeryStudioFrozen ? "Resume" : "Freeze" },
     { value: "accent", label: "Switch palette" },
-    { value: "inference", label: "Inference 3D", separatorBefore: true },
     ...(isElectronLocalModelHost() && !isPopout ? [{ value: "popout", label: "Pop out" }] : []),
     ...(showStandaloneControls && !isPopout
       ? [{ value: "expand", label: model.rightPaneExpanded ? "Restore width" : "Expand" }]
@@ -128,8 +255,6 @@ export const renderSurgeryStudioPane = (
         return AppMsg.SurgeryStudioToggledFreeze()
       case "accent":
         return AppMsg.SurgeryStudioToggledAccent()
-      case "inference":
-        return AppMsg.ToggledQwen4InferenceViz()
       case "popout":
         return AppMsg.SurgeryStudioRequestedPopout({ poppedOut: true })
       case "expand":
@@ -541,28 +666,10 @@ export const renderSurgeryStudioPane = (
         testId: "app-surgery-mode-rail"
       }),
       h.div
-        .key("surgery-3d-canvas-host")
+        .key("surgery-viz-canvas-host")
         .class("oa-surgery-viz-canvas-host")
         .attrs({ "data-testid": "app-surgery-viz-canvas-host" })
-        .onMount(
-          AttachSurgeryEffect3dCanvas({}).pipe(
-            Mount.map((sig) => {
-              if (sig.kind === "mode") {
-                return AppMsg.SurgeryStudioSelectedMode({
-                  mode: sig.mode,
-                  ...(sig.layerIndex !== undefined ? { layerIndex: sig.layerIndex } : {})
-                })
-              }
-              if (sig.kind === "arm") {
-                return AppMsg.SurgeryStudioSelectedArm({ armId: sig.armId })
-              }
-              if (sig.kind === "toggle_accent") {
-                return AppMsg.SurgeryStudioToggledAccent()
-              }
-              return AppMsg.SurgeryStudioToggledFreeze()
-            })
-          )
-        ),
+        .children(renderSurgeryProjectionPreview(h, snap, model)),
       model.surgeryStudioSubpanel === "marketplace"
         ? marketplaceBody
         : model.surgeryStudioSubpanel === "commission"

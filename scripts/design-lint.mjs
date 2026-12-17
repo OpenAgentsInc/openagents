@@ -24,7 +24,7 @@ export const DEFAULT_ROOT = path.resolve(__dirname, "..")
 export const DEFAULT_BASELINE = "docs/audits/design-lint-baseline.json"
 
 /** Directories the lint reads, relative to the repo root. */
-export const SCAN_ROOTS = ["packages/ui/styles", "packages/ui/src", "apps/web/src", "apps/gamebuilder/src"]
+export const SCAN_ROOTS = ["packages/ui/styles", "packages/ui/src", "apps/web/src"]
 
 const SKIP_DIRS = new Set([
   "node_modules",

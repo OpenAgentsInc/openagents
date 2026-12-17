@@ -21,17 +21,6 @@ export const tryHandleVizOrSurgerySlash = <
   prompt: string
 ): ReturnType<Ctx["evolve"]> | null => {
   const trimmed = prompt.trim()
-  if (trimmed === "/viz") {
-    return (
-      $.model.rightPaneMode === "qwen4_inference"
-        ? $.evolve({ rightPaneMode: "closed" as const, rightPaneExpanded: false })
-        : $.evolve({
-            activeView: "chat" as const,
-            settingsOpen: false,
-            rightPaneMode: "qwen4_inference" as const
-          })
-    ) as ReturnType<Ctx["evolve"]>
-  }
   if (trimmed === "/surgery") {
     return (
       $.model.rightPaneMode === "surgery_studio"

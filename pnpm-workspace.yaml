@@ -1,11 +1,8 @@
 packages:
   - 'apps/web'
   - 'apps/desktop'
-  - 'apps/gamebuilder'
   - 'apps/psionic-code'
-  - 'apps/world-chess'
   - 'packages/*'
-  - 'apps/web/examples/mcp/*'
 
 catalog:
   "@anomaly/tear": 0.3.1

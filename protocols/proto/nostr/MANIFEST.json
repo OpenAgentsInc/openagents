@@ -293,5 +293,9 @@
         }
       ]
     }
-  ]
+  ],
+  "upstream_pins": {
+    "official": "400d157c53264b8e58c7b3cdbd21ef546fb7a157",
+    "block": "24a370606044c0c7be787cc2fd98ec0bfe1d606b"
+  }
 }

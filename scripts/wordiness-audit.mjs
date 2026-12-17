@@ -1218,16 +1218,6 @@ export function runAudit(rootDir = DEFAULT_ROOT, options = {}) {
     allRaw.push(...extractFromSwift(f.full, f.rel, "mobile-native"))
   }
 
-  // 7. Gamebuilder (`apps/gamebuilder/src/web/ui/**` + `apps/gamebuilder/index.html`)
-  const gbFiles = walkFiles(path.join(rootDir, "apps/gamebuilder/src/web/ui"), rootDir, new Set([".ts", ".tsx"]))
-  for (const f of gbFiles) {
-    allRaw.push(...extractFromTypeScript(f.full, f.rel, "gamebuilder", "ui"))
-  }
-  const gbHtml = path.join(rootDir, "apps/gamebuilder/index.html")
-  if (fs.existsSync(gbHtml)) {
-    allRaw.push(...extractFromHtml(gbHtml, "apps/gamebuilder/index.html", "gamebuilder"))
-  }
-
   const scoredAll = allRaw.map(scoreString)
   const filtered = options.surface
     ? scoredAll.filter((r) =>
@@ -1249,7 +1239,6 @@ export function runAudit(rootDir = DEFAULT_ROOT, options = {}) {
     "ui-kit",
     "desktop-native",
     "mobile-native",
-    "gamebuilder",
     "website-legal"
   ]
   for (const surf of surfaceOrder) {

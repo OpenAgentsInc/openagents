@@ -1,9 +1,5 @@
 import { Command, Mount, Subscription } from "effect/ui"
-import { Effect, Option, Queue, Schema, Stream } from "effect"
-import {
-  decodeQwen4TelemetryFrameOption,
-  parseQwen4ViewerPrefs
-} from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { VoiceThinkingLevel } from "@openagentsinc/voice"
 import {
@@ -61,7 +57,6 @@ import {
   parseLocalModelSnapshot
 } from "./helpers.ts"
 import { AppMsg } from "./msg.ts"
-import { isAppQwen4InferenceVizEligible } from "./qwen4VizHelpers.ts"
 import {
   clampRightPaneWidthPx,
   defaultConvexSync,
@@ -149,16 +144,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           ) {
             ev.preventDefault()
             emitMsg(queue, AppMsg.ToggledSurgeryStudio())
-          } else if (
-            (ev.metaKey || ev.ctrlKey) &&
-            ev.shiftKey &&
-            !ev.altKey &&
-            ev.key.toLowerCase() === "i" &&
-            latestAppVoiceModel !== null &&
-            isAppQwen4InferenceVizEligible(latestAppVoiceModel)
-          ) {
-            ev.preventDefault()
-            emitMsg(queue, AppMsg.ToggledQwen4InferenceViz())
+
           }
         }
         const onLiveConversations = (
@@ -1260,33 +1246,12 @@ export const bareLocalModelSubscription = Subscription.make(
               const connectors = parseAppMcpConnectors(ev["mcpState"])
               emitMsg(queue, AppMsg.McpConnectorsReceived({ connectors: [...connectors] }))
             }
-            if (ev["kind"] === "qwen4_inference_telemetry") {
-              const decoded = decodeQwen4TelemetryFrameOption(ev["frame"])
-              if (Option.isSome(decoded)) {
-                emitMsg(
-                  queue,
-                  AppMsg.Qwen4VizTelemetryReceived({ frame: decoded.value })
-                )
-              }
-            }
-            if (ev["kind"] === "qwen4_inference_toggle") {
-              emitMsg(queue, AppMsg.ToggledQwen4InferenceViz())
-            }
-            if (ev["kind"] === "qwen4_inference_popout") {
-              emitMsg(
-                queue,
-                AppMsg.Qwen4VizPopoutSettled({ poppedOut: ev["poppedOut"] === true })
-              )
-            }
+
             if (ev["kind"] === "surgery_studio_popout") {
               emitMsg(
                 queue,
                 AppMsg.SurgeryStudioPopoutSettled({ poppedOut: ev["poppedOut"] === true })
               )
-            }
-            if (ev["kind"] === "qwen4_inference_prefs") {
-              const prefs = parseQwen4ViewerPrefs(ev["qwen4Viewer"])
-              emitMsg(queue, AppMsg.Qwen4VizPrefsSynced(prefs))
             }
             if (ev["kind"] === "dictation_event") { const dm = mapDictationIdeEventToMsg(ev); if (dm) emitMsg(queue, dm) }
             if (ev["kind"] === "voice_open_view") {

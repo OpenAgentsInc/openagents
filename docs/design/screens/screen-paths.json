@@ -46,7 +46,7 @@
     { "pattern": "packages/ui/src/desktop-kit/meshWorkspaceConsumeTabs.ts", "screens": ["mesh"] },
     { "pattern": "apps/web/src/client/pages/StatusPage.ts", "screens": ["status"] },
     { "pattern": "apps/web/src/client/pages/MarketsPage.ts", "screens": ["markets"] },
-    { "pattern": "apps/web/src/client/status-viz/**", "screens": ["status"] },
+    { "pattern": "apps/web/src/client/pages/StatusVectorGraph.ts", "screens": ["status"] },
     { "pattern": "packages/ui/styles/darklit-status.css", "screens": ["status"] }
   ]
 }

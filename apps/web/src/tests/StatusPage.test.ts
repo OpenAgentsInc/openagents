@@ -4,7 +4,6 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { computeDataflowGraphLayout, DATAFLOW_GRAPH_SCHEMA_VERSION } from "@openagentsinc/ui"
-import { NativeHeadlessGpuLayer } from "@openagentsinc/effect-3d"
 import {
   buildStatusConduits,
   sanitizeStatusNodeForPublic,
@@ -22,11 +21,10 @@ import {
   PSIONIC_QWEN4_TPU_MODEL,
   resolveReadyHostedModels
 } from "../client/pages/projectUiShared.ts"
-import { mountStatusVizScene, STATUS_VIZ_VRAM_BUDGET_BYTES } from "../client/status-viz/scene.ts"
 import {
   projectStatusSnapshotToDataflowGraph,
   renderStatusVectorGraph
-} from "../client/status-viz/StatusVectorGraph.ts"
+} from "../client/pages/StatusVectorGraph.ts"
 import {
   StatusTelemetryService,
   StatusTelemetryServiceLive
@@ -219,7 +217,7 @@ const makeTestSnapshot = (): StatusSnapshot => {
   }
 }
 
-describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
+describe("StatusTelemetryService & StatusVectorGraph (#14690)", () => {
   it("records live token throughput across API and products without fabricating devices", async () => {
     const savedEnv: Record<string, string | undefined> = {}
     const envKeys = [
@@ -280,45 +278,6 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
         else delete process.env[key]
       }
     }
-  })
-
-  it("mounts @openagentsinc/effect-3d status scene on NativeHeadlessGpuLayer within VRAM budget and disposes cleanly", async () => {
-    const snapshot = makeTestSnapshot()
-    let reportedBackend: string | null = null
-
-    const scene = await mountStatusVizScene(
-      null,
-      {
-        onBackendReady: (backend) => {
-          reportedBackend = backend
-        }
-      },
-      {
-        initialSnapshot: snapshot,
-        disableRenderLoop: true,
-        gpuLayer: NativeHeadlessGpuLayer({
-          width: 160,
-          height: 100,
-          vramBudgetBytes: STATUS_VIZ_VRAM_BUDGET_BYTES
-        })
-      }
-    )
-
-    expect(reportedBackend).toBe("headless")
-    expect(scene.backend).toBe("headless")
-
-    scene.setSelectedNode(snapshot.devices[1]!.nodeId)
-    scene.setBookmark(2)
-    for (let i = 0; i < 4; i += 1) {
-      await scene.renderOnce(1 / 60)
-    }
-
-    expect(scene.getVramBytes()).toBeLessThan(STATUS_VIZ_VRAM_BUDGET_BYTES)
-
-    scene.updateSnapshot(snapshot, snapshot.devices[2]!.nodeId)
-    scene.setFrozen(true)
-    await scene.renderOnce(1 / 60)
-    await scene.dispose()
   })
 
   it("projects StatusSnapshot into @openagentsinc/ui DataflowGraph with nested plane containers and truthful flow (#14697)", async () => {

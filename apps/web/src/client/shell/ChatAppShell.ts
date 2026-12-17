@@ -61,7 +61,6 @@ export type ChatRightPaneMode =
   | "closed"
   | "chat_info"
   | "approvals"
-  | "qwen4_inference"
   | "surgery_studio"
 
 export interface ChatAppShellHeaderOptions<Msg> {
@@ -169,7 +168,6 @@ export interface ChatAppShellFrameOptions<
   readonly focusMode?: boolean | undefined
   readonly hydrated?: boolean | undefined
   readonly rightPaneMode: ChatRightPaneMode
-  readonly qwen4VizOpen?: boolean | undefined
   readonly header: UiSlot<Msg, RHeader>
   readonly sidebar: UiSlot<Msg, RSidebar>
   readonly onCloseSidebar: Msg
@@ -277,8 +275,7 @@ export const renderChatAppShellFrame = <
           h.div
             .class("oa-app-content-split")
             .attrs({
-              "data-right-pane-mode": opts.rightPaneMode,
-              "data-qwen4-viz-open": opts.qwen4VizOpen ? "true" : "false"
+              "data-right-pane-mode": opts.rightPaneMode
             })
             .children(opts.center, opts.rightPanel)
         )
