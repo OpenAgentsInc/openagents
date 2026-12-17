@@ -24,6 +24,8 @@ catalogs:
     "@effect/doctest": 4.2.0
     "@effect/language-service": ^0.87.5
     "@effect/platform-node": ^4.2.0
+    "@effect/sql-sqlite-bun": ^4.2.0
+    "@effect/sql-sqlite-node": ^4.2.0
     "@effect/tsgo": ^0.76.2
     "@effect/ui-devtools": ^4.2.0
     "@effect/vitest": ^4.2.0

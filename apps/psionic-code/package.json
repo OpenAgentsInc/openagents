@@ -15,6 +15,11 @@
     "./contracts/*": "./src/contracts/*.ts"
   },
   "imports": {
+    "#sqlite": {
+      "bun": "@openagentsinc/agent/psionic-engine/sqlite/sqlite.bun.ts",
+      "node": "@openagentsinc/agent/psionic-engine/sqlite/sqlite.node.ts",
+      "default": "@openagentsinc/agent/psionic-engine/sqlite/sqlite.node.ts"
+    },
     "#capabilities/cloud": {
       "psionic-cloud": "./src/capabilities/cloud.live.ts",
       "default": "./src/capabilities/cloud.disabled.ts"
@@ -38,6 +43,8 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:effect",
+    "@effect/sql-sqlite-bun": "catalog:effect",
+    "@effect/sql-sqlite-node": "catalog:effect",
     "@openagentsinc/agent": "workspace:*",
     "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",

@@ -11,8 +11,24 @@ import { randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { performance } from "node:perf_hooks"
+import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  SESSION_CATALOG_FILENAME,
+  normalizeSessionTag,
+  normalizeSessionTags,
+  parseCatalogSearchQuery,
+  redactCatalogSecrets,
+  resolveSessionCatalogDbPath,
+  runSyncWithSessionCatalog,
+  type CatalogFileState,
+  type CatalogFtsTurnEntry,
+  type CatalogSessionRecord,
+  type SessionCatalogServiceShape,
+  type UpsertCatalogSessionInput
+} from "@openagentsinc/agent/psionic-engine/sqlite/index.ts"
 import {
   PSIONIC_SUBAGENT_SIDECHAIN_SCHEMA,
   type PsionicSubagentSidechainSchema
@@ -469,6 +485,8 @@ export interface SessionTranscriptWriter {
   }) => void
   readonly getLastUuid?: () => string | null
   readonly recordSessionRename?: (name: string | undefined) => void
+  readonly recordSessionTags?: (tags: ReadonlyArray<string>) => void
+  readonly recordFork?: (parentSessionId: SessionId | string) => void
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
@@ -489,6 +507,26 @@ export interface SavedSessionSummary {
   readonly totalTokens: number
   readonly name?: string | undefined
   readonly sessionName?: string | undefined
+  readonly tags?: ReadonlyArray<string> | undefined
+  readonly parentSessionId?: SessionId | undefined
+}
+
+export interface SavedSessionSearchHit {
+  readonly session: SavedSessionSummary
+  readonly rank: number
+  readonly matchedTurn: number
+  readonly matchedKind: "meta" | "user" | "assistant" | "compaction"
+  readonly preview: string
+}
+
+export interface SearchSavedSessionsOptions {
+  readonly cwd?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly sessionsDir?: string | undefined
+  readonly limit?: number | undefined
+  readonly tag?: string | undefined
+  readonly backfillAll?: boolean | undefined
+  readonly disableSqlite?: boolean | undefined
 }
 
 export interface RestoredToolCall {
@@ -522,6 +560,8 @@ export interface LoadedSession {
   readonly totalOutputTokens: number
   readonly lastUuid?: string | undefined
   readonly sessionName?: string | undefined
+  readonly tags?: ReadonlyArray<string> | undefined
+  readonly parentSessionId?: SessionId | undefined
 }
 
 function formatFileStamp(date: Date): string {
@@ -551,6 +591,8 @@ type TranscriptRecord =
       readonly provider: string
       readonly model: string
       readonly baseUrl: string
+      readonly parentSessionId?: string | null | undefined
+      readonly tags?: ReadonlyArray<string> | undefined
     })
   | (DagFields & {
       readonly type: "user_prompt"
@@ -627,6 +669,16 @@ type TranscriptRecord =
       readonly name: string | null
     })
   | (DagFields & {
+      readonly type: "session_tags"
+      readonly ts: string
+      readonly tags: ReadonlyArray<string>
+    })
+  | (DagFields & {
+      readonly type: "session_fork"
+      readonly ts: string
+      readonly parentSessionId: string
+    })
+  | (DagFields & {
       readonly type: "turn_error"
       readonly ts: string
       readonly turn: number
@@ -660,6 +712,7 @@ interface TranscriptWriterInit {
   readonly initialLastUuid?: string | null | undefined
   readonly initialCumulativeTokens?: number | undefined
   readonly initialLastTurn?: number | undefined
+  readonly catalogSessionsDir?: string | undefined
 }
 
 function makeTranscriptWriter(
@@ -668,6 +721,9 @@ function makeTranscriptWriter(
   sessionId: SessionId,
   init: TranscriptWriterInit
 ): SessionTranscriptWriter {
+  const brandedSessionId = makeSessionId(
+    sessionId.trim().length > 0 ? sessionId : "psionic-session"
+  )
   let materialized = init.materialized
   let pendingStartRecord = init.pendingStartRecord
   let lastUuid: string | null =
@@ -679,6 +735,7 @@ function makeTranscriptWriter(
   let dirCreated = init.materialized
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   const pendingChunks: Array<string> = []
+  const pendingCatalogRecords: Array<TranscriptRecord> = []
 
   const flushSync = (): void => {
     if (flushTimer !== undefined) {
@@ -690,15 +747,36 @@ function makeTranscriptWriter(
       return
     }
     const payload = pendingChunks.splice(0, pendingChunks.length).join("")
+    const catalogBatch =
+      init.catalogSessionsDir !== undefined
+        ? pendingCatalogRecords.splice(0, pendingCatalogRecords.length)
+        : []
+    if (init.catalogSessionsDir === undefined && pendingCatalogRecords.length > 0) {
+      pendingCatalogRecords.length = 0
+    }
     pendingWriterFlushes.delete(flushSync)
+    let wroteJsonl = false
     try {
       if (!dirCreated) {
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
         dirCreated = true
       }
       fs.appendFileSync(filePath, payload, { mode: 0o600 })
+      wroteJsonl = true
     } catch {
       // Never crash chat on transcript I/O failure
+    }
+    if (wroteJsonl && init.catalogSessionsDir !== undefined && catalogBatch.length > 0) {
+      try {
+        projectFlushedRecordsToCatalog(
+          init.catalogSessionsDir,
+          filePath,
+          brandedSessionId,
+          catalogBatch
+        )
+      } catch {
+        // SQLite catalog projection is non-fatal; canonical .jsonl remains authoritative
+      }
     }
   }
 
@@ -732,10 +810,16 @@ function makeTranscriptWriter(
       materialized = true
       if (pendingStartRecord !== undefined) {
         pendingChunks.push(`${JSON.stringify(pendingStartRecord)}\n`)
+        if (init.catalogSessionsDir !== undefined) {
+          pendingCatalogRecords.push(pendingStartRecord)
+        }
         pendingStartRecord = undefined
       }
     }
     pendingChunks.push(`${JSON.stringify(record)}\n`)
+    if (init.catalogSessionsDir !== undefined) {
+      pendingCatalogRecords.push(record)
+    }
     pendingWriterFlushes.add(flushSync)
     registerGlobalExitHooks()
     if (options.syncFlush) {
@@ -746,7 +830,7 @@ function makeTranscriptWriter(
   }
 
   return {
-    sessionId: makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session"),
+    sessionId: brandedSessionId,
     filePath,
     recordUserPrompt(turn, prompt, turnId) {
       if (turn > lastRecordedTurn) lastRecordedTurn = turn
@@ -852,6 +936,35 @@ function makeTranscriptWriter(
         { materialize: true, syncFlush: true }
       )
     },
+    recordSessionTags(tags) {
+      const iso = new Date().toISOString()
+      const normalized = normalizeSessionTags(tags)
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "session_tags",
+          ...dag,
+          ts: iso,
+          tags: normalized
+        },
+        { materialize: true, syncFlush: true }
+      )
+    },
+    recordFork(parentSessionId) {
+      const cleaned = parentSessionId.trim()
+      if (cleaned.length === 0) return
+      const iso = new Date().toISOString()
+      const dag = nextDagFields()
+      enqueueRecord(
+        {
+          type: "session_fork",
+          ...dag,
+          ts: iso,
+          parentSessionId: cleaned
+        },
+        { materialize: true, syncFlush: true }
+      )
+    },
     recordError(turn, message, turnId) {
       if (!materialized) return
       const dag = nextDagFields()
@@ -876,7 +989,10 @@ export function createSessionTranscript(options: {
   readonly cwd: string
   readonly endpoint: ChatEndpoint
   readonly homeDir?: string | undefined
+  readonly sessionsDir?: string | undefined
   readonly sessionId?: string | undefined
+  readonly parentSessionId?: SessionId | string | undefined
+  readonly tags?: ReadonlyArray<string> | undefined
   readonly enabled?: boolean | undefined
 }): SessionTranscriptWriter | undefined {
   if (options.enabled === false) return undefined
@@ -892,8 +1008,10 @@ export function createSessionTranscript(options: {
       ? sanitizedExplicitId
       : `${formatFileStamp(now)}-${shortId}`
   )
-  const dir = resolveSessionsDir(options.homeDir)
+  const dir = options.sessionsDir ? path.resolve(options.sessionsDir) : resolveSessionsDir(options.homeDir)
   const filePath = path.join(dir, `${sessionId}.jsonl`)
+  const normalizedTags = options.tags ? normalizeSessionTags(options.tags) : undefined
+  const cleanParentId = options.parentSessionId?.trim()
 
   const startUuid = randomUUID()
   const startRecord: TranscriptRecord = {
@@ -905,13 +1023,16 @@ export function createSessionTranscript(options: {
     cwd: options.cwd,
     provider: options.endpoint.provider,
     model: options.endpoint.model,
-    baseUrl: options.endpoint.baseUrl
+    baseUrl: options.endpoint.baseUrl,
+    ...(cleanParentId && cleanParentId.length > 0 ? { parentSessionId: cleanParentId } : {}),
+    ...(normalizedTags && normalizedTags.length > 0 ? { tags: normalizedTags } : {})
   }
 
   return makeTranscriptWriter(dir, filePath, sessionId, {
     pendingStartRecord: startRecord,
     materialized: false,
-    initialLastUuid: startUuid
+    initialLastUuid: startUuid,
+    catalogSessionsDir: dir
   })
 }
 
@@ -920,13 +1041,99 @@ export function openExistingSessionTranscript(
   sessionId: SessionId | string
 ): SessionTranscriptWriter {
   const brandedId = makeSessionId(sessionId)
+  const dir = path.dirname(filePath)
+  const isSidechainDir = path.basename(dir) === "subagents"
   const tailMeta = readTailResumeMetadata(filePath)
-  return makeTranscriptWriter(path.dirname(filePath), filePath, brandedId, {
+  return makeTranscriptWriter(dir, filePath, brandedId, {
     materialized: true,
     initialLastUuid: tailMeta.lastUuid,
     initialCumulativeTokens: tailMeta.cumulativeTokens,
-    initialLastTurn: tailMeta.lastTurn
+    initialLastTurn: tailMeta.lastTurn,
+    ...(isSidechainDir ? {} : { catalogSessionsDir: dir })
   })
+}
+
+export function forkSessionTranscript(options: {
+  readonly parentSessionId: SessionId | string
+  readonly cwd: string
+  readonly endpoint: ChatEndpoint
+  readonly history: ReadonlyArray<ChatMessage>
+  readonly homeDir?: string | undefined
+  readonly sessionsDir?: string | undefined
+  readonly sessionId?: string | undefined
+  readonly sessionName?: string | undefined
+  readonly tags?: ReadonlyArray<string> | undefined
+  readonly enabled?: boolean | undefined
+}): SessionTranscriptWriter | undefined {
+  const forked = createSessionTranscript({
+    cwd: options.cwd,
+    endpoint: options.endpoint,
+    homeDir: options.homeDir,
+    sessionsDir: options.sessionsDir,
+    sessionId: options.sessionId,
+    parentSessionId: options.parentSessionId,
+    tags: options.tags,
+    enabled: options.enabled
+  })
+  if (!forked) return undefined
+
+  let turnNum = 0
+  let roundNum = 0
+  const pendingToolCalls = new Map<string, ChatToolCall>()
+  for (const msg of options.history) {
+    if (msg.role === "user") {
+      turnNum += 1
+      roundNum = 0
+      pendingToolCalls.clear()
+      forked.recordUserPrompt(turnNum, msg.content)
+    } else if (msg.role === "assistant") {
+      roundNum += 1
+      const hasToolCalls = msg.toolCalls !== undefined && msg.toolCalls.length > 0
+      pendingToolCalls.clear()
+      if (hasToolCalls && msg.toolCalls) {
+        for (const call of msg.toolCalls) pendingToolCalls.set(call.id, call)
+      }
+      forked.recordAssistantTurn({
+        turn: Math.max(1, turnNum),
+        text: msg.content,
+        reasoning: msg.reasoningContent ?? "",
+        rounds: roundNum,
+        forcedSynthesis: false,
+        ...(hasToolCalls && msg.toolCalls ? { toolCalls: msg.toolCalls } : {}),
+        ...(msg.thoughtSignature ? { thoughtSignature: msg.thoughtSignature } : {}),
+        ...(msg.thoughtSignatureModelId
+          ? { thoughtSignatureModelId: msg.thoughtSignatureModelId }
+          : {})
+      })
+    } else if (msg.role === "tool") {
+      const call = msg.toolCallId ? pendingToolCalls.get(msg.toolCallId) : undefined
+      const toolName = msg.toolName ?? call?.name ?? "tool"
+      const toolId =
+        msg.toolCallId ?? call?.id ?? `tool_${Math.max(1, turnNum)}_${Math.max(1, roundNum)}`
+      const firstLine = msg.content.split("\n")[0]?.trim().slice(0, 120) ?? ""
+      forked.recordToolCall({
+        turn: Math.max(1, turnNum),
+        round: Math.max(1, roundNum),
+        id: toolId,
+        name: toolName,
+        arguments: call?.arguments ?? "{}",
+        summary: "",
+        deduped: false,
+        ok: !msg.content.startsWith("Error:"),
+        preview: firstLine,
+        durationMs: 0,
+        content: msg.content
+      })
+    }
+  }
+  if (options.sessionName !== undefined) {
+    forked.recordSessionRename?.(options.sessionName)
+  }
+  if (options.tags && options.tags.length > 0) {
+    forked.recordSessionTags?.(options.tags)
+  }
+  forked.flushSync()
+  return forked
 }
 
 export interface SubagentSidechainMeta {
@@ -1086,7 +1293,9 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       cwd: Schema.optionalKey(Schema.String),
       provider: Schema.optionalKey(Schema.String),
       model: Schema.optionalKey(Schema.String),
-      baseUrl: Schema.optionalKey(Schema.String)
+      baseUrl: Schema.optionalKey(Schema.String),
+      parentSessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      tags: Schema.optionalKey(Schema.Array(Schema.String))
     }),
     Schema.Struct({
       type: Schema.Literal("user_prompt"),
@@ -1184,6 +1393,20 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       name: Schema.optionalKey(Schema.NullOr(Schema.String))
     }),
     Schema.Struct({
+      type: Schema.Literal("session_tags"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      tags: Schema.Array(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("session_fork"),
+      uuid: Schema.optionalKey(Schema.String),
+      parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      ts: Schema.optionalKey(Schema.String),
+      parentSessionId: Schema.String
+    }),
+    Schema.Struct({
       type: Schema.Literal("turn_error"),
       uuid: Schema.optionalKey(Schema.String),
       parentUuid: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1204,7 +1427,9 @@ const SummaryLineSchema = Schema.fromJsonString(
       sessionId: Schema.optionalKey(Schema.String),
       cwd: Schema.optionalKey(Schema.String),
       provider: Schema.optionalKey(Schema.String),
-      model: Schema.optionalKey(Schema.String)
+      model: Schema.optionalKey(Schema.String),
+      parentSessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      tags: Schema.optionalKey(Schema.Array(Schema.String))
     }),
     Schema.Struct({
       type: Schema.Literal("user_prompt"),
@@ -1242,7 +1467,8 @@ const SummaryLineSchema = Schema.fromJsonString(
       type: Schema.Literal("rewind"),
       uuid: Schema.optionalKey(Schema.String),
       ts: Schema.optionalKey(Schema.String),
-      targetTurn: Schema.optionalKey(Schema.Number)
+      targetTurn: Schema.optionalKey(Schema.Number),
+      mode: Schema.optionalKey(Schema.Literals(["both", "code-only", "conversation-only"]))
     }),
     Schema.Struct({
       type: Schema.Literal("session_rename"),
@@ -1250,6 +1476,18 @@ const SummaryLineSchema = Schema.fromJsonString(
       ts: Schema.optionalKey(Schema.String),
       timestamp: Schema.optionalKey(Schema.String),
       name: Schema.optionalKey(Schema.NullOr(Schema.String))
+    }),
+    Schema.Struct({
+      type: Schema.Literal("session_tags"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      tags: Schema.Array(Schema.String)
+    }),
+    Schema.Struct({
+      type: Schema.Literal("session_fork"),
+      uuid: Schema.optionalKey(Schema.String),
+      ts: Schema.optionalKey(Schema.String),
+      parentSessionId: Schema.String
     }),
     Schema.Struct({
       type: Schema.Literal("turn_error"),
@@ -1378,12 +1616,21 @@ function extractTruncatedUserPromptFallback(fragment: string): {
   }
 }
 
-function readSessionSummaryFast(
+type FastCatalogReadResult =
+  | { readonly status: "invalid" }
+  | { readonly status: "skipped-cwd" }
+  | {
+      readonly status: "ok"
+      readonly summary: SavedSessionSummary
+      readonly catalogInput: UpsertCatalogSessionInput
+    }
+
+function readCatalogMetadataFast(
   filePath: string,
   stat: fs.Stats,
   cwdFilter?: string
-): SavedSessionSummary | undefined {
-  if (stat.size <= 0) return undefined
+): FastCatalogReadResult {
+  if (stat.size <= 0) return { status: "invalid" }
 
   const fallbackId = path.basename(filePath, ".jsonl")
   let sessionId = fallbackId
@@ -1392,8 +1639,10 @@ function readSessionSummaryFast(
   let model = "unknown"
   let startedAt = ""
   let updatedAt = ""
-  let firstPrompt = ""
+  let rawFirstPrompt = ""
   let sessionName: string | undefined
+  let tags: ReadonlyArray<string> = []
+  let parentSessionId: string | undefined
   let sawSessionStart = false
   let validRecords = 0
   let headTokens = 0
@@ -1416,6 +1665,15 @@ function readSessionSummaryFast(
       sessionName = cleaned && cleaned.length > 0 ? cleaned : undefined
       return true
     }
+    if (rec.type === "session_tags") {
+      tags = normalizeSessionTags(rec.tags)
+      return true
+    }
+    if (rec.type === "session_fork") {
+      const cleanedParent = rec.parentSessionId.trim()
+      if (cleanedParent.length > 0) parentSessionId = cleanedParent
+      return true
+    }
     if (rec.type === "session_start") {
       sawSessionStart = true
       sessionId = rec.sessionId || fallbackId
@@ -1423,11 +1681,28 @@ function readSessionSummaryFast(
       provider = rec.provider || provider
       model = rec.model || model
       startedAt = rec.ts || startedAt
+      if (rec.parentSessionId) {
+        const cleanedParent = rec.parentSessionId.trim()
+        if (cleanedParent.length > 0) parentSessionId = cleanedParent
+      }
+      if (rec.tags && rec.tags.length > 0) {
+        tags = normalizeSessionTags(rec.tags)
+      }
+      return true
+    }
+    if (rec.type === "rewind") {
+      if (rec.mode !== "code-only" && rec.targetTurn !== undefined) {
+        for (const t of [...turnSet]) {
+          if (t > rec.targetTurn) turnSet.delete(t)
+        }
+        maxTurn = Math.min(maxTurn, rec.targetTurn)
+        if (rec.targetTurn <= 0) rawFirstPrompt = ""
+      }
       return true
     }
     if (rec.type === "user_prompt") {
-      if (firstPrompt.length === 0) {
-        firstPrompt = normalizePromptPreview(rec.prompt)
+      if (rawFirstPrompt.length === 0) {
+        rawFirstPrompt = normalizePromptPreview(rec.prompt)
       }
       turnSet.add(rec.turn)
       if (rec.turn > maxTurn) maxTurn = rec.turn
@@ -1476,11 +1751,11 @@ function readSessionSummaryFast(
         applySummaryLine(rawLine, "head")
       }
       if (cwdFilter !== undefined && sawSessionStart && cwd !== cwdFilter) {
-        return undefined
+        return { status: "skipped-cwd" }
       }
-      if (firstPrompt.length === 0 && truncatedTail.length > 0) {
+      if (rawFirstPrompt.length === 0 && truncatedTail.length > 0) {
         const fallback = extractTruncatedUserPromptFallback(truncatedTail)
-        if (fallback.prompt) firstPrompt = fallback.prompt
+        if (fallback.prompt) rawFirstPrompt = fallback.prompt
         if (fallback.turn !== undefined) {
           turnSet.add(fallback.turn)
           if (fallback.turn > maxTurn) maxTurn = fallback.turn
@@ -1497,7 +1772,7 @@ function readSessionSummaryFast(
       sawTailTimestamp = updatedAt !== beforeTailUpdatedAt
     }
   } catch {
-    return undefined
+    return { status: "invalid" }
   } finally {
     if (fd !== undefined) {
       try {
@@ -1508,7 +1783,7 @@ function readSessionSummaryFast(
     }
   }
 
-  if (validRecords === 0) return undefined
+  if (validRecords === 0) return { status: "invalid" }
 
   const mtimeIso = new Date(stat.mtimeMs).toISOString()
   const turns = isLargeFile ? Math.max(turnSet.size, maxTurn) : turnSet.size
@@ -1517,9 +1792,12 @@ function readSessionSummaryFast(
   const finalStartedAt = startedAt || updatedAt || mtimeIso
   const finalUpdatedAt =
     isLargeFile && !sawTailTimestamp ? mtimeIso : updatedAt || finalStartedAt || mtimeIso
+  const brandedId = makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session")
+  const cleanFirstPrompt = redactCatalogSecrets(rawFirstPrompt)
+  const cleanName = sessionName ? redactCatalogSecrets(sessionName) : undefined
 
-  return {
-    sessionId: makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session"),
+  const summary: SavedSessionSummary = {
+    sessionId: brandedId,
     filePath,
     cwd,
     provider,
@@ -1527,10 +1805,43 @@ function readSessionSummaryFast(
     startedAt: finalStartedAt,
     updatedAt: finalUpdatedAt,
     turns,
-    firstPrompt: sessionName ?? firstPrompt,
+    firstPrompt: sessionName ?? rawFirstPrompt,
     totalTokens,
-    ...(sessionName !== undefined ? { name: sessionName, sessionName } : {})
+    ...(sessionName !== undefined ? { name: sessionName, sessionName } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(parentSessionId !== undefined ? { parentSessionId: makeSessionId(parentSessionId) } : {})
   }
+
+  const catalogInput: UpsertCatalogSessionInput = {
+    sessionId: brandedId,
+    filePath,
+    cwd,
+    provider,
+    model,
+    startedAt: finalStartedAt,
+    updatedAt: finalUpdatedAt,
+    sortTsMs: stat.mtimeMs,
+    turns,
+    firstPrompt: cleanFirstPrompt,
+    sessionName: cleanName ?? null,
+    tags,
+    totalTokens,
+    parentSessionId: parentSessionId ?? null,
+    fileMtimeMs: stat.mtimeMs,
+    fileSizeBytes: stat.size,
+    ftsIndexed: false
+  }
+
+  return { status: "ok", summary, catalogInput }
+}
+
+function readSessionSummaryFast(
+  filePath: string,
+  stat: fs.Stats,
+  cwdFilter?: string
+): SavedSessionSummary | undefined {
+  const res = readCatalogMetadataFast(filePath, stat, cwdFilter)
+  return res.status === "ok" ? res.summary : undefined
 }
 
 function parseJsonlRecords(filePath: string): ReadonlyArray<ParsedTranscriptLine> {
@@ -1577,6 +1888,8 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   let updatedAt = ""
   let firstPrompt = ""
   let sessionName: string | undefined
+  let tags: ReadonlyArray<string> = []
+  let parentSessionId: string | undefined
   let totalInputTokens = 0
   let totalOutputTokens = 0
   let lastUuid: string | undefined
@@ -1641,12 +1954,30 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       continue
     }
 
+    if (rec.type === "session_tags") {
+      tags = normalizeSessionTags(rec.tags)
+      continue
+    }
+
+    if (rec.type === "session_fork") {
+      const cleanedParent = rec.parentSessionId.trim()
+      if (cleanedParent.length > 0) parentSessionId = cleanedParent
+      continue
+    }
+
     if (rec.type === "session_start") {
       sessionId = rec.sessionId || fallbackId
       cwd = rec.cwd || ""
       provider = rec.provider || provider
       model = rec.model || model
       startedAt = rec.ts || startedAt
+      if (rec.parentSessionId) {
+        const cleanedParent = rec.parentSessionId.trim()
+        if (cleanedParent.length > 0) parentSessionId = cleanedParent
+      }
+      if (rec.tags && rec.tags.length > 0) {
+        tags = normalizeSessionTags(rec.tags)
+      }
       continue
     }
 
@@ -1951,6 +2282,9 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     }
   })
 
+  const brandedParentId =
+    parentSessionId !== undefined ? makeSessionId(parentSessionId) : undefined
+
   return {
     summary: {
       sessionId: makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session"),
@@ -1963,7 +2297,9 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       turns: restoredTurns.length,
       firstPrompt: sessionName ?? firstPrompt,
       totalTokens: totalInputTokens + totalOutputTokens,
-      ...(sessionName !== undefined ? { name: sessionName, sessionName } : {})
+      ...(sessionName !== undefined ? { name: sessionName, sessionName } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
+      ...(brandedParentId !== undefined ? { parentSessionId: brandedParentId } : {})
     },
     history: repairedHistory,
     restoredTurns,
@@ -1971,21 +2307,966 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     totalInputTokens,
     totalOutputTokens,
     ...(lastUuid !== undefined ? { lastUuid } : {}),
-    ...(sessionName !== undefined ? { sessionName } : {})
+    ...(sessionName !== undefined ? { sessionName } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(brandedParentId !== undefined ? { parentSessionId: brandedParentId } : {})
   }
 }
 
-export function listSavedSessions(
+// ---------------------------------------------------------------------------
+// Dual-Projected SQLite Session Catalog, Lazy Backfill & `< 5ms` FTS5 Search
+// ---------------------------------------------------------------------------
+
+const MAX_FTS_BACKFILL_FILE_BYTES = 256 * 1024
+const FTS_BACKFILL_HEAD_BYTES = 192 * 1024
+const FTS_BACKFILL_TAIL_BYTES = 64 * 1024
+const METADATA_BACKFILL_CHUNK_LIMIT = 64
+const FTS_BACKFILL_CHUNK_LIMIT = 64
+const DEFAULT_FTS_BACKFILL_MAX_FILES_PER_CALL = 256
+const WARM_ROLLING_STAT_BUDGET = 16
+
+interface SyncedFileStamp {
+  readonly mtimeMs: number
+  readonly size: number
+  readonly ftsIndexed: boolean
+}
+
+interface DirCatalogSyncState {
+  dbIno: number
+  dbDev: number
+  dirMtimeMs: number
+  readonly fileStamps: Map<string, SyncedFileStamp>
+  knownFiles: Array<string>
+  pendingMetadataBackfill: boolean
+  pendingFtsBackfill: boolean
+  rollingCursor: number
+}
+
+const dirCatalogSyncStates = new Map<string, DirCatalogSyncState>()
+
+function catalogRecordToSavedSessionSummary(rec: CatalogSessionRecord): SavedSessionSummary {
+  return {
+    sessionId: makeSessionId(rec.sessionId.trim().length > 0 ? rec.sessionId : "psionic-session"),
+    filePath: rec.filePath,
+    cwd: rec.cwd,
+    provider: rec.provider,
+    model: rec.model,
+    startedAt: rec.startedAt,
+    updatedAt: rec.updatedAt,
+    turns: rec.turns,
+    firstPrompt: rec.sessionName ?? rec.firstPrompt,
+    totalTokens: rec.totalTokens,
+    ...(rec.sessionName !== undefined ? { name: rec.sessionName, sessionName: rec.sessionName } : {}),
+    ...(rec.tags.length > 0 ? { tags: rec.tags } : {}),
+    ...(rec.parentSessionId !== undefined
+      ? { parentSessionId: makeSessionId(rec.parentSessionId) }
+      : {})
+  }
+}
+
+function readCatalogSessionWithFts(
+  filePath: string,
+  stat: fs.Stats
+): UpsertCatalogSessionInput | undefined {
+  if (stat.size <= 0) return undefined
+
+  let fd: number | undefined
+  let lines: Array<string> = []
+  try {
+    fd = fs.openSync(filePath, "r")
+    if (stat.size <= MAX_FTS_BACKFILL_FILE_BYTES) {
+      lines = readFdChunk(fd, 0, stat.size).split("\n")
+    } else {
+      const headText = readFdChunk(fd, 0, FTS_BACKFILL_HEAD_BYTES)
+      const headLines = headText.split("\n")
+      headLines.pop()
+      const tailOffset = stat.size - FTS_BACKFILL_TAIL_BYTES
+      const tailText = sliceAfterFirstNewline(readFdChunk(fd, tailOffset, FTS_BACKFILL_TAIL_BYTES))
+      lines = [...headLines, ...tailText.split("\n")]
+    }
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const fallbackId = path.basename(filePath, ".jsonl")
+  let sessionId = fallbackId
+  let cwd = ""
+  let provider = "unknown"
+  let model = "unknown"
+  let startedAt = ""
+  let updatedAt = ""
+  let rawFirstPrompt = ""
+  let sessionName: string | undefined
+  let tags: ReadonlyArray<string> = []
+  let parentSessionId: string | undefined
+  let validRecords = 0
+  let totalTokens = 0
+  let latestCumulativeTokens: number | undefined
+  let maxTurn = 0
+  const turnSet = new Set<number>()
+  const entriesByTurn = new Map<number, Array<CatalogFtsTurnEntry>>()
+  let toolSeq = 0
+  let replySeq = 0
+  let compactSeq = 0
+
+  const pushEntry = (entry: CatalogFtsTurnEntry): void => {
+    const bucket = entriesByTurn.get(entry.turnNumber) ?? []
+    bucket.push(entry)
+    entriesByTurn.set(entry.turnNumber, bucket)
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (trimmed.length === 0) continue
+    const parsedOpt = Schema.decodeOption(ParsedTranscriptLineSchema)(trimmed)
+    if (Option.isSome(parsedOpt)) {
+      const rec = parsedOpt.value
+      validRecords += 1
+      const recTs = rec.type === "session_rename" ? (rec.ts ?? rec.timestamp) : rec.ts
+      if (recTs) updatedAt = recTs
+
+      if (rec.type === "session_start") {
+        sessionId = rec.sessionId || fallbackId
+        cwd = rec.cwd || ""
+        provider = rec.provider || provider
+        model = rec.model || model
+        startedAt = rec.ts || startedAt
+        if (rec.parentSessionId) {
+          const cleanParent = rec.parentSessionId.trim()
+          if (cleanParent.length > 0) parentSessionId = cleanParent
+        }
+        if (rec.tags && rec.tags.length > 0) {
+          tags = normalizeSessionTags(rec.tags)
+        }
+      } else if (rec.type === "session_rename") {
+        const cleaned = rec.name?.trim()
+        sessionName = cleaned && cleaned.length > 0 ? cleaned : undefined
+      } else if (rec.type === "session_tags") {
+        tags = normalizeSessionTags(rec.tags)
+      } else if (rec.type === "session_fork") {
+        const cleanParent = rec.parentSessionId.trim()
+        if (cleanParent.length > 0) parentSessionId = cleanParent
+      } else if (rec.type === "user_prompt") {
+        if (rawFirstPrompt.length === 0) {
+          rawFirstPrompt = normalizePromptPreview(rec.prompt)
+        }
+        turnSet.add(rec.turn)
+        if (rec.turn > maxTurn) maxTurn = rec.turn
+        pushEntry({
+          turnNumber: rec.turn,
+          entryKind: "user",
+          subKey: "prompt",
+          userText: rec.prompt
+        })
+      } else if (rec.type === "tool_call") {
+        if (rec.turn > maxTurn) maxTurn = rec.turn
+        const toolText = [rec.name, rec.summary ?? "", rec.preview ?? ""]
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+          .join(" ")
+        if (toolText.length > 0) {
+          toolSeq += 1
+          pushEntry({
+            turnNumber: rec.turn,
+            entryKind: "assistant",
+            subKey: `tool_${toolSeq}`,
+            assistantText: toolText
+          })
+        }
+      } else if (rec.type === "assistant_turn") {
+        if (rec.turn > maxTurn) maxTurn = rec.turn
+        if (rec.cumulativeTokens !== undefined) {
+          latestCumulativeTokens = rec.cumulativeTokens
+        }
+        if (rec.usage) {
+          totalTokens += rec.usage.inputTokens + rec.usage.outputTokens
+        }
+        if (rec.text.trim().length > 0) {
+          replySeq += 1
+          pushEntry({
+            turnNumber: rec.turn,
+            entryKind: "assistant",
+            subKey: `reply_${replySeq}`,
+            assistantText: rec.text
+          })
+        }
+      } else if (rec.type === "compaction") {
+        const afterTurn = rec.afterTurn ?? maxTurn
+        if (rec.summary.trim().length > 0) {
+          compactSeq += 1
+          pushEntry({
+            turnNumber: afterTurn,
+            entryKind: "compaction",
+            subKey: `compact_${compactSeq}`,
+            summaryText: rec.summary
+          })
+        }
+      } else if (rec.type === "rewind") {
+        if (rec.mode !== "code-only") {
+          for (const turnKey of [...entriesByTurn.keys()]) {
+            if (turnKey > rec.targetTurn) entriesByTurn.delete(turnKey)
+          }
+          for (const turnKey of [...turnSet]) {
+            if (turnKey > rec.targetTurn) turnSet.delete(turnKey)
+          }
+          maxTurn = Math.min(maxTurn, rec.targetTurn)
+          if (rec.targetTurn <= 0) rawFirstPrompt = ""
+        }
+      }
+      continue
+    }
+
+    // Fallback summary decode if a line had non-standard tool metadata
+    const summaryOpt = Schema.decodeOption(SummaryLineSchema)(trimmed)
+    if (Option.isSome(summaryOpt)) {
+      validRecords += 1
+      const srec = summaryOpt.value
+      if (srec.type === "session_start") {
+        sessionId = srec.sessionId || fallbackId
+        cwd = srec.cwd || ""
+        provider = srec.provider || provider
+        model = srec.model || model
+        startedAt = srec.ts || startedAt
+      } else if (srec.type === "user_prompt") {
+        if (rawFirstPrompt.length === 0) rawFirstPrompt = normalizePromptPreview(srec.prompt)
+        turnSet.add(srec.turn)
+        if (srec.turn > maxTurn) maxTurn = srec.turn
+        pushEntry({
+          turnNumber: srec.turn,
+          entryKind: "user",
+          subKey: "prompt",
+          userText: srec.prompt
+        })
+      }
+    }
+  }
+
+  if (validRecords === 0) return undefined
+
+  const mtimeIso = new Date(stat.mtimeMs).toISOString()
+  const finalStartedAt = startedAt || updatedAt || mtimeIso
+  const finalUpdatedAt = updatedAt || finalStartedAt || mtimeIso
+  const isLargeFile = stat.size > MAX_FTS_BACKFILL_FILE_BYTES
+  const turns = isLargeFile ? Math.max(turnSet.size, maxTurn) : turnSet.size
+  const finalTokens = latestCumulativeTokens !== undefined ? latestCumulativeTokens : totalTokens
+  const turnEntries: Array<CatalogFtsTurnEntry> = []
+  for (const [, list] of [...entriesByTurn.entries()].sort((a, b) => a[0] - b[0])) {
+    turnEntries.push(...list)
+  }
+
+  return {
+    sessionId: makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session"),
+    filePath,
+    cwd,
+    provider,
+    model,
+    startedAt: finalStartedAt,
+    updatedAt: finalUpdatedAt,
+    sortTsMs: stat.mtimeMs,
+    turns,
+    firstPrompt: redactCatalogSecrets(rawFirstPrompt),
+    sessionName: sessionName ? redactCatalogSecrets(sessionName) : null,
+    tags,
+    totalTokens: finalTokens,
+    parentSessionId: parentSessionId ?? null,
+    fileMtimeMs: stat.mtimeMs,
+    fileSizeBytes: stat.size,
+    ftsIndexed: true,
+    replaceTurnEntries: true,
+    turnEntries
+  }
+}
+
+function noteDualProjectedFileInSyncState(
+  sessionsDir: string,
+  filePath: string,
+  mtimeMs: number,
+  size: number
+): void {
+  const dirKey = path.resolve(sessionsDir)
+  const state = dirCatalogSyncStates.get(dirKey)
+  if (!state) return
+  const resolvedFile = path.resolve(filePath)
+  const hadFile = state.fileStamps.has(resolvedFile)
+  state.fileStamps.set(resolvedFile, { mtimeMs, size, ftsIndexed: true })
+  if (!hadFile) {
+    state.knownFiles.push(resolvedFile)
+  }
+  try {
+    state.dirMtimeMs = fs.statSync(dirKey).mtimeMs
+    const dbStat = fs.statSync(resolveSessionCatalogDbPath(dirKey))
+    state.dbIno = dbStat.ino
+    state.dbDev = dbStat.dev
+  } catch {
+    // ignore
+  }
+}
+
+function foldStartBatchToCatalogInput(
+  filePath: string,
+  sessionId: SessionId,
+  stat: fs.Stats,
+  records: ReadonlyArray<TranscriptRecord>
+): UpsertCatalogSessionInput {
+  let cwd = ""
+  let provider = "unknown"
+  let model = "unknown"
+  let startedAt = new Date(stat.mtimeMs).toISOString()
+  let updatedAt = startedAt
+  let rawFirstPrompt = ""
+  let sessionName: string | null = null
+  let tags: ReadonlyArray<string> = []
+  let parentSessionId: string | null = null
+  let totalTokens = 0
+  let latestCumulative: number | undefined
+  const turnSet = new Set<number>()
+  const entriesByTurn = new Map<number, Array<CatalogFtsTurnEntry>>()
+  let seq = 0
+
+  const pushEntry = (entry: CatalogFtsTurnEntry): void => {
+    const bucket = entriesByTurn.get(entry.turnNumber) ?? []
+    bucket.push(entry)
+    entriesByTurn.set(entry.turnNumber, bucket)
+  }
+
+  for (const rec of records) {
+    if (rec.ts) updatedAt = rec.ts
+    if (rec.type === "session_start") {
+      cwd = rec.cwd
+      provider = rec.provider
+      model = rec.model
+      startedAt = rec.ts
+      if (rec.parentSessionId) {
+        const cleanParent = rec.parentSessionId.trim()
+        if (cleanParent.length > 0) parentSessionId = cleanParent
+      }
+      if (rec.tags && rec.tags.length > 0) {
+        tags = normalizeSessionTags(rec.tags)
+      }
+    } else if (rec.type === "user_prompt") {
+      if (rawFirstPrompt.length === 0) {
+        rawFirstPrompt = normalizePromptPreview(rec.prompt)
+      }
+      turnSet.add(rec.turn)
+      pushEntry({
+        turnNumber: rec.turn,
+        entryKind: "user",
+        subKey: "prompt",
+        userText: rec.prompt
+      })
+    } else if (rec.type === "tool_call") {
+      const toolText = [rec.name, rec.summary, rec.preview]
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+        .join(" ")
+      if (toolText.length > 0) {
+        seq += 1
+        pushEntry({
+          turnNumber: rec.turn,
+          entryKind: "assistant",
+          subKey: `tool_${rec.round}_${seq}`,
+          assistantText: toolText
+        })
+      }
+    } else if (rec.type === "assistant_turn") {
+      if (rec.cumulativeTokens !== undefined) {
+        latestCumulative = rec.cumulativeTokens
+      }
+      if (rec.usage) {
+        totalTokens += rec.usage.inputTokens + rec.usage.outputTokens
+      }
+      if (rec.text.trim().length > 0) {
+        seq += 1
+        pushEntry({
+          turnNumber: rec.turn,
+          entryKind: "assistant",
+          subKey: `reply_${rec.rounds}_${seq}`,
+          assistantText: rec.text
+        })
+      }
+    } else if (rec.type === "compaction") {
+      const afterTurn = rec.afterTurn ?? 0
+      if (rec.summary.trim().length > 0) {
+        seq += 1
+        pushEntry({
+          turnNumber: afterTurn,
+          entryKind: "compaction",
+          subKey: `compact_${seq}`,
+          summaryText: rec.summary
+        })
+      }
+    } else if (rec.type === "rewind") {
+      if (rec.mode !== "code-only") {
+        for (const k of [...entriesByTurn.keys()]) {
+          if (k > rec.targetTurn) entriesByTurn.delete(k)
+        }
+        for (const k of [...turnSet]) {
+          if (k > rec.targetTurn) turnSet.delete(k)
+        }
+        if (rec.targetTurn <= 0) rawFirstPrompt = ""
+      }
+    } else if (rec.type === "session_rename") {
+      const cleaned = rec.name?.trim()
+      sessionName = cleaned && cleaned.length > 0 ? cleaned : null
+    } else if (rec.type === "session_tags") {
+      tags = normalizeSessionTags(rec.tags)
+    } else if (rec.type === "session_fork") {
+      const cleanParent = rec.parentSessionId.trim()
+      if (cleanParent.length > 0) parentSessionId = cleanParent
+    }
+  }
+
+  const turnEntries: Array<CatalogFtsTurnEntry> = []
+  for (const [, list] of [...entriesByTurn.entries()].sort((a, b) => a[0] - b[0])) {
+    turnEntries.push(...list)
+  }
+
+  return {
+    sessionId,
+    filePath,
+    cwd,
+    provider,
+    model,
+    startedAt,
+    updatedAt,
+    sortTsMs: stat.mtimeMs,
+    turns: turnSet.size,
+    firstPrompt: redactCatalogSecrets(rawFirstPrompt),
+    sessionName,
+    tags,
+    totalTokens: latestCumulative !== undefined ? latestCumulative : totalTokens,
+    parentSessionId,
+    fileMtimeMs: stat.mtimeMs,
+    fileSizeBytes: stat.size,
+    ftsIndexed: true,
+    replaceTurnEntries: true,
+    turnEntries
+  }
+}
+
+function projectFlushedRecordsToCatalog(
+  sessionsDir: string,
+  filePath: string,
+  sessionId: SessionId,
+  records: ReadonlyArray<TranscriptRecord>
+): void {
+  if (records.length === 0) return
+  const stat = fs.statSync(filePath)
+  const dbPath = resolveSessionCatalogDbPath(sessionsDir)
+
+  runSyncWithSessionCatalog(dbPath, (catalog) =>
+    Effect.gen(function* () {
+      if (records[0]?.type === "session_start") {
+        const folded = foldStartBatchToCatalogInput(filePath, sessionId, stat, records)
+        yield* catalog.upsertSession(folded)
+        return
+      }
+
+      const existingOpt = yield* catalog.getSession(sessionId)
+      if (Option.isNone(existingOpt)) {
+        const extracted = readCatalogSessionWithFts(filePath, stat)
+        if (extracted) {
+          yield* catalog.upsertSession(extracted)
+        }
+        return
+      }
+
+      let knownMaxTurn = existingOpt.value.turns
+      let pendingEntries: Array<CatalogFtsTurnEntry> = []
+      let pendingNewTurns = new Set<number>()
+      let pendingMaxTurn = knownMaxTurn
+      let pendingFirstPrompt: string | undefined
+      let pendingCumulativeTokens: number | undefined
+      let pendingTokensDelta = 0
+      let pendingUpdatedAt = existingOpt.value.updatedAt
+      let seq = 0
+
+      const flushPendingTurnBatch = Effect.fnUntraced(function* () {
+        if (
+          pendingEntries.length === 0 &&
+          pendingNewTurns.size === 0 &&
+          pendingTokensDelta === 0 &&
+          pendingCumulativeTokens === undefined
+        ) {
+          return
+        }
+        const entriesToWrite = pendingEntries
+        const turnsDelta = pendingNewTurns.size
+        const maxTurnNumber = pendingMaxTurn
+        const firstCandidate = pendingFirstPrompt
+        const totalTokens = pendingCumulativeTokens
+        const tokensDelta = pendingTokensDelta
+        const updatedAt = pendingUpdatedAt
+
+        pendingEntries = []
+        pendingNewTurns = new Set<number>()
+        pendingFirstPrompt = undefined
+        pendingCumulativeTokens = undefined
+        pendingTokensDelta = 0
+
+        yield* catalog.appendTurnEntries({
+          sessionId,
+          filePath,
+          updatedAt,
+          sortTsMs: stat.mtimeMs,
+          turnsDelta,
+          maxTurnNumber,
+          ...(firstCandidate !== undefined ? { firstPromptCandidate: firstCandidate } : {}),
+          ...(totalTokens !== undefined ? { totalTokens } : { tokensDelta }),
+          fileMtimeMs: stat.mtimeMs,
+          fileSizeBytes: stat.size,
+          entries: entriesToWrite
+        })
+        knownMaxTurn = Math.max(knownMaxTurn + turnsDelta, maxTurnNumber)
+      })
+
+      for (const rec of records) {
+        if (rec.ts) pendingUpdatedAt = rec.ts
+        if (rec.type === "user_prompt") {
+          if (pendingFirstPrompt === undefined) {
+            pendingFirstPrompt = normalizePromptPreview(rec.prompt)
+          }
+          if (rec.turn > knownMaxTurn) {
+            pendingNewTurns.add(rec.turn)
+          }
+          if (rec.turn > pendingMaxTurn) pendingMaxTurn = rec.turn
+          pendingEntries.push({
+            turnNumber: rec.turn,
+            entryKind: "user",
+            subKey: "prompt",
+            userText: rec.prompt
+          })
+        } else if (rec.type === "tool_call") {
+          if (rec.turn > pendingMaxTurn) pendingMaxTurn = rec.turn
+          const toolText = [rec.name, rec.summary, rec.preview]
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0)
+            .join(" ")
+          if (toolText.length > 0) {
+            seq += 1
+            pendingEntries.push({
+              turnNumber: rec.turn,
+              entryKind: "assistant",
+              subKey: `tool_${rec.round}_${rec.id}_${seq}`,
+              assistantText: toolText
+            })
+          }
+        } else if (rec.type === "assistant_turn") {
+          if (rec.turn > pendingMaxTurn) pendingMaxTurn = rec.turn
+          if (rec.cumulativeTokens !== undefined) {
+            pendingCumulativeTokens = rec.cumulativeTokens
+          } else if (rec.usage) {
+            pendingTokensDelta += rec.usage.inputTokens + rec.usage.outputTokens
+          }
+          if (rec.text.trim().length > 0) {
+            seq += 1
+            pendingEntries.push({
+              turnNumber: rec.turn,
+              entryKind: "assistant",
+              subKey: `reply_${rec.rounds}_${seq}`,
+              assistantText: rec.text
+            })
+          }
+        } else if (rec.type === "compaction") {
+          const afterTurn = rec.afterTurn ?? pendingMaxTurn
+          if (rec.summary.trim().length > 0) {
+            seq += 1
+            pendingEntries.push({
+              turnNumber: afterTurn,
+              entryKind: "compaction",
+              subKey: `compact_${rec.uuid ?? seq}`,
+              summaryText: rec.summary
+            })
+          }
+        } else if (rec.type === "rewind") {
+          yield* flushPendingTurnBatch()
+          yield* catalog.rewindSession({
+            sessionId,
+            targetTurn: rec.targetTurn,
+            mode: rec.mode,
+            updatedAt: rec.ts,
+            sortTsMs: stat.mtimeMs,
+            fileMtimeMs: stat.mtimeMs,
+            fileSizeBytes: stat.size
+          })
+          if (rec.mode !== "code-only") {
+            knownMaxTurn = Math.min(knownMaxTurn, rec.targetTurn)
+            pendingMaxTurn = knownMaxTurn
+          }
+        } else if (rec.type === "session_rename") {
+          yield* flushPendingTurnBatch()
+          yield* catalog.renameSession({
+            sessionId,
+            sessionName: rec.name,
+            updatedAt: rec.ts,
+            sortTsMs: stat.mtimeMs,
+            fileMtimeMs: stat.mtimeMs,
+            fileSizeBytes: stat.size
+          })
+        } else if (rec.type === "session_tags") {
+          yield* flushPendingTurnBatch()
+          yield* catalog.setSessionTags({
+            sessionId,
+            tags: rec.tags,
+            updatedAt: rec.ts,
+            sortTsMs: stat.mtimeMs,
+            fileMtimeMs: stat.mtimeMs,
+            fileSizeBytes: stat.size
+          })
+        } else if (rec.type === "session_fork") {
+          yield* flushPendingTurnBatch()
+          yield* catalog.recordFork({
+            sessionId,
+            parentSessionId: rec.parentSessionId
+          })
+        }
+      }
+
+      yield* flushPendingTurnBatch()
+    })
+  )
+
+  noteDualProjectedFileInSyncState(sessionsDir, filePath, stat.mtimeMs, stat.size)
+}
+
+function reconcileSessionsDirectoryWithCatalog(
+  sessionsDir: string,
+  catalog: SessionCatalogServiceShape,
+  options: {
+    readonly cwdFilter?: string | undefined
+    readonly requireFts: boolean
+    readonly maxFiles: number
+    readonly minMatchingTarget?: number | undefined
+  }
+): {
+  readonly indexed: number
+  readonly removed: number
+  readonly remaining: number
+} {
+  const dirKey = path.resolve(sessionsDir)
+  const dbPath = resolveSessionCatalogDbPath(dirKey)
+  let dbStat: fs.Stats | undefined
+  try {
+    dbStat = fs.statSync(dbPath)
+  } catch {
+    // ignore
+  }
+  const dirStat = fs.statSync(dirKey)
+
+  let state = dirCatalogSyncStates.get(dirKey)
+  if (
+    state &&
+    dbStat &&
+    (state.dbIno !== dbStat.ino || state.dbDev !== dbStat.dev)
+  ) {
+    state = undefined
+    dirCatalogSyncStates.delete(dirKey)
+  }
+
+  // Fast steady-state path: directory mtime unchanged and no pending backfill chunks.
+  if (
+    state &&
+    state.dirMtimeMs === dirStat.mtimeMs &&
+    !state.pendingMetadataBackfill &&
+    (!options.requireFts || !state.pendingFtsBackfill)
+  ) {
+    const totalKnown = state.knownFiles.length
+    if (totalKnown === 0) {
+      return { indexed: 0, removed: 0, remaining: 0 }
+    }
+    const probeCount =
+      totalKnown <= WARM_ROLLING_STAT_BUDGET * 2 ? totalKnown : WARM_ROLLING_STAT_BUDGET
+    const changedFiles: Array<{ readonly filePath: string; readonly stat: fs.Stats }> = []
+    const vanishedPaths: Array<string> = []
+
+    for (let i = 0; i < probeCount; i += 1) {
+      const idx = (state.rollingCursor + i) % totalKnown
+      const candidatePath = state.knownFiles[idx]!
+      const prevStamp = state.fileStamps.get(candidatePath)
+      try {
+        const st = fs.statSync(candidatePath)
+        if (!st.isFile() || st.size <= 0) {
+          vanishedPaths.push(candidatePath)
+          continue
+        }
+        if (
+          !prevStamp ||
+          prevStamp.mtimeMs !== st.mtimeMs ||
+          prevStamp.size !== st.size ||
+          (options.requireFts && !prevStamp.ftsIndexed)
+        ) {
+          changedFiles.push({ filePath: candidatePath, stat: st })
+        }
+      } catch {
+        vanishedPaths.push(candidatePath)
+      }
+    }
+    state.rollingCursor = (state.rollingCursor + probeCount) % Math.max(1, totalKnown)
+
+    if (changedFiles.length === 0 && vanishedPaths.length === 0) {
+      return { indexed: 0, removed: 0, remaining: 0 }
+    }
+
+    let removed = 0
+    if (vanishedPaths.length > 0) {
+      removed = Effect.runSync(catalog.removeSessionsByPaths(vanishedPaths))
+      for (const vp of vanishedPaths) {
+        state.fileStamps.delete(vp)
+      }
+      state.knownFiles = [...state.fileStamps.keys()]
+    }
+
+    let indexed = 0
+    if (changedFiles.length > 0) {
+      const batch: Array<UpsertCatalogSessionInput> = []
+      for (const item of changedFiles) {
+        if (options.requireFts) {
+          const parsed = readCatalogSessionWithFts(item.filePath, item.stat)
+          if (parsed) {
+            batch.push(parsed)
+            state.fileStamps.set(item.filePath, {
+              mtimeMs: item.stat.mtimeMs,
+              size: item.stat.size,
+              ftsIndexed: true
+            })
+          }
+        } else {
+          const res = readCatalogMetadataFast(item.filePath, item.stat, options.cwdFilter)
+          if (res.status === "ok") {
+            batch.push(res.catalogInput)
+            state.fileStamps.set(item.filePath, {
+              mtimeMs: item.stat.mtimeMs,
+              size: item.stat.size,
+              ftsIndexed: false
+            })
+          } else if (res.status === "skipped-cwd") {
+            state.pendingMetadataBackfill = true
+            state.pendingFtsBackfill = true
+          }
+        }
+      }
+      if (batch.length > 0) {
+        indexed = Effect.runSync(catalog.upsertBatch(batch))
+      }
+    }
+    try {
+      state.dirMtimeMs = fs.statSync(dirKey).mtimeMs
+    } catch {
+      // ignore
+    }
+    return { indexed, removed, remaining: 0 }
+  }
+
+  // Full directory scan + bounded incremental backfill
+  const names = fs
+    .readdirSync(dirKey)
+    .filter((name) => name.endsWith(".jsonl") && name !== SESSION_CATALOG_FILENAME)
+  const dbStates: ReadonlyMap<string, CatalogFileState> = Effect.runSync(catalog.getFileStates())
+  const presentPaths = new Set<string>()
+  const dirtyCandidates: Array<{
+    readonly name: string
+    readonly filePath: string
+    readonly stat: fs.Stats
+    readonly prevFtsIndexed: boolean
+  }> = []
+  const nextStamps = new Map<string, SyncedFileStamp>()
+
+  for (const name of names) {
+    const filePath = path.resolve(dirKey, name)
+    try {
+      const st = fs.statSync(filePath)
+      if (!st.isFile() || st.size <= 0) continue
+      presentPaths.add(filePath)
+      const dbEntry = dbStates.get(filePath)
+      const upToDateMeta =
+        dbEntry !== undefined &&
+        dbEntry.fileMtimeMs === st.mtimeMs &&
+        dbEntry.fileSizeBytes === st.size
+      const upToDate = upToDateMeta && (!options.requireFts || dbEntry.ftsIndexed)
+
+      if (upToDate && dbEntry !== undefined) {
+        nextStamps.set(filePath, {
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          ftsIndexed: dbEntry.ftsIndexed
+        })
+      } else {
+        dirtyCandidates.push({
+          name,
+          filePath,
+          stat: st,
+          prevFtsIndexed: upToDateMeta && dbEntry?.ftsIndexed === true
+        })
+      }
+    } catch {
+      // Skip vanished or unreadable files
+    }
+  }
+
+  const vanishedFromDisk: Array<string> = []
+  for (const existingPath of dbStates.keys()) {
+    if (!presentPaths.has(existingPath)) {
+      vanishedFromDisk.push(existingPath)
+    }
+  }
+  let removed = 0
+  if (vanishedFromDisk.length > 0) {
+    removed = Effect.runSync(catalog.removeSessionsByPaths(vanishedFromDisk))
+  }
+
+  dirtyCandidates.sort(
+    (a, b) => b.stat.mtimeMs - a.stat.mtimeMs || b.name.localeCompare(a.name)
+  )
+
+  const chunkSize = options.requireFts ? FTS_BACKFILL_CHUNK_LIMIT : METADATA_BACKFILL_CHUNK_LIMIT
+  let processedCandidates = 0
+  let indexedCount = 0
+  let matchingCwdCount = 0
+  let skippedAnyByCwd = false
+
+  if (options.cwdFilter !== undefined) {
+    for (const [, entry] of dbStates) {
+      if (presentPaths.has(entry.filePath) && entry.cwd === options.cwdFilter) {
+        matchingCwdCount += 1
+      }
+    }
+  }
+
+  while (processedCandidates < dirtyCandidates.length) {
+    const reachedFileBudget = processedCandidates >= options.maxFiles
+    const satisfiedTarget =
+      options.minMatchingTarget === undefined || matchingCwdCount >= options.minMatchingTarget
+    if (reachedFileBudget && satisfiedTarget) {
+      break
+    }
+
+    const slice = dirtyCandidates.slice(processedCandidates, processedCandidates + chunkSize)
+    processedCandidates += slice.length
+    const batchInputs: Array<UpsertCatalogSessionInput> = []
+
+    for (const cand of slice) {
+      if (options.requireFts) {
+        const parsed = readCatalogSessionWithFts(cand.filePath, cand.stat)
+        if (!parsed) continue
+        batchInputs.push(parsed)
+        nextStamps.set(cand.filePath, {
+          mtimeMs: cand.stat.mtimeMs,
+          size: cand.stat.size,
+          ftsIndexed: true
+        })
+        if (options.cwdFilter !== undefined && parsed.cwd === options.cwdFilter) {
+          matchingCwdCount += 1
+        }
+      } else {
+        const res = readCatalogMetadataFast(cand.filePath, cand.stat, options.cwdFilter)
+        if (res.status === "skipped-cwd") {
+          skippedAnyByCwd = true
+          continue
+        }
+        if (res.status !== "ok") continue
+        batchInputs.push(res.catalogInput)
+        nextStamps.set(cand.filePath, {
+          mtimeMs: cand.stat.mtimeMs,
+          size: cand.stat.size,
+          ftsIndexed: cand.prevFtsIndexed
+        })
+        if (options.cwdFilter !== undefined && res.catalogInput.cwd === options.cwdFilter) {
+          matchingCwdCount += 1
+        }
+      }
+    }
+
+    if (batchInputs.length > 0) {
+      indexedCount += Effect.runSync(catalog.upsertBatch(batchInputs))
+    }
+  }
+
+  const remaining = Math.max(0, dirtyCandidates.length - processedCandidates) + (skippedAnyByCwd ? 1 : 0)
+  const anyMissingFts = [...nextStamps.values()].some((s) => !s.ftsIndexed)
+  let refreshedDbIno = dbStat?.ino ?? 0
+  let refreshedDbDev = dbStat?.dev ?? 0
+  let refreshedDirMtime = dirStat.mtimeMs
+  try {
+    refreshedDirMtime = fs.statSync(dirKey).mtimeMs
+    const latestDbStat = fs.statSync(dbPath)
+    refreshedDbIno = latestDbStat.ino
+    refreshedDbDev = latestDbStat.dev
+  } catch {
+    // ignore
+  }
+
+  dirCatalogSyncStates.set(dirKey, {
+    dbIno: refreshedDbIno,
+    dbDev: refreshedDbDev,
+    dirMtimeMs: refreshedDirMtime,
+    fileStamps: nextStamps,
+    knownFiles: [...presentPaths],
+    pendingMetadataBackfill: remaining > 0,
+    pendingFtsBackfill: remaining > 0 || anyMissingFts,
+    rollingCursor: 0
+  })
+
+  return { indexed: indexedCount, removed, remaining }
+}
+
+export function backfillSavedSessionsCatalog(
+  options: {
+    readonly homeDir?: string | undefined
+    readonly sessionsDir?: string | undefined
+    readonly maxFiles?: number | undefined
+    readonly includeFts?: boolean | undefined
+  } = {}
+): {
+  readonly indexed: number
+  readonly removed: number
+  readonly remaining: number
+  readonly elapsedMs: number
+} {
+  const started = performance.now()
+  const dir = options.sessionsDir ? path.resolve(options.sessionsDir) : resolveSessionsDir(options.homeDir)
+  if (!fs.existsSync(dir)) {
+    return { indexed: 0, removed: 0, remaining: 0, elapsedMs: performance.now() - started }
+  }
+  const dbPath = resolveSessionCatalogDbPath(dir)
+  const res = runSyncWithSessionCatalog(dbPath, (catalog) =>
+    Effect.sync(() =>
+      reconcileSessionsDirectoryWithCatalog(dir, catalog, {
+        requireFts: options.includeFts !== false,
+        maxFiles: options.maxFiles ?? Number.MAX_SAFE_INTEGER
+      })
+    )
+  )
+  return {
+    ...res,
+    elapsedMs: performance.now() - started
+  }
+}
+
+function directoryHasAnyJsonlOrCatalog(dir: string): boolean {
+  const dbPath = resolveSessionCatalogDbPath(dir)
+  if (fs.existsSync(dbPath)) return true
+  const entries = fs.readdirSync(dir)
+  return entries.some((name) => name.endsWith(".jsonl"))
+}
+
+function listSavedSessionsJsonlFallback(
+  dir: string,
   options: {
     readonly cwd?: string | undefined
-    readonly homeDir?: string | undefined
     readonly limit?: number | undefined
     readonly includeEmpty?: boolean | undefined
-  } = {}
+    readonly tag?: string | undefined
+    readonly parentSessionId?: string | undefined
+  }
 ): ReadonlyArray<SavedSessionSummary> {
-  const dir = resolveSessionsDir(options.homeDir)
-  if (!fs.existsSync(dir)) return []
-
   let names: Array<string>
   try {
     names = fs.readdirSync(dir).filter((name) => name.endsWith(".jsonl"))
@@ -2014,12 +3295,16 @@ export function listSavedSessions(
 
   const results: Array<SavedSessionSummary> = []
   const maxItems = options.limit ?? 20
+  const normalizedTag = options.tag ? normalizeSessionTag(options.tag) : ""
+  const parentFilter = options.parentSessionId?.trim() ?? ""
 
   for (const candidate of candidates) {
     const summary = readSessionSummaryFast(candidate.filePath, candidate.stat, options.cwd)
     if (!summary) continue
     if (options.includeEmpty !== true && summary.turns === 0 && !summary.sessionName) continue
     if (options.cwd && summary.cwd !== options.cwd) continue
+    if (normalizedTag.length > 0 && !(summary.tags ?? []).includes(normalizedTag)) continue
+    if (parentFilter.length > 0 && summary.parentSessionId !== parentFilter) continue
     results.push(summary)
     if (results.length >= maxItems) break
   }
@@ -2027,17 +3312,240 @@ export function listSavedSessions(
   return results
 }
 
+export function listSavedSessions(
+  options: {
+    readonly cwd?: string | undefined
+    readonly homeDir?: string | undefined
+    readonly sessionsDir?: string | undefined
+    readonly limit?: number | undefined
+    readonly includeEmpty?: boolean | undefined
+    readonly tag?: string | undefined
+    readonly parentSessionId?: string | undefined
+    readonly disableSqlite?: boolean | undefined
+  } = {}
+): ReadonlyArray<SavedSessionSummary> {
+  const dir = options.sessionsDir ? path.resolve(options.sessionsDir) : resolveSessionsDir(options.homeDir)
+  if (!fs.existsSync(dir)) return []
+
+  if (options.disableSqlite === true) {
+    return listSavedSessionsJsonlFallback(dir, options)
+  }
+
+  try {
+    if (!directoryHasAnyJsonlOrCatalog(dir)) return []
+    const maxItems = options.limit ?? 20
+    const dbPath = resolveSessionCatalogDbPath(dir)
+    const rows = runSyncWithSessionCatalog(dbPath, (catalog) =>
+      Effect.gen(function* () {
+        reconcileSessionsDirectoryWithCatalog(dir, catalog, {
+          cwdFilter: options.cwd,
+          requireFts: false,
+          maxFiles: Math.max(METADATA_BACKFILL_CHUNK_LIMIT * 2, maxItems * 2),
+          minMatchingTarget: maxItems
+        })
+        return yield* catalog.listSessions({
+          cwd: options.cwd,
+          limit: maxItems,
+          includeEmpty: options.includeEmpty,
+          tag: options.tag,
+          parentSessionId: options.parentSessionId
+        })
+      })
+    )
+    return rows.map(catalogRecordToSavedSessionSummary)
+  } catch {
+    return listSavedSessionsJsonlFallback(dir, options)
+  }
+}
+
+function searchSavedSessionsJsonlFallback(
+  dir: string,
+  query: string,
+  options: SearchSavedSessionsOptions
+): ReadonlyArray<SavedSessionSearchHit> {
+  const parsedQuery = parseCatalogSearchQuery(query)
+  const explicitTag = options.tag ? normalizeSessionTag(options.tag) : ""
+  const requiredTags = normalizeSessionTags([
+    ...parsedQuery.requiredTags,
+    ...(explicitTag.length > 0 ? [explicitTag] : [])
+  ])
+  const terms = query
+    .replace(/(?:^|\s)(?:tag:|#)[A-Za-z0-9._/-]+/g, " ")
+    .trim()
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}_]+/u)
+    .filter((t) => t.length > 0 && t !== "and" && t !== "or" && t !== "not")
+
+  if (terms.length === 0 && requiredTags.length === 0) return []
+
+  let names: Array<string>
+  try {
+    names = fs.readdirSync(dir).filter((name) => name.endsWith(".jsonl"))
+  } catch {
+    return []
+  }
+
+  const candidates: Array<{
+    readonly name: string
+    readonly filePath: string
+    readonly stat: fs.Stats
+  }> = []
+  for (const name of names) {
+    const filePath = path.join(dir, name)
+    try {
+      const stat = fs.statSync(filePath)
+      if (stat.isFile() && stat.size > 0) {
+        candidates.push({ name, filePath, stat })
+      }
+    } catch {
+      // ignore
+    }
+  }
+  candidates.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs || b.name.localeCompare(a.name))
+
+  const limit = Math.max(1, options.limit ?? 20)
+  const hits: Array<SavedSessionSearchHit> = []
+
+  for (const cand of candidates) {
+    const extracted = readCatalogSessionWithFts(cand.filePath, cand.stat)
+    if (!extracted) continue
+    if (options.cwd !== undefined && extracted.cwd !== options.cwd) continue
+    const sessionTags = extracted.tags ?? []
+    if (requiredTags.length > 0 && !requiredTags.every((t) => sessionTags.includes(t))) continue
+
+    const summary: SavedSessionSummary = {
+      sessionId: makeSessionId(extracted.sessionId),
+      filePath: extracted.filePath,
+      cwd: extracted.cwd,
+      provider: extracted.provider,
+      model: extracted.model,
+      startedAt: extracted.startedAt,
+      updatedAt: extracted.updatedAt,
+      turns: extracted.turns,
+      firstPrompt: extracted.sessionName ?? extracted.firstPrompt,
+      totalTokens: extracted.totalTokens,
+      ...(extracted.sessionName ? { name: extracted.sessionName, sessionName: extracted.sessionName } : {}),
+      ...(sessionTags.length > 0 ? { tags: sessionTags } : {}),
+      ...(extracted.parentSessionId
+        ? { parentSessionId: makeSessionId(extracted.parentSessionId) }
+        : {})
+    }
+
+    if (terms.length === 0) {
+      hits.push({
+        session: summary,
+        rank: 0,
+        matchedTurn: 0,
+        matchedKind: "meta",
+        preview: sessionTags.map((t) => `#${t}`).join(" ")
+      })
+      if (hits.length >= limit) break
+      continue
+    }
+
+    const metaText = `${extracted.sessionName ?? ""} ${extracted.firstPrompt} ${sessionTags.join(" ")}`.toLowerCase()
+    if (terms.every((t) => metaText.includes(t))) {
+      hits.push({
+        session: summary,
+        rank: -10,
+        matchedTurn: 0,
+        matchedKind: "meta",
+        preview: (extracted.sessionName ?? extracted.firstPrompt).slice(0, 180)
+      })
+      if (hits.length >= limit) break
+      continue
+    }
+
+    let matchedEntry: CatalogFtsTurnEntry | undefined
+    for (const entry of extracted.turnEntries ?? []) {
+      const hay = redactCatalogSecrets(
+        `${entry.userText ?? ""} ${entry.assistantText ?? ""} ${entry.summaryText ?? ""}`
+      ).toLowerCase()
+      if (terms.every((t) => hay.includes(t))) {
+        matchedEntry = entry
+        break
+      }
+    }
+    if (matchedEntry) {
+      const rawPreview = redactCatalogSecrets(
+        matchedEntry.userText ?? matchedEntry.assistantText ?? matchedEntry.summaryText ?? ""
+      )
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 180)
+      hits.push({
+        session: summary,
+        rank: -1,
+        matchedTurn: matchedEntry.turnNumber,
+        matchedKind: matchedEntry.entryKind,
+        preview: rawPreview
+      })
+      if (hits.length >= limit) break
+    }
+  }
+
+  return hits
+}
+
+export function searchSavedSessions(
+  query: string,
+  options: SearchSavedSessionsOptions = {}
+): ReadonlyArray<SavedSessionSearchHit> {
+  if (!query || query.trim().length === 0) return []
+  const dir = options.sessionsDir ? path.resolve(options.sessionsDir) : resolveSessionsDir(options.homeDir)
+  if (!fs.existsSync(dir)) return []
+
+  if (options.disableSqlite === true) {
+    return searchSavedSessionsJsonlFallback(dir, query, options)
+  }
+
+  try {
+    if (!directoryHasAnyJsonlOrCatalog(dir)) return []
+    const maxItems = options.limit ?? 20
+    const dbPath = resolveSessionCatalogDbPath(dir)
+    const searchRes = runSyncWithSessionCatalog(dbPath, (catalog) =>
+      Effect.gen(function* () {
+        reconcileSessionsDirectoryWithCatalog(dir, catalog, {
+          cwdFilter: options.cwd,
+          requireFts: true,
+          maxFiles:
+            options.backfillAll === true
+              ? Number.MAX_SAFE_INTEGER
+              : DEFAULT_FTS_BACKFILL_MAX_FILES_PER_CALL
+        })
+        return yield* catalog.searchSessions({
+          query,
+          cwd: options.cwd,
+          limit: maxItems,
+          tag: options.tag
+        })
+      })
+    )
+    return searchRes.hits.map((hit) => ({
+      session: catalogRecordToSavedSessionSummary(hit.session),
+      rank: hit.rank,
+      matchedTurn: hit.matchedTurn,
+      matchedKind: hit.matchedKind,
+      preview: hit.preview
+    }))
+  } catch {
+    return searchSavedSessionsJsonlFallback(dir, query, options)
+  }
+}
+
 export function loadSavedSession(
   selector: string | undefined,
   options: {
     readonly cwd?: string | undefined
     readonly homeDir?: string | undefined
+    readonly sessionsDir?: string | undefined
   } = {}
 ): LoadedSession | undefined {
   const trimmed = selector?.trim() ?? ""
   const cwdSessions = listSavedSessions({
     cwd: options.cwd,
     homeDir: options.homeDir,
+    sessionsDir: options.sessionsDir,
     limit: 50
   })
 
@@ -2054,7 +3562,19 @@ export function loadSavedSession(
 
   const allSessions = [
     ...cwdSessions,
-    ...listSavedSessions({ homeDir: options.homeDir, limit: 80 })
+    ...listSavedSessions({
+      cwd: options.cwd,
+      homeDir: options.homeDir,
+      sessionsDir: options.sessionsDir,
+      includeEmpty: true,
+      limit: 80
+    }),
+    ...listSavedSessions({
+      homeDir: options.homeDir,
+      sessionsDir: options.sessionsDir,
+      includeEmpty: true,
+      limit: 80
+    })
   ]
   const seen = new Set<string>()
   const lower = trimmed.toLowerCase()
