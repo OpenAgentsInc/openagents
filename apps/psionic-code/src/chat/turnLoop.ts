@@ -3,6 +3,14 @@
  * read-only vs serial mutating tool batch execution, continuation recovery, passive diagnostics,
  * SystemOne routing/briefing integration, and aborted-turn history commit.
  */
+import {
+  SessionEventBus,
+  SessionRunner,
+  ToolPipeline,
+  TurnContextBuilder,
+  TurnStepExecutor,
+  type PsionicEngineServices
+} from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import { forwardPsionicQwen4WorkspaceContext } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
 import * as Effect from "effect/Effect"
@@ -57,7 +65,11 @@ import {
   type StreamTurnOptions,
   type TurnLoopHost
 } from "./sessionTypes.ts"
-import { StreamingToolExecutor } from "./streamingToolExecutor.ts"
+import {
+  StreamingToolExecutor,
+  type StreamingToolExecutionInput,
+  type StreamingToolExecutionOutcome
+} from "./streamingToolExecutor.ts"
 import type { PsionicParentForkSnapshot } from "./subagent.ts"
 import { MAX_TOOL_CONCURRENCY } from "./toolOutputSpill.ts"
 import { parseJsonArgsStrict, resolvePermissionTarget } from "./toolSurfaceAssembler.ts"
@@ -89,7 +101,7 @@ export function runMultiStepTurn(
     readonly toolContext: ToolExecutionContext & WorkspaceToolContext
     readonly options: StreamTurnOptions
   }
-): Stream.Stream<ChatTurnEvent, ChatProviderError> {
+): Stream.Stream<ChatTurnEvent, ChatProviderError, PsionicEngineServices> {
   const {
     userPrompt,
     baseWireTools,
@@ -99,33 +111,107 @@ export function runMultiStepTurn(
     toolContext,
     options
   } = input
-  const wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]> = [...baseWireTools]
-  const turnNumber = host.getTurns() + 1
-  const turnId = formatTurnId(host.getSessionId(), turnNumber)
-  const { expanded, memoryPrefetch, turnMessages, newHistoryEntries } = initializeTurnContext(
-    host,
-    { turnNumber, turnId, userPrompt, options }
-  )
-  let inFlightPartialText = ""
-  let inFlightPartialReasoning = ""
-  let inFlightPartialToolCalls: Array<ChatToolCall> = []
-  let turnFailedNonAbort = false
-  const transcriptRecordedToolCallIds = new Set<string>()
-  const executedCalls = new Set<string>()
-  const repeatedToolCalls = new Map<string, RepeatedToolCallEntry>()
-  const zeroMatchQueries = new Map<string, number>()
-  const exhaustiveUnfilteredGreps = new Map<string, string>()
 
-  let totalInput = 0
-  let totalCachedInput = 0
-  let sawCachedInput = false
-  let totalOutput = 0
-  host.setIncompleteTurnSnapshot(undefined, undefined)
-  host.setObservedContext(undefined, 0)
-  host.setActiveTurnTracking(turnMessages, () => ({
-    inputTokens: totalInput,
-    outputTokens: totalOutput
-  }))
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      const stepExecutor = yield* TurnStepExecutor
+      const contextBuilder = yield* TurnContextBuilder
+      const toolPipeline = yield* ToolPipeline
+      const eventBus = yield* SessionEventBus
+      const runner = yield* SessionRunner
+      const sessionId = host.getSessionId()
+
+      let activeCleanupFn: ((signalAborted: boolean) => void) | undefined
+
+      return stepExecutor.runSerializedTurnStream<ChatTurnEvent, ChatProviderError>({
+        sessionId,
+        signal: options.signal,
+        onTurnExit: (exitInfo) =>
+          Effect.sync(() => {
+            const cleaned = activeCleanupFn
+            activeCleanupFn = undefined
+            cleaned?.(exitInfo.signalAborted || exitInfo.interrupted)
+          }),
+        buildStream: ({ slot, combinedSignal }) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const effectiveOptions: StreamTurnOptions = {
+                ...options,
+                signal: combinedSignal
+              }
+              const wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]> = [
+                ...baseWireTools
+              ]
+              const turnNumber = host.getTurns() + 1
+              const turnId = formatTurnId(sessionId, turnNumber)
+              slot.setTurnId(turnId)
+              const { expanded, memoryPrefetch, turnMessages, newHistoryEntries } =
+                yield* contextBuilder
+                  .prepareTurnContext({
+                    sessionId,
+                    turnId,
+                    turnNumber,
+                    userPrompt,
+                    build: () =>
+                      Effect.sync(() =>
+                        initializeTurnContext(host, {
+                          turnNumber,
+                          turnId,
+                          userPrompt,
+                          options: effectiveOptions
+                        })
+                      )
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (err) =>
+                        new ChatProviderError({
+                          message: err.message,
+                          provider: host.getEndpoint().provider
+                        })
+                    )
+                  )
+              let inFlightPartialText = ""
+              let inFlightPartialReasoning = ""
+              let inFlightPartialToolCalls: Array<ChatToolCall> = []
+              let turnFailedNonAbort = false
+              const transcriptRecordedToolCallIds = new Set<string>()
+              const executedCalls = new Set<string>()
+              const repeatedToolCalls = new Map<string, RepeatedToolCallEntry>()
+              const zeroMatchQueries = new Map<string, number>()
+              const exhaustiveUnfilteredGreps = new Map<string, string>()
+
+              let totalInput = 0
+              let totalCachedInput = 0
+              let sawCachedInput = false
+              let totalOutput = 0
+              host.setIncompleteTurnSnapshot(undefined, undefined)
+              host.setObservedContext(undefined, 0)
+              host.setActiveTurnTracking(turnMessages, () => ({
+                inputTokens: totalInput,
+                outputTokens: totalOutput
+              }))
+              activeCleanupFn = (signalAborted: boolean) => {
+                host.setActiveTurnFetchImpl(undefined)
+                if (host.getActiveTurnMessages() === turnMessages) {
+                  finalizeAbortedTurnCleanup(host, {
+                    turnNumber,
+                    turnId,
+                    turnMessages,
+                    newHistoryEntries,
+                    inFlightPartialText,
+                    inFlightPartialReasoning,
+                    inFlightPartialToolCalls,
+                    turnFailedNonAbort,
+                    signalAborted: signalAborted || Boolean(effectiveOptions.signal?.aborted),
+                    commitPartialOnAbort: effectiveOptions.commitPartialOnAbort,
+                    totalInput,
+                    totalOutput,
+                    transcriptRecordedToolCallIds
+                  })
+                }
+                memoryPrefetch?.dispose()
+              }
   let sawUsage = false
   let latestMetrics: ChatTurnMetrics | undefined
   let aggregatedHarness: ChatHarnessMetrics | undefined
@@ -166,10 +252,10 @@ export function runMultiStepTurn(
   let lastToolErrorSummary = ""
   const turnStartedAtMs = Date.now()
   const effectiveTurnBudgetMs =
-    options.turnBudgetMs !== undefined &&
-    Number.isFinite(options.turnBudgetMs) &&
-    options.turnBudgetMs > 0
-      ? Math.round(options.turnBudgetMs)
+    effectiveOptions.turnBudgetMs !== undefined &&
+    Number.isFinite(effectiveOptions.turnBudgetMs) &&
+    effectiveOptions.turnBudgetMs > 0
+      ? Math.round(effectiveOptions.turnBudgetMs)
       : (host.turnBudgetMs ?? tbenchCapabilities.parseTurnBudgetMsFromEnv())
   const selftestTelemetry = tbenchCapabilities.createSelftestTelemetryTracker()
   const verifyJudgeDedupState: VerifyJudgeDedupState = {
@@ -236,8 +322,8 @@ export function runMultiStepTurn(
       lastReportedPromptTokens = undefined
       charsAtLastUsageReport = 0
     },
-    fetchImpl: options.fetchImpl,
-    signal: options.signal
+    fetchImpl: effectiveOptions.fetchImpl,
+    signal: effectiveOptions.signal
   })
 
   const commitTurnDoneEvent = (doneInput: {
@@ -322,6 +408,15 @@ export function runMultiStepTurn(
         activeDecisionEndpointForTurn
       })
     }
+    runner.forkBackgroundSync(
+      "PsionicEngine.Bus.turnCompleted",
+      eventBus.publish({
+        sessionId,
+        turnId,
+        kind: "turn.completed",
+        payload: { turnNumber, rounds: doneInput.round + 1 }
+      })
+    )
     return ChatTurnEvent.cases.Done.make(finalDone)
   }
 
@@ -351,7 +446,9 @@ export function runMultiStepTurn(
       autoCompactsThisTurn
     })
 
-    const executeRoundBody = (): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+    const executeRoundBody = (): Stream.Stream<ChatTurnEvent, ChatProviderError> =>
+      Stream.unwrap(
+        Effect.gen(function* () {
       let roundDone:
         | {
             readonly text: string
@@ -430,9 +527,75 @@ export function runMultiStepTurn(
           evaluateToolPermission: host.evaluateToolPermission
         })
 
+      const roundToolRunner = yield* stepExecutor.makeSupervisedRoundToolRunner<
+        StreamingToolExecutionInput,
+        StreamingToolExecutionOutcome<ExecutedToolCallRecord>
+      >({
+        executeEffect: (execInput) =>
+          executeSingleToolCall(execInput, {
+            toolPipeline,
+            turnNumber,
+            round,
+            turnId,
+            depth: host.depth,
+            toolMap,
+            deferredCandidatePool,
+            toolContext,
+            activeTurnEndpoint,
+            containerBinding: host.getContainerBinding(),
+            getCwd: host.getCwd,
+            getAdditionalDirs: host.getAdditionalDirs,
+            fileStateCache: host.fileStateCache,
+            turnSnapshots: host.turnSnapshots,
+            lspBridge: host.lspBridge,
+            nestedInstructionTracker: host.nestedInstructionTracker,
+            turnAttachmentTracker: host.turnAttachmentTracker,
+            hooks: host.hooks,
+            signal: effectiveOptions.signal,
+            fetchImpl: effectiveOptions.fetchImpl,
+            onApprovalRequest: effectiveOptions.onApprovalRequest,
+            getRoundForkSnapshot: () => roundForkSnapshot,
+            getAuthorizeDeps: () => ({
+              hooks: host.hooks,
+              turnId,
+              activeTurnEndpoint,
+              fetchImpl: effectiveOptions.fetchImpl,
+              signal: effectiveOptions.signal,
+              cwd: decisionCwd,
+              homeDir: host.homeDir,
+              sessionId: host.getSessionId(),
+              coordinatorMode: host.getCoordinatorMode(),
+              containerBinding: host.getContainerBinding(),
+              permissionMode: currentPermMode,
+              worktreeRoot: host.worktreeRoot,
+              recentUserPrompt: userPrompt,
+              roundDecisionEndpoint,
+              decisionSettings,
+              decisionStore,
+              onApprovalRequest: effectiveOptions.onApprovalRequest,
+              mailboxApprovalConfig: host.mailboxApprovalConfig,
+              evaluateToolPermission: host.evaluateToolPermission,
+              setPermissionMode: host.setPermissionMode,
+              addPermissionRule: host.addPermissionRule,
+              removePermissionRule: host.removePermissionRule,
+              addSessionAllowRule: host.addSessionAllowRule
+            }),
+            executedCalls,
+            roundExecutedCalls,
+            repeatedToolCalls,
+            zeroMatchQueries,
+            exhaustiveUnfilteredGreps,
+            roundExhaustiveUnfilteredGreps,
+            markTodoUpdated: () => host.setTodoUpdatedSinceLastTurn(true),
+            recordCachedFileContent: host.recordCachedFileContent,
+            activateMatchingPathSkills: host.activateMatchingPathSkills,
+            recordToolCallResultMeta: host.recordToolCallResultMeta
+          })
+      })
+
       const roundExecutor = new StreamingToolExecutor<ExecutedToolCallRecord>({
         maxConcurrency: MAX_TOOL_CONCURRENCY,
-        turnSignal: options.signal,
+        turnSignal: effectiveOptions.signal,
         makeStartEvent: ({ call, index, metadata }) =>
           ChatTurnEvent.cases.ToolCallStart.make({
             id:
@@ -461,6 +624,7 @@ export function runMultiStepTurn(
             ok: false,
             durationMs: 0
           })
+          roundToolRunner.notifyProgress()
           return {
             events: [event],
             result: {
@@ -477,65 +641,7 @@ export function runMultiStepTurn(
             }
           }
         },
-        execute: (execInput) =>
-          executeSingleToolCall(execInput, {
-            turnNumber,
-            round,
-            turnId,
-            depth: host.depth,
-            toolMap,
-            deferredCandidatePool,
-            toolContext,
-            activeTurnEndpoint,
-            containerBinding: host.getContainerBinding(),
-            getCwd: host.getCwd,
-            getAdditionalDirs: host.getAdditionalDirs,
-            fileStateCache: host.fileStateCache,
-            turnSnapshots: host.turnSnapshots,
-            lspBridge: host.lspBridge,
-            nestedInstructionTracker: host.nestedInstructionTracker,
-            turnAttachmentTracker: host.turnAttachmentTracker,
-            hooks: host.hooks,
-            signal: options.signal,
-            fetchImpl: options.fetchImpl,
-            onApprovalRequest: options.onApprovalRequest,
-            getRoundForkSnapshot: () => roundForkSnapshot,
-            getAuthorizeDeps: () => ({
-              hooks: host.hooks,
-              turnId,
-              activeTurnEndpoint,
-              fetchImpl: options.fetchImpl,
-              signal: options.signal,
-              cwd: decisionCwd,
-              homeDir: host.homeDir,
-              sessionId: host.getSessionId(),
-              coordinatorMode: host.getCoordinatorMode(),
-              containerBinding: host.getContainerBinding(),
-              permissionMode: currentPermMode,
-              worktreeRoot: host.worktreeRoot,
-              recentUserPrompt: userPrompt,
-              roundDecisionEndpoint,
-              decisionSettings,
-              decisionStore,
-              onApprovalRequest: options.onApprovalRequest,
-              mailboxApprovalConfig: host.mailboxApprovalConfig,
-              evaluateToolPermission: host.evaluateToolPermission,
-              setPermissionMode: host.setPermissionMode,
-              addPermissionRule: host.addPermissionRule,
-              removePermissionRule: host.removePermissionRule,
-              addSessionAllowRule: host.addSessionAllowRule
-            }),
-            executedCalls,
-            roundExecutedCalls,
-            repeatedToolCalls,
-            zeroMatchQueries,
-            exhaustiveUnfilteredGreps,
-            roundExhaustiveUnfilteredGreps,
-            markTodoUpdated: () => host.setTodoUpdatedSinceLastTurn(true),
-            recordCachedFileContent: host.recordCachedFileContent,
-            activateMatchingPathSkills: host.activateMatchingPathSkills,
-            recordToolCallResultMeta: host.recordToolCallResultMeta
-          })
+        execute: (execInput) => roundToolRunner.invokeTool(execInput)
       })
 
       const earlyFinishedRecords: Array<ExecutedToolCallRecord> = []
@@ -569,10 +675,10 @@ export function runMultiStepTurn(
       inFlightPartialToolCalls = []
       const effectiveRoundSignal: AbortSignal | undefined =
         host.apiTimeoutMs !== undefined && host.apiTimeoutMs > 0
-          ? options.signal
-            ? AbortSignal.any([options.signal, AbortSignal.timeout(host.apiTimeoutMs)])
+          ? effectiveOptions.signal
+            ? AbortSignal.any([effectiveOptions.signal, AbortSignal.timeout(host.apiTimeoutMs)])
             : AbortSignal.timeout(host.apiTimeoutMs)
-          : options.signal
+          : effectiveOptions.signal
 
       const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
         tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
@@ -582,7 +688,7 @@ export function runMultiStepTurn(
         sessionId: host.getSessionId(),
         retry: host.getRetryOptionsForEndpoint(activeTurnEndpoint),
         signal: effectiveRoundSignal,
-        fetchImpl: options.fetchImpl
+        fetchImpl: effectiveOptions.fetchImpl
       }).pipe(
         Stream.flatMap((event): Stream.Stream<ChatTurnEvent> => {
           if (ChatTurnEvent.guards.Delta(event)) {
@@ -645,6 +751,21 @@ export function runMultiStepTurn(
             round,
             usage: done.usage
           })
+          runner.forkBackgroundSync(
+            "PsionicEngine.Telemetry.roundUsage",
+            runner.recordRoundTelemetry({
+              sessionId,
+              turnNumber,
+              round,
+              model: activeTurnEndpoint.model,
+              provider: activeTurnEndpoint.provider,
+              inputTokens: done.usage.inputTokens,
+              outputTokens: done.usage.outputTokens,
+              ...(done.usage.cachedInputTokens !== undefined
+                ? { cachedInputTokens: done.usage.cachedInputTokens }
+                : {})
+            })
+          )
         }
         if (done.metrics) {
           if (done.metrics.harness) {
@@ -663,7 +784,7 @@ export function runMultiStepTurn(
             done.toolCalls.length === 0 &&
             done.text.trim().length === 0 &&
             synthesisMode === "normal" &&
-            !options.signal?.aborted &&
+            !effectiveOptions.signal?.aborted &&
             truncatedRetries < 2
           ) {
             truncatedRetries += 1
@@ -683,7 +804,7 @@ export function runMultiStepTurn(
           if (
             done.toolCalls.length === 0 &&
             synthesisMode === "normal" &&
-            !options.signal?.aborted &&
+            !effectiveOptions.signal?.aborted &&
             emptyOrMalformedRetries < 2 &&
             (emptyAfterToolRound || leakedInText)
           ) {
@@ -703,7 +824,7 @@ export function runMultiStepTurn(
             done.text.trim().length > 0 &&
             (done.finishReason === "length" || done.finishReason === "max_tokens") &&
             synthesisMode === "normal" &&
-            !options.signal?.aborted &&
+            !effectiveOptions.signal?.aborted &&
             lengthContinuations < 2
           ) {
             lengthContinuations += 1
@@ -723,7 +844,7 @@ export function runMultiStepTurn(
             activeBinding !== null &&
             done.toolCalls.length === 0 &&
             synthesisMode === "normal" &&
-            !options.signal?.aborted &&
+            !effectiveOptions.signal?.aborted &&
             containerFileWrites === 0 &&
             zeroWriteContinuations < 2
           ) {
@@ -747,7 +868,7 @@ export function runMultiStepTurn(
             activeBinding !== null &&
             done.toolCalls.length === 0 &&
             synthesisMode === "normal" &&
-            !options.signal?.aborted &&
+            !effectiveOptions.signal?.aborted &&
             (containerFileWrites > 0 || selftestTelemetry.snapshot().filesEdited.length > 0) &&
             containerVerifyRepairPasses < 2 &&
             tbenchCapabilities.tacticEnablesVerifyRepair(host.getContainerTacticProfile()) &&
@@ -773,7 +894,7 @@ export function runMultiStepTurn(
                   verifyJudgeDedupState,
                   effectiveTurnBudgetMs,
                   turnStartedAtMs,
-                  signal: options.signal
+                  signal: effectiveOptions.signal
                 })
                 hybridEscalated = outcome.hybridEscalated
                 if (outcome.shouldRepair && outcome.repairContent) {
@@ -832,7 +953,7 @@ export function runMultiStepTurn(
               })
             )
 
-          if (!options.signal?.aborted && host.hooks.hasHooksForEvent("Stop")) {
+          if (!effectiveOptions.signal?.aborted && host.hooks.hasHooksForEvent("Stop")) {
             return Stream.unwrap(
               Effect.gen(function* () {
                 const stopHookRes = yield* host.hooks.emitStop(
@@ -845,8 +966,8 @@ export function runMultiStepTurn(
                   },
                   {
                     endpoint: activeTurnEndpoint,
-                    fetchImpl: options.fetchImpl,
-                    signal: options.signal
+                    fetchImpl: effectiveOptions.fetchImpl,
+                    signal: effectiveOptions.signal
                   }
                 )
                 const stopBlocked =
@@ -954,17 +1075,18 @@ export function runMultiStepTurn(
                   host.setLastDecisionEndpoint(activeDecisionEndpoint)
                 }
 
-                roundExecutor.reconcile(done.toolCalls, classifyForRound)
-                roundExecutor.markStreamComplete()
-
-                const remainingRecords: Array<ExecutedToolCallRecord> = []
-                yield* Effect.promise(async () => {
-                  for await (const finished of roundExecutor.getRemainingResults()) {
-                    for (const ev of finished.events) {
-                      Queue.offerUnsafe(queue, ev)
-                    }
-                    remainingRecords.push(finished.result)
-                  }
+                const remainingRecords = yield* stepExecutor.drainRoundToolsMask({
+                  executor: roundExecutor,
+                  runner: roundToolRunner,
+                  alreadyEmittedCount: earlyFinishedRecords.length,
+                  toolCalls: done.toolCalls,
+                  classify: classifyForRound,
+                  onEvent: (ev) => {
+                    Queue.offerUnsafe(queue, ev)
+                  },
+                  userInterrupted: () =>
+                    Boolean(effectiveOptions.signal?.aborted) ||
+                    slot.getInterruptionReason() !== undefined
                 })
 
                 const results: Array<ExecutedToolCallRecord> = [
@@ -986,6 +1108,7 @@ export function runMultiStepTurn(
                 }
                 const currentContainerBinding = host.getContainerBinding()
                 const batchOut = yield* processToolBatchResults(host, {
+                  toolPipeline,
                   results,
                   turnNumber,
                   turnId,
@@ -1052,8 +1175,8 @@ export function runMultiStepTurn(
                     },
                     {
                       endpoint: activeTurnEndpoint,
-                      fetchImpl: options.fetchImpl,
-                      signal: options.signal
+                      fetchImpl: effectiveOptions.fetchImpl,
+                      signal: effectiveOptions.signal
                     }
                   )
                   if (postBatchRes.composed.additionalContext) {
@@ -1114,7 +1237,7 @@ export function runMultiStepTurn(
                   verifyJudgeDedupState,
                   effectiveTurnBudgetMs,
                   turnStartedAtMs,
-                  signal: options.signal,
+                  signal: effectiveOptions.signal,
                   telemetrySnap,
                   roundTelemetry,
                   turnMessagesLength: turnMessages.length,
@@ -1136,7 +1259,7 @@ export function runMultiStepTurn(
                   if (snippets.length > 0) {
                     yield* Effect.promise(() =>
                       forwardPsionicQwen4WorkspaceContext(activeEndpoint.baseUrl, snippets, {
-                        fetchImpl: options.fetchImpl,
+                        fetchImpl: effectiveOptions.fetchImpl,
                         timeoutMs: 120
                       }).catch(() => undefined)
                     )
@@ -1186,9 +1309,10 @@ export function runMultiStepTurn(
           Stream.unwrap(
             Effect.gen(function* () {
               yield* Effect.promise(() => roundExecutor.discard("stream_error"))
+              yield* roundToolRunner.stopAllTools(Boolean(effectiveOptions.signal?.aborted))
               if (
                 isContextOverflowError(err) &&
-                !options.signal?.aborted &&
+                !effectiveOptions.signal?.aborted &&
                 consecutiveRoundOverflowAttempts < 4 &&
                 totalReactiveCompactionsThisTurn < 24 &&
                 host.compactionHost.getConsecutiveCompactionFailures() <
@@ -1233,7 +1357,7 @@ export function runMultiStepTurn(
               if (
                 roundExecutor.size() > 0 &&
                 !roundCommitted &&
-                !options.signal?.aborted &&
+                !effectiveOptions.signal?.aborted &&
                 err.status === undefined &&
                 midStreamToolRetries < 1
               ) {
@@ -1255,12 +1379,17 @@ export function runMultiStepTurn(
           )
         ),
         Stream.ensuring(
-          Effect.promise(() =>
-            roundCommitted ? Promise.resolve() : roundExecutor.discard("stream_ended")
-          )
+          roundCommitted
+            ? Effect.void
+            : Effect.promise(() => roundExecutor.discard("stream_ended")).pipe(
+                Effect.andThen(
+                  roundToolRunner.stopAllTools(Boolean(effectiveOptions.signal?.aborted))
+                )
+              )
         )
       )
-    }
+        })
+      )
 
     if (compactionPlan.shouldAttemptMidTurnCompact) {
       return Stream.unwrap(
@@ -1383,8 +1512,8 @@ export function runMultiStepTurn(
     Effect.gen(function* () {
       const hookOverrides = {
         endpoint: activeTurnEndpoint,
-        fetchImpl: options.fetchImpl,
-        signal: options.signal
+        fetchImpl: effectiveOptions.fetchImpl,
+        signal: effectiveOptions.signal
       }
       const sessionStartRes = yield* host.hooks.emitSessionStartIfNeeded(
         {
@@ -1457,7 +1586,7 @@ export function runMultiStepTurn(
     Stream.tapError((error) =>
       Effect.sync(() => {
         const isAbortErr =
-          Boolean(options.signal?.aborted) || /abort|interrupt|cancel/i.test(error.message)
+          Boolean(effectiveOptions.signal?.aborted) || /abort|interrupt|cancel/i.test(error.message)
         if (!isAbortErr) turnFailedNonAbort = true
         if (host.depth === 0) {
           host.turnSnapshots.discardIfEmptyAndUncommitted(turnNumber)
@@ -1474,26 +1603,15 @@ export function runMultiStepTurn(
     ),
     Stream.ensuring(
       Effect.sync(() => {
-        host.setActiveTurnFetchImpl(undefined)
-        if (host.getActiveTurnMessages() === turnMessages) {
-          finalizeAbortedTurnCleanup(host, {
-            turnNumber,
-            turnId,
-            turnMessages,
-            newHistoryEntries,
-            inFlightPartialText,
-            inFlightPartialReasoning,
-            inFlightPartialToolCalls,
-            turnFailedNonAbort,
-            signalAborted: Boolean(options.signal?.aborted),
-            commitPartialOnAbort: options.commitPartialOnAbort,
-            totalInput,
-            totalOutput,
-            transcriptRecordedToolCallIds
-          })
-        }
-        memoryPrefetch?.dispose()
+        const cleaned = activeCleanupFn
+        activeCleanupFn = undefined
+        cleaned?.(Boolean(effectiveOptions.signal?.aborted))
       })
     )
+  )
+            })
+          )
+      })
+    })
   )
 }

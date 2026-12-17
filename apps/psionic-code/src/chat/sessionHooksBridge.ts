@@ -74,6 +74,8 @@ export interface SessionHooksBridgeDeps {
     readonly totalInputTokens: number
     readonly totalOutputTokens: number
   }
+  readonly forkBackgroundEffect: <A, E>(label: string, effect: Effect.Effect<A, E>) => void
+  readonly flushBackgroundEffects: () => Promise<void>
 }
 
 export interface MailboxApprovalConfig {
@@ -166,7 +168,8 @@ export class SessionHooksBridge {
     readonly totalInputTokens: number
     readonly totalOutputTokens: number
   }
-  private readonly pendingHookTasks = new Set<Promise<void>>()
+  private readonly forkBackgroundEffect: <A, E>(label: string, effect: Effect.Effect<A, E>) => void
+  private readonly flushBackgroundEffects: () => Promise<void>
   private sessionStartHookFired = false
 
   constructor(deps: SessionHooksBridgeDeps) {
@@ -179,6 +182,8 @@ export class SessionHooksBridge {
     this.getActiveTurnId = deps.getActiveTurnId
     this.getEndpoint = deps.getEndpoint
     this.getStats = deps.getStats
+    this.forkBackgroundEffect = deps.forkBackgroundEffect
+    this.flushBackgroundEffects = deps.flushBackgroundEffects
   }
 
   buildBaseFields(turnId?: TurnId) {
@@ -222,13 +227,7 @@ export class SessionHooksBridge {
 
   scheduleBackground(payload: HookEventPayload): void {
     if (!this.hookRunner.hasHooksForEvent(payload.event)) return
-    const task = Effect.runPromise(this.dispatch(payload))
-      .then(() => undefined)
-      .catch(() => undefined)
-    this.pendingHookTasks.add(task)
-    void task.finally(() => {
-      this.pendingHookTasks.delete(task)
-    })
+    this.forkBackgroundEffect(`PsionicEngine.Hooks.${payload.event}`, this.dispatch(payload))
   }
 
   scheduleConfigChange(
@@ -248,9 +247,7 @@ export class SessionHooksBridge {
   }
 
   async flushPending(): Promise<void> {
-    while (this.pendingHookTasks.size > 0) {
-      await Promise.all([...this.pendingHookTasks])
-    }
+    await this.flushBackgroundEffects()
   }
 
   reload(): HookReloadResult {

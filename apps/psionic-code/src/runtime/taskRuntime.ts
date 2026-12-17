@@ -22,11 +22,17 @@ import os from "node:os"
 import path from "node:path"
 import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "@openagentsinc/agent/sandbox/hostShellSandbox.ts"
 import { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutputWatchdog.ts"
+import { withoutParentSpan } from "@openagentsinc/shared/effect"
+import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import * as FiberMap from "effect/FiberMap"
 import * as Layer from "effect/Layer"
-import * as ManagedRuntime from "effect/ManagedRuntime"
+import * as Option from "effect/Option"
+import * as PubSub from "effect/PubSub"
+import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
 import {
   makeAgentId,
@@ -194,6 +200,8 @@ export interface TaskRuntimeOptions {
   readonly watchdog?: ShellOutputWatchdog | undefined
   readonly processGroupGraceMs?: number | undefined
   readonly onTaskUpdate?: ((task: TaskState) => void) | undefined
+  readonly ambientContext?: Context.Context<never> | undefined
+  readonly parentScope?: Scope.Scope | undefined
 }
 
 const DEFAULT_READ_DELTA_MAX_BYTES = 65_536
@@ -443,7 +451,33 @@ function snapshotTask(rec: MutableTaskRecord): TaskState {
   }
 }
 
+interface TaskRuntimeFiberCore {
+  readonly scope: Scope.Closeable
+  readonly fiberMap: FiberMap.FiberMap<TaskId, void, never>
+  readonly forkIntoMap: (
+    key: TaskId,
+    effect: Effect.Effect<void>,
+    options?: (Effect.RunOptions & {
+      readonly onlyIfMissing?: boolean | undefined
+      readonly propagateInterruption?: boolean | undefined
+    }) | undefined
+  ) => Fiber.Fiber<void>
+  readonly updatesPubSub: PubSub.PubSub<TaskState>
+}
+
 export class TaskRuntime {
+  static readonly makeScoped = Effect.fn("PsionicEngine.TaskRuntime.makeScoped")(function* (
+    options: TaskRuntimeOptions
+  ) {
+    const ambientContext = yield* Effect.context<never>()
+    const parentScope = yield* Scope.Scope
+    return new TaskRuntime({
+      ...options,
+      ambientContext,
+      parentScope
+    })
+  })
+
   private readonly sessionId: SessionId
   private readonly defaultOwnerAgentId: AgentId
   private readonly tasksDir: string
@@ -453,14 +487,15 @@ export class TaskRuntime {
   private readonly processGroupGraceMs: number
   private readonly onTaskUpdate: ((task: TaskState) => void) | undefined
 
-  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private readonly ambientContext: Context.Context<never>
   private readonly scope: Scope.Closeable
+  private readonly fiberMap: FiberMap.FiberMap<TaskId, void, never>
+  private readonly forkIntoMap: TaskRuntimeFiberCore["forkIntoMap"]
+  private readonly updatesPubSub: PubSub.PubSub<TaskState>
   private readonly tasks = new Map<TaskId, MutableTaskRecord>()
-  private readonly fibers = new Map<TaskId, Fiber.Fiber<void, never>>()
   private readonly stopControls = new Map<TaskId, () => void>()
   private readonly activePids = new Map<TaskId, number>()
   private readonly foregroundHandles: Array<ForegroundTaskHandle> = []
-  private readonly listeners = new Set<() => void>()
   private seq = 0
   private disposed = false
   private disposePromise: Promise<void> | undefined
@@ -479,7 +514,87 @@ export class TaskRuntime {
     this.sharedWatchdog = options.watchdog
     this.processGroupGraceMs = Math.max(20, options.processGroupGraceMs ?? DEFAULT_PROCESS_GROUP_GRACE_MS)
     this.onTaskUpdate = options.onTaskUpdate
-    this.scope = this.runtime.runSync(Scope.make())
+    this.ambientContext = options.ambientContext ?? Context.empty()
+
+    const self = this
+    const initCore = Effect.gen(function* () {
+      const scope = options.parentScope
+        ? yield* Scope.fork(options.parentScope, "sequential")
+        : yield* Scope.make("sequential")
+
+      const updatesPubSub = yield* PubSub.unbounded<TaskState>()
+      // LIFO #4 (runs last): shut down task-update PubSub after all terminal transitions publish.
+      yield* Scope.addFinalizer(scope, PubSub.shutdown(updatesPubSub))
+
+      // LIFO #3 (runs after FiberMap interrupts all fibers): reap child process groups & watchdog.
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.gen(function* () {
+          const pids = new Set<number>(self.activePids.values())
+          for (const rec of self.tasks.values()) {
+            if (rec.status === "running") {
+              if (rec.pid !== undefined) pids.add(rec.pid)
+              self.markTerminal(rec, "stopped")
+            }
+          }
+          self.activePids.clear()
+          if (pids.size > 0) {
+            yield* Effect.forEach(
+              [...pids],
+              (pid) => Effect.promise(() => terminateProcessGroup(pid, self.processGroupGraceMs)),
+              { concurrency: "unbounded", discard: true }
+            )
+          }
+          if (self.ownedWatchdog) {
+            self.ownedWatchdog.dispose()
+            self.ownedWatchdog = undefined
+          }
+        })
+      )
+
+      // LIFO #2: FiberMap interrupts and awaits all owned task fibers on Scope.close.
+      const fiberMap = yield* Effect.provideService(
+        FiberMap.make<TaskId, void, never>(),
+        Scope.Scope,
+        scope
+      )
+      const forkIntoMap = yield* FiberMap.runtime(fiberMap)<never>().pipe(
+        withoutParentSpan,
+        Effect.provideService(Scheduler.PreventSchedulerYield, false)
+      )
+
+      // LIFO #1 (runs first on Scope.close): mark disposed and invoke stop controls.
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          self.disposed = true
+          self.foregroundHandles.length = 0
+          for (const control of [...self.stopControls.values()]) {
+            try {
+              control()
+            } catch {
+              // Best-effort stop hook
+            }
+          }
+          self.stopControls.clear()
+        })
+      )
+
+      return {
+        scope,
+        fiberMap,
+        forkIntoMap,
+        updatesPubSub
+      } satisfies TaskRuntimeFiberCore
+    })
+
+    const core = Effect.runSyncWith(this.ambientContext)(
+      Effect.provideService(initCore, Scheduler.PreventSchedulerYield, true)
+    )
+    this.scope = core.scope
+    this.fiberMap = core.fiberMap
+    this.forkIntoMap = core.forkIntoMap
+    this.updatesPubSub = core.updatesPubSub
   }
 
   getTasksDir(): string {
@@ -491,21 +606,56 @@ export class TaskRuntime {
   }
 
   isDisposed(): boolean {
-    return this.disposed
+    return this.disposed || this.fiberMap.state._tag === "Closed"
   }
 
   getActiveFiberCount(): number {
-    return this.fibers.size
+    return this.fiberMap.state._tag === "Open" ? this.fiberMap.state.fibers.size : 0
   }
 
   getActiveChildPids(): ReadonlyArray<number> {
     return [...this.activePids.values()]
   }
 
+  /**
+   * Subscribe to typed `TaskState` transitions inside an Effect `Scope`.
+   */
+  subscribeUpdatesEffect(): Effect.Effect<PubSub.Subscription<TaskState>, never, Scope.Scope> {
+    return PubSub.subscribe(this.updatesPubSub)
+  }
+
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener)
+    if (this.isDisposed() || PubSub.isShutdownUnsafe(this.updatesPubSub)) {
+      return () => {}
+    }
+    const subScope = Scope.forkUnsafe(this.scope, "sequential")
+    const subscription = Effect.runSyncWith(this.ambientContext)(
+      Effect.provideService(
+        Effect.provideService(PubSub.subscribe(this.updatesPubSub), Scope.Scope, subScope),
+        Scheduler.PreventSchedulerYield,
+        true
+      )
+    )
+    const pump = Effect.gen(function* () {
+      while (true) {
+        yield* PubSub.take(subscription)
+        yield* Effect.sync(() => {
+          try {
+            listener()
+          } catch {
+            // Ignore observer errors
+          }
+        })
+      }
+    }).pipe(Effect.ignore)
+    Effect.runForkWith(this.ambientContext)(Effect.forkIn(pump, subScope))
+    let closed = false
     return () => {
-      this.listeners.delete(listener)
+      if (closed) return
+      closed = true
+      Effect.runForkWith(this.ambientContext)(
+        Scope.close(subScope, Exit.void).pipe(Effect.ignore)
+      )
     }
   }
 
@@ -516,13 +666,7 @@ export class TaskRuntime {
     } catch {
       // Never break task lifecycle on observer callback failure
     }
-    for (const listener of this.listeners) {
-      try {
-        listener()
-      } catch {
-        // Ignore observer errors
-      }
-    }
+    PubSub.publishUnsafe(this.updatesPubSub, snap)
   }
 
   private getOrCreateWatchdog(override?: ShellOutputWatchdog): ShellOutputWatchdog {
@@ -566,7 +710,7 @@ export class TaskRuntime {
     readonly toolName?: string | undefined
     readonly suppressNotification?: boolean | undefined
   }): { readonly record: MutableTaskRecord; readonly fd: number } {
-    if (this.disposed) {
+    if (this.isDisposed()) {
       throw new Error("TaskRuntime is disposed; cannot launch new background tasks.")
     }
     const id = this.allocateTaskId(input.kind)
@@ -655,15 +799,12 @@ export class TaskRuntime {
       ),
       Effect.ensuring(
         Effect.sync(() => {
-          this.fibers.delete(taskId)
           this.stopControls.delete(taskId)
           this.activePids.delete(taskId)
         })
       )
     )
-    const fiber = this.runtime.runSync(Effect.forkIn(wrapped, this.scope))
-    this.fibers.set(taskId, fiber)
-    return fiber
+    return this.forkIntoMap(taskId, wrapped)
   }
 
   /**
@@ -1338,7 +1479,6 @@ export class TaskRuntime {
 
       const pid = self.activePids.get(id) ?? rec.pid
       const stopControl = self.stopControls.get(id)
-      const fiber = self.fibers.get(id)
 
       self.markTerminal(rec, "stopped")
 
@@ -1352,10 +1492,7 @@ export class TaskRuntime {
         yield* Effect.promise(() => terminateProcessGroup(pid, self.processGroupGraceMs))
       }
 
-      if (fiber) {
-        yield* Fiber.interrupt(fiber).pipe(Effect.ignore)
-        self.fibers.delete(id)
-      }
+      yield* FiberMap.remove(self.fiberMap, id).pipe(Effect.ignore)
 
       self.activePids.delete(id)
       self.stopControls.delete(id)
@@ -1368,32 +1505,58 @@ export class TaskRuntime {
   }
 
   /**
+   * Effect-native waiter subscribing to `PubSub` task transitions (compatible with `TestClock`).
+   */
+  waitForTaskEffect(
+    taskId: TaskId | string,
+    timeout: Duration.Input = Duration.seconds(10)
+  ): Effect.Effect<TaskState | undefined> {
+    const self = this
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const clean = String(taskId).trim()
+        if (clean.length === 0) return undefined
+        const id = makeTaskId(clean)
+        const initial = self.tasks.get(id)
+        if (!initial) return undefined
+        if (initial.status !== "running") return snapshotTask(initial)
+        if (PubSub.isShutdownUnsafe(self.updatesPubSub)) {
+          const latest = self.tasks.get(id)
+          return latest ? snapshotTask(latest) : undefined
+        }
+
+        const subscription = yield* PubSub.subscribe(self.updatesPubSub)
+        const afterSub = self.tasks.get(id)
+        if (!afterSub) return undefined
+        if (afterSub.status !== "running") return snapshotTask(afterSub)
+
+        const waitUntilTerminal = Effect.gen(function* () {
+          while (true) {
+            yield* PubSub.take(subscription)
+            const cur = self.tasks.get(id)
+            if (!cur || cur.status !== "running") {
+              return cur ? snapshotTask(cur) : undefined
+            }
+          }
+        })
+
+        const outcome = yield* waitUntilTerminal.pipe(Effect.timeoutOption(timeout))
+        if (Option.isSome(outcome)) {
+          return outcome.value
+        }
+        const latest = self.tasks.get(id)
+        return latest ? snapshotTask(latest) : undefined
+      })
+    )
+  }
+
+  /**
    * Wait until a specific task transitions out of `"running"` (helpful in tests and tooling).
    */
   async waitForTask(taskId: TaskId | string, timeoutMs: number = 10_000): Promise<TaskState | undefined> {
-    const clean = String(taskId).trim()
-    if (clean.length === 0) return undefined
-    const id = makeTaskId(clean)
-    const initial = this.tasks.get(id)
-    if (!initial) return undefined
-    if (initial.status !== "running") return snapshotTask(initial)
-
-    return new Promise<TaskState | undefined>((resolve) => {
-      const done = (): void => {
-        clearTimeout(timer)
-        unsub()
-        const latest = this.tasks.get(id)
-        resolve(latest ? snapshotTask(latest) : undefined)
-      }
-      const unsub = this.subscribe(() => {
-        const cur = this.tasks.get(id)
-        if (!cur || cur.status !== "running") {
-          done()
-        }
-      })
-      const timer = setTimeout(done, Math.max(10, timeoutMs))
-      timer.unref?.()
-    })
+    return Effect.runPromiseWith(this.ambientContext)(
+      this.waitForTaskEffect(taskId, Duration.millis(Math.max(10, timeoutMs)))
+    )
   }
 
   formatTaskList(): string {
@@ -1442,53 +1605,36 @@ export class TaskRuntime {
   }
 
   /**
-   * Deterministically close the owned Effect `Scope`, interrupt all running fibers,
+   * Effect-native teardown closing this `TaskRuntime`'s owned `Scope` (interrupting all
+   * `FiberMap` fibers, reaping child process groups, and shutting down `PubSub`).
+   */
+  disposeEffect(): Effect.Effect<void> {
+    this.disposed = true
+    return Scope.close(this.scope, Exit.void).pipe(Effect.ignore)
+  }
+
+  /**
+   * Deterministically close the owned Effect `Scope`, interrupt all running `FiberMap` fibers,
    * and reap every child process group (`SIGTERM` -> `SIGKILL`) with zero leaks.
    */
   dispose(): Promise<void> {
     if (this.disposePromise) return this.disposePromise
     this.disposed = true
 
-    this.disposePromise = (async (): Promise<void> => {
-      const pids = new Set<number>(this.activePids.values())
-      for (const rec of this.tasks.values()) {
-        if (rec.status === "running") {
-          if (rec.pid !== undefined) pids.add(rec.pid)
-          this.markTerminal(rec, "stopped")
-        }
-      }
-
-      for (const control of [...this.stopControls.values()]) {
-        try {
-          control()
-        } catch {
-          // Ignore stop hook errors
-        }
-      }
-      this.stopControls.clear()
-      this.foregroundHandles.length = 0
-
-      // Close Effect Scope to interrupt every scoped fiber deterministically
-      await this.runtime
-        .runPromise(Scope.close(this.scope, Exit.void).pipe(Effect.ignore))
-        .catch(() => {})
-
-      // Reap every child process group (SIGTERM -> SIGKILL)
-      await Promise.all(
-        [...pids].map((pid) => terminateProcessGroup(pid, this.processGroupGraceMs))
-      )
-
-      this.fibers.clear()
-      this.activePids.clear()
-
-      if (this.ownedWatchdog) {
-        this.ownedWatchdog.dispose()
-        this.ownedWatchdog = undefined
-      }
-
-      await this.runtime.dispose().catch(() => {})
-    })()
+    this.disposePromise = Effect.runPromiseWith(this.ambientContext)(this.disposeEffect()).catch(
+      () => {}
+    )
 
     return this.disposePromise
   }
+}
+
+export class TaskRuntimeService extends Context.Service<TaskRuntimeService, TaskRuntime>()(
+  "@openagentsinc/psionic-code/runtime/TaskRuntimeService"
+) {}
+
+export function makeTaskRuntimeLayer(
+  options: TaskRuntimeOptions
+): Layer.Layer<TaskRuntimeService> {
+  return Layer.effect(TaskRuntimeService, TaskRuntime.makeScoped(options))
 }

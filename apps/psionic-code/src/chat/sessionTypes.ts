@@ -798,6 +798,8 @@ export interface ChatSessionOptions {
   readonly taskDagStore?: TaskDagStore | undefined
   readonly sessionColor?: SessionAccentColor | undefined
   readonly prefersReducedMotion?: boolean | undefined
+  readonly engineAmbientContext?: import("effect/Context").Context<never> | undefined
+  readonly engineParentScope?: import("effect/Scope").Scope | undefined
 }
 
 export interface StreamTurnOptions {
@@ -1211,7 +1213,9 @@ export function initSessionCoreStores(deps: {
       defaultOwnerAgentId: agentId,
       homeDir,
       tasksDir: sessionOptions?.tasksDir,
-      maxOutputBytes: sessionOptions?.maxOutputBytes
+      maxOutputBytes: sessionOptions?.maxOutputBytes,
+      ambientContext: sessionOptions?.engineAmbientContext,
+      parentScope: sessionOptions?.engineParentScope
     })
   const workflowsDir = resolveWorkflowsRoot({ workflowsDir: sessionOptions?.workflowsDir, homeDir })
   const todoStore = new TodoStore()

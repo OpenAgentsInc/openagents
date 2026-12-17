@@ -934,6 +934,7 @@ class PromptCacheHarness {
         )
         this.sse.clear()
         tracked.rebuild = { reason: "compaction" }
+        tracked.forkedFrom = undefined
         tracked.compactedAfterTurn = tracked.session.getStats().turns
         tracked.hasUnsyncedOverlay = true
         tracked.nestedRuleInHistory = tracked.session
@@ -992,6 +993,10 @@ class PromptCacheHarness {
         const excludedParentPrompts = parent.turnPrompts.slice(action.atTurn)
         const parentHadDifferentAgents = parent.openedAgentsMdContent !== this.currentAgentsMd
 
+        const childHasNestedRule = childSession
+          .getHistory()
+          .some((m) => m.content.includes(this.nestedAgentsRule))
+
         const childTracked: TrackedSession = {
           id: `ses_fork_${this.sessions.length}`,
           session: childSession,
@@ -1002,10 +1007,8 @@ class PromptCacheHarness {
           staticSystemPrefix: parent.staticSystemPrefix,
           openedAgentsMdContent: this.currentAgentsMd,
           notifiedAgentsMdContent: this.currentAgentsMd,
-          nestedTrackerEmittedLive: false,
-          nestedRuleInHistory: childSession
-            .getHistory()
-            .some((m) => m.content.includes(this.nestedAgentsRule)),
+          nestedTrackerEmittedLive: childHasNestedRule,
+          nestedRuleInHistory: childHasNestedRule,
           attachmentBaselineInitialized: false,
           lastSteppedMcpSignature: this.currentMcpSignature(),
           lastCatalogSignature: parentHadDifferentAgents
@@ -1033,7 +1036,6 @@ class PromptCacheHarness {
 
       case "rewind": {
         const tracked = this.sessions[action.session]!
-        const removedPrompts = tracked.turnPrompts.slice(action.toTurn)
         const res = tracked.session.rewind({
           selector: { kind: "to-turn", turn: action.toTurn },
           mode: "conversation-only"
@@ -1046,7 +1048,11 @@ class PromptCacheHarness {
           break
         }
         const postRewindHistoryLen = tracked.session.getHistory().length
-        tracked.turnPrompts = tracked.turnPrompts.slice(0, action.toTurn)
+        const removedPrompts =
+          res.rewoundTurns > 0 ? tracked.turnPrompts.slice(-res.rewoundTurns) : []
+        if (res.rewoundTurns > 0) {
+          tracked.turnPrompts = tracked.turnPrompts.slice(0, -res.rewoundTurns)
+        }
         for (const key of [...tracked.nonSystemLenByTurn.keys()]) {
           if (key > action.toTurn) tracked.nonSystemLenByTurn.delete(key)
         }
@@ -1054,6 +1060,20 @@ class PromptCacheHarness {
         tracked.nestedRuleInHistory = tracked.session
           .getHistory()
           .some((m) => m.content.includes(this.nestedAgentsRule))
+        tracked.nestedTrackerEmittedLive = tracked.nestedRuleInHistory
+        const postRewindMcIds = tracked.session.getMicroCompactState().clearedToolCallIds()
+        const rewindStickySynced = postRewindMcIds.every((id) => {
+          const msg = tracked.session
+            .getHistory()
+            .find((m) => m.role === "tool" && m.toolCallId === id)
+          return msg !== undefined && msg.content.includes(MICROCOMPACT_OPEN_TAG)
+        })
+        if (!rewindStickySynced) {
+          issues.push({
+            name: "fork-revert-consistency",
+            detail: `rewind left MicroCompactState (${postRewindMcIds.join(",")}) out of sync with session.getHistory()`
+          })
+        }
         tracked.verboseReadCount = tracked.session
           .getHistory()
           .filter(
@@ -1112,10 +1132,11 @@ class PromptCacheHarness {
         tracked.transcript = resumedWriter
         tracked.openedAgentsMdContent = this.currentAgentsMd
         tracked.notifiedAgentsMdContent = this.currentAgentsMd
-        tracked.nestedTrackerEmittedLive = false
-        tracked.nestedRuleInHistory = freshSession
+        const reloadedHasNestedRule = freshSession
           .getHistory()
           .some((m) => m.content.includes(this.nestedAgentsRule))
+        tracked.nestedTrackerEmittedLive = reloadedHasNestedRule
+        tracked.nestedRuleInHistory = reloadedHasNestedRule
         tracked.attachmentBaselineInitialized = false
         tracked.lastSteppedMcpSignature = this.currentMcpSignature()
         if (agentsChangedSinceOpen && tracked.last !== undefined) {
@@ -1665,24 +1686,10 @@ export default test<CacheAction, CacheModelState, { cache: typeof cacheHost }>({
         out.push(choice<CacheAction>({ op: "compact", session: sessionIdx }, 1))
       }
 
-      // Note: if `rewind` restored raw `targetHistorySnapshot` while in-memory `MicroCompactState`
-      // still holds sticky stubs (`turnSystemOne.ts:1110` only syncs `host.setHistory` when
-      // `mutatedPrefix === true`, not on `replayedStickyIds`), `session.getHistory()` does not yet
-      // reflect those in-memory-only sticky stubs. Only test fork/reload when `session.getHistory()`
-      // and `MicroCompactState` are synchronized.
-      const mcStubIds = tracked.session.getMicroCompactState().clearedToolCallIds()
-      const historySyncedWithStickyStubs = mcStubIds.every((id) => {
-        const msg = tracked.session
-          .getHistory()
-          .find((m) => m.role === "tool" && m.toolCallId === id)
-        return msg === undefined || msg.content.includes(MICROCOMPACT_OPEN_TAG)
-      })
-
       if (
         uncompactedTurns >= 2 &&
         app.sessions.length < 3 &&
-        tracked.rebuild === undefined &&
-        historySyncedWithStickyStubs
+        tracked.rebuild === undefined
       ) {
         out.push(
           choice<CacheAction>(
@@ -1692,14 +1699,16 @@ export default test<CacheAction, CacheModelState, { cache: typeof cacheHost }>({
         )
       }
 
+      const sessionTurns = tracked.session.getStats().turns
       if (
         uncompactedTurns >= 2 &&
+        sessionTurns >= 2 &&
         tracked.session.getTurnSnapshots().count() >= 2 &&
         tracked.rebuild === undefined
       ) {
         out.push(
           choice<CacheAction>(
-            { op: "rewind", session: sessionIdx, toTurn: completedTurns - 1 },
+            { op: "rewind", session: sessionIdx, toTurn: sessionTurns - 1 },
             2
           )
         )
@@ -1708,8 +1717,7 @@ export default test<CacheAction, CacheModelState, { cache: typeof cacheHost }>({
       if (
         completedTurns >= 1 &&
         tracked.rebuild === undefined &&
-        tracked.forkedFrom === undefined &&
-        historySyncedWithStickyStubs
+        tracked.forkedFrom === undefined
       ) {
         if (!tracked.hasUnsyncedOverlay) {
           out.push(

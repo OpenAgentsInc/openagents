@@ -6,6 +6,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { unwrapEffectiveToolTarget } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "@openagentsinc/agent/sandbox/hostShellSandbox.ts"
 import { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutputWatchdog.ts"
@@ -29,7 +30,6 @@ import {
   type SkillForkInvocationInput
 } from "../skills/discovery.ts"
 import {
-  CALL_DYNAMIC_TOOL_NAME,
   createDeferredDynamicTools,
   hasDeferredToolSurface,
   parseDeferredToolInvocation,
@@ -215,32 +215,13 @@ export function resolvePermissionTarget(
   deferredCandidatePool: ReadonlyArray<WorkspaceTool>,
   toolMap: ReadonlyMap<string, WorkspaceTool>
 ): ResolvedPermissionTarget {
-  if (tool.name === CALL_DYNAMIC_TOOL_NAME) {
-    const resolved = parseDeferredToolInvocation(call.arguments, deferredCandidatePool)
-    if (resolved.ok) {
-      return {
-        effectiveTool: resolved.tool,
-        effectiveName: resolved.tool.name,
-        effectiveSummary: resolved.tool.summarizeArgs(resolved.targetRawArgs),
-        effectiveRawArgs: resolved.targetRawArgs
-      }
-    }
-    const fallbackResolved = parseDeferredToolInvocation(call.arguments, [...toolMap.values()])
-    if (fallbackResolved.ok && fallbackResolved.tool.name !== CALL_DYNAMIC_TOOL_NAME) {
-      return {
-        effectiveTool: fallbackResolved.tool,
-        effectiveName: fallbackResolved.tool.name,
-        effectiveSummary: fallbackResolved.tool.summarizeArgs(fallbackResolved.targetRawArgs),
-        effectiveRawArgs: fallbackResolved.targetRawArgs
-      }
-    }
-  }
-  return {
-    effectiveTool: tool,
-    effectiveName: tool.name,
-    effectiveSummary: tool.summarizeArgs(call.arguments),
-    effectiveRawArgs: call.arguments
-  }
+  return unwrapEffectiveToolTarget({
+    call,
+    tool,
+    deferredCandidatePool,
+    toolMap,
+    customResolver: (rawArgs, candidates) => parseDeferredToolInvocation(rawArgs, candidates)
+  })
 }
 
 export function dedupePermissionRules(
@@ -413,6 +394,7 @@ export interface CreateStaticExtraBuiltinsDeps {
     readonly subagentEffort: ReasoningEffortProfile | "inherit"
   }
   readonly getAvailableOutputStyles: () => ReadonlyArray<string>
+  readonly runSessionEffectPromise: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
   readonly onApplyConfigSetting: (
     key: string,
     value: string | boolean
@@ -440,7 +422,7 @@ export function createStaticExtraBuiltins(
           extractWithPrompt: async (req) => {
             try {
               let extractedText = ""
-              await Effect.runPromise(
+              await deps.runSessionEffectPromise(
                 streamChatTurn(
                   deps.getEndpoint(),
                   [
@@ -1034,6 +1016,7 @@ export function buildManagedChildSessionOptions(
     readonly scrubEnvEnabled: boolean
     readonly envAllowlist: ReadonlyArray<string> | undefined
     readonly bareMode: boolean
+    readonly engineAmbientContext?: import("effect/Context").Context<never> | undefined
   }
 ): ChatSessionOptions {
   return {
@@ -1066,7 +1049,10 @@ export function buildManagedChildSessionOptions(
     trustedWorkspace: parent.workspaceTrusted,
     scrubEnv: parent.scrubEnvEnabled,
     envAllowlist: parent.envAllowlist,
-    ...(parent.bareMode ? { bare: true } : {})
+    ...(parent.bareMode ? { bare: true } : {}),
+    ...(parent.engineAmbientContext !== undefined
+      ? { engineAmbientContext: parent.engineAmbientContext }
+      : {})
   }
 }
 

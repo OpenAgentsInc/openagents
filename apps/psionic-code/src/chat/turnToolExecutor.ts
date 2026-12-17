@@ -3,6 +3,7 @@
  * capture, and aborted-turn transcript persistence.
  */
 import fs from "node:fs"
+import type { ToolPipelineShape } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import * as Effect from "effect/Effect"
@@ -203,6 +204,7 @@ export function classifyToolCallForExecutor(
 }
 
 export interface ExecuteSingleToolCallDeps {
+  readonly toolPipeline: ToolPipelineShape
   readonly turnNumber: number
   readonly round: number
   readonly turnId: TurnId
@@ -411,7 +413,13 @@ export function executeSingleToolCall(
       }
     }
 
-    if (!tool) {
+    const aliasResolved = yield* deps.toolPipeline.repairCallArguments({
+      calledName: call.name,
+      rawArgs: call.arguments,
+      toolMap: deps.toolMap
+    })
+    const resolvedTool = aliasResolved.resolvedTool
+    if (!resolvedTool) {
       return makeFailureOutcome({
         call,
         callId,
@@ -423,8 +431,18 @@ export function executeSingleToolCall(
       })
     }
 
-    // Step 1: Pre-permission strict argument validation
-    const outerParsed = parseJsonArgsStrict(call.arguments)
+    const effectiveCall: ChatToolCall =
+      aliasResolved.resolvedToolName === call.name &&
+      aliasResolved.effectiveRawArgs === call.arguments
+        ? call
+        : {
+            ...call,
+            name: aliasResolved.resolvedToolName,
+            arguments: aliasResolved.effectiveRawArgs
+          }
+
+    // Step 1: Pre-permission strict argument validation (after ToolInputRepair stage)
+    const outerParsed = parseJsonArgsStrict(effectiveCall.arguments)
     if (!outerParsed.ok) {
       return makeFailureOutcome({
         call,
@@ -432,23 +450,23 @@ export function executeSingleToolCall(
         turnId: deps.turnId,
         summary,
         preview: "invalid arguments",
-        content: `Invalid arguments for '${call.name}': ${outerParsed.error}`,
+        content: `Invalid arguments for '${effectiveCall.name}': ${outerParsed.error}`,
         started
       })
     }
 
     const permTarget = resolvePermissionTarget(
-      call,
-      tool,
+      effectiveCall,
+      resolvedTool,
       deps.deferredCandidatePool,
       deps.toolMap
     )
     if (
-      tool.name === CALL_DYNAMIC_TOOL_NAME &&
-      permTarget.effectiveTool === tool &&
-      tool.validateInput
+      resolvedTool.name === CALL_DYNAMIC_TOOL_NAME &&
+      permTarget.effectiveTool === resolvedTool &&
+      resolvedTool.validateInput
     ) {
-      const outerValidation = tool.validateInput(outerParsed.value, callToolContext)
+      const outerValidation = resolvedTool.validateInput(outerParsed.value, callToolContext)
       if (!outerValidation.ok) {
         return makeFailureOutcome({
           call,
@@ -461,10 +479,28 @@ export function executeSingleToolCall(
         })
       }
     }
+    const targetRepair =
+      permTarget.effectiveTool === resolvedTool
+        ? undefined
+        : deps.toolPipeline.repairTargetArguments({
+            toolName: permTarget.effectiveName,
+            rawArgs: permTarget.effectiveRawArgs,
+            schema: permTarget.effectiveTool.parameters
+          })
+    const repairedTargetRawArgs =
+      targetRepair && targetRepair.ok ? targetRepair.rawArgs : permTarget.effectiveRawArgs
+    const combinedRepairNote = [
+      aliasResolved.aliasNote,
+      permTarget.effectiveTool === resolvedTool
+        ? aliasResolved.outerRepair?.repairNote
+        : targetRepair?.repairNote
+    ]
+      .filter((n): n is string => Boolean(n && n.length > 0))
+      .join("\n")
     const effectiveParsed =
-      permTarget.effectiveTool === tool
+      permTarget.effectiveTool === resolvedTool
         ? outerParsed
-        : parseJsonArgsStrict(permTarget.effectiveRawArgs)
+        : parseJsonArgsStrict(repairedTargetRawArgs)
     if (!effectiveParsed.ok) {
       return makeFailureOutcome({
         call,
@@ -473,7 +509,7 @@ export function executeSingleToolCall(
         summary,
         preview: "invalid arguments",
         effectiveName: permTarget.effectiveName,
-        effectiveRawArgs: permTarget.effectiveRawArgs,
+        effectiveRawArgs: repairedTargetRawArgs,
         content: `Invalid arguments for '${permTarget.effectiveName}': ${effectiveParsed.error}`,
         started
       })
@@ -491,7 +527,7 @@ export function executeSingleToolCall(
         summary,
         preview: "invalid arguments",
         effectiveName: permTarget.effectiveName,
-        effectiveRawArgs: permTarget.effectiveRawArgs,
+        effectiveRawArgs: repairedTargetRawArgs,
         content: validationResult.error,
         started
       })
@@ -502,6 +538,11 @@ export function executeSingleToolCall(
     const authResult = yield* authorizeToolTarget(
       {
         ...permTarget,
+        effectiveRawArgs: repairedTargetRawArgs,
+        effectiveSummary:
+          repairedTargetRawArgs === permTarget.effectiveRawArgs
+            ? permTarget.effectiveSummary
+            : permTarget.effectiveTool.summarizeArgs(repairedTargetRawArgs),
         toolCallId: callId,
         parsedInput
       },
@@ -545,12 +586,12 @@ export function executeSingleToolCall(
     const executedEffectiveRawArgs = authResult.effectiveRawArgs
     const executedEffectiveInput = authResult.parsedInput
     const executedSummary =
-      permTarget.effectiveTool === tool ? authResult.effectiveSummary : summary
+      permTarget.effectiveTool === resolvedTool ? authResult.effectiveSummary : summary
     const executedCallArgs =
-      permTarget.effectiveTool === tool
+      permTarget.effectiveTool === resolvedTool
         ? executedEffectiveRawArgs
-        : executedEffectiveRawArgs === permTarget.effectiveRawArgs
-          ? call.arguments
+        : executedEffectiveRawArgs === repairedTargetRawArgs
+          ? effectiveCall.arguments
           : JSON.stringify({
               name: permTarget.effectiveName,
               arguments: executedEffectiveInput
@@ -783,12 +824,12 @@ export function executeSingleToolCall(
                         return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
                       })
                   )
-                : permTarget.effectiveTool !== tool
+                : permTarget.effectiveTool !== resolvedTool
                   ? yield* permTarget.effectiveTool.executeRaw(
                       executedEffectiveRawArgs,
                       executionToolContext
                     )
-                  : yield* tool.executeRaw(executedCallArgs, executionToolContext)
+                  : yield* resolvedTool.executeRaw(executedCallArgs, executionToolContext)
     } finally {
       if (bashTailTimer) {
         clearInterval(bashTailTimer)
@@ -999,6 +1040,10 @@ export function executeSingleToolCall(
         effectiveRawOutput = undefined
       }
     }
+    if (combinedRepairNote.length > 0) {
+      content = `${content}\n\n${combinedRepairNote}`
+      effectiveRawOutput = undefined
+    }
     if (output.ok && authResult.approvalFeedback) {
       content = `${content}\n\n${authResult.approvalFeedback}`
       effectiveRawOutput = undefined
@@ -1088,6 +1133,7 @@ export interface ProcessToolBatchOutput {
 export function processToolBatchResults(
   host: TurnLoopHost,
   input: {
+    readonly toolPipeline: ToolPipelineShape
     readonly results: ReadonlyArray<ExecutedToolCallRecord>
     readonly turnNumber: number
     readonly turnId: TurnId
@@ -1157,23 +1203,30 @@ export function processToolBatchResults(
         r.effectiveName === "read" ||
         r.effectiveName === NOTEBOOK_READ_TOOL_NAME ||
         r.effectiveName === READ_PDF_TOOL_NAME
-      if (!r.deduped && !isContainerHandledOutput && !isReadLikeSpillExempt) {
-        const spillSource =
-          r.rawOutput !== undefined && resultContent === r.content ? r.rawOutput : resultContent
-        try {
-          const spillRes = spillToolOutputIfNeeded({
-            toolCallId: r.call.id,
-            toolName: r.effectiveName,
-            content: spillSource,
-            sessionId: input.spillSessionId,
-            state: host.contentReplacementState,
-            roundRemainingChars,
-            baseTmpDir: host.spillBaseTmpDir
-          })
-          resultContent = spillRes.content
-        } catch {
-          resultContent = r.content
-        }
+      const shouldSpill = !r.deduped && !isContainerHandledOutput && !isReadLikeSpillExempt
+      if (shouldSpill) {
+        resultContent = input.toolPipeline.applySpillStage({
+          content: resultContent,
+          ...(r.rawOutput !== undefined && resultContent === r.content
+            ? { rawOutput: r.rawOutput }
+            : {}),
+          shouldSpill: true,
+          spill: (src) => {
+            try {
+              return spillToolOutputIfNeeded({
+                toolCallId: r.call.id,
+                toolName: r.effectiveName,
+                content: src,
+                sessionId: input.spillSessionId,
+                state: host.contentReplacementState,
+                roundRemainingChars,
+                baseTmpDir: host.spillBaseTmpDir
+              }).content
+            } catch {
+              return r.content
+            }
+          }
+        })
         roundRemainingChars = Math.max(0, roundRemainingChars - resultContent.length)
       }
       if (!r.deduped && r.call.name !== tbenchCapabilities.visualCaptureToolName) {
@@ -1227,12 +1280,10 @@ export function processToolBatchResults(
             r.effectiveName === "edit" ||
             r.effectiveName === "write")
         ) {
-          let parsedInput: unknown
-          try {
-            parsedInput = JSON.parse(r.effectiveRawArgs)
-          } catch {
-            parsedInput = undefined
-          }
+          const parsedForWorkspace = parseJsonArgsStrict(r.effectiveRawArgs)
+          const parsedInput: unknown = parsedForWorkspace.ok
+            ? parsedForWorkspace.value
+            : undefined
           if (
             host.workspaceContext.recordToolCompletion(host.workspaceSessionId, {
               tool: r.effectiveName,

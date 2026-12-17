@@ -1107,8 +1107,8 @@ export function initializeTurnContext(
     host.setLastMicroCompactResult(mcResult)
     if (mcResult.changed) {
       historyForTurn = mcResult.messages
+      host.setHistory([...mcResult.messages])
       if (mcResult.mutatedPrefix) {
-        host.setHistory([...mcResult.messages])
         host.setObservedContext(undefined, 0)
       }
     }

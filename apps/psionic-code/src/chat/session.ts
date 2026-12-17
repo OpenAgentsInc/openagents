@@ -4,11 +4,29 @@
  * Delegates tool surface assembly, compaction coordination, hook/permission arbitration,
  * subsystem formatting, and multi-round turn streaming to focused sibling modules under `src/chat/`.
  */
+import path from "node:path"
+import {
+  compilePsionicEngineLayer,
+  PsionicProviderStreamError,
+  SessionEventBus,
+  SessionRunner,
+  type PsionicEngineServices,
+  type QueuedSessionPrompt,
+  type SessionBusEnvelope,
+  type SessionEventBusShape,
+  type SessionInterruptReason,
+  type SessionRunnerShape
+} from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import { createQwen4WorkspaceContextTracker } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import type { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutputWatchdog.ts"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Layer from "effect/Layer"
+import * as Scheduler from "effect/Scheduler"
+import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { tbenchCapabilities } from "#capabilities/tbench"
@@ -140,7 +158,7 @@ import type {
   DecisionGateSettings
 } from "./decisionGate.ts"
 import { DEFAULT_MAX_GOAL_CONTINUATIONS, type GoalStore } from "./goalMode.ts"
-import type { DiscoveredInstructionFile, NestedInstructionTracker } from "./instructions.ts"
+import { NestedInstructionTracker, type DiscoveredInstructionFile } from "./instructions.ts"
 import type { PsionicMemoryStore } from "./memoryStore.ts"
 import { MicroCompactState, type MicroCompactResult } from "./microCompact.ts"
 import {
@@ -371,7 +389,7 @@ export class ChatSession {
   private readonly enableMemoryExtraction: boolean
   private readonly enableMemoryConsolidation: boolean
   private recordedMemorySessionActivity = false
-  private readonly nestedInstructionTracker: NestedInstructionTracker
+  private nestedInstructionTracker: NestedInstructionTracker
   private readonly speculativeCompaction: PsionicSpeculativeCompactionController
   private readonly midTurnCompactionOptions: MidTurnCompactionOptions
   private readonly goalStore: GoalStore
@@ -458,6 +476,12 @@ export class ChatSession {
   private rapidCompactionCount = 0
   private lastCompactedAtTurn = -10
   private remoteSessionBridge: RemoteControlBridge | undefined
+  private readonly engineAmbientContext: Context.Context<never>
+  private readonly engineScope: Scope.Closeable
+  private readonly engineContext: Context.Context<PsionicEngineServices>
+  private readonly engineRunner: SessionRunnerShape
+  private readonly engineBus: SessionEventBusShape
+  private engineScopeClosed = false
 
   constructor(
     endpoint: ChatEndpoint,
@@ -666,6 +690,89 @@ export class ChatSession {
       agentTools: this.baseTools
     })
     this.hookRunner.setAgentTools(this.baseTools)
+    this.engineAmbientContext = sessionOptions?.engineAmbientContext ?? Context.empty()
+    this.engineScope = Effect.runSyncWith(this.engineAmbientContext)(
+      Effect.provideService(
+        sessionOptions?.engineParentScope
+          ? Scope.fork(sessionOptions.engineParentScope, "sequential")
+          : Scope.make("sequential"),
+        Scheduler.PreventSchedulerYield,
+        true
+      )
+    )
+    const engineLayer = compilePsionicEngineLayer({
+      sessionId: this.getSessionId(),
+      inferenceProvider: {
+        streamRaw: (req) =>
+          streamChatTurn(
+            {
+              provider: this.endpoint.provider,
+              protocol: this.endpoint.protocol,
+              baseUrl: req.baseUrl,
+              model: req.model,
+              ...(this.endpoint.apiKey !== undefined ? { apiKey: this.endpoint.apiKey } : {})
+            },
+            req.messages as ReadonlyArray<ChatMessage>,
+            {
+              sessionId: req.sessionId,
+              ...(req.signal !== undefined ? { signal: req.signal } : {})
+            }
+          ).pipe(
+            Stream.mapError(
+              (err) =>
+                new PsionicProviderStreamError({
+                  provider: err.provider ?? this.endpoint.provider,
+                  ...(err.status !== undefined ? { status: err.status } : {}),
+                  retryable: err.status === 429 || err.status === 529 || (err.status ?? 0) >= 500,
+                  message: err.message
+                })
+            )
+          ),
+        prewarmPrefix: (req) =>
+          Effect.promise(() =>
+            prewarmPsionicQwen4Prefix(
+              {
+                provider: this.endpoint.provider,
+                protocol: this.endpoint.protocol,
+                baseUrl: req.baseUrl,
+                model: req.model
+              },
+              req.systemPrompt,
+              []
+            )
+          ).pipe(Effect.asVoid),
+        abortPrewarm: (baseUrl) =>
+          Effect.sync(() => {
+            abortInFlightPsionicPrewarm(baseUrl)
+          })
+      },
+      telemetrySink: {
+        recordRoundUsage: () => Effect.void,
+        recordMetric: (metric) =>
+          Effect.sync(() => {
+            this.otelExporter.recordMetric({
+              name: metric.name,
+              value: metric.value,
+              ...(metric.unit !== undefined ? { unit: metric.unit } : {}),
+              ...(metric.attributes !== undefined ? { attributes: metric.attributes } : {})
+            })
+          }),
+        flush: () => Effect.promise(() => this.otelExporter.flush()).pipe(Effect.ignore)
+      },
+      remoteBridgeSink: {
+        isActive: () => Effect.sync(() => Boolean(this.remoteSessionBridge?.getStatus().active)),
+        publishTurnEvent: () => Effect.void
+      }
+    })
+    this.engineContext = Effect.runSyncWith(this.engineAmbientContext)(
+      Effect.provideService(
+        Layer.buildWithScope(engineLayer, this.engineScope),
+        Scheduler.PreventSchedulerYield,
+        true
+      )
+    )
+    this.engineRunner = Context.get(this.engineContext, SessionRunner)
+    this.engineBus = Context.get(this.engineContext, SessionEventBus)
     this.hooks = new SessionHooksBridge({
       hookRunner: this.hookRunner,
       hookFetchImpl: this.hookFetchImpl,
@@ -675,7 +782,12 @@ export class ChatSession {
       getCwd: () => this.cwd,
       getActiveTurnId: () => this.activeTurnId,
       getEndpoint: () => this.endpoint,
-      getStats: () => this.getStats()
+      getStats: () => this.getStats(),
+      forkBackgroundEffect: (label, effect) => {
+        this.engineRunner.forkBackgroundSync(label, effect)
+      },
+      flushBackgroundEffects: () =>
+        Effect.runPromiseWith(this.engineAmbientContext)(this.engineRunner.awaitBackgroundIdle())
     })
     if (sessionOptions?.watchSettings === true) {
       this.settingsWatcher = watchSettingsCascade({
@@ -686,7 +798,8 @@ export class ChatSession {
         managedSettingsPath: this.managedSettingsPath,
         onConfigChange: (changedFiles, merged) => {
           this.applyReloadedSettingsCascade(merged)
-          Effect.runFork(
+          this.engineRunner.forkBackgroundSync(
+            "PsionicEngine.SettingsWatcher.configChange",
             this.notifyConfigChange({
               setting: changedFiles.join(", ") || "settings.json",
               source: "settings_watcher"
@@ -808,6 +921,7 @@ export class ChatSession {
         subagentEffort: this.subagentEffort ?? "inherit"
       }),
       getAvailableOutputStyles: () => this.outputStyles.map((s) => s.name),
+      runSessionEffectPromise: (eff) => Effect.runPromiseWith(this.engineAmbientContext)(eff),
       onApplyConfigSetting: (key, value) => applySessionConfigSetting(this, key, value)
     })
 
@@ -852,7 +966,8 @@ export class ChatSession {
           workspaceTrusted: this.workspaceTrusted,
           scrubEnvEnabled: this.scrubEnvEnabled,
           envAllowlist: this.envAllowlist,
-          bareMode: this.bareMode
+          bareMode: this.bareMode,
+          engineAmbientContext: sessionOptions?.engineAmbientContext
         })
       )
 
@@ -1251,12 +1366,42 @@ export class ChatSession {
     return this.coordinatorMode
   }
 
+  getEngineContext(): Context.Context<PsionicEngineServices> { return this.engineContext }
+  getSessionRunner(): SessionRunnerShape { return this.engineRunner }
+  getSessionEventBus(): SessionEventBusShape { return this.engineBus }
+  interruptActiveTurn(reason: SessionInterruptReason = "user"): Effect.Effect<boolean> {
+    return this.engineRunner.interrupt(this.getSessionId(), reason)
+  }
+  enqueueFollowUpPrompt(
+    prompt: string,
+    metadata?: Readonly<Record<string, unknown>>
+  ): Effect.Effect<number> {
+    return this.engineRunner.enqueuePrompt(this.getSessionId(), prompt, metadata)
+  }
+  drainFollowUpPrompts(): Effect.Effect<ReadonlyArray<QueuedSessionPrompt>> {
+    return this.engineRunner.drainQueuedPrompts(this.getSessionId())
+  }
+  subscribeSessionEvents(): Effect.Effect<
+    Stream.Stream<SessionBusEnvelope>,
+    never,
+    Scope.Scope
+  > {
+    return this.engineBus.subscribe()
+  }
   getTaskRuntime(): TaskRuntime { return this.taskRuntime }
   getWorkflowsDir(): string { return this.workflowsDir }
   promoteForegroundTask(): Promise<PromotedForegroundTaskResult | undefined> {
     return this.taskRuntime.promoteForegroundTask()
   }
-  disposeTasks(): Promise<void> { return this.taskRuntime.dispose() }
+  async disposeTasks(): Promise<void> {
+    await this.taskRuntime.dispose()
+    if (!this.engineScopeClosed) {
+      this.engineScopeClosed = true
+      await Effect.runPromiseWith(this.engineAmbientContext)(
+        Scope.close(this.engineScope, Exit.void).pipe(Effect.ignore)
+      ).catch(() => {})
+    }
+  }
   getTodoStore(): TodoStore { return this.todoStore }
   getLspBridge(): SessionLspBridge { return this.lspBridge }
   disposeLsp(): void {
@@ -1268,6 +1413,14 @@ export class ChatSession {
     this.cronScheduler.dispose()
     this.teamManager?.disposeSync()
     this.taskRuntime.disposeSync()
+    if (!this.engineScopeClosed) {
+      this.engineScopeClosed = true
+      Effect.runForkWith(this.engineAmbientContext)(
+        this.engineRunner
+          .awaitBackgroundIdle()
+          .pipe(Effect.andThen(Scope.close(this.engineScope, Exit.void)), Effect.ignore)
+      )
+    }
   }
   close(): void { this.disposeLsp() }
   disposeSkillHotReloadWatcher(): void {
@@ -1807,6 +1960,89 @@ export class ChatSession {
   }
   getCachedInputTokens(): number { return this.totalCachedInputTokens }
 
+  private rebuildNestedInstructionTracker(survivingHistory: ReadonlyArray<ChatMessage>): void {
+    const skipInstructions = this.settingsCascade.bareIsolation.skipInstructions
+    const shouldLoadInitialWorkspaceInstructions =
+      this.depth === 0 && this.explicitSystemPrompt === undefined && !skipInstructions
+    const prevInstructions = this.nestedInstructionTracker.getDiscoveredNestedInstructions()
+    const prevGotchas = this.nestedInstructionTracker.getDiscoveredNestedGotchas()
+
+    const survivingInstructionPaths: Array<string> = [
+      ...this.workspaceInstructions.map((f) => f.filePath)
+    ]
+    const survivingGotchaPaths: Array<string> = []
+    if (survivingHistory.length > 0 && !skipInstructions) {
+      for (const inst of prevInstructions) {
+        const needle = inst.content.trim()
+        if (
+          needle.length > 0 &&
+          survivingHistory.some((m) => m.role === "tool" && m.content.includes(needle))
+        ) {
+          survivingInstructionPaths.push(inst.filePath)
+        }
+      }
+      for (const gotcha of prevGotchas) {
+        const needle = gotcha.content.trim()
+        if (
+          needle.length > 0 &&
+          survivingHistory.some((m) => m.role === "tool" && m.content.includes(needle))
+        ) {
+          survivingGotchaPaths.push(gotcha.filePath)
+        }
+      }
+      const nestedInstTagRe = /<nested_workspace_instructions\s+path="([^"]+)">/g
+      const nestedGotchaTagRe = /<nested_gotchas\s+path="([^"]+)">/g
+      for (const msg of survivingHistory) {
+        if (msg.role !== "tool") continue
+        let mInst = nestedInstTagRe.exec(msg.content)
+        while (mInst !== null) {
+          if (mInst[1]) survivingInstructionPaths.push(path.resolve(this.cwd, mInst[1]))
+          mInst = nestedInstTagRe.exec(msg.content)
+        }
+        let mGotcha = nestedGotchaTagRe.exec(msg.content)
+        while (mGotcha !== null) {
+          if (mGotcha[1]) survivingGotchaPaths.push(path.resolve(this.cwd, mGotcha[1]))
+          mGotcha = nestedGotchaTagRe.exec(msg.content)
+        }
+      }
+    }
+
+    this.nestedInstructionTracker = new NestedInstructionTracker({
+      cwd: this.cwd,
+      initialInstructionPaths: survivingInstructionPaths,
+      initialGotchaPaths: survivingGotchaPaths,
+      disabled: skipInstructions,
+      onlyStrictlyBelowCwd: !shouldLoadInitialWorkspaceInstructions
+    })
+  }
+
+  private syncMicroCompactStateWithHistory(): void {
+    const survivingToolIds = new Set<string>()
+    for (const msg of this.history) {
+      if (msg.role === "tool" && msg.toolCallId) {
+        survivingToolIds.add(msg.toolCallId)
+      }
+    }
+    const existingRecords = this.microCompactState.records()
+    if (existingRecords.length === 0) return
+    const lastCompleted = this.microCompactState.lastTurnCompletedAtMs
+    this.microCompactState.clear()
+    for (const rec of existingRecords) {
+      if (survivingToolIds.has(rec.toolCallId)) {
+        this.microCompactState.recordStub(rec)
+      }
+    }
+    if (lastCompleted !== undefined) {
+      this.microCompactState.markTurnCompleted(lastCompleted)
+    }
+    if (this.microCompactEnabled && this.history.length > 0 && this.microCompactState.size > 0) {
+      const synced = this.microCompactState.apply(this.history, { mode: "sticky_only" })
+      if (synced.changed) {
+        this.history = [...synced.messages]
+      }
+    }
+  }
+
   clear(): void {
     this.history = []
     this.sessionStartedAt = new Date().toISOString()
@@ -1821,6 +2057,7 @@ export class ChatSession {
     this.lastTurnAttachments = undefined
     this.todoUpdatedSinceLastTurn = false
     this.microCompactState.reset()
+    this.rebuildNestedInstructionTracker([])
     this.turnAttachmentTracker.reset()
     this.cachedFileContents.clear()
     this.toolCallResultMeta.clear()
@@ -2014,7 +2251,8 @@ export class ChatSession {
   getTurnSnapshots(): TurnSnapshotStore { return this.turnSnapshots }
 
   rewind(options: { readonly selector?: RewindSelector | undefined; readonly mode?: RewindMode | undefined } = {}): TurnRewindResult {
-    return executeSessionRewind({
+    const mode = options.mode ?? "both"
+    const res = executeSessionRewind({
       options,
       turnSnapshots: this.turnSnapshots,
       fileStateCache: this.fileStateCache,
@@ -2031,6 +2269,11 @@ export class ChatSession {
       },
       clearDiagnosticCache: () => this.lspBridge.clearDiagnosticCache()
     })
+    if (res.ok && res.rewoundTurns > 0 && (mode === "both" || mode === "conversation-only")) {
+      this.syncMicroCompactStateWithHistory()
+      this.rebuildNestedInstructionTracker(this.history)
+    }
+    return res
   }
 
   getContentReplacementState(): ContentReplacementState { return this.contentReplacementState }
@@ -2058,6 +2301,8 @@ export class ChatSession {
     this.lastObservedContextTokens = undefined
     this.lastObservedContextChars = 0
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
+    this.microCompactState.reset()
+    this.rebuildNestedInstructionTracker(this.history)
     this.turns = restored.turns
     this.totalInputTokens = restored.totalInputTokens
     this.totalOutputTokens = restored.totalOutputTokens
@@ -2182,14 +2427,17 @@ export class ChatSession {
       }
     })
 
-    return runMultiStepTurn(this.createTurnLoopHost(), {
-      userPrompt,
-      baseWireTools: wireTools,
-      dynamicToolCandidates,
-      deferredCandidatePool,
-      toolMap,
-      toolContext,
-      options
-    })
+    return Stream.provideContext(
+      runMultiStepTurn(this.createTurnLoopHost(), {
+        userPrompt,
+        baseWireTools: wireTools,
+        dynamicToolCandidates,
+        deferredCandidatePool,
+        toolMap,
+        toolContext,
+        options
+      }),
+      this.engineContext
+    )
   }
 }
