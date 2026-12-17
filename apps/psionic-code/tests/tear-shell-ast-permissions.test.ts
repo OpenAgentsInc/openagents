@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterAll, beforeAll, describe, expect } from "vitest"
+import { afterEach, beforeEach, describe, expect } from "vitest"
 import { gen, property, type Gen } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
 import {
@@ -701,7 +701,7 @@ describe("Tear PBT — --add-dir Workspace & Symlink Path Confinement (#14799)",
   let symlinkToOutside = ""
   let danglingSymlinkToOutside = ""
 
-  beforeAll(() => {
+  beforeEach(() => {
     rootTmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "psi-tear-add-dir-")))
     workspaceDir = path.join(rootTmp, "workspace")
     workspaceEvilSibling = path.join(rootTmp, "workspace-evil")
@@ -728,7 +728,7 @@ describe("Tear PBT — --add-dir Workspace & Symlink Path Confinement (#14799)",
     fs.symlinkSync(path.join(outsideSecretDir, "missing-leaf.txt"), danglingSymlinkToOutside)
   })
 
-  afterAll(() => {
+  afterEach(() => {
     if (rootTmp) {
       fs.rmSync(rootTmp, { recursive: true, force: true })
     }

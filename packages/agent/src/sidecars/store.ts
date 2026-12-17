@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron desktop main-process Psionic model store, multi-shard Range downloader, Qwen4 companions, and SHA-256 verifier in Node.js #14337)
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -295,8 +296,21 @@ export class PsionicModelStore extends EffectPubSubEmitter {
       return false;
     }
     try {
-      const st = fs.statSync(this.companionPath(companion));
-      return st.isFile() && st.size === companion.expectedBytes;
+      const targetPath = this.companionPath(companion);
+      const st = fs.statSync(targetPath);
+      if (!st.isFile() || st.size !== companion.expectedBytes) {
+        return false;
+      }
+      // Checkpoints like PQ4A v24_L11_24 and v35_L11_24 share identical byte size (90,470,232 B);
+      // verify SHA-256 on small companions (<= 256 MiB) so outdated checkpoints are detected accurately.
+      if (companion.sha256 && companion.expectedBytes <= 256 * 1024 * 1024) {
+        const digest = crypto
+          .createHash("sha256")
+          .update(fs.readFileSync(targetPath))
+          .digest("hex");
+        return digest.toLowerCase() === companion.sha256.toLowerCase();
+      }
+      return true;
     } catch {
       return false;
     }
@@ -608,7 +622,8 @@ export class PsionicModelStore extends EffectPubSubEmitter {
       }
       const firstShardPath = this.shardWeightsPath(variant, variant.shards[0]!);
       const ggufMeta =
-        expectedArchitectureForVariant(variant) === "nemotron_decision"
+        expectedArchitectureForVariant(variant) === "nemotron_decision" ||
+        expectedArchitectureForVariant(variant) === "nemochonk"
           ? undefined
           : await inspectManifestGgufMetaOnDisk(firstShardPath);
       const primaryMtime = manifestShards[0]?.mtime ?? verifiedAt;
@@ -1121,7 +1136,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
         ? "maple"
         : variant.overlayKind === "lora"
           ? "lora"
-          : variantArch === "nemotron_decision"
+          : variantArch === "nemotron_decision" || variantArch === "nemochonk"
             ? "safetensors"
             : variantArch === "qwen4exp"
               ? "qwen4"

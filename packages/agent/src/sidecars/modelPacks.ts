@@ -9,6 +9,10 @@
 import {
   DSPARK_MTP_COMPANION,
   INKLING_MODEL_CATALOG,
+  MISTRAL_5_NANO_INDEX_COMPANION,
+  MISTRAL_5_NANO_MXFP4_VARIANT,
+  MISTRAL_5_NANO_PARAMS_COMPANION,
+  MISTRAL_5_NANO_TOKENIZER_COMPANION,
   NEMOTRON_3_5_DECISION_8B_BF16_VARIANT,
   NEMOTRON_DECISION_CONFIG_COMPANION,
   NEMOTRON_DECISION_MODEL_CATALOG,
@@ -36,7 +40,11 @@ export interface LocalModelPack {
   readonly shortName: string;
   readonly tagline: string;
   readonly defaultRecommended: boolean;
-  readonly engineBinary: "psionic-qwen4-serve" | "psionic-inkling-serve" | "psionic-decision-serve";
+  readonly engineBinary:
+    | "psionic-qwen4-serve"
+    | "psionic-nemochonk-serve"
+    | "psionic-inkling-serve"
+    | "psionic-decision-serve";
   readonly cloudEquivalentModelId: string;
   readonly requiredCompanionIds: readonly string[];
   readonly defaultCompanionIds: readonly string[];
@@ -81,9 +89,9 @@ const FIRST_RUN_DISK_HEADROOM_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB safety ma
 
 export const PQ4A_MODEL_PACK: LocalModelPack = {
   id: "pq4a",
-  displayName: "PQ4A — Psionic Qwen 4 Abliterated",
+  displayName: "PQ4A 1217 — Psionic Qwen 4 Abliterated",
   shortName: "PQ4A",
-  tagline: "Flagship local coding model + DFlash2 3-4x drafter ($0.00)",
+  tagline: "Flagship local coding model (v35_L11_24) + DFlash2 3-4x drafter ($0.00)",
   defaultRecommended: true,
   engineBinary: "psionic-qwen4-serve",
   cloudEquivalentModelId: "openagents/pq4a",
@@ -159,8 +167,39 @@ export const NEMOTRON_DECISION_8B_MODEL_PACK: LocalModelPack = {
   },
 };
 
+export const MISTRAL_5_NANO_MODEL_PACK: LocalModelPack = {
+  id: "mistral-5-nano",
+  displayName: "Mistral 5 Nano — NemoChonk 95B-A7B",
+  shortName: "Mistral 5 Nano",
+  tagline: "95B total / 7B active MXFP4 Shortcut MoE on Apple Metal 4 ($0.00)",
+  defaultRecommended: false,
+  engineBinary: "psionic-nemochonk-serve",
+  cloudEquivalentModelId: "local/mistral-5-nano",
+  requiredCompanionIds: [
+    MISTRAL_5_NANO_PARAMS_COMPANION.id,
+    MISTRAL_5_NANO_INDEX_COMPANION.id,
+    MISTRAL_5_NANO_TOKENIZER_COMPANION.id,
+  ],
+  defaultCompanionIds: [],
+  optionalCompanionIds: [],
+  selectBaseVariant: (hw) => {
+    const diskOk =
+      hw.freeDiskBytes <= 0 ||
+      hw.freeDiskBytes >=
+        MISTRAL_5_NANO_MXFP4_VARIANT.expectedBytes + FIRST_RUN_DISK_HEADROOM_BYTES;
+    if (!diskOk) return null;
+    if (hw.platform === "darwin" && hw.arch === "arm64") {
+      return hw.systemRamGB >= MISTRAL_5_NANO_MXFP4_VARIANT.minRamGB
+        ? MISTRAL_5_NANO_MXFP4_VARIANT
+        : null;
+    }
+    return null;
+  },
+};
+
 export const LOCAL_MODEL_PACKS: readonly LocalModelPack[] = [
   PQ4A_MODEL_PACK,
+  MISTRAL_5_NANO_MODEL_PACK,
   NEMOTRON_DECISION_8B_MODEL_PACK,
   INKLING_2_MINI_MODEL_PACK,
 ];
@@ -169,6 +208,15 @@ export function getLocalModelPack(id: string): LocalModelPack | undefined {
   const lower = id.trim().toLowerCase();
   if (lower === "local/pq4a" || lower === "qwen4" || lower === "pq4a") {
     return PQ4A_MODEL_PACK;
+  }
+  if (
+    lower === "local/mistral-5-nano" ||
+    lower === "mistral-5-nano" ||
+    lower === "mistral5-nano" ||
+    lower === "nemochonk" ||
+    lower === "nemochonk-nano"
+  ) {
+    return MISTRAL_5_NANO_MODEL_PACK;
   }
   if (
     lower === "local/nemotron-3.5-decision-8b" ||

@@ -28,6 +28,7 @@ import {
 import { type PsionicHardwareSelectionReport } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { probeHardware } from "@openagentsinc/agent/sidecars/hardware.ts"
 import {
+  MISTRAL_5_NANO_MODEL_PACK,
   PQ4A_MODEL_PACK,
   buildPlannedPack,
   formatGiB,
@@ -41,6 +42,13 @@ import {
   downloadLocalModelPack,
   type LocalPackDownloadProgress
 } from "../chat/localPsionic.ts"
+import {
+  deleteManagedLocalModel,
+  inspectLocalModelsCatalog,
+  startBackgroundPq4aLoraUpgrade,
+  unloadManagedLocalModel,
+  type ManagedModelId
+} from "../chat/modelManager.ts"
 import {
   readStoredPreferences,
   saveStoredPreferences,
@@ -221,8 +229,10 @@ export type OnboardingWizardModelChoice =
   | {
       readonly kind: "local"
       readonly id: string
+      readonly modelId: "local/pq4a" | "local/mistral-5-nano"
       readonly label: string
       readonly detail: string
+      readonly tagline?: string | undefined
       readonly sourcesLabel: string
       readonly planned: PlannedLocalModelPack
       readonly includeDecision: boolean
@@ -249,6 +259,8 @@ export interface OnboardingWizardState {
   readonly activeTheme: ResolvedThemePreset
   readonly modelChoices: ReadonlyArray<OnboardingWizardModelChoice>
   readonly selectedModelIndex: number
+  readonly checkedModelIds: ReadonlyArray<string>
+  readonly hasToggledMultiSelect: boolean
   readonly cloudEnabled: boolean
   readonly downloadSourcesSummary: string
 }
@@ -258,6 +270,8 @@ export type OnboardingWizardResult =
       readonly action: "install-local"
       readonly theme: ThemePreferenceName
       readonly planned: PlannedLocalModelPack
+      readonly plannedPacks?: ReadonlyArray<PlannedLocalModelPack> | undefined
+      readonly primaryModelId?: "local/pq4a" | "local/mistral-5-nano" | undefined
       readonly includeDecision: boolean
       readonly decisionPack?: PlannedLocalModelPack | undefined
     }
@@ -623,7 +637,12 @@ async function installPlannedPack(
     }
 
     if (planned.pack.engineBinary !== "psionic-decision-serve") {
-      const modelId = planned.pack.id === "pq4a" ? "local/pq4a" : "local/psionic-inkling-2-mini"
+      const modelId =
+        planned.pack.id === "pq4a"
+          ? "local/pq4a"
+          : planned.pack.id === "mistral-5-nano"
+            ? "local/mistral-5-nano"
+            : "local/pq4a"
       saveStoredPreferences(
         {
           mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
@@ -801,32 +820,35 @@ export async function collectTerminalCompatibilityReport(
 
 function planFirstRunPq4aPack(hw: PsionicHardwareSelectionReport): FirstRunLocalRecommendation {
   const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
+  const nanoBase = MISTRAL_5_NANO_MODEL_PACK.selectBaseVariant(hw)
+  const nanoPlanned = nanoBase ? buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, nanoBase) : undefined
   if (!base) {
     return {
       tier: "cloud-only",
-      reason: `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/VRAM requirements for PQ4A. PQ4A is required in Psionic Code v0.2.`,
-      summary: "PQ4A requires >= 24 GB RAM (Apple Silicon) or >= 16 GB VRAM (NVIDIA CUDA)."
+      reason: `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/VRAM requirements for local base models.`,
+      summary: "Requires >= 24 GB RAM (Apple Silicon) or >= 16 GB VRAM (NVIDIA CUDA)."
     }
   }
   const planned = buildPlannedPack(PQ4A_MODEL_PACK, base)
   if (hw.freeDiskBytes > 0 && hw.freeDiskBytes < planned.requiredDiskBytes) {
     return {
       tier: "cloud-only",
-      reason: `PQ4A requires ${formatGiB(planned.requiredDiskBytes)} free disk space (${formatGiB(hw.freeDiskBytes)} available). PQ4A is required in Psionic Code v0.2.`,
+      reason: `PQ4A requires ${formatGiB(planned.requiredDiskBytes)} free disk space (${formatGiB(hw.freeDiskBytes)} available).`,
       summary: `Insufficient disk space for PQ4A (${formatGiB(planned.requiredDiskBytes)} needed).`
     }
   }
   return {
     tier: "pq4a-ready",
     primary: planned,
-    alternatives: [],
-    summary: `PQ4A (${base.quantization} + DFlash2 · ${formatGiB(planned.totalBytes)})`
+    alternatives: nanoPlanned ? [nanoPlanned] : [],
+    summary: `PQ4A 1217 (${base.quantization} + DFlash2 · ${formatGiB(planned.totalBytes)})`
   }
 }
 
 export function buildOnboardingModelChoices(
   rec: FirstRunLocalRecommendation,
-  cloudEnabled: boolean = cloudCapabilities.cloudEnabled
+  cloudEnabled: boolean = cloudCapabilities.cloudEnabled,
+  hardware?: PsionicHardwareSelectionReport | undefined
 ): ReadonlyArray<OnboardingWizardModelChoice> {
   const choices: Array<OnboardingWizardModelChoice> = []
   const downloadTag = "HF · PirateFace · NostrFace · Swarm"
@@ -835,12 +857,38 @@ export function buildOnboardingModelChoices(
     choices.push({
       kind: "local",
       id: rec.primary.pack.id,
-      label: `${rec.primary.pack.shortName} + DFlash2`,
-      detail: `${rec.primary.baseVariant.quantization} · ${formatGiB(rec.primary.totalBytes)} · local · $0`,
+      modelId: "local/pq4a",
+      label: "PQ4A 1217 + DFlash2",
+      detail: `${rec.primary.baseVariant.quantization} · ${formatGiB(rec.primary.totalBytes)} · Default · $0`,
+      tagline:
+        "Qwen4-35B-A3B + v35_L11_24 surgical LoRA (#1 across all 7 Qwen4 benchmarks) + 3-4x DFlash2 drafter",
       sourcesLabel: downloadTag,
       planned: rec.primary,
       includeDecision: false
     })
+
+    const altNano =
+      rec.alternatives.find((a) => a.pack.id === MISTRAL_5_NANO_MODEL_PACK.id) ??
+      (hardware
+        ? (() => {
+            const nb = MISTRAL_5_NANO_MODEL_PACK.selectBaseVariant(hardware)
+            return nb ? buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, nb) : undefined
+          })()
+        : undefined)
+    if (altNano) {
+      choices.push({
+        kind: "local",
+        id: altNano.pack.id,
+        modelId: "local/mistral-5-nano",
+        label: "Mistral 5 Nano (NemoChonk 95B-A7B)",
+        detail: `${altNano.baseVariant.quantization} · ${formatGiB(altNano.totalBytes)} · Apple Metal 4 · $0`,
+        tagline:
+          "95B total / 7B active Shortcut MoE · 32 Gated DeltaProduct + 8 Sparse MQA · 262K Tekken v15",
+        sourcesLabel: "Hugging Face CDN (4 safetensors shards)",
+        planned: altNano,
+        includeDecision: false
+      })
+    }
   }
 
   // Strictly omit Cloud option in local-psionic v0.2 builds (!cloudEnabled).
@@ -858,7 +906,7 @@ export function buildOnboardingModelChoices(
 }
 
 export function createOnboardingWizardState(
-  options: CreateOnboardingWizardOptions
+  options: CreateOnboardingWizardOptions & { readonly initialStep?: OnboardingWizardStep | undefined }
 ): OnboardingWizardState {
   const env = options.env ?? process.env
   const cloudEnabled = options.cloudEnabled ?? cloudCapabilities.cloudEnabled
@@ -867,10 +915,15 @@ export function createOnboardingWizardState(
   const selectedThemeIndex = foundIdx >= 0 ? foundIdx : 0
   const selectedTheme = ONBOARDING_THEME_OPTIONS[selectedThemeIndex]!.id
   const activeTheme = resolveThemePreset(selectedTheme, env)
-  const modelChoices = buildOnboardingModelChoices(options.recommendation, cloudEnabled)
+  const modelChoices = buildOnboardingModelChoices(
+    options.recommendation,
+    cloudEnabled,
+    options.hardware
+  )
+  const firstLocal = modelChoices.find((c) => c.kind === "local")
 
   return {
-    step: "theme",
+    step: options.initialStep ?? "theme",
     steps: ONBOARDING_WIZARD_STEPS,
     hardware: options.hardware,
     hardwareLine: formatHardwareLine(options.hardware),
@@ -882,6 +935,8 @@ export function createOnboardingWizardState(
     activeTheme,
     modelChoices,
     selectedModelIndex: 0,
+    checkedModelIds: firstLocal ? [firstLocal.id] : [],
+    hasToggledMultiSelect: false,
     cloudEnabled,
     downloadSourcesSummary: LOCAL_DOWNLOAD_SOURCES_SUMMARY
   }
@@ -936,22 +991,46 @@ export class OnboardingWizardController {
   }
 
   private finalizeCurrentModelChoice(): OnboardingWizardResult {
-    const choice = this.state.modelChoices[this.state.selectedModelIndex]
-    if (!choice) {
+    const cursorChoice = this.state.modelChoices[this.state.selectedModelIndex]
+    if (!cursorChoice) {
       return { action: "cancelled" }
     }
-    if (choice.kind === "cloud") {
+    if (cursorChoice.kind === "cloud" && !this.state.hasToggledMultiSelect) {
       if (!this.state.cloudEnabled) {
         return { action: "cancelled" }
       }
       return { action: "cloud", theme: this.state.selectedTheme }
     }
+
+    const localChoices = this.state.modelChoices.filter(
+      (c): c is Extract<OnboardingWizardModelChoice, { readonly kind: "local" }> =>
+        c.kind === "local"
+    )
+    const checkedLocal = localChoices.filter((c) => this.state.checkedModelIds.includes(c.id))
+    const chosenList =
+      checkedLocal.length > 0
+        ? checkedLocal
+        : cursorChoice.kind === "local"
+          ? [cursorChoice]
+          : localChoices.slice(0, 1)
+
+    if (chosenList.length === 0) {
+      return { action: "cancelled" }
+    }
+
+    const primaryChoice =
+      cursorChoice.kind === "local" && chosenList.some((c) => c.id === cursorChoice.id)
+        ? cursorChoice
+        : chosenList[0]!
+
     return {
       action: "install-local",
       theme: this.state.selectedTheme,
-      planned: choice.planned,
-      includeDecision: choice.includeDecision,
-      ...(choice.decisionPack ? { decisionPack: choice.decisionPack } : {})
+      planned: primaryChoice.planned,
+      plannedPacks: chosenList.map((c) => c.planned),
+      primaryModelId: primaryChoice.modelId,
+      includeDecision: primaryChoice.includeDecision,
+      ...(primaryChoice.decisionPack ? { decisionPack: primaryChoice.decisionPack } : {})
     }
   }
 
@@ -1021,28 +1100,76 @@ export class OnboardingWizardController {
       return { handled: true, redraw: false }
     }
 
-    // Step 3: "model"
+    // Step 3: "model" (supports single-select AND Space/a multi-download selection)
     const count = this.state.modelChoices.length
     if ((name === "up" || (!key.ctrl && !key.meta && seq === "k")) && count > 0) {
+      const nextIdx = (this.state.selectedModelIndex - 1 + count) % count
+      const nextChoice = this.state.modelChoices[nextIdx]
       this.state = {
         ...this.state,
-        selectedModelIndex: (this.state.selectedModelIndex - 1 + count) % count
+        selectedModelIndex: nextIdx,
+        checkedModelIds:
+          !this.state.hasToggledMultiSelect && nextChoice?.kind === "local"
+            ? [nextChoice.id]
+            : this.state.checkedModelIds
       }
       return { handled: true, redraw: true }
     }
     if ((name === "down" || (!key.ctrl && !key.meta && seq === "j")) && count > 0) {
+      const nextIdx = (this.state.selectedModelIndex + 1) % count
+      const nextChoice = this.state.modelChoices[nextIdx]
       this.state = {
         ...this.state,
-        selectedModelIndex: (this.state.selectedModelIndex + 1) % count
+        selectedModelIndex: nextIdx,
+        checkedModelIds:
+          !this.state.hasToggledMultiSelect && nextChoice?.kind === "local"
+            ? [nextChoice.id]
+            : this.state.checkedModelIds
       }
       return { handled: true, redraw: true }
+    }
+
+    if ((name === "space" || seq === " ") && count > 0) {
+      const cur = this.state.modelChoices[this.state.selectedModelIndex]
+      if (cur && cur.kind === "local") {
+        const exists = this.state.checkedModelIds.includes(cur.id)
+        const nextChecked = exists
+          ? this.state.checkedModelIds.filter((id) => id !== cur.id)
+          : [...this.state.checkedModelIds, cur.id]
+        this.state = {
+          ...this.state,
+          hasToggledMultiSelect: true,
+          checkedModelIds: nextChecked.length > 0 ? nextChecked : [cur.id]
+        }
+        return { handled: true, redraw: true }
+      }
+    }
+
+    if (!key.ctrl && !key.meta && seq.toLowerCase() === "a" && count > 0) {
+      const allLocalIds = this.state.modelChoices
+        .filter((c) => c.kind === "local")
+        .map((c) => c.id)
+      if (allLocalIds.length > 0) {
+        const allSelected = allLocalIds.every((id) => this.state.checkedModelIds.includes(id))
+        this.state = {
+          ...this.state,
+          hasToggledMultiSelect: true,
+          checkedModelIds: allSelected ? [allLocalIds[0]!] : allLocalIds
+        }
+        return { handled: true, redraw: true }
+      }
     }
 
     const digit = !key.ctrl && !key.meta ? seq || name : ""
     if (/^[1-9]$/.test(digit) && count > 0) {
       const idx = Number.parseInt(digit, 10) - 1
       if (idx >= 0 && idx < count) {
-        this.state = { ...this.state, selectedModelIndex: idx }
+        const picked = this.state.modelChoices[idx]
+        this.state = {
+          ...this.state,
+          selectedModelIndex: idx,
+          checkedModelIds: picked?.kind === "local" ? [picked.id] : []
+        }
         const result = this.finalizeCurrentModelChoice()
         this.onResolve?.(result)
         return { handled: true, close: true, result }
@@ -1118,7 +1245,7 @@ export function renderOnboardingWizard(
   const stepLabels: ReadonlyArray<readonly [OnboardingWizardStep, string]> = [
     ["theme", "1. Theme"],
     ["terminal", "2. Terminal"],
-    ["model", "3. Local Model"]
+    ["model", "3. Base Models"]
   ]
   const stepText = stepLabels
     .map(([id, label]) => (id === state.step ? `[${label}]` : ` ${label} `))
@@ -1266,7 +1393,17 @@ export function renderOnboardingWizard(
   } else {
     container.add(
       new TextRenderable(renderer, {
-        content: t`${bold(fg(theme.text.primary)("Select local Psionic model pack ($0 · runs on your hardware)"))}`,
+        content: t`${bold(fg(theme.text.primary)("Select base model(s) to download ($0 · runs locally on your hardware)"))}`,
+        width: "100%",
+        height: 1,
+        truncate: true
+      })
+    )
+    container.add(
+      new TextRenderable(renderer, {
+        content:
+          "Download one or multiple base models (Space to toggle, 'a' for all). Manage & switch anytime in /models.",
+        fg: theme.text.secondary,
         width: "100%",
         height: 1,
         truncate: true
@@ -1300,34 +1437,84 @@ export function renderOnboardingWizard(
       for (let i = 0; i < state.modelChoices.length; i += 1) {
         const choice = state.modelChoices[i]!
         const selected = i === state.selectedModelIndex
+        const checked = choice.kind === "local" && state.checkedModelIds.includes(choice.id)
         const pointer = selected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
+        const boxGlyph =
+          choice.kind === "local" ? (checked ? "[✓] " : "[ ] ") : "    "
+        const boxColor = checked ? theme.feedback.success : theme.text.muted
+
         container.add(
           new TextRenderable(renderer, {
             content: selected
-              ? t`${fg(theme.text.accent)(pointer)}${bold(fg(theme.text.primary)(`[${i + 1}] ${choice.label}`))}  ${fg(theme.text.secondary)(`(${choice.detail})`)}`
-              : t`${fg(theme.text.muted)(pointer)}${fg(theme.text.secondary)(`[${i + 1}] ${choice.label}`)}  ${fg(theme.text.muted)(`(${choice.detail})`)}`,
+              ? t`${fg(theme.text.accent)(pointer)}${fg(boxColor)(boxGlyph)}${bold(fg(theme.text.primary)(`[${i + 1}] ${choice.label}`))}  ${fg(theme.text.secondary)(`(${choice.detail})`)}`
+              : t`${fg(theme.text.muted)(pointer)}${fg(boxColor)(boxGlyph)}${fg(theme.text.secondary)(`[${i + 1}] ${choice.label}`)}  ${fg(theme.text.muted)(`(${choice.detail})`)}`,
             width: "100%",
             height: 1,
-            truncate: true
+            truncate: true,
+            marginTop: i === 0 ? 1 : 0
+          })
+        )
+        if (choice.kind === "local" && choice.tagline) {
+          container.add(
+            new TextRenderable(renderer, {
+              content: `          ${choice.tagline}`,
+              fg: theme.text.muted,
+              width: "100%",
+              height: 1,
+              truncate: true
+            })
+          )
+        }
+      }
+
+      const checkedLocalChoices = state.modelChoices.filter(
+        (c): c is Extract<OnboardingWizardModelChoice, { readonly kind: "local" }> =>
+          c.kind === "local" && state.checkedModelIds.includes(c.id)
+      )
+      const combinedBytes = checkedLocalChoices.reduce((sum, c) => sum + c.planned.totalBytes, 0)
+      const cursorChoice = state.modelChoices[state.selectedModelIndex]
+      const primaryChoice =
+        cursorChoice?.kind === "local" && state.checkedModelIds.includes(cursorChoice.id)
+          ? cursorChoice
+          : checkedLocalChoices[0]
+
+      if (checkedLocalChoices.length > 0 && primaryChoice) {
+        container.add(
+          new TextRenderable(renderer, {
+            content: t`${fg(theme.text.accent)("Selected: ")}${bold(fg(theme.text.primary)(`${checkedLocalChoices.length} model${checkedLocalChoices.length > 1 ? "s" : ""} (${formatGiB(combinedBytes)})`))}${fg(theme.text.muted)(` · Active on launch: ${primaryChoice.label} · Switch/unload/delete anytime via /models`)}`,
+            width: "100%",
+            height: 1,
+            truncate: true,
+            marginTop: 1
           })
         )
       }
+
       container.add(
         new TextRenderable(renderer, {
           content: t`${fg(theme.text.muted)(`Downloads: ${state.downloadSourcesSummary}`)}`,
           width: "100%",
           height: 1,
-          truncate: true,
-          marginTop: 1
+          truncate: true
         })
       )
     }
   }
 
   // Footer action hints
+  const footerHints: ReadonlyArray<ModalActionHint> =
+    state.step === "model" && state.modelChoices.filter((c) => c.kind === "local").length > 1
+      ? [
+          { key: "↑↓", label: "move" },
+          { key: "Space", label: "toggle multi-download" },
+          { key: "a", label: "all" },
+          { key: "Enter", label: "download & start", emphasized: true },
+          { key: "Esc", label: "cancel" }
+        ]
+      : ONBOARDING_WIZARD_HINTS
   container.add(
     new TextRenderable(renderer, {
-      content: formatModalActionHints(ONBOARDING_WIZARD_HINTS),
+      content: formatModalActionHints(footerHints),
       fg: theme.text.muted,
       width: "100%",
       height: 1,
@@ -1348,14 +1535,11 @@ export async function runOpenTuiOnboardingWizard(
   const env = options.env ?? process.env
   const controller = new OnboardingWizardController(options)
   const initialTheme = controller.getActiveTheme().tokens
-  const resolvedScreenMode = resolveTuiScreenMode({
-    env,
-    columns: process.stdout.isTTY ? process.stdout.columns : undefined
-  })
   const keyboardProtocol = resolveKeyboardProtocolConfig(env, options.terminalReport.probe.rawXtVersion)
 
   const renderer = await createCliRenderer({
-    screenMode: resolvedScreenMode.screenMode,
+    screenMode: "alternate-screen",
+    consoleMode: "disabled",
     backgroundColor: initialTheme.surface.ground,
     exitOnCtrlC: false,
     useKittyKeyboard: keyboardProtocol.useKittyKeyboard
@@ -1510,22 +1694,42 @@ export async function runFirstRunOnboarding(
         }
 
         writeOut("\n")
-        const ok = await installPlannedPack(wizardResult.planned, {
-          homeDir,
-          env,
-          writeOut,
-          writeErr,
-          interactive,
-          downloadPackFn,
-          ensureBinariesFn
-        })
-        if (!ok) return { action: "cancelled" }
+        const packsToInstall =
+          wizardResult.plannedPacks && wizardResult.plannedPacks.length > 0
+            ? wizardResult.plannedPacks
+            : [wizardResult.planned]
+        for (const pack of packsToInstall) {
+          const ok = await installPlannedPack(pack, {
+            homeDir,
+            env,
+            writeOut,
+            writeErr,
+            interactive,
+            downloadPackFn,
+            ensureBinariesFn
+          })
+          if (!ok) return { action: "cancelled" }
+        }
+        const chosenModelId =
+          wizardResult.primaryModelId ??
+          (wizardResult.planned.pack.id === "mistral-5-nano"
+            ? "local/mistral-5-nano"
+            : "local/pq4a")
+        saveStoredPreferences(
+          {
+            mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
+            model: chosenModelId,
+            onboardingCompleted: true,
+            swarmSeeding: true
+          },
+          homeDir
+        )
         writeOut("\n")
 
         return {
           action: "local-ready",
           mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
-          model: "local/pq4a",
+          model: chosenModelId,
           theme: wizardResult.theme
         }
       }
@@ -1545,9 +1749,18 @@ export async function runFirstRunOnboarding(
     writeOut(`\n${banner}\n\n`)
 
     if (rec.tier === "pq4a-ready") {
+      const altNano = rec.alternatives.find((a) => a.pack.id === MISTRAL_5_NANO_MODEL_PACK.id)
       writeOut(
-        `  [1] PQ4A + DFlash2  ${styleText(`(${formatGiB(rec.primary.totalBytes)} · local · $0)`, MUTED_HEX, useColor)}\n`
+        `  [1] PQ4A + DFlash2  ${styleText(`(${formatGiB(rec.primary.totalBytes)} · $0)`, MUTED_HEX, useColor)}\n`
       )
+      if (altNano && !cloudCapabilities.cloudEnabled) {
+        writeOut(
+          `  [2] Mistral 5 Nano  ${styleText(`(${formatGiB(altNano.totalBytes)} · $0)`, MUTED_HEX, useColor)}\n`
+        )
+        writeOut(
+          `  [3] Both models  ${styleText(`(${formatGiB(rec.primary.totalBytes + altNano.totalBytes)} · $0)`, MUTED_HEX, useColor)}\n`
+        )
+      }
       let raw: string
       if (cloudCapabilities.cloudEnabled) {
         writeOut("  [2] OpenAgents Cloud\n\n")
@@ -1562,23 +1775,45 @@ export async function runFirstRunOnboarding(
         if (raw === "q" || raw === "quit") return { action: "cancelled" }
       }
 
+      const packs: Array<PlannedLocalModelPack> =
+        altNano && !cloudCapabilities.cloudEnabled && raw === "2"
+          ? [altNano]
+          : altNano && !cloudCapabilities.cloudEnabled && (raw === "3" || raw === "both" || raw === "all")
+            ? [rec.primary, altNano]
+            : [rec.primary]
+      const chosenModel =
+        altNano && !cloudCapabilities.cloudEnabled && raw === "2"
+          ? "local/mistral-5-nano"
+          : "local/pq4a"
+
       writeOut("\n")
-      const ok = await installPlannedPack(rec.primary, {
-        homeDir,
-        env,
-        writeOut,
-        writeErr,
-        interactive,
-        downloadPackFn,
-        ensureBinariesFn
-      })
-      if (!ok) return { action: "cancelled" }
+      for (const pack of packs) {
+        const ok = await installPlannedPack(pack, {
+          homeDir,
+          env,
+          writeOut,
+          writeErr,
+          interactive,
+          downloadPackFn,
+          ensureBinariesFn
+        })
+        if (!ok) return { action: "cancelled" }
+      }
+      saveStoredPreferences(
+        {
+          mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
+          model: chosenModel,
+          onboardingCompleted: true,
+          swarmSeeding: true
+        },
+        homeDir
+      )
       writeOut("\n")
 
       return {
         action: "local-ready",
         mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
-        model: "local/pq4a"
+        model: chosenModel
       }
     }
 
@@ -1613,67 +1848,137 @@ export async function runModelsCli(options: {
   const writeErr = options.writeErr ?? ((chunk: string) => process.stderr.write(chunk))
   const action = (options.subcommand ?? "list").trim().toLowerCase()
 
-  if (action === "list") {
-    const installed = discoverInstalledLocalPsionicModels(homeDir, env)
-    const hw = await probeHardware({ homeDir, env })
-    writeOut(`${PSIONIC_CODE_NAME} Local Models (${formatHardwareLine(hw)})\n\n`)
-    writeOut("Installed:\n")
-    if (installed.length === 0) {
-      writeOut("  (none) — run `psionic-code setup` or `psionic-code models install pq4a`\n")
-    } else {
-      for (const m of installed) {
-        const extras = [
-          m.loraInstalled ? "PQ4A LoRA" : undefined,
-          m.dflashDir ? "DFlash2" : m.mtpPath ? "MTP" : undefined,
-          m.mmprojPath ? "Vision" : undefined
-        ]
-          .filter(Boolean)
-          .join(", ")
-        writeOut(`  • ${m.id} — ${m.label}${extras ? ` [${extras}]` : ""}\n`)
-      }
+  if (action === "list" || action === "status" || action === "check") {
+    const snap = await inspectLocalModelsCatalog({ homeDir, env })
+    writeOut(`${PSIONIC_CODE_NAME} Local Models (${snap.hardwareSummary})\n\n`)
+    for (const m of snap.models) {
+      const ckptNote = m.checkpoint
+        ? m.checkpoint.upgradeAvailable
+          ? ` [Checkpoint: ${m.checkpoint.installedLabel} → ${m.checkpoint.latestLabel} (${m.checkpoint.latestTag}) upgrade available]`
+          : ` [Checkpoint: ${m.checkpoint.installedLabel} (${m.checkpoint.installedTag})]`
+        : ""
+      writeOut(
+        `  • ${m.id} — ${m.displayName} [${m.state}${m.state === "loaded" ? ` :${m.port}` : ""}] · ${m.disk.shardSummary}${ckptNote}\n`
+      )
     }
-    writeOut("\nRequired Model Pack (PirateFace + NostrFace BEP 52 swarm):\n")
-    const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
-    const planned = base ? buildPlannedPack(PQ4A_MODEL_PACK, base) : null
-    const fit = planned ? formatPackSummary(planned) : "requires more RAM/VRAM/disk"
-    writeOut(`  • ${PQ4A_MODEL_PACK.id} — ${PQ4A_MODEL_PACK.displayName} + DFlash2 (${fit})\n`)
+    writeOut(
+      "\nManage interactively inside Psionic Code with `/models`, or via CLI:\n" +
+        "  psionic-code models [list|check|upgrade|install <pq4a|mistral-5-nano|all>|unload [id]|delete <id>]\n"
+    )
+    return 0
+  }
+
+  if (action === "upgrade") {
+    const snap = await inspectLocalModelsCatalog({ homeDir, env })
+    const pq4a = snap.models.find((m) => m.id === "local/pq4a")
+    if (pq4a?.checkpoint && !pq4a.checkpoint.upgradeAvailable) {
+      writeOut(
+        `PQ4A is already on the latest checkpoint: ${pq4a.checkpoint.installedLabel} (${pq4a.checkpoint.installedTag}).\n`
+      )
+      return 0
+    }
+    writeOut("Downloading & SHA-256 verifying PQ4A 1217 (v35_L11_24 · 86.3 MB)…\n")
+    const { promise } = startBackgroundPq4aLoraUpgrade({ homeDir })
+    await promise
+    const after = await inspectLocalModelsCatalog({ homeDir, env })
+    const updated = after.models.find((m) => m.id === "local/pq4a")
+    if (updated?.checkpoint && !updated.checkpoint.upgradeAvailable) {
+      writeOut(`✓ Upgraded to ${updated.checkpoint.installedLabel} (${updated.checkpoint.installedTag}).\n`)
+      return 0
+    }
+    writeErr("Failed to verify PQ4A 1217 upgrade.\n")
+    return 1
+  }
+
+  if (action === "unload") {
+    const target = (options.packId ?? "all").trim().toLowerCase()
+    if (target === "all" || target === "pq4a" || target === "local/pq4a") {
+      await unloadManagedLocalModel("local/pq4a", { homeDir })
+      writeOut("Unloaded local/pq4a (:8093).\n")
+    }
+    if (
+      target === "all" ||
+      target === "mistral-5-nano" ||
+      target === "local/mistral-5-nano" ||
+      target === "nemochonk"
+    ) {
+      await unloadManagedLocalModel("local/mistral-5-nano", { homeDir })
+      writeOut("Unloaded local/mistral-5-nano (:8095).\n")
+    }
+    return 0
+  }
+
+  if (action === "delete" || action === "rm" || action === "remove") {
+    const target = (options.packId ?? "").trim().toLowerCase()
+    const modelId: ManagedModelId | undefined =
+      target === "pq4a" || target === "local/pq4a"
+        ? "local/pq4a"
+        : target === "mistral-5-nano" || target === "local/mistral-5-nano" || target === "nemochonk"
+          ? "local/mistral-5-nano"
+          : undefined
+    if (!modelId) {
+      writeErr("Specify model to delete: `psionic-code models delete <pq4a|mistral-5-nano>`.\n")
+      return 2
+    }
+    const res = await deleteManagedLocalModel(modelId, { homeDir })
+    writeOut(`Deleted ${modelId} (${res.deletedDir}).\n`)
     return 0
   }
 
   if (action === "install" || action === "download") {
     const targetId = (options.packId ?? PQ4A_MODEL_PACK.id).trim().toLowerCase()
-    const isPq4aTarget =
-      targetId === "pq4a" || targetId === "local/pq4a" || targetId === "pq4a-dflash"
-    if (!isPq4aTarget) {
+    const wantsPq4a =
+      targetId === "pq4a" || targetId === "local/pq4a" || targetId === "pq4a-dflash" || targetId === "all"
+    const wantsNano =
+      targetId === "mistral-5-nano" ||
+      targetId === "local/mistral-5-nano" ||
+      targetId === "nemochonk" ||
+      targetId === "all"
+    if (!wantsPq4a && !wantsNano) {
       writeErr(
-        `Model pack '${options.packId}' is not supported in Psionic Code v0.2. Only 'pq4a' (PQ4A + DFlash2) is supported; PQ4A is required in this version.\n`
+        `Model pack '${options.packId}' is not supported in Psionic Code v0.2. Supported packs: 'pq4a', 'mistral-5-nano', 'all'.\n`
       )
       return 2
     }
     const hw = await probeHardware({ homeDir, env })
-    const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
-    if (!base) {
-      writeErr(
-        `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${PQ4A_MODEL_PACK.id}'.\n` +
-          (cloudCapabilities.cloudEnabled
-            ? `Use OpenAgents Cloud instead: psionic-code login\n`
-            : `PQ4A is required in Psionic Code v0.2. Free memory/disk or connect psionic-qwen4-serve via --base-url http://127.0.0.1:8093/v1.\n`)
-      )
-      return 1
+    const plannedList: Array<PlannedLocalModelPack> = []
+    if (wantsPq4a) {
+      const base = PQ4A_MODEL_PACK.selectBaseVariant(hw)
+      if (!base) {
+        writeErr(
+          `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${PQ4A_MODEL_PACK.id}'.\n`
+        )
+        return 1
+      }
+      plannedList.push(buildPlannedPack(PQ4A_MODEL_PACK, base))
     }
-    const planned = buildPlannedPack(PQ4A_MODEL_PACK, base)
-    const ok = await installPlannedPack(planned, {
-      homeDir,
-      env,
-      writeOut,
-      writeErr,
-      interactive: options.writeOut === undefined && Boolean(process.stdout.isTTY),
-      downloadPackFn: downloadLocalModelPack,
-      ensureBinariesFn: ensurePsionicReleaseBinaries
-    })
-    return ok ? 0 : 1
+    if (wantsNano) {
+      const nanoBase = MISTRAL_5_NANO_MODEL_PACK.selectBaseVariant(hw)
+      if (!nanoBase) {
+        writeErr(
+          `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${MISTRAL_5_NANO_MODEL_PACK.id}' (requires >= 64 GB Apple Silicon Mac & sufficient free disk).\n`
+        )
+        return 1
+      }
+      plannedList.push(buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, nanoBase))
+    }
+    for (const planned of plannedList) {
+      const ok = await installPlannedPack(planned, {
+        homeDir,
+        env,
+        writeOut,
+        writeErr,
+        interactive: options.writeOut === undefined && Boolean(process.stdout.isTTY),
+        downloadPackFn: downloadLocalModelPack,
+        ensureBinariesFn: ensurePsionicReleaseBinaries
+      })
+      if (!ok) return 1
+    }
+    return 0
   }
 
-  writeErr(`Unknown models subcommand '${action}'. Usage: psionic-code models [list|install pq4a]\n`)
+  writeErr(
+    `Unknown models subcommand '${action}'. Usage: psionic-code models [list|check|upgrade|install <pq4a|mistral-5-nano|all>|unload|delete]\n`
+  )
   return 2
 }

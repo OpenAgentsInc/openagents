@@ -96,7 +96,8 @@ export const PsionicPreferences = Schema.Struct({
   tuiScreenMode: Schema.optionalKey(PreferenceTuiScreenMode),
   reasoningEffort: Schema.optionalKey(ReasoningEffortProfile),
   onboardingCompleted: Schema.optionalKey(Schema.Boolean),
-  swarmSeeding: Schema.optionalKey(Schema.Boolean)
+  swarmSeeding: Schema.optionalKey(Schema.Boolean),
+  ignoredModelUpgradeId: Schema.optionalKey(Schema.String)
 })
 export type PsionicPreferences = typeof PsionicPreferences.Type
 
@@ -341,6 +342,7 @@ interface MutablePreferencesDraft {
   reasoningEffort?: ReasoningEffortProfile
   onboardingCompleted?: boolean
   swarmSeeding?: boolean
+  ignoredModelUpgradeId?: string
 }
 
 function buildMergedPreferences(
@@ -378,6 +380,10 @@ function buildMergedPreferences(
   const reasoningEffort = patch.reasoningEffort ?? existing.reasoningEffort
   const onboardingCompleted = patch.onboardingCompleted ?? existing.onboardingCompleted
   const swarmSeeding = patch.swarmSeeding ?? existing.swarmSeeding
+  const ignoredModelUpgradeId =
+    patch.ignoredModelUpgradeId !== undefined
+      ? patch.ignoredModelUpgradeId.trim()
+      : existing.ignoredModelUpgradeId
 
   const raw: MutablePreferencesDraft = {}
   if (mode !== undefined) raw.mode = mode
@@ -396,5 +402,8 @@ function buildMergedPreferences(
   if (reasoningEffort !== undefined) raw.reasoningEffort = reasoningEffort
   if (onboardingCompleted !== undefined) raw.onboardingCompleted = onboardingCompleted
   if (swarmSeeding !== undefined) raw.swarmSeeding = swarmSeeding
+  if (ignoredModelUpgradeId !== undefined && ignoredModelUpgradeId.length > 0) {
+    raw.ignoredModelUpgradeId = ignoredModelUpgradeId
+  }
   return Schema.decodeSync(PsionicPreferences)(raw)
 }

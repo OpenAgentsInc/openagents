@@ -4,7 +4,7 @@
 import fs from "node:fs"
 import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
-import { tbenchCapabilities } from "#capabilities/tbench"
+import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 
 export const CommandKind = Schema.Literals(["prompt", "local", "local-tui"])
@@ -12,6 +12,8 @@ export type CommandKind = typeof CommandKind.Type
 
 export const CommandModalId = Schema.Literals([
   "model",
+  "models",
+  "model-upgrade",
   "theme",
   "config",
   "mcp",
@@ -80,10 +82,19 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     kind: "local-tui",
     description: cloudCapabilities.cloudEnabled
       ? "List or switch across Cloud, Custom, and Local Psionic models"
-      : "List or switch active local Psionic models",
+      : "Switch active local Psionic model and reasoning effort",
     argumentHint: "[id|#]",
-    aliases: ["models"],
     modal: "model"
+  },
+  {
+    name: "models",
+    kind: "local-tui",
+    description:
+      "Open Local Models Manager (load, unload, download, resume partial, upgrade, re-verify, delete)",
+    argumentHint: "[status|upgrade|ignore|reset]",
+    aliases: ["upgrade-model", "model-upgrade"],
+    submitImmediately: true,
+    modal: "models"
   },
   ...(cloudCapabilities.cloudEnabled
     ? ([
@@ -148,7 +159,7 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true,
     modal: "diff"
   },
-  ...(tbenchCapabilities.tbenchEnabled
+  ...(tbenchUiCapabilities.tbenchEnabled
     ? ([
         {
           name: "bench",

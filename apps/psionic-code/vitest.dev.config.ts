@@ -10,7 +10,8 @@ export default defineConfig({
     conditions: ["psionic-dev-tbench", "import", "module", "node", "default"],
     alias: {
       "#capabilities/cloud": path.join(here, "src/capabilities/cloud.disabled.ts"),
-      "#capabilities/tbench": path.join(here, "src/capabilities/tbench.live.ts")
+      "#capabilities/tbench": path.join(here, "src/capabilities/tbench.live.ts"),
+      "#capabilities/tbench-ui": path.join(here, "src/capabilities/tbenchUi.live.ts")
     }
   },
   define: {

@@ -18,7 +18,10 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import zlib from "node:zlib"
-import { PSIONIC_SIDECAR_RELEASE } from "../../../packages/agent/src/sidecars/binaryResolver.ts"
+import {
+  PSIONIC_SIDECAR_RELEASE,
+  sanitizeLinuxElfFileInPlace
+} from "../../../packages/agent/src/sidecars/binaryResolver.ts"
 import {
   EXTERNAL_OPENTUI_NATIVE_PKGS,
   LOCAL_PSIONIC_DEFINE_ARGS,
@@ -61,7 +64,10 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
       "qwen4-kernels.metal",
       "openagents-swarm"
     ],
-    optionalNativeFiles: []
+    optionalNativeFiles: [
+      "psionic-nemochonk-serve",
+      "nemochonk-kernels.metal"
+    ]
   },
   {
     slug: "darwin-x64",
@@ -610,7 +616,13 @@ function buildPlatformPackage(
       continue
     }
     const isKernel = file.endsWith(".metal") || file.endsWith(".ptxb") || file.endsWith(".cu")
-    if (copyIfPresent(src, path.join(targetBinDir, file), !isKernel)) {
+    const destPath = path.join(targetBinDir, file)
+    if (copyIfPresent(src, destPath, !isKernel)) {
+      if (spec.os === "linux" && !isKernel) {
+        if (sanitizeLinuxElfFileInPlace(destPath)) {
+          console.log(`[build-npm] sanitized Nix ELF interpreter -> FHS on ${spec.slug}/${file}`)
+        }
+      }
       staged.push(file)
     }
   }

@@ -8,7 +8,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import * as Effect from "effect/Effect"
-import { tbenchCapabilities } from "#capabilities/tbench"
+import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
 import {
@@ -1700,12 +1700,12 @@ export function compactMidTurnMessages(
           ranges.add("image")
           filesRead.set(target, ranges)
         } else if (
-          tbenchCapabilities.formatVisualToolLedgerAction(
+          tbenchUiCapabilities.formatVisualToolLedgerAction(
             call.name,
             pickStringArg(parsedArgs, "kind")
           ) !== undefined
         ) {
-          const actionDesc = tbenchCapabilities.formatVisualToolLedgerAction(
+          const actionDesc = tbenchUiCapabilities.formatVisualToolLedgerAction(
             call.name,
             pickStringArg(parsedArgs, "kind")
           )!

@@ -187,6 +187,32 @@ function discoverCompiledBinaries(outDir: string): ReadonlyArray<string> {
             `[verify-local-bundle] Forbidden non-PQ4A sidecar staged in ${entry.name}/bin/: ${fname}`
           )
         }
+        if (entry.name.includes("linux") && !fname.endsWith(".ptxb") && !fname.endsWith(".so")) {
+          const fullBin = path.join(binDir, fname)
+          if (fs.statSync(fullBin).isFile()) {
+            const head = fs.readFileSync(fullBin).subarray(0, 65_536)
+            if (head.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {
+              const ePhoff = Number(head.readBigUInt64LE(32))
+              const ePhentsize = head.readUInt16LE(54)
+              const ePhnum = head.readUInt16LE(56)
+              for (let i = 0; i < ePhnum; i += 1) {
+                const off = ePhoff + i * ePhentsize
+                if (off + 40 <= head.length && head.readUInt32LE(off) === 3) {
+                  const pOff = Number(head.readBigUInt64LE(off + 8))
+                  const pSz = Number(head.readBigUInt64LE(off + 32))
+                  if (pOff + pSz <= head.length) {
+                    const interp = head.subarray(pOff, pOff + pSz).toString("utf8").replace(/\0+$/, "")
+                    if (interp.startsWith("/nix/store/")) {
+                      throw new Error(
+                        `[verify-local-bundle] Unsanitized Nix ELF PT_INTERP (${interp}) in ${entry.name}/bin/${fname}`
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
     for (const exeName of ["psionic-code", "psionic-code.exe"]) {

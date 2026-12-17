@@ -28,7 +28,11 @@ import {
 import { resolveSwarmLocatorWithFallback } from "./nostrfaceClient.ts";
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
-export type ExpectedGgufArchitecture = "inkling2_loop" | "qwen4exp" | "nemotron_decision";
+export type ExpectedGgufArchitecture =
+  | "inkling2_loop"
+  | "qwen4exp"
+  | "nemotron_decision"
+  | "nemochonk";
 
 /**
  * Validates a GGUF v3 checkpoint (magic `"GGUF"`, version 3, `general.architecture` matching
@@ -52,7 +56,7 @@ export async function validateGGUFHeader(
       return `${baseName} is too small to be a valid GGUF file.`;
     }
 
-    if (expectedArch === "nemotron_decision") {
+    if (expectedArch === "nemotron_decision" || expectedArch === "nemochonk") {
       const headerLen = head.readBigUInt64LE(0);
       if (headerLen < 2n || headerLen > 67_108_864n || head[8] !== 0x7b) {
         return `${baseName} is not a valid safetensors checkpoint (bad header).`;
@@ -151,6 +155,7 @@ export function expectedArchitectureForVariant(
   const family = resolveVariantModelFamily(variant);
   if (family === "qwen4-35b-a3b") return "qwen4exp";
   if (family === "nemotron-3.5-decision-8b") return "nemotron_decision";
+  if (family === "mistral-5-nano") return "nemochonk";
   return "inkling2_loop";
 }
 

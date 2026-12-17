@@ -64,6 +64,26 @@ import { createExportModalDescriptor, renderExportModal } from "../../src/tui/mo
 import { createHooksModalDescriptor, renderHooksModal } from "../../src/tui/modals/hooksModal.ts"
 import { createMemoryModalDescriptor, renderMemoryModal } from "../../src/tui/modals/memoryModal.ts"
 import {
+  createModelUpgradeModalDescriptor,
+  renderModelUpgradeModal
+} from "../../src/tui/modals/modelUpgradeModal.ts"
+import {
+  createModelsManagerModalDescriptor,
+  renderModelsManagerModal
+} from "../../src/tui/modals/modelsManagerModal.ts"
+import {
+  OnboardingWizardController,
+  collectTerminalCompatibilityReport,
+  renderOnboardingWizard
+} from "../../src/modes/setupCli.ts"
+import {
+  MISTRAL_5_NANO_MODEL_PACK,
+  PQ4A_MODEL_PACK,
+  buildPlannedPack,
+  planFirstRunLocalPack
+} from "@openagentsinc/agent/sidecars/modelPacks.ts"
+import { MISTRAL_5_NANO_MXFP4_VARIANT } from "@openagentsinc/agent/sidecars/catalog.ts"
+import {
   createBypassPermissionsDialogDescriptor,
   createInvalidSettingsDialogDescriptor,
   createMCPServerMultiselectDialogDescriptor,
@@ -2815,6 +2835,418 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
         ]
       })
       return mountDescriptorStory(renderer, container, theme, desc, renderWorktreeExitDialog)
+    }
+  },
+  {
+    id: "model-upgrade-available",
+    title: "Model Upgrade — Outdated Base Checkpoint (PQ4A 1214 → 1217)",
+    category: "Management Modals",
+    wave: "Wave 4",
+    description:
+      "Non-blocking model upgrade screen shown when a previous supported checkpoint (PQ4A 1214 · v24_L11_24) is installed and PQ4A 1217 (v35_L11_24) is available, offering background download, remind later, or persistent ignore.",
+    checklist: [
+      "Clearly distinguishes Installed (PQ4A 1214 · previous supported) vs Latest (PQ4A 1217 · default)",
+      "Shows 7-benchmark NVFP4 head-to-head scorecard and 0 B base GGUF reuse",
+      "Background upgrade, Remind later, and Ignore options + /upgrade-model hint are scannable"
+    ],
+    mount: (renderer, container, theme) => {
+      const desc = createModelUpgradeModalDescriptor({
+        state: {
+          phase: "upgrade-available",
+          installedReleaseLabel: "PQ4A 1214",
+          installedCheckpointTag: "v24_L11_24",
+          installedSha256Prefix: "50236401a207",
+          installedSupportNote: "Previous supported model",
+          latestReleaseId: "pq4a-1217-v35",
+          latestReleaseLabel: "PQ4A 1217",
+          latestCheckpointTag: "v35_L11_24",
+          latestSha256Prefix: "8872c9f5cadf",
+          downloadSizeLabel: "86.3 MB",
+          baseModelSummary: "Qwen4-35B-A3B Q4_K_M (32.9 GB · verified, 0 B re-download)",
+          companionSummary: "DFlash2 B=8 ready"
+        }
+      })
+      return mountDescriptorStory(renderer, container, theme, desc, renderModelUpgradeModal)
+    }
+  },
+  {
+    id: "model-upgrade-downloading",
+    title: "Model Upgrade — Background Download in Progress",
+    category: "Management Modals",
+    wave: "Wave 4",
+    description:
+      "Live progress view while PQ4A 1217 (v35_L11_24) downloads and verifies SHA-256 in the background while the active session continues running on PQ4A 1214.",
+    checklist: [
+      "Progress bar, MB transferred/total, throughput, and CDN source are clear",
+      "Explains Esc closes the dialog while background transfer continues uninterrupted",
+      "Cancel download action is clearly separated"
+    ],
+    mount: (renderer, container, theme) => {
+      const desc = createModelUpgradeModalDescriptor({
+        state: {
+          phase: "downloading",
+          installedReleaseLabel: "PQ4A 1214",
+          installedCheckpointTag: "v24_L11_24",
+          installedSha256Prefix: "50236401a207",
+          installedSupportNote: "Active for current turn",
+          latestReleaseId: "pq4a-1217-v35",
+          latestReleaseLabel: "PQ4A 1217",
+          latestCheckpointTag: "v35_L11_24",
+          latestSha256Prefix: "8872c9f5cadf",
+          downloadSizeLabel: "86.3 MB",
+          baseModelSummary: "Qwen4-35B-A3B Q4_K_M (32.9 GB · reused)",
+          companionSummary: "DFlash2 B=8 ready",
+          progress: {
+            downloadedBytes: 57_888_948,
+            totalBytes: 90_470_232,
+            bytesPerSecond: 41_943_040,
+            sourceLabel: "Hugging Face CDN",
+            statusNote:
+              "Session remains active on PQ4A 1214 — reloads 127.0.0.1:8093 automatically once SHA-256 verified & idle."
+          }
+        }
+      })
+      return mountDescriptorStory(renderer, container, theme, desc, renderModelUpgradeModal)
+    }
+  },
+  {
+    id: "model-upgrade-up-to-date",
+    title: "Model Upgrade — Up to Date (/upgrade-model)",
+    category: "Management Modals",
+    wave: "Wave 4",
+    description:
+      "Status screen opened via `/upgrade-model` when the latest PQ4A 1217 (v35_L11_24) checkpoint and Qwen4-35B-A3B base weights are already installed and verified.",
+    checklist: [
+      "Green SHA-256 verified badge confirms PQ4A 1217 (v35_L11_24) is active",
+      "Base GGUF shards and DFlash2 companion status are shown together",
+      "Offers on-demand SHA-256 checksum re-verification"
+    ],
+    mount: (renderer, container, theme) => {
+      const desc = createModelUpgradeModalDescriptor({
+        state: {
+          phase: "up-to-date",
+          installedReleaseLabel: "PQ4A 1217",
+          installedCheckpointTag: "v35_L11_24",
+          installedSha256Prefix: "8872c9f5cadf",
+          installedSupportNote: "Latest default model",
+          latestReleaseId: "pq4a-1217-v35",
+          latestReleaseLabel: "PQ4A 1217",
+          latestCheckpointTag: "v35_L11_24",
+          latestSha256Prefix: "8872c9f5cadf",
+          downloadSizeLabel: "86.3 MB",
+          baseModelSummary: "Qwen4-35B-A3B Q4_K_M (32.9 GB · 2/2 shards verified)",
+          companionSummary: "DFlash2 B=8 (754 MB · verified)"
+        }
+      })
+      return mountDescriptorStory(renderer, container, theme, desc, renderModelUpgradeModal)
+    }
+  },
+  {
+    id: "models-manager-all-in-one",
+    title: "Models Manager (/models) — Loaded + Update + Partial Overview",
+    category: "Management Modals",
+    wave: "Wave 4",
+    description:
+      "Unified `/models` Local Models Manager showing loaded PQ4A (with PQ4A 1214 → 1217 background upgrade, unload RAM, re-download/verify, delete) alongside a partial Mistral 5 Nano download.",
+    checklist: [
+      "Shows live runtime (:8093), checkpoint upgrade (1214 → 1217), and 7-column scorecard",
+      "Exposes Load, Unload RAM, Upgrade, Re-download/verify, Ignore, and Delete in one screen",
+      "Displays sibling Mistral 5 Nano partial download percentage at a glance"
+    ],
+    mount: (renderer, container, theme) => {
+      const desc = createModelsManagerModalDescriptor({
+        catalog: {
+          hardware: {
+            platform: "darwin",
+            arch: "arm64",
+            backend: "metal",
+            systemRamGB: 128,
+            systemRamMB: 131_072,
+            workingSetMB: 98_304,
+            gpuVramTotalGB: 0,
+            gpuVramTotalMB: 0,
+            gpuVramFreeMB: 0,
+            freeDiskBytes: 112_000_000_000,
+            unifiedMemory: true
+          },
+          hardwareSummary: "Apple Metal · 128 GB RAM · 104.3 GB free disk",
+          freeDiskBytes: 112_000_000_000,
+          models: [
+            {
+              id: "local/pq4a",
+              packId: "pq4a",
+              displayName: "PQ4A — Psionic Qwen 4 Abliterated",
+              shortName: "PQ4A 1217",
+              architectureSummary: "Qwen4-35B-A3B MoE + L11–L24 Surgical LoRA + DFlash2 B=8",
+              port: 8093,
+              provider: "psionic-pq4a",
+              state: "loaded",
+              isActiveInSession: true,
+              binaryReady: true,
+              loadedProps: {
+                modelId: "local/pq4a",
+                activeLoraId: "pq4a",
+                activeLoraPath: "/Users/admin/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors",
+                dflashReady: true,
+                draftK: 7,
+                contextWindowTokens: 262_144,
+                maxSlots: 1
+              },
+              checkpoint: {
+                installedLabel: "PQ4A 1214",
+                installedTag: "v24_L11_24",
+                installedShaPrefix: "50236401a207",
+                supportNote: "Previous supported model",
+                latestReleaseId: "pq4a-1217-v35",
+                latestLabel: "PQ4A 1217",
+                latestTag: "v35_L11_24",
+                latestShaPrefix: "8872c9f5cadf",
+                upgradeAvailable: true,
+                upgradeBytes: 90_470_232,
+                ignored: false
+              },
+              disk: {
+                dirPath: "/Users/admin/.openagents/models/qwen4-35b-a3b",
+                onDiskBytes: 36_320_000_000,
+                expectedBytes: 36_320_000_000,
+                partialBytes: 0,
+                partFileCount: 0,
+                shardSummary: "Base GGUF verified (Qwen4-35B-A3B-Q4_K_M)",
+                companionSummary: "DFlash2 B=8 ready"
+              },
+              hardwareFit: {
+                compatible: true,
+                summary: "Recommended (Q4_K_M · 33.8 GB)"
+              }
+            },
+            {
+              id: "local/mistral-5-nano",
+              packId: "mistral-5-nano",
+              displayName: "Mistral 5 Nano — NemoChonk 95B-A7B",
+              shortName: "Mistral 5 Nano",
+              architectureSummary: "95B total / 7B active MXFP4 Shortcut MoE · 32 GDP + 8 Sparse MQA",
+              port: 8095,
+              provider: "psionic-nemochonk",
+              state: "partial",
+              isActiveInSession: false,
+              binaryReady: true,
+              disk: {
+                dirPath: "/Users/admin/.openagents/models/mistral-5-nano",
+                onDiskBytes: 21_400_000_000,
+                expectedBytes: 63_329_284_335,
+                partialBytes: 21_400_000_000,
+                partFileCount: 1,
+                shardSummary: "1/4 shards complete · 19.9 GB / 59.0 GB on disk (resumable)",
+                companionSummary: "262K Tekken v15 · Metal 4 GDP"
+              },
+              hardwareFit: {
+                compatible: true,
+                summary: "Fits 128 GB Apple Metal (59.0 GB)"
+              }
+            }
+          ]
+        }
+      })
+      return mountDescriptorStory(renderer, container, theme, desc, renderModelsManagerModal)
+    }
+  },
+  {
+    id: "models-manager-partial-resume",
+    title: "Models Manager (/models) — Partial Download Resume & Delete",
+    category: "Management Modals",
+    wave: "Wave 4",
+    description:
+      "Unified `/models` screen focused on an incomplete Mistral 5 Nano download (.part file saved), offering HTTP Range resume, clean re-download, or delete.",
+    checklist: [
+      "Shows exact saved .part bytes (19.9 GB / 59.0 GB · 34%) and remaining download size",
+      "Offers Resume download (Enter/d), Clean re-download (r), and Delete partial (x)",
+      "Shows PQ4A 1217 loaded cleanly alongside"
+    ],
+    mount: (renderer, container, theme) => {
+      const desc = createModelsManagerModalDescriptor({
+        initialModelId: "local/mistral-5-nano",
+        catalog: {
+          hardware: {
+            platform: "darwin",
+            arch: "arm64",
+            backend: "metal",
+            systemRamGB: 128,
+            systemRamMB: 131_072,
+            workingSetMB: 98_304,
+            gpuVramTotalGB: 0,
+            gpuVramTotalMB: 0,
+            gpuVramFreeMB: 0,
+            freeDiskBytes: 112_000_000_000,
+            unifiedMemory: true
+          },
+          hardwareSummary: "Apple Metal · 128 GB RAM · 104.3 GB free disk",
+          freeDiskBytes: 112_000_000_000,
+          models: [
+            {
+              id: "local/pq4a",
+              packId: "pq4a",
+              displayName: "PQ4A — Psionic Qwen 4 Abliterated",
+              shortName: "PQ4A 1217",
+              architectureSummary: "Qwen4-35B-A3B MoE + L11–L24 Surgical LoRA + DFlash2 B=8",
+              port: 8093,
+              provider: "psionic-pq4a",
+              state: "loaded",
+              isActiveInSession: true,
+              binaryReady: true,
+              checkpoint: {
+                installedLabel: "PQ4A 1217",
+                installedTag: "v35_L11_24",
+                installedShaPrefix: "8872c9f5cadf",
+                supportNote: "Latest default model",
+                latestReleaseId: "pq4a-1217-v35",
+                latestLabel: "PQ4A 1217",
+                latestTag: "v35_L11_24",
+                latestShaPrefix: "8872c9f5cadf",
+                upgradeAvailable: false,
+                upgradeBytes: 90_470_232,
+                ignored: false
+              },
+              disk: {
+                dirPath: "/Users/admin/.openagents/models/qwen4-35b-a3b",
+                onDiskBytes: 36_320_000_000,
+                expectedBytes: 36_320_000_000,
+                partialBytes: 0,
+                partFileCount: 0,
+                shardSummary: "Base GGUF verified (Qwen4-35B-A3B-Q4_K_M)",
+                companionSummary: "DFlash2 B=8 ready"
+              },
+              hardwareFit: {
+                compatible: true,
+                summary: "Recommended (Q4_K_M · 33.8 GB)"
+              }
+            },
+            {
+              id: "local/mistral-5-nano",
+              packId: "mistral-5-nano",
+              displayName: "Mistral 5 Nano — NemoChonk 95B-A7B",
+              shortName: "Mistral 5 Nano",
+              architectureSummary: "95B total / 7B active MXFP4 Shortcut MoE · 32 GDP + 8 Sparse MQA",
+              port: 8095,
+              provider: "psionic-nemochonk",
+              state: "partial",
+              isActiveInSession: false,
+              binaryReady: true,
+              disk: {
+                dirPath: "/Users/admin/.openagents/models/mistral-5-nano",
+                onDiskBytes: 21_400_000_000,
+                expectedBytes: 63_329_284_335,
+                partialBytes: 21_400_000_000,
+                partFileCount: 1,
+                shardSummary: "1/4 shards complete · 19.9 GB / 59.0 GB on disk (resumable)",
+                companionSummary: "262K Tekken v15 · Metal 4 GDP"
+              },
+              hardwareFit: {
+                compatible: true,
+                summary: "Fits 128 GB Apple Metal (59.0 GB)"
+              }
+            }
+          ]
+        }
+      })
+      return mountDescriptorStory(renderer, container, theme, desc, renderModelsManagerModal)
+    }
+  },
+  {
+    id: "onboarding-base-models-multiselect",
+    title: "First-Run Onboarding — Multi-Select Base Models (PQ4A 1217 + Mistral 5 Nano)",
+    category: "Core Pickers & Diagnostics",
+    wave: "Wave 4",
+    description:
+      "First-run base model selection screen letting users select PQ4A 1217, Mistral 5 Nano, or check both (`Space` / `a`) to download multiple base models up front.",
+    checklist: [
+      "Lists both PQ4A 1217 + DFlash2 and Mistral 5 Nano (NemoChonk 95B-A7B)",
+      "Multi-download checkboxes ([✓]) and combined GB total update cleanly",
+      "Notes that models can be switched, unloaded, or deleted anytime via /models"
+    ],
+    mount: (renderer, container, theme) => {
+      const hw = {
+        platform: "darwin" as const,
+        arch: "arm64",
+        backend: "metal",
+        systemRamGB: 128,
+        systemRamMB: 131_072,
+        workingSetMB: 98_304,
+        gpuVramTotalGB: 0,
+        gpuVramTotalMB: 0,
+        gpuVramFreeMB: 0,
+        freeDiskBytes: 180_000_000_000,
+        unifiedMemory: true
+      }
+      const baseRec = planFirstRunLocalPack(hw)
+      const nanoPlanned = buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, MISTRAL_5_NANO_MXFP4_VARIANT)
+      const rec =
+        baseRec.tier === "pq4a-ready"
+          ? {
+              ...baseRec,
+              primary: buildPlannedPack(PQ4A_MODEL_PACK, baseRec.primary.baseVariant),
+              alternatives: [nanoPlanned]
+            }
+          : baseRec
+      const controller = new OnboardingWizardController({
+        hardware: hw,
+        recommendation: rec,
+        terminalReport: {
+          terminalLabel: "ghostty 1.2.3",
+          columns: 120,
+          colorDepth: "truecolor",
+          inTmux: false,
+          screenMode: { screenMode: "alternate-screen", source: "default" },
+          keyboardProtocol: { useKittyKeyboard: true, useModifyOtherKeys: false },
+          probe: {
+            responded: true,
+            rawXtVersion: "ghostty 1.2.3",
+            terminalName: "ghostty",
+            terminalVersion: "1.2.3",
+            isXtermJs: false,
+            supportsOsc8: true,
+            supportsKittyKeyboard: true,
+            supportsOsc94: true
+          },
+          checks: [],
+          hasWarnings: false
+        },
+        env: { COLORTERM: "truecolor" },
+        initialTheme: theme === LIGHT_PSIONIC_THEME ? "light" : "dark",
+        cloudEnabled: false
+      })
+      // Advance to step 3 ("model") and check both base models ('a')
+      controller.handleKey({ name: "return", sequence: "\r", ctrl: false, meta: false, shift: false })
+      controller.handleKey({ name: "return", sequence: "\r", ctrl: false, meta: false, shift: false })
+      controller.handleKey({ name: "a", sequence: "a", ctrl: false, meta: false, shift: false })
+
+      const draw = (): void => {
+        clearBox(container)
+        const cardWrap = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "column",
+          flexGrow: 0
+        })
+        container.add(cardWrap)
+        renderOnboardingWizard(renderer, cardWrap, {
+          ...controller.getState(),
+          activeTheme: {
+            name: "preview",
+            tokens: theme,
+            colorDepth: "truecolor"
+          }
+        })
+      }
+      draw()
+      return {
+        handleKey: (k) => {
+          const res = controller.handleKey(k)
+          if (res.handled) {
+            draw()
+            return true
+          }
+          return false
+        }
+      }
     }
   }
 ]

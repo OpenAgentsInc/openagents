@@ -317,7 +317,11 @@ export function selectDefaultVariant(
 }
 
 
-export type PsionicModelFamily = "inkling-2-mini" | "qwen4-35b-a3b" | "nemotron-3.5-decision-8b";
+export type PsionicModelFamily =
+  | "inkling-2-mini"
+  | "qwen4-35b-a3b"
+  | "nemotron-3.5-decision-8b"
+  | "mistral-5-nano";
 
 export interface PsionicModelShard {
   readonly fileName: string;
@@ -394,6 +398,7 @@ export interface PsionicCompanionFile {
 
 export const QWEN4_MODEL_DIR_NAME = "qwen4-35b-a3b";
 export const NEMOTRON_DECISION_MODEL_DIR_NAME = "nemotron-3.5-decision-8b";
+export const MISTRAL_5_NANO_MODEL_DIR_NAME = "mistral-5-nano";
 
 export const QWEN4_35B_A3B_Q4KM_SHARDS: readonly PsionicModelShard[] = [
   {
@@ -692,10 +697,70 @@ export const NEMOTRON_DECISION_MODEL_CATALOG: readonly PsionicModelVariant[] = [
   NEMOTRON_3_5_DECISION_8B_BF16_VARIANT,
 ];
 
+const MISTRAL_5_NANO_REV = "9cd610c3f4de49ebdaed5ca745acee74757713d6";
+const MISTRAL_5_NANO_BASE_URL =
+  `https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/resolve/${MISTRAL_5_NANO_REV}`;
+
+export const MISTRAL_5_NANO_MXFP4_SHARDS: readonly PsionicModelShard[] = [
+  {
+    fileName: "consolidated-00001-of-00004.safetensors",
+    downloadURL: `${MISTRAL_5_NANO_BASE_URL}/consolidated-00001-of-00004.safetensors`,
+    expectedBytes: 19_998_636_842,
+    sha256: "f7a6ffbcbe96242076b318ede8d13e9e38564722a32408d8518a8120ba25ba3e",
+  },
+  {
+    fileName: "consolidated-00002-of-00004.safetensors",
+    downloadURL: `${MISTRAL_5_NANO_BASE_URL}/consolidated-00002-of-00004.safetensors`,
+    expectedBytes: 19_978_548_978,
+    sha256: "6b7d762f3d42c0814af95b8072eeb80cf6fdf84bce5a11872cc76d8d7b5f156e",
+  },
+  {
+    fileName: "consolidated-00003-of-00004.safetensors",
+    downloadURL: `${MISTRAL_5_NANO_BASE_URL}/consolidated-00003-of-00004.safetensors`,
+    expectedBytes: 19_998_712_196,
+    sha256: "c223213ae9037270e62d21d140c9df7dea0811c7f7cd5586b2cb1eeb59e3e1c5",
+  },
+  {
+    fileName: "consolidated-00004-of-00004.safetensors",
+    downloadURL: `${MISTRAL_5_NANO_BASE_URL}/consolidated-00004-of-00004.safetensors`,
+    expectedBytes: 3_314_684_526,
+    sha256: "259048d286b6ba23b26c9664336be73976a7d9f296ac975420152c9a26b5bf54",
+  },
+];
+
+export const MISTRAL_5_NANO_MXFP4_VARIANT: PsionicModelVariant = {
+  id: "mistral-5-nano-mxfp4",
+  name: "Mistral 5 Nano — NemoChonk 95B-A7B (MXFP4)",
+  shortLabel: "MXFP4 (64 GB+ Apple Silicon)",
+  architecture: "Mistral 5 Nano 95B total / 7B active Shortcut MoE (32 GDP + 8 Sparse MQA)",
+  quantization: "MXFP4",
+  fileName: "consolidated-00001-of-00004.safetensors",
+  downloadURL: MISTRAL_5_NANO_MXFP4_SHARDS[0]!.downloadURL,
+  expectedBytes: 63_290_582_542,
+  sha256: MISTRAL_5_NANO_MXFP4_SHARDS[0]!.sha256,
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  minRamGB: 64,
+  minVramGB: 64,
+  sourceURL: "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
+  isCustom: false,
+  baseVariantId: null,
+  requiresHFToken: false,
+  httpRangeEnd: null,
+  overlayKind: null,
+  modelFamily: "mistral-5-nano",
+  installDirName: MISTRAL_5_NANO_MODEL_DIR_NAME,
+  shards: MISTRAL_5_NANO_MXFP4_SHARDS,
+};
+
+export const MISTRAL_5_NANO_MODEL_CATALOG: readonly PsionicModelVariant[] = [
+  MISTRAL_5_NANO_MXFP4_VARIANT,
+];
+
 export const PSIONIC_MODEL_CATALOG: readonly PsionicModelVariant[] = [
   ...INKLING_MODEL_CATALOG,
   ...QWEN4_MODEL_CATALOG,
   ...NEMOTRON_DECISION_MODEL_CATALOG,
+  ...MISTRAL_5_NANO_MODEL_CATALOG,
 ];
 
 export const DSPARK_MTP_COMPANION: PsionicCompanionFile = AGENT_DSPARK_MTP_COMPANION;
@@ -751,10 +816,10 @@ export const QWEN4_MMPROJ_BF16_COMPANION: PsionicCompanionFile = {
   },
 };
 
-/** Optional PQ4A v24_L11_24 surgical refusal-removed LoRA adapter stored in `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/`. */
-export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
+/** Previous supported PQ4A 1214 (v24_L11_24) surgical LoRA adapter preserved for offline & graceful background upgrades. */
+export const QWEN4_PQ4A_V24_LORA_COMPANION: PsionicCompanionFile = {
   id: "qwen4-pq4a-v24-lora",
-  name: "PQ4A Surgical LoRA (v24_L11_24)",
+  name: "PQ4A 1214 Surgical LoRA (v24_L11_24)",
   baseVariantId: QWEN4_35B_A3B_Q4KM.id,
   fileName: "adapter_model.safetensors",
   downloadURL:
@@ -765,7 +830,7 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   sha256: "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a",
   diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
   description:
-    "Surgical 14-layer (L11-L24) PEFT LoRA adapter for Psionic Qwen 4 Abliterated (+86.3 MiB, 26 outer layers bit-exact 0.0).",
+    "Previous supported surgical 14-layer (L11-L24) PEFT LoRA adapter for Psionic Qwen 4 Abliterated (PQ4A 1214 · v24_L11_24).",
   optional: true,
   modelFamily: "qwen4-35b-a3b",
   installDirName: `${QWEN4_MODEL_DIR_NAME}/psionic-surgical-lora`,
@@ -773,6 +838,31 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
     piecesRoot: "f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215",
     infohashV2: "83c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c",
     repoInfohashV1: "e85a8f83597430e0506076ca35678d2302d04f1f",
+    pathInRepoTorrent: "adapter_model.safetensors",
+  },
+};
+
+/** Latest default PQ4A 1217 (v35_L11_24) surgical refusal-removed LoRA adapter stored in `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/`. */
+export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
+  id: "qwen4-pq4a-v35-lora",
+  name: "PQ4A 1217 Surgical LoRA (v35_L11_24)",
+  baseVariantId: QWEN4_35B_A3B_Q4KM.id,
+  fileName: "adapter_model.safetensors",
+  downloadURL:
+    "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/c7a246f5b6205fe4f47983460d6179618128955c/adapter_model.safetensors",
+  sourceURL: "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated",
+  bytes: 90_470_232,
+  expectedBytes: 90_470_232,
+  sha256: "8872c9f5cadfda57e4cd0f9740fbfe5371e10fde0d15f013c13bbf6444bb795a",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  description:
+    "Latest surgical 14-layer (L11-L24) PEFT LoRA adapter for Psionic Qwen 4 Abliterated (PQ4A 1217 · v35_L11_24, #1 across all 7 Qwen4 benchmarks).",
+  optional: true,
+  modelFamily: "qwen4-35b-a3b",
+  installDirName: `${QWEN4_MODEL_DIR_NAME}/psionic-surgical-lora`,
+  swarm: {
+    piecesRoot: "f9438ac5f9e4eea7d331aa191facfc325d7239b9cd5bc75a2665753d299b75c9",
+    infohashV2: "aa3ca038aeedd2d8e40b02dd5f54305873e20e5337bd0e9802e4ae0b63b6f82e",
     pathInRepoTorrent: "adapter_model.safetensors",
   },
 };
@@ -869,10 +959,68 @@ export const NEMOTRON_DECISION_COMPANIONS: readonly PsionicCompanionFile[] = [
   NEMOTRON_DECISION_TOKENIZER_COMPANION,
 ];
 
+export const MISTRAL_5_NANO_PARAMS_COMPANION: PsionicCompanionFile = {
+  id: "mistral-5-nano-params",
+  name: "Mistral 5 Nano Architecture Params",
+  baseVariantId: MISTRAL_5_NANO_MXFP4_VARIANT.id,
+  fileName: "params.json",
+  downloadURL: `${MISTRAL_5_NANO_BASE_URL}/params.json`,
+  sourceURL: "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
+  bytes: 3_908,
+  expectedBytes: 3_908,
+  sha256: "71eac6d54e6636845b090254b840e7950992e0be5ff4a0fe0ef5e8fa03b4a297",
+  diskHeadroomBytes: 1_048_576,
+  description: "Mistral 5 Nano hybrid GDP + Sparse MQA architecture parameters (3.9 KB).",
+  optional: true,
+  modelFamily: "mistral-5-nano",
+  installDirName: MISTRAL_5_NANO_MODEL_DIR_NAME,
+};
+
+export const MISTRAL_5_NANO_INDEX_COMPANION: PsionicCompanionFile = {
+  id: "mistral-5-nano-safetensors-index",
+  name: "Mistral 5 Nano Safetensors Index",
+  baseVariantId: MISTRAL_5_NANO_MXFP4_VARIANT.id,
+  fileName: "consolidated.safetensors.index.json",
+  downloadURL: `${MISTRAL_5_NANO_BASE_URL}/consolidated.safetensors.index.json`,
+  sourceURL: "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
+  bytes: 5_169_469,
+  expectedBytes: 5_169_469,
+  sha256: "9e0350894488e0523c593261ce9a952fb89ef2c8b086ad75cba7943c848bd36c",
+  diskHeadroomBytes: 16 * 1024 * 1024,
+  description: "Mistral 5 Nano 4-shard safetensors tensor map (5.2 MB).",
+  optional: true,
+  modelFamily: "mistral-5-nano",
+  installDirName: MISTRAL_5_NANO_MODEL_DIR_NAME,
+};
+
+export const MISTRAL_5_NANO_TOKENIZER_COMPANION: PsionicCompanionFile = {
+  id: "mistral-5-nano-tekken-tokenizer",
+  name: "Mistral 5 Nano Tekken v15 Tokenizer",
+  baseVariantId: MISTRAL_5_NANO_MXFP4_VARIANT.id,
+  fileName: "tekken.json",
+  downloadURL: `${MISTRAL_5_NANO_BASE_URL}/tekken.json`,
+  sourceURL: "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
+  bytes: 33_528_416,
+  expectedBytes: 33_528_416,
+  sha256: "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c",
+  diskHeadroomBytes: 64 * 1024 * 1024,
+  description: "Mistral Tekken v15 262,144-vocab tokenizer (33.5 MB).",
+  optional: true,
+  modelFamily: "mistral-5-nano",
+  installDirName: MISTRAL_5_NANO_MODEL_DIR_NAME,
+};
+
+export const MISTRAL_5_NANO_COMPANIONS: readonly PsionicCompanionFile[] = [
+  MISTRAL_5_NANO_PARAMS_COMPANION,
+  MISTRAL_5_NANO_INDEX_COMPANION,
+  MISTRAL_5_NANO_TOKENIZER_COMPANION,
+];
+
 export const PSIONIC_COMPANION_CATALOG: readonly PsionicCompanionFile[] = [
   DSPARK_MTP_COMPANION,
   ...QWEN4_COMPANIONS,
   ...NEMOTRON_DECISION_COMPANIONS,
+  ...MISTRAL_5_NANO_COMPANIONS,
 ];
 
 export function resolveVariantModelFamily(
@@ -882,6 +1030,7 @@ export function resolveVariantModelFamily(
   if (variant.modelFamily) return variant.modelFamily;
   if (variant.id.startsWith("qwen4-")) return "qwen4-35b-a3b";
   if (variant.id.startsWith("nemotron-")) return "nemotron-3.5-decision-8b";
+  if (variant.id.startsWith("mistral-5-nano")) return "mistral-5-nano";
   return "inkling-2-mini";
 }
 

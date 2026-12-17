@@ -19,7 +19,8 @@ import * as Schema from "effect/Schema"
 import {
   ensurePsionicReleaseBinaries,
   resolveBundledPsionicBinDirs,
-  resolveExecutableInDirs
+  resolveExecutableInDirs,
+  sanitizeLinuxElfFileInPlace
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import {
   QWEN4_PQ4A_LORA_COMPANION,
@@ -34,9 +35,93 @@ import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedM
 const execFileAsync = promisify(execFile)
 
 export const PQ4A_LORA_DOWNLOAD_URL =
-  "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/b9e0072b376e3b4fb2f41ab5e9b87cf934539c63/adapter_model.safetensors" as const
+  "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/c7a246f5b6205fe4f47983460d6179618128955c/adapter_model.safetensors" as const
 export const PQ4A_LORA_SHA256 =
+  "8872c9f5cadfda57e4cd0f9740fbfe5371e10fde0d15f013c13bbf6444bb795a" as const
+export const PQ4A_V24_LORA_SHA256 =
   "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a" as const
+export const PQ4A_ADAPTER_CONFIG_URL =
+  "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/c7a246f5b6205fe4f47983460d6179618128955c/adapter_config.json" as const
+export const PQ4A_ADAPTER_CONFIG_SHA256 =
+  "359edf960a4d476c7b647f5c03eaf4828f52858e8c61e2210a3e02987765b085" as const
+
+export interface Pq4aLoraCheckpointInfo {
+  readonly status: "latest" | "previous-supported" | "custom" | "missing"
+  readonly releaseId: string
+  readonly releaseLabel: string
+  readonly checkpointTag: string
+  readonly sha256?: string | undefined
+  readonly bytes?: number | undefined
+}
+
+const loraShaCache = new Map<string, { readonly mtimeMs: number; readonly size: number; readonly sha256: string }>()
+
+export function inspectInstalledPq4aLoraCheckpoint(loraPath: string | undefined): Pq4aLoraCheckpointInfo {
+  if (!loraPath) {
+    return {
+      status: "missing",
+      releaseId: "none",
+      releaseLabel: "Not installed",
+      checkpointTag: "none"
+    }
+  }
+  try {
+    const st = fs.statSync(loraPath)
+    if (!st.isFile() || st.size <= 0) {
+      return {
+        status: "missing",
+        releaseId: "none",
+        releaseLabel: "Not installed",
+        checkpointTag: "none"
+      }
+    }
+    let sha256: string | undefined
+    if (st.size <= 256 * 1024 * 1024) {
+      const cached = loraShaCache.get(loraPath)
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+        sha256 = cached.sha256
+      } else {
+        sha256 = createHash("sha256").update(fs.readFileSync(loraPath)).digest("hex")
+        loraShaCache.set(loraPath, { mtimeMs: st.mtimeMs, size: st.size, sha256 })
+      }
+    }
+    if (sha256 === PQ4A_LORA_SHA256) {
+      return {
+        status: "latest",
+        releaseId: "pq4a-1217-v35",
+        releaseLabel: "PQ4A 1217",
+        checkpointTag: "v35_L11_24",
+        sha256,
+        bytes: st.size
+      }
+    }
+    if (sha256 === PQ4A_V24_LORA_SHA256) {
+      return {
+        status: "previous-supported",
+        releaseId: "pq4a-1214-v24",
+        releaseLabel: "PQ4A 1214",
+        checkpointTag: "v24_L11_24",
+        sha256,
+        bytes: st.size
+      }
+    }
+    return {
+      status: "custom",
+      releaseId: "pq4a-custom",
+      releaseLabel: "PQ4A Custom LoRA",
+      checkpointTag: sha256 ? `sha256:${sha256.slice(0, 8)}` : "custom",
+      sha256,
+      bytes: st.size
+    }
+  } catch {
+    return {
+      status: "missing",
+      releaseId: "none",
+      releaseLabel: "Not installed",
+      checkpointTag: "none"
+    }
+  }
+}
 
 export interface InstalledLocalPsionicModel {
   readonly id: string
@@ -148,12 +233,16 @@ export function discoverInstalledLocalPsionicModels(
       qwen4.pq4aLoraPath ??
       path.join(modelsDir, "qwen4-35b-a3b", "psionic-surgical-lora", "adapter_model.safetensors")
     const pq4aInstalled = qwen4.pq4aLoraPresent
+    const ckpt = pq4aInstalled ? inspectInstalledPq4aLoraCheckpoint(pq4aLoraPath) : undefined
+    const pq4aLabel = !pq4aInstalled
+      ? "PQ4A 1217 — Psionic Qwen 4 Abliterated (Local · downloads 86 MB LoRA)"
+      : ckpt?.status === "previous-supported"
+        ? "PQ4A 1214 — Psionic Qwen 4 Abliterated (Local · v24_L11_24 · 1217 update in /models)"
+        : "PQ4A 1217 — Psionic Qwen 4 Abliterated (Local · v35_L11_24)"
 
     found.push({
       id: "local/pq4a",
-      label: pq4aInstalled
-        ? "PQ4A — Psionic Qwen 4 Abliterated (Local · v24_L11_24)"
-        : "PQ4A — Psionic Qwen 4 Abliterated (Local · downloads 86 MB LoRA)",
+      label: pq4aLabel,
       binaryPath: qwen4.binaryPath,
       kernelsPath: qwen4.kernelsPath ?? undefined,
       modelPath: qwen4.modelPath,
@@ -172,13 +261,19 @@ export function discoverInstalledLocalPsionicModels(
   const nemoDir = path.join(modelsDir, "mistral-5-nano")
   const nemoParams = existingFile(path.join(nemoDir, "params.json"))
   const nemoTekken = existingFile(path.join(nemoDir, "tekken.json"))
+  let nemoHasPartFiles = false
+  try {
+    nemoHasPartFiles = fs.readdirSync(nemoDir).some((entry) => entry.endsWith(".part"))
+  } catch {
+    nemoHasPartFiles = false
+  }
   const nemoBinName = process.platform === "win32" ? "psionic-nemochonk-serve.exe" : "psionic-nemochonk-serve"
   const nemoSearchDirs = [
     ...bundledBinDirs,
     path.join(homeDir, ".openagents", "bin")
   ]
   const nemoBin = resolveExecutableInDirs(nemoBinName, nemoSearchDirs)
-  if (nemoBin && isExecutableFile(nemoBin) && nemoParams && nemoTekken) {
+  if (nemoBin && isExecutableFile(nemoBin) && nemoParams && nemoTekken && !nemoHasPartFiles) {
     const nemoKernels =
       existingFile(path.join(path.dirname(nemoBin), "nemochonk-kernels.metal")) ??
       existingFile(path.join(homeDir, ".openagents", "bin", "nemochonk-kernels.metal"))
@@ -310,7 +405,7 @@ export async function downloadLocalModelPack(
       activeItemLabel = comp.name
       activeStage = "companion"
       const compStatus = store.getCompanionStatus(comp)
-      if (!compStatus.installed) {
+      if (!compStatus.installed || !compStatus.verified) {
         await store.downloadCompanion(comp)
       }
     }
@@ -1121,6 +1216,15 @@ export async function ensureLocalPsionicServer(
     ? spec.label.replace(" · downloads 86 MB LoRA", "")
     : spec.label
 
+  if (process.platform === "linux") {
+    sanitizeLinuxElfFileInPlace(spec.binaryPath)
+  }
+  try {
+    fs.chmodSync(spec.binaryPath, 0o755)
+  } catch {
+    // read-only path (e.g. root-owned global package)
+  }
+
   let helpText = await probeBinaryHelpText(spec.binaryPath)
 
   // If the resolved `psionic-qwen4-serve` lives in `~/.openagents/bin/` (not the bundled npm
@@ -1182,11 +1286,15 @@ export async function ensureLocalPsionicServer(
         ? { ...process.env, QWEN4_LORA_VRAM_MB: loraPoolMb }
         : process.env
     let child: ChildProcess
+    let spawnError: Error | undefined
     try {
       child = spawn(spec.binaryPath, plan.args, {
         detached: true,
         stdio: ["ignore", "ignore", logFd],
         env: spawnEnv
+      })
+      child.on("error", (err) => {
+        spawnError = err
       })
     } finally {
       fs.closeSync(logFd)
@@ -1204,6 +1312,12 @@ export async function ensureLocalPsionicServer(
 
     let exitedEarly = false
     while (Date.now() < deadline) {
+      if (spawnError) {
+        managedChildren.delete(spec.id)
+        throw new Error(
+          `Failed to launch ${displayLabel} (${spec.binaryPath}): ${spawnError.message}`
+        )
+      }
       if (child.exitCode !== null) {
         managedChildren.delete(spec.id)
         const rawLog = readFullLog()
@@ -1235,6 +1349,32 @@ export async function ensureLocalPsionicServer(
   }
 
   throw new Error(`Failed to start ${displayLabel} on 127.0.0.1:${spec.port}`)
+}
+
+export async function stopLocalPsionicServerOnPort(
+  port: number,
+  homeDir: string = os.homedir(),
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  for (const [key, child] of managedChildren.entries()) {
+    if ((port === 8093 && key === "local/pq4a") || (port === 8095 && key === "local/mistral-5-nano")) {
+      if (child.exitCode === null) {
+        try {
+          child.kill("SIGTERM")
+        } catch {
+          // ignore
+        }
+      }
+      managedChildren.delete(key)
+    }
+  }
+  await stopExistingPsionicOnPort(port, homeDir, fetchImpl)
+  const pidFile = path.join(homeDir, ".openagents", "psionic-code", "pids", `port-${port}.pid`)
+  try {
+    fs.unlinkSync(pidFile)
+  } catch {
+    // ignore missing pid file
+  }
 }
 
 export function stopManagedPsionicServers(): void {

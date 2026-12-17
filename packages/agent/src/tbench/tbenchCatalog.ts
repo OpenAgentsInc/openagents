@@ -118,22 +118,16 @@ export const classifyTBenchTaskSplit = (
   return "unassigned"
 }
 
-const MODULE_REPO_SPLITS_CANDIDATE = (() => {
+const MODULE_REPO_SPLITS_CANDIDATES: ReadonlyArray<string> = (() => {
   try {
-    return path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "..",
-      "..",
-      "..",
-      "..",
-      "..",
-      "evals",
-      "terminal-bench",
-      "splits",
-      "tb41-splits.json"
-    )
+    const dir = path.dirname(fileURLToPath(import.meta.url))
+    return [
+      path.resolve(dir, "..", "..", "..", "evals", "terminal-bench", "splits", "tb41-splits.json"),
+      path.resolve(dir, "..", "..", "..", "..", "evals", "terminal-bench", "splits", "tb41-splits.json"),
+      path.resolve(dir, "..", "..", "..", "..", "..", "evals", "terminal-bench", "splits", "tb41-splits.json")
+    ]
   } catch {
-    return ""
+    return []
   }
 })()
 
@@ -144,7 +138,7 @@ const resolveDefaultSplitsFilePath = (opts?: TBenchCatalogOptions): string | nul
     env["TBENCH_SPLITS_FILE"]?.trim(),
     path.resolve(process.cwd(), "evals", "terminal-bench", "splits", "tb41-splits.json"),
     path.resolve(process.cwd(), "..", "..", "evals", "terminal-bench", "splits", "tb41-splits.json"),
-    MODULE_REPO_SPLITS_CANDIDATE,
+    ...MODULE_REPO_SPLITS_CANDIDATES,
     path.join(resolveOpenAgentsHomeDir(opts), "tbench", "tb41-splits.json")
   ].filter((p): p is string => Boolean(p && p.length > 0))
   for (const cand of candidates) {

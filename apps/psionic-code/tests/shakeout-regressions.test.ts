@@ -172,7 +172,7 @@ describe("programmatic shakeout regressions", () => {
       }
     })
     expect(inklingRc).toBe(2)
-    expect(errText).toContain("PQ4A is required")
+    expect(errText).toMatch(/Supported packs: 'pq4a', 'mistral-5-nano'/)
 
     const decisionRc = await runModelsCli({
       subcommand: "install",

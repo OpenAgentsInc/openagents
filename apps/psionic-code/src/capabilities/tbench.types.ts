@@ -96,3 +96,10 @@ export interface TBenchCapabilities {
   readonly collectContainerVerificationEvidence: typeof collectContainerVerificationEvidence
   readonly judgeContainerRequirementsWithDedup: typeof judgeContainerRequirementsWithDedup
 }
+
+export interface TBenchUiCapabilities {
+  readonly tbenchEnabled: boolean
+  readonly formatVisualToolLedgerAction: TBenchCapabilities["formatVisualToolLedgerAction"]
+  readonly buildTBenchAutocompleteItems: TBenchCapabilities["buildTBenchAutocompleteItems"]
+  readonly loadTBenchCapabilities: () => Promise<TBenchCapabilities>
+}

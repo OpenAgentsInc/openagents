@@ -114,7 +114,7 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
         model: "local/pq4a"
       })
       expect(downloadedPackIds).toEqual(["pq4a"])
-      expect(downloadedCompanionIds).toContain("qwen4-pq4a-v24-lora")
+      expect(downloadedCompanionIds).toContain("qwen4-pq4a-v35-lora")
       expect(downloadedCompanionIds).toContain("qwen4-dflash2-b8")
       expect(out).toContain("[1] PQ4A + DFlash2")
       expect(out).toContain("PQ4A ready")

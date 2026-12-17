@@ -11,7 +11,7 @@ import { promisify } from "node:util"
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
 import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
-import { tbenchCapabilities } from "#capabilities/tbench"
+import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { BUILTIN_COMMANDS, type CommandDescriptor } from "../contracts/command.ts"
 import type { AvailableModelOption } from "../chat/provider.ts"
@@ -933,12 +933,12 @@ export function computeAutocompleteItems(
   }
 
   // Mode 0: Dev-only Terminal-Bench task/subcommand argument completion (gated via #capabilities/tbench)
-  if (tbenchCapabilities.tbenchEnabled) {
+  if (tbenchUiCapabilities.tbenchEnabled) {
     const scoreFn = (candidate: string, rawQuery: string): number | null => {
       const score = fuzzyScore(candidate, rawQuery)
       return score > 0 ? 100 - score : null
     }
-    const tbItems = tbenchCapabilities.buildTBenchAutocompleteItems(
+    const tbItems = tbenchUiCapabilities.buildTBenchAutocompleteItems(
       inputText,
       options.tbenchTasks,
       limit,

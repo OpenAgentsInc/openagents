@@ -142,6 +142,163 @@ export interface EnsurePsionicBinariesOptions {
 }
 
 /**
+ * In-place ELF64 sanitizer that rewrites Nix-store dynamic linker paths
+ * (`/nix/store/...-glibc-.../lib/ld-linux-x86-64.so.2`) to the standard FHS
+ * interpreter (`/lib64/ld-linux-x86-64.so.2` on x86_64, `/lib/ld-linux-aarch64.so.1`
+ * on aarch64) and clears `/nix/store/` `DT_RPATH`/`DT_RUNPATH` entries so
+ * prebuilt Linux sidecars execute cleanly on non-Nix distros (Arch/Omarchy, Ubuntu, Debian, Fedora).
+ */
+export function sanitizeLinuxElfNixInterpreter(buf: Buffer): {
+  readonly patched: boolean;
+  readonly previousInterpreter?: string | undefined;
+  readonly newInterpreter?: string | undefined;
+} {
+  if (
+    buf.length < 64 ||
+    buf[0] !== 0x7f ||
+    buf[1] !== 0x45 ||
+    buf[2] !== 0x4c ||
+    buf[3] !== 0x46 ||
+    buf[4] !== 2 || // ELFCLASS64
+    buf[5] !== 1 // ELFDATA2LSB
+  ) {
+    return { patched: false };
+  }
+
+  const eMachine = buf.readUInt16LE(18);
+  const fhsInterp =
+    eMachine === 62
+      ? "/lib64/ld-linux-x86-64.so.2"
+      : eMachine === 183
+        ? "/lib/ld-linux-aarch64.so.1"
+        : undefined;
+  if (!fhsInterp) {
+    return { patched: false };
+  }
+
+  const ePhoff = Number(buf.readBigUInt64LE(32));
+  const eShoff = Number(buf.readBigUInt64LE(40));
+  const ePhentsize = buf.readUInt16LE(54);
+  const ePhnum = buf.readUInt16LE(56);
+  const eShentsize = buf.readUInt16LE(58);
+  const eShnum = buf.readUInt16LE(60);
+
+  let patched = false;
+  let previousInterpreter: string | undefined;
+  let patchedInterpOffset = -1;
+  const fhsBytes = Buffer.from(`${fhsInterp}\0`, "utf8");
+
+  if (ePhoff > 0 && ePhentsize >= 56 && ePhoff + ePhnum * ePhentsize <= buf.length) {
+    for (let i = 0; i < ePhnum; i += 1) {
+      const off = ePhoff + i * ePhentsize;
+      const pType = buf.readUInt32LE(off);
+      if (pType !== 3) continue; // PT_INTERP
+      const pOffset = Number(buf.readBigUInt64LE(off + 8));
+      const pFilesz = Number(buf.readBigUInt64LE(off + 32));
+      if (pOffset <= 0 || pFilesz <= 0 || pOffset + pFilesz > buf.length) continue;
+      const rawInterp = buf
+        .subarray(pOffset, pOffset + pFilesz)
+        .toString("utf8")
+        .replace(/\0+$/, "");
+      if (rawInterp.startsWith("/nix/store/") && pFilesz >= fhsBytes.length) {
+        previousInterpreter = rawInterp;
+        buf.fill(0, pOffset, pOffset + pFilesz);
+        fhsBytes.copy(buf, pOffset);
+        buf.writeBigUInt64LE(BigInt(fhsBytes.length), off + 32); // p_filesz
+        buf.writeBigUInt64LE(BigInt(fhsBytes.length), off + 40); // p_memsz
+        patchedInterpOffset = pOffset;
+        patched = true;
+      }
+    }
+  }
+
+  if (eShoff > 0 && eShentsize >= 64 && eShoff + eShnum * eShentsize <= buf.length) {
+    const sections: Array<{
+      readonly shOff: number;
+      readonly shType: number;
+      readonly dataOffset: number;
+      readonly dataSize: number;
+      readonly shLink: number;
+    }> = [];
+    for (let i = 0; i < eShnum; i += 1) {
+      const shOff = eShoff + i * eShentsize;
+      const shType = buf.readUInt32LE(shOff + 4);
+      const dataOffset = Number(buf.readBigUInt64LE(shOff + 24));
+      const dataSize = Number(buf.readBigUInt64LE(shOff + 32));
+      const shLink = buf.readUInt32LE(shOff + 40);
+      sections.push({ shOff, shType, dataOffset, dataSize, shLink });
+      if (patchedInterpOffset > 0 && shType === 1 && dataOffset === patchedInterpOffset) {
+        buf.writeBigUInt64LE(BigInt(fhsBytes.length), shOff + 32);
+      }
+    }
+
+    for (const sec of sections) {
+      if (sec.shType !== 6) continue; // SHT_DYNAMIC
+      const strSec = sections[sec.shLink];
+      if (!strSec || strSec.dataOffset <= 0 || strSec.dataOffset + strSec.dataSize > buf.length) {
+        continue;
+      }
+      const end = Math.min(buf.length, sec.dataOffset + sec.dataSize);
+      for (let pos = sec.dataOffset; pos + 16 <= end; pos += 16) {
+        const dTag = buf.readBigInt64LE(pos);
+        if (dTag === 0n) break;
+        if (dTag === 15n || dTag === 29n) {
+          // DT_RPATH (15) or DT_RUNPATH (29)
+          const strIdx = Number(buf.readBigUInt64LE(pos + 8));
+          const absPos = strSec.dataOffset + strIdx;
+          if (absPos >= strSec.dataOffset && absPos < strSec.dataOffset + strSec.dataSize) {
+            let nulPos = absPos;
+            while (nulPos < strSec.dataOffset + strSec.dataSize && buf[nulPos] !== 0) {
+              nulPos += 1;
+            }
+            const rpath = buf.subarray(absPos, nulPos).toString("utf8");
+            if (rpath.includes("/nix/store/")) {
+              buf.fill(0, absPos, nulPos);
+              buf.copy(buf, pos, pos + 16, end);
+              buf.fill(0, end - 16, end);
+              pos -= 16;
+              patched = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return patched
+    ? { patched: true, previousInterpreter, newInterpreter: fhsInterp }
+    : { patched: false };
+}
+
+export function sanitizeLinuxElfFileInPlace(filePath: string): boolean {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    const magic = Buffer.alloc(6);
+    const readBytes = fs.readSync(fd, magic, 0, 6, 0);
+    fs.closeSync(fd);
+    if (
+      readBytes < 6 ||
+      magic[0] !== 0x7f ||
+      magic[1] !== 0x45 ||
+      magic[2] !== 0x4c ||
+      magic[3] !== 0x46
+    ) {
+      return false;
+    }
+    const full = fs.readFileSync(filePath);
+    const res = sanitizeLinuxElfNixInterpreter(full);
+    if (!res.patched) return false;
+    const st = fs.statSync(filePath);
+    const tmp = `${filePath}.${process.pid}.elfpatch`;
+    fs.writeFileSync(tmp, full, { mode: st.mode });
+    fs.renameSync(tmp, filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Fallback downloader for `--no-optional` installs: fetches the SHA-256-verified pinned
  * `OpenAgentsInc/psionic` GitHub Release tarball and installs binaries + kernels into
  * `~/.openagents/bin/` atomically.
@@ -208,6 +365,9 @@ export async function ensurePsionicReleaseBinaries(
       const dest = path.join(binDir, entry);
       const tmpDest = `${dest}.${process.pid}.tmp`;
       await fsp.copyFile(src, tmpDest);
+      if (platform === "linux" && !entry.endsWith(".ptxb") && !entry.endsWith(".cu")) {
+        sanitizeLinuxElfFileInPlace(tmpDest);
+      }
       if (platform !== "win32" && !entry.endsWith(".metal") && !entry.endsWith(".ptxb") && !entry.endsWith(".cu")) {
         await fsp.chmod(tmpDest, 0o755);
       }

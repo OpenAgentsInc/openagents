@@ -48,6 +48,8 @@ import type { AgentsModalState } from "./modals/agentsModal.ts"
 import type { ExportModalState } from "./modals/exportModal.ts"
 import type { HooksModalState } from "./modals/hooksModal.ts"
 import type { MemoryModalState } from "./modals/memoryModal.ts"
+import type { ModelUpgradeModalState } from "./modals/modelUpgradeModal.ts"
+import type { ModelsManagerModalState } from "./modals/modelsManagerModal.ts"
 import type {
   BypassPermissionsDialogState, InvalidSettingsDialogState,
   MCPServerMultiselectState, WorktreeExitDialogState
@@ -78,6 +80,8 @@ interface LazyModalModuleMap {
   export: typeof import("./modals/exportModal.ts")
   hooks: typeof import("./modals/hooksModal.ts")
   memory: typeof import("./modals/memoryModal.ts")
+  modelUpgrade: typeof import("./modals/modelUpgradeModal.ts")
+  modelsManager: typeof import("./modals/modelsManagerModal.ts")
   safetyGuards: typeof import("./modals/safetyGuards.ts")
   skills: typeof import("./modals/skillsModal.ts")
   team: typeof import("./modals/teamModal.ts")
@@ -111,6 +115,8 @@ const LAZY_MODAL_ASYNC_LOADERS: { readonly [K in LazyModalKey]: () => Promise<La
   export: () => import("./modals/exportModal.ts"),
   hooks: () => import("./modals/hooksModal.ts"),
   memory: () => import("./modals/memoryModal.ts"),
+  modelUpgrade: () => import("./modals/modelUpgradeModal.ts"),
+  modelsManager: () => import("./modals/modelsManagerModal.ts"),
   safetyGuards: () => import("./modals/safetyGuards.ts"),
   skills: () => import("./modals/skillsModal.ts"),
   team: () => import("./modals/teamModal.ts"),
@@ -171,7 +177,7 @@ interface ChatSessionRc09Seam {
 
 /** Canonical Wave 3 + P3 modal IDs supported by `chatApp.ts` modal dispatch. */
 export const WAVE3_MODAL_IDS = [
-  "config", "status", "usage", "model", "permissions", "tasks", "diff", "copy",
+  "config", "status", "usage", "model", "models", "model-upgrade", "permissions", "tasks", "diff", "copy",
   "resume", "context", "doctor", "help", "shortcuts", "keybindings",
   "btw", "mcp", "hooks", "agents", "skills", "memory", "team", "export",
   "stats", "terminal-setup", "search", "history-search", "theme", "output-style",
@@ -237,6 +243,18 @@ function renderModalByKind(
       const mod = loadModalModuleSync("doctor")
       if (!mod) { void loadModalModule("doctor"); return false }
       mod.renderDoctorModal(renderer, container, theme, state as DoctorModalState)
+      return true
+    }
+    case "models-manager": {
+      const mod = loadModalModuleSync("modelsManager")
+      if (!mod) { void loadModalModule("modelsManager"); return false }
+      mod.renderModelsManagerModal(renderer, container, theme, state as ModelsManagerModalState)
+      return true
+    }
+    case "model-upgrade": {
+      const mod = loadModalModuleSync("modelUpgrade")
+      if (!mod) { void loadModalModule("modelUpgrade"); return false }
+      mod.renderModelUpgradeModal(renderer, container, theme, state as ModelUpgradeModalState)
       return true
     }
     case "shortcuts": {
@@ -657,6 +675,8 @@ export interface Wave3ModalDispatcherDeps {
   readonly onOpenRewindModal?: (() => void) | undefined
   readonly onOpenFileInEditor?: ((filePath: string) => Promise<boolean | void> | void) | undefined
   readonly onApplyModelSelection?: ((modelId: string, effort?: ReasoningEffortProfile) => void) | undefined
+  readonly onApplyLoadedEndpoint?: ((endpoint: import("../chat/provider.ts").ChatEndpoint) => void) | undefined
+  readonly isTurnActive?: (() => boolean) | undefined
   readonly onApplyConfigChanges?:
     | ((changes: Partial<Record<ConfigModalSettingId | string, ConfigModalSettingValue | unknown>>, scope?: ConfigModalScope) => void)
     | undefined
@@ -703,6 +723,8 @@ function modalIdToLazyKey(id: string): LazyModalKey | undefined {
     case "agents": return "agents"
     case "skills": return "skills"
     case "memory": return "memory"
+    case "models": return "modelsManager"
+    case "model-upgrade": return "modelUpgrade"
     case "team": return "team"
     case "export": return "export"
     case "stats": return "stats"
@@ -947,6 +969,341 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
               if (opt?.id) deps.onApplyModelSelection?.(opt.id)
             }
           })
+        )
+        return true
+      }
+
+      case "models": {
+        const mod = loadModalModuleSync("modelsManager")
+        if (!mod) return false
+        const initialCatalog = modalOpts.payload as import("../chat/modelManager.ts").LocalModelsCatalogSnapshot | undefined
+        if (!initialCatalog) {
+          void (async () => {
+            const mgr = await import("../chat/modelManager.ts")
+            const snap = await mgr.inspectLocalModelsCatalog({
+              homeDir,
+              activeModelId: session?.getEndpoint().model
+            })
+            mountLoadedModal("models", { ...modalOpts, payload: snap })
+          })()
+          return true
+        }
+        const argTarget = (modalOpts.args ?? "").trim().toLowerCase()
+        const initialModelId: import("../chat/modelManager.ts").ManagedModelId | undefined =
+          argTarget.includes("mistral") || argTarget.includes("nemochonk")
+            ? "local/mistral-5-nano"
+            : argTarget.includes("pq4a")
+              ? "local/pq4a"
+              : undefined
+
+        let unsubscribeUpdates: (() => void) | undefined
+        const refreshCatalogInto = async (
+          ctrl: import("./modals/modelsManagerModal.ts").ModelsManagerModalController,
+          statusMessage?: string,
+          statusTone?: import("./modals/modelsManagerModal.ts").ModelsManagerModalState["statusTone"]
+        ): Promise<void> => {
+          const mgr = await import("../chat/modelManager.ts")
+          const snap = await mgr.inspectLocalModelsCatalog({
+            homeDir,
+            activeModelId: deps.getSession()?.getEndpoint().model
+          })
+          ctrl.updateCatalog(snap, {
+            busyMessage: undefined,
+            ...(statusMessage !== undefined ? { statusMessage } : {}),
+            ...(statusTone !== undefined ? { statusTone } : {})
+          })
+          redraw()
+        }
+
+        const { controller, descriptor } = mod.createModelsManagerModalDescriptor({
+          catalog: initialCatalog,
+          initialModelId,
+          onCommand: async (cmd, ctrl) => {
+            if (cmd.type === "close") {
+              unsubscribeUpdates?.()
+              unsubscribeUpdates = undefined
+              redraw()
+              return
+            }
+            const mgr = await import("../chat/modelManager.ts")
+            try {
+              if (cmd.type === "refresh") {
+                await refreshCatalogInto(ctrl, "Refreshed model status.", "info")
+                return
+              }
+              if (cmd.type === "load-and-switch") {
+                ctrl.setStatus(undefined, "info", `Loading ${cmd.modelId} into memory…`)
+                redraw()
+                const nextEp = await mgr.loadManagedLocalModel(cmd.modelId, {
+                  homeDir,
+                  onProgress: (msg) => {
+                    ctrl.setStatus(undefined, "info", msg)
+                    redraw()
+                  }
+                })
+                deps.onApplyLoadedEndpoint?.(nextEp)
+                await refreshCatalogInto(ctrl, `Loaded & switched to ${cmd.modelId} (${nextEp.baseUrl}).`, "success")
+                return
+              }
+              if (cmd.type === "unload") {
+                ctrl.setStatus(undefined, "info", `Unloading ${cmd.modelId} from memory…`)
+                redraw()
+                await mgr.unloadManagedLocalModel(cmd.modelId, { homeDir })
+                await refreshCatalogInto(ctrl, `Unloaded ${cmd.modelId} from RAM/Metal.`, "success")
+                return
+              }
+              if (cmd.type === "download-or-resume") {
+                mgr.startBackgroundModelPackDownload(cmd.modelId, {
+                  homeDir,
+                  onCompleted: async () => {
+                    deps.onNotice?.(`${cmd.modelId} download verified and ready in /models.`)
+                    await refreshCatalogInto(ctrl, `${cmd.modelId} verified and ready to load.`, "success")
+                  }
+                })
+                await refreshCatalogInto(
+                  ctrl,
+                  `Downloading ${cmd.modelId} in background (Esc closes while transfer continues).`,
+                  "info"
+                )
+                return
+              }
+              if (cmd.type === "pause-download") {
+                mgr.pauseBackgroundModelDownload(cmd.modelId)
+                await refreshCatalogInto(
+                  ctrl,
+                  `Paused ${cmd.modelId} download (.part saved for HTTP Range resume).`,
+                  "warning"
+                )
+                return
+              }
+              if (cmd.type === "upgrade-checkpoint") {
+                mgr.startBackgroundPq4aLoraUpgrade({
+                  homeDir,
+                  onCompleted: async () => {
+                    if (!deps.isTurnActive?.()) {
+                      try {
+                        const reloaded = await mgr.loadManagedLocalModel("local/pq4a", {
+                          homeDir,
+                          forceRestart: true
+                        })
+                        deps.onApplyLoadedEndpoint?.(reloaded)
+                        deps.onNotice?.("Upgraded & reloaded PQ4A 1217 (v35_L11_24) on 127.0.0.1:8093.")
+                      } catch {
+                        deps.onNotice?.("PQ4A 1217 (v35_L11_24) verified on disk; activates on next reload.")
+                      }
+                    } else {
+                      deps.onNotice?.("PQ4A 1217 (v35_L11_24) verified on disk; reload anytime in /models.")
+                    }
+                    await refreshCatalogInto(ctrl, "Upgraded to PQ4A 1217 (v35_L11_24).", "success")
+                  }
+                })
+                await refreshCatalogInto(
+                  ctrl,
+                  "Downloading PQ4A 1217 (86.3 MB) in background…",
+                  "info"
+                )
+                return
+              }
+              if (cmd.type === "toggle-ignore-upgrade") {
+                const cur = ctrl.getSelectedModel()
+                const nextIgnore = cur?.checkpoint?.ignored ? undefined : "pq4a-1217-v35"
+                mgr.setIgnoredModelUpgrade(nextIgnore, homeDir)
+                await refreshCatalogInto(
+                  ctrl,
+                  nextIgnore
+                    ? "Ignored startup prompts for PQ4A 1217."
+                    : "Re-enabled startup prompts for PQ4A 1217.",
+                  "info"
+                )
+                return
+              }
+              if (cmd.type === "redownload-verify" || cmd.type === "redownload-clean") {
+                await mgr.redownloadManagedLocalModel(cmd.modelId, {
+                  homeDir,
+                  cleanAll: cmd.type === "redownload-clean",
+                  onCompleted: async () => {
+                    await refreshCatalogInto(ctrl, `${cmd.modelId} re-verified and ready.`, "success")
+                  }
+                })
+                await refreshCatalogInto(
+                  ctrl,
+                  `Started ${cmd.type === "redownload-clean" ? "clean re-download" : "re-verification"} for ${cmd.modelId}…`,
+                  "info"
+                )
+                return
+              }
+              if (cmd.type === "delete-model") {
+                ctrl.setStatus(undefined, "warning", `Deleting ${cmd.modelId} from disk…`)
+                redraw()
+                await mgr.deleteManagedLocalModel(cmd.modelId, { homeDir })
+                await refreshCatalogInto(ctrl, `Deleted ${cmd.modelId} weights & partial files.`, "warning")
+                return
+              }
+            } catch (err) {
+              ctrl.setStatus(err instanceof Error ? err.message : String(err), "error")
+              redraw()
+            }
+          }
+        })
+
+        void import("../chat/modelManager.ts").then((mgr) => {
+          let lastTick = 0
+          unsubscribeUpdates = mgr.subscribeModelDownloadUpdates(() => {
+            const now = Date.now()
+            if (now - lastTick < 120) return
+            lastTick = now
+            void refreshCatalogInto(controller)
+          })
+        })
+
+        const wrappedDescriptor: typeof descriptor = {
+          ...descriptor,
+          onClose: (res) => {
+            unsubscribeUpdates?.()
+            unsubscribeUpdates = undefined
+            descriptor.onClose?.(res)
+          }
+        }
+        pushWithRedraw(wrappedDescriptor, (r, c, th) =>
+          mod.renderModelsManagerModal(r, c, th, controller.getState())
+        )
+        return true
+      }
+
+      case "model-upgrade": {
+        const mod = loadModalModuleSync("modelUpgrade")
+        if (!mod) return false
+        const initialSnap = modalOpts.payload as import("../chat/modelManager.ts").LocalModelsCatalogSnapshot | undefined
+        if (!initialSnap) {
+          void (async () => {
+            const mgr = await import("../chat/modelManager.ts")
+            const snap = await mgr.inspectLocalModelsCatalog({
+              homeDir,
+              activeModelId: session?.getEndpoint().model
+            })
+            mountLoadedModal("model-upgrade", { ...modalOpts, payload: snap })
+          })()
+          return true
+        }
+        const pq4a = initialSnap.models.find((m) => m.id === "local/pq4a")
+        const ck = pq4a?.checkpoint
+        if (!pq4a || !ck) return false
+        let unsubscribe: (() => void) | undefined
+        const { controller, descriptor } = mod.createModelUpgradeModalDescriptor({
+          state: {
+            phase:
+              pq4a.state === "downloading"
+                ? "downloading"
+                : ck.upgradeAvailable
+                  ? "upgrade-available"
+                  : pq4a.state === "not-installed"
+                    ? "not-installed"
+                    : "up-to-date",
+            installedReleaseLabel: ck.installedLabel,
+            installedCheckpointTag: ck.installedTag,
+            installedSha256Prefix: ck.installedShaPrefix,
+            installedSupportNote: ck.supportNote,
+            latestReleaseId: ck.latestReleaseId,
+            latestReleaseLabel: ck.latestLabel,
+            latestCheckpointTag: ck.latestTag,
+            latestSha256Prefix: ck.latestShaPrefix,
+            downloadSizeLabel: "86.3 MB",
+            baseModelSummary: pq4a.disk.shardSummary,
+            companionSummary: pq4a.disk.companionSummary,
+            ignored: ck.ignored
+          },
+          onAction: async (res, ctrl) => {
+            const mgr = await import("../chat/modelManager.ts")
+            if (res.action === "ignore-release") {
+              mgr.setIgnoredModelUpgrade("pq4a-1217-v35", homeDir)
+              deps.onNotice?.("Ignored PQ4A 1217 update prompt. Open /models anytime to upgrade.")
+            } else if (res.action === "unignore-release") {
+              mgr.setIgnoredModelUpgrade(undefined, homeDir)
+              ctrl.updateState({ ignored: false })
+              redraw()
+            } else if (res.action === "cancel-download") {
+              mgr.pauseBackgroundModelDownload("local/pq4a")
+              deps.onNotice?.("Paused background download (.part saved for resume in /models).")
+            } else if (res.action === "reload-now") {
+              try {
+                const nextEp = await mgr.loadManagedLocalModel("local/pq4a", {
+                  homeDir,
+                  forceRestart: true
+                })
+                deps.onApplyLoadedEndpoint?.(nextEp)
+                deps.onNotice?.("Activated PQ4A 1217 (v35_L11_24) on 127.0.0.1:8093.")
+              } catch (err) {
+                deps.onNotice?.(`Reload failed: ${err instanceof Error ? err.message : String(err)}`)
+              }
+            } else if (res.action === "start-background-upgrade") {
+              ctrl.updateState({
+                phase: "downloading",
+                progress: { downloadedBytes: 0, totalBytes: ck.upgradeBytes, sourceLabel: "Hugging Face CDN" }
+              })
+              redraw()
+              unsubscribe?.()
+              unsubscribe = mgr.subscribeModelDownloadUpdates((ev) => {
+                if (ev.targetId !== "local/pq4a") return
+                if (ev.phase === "downloading" || ev.phase === "verifying") {
+                  ctrl.updateState({
+                    phase: ev.phase,
+                    progress: {
+                      downloadedBytes: ev.downloadedBytes,
+                      totalBytes: ev.totalBytes,
+                      bytesPerSecond: ev.bytesPerSec,
+                      sourceLabel: ev.source ?? "Hugging Face CDN"
+                    }
+                  })
+                  redraw()
+                } else if (ev.phase === "error") {
+                  ctrl.updateState({ phase: "error", errorMessage: ev.errorMessage })
+                  redraw()
+                }
+              })
+              mgr.startBackgroundPq4aLoraUpgrade({
+                homeDir,
+                onCompleted: async () => {
+                  unsubscribe?.()
+                  unsubscribe = undefined
+                  if (!deps.isTurnActive?.()) {
+                    try {
+                      const nextEp = await mgr.loadManagedLocalModel("local/pq4a", {
+                        homeDir,
+                        forceRestart: true
+                      })
+                      deps.onApplyLoadedEndpoint?.(nextEp)
+                      ctrl.updateState({
+                        phase: "up-to-date",
+                        installedReleaseLabel: "PQ4A 1217",
+                        installedCheckpointTag: "v35_L11_24",
+                        installedSha256Prefix: ck.latestShaPrefix,
+                        installedSupportNote: "Latest default model"
+                      })
+                      deps.onNotice?.("Upgraded & reloaded PQ4A 1217 (v35_L11_24) on 127.0.0.1:8093.")
+                      redraw()
+                      return
+                    } catch {
+                      // fall through to ready-to-reload
+                    }
+                  }
+                  ctrl.updateState({ phase: "ready-to-reload" })
+                  deps.onNotice?.("PQ4A 1217 verified on disk — activate anytime in /models.")
+                  redraw()
+                }
+              })
+            }
+          }
+        })
+        const wrapped: typeof descriptor = {
+          ...descriptor,
+          onClose: (r) => {
+            unsubscribe?.()
+            unsubscribe = undefined
+            descriptor.onClose?.(r)
+          }
+        }
+        pushWithRedraw(wrapped, (r, c, th) =>
+          mod.renderModelUpgradeModal(r, c, th, controller.getState())
         )
         return true
       }
@@ -1498,6 +1855,17 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
       id === "worktree-exit"
     ) {
       return openSafetyGuardAsync(id, modalOpts.payload)
+    }
+    if (id === "models" || id === "model-upgrade") {
+      await loadModalModule(id === "models" ? "modelsManager" : "modelUpgrade")
+      const mgr = await import("../chat/modelManager.ts")
+      const snap =
+        (modalOpts.payload as import("../chat/modelManager.ts").LocalModelsCatalogSnapshot | undefined) ??
+        (await mgr.inspectLocalModelsCatalog({
+          homeDir: deps.getHomeDir?.(),
+          activeModelId: deps.getSession()?.getEndpoint().model
+        }))
+      return mountLoadedModal(id, { ...modalOpts, payload: snap })
     }
     const lazyKey = modalIdToLazyKey(id)
     if (lazyKey) {

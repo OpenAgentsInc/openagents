@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/psionic-code",
-  "version": "0.2.0-rc.9",
+  "version": "0.2.0-rc.11",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -28,6 +28,11 @@
       "psionic-dev-tbench-disabled": "./src/capabilities/tbench.disabled.ts",
       "psionic-dev-tbench": "./src/capabilities/tbench.live.ts",
       "default": "./src/capabilities/tbench.live.ts"
+    },
+    "#capabilities/tbench-ui": {
+      "psionic-dev-tbench-disabled": "./src/capabilities/tbenchUi.disabled.ts",
+      "psionic-dev-tbench": "./src/capabilities/tbenchUi.live.ts",
+      "default": "./src/capabilities/tbenchUi.live.ts"
     }
   },
   "scripts": {

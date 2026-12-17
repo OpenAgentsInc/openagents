@@ -107,7 +107,12 @@ import {
   type ThreadGoal
 } from "./goalMode.ts"
 import { handleMemorySlashCommand, type PsionicMemoryStore } from "./memoryStore.ts"
-import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
+import {
+  discoverInstalledLocalPsionicModels,
+  inspectInstalledPq4aLoraCheckpoint,
+  type InstalledLocalPsionicModel
+} from "./localPsionic.ts"
+import { readStoredPreferences, saveStoredPreferences } from "./preferences.ts"
 import type { HookReloadResult } from "../hooks/runner.ts"
 import type { ModelGovernanceCheckResult } from "../policy/managedPolicy.ts"
 import type { PromptCacheTracker } from "../telemetry/cacheForensics.ts"
@@ -804,12 +809,67 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         text: policyCheck.reason ?? `Model '${args}' is blocked by enterprise policy.`
       }
     }
+    if (!cloudCapabilities.cloudEnabled && isSupportedLocalModel(args) && ctx.getCatalog().length > 0) {
+      const canonicalTarget =
+        args.toLowerCase().includes("mistral") || args.toLowerCase().includes("nemochonk")
+          ? "local/mistral-5-nano"
+          : "local/pq4a"
+      return {
+        kind: "output",
+        text: `Model '${canonicalTarget}' is not installed on disk yet. Opening /models to download or resume…`,
+        openModal: "models",
+        modalArgs: canonicalTarget
+      }
+    }
     ctx.setModel(args)
     const ep = ctx.getEndpoint()
     return {
       kind: "output",
       text: `Switched active model to ${ep.model} (${ep.provider}).`,
       switchedEndpoint: ep
+    }
+  },
+
+  models: (args, _raw, ctx) => {
+    const trimmed = args.trim().toLowerCase()
+    const homeDir = process.env["HOME"] || undefined
+    if (trimmed === "ignore") {
+      saveStoredPreferences({ ignoredModelUpgradeId: "pq4a-1217-v35" }, homeDir)
+      return {
+        kind: "output",
+        text: "Ignored startup upgrade notifications for PQ4A 1217 (v35_L11_24). Run /models anytime to upgrade."
+      }
+    }
+    if (trimmed === "unignore" || trimmed === "reset") {
+      saveStoredPreferences({ ignoredModelUpgradeId: "" }, homeDir)
+      return {
+        kind: "output",
+        text: "Restored startup model upgrade notifications."
+      }
+    }
+    const installed = discoverInstalledLocalPsionicModels(homeDir)
+    const pq4a = installed.find((m) => m.id === "local/pq4a")
+    const ckpt = pq4a?.loraPath ? inspectInstalledPq4aLoraCheckpoint(pq4a.loraPath) : undefined
+    const prefs = readStoredPreferences(homeDir)
+    const lines: Array<string> = [
+      `Local Models Manager (${ctx.getEndpoint().model} active):`,
+      installed.length === 0
+        ? "  • Installed: (none) — open /models or run `psionic-code setup` to download PQ4A 1217 or Mistral 5 Nano"
+        : installed.map((m) => `  • ${m.id} — ${m.label} (127.0.0.1:${m.port})`).join("\n")
+    ]
+    if (ckpt && ckpt.status !== "latest") {
+      lines.push(
+        `  • Upgrade available: ${ckpt.releaseLabel} (${ckpt.checkpointTag}) → PQ4A 1217 (v35_L11_24 · 86.3 MB)${prefs?.ignoredModelUpgradeId === "pq4a-1217-v35" ? " [ignored]" : ""}`
+      )
+      lines.push("    Run `/models` in TUI or `psionic-code models upgrade` to upgrade in background.")
+    } else if (ckpt?.status === "latest") {
+      lines.push(`  • PQ4A checkpoint: ${ckpt.releaseLabel} (${ckpt.checkpointTag} · up to date)`)
+    }
+    return {
+      kind: "output",
+      text: lines.join("\n"),
+      openModal: "models",
+      ...(args.trim().length > 0 ? { modalArgs: args.trim() } : {})
     }
   },
 

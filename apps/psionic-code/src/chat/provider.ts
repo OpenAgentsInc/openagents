@@ -23,6 +23,7 @@ import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   discoverInstalledLocalPsionicModels,
   ensureLocalPsionicServer,
+  inspectInstalledPq4aLoraCheckpoint,
   isPq4aLoraPath,
   localPsionicProviderName,
   probePsionicServerProps,
@@ -773,6 +774,10 @@ export async function discoverAvailableModelsDetailed(
       for (const m of models) {
         const resolvedContextLimit = props?.contextWindowTokens ?? m.contextLimit
         const pq4aActive = probe.provider === "psionic-pq4a" && isPq4aLoraPath(props?.activeLoraPath)
+        const activeCkpt =
+          pq4aActive && props?.activeLoraPath
+            ? inspectInstalledPq4aLoraCheckpoint(props.activeLoraPath)
+            : undefined
         const mergedAliases = [
           ...(m.aliases ?? []),
           ...(probe.aliases ?? []),
@@ -781,7 +786,9 @@ export async function discoverAvailableModelsDetailed(
         catalog.push({
           id: probe.id,
           label: pq4aActive
-            ? "PQ4A — Psionic Qwen 4 Abliterated (Local · v24_L11_24)"
+            ? activeCkpt?.status === "previous-supported"
+              ? "PQ4A 1214 — Psionic Qwen 4 Abliterated (Local · v24_L11_24)"
+              : "PQ4A 1217 — Psionic Qwen 4 Abliterated (Local · v35_L11_24)"
             : probe.label,
           provider: probe.provider,
           protocol: "openai",
@@ -982,8 +989,7 @@ export const resolveChatSelection = (
         message: cloudCapabilities.cloudEnabled
           ? "No chat-capable inference endpoint found. Run `psi login` for OpenAgents Cloud, " +
             "start a local Psionic server, pass --base-url <url>, or set ANTHROPIC_API_KEY / OPENAI_API_KEY."
-          : "PQ4A is required in Psionic Code v0.2. Run `psionic-code setup` or `psionic-code models install pq4a`, " +
-            "or start psionic-qwen4-serve on http://127.0.0.1:8093/v1."
+          : "No local Psionic model is ready. Run `psionic-code setup`, open `/models`, or run `psionic-code models install pq4a`."
       })
     },
     catch: (error) =>

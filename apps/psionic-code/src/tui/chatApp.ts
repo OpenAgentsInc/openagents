@@ -27,7 +27,8 @@ import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { cloudCapabilities } from "#capabilities/cloud"
-import { tbenchCapabilities } from "#capabilities/tbench"
+import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
+import type { TBenchControllerLike } from "../capabilities/tbench.types.ts"
 import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
 import type { SlashActionResult } from "../chat/commandRegistry.ts"
 import {
@@ -347,6 +348,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const rendererModeInit = buildSplitFooterRendererInit(resolvedScreenMode.screenMode, process.env)
       renderer = await createCliRenderer({
         ...rendererModeInit,
+        consoleMode: "disabled",
         backgroundColor: theme.surface.ground,
         exitOnCtrlC: false,
         useKittyKeyboard: keyboardProtocol.useKittyKeyboard ? { disambiguate: true, alternateKeys: true } : null
@@ -423,7 +425,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       postFrameWarmupTimer = setTimeout(() => {
         postFrameWarmupTimer = undefined
         if (closing) return
-        hydrateTBenchAutocompleteTasks()
+        void hydrateTBenchAutocompleteTasksAsync()
         warmHighlighter().catch(() => {})
       }, 50)
       postFrameWarmupTimer.unref?.()
@@ -449,21 +451,51 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   let tbenchAutocompleteTasks: ReadonlyArray<ComposerTBenchTaskOption> = []
   let tbenchAutocompleteHydrated = false
-  const tbenchController = tbenchCapabilities.createTBenchController({
-    onBindContainer: (binding) => session?.bindContainer(binding),
-    onUnbindContainer: () => session?.unbindContainer(),
-    onCatalogUpdated: (tasks) => {
-      tbenchAutocompleteTasks = tasks
-      tbenchAutocompleteHydrated = true
+  let tbenchController: TBenchControllerLike | undefined
+  let tbenchControllerPromise: Promise<TBenchControllerLike> | undefined
+  const ensureTBenchController = async (): Promise<TBenchControllerLike> => {
+    if (tbenchController) return tbenchController
+    if (!tbenchControllerPromise) {
+      tbenchControllerPromise = tbenchUiCapabilities.loadTBenchCapabilities().then((caps) => {
+        tbenchController = caps.createTBenchController({
+          onBindContainer: (binding) => session?.bindContainer(binding),
+          onUnbindContainer: () => session?.unbindContainer(),
+          onCatalogUpdated: (tasks) => {
+            tbenchAutocompleteTasks = tasks
+            tbenchAutocompleteHydrated = true
+          }
+        })
+        return tbenchController
+      })
     }
-  })
-  const hydrateTBenchAutocompleteTasks = (): ReadonlyArray<ComposerTBenchTaskOption> => {
-    if (!tbenchAutocompleteHydrated) {
-      tbenchAutocompleteHydrated = true
-      try {
-        tbenchAutocompleteTasks = tbenchController.listAutocompleteTasks()
-      } catch {
-        tbenchAutocompleteTasks = []
+    return await tbenchControllerPromise
+  }
+  const hydrateTBenchAutocompleteTasksAsync = async (): Promise<void> => {
+    if (tbenchAutocompleteHydrated || !tbenchUiCapabilities.tbenchEnabled) return
+    const ctrl = await ensureTBenchController()
+    if (closing || tbenchAutocompleteHydrated) return
+    tbenchAutocompleteHydrated = true
+    try {
+      tbenchAutocompleteTasks = ctrl.listAutocompleteTasks()
+    } catch {
+      tbenchAutocompleteTasks = []
+    }
+  }
+  const getTBenchAutocompleteTasks = (): ReadonlyArray<ComposerTBenchTaskOption> => {
+    if (
+      firstFrameRecorded &&
+      !tbenchAutocompleteHydrated &&
+      tbenchUiCapabilities.tbenchEnabled
+    ) {
+      if (tbenchController) {
+        tbenchAutocompleteHydrated = true
+        try {
+          tbenchAutocompleteTasks = tbenchController.listAutocompleteTasks()
+        } catch {
+          tbenchAutocompleteTasks = []
+        }
+      } else {
+        void hydrateTBenchAutocompleteTasksAsync().catch(() => {})
       }
     }
     return tbenchAutocompleteTasks
@@ -498,7 +530,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getActiveEffort: () => activeEffort,
     getActiveComposerMode: () => composer?.getActiveComposerMode() ?? "prompt",
     getGitBranch: () => cachedGitBranch,
-    getTBenchFooterBadge: () => tbenchController.getFooterBadge(),
+    getTBenchFooterBadge: () => tbenchController?.getFooterBadge(),
     isWorkspaceTrusted: () => trustGate.trusted,
     getReducedMotion: () => effectiveReducedMotion,
     getActiveTurnStreamTokens: () => activeTurnStreamTokens,
@@ -973,7 +1005,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getWave3Modals: () => wave3Modals, getApprovalQueue: () => approvalQueue,
     getSession: () => session, getTheme: () => theme, isClosing: () => closing,
     isTurnActive: () => turnGuard.isActive(), getActiveAbort: () => activeAbort,
-    getTBenchAutocompleteTasks: () => hydrateTBenchAutocompleteTasks(),
+    getTBenchAutocompleteTasks,
     getResumePickerState: overlayPickers.getResumePickerState, getActivePickerState: overlayPickers.getActivePickerState,
     getViewingSubagentId: () => viewingSubagentId, getPanelSelectedIndex: () => panelSelectedIndex,
     setPanelSelectedIndex: (idx) => { panelSelectedIndex = idx },
@@ -1028,6 +1060,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       void runPrompt(`/model ${modelId}`)
     },
+    onApplyLoadedEndpoint: (nextEndpoint) => {
+      session?.setEndpoint(nextEndpoint)
+      chrome.updateChrome(nextEndpoint)
+      if (turnCounter === 0) {
+        transcript.transcriptWindow.remountVisible({ filter: (entry) => entry.kind === "welcome" })
+      }
+      renderer.requestRender()
+    },
+    isTurnActive: () => turnGuard.isActive(),
     onApplyConfigChanges: (changes, scope = "userSettings") => {
       const settingsPatch: Record<string, unknown> = {}
       const prefsPatch: Record<string, unknown> = {}
@@ -1174,7 +1215,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     mcpManager.disconnectAll()
     session?.disposeLsp()
     if (session) await session.disposeTasks().catch(() => {})
-    await tbenchController.stopActiveSession().catch(() => {})
+    if (tbenchController) await tbenchController.stopActiveSession().catch(() => {})
     await shutdownRenderer(renderer)
     if (!isInjectedRenderer) {
       stderrInterceptor.dispose()
@@ -1340,6 +1381,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
       chrome.updateChrome(endpoint)
       chrome.stopSpinner()
+      if (
+        !options.bare &&
+        !options.goal &&
+        !options.rsi &&
+        turnCounter === 0 &&
+        !isInjectedRenderer &&
+        (endpoint.model === "local/pq4a" || endpoint.provider === "psionic-pq4a")
+      ) {
+        void import("../chat/modelManager.ts")
+          .then((mgr) =>
+            mgr.inspectLocalModelsCatalog({
+              activeModelId: endpoint.model
+            })
+          )
+          .then((snap) => {
+            if (closing || turnCounter > 0 || modalCoordinator.isOpen()) return
+            const pq4a = snap.models.find((m) => m.id === "local/pq4a")
+            if (pq4a?.checkpoint?.upgradeAvailable && !pq4a.checkpoint.ignored) {
+              void wave3Modals.openModalAsync("model-upgrade", { payload: snap })
+            }
+          })
+          .catch(() => {})
+      }
       if (options.goal && !appliedInitialGoal && session) {
         appliedInitialGoal = true
         void runPrompt(`/goal ${options.goalBudget !== undefined ? `--budget ${options.goalBudget} ` : ""}${options.goal}`)
@@ -1893,7 +1957,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       setComposerBusy(true)
       chrome.startSpinner("Running Terminal-Bench…", false)
       try {
-        const result = await tbenchController.executeSlashCommand(action.rawCommand, {
+        const ctrl = await ensureTBenchController()
+        const result = await ctrl.executeSlashCommand(action.rawCommand, {
           conversationId: session.getTranscriptSessionId(), progress: transcript.createTBenchProgressCallbacks()
         })
         chrome.updateChrome()
@@ -1903,12 +1968,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         transcript.appendMarkdownBlock(result.headerMarkdown)
         releaseTurnGeneration(turnGen, { skipDrain: true })
         await runPrompt(result.agentPrompt, { displayUserText: false })
-        if (!closing && result.shouldAutoVerify && tbenchController.getActiveSession() !== null) {
+        if (!closing && result.shouldAutoVerify && ctrl.getActiveSession() !== null) {
           const verifyGen = turnGuard.beginDispatch()
           if (verifyGen !== undefined) { activeTurnGeneration = verifyGen; turnGuard.markRunning(verifyGen); composer.syncComposerVisualState() }
           chrome.startSpinner(`Verifying ${result.task.slug}…`, false)
           try {
-            const verified = await tbenchController.verifyActiveSession(transcript.createTBenchProgressCallbacks())
+            const verified = await ctrl.verifyActiveSession(transcript.createTBenchProgressCallbacks())
             chrome.stopSpinner()
             if (verified) transcript.appendMarkdownBlock(verified.markdown)
           } finally {

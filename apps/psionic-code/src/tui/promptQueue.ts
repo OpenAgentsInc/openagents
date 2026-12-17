@@ -358,6 +358,8 @@ const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   ...(cloudCapabilities.cloudEnabled ? ["whoami"] : []),
   "model",
   "models",
+  "upgrade-model",
+  "model-upgrade",
   "effort"
 ])
 
