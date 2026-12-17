@@ -194,8 +194,11 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
     const wideLayout = computeWelcomeCardLayout(input, 104)
     expect(wideLayout.mode).toBe("wide")
     const wideLines = formatWelcomeCardLines(input, 104)
-    expect(wideLines[0]).toContain("┬") // 2-column top border
-    expect(wideLines.join("\n")).toContain("http://127.0.0.1:8093/v1")
+    expect(wideLines[0]).toMatch(/^┌─+┐$/)
+    // Ψ emblem first row sits on the LEFT of the title row, never stacked below it
+    expect(wideLines[1]).toContain("▐▌ █ ▐▌  Psionic Code v0.2.0")
+    expect(wideLines[2]).toContain("▝▜███▛▘  PQ4A · local Psionic · effort:high")
+    expect(wideLines[3]).toContain("   █     http://127.0.0.1:8093/v1")
     for (const line of wideLines) {
       expect(line.length).toBeLessThanOrEqual(104)
     }
@@ -360,7 +363,7 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
         }
         const wide = renderWelcomeCard(renderer, container, PSIONIC_DARK_THEME, welcomeInput, 104)
         if (wide.mode !== "wide") throw new Error("Expected wide mode")
-        await assertFrame("WelcomeCard wide", ["Psionic Code v0.2.0", "http://127.0.0.1:8093/v1", "home directory"])
+        await assertFrame("WelcomeCard wide", ["▐▌ █ ▐▌  Psionic Code v0.2.0", "▝▜███▛▘", "http://127.0.0.1:8093/v1", "home directory"])
 
         const narrow = renderWelcomeCard(renderer, container, PSIONIC_DARK_THEME, welcomeInput, 64)
         if (narrow.mode !== "narrow") throw new Error("Expected narrow mode")

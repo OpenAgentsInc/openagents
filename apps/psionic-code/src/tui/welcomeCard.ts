@@ -185,8 +185,9 @@ export function computeWelcomeCardLayout(
   const titleLine = `${PSIONIC_CODE_NAME} v${version}`
   const modelLine = `${input.modelName} · local Psionic${effortSuffix}`
   const endpointLine = input.endpointUrl
-  const pathBudget = mode === "wide" ? Math.max(24, Math.floor(safeCols * 0.44) - 4) : safeCols - 6
-  const workspaceLine = formatDisplayPath(input.cwd, input.homeDir, pathBudget)
+  // Wide mode places the 7-column Ψ emblem + 2-column gap on the left inside the bordered card.
+  const textBudget = mode === "wide" ? Math.max(28, safeCols - 16) : Math.max(20, safeCols - 6)
+  const workspaceLine = formatDisplayPath(input.cwd, input.homeDir, textBudget)
   const branchParts: Array<string> = []
   if (input.gitBranch) branchParts.push(`${PSIONIC_GLYPHS.branch} ${input.gitBranch}`)
   if (input.worktreeName) branchParts.push(`worktree:${input.worktreeName}`)
@@ -195,11 +196,11 @@ export function computeWelcomeCardLayout(
   return {
     mode,
     cols: safeCols,
-    titleLine: truncateLine(titleLine, pathBudget + 8),
-    modelLine: truncateLine(modelLine, pathBudget + 8),
-    endpointLine: truncateLine(endpointLine, pathBudget + 8),
+    titleLine: truncateLine(titleLine, textBudget),
+    modelLine: truncateLine(modelLine, textBudget),
+    endpointLine: truncateLine(endpointLine, textBudget),
     workspaceLine,
-    ...(branchLine ? { branchLine: truncateLine(branchLine, pathBudget + 8) } : {}),
+    ...(branchLine ? { branchLine: truncateLine(branchLine, textBudget) } : {}),
     recentLines: [],
     tipLines: [],
     notices: input.statusNotices ?? []
@@ -217,25 +218,25 @@ export function formatWelcomeCardLines(
   const lines: Array<string> = []
 
   if (layout.mode === "wide") {
-    const leftWidth = Math.max(30, Math.floor((layout.cols - 5) / 2))
-    const rightWidth = Math.max(30, layout.cols - leftWidth - 5)
-    const leftRows: Array<string> = [
+    const inner = Math.max(32, layout.cols - 4)
+    const emblemWidth = 7
+    const gap = 2
+    const metaWidth = Math.max(20, inner - emblemWidth - gap - 1)
+    const metaRows: Array<string> = [
       layout.titleLine,
-      ...PSIONIC_EMBLEM_LINES.map((l) => `  ${l}`),
       layout.modelLine,
       layout.endpointLine,
       layout.workspaceLine,
       ...(layout.branchLine ? [layout.branchLine] : [])
     ]
-    const rightRows: Array<string> = []
-    const rowCount = Math.max(leftRows.length, rightRows.length)
-    lines.push(`┌${"─".repeat(leftWidth + 1)}┬${"─".repeat(rightWidth + 1)}┐`)
+    const rowCount = Math.max(PSIONIC_EMBLEM_LINES.length, metaRows.length)
+    lines.push(`┌${"─".repeat(inner + 2)}┐`)
     for (let i = 0; i < rowCount; i += 1) {
-      const l = truncateLine(leftRows[i] ?? "", leftWidth).padEnd(leftWidth, " ")
-      const r = truncateLine(rightRows[i] ?? "", rightWidth).padEnd(rightWidth, " ")
-      lines.push(`│ ${l}│ ${r}│`)
+      const emblemCell = (PSIONIC_EMBLEM_LINES[i] ?? "").padEnd(emblemWidth, " ")
+      const metaCell = truncateLine(metaRows[i] ?? "", metaWidth).padEnd(metaWidth, " ")
+      lines.push(`│  ${emblemCell}${" ".repeat(gap)}${metaCell} │`)
     }
-    lines.push(`└${"─".repeat(leftWidth + 1)}┴${"─".repeat(rightWidth + 1)}┘`)
+    lines.push(`└${"─".repeat(inner + 2)}┘`)
   } else {
     const inner = Math.max(20, layout.cols - 4)
     lines.push(`┌${"─".repeat(inner + 2)}┐`)
@@ -301,19 +302,39 @@ export function renderWelcomeCard(
     border: true,
     borderStyle: "single",
     borderColor: theme.border.subtle,
-    paddingLeft: 1,
+    paddingLeft: layout.mode === "wide" ? 2 : 1,
     paddingRight: 1,
-    flexDirection: layout.mode === "wide" ? "row" : "column"
+    flexDirection: layout.mode === "wide" ? "row" : "column",
+    alignItems: layout.mode === "wide" ? "flex-start" : "stretch",
+    gap: layout.mode === "wide" ? 2 : 0
   })
 
-  // Left (or top) identity column
-  const leftCol = new BoxRenderable(renderer, {
-    width: layout.mode === "wide" ? "48%" : "100%",
-    flexDirection: "column",
-    paddingRight: layout.mode === "wide" ? 1 : 0
+  if (layout.mode === "wide") {
+    const emblemBox = new BoxRenderable(renderer, {
+      width: 7,
+      flexShrink: 0,
+      flexDirection: "column"
+    })
+    for (const emblemLine of PSIONIC_EMBLEM_LINES) {
+      emblemBox.add(
+        new TextRenderable(renderer, {
+          content: t`${fg(theme.text.accent)(emblemLine)}`,
+          width: 7,
+          height: 1
+        })
+      )
+    }
+    cardBox.add(emblemBox)
+  }
+
+  const metaCol = new BoxRenderable(renderer, {
+    flexGrow: 1,
+    flexShrink: 1,
+    ...(layout.mode === "narrow" ? { width: "100%" as const } : {}),
+    flexDirection: "column"
   })
 
-  leftCol.add(
+  metaCol.add(
     new TextRenderable(renderer, {
       content: t`${bold(fg(theme.text.primary)(layout.titleLine))}`,
       width: "100%",
@@ -322,25 +343,13 @@ export function renderWelcomeCard(
     })
   )
 
-  if (layout.mode === "wide") {
-    for (const emblemLine of PSIONIC_EMBLEM_LINES) {
-      leftCol.add(
-        new TextRenderable(renderer, {
-          content: t`${fg(theme.text.accent)(`  ${emblemLine}`)}`,
-          width: "100%",
-          height: 1
-        })
-      )
-    }
-  }
-
   const modelText = new TextRenderable(renderer, {
     content: t`${bold(fg(theme.text.accent)(layout.modelLine))}`,
     width: "100%",
     height: 1,
     truncate: true
   })
-  leftCol.add(modelText)
+  metaCol.add(modelText)
   const endpointText = new TextRenderable(renderer, {
     content: layout.endpointLine,
     fg: theme.text.muted,
@@ -348,8 +357,8 @@ export function renderWelcomeCard(
     height: 1,
     truncate: true
   })
-  leftCol.add(endpointText)
-  leftCol.add(
+  metaCol.add(endpointText)
+  metaCol.add(
     new TextRenderable(renderer, {
       content: layout.workspaceLine,
       fg: theme.text.secondary,
@@ -359,7 +368,7 @@ export function renderWelcomeCard(
     })
   )
   if (layout.branchLine) {
-    leftCol.add(
+    metaCol.add(
       new TextRenderable(renderer, {
         content: layout.branchLine,
         fg: theme.text.muted,
@@ -370,7 +379,7 @@ export function renderWelcomeCard(
     )
   }
 
-  cardBox.add(leftCol)
+  cardBox.add(metaCol)
   container.add(cardBox)
 
   // Startup StatusNotices

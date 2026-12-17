@@ -677,14 +677,14 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
   // =========================================================================
   {
     id: "welcome-card",
-    title: "Welcome Card (2-Column & Responsive Narrow)",
+    title: "Welcome Card (Left Ψ Emblem & Responsive Narrow)",
     category: "Core Shell & HUD",
     wave: "Wave 3D",
     description:
-      "Startup 2-column WelcomeCard showing local Psionic model, loopback endpoint, and startup StatusNotices (collapses cleanly under 80 cols).",
+      "Startup WelcomeCard with left-column Psionic Ψ emblem beside version, local Psionic model, backend/endpoint, workspace path, and startup StatusNotices (collapses cleanly under 80 cols).",
     checklist: [
+      "Ψ emblem sits in the left column beside Psionic Code title & model rows (never below title)",
       "Local Psionic model & 127.0.0.1 endpoint shown (zero cloud/USD copy)",
-      "2-column split at 120 cols; clean single-column collapse at 76 cols",
       "Warning notice readable in all themes"
     ],
     mount: (renderer, container, theme, { width }) => {

@@ -1067,6 +1067,24 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         transcript.transcriptWindow.remountVisible({ filter: (entry) => entry.kind === "welcome" })
       }
       renderer.requestRender()
+      void (async () => {
+        try {
+          const { discoverAvailableModelsDetailed } = await import("../chat/provider.ts")
+          const discovered = await discoverAvailableModelsDetailed({ mode: activeMode })
+          if (!closing && session) {
+            session.updateSelection({
+              endpoint: session.getEndpoint(),
+              catalog: discovered.models,
+              mode: activeMode,
+              cloudAuth: discovered.cloudAuth
+            })
+            chrome.updateChrome()
+            renderer.requestRender()
+          }
+        } catch {
+          // Best-effort catalog label refresh after hot-reload/checkpoint upgrade.
+        }
+      })()
     },
     isTurnActive: () => turnGuard.isActive(),
     onApplyConfigChanges: (changes, scope = "userSettings") => {

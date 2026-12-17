@@ -205,12 +205,16 @@ export function formatEndpointBackend(
   endpoint: Pick<ChatEndpoint, "model" | "provider">
 ): string {
   const provider = endpoint.provider.trim().toLowerCase()
+  if (provider === "psionic-nemochonk") {
+    return "Local Metal"
+  }
   if (
     provider === "psionic-pq4a" ||
-    provider === "psionic-nemochonk" ||
     provider === "psionic-qwen4" ||
     provider === "psionic-local"
   ) {
+    if (process.platform === "linux") return "Local CUDA"
+    if (process.platform === "win32") return "Local GPU"
     return "Local Metal"
   }
   if (provider === "openagents") {

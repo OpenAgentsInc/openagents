@@ -2,6 +2,12 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.0-rc.12] - 2026-12-17
+
+### Fixed & Changed
+- **Welcome Card Left `Ψ` Emblem Alignment (`welcomeCard.ts`, `stories.ts`):** Fixed `renderWelcomeCard` and `formatWelcomeCardLines` so the 3-line `Ψ` emblem (`PSIONIC_EMBLEM_LINES`) renders in a dedicated left column beside `Psionic Code v0.2.0-rc.12`, model/effort, backend, and workspace path rather than stacking below the title line, and expanded the metadata column budget across the full card width.
+- **Platform-Accurate Local Backend Label & Live Post-Upgrade Catalog Refresh (`layout.ts`, `chatApp.ts`):** `formatEndpointBackend` now reports `Local CUDA` on Linux (`Local Metal` on macOS, `Local GPU` on Windows) for local PQ4A/Qwen4 endpoints, and `onApplyLoadedEndpoint` refreshes the live model catalog immediately after background `PQ4A 1214 → 1217` hot-reloads so system-prompt metadata reflects `PQ4A 1217` without restarting the TUI.
+
 ## [0.2.0-rc.11] - 2026-12-17
 
 ### Added
