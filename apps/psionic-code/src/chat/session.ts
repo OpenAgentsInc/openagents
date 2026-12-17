@@ -2033,17 +2033,20 @@ export class ChatSession {
     ) {
       this.persistentMode = true
     }
-    this.workspaceInstructions =
+    const shouldLoadInitialWorkspaceInstructions =
       this.depth === 0 && systemPrompt === undefined && !bareIsolation.skipInstructions
-        ? discoverWorkspaceInstructions(this.cwd, {
-            includeGlobalScopes: true,
-            homeDir: this.homeDir,
-            managedInstructionsPath: sessionOptions?.managedInstructionsPath
-          })
-        : []
+    this.workspaceInstructions = shouldLoadInitialWorkspaceInstructions
+      ? discoverWorkspaceInstructions(this.cwd, {
+          includeGlobalScopes: true,
+          homeDir: this.homeDir,
+          managedInstructionsPath: sessionOptions?.managedInstructionsPath
+        })
+      : []
     this.nestedInstructionTracker = new NestedInstructionTracker({
       cwd: this.cwd,
-      initialInstructionPaths: this.workspaceInstructions.map((f) => f.filePath)
+      initialInstructionPaths: this.workspaceInstructions.map((f) => f.filePath),
+      disabled: bareIsolation.skipInstructions,
+      onlyStrictlyBelowCwd: !shouldLoadInitialWorkspaceInstructions
     })
     if (this.workspaceInstructions.length > 0) {
       this.scheduleBackgroundHook({
@@ -2416,7 +2419,8 @@ export class ChatSession {
           sandbox: this.getSandboxOptionsForChild(),
           trustedWorkspace: this.workspaceTrusted,
           scrubEnv: this.scrubEnvEnabled,
-          envAllowlist: this.envAllowlist
+          envAllowlist: this.envAllowlist,
+          ...(this.bareMode ? { bare: true } : {})
         }
       )
 
@@ -10453,7 +10457,9 @@ export class ChatSession {
               }
             }
 
-            const discoveredGotchas = discoverSubdirectoryGotchas(sessionSelf.cwd, touchedPaths)
+            const discoveredGotchas = sessionSelf.settingsCascade.bareIsolation.skipInstructions
+              ? []
+              : discoverSubdirectoryGotchas(sessionSelf.cwd, touchedPaths)
             if (discoveredGotchas.length > 0) {
               const gotchaSel = yield* selectRelevantGotchasDecision(
                 turnOneEndpoint,

@@ -73,6 +73,13 @@ export interface NestedInstructionTrackerOptions {
   readonly initialGotchaPaths?: ReadonlyArray<string> | undefined
   readonly largeFileAdvisoryChars?: number | undefined
   readonly maxIncludeDepth?: number | undefined
+  /** When true, disables all mid-session nested instruction and gotcha injections (e.g. `--bare`). */
+  readonly disabled?: boolean | undefined
+  /**
+   * When true, skips `cwd` and every ancestor directory up to `repoRoot`, only injecting
+   * nested instruction/gotcha files located strictly below `cwd`.
+   */
+  readonly onlyStrictlyBelowCwd?: boolean | undefined
 }
 
 export interface NestedContextInjection {
@@ -125,6 +132,14 @@ function isPathConfinedWithin(candidatePath: string, rootDir: string): boolean {
   }
   const realCandidate = safeRealpathSync(resolvedCandidate)
   return realCandidate === realRoot || realCandidate.startsWith(`${realRoot}${path.sep}`)
+}
+
+function isStrictlyBelowDir(candidateDir: string, baseDir: string): boolean {
+  const realBase = safeRealpathSync(baseDir)
+  const realCandidate = safeRealpathSync(candidateDir)
+  if (realCandidate === realBase) return false
+  const prefix = realBase.endsWith(path.sep) ? realBase : `${realBase}${path.sep}`
+  return realCandidate.startsWith(prefix)
 }
 
 function toPosixRelative(fromDir: string, targetPath: string): string {
@@ -518,6 +533,8 @@ export class NestedInstructionTracker {
   private readonly repoRoot: string
   private readonly largeFileAdvisoryChars: number
   private readonly maxIncludeDepth: number
+  private readonly disabled: boolean
+  private readonly onlyStrictlyBelowCwd: boolean
   private readonly injectedInstructionRealPaths = new Set<string>()
   private readonly injectedGotchaRealPaths = new Set<string>()
   private readonly injectedInstructions: Array<DiscoveredInstructionFile> = []
@@ -535,6 +552,8 @@ export class NestedInstructionTracker {
       0,
       Math.floor(options.maxIncludeDepth ?? MAX_INSTRUCTION_INCLUDE_DEPTH)
     )
+    this.disabled = options.disabled === true
+    this.onlyStrictlyBelowCwd = options.onlyStrictlyBelowCwd === true
     for (const p of options.initialInstructionPaths ?? []) {
       if (p.trim().length > 0) {
         this.injectedInstructionRealPaths.add(safeRealpathSync(p))
@@ -545,6 +564,10 @@ export class NestedInstructionTracker {
         this.injectedGotchaRealPaths.add(safeRealpathSync(p))
       }
     }
+  }
+
+  isDisabled(): boolean {
+    return this.disabled
   }
 
   markGotchasInjected(filePaths: ReadonlyArray<string>): void {
@@ -576,6 +599,9 @@ export class NestedInstructionTracker {
   }
 
   recordTouchedPath(filePath: string, toolCwd?: string): NestedContextInjection {
+    if (this.disabled) {
+      return { instructions: [], gotchas: [], formattedBlock: "" }
+    }
     const trimmed = filePath.trim()
     if (trimmed.length === 0) {
       return { instructions: [], gotchas: [], formattedBlock: "" }
@@ -589,6 +615,8 @@ export class NestedInstructionTracker {
     if (!isPathConfinedWithin(absTarget, this.repoRoot)) {
       return { instructions: [], gotchas: [], formattedBlock: "" }
     }
+
+    const realTarget = safeRealpathSync(absTarget)
 
     let startDir = path.dirname(absTarget)
     try {
@@ -613,15 +641,23 @@ export class NestedInstructionTracker {
     // Root-first order so ancestor rules appear before nested overrides
     dirsToWalk.reverse()
 
+    const eligibleDirs = this.onlyStrictlyBelowCwd
+      ? dirsToWalk.filter((dir) => isStrictlyBelowDir(dir, this.cwd))
+      : dirsToWalk
+
     const newInstructions: Array<DiscoveredInstructionFile> = []
     const newGotchas: Array<DiscoveredGotchaFile> = []
 
-    for (const dir of dirsToWalk) {
+    for (const dir of eligibleDirs) {
       for (const relName of INSTRUCTION_FILENAMES) {
         const fullPath = path.join(dir, relName)
         if (!fs.existsSync(fullPath)) continue
         const realPath = safeRealpathSync(fullPath)
         if (this.injectedInstructionRealPaths.has(realPath)) continue
+        if (realPath === realTarget) {
+          this.injectedInstructionRealPaths.add(realPath)
+          continue
+        }
 
         const loaded = loadInstructionFile({
           fullPath,
@@ -648,6 +684,10 @@ export class NestedInstructionTracker {
         if (!fs.existsSync(fullPath)) continue
         const realPath = safeRealpathSync(fullPath)
         if (this.injectedGotchaRealPaths.has(realPath)) continue
+        if (realPath === realTarget) {
+          this.injectedGotchaRealPaths.add(realPath)
+          continue
+        }
 
         try {
           const stat = fs.statSync(fullPath)
