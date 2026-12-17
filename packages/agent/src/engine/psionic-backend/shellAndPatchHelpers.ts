@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { Shell as ShellSchema } from "@opencode/schema"
+import { Shell as ShellSchema } from "../pluginContract.ts"
 import * as Effect from "effect/Effect"
 import { resolveOpenAgentsSessionsRoot, resolveSessionTerminalsDir } from "../../sessionArtifacts.ts"
 import type { ShellBeforeCreateEvent } from "./pluginEditors.ts"

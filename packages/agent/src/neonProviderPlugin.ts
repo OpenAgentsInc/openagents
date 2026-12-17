@@ -8,7 +8,7 @@
  */
 import { promisify } from "node:util"
 import zlib from "node:zlib"
-import { Model, Plugin, Provider } from "@opencode/plugin/effect"
+import { Model, Plugin, Provider } from "./engine/pluginContract.ts"
 import { Effect, Option, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { recordNonFatalError, recordNonFatalErrorEffect } from "@openagentsinc/shared/error-format.ts"
@@ -420,7 +420,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               ...Provider.Info.empty(providerID),
               name: "OpenAgents Cloud",
               activation: "enabled",
-              package: "@opencode/ai/providers/openai-compatible",
+              package: "openai-compatible",
               settings: {
                 baseURL: endpointUrl,
                 // Placeholder satisfies provider activation; live WorkOS auth is injected in http.request.

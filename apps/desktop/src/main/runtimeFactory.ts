@@ -3,18 +3,10 @@ import { app, dialog, safeStorage, shell } from "electron"
 import fs from "node:fs"
 import path from "node:path"
 import {
-  ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME,
-  AntigravityDelegateManager,
-  CLAUDE_DELEGATE_API_KEY_SECRET_NAME,
-  ClaudeDelegateManager,
-  DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
-  DEFAULT_CLAUDE_DELEGATE_CONFIG,
   DesktopPsionicServerAttachment,
   DetachedAgentRunnerClient,
   detectOpenAgentsOs,
   ErgoLocalSupervisor,
-  formatAntigravityDelegateHandoffNote,
-  formatClaudeDelegateHandoffNote,
   SessionMcpHost,
   type OpenAgentsEngine
 } from "@openagentsinc/agent"
@@ -49,8 +41,7 @@ import {
   DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT,
   DesktopHostSwarmSync
 } from "./psionic/desktopHostSwarmSync.ts"
-import { HostInferLocalSupervisor } from "./psionic/host-infer-local.ts"
-import { DEFAULT_QWEN4_LOCAL_PORT, Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
+import { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import { TranscribeLocalSupervisor } from "./psionic/transcribe-local.ts"
 import { DesktopDictationController } from "./dictation.ts"
 import { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
@@ -334,29 +325,16 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     logWarn: (msg) => logger.warn("psionic", msg)
   })
 
-  const hostInferSupervisor = new HostInferLocalSupervisor({
-    resourcesPath: process.resourcesPath,
-    isPackaged: app.isPackaged,
-    repoRoot,
-    getUpstreamPort: () => qwen4Local.getServerSnapshot().port ?? DEFAULT_QWEN4_LOCAL_PORT,
-    getEarnEnabled: resolvePylonEarnEnabled,
-    getLocalKvReservePct: () => DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT,
-    logInfo: (msg) => logger.info("psionic", msg),
-    logWarn: (msg) => logger.warn("psionic", msg)
-  })
-
   const desktopHostSwarmSync = new DesktopHostSwarmSync({
     authManager,
     getSnapshot: () => localModels.buildSnapshot(),
     isLocalOnlyMode: () => Boolean(opts.getRuntime()?.localOnlyMode || getCurrentPrefs().localOnlyMode),
     getAppVersion: () => getDisplayAppVersion(),
-    getGatewayTelemetry: () => hostInferSupervisor.getLatestGatewayTelemetry(),
     getPylonPolicy: () => ({
       earnEnabled: resolvePylonEarnEnabled(),
       localKvReservePct: DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT
     }),
     qwen4LocalSupervisor: qwen4Local,
-    hostInferSupervisor,
     onApplyEarnPreferences: ({ pirateEnabled, pylonEnabled }) => {
       const nextPrefs = store.savePrefs({
         localModelSeedSwarm: pirateEnabled,
@@ -379,52 +357,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     version: getDisplayAppVersion(),
     onEvent: (event) => {
       windowBus.pushIdeEventToWeb({ kind: "runner_event", event })
-    }
-  })
-
-  const claudeDelegate = new ClaudeDelegateManager({
-    appVersion: getDisplayAppVersion(),
-    getConfig: () => {
-      const p = getCurrentPrefs()
-      return {
-        ...DEFAULT_CLAUDE_DELEGATE_CONFIG,
-        enabled: p.claudeDelegateEnabled,
-        binaryPath: p.claudeDelegateBinaryPath,
-        authMode: p.claudeDelegateAuthMode,
-        model: p.claudeDelegateModel,
-        permissionMode: p.claudeDelegatePermissionMode,
-        maxBudgetUsd: p.claudeDelegateMaxBudgetUsd,
-        worktreeByDefault: p.claudeDelegateWorktreeByDefault
-      }
-    },
-    getApiKey: () => store.getSecret(CLAUDE_DELEGATE_API_KEY_SECRET_NAME, safeStorage) ?? null,
-    getDefaultCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
-    getActiveConversationId: () => opts.getEngine()?.getActiveConversationId() ?? "",
-    getActiveSessionId: () => opts.getEngine()?.getActiveSessionId() ?? null,
-    getMcpServers: ({ repoRoot, parentSessionId }) =>
-      sessionMcpHostRef && sessionMcpHostRef.getPort() > 0
-        ? sessionMcpHostRef.getClaudeSdkMcpServersForWorkspace({
-            repoRoot,
-            delegateDepth: 1,
-            parentSessionId
-          })
-        : {},
-    nextTicket: () => opts.getEngine()?.nextExternalTicket() ?? Date.now(),
-    emitEvent: (ev) => opts.getEngine()?.emitExternalSubagentEvent(ev),
-    onRunCompleted: (outcome, req) => {
-      const eng = opts.getEngine()
-      if (req.direct === true && eng) {
-        const convId = req.conversationId?.trim() || eng.getActiveConversationId()
-        eng.queueConversationContextNote(convId, formatClaudeDelegateHandoffNote(outcome, req))
-        void windowBus.refreshGitStatusAndPush().catch((err) => {
-          recordNonFatalError("desktop/runtime-factory", err, "claude-delegate-git-refresh")
-        })
-      }
-    },
-    log: (level, message) => {
-      if (level === "error") logger.error("claude-delegate", message)
-      else if (level === "warn") logger.warn("claude-delegate", message)
-      else logger.info("claude-delegate", message)
     }
   })
 
@@ -465,67 +397,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   const localMemoryBridge = createLocalMemoryBridge(undefined, {
     localEncryptionKey: localMemoryEncryptionKey
   })
-  let sessionMcpHostRef: SessionMcpHost | null = null
-
-  const antigravityDelegate = new AntigravityDelegateManager({
-    appVersion: getDisplayAppVersion(),
-    getConfig: () => {
-      const p = getCurrentPrefs()
-      return {
-        ...DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
-        enabled: p.antigravityDelegateEnabled,
-        binaryPath: p.antigravityDelegateBinaryPath,
-        authMode: p.antigravityDelegateAuthMode,
-        profileMode: p.antigravityDelegateProfileMode,
-        model: p.antigravityDelegateModel,
-        effort: p.antigravityDelegateEffort,
-        executionMode: p.antigravityDelegateExecutionMode,
-        enableSandbox: p.antigravityDelegateEnableSandbox,
-        gcpProject: p.antigravityDelegateGcpProject,
-        gcpLocation: p.antigravityDelegateGcpLocation,
-        shareMcpServers: p.antigravityDelegateShareMcpServers,
-        worktreeByDefault: p.antigravityDelegateWorktreeByDefault,
-        autoResumeAfterUsageLimit: p.antigravityDelegateAutoResumeAfterUsageLimit,
-        disableTelemetry: p.antigravityDelegateDisableTelemetry
-      }
-    },
-    getApiKey: () => store.getSecret(ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME, safeStorage) ?? null,
-    getDefaultCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
-    getActiveConversationId: () => opts.getEngine()?.getActiveConversationId() ?? "",
-    getActiveSessionId: () => opts.getEngine()?.getActiveSessionId() ?? null,
-    getMcpServers: (srvOpts) =>
-      sessionMcpHostRef && sessionMcpHostRef.getPort() > 0
-        ? sessionMcpHostRef.getAcpMcpDeclarationsForWorkspace({
-            repoRoot: srvOpts?.repoRoot ?? opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
-            harness: "antigravity",
-            delegateDepth: 1,
-            parentSessionId: srvOpts?.parentSessionId,
-            geminiHome: srvOpts?.geminiHome
-          })
-        : [],
-    nextTicket: () => opts.getEngine()?.nextExternalTicket() ?? Date.now(),
-    emitEvent: (ev) => opts.getEngine()?.emitExternalSubagentEvent(ev),
-    openExternalUrl: async (url) => {
-      if (process.env["SSH_CONNECTION"] !== "1") {
-        await shell.openExternal(url)
-      }
-    },
-    onRunCompleted: (outcome, req) => {
-      const eng = opts.getEngine()
-      if (req.direct === true && eng) {
-        const convId = req.conversationId?.trim() || eng.getActiveConversationId()
-        eng.queueConversationContextNote(convId, formatAntigravityDelegateHandoffNote(outcome, req))
-        void windowBus.refreshGitStatusAndPush().catch((err) => {
-          recordNonFatalError("desktop/runtime-factory", err, "antigravity-delegate-git-refresh")
-        })
-      }
-    },
-    log: (level, message) => {
-      if (level === "error") logger.error("antigravity-delegate", message)
-      else if (level === "warn") logger.warn("antigravity-delegate", message)
-      else logger.info("antigravity-delegate", message)
-    }
-  })
 
   const hostControlBackend = createDesktopHostControlBackend({
     getActiveCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
@@ -535,9 +406,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     windowBus,
     getNotificationsEnabled: () => getCurrentPrefs().notificationsEnabled,
     getEngine: opts.getEngine,
-    getAgentQControl: () => opts.getRuntime()?.agentQControl ?? null,
-    antigravityDelegate,
-    claudeDelegate,
     localModels
   })
 
@@ -546,14 +414,8 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     getWorkspaceDir: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
     getManagedServers: () => mcpStore.listServers(),
     getExcludedServerIdsForRepo: (repo) => mcpStore.getExcludedServerIdsForRepo(repo),
-    getAccessTokenForServer: (serverId) => store.getSecret(mcpTokenSecretKey(serverId), safeStorage),
-    httpControlHandler: async (req, res) => {
-      const ctrl = opts.getRuntime()?.agentQControl
-      if (!ctrl) return false
-      return await ctrl.handleHttpRequest(req, res)
-    }
+    getAccessTokenForServer: (serverId) => store.getSecret(mcpTokenSecretKey(serverId), safeStorage)
   })
-  sessionMcpHostRef = sessionMcpHost
   const psionicServerAttachment = new DesktopPsionicServerAttachment()
   psionicServerAttachment.registerMcpCloser(() => sessionMcpHost.close())
 
@@ -600,7 +462,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     psionic,
     localModels,
     desktopHostSwarmSync,
-    hostInferLocal: hostInferSupervisor,
     ergoLocal,
     qwen4Local,
     transcribeLocal,
@@ -609,8 +470,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     qwen4Popout,
     surgeryPopout,
     coworkVmManager,
-    claudeDelegate,
-    antigravityDelegate,
     localKeyManager,
     localProjectsStore,
     localTranscriptsStore,

@@ -8,7 +8,7 @@ import {
   PermissionSaved,
   Session,
   SessionMessage
-} from "@opencode/schema"
+} from "./pluginContract.ts"
 import type { AcpMcpServer } from "@openagentsinc/effect-acp"
 import { Duration, Effect } from "effect"
 import { AgentTurnError } from "./agentRuntimeErrors.ts"
@@ -20,7 +20,6 @@ import {
 } from "../conversationSearch.ts"
 import { FIREWORKS_PROVIDER_ID } from "../fireworksProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
-import { SUBQ_PROVIDER_ID } from "../subqProviderPlugin.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import type { QuestionAnswerValue } from "./engineTypes.ts"
 import { parseModelRef } from "./openCodeLayer.ts"
@@ -546,7 +545,6 @@ export async function askSideQuestion(
     ctx.requireAuth &&
     !ctx.authHeader &&
     targetRef.providerID !== PSIONIC_PROVIDER_ID &&
-    targetRef.providerID !== SUBQ_PROVIDER_ID &&
     targetRef.providerID !== FIREWORKS_PROVIDER_ID
   ) {
     return { ok: false, answer: "", error: "Log in to OpenAgents to ask side questions." }

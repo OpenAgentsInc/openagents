@@ -10,7 +10,7 @@ export default defineConfig({
     alias: {
       "@effect/vitest": path.resolve(
         here,
-        "../../packages/wallet/node_modules/@effect/vitest/dist/index.js"
+        "../../packages/shared/node_modules/@effect/vitest/dist/index.js"
       )
     }
   },

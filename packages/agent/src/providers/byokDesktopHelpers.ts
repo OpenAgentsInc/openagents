@@ -14,17 +14,8 @@ import type {
   ErgoEndpointStatus,
   FireworksApiKeySource,
   FireworksEndpointStatus,
-  LocalModelSnapshot,
-  SubqEndpointStatus
+  LocalModelSnapshot
 } from "@openagentsinc/shared/electron-bridge.ts"
-import {
-  AGENT_Q_CONTEXT_TOKENS,
-  AGENT_Q_DISPLAY_NAME,
-  AGENT_Q_MODEL_OPTION_ID,
-  AGENT_Q_OUTPUT_TOKENS,
-  AGENT_Q_PROVIDER_ID,
-  isAgentQModelId
-} from "../agentQProviderPlugin.ts"
 import type { EngineImageAttachment } from "../engine/engineTypes.ts"
 import { parseModelRef } from "../engine/parseModelRef.ts"
 import {
@@ -58,28 +49,15 @@ import {
   resolvePsionicErgoHealthUrl
 } from "../psionicProviderPlugin.ts"
 import { resolveErgoLocalPaths } from "../sidecars/ergo-local.ts"
-import {
-  DEFAULT_SUBQ_BASE_URL,
-  DEFAULT_SUBQ_MODEL_ID,
-  SUBQ_CONTEXT_TOKENS,
-  SUBQ_OUTPUT_TOKENS,
-  SUBQ_PROVIDER_ID,
-  isSubqModelId,
-  resolveSubqBaseUrl,
-  resolveSubqModelsUrl
-} from "../subqProviderPlugin.ts"
 import { readOpenCodeFireworksApiKey } from "./openCodeAuth.ts"
 
-export { AGENT_Q_MODEL_OPTION_ID }
 export const CONFIDENTIAL_QWEN4_MODEL_OPTION_ID = CONFIDENTIAL_QWEN4_MODEL_ID
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 export const ERGO_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
 export const ERGO_LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_LOCAL_MODEL_ID}`
 export const QWEN4_LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_QWEN4_MODEL_ID}`
-export const SUBQ_MODEL_OPTION_ID = `${SUBQ_PROVIDER_ID}/${DEFAULT_SUBQ_MODEL_ID}`
 export const FIREWORKS_MODEL_OPTION_ID = `${FIREWORKS_PROVIDER_ID}/${FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID}`
 export const ERGO_API_KEY_SECRET_NAME = "psionic.ergo.apiKey"
-export const SUBQ_API_KEY_SECRET_NAME = "subq.apiKey"
 export const FIREWORKS_API_KEY_SECRET_NAME = "fireworks.apiKey"
 
 export interface SecretCipherLike {
@@ -138,16 +116,6 @@ export function sanitizeImageAttachments(raw: unknown): ReadonlyArray<EngineImag
   return out
 }
 
-export function isAgentQModelSelection(modelId: string): boolean {
-  const ref = parseModelRef(modelId)
-  return ref.providerID === AGENT_Q_PROVIDER_ID || isAgentQModelId(modelId)
-}
-
-export function isSubqModelSelection(modelId: string): boolean {
-  const ref = parseModelRef(modelId)
-  return ref.providerID === SUBQ_PROVIDER_ID || isSubqModelId(modelId)
-}
-
 export function isErgoModelSelection(modelId: string): boolean {
   const ref = parseModelRef(modelId)
   return ref.providerID === PSIONIC_PROVIDER_ID && isPsionicErgoModelId(String(ref.id))
@@ -187,7 +155,7 @@ export function isTextOnlyModelSelection(
   modelId: string,
   opts?: { readonly qwen4VisionReady?: boolean | undefined }
 ): boolean {
-  if (isQwen4LocalModelSelection(modelId) || isAgentQModelSelection(modelId)) {
+  if (isQwen4LocalModelSelection(modelId)) {
     return opts?.qwen4VisionReady === false
   }
   return (
@@ -200,7 +168,6 @@ export function isTextOnlyModelSelection(
 
 export function isStrictLocalModelSelection(selectedModel: string): boolean {
   return (
-    isAgentQModelSelection(selectedModel) ||
     isLocalModelSelection(selectedModel) ||
     isErgoLocalModelSelection(selectedModel) ||
     isQwen4LocalModelSelection(selectedModel)
@@ -210,7 +177,6 @@ export function isStrictLocalModelSelection(selectedModel: string): boolean {
 export function isByoRemoteModelSelection(selectedModel: string): boolean {
   return (
     isErgoModelSelection(selectedModel) ||
-    isSubqModelSelection(selectedModel) ||
     isFireworksModelSelection(selectedModel)
   )
 }
@@ -372,12 +338,10 @@ export function shouldEnterOfflineLocalOnlyMode(input: {
   if (!input.offline) return false
   return (
     input.hasInstalledLocalWeights ||
-    isAgentQModelSelection(input.selectedModel) ||
     isLocalModelSelection(input.selectedModel) ||
     isErgoModelSelection(input.selectedModel) ||
     isErgoLocalModelSelection(input.selectedModel) ||
     isQwen4LocalModelSelection(input.selectedModel) ||
-    isSubqModelSelection(input.selectedModel) ||
     isFireworksModelSelection(input.selectedModel)
   )
 }
@@ -510,111 +474,6 @@ export async function probeErgoEndpoint(
   }
 }
 
-export function makeDefaultSubqEndpointStatus(
-  configured: boolean,
-  baseUrl: string = DEFAULT_SUBQ_BASE_URL
-): SubqEndpointStatus {
-  return {
-    baseUrl: resolveSubqBaseUrl(baseUrl),
-    configured,
-    reachable: false,
-    model: DEFAULT_SUBQ_MODEL_ID,
-    latencyMs: null,
-    error: null,
-    checkedAtMs: 0
-  }
-}
-
-export async function probeSubqEndpoint(
-  rawApiKey: string | null | undefined,
-  rawBaseUrl?: string | null | undefined
-): Promise<SubqEndpointStatus> {
-  const baseUrl = resolveSubqBaseUrl(rawBaseUrl ?? readAgentEnvString("SUBQ_BASE_URL"))
-  const key = rawApiKey?.trim() ?? ""
-  const checkedAtMs = Date.now()
-  if (key.length === 0) {
-    return {
-      baseUrl,
-      configured: false,
-      reachable: false,
-      model: DEFAULT_SUBQ_MODEL_ID,
-      latencyMs: null,
-      error: null,
-      checkedAtMs
-    }
-  }
-  const modelsUrl = resolveSubqModelsUrl(baseUrl)
-  const t0 = performance.now()
-  try {
-    const resp = await defaultApiHttpBoundary.request({
-      method: "GET",
-      url: modelsUrl,
-      headers: {
-        accept: "application/json",
-        authorization: key.toLowerCase().startsWith("bearer ") ? key : `Bearer ${key}`
-      },
-      timeoutMs: 4000
-    })
-    const latencyMs = Math.max(1, Math.round(performance.now() - t0))
-    if (!resp.ok) {
-      return {
-        baseUrl,
-        configured: true,
-        reachable: false,
-        model: DEFAULT_SUBQ_MODEL_ID,
-        latencyMs,
-        error:
-          resp.status === 401 || resp.status === 403
-            ? `SubQ rejected the API key (HTTP ${resp.status}).`
-            : `HTTP ${resp.status} from ${modelsUrl}`,
-        checkedAtMs
-      }
-    }
-    let resolvedModel = DEFAULT_SUBQ_MODEL_ID
-    const parsed = resp.json<unknown>()
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      const data = (parsed as Record<string, unknown>)["data"]
-      if (Array.isArray(data)) {
-        const ids = data
-          .map((item) =>
-            typeof item === "object" &&
-            item !== null &&
-            typeof (item as Record<string, unknown>)["id"] === "string"
-              ? String((item as Record<string, unknown>)["id"])
-              : ""
-          )
-          .filter(Boolean)
-        if (ids.includes(DEFAULT_SUBQ_MODEL_ID)) {
-          resolvedModel = DEFAULT_SUBQ_MODEL_ID
-        } else {
-          const firstSavant = ids.find((id) => id.startsWith("subq-savant"))
-          if (firstSavant) resolvedModel = firstSavant
-        }
-      }
-    }
-    return {
-      baseUrl,
-      configured: true,
-      reachable: true,
-      model: resolvedModel,
-      latencyMs,
-      error: null,
-      checkedAtMs
-    }
-  } catch (err) {
-    const latencyMs = Math.max(1, Math.round(performance.now() - t0))
-    return {
-      baseUrl,
-      configured: true,
-      reachable: false,
-      model: DEFAULT_SUBQ_MODEL_ID,
-      latencyMs,
-      error: err instanceof Error ? err.message : String(err),
-      checkedAtMs
-    }
-  }
-}
-
 const HIDDEN_DESKTOP_PICKER_MODEL_IDS = new Set([
   "google/gemini-4-argon",
   "google/gemini-3.8-flash"
@@ -623,29 +482,19 @@ const HIDDEN_DESKTOP_PICKER_MODEL_IDS = new Set([
 export function buildDesktopModelsList(
   localSnapshot: LocalModelSnapshot | null,
   ergoStatus?: ErgoEndpointStatus | null,
-  subqStatus?: SubqEndpointStatus | null,
+  _subqStatus?: unknown,
   fireworksStatus?: FireworksEndpointStatus | null,
   ergoLocalReady?: boolean
 ): ReadonlyArray<DesktopModelOption> {
   const proc = process as NodeJS.Process & { defaultApp?: boolean; resourcesPath?: string }
-  const cloud: Array<DesktopModelOption> = [
-    {
-      id: AGENT_Q_MODEL_OPTION_ID,
-      name: AGENT_Q_DISPLAY_NAME,
-      contextLimit: AGENT_Q_CONTEXT_TOKENS,
-      outputLimit: AGENT_Q_OUTPUT_TOKENS,
-      local: true,
-      ready: true
-    },
-    ...OPENAGENTS_NEON_MODELS.filter(
-      (m) => !HIDDEN_DESKTOP_PICKER_MODEL_IDS.has(m.id)
-    ).map((m) => ({
-      id: m.id,
-      name: m.name,
-      contextLimit: m.contextLimit,
-      outputLimit: m.outputLimit
-    }))
-  ]
+  const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.filter(
+    (m) => !HIDDEN_DESKTOP_PICKER_MODEL_IDS.has(m.id)
+  ).map((m) => ({
+    id: m.id,
+    name: m.name,
+    contextLimit: m.contextLimit,
+    outputLimit: m.outputLimit
+  }))
   const fwCtx =
     fireworksStatus?.maxCtx && fireworksStatus.maxCtx >= 4096
       ? fireworksStatus.maxCtx
@@ -710,14 +559,6 @@ export function buildDesktopModelsList(
     outputLimit: Math.min(DEFAULT_ERGO_OUTPUT_TOKENS, Math.floor(ergoCtx / 2)),
     local: false,
     ready: Boolean(ergoStatus?.reachable)
-  })
-  cloud.push({
-    id: SUBQ_MODEL_OPTION_ID,
-    name: "SubQ Savant",
-    contextLimit: SUBQ_CONTEXT_TOKENS,
-    outputLimit: SUBQ_OUTPUT_TOKENS,
-    local: false,
-    ready: Boolean(subqStatus?.configured)
   })
   return cloud
 }

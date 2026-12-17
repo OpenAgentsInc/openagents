@@ -6,7 +6,7 @@
  * registering discovered MCP tools under `options: { namespace: server }` so
  * `DynamicToolRegistry` and `call_dynamic_tool` discover and invoke them natively.
  */
-import { Tool } from "@opencode/plugin/effect"
+import { Tool } from "../pluginContract.ts"
 import * as Effect from "effect/Effect"
 
 export interface ManagedMcpClientEntry {

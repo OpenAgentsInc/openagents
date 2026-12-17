@@ -244,12 +244,9 @@ oa-desktop agent-q ui focus --json
 \`\`\`
 
 ### Loopback HTTP & OpenAI-Compatible API
-Read \`baseUrl\` and \`bearerToken\` from \`~/.openagents/desktop-control.json\` in code (never echo the token):
-- \`GET /v1/status\` — Desktop, sidecar (\`max_slots\`, \`mtp_ready\`), and routing health
-- \`GET /v1/models\` — Available local & delegated models
+Read \`baseUrl\` and \`bearerToken\` from \`~/.openagents/desktop-control.json\` (or \`~/.openagents/psionic-code/service.json\`) in code (never echo the token):
+- \`GET /v1/models\` — Available local & Cloud models
 - \`POST /v1/chat/completions\` — OpenAI-compatible streaming SSE chat endpoint
-- \`GET /v1/agent-q/sessions\` / \`POST /v1/agent-q/sessions\` — List or create sessions
-- \`POST /v1/ui/control\` — Live UI control (\`select-model\`, \`set-cwd\`, \`set-routing\`, \`new-chat\`, \`focus\`)
 - \`POST /mcp/openagents\` — Local Streamable HTTP MCP control plane
 
 ## 3. Verify
@@ -322,7 +319,7 @@ In-chat slash commands (Desktop/Web): \`/infer status\`, \`/infer connect\`, \`/
 
 ## 4. Verify
 
-Run \`oa-desktop agent-q infer status --json\` (or \`GET /v1/agent-q/infer/status\`) and verify \`inferenceTarget\` matches the remote host/tunnel and \`executionTarget\` matches the intended workspace host.
+Run \`oa-desktop agent-q infer status --json\` and verify \`inferenceTarget\` matches the remote host/tunnel and \`executionTarget\` matches the intended workspace host.
 
 Back to router: [\`${o}/AGENTS.md\`](${o}/AGENTS.md)
 `
@@ -351,7 +348,7 @@ Agent Q can stay the local \`$0.00\` orchestrator (with \`0\` KV-prefix invalida
 oa-desktop agent-q delegates --json
 \`\`\`
 
-Check \`GET /v1/agent-q/delegates\` via the control server for discovered \`agy\` and \`claude\` versions and warm-pool readiness.
+Run \`oa-desktop agent-q delegates --json\` to inspect discovered delegate status and warm-pool readiness.
 
 ## 2. Act — Delegate a Task
 
@@ -375,10 +372,6 @@ oa-desktop agent-q delegate claude "Audit SQL query parameterization in src/db/"
 ### In-chat slash commands
 - \`/agy <prompt>\` — Delegate directly to Google Antigravity
 - \`/claude <prompt>\` — Delegate directly to Claude Agent SDK
-
-### Direct HTTP API
-- \`GET /v1/agent-q/delegates\` — List discovered external delegates
-- \`POST /v1/agent-q/delegate\` — Execute a bounded delegation turn (\`provider\`, \`prompt\`, \`mode\`, \`verify\`, \`cwd\`)
 
 ## 3. Verify
 
@@ -550,7 +543,7 @@ Run calibrated 5-rung autonomous hillclimbing loops across repositories, coding 
 
 \`\`\`sh
 oa-pro rsi status --json
-openagents rpc openagents.billing.summarize_tag_usage \\
+oa-pro rpc openagents.billing.summarize_tag_usage \\
   --scope project --scope-id <PROJECT_ID> \\
   --input '{"tag":"rsi:<slug>"}'
 \`\`\`
@@ -614,11 +607,11 @@ sdk.rsi.run_shift({"loop_id": loop["loop"]["loop_id"]})
 ### Underlying Action Bus (\`POST ${o}/api/v1/invoke\`)
 Direct actions for \`T1_repo_performance\`..\`T6_custom_scorer\` (\`openagents.rsi.score.v1\`):
 \`\`\`sh
-openagents rpc openagents.rsi.synthesize_benchmark --scope project --scope-id <PROJECT_ID> --input '{"slug":"checkout-latency","template":"T1_repo_performance","repo_slug":"acme/checkout-service","golden_test_cmd":"pnpm test","bench_cmd":"pnpm bench:json","direction":"minimize","unit_label":"p95_ms"}'
-openagents rpc openagents.rsi.create_loop          --scope project --scope-id <PROJECT_ID> --input '{"slug":"checkout-latency","benchmark_id":"rsib_<BENCHMARK_ID>","monthly_cap_usd_micros":40000000,"min_account_floor_usd_micros":5000000}'
-openagents rpc openagents.rsi.calibrate            --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
-openagents rpc openagents.rsi.start                --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
-openagents rpc openagents.rsi.ledger               --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
+oa-pro rpc openagents.rsi.synthesize_benchmark --scope project --scope-id <PROJECT_ID> --input '{"slug":"checkout-latency","template":"T1_repo_performance","repo_slug":"acme/checkout-service","golden_test_cmd":"pnpm test","bench_cmd":"pnpm bench:json","direction":"minimize","unit_label":"p95_ms"}'
+oa-pro rpc openagents.rsi.create_loop          --scope project --scope-id <PROJECT_ID> --input '{"slug":"checkout-latency","benchmark_id":"rsib_<BENCHMARK_ID>","monthly_cap_usd_micros":40000000,"min_account_floor_usd_micros":5000000}'
+oa-pro rpc openagents.rsi.calibrate            --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
+oa-pro rpc openagents.rsi.start                --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
+oa-pro rpc openagents.rsi.ledger               --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
 \`\`\`
 Read \`/workspace/rsi/<slug>/lessons.md\` before proposing new hypotheses so falsified dead ends are never repeated.
 
@@ -887,7 +880,7 @@ oa-desktop doctor --json
 | List Antigravity & Claude delegates | \`oa-desktop agent-q delegates --json\` |
 | Delegate isolated worktree patch | \`oa-desktop agent-q delegate antigravity "<prompt>" --mode worktree_patch --cwd "$PWD" --json\` |
 | Validate Slack agent workspace | \`pnpm --dir apps/web oa:slack check\` |
-| Calibrate & run an RSI loop | \`openagents rpc openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'\` |
+| Calibrate & run an RSI loop | \`oa-pro rpc openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'\` |
 
 ## 3. Focused Playbooks (Fetch Only What You Need)
 
@@ -895,15 +888,11 @@ oa-desktop doctor --json
 |---|---|---|
 ${playbookRows}
 
-## 4. Loopback Control Plane (\`~/.openagents/desktop-control.json\`)
+## 4. Loopback Control Plane (\`~/.openagents/psionic-code/service.json\`)
 
-Read \`baseUrl\` + \`bearerToken\` in code (\`Authorization: Bearer <token>\`) for direct local Desktop control:
-- \`GET /v1/status\` · \`GET /v1/models\` · \`POST /v1/chat/completions\` (OpenAI SSE)
-- \`GET /v1/agent-q/hosts\` · \`POST /v1/agent-q/hosts/qualify\`
-- \`GET /v1/agent-q/infer/status\` · \`POST /v1/agent-q/infer/connect\` · \`POST /v1/agent-q/infer/disconnect\`
-- \`GET /v1/agent-q/delegates\` · \`POST /v1/agent-q/delegate\`
-- \`GET /v1/agent-q/sessions\` · \`POST /v1/agent-q/sessions\` · \`GET /v1/agent-q/ledger\`
-- \`POST /v1/ui/control\` · \`POST /mcp/openagents\` (local MCP)
+Read \`baseUrl\` + \`bearerToken\` in code (\`Authorization: Bearer <token>\`) for direct local Psionic Code & Desktop control:
+- \`GET /v1/models\` · \`POST /v1/chat/completions\` (OpenAI SSE)
+- \`POST /mcp/openagents\` (local MCP) · \`psionic-code acp\` (bidirectional ACP stdio)
 
 ## 5. Additional Machine Discovery
 

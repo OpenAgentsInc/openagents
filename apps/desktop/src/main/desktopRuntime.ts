@@ -1,8 +1,5 @@
 // Firm reason: 6 (Shared Electron main DesktopRuntime state contract & 3-way Psionic sidecar mutual exclusion coordinator #14325 #14337 #14342).
 import type {
-  AgentQControlCoordinator,
-  AntigravityDelegateManager,
-  AntigravityDelegateStatus,
   DesktopPsionicServerAttachment,
   DetachedAgentRunnerClient,
   OpenAgentsEngine,
@@ -11,13 +8,10 @@ import type {
 } from "@openagentsinc/agent"
 import type {
   ErgoEndpointStatus,
-  FireworksEndpointStatus,
-  SubqEndpointStatus
+  FireworksEndpointStatus
 } from "../shared/ipc.ts"
 import type { DesktopAuthManager } from "./auth.ts"
 import type { AuthModeCoordinator } from "./authModeCoordinator.ts"
-import type { ClaudeDelegateManager } from "./delegates/claudeDelegateManager.ts"
-import type { ClaudeDelegateStatus } from "./delegates/claudeDelegateTypes.ts"
 import type { GitReviewSnapshot } from "./ide/git.ts"
 import type { getDesktopLogger } from "./logging.ts"
 import type { DesktopLocalKeyManager } from "./localEncryptionKeyManager.ts"
@@ -27,17 +21,14 @@ import type { LocalTranscriptsStore } from "./localTranscriptsStore.ts"
 import type { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import type { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import type { DesktopHostSwarmSync } from "./psionic/desktopHostSwarmSync.ts"
-import type { HostInferLocalSupervisor } from "./psionic/host-infer-local.ts"
 import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
 import type { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import type { TranscribeLocalSupervisor } from "./psionic/transcribe-local.ts"
 import type { DesktopDictationController } from "./dictation.ts"
 import type { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
-import type { AgentQSplitRouter } from "./psionic/agentQSplitRouter.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
 import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
-import type { DesktopWalletRpcHandle } from "./wallet/desktopWalletRpcServer.ts"
 import type { Qwen4InferencePopoutController } from "./windows/qwen4-inference-window.ts"
 import type { SurgeryStudioPopoutController } from "./windows/surgery-studio-window.ts"
 import type { DesktopWindowRegistry } from "./windows/registry.ts"
@@ -60,13 +51,6 @@ export interface DesktopSidecarMutualExclusionDeps {
   > & {
     readonly getServerSnapshot?: (() => { readonly port: number | null }) | undefined
   }
-  readonly hostInferLocal?:
-    | Pick<
-        HostInferLocalSupervisor,
-        "resolveBinaryPath" | "ensureRunning" | "getLocalProxyBaseUrl" | "stop"
-      >
-    | undefined
-  /** When true, Agent Q is streaming from a connected remote inference host so local GPU sidecars are not booted (#14391). */
   readonly isRemoteQwen4Active?: (() => boolean) | undefined
 }
 
@@ -91,36 +75,17 @@ export function createDesktopSidecarMutualExclusion(
   const stopNonInklingSidecars = async (): Promise<void> => {
     await Promise.allSettled([
       deps.ergoLocal.dispose(),
-      deps.hostInferLocal?.stop() ?? Promise.resolve(),
       deps.qwen4Local.dispose()
     ])
   }
   const stopNonErgoSidecars = async (): Promise<void> => {
     await Promise.allSettled([
       deps.psionic.stopServer(),
-      deps.hostInferLocal?.stop() ?? Promise.resolve(),
       deps.qwen4Local.dispose()
     ])
   }
   const stopNonQwen4Sidecars = async (): Promise<void> => {
     await Promise.allSettled([deps.psionic.stopServer(), deps.ergoLocal.dispose()])
-  }
-
-  const maybeRouteThroughHostInfer = async (upstreamBaseUrl: string): Promise<string> => {
-    if (!deps.hostInferLocal || deps.hostInferLocal.resolveBinaryPath() === null) {
-      return upstreamBaseUrl
-    }
-    try {
-      let port = deps.qwen4Local.getServerSnapshot?.().port ?? null
-      if (!port) {
-        const parsed = Number.parseInt(new URL(upstreamBaseUrl).port, 10)
-        if (Number.isInteger(parsed) && parsed > 0) port = parsed
-      }
-      await deps.hostInferLocal.ensureRunning(port ? { upstreamPort: port } : undefined)
-      return deps.hostInferLocal.getLocalProxyBaseUrl() ?? upstreamBaseUrl
-    } catch {
-      return upstreamBaseUrl
-    }
   }
 
   return {
@@ -145,17 +110,14 @@ export function createDesktopSidecarMutualExclusion(
         throw new Error("Local Qwen4 sidecar bypassed while remote Tailscale inference host is active.")
       }
       await stopNonQwen4Sidecars()
-      const upstreamBaseUrl = await deps.qwen4Local.ensureServerBaseUrl()
-      return await maybeRouteThroughHostInfer(upstreamBaseUrl)
+      return await deps.qwen4Local.ensureServerBaseUrl()
     },
     restartQwen4Server: async () => {
       if (deps.isRemoteQwen4Active?.()) {
         throw new Error("Local Qwen4 restart bypassed while remote Tailscale inference host is active.")
       }
       await stopNonQwen4Sidecars()
-      await deps.hostInferLocal?.stop().catch(() => undefined)
-      const upstreamBaseUrl = await deps.qwen4Local.restartServerBaseUrl()
-      return await maybeRouteThroughHostInfer(upstreamBaseUrl)
+      return await deps.qwen4Local.restartServerBaseUrl()
     },
     stopNonInklingSidecars
   }
@@ -171,22 +133,14 @@ export interface DesktopRuntime {
   readonly psionic: PsionicLocalModelManager
   readonly ergoLocal: ErgoLocalSupervisor
   readonly qwen4Local: Qwen4LocalSupervisor
-  readonly hostInferLocal?: HostInferLocalSupervisor | undefined
   readonly transcribeLocal?: TranscribeLocalSupervisor | undefined
   readonly dictation?: DesktopDictationController | undefined
   readonly qwen4TelemetryHub: Qwen4TelemetryHub
-  readonly agentQSplitRouter?: AgentQSplitRouter | undefined
   readonly qwen4Popout: Qwen4InferencePopoutController
   readonly surgeryPopout?: SurgeryStudioPopoutController | undefined
   readonly localModels: LocalModelController
   readonly desktopHostSwarmSync?: DesktopHostSwarmSync | undefined
-  walletRpcHandle?: DesktopWalletRpcHandle | null | undefined
-  walletRpcReady?: Promise<DesktopWalletRpcHandle | null> | undefined
   readonly engine: OpenAgentsEngine
-  readonly agentQControl: AgentQControlCoordinator
-  desktopControlManifestPaths: ReadonlyArray<string>
-  readonly claudeDelegate: ClaudeDelegateManager
-  readonly antigravityDelegate: AntigravityDelegateManager
   readonly localKeyManager?: DesktopLocalKeyManager | null | undefined
   readonly localProjectsStore?: LocalProjectsStore | undefined
   readonly localTranscriptsStore?: LocalTranscriptsStore | undefined
@@ -198,10 +152,7 @@ export interface DesktopRuntime {
   readonly coworkVmManager?: CoworkVmManager | undefined
   prefs: DesktopPrefs
   ergoStatus: ErgoEndpointStatus
-  subqStatus: SubqEndpointStatus
   fireworksStatus: FireworksEndpointStatus
-  claudeDelegateStatus: ClaudeDelegateStatus | null
-  antigravityDelegateStatus: AntigravityDelegateStatus | null
   authVerified: boolean
   localOnlyMode: boolean
   authCheckInFlight: boolean

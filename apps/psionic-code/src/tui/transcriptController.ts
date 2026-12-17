@@ -8,7 +8,7 @@ import {
   BoxRenderable, ScrollBoxRenderable, TextRenderable, bold, fg, t,
   type CliRenderer, type MarkdownRenderable, type Renderable, type SyntaxStyle
 } from "@opentui/core"
-import type { TBenchProgressCallbacks } from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
+import type { TBenchProgressCallbacks } from "@openagentsinc/agent/tbench/tbenchTypes.ts"
 import type { ChatMessage, ChatTurnMetrics } from "../chat/provider.ts"
 import type { ChatSession } from "../chat/session.ts"
 import {

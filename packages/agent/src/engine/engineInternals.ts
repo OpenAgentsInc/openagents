@@ -1,11 +1,10 @@
 import path from "node:path"
 import type { AcpMcpServer } from "@openagentsinc/effect-acp"
-import type { Session } from "@opencode/schema"
+import type { Session } from "./pluginContract.ts"
 import { Effect, Layer, ManagedRuntime, type Scope } from "effect"
 import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
 import { DynamicToolRegistry } from "../dynamicTools.ts"
 import { LspWorkspaceManager } from "../lspNamespace.ts"
-import { AGENT_Q_MODEL_OPTION_ID } from "../agentQProviderPlugin.ts"
 import { DEFAULT_NEON_MODEL_ID } from "../neonProviderPlugin.ts"
 import {
   createEmptyHarnessDiagnostics,
@@ -14,14 +13,8 @@ import {
 } from "../oaHarnessCore.ts"
 import type { ActiveProviderAndContext } from "../oaWorkerHarnessPlugin.ts"
 import type { ProviderTurnTelemetry } from "../providers/openAiCompatiblePlugin.ts"
-import type { QSplitSessionBinding } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { SessionContainerBinding } from "../sandbox/containerToolRouter.ts"
-import type { RemoteHostExecutionWorldBinding } from "../sandbox/remoteHostToolRouter.ts"
 import { OlmicroShadowSidecarCoordinator } from "../sidecars/olmicroLayer2Sidecars.ts"
-import type {
-  QExternalCodingDelegateTarget,
-  QSovereignDelegateOrchestrator
-} from "../q/delegates/sovereignDelegates.ts"
 import type { GitHubToolsAuthConfig } from "../tools/githubTools.ts"
 import type {
   TrackedBackgroundJobState,
@@ -180,10 +173,6 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly lspWorkspaceManager: LspWorkspaceManager
   readonly sidecarCoordinator: OlmicroShadowSidecarCoordinator
   readonly ownsSidecarCoordinator: boolean
-  sovereignDelegateOrchestrator: QSovereignDelegateOrchestrator | null
-  enabledExternalDelegatesGetter:
-    | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
-    | null
   gitHubAuth: GitHubToolsAuthConfig | null
   gitHubAuthGetter: ((sessionID?: string) => GitHubToolsAuthConfig | null) | null
   readonly gitHubFetchImpl: typeof fetch | undefined
@@ -200,9 +189,6 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly latestStepReasoningTokensBySession: Map<string, number>
   readonly pendingApprovalSessions: Set<string>
   readonly containerByConv: Map<string, SessionContainerBinding>
-  readonly remoteExecutionByConv: Map<string, RemoteHostExecutionWorldBinding>
-  readonly splitBindingByConv: Map<string, QSplitSessionBinding>
-  clearAgentQWorkspaceContext: ((sessionId: string) => void) | null
   localQwenPrewarmBuilder:
     | ((input: {
         readonly providerID: string
@@ -278,8 +264,8 @@ export const createOpenAgentsEngineContext = (
     effectiveSearchDbPath,
     requireAuth,
     cwd,
-    selectedModel: options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : DEFAULT_NEON_MODEL_ID,
-    lastRequestedModel: options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : DEFAULT_NEON_MODEL_ID,
+    selectedModel: DEFAULT_NEON_MODEL_ID,
+    lastRequestedModel: DEFAULT_NEON_MODEL_ID,
     authHeader,
     billingTeamId: null,
     pinnedContext: "",
@@ -314,8 +300,6 @@ export const createOpenAgentsEngineContext = (
     lspWorkspaceManager: new LspWorkspaceManager(),
     sidecarCoordinator,
     ownsSidecarCoordinator,
-    sovereignDelegateOrchestrator: options.sovereignDelegateOrchestrator ?? null,
-    enabledExternalDelegatesGetter: options.getEnabledExternalDelegates ?? null,
     gitHubAuth:
       options.github?.token && options.github.token.trim().length > 0
         ? {
@@ -336,9 +320,6 @@ export const createOpenAgentsEngineContext = (
     latestStepReasoningTokensBySession: new Map<string, number>(),
     pendingApprovalSessions: new Set<string>(),
     containerByConv: new Map<string, SessionContainerBinding>(),
-    remoteExecutionByConv: new Map<string, RemoteHostExecutionWorldBinding>(),
-    splitBindingByConv: new Map<string, QSplitSessionBinding>(),
-    clearAgentQWorkspaceContext: null,
     localQwenPrewarmBuilder: null,
     suppressEndedSessions: new Set<string>(),
     heldEndedBySession: new Map(),

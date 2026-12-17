@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Tool } from "@opencode/plugin/effect"
+import { Tool } from "../engine/pluginContract.ts"
 import { type DynamicToolRegistry } from "../dynamicTools.ts"
 import { type LspWorkspaceManager } from "../lspNamespace.ts"
 import {
@@ -27,11 +27,6 @@ import {
   type OlmicroShadowSidecarCoordinator,
   type TrajectoryToolStepInput
 } from "../sidecars/olmicroLayer2Sidecars.ts"
-import type { QLiveSymbolicSessionRuntime } from "../q/liveSymbolicHarness.ts"
-import type {
-  QExternalCodingDelegateTarget,
-  QSovereignDelegateOrchestrator
-} from "../q/delegates/sovereignDelegates.ts"
 import type { GitHubToolsAuthConfig } from "../tools/githubTools.ts"
 import { type VerifiedMemoryLedger } from "../verifiedMemory.ts"
 
@@ -114,14 +109,6 @@ export interface OaWorkerHarnessPluginOptions {
   /** Optional resolver returning an active Docker container binding for `sessionID` (Terminal-Bench practice). */
   readonly getSessionContainer?:
     | ((sessionID: string) => import("../sandbox/containerToolRouter.ts").SessionContainerBinding | null)
-    | undefined
-  /** Optional Sovereign External Delegate Orchestrator for Agent Q `delegate_agent` tool (#14405). */
-  readonly getSovereignDelegateOrchestrator?:
-    | (() => QSovereignDelegateOrchestrator | null | undefined)
-    | undefined
-  /** Optional getter returning currently enabled external coding delegate targets (`"antigravity" | "claude"`, #14405). */
-  readonly getEnabledExternalDelegates?:
-    | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
     | undefined
   /** Optional getter returning user-configured GitHub token auth for conditional `github_*` tool activation. */
   readonly getGitHubAuth?: ((sessionID?: string) => GitHubToolsAuthConfig | null) | undefined
@@ -250,8 +237,6 @@ export interface SessionHarnessState {
   // Truncated write/edit SSE stream recovery tracking (#14374)
   checkStoredTruncationNextContext: boolean
   readonly emittedTruncationRecoveryKeys: Set<string>
-  // Agent Q Phase Q6 live Symbolic State Ledger & Epoch-Compiled Context runtime (#14376)
-  qSymbolic: QLiveSymbolicSessionRuntime | null
 }
 
 export const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -321,8 +306,7 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   sidecarSemanticFaithRetries: 0,
   sidecarLastAsyncCompactorEpoch: -1,
   checkStoredTruncationNextContext: true,
-  emittedTruncationRecoveryKeys: new Set(),
-  qSymbolic: null
+  emittedTruncationRecoveryKeys: new Set()
 })
 
 export const asRecord = (val: unknown): Record<string, unknown> =>

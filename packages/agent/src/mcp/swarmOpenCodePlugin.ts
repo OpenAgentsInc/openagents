@@ -1,5 +1,5 @@
 // Firm reason: 6 (OpenCode Effect plugin exposing all 9 Swarm/Torrent Host-Control MCP tools directly to every Desktop chat session — Agent Q, Gemini, Claude, OpenRouter).
-import { Plugin, Tool } from "@opencode/plugin/effect"
+import { Plugin, Tool } from "../engine/pluginContract.ts"
 import { Effect, Schema } from "effect"
 import {
   dispatchHostControlMcpTool,

@@ -1,5 +1,5 @@
 // Firm reason: 6 (OpenCode Effect plugin exposing all 7 OpenAgents RSI tools under dedicated 'rsi' dynamic namespace to every Local | Cloud | Desktop OpenAgentsEngine session, #14619).
-import { Plugin, Tool } from "@opencode/plugin/effect"
+import { Plugin, Tool } from "../engine/pluginContract.ts"
 import { redactChatControlSecrets } from "@openagentsinc/shared/chat-control-tools.ts"
 import { Duration, Effect, Option, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"

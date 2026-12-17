@@ -214,8 +214,7 @@ export async function signMacPsionicSidecar(
     "psionic-qwen4-serve",
     "psionic-transcribe-serve",
     "psionic-transcribe-metal",
-    "openagents-swarm",
-    "openagents-host"
+    "openagents-swarm"
   ] as const
   const entitlementsPath =
     opts?.entitlementsPath ?? path.join(packageDir, "resources", "mac", "entitlements.mac.plist")
@@ -271,8 +270,6 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       "!out/**/*.map",
       "resources/icons/**/*",
       // Strip unused cross-platform prebuilds and declaration/source-map bloat for fast ASAR header parse.
-      // Also never bundle the ~404 MB proprietary Claude Code CLI optional platform binaries (#14283).
-      "!**/node_modules/@anthropic-ai/claude-agent-sdk-*{,/**/*}",
       ...DESKTOP_TARGETS.filter((item) => item.os !== target.os || item.cpu !== target.cpu).map(
         (item) => `!**/node_modules/@lydell/node-pty-${item.os}-${item.cpu}{,/**/*}`
       ),
@@ -283,15 +280,13 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
     // Unpack target-scoped Psionic native inference sidecar & kernels outside app.asar
     // so the OS can exec() psionic-inkling-serve and read kernel files directly.
     extraResources: resolvePsionicExtraResources(target),
-    // Prebuilt native addons (node-pty, parcel/watcher, photon-node, opencode/pty) ship platform binaries;
-    // disabling npmRebuild avoids better-sqlite3 failing to compile against Electron 45 V8 headers.
+    // Prebuilt native addons (node-pty, parcel/watcher, photon-node) ship platform binaries; keep npmRebuild disabled.
     npmRebuild: false,
     asarUnpack: [
       "**/node_modules/@lydell/node-pty*/**/*",
       "**/node_modules/@parcel/watcher*/**/*",
       "**/node_modules/@ff-labs/fff-*/**/*",
-      "**/node_modules/@silvia-odwyer/photon-node/**/*",
-      "**/node_modules/@opencode/pty*/**/*"
+      "**/node_modules/@silvia-odwyer/photon-node/**/*"
     ],
     // Mirror OpenCode's Electron security fuses: OS keychain cookie encryption,
     // disable ELECTRON_RUN_AS_NODE, disable --inspect outside beta, and re-sign ad-hoc on Apple Silicon

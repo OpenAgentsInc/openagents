@@ -3,8 +3,8 @@
  * Deterministic public `/docs` reference artifact generator & fail-closed drift checker (#14702).
  *
  * Extracts canonical machine-readable specs directly from live codebase sources:
- *   - `src/generated/docs/cli-reference.json` — All 9 CLIs/daemons (`openagents`, `oa-desktop`,
- *     `oa-pro`, `oa-mcp`, `oa-chats`, `openagents-mcp`, `desktop-host-bridge`, `openagents-host`, `oa:slack`)
+ *   - `src/generated/docs/cli-reference.json` — All 8 CLIs/daemons (`psionic-code`, `oa-desktop`,
+ *     `oa-pro`, `oa-mcp`, `oa-chats`, `openagents-mcp`, `desktop-host-bridge`, `oa:slack`)
  *   - `src/generated/docs/openapi-routes.json` — Public/developer HTTP routes from `src/server/routes/*.ts` & `routeAuth.ts`
  *   - `src/generated/docs/mcp-tools.json` — All `Tool.make(...)` definitions from `src/mcp/*.ts`
  *   - `src/generated/docs/models.json` — Canonical `MESH_SUPPORTED_MODELS` + `psionic-qwen4-serve` flags
@@ -56,22 +56,27 @@ const extractUsageLines = (src, binaryName) => {
 // 1. CLI Reference Manifest
 // ---------------------------------------------------------------------------
 const buildCliReference = () => {
-  // 1a. Coax native `openagents` CLI (`apps/cli/main.coax`)
-  const mainCoax = readUtf8("apps/cli/main.coax")
-  const namesMatch = /HELP_NAMES\s*::\s*\[HELP_N\]\s*string\.\[([\s\S]*?)\];/.exec(mainCoax)
-  const wordsMatch = /HELP_WORDS\s*::\s*\[HELP_N\]\s*string\.\[([\s\S]*?)\];/.exec(mainCoax)
-  if (!namesMatch || !wordsMatch) {
-    throw new Error("Could not parse HELP_NAMES / HELP_WORDS from apps/cli/main.coax")
+  // 1a. `psionic-code` CLI (`apps/psionic-code/src/cli/commands.ts`)
+  const psionicCmdsSrc = readUtf8("apps/psionic-code/src/cli/commands.ts")
+  const psionicBlockMatch = /export const Commands = Spec\.make\([\s\S]*?\n  commands:\s*\[([\s\S]*?)\n  \]\n\}\)/.exec(psionicCmdsSrc)
+  if (!psionicBlockMatch) {
+    throw new Error("Could not parse Commands block from apps/psionic-code/src/cli/commands.ts")
   }
-  const coaxNames = extractStringLiterals(namesMatch[1])
-  const coaxWords = extractStringLiterals(wordsMatch[1])
-  if (coaxNames.length !== coaxWords.length || coaxNames.length < 30) {
-    throw new Error(`Unexpected Coax CLI command table: ${coaxNames.length} names vs ${coaxWords.length} words`)
+  const topLevelCmdsSrc = psionicBlockMatch[1].replace(/,\s*commands:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\]/g, "")
+  const psionicCodeCommands = []
+  const seenPsionicCmds = new Set()
+  const cmdRe = /(?:leafSub|daemonSessionSub)\("([a-z-]+)",\s*"([^"]+)"\)|Spec\.make\("([a-z-]+)",\s*\{\s*(?:aliases:\s*\[[^\]]*\],\s*)?description:\s*"([^"]+)"/g
+  for (const m of topLevelCmdsSrc.matchAll(cmdRe)) {
+    const name = m[1] ?? m[3]
+    const summary = m[2] ?? m[4] ?? ""
+    if (name && !seenPsionicCmds.has(name)) {
+      seenPsionicCmds.add(name)
+      psionicCodeCommands.push({ name, summary })
+    }
   }
-  const openagentsCommands = coaxNames.map((name, i) => ({
-    name,
-    summary: coaxWords[i] ?? ""
-  }))
+  if (psionicCodeCommands.length < 20) {
+    throw new Error(`Unexpected psionic-code command count: ${psionicCodeCommands.length}`)
+  }
 
   // 1b. `oa-desktop`
   const oaDesktopSrc = readUtf8("apps/web/src/standalone/oa-desktop.ts")
@@ -135,15 +140,15 @@ const buildCliReference = () => {
   return {
     clis: [
       {
-        id: "openagents",
-        name: "openagents",
-        kind: "native-coax",
-        source: "apps/cli/main.coax",
-        install: "apps/cli/build.sh (outputs apps/cli/build/openagents)",
-        docsPath: "/docs/cli/openagents",
-        summary: "Native zero-dependency Coax CLI for accounts, chats, projects, Action Bus RPC, SDK codegen, dictation, Pylon/Earn, and local models.",
-        commandCount: openagentsCommands.length,
-        commands: openagentsCommands
+        id: "psionic-code",
+        name: "psionic-code",
+        kind: "effect-cli",
+        source: "apps/psionic-code/src/cli/commands.ts",
+        install: "npm install -g psionic-code",
+        docsPath: "/docs/psionic-code",
+        summary: "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
+        commandCount: psionicCodeCommands.length,
+        commands: psionicCodeCommands
       },
       {
         id: "oa-desktop",
@@ -209,14 +214,6 @@ const buildCliReference = () => {
         downloadPath: "/desktop-host-bridge.mjs",
         docsPath: "/docs/cli",
         summary: "Standalone workstation relay daemon bridging local macOS/Linux hosts to OpenAgents cloud workspaces."
-      },
-      {
-        id: "openagents-host",
-        name: "openagents-host",
-        kind: "native-coax-daemon",
-        source: "apps/daemon/host-infer.coax",
-        docsPath: "/docs/cli",
-        summary: "Native GPU inference host daemon serving Tailscale (:47110/:47109) and zero-Tailscale E2EE Cloud GPU tunnels (oat1_)."
       },
       {
         id: "oa-slack",
@@ -431,10 +428,7 @@ const buildModelsManifest = () => {
     throw new Error("Parsed 0 models from MESH_SUPPORTED_MODELS")
   }
 
-  const qwenArgsSrc =
-    readUtf8("apps/desktop/src/main/psionic/qwen4-server-args.ts") +
-    "\n" +
-    readUtf8("apps/daemon/host-infer.coax")
+  const qwenArgsSrc = readUtf8("apps/desktop/src/main/psionic/qwen4-server-args.ts")
   const psionicQwen4Flags = [
     ...new Set([...qwenArgsSrc.matchAll(/"(--[a-z0-9-]+)"/g)].map((m) => m[1]))
   ].sort()

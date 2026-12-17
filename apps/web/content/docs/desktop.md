@@ -38,4 +38,4 @@ oa-desktop chats list --source all --limit 10 --json
 oa-desktop agent-q status --json
 ```
 
-OpenAgents also ships **[Psionic Code]({{origin}}/docs/psionic-code)** (our fullscreen Effect v4 terminal coding agent with Cloud & Local Metal inference, parallel subagents, MCP, checkpoints, and `/goal` + `/persistent` modes) alongside focused standalone CLIs (`oa-pro`, `oa-mcp`, `oa-chats`, `openagents-mcp`) downloadable directly from `{{origin}}/<name>.cjs` and the native `openagents` CLI (`apps/cli/`). See [CLI Overview]({{origin}}/docs/cli) for the complete reference.
+OpenAgents also ships **[Psionic Code]({{origin}}/docs/psionic-code)** (our fullscreen Effect v4 terminal coding agent with Cloud & Local Metal inference, parallel subagents, MCP, checkpoints, and `/goal` + `/persistent` modes) alongside focused standalone CLIs (`oa-pro`, `oa-mcp`, `oa-chats`, `openagents-mcp`) downloadable directly from `{{origin}}/<name>.cjs`. See [CLI Overview]({{origin}}/docs/cli) for the complete reference.

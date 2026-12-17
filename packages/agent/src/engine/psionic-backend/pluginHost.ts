@@ -2,8 +2,8 @@
  * `@opencode/plugin/effect` `Plugin.Context` builder & permission evaluator for
  * `PsionicRuntimeBackend` (`Wave 4B` / `#14810`).
  */
-import type { Plugin, Tool } from "@opencode/plugin/effect"
-import { Permission as PermissionSchema } from "@opencode/schema"
+import type { Plugin, Tool } from "../pluginContract.ts"
+import { Permission as PermissionSchema } from "../pluginContract.ts"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"

@@ -14,14 +14,11 @@ import { detectInstalledExternalApps } from "../files/apps.ts"
 import { listGitWorktreesAndBranches } from "../ide/git.ts"
 import {
   ERGO_API_KEY_SECRET_NAME,
-  SUBQ_API_KEY_SECRET_NAME,
   buildDesktopModelsList,
   makeDefaultErgoEndpointStatus,
   makeDefaultFireworksEndpointStatus,
-  makeDefaultSubqEndpointStatus,
   probeErgoEndpoint,
   probeFireworksEndpoint,
-  probeSubqEndpoint,
   resolveEffectiveErgoEndpointUrl,
   resolveFireworksApiKey
 } from "../providers/byokDesktopHelpers.ts"
@@ -100,20 +97,13 @@ export async function handleSessionIdeInvoke(
         rt.store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
         process.env["OA_PSIONIC_ERGO_API_KEY"] ??
         null
-      const subqKey =
-        rt.store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
-        process.env["SUBQ_API_KEY"] ??
-        null
       const fwKey = resolveFireworksApiKey(rt.store, safeStorage)
       const [
         git,
         worktreeInfo,
         localModel,
         ergoStatus,
-        subqStatus,
-        fireworksStatus,
-        claudeDelegateStatus,
-        antigravityDelegateStatus
+        fireworksStatus
       ] = await Promise.all([
         ctx.refreshGitStatusAndPush(),
         listGitWorktreesAndBranches(rt.activeCwd),
@@ -126,49 +116,26 @@ export async function handleSessionIdeInvoke(
           : Promise.resolve(
               makeDefaultErgoEndpointStatus("", Boolean(ergoKey && ergoKey.trim().length > 0))
             ),
-        subqKey && subqKey.trim().length > 0
-          ? probeSubqEndpoint(subqKey)
-          : Promise.resolve(makeDefaultSubqEndpointStatus(false)),
         fwKey.apiKey
           ? probeFireworksEndpoint({
               apiKey: fwKey.apiKey,
               keySource: fwKey.source
             })
-          : Promise.resolve(makeDefaultFireworksEndpointStatus(false, "none")),
-        rt.claudeDelegate.probeStatus().catch((err) => {
-          recordNonFatalError("desktop/ipc-session", err, "probe-claude-delegate")
-          return null
-        }),
-        rt.antigravityDelegate.probe().catch((err) => {
-          recordNonFatalError("desktop/ipc-session", err, "probe-antigravity-delegate")
-          return null
-        })
+          : Promise.resolve(makeDefaultFireworksEndpointStatus(false, "none"))
       ])
       rt.ergoStatus = ergoStatus
-      rt.subqStatus = subqStatus
       rt.fireworksStatus = fireworksStatus
-      rt.claudeDelegateStatus = claudeDelegateStatus
-      rt.antigravityDelegateStatus = antigravityDelegateStatus
-      const initialTBenchTasks = rt.agentQControl?.tbench.listAutocompleteTasks() ?? []
-      if (initialTBenchTasks.length === 0 && rt.agentQControl?.tbench) {
-        void rt.agentQControl.tbench.ensureCatalogReady().catch((err) => {
-          recordNonFatalError("desktop/ipc-session", err, "tbench-catalog-warmup")
-        })
-      }
       return {
         platform: "electron",
         cwd: rt.activeCwd,
         recentCwds: rt.recentCwds,
         prefs: rt.prefs,
         ergoStatus,
-        subqStatus,
         fireworksStatus,
-        claudeDelegateStatus,
-        antigravityDelegateStatus,
-        tbenchTasks: initialTBenchTasks,
+        tbenchTasks: [],
         mcpState: buildMcpStateSnapshot(ctx, rt.activeCwd),
         diffComments: rt.mcpStore.listDiffComments({ repoRoot: rt.activeCwd }),
-        models: buildDesktopModelsList(localModel, ergoStatus, subqStatus, fireworksStatus),
+        models: buildDesktopModelsList(localModel, ergoStatus, undefined, fireworksStatus),
         localModel,
         git,
         worktrees: worktreeInfo.worktrees,
@@ -402,17 +369,9 @@ export async function handleSessionIdeInvoke(
     }
 
     case "tbenchListTasks": {
-      const forceRefresh = params["forceRefresh"] === true
-      let tbenchTasks = rt.agentQControl?.tbench.listAutocompleteTasks(forceRefresh) ?? []
-      if (tbenchTasks.length === 0 && rt.agentQControl?.tbench) {
-        await rt.agentQControl.tbench.ensureCatalogReady().catch((err) => {
-          recordNonFatalError("desktop/ipc-session", err, "tbench-catalog-ensure")
-        })
-        tbenchTasks = rt.agentQControl.tbench.listAutocompleteTasks(true)
-      }
       return {
         ok: true,
-        tbenchTasks
+        tbenchTasks: []
       }
     }
 

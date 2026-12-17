@@ -3,8 +3,8 @@
  * `SessionEventBus`) for `PsionicRuntimeBackend` (`Wave 4B` / `#14810`).
  */
 import { randomUUID } from "node:crypto"
-import { Model, Provider, Tool } from "@opencode/plugin/effect"
-import { SessionMessage } from "@opencode/schema"
+import { Model, Provider, Tool } from "../pluginContract.ts"
+import { SessionMessage } from "../pluginContract.ts"
 import * as Cause from "effect/Cause"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"

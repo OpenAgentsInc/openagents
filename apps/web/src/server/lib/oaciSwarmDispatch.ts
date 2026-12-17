@@ -34,7 +34,7 @@ import {
   parseOaciSigAlgId, requiresOaciHwPsk, sealOaciInferenceRequest, verifyOaciAttestationBindingSignature,
   type OaciAtLevel, type OaciBlindRouteConfig, type OaciBlindUsageReceipt,
   type OaciEncryptedUsagePayload, type OaciEndpointDescriptor, type OaciSuiteId
-} from "@openagentsinc/agent/q/oaciClient.ts"
+} from "@openagentsinc/agent/providers/oaciClient.ts"
 
 export const OACI_KEYS_MAX_TTL_MS = 60_000 as const
 export const OACI_KEYS_DEFAULT_MAX_ENTRIES = 256 as const

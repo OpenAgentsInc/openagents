@@ -129,26 +129,7 @@ scripts/deploy-voice-gateway.sh
 
 ---
 
-## 6. OpenAgents iOS (`apps/ios/`)
-
-- **Build & verify:** `apps/ios/build.sh && apps/ios/check.sh`
-- **Archive, export, and upload to App Store Connect / TestFlight** (requires `$HOME/work/.secrets/appstoreconnect.env`; version/build live in `apps/ios/project.yml`):
-  ```sh
-  apps/ios/release.sh /absolute/fresh/output/directory
-  ```
-
----
-
-## 7. Host Daemon Binary (`apps/daemon/`)
-
-Packages and signs Ed25519 / ML-DSA-65 release tarballs and manifests:
-```sh
-apps/daemon/release-host-binary.sh --version X.Y.Z --url HTTPS_URL --out-dir DIR
-```
-
----
-
-## 8. Related Runbooks & Policies
+## 6. Related Runbooks & Policies
 
 - [docs/deployment/release-set.md](docs/deployment/release-set.md) — coordinated API + room + page release-set policy
 - [docs/deployment/service-levels.md](docs/deployment/service-levels.md) · [docs/deployment/soak.md](docs/deployment/soak.md) · [docs/deployment/crash-reports.md](docs/deployment/crash-reports.md)

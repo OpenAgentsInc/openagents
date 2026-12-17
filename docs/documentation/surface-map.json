@@ -3,12 +3,13 @@
   "description": "Maps high-churn OpenAgents CLI, backend route, MCP, SDK, and model code globs to their auto-generated reference artifacts and public /docs Markdown pages.",
   "surfaces": [
     {
-      "id": "cli-coax",
-      "codePrefixes": ["apps/cli/"],
+      "id": "cli-psionic-code",
+      "codePrefixes": ["apps/psionic-code/src/cli/"],
       "generatedArtifacts": ["apps/web/src/generated/docs/cli-reference.json"],
       "docPages": [
         "apps/web/content/docs/cli/index.md",
-        "apps/web/content/docs/cli/openagents.md"
+        "apps/web/content/docs/psionic-code/index.md",
+        "apps/web/content/docs/psionic-code/cli-and-tui-reference.md"
       ]
     },
     {
@@ -54,9 +55,7 @@
       "id": "models-and-inference",
       "codePrefixes": [
         "apps/web/src/server/MeshService.ts",
-        "apps/desktop/src/main/psionic/qwen4-server-args.ts",
-        "apps/daemon/host-infer.coax",
-        "apps/daemon/host-tunnel.coax"
+        "apps/desktop/src/main/psionic/qwen4-server-args.ts"
       ],
       "generatedArtifacts": ["apps/web/src/generated/docs/models.json"],
       "docPages": [

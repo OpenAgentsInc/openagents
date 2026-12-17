@@ -8,7 +8,7 @@
  * dynamic BYOK API key injection, request normalization, streaming usage telemetry,
  * and fail-fast retry policy for auth/schema errors.
  */
-import { type Model, Plugin, Provider } from "@opencode/plugin/effect"
+import { type Model, Plugin, Provider } from "./engine/pluginContract.ts"
 import { Effect } from "effect"
 import {
   buildOpenAiCompatibleHeaders,

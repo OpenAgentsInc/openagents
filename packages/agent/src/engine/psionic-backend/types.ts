@@ -4,8 +4,8 @@
  * Powers `OpenAgentsEngine` and Desktop directly on `PsionicEngine` (`SessionRunner`,
  * `ToolPipeline`, `TurnStepExecutor`, `SessionEventBus`) and `#sqlite` `SessionCatalogService`.
  */
-import type { Agent, Mcp, Model, Plugin, Provider, Tool, WebSearch } from "@opencode/plugin/effect"
-import type { Form, Permission, PermissionSaved, Session, SessionMessage, Shell } from "@opencode/schema"
+import type { Agent, Mcp, Model, Plugin, Provider, Tool, WebSearch } from "../pluginContract.ts"
+import type { Form, Permission, PermissionSaved, Session, SessionMessage, Shell } from "../pluginContract.ts"
 import * as Context from "effect/Context"
 import type * as Deferred from "effect/Deferred"
 import type * as Effect from "effect/Effect"

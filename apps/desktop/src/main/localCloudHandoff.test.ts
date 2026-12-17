@@ -3,7 +3,6 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { loadPersistedSymbolicLedger } from "@openagentsinc/agent"
 import {
   OPENAGENTS_HANDOFF_CLOUD_TO_LOCAL_BUNDLE_SCHEMA_ID,
   OPENAGENTS_HANDOFF_LOCAL_TO_CLOUD_RECEIPT_SCHEMA_ID,
@@ -300,11 +299,12 @@ describe("Desktop Local <-> Cloud Thread Handoff Bridge (#14603 U3)", () => {
       expect(hydrated.storedThread?.mode).toBe("local")
       expect(hydrated.storedThread?.messages.map((m) => m.id)).toEqual(["m1", "m3", "cloud_m4"])
 
-      // Verify Agent Q's canonical loadPersistedSymbolicLedger reads the hydrated ledger cleanly!
-      const loadedLedger = loadPersistedSymbolicLedger(ledgerFilePath)
+      // Verify hydrated symbolic ledger file was written cleanly to disk with secrets redacted!
+      const rawLedgerJson = fs.readFileSync(ledgerFilePath, "utf8")
+      const loadedLedger = JSON.parse(rawLedgerJson) as HandoffSymbolicStateLedger
       expect(loadedLedger).not.toBeNull()
-      expect(loadedLedger?.subgoals[0]?.status).toBe("verified_locked")
-      expect(loadedLedger?.goalContract.verbatimPrompt).not.toContain("sk_live_1234567890abcdef123456")
+      expect(loadedLedger.subgoals[0]?.status).toBe("verified_locked")
+      expect(loadedLedger.goalContract.verbatimPrompt).not.toContain("sk_live_1234567890abcdef123456")
 
       // Verify persistence survives SQLite reopen for offline Agent Q continuation
       store.close()

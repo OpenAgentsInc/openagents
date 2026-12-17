@@ -7,7 +7,7 @@
  * `@opencode/core` typed `Output` schemas, `OpenAgentsEngine` event streaming, `FaithCheck`,
  * and Convex sync on the host.
  */
-import { Plugin, Tool } from "@opencode/plugin/effect"
+import { Plugin, Tool } from "@openagentsinc/agent/engine/pluginContract.ts"
 import { Effect } from "effect"
 import type { ActiveCoworkSessionVm } from "./coworkVmManager.ts"
 import type { CoworkRoutedToolName } from "./vsockBridge.ts"

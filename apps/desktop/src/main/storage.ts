@@ -9,11 +9,7 @@ import {
   type Qwen4FocusId,
   type Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
-import {
-  CANONICAL_AGENT_Q_MODEL_ID,
-  type QSecretEgressPolicy,
-  type QSplitFailoverPolicy
-} from "@openagentsinc/shared/agent-q-routing.ts"
+import { QWEN4_LOCAL_MODEL_OPTION_ID } from "@openagentsinc/agent/providers/byokDesktopHelpers.ts"
 import {
   openAgentsModeToRuntimeTrack,
   runtimeTrackToOpenAgentsMode,
@@ -76,27 +72,6 @@ export interface DesktopPrefs {
   readonly egressPolicy?: "strict_local" | "local_with_byo" | "pro_cloud" | undefined
   readonly offlineForced?: boolean | undefined
   readonly ergoEndpointUrl: string
-  readonly claudeDelegateEnabled: boolean
-  readonly claudeDelegateBinaryPath: string
-  readonly claudeDelegateAuthMode: "local_cli" | "api_key"
-  readonly claudeDelegateModel: string
-  readonly claudeDelegatePermissionMode: "default" | "acceptEdits" | "plan"
-  readonly claudeDelegateMaxBudgetUsd: number
-  readonly claudeDelegateWorktreeByDefault: boolean
-  readonly antigravityDelegateEnabled: boolean
-  readonly antigravityDelegateBinaryPath: string
-  readonly antigravityDelegateAuthMode: "oauth_personal" | "oauth_business" | "vertex_adc" | "api_key"
-  readonly antigravityDelegateProfileMode: "shared" | "isolated"
-  readonly antigravityDelegateModel: string
-  readonly antigravityDelegateEffort: "low" | "medium" | "high" | "xhigh" | "max" | ""
-  readonly antigravityDelegateExecutionMode: "default" | "accept-edits" | "auto" | "plan"
-  readonly antigravityDelegateEnableSandbox: boolean
-  readonly antigravityDelegateGcpProject: string
-  readonly antigravityDelegateGcpLocation: string
-  readonly antigravityDelegateShareMcpServers: boolean
-  readonly antigravityDelegateWorktreeByDefault: boolean
-  readonly antigravityDelegateAutoResumeAfterUsageLimit: boolean
-  readonly antigravityDelegateDisableTelemetry: boolean
   readonly qwen4ViewerAccent?: Qwen4ViewerAccent | undefined
   readonly qwen4ViewerDefaultFocus?: Qwen4FocusId | undefined
   readonly qwen4ViewerWidthPx?: number | undefined
@@ -104,19 +79,12 @@ export interface DesktopPrefs {
   readonly localModelMaxUploadMbps?: number | undefined
   readonly localModelMaxDownloadMbps?: number | undefined
   readonly localModelHfFirst?: boolean | undefined
-  readonly agentQInferenceTarget?: string | undefined
-  readonly agentQExecutionTarget?: string | undefined
-  readonly agentQSecretEgressPolicy?: QSecretEgressPolicy | undefined
-  readonly agentQFailoverPolicy?: QSplitFailoverPolicy | undefined
-  readonly agentQManualInferenceUrls?: ReadonlyArray<string> | undefined
   readonly tailnetInferenceShareEnabled?: boolean | undefined
   readonly tailnetInferenceIdleUnloadMin?: number | undefined
-  readonly agentQFastPathEnabled?: boolean | undefined
-  readonly agentQFastPathBackgroundPrewarm?: boolean | undefined
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
-  selectedModel: CANONICAL_AGENT_Q_MODEL_ID,
+  selectedModel: QWEN4_LOCAL_MODEL_OPTION_ID,
   colorTheme: "darklit",
   panelOpen: false,
   activePanelTab: "review",
@@ -154,27 +122,6 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   egressPolicy: "local_with_byo",
   offlineForced: false,
   ergoEndpointUrl: "",
-  claudeDelegateEnabled: false,
-  claudeDelegateBinaryPath: "",
-  claudeDelegateAuthMode: "local_cli",
-  claudeDelegateModel: "",
-  claudeDelegatePermissionMode: "default",
-  claudeDelegateMaxBudgetUsd: 5,
-  claudeDelegateWorktreeByDefault: false,
-  antigravityDelegateEnabled: false,
-  antigravityDelegateBinaryPath: "",
-  antigravityDelegateAuthMode: "oauth_personal",
-  antigravityDelegateProfileMode: "shared",
-  antigravityDelegateModel: "",
-  antigravityDelegateEffort: "",
-  antigravityDelegateExecutionMode: "auto",
-  antigravityDelegateEnableSandbox: true,
-  antigravityDelegateGcpProject: "",
-  antigravityDelegateGcpLocation: "global",
-  antigravityDelegateShareMcpServers: true,
-  antigravityDelegateWorktreeByDefault: false,
-  antigravityDelegateAutoResumeAfterUsageLimit: false,
-  antigravityDelegateDisableTelemetry: true,
   qwen4ViewerAccent: DEFAULT_QWEN4_VIEWER_PREFS.accentMode,
   qwen4ViewerDefaultFocus: DEFAULT_QWEN4_VIEWER_PREFS.defaultFocus,
   qwen4ViewerWidthPx: DEFAULT_QWEN4_VIEWER_PREFS.widthPx,
@@ -182,15 +129,8 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   localModelMaxUploadMbps: 10,
   localModelMaxDownloadMbps: 0,
   localModelHfFirst: false,
-  agentQInferenceTarget: "local",
-  agentQExecutionTarget: "local",
-  agentQSecretEgressPolicy: "scrub_secrets",
-  agentQFailoverPolicy: "ask",
-  agentQManualInferenceUrls: [],
   tailnetInferenceShareEnabled: false,
-  tailnetInferenceIdleUnloadMin: 15,
-  agentQFastPathEnabled: true,
-  agentQFastPathBackgroundPrewarm: true
+  tailnetInferenceIdleUnloadMin: 15
 }
 
 export interface PersistedThemeSnapshot {
@@ -603,7 +543,10 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
     const raw = getJson<Record<string, unknown>>("desktop.prefs")
     if (!raw) return DEFAULT_DESKTOP_PREFS
     const rawModel = typeof raw["selectedModel"] === "string" ? raw["selectedModel"].trim() : ""
-    const model = rawModel.length > 0 ? rawModel : CANONICAL_AGENT_Q_MODEL_ID
+    const model =
+      rawModel.length > 0 && !rawModel.startsWith("agent-q/")
+        ? rawModel
+        : QWEN4_LOCAL_MODEL_OPTION_ID
     const tab =
       typeof raw["activePanelTab"] === "string" && VALID_TABS.has(raw["activePanelTab"] as DesktopPanelTab)
         ? (raw["activePanelTab"] as DesktopPanelTab)
@@ -786,100 +729,6 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof raw["ergoEndpointUrl"] === "string"
           ? raw["ergoEndpointUrl"].trim()
           : DEFAULT_DESKTOP_PREFS.ergoEndpointUrl,
-      claudeDelegateEnabled:
-        typeof raw["claudeDelegateEnabled"] === "boolean"
-          ? raw["claudeDelegateEnabled"]
-          : DEFAULT_DESKTOP_PREFS.claudeDelegateEnabled,
-      claudeDelegateBinaryPath:
-        typeof raw["claudeDelegateBinaryPath"] === "string"
-          ? raw["claudeDelegateBinaryPath"].trim()
-          : DEFAULT_DESKTOP_PREFS.claudeDelegateBinaryPath,
-      claudeDelegateAuthMode:
-        raw["claudeDelegateAuthMode"] === "api_key" ? "api_key" : "local_cli",
-      claudeDelegateModel:
-        typeof raw["claudeDelegateModel"] === "string"
-          ? raw["claudeDelegateModel"].trim()
-          : DEFAULT_DESKTOP_PREFS.claudeDelegateModel,
-      claudeDelegatePermissionMode:
-        raw["claudeDelegatePermissionMode"] === "acceptEdits" ||
-        raw["claudeDelegatePermissionMode"] === "plan"
-          ? raw["claudeDelegatePermissionMode"]
-          : "default",
-      claudeDelegateMaxBudgetUsd: (() => {
-        const n = Number(raw["claudeDelegateMaxBudgetUsd"])
-        return Number.isFinite(n) && n > 0
-          ? Math.max(0.1, Math.min(500, Math.round(n * 100) / 100))
-          : DEFAULT_DESKTOP_PREFS.claudeDelegateMaxBudgetUsd
-      })(),
-      claudeDelegateWorktreeByDefault:
-        typeof raw["claudeDelegateWorktreeByDefault"] === "boolean"
-          ? raw["claudeDelegateWorktreeByDefault"]
-          : DEFAULT_DESKTOP_PREFS.claudeDelegateWorktreeByDefault,
-      antigravityDelegateEnabled:
-        typeof raw["antigravityDelegateEnabled"] === "boolean"
-          ? raw["antigravityDelegateEnabled"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateEnabled,
-      antigravityDelegateBinaryPath:
-        typeof raw["antigravityDelegateBinaryPath"] === "string"
-          ? raw["antigravityDelegateBinaryPath"].trim()
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateBinaryPath,
-      antigravityDelegateAuthMode:
-        raw["antigravityDelegateAuthMode"] === "oauth_business" ||
-        raw["antigravityDelegateAuthMode"] === "vertex_adc" ||
-        raw["antigravityDelegateAuthMode"] === "api_key"
-          ? raw["antigravityDelegateAuthMode"]
-          : "oauth_personal",
-      antigravityDelegateProfileMode:
-        raw["antigravityDelegateProfileMode"] === "isolated" ? "isolated" : "shared",
-      antigravityDelegateModel:
-        typeof raw["antigravityDelegateModel"] === "string"
-          ? raw["antigravityDelegateModel"].trim()
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateModel,
-      antigravityDelegateEffort:
-        raw["antigravityDelegateEffort"] === "low" ||
-        raw["antigravityDelegateEffort"] === "medium" ||
-        raw["antigravityDelegateEffort"] === "high" ||
-        raw["antigravityDelegateEffort"] === "xhigh" ||
-        raw["antigravityDelegateEffort"] === "max" ||
-        raw["antigravityDelegateEffort"] === ""
-          ? raw["antigravityDelegateEffort"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateEffort,
-      antigravityDelegateExecutionMode:
-        raw["antigravityDelegateExecutionMode"] === "default" ||
-        raw["antigravityDelegateExecutionMode"] === "accept-edits" ||
-        raw["antigravityDelegateExecutionMode"] === "auto" ||
-        raw["antigravityDelegateExecutionMode"] === "plan"
-          ? raw["antigravityDelegateExecutionMode"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateExecutionMode,
-      antigravityDelegateEnableSandbox:
-        typeof raw["antigravityDelegateEnableSandbox"] === "boolean"
-          ? raw["antigravityDelegateEnableSandbox"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateEnableSandbox,
-      antigravityDelegateGcpProject:
-        typeof raw["antigravityDelegateGcpProject"] === "string"
-          ? raw["antigravityDelegateGcpProject"].trim()
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateGcpProject,
-      antigravityDelegateGcpLocation:
-        typeof raw["antigravityDelegateGcpLocation"] === "string" &&
-        raw["antigravityDelegateGcpLocation"].trim().length > 0
-          ? raw["antigravityDelegateGcpLocation"].trim()
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateGcpLocation,
-      antigravityDelegateShareMcpServers:
-        typeof raw["antigravityDelegateShareMcpServers"] === "boolean"
-          ? raw["antigravityDelegateShareMcpServers"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateShareMcpServers,
-      antigravityDelegateWorktreeByDefault:
-        typeof raw["antigravityDelegateWorktreeByDefault"] === "boolean"
-          ? raw["antigravityDelegateWorktreeByDefault"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateWorktreeByDefault,
-      antigravityDelegateAutoResumeAfterUsageLimit:
-        typeof raw["antigravityDelegateAutoResumeAfterUsageLimit"] === "boolean"
-          ? raw["antigravityDelegateAutoResumeAfterUsageLimit"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateAutoResumeAfterUsageLimit,
-      antigravityDelegateDisableTelemetry:
-        typeof raw["antigravityDelegateDisableTelemetry"] === "boolean"
-          ? raw["antigravityDelegateDisableTelemetry"]
-          : DEFAULT_DESKTOP_PREFS.antigravityDelegateDisableTelemetry,
       qwen4ViewerAccent:
         raw["qwen4ViewerAccent"] === "monochrome" ? "monochrome" : "cyan",
       qwen4ViewerDefaultFocus:
@@ -909,25 +758,6 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof raw["localModelHfFirst"] === "boolean"
           ? raw["localModelHfFirst"]
           : false,
-      agentQInferenceTarget:
-        typeof raw["agentQInferenceTarget"] === "string" && raw["agentQInferenceTarget"].trim().length > 0
-          ? raw["agentQInferenceTarget"].trim()
-          : "local",
-      agentQExecutionTarget:
-        typeof raw["agentQExecutionTarget"] === "string" && raw["agentQExecutionTarget"].trim().length > 0
-          ? raw["agentQExecutionTarget"].trim()
-          : "local",
-      agentQSecretEgressPolicy:
-        raw["agentQSecretEgressPolicy"] === "raw_owner_only"
-          ? "raw_owner_only"
-          : "scrub_secrets",
-      agentQFailoverPolicy:
-        raw["agentQFailoverPolicy"] === "fallback_local" || raw["agentQFailoverPolicy"] === "fail_closed"
-          ? raw["agentQFailoverPolicy"]
-          : "ask",
-      agentQManualInferenceUrls: Array.isArray(raw["agentQManualInferenceUrls"])
-        ? raw["agentQManualInferenceUrls"].filter((u): u is string => typeof u === "string" && u.trim().length > 0).map((u) => u.trim())
-        : [],
       tailnetInferenceShareEnabled:
         typeof raw["tailnetInferenceShareEnabled"] === "boolean"
           ? raw["tailnetInferenceShareEnabled"]
@@ -1164,30 +994,6 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.localModelHfFirst === "boolean"
           ? patch.localModelHfFirst
           : (prev.localModelHfFirst ?? false),
-      agentQInferenceTarget:
-        typeof patch.agentQInferenceTarget === "string" && patch.agentQInferenceTarget.trim().length > 0
-          ? patch.agentQInferenceTarget.trim()
-          : (prev.agentQInferenceTarget ?? "local"),
-      agentQExecutionTarget:
-        typeof patch.agentQExecutionTarget === "string" && patch.agentQExecutionTarget.trim().length > 0
-          ? patch.agentQExecutionTarget.trim()
-          : (prev.agentQExecutionTarget ?? "local"),
-      agentQSecretEgressPolicy:
-        patch.agentQSecretEgressPolicy === "scrub_secrets" ||
-        patch.agentQSecretEgressPolicy === "raw_owner_only"
-          ? patch.agentQSecretEgressPolicy
-          : (prev.agentQSecretEgressPolicy ?? "scrub_secrets"),
-      agentQFailoverPolicy:
-        patch.agentQFailoverPolicy === "ask" ||
-        patch.agentQFailoverPolicy === "fallback_local" ||
-        patch.agentQFailoverPolicy === "fail_closed"
-          ? patch.agentQFailoverPolicy
-          : (prev.agentQFailoverPolicy ?? "ask"),
-      agentQManualInferenceUrls: Array.isArray(patch.agentQManualInferenceUrls)
-        ? patch.agentQManualInferenceUrls
-            .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
-            .map((u) => u.trim())
-        : (prev.agentQManualInferenceUrls ?? []),
       tailnetInferenceShareEnabled:
         typeof patch.tailnetInferenceShareEnabled === "boolean"
           ? patch.tailnetInferenceShareEnabled
@@ -1228,107 +1034,6 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.ergoEndpointUrl === "string"
           ? patch.ergoEndpointUrl.trim()
           : prev.ergoEndpointUrl,
-      claudeDelegateEnabled:
-        typeof patch.claudeDelegateEnabled === "boolean"
-          ? patch.claudeDelegateEnabled
-          : prev.claudeDelegateEnabled,
-      claudeDelegateBinaryPath:
-        typeof patch.claudeDelegateBinaryPath === "string"
-          ? patch.claudeDelegateBinaryPath.trim()
-          : prev.claudeDelegateBinaryPath,
-      claudeDelegateAuthMode:
-        patch.claudeDelegateAuthMode === "api_key" || patch.claudeDelegateAuthMode === "local_cli"
-          ? patch.claudeDelegateAuthMode
-          : prev.claudeDelegateAuthMode,
-      claudeDelegateModel:
-        typeof patch.claudeDelegateModel === "string"
-          ? patch.claudeDelegateModel.trim()
-          : prev.claudeDelegateModel,
-      claudeDelegatePermissionMode:
-        patch.claudeDelegatePermissionMode === "default" ||
-        patch.claudeDelegatePermissionMode === "acceptEdits" ||
-        patch.claudeDelegatePermissionMode === "plan"
-          ? patch.claudeDelegatePermissionMode
-          : prev.claudeDelegatePermissionMode,
-      claudeDelegateMaxBudgetUsd:
-        typeof patch.claudeDelegateMaxBudgetUsd === "number" &&
-        Number.isFinite(patch.claudeDelegateMaxBudgetUsd) &&
-        patch.claudeDelegateMaxBudgetUsd > 0
-          ? Math.max(0.1, Math.min(500, Math.round(patch.claudeDelegateMaxBudgetUsd * 100) / 100))
-          : prev.claudeDelegateMaxBudgetUsd,
-      claudeDelegateWorktreeByDefault:
-        typeof patch.claudeDelegateWorktreeByDefault === "boolean"
-          ? patch.claudeDelegateWorktreeByDefault
-          : prev.claudeDelegateWorktreeByDefault,
-      antigravityDelegateEnabled:
-        typeof patch.antigravityDelegateEnabled === "boolean"
-          ? patch.antigravityDelegateEnabled
-          : prev.antigravityDelegateEnabled,
-      antigravityDelegateBinaryPath:
-        typeof patch.antigravityDelegateBinaryPath === "string"
-          ? patch.antigravityDelegateBinaryPath.trim()
-          : prev.antigravityDelegateBinaryPath,
-      antigravityDelegateAuthMode:
-        patch.antigravityDelegateAuthMode === "oauth_personal" ||
-        patch.antigravityDelegateAuthMode === "oauth_business" ||
-        patch.antigravityDelegateAuthMode === "vertex_adc" ||
-        patch.antigravityDelegateAuthMode === "api_key"
-          ? patch.antigravityDelegateAuthMode
-          : prev.antigravityDelegateAuthMode,
-      antigravityDelegateProfileMode:
-        patch.antigravityDelegateProfileMode === "shared" ||
-        patch.antigravityDelegateProfileMode === "isolated"
-          ? patch.antigravityDelegateProfileMode
-          : prev.antigravityDelegateProfileMode,
-      antigravityDelegateModel:
-        typeof patch.antigravityDelegateModel === "string"
-          ? patch.antigravityDelegateModel.trim()
-          : prev.antigravityDelegateModel,
-      antigravityDelegateEffort:
-        patch.antigravityDelegateEffort === "low" ||
-        patch.antigravityDelegateEffort === "medium" ||
-        patch.antigravityDelegateEffort === "high" ||
-        patch.antigravityDelegateEffort === "xhigh" ||
-        patch.antigravityDelegateEffort === "max" ||
-        patch.antigravityDelegateEffort === ""
-          ? patch.antigravityDelegateEffort
-          : prev.antigravityDelegateEffort,
-      antigravityDelegateExecutionMode:
-        patch.antigravityDelegateExecutionMode === "default" ||
-        patch.antigravityDelegateExecutionMode === "accept-edits" ||
-        patch.antigravityDelegateExecutionMode === "auto" ||
-        patch.antigravityDelegateExecutionMode === "plan"
-          ? patch.antigravityDelegateExecutionMode
-          : prev.antigravityDelegateExecutionMode,
-      antigravityDelegateEnableSandbox:
-        typeof patch.antigravityDelegateEnableSandbox === "boolean"
-          ? patch.antigravityDelegateEnableSandbox
-          : prev.antigravityDelegateEnableSandbox,
-      antigravityDelegateGcpProject:
-        typeof patch.antigravityDelegateGcpProject === "string"
-          ? patch.antigravityDelegateGcpProject.trim()
-          : prev.antigravityDelegateGcpProject,
-      antigravityDelegateGcpLocation:
-        typeof patch.antigravityDelegateGcpLocation === "string" &&
-        patch.antigravityDelegateGcpLocation.trim().length > 0
-          ? patch.antigravityDelegateGcpLocation.trim()
-          : prev.antigravityDelegateGcpLocation,
-      antigravityDelegateShareMcpServers:
-        typeof patch.antigravityDelegateShareMcpServers === "boolean"
-          ? patch.antigravityDelegateShareMcpServers
-          : prev.antigravityDelegateShareMcpServers,
-      antigravityDelegateWorktreeByDefault:
-        typeof patch.antigravityDelegateWorktreeByDefault === "boolean"
-          ? patch.antigravityDelegateWorktreeByDefault
-          : prev.antigravityDelegateWorktreeByDefault,
-      antigravityDelegateAutoResumeAfterUsageLimit:
-        typeof patch.antigravityDelegateAutoResumeAfterUsageLimit === "boolean"
-          ? patch.antigravityDelegateAutoResumeAfterUsageLimit
-          : prev.antigravityDelegateAutoResumeAfterUsageLimit,
-      antigravityDelegateDisableTelemetry:
-        typeof patch.antigravityDelegateDisableTelemetry === "boolean"
-          ? patch.antigravityDelegateDisableTelemetry
-          : prev.antigravityDelegateDisableTelemetry,
       qwen4ViewerAccent:
         patch.qwen4ViewerAccent === "cyan" || patch.qwen4ViewerAccent === "monochrome"
           ? patch.qwen4ViewerAccent

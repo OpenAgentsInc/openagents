@@ -1,158 +1,102 @@
 {
   "clis": [
     {
-      "id": "openagents",
-      "name": "openagents",
-      "kind": "native-coax",
-      "source": "apps/cli/main.coax",
-      "install": "apps/cli/build.sh (outputs apps/cli/build/openagents)",
-      "docsPath": "/docs/cli/openagents",
-      "summary": "Native zero-dependency Coax CLI for accounts, chats, projects, Action Bus RPC, SDK codegen, dictation, Pylon/Earn, and local models.",
-      "commandCount": 36,
+      "id": "psionic-code",
+      "name": "psionic-code",
+      "kind": "effect-cli",
+      "source": "apps/psionic-code/src/cli/commands.ts",
+      "install": "npm install -g psionic-code",
+      "docsPath": "/docs/psionic-code",
+      "summary": "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
+      "commandCount": 22,
       "commands": [
         {
-          "name": "login",
-          "summary": "Log in on this computer"
-        },
-        {
-          "name": "logout",
-          "summary": "Log out and forget this computer's key"
-        },
-        {
-          "name": "whoami",
-          "summary": "Show your account"
-        },
-        {
-          "name": "account",
-          "summary": "List your account's keys"
-        },
-        {
-          "name": "access",
-          "summary": "Show, redeem or request invites"
-        },
-        {
-          "name": "referral",
-          "summary": "Show your invite link and credit"
-        },
-        {
-          "name": "agent",
-          "summary": "Manage agents that act for you"
-        },
-        {
-          "name": "chat",
-          "summary": "Start, follow and stop chats"
-        },
-        {
-          "name": "projects",
-          "summary": "Manage your projects and their chats"
-        },
-        {
-          "name": "project",
-          "summary": "Work a project's task queue"
-        },
-        {
-          "name": "environments",
-          "summary": "Manage your enrolled computers"
-        },
-        {
-          "name": "tasks",
-          "summary": "Inspect and control running tasks"
-        },
-        {
-          "name": "sync",
-          "summary": "Watch live account data"
-        },
-        {
-          "name": "traces",
-          "summary": "Upload, search and back up chat history"
-        },
-        {
-          "name": "vault",
-          "summary": "Store encrypted files"
-        },
-        {
-          "name": "wallet",
-          "summary": "Check your balance, receive and pay"
-        },
-        {
-          "name": "nostr",
-          "summary": "Manage your identity key and signed events"
-        },
-        {
-          "name": "pylon",
-          "summary": "Sell this computer's compute"
-        },
-        {
-          "name": "earn",
-          "summary": "Share idle device compute for credits"
+          "name": "setup",
+          "summary": "Run local Psionic PQ4A first-run setup wizard"
         },
         {
           "name": "models",
-          "summary": "List, fetch and share local models"
+          "summary": "List or install local PQ4A + DFlash2 model pack"
         },
         {
-          "name": "module",
-          "summary": "Install, verify and run modules"
+          "name": "provider",
+          "summary": "Manage custom providers"
         },
         {
-          "name": "executor",
-          "summary": "Update or roll back the executor"
+          "name": "login",
+          "summary": "Log in to OpenAgents Cloud"
         },
         {
-          "name": "transcribe",
-          "summary": "Turn an audio file into text"
+          "name": "logout",
+          "summary": "Log out of OpenAgents Cloud"
         },
         {
-          "name": "dictate",
-          "summary": "Turn your microphone into text"
+          "name": "whoami",
+          "summary": "Show logged-in OpenAgents account & credits"
         },
         {
-          "name": "desktop",
-          "summary": "Control the running Desktop app"
+          "name": "resume",
+          "summary": "Resume a saved session or import an ATIF trajectory"
         },
         {
-          "name": "browser",
-          "summary": "Open pages in the Desktop browser"
+          "name": "export",
+          "summary": "Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)"
         },
         {
-          "name": "os",
-          "summary": "Check OpenAgents OS services"
+          "name": "replay-policy",
+          "summary": "Replay ATIF-v1.8 traces under a PolicyManifest ($0 executor)"
         },
         {
-          "name": "contribute",
-          "summary": "Choose whether to share redacted traces"
+          "name": "acp",
+          "summary": "Run bidirectional ACP JSON-RPC 2.0 server over stdio"
         },
         {
           "name": "mcp",
-          "summary": "Serve tools to agents"
+          "summary": "Manage MCP servers (mcp <add|add-json|remove|list|get|reset-project-choices> or serve)"
         },
         {
-          "name": "rpc",
-          "summary": "Call any workspace action"
+          "name": "completion",
+          "summary": "Generate shell completion scripts (completion <bash|zsh|fish>)"
         },
         {
-          "name": "docs",
-          "summary": "Search and read workspace guides"
+          "name": "doctor",
+          "summary": "Run local Psionic runtime, tools, settings & MCP diagnostics"
         },
         {
-          "name": "sdk",
-          "summary": "Generate typed workspace client libraries"
+          "name": "update",
+          "summary": "Check for or install a verified Psionic Code binary update"
         },
         {
-          "name": "arch",
-          "summary": "Describe and render live workspace systems"
+          "name": "daemon",
+          "summary": "Manage background session daemon (start|status|stop)"
         },
         {
-          "name": "admin",
-          "summary": "Run site admin tasks"
+          "name": "ps",
+          "summary": "List sessions running on the managed daemon"
         },
         {
-          "name": "version",
-          "summary": "Print the version"
+          "name": "attach",
+          "summary": "Attach to a managed daemon session stream"
         },
         {
-          "name": "help",
-          "summary": "Show this list, or one command's detail"
+          "name": "logs",
+          "summary": "Inspect buffered event logs for a daemon session"
+        },
+        {
+          "name": "stop",
+          "summary": "Stop a managed daemon session"
+        },
+        {
+          "name": "respawn",
+          "summary": "Respawn a managed daemon session"
+        },
+        {
+          "name": "rm",
+          "summary": "Remove a managed daemon session"
+        },
+        {
+          "name": "self-hosted-runner",
+          "summary": "Run self-hosted remote work-unit runner"
         }
       ]
     },
@@ -374,14 +318,6 @@
       "downloadPath": "/desktop-host-bridge.mjs",
       "docsPath": "/docs/cli",
       "summary": "Standalone workstation relay daemon bridging local macOS/Linux hosts to OpenAgents cloud workspaces."
-    },
-    {
-      "id": "openagents-host",
-      "name": "openagents-host",
-      "kind": "native-coax-daemon",
-      "source": "apps/daemon/host-infer.coax",
-      "docsPath": "/docs/cli",
-      "summary": "Native GPU inference host daemon serving Tailscale (:47110/:47109) and zero-Tailscale E2EE Cloud GPU tunnels (oat1_)."
     },
     {
       "id": "oa-slack",

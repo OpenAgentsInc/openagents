@@ -142,15 +142,6 @@ const renderDesktopTs = (tokens) => {
 export const generateNativeTokens = ({ check = false } = {}) => {
   const tokens = parseDarklitHexTokens(readFileSync(THEME_TS, "utf8"))
   const outputs = [
-    { path: join(REPO_ROOT, "apps/ios/Sources/GeneratedDarklitTokens.swift"), content: renderSwift(tokens) },
-    {
-      path: join(REPO_ROOT, "apps/android/app/src/main/java/com/openagents/app/GeneratedDarklitTokens.kt"),
-      content: renderKotlin(tokens)
-    },
-    {
-      path: join(REPO_ROOT, "apps/android/app/src/main/res/values/colors.xml"),
-      content: renderAndroidXml(tokens)
-    },
     {
       path: join(REPO_ROOT, "apps/desktop/src/shared/generatedDarklitTokens.ts"),
       content: renderDesktopTs(tokens)

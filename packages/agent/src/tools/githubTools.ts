@@ -6,7 +6,7 @@
  * When disconnected or unset, all `github_*` tools are omitted from `event.tools` and
  * `DynamicToolRegistry`, and any direct execution attempt fails closed immediately.
  */
-import { Tool } from "@opencode/plugin/effect"
+import { Tool } from "../engine/pluginContract.ts"
 import { Config, Effect, Option, Schema } from "effect"
 
 export const DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com"

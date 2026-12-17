@@ -1,5 +1,5 @@
 import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
-import { Session } from "@opencode/schema"
+import { Session } from "./pluginContract.ts"
 import { Effect } from "effect"
 import {
   extractEpochMs,

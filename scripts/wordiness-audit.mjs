@@ -1212,12 +1212,6 @@ export function runAudit(rootDir = DEFAULT_ROOT, options = {}) {
     allRaw.push(...extractFromTypeScript(f.full, f.rel, "desktop-native", "desktop-native"))
   }
 
-  // 6. Mobile Native Shells (`apps/ios/Sources/**`)
-  const iosFiles = walkFiles(path.join(rootDir, "apps/ios/Sources"), rootDir, new Set([".swift"]))
-  for (const f of iosFiles) {
-    allRaw.push(...extractFromSwift(f.full, f.rel, "mobile-native"))
-  }
-
   const scoredAll = allRaw.map(scoreString)
   const filtered = options.surface
     ? scoredAll.filter((r) =>

@@ -36,8 +36,6 @@ const sharedIgnorePatterns = [
   "protocols/**",
   "evals/**",
   "docs/**",
-  "apps/ios/**",
-  "apps/android/**",
   "scripts/oxlint/anti-slop-effect/**"
 ]
 
@@ -195,10 +193,6 @@ export default defineConfig({
       "vp:build:web": {
         command: "pnpm --dir apps/web build",
         dependsOn: ["vp:build:packages"]
-      },
-      "vp:build:mobile": {
-        command: "pnpm --dir apps/web build:mobile",
-        dependsOn: ["pkg:voice"]
       },
       "vp:build:desktop": {
         command: "pnpm --dir apps/desktop build",

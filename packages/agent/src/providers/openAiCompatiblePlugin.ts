@@ -11,8 +11,8 @@
  */
 import type { ByokProviderDescriptor } from "@openagentsinc/shared/provider-descriptors.ts"
 import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/vertex-thoughts.ts"
-import { Model, Plugin, Provider } from "@opencode/plugin/effect"
-import { Money } from "@opencode/schema"
+import { Model, Plugin, Provider } from "../engine/pluginContract.ts"
+import { Money } from "../engine/pluginContract.ts"
 import { Effect } from "effect"
 
 export interface ProviderTurnTelemetry {
@@ -598,7 +598,7 @@ export const buildOpenAiCompatibleProviderEntry = (input: {
     ...Provider.Info.empty(input.providerID),
     name: input.name,
     activation: "enabled",
-    package: "@opencode/ai/providers/openai-compatible",
+    package: "openai-compatible",
     settings: {
       baseURL: input.baseURL,
       apiKey: input.apiKey

@@ -121,7 +121,6 @@ const readOpenClaims = ({ claimsJsonPath, projectSlug }) => {
   }
 
   const cliCandidates = [
-    path.join(REPO_ROOT, "apps/cli/bin/openagents"),
     path.join(REPO_ROOT, "bin/openagents")
   ]
   const bin = cliCandidates.find((p) => fs.existsSync(p))

@@ -436,14 +436,12 @@ describe("IE-02 Prompt Prefix-Stability & Snapshot A Prewarm (#14645)", () => {
     const port = (server.address() as AddressInfo).port
     const baseUrl = `http://127.0.0.1:${port}/v1`
 
-    let enabledDelegates: Array<"antigravity" | "claude"> = []
     const cfgDir = path.join(repoDir, ".oa-cfg")
     const engine = new OpenAgentsEngine({
       cwd: repoDir,
       configDir: cfgDir,
       databasePath: ":memory:",
       requireAuth: false,
-      getEnabledExternalDelegates: () => enabledDelegates,
       psionic: {
         ensureServerBaseUrl: async () => baseUrl,
         getContextLimit: () => 262_144,
@@ -502,7 +500,6 @@ describe("IE-02 Prompt Prefix-Stability & Snapshot A Prewarm (#14645)", () => {
           fs.writeFileSync(path.join(repoDir, "extra.ts"), "export const MUL = 2\n", "utf8")
         }
         if (turn === 8) {
-          enabledDelegates = ["antigravity"]
           engine.setTimezone("America/Chicago")
         }
 
@@ -562,7 +559,6 @@ describe("IE-02 Prompt Prefix-Stability & Snapshot A Prewarm (#14645)", () => {
 
       // 5. Start a BRAND-NEW Session 2 after git dirtiness + memory + MCP connect:
       // Its static `Snapshot A` (`system + tools`) MUST still match Boot Prewarm 100% byte-for-byte!
-      enabledDelegates = []
       const beforeSession2Count = capturedChatReqs.length
       await engine.sendPrompt("Quick question in brand new session.", {
         conversationId: "conv-ie02-session-2"

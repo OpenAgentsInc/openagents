@@ -1,7 +1,7 @@
 // Firm reason: 1 (Explicit Local <-> Cloud thread handoff HTTP routes: POST /v1/handoff/local-to-cloud & POST /v1/handoff/cloud-to-local, #14603 U3).
 import { Effect, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
-import { scrubSplitEgressText } from "@openagentsinc/agent/q/secretScrubber.ts"
+import { scrubSplitEgressText } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import {
   CC_EV_COMPLETED,
   CC_EV_TEXT_DELTA,

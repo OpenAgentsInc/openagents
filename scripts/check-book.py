@@ -69,7 +69,7 @@ SUPERSEDED = {
     "openagents/agent/members/engines": "runtime/agent/engine/",
     "openagents/agent/fleet": "runtime/agent/observe/",
     "openagents/agent/surfaces": "apps/",
-    "openagents/wallet": "runtime/pay/ and apps/ios/OpenAgents/Wallet",
+    "openagents/wallet": "runtime/pay/",
     "openagents/pay": "runtime/pay/",
     "openagents/api": "coax/web/api/",
     "openagents/release": "vendor/coax/coax/remote/ and vendor/coax/coax/native-updates.md",

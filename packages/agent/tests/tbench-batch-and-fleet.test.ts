@@ -27,7 +27,7 @@ import {
   type TBenchInferenceReplicaSpec,
   type TBenchTrialExecutionRecord,
   type TBenchWorkerNodeSpec
-} from "../src/q/tbench/index.ts"
+} from "../src/tbench/index.ts"
 import {
   wrapContainerShellInvocation,
   type SessionContainerBinding

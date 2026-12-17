@@ -9,7 +9,7 @@
  * CWD-confinement, TCC guard, FaithCheck, and output-spill hook parity, plus wrong-namespace
  * and flattened-argument self-healing shims).
  */
-import type { Tool } from "@opencode/plugin/effect"
+import type { Tool } from "./engine/pluginContract.ts"
 import { Schema } from "effect"
 import {
   compactDynamicToolSchemaForLookup,
@@ -25,7 +25,7 @@ export const RSI_DYNAMIC_NAMESPACE = "rsi"
 export const PROGRAMMATIC_BATCH_TOOL_NAME = "execute_batch"
 export const PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS = 120_000
 export const PROGRAMMATIC_BATCH_TOOL_DESCRIPTION = [
-  "Programmatic JS/TS multi-tool batch runner (`@opencode/codemode`) with hard <= 120s timeout and 12K disk spilling.",
+  "Programmatic JS/TS multi-tool batch runner  with hard <= 120s timeout and 12K disk spilling.",
   "USE ONLY WHEN: Fanning out, paginating, or joining results across >= 8 structured MCP or read-only tool calls where sequential LLM turns would copy intermediate IDs/JSON back and forth.",
   "NEVER USE FOR: Normal 1-5 call read/glob/grep/edit coding steps (batch those directly as parallel native tool calls) or OS shell commands (use shell)."
 ].join(" ")

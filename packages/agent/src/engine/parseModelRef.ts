@@ -1,9 +1,4 @@
-import { Model, Provider } from "@opencode/schema"
-import {
-  AGENT_Q_MODEL_ID,
-  AGENT_Q_PROVIDER_ID,
-  isAgentQModelId
-} from "../agentQProviderPlugin.ts"
+import { Model, Provider } from "./pluginContract.ts"
 import {
   FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
   FIREWORKS_PROVIDER_ID,
@@ -26,33 +21,16 @@ import {
   PSIONIC_PROVIDER_ID,
   PSIONIC_QWEN4_MODEL_ID
 } from "../psionicProviderPlugin.ts"
-import {
-  isSubqModelId,
-  resolveSubqModelId,
-  SUBQ_PROVIDER_ID
-} from "../subqProviderPlugin.ts"
 
 export const parseModelRef = (
   rawModel?: string | undefined
 ): Model.Ref => {
   const clean = rawModel?.trim() ?? ""
   const lower = clean.toLowerCase()
-  if (isAgentQModelId(lower)) {
-    return Model.Ref.make({
-      providerID: Provider.ID.make(AGENT_Q_PROVIDER_ID),
-      id: Model.ID.make(AGENT_Q_MODEL_ID)
-    })
-  }
   if (isConfidentialQwen4ModelId(lower)) {
     return Model.Ref.make({
       providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
       id: Model.ID.make(CONFIDENTIAL_QWEN4_MODEL_ID)
-    })
-  }
-  if (isSubqModelId(lower)) {
-    return Model.Ref.make({
-      providerID: Provider.ID.make(SUBQ_PROVIDER_ID),
-      id: Model.ID.make(resolveSubqModelId(clean))
     })
   }
   if (isFireworksModelId(lower)) {

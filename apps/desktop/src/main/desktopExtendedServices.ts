@@ -21,10 +21,6 @@ import {
   type ProResumeBridgeDeps
 } from "./mcp/proInteractionResumeBridge.ts"
 import {
-  AgentQSplitRouter,
-  type AgentQSplitRouterDeps
-} from "./psionic/agentQSplitRouter.ts"
-import {
   DesktopHostSwarmSync,
   type DesktopHostSwarmSyncOptions
 } from "./psionic/desktopHostSwarmSync.ts"
@@ -152,25 +148,6 @@ export const makeProInteractionResumeBridgeLayer = (
   Layer.effect(
     ProInteractionResumeBridgeService,
     Effect.sync(() => new ProInteractionResumeBridge(deps))
-  )
-
-export class AgentQSplitRouterService extends Context.Service<
-  AgentQSplitRouterService,
-  AgentQSplitRouter
->()("@openagentsinc/desktop/AgentQSplitRouterService") {}
-
-export const makeAgentQSplitRouterLayer = (
-  deps: AgentQSplitRouterDeps
-): Layer.Layer<AgentQSplitRouterService> =>
-  Layer.effect(
-    AgentQSplitRouterService,
-    Effect.acquireRelease(
-      Effect.sync(() => new AgentQSplitRouter(deps)),
-      (router) =>
-        Effect.sync(() => {
-          router.dispose()
-        })
-    )
   )
 
 export class DesktopHostSwarmSyncService extends Context.Service<

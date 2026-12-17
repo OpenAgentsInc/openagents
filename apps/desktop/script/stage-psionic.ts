@@ -11,7 +11,6 @@ import {
   type DesktopChannel,
   type DesktopTarget
 } from "./utils.ts"
-import { stageHostDaemonIfPossible } from "./stage-host-daemon.ts"
 import { stageSwarmHelperIfPossible } from "./stage-swarm-helper.ts"
 import { buildTranscribeIfPresent, resolveTranscribeStagePlan, stageTranscribeFallbackIfMissing, stageTranscribeMetalIfPresent } from "./stage-transcribe.ts"
 import {
@@ -668,25 +667,10 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       coaxBin: extra?.coaxBin, prebuiltOnly: extra?.prebuiltOnly, allowRepoStageDir: extra?.allowRepoStageDir
     })
 
-  const stageHostDaemon = (extra?: {
-    readonly coaxBin?: string | undefined
-    readonly prebuiltOnly?: boolean | undefined
-    readonly allowRepoStageDir?: boolean | undefined
-    readonly stagedFiles: string[]
-  }) =>
-    stageHostDaemonIfPossible({
-      repoRoot, stagingDir, target, binaryFormat: plan.binaryFormat, hostPlatform, hostArch, env,
-      execFileSyncFn: runExec,
-      validateBinary: (fp, fmt) => validateStagedBinaryFile(fp, fmt, { hostPlatform, execFileSyncFn: runExec }),
-      stagedFiles: extra?.stagedFiles ?? [],
-      coaxBin: extra?.coaxBin, prebuiltOnly: extra?.prebuiltOnly, allowRepoStageDir: extra?.allowRepoStageDir
-    })
-
   const shouldSkip = options.skip ?? env["OA_SKIP_PSIONIC"] === "1"
   if (shouldSkip) {
     const stagedFiles: string[] = []
     stageSwarm({ prebuiltOnly: true, allowRepoStageDir: false, stagedFiles })
-    stageHostDaemon({ prebuiltOnly: true, allowRepoStageDir: false, stagedFiles })
     log(
       stagedFiles.length > 0
         ? `Skipped Psionic inference sidecars for ${target.target} (OA_SKIP_PSIONIC=1); staged helpers into ${stagingDir}: ${stagedFiles.join(", ")}`
@@ -726,7 +710,6 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     })
     const stagedFiles = [...basePrebuiltStaged]
     stageSwarm({ prebuiltOnly: true, allowRepoStageDir: false, stagedFiles })
-    stageHostDaemon({ prebuiltOnly: true, allowRepoStageDir: false, stagedFiles })
     log(
       `Staged prebuilt Psionic sidecar for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
     )
@@ -833,7 +816,6 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
         })
       }
       stageSwarm({ stagedFiles })
-      stageHostDaemon({ stagedFiles })
       log(
         `Staged pinned Psionic ${PINNED_PSIONIC_RELEASE.tag} release for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
       )
@@ -948,7 +930,6 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     })
     const stagedFiles = [...baseMetalStaged]
     stageSwarm({ coaxBin, stagedFiles })
-    stageHostDaemon({ coaxBin, stagedFiles })
     log(
       `Built and staged Psionic Metal sidecar for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
     )
@@ -1058,7 +1039,6 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
   })
   const stagedFiles = [...baseCudaStaged]
   stageSwarm({ coaxBin, stagedFiles })
-  stageHostDaemon({ coaxBin, stagedFiles })
   log(
     `Built and staged Psionic CUDA sidecar for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
   )

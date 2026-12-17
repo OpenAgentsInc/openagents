@@ -74,13 +74,13 @@ export default defineConfig(({ command, mode }) => {
   },
   ssr: {
     noExternal: true,
-    external: ["ffi-rs", "@parcel/watcher", "@opencode/sdk", "@opencode/plugin", "@opencode/client", "@opencode/schema"]
+    external: ["ffi-rs", "@parcel/watcher"]
   },
   environments: {
     ssr: {
       resolve: {
         noExternal: true,
-        external: ["ffi-rs", "@parcel/watcher", "@opencode/sdk", "@opencode/plugin", "@opencode/client", "@opencode/schema"]
+        external: ["ffi-rs", "@parcel/watcher"]
       },
       build: {
         rolldownOptions: {

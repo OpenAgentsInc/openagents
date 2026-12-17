@@ -3,7 +3,7 @@ import type { PsionicRuntimeBackend } from "./engine/psionic-backend/index.ts"
 import {
   Agent,
   Session
-} from "@opencode/schema"
+} from "./engine/pluginContract.ts"
 import {
   Duration,
   Effect
@@ -13,41 +13,11 @@ import {
   type DynamicNamespaceRegistration,
   type DynamicToolRegistry
 } from "./dynamicTools.ts"
-import {
-  AGENT_Q_CONTEXT_TOKENS,
-  AGENT_Q_MODEL_OPTION_ID,
-  AGENT_Q_PROVIDER_ID
-} from "./agentQProviderPlugin.ts"
-import {
-  loadPersistedSymbolicLedger,
-  resolveSessionSymbolicLedgerPath
-} from "./q/liveSymbolicHarness.ts"
-import {
-  applyInteractionResolutionToPersistedSession,
-  type ApplyAgentQInteractionResolutionResult
-} from "./q/symbolicInteractions.ts"
-import {
-  renderEpochCompiledLedgerPrompt,
-  type QSymbolicStateLedger
-} from "./q/symbolicLedger.ts"
-import { QFastPathRouter, type FastPathRuntimeLookupContext } from "./q/fastpath/index.ts"
-import { attemptEngineFastPathTurn, buildEngineFastPathLookupContext } from "./q/fastpath/engineTurnHelper.ts"
-import { resolveOpenAgentsSessionsRoot } from "./sessionArtifacts.ts"
-import type { QSplitSessionBinding } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { SessionContainerBinding } from "./sandbox/containerToolRouter.ts"
-import {
-  buildExecutionHostChangedContextDelta,
-  type RemoteHostExecutionWorldBinding
-} from "./sandbox/remoteHostToolRouter.ts"
-import type { RemoteStepZeroProbeResult } from "./q/remoteExecutionWorld.ts"
 import {
   PSIONIC_PROVIDER_ID,
   type PsionicTurnTelemetry
 } from "./psionicProviderPlugin.ts"
-import {
-  SUBQ_CONTEXT_TOKENS,
-  SUBQ_PROVIDER_ID
-} from "./subqProviderPlugin.ts"
 import {
   DEFAULT_FIREWORKS_CONTEXT_TOKENS,
   FIREWORKS_PROVIDER_ID
@@ -65,14 +35,9 @@ import {
   resolveOpenAgentsSearchDbPath,
   type IndexConversationInput
 } from "./conversationSearch.ts"
-import type {
-  QExternalCodingDelegateTarget,
-  QSovereignDelegateOrchestrator
-} from "./q/delegates/sovereignDelegates.ts"
 import type { GitHubToolsAuthConfig } from "./tools/githubTools.ts"
 import { type ActiveProviderAndContext } from "./oaWorkerHarnessPlugin.ts"
 import { type TrackedToolCall } from "./engine/engineHelpers.ts"
-import { resolveAgentQTurnRouteOrFailEffect } from "./engine/agentQTurnFallback.ts"
 import type { EngineBackgroundJobDetail, EngineBackgroundJobSnapshot, EngineDiagnosticsSnapshot, EngineImageAttachment, EngineRecallPair, EngineSubagentDetail, EngineTurnStats, ExternalSubagentAdapter, ExternalSubagentEvent, InferencePrewarmResult, OpenAgentsEngineEvent, OpenAgentsEngineOptions } from "./engine/engineTypes.ts"
 import {
   normalizeBase64ForAttachment,
@@ -138,33 +103,11 @@ export * from "./engine/openCodeLayer.ts"
 
 export class OpenAgentsEngine {
   private readonly ctx: OpenAgentsEngineContext
-  readonly fastPath: QFastPathRouter
-  private fastPathLookupContextProvider:
-    | ((opts: { readonly conversationId?: string | undefined; readonly cwd: string; readonly modelId: string }) => Partial<FastPathRuntimeLookupContext>)
-    | null
-  private onFastPathPrewarmSnapshotA:
-    | ((opts: { readonly conversationId?: string | undefined; readonly cwd: string }) => Promise<void> | void)
-    | null
-  private readonly fastPathTurnCountByConv = new Map<string, number>()
 
   /** Effect-native start backed by `PsionicEngine` + `DesktopCloudAndDelegatesLayer` inside an owned `Scope`. */
   readonly startEffect: Effect.Effect<PsionicRuntimeBackend, AgentEngineBootError>
 
   constructor(options: OpenAgentsEngineOptions) {
-    this.fastPath =
-      options.fastPath instanceof QFastPathRouter
-        ? options.fastPath
-        : new QFastPathRouter(
-            options.fastPath === false
-              ? { enabled: false, telemetryFilePath: null }
-              : {
-                  telemetryFilePath:
-                    options.databasePath === ":memory:" ? null : undefined,
-                  ...(options.fastPath ?? {})
-                }
-          )
-    this.fastPathLookupContextProvider = options.fastPathLookupContextProvider ?? null
-    this.onFastPathPrewarmSnapshotA = options.onFastPathPrewarmSnapshotA ?? null
     this.ctx = createOpenAgentsEngineContext(options, {
       start: () => this.start(),
       setAuthHeader: (header) => this.setAuthHeader(header),
@@ -205,20 +148,6 @@ export class OpenAgentsEngine {
     return registerExternalSubagentAdapterFn(this.ctx, adapter)
   }
 
-  setSovereignDelegateOrchestrator(orchestrator: QSovereignDelegateOrchestrator | null): void {
-    this.ctx.sovereignDelegateOrchestrator = orchestrator
-  }
-
-  getSovereignDelegateOrchestrator(): QSovereignDelegateOrchestrator | null {
-    return this.ctx.sovereignDelegateOrchestrator
-  }
-
-  setEnabledExternalDelegatesGetter(
-    getter: ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>) | null
-  ): void {
-    this.ctx.enabledExternalDelegatesGetter = getter
-  }
-
   setGitHubToken(token: string | null, meta?: { readonly login?: string | undefined; readonly apiBaseUrl?: string | undefined }): void {
     const clean = token?.trim() ?? ""
     const apiBaseUrl = meta?.apiBaseUrl?.trim() || this.ctx.options.github?.apiBaseUrl?.trim()
@@ -229,29 +158,6 @@ export class OpenAgentsEngine {
   getGitHubAuth(sessionID?: string): GitHubToolsAuthConfig | null { return this.ctx.gitHubAuthGetter ? this.ctx.gitHubAuthGetter(sessionID) : this.ctx.gitHubAuth }
   hasGitHubToken(sessionID?: string): boolean { return Boolean(this.getGitHubAuth(sessionID)?.token.trim()) }
   setApiOrigin(origin: string): void { const clean = origin.trim().replace(/\/+$/, ""); if (clean) this.ctx.apiOrigin = clean }
-
-  getFastPathRouter(): QFastPathRouter { return this.fastPath }
-  setFastPathLookupContextProvider(
-    provider: ((opts: { readonly conversationId?: string | undefined; readonly cwd: string; readonly modelId: string }) => Partial<FastPathRuntimeLookupContext>) | null
-  ): void { this.fastPathLookupContextProvider = provider }
-  setFastPathPrewarmHandler(
-    handler: ((opts: { readonly conversationId?: string | undefined; readonly cwd: string }) => Promise<void> | void) | null
-  ): void { this.onFastPathPrewarmSnapshotA = handler }
-  buildFastPathLookupContext(opts?: {
-    readonly conversationId?: string | undefined
-    readonly cwd?: string | undefined
-    readonly modelId?: string | undefined
-  }): FastPathRuntimeLookupContext {
-    const convId = opts?.conversationId?.trim() || this.ctx.activeConversationId || ""
-    const ledgerSnap = convId ? this.getAgentQSymbolicLedger(convId) : { ledger: null }
-    return buildEngineFastPathLookupContext({
-      convId,
-      cwd: opts?.cwd?.trim() || this.ctx.cwd,
-      modelId: opts?.modelId?.trim() || this.ctx.selectedModel,
-      ledger: ledgerSnap.ledger,
-      provider: this.fastPathLookupContextProvider
-    })
-  }
 
   /** @internal */
   findExternalSubagentAdapter(subagentId: string): ExternalSubagentAdapter | null {
@@ -306,90 +212,6 @@ export class OpenAgentsEngine {
     return null
   }
 
-  /**
-   * Reads the persisted `QSymbolicStateLedger` and compiled `<epoch_ledger>` XML
-   * for an Agent Q conversation or OpenCode session ID.
-   */
-  getAgentQSymbolicLedger(conversationOrSessionId?: string): {
-    readonly sessionId: string | null
-    readonly conversationId: string | null
-    readonly ledgerPath: string | null
-    readonly ledger: QSymbolicStateLedger | null
-    readonly epochLedgerXml: string | null
-  } {
-    const sessionId = this.resolveSessionIdForConversation(conversationOrSessionId)
-    if (!sessionId) {
-      return {
-        sessionId: null,
-        conversationId: conversationOrSessionId?.trim() || null,
-        ledgerPath: null,
-        ledger: null,
-        epochLedgerXml: null
-      }
-    }
-    const sessionsRoot = resolveOpenAgentsSessionsRoot(this.ctx.effectiveSessionsDir)
-    const ledgerPath = resolveSessionSymbolicLedgerPath(sessionsRoot, sessionId)
-    const ledger = loadPersistedSymbolicLedger(ledgerPath)
-    const conversationId =
-      this.ctx.sessionToConv.get(sessionId) ??
-      (conversationOrSessionId?.trim() || this.ctx.activeConversationId || null)
-    return {
-      sessionId,
-      conversationId,
-      ledgerPath,
-      ledger,
-      epochLedgerXml: ledger ? renderEpochCompiledLedgerPrompt(ledger) : null
-    }
-  }
-
-  /**
-   * Resolves an OpenAgents Protocol `Interaction` (`ixn_`) into the session's
-   * persisted `QSymbolicStateLedger` (`compactionImmuneConstraints` + hypothesis pruning)
-   * and queues a context note for the next turn boundary.
-   */
-  resolveAgentQSymbolicInteraction(input: {
-    readonly conversationOrSessionId?: string | undefined
-    readonly interaction: {
-      readonly interactionId: string
-      readonly title: string
-      readonly prompt: string
-      readonly choices: ReadonlyArray<{
-        readonly id: string
-        readonly label: string
-        readonly description?: string | undefined
-        readonly recommended?: boolean | undefined
-        readonly requireReason?: boolean | undefined
-      }>
-    }
-    readonly resolution: {
-      readonly channel: "in_app" | "email" | "slack" | "sms" | "mcp_push"
-      readonly respondentLabel: string
-      readonly choiceId?: string | undefined
-      readonly choiceLabel?: string | undefined
-      readonly freeformText?: string | undefined
-    }
-  }): ApplyAgentQInteractionResolutionResult & {
-    readonly sessionId: string
-    readonly conversationId: string
-  } {
-    const convKey =
-      input.conversationOrSessionId?.trim() || this.ctx.activeConversationId || "__default__"
-    const resolvedSessionId = this.resolveSessionIdForConversation(convKey) ?? convKey
-    const sessionsRoot = resolveOpenAgentsSessionsRoot(this.ctx.effectiveSessionsDir)
-    const applied = applyInteractionResolutionToPersistedSession({
-      sessionsRoot,
-      sessionId: resolvedSessionId,
-      interaction: input.interaction,
-      resolution: input.resolution
-    })
-    this.queueConversationContextNote(convKey, applied.resumePrompt)
-    return {
-      ...applied,
-      sessionId: resolvedSessionId,
-      conversationId: convKey
-    }
-  }
-
   queueConversationContextNote(conversationId: string, note: string): void {
     queueConversationContextNoteFn(this.ctx, conversationId, note)
   }
@@ -413,80 +235,6 @@ export class OpenAgentsEngine {
     return this.ctx.containerByConv.get(key) ?? null
   }
 
-  setConversationSplitBinding(conversationId: string, binding: QSplitSessionBinding): void {
-    const key = conversationId.trim() || "__default__"
-    this.ctx.splitBindingByConv.set(key, binding)
-  }
-
-  getConversationSplitBinding(conversationId?: string): QSplitSessionBinding | null {
-    const key = conversationId?.trim() || this.ctx.activeConversationId || "__default__"
-    return this.ctx.splitBindingByConv.get(key) ?? null
-  }
-
-  clearConversationWorkspaceContext(conversationId?: string): void {
-    const key = conversationId?.trim() || this.ctx.activeConversationId || "__default__"
-    const sid = this.resolveSessionIdForConversation(key) ?? key
-    this.ctx.clearAgentQWorkspaceContext?.(sid)
-  }
-
-  /**
-   * Binds (or unbinds back to local when `binding === null`) a connected remote execution host
-   * (`world.remote-host`) for a conversation. On mid-conversation host/cwd switch, clears stale
-   * workspace-context snippets, runs `StepZeroProbe` on the new host, and queues an immutable-prefix-safe
-   * `<context_delta kind="execution_host_changed">` cue for the next turn (#14392 Wave S3).
-   */
-  async bindConversationRemoteExecution(
-    conversationId: string,
-    binding: RemoteHostExecutionWorldBinding | null,
-    opts?: { readonly probeOnSwitch?: boolean | undefined; readonly emitContextDelta?: boolean | undefined }
-  ): Promise<RemoteStepZeroProbeResult | null> {
-    const key = conversationId.trim() || this.ctx.activeConversationId || "__default__"
-    const prev = this.ctx.remoteExecutionByConv.get(key) ?? null
-    const fromHostId = prev?.hostId ?? "local"
-    const fromHostLabel = prev?.hostLabel ?? "This Computer"
-    const fromCwd = prev?.cwd ?? this.ctx.cwd
-
-    const toHostId = binding?.hostId ?? "local"
-    const toHostLabel = binding?.hostLabel ?? "This Computer"
-    const toCwd = binding?.cwd ?? this.ctx.cwd
-
-    if (binding) {
-      this.ctx.remoteExecutionByConv.set(key, binding)
-    } else {
-      this.ctx.remoteExecutionByConv.delete(key)
-    }
-
-    const changed = fromHostId !== toHostId || fromCwd !== toCwd
-    let probe: RemoteStepZeroProbeResult | null = null
-    if (changed) {
-      const sid = this.resolveSessionIdForConversation(key)
-      if (sid) {
-        this.ctx.clearAgentQWorkspaceContext?.(sid)
-      }
-      if (binding && opts?.probeOnSwitch !== false) {
-        probe = await binding.bundle.client.stepZeroProbe(binding.cwd).catch(() => null)
-      }
-      if (opts?.emitContextDelta !== false) {
-        this.queueConversationContextNote(
-          key,
-          buildExecutionHostChangedContextDelta({
-            fromHostLabel,
-            toHostLabel,
-            toHostId,
-            cwd: toCwd,
-            probe
-          })
-        )
-      }
-    }
-    return probe
-  }
-
-  getConversationRemoteExecution(conversationId?: string): RemoteHostExecutionWorldBinding | null {
-    const key = conversationId?.trim() || this.ctx.activeConversationId || "__default__"
-    return this.ctx.remoteExecutionByConv.get(key) ?? this.ctx.remoteExecutionByConv.get("__default__") ?? null
-  }
-
   consumeHeldEndedEvent(
     conversationOrSessionId?: string
   ): Extract<OpenAgentsEngineEvent, { readonly kind: "ended" }> | null {
@@ -508,7 +256,7 @@ export class OpenAgentsEngine {
   }
 
   setModel(model: string): void {
-    const clean = this.ctx.options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : model.trim()
+    const clean = model.trim()
     if (clean.length > 0) {
       this.ctx.selectedModel = clean
       this.ctx.lastRequestedModel = clean
@@ -709,25 +457,6 @@ export class OpenAgentsEngine {
           this.ctx.options.psionic,
           this.ctx.options.harness?.contextWindowTokens
         )
-      }
-    }
-    if (ref.providerID === SUBQ_PROVIDER_ID) {
-      return {
-        providerID: SUBQ_PROVIDER_ID,
-        contextTokens: SUBQ_CONTEXT_TOKENS
-      }
-    }
-    if (ref.providerID === AGENT_Q_PROVIDER_ID) {
-      const overrideLimit =
-        this.ctx.options.harness?.contextWindowTokens ??
-        this.ctx.options.agentQ?.getContextLimit?.() ??
-        this.ctx.options.psionic?.getQwen4ContextLimit?.()
-      return {
-        providerID: AGENT_Q_PROVIDER_ID,
-        contextTokens:
-          typeof overrideLimit === "number" && Number.isFinite(overrideLimit) && overrideLimit > 0
-            ? Math.max(1024, Math.floor(overrideLimit))
-            : AGENT_Q_CONTEXT_TOKENS
       }
     }
     return {
@@ -1013,7 +742,7 @@ export class OpenAgentsEngine {
         }
       }
 
-      const requestedModel = ctx.options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : (opts?.model ?? ctx.selectedModel)
+      const requestedModel = opts?.model ?? ctx.selectedModel
       const modelRef = parseModelRef(requestedModel)
       const requestedAgent = opts?.agent?.trim() ?? ""
 
@@ -1112,14 +841,12 @@ export class OpenAgentsEngine {
     const convField = targetConvId.length > 0 ? { conversationId: targetConvId } : {}
     let boundSessionId: Session.ID | null = null
     return Effect.gen(function* () {
-      const requestedModel = ctx.options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : (opts?.model ?? ctx.selectedModel)
+      const requestedModel = opts?.model ?? ctx.selectedModel
       const targetRef = parseModelRef(requestedModel)
       if (
         ctx.requireAuth &&
         !ctx.authHeader &&
-        targetRef.providerID !== AGENT_Q_PROVIDER_ID &&
         targetRef.providerID !== PSIONIC_PROVIDER_ID &&
-        targetRef.providerID !== SUBQ_PROVIDER_ID &&
         targetRef.providerID !== FIREWORKS_PROVIDER_ID
       ) {
         self.emit({
@@ -1132,44 +859,6 @@ export class OpenAgentsEngine {
       }
       ctx.lastRequestedModel = requestedModel
 
-      let promptForLlm = prompt
-      if (targetRef.providerID === AGENT_Q_PROVIDER_ID && self.fastPath.isEnabled()) {
-        const convKey = targetConvId || "__default__"
-        const boundContainer = targetConvId ? self.getConversationContainer(targetConvId) : null
-        const ledgerSnap = targetConvId ? self.getAgentQSymbolicLedger(targetConvId) : { ledger: null }
-        const fpAttempt = yield* Effect.promise(() =>
-          attemptEngineFastPathTurn({
-            fastPath: self.fastPath,
-            prompt,
-            requestedModel,
-            targetConvId,
-            cwd: opts?.cwd ?? ctx.cwd,
-            convField,
-            hasAttachments: (opts?.attachments?.length ?? 0) > 0,
-            hasActiveSubgoals: Boolean(
-              ledgerSnap.ledger?.subgoals.some((s) => s.status === "in_progress")
-            ),
-            evalOrTbenchProfile: boundContainer !== null,
-            userBypassRequested: opts?.bypassFastPath === true,
-            suppressEndedEvent: opts?.suppressEndedEvent === true,
-            turnIndex: self.fastPathTurnCountByConv.get(convKey) ?? 0,
-            lookupContext: self.buildFastPathLookupContext({
-              conversationId: targetConvId || undefined,
-              cwd: opts?.cwd ?? ctx.cwd,
-              modelId: requestedModel
-            }),
-            onRecordTurnCount: (nextCount) => {
-              self.fastPathTurnCountByConv.set(convKey, nextCount)
-            },
-            onQueueContextNote: (cid, note) => self.queueConversationContextNote(cid, note),
-            onEmit: (ev) => self.emit(ev),
-            onPrewarmSnapshotA: self.onFastPathPrewarmSnapshotA
-          })
-        )
-        promptForLlm = fpAttempt.promptForLlm
-        if (fpAttempt.intercepted) return
-      }
-
       const oc = yield* self.startEffect
       const sessionID = yield* self.ensureSessionEffect(oc, {
         conversationId: targetConvId || undefined,
@@ -1179,8 +868,6 @@ export class OpenAgentsEngine {
         recall: opts?.recall
       })
       boundSessionId = sessionID
-
-      yield* resolveAgentQTurnRouteOrFailEffect({ ctx, oc, sessionID, targetProviderID: targetRef.providerID, targetConvId, convField, emit: (ev) => self.emit(ev) })
 
       const files = (opts?.attachments ?? [])
         .filter((att) => att.data.trim().length > 0 && att.mimeType.trim().length > 0)
@@ -1199,7 +886,7 @@ export class OpenAgentsEngine {
 
       const noteKey = targetConvId || "__default__"
       const queuedNotes = ctx.pendingExternalContextNotesByConv.get(noteKey)
-      let effectivePrompt = promptForLlm
+      let effectivePrompt = prompt
       if (queuedNotes && queuedNotes.length > 0) {
         ctx.pendingExternalContextNotesByConv.delete(noteKey)
         effectivePrompt = `${queuedNotes.join("\n\n")}\n\n${prompt}`

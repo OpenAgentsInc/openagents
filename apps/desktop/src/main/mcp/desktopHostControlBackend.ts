@@ -12,13 +12,10 @@ import type {
 } from "@openagentsinc/shared/electron-bridge.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
-  AGENT_Q_MODEL_OPTION_ID,
+  QWEN4_LOCAL_MODEL_OPTION_ID,
   OpenAgentsOsVmmClient,
   queryOpenAgentsOsStatus,
   redactSwarmMcpPayload,
-  type AgentQControlCoordinator,
-  type AntigravityDelegateManager,
-  type ClaudeDelegateManager,
   type HostControlMcpBackend,
   type HostControlSessionSummary,
   type HostControlWorkspaceSummary,
@@ -50,9 +47,6 @@ export interface DesktopHostControlBackendDeps {
   readonly windowBus: DesktopWindowBus
   readonly getNotificationsEnabled: () => boolean
   readonly getEngine: () => OpenAgentsEngine | null
-  readonly getAgentQControl?: (() => AgentQControlCoordinator | null) | undefined
-  readonly antigravityDelegate: AntigravityDelegateManager
-  readonly claudeDelegate: ClaudeDelegateManager
   readonly confirmLocalCommand?: ((input: {
     readonly command: string
     readonly cwd: string
@@ -172,16 +166,9 @@ export function createDesktopHostControlBackend(
     },
 
     async listModels() {
-      const agyModels = deps.antigravityDelegate.getStatus().availableModels.map((m) => ({
-        id: m.id,
-        label: m.label,
-        harness: "antigravity"
-      }))
       return [
-        { id: AGENT_Q_MODEL_OPTION_ID, label: "Agent Q", harness: "agent-q" },
-        { id: "google/gemini-4-neon", label: "Gemini 4 Neon", harness: "openagents" },
-        ...agyModels,
-        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", harness: "claude" }
+        { id: QWEN4_LOCAL_MODEL_OPTION_ID, label: "Psionic Qwen4 35B-A3B", harness: "openagents" },
+        { id: "google/gemini-4-neon", label: "Gemini 4 Neon", harness: "openagents" }
       ]
     },
 
@@ -284,24 +271,16 @@ export function createDesktopHostControlBackend(
       return out
     },
 
-    async listConnectedHosts() {
-      const qCtrl = deps.getAgentQControl?.() ?? null
-      if (!qCtrl) return []
-      return (await qCtrl.listConnectedHosts()) as unknown as ReadonlyArray<Record<string, unknown>>
-    },
-
     async createSession(input) {
       const id = `hses_${randomUUID().slice(0, 12)}`
       const wsPath = path.resolve(input.workspacePath || deps.getActiveCwd())
       const now = Date.now()
-      const effectiveModel =
-        input.model?.trim() ||
-        (input.harness === "agent-q" ? AGENT_Q_MODEL_OPTION_ID : undefined)
+      const effectiveModel = input.model?.trim() || QWEN4_LOCAL_MODEL_OPTION_ID
       const tracked: TrackedHostSession = {
         id,
         harness: input.harness,
         workspacePath: wsPath,
-        ...(effectiveModel ? { model: effectiveModel } : {}),
+        model: effectiveModel,
         title: input.title?.trim() || `${input.harness} session`,
         status: input.prompt?.trim() ? "running" : "idle",
         updatedAtMs: now,
@@ -317,122 +296,24 @@ export function createDesktopHostControlBackend(
           text: promptText,
           createdAtMs: now
         })
-        if (input.harness === "antigravity") {
-          void deps.antigravityDelegate
-            .runTask({
-              description: tracked.title,
-              prompt: promptText,
+        const eng = deps.getEngine()
+        if (eng) {
+          void eng
+            .sendPrompt(promptText, {
+              conversationId: id,
               cwd: wsPath,
-              ...(input.model ? { model: input.model } : {})
+              model: effectiveModel
             })
-            .then((outcome) => {
-              tracked.subagentId = outcome.subagentId
-              tracked.status = outcome.ok ? "completed" : outcome.status === "stopped" ? "stopped" : "failed"
+            .then(() => {
+              tracked.status = "completed"
               tracked.updatedAtMs = Date.now()
-              tracked.messages.push({
-                index: tracked.messages.length,
-                role: "assistant",
-                text: outcome.reply || outcome.errorText || "",
-                createdAtMs: tracked.updatedAtMs
-              })
             })
-            .catch((err: unknown) => {
+            .catch(() => {
               tracked.status = "failed"
               tracked.updatedAtMs = Date.now()
-              tracked.messages.push({
-                index: tracked.messages.length,
-                role: "assistant",
-                text: err instanceof Error ? err.message : String(err),
-                createdAtMs: tracked.updatedAtMs
-              })
-            })
-        } else if (input.harness === "claude") {
-          void deps.claudeDelegate
-            .runTask({
-              description: tracked.title,
-              prompt: promptText,
-              cwd: wsPath,
-              ...(input.model ? { model: input.model } : {})
-            })
-            .then((outcome) => {
-              tracked.subagentId = outcome.subagentId
-              tracked.status = outcome.ok ? "completed" : outcome.status === "stopped" ? "stopped" : "failed"
-              tracked.updatedAtMs = Date.now()
-              tracked.messages.push({
-                index: tracked.messages.length,
-                role: "assistant",
-                text: outcome.reply || outcome.errorText || "",
-                createdAtMs: tracked.updatedAtMs
-              })
-            })
-            .catch((err: unknown) => {
-              tracked.status = "failed"
-              tracked.updatedAtMs = Date.now()
-              tracked.messages.push({
-                index: tracked.messages.length,
-                role: "assistant",
-                text: err instanceof Error ? err.message : String(err),
-                createdAtMs: tracked.updatedAtMs
-              })
             })
         } else {
-          const qCtrl = deps.getAgentQControl?.() ?? null
-          const eng = deps.getEngine()
-          if (qCtrl) {
-            void qCtrl
-              .runTurn({
-                conversationId: id,
-                prompt: promptText,
-                cwd: wsPath,
-                title: tracked.title,
-                ...(effectiveModel ? { model: effectiveModel } : {}),
-                ...(input.inferenceHost ? { inferenceHost: input.inferenceHost } : {}),
-                ...(input.executionHost ? { executionHost: input.executionHost } : {}),
-                ...(input.executionCwd ? { executionCwd: input.executionCwd } : {}),
-                syncUi: input.syncUi ?? false
-              })
-              .then((res) => {
-                tracked.status = res.ok
-                  ? "completed"
-                  : res.ending === "interrupted" || res.ending === "cancelled"
-                    ? "stopped"
-                    : "failed"
-                tracked.updatedAtMs = Date.now()
-                tracked.messages.push({
-                  index: tracked.messages.length,
-                  role: "assistant",
-                  text: res.reply || res.errorText || "",
-                  createdAtMs: tracked.updatedAtMs
-                })
-              })
-              .catch((err: unknown) => {
-                tracked.status = "failed"
-                tracked.updatedAtMs = Date.now()
-                tracked.messages.push({
-                  index: tracked.messages.length,
-                  role: "assistant",
-                  text: err instanceof Error ? err.message : String(err),
-                  createdAtMs: tracked.updatedAtMs
-                })
-              })
-          } else if (eng) {
-            void eng
-              .sendPrompt(promptText, {
-                conversationId: id,
-                cwd: wsPath,
-                ...(effectiveModel ? { model: effectiveModel } : {})
-              })
-              .then(() => {
-                tracked.status = "completed"
-                tracked.updatedAtMs = Date.now()
-              })
-              .catch(() => {
-                tracked.status = "failed"
-                tracked.updatedAtMs = Date.now()
-              })
-          } else {
-            tracked.status = "idle"
-          }
+          tracked.status = "idle"
         }
       }
 
@@ -458,59 +339,30 @@ export function createDesktopHostControlBackend(
         createdAtMs: Date.now()
       })
       tracked.updatedAtMs = Date.now()
-      if (tracked.subagentId) {
-        if (tracked.harness === "antigravity") {
-          const res = await deps.antigravityDelegate.sendMessage(tracked.subagentId, input.message)
-          return { ok: res.ok, mode: input.mode }
-        }
-        if (tracked.harness === "claude") {
-          const res = await deps.claudeDelegate.sendMessage(tracked.subagentId, input.message)
-          return { ok: res.ok, mode: input.mode }
-        }
-      }
-      if (tracked.harness === "agent-q" || tracked.harness === "openagents") {
-        const qCtrl = deps.getAgentQControl?.() ?? null
-        if (qCtrl) {
-          if (input.mode === "steer" && tracked.status === "running") {
-            const steered = await qCtrl.steer({
-              conversationId: tracked.id,
-              message: input.message,
-              ...(tracked.model ? { model: tracked.model } : {}),
-              syncUi: false
-            })
-            return { ok: steered.ok, mode: input.mode }
-          }
-          tracked.status = "running"
-          void qCtrl
-            .runTurn({
-              conversationId: tracked.id,
-              prompt: input.message,
-              cwd: tracked.workspacePath,
-              ...(tracked.model ? { model: tracked.model } : {}),
-              syncUi: false
-            })
-            .then((res) => {
-              tracked.status = res.ok ? "completed" : "failed"
-              tracked.updatedAtMs = Date.now()
-              tracked.messages.push({
-                index: tracked.messages.length,
-                role: "assistant",
-                text: res.reply || res.errorText || "",
-                createdAtMs: tracked.updatedAtMs
-              })
-            })
-            .catch((err: unknown) => {
-              tracked.status = "failed"
-              tracked.updatedAtMs = Date.now()
-              tracked.messages.push({
-                index: tracked.messages.length,
-                role: "assistant",
-                text: err instanceof Error ? err.message : String(err),
-                createdAtMs: tracked.updatedAtMs
-              })
-            })
+      const eng = deps.getEngine()
+      if (eng) {
+        if (input.mode === "steer" && tracked.status === "running") {
+          await eng.steer(input.message, {
+            conversationId: tracked.id,
+            ...(tracked.model ? { model: tracked.model } : {})
+          })
           return { ok: true, mode: input.mode }
         }
+        tracked.status = "running"
+        void eng
+          .sendPrompt(input.message, {
+            conversationId: tracked.id,
+            cwd: tracked.workspacePath,
+            ...(tracked.model ? { model: tracked.model } : {})
+          })
+          .then(() => {
+            tracked.status = "completed"
+            tracked.updatedAtMs = Date.now()
+          })
+          .catch(() => {
+            tracked.status = "failed"
+            tracked.updatedAtMs = Date.now()
+          })
       }
       return { ok: true, mode: input.mode }
     },
@@ -562,28 +414,9 @@ export function createDesktopHostControlBackend(
       for (const id of ids) {
         const tracked = sessions.get(id)
         if (!tracked) continue
-        if (tracked.subagentId) {
-          if (tracked.harness === "antigravity") {
-            await deps.antigravityDelegate.stop(tracked.subagentId).catch((err) => {
-              recordNonFatalError("desktop/host-control", err, "stop-antigravity-delegate")
-            })
-          } else if (tracked.harness === "claude") {
-            await deps.claudeDelegate.stop(tracked.subagentId).catch((err) => {
-              recordNonFatalError("desktop/host-control", err, "stop-claude-delegate")
-            })
-          }
-        } else if (tracked.harness === "agent-q" || tracked.harness === "openagents") {
-          const qCtrl = deps.getAgentQControl?.() ?? null
-          if (qCtrl) {
-            await qCtrl.interrupt(tracked.id).catch((err) => {
-              recordNonFatalError("desktop/host-control", err, "interrupt-agent-q")
-            })
-          } else {
-            await deps.getEngine()?.interrupt(tracked.id).catch((err) => {
-              recordNonFatalError("desktop/host-control", err, "interrupt-engine")
-            })
-          }
-        }
+        await deps.getEngine()?.interrupt(tracked.id).catch((err) => {
+          recordNonFatalError("desktop/host-control", err, "interrupt-engine")
+        })
         tracked.status = "stopped"
         tracked.updatedAtMs = Date.now()
         cancelledIds.push(id)
@@ -769,86 +602,6 @@ export function createDesktopHostControlBackend(
         ...(input.idempotent !== undefined ? { idempotent: input.idempotent } : {}),
         ...(input.vmRamGb !== undefined ? { vmRamGb: input.vmRamGb } : {}),
         ...(input.vmCpus !== undefined ? { vmCpus: input.vmCpus } : {})
-      })
-    },
-
-    async getAgentQLedger(input) {
-      const qCtrl = deps.getAgentQControl?.() ?? null
-      if (qCtrl) {
-        return { ok: true, ...qCtrl.getLedger(input.sessionId) }
-      }
-      const eng = deps.getEngine()
-      if (eng) {
-        return { ok: true, ...eng.getAgentQSymbolicLedger(input.sessionId) }
-      }
-      return { ok: false, error: "Engine not initialized." }
-    },
-
-    async listFastPathRules() {
-      const qCtrl = deps.getAgentQControl?.() ?? null
-      if (!qCtrl) return { ok: false, error: "Agent Q control not initialized." }
-      return qCtrl.listFastPathRules()
-    },
-
-    async testFastPathPrompt(input) {
-      const qCtrl = deps.getAgentQControl?.() ?? null
-      if (!qCtrl) return { ok: false, error: "Agent Q control not initialized." }
-      return await qCtrl.testFastPathPrompt(input)
-    },
-
-    async registerFastPathRule(input) {
-      const qCtrl = deps.getAgentQControl?.() ?? null
-      if (!qCtrl) return { ok: false, error: "Agent Q control not initialized." }
-      const rawRule = input.rule
-      const normalized =
-        typeof rawRule === "object" && rawRule !== null && !input.promoteActive
-          ? { ...(rawRule as Record<string, unknown>), mode: "shadow" }
-          : rawRule
-      return qCtrl.registerFastPathRule(normalized)
-    },
-
-    async getFastPathTelemetry() {
-      const qCtrl = deps.getAgentQControl?.() ?? null
-      if (!qCtrl) return { ok: false, error: "Agent Q control not initialized." }
-      return qCtrl.getFastPathTelemetry()
-    },
-
-    async getExternalDelegatesStatus() {
-      const qCtrl = deps.getAgentQControl?.() ?? null
-      if (qCtrl) {
-        return await qCtrl.getDelegatesStatus()
-      }
-      const [antigravity, claude] = await Promise.all([
-        deps.antigravityDelegate.probe(),
-        deps.claudeDelegate.probe()
-      ])
-      return {
-        ok: true,
-        enabledTargets: [
-          ...(antigravity.enabled ? (["antigravity"] as const) : []),
-          ...(claude.enabled ? (["claude"] as const) : [])
-        ],
-        antigravity,
-        claude
-      }
-    },
-
-    async delegateToExternalAgent(input) {
-      const qCtrl = deps.getAgentQControl?.() ?? null
-      if (!qCtrl) {
-        return { ok: false, error: "Agent Q control coordinator is not initialized." }
-      }
-      return await qCtrl.delegate({
-        target: input.target,
-        prompt: input.prompt,
-        ...(input.description ? { description: input.description } : {}),
-        ...(input.mode ? { mode: input.mode } : {}),
-        ...(input.verifyCommand ? { verifyCommand: input.verifyCommand } : {}),
-        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-        ...(input.parentSessionId ? { conversationId: input.parentSessionId } : {}),
-        ...(input.model ? { model: input.model } : {}),
-        ...(input.effort ? { effort: input.effort } : {}),
-        ...(input.maxBudgetUsd !== undefined ? { maxBudgetUsd: input.maxBudgetUsd } : {})
       })
     },
 

@@ -1,6 +1,6 @@
-import { recordNonFatalError, recordNonFatalErrorEffect } from "@openagentsinc/shared/error-format.ts"
-import { Model, Plugin } from "@opencode/plugin/effect"
-import { Duration, Effect, Option } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { Model, Plugin } from "../engine/pluginContract.ts"
+import { Effect } from "effect"
 import {
   SEARCH_CONVERSATIONS_TOOL_NAME
 } from "../conversationSearch.ts"
@@ -13,7 +13,6 @@ import {
   TIER1_STATIC_CORE_TOOLS
 } from "../dynamicTools.ts"
 import {
-  buildCompactBenchSummary,
   ACK_NOTIFICATION_TOOL_NAME,
   advanceLongReasoningReminder,
   buildCoordinatorSystemPrompt,
@@ -53,22 +52,8 @@ import {
   sanitizeUserGoalText,
   stabilizePsionicSessionDate
 } from "../oaHarnessCore.ts"
-import { AGENT_Q_PROVIDER_ID } from "../agentQProviderPlugin.ts"
 import { OPENAGENTS_PROVIDER_ID } from "../neonProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
-import { executeOlmicroStepZeroJudgment } from "../q/classE/olmicroCurator.ts"
-import {
-  DEFAULT_Q_POST_PRUNE_RELIEF_RATIO,
-  createLiveSymbolicSessionRuntime,
-  findBalancedEpochCutoverIndex,
-  formatEpochCompiledCheckpointText,
-  formatQBudgetModeDeltaBlock,
-  prependStepZeroBriefingToFirstMessage,
-  pruneOpenCodeMessagesToolResults,
-  Q_LEDGER_TOOL_NAME,
-  resolveQBudgetModeFromPrompt,
-  syncSymbolicLedgerFromSession
-} from "../q/liveSymbolicHarness.ts"
 import {
   projectMcpCatalogToDisk,
   resolveOpenAgentsSessionsRoot,
@@ -125,7 +110,6 @@ export const selectLocalQwenStaticToolNames = (
     if (opts.usePatchTool && (name === "edit" || name === "write")) continue
     if (!opts.usePatchTool && name === "patch") continue
     if (opts.roleLower === "worker" && (name === "question" || name === "subagent")) continue
-    if (!opts.isAgentQ && name === Q_LEDGER_TOOL_NAME) continue
     if (name === DELEGATE_AGENT_TOOL_NAME) {
       if (opts.includeDelegateAgentTool) {
         out.push(name)
@@ -273,9 +257,6 @@ export const registerHarnessPromptAndContextHooks = (
                 )
                 st.userSecurityConstraints.splice(0, st.userSecurityConstraints.length, ...extractedConstraints)
               }
-              if (st.qSymbolic !== null && rawText.trim()) {
-                st.qSymbolic.budgetMode = resolveQBudgetModeFromPrompt(rawText, st.qSymbolic.budgetMode)
-              }
 
             // Layer-2 Role A (`router_rescue`) Turn-0 calibrated multi-tier route shadow evaluation (#14272):
             // Strictly read-only / shadow unless Quarantine-promoted; zero prompt or prefix mutations.
@@ -418,80 +399,6 @@ export const registerHarnessPromptAndContextHooks = (
                 })
               }
               const preSt = getSessionState(event.sessionID)
-              const preActive = resolveSessionProviderAndContext(
-                event.sessionID,
-                preSt,
-                String(event.model.providerID)
-              )
-              const preRoleLower = String(event.agent ?? "build").trim().toLowerCase()
-              const preIsScout =
-                preRoleLower === "explore" ||
-                preRoleLower === "past_chat" ||
-                preRoleLower === "title" ||
-                preRoleLower === "compaction" ||
-                preRoleLower === "summary"
-
-              // Agent Q Phase Q6.2 (#14377): Run `< 250 ms` Step-0 deterministic probe battery +
-              // hardware-aware `Olmicro` `Judgment` curation ONCE before Token 1 on new sessions.
-              if (
-                cfg.qStepZeroProbes &&
-                preActive.providerID === AGENT_Q_PROVIDER_ID &&
-                isProviderAllowed(preActive.providerID) &&
-                !preIsScout
-              ) {
-                const sessionsRootPre = resolveOpenAgentsSessionsRoot(options.sessionsDir)
-                if (preSt.qSymbolic === null) {
-                  preSt.qSymbolic = createLiveSymbolicSessionRuntime({
-                    sessionsRoot: sessionsRootPre,
-                    sessionID: String(event.sessionID),
-                    cwd: preSt.cwd,
-                    initialPromptText: preSt.originalUserGoal || preSt.latestUserTurnText,
-                    userSecurityConstraints: preSt.userSecurityConstraints
-                  })
-                }
-                if (preSt.qSymbolic.stepZeroBriefing === null) {
-                  const firstPromptText =
-                    preSt.originalUserGoal ||
-                    preSt.latestUserTurnText ||
-                    (event.messages.length > 0 ? extractMessagePrimaryText(event.messages[0]) : "")
-                  if (firstPromptText.trim().length > 0) {
-                    const judgmentReceiptOpt = yield* Effect.tryPromise({
-                      try: () =>
-                        executeOlmicroStepZeroJudgment({
-                          rootCwd: preSt.cwd,
-                          prompt: firstPromptText
-                        }),
-                      catch: (err) => (err instanceof Error ? err.message : String(err))
-                    }).pipe(
-                      Effect.timeoutOption(Duration.millis(500)),
-                      Effect.catch((err) =>
-                        recordNonFatalErrorEffect("promptAndContextHooks", err, "step-zero-judgment").pipe(
-                          Effect.as(Option.none())
-                        )
-                      )
-                    )
-                    const judgmentReceipt = Option.getOrNull(judgmentReceiptOpt)
-                    if (judgmentReceipt) {
-                      preSt.qSymbolic.stepZeroBriefing =
-                        judgmentReceipt.briefing.renderedEpochZeroBriefing
-                      preSt.qSymbolic.stepZeroElapsedMs = judgmentReceipt.briefing.elapsedMs
-                      preSt.qSymbolic.stepZeroUsedOlmicroSidecar =
-                        judgmentReceipt.usedOlmicroCheckpointVocab ||
-                        judgmentReceipt.usedLiveSidecarEndpoint
-                      for (const fullAbs of judgmentReceipt.briefing.resolvedFullTargetPaths) {
-                        preSt.viewedAbsPaths.add(fullAbs)
-                        rt.recordTrackedFile(preSt, fullAbs, false)
-                      }
-                      if (judgmentReceipt.briefing.renderedEpochZeroBriefing.length > 0) {
-                        diag.qStepZeroBriefings += 1
-                      }
-                    } else {
-                      preSt.qSymbolic.stepZeroBriefing = ""
-                    }
-                  }
-                }
-              }
-
               const storedSessionItems: ReadonlyArray<unknown> =
                 preSt.checkStoredTruncationNextContext && typeof ctx.session?.context === "function"
                   ? yield* ctx.session
@@ -568,37 +475,8 @@ export const registerHarnessPromptAndContextHooks = (
               const isSpecialist = isSpecialistAgentRole(roleLower)
 
               const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
-              const isAgentQ = active.providerID === AGENT_Q_PROVIDER_ID
-              const isLocalQwen = isPsionic || isAgentQ
-              const sessionsRootForQ = resolveOpenAgentsSessionsRoot(options.sessionsDir)
-              if (isAgentQ && !isScoutRole) {
-                if (st.qSymbolic === null) {
-                  st.qSymbolic = createLiveSymbolicSessionRuntime({
-                    sessionsRoot: sessionsRootForQ,
-                    sessionID: sidStr,
-                    cwd: st.cwd,
-                    initialPromptText: st.originalUserGoal || st.latestUserTurnText,
-                    userSecurityConstraints: st.userSecurityConstraints
-                  })
-                } else {
-                  st.qSymbolic.budgetMode = resolveQBudgetModeFromPrompt(
-                    st.latestUserTurnText || st.originalUserGoal,
-                    st.qSymbolic.budgetMode
-                  )
-                }
-                syncSymbolicLedgerFromSession({
-                  runtime: st.qSymbolic,
-                  cwd: st.cwd,
-                  sessionsRoot: sessionsRootForQ,
-                  sessionID: sidStr,
-                  originalUserGoal: st.originalUserGoal,
-                  latestUserTurnText: st.latestUserTurnText,
-                  userSecurityConstraints: st.userSecurityConstraints,
-                  trackedFiles: [...st.trackedFiles.values()],
-                  trackedCmds: st.trackedCmds,
-                  seq: st.seq
-                })
-              }
+              const isAgentQ = false
+              const isLocalQwen = isPsionic
               const includeWorkspaceDumps = !isScoutRole && (!isLocalQwen || active.contextTokens > 16_384)
 
               // Cache session-start multi-repo & git snapshots ONCE per session so the static prefix stays byte-stable
@@ -626,12 +504,8 @@ export const registerHarnessPromptAndContextHooks = (
               const currentPinnedContext = isScoutRole ? "" : (options.getPinnedContext?.() ?? "")
               const currentTimezone = resolveActiveTimezone(options.getTimezone)
               const isCompactMicroLocal = isPsionic && active.contextTokens <= 32_768
-              const activeExternalDelegates = (
-                options.getEnabledExternalDelegates?.(sidStr) ?? []
-              )
-                .slice()
-                .sort()
-              const currentDelegatesKey = activeExternalDelegates.join(",")
+              const activeExternalDelegates: Array<string> = []
+              const currentDelegatesKey = ""
               const activeGitHubAuth = !isScoutRole ? (options.getGitHubAuth?.(sidStr) ?? null) : null
               const includeGitHubTools = Boolean(
                 activeGitHubAuth && activeGitHubAuth.token.trim().length > 0
@@ -928,7 +802,6 @@ export const registerHarnessPromptAndContextHooks = (
                     if (!usePatchTool && name === "patch") continue
                     if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
                     if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
-                    if (name === Q_LEDGER_TOOL_NAME) continue
                     if (name === DELEGATE_AGENT_TOOL_NAME) {
                       if (st.frozenPrefixBaseline?.includeDelegateAgentTool === true) {
                         sortedTools[name] = event.tools[name]!
@@ -1004,43 +877,7 @@ export const registerHarnessPromptAndContextHooks = (
                 )
               }
 
-              // Freeze Epoch-0 `<step_zero_briefing>` onto `event.messages[0]` across every step
-              // prior to the first Epoch Recompile (`prefixInvalidations === 0`, #14377).
-              if (
-                isAgentQ &&
-                !isScoutRole &&
-                st.activeSpeculativeCutover === null &&
-                st.qSymbolic !== null &&
-                st.qSymbolic.stepZeroBriefing &&
-                event.messages.length > 0
-              ) {
-                event.messages[0] = prependStepZeroBriefingToFirstMessage(
-                  event.messages[0]!,
-                  st.qSymbolic.stepZeroBriefing
-                )
-              }
-
-              // Re-apply sticky Stage-1 zero-LLM `toolResultPruner` slice on Agent Q (#14376)
-              // so post-prune turns inside the epoch keep 100% identical prefix bytes (`prefixInvalidations === 0`).
-              if (
-                isAgentQ &&
-                st.qSymbolic !== null &&
-                st.qSymbolic.stage1PrunedRawCount > 0 &&
-                event.messages.length >= st.qSymbolic.stage1PrunedRawCount
-              ) {
-                const frozenSlice = event.messages.slice(0, st.qSymbolic.stage1PrunedRawCount)
-                const rePruned = pruneOpenCodeMessagesToolResults(frozenSlice, {
-                  keepRecentToolMessages: 1,
-                  minPruneChars: 320
-                })
-                if (rePruned.prunedPartsCount > 0) {
-                  event.messages.splice(0, st.qSymbolic.stage1PrunedRawCount, ...rePruned.messages)
-                }
-              }
-
-              // Intra-epoch `Snapshot B` immutability (#14376): skip mid-epoch ObsMask on Agent Q
-              // so recurrent `GDN + QSA` prefix bytes `[0..N_tail]` remain 100% untouched until an Epoch Boundary.
-              if (cfg.obsMask && !isAgentQ) {
+              if (cfg.obsMask) {
                 const systemChars = event.system.reduce(
                   (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
                   0
@@ -1106,31 +943,6 @@ export const registerHarnessPromptAndContextHooks = (
                  }
                }
 
-              // Agent Q Contract 8.1: emit append-only `<context_delta>` budget objective on the tail message
-              // whenever `budgetMode` initializes or transitions (`thorough | fast | minimal-actions`), mutating zero prefix bytes.
-              if (
-                isAgentQ &&
-                !isScoutRole &&
-                st.qSymbolic !== null &&
-                st.qSymbolic.lastEmittedBudgetMode !== st.qSymbolic.budgetMode
-              ) {
-                const targetIdx = findLastContextTailMessageIndex(event.messages)
-                if (targetIdx >= 0) {
-                  const modeDelta = formatQBudgetModeDeltaBlock(st.qSymbolic.budgetMode)
-                  event.messages[targetIdx] = appendDeltaToContextMessage(
-                    event.messages[targetIdx]!,
-                    modeDelta
-                  )
-                  st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock: modeDelta })
-                  st.qSymbolic.lastEmittedBudgetMode = st.qSymbolic.budgetMode
-                  diag.contextDeltasEmitted += 1
-                }
-              }
-
-              // Sovereign External Delegation `Snapshot B` continuity (#14405):
-              // When external delegates (`antigravity`, `claude`) are toggled mid-session, emit an
-              // append-only `<context_delta>` on the tail message without mutating `event.system` or `event.tools`
-              // (`prefixInvalidations === 0`), while `call_dynamic_tool` / `resolveDirectOffloadedTool` dispatches immediately.
               if (
                 !isScoutRole &&
                 st.lastEmittedDelegatesKey !== null &&
@@ -1253,144 +1065,10 @@ export const registerHarnessPromptAndContextHooks = (
               }
               let estimatedPromptTokens = estimateTextTokens(extraPromptChars + msgChars)
 
-              // Agent Q Epoch-Compiled Context (#14376, `symbolic-reasoning-lessons.md` §2 & Contract 1):
-              // Fires ONLY at explicit epoch boundaries:
-              //   (a) subgoal `verified_locked`, (b) active hypothesis falsified, or (c) pressure >= `cfg.qEpochPressureRatio`.
-              if (isAgentQ && !isScoutRole && st.qSymbolic !== null && event.messages.length > 2) {
-                const qSym = st.qSymbolic
-                const pressureRatio =
-                  active.contextTokens > 0 ? estimatedPromptTokens / active.contextTokens : 0
-                const epochReason =
-                  qSym.pendingEpochBoundaryReason ??
-                  (pressureRatio >= cfg.qEpochPressureRatio ? "pressure_threshold" : null)
-
-                if (epochReason !== null) {
-                  // Stage 1: Model-free `< 5 ms` `toolResultPruner` (`0` LLM calls).
-                  const stage1 = pruneOpenCodeMessagesToolResults(event.messages, {
-                    keepRecentToolMessages: 1,
-                    minPruneChars: 320
-                  })
-                  let postStage1Chars = 0
-                  for (let i = 0; i < stage1.messages.length; i++) {
-                    postStage1Chars += estimateMessageChars(stage1.messages[i]!)
-                  }
-                  const postStage1Tokens = estimateTextTokens(extraPromptChars + postStage1Chars)
-                  const postStage1Ratio =
-                    active.contextTokens > 0 ? postStage1Tokens / active.contextTokens : 0
-
-                  if (
-                    epochReason === "pressure_threshold" &&
-                    stage1.prunedPartsCount > 0 &&
-                    postStage1Ratio <= Math.min(DEFAULT_Q_POST_PRUNE_RELIEF_RATIO, cfg.qEpochPressureRatio * 0.85)
-                  ) {
-                    event.messages.splice(0, event.messages.length, ...stage1.messages)
-                    qSym.stage1PrunedRawCount = stage1.messages.length
-                    qSym.zeroLlmToolPrunes += 1
-                    qSym.pendingEpochBoundaryReason = null
-                    diag.qZeroLlmToolPrunes += 1
-                    st.compactionEpoch += 1
-                    st.lastPrefixFingerprint = null
-                    msgChars = postStage1Chars
-                    estimatedPromptTokens = postStage1Tokens
-                  } else {
-                    // Stage 2: Full Epoch Recompile out of Schema-validated `QSymbolicStateLedger` + working-set restore.
-                    const cutIdx = findBalancedEpochCutoverIndex(event.messages, 3)
-                    if (cutIdx > 0) {
-                      const syncedLedger = syncSymbolicLedgerFromSession({
-                        runtime: qSym,
-                        cwd: st.cwd,
-                        sessionsRoot: sessionsRootForQ,
-                        sessionID: sidStr,
-                        originalUserGoal: st.originalUserGoal,
-                        latestUserTurnText: st.latestUserTurnText,
-                        userSecurityConstraints: st.userSecurityConstraints,
-                        trackedFiles: [...st.trackedFiles.values()],
-                        trackedCmds: st.trackedCmds,
-                        seq: st.seq
-                      })
-                      const compactSlice = convertSessionMessagesToCompactable(
-                        event.messages.slice(0, cutIdx)
-                      )
-                      const wsBuilt = buildCompactBenchSummary({
-                        messages: compactSlice,
-                        cwd: st.cwd,
-                        trackedFiles: [...st.trackedFiles.values()],
-                        trackedCmds: st.trackedCmds,
-                        editEpoch: st.editEpoch,
-                        includeMemTrace: cfg.memTrace,
-                        includeWorkingSet: cfg.postCompactRestore,
-                        contextWindowTokens: active.contextTokens,
-                        pinnedUserGoal: st.originalUserGoal || st.latestUserTurnText || undefined,
-                        pinnedUserConstraints: st.userSecurityConstraints,
-                        initialDirtyPaths: st.initialDirtyPaths ?? undefined,
-                        isForkChild: st.isForkChild
-                      })
-                      const nextEpochNum = qSym.epochRecompiles + 1
-                      const checkpointText = formatEpochCompiledCheckpointText(
-                        syncedLedger,
-                        wsBuilt.summary,
-                        epochReason,
-                        nextEpochNum
-                      )
-                      const checkpointMsg = buildContextCheckpointMessage(
-                        checkpointText,
-                        event.messages[0]
-                      )
-                      const preservedTail = event.messages.slice(cutIdx)
-                      const nextRawSnapshotCount = Math.min(
-                        rawPreTransformMessages.length,
-                        priorRawCutoverBase + cutIdx
-                      )
-                      st.activeSpeculativeCutover = {
-                        rawSnapshotCount: nextRawSnapshotCount,
-                        rawPrefixDigest: computeCompactionPrefixDigest(
-                          rawPreTransformMessages,
-                          nextRawSnapshotCount
-                        ),
-                        checkpointText
-                      }
-                      event.messages.splice(0, event.messages.length, checkpointMsg, ...preservedTail)
-
-                      const nextSticky: typeof st.stickyContextDeltas = []
-                      for (const entry of st.stickyContextDeltas) {
-                        if (entry.msgIndex >= cutIdx) {
-                          nextSticky.push({
-                            msgIndex: entry.msgIndex - cutIdx + 1,
-                            deltaBlock: entry.deltaBlock
-                          })
-                        }
-                      }
-                      st.stickyContextDeltas.splice(0, st.stickyContextDeltas.length, ...nextSticky)
-
-                      qSym.stage1PrunedRawCount = 0
-                      qSym.epochRecompiles = nextEpochNum
-                      qSym.pendingEpochBoundaryReason = null
-                      diag.qEpochRecompiles += 1
-                      diag.compactions += 1
-                      diag.memTraceDrifts += wsBuilt.driftCount
-                      diag.workingSetRestores += wsBuilt.restoredFiles
-                      st.lastCompactionTurn = st.contextTurnCount
-                      st.compactionEpoch += 1
-                      st.lastPrefixFingerprint = null
-
-                      msgChars = 0
-                      for (let i = 0; i < event.messages.length; i++) {
-                        msgChars += estimateMessageChars(event.messages[i]!)
-                      }
-                      estimatedPromptTokens = estimateTextTokens(extraPromptChars + msgChars)
-                    } else {
-                      qSym.pendingEpochBoundaryReason = null
-                    }
-                  }
-                }
-              }
-
               // Two-threshold speculative background compaction (#14254):
               //   - [startRatio, persistRatio): non-blocking background snapshot; active prefix untouched.
               //   - >= persistRatio with ready valid snapshot: < 50ms atomic cutover preserving tail K+1..N.
-              //   (Skip on Agent Q, which runs deterministic Epoch-Compiled `QSymbolicStateLedger` above, #14376.)
               const runSpeculativeHere =
-                !isAgentQ &&
                 speculativeOrchestrator !== null &&
                 cfg.compactPreserve &&
                 (!isPsionic || active.contextTokens > 32_768 || options.speculativeCompaction !== undefined)

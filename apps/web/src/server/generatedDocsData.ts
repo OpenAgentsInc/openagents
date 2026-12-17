@@ -246,41 +246,6 @@ oa-pro rsi status --json
 \`\`\``
 }
 
-export const renderOpenAgentsCliMarkdown = (o: string): string => {
-  const cli = GENERATED_CLI_REFERENCE.clis.find((c) => c.id === "openagents")
-  const cmds = cli?.commands ?? []
-  const rows = cmds
-    .map((cmd) => `| \`openagents ${cmd.name}\` | ${escapePipe(cmd.summary)} |`)
-    .join("\n")
-
-  return `# openagents CLI
-
-Native zero-dependency Coax CLI (\`apps/cli/main.coax\`) exposing **${cmds.length}** top-level commands for account identity, chats, projects, Action Bus RPC, SDK codegen, dictation, local models, Pylon, and Earn Mode.
-
-## Build from source
-
-\`\`\`sh
-apps/cli/build.sh
-apps/cli/build/openagents help
-\`\`\`
-
-## Invoke Workspace Action Bus actions
-
-\`\`\`sh
-openagents rpc openagents.billing.summarize_tag_usage \\
-  --scope project --scope-id <PROJECT_ID> \\
-  --input '{"tag":"default"}'
-\`\`\`
-
-## Complete command reference (${cmds.length} commands)
-
-| Command | Summary |
-| --- | --- |
-${rows}
-
-See [Workspace Action Bus](${o}/docs/api/actions) for all **${GENERATED_ACTION_BUS.actionCount}** actions invocable via \`openagents rpc\`.`
-}
-
 export const renderOaDesktopCliMarkdown = (o: string): string => {
   const cli = GENERATED_CLI_REFERENCE.clis.find((c) => c.id === "oa-desktop")
   const subs = (cli?.subcommands ?? []).map((s) => `\`${s}\``).join(", ")
@@ -453,7 +418,7 @@ curl -sS -X POST ${o}/api/v1/invoke \\
   }'
 \`\`\`
 
-Or invoke from the terminal via \`openagents rpc <action>\` or typed clients in [\`@openagentsinc/workspace-sdk\`](${o}/docs/sdk).
+Or invoke from the terminal via \`oa-pro rpc <action>\` or typed clients in [\`@openagentsinc/workspace-sdk\`](${o}/docs/sdk).
 
 ## Namespaces (${GENERATED_ACTION_BUS.namespaceCount})
 

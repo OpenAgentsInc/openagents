@@ -26,7 +26,6 @@ import {
   providerDisplayName
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { isDevWalletUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   readLocalActivityLogMode,
   readLocalAdvancedProjectView,
@@ -216,8 +215,7 @@ export const App = AppSpec.make({
     ChangedRoute: ($, { route }) => {
       if (
         route._tag === "MeshTab" &&
-        route.params.tab.trim().toLowerCase() === "wallet" &&
-        !isDevWalletUiEnabled()
+        route.params.tab.trim().toLowerCase() === "wallet"
       ) {
         const creditsTarget = AppRoute.MeshTab({ params: { tab: "credits" } })
         return $.evolve({ route: creditsTarget }).run(
@@ -334,8 +332,7 @@ export const App = AppSpec.make({
       const redirectedFromRetired = isLegacyRetiredWorkspaceRoute($.model.route)
       const redirectedFromDisabledWallet =
         $.model.route._tag === "MeshTab" &&
-        $.model.route.params.tab.trim().toLowerCase() === "wallet" &&
-        !isDevWalletUiEnabled()
+        $.model.route.params.tab.trim().toLowerCase() === "wallet"
       const hydratedAuth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const stayOnDashboardChat =
         $.model.route._tag === "ChatIndex" &&

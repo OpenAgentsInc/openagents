@@ -1,16 +1,14 @@
-// Firm reason: 6 (Electron main Antigravity delegate, centralized MCP registry/OAuth PKCE, and diff-comment IPC handlers #14345).
+// Firm reason: 6 (Electron main centralized MCP registry/OAuth PKCE and diff-comment IPC handlers #14345).
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { safeStorage, shell } from "electron"
 import {
-  ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME,
   buildMcpOAuthAuthorizeUrl,
   createMcpOAuthPkceBinding,
   discoverAndRegisterMcpOAuth,
   mcpServerNeedsAuth,
   normalizeLegacyMcpServerUrl,
   RECOMMENDED_LOCAL_MCP_CATALOG,
-  syncExternalAgentDelegatesNamespace,
   verifyMcpOAuthCallbackBinding,
   type ManagedMcpOAuthMetadata,
   type ManagedMcpTransportKind,
@@ -23,20 +21,7 @@ import {
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { ImportDiscoveredMcpServerItem, McpSecretCipher } from "../mcp/desktopMcpStore.ts"
 import { verifyArtifactFrameProcessIsolation } from "../security/artifactFrameAndTls.ts"
-import type { DesktopPrefs } from "../storage.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
-
-const ANTIGRAVITY_PROVIDER_METHODS = new Set<string>([
-  "delegateAntigravityGetStatus",
-  "delegateAntigravitySetConfig",
-  "delegateAntigravityInstallCli",
-  "delegateAntigravityStartLogin",
-  "delegateAntigravitySubmitLoginCode",
-  "delegateAntigravityCancelLogin",
-  "delegateAntigravitySetApiKey",
-  "delegateAntigravityClearApiKey",
-  "delegateAntigravityTest"
-])
 
 const MCP_AND_REVIEW_SESSION_METHODS = new Set<string>([
   "mcpListState",
@@ -424,10 +409,6 @@ const startMcpOAuthCallbackServer = async (
 
 export const mcpTokenSecretKey = (serverId: string): string => `mcp.oauth.${serverId.trim()}`
 
-export function isAntigravityProviderMethod(method: string): boolean {
-  return ANTIGRAVITY_PROVIDER_METHODS.has(method)
-}
-
 export function isMcpOrReviewSessionMethod(method: string): boolean {
   return MCP_AND_REVIEW_SESSION_METHODS.has(method)
 }
@@ -483,202 +464,6 @@ export function buildMcpStateSnapshot(ctx: IdeInvokeContext, repoRootOverride?: 
       rt.sessionMcpHost.getPort() > 0
         ? `http://127.0.0.1:${rt.sessionMcpHost.getPort()}/mcp/gateway?repo=${encodeURIComponent(repoRoot)}`
         : null
-  }
-}
-
-export async function handleAntigravityProviderInvoke(
-  ctx: IdeInvokeContext,
-  method: string,
-  params: Record<string, unknown>
-): Promise<Record<string, unknown>> {
-  const rt = ctx.ensureRuntime()
-
-  const broadcastAgyStatus = async (opts?: { forceQuotaRefresh?: boolean }) => {
-    const status = await rt.antigravityDelegate.probe(opts)
-    rt.antigravityDelegateStatus = status
-    ctx.pushIdeEventToWeb({
-      kind: "antigravity_delegate_status",
-      antigravityDelegateStatus: status,
-      prefs: rt.prefs
-    })
-    return status
-  }
-
-  switch (method) {
-    case "delegateAntigravityGetStatus": {
-      const status = await broadcastAgyStatus()
-      return { ok: true, antigravityDelegateStatus: status, prefs: rt.prefs }
-    }
-
-    case "delegateAntigravitySetConfig": {
-      const patch: Partial<DesktopPrefs> = {}
-      const mut = patch as Record<string, unknown>
-      if (typeof params["enabled"] === "boolean") {
-        mut["antigravityDelegateEnabled"] = params["enabled"]
-      }
-      if (typeof params["binaryPath"] === "string") {
-        mut["antigravityDelegateBinaryPath"] = params["binaryPath"].trim()
-      }
-      if (
-        params["authMode"] === "oauth_personal" ||
-        params["authMode"] === "oauth_business" ||
-        params["authMode"] === "vertex_adc" ||
-        params["authMode"] === "api_key"
-      ) {
-        mut["antigravityDelegateAuthMode"] = params["authMode"]
-      }
-      if (params["profileMode"] === "shared" || params["profileMode"] === "isolated") {
-        mut["antigravityDelegateProfileMode"] = params["profileMode"]
-      }
-      if (typeof params["model"] === "string") {
-        mut["antigravityDelegateModel"] = params["model"].trim()
-      }
-      if (
-        params["effort"] === "low" ||
-        params["effort"] === "medium" ||
-        params["effort"] === "high" ||
-        params["effort"] === "xhigh" ||
-        params["effort"] === "max" ||
-        params["effort"] === ""
-      ) {
-        mut["antigravityDelegateEffort"] = params["effort"]
-      }
-      if (
-        params["executionMode"] === "default" ||
-        params["executionMode"] === "accept-edits" ||
-        params["executionMode"] === "auto" ||
-        params["executionMode"] === "plan"
-      ) {
-        mut["antigravityDelegateExecutionMode"] = params["executionMode"]
-      }
-      if (typeof params["enableSandbox"] === "boolean") {
-        mut["antigravityDelegateEnableSandbox"] = params["enableSandbox"]
-      }
-      if (typeof params["gcpProject"] === "string") {
-        mut["antigravityDelegateGcpProject"] = params["gcpProject"].trim()
-      }
-      if (typeof params["gcpLocation"] === "string") {
-        mut["antigravityDelegateGcpLocation"] = params["gcpLocation"].trim()
-      }
-      if (typeof params["shareMcpServers"] === "boolean") {
-        mut["antigravityDelegateShareMcpServers"] = params["shareMcpServers"]
-      }
-      if (typeof params["worktreeByDefault"] === "boolean") {
-        mut["antigravityDelegateWorktreeByDefault"] = params["worktreeByDefault"]
-      }
-      if (typeof params["autoResumeAfterUsageLimit"] === "boolean") {
-        mut["antigravityDelegateAutoResumeAfterUsageLimit"] = params["autoResumeAfterUsageLimit"]
-      }
-      if (typeof params["disableTelemetry"] === "boolean") {
-        mut["antigravityDelegateDisableTelemetry"] = params["disableTelemetry"]
-      }
-
-      rt.prefs = rt.store.savePrefs(patch)
-      await syncExternalAgentDelegatesNamespace(rt.engine, {
-        claude: rt.claudeDelegate,
-        antigravity: rt.antigravityDelegate
-      }).catch(() => undefined)
-      const status = await broadcastAgyStatus()
-      ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-      return { ok: true, antigravityDelegateStatus: status, prefs: rt.prefs }
-    }
-
-    case "delegateAntigravityInstallCli": {
-      try {
-        const status = await rt.antigravityDelegate.installCli()
-        rt.antigravityDelegateStatus = status
-        ctx.pushIdeEventToWeb({
-          kind: "antigravity_delegate_status",
-          antigravityDelegateStatus: status,
-          prefs: rt.prefs
-        })
-        return {
-          ok: status.installed,
-          antigravityDelegateStatus: status,
-          prefs: rt.prefs
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        const status = rt.antigravityDelegate.getStatus()
-        rt.antigravityDelegateStatus = status
-        return {
-          ok: false,
-          error: msg,
-          antigravityDelegateStatus: status,
-          prefs: rt.prefs
-        }
-      }
-    }
-
-    case "delegateAntigravityStartLogin": {
-      try {
-        const started = await rt.antigravityDelegate.startLogin()
-        rt.antigravityDelegateStatus = started.status
-        ctx.pushIdeEventToWeb({
-          kind: "antigravity_delegate_status",
-          antigravityDelegateStatus: started.status,
-          prefs: rt.prefs
-        })
-        return {
-          ok: true,
-          ...(started.authUrl ? { authorizeUrl: started.authUrl } : {}),
-          antigravityDelegateStatus: started.status,
-          prefs: rt.prefs
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        const status = rt.antigravityDelegate.getStatus()
-        return {
-          ok: false,
-          error: msg,
-          antigravityDelegateStatus: status,
-          prefs: rt.prefs
-        }
-      }
-    }
-
-    case "delegateAntigravitySubmitLoginCode": {
-      const code = typeof params["code"] === "string" ? params["code"] : ""
-      const submitted = rt.antigravityDelegate.submitLoginCode(code)
-      const status = await broadcastAgyStatus({ forceQuotaRefresh: true })
-      return {
-        ok: submitted,
-        ...(submitted ? {} : { error: "No active Antigravity login session." }),
-        antigravityDelegateStatus: status,
-        prefs: rt.prefs
-      }
-    }
-
-    case "delegateAntigravityCancelLogin": {
-      rt.antigravityDelegate.cancelLogin()
-      const status = await broadcastAgyStatus()
-      return { ok: true, antigravityDelegateStatus: status, prefs: rt.prefs }
-    }
-
-    case "delegateAntigravitySetApiKey": {
-      const trimmedKey = typeof params["apiKey"] === "string" ? params["apiKey"].trim() : ""
-      if (trimmedKey.length > 0) {
-        rt.store.setSecret(ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME, trimmedKey, safeStorage)
-      } else {
-        rt.store.deleteSecret(ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME)
-      }
-      const status = await broadcastAgyStatus({ forceQuotaRefresh: true })
-      return { ok: true, antigravityDelegateStatus: status, prefs: rt.prefs }
-    }
-
-    case "delegateAntigravityClearApiKey": {
-      rt.store.deleteSecret(ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME)
-      const status = await broadcastAgyStatus({ forceQuotaRefresh: true })
-      return { ok: true, antigravityDelegateStatus: status, prefs: rt.prefs }
-    }
-
-    case "delegateAntigravityTest": {
-      const status = await broadcastAgyStatus({ forceQuotaRefresh: true })
-      return { ok: status.ready, antigravityDelegateStatus: status, prefs: rt.prefs }
-    }
-
-    default:
-      return { ok: false, error: `Unknown Antigravity method: ${method}` }
   }
 }
 

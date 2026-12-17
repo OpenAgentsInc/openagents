@@ -412,7 +412,7 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
 
   it("excludes Ch 247 sealed holdout splits from filterTBenchTasks when includeSealedHoldouts is false", async () => {
     const { filterTBenchTasks, isSealedTBenchSplit } = await import(
-      "@openagentsinc/agent/q/tbench/tbenchCatalog.ts"
+      "@openagentsinc/agent/tbench/tbenchCatalog.ts"
     )
     type TaskDescriptor = Parameters<typeof filterTBenchTasks>[0][number]
     const makeTask = (slug: string, ch247Split: TaskDescriptor["ch247Split"]): TaskDescriptor =>

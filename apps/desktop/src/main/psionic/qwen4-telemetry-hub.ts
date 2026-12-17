@@ -1,9 +1,8 @@
 // Firm reason: 6 (Electron main Qwen4-35B-A3B exclusive live telemetry hub projecting Psionic Qwen4 server & SSE math metrics to the 3D HUD).
-import {
-  isAgentQModelSelection,
-  type OpenAgentsEngineEvent,
-  type PsionicStreamProgress,
-  type PsionicTurnTelemetry
+import type {
+  OpenAgentsEngineEvent,
+  PsionicStreamProgress,
+  PsionicTurnTelemetry
 } from "@openagentsinc/agent"
 import {
   QWEN4_ARCH_CONSTANTS,
@@ -105,14 +104,10 @@ export class Qwen4TelemetryHub {
     this.maybeBroadcast(true)
   }
 
-  private isQwen4OrAgentQ(modelId: string): boolean {
-    return isQwen4ModelId(modelId) || isAgentQModelSelection(modelId)
-  }
-
   public isQwen4Active(): boolean {
     return (
-      this.isQwen4OrAgentQ(this.deps.getSelectedModel()) ||
-      (this.phase !== "idle" && this.isQwen4OrAgentQ(this.activeTurnModelId))
+      isQwen4ModelId(this.deps.getSelectedModel()) ||
+      (this.phase !== "idle" && isQwen4ModelId(this.activeTurnModelId))
     )
   }
 
@@ -266,8 +261,8 @@ export class Qwen4TelemetryHub {
 
   public recordTurnTelemetry(telemetry: PsionicTurnTelemetry): void {
     if (
-      !this.isQwen4OrAgentQ(telemetry.modelId ?? "") &&
-      !this.isQwen4OrAgentQ(this.deps.getSelectedModel())
+      !isQwen4ModelId(telemetry.modelId ?? "") &&
+      !isQwen4ModelId(this.deps.getSelectedModel())
     ) {
       return
     }

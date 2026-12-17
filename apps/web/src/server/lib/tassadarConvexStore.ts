@@ -4,7 +4,7 @@
  * Strict Effect v4 (`0` `console.*`, `0` `Date.now()`, `0` `*Unsafe`, `0` `new Promise`).
  */
 import { Effect } from "effect"
-import { scrubSplitEgressText } from "@openagentsinc/agent/q/secretScrubber.ts"
+import { scrubSplitEgressText } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import {
   TASSADAR_W4_DECONTAM_NGRAM_K,

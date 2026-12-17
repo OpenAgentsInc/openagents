@@ -12,8 +12,6 @@ import { handleProviderIdeInvoke, isProviderIdeMethod } from "./providers.ts"
 import { handleQwen4VizIdeInvoke, isQwen4VizIdeMethod } from "./qwen4VizIpc.ts"
 import { handleSurgeryStudioIdeInvoke, isSurgeryStudioIdeMethod } from "./surgeryStudioIpc.ts"
 import { handleSessionIdeInvoke, isSessionIdeMethod } from "./session.ts"
-import { handleSplitRoutingIdeInvoke, isSplitRoutingIdeMethod } from "./splitRoutingIpc.ts"
-import { handleWalletIdeInvoke, isWalletIdeMethod } from "./walletIpc.ts"
 
 export type { IdeInvokeContext } from "./ipcTypes.ts"
 
@@ -44,17 +42,11 @@ export async function handleIdeInvokeWithContext(
   if (isOpenAgentsOsIdeMethod(method)) {
     return await handleOpenAgentsOsIdeInvoke(method, params)
   }
-  if (isWalletIdeMethod(method)) {
-    return await handleWalletIdeInvoke(method, params)
-  }
   if (isQwen4VizIdeMethod(method)) {
     return await handleQwen4VizIdeInvoke(ctx, method, params)
   }
   if (isSurgeryStudioIdeMethod(method)) {
     return await handleSurgeryStudioIdeInvoke(ctx, method, params)
-  }
-  if (isSplitRoutingIdeMethod(method)) {
-    return await handleSplitRoutingIdeInvoke(ctx, method, params)
   }
   if (isSessionIdeMethod(method)) {
     return await handleSessionIdeInvoke(ctx, method, params)

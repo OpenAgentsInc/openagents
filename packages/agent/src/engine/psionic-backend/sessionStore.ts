@@ -4,8 +4,8 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { Model, Provider } from "@opencode/plugin/effect"
-import { Session, SessionMessage } from "@opencode/schema"
+import { Model, Provider } from "../pluginContract.ts"
+import { Session, SessionMessage } from "../pluginContract.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"

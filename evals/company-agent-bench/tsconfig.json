@@ -4,7 +4,7 @@
     "types": ["node"],
     "paths": {
       "@effect/vitest": [
-        "../../packages/wallet/node_modules/@effect/vitest/dist/index.d.ts"
+        "../../packages/shared/node_modules/@effect/vitest/dist/index.d.ts"
       ]
     }
   },

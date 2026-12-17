@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (10 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & agent worker (7 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Coder reads foreign conversations as bounded inert data
 
@@ -29,44 +29,6 @@ searches refuse selection.
 Checks: `./vendor/coax/coax/bin/coax test runtime/agent/observe/claude-history.coax --library`
 and `./vendor/coax/coax/web/tool.sh runtime/agent/observe/session-reader-goldens.coax protocols/proto/coder/session-reader-v1.json`.
 
-## Voice and local dictation gate microphone capture on explicit opt-in and `#authority` policy
-
-Realtime voice (`packages/voice/`, `@openagentsinc/voice`) and local Parakeet dictation
-(`runtime/dictation/`, `apps/cli/dictate.coax`) enforce strict opt-in microphone capture
-and `#authority` metering/admission:
-
-- **Voice metering and provider credentials stay server-gated.** `runtime/pay/voice-meter.coax`
-  (`#authority`, 0 surviving mutants) gates free-tier allowances and per-turn pricing so no
-  speech provider call runs for a turn the meter refuses. Web, Desktop, and mobile clients
-  never hold raw cloud speech-provider service credentials, and voice hosts never log tokens
-  or raw audio payloads.
-- **The microphone is strictly opt-in per surface.** Web, Desktop, and mobile voice capture
-  opens only after the user explicitly enables the voice toggle. `openagents dictate`
-  (`apps/cli/dictate.coax`) is a per-command opt-in: running it consents to a single capture
-  that opens the microphone only after the local Parakeet model is ready and closes immediately
-  on Enter, Escape, Ctrl-C, `--seconds`, or the 60-second cap. It emits the final text (or one
-  JSON line/stream via `runtime/local/dictation-wire.coax`) and never auto-sends, pastes, or
-  writes raw audio to disk.
-- **Dictation policy, device identity, and text transforms are `#authority`.**
-  `runtime/dictation/dictation-policy.coax` (`#authority`) gates readiness/consent, 450 ms
-  pre-roll, 300 ms minimum hold, 200 ms tail, the 60-second capture cap, silence refusal, and
-  current-ticket publication. `runtime/dictation/asr-cut.coax` and `runtime/dictation/voice.coax`
-  plan at most three complete non-overlapping Parakeet slices cut at quiet pause boundaries
-  within the model's 20.47 s window (#12694). `runtime/dictation/dictation-device.coax` admits
-  exact selected/default CoreAudio UID identity and supported sample rates/channels — a missing
-  named input never silently falls back to another microphone, and device changes invalidate
-  in-flight capture. `runtime/dictation/dictation-text.coax` (`#authority`) and
-  `vendor/psionic/psionic/lib/parakeet/vocab.coax` (`#authority`) rewrite words only within
-  strict bounds (never altering digits, never interpreting words as shell/editor commands,
-  preserving `raw_text`, and emitting no control byte other than `"new line"`'s `\n`). CLI
-  argument, duration, key, and exit-code admission live in `#authority` `apps/cli/dictate-rules.coax`.
-
-Checks: `./vendor/coax/coax/bin/coax test runtime/dictation/dictation-policy.coax --library`,
-`./vendor/coax/coax/bin/coax test runtime/dictation/dictation-text.coax --library`,
-`./vendor/coax/coax/bin/coax test runtime/pay/voice-meter.coax --library`,
-`./vendor/coax/coax/bin/coax test apps/cli/dictate-rules.coax --library`,
-and `./vendor/coax/coax/bin/coax mutate <each> --changed origin/main` (0 survivors).
-
 ## OpenAgents sandbox worker mounts core tools and workspace awareness unconditionally on every normal turn
 
 `runtime/agent/runtime/oa-worker.coax` never strips the 8 core tools (`Read`, `Edit`, `Write`, `Bash`,
@@ -81,27 +43,6 @@ linked worktree `.git` pointer files) so natural-language workspace prompts insi
 never misrouted as non-repo general chat.
 
 Checks: `./vendor/coax/coax/bin/coax test runtime/agent/runtime/oa-worker.coax --library`.
-
-## Resident `openagents-host` daemon owns scheduled tasks, wake catch-up, run receipts, and persistent webhook dedupe
-
-Scheduled task evaluation, wake/misfire catch-up, timezone offset handling, overlap gating, and
-signed HMAC-SHA256 webhook replay deduplication are `#authority` policies in
-`runtime/agent/desktop/scheduled.coax` (`sched_eval_due`, `sched_epoch_to_parts`, `sched_receipt_*`)
-and `runtime/agent/desktop/webhook-auth.coax` (`sched_webhook_admit`, `sched_dedup_serialize`,
-`sched_dedup_load_text`), both mutated to zero surviving mutants. The resident
-`openagents-host` daemon (`apps/daemon/host.coax`, `apps/daemon/host-scheduled.coax`) evaluates
-`~/.openagents/coder/scheduled-tasks.jsonl` and `~/.openagents/desktop/scheduled-tasks.json`,
-enforcing configurable wake catch-up (`misfire_window_min`, default 15 minutes),
-`skip_if_running` overlap protection, at-most-once execution via the durable
-append-only receipts ledger (`~/.openagents/coder/scheduled-runs.jsonl` keyed by `(task_id, slot_min)`),
-and atomic webhook deduplication persistence (`~/.openagents/coder/webhook-dedup.jsonl` via
-`fs_replace_durable`) reloaded across restarts.
-
-Checks: `./vendor/coax/coax/bin/coax test runtime/agent/desktop/scheduled.coax`,
-`./vendor/coax/coax/bin/coax mutate runtime/agent/desktop/scheduled.coax --changed origin/main`,
-`./vendor/coax/coax/bin/coax test runtime/agent/desktop/webhook-auth.coax`,
-`./vendor/coax/coax/bin/coax mutate runtime/agent/desktop/webhook-auth.coax --changed origin/main`,
-`./vendor/coax/coax/bin/coax test apps/daemon/host.coax`, and `apps/daemon/host.coax sched-selftest`.
 
 ## Desktop & Agent local model onboarding enforces multi-GPU contention admission, zero-tensor GGUF preflight, and transactional switch rollback
 
@@ -134,55 +75,6 @@ invariants across local Inkling 2 Mini and Qwen4-35B-A3B inference (`#14358`, `#
 
 Checks: `pnpm --dir packages/agent test`, `pnpm --dir packages/ui test`, and
 `pnpm --dir apps/desktop test`.
-
-## Agent Q Split Inference & Execution Security & Isolation (`#14388`–`#14394`)
-
-OpenAgents Desktop (`apps/desktop/`), `@openagentsinc/agent` (`packages/agent/src/q/`),
-`@openagentsinc/shared`, `@openagentsinc/ui`, and `openagents-host` (`apps/daemon/host-infer.coax`,
-`apps/daemon/host-workspace.coax`, `apps/daemon/host_grants.coax`,
-`runtime/agent/q_split_routing.coax`, `runtime/agent/workspace/tools_policy.coax`) enforce
-strict orthogonal decoupling between **inference (`Brain`)** and **tool execution (`Tools`)**:
-
-- **Zero-exposure Tailscale-only inference gateway & least-privilege `HA_INFER` grant (`#14389`, `#14390`).**
-  `psionic-qwen4-serve` binds loopback (`127.0.0.1`) or explicit local Tailscale only, and the
-  `openagents-host` inference gateway (`:47110`) binds strictly to `100.64.0.0/10` /
-  `fd7a:115c:a1e0::/48` (never `0.0.0.0` or LAN interfaces), requiring same-owner untagged
-  `tailscale whois` admission, per-request `HMAC-SHA256` signatures with `±60 s` replay window,
-  and a dedicated `HA_INFER` `NIP-HOST` grant that NEVER confers filesystem, shell, or workspace
-  execution rights. `resolvePsionicQwen4Endpoint` rejects public, RFC1918 LAN, link-local, and
-  cloud-metadata URLs (SSRF fail-closed). Mid-stream grant revocation (`forget` / epoch bump)
-  aborts active remote SSE streams within `<= 150 ms` and returns HTTP `403`.
-- **Zero-cloud discovery, zero local GPU boot on remote inference, & never silent paid fallback (`#14391`, `#14394`).**
-  Connected inference hosts are discovered zero-cloud via Tier-1 `tailscale status --json`
-  (works signed out in `localOnlyMode: true`). When a conversation's inference target resolves to
-  a remote Tailscale host, Desktop bypasses the local `Qwen4LocalSupervisor` mutex completely
-  (`0 MB` local Mac GPU VRAM consumed), forwards scrubbed `/v1/workspace-context` (`<= 64 KiB`)
-  and session-isolated `X-OA-Session-Key` headers (preserving intra-epoch `Snapshot B` prompt
-  cache hits with `0` cross-session bleed), and sends `POST /v1/infer/cancel` on mid-turn `steer`.
-  If the remote Tailscale stream drops mid-turn, partial output never corrupts the local repo or
-  silently falls back to a paid cloud model (`failoverPolicy`: `ask` | `fail_closed` | `fallback_local`).
-- **Default secret egress scrubbing (`#14391`, `#14394`).**
-  Before any prompt, tool output, or `/v1/workspace-context` payload crosses Tailscale to a remote
-  inference host, `QSecretEgressPolicy = "scrub_secrets"` (default) masks `.env` credentials, API
-  keys, bearer tokens, and PEM private keys (`scrubSplitEgressText`), guaranteeing zero raw secret
-  bytes leave the execution host on the wire.
-- **Confined remote execution world (`#14392`).**
-  Remote `FsRead`/`FsWrite`/`FsEdit`/`FsGlob`/`FsGrep` and detached resumable `ExecStart`/`ExecPoll`
-  RPCs (`:47109`) reject `infer_only` grants, canonicalize paths via `fs_realpath` inside granted
-  `workspaceRoots` (failing closed with `path_refused` on symlink escapes and `..` traversal),
-  and emit `<context_delta kind="execution_host_changed">` + fresh `StepZeroProbe` when switching
-  execution hosts so system facts always reflect the execution machine's true OS and workspace.
-- **Zero single-host UI clutter & USD-only `$0.00` presentation (`#14393`).**
-  `@effect/ui` Composer Brain/Tools pills stay completely hidden when no connected Tailscale peer
-  exists and local routing is active, render `$0.00` only (zero Bitcoin/Lightning/sats/Wallet
-  branding leaks in v1.0 UI), and maintain full programmatic parity across `AgentQClient`,
-  `oa-desktop agent-q`, `/v1/*` REST+SSE, OpenAI `/v1/chat/completions`, and `/mcp/openagents`.
-
-Checks: `./vendor/coax/coax/bin/coax mutate runtime/agent/q_split_routing.coax`,
-`apps/daemon/host_grants.coax`, `runtime/agent/workspace/tools_policy.coax` (`0` surviving mutants),
-`pnpm check:packages && pnpm test:packages`, `pnpm --dir apps/desktop test`,
-`pnpm --dir apps/web verify`, and `OA_SMOKE_EXIT=1 OA_SMOKE_SPLIT_ROUTING=1` against packaged
-`OpenAgents.app`.
 
 ### Canonical `/AGENTS.md` Onboarding & Zero-Drift Agent Control Plane (`#14422`–`#14426`)
 

@@ -2,10 +2,6 @@ import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from 
 import { AgentEngineBootError } from "./agentRuntimeErrors.ts"
 import { PsionicBackendService, type PsionicRuntimeBackend } from "./psionic-backend/index.ts"
 import { canonicalDir } from "./sessionContextParsers.ts"
-import {
-  AGENT_Q_MODEL_ID,
-  AGENT_Q_PROVIDER_ID
-} from "../agentQProviderPlugin.ts"
 import { type FireworksProviderPluginOptions } from "../fireworksProviderPlugin.ts"
 import {
   OPENAGENTS_PROVIDER_ID,
@@ -24,7 +20,6 @@ import {
   type PsionicProviderPluginOptions,
   type PsionicTurnStatusUpdate
 } from "../psionicProviderPlugin.ts"
-import { type SubqProviderPluginOptions } from "../subqProviderPlugin.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import {
   DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS,
@@ -53,16 +48,13 @@ export async function buildLocalQwen4PrewarmPayload(
   }
 ): Promise<LocalQwen4PrewarmPayload> {
   const active = ctx.resolveActiveProviderAndContext(ctx.activeSessionId ?? undefined)
-  const providerID =
-    opts?.providerID ??
-    (active.providerID === AGENT_Q_PROVIDER_ID ? AGENT_Q_PROVIDER_ID : PSIONIC_PROVIDER_ID)
-  const isAgentQ = providerID === AGENT_Q_PROVIDER_ID
-  const modelID = isAgentQ ? AGENT_Q_MODEL_ID : PSIONIC_QWEN4_MODEL_ID
+  const providerID = opts?.providerID ?? PSIONIC_PROVIDER_ID
+  const modelID = PSIONIC_QWEN4_MODEL_ID
   const cwd = canonicalDir(opts?.cwd?.trim() || ctx.cwd)
   const contextTokens = opts?.contextTokens ?? active.contextTokens
-  const reasoningEffort = isAgentQ
-    ? (ctx.options.agentQ?.getReasoningEffort?.() ?? "low")
-    : mapPsionicQwen4ReasoningEffort(ctx.options.psionic?.getReasoningEffort?.() ?? "medium")
+  const reasoningEffort = mapPsionicQwen4ReasoningEffort(
+    ctx.options.psionic?.getReasoningEffort?.() ?? "medium"
+  )
 
   if (!ctx.localQwenPrewarmBuilder && ctx.bootPromise) {
     await ctx.bootPromise.catch(() => null)
@@ -119,9 +111,7 @@ async function prewarmLocalQwen4Prefix(
   if (ctx.activeSessions.size > 0) {
     return { warmed: false, skippedReason: "in_flight", elapsedMs: 0 }
   }
-  const ensureBase =
-    ctx.options.agentQ?.ensureQwen4ServerBaseUrl ??
-    ctx.options.psionic?.ensureQwen4ServerBaseUrl
+  const ensureBase = ctx.options.psionic?.ensureQwen4ServerBaseUrl
   if (!ensureBase) {
     return { warmed: false, skippedReason: "local_model", elapsedMs: 0 }
   }
@@ -178,9 +168,8 @@ async function prewarmLocalQwen4Prefix(
   const prewarmController = new AbortController()
   activeQwen4PrewarmByCtx.set(ctx, prewarmController)
 
-  const isAgentQ = opts?.providerId === AGENT_Q_PROVIDER_ID
   const prewarmPayload = await buildLocalQwen4PrewarmPayload(ctx, {
-    providerID: isAgentQ ? AGENT_Q_PROVIDER_ID : PSIONIC_PROVIDER_ID,
+    providerID: PSIONIC_PROVIDER_ID,
     cwd: ctx.cwd,
     contextTokens
   })
@@ -307,18 +296,6 @@ export async function prewarmInferenceConnection(
   const active = ctx.resolveActiveProviderAndContext(ctx.activeSessionId ?? undefined)
   if (active.providerID !== OPENAGENTS_PROVIDER_ID) {
     const candidateModel = opts?.model ?? ctx.selectedModel
-    if (
-      active.providerID === AGENT_Q_PROVIDER_ID &&
-      typeof (
-        ctx.options.agentQ?.ensureQwen4ServerBaseUrl ??
-        ctx.options.psionic?.ensureQwen4ServerBaseUrl
-      ) === "function"
-    ) {
-      return prewarmLocalQwen4Prefix(ctx, active.contextTokens, {
-        ...opts,
-        providerId: AGENT_Q_PROVIDER_ID
-      })
-    }
     if (
       active.providerID === PSIONIC_PROVIDER_ID &&
       isPsionicQwen4ModelId(candidateModel) &&
@@ -464,16 +441,6 @@ export function bootEffect(
         }
       : undefined
 
-    const subqOptions: SubqProviderPluginOptions | undefined = ctx.options.subq
-      ? {
-          ...ctx.options.subq,
-          onTelemetry: (telemetry) => {
-            ctx.recordHttpTurnTelemetry(telemetry)
-            ctx.options.subq?.onTelemetry?.(telemetry)
-          }
-        }
-      : undefined
-
     const fireworksOptions: FireworksProviderPluginOptions | undefined = ctx.options.fireworks
       ? {
           ...ctx.options.fireworks,
@@ -487,7 +454,6 @@ export function bootEffect(
     const layer = makeOpenAgentsOpenCodeLayer({
       ...ctx.options,
       ...(psionicOptions !== undefined ? { psionic: psionicOptions } : {}),
-      ...(subqOptions !== undefined ? { subq: subqOptions } : {}),
       ...(fireworksOptions !== undefined ? { fireworks: fireworksOptions } : {}),
       onNeonTelemetry: (telemetry) => {
         ctx.recordHttpTurnTelemetry(telemetry)
@@ -566,9 +532,6 @@ export function bootEffect(
       getPinnedContext: () => ctx.pinnedContext,
       getTimezone: () => ctx.timezoneOverride,
       getActiveProviderAndContext: (sessionID) => ctx.resolveActiveProviderAndContext(sessionID),
-      getSovereignDelegateOrchestrator: () => ctx.sovereignDelegateOrchestrator,
-      getEnabledExternalDelegates: (sessionID) =>
-        ctx.enabledExternalDelegatesGetter ? ctx.enabledExternalDelegatesGetter(sessionID) : [],
       getGitHubAuth: (sessionID) =>
         ctx.gitHubAuthGetter ? ctx.gitHubAuthGetter(sessionID) : ctx.gitHubAuth,
       ...(ctx.gitHubFetchImpl !== undefined ? { githubFetchImpl: ctx.gitHubFetchImpl } : {}),
@@ -605,15 +568,6 @@ export function bootEffect(
         const convId = ctx.sessionToConv.get(sessionID) ?? (sessionID === ctx.activeSessionId ? ctx.activeConversationId : "")
         if (!convId) return ctx.containerByConv.get("__default__") ?? null
         return ctx.containerByConv.get(convId) ?? null
-      },
-      getSessionRemoteExecution: (sessionID) => {
-        if (!sessionID) return null
-        const convId = ctx.sessionToConv.get(sessionID) ?? (sessionID === ctx.activeSessionId ? ctx.activeConversationId : "")
-        if (!convId) return ctx.remoteExecutionByConv.get("__default__") ?? null
-        return ctx.remoteExecutionByConv.get(convId) ?? ctx.remoteExecutionByConv.get("__default__") ?? null
-      },
-      registerWorkspaceContextClearer: (clearer) => {
-        ctx.clearAgentQWorkspaceContext = clearer
       },
       registerLocalQwenPrewarmBuilder: (builder) => {
         ctx.localQwenPrewarmBuilder = builder

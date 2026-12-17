@@ -1,5 +1,5 @@
 import type { PsionicRuntimeBackend } from "./psionic-backend/index.ts"
-import { Shell } from "@opencode/schema"
+import { Shell } from "./pluginContract.ts"
 import { Effect, Exit, Scope } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {

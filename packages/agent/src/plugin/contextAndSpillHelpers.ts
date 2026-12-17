@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { Tool } from "@opencode/plugin/effect"
+import { Tool } from "../engine/pluginContract.ts"
 import { Effect, Schema } from "effect"
 import { PersistentAgentFileStore } from "../agentStores.ts"
 import {

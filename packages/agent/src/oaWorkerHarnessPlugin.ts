@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { Plugin } from "@opencode/plugin/effect"
+import { Plugin } from "./engine/pluginContract.ts"
 import { Effect } from "effect"
 import {
   PersistentAgentFileStore,
@@ -33,7 +33,6 @@ import {
   resolveOaWorkerHarnessConfig,
   type ParentForkSnapshot
 } from "./oaHarnessCore.ts"
-import { AGENT_Q_CONTEXT_TOKENS, AGENT_Q_PROVIDER_ID } from "./agentQProviderPlugin.ts"
 import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "./psionicProviderPlugin.ts"
 import {
@@ -110,11 +109,9 @@ export const createOaWorkerHarnessPlugin = (
       st.lastProviderID ||
       OPENAGENTS_PROVIDER_ID
     const defaultCtx =
-      providerID === AGENT_Q_PROVIDER_ID
-        ? (options.config?.contextWindowTokens ?? AGENT_Q_CONTEXT_TOKENS)
-        : providerID === PSIONIC_PROVIDER_ID
-          ? (options.config?.contextWindowTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS)
-          : cfg.contextWindowTokens
+      providerID === PSIONIC_PROVIDER_ID
+        ? (options.config?.contextWindowTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS)
+        : cfg.contextWindowTokens
     let contextTokens = defaultCtx
     if (
       dynamic &&
@@ -704,8 +701,7 @@ export const createOaWorkerHarnessPlugin = (
 
         options.registerLocalQwenPrewarmBuilder?.(async (input) => {
           const providerID = input.providerID.trim() || PSIONIC_PROVIDER_ID
-          const isAgentQ = providerID === AGENT_Q_PROVIDER_ID
-          const modelID = input.modelID?.trim() || (isAgentQ ? "agent-q" : "qwen4-35b-a3b")
+          const modelID = input.modelID?.trim() || "qwen4-35b-a3b"
           const rawCwd = input.cwd?.trim() || options.getCwd()
           let cwd = path.resolve(rawCwd)
           try {
@@ -716,9 +712,7 @@ export const createOaWorkerHarnessPlugin = (
           const contextTokens =
             typeof input.contextTokens === "number" && Number.isFinite(input.contextTokens) && input.contextTokens >= 4096
               ? Math.floor(input.contextTokens)
-              : isAgentQ
-                ? AGENT_Q_CONTEXT_TOKENS
-                : DEFAULT_PSIONIC_CONTEXT_TOKENS
+              : DEFAULT_PSIONIC_CONTEXT_TOKENS
           const liveTools = await Effect.runPromise(ctx.tool.list())
           if (cfg.dynamicTools) {
             dynamicRegistry.syncOpenCodeTools(liveTools, {
@@ -732,16 +726,15 @@ export const createOaWorkerHarnessPlugin = (
               byName.set(t.name, t)
             }
           }
-          const activeDelegates = (options.getEnabledExternalDelegates?.() ?? []).slice().sort()
           const activeGitHub = options.getGitHubAuth?.() ?? null
           const selectedNames = selectLocalQwenStaticToolNames([...byName.keys()], {
             hasShellInTools: byName.has("shell"),
             usePatchTool: isPatchEditingModel(modelID),
             roleLower: "build",
-            isAgentQ,
+            isAgentQ: false,
             contextTokens,
             dynamicToolsEnabled: cfg.dynamicTools,
-            includeDelegateAgentTool: activeDelegates.length > 0,
+            includeDelegateAgentTool: false,
             includeGitHubTools: Boolean(activeGitHub && activeGitHub.token.trim().length > 0),
             isExternalTargetId: (n) => dynamicRegistry.isExternalTargetId(n)
           })

@@ -67,7 +67,7 @@ oa-desktop doctor --json
 | List Antigravity & Claude delegates | `oa-desktop agent-q delegates --json` |
 | Delegate isolated worktree patch | `oa-desktop agent-q delegate antigravity "<prompt>" --mode worktree_patch --cwd "$PWD" --json` |
 | Validate Slack agent workspace | `pnpm --dir apps/web oa:slack check` |
-| Calibrate & run an RSI loop | `openagents rpc openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'` |
+| Calibrate & run an RSI loop | `oa-pro rpc openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'` |
 
 ## 3. Focused Playbooks (Fetch Only What You Need)
 
@@ -82,15 +82,11 @@ oa-desktop doctor --json
 | [`/agents/cloud.md`](https://openagents.com/agents/cloud.md) | Optional Cloud Sandboxes, Projects v2 & REST API v1 | Authenticate via OAuth 2.1 (`/auth.md`), run cloud Linux sandboxes, coordinate multi-repo Projects v2, and use `/api/v1/*`. |
 | [`/agents/rsi.md`](https://openagents.com/agents/rsi.md) | Recursive Self-Improvement as a Service (OpenAgents RSI) | Turnkey `/rsi`, `oa-pro rsi`, MCP `rsi_*`, and `@openagentsinc/workspace-sdk` (`sdk.rsi.*` & `sdk.surgery.*`) over sealed `Dev / Confirm / Vault` benchmarks in Cloud credits. |
 
-## 4. Loopback Control Plane (`~/.openagents/desktop-control.json`)
+## 4. Loopback Control Plane (`~/.openagents/psionic-code/service.json`)
 
-Read `baseUrl` + `bearerToken` in code (`Authorization: Bearer <token>`) for direct local Desktop control:
-- `GET /v1/status` · `GET /v1/models` · `POST /v1/chat/completions` (OpenAI SSE)
-- `GET /v1/agent-q/hosts` · `POST /v1/agent-q/hosts/qualify`
-- `GET /v1/agent-q/infer/status` · `POST /v1/agent-q/infer/connect` · `POST /v1/agent-q/infer/disconnect`
-- `GET /v1/agent-q/delegates` · `POST /v1/agent-q/delegate`
-- `GET /v1/agent-q/sessions` · `POST /v1/agent-q/sessions` · `GET /v1/agent-q/ledger`
-- `POST /v1/ui/control` · `POST /mcp/openagents` (local MCP)
+Read `baseUrl` + `bearerToken` in code (`Authorization: Bearer <token>`) for direct local Psionic Code & Desktop control:
+- `GET /v1/models` · `POST /v1/chat/completions` (OpenAI SSE)
+- `POST /mcp/openagents` (local MCP) · `psionic-code acp` (bidirectional ACP stdio)
 
 ## 5. Additional Machine Discovery
 

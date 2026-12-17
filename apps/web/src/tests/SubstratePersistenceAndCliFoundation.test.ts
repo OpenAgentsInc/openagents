@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process"
 import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { Context, Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
@@ -24,10 +22,6 @@ import { makeSqliteSubstratePersistence } from "../server/substrateSqliteStore.t
 import { WorkloadGovernanceService } from "../server/WorkloadGovernanceService.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 import { runCli as runOaProCli } from "../standalone/oa-pro.ts"
-
-const thisDir = path.dirname(fileURLToPath(import.meta.url))
-const webRoot = path.resolve(thisDir, "../..")
-const repoRoot = path.resolve(webRoot, "../..")
 
 const bootTestServer = async (opts: {
   readonly secret: string
@@ -495,75 +489,6 @@ describe("Foundation 4 (#14470): ACID SQLite/WAL Spine Persistence, Reactive Cre
       expect(docsOk.code).toBe(0)
       expect(docsOk.stdout).toContain("OpenAgents Programmable Workspace Index")
       expect(docsOk.stdout).toContain("OpenAgents Autonomous Workspace Index")
-
-      // Real compiled native Coax CLI binary subprocess (`apps/cli/build/openagents`)!
-      const nativeCliBin = path.join(repoRoot, "apps/cli/build/openagents")
-      if (!fs.existsSync(nativeCliBin)) {
-        await new Promise<void>((resolve, reject) => {
-          execFile(
-            "/bin/bash",
-            [path.join(repoRoot, "apps/cli/build.sh"), "--cli"],
-            { cwd: repoRoot, encoding: "utf8", timeout: 90_000 },
-            (err) => (err ? reject(err) : resolve())
-          )
-        })
-      }
-      expect(fs.existsSync(nativeCliBin)).toBe(true)
-
-      const runNativeCli = (cliArgs: ReadonlyArray<string>) =>
-        new Promise<{ readonly status: number; readonly stdout: string; readonly stderr: string }>(
-          (resolve) => {
-            execFile(
-              nativeCliBin,
-              [...cliArgs],
-              { encoding: "utf8", timeout: 10_000 },
-              (err, stdout, stderr) => {
-                const exitCode =
-                  err && typeof (err as any).code === "number" ? ((err as any).code as number) : err ? 1 : 0
-                resolve({ status: exitCode, stdout, stderr })
-              }
-            )
-          }
-        )
-
-      const nativePreview = await runNativeCli([
-        "rpc",
-        "openagents.tag.list",
-        "--origin",
-        inst.origin,
-        "--get",
-        "--preview"
-      ])
-      expect(nativePreview.status).toBe(0)
-      expect(JSON.parse(nativePreview.stdout).method).toBe("GET")
-
-      const nativeOk = await runNativeCli([
-        "rpc",
-        "openagents.tag.list",
-        "--origin",
-        inst.origin,
-        "--scope",
-        "account",
-        "--scope-id",
-        "acct_alice",
-        "--get",
-        "--token",
-        roToken
-      ])
-      expect(nativeOk.status).toBe(0)
-      expect(JSON.parse(nativeOk.stdout).action).toBe("openagents.tag.list")
-
-      const native403 = await runNativeCli([
-        "rpc",
-        "openagents.tag.assign",
-        "--origin",
-        inst.origin,
-        "--token",
-        roToken,
-        "--input",
-        '{"tag":"blocked","targets":[{"resource_type":"doc","resource_id":"d1"}]}'
-      ])
-      expect(native403.status).toBe(4)
     } finally {
       await inst.shutdown()
       fs.rmSync(tmpDir, { recursive: true, force: true })

@@ -85,8 +85,7 @@ const collectMountedRoutePatterns = (): ReadonlySet<string> => {
   ]
   const files: Array<string> = [
     path.join(WEB_ROOT, "src/server/AgentReadyRoutes.ts"),
-    path.join(WEB_ROOT, "src/server/apiRoutes.ts"),
-    path.join(REPO_ROOT, "packages/agent/src/q/programmaticHttpRouter.ts")
+    path.join(WEB_ROOT, "src/server/apiRoutes.ts")
   ]
   for (const dir of scanDirs) {
     if (!fs.existsSync(dir)) continue
@@ -349,22 +348,26 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
       [...oaMcpSrc.matchAll(/cmd === "([a-z-]+)"/g)].map((m) => m[1]!)
     )
 
-    // 4. Live Coax `openagents` CLI subcommands (`HELP_NAMES` in apps/cli/main.coax)
-    const coaxMainSrc = fs.readFileSync(path.join(REPO_ROOT, "apps/cli/main.coax"), "utf8")
-    const helpNamesMatch = /HELP_NAMES\s*::\s*\[HELP_N\]\s*string\.\[([\s\S]*?)\];/.exec(coaxMainSrc)
-    assert.isNotNull(helpNamesMatch, "Could not parse HELP_NAMES in apps/cli/main.coax")
-    const validOpenAgentsSubs = new Set(
-      [...helpNamesMatch![1]!.matchAll(/"([a-z0-9-]+)"/g)].map((m) => m[1]!)
+    // 4. Live `psionic-code` CLI subcommands (`apps/psionic-code/src/cli/commands.ts`)
+    const psionicCmdsSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "apps/psionic-code/src/cli/commands.ts"),
+      "utf8"
     )
+    const validPsionicCodeSubs = new Set(
+      [
+        ...psionicCmdsSrc.matchAll(
+          /(?:leafSub|daemonSessionSub|Spec\.make)\("([a-z-]+)"/g
+        )
+      ].map((m) => m[1]!)
+    )
+    validPsionicCodeSubs.add("providers")
+    validPsionicCodeSubs.add("completions")
 
     // 5. Live `psionic-qwen4-serve` flags
-    const qwenArgsSrc =
-      fs.readFileSync(
-        path.join(REPO_ROOT, "apps/desktop/src/main/psionic/qwen4-server-args.ts"),
-        "utf8"
-      ) +
-      "\n" +
-      fs.readFileSync(path.join(REPO_ROOT, "apps/daemon/host-infer.coax"), "utf8")
+    const qwenArgsSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "apps/desktop/src/main/psionic/qwen4-server-args.ts"),
+      "utf8"
+    )
     const validQwenFlags = new Set(
       [...qwenArgsSrc.matchAll(/"(--[a-z0-9-]+)"/g)].map((m) => m[1]!)
     )
@@ -423,12 +426,12 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
             )
           }
 
-          // Check `openagents` CLI invocations
-          for (const m of line.matchAll(/(?:^|[;&|]\s*)openagents\s+([a-z0-9-]+)/g)) {
+          // Check `psionic-code` CLI subcommand invocations (excluding prompt strings or flags)
+          for (const m of line.matchAll(/(?:^|[;&|]\s*)psionic-code\s+([a-z][a-z0-9-]*)(?=\s|$)/g)) {
             const sub = m[1]!
             assert.isTrue(
-              validOpenAgentsSubs.has(sub),
-              `Unknown openagents CLI subcommand "${sub}" in ${label}: ${line}`
+              validPsionicCodeSubs.has(sub),
+              `Unknown psionic-code CLI subcommand "${sub}" in ${label}: ${line}`
             )
           }
 
@@ -548,9 +551,9 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
     assert.isDefined(actionsDoc, "/docs/api/actions page missing")
     assert.include(actionsDoc!.bodyMarkdown(ORIGIN, "2026-11-28", `${ORIGIN}/docs`), "openagents.rsi.")
 
-    const coaxCliDoc = DOCS_PAGES.find((d) => d.path === "/docs/cli/openagents")
-    assert.isDefined(coaxCliDoc, "/docs/cli/openagents page missing")
-    assert.include(coaxCliDoc!.bodyMarkdown(ORIGIN, "2026-11-28", `${ORIGIN}/docs`), "openagents rpc")
+    const psionicDoc = DOCS_PAGES.find((d) => d.path === "/docs/psionic-code")
+    assert.isDefined(psionicDoc, "/docs/psionic-code page missing")
+    assert.include(psionicDoc!.bodyMarkdown(ORIGIN, "2026-11-28", `${ORIGIN}/docs`), "psionic-code")
   })
 
   it("verifies Wave 3 Markdown sources, Darklit /docs UX (callouts, ordered lists, ToC, search, Edit on GitHub) & full-body /ask indexing (#14703)", () => {

@@ -141,7 +141,7 @@ test("CLI supports --json, --max-words gate, and --baseline comparison", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-wordiness-cli-"))
   try {
     const baselinePath = path.join(tmp, "baseline.json")
-    const out = execFileSync(process.execPath, [CLI_PATH, "--surface", "mobile-native", "--write-baseline", baselinePath, "--json"], {
+    const out = execFileSync(process.execPath, [CLI_PATH, "--surface", "desktop-native", "--write-baseline", baselinePath, "--json"], {
       encoding: "utf8"
     })
     const parsed = JSON.parse(out)
@@ -150,14 +150,14 @@ test("CLI supports --json, --max-words gate, and --baseline comparison", () => {
 
     const reportText = execFileSync(
       process.execPath,
-      [CLI_PATH, "--surface", "mobile-native", "--baseline", baselinePath],
+      [CLI_PATH, "--surface", "desktop-native", "--baseline", baselinePath],
       { encoding: "utf8" }
     )
     assert.match(reportText, /Baseline Delta: \+0 words \(0\.0%\)/)
 
     let failed = false
     try {
-      execFileSync(process.execPath, [CLI_PATH, "--surface", "mobile-native", "--max-words", "1"], {
+      execFileSync(process.execPath, [CLI_PATH, "--surface", "desktop-native", "--max-words", "1"], {
         stdio: "pipe"
       })
     } catch {

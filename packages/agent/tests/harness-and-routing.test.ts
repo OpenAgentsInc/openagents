@@ -7,7 +7,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { decodeInferenceRequestBodyStream } from "@openagentsinc/shared/node/inference-compression.ts"
 import { Effect } from "effect"
-import { Tool } from "@opencode/plugin/effect"
+import { Tool } from "../src/engine/pluginContract.ts"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   canonicalizeToolCallInput,
@@ -30,14 +30,12 @@ import {
   captureCacheStableGitSnapshot,
   COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES,
   isUntrackedBuildArtifactGhost,
-  normalizeAgentQQwen4RequestBody,
   resolveAgentCapabilityProfile,
   FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
   FIREWORKS_PROVIDER_ID,
   hammingDistance256,
   isFastTierModelId,
   isPsionicErgoModelId,
-  isSubqModelId,
   isTransientNeonError,
   isTruncatedStreamError,
   normalizeDescriptorBaseUrl,
@@ -48,8 +46,6 @@ import {
   resolveInferenceEndpointUrl,
   resolveSessionTieredModelRoute,
   STREAM_TRUNCATION_RECOVERY_CUE,
-  SUBQ_PROVIDER_ID,
-  SUBQ_SAVANT_14_MODEL_ID,
   validateExecuteBatchCode,
   VerifiedMemoryLedger,
   type ToolCallWindowEntry
@@ -99,10 +95,6 @@ describe("@openagentsinc/agent package boundaries, provider routing & payload co
   })
 
   it("parses provider/model refs and routes auxiliary turns onto fast-tier models", () => {
-    const subqRef = parseModelRef(SUBQ_SAVANT_14_MODEL_ID)
-    expect(String(subqRef.providerID)).toBe(SUBQ_PROVIDER_ID)
-    expect(isSubqModelId(SUBQ_SAVANT_14_MODEL_ID)).toBe(true)
-
     const fwRef = parseModelRef(FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID)
     expect(String(fwRef.providerID)).toBe(FIREWORKS_PROVIDER_ID)
 
@@ -596,35 +588,6 @@ describe("@openagentsinc/agent TCC confinement, loop breaker, execute_batch & ve
     expect(evaluateToolCallLoopWindow(sliceHistory, makeSliceEntry("200,300")).action).toBe("warn")
     const sliceHistory5 = [...sliceHistory, makeSliceEntry("200,300"), makeSliceEntry("300,400")]
     expect(evaluateToolCallLoopWindow(sliceHistory5, makeSliceEntry("400,500")).action).toBe("hard_block")
-
-    // 3. Agent Q reasoning-repeat escape breaks deterministic greedy `<think>` clone loops
-    const repeatedReasoning =
-      "The user is asking about the Linux desktop app header — where the header is defined, where the colors are defined. I found the source in git history (deleted in commit 3c29e03815)."
-    const normalReq = normalizeAgentQQwen4RequestBody(
-      { messages: [{ role: "user", content: "explain header" }] },
-      { reasoningEffort: "low" }
-    )
-    expect(normalReq["temperature"]).toBe(0.0)
-    expect(normalReq["reasoning_effort"]).toBe("low")
-
-    const cloneLoopReq = normalizeAgentQQwen4RequestBody(
-      {
-        messages: [
-          { role: "user", content: "explain header" },
-          { role: "assistant", reasoning_content: repeatedReasoning, content: "" },
-          { role: "tool", content: "chunk 1" },
-          { role: "assistant", reasoning_content: repeatedReasoning, content: "" },
-          { role: "tool", content: "chunk 2" },
-          { role: "assistant", reasoning_content: repeatedReasoning, content: "" },
-          { role: "tool", content: "chunk 3" }
-        ]
-      },
-      { reasoningEffort: "low" }
-    )
-    expect(cloneLoopReq["temperature"]).toBeGreaterThan(0)
-    expect(cloneLoopReq["presence_penalty"]).toBeGreaterThan(0)
-    expect(cloneLoopReq["reasoning_effort"]).toBe("off")
-    expect(cloneLoopReq["enable_thinking"]).toBe(false)
   })
 
   it("includes compact landmarks in local Agent Q system prompt and filters untracked build-artifact ghosts (#14488)", () => {

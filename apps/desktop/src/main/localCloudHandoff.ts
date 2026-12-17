@@ -4,7 +4,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import * as Schema from "effect/Schema"
-import { scrubSplitEgressText } from "@openagentsinc/agent/q/secretScrubber.ts"
+import { scrubSplitEgressText } from "@openagentsinc/agent/sandbox/secretScrubber.ts"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import type { OpenAgentsMode } from "@openagentsinc/shared/openagents-mode.ts"
 import {

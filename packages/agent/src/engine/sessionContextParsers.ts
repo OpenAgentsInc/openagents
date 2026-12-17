@@ -2,9 +2,6 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import {
-  isOpaqueSubqReasoningToken
-} from "../subqProviderPlugin.ts"
-import {
   MAX_TOOL_OUTPUT_CHARS,
   extractEpochMs,
   extractLocationDirectory,
@@ -116,7 +113,7 @@ export const parseSessionContextToSubagentTranscript = (
 
       if (pType === "reasoning") {
         const text = typeof part["text"] === "string" ? part["text"].trim() : ""
-        if (text.length === 0 || isOpaqueSubqReasoningToken(text)) continue
+        if (text.length === 0) continue
         promoteReplyIfNeeded()
         seq += 1
         activity.push({
@@ -410,7 +407,7 @@ export const parseSessionContextToAutonomousWakeups = (
 
       if (pType === "reasoning") {
         const text = typeof part["text"] === "string" ? part["text"].trim() : ""
-        if (text.length === 0 || isOpaqueSubqReasoningToken(text)) continue
+        if (text.length === 0) continue
         promoteReplyIfNeeded()
         seq += 1
         current.activity.push({

@@ -1,4 +1,4 @@
-import { Session } from "@opencode/schema"
+import { Session } from "./pluginContract.ts"
 import { CALL_DYNAMIC_TOOL_NAME } from "../dynamicTools.ts"
 import {
   OPENAGENTS_PROVIDER_ID,
@@ -6,7 +6,6 @@ import {
 } from "../neonProviderPlugin.ts"
 import { removeTerminalMirror } from "../sessionArtifacts.ts"
 import { unwrapContainerDisplayToolName } from "../sandbox/containerToolRouter.ts"
-import { isOpaqueSubqReasoningToken } from "../subqProviderPlugin.ts"
 import {
   emitBackgroundJobUpdate,
   findBackgroundJobByShellId,
@@ -303,7 +302,7 @@ export function handleOpenCodeEvent(
 
     case "session.reasoning.delta": {
       const delta = typeof data["delta"] === "string" ? data["delta"] : ""
-      if (delta.length > 0 && !isOpaqueSubqReasoningToken(delta)) {
+      if (delta.length > 0) {
         ensureActiveTurnStarted()
         ctx.recordTurnDeltaTiming(sessionID)
         ctx.emit({ kind: "thought", text: delta, ...convField })

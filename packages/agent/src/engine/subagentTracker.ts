@@ -1,5 +1,4 @@
-import { Session } from "@opencode/schema"
-import { isOpaqueSubqReasoningToken } from "../subqProviderPlugin.ts"
+import { Session } from "./pluginContract.ts"
 import {
   extractLocationDirectory,
   type TrackedSubagentState,
@@ -242,7 +241,7 @@ export function handleSubagentEvent(
 
     case "session.reasoning.delta": {
       const delta = typeof data["delta"] === "string" ? data["delta"] : ""
-      if (delta.length === 0 || isOpaqueSubqReasoningToken(delta)) break
+      if (delta.length === 0) break
       if (sub.reply.length > 0) promoteSubagentInterimReply(ctx, sub)
       const tail = sub.activity[sub.activity.length - 1]
       if (tail && tail.kind === "thought" && tail.running === true) {

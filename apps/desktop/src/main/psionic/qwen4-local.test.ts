@@ -819,8 +819,8 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
       windowBus: fakeBus
     })
     const nextPrefs = coordinator.enterLocalOnlyMode()
-    expect(nextPrefs.selectedModel).toBe("agent-q/agent-q")
-    expect(engineModel).toBe("agent-q/agent-q")
+    expect(nextPrefs.selectedModel).toBe("psionic/qwen4-35b-a3b")
+    expect(engineModel).toBe("psionic/qwen4-35b-a3b")
   })
 
   it("reuses a live owned psionic-qwen4-serve child while /health is busy in single-threaded inference and cancels cleanly on dispose()", async () => {

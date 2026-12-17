@@ -3,9 +3,7 @@ import { Html } from "effect/ui/html"
 import { Effect, Stream } from "effect"
 import type { MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import type { DevWalletStatus } from "@openagentsinc/shared/wallet-bridge.ts"
-import { isDevWalletUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
-import type { MeshWorkspaceTab } from "@openagentsinc/ui/desktop-kit"
+import type { MeshWorkspaceCoreTab } from "@openagentsinc/ui/desktop-kit"
 import { SPLINE_GRAPH_INITIAL_STATE } from "@openagentsinc/ui"
 import {
   ClaimMeshSwarmXpCmd,
@@ -28,12 +26,6 @@ import {
   ToggleDesktopSwarmSeedCmd,
   UpdateMeshApiKeyCmd,
   UpdateMeshEarnPrefsCmd,
-  WalletExportExitCmd,
-  WalletPayCmd,
-  WalletQuoteCmd,
-  WalletReceiveCmd,
-  WalletRefreshCmd,
-  WalletVerifyP2mrCmd,
   buildPlaygroundDeepLink,
   forgeModeToApi,
   isMeshPlaygroundAlias,
@@ -56,14 +48,7 @@ const clampNotice = (raw: string): string => {
   return words.slice(0, 10).join(" ")
 }
 
-const parseOptionalPositiveInt = (raw: string): number | undefined => {
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return undefined
-  const parsed = Number.parseInt(trimmed, 10)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
-}
-
-const commandsForTab = (tab: MeshWorkspaceTab, authenticated: boolean) => {
+const commandsForTab = (tab: MeshWorkspaceCoreTab, authenticated: boolean) => {
   const overviewCmd = Command.map(FetchMeshOverviewCmd.make({}), (res) =>
     MeshPageMessage.SettledOverview(res)
   )
@@ -116,15 +101,6 @@ const commandsForTab = (tab: MeshWorkspaceTab, authenticated: boolean) => {
       ]
     case "credits":
       return [overviewCmd, creditsCmd]
-    case "wallet":
-      return isDevWalletUiEnabled()
-        ? [
-            overviewCmd,
-            Command.map(WalletRefreshCmd.make({}), (res) =>
-              MeshPageMessage.SettledWalletRefresh(res)
-            )
-          ]
-        : [overviewCmd, creditsCmd]
   }
 }
 
@@ -139,8 +115,8 @@ type MeshNavCommand<R> = Command.Issued<
 const makeMeshPageComponent = <RPush, RReplace = RPush>(
   name: string,
   nav: {
-    readonly pushTab: (tab: MeshWorkspaceTab) => MeshNavCommand<RPush> | null
-    readonly replaceTab: (tab: MeshWorkspaceTab) => MeshNavCommand<RReplace> | null
+    readonly pushTab: (tab: MeshWorkspaceCoreTab) => MeshNavCommand<RPush> | null
+    readonly replaceTab: (tab: MeshWorkspaceCoreTab) => MeshNavCommand<RReplace> | null
     readonly pushChatIndex: () => MeshNavCommand<RPush> | null
   }
 ) =>
@@ -151,7 +127,7 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
     message: MeshPageMessage
   }).make({
   init: ($) => {
-    const resolved = normalizeMeshTab($.props.routeTab, isDevWalletUiEnabled())
+    const resolved = normalizeMeshTab($.props.routeTab)
     const isNarrowViewport =
       typeof window !== "undefined" && typeof window.innerWidth === "number"
         ? window.innerWidth <= 960
@@ -220,26 +196,7 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       apiUpdatingKeyId: null,
       apiNewlyMinted: null,
 
-      creditsAddingCents: null,
-
-      walletStatus: null,
-      walletReceipts: [],
-      walletBackup: null,
-      walletBusy: null,
-      walletNotice: null,
-      walletError: null,
-      walletReceiveRail: "spark",
-      walletReceiveAmount: "",
-      walletReceiveResult: null,
-      walletSendDest: "",
-      walletSendAmount: "",
-      walletPendingQuote: null,
-      walletLastPay: null,
-      walletExpandedReceiptId: null,
-      walletAdvancedOpen: false,
-      walletExitExport: null,
-      walletP2mrDest: "",
-      walletP2mrResult: null
+      creditsAddingCents: null
     }
   },
   subscriptions: ({ props, model }) => {
@@ -298,10 +255,10 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
         }
         return $.model
       }
-      const resolved = normalizeMeshTab(routeTab, isDevWalletUiEnabled())
+      const resolved = normalizeMeshTab(routeTab)
       const embedded = $.props.embedded === true
       const effectiveTab = embedded
-        ? normalizeMeshTab($.model.tab, isDevWalletUiEnabled()).tab
+        ? normalizeMeshTab($.model.tab).tab
         : resolved.tab
       const cmds = commandsForTab(effectiveTab, authenticated)
       const basePatch = {
@@ -324,7 +281,7 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
         }
         return $.model
       }
-      const resolved = normalizeMeshTab(tab, isDevWalletUiEnabled())
+      const resolved = normalizeMeshTab(tab)
       const tabCmds = commandsForTab(resolved.tab, $.props.authenticated)
       if ($.props.embedded === true) {
         return $.evolve({ tab: resolved.tab, notice: null }).run(...tabCmds)
@@ -914,145 +871,6 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
         notice: ok
           ? { tone: "info", text: "Opening checkout." }
           : { tone: "warning", text: clampNotice(error ?? "Stripe checkout not configured.") }
-      }),
-
-    // --- Feature-flagged Dev Wallet ---
-    ClickedWalletRefresh: ($) =>
-      $.evolve({ walletBusy: "refresh", walletError: null, walletNotice: null }).run(
-        Command.map(WalletRefreshCmd.make({}), (res) =>
-          MeshPageMessage.SettledWalletRefresh(res)
-        )
-      ),
-
-    SettledWalletRefresh: ($, { ok, status, receipts, backup, error }) =>
-      $.evolve({
-        walletBusy: null,
-        walletStatus: status,
-        walletReceipts: [...receipts],
-        walletBackup: backup,
-        walletError: ok ? null : error
-      }),
-
-    SelectedWalletReceiveRail: ($, { rail }) => $.evolve({ walletReceiveRail: rail }),
-    ChangedWalletReceiveAmount: ($, { value }) => $.evolve({ walletReceiveAmount: value }),
-
-    ClickedWalletCreateReceive: ($) =>
-      $.evolve({ walletBusy: "receive", walletError: null, walletNotice: null }).run(
-        Command.map(
-          WalletReceiveCmd.make({
-            kind: $.model.walletReceiveRail,
-            amountSats: parseOptionalPositiveInt($.model.walletReceiveAmount)
-          }),
-          (res) => MeshPageMessage.SettledWalletReceive(res)
-        )
-      ),
-
-    SettledWalletReceive: ($, { ok, result, error }) =>
-      $.evolve({
-        walletBusy: null,
-        walletReceiveResult: result,
-        walletNotice: ok ? "Receive request ready." : null,
-        walletError: ok ? null : error
-      }),
-
-    ChangedWalletSendDest: ($, { value }) => $.evolve({ walletSendDest: value }),
-    ChangedWalletSendAmount: ($, { value }) => $.evolve({ walletSendAmount: value }),
-
-    ClickedWalletQuote: ($) => {
-      const destination = $.model.walletSendDest.trim()
-      if (destination.length === 0) {
-        return $.evolve({ walletError: "Enter a payment destination." })
-      }
-      return $.evolve({ walletBusy: "quote", walletError: null, walletNotice: null }).run(
-        Command.map(
-          WalletQuoteCmd.make({
-            destination,
-            amountSats: parseOptionalPositiveInt($.model.walletSendAmount)
-          }),
-          (res) => MeshPageMessage.SettledWalletQuote(res)
-        )
-      )
-    },
-
-    SettledWalletQuote: ($, { ok, quote, error }) =>
-      $.evolve({
-        walletBusy: null,
-        walletPendingQuote: ok ? quote : null,
-        walletError: ok ? null : error
-      }),
-
-    ClickedWalletConfirmSend: ($) => {
-      const destination = $.model.walletSendDest.trim()
-      if (destination.length === 0) return $.model
-      return $.evolve({ walletBusy: "pay", walletError: null, walletNotice: null }).run(
-        Command.map(
-          WalletPayCmd.make({
-            destination,
-            amountSats: parseOptionalPositiveInt($.model.walletSendAmount)
-          }),
-          (res) => MeshPageMessage.SettledWalletPay(res)
-        )
-      )
-    },
-
-    ClickedWalletCancelQuote: ($) => $.evolve({ walletPendingQuote: null }),
-
-    SettledWalletPay: ($, { ok, pay, error }) =>
-      $.evolve({
-        walletBusy: null,
-        walletPendingQuote: null,
-        walletLastPay: pay,
-        walletNotice: ok ? "Payment submitted." : null,
-        walletError: ok ? null : error
-      }).run(
-        Command.map(WalletRefreshCmd.make({}), (res) =>
-          MeshPageMessage.SettledWalletRefresh(res)
-        )
-      ),
-
-    ToggledWalletReceipt: ($, { id, expanded }) =>
-      $.evolve({ walletExpandedReceiptId: expanded ? id : null }),
-
-    ToggledWalletAdvanced: ($, { open }) => $.evolve({ walletAdvancedOpen: open }),
-
-    ClickedWalletExportExit: ($) =>
-      $.evolve({ walletBusy: "export-exit", walletError: null }).run(
-        Command.map(WalletExportExitCmd.make({}), (res) =>
-          MeshPageMessage.SettledWalletExportExit(res)
-        )
-      ),
-
-    SettledWalletExportExit: ($, { ok, result, error }) =>
-      $.evolve({
-        walletBusy: null,
-        walletExitExport: result,
-        walletError: ok ? null : error
-      }),
-
-    ChangedWalletP2mrDest: ($, { value }) => $.evolve({ walletP2mrDest: value }),
-
-    ClickedWalletVerifyP2mr: ($) => {
-      const destAddress = $.model.walletP2mrDest.trim()
-      if (destAddress.length === 0) {
-        return $.evolve({ walletError: "Enter a destination address." })
-      }
-      const status = $.model.walletStatus as DevWalletStatus | null
-      return $.evolve({ walletBusy: "p2mr", walletError: null }).run(
-        Command.map(
-          WalletVerifyP2mrCmd.make({
-            destAddress,
-            balanceSat: status?.balanceSats ?? 10_000
-          }),
-          (res) => MeshPageMessage.SettledWalletVerifyP2mr(res)
-        )
-      )
-    },
-
-    SettledWalletVerifyP2mr: ($, { ok, result, error }) =>
-      $.evolve({
-        walletBusy: null,
-        walletP2mrResult: result,
-        walletError: ok ? null : error
       })
   },
   view: (h, model) => renderMeshPageView(h, model)

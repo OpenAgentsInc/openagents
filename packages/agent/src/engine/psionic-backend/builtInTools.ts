@@ -4,8 +4,8 @@
  * `subagent`) for `PsionicRuntimeBackend` (`Wave 4B` / `#14810`).
  */
 import path from "node:path"
-import { Tool, type WebSearch } from "@opencode/plugin/effect"
-import { Form } from "@opencode/schema"
+import { Tool, type WebSearch } from "../pluginContract.ts"
+import { Form } from "../pluginContract.ts"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"

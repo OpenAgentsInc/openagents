@@ -51,8 +51,7 @@ export default defineConfig(({ command }) => {
             "@openagentsinc/effect-acp",
             "@openagentsinc/shared",
             "@openagentsinc/ui",
-            "@openagentsinc/voice",
-            "@openagentsinc/wallet"
+            "@openagentsinc/voice"
           ]
         }
       },

@@ -1,8 +1,93 @@
 [
   {
+    "screen": "home",
+    "pair": ["landing-brand", "landing-login"],
+    "reason": "Shared site-chrome header brand mark and right-side API pill both navigate to / on SIMPLEDEC14LAUNCH."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-brand", "landing-cta-primary"],
+    "reason": "Header brand mark and hero primary CTA sit in distinct sections on the public landing page."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-brand", "landing-footer-api"],
+    "reason": "Top header brand mark and bottom footer Platform API link sit at opposite ends of the document."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-nav-models", "landing-footer-models"],
+    "reason": "Shared site-chrome top header nav and bottom footer Platform column both link to /models."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-nav-status", "landing-footer-status"],
+    "reason": "Shared site-chrome top header nav and bottom footer Platform column both link to /status."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-login", "landing-cta-primary"],
+    "reason": "Top header pill and hero primary CTA sit in distinct sections on the public landing page."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-login", "landing-cta-secondary"],
+    "reason": "Top header API pill navigates to / while hero secondary API CTA navigates to /docs/api."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-login", "landing-footer-api"],
+    "reason": "Shared site-chrome top header pill and bottom footer Platform column both link to API."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-cta-primary", "landing-cta-secondary"],
+    "reason": "Hero primary CTA navigates to / while hero secondary CTA navigates to /docs/api."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-cta-primary", "landing-footer-api"],
+    "reason": "Hero primary CTA and bottom footer Platform API link sit at opposite ends of the document."
+  },
+  {
+    "screen": "home",
+    "pair": ["landing-cta-secondary", "landing-footer-api"],
+    "reason": "Hero secondary CTA navigates to /docs/api while footer Platform API link navigates to /."
+  },
+  {
     "screen": "mesh-authenticated",
     "pair": ["console-drawer-backdrop", "pg-toggle-left"],
     "reason": "PlatformConsoleShell renders a mobile scrim backdrop alongside the top-bar toggle button to close the left navigation rail."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-brand", "landing-login"],
+    "reason": "Shared site-chrome header brand mark and right-side API pill both navigate to /."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-brand", "landing-footer-api"],
+    "reason": "Shared site-chrome header brand mark and bottom footer Platform API link sit at opposite ends of the document."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-nav-models", "swarm-bento-forge-cta"],
+    "reason": "Shared site-chrome header links to /models while the Surgical LoRA Forge bento card links to /models in context."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-nav-models", "landing-footer-models"],
+    "reason": "Shared site-chrome top header nav and bottom footer Platform column both link to /models."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-nav-status", "landing-footer-status"],
+    "reason": "Shared site-chrome top header nav and bottom footer Platform column both link to /status."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-login", "landing-footer-api"],
+    "reason": "Shared site-chrome top header pill and bottom footer Platform column both link to API."
   },
   {
     "screen": "mesh-logged-out",

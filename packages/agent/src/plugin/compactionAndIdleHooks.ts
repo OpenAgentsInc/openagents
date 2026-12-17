@@ -1,6 +1,6 @@
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { evaluateGoalContinuation } from "@openagentsinc/shared/goal-verification.ts"
-import { Plugin } from "@opencode/plugin/effect"
+import { Plugin } from "../engine/pluginContract.ts"
 import { Effect } from "effect"
 import {
   ConversationSearchIndex,
@@ -16,14 +16,7 @@ import {
   evaluateFaithCheckReply,
   shouldDeferCompactionForCooldown
 } from "../oaHarnessCore.ts"
-import { AGENT_Q_PROVIDER_ID } from "../agentQProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
-import {
-  createLiveSymbolicSessionRuntime,
-  syncSymbolicLedgerFromSession
-} from "../q/liveSymbolicHarness.ts"
-import { renderEpochCompiledLedgerPrompt } from "../q/symbolicLedger.ts"
-import { resolveOpenAgentsSessionsRoot } from "../sessionArtifacts.ts"
 import {
   evaluatePreIdleSemanticFaithCritic,
   validateWorkingSetCompactorDraftWithMemTrace
@@ -164,37 +157,8 @@ export const registerHarnessCompactionAndIdleHooks = (
                   }
                 })
               }
-              let finalSummary = built.summary
-              if (active.providerID === AGENT_Q_PROVIDER_ID) {
-                const sessionsRootForQ = resolveOpenAgentsSessionsRoot(options.sessionsDir)
-                if (st.qSymbolic === null) {
-                  st.qSymbolic = createLiveSymbolicSessionRuntime({
-                    sessionsRoot: sessionsRootForQ,
-                    sessionID: String(event.sessionID),
-                    cwd: st.cwd,
-                    initialPromptText: st.originalUserGoal || st.latestUserTurnText,
-                    userSecurityConstraints: st.userSecurityConstraints
-                  })
-                }
-                const synced = syncSymbolicLedgerFromSession({
-                  runtime: st.qSymbolic,
-                  cwd: st.cwd,
-                  sessionsRoot: sessionsRootForQ,
-                  sessionID: String(event.sessionID),
-                  originalUserGoal: st.originalUserGoal,
-                  latestUserTurnText: st.latestUserTurnText,
-                  userSecurityConstraints: st.userSecurityConstraints,
-                  trackedFiles: [...st.trackedFiles.values()],
-                  trackedCmds: st.trackedCmds,
-                  seq: st.seq
-                })
-                st.qSymbolic.epochRecompiles += 1
-                st.qSymbolic.pendingEpochBoundaryReason = null
-                diag.qEpochRecompiles += 1
-                finalSummary = `${renderEpochCompiledLedgerPrompt(synced)}\n\n${built.summary}`
-              }
               event.result = {
-                summary: finalSummary,
+                summary: built.summary,
                 ...(cooldownGuarded ? { metadata: { keepID: undefined, cooldownGuarded: true } } : {})
               }
               try {

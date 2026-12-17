@@ -1,7 +1,4 @@
 import {
-  AGENT_Q_PROVIDER_ID
-} from "../agentQProviderPlugin.ts"
-import {
   FIREWORKS_PROVIDER_ID
 } from "../fireworksProviderPlugin.ts"
 import {
@@ -25,9 +22,6 @@ import {
   resolvePsionicQwen4ContextLimit,
   type PsionicProviderPluginOptions
 } from "../psionicProviderPlugin.ts"
-import {
-  SUBQ_PROVIDER_ID
-} from "../subqProviderPlugin.ts"
 import { parseModelRef } from "./parseModelRef.ts"
 import {
   PsionicBackendService,
@@ -66,14 +60,12 @@ export const resolveProviderDisplayLabel = (activeRef: {
   readonly providerID: string
   readonly id: string
 }): string => {
-  if (activeRef.providerID === AGENT_Q_PROVIDER_ID) return "Agent Q"
   if (
     activeRef.providerID === OPENAGENTS_PROVIDER_ID &&
     isConfidentialQwen4ModelId(String(activeRef.id))
   ) {
     return "Confidential Cloud · Psionic Qwen 4 Abliterated"
   }
-  if (activeRef.providerID === SUBQ_PROVIDER_ID) return "SubQ Savant"
   if (activeRef.providerID === FIREWORKS_PROVIDER_ID) return "Fireworks AI"
   if (activeRef.providerID === PSIONIC_PROVIDER_ID) {
     if (isPsionicQwen4ModelId(String(activeRef.id))) return "Psionic Qwen 4 Abliterated"

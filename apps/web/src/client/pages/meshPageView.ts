@@ -13,25 +13,12 @@ import {
   MeshRemoteSwarmControlOpSchema,
   MeshTopologySchema
 } from "@openagentsinc/shared/mesh.ts"
-import type {
-  DevWalletBackupStatus,
-  DevWalletExitExport,
-  DevWalletP2mrSweepResult,
-  DevWalletPayResponse,
-  DevWalletQuoteResponse,
-  DevWalletReceiptItem,
-  DevWalletReceiveResponse,
-  DevWalletStatus
-} from "@openagentsinc/shared/wallet-bridge.ts"
-import { isDevWalletUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import {
-  MeshWalletView,
   MeshWorkspaceView,
   type MeshForgeFilter,
   type MeshForgeMode,
   type MeshNetworkSubView,
-  type MeshWalletBusyAction,
-  type MeshWorkspaceTab
+  type MeshWorkspaceCoreTab
 } from "@openagentsinc/ui/desktop-kit"
 import { SplineGraphState } from "@openagentsinc/ui"
 import {
@@ -60,22 +47,12 @@ export const MeshTabLiteral = Schema.Literals([
   "playground",
   "forge",
   "api",
-  "credits",
-  "wallet"
+  "credits"
 ])
 
 export const MeshNetworkSubViewLiteral = Schema.Literals(["graph", "dataflow", "swarm", "fleets"])
 export const MeshForgeFilterLiteral = Schema.Literals(["all", "running", "done", "failed"])
 export const MeshForgeModeLiteral = Schema.Literals(["Surgical LoRA", "JSONL Fine-Tune"])
-export const WalletRailLiteral = Schema.Literals(["lightning", "spark", "bitcoin"])
-export const WalletBusyLiteral = Schema.Literals([
-  "refresh",
-  "receive",
-  "quote",
-  "pay",
-  "export-exit",
-  "p2mr"
-])
 
 const NoticeSchema = Schema.Struct({
   tone: Schema.Literals(["success", "warning", "danger", "info", "primary"]),
@@ -168,27 +145,7 @@ export const MeshPageModel = Schema.Struct({
   apiNewlyMinted: Schema.NullOr(NewlyMintedKeySchema),
 
   // Credits UI state
-  creditsAddingCents: Schema.NullOr(Schema.Number),
-
-  // Feature-flagged dev wallet UI state (inactive when isDevWalletUiEnabled() === false)
-  walletStatus: Schema.NullOr(Schema.Unknown),
-  walletReceipts: Schema.Array(Schema.Unknown),
-  walletBackup: Schema.NullOr(Schema.Unknown),
-  walletBusy: Schema.NullOr(WalletBusyLiteral),
-  walletNotice: Schema.NullOr(Schema.String),
-  walletError: Schema.NullOr(Schema.String),
-  walletReceiveRail: WalletRailLiteral,
-  walletReceiveAmount: Schema.String,
-  walletReceiveResult: Schema.NullOr(Schema.Unknown),
-  walletSendDest: Schema.String,
-  walletSendAmount: Schema.String,
-  walletPendingQuote: Schema.NullOr(Schema.Unknown),
-  walletLastPay: Schema.NullOr(Schema.Unknown),
-  walletExpandedReceiptId: Schema.NullOr(Schema.String),
-  walletAdvancedOpen: Schema.Boolean,
-  walletExitExport: Schema.NullOr(Schema.Unknown),
-  walletP2mrDest: Schema.String,
-  walletP2mrResult: Schema.NullOr(Schema.Unknown)
+  creditsAddingCents: Schema.NullOr(Schema.Number)
 })
 export type MeshPageModel = typeof MeshPageModel.Type
 
@@ -362,55 +319,7 @@ export const MeshPageMessage = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   ClickedAddCredits: { cents: Schema.Number },
-  SettledAddCredits: { ok: Schema.Boolean, error: Schema.NullOr(Schema.String) },
-
-  // Feature-flagged Dev Wallet
-  ClickedWalletRefresh: {},
-  SettledWalletRefresh: {
-    ok: Schema.Boolean,
-    status: Schema.NullOr(Schema.Unknown),
-    receipts: Schema.Array(Schema.Unknown),
-    backup: Schema.NullOr(Schema.Unknown),
-    error: Schema.NullOr(Schema.String)
-  },
-  SelectedWalletReceiveRail: { rail: WalletRailLiteral },
-  ChangedWalletReceiveAmount: { value: Schema.String },
-  ClickedWalletCreateReceive: {},
-  SettledWalletReceive: {
-    ok: Schema.Boolean,
-    result: Schema.NullOr(Schema.Unknown),
-    error: Schema.NullOr(Schema.String)
-  },
-  ChangedWalletSendDest: { value: Schema.String },
-  ChangedWalletSendAmount: { value: Schema.String },
-  ClickedWalletQuote: {},
-  SettledWalletQuote: {
-    ok: Schema.Boolean,
-    quote: Schema.NullOr(Schema.Unknown),
-    error: Schema.NullOr(Schema.String)
-  },
-  ClickedWalletConfirmSend: {},
-  ClickedWalletCancelQuote: {},
-  SettledWalletPay: {
-    ok: Schema.Boolean,
-    pay: Schema.NullOr(Schema.Unknown),
-    error: Schema.NullOr(Schema.String)
-  },
-  ToggledWalletReceipt: { id: Schema.String, expanded: Schema.Boolean },
-  ToggledWalletAdvanced: { open: Schema.Boolean },
-  ClickedWalletExportExit: {},
-  SettledWalletExportExit: {
-    ok: Schema.Boolean,
-    result: Schema.NullOr(Schema.Unknown),
-    error: Schema.NullOr(Schema.String)
-  },
-  ChangedWalletP2mrDest: { value: Schema.String },
-  ClickedWalletVerifyP2mr: {},
-  SettledWalletVerifyP2mr: {
-    ok: Schema.Boolean,
-    result: Schema.NullOr(Schema.Unknown),
-    error: Schema.NullOr(Schema.String)
-  }
+  SettledAddCredits: { ok: Schema.Boolean, error: Schema.NullOr(Schema.String) }
 })
 export type MeshPageMessage = typeof MeshPageMessage.Type
 
@@ -425,7 +334,6 @@ export const renderMeshPageView = (
     })
   }
 
-  const walletEnabled = isDevWalletUiEnabled()
   const onlineNodes = model.overview?.onlineNodes ?? model.earnStatus?.onlineHostsCount ?? 0
   const balanceCents =
     model.creditsBalanceMicros !== null
@@ -514,49 +422,10 @@ export const renderMeshPageView = (
     onRemoteControl: (ctrl) => MeshPageMessage.ClickedRemoteSwarmControl(ctrl)
   })
 
-  const walletSlot = walletEnabled
-    ? MeshWalletView(h, {
-        status: model.walletStatus as DevWalletStatus | null,
-        loading: model.walletBusy === "refresh",
-        busyAction: model.walletBusy as MeshWalletBusyAction | null,
-        notice: model.walletNotice,
-        error: model.walletError,
-        receiveRail: model.walletReceiveRail,
-        receiveAmountDraft: model.walletReceiveAmount,
-        receiveResult: model.walletReceiveResult as DevWalletReceiveResponse | null,
-        sendDestDraft: model.walletSendDest,
-        sendAmountDraft: model.walletSendAmount,
-        pendingQuote: model.walletPendingQuote as DevWalletQuoteResponse | null,
-        lastPay: model.walletLastPay as DevWalletPayResponse | null,
-        receipts: model.walletReceipts as ReadonlyArray<DevWalletReceiptItem>,
-        expandedReceiptId: model.walletExpandedReceiptId,
-        advancedOpen: model.walletAdvancedOpen,
-        backup: model.walletBackup as DevWalletBackupStatus | null,
-        exitExport: model.walletExitExport as DevWalletExitExport | null,
-        p2mrDestDraft: model.walletP2mrDest,
-        p2mrResult: model.walletP2mrResult as DevWalletP2mrSweepResult | null,
-        onRefresh: MeshPageMessage.ClickedWalletRefresh(),
-        onSelectReceiveRail: (rail) => MeshPageMessage.SelectedWalletReceiveRail({ rail }),
-        onChangeReceiveAmount: (value) => MeshPageMessage.ChangedWalletReceiveAmount({ value }),
-        onCreateReceive: MeshPageMessage.ClickedWalletCreateReceive(),
-        onChangeSendDest: (value) => MeshPageMessage.ChangedWalletSendDest({ value }),
-        onChangeSendAmount: (value) => MeshPageMessage.ChangedWalletSendAmount({ value }),
-        onRequestQuote: MeshPageMessage.ClickedWalletQuote(),
-        onConfirmSend: MeshPageMessage.ClickedWalletConfirmSend(),
-        onCancelQuote: MeshPageMessage.ClickedWalletCancelQuote(),
-        onToggleReceipt: (id, expanded) =>
-          MeshPageMessage.ToggledWalletReceipt({ id, expanded }),
-        onToggleAdvanced: (open) => MeshPageMessage.ToggledWalletAdvanced({ open }),
-        onExportExit: MeshPageMessage.ClickedWalletExportExit(),
-        onChangeP2mrDest: (value) => MeshPageMessage.ChangedWalletP2mrDest({ value }),
-        onVerifyP2mr: MeshPageMessage.ClickedWalletVerifyP2mr()
-      })
-    : undefined
-
   return MeshWorkspaceView(h, {
     authenticated: h.props.authenticated,
-    tab: model.tab as MeshWorkspaceTab,
-    onTabChange: (tab) => MeshPageMessage.ClickedTab({ tab }),
+    tab: model.tab as MeshWorkspaceCoreTab,
+    onTabChange: (tab) => MeshPageMessage.ClickedTab({ tab: tab as MeshWorkspaceCoreTab }),
     leftOpen: model.leftOpen,
     onToggleLeft: MeshPageMessage.ToggledLeftRail(),
     playgroundHref: "/playground",
@@ -571,7 +440,6 @@ export const renderMeshPageView = (
     earning,
     notice: model.notice,
     onDismissNotice: MeshPageMessage.DismissedNotice(),
-    walletSlot,
     piratefaceSlot,
     forgeActions: {
       publishingJobId: model.forgePublishingJobId,

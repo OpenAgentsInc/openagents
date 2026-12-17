@@ -15,29 +15,16 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { Plugin } from "@opencode/plugin/effect"
+import type { Plugin } from "../../engine/pluginContract.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import {
-  createAgentQProviderPlugin,
-  type AgentQProviderPluginOptions,
-  type ResolvedAgentQInferenceRoute
-} from "../../agentQProviderPlugin.ts"
 import {
   resolve as resolveServerConnection,
   type ResolvedServerConnection,
   type ResolveServerConnectionOptions
 } from "../../client/serverConnection.ts"
 import { createConvexSyncPlugin } from "../../convexSyncPlugin.ts"
-import {
-  createAntigravityDelegatePlugin,
-  type AntigravityDelegateOpenCodePluginOptions
-} from "../../delegates/antigravityDelegatePlugin.ts"
-import {
-  createClaudeDelegatePlugin,
-  type ClaudeDelegateOpenCodePluginOptions
-} from "../../delegates/claudeDelegatePlugin.ts"
 import { DynamicToolRegistry } from "../../dynamicTools.ts"
 import type { OpenAgentsEngineOptions } from "../../engine/engineTypes.ts"
 import {
@@ -66,13 +53,8 @@ import {
   type PsionicTurnTelemetry
 } from "../../psionicProviderPlugin.ts"
 import type { SessionContainerBinding } from "../../sandbox/containerToolRouter.ts"
-import {
-  createRemoteHostToolRouterPlugin,
-  type RemoteHostExecutionWorldBinding
-} from "../../sandbox/remoteHostToolRouter.ts"
 import { make as makeServerFetch, type ServerFetchOptions } from "../../server/fetch.ts"
 import type { OlmicroShadowSidecarCoordinator } from "../../sidecars/olmicroLayer2Sidecars.ts"
-import { createSubqProviderPlugin } from "../../subqProviderPlugin.ts"
 import { createWebSearchPlugin } from "../../webSearchPlugin.ts"
 import {
   compilePsionicEngineLayer,
@@ -106,18 +88,12 @@ export interface DesktopCloudAndDelegatesLayerOptions extends OpenAgentsEngineOp
   readonly lspWorkspaceManager?: LspWorkspaceManager | undefined
   readonly sidecarCoordinator?: OlmicroShadowSidecarCoordinator | undefined
   readonly getSessionContainer?: ((sessionID: string) => SessionContainerBinding | null) | undefined
-  readonly getSessionRemoteExecution?: ((sessionID: string) => RemoteHostExecutionWorldBinding | null) | undefined
-  readonly registerWorkspaceContextClearer?: ((clearer: (sessionId: string) => void) => void) | undefined
   readonly registerLocalQwenPrewarmBuilder?: ((builder: (input: { readonly providerID: string; readonly modelID?: string | undefined; readonly cwd?: string | undefined; readonly contextTokens?: number | undefined }) => Promise<{ readonly systemPrompt: string; readonly tools: ReadonlyArray<import("../../harness/prefixStability.ts").CanonicalOpenAiFunctionTool> }>) => void) | undefined
-  readonly getSovereignDelegateOrchestrator?: (() => import("../../q/delegates/sovereignDelegates.ts").QSovereignDelegateOrchestrator | null | undefined) | undefined
   readonly getGitHubAuth?: ((sessionID?: string) => import("../../tools/githubTools.ts").GitHubToolsAuthConfig | null) | undefined
   readonly githubFetchImpl?: typeof fetch | undefined
-  /** Optional Desktop-specific delegate & sidecar plugin bindings. */
-  readonly agentQSplitRouter?: { readonly resolveInferenceRoute: (sessionId?: string) => Promise<ResolvedAgentQInferenceRoute | null | undefined> } | undefined
+  /** Optional Desktop-specific sidecar plugin bindings. */
   readonly swarm?: SwarmOpenCodePluginOptions | undefined
   readonly coworkVmPlugin?: Plugin.Plugin | undefined
-  readonly claudeDelegate?: ClaudeDelegateOpenCodePluginOptions | undefined
-  readonly antigravityDelegate?: AntigravityDelegateOpenCodePluginOptions | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly serverConnection?: ResolveServerConnectionOptions | undefined
   readonly inProcessServerFetch?: ServerFetchOptions | undefined
@@ -220,44 +196,13 @@ export function buildDesktopCloudAndDelegatesPlugins(
     ...(options.lspWorkspaceManager !== undefined ? { lspWorkspaceManager: options.lspWorkspaceManager } : {}),
     ...(options.sidecarCoordinator !== undefined ? { sidecarCoordinator: options.sidecarCoordinator } : {}),
     ...(options.getSessionContainer !== undefined ? { getSessionContainer: options.getSessionContainer } : {}),
-    ...((options.getSovereignDelegateOrchestrator !== undefined || options.sovereignDelegateOrchestrator !== undefined)
-      ? { getSovereignDelegateOrchestrator: options.getSovereignDelegateOrchestrator ?? (() => options.sovereignDelegateOrchestrator) }
-      : {}),
-    ...(options.getEnabledExternalDelegates !== undefined ? { getEnabledExternalDelegates: options.getEnabledExternalDelegates } : {}),
     ...(options.getGitHubAuth !== undefined ? { getGitHubAuth: options.getGitHubAuth } : {}),
     ...(options.githubFetchImpl !== undefined ? { githubFetchImpl: options.githubFetchImpl } : {}),
     ...(options.registerLocalQwenPrewarmBuilder !== undefined ? { registerLocalQwenPrewarmBuilder: options.registerLocalQwenPrewarmBuilder } : {}),
     resolveConversationId: options.resolveConversationId
   })
 
-  const agentQMerged: AgentQProviderPluginOptions = {
-    ...(options.psionic?.ensureQwen4ServerBaseUrl ? { ensureQwen4ServerBaseUrl: options.psionic.ensureQwen4ServerBaseUrl } : {}),
-    ...(options.psionic?.restartQwen4Server ? { restartQwen4Server: options.psionic.restartQwen4Server } : {}),
-    ...(options.psionic?.getQwen4ContextLimit ? { getContextLimit: options.psionic.getQwen4ContextLimit } : {}),
-    ...(options.psionic?.isQwen4VisionReady ? { isVisionReady: options.psionic.isQwen4VisionReady } : {}),
-    ...(options.psionic?.isQwen4MtpActive ? { isMtpActive: options.psionic.isQwen4MtpActive } : {}),
-    ...(options.psionic?.onTelemetry ? { onTelemetry: options.psionic.onTelemetry } : {}),
-    ...(options.psionic?.onQwen4StreamProgress ? { onStreamProgress: options.psionic.onQwen4StreamProgress } : {}),
-    ...(options.psionic?.onTurnStatus ? { onTurnStatus: options.psionic.onTurnStatus } : {}),
-    ...(options.psionic?.shouldBumpSampling ? { shouldBumpSampling: options.psionic.shouldBumpSampling } : {}),
-    ...(options.onStreamPhaseChange ? { onStreamPhaseChange: options.onStreamPhaseChange } : {}),
-    ...(options.registerActiveStreamCanceller ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller } : {}),
-    ...(options.registerWorkspaceContextClearer ? { registerWorkspaceContextClearer: options.registerWorkspaceContextClearer } : {}),
-    ...(options.agentQSplitRouter ? { resolveInferenceRoute: options.agentQSplitRouter.resolveInferenceRoute } : {}),
-    ...options.agentQ,
-    onClassEExecReceipt: (receipt) => {
-      if (options.harnessDiagnostics) {
-        options.harnessDiagnostics.qClassEExecCalls += 1
-        if (!receipt.ok && receipt.code !== "constraint_refused") {
-          options.harnessDiagnostics.qClassEExecRefusals += 1
-        }
-      }
-      options.agentQ?.onClassEExecReceipt?.(receipt)
-    }
-  }
-
   const plugins: Array<Plugin.Plugin> = [
-    createAgentQProviderPlugin(agentQMerged),
     neonPlugin,
     ...(options.psionic
       ? [
@@ -268,7 +213,6 @@ export function buildDesktopCloudAndDelegatesPlugins(
           })
         ]
       : []),
-    ...(options.subq ? [createSubqProviderPlugin(options.subq)] : []),
     ...(options.fireworks ? [createFireworksProviderPlugin(options.fireworks)] : []),
     ...(options.rsi === false
       ? []
@@ -284,8 +228,6 @@ export function buildDesktopCloudAndDelegatesPlugins(
         ]),
     ...(options.swarm ? [createSwarmOpenCodePlugin(options.swarm)] : []),
     ...(options.coworkVmPlugin ? [options.coworkVmPlugin] : []),
-    ...(options.claudeDelegate ? [createClaudeDelegatePlugin(options.claudeDelegate)] : []),
-    ...(options.antigravityDelegate ? [createAntigravityDelegatePlugin(options.antigravityDelegate)] : []),
     harnessPlugin,
     createConvexSyncPlugin({
       resolveConversationId: options.resolveConversationId,
@@ -293,13 +235,6 @@ export function buildDesktopCloudAndDelegatesPlugins(
       ...(options.onTurnComplete !== undefined ? { onTurnComplete: options.onTurnComplete } : {})
     }),
     createWebSearchPlugin(),
-    ...(options.getSessionRemoteExecution
-      ? [
-          createRemoteHostToolRouterPlugin({
-            resolveSessionExecutionWorld: (sid) => options.getSessionRemoteExecution?.(sid) ?? null
-          })
-        ]
-      : []),
     ...(options.extraPlugins ?? [])
   ]
 

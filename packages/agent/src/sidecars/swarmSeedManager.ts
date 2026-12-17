@@ -65,9 +65,8 @@ export function resolveSwarmBinaryPath(opts: ResolveSwarmBinaryOptions = {}): st
   }
   if (!opts.isPackaged && opts.repoRoot) {
     candidates.push(
-      path.join(opts.repoRoot, "apps", "desktop", "resources", "psionic", targetDir, binName),
       path.join(opts.repoRoot, "runtime", "local", "build", binName),
-      path.join(opts.repoRoot, "apps", "cli", "build", binName),
+      path.join(opts.repoRoot, "apps", "desktop", "resources", "psionic", targetDir, binName),
     );
   }
   if (!opts.isPackaged) {

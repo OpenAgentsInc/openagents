@@ -108,9 +108,9 @@ const [
     verifyTBenchContainerSession
   }
 ] = await Promise.all([
-  import("../../packages/agent/src/q/tbench/tbenchBatchRunner.ts"),
-  import("../../packages/agent/src/q/tbench/tbenchCatalog.ts"),
-  import("../../packages/agent/src/q/tbench/tbenchRuntime.ts")
+  import("../../packages/agent/src/tbench/tbenchBatchRunner.ts"),
+  import("../../packages/agent/src/tbench/tbenchCatalog.ts"),
+  import("../../packages/agent/src/tbench/tbenchRuntime.ts")
 ])
 
 /**

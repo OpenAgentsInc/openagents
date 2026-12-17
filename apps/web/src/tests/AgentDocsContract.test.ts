@@ -212,14 +212,18 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
       }
     }
 
-    // 3. Every `/v1/...` local loopback control route exists in programmaticHttpRouter.ts
-    const routerSrc = fs.readFileSync(
-      path.join(REPO_ROOT, "packages/agent/src/q/programmaticHttpRouter.ts"),
-      "utf8"
-    )
+    // 3. Every `/v1/...` route referenced in agent docs exists in mounted web routes
+    const routesDir = path.join(REPO_ROOT, "apps/web/src/server/routes")
+    const routeSources = [
+      fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/server/apiRoutes.ts"), "utf8"),
+      ...fs
+        .readdirSync(routesDir)
+        .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+        .map((f) => fs.readFileSync(path.join(routesDir, f), "utf8"))
+    ].join("\n")
     for (const m of allDocs.matchAll(/`(?:GET|POST)\s+(\/v1\/[a-z0-9/_-]+)`/g)) {
       const route = m[1]!
-      assert.include(routerSrc, `"${route}"`, `Undocumented/missing loopback route in router: ${route}`)
+      assert.include(routeSources, `"${route}"`, `Undocumented/missing /v1 route in router: ${route}`)
     }
   })
 

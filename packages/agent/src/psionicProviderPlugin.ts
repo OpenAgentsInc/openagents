@@ -6,7 +6,7 @@
  * normalize Inkling 2 Mini sampling/reasoning parameters, strip unsupported multimodal parts,
  * and perform a single bounded restart-and-retry on loopback connection failures.
  */
-import { Plugin, Provider } from "@opencode/plugin/effect"
+import { Plugin, Provider } from "./engine/pluginContract.ts"
 import { Effect, Option, Redacted } from "effect"
 import { loadPsionicProviderEnvConfigEffect } from "./agentEnvConfig.ts"
 import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/vertex-thoughts.ts"

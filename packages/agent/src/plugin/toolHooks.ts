@@ -1,21 +1,10 @@
-import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { PersistentAgentFileStore } from "../agentStores.ts"
-import { AGENT_Q_PROVIDER_ID } from "../agentQProviderPlugin.ts"
 import { resolveOpenAgentsProjectsRoot } from "../conversationSearch.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
-import {
-  AGENT_Q_DIRECT_SECONDARY_TOOLS,
-  classifyToolCapabilityAndReversibility,
-  computeQApproachSignature,
-  createLiveSymbolicSessionRuntime,
-  evaluateLiveSymbolicToolAuthority,
-  Q_LEDGER_TOOL_NAME,
-  syncSymbolicLedgerFromSession
-} from "../q/liveSymbolicHarness.ts"
-import { Plugin, Tool } from "@opencode/plugin/effect"
+import { Plugin, Tool } from "../engine/pluginContract.ts"
 import { Effect } from "effect"
 import {
   CALL_DYNAMIC_TOOL_NAME
@@ -140,8 +129,7 @@ export const registerHarnessToolHooks = (
           const dispatchDepth = activeDynamicDispatchDepth.get(sid) ?? 0
           const active = resolveSessionProviderAndContext(event.sessionID, st)
           const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
-          const isAgentQ = active.providerID === AGENT_Q_PROVIDER_ID
-          const isLocalQwen = isPsionic || isAgentQ
+          const isLocalQwen = isPsionic
 
           // Normalize `bash` calls onto OpenCode's canonical `shell` tool so models trained on
           // `bash` execute seamlessly while `event.tools` serializes only one shell schema (#14261).
@@ -370,7 +358,6 @@ export const registerHarnessToolHooks = (
             dispatchDepth === 0 &&
             !event.codemode &&
             !isPsionic &&
-            !(isAgentQ && AGENT_Q_DIRECT_SECONDARY_TOOLS.has(event.tool)) &&
             cfg.dynamicTools &&
             (!isSpecialistAgentRole(activeAgentRole) || activeAgentRole === "worker")
           ) {
@@ -522,7 +509,6 @@ export const registerHarnessToolHooks = (
             event.tool === GITHUB_CREATE_ISSUE_TOOL_NAME ||
             event.tool === "todowrite" ||
             event.tool === "question" ||
-            event.tool === Q_LEDGER_TOOL_NAME ||
             event.tool === "ack_notification" ||
             ((event.tool === "shell" || event.tool === "bash") &&
               isPotentiallyMutatingShellCommand(strField(preInpRec, "command")))
@@ -547,120 +533,6 @@ export const registerHarnessToolHooks = (
             diag.loopHardBlocks += 1
             diag.toolPulseCues += 1
             return Effect.fail(new Tool.Error({ message: preSpinEval.hardBlockMessage }))
-          }
-
-          // Agent Q Phase Q6.3 (#14378): Live Predict-Before-Verify extraction, Counterexample
-          // Dead-End blocking, Minimum-Cost Distinguishing-Probe rule, and `#authority`
-          // Reversibility Lattice + Dynamic Session Taint Narrowing.
-          if (isAgentQ) {
-            if (st.qSymbolic === null) {
-              st.qSymbolic = createLiveSymbolicSessionRuntime({
-                sessionsRoot,
-                sessionID: sid,
-                cwd: st.cwd,
-                initialPromptText: st.originalUserGoal || st.latestUserTurnText,
-                userSecurityConstraints: st.userSecurityConstraints
-              })
-            }
-            const qSym = st.qSymbolic
-
-            // Extract & strip optional inline prediction metadata on `shell`/`bash`, or bind staged `q_ledger` prediction.
-            if (event.tool === "shell" || event.tool === "bash") {
-              const rawShellInp = asRecord(event.input)
-              const hasInlinePrediction =
-                typeof rawShellInp["expectedExit"] === "number" ||
-                typeof rawShellInp["expectedSignalSubstring"] === "string" ||
-                typeof rawShellInp["testsHypothesisId"] === "string"
-              if (hasInlinePrediction) {
-                const {
-                  expectedExit: rawExpExit,
-                  expectedSignalSubstring: rawExpSignal,
-                  testsHypothesisId: rawHypId,
-                  ...cleanShellInp
-                } = rawShellInp
-                event.input = cleanShellInp
-                const approachSig = computeQApproachSignature("shell", cleanShellInp)
-                qSym.pendingPredictionsByCallId.set(String(event.id), {
-                  expectedExit: typeof rawExpExit === "number" ? Math.trunc(rawExpExit) : 0,
-                  ...(typeof rawExpSignal === "string" && rawExpSignal.length > 0
-                    ? { expectedSignalSubstring: rawExpSignal }
-                    : {}),
-                  testsHypothesisId:
-                    typeof rawHypId === "string" && rawHypId.trim().length > 0
-                      ? rawHypId.trim()
-                      : "default",
-                  approachSignature: approachSig
-                })
-              } else if (qSym.stagedPrediction !== null) {
-                const cmdText = String(rawShellInp["command"] ?? "")
-                const staged = qSym.stagedPrediction
-                if (!staged.commandOrSignature || cmdText.includes(staged.commandOrSignature)) {
-                  qSym.stagedPrediction = null
-                  const approachSig = computeQApproachSignature("shell", rawShellInp)
-                  qSym.pendingPredictionsByCallId.set(String(event.id), {
-                    expectedExit: staged.expectedExit,
-                    ...(staged.expectedSignalSubstring
-                      ? { expectedSignalSubstring: staged.expectedSignalSubstring }
-                      : {}),
-                    testsHypothesisId: staged.testsHypothesisId,
-                    approachSignature: approachSig
-                  })
-                }
-              }
-            }
-
-            const qCls = classifyToolCapabilityAndReversibility(event.tool, event.input)
-            if (qCls.taintSource !== null) {
-              qSym.sessionTainted = true
-              if (!qSym.taintSources.includes(qCls.taintSource)) {
-                qSym.taintSources.push(qCls.taintSource)
-              }
-            }
-
-            if (event.tool !== Q_LEDGER_TOOL_NAME) {
-              const approachSig = computeQApproachSignature(event.tool, event.input)
-              const adm = qSym.hypothesisTracker.checkActionAdmissible({
-                approachSignature: approachSig,
-                isProductionSourceMutation: qCls.isProductionSourceMutation,
-                ranDistinguishingProbe: qSym.ranDistinguishingProbeSinceHypotheses
-              })
-              if (!adm.allowed) {
-                if (adm.reason?.startsWith("falsified_dead_end_blocked")) {
-                  diag.qCounterexampleBlocks += 1
-                  return Effect.fail(
-                    new Tool.Error({
-                      message: `[Q Counterexample Block] Refused blind retry of falsified approach (${adm.reason}). Formulate a distinct approach or hypothesis before retrying.`
-                    })
-                  )
-                }
-                if (adm.reason?.startsWith("distinguishing_probe_required")) {
-                  diag.qDistinguishingProbeBlocks += 1
-                  return Effect.fail(
-                    new Tool.Error({
-                      message: `[Q Distinguishing-Probe Guard] Refused premature production edit (${adm.reason}). Run a read-only distinguishing probe (read, grep, or read-only shell check) first.`
-                    })
-                  )
-                }
-              }
-
-              const authVerdict = evaluateLiveSymbolicToolAuthority({
-                toolName: event.tool,
-                toolInput: event.input,
-                approachSig,
-                qSym,
-                qCls
-              })
-              if (authVerdict.countedTaintAsk) {
-                diag.qTaintNarrowingAsks += 1
-              }
-              if (authVerdict.blockedMessage !== null) {
-                return Effect.fail(new Tool.Error({ message: authVerdict.blockedMessage }))
-              }
-
-              if (qCls.isReadOnlyProbe && qSym.hypothesisTracker.getActiveHypothesisCount() >= 2) {
-                qSym.ranDistinguishingProbeSinceHypotheses = true
-              }
-            }
           }
 
           if (cfg.toolPulse) {
@@ -825,7 +697,6 @@ export const registerHarnessToolHooks = (
             const cues: Array<string> = []
             const active = resolveSessionProviderAndContext(event.sessionID, st)
             const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
-            const isAgentQ = active.providerID === AGENT_Q_PROVIDER_ID
 
             // Bound oversized tool outputs while preserving deep error tails and coordinating
             // `metadata.truncated` with `@opencode/ToolOutput` so `<sessionsRoot>/<sessionId>/tool-outputs/`
@@ -1113,150 +984,6 @@ export const registerHarnessToolHooks = (
               }
             }
 
-            // Agent Q Phase Q6.3 (#14378): Post-tool Prediction Calibration, Counterexample Falsification,
-            // Monotonic Landmark Lock/Regression, and Overlapping-Edit Landmark Re-Verification.
-            if (isAgentQ && st.qSymbolic !== null) {
-              const qSym = st.qSymbolic
-              const sessionsRootForQ = resolveOpenAgentsSessionsRoot(options.sessionsDir)
-              const callIdStr = String(event.id)
-              const pendingPred = qSym.pendingPredictionsByCallId.get(callIdStr)
-              if (pendingPred) {
-                qSym.pendingPredictionsByCallId.delete(callIdStr)
-                const obsOutput = isCompleted ? readToolResultText(event.result) : event.error.message
-                const actualExit = isCompleted ? exitCode : exitCode !== 0 ? exitCode : 1
-                const predRes = qSym.hypothesisTracker.recordPredictionOutcome(
-                  {
-                    testsHypothesisId: pendingPred.testsHypothesisId ?? "default",
-                    approachSignature: pendingPred.approachSignature,
-                    expectedExit: pendingPred.expectedExit,
-                    ...(pendingPred.expectedSignalSubstring
-                      ? { expectedSignalSubstring: pendingPred.expectedSignalSubstring }
-                      : {})
-                  },
-                  {
-                    actualExit,
-                    output: obsOutput,
-                    seq: st.seq
-                  }
-                )
-                const counts = qSym.hypothesisTracker.getPredictionCounts()
-                const calPct = qSym.hypothesisTracker.getPredictionCalibrationPct()
-                diag.qPredictionChecksTotal = counts.total
-                diag.qPredictionChecksMatched = counts.matched
-                diag.qPredictionCalibrationPct = calPct
-
-                if (predRes.matched) {
-                  cues.push(
-                    `[Q Prediction Verified — calibration=${calPct}% (${counts.matched}/${counts.total})]`
-                  )
-                } else {
-                  qSym.pendingEpochBoundaryReason = "hypothesis_falsified"
-                  cues.push(
-                    `[Q Prediction Falsified — calibration=${calPct}% (${counts.matched}/${counts.total}); counterexample recorded in falsifiedDeadEnds for ${pendingPred.approachSignature}]`
-                  )
-                  if (counts.total >= 2 && calPct < 50) {
-                    cues.push(
-                      `[Q Controller Calibration Alert — prediction calibration dropped to ${calPct}% (${counts.matched}/${counts.total}). Stop guessing and run a minimum-cost distinguishing probe.]`
-                    )
-                  }
-                }
-                syncSymbolicLedgerFromSession({
-                  runtime: qSym,
-                  cwd: st.cwd,
-                  sessionsRoot: sessionsRootForQ,
-                  sessionID: String(event.sessionID),
-                  originalUserGoal: st.originalUserGoal,
-                  latestUserTurnText: st.latestUserTurnText,
-                  userSecurityConstraints: st.userSecurityConstraints,
-                  trackedFiles: [...st.trackedFiles.values()],
-                  trackedCmds: st.trackedCmds,
-                  seq: st.seq
-                })
-              }
-
-              if (toolName === "shell" || toolName === "bash") {
-                const cmdText = strField(inp, "command").trim()
-                if (cmdText && shellEditedFiles.length === 0) {
-                  const subgoalsBefore = qSym.landmarkGuard.exportSubgoals()
-                  const matchedSg = subgoalsBefore.find(
-                    (sg) =>
-                      sg.verifyCommand.length > 0 &&
-                      (cmdText === sg.verifyCommand || cmdText.includes(sg.verifyCommand))
-                  )
-                  const prevLocked = subgoalsBefore.filter((s) => s.status === "verified_locked").length
-                  const stepCheckRes = qSym.landmarkGuard.recordStepCheck(
-                    matchedSg?.id ?? null,
-                    isCompleted ? exitCode : 1,
-                    st.seq
-                  )
-                  if (stepCheckRes.lockedCount > prevLocked && matchedSg) {
-                    qSym.pendingEpochBoundaryReason = "subgoal_locked"
-                    if (qSym.regressedSubgoalsCount > 0) {
-                      qSym.regressedSubgoalsCount = Math.max(0, qSym.regressedSubgoalsCount - 1)
-                    }
-                    cues.push(`[Q Subgoal Locked: ${matchedSg.title} (\`${matchedSg.verifyCommand}\` exit=0)]`)
-                    syncSymbolicLedgerFromSession({
-                      runtime: qSym,
-                      cwd: st.cwd,
-                      sessionsRoot: sessionsRootForQ,
-                      sessionID: String(event.sessionID),
-                      originalUserGoal: st.originalUserGoal,
-                      latestUserTurnText: st.latestUserTurnText,
-                      userSecurityConstraints: st.userSecurityConstraints,
-                      trackedFiles: [...st.trackedFiles.values()],
-                      trackedCmds: st.trackedCmds,
-                      seq: st.seq
-                    })
-                  } else if (stepCheckRes.regressedLockedSubgoal && matchedSg) {
-                    diag.qLandmarkRegressions += 1
-                    qSym.regressedSubgoalsCount += 1
-                    cues.push(
-                      `[Q Landmark Regression: locked subgoal '${matchedSg.title}' failed re-verification (\`${matchedSg.verifyCommand}\` exit=${exitCode}). Fix regression before proceeding.]`
-                    )
-                  }
-                }
-              }
-
-              if ((toolName === "edit" || toolName === "write" || toolName === "patch") && !isErr) {
-                const editedTargets =
-                  toolName === "patch"
-                    ? extractPatchPaths(strField(inp, "patchText", "patch"))
-                    : [strField(inp, "path", "filePath", "file_path")].filter(Boolean)
-                const lockedSubgoals = qSym.landmarkGuard
-                  .exportSubgoals()
-                  .filter((sg) => sg.status === "verified_locked")
-                for (const sg of lockedSubgoals) {
-                  const affected = qSym.subgoalAffectedPaths.get(sg.id) ?? []
-                  const overlaps = editedTargets.some((t) =>
-                    affected.some(
-                      (ap) =>
-                        t === ap ||
-                        t.endsWith(`/${ap}`) ||
-                        path.basename(t) === path.basename(ap)
-                    )
-                  )
-                  if (overlaps && sg.verifyCommand) {
-                    const recheck = spawnSync("sh", ["-c", sg.verifyCommand], {
-                      cwd: st.cwd,
-                      timeout: 5_000,
-                      encoding: "utf8"
-                    })
-                    const recheckExit = recheck.status ?? 1
-                    const stepRes = qSym.landmarkGuard.recordStepCheck(sg.id, recheckExit, st.seq)
-                    if (stepRes.regressedLockedSubgoal) {
-                      diag.qLandmarkRegressions += 1
-                      qSym.regressedSubgoalsCount += 1
-                      cues.push(
-                        `[Q Landmark Regression: editing ${editedTargets.join(", ")} broke locked subgoal '${sg.title}' (\`${sg.verifyCommand}\` exit=${recheckExit}). Restore invariant immediately.]`
-                      )
-                    } else if (recheckExit === 0 && qSym.regressedSubgoalsCount > 0) {
-                      qSym.regressedSubgoalsCount = Math.max(0, qSym.regressedSubgoalsCount - 1)
-                    }
-                  }
-                }
-              }
-            }
-
             // ToolPulse Sliding-Window Warning (2nd occurrence queued in execute.before, #14225)
             const callKey = String(event.id)
             const pendingLoopWarn = st.pendingLoopWarnByCallId.get(callKey)
@@ -1376,7 +1103,7 @@ export const registerHarnessToolHooks = (
               const postSpinEval = evaluateReadOnlySpinGuard({
                 consecutiveReadOnlySteps: st.consecutiveReadOnlySteps,
                 softSpinCap: currentSpinCap,
-                enforceLocalCap: isPsionic || isAgentQ || active.contextTokens <= 32_768,
+                enforceLocalCap: isPsionic || active.contextTokens <= 32_768,
                 isGoalModeTurn: st.isGoalModeTurn,
                 isSpecialistRole: isSpecialistAgentRole(String(event.agent ?? "build").toLowerCase()),
                 isIncomingToolReadOnly: true,

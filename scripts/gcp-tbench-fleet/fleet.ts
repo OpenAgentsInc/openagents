@@ -26,7 +26,7 @@ import {
   type TBenchInferenceReplicaSpec,
   type TBenchWorkerNodeSpec,
   type TBenchWorkersManifestSchema
-} from "../../packages/agent/src/q/tbench/index.ts"
+} from "../../packages/agent/src/tbench/index.ts"
 
 export type GcpTBenchFleetTier = "tier-a" | "tier-b" | "tier-c"
 

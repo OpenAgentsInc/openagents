@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { Model, Plugin, Provider } from "@opencode/plugin/effect"
+import { Model, Plugin, Provider } from "@openagentsinc/agent/engine/pluginContract.ts"
 import { Effect } from "effect"
 import {
   ACK_NOTIFICATION_ACCEPTED_TEXT,
@@ -3582,7 +3582,7 @@ describe("OpenAgentsEngine live Effect SDK harness integration", () => {
                 ...Provider.Info.empty(providerID),
                 name: "OpenAI Test",
                 activation: "enabled",
-                package: "@opencode/ai/providers/openai-compatible",
+                package: "openai-compatible",
                 settings: {
                   baseURL: `http://127.0.0.1:${port}/v1`,
                   apiKey: "test-openai-key"

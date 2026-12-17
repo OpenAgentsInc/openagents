@@ -7,8 +7,7 @@ import {
   renderMeshModelsTableMarkdown,
   renderOaDesktopCliMarkdown,
   renderOaMcpCliMarkdown,
-  renderOaProCliMarkdown,
-  renderOpenAgentsCliMarkdown
+  renderOaProCliMarkdown
 } from "./generatedDocsData.ts"
 
 export interface DocsNavItem {
@@ -142,7 +141,6 @@ const interpolateDocTemplate = (
     .replaceAll("{{generated:api_groups}}", renderApiEndpointGroupsMarkdown(origin))
     .replaceAll("{{generated:mcp_tools}}", renderMcpToolCatalogMarkdown())
     .replaceAll("{{generated:cli_overview}}", renderCliOverviewMarkdown(origin))
-    .replaceAll("{{generated:cli_openagents}}", renderOpenAgentsCliMarkdown(origin))
     .replaceAll("{{generated:cli_oa_desktop}}", renderOaDesktopCliMarkdown(origin))
     .replaceAll("{{generated:cli_oa_pro}}", renderOaProCliMarkdown(origin))
     .replaceAll("{{generated:cli_oa_mcp}}", renderOaMcpCliMarkdown(origin))

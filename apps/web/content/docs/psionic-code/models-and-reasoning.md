@@ -45,7 +45,7 @@ Psionic Code supports three authentication methods against `{{origin}}`:
    export OPENAGENTS_TOKEN=oa_live_...
    ```
 
-Inside the TUI, use `/login`, `/login email <addr>`, `/login code <addr> <6-digits>`, `/login key <token>`, `/whoami` (displays account email and USD credits), and `/logout`. Credentials are stored with `0600` permissions in `~/.openagents/psionic-code/auth.json` (and Psionic Code also detects shared credentials created by `openagents login`).
+Inside the TUI, use `/login`, `/login email <addr>`, `/login code <addr> <6-digits>`, `/login key <token>`, `/whoami` (displays account email and USD credits), and `/logout`. Credentials are stored with `0600` permissions in `~/.openagents/psionic-code/auth.json` (or created via `psionic-code login`).
 
 ## Supported models
 

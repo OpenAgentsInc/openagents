@@ -30,7 +30,6 @@ catalogs:
 allowBuilds:
   electron: true
   esbuild: true
-  better-sqlite3: false
   "@parcel/watcher": false
   electron-winstaller: false
 
@@ -51,14 +50,6 @@ peerDependencyRules:
     vite: "*"
 
 minimumReleaseAgeExclude:
-  - '@opencode/ai@2.5.1'
-  - '@opencode/client@2.5.1'
-  - '@opencode/codemode@2.5.1'
-  - '@opencode/http-recorder@2.5.1'
-  - '@opencode/plugin@2.5.1'
-  - '@opencode/protocol@2.5.1'
-  - '@opencode/schema@2.5.1'
-  - '@opencode/util@2.5.1'
   - '@opentui/core@0.9.18'
   - '@opentui/keymap@0.9.18'
   - '@opentui/core-darwin-arm64@0.9.18'
@@ -78,7 +69,6 @@ minimumReleaseAgeExclude:
   - '@effect/ui-devtools@4.2.0'
   - '@effect/vitest@4.2.0'
   - effect@4.2.0
-  - '@anthropic-ai/claude-agent-sdk@0.3.335'
   - '@anomaly/tear@0.3.1'
   - '@anomaly/tear-cli-darwin-arm64@0.3.1'
   - '@anomaly/tear-cli-darwin-x64@0.3.1'
@@ -86,19 +76,6 @@ minimumReleaseAgeExclude:
   - '@anomaly/tear-cli-linux-x64@0.3.1'
   - '@anomaly/tear-cli-win32-arm64@0.3.1'
   - '@anomaly/tear-cli-win32-x64@0.3.1'
-
-# Never download or bundle the ~404 MB proprietary platform Claude Code CLI binaries;
-# OpenAgents Desktop resolves the user's locally installed `claude` executable via
-# `Options.pathToClaudeCodeExecutable` (#14283).
-ignoredOptionalDependencies:
-  - '@anthropic-ai/claude-agent-sdk-darwin-arm64'
-  - '@anthropic-ai/claude-agent-sdk-darwin-x64'
-  - '@anthropic-ai/claude-agent-sdk-linux-arm64'
-  - '@anthropic-ai/claude-agent-sdk-linux-arm64-musl'
-  - '@anthropic-ai/claude-agent-sdk-linux-x64'
-  - '@anthropic-ai/claude-agent-sdk-linux-x64-musl'
-  - '@anthropic-ai/claude-agent-sdk-win32-arm64'
-  - '@anthropic-ai/claude-agent-sdk-win32-x64'
 
 patchedDependencies:
   '@opentui/core@0.9.18': patches/@opentui__core@0.9.18.patch

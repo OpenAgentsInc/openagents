@@ -132,8 +132,6 @@ function makeBackendWithLocalModels(localModels: DesktopSwarmLocalModelAdapter) 
     windowBus: { primaryWindow: () => null, pushIdeEventToWeb: () => {} } as never,
     getNotificationsEnabled: () => false,
     getEngine: () => null,
-    antigravityDelegate: { getStatus: () => ({ availableModels: [] }) } as never,
-    claudeDelegate: {} as never,
     localModels
   })
 }

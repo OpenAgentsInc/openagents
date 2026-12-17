@@ -1,7 +1,7 @@
 // Firm reason: 6 (First-class read_pdf tool for @openagentsinc/agent & Psionic Code with text, info, search, and visual modes, #14336 / #14780).
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Tool } from "@opencode/plugin/effect"
+import { Tool } from "../engine/pluginContract.ts"
 import { Effect, Option, Schema } from "effect"
 import {
   DEFAULT_PDF_RENDER_DPI,

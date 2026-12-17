@@ -4,7 +4,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { Plugin, WebSearch } from "@opencode/plugin/effect"
+import type { Plugin, WebSearch } from "../pluginContract.ts"
 import * as Data from "effect/Data"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"

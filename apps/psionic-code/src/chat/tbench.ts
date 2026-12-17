@@ -18,7 +18,7 @@ import {
   isSealedTBenchSplit,
   resolveManagedTBenchRepoDir,
   resolveTBenchTask
-} from "@openagentsinc/agent/q/tbench/tbenchCatalog.ts"
+} from "@openagentsinc/agent/tbench/tbenchCatalog.ts"
 import {
   ensureTBenchContainerRuntime,
   ensureTBenchTaskImage,
@@ -28,7 +28,7 @@ import {
   stopTBenchContainerSession,
   verifyTBenchContainerSession,
   type TBenchCommandRunner
-} from "@openagentsinc/agent/q/tbench/tbenchRuntime.ts"
+} from "@openagentsinc/agent/tbench/tbenchRuntime.ts"
 import type {
   TBenchActiveContainerSession,
   TBenchCatalogOptions,
@@ -36,7 +36,7 @@ import type {
   TBenchProgressCallbacks,
   TBenchTaskDescriptor,
   TBenchVerificationResult
-} from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
+} from "@openagentsinc/agent/tbench/tbenchTypes.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { execInContainer } from "../tools/containerTools.ts"
 

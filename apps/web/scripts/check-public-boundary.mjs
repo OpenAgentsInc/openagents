@@ -27,8 +27,6 @@ const PUBLIC_DIRS = [
   "../../packages/voice/src",
   "../../packages/effect-acp/src",
   "../../apps/desktop",
-  "../../apps/ios",
-  "../../apps/android",
   "confect",
   "convex",
   "evals"

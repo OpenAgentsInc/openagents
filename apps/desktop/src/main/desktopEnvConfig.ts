@@ -48,8 +48,6 @@ export interface DesktopMainEnvConfig {
   readonly anthropicApiKey: Option.Option<Redacted.Redacted<string>>
   readonly authToken: Option.Option<Redacted.Redacted<string>>
   readonly ergoApiKey: Option.Option<Redacted.Redacted<string>>
-  readonly subqApiKey: Option.Option<Redacted.Redacted<string>>
-  readonly subqBaseUrl: Option.Option<string>
 }
 
 export const desktopMainEnvConfig: Config.Config<DesktopMainEnvConfig> = Config.all({
@@ -64,9 +62,7 @@ export const desktopMainEnvConfig: Config.Config<DesktopMainEnvConfig> = Config.
   openaiApiKey: optRedacted("OPENAI_API_KEY"),
   anthropicApiKey: optRedacted("ANTHROPIC_API_KEY"),
   authToken: optRedacted("OA_AUTH_TOKEN"),
-  ergoApiKey: optRedacted("OA_PSIONIC_ERGO_API_KEY"),
-  subqApiKey: optRedacted("SUBQ_API_KEY"),
-  subqBaseUrl: optString("SUBQ_BASE_URL")
+  ergoApiKey: optRedacted("OA_PSIONIC_ERGO_API_KEY")
 })
 
 const toEnvRecord = (env: Readonly<Record<string, string | undefined>>): Record<string, string> => {

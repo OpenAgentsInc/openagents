@@ -1,35 +1,23 @@
 // Firm reason: 6 (Electron main desktop controller delegating to ManagedRuntime, DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325 #14507).
 import { Effect, Option, Redacted } from "effect"
-import os from "node:os"
-import path from "node:path"
 import { loadDesktopMainEnvConfig } from "./desktopEnvConfig.ts"
 import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage } from "electron"
 import {
-  AgentQControlCoordinator,
-  createAntigravityDelegatePlugin,
-  createClaudeDelegatePlugin,
   createSwarmOpenCodePlugin,
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
-  DEFAULT_SUBQ_BASE_URL,
   disposeDesktopServerAttachment,
   ERGO_API_KEY_SECRET_NAME,
   FIREWORKS_DEFAULT_BASE_URL,
-  isAgentQModelSelection,
   makeDefaultErgoEndpointStatus,
   makeDefaultFireworksEndpointStatus,
-  makeDefaultSubqEndpointStatus,
   OpenAgentsEngine,
-  removeDesktopControlManifest,
   resolveDefaultPsionicSessionsDir,
   resolveEffectiveErgoEndpointUrl,
   resolveFireworksApiKey,
-  resolveLoginShellEnv,
-  shouldBypassCloudAuthForSubmit,
-  SUBQ_API_KEY_SECRET_NAME,
-  syncExternalAgentDelegatesNamespace,
-  writeDesktopControlManifest
+  shouldBypassCloudAuthForSubmit
 } from "@openagentsinc/agent"
+import { resolveLoginShellEnv } from "./shell-env.ts"
 import type { LocalPsionicEndpointInfo } from "@openagentsinc/shared/hybrid-offload.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
@@ -56,13 +44,6 @@ import {
 import { syncDesktopMcpServersToEngine } from "./ipc/antigravityAndMcpIpc.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
-import {
-  applyExecutionTargetForRuntime,
-  applyInferenceTargetForRuntime,
-  buildRoutingSnapshotForRuntime,
-  qualifyInferenceHostForRuntime,
-  toConnectedHostSummary
-} from "./ipc/splitRoutingIpc.ts"
 import { installApplicationMenu } from "./menu.ts"
 import { revealInFileManager } from "./native.ts"
 import {
@@ -70,10 +51,7 @@ import {
   type LocalModelController,
   type LocalModelControllerDeps
 } from "./psionic/localModelController.ts"
-import { AgentQSplitRouter } from "./psionic/agentQSplitRouter.ts"
-import { resolveDesktopAgentQFallback } from "./psionic/agentQSmartFallback.ts"
 import { createDesktopCollaborators, exportDesktopRuntimeDiagnostics } from "./runtimeFactory.ts"
-import { buildDesktopModelsList } from "./providers/byokDesktopHelpers.ts"
 import {
   evaluatePackagedPsionicSmoke,
   runPackagedSmokeCheck,
@@ -91,7 +69,6 @@ import {
   isDesktopDevBuild
 } from "./updater.ts"
 import { createCoworkVmOpenCodePlugin } from "./vm/coworkOpenCodePlugin.ts"
-import { startDesktopMainWalletRpc } from "./wallet/desktopWalletMainRuntime.ts"
 import { setDesktopBadgeCount } from "./windows/attention.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
 import {
@@ -137,32 +114,19 @@ async function disposeDesktopRuntimeResources(rt: DesktopRuntime): Promise<void>
   releaseSleepBlockerHook?.()
   releaseSleepBlockerHook = null
   setDesktopBadgeCount(0)
-  removeDesktopControlManifest(rt.desktopControlManifestPaths)
-  rt.agentQControl.dispose()
   rt.authManager.dispose()
-  const pendingWalletHandle =
-    rt.walletRpcHandle ??
-    (rt.walletRpcReady ? await rt.walletRpcReady.catch(() => null) : null)
-  rt.walletRpcHandle = null
-  rt.walletRpcReady = undefined
 
   await Promise.allSettled([
-    pendingWalletHandle ? pendingWalletHandle.close() : Promise.resolve(),
     rt.localModels.dispose(),
     rt.ergoLocal.dispose(),
-    rt.hostInferLocal?.stop(),
     rt.qwen4Local.dispose(),
     rt.dictation?.dispose(),
-    Promise.resolve(rt.agentQSplitRouter?.dispose()),
     Promise.resolve(rt.desktopHostSwarmSync?.dispose()),
     rt.coworkVmManager?.disposeAll(),
-    rt.agentQControl.tbench.disposeAll(),
     disposeDesktopServerAttachment(rt.psionicServerAttachment, {
       stopOwnedDaemon: getPendingQuitScope() === "quit"
     }),
     rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
-    rt.claudeDelegate.close(),
-    rt.antigravityDelegate.close(),
     rt.sessionMcpHost.close(),
     rt.engine.close(),
     getSharedDesktopArtifactStore().dispose()
@@ -206,34 +170,19 @@ function ensureRuntime(): DesktopRuntime {
     store,
     psionic,
     localModels,
-    hostInferLocal,
     ergoLocal,
     qwen4Local,
     transcribeLocal,
     dictation,
     qwen4TelemetryHub,
     qwen4Popout,
-    surgeryPopout,
-    claudeDelegate,
-    antigravityDelegate
+    surgeryPopout
   } = c
-  const agentQSplitRouter = new AgentQSplitRouter({
-    getPrefs: () => c.getCurrentPrefs(),
-    getActiveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd,
-    onWorkspaceContextClear: (convId) => {
-      engineRef?.clearConversationWorkspaceContext(convId)
-      void qwen4Local.pushWorkspaceContext([]).catch(() => false)
-    }
-  })
   const sidecarMutex = createDesktopSidecarMutualExclusion({
     psionic,
     localModels,
     ergoLocal,
-    qwen4Local,
-    hostInferLocal,
-    isRemoteQwen4Active: () =>
-      isAgentQModelSelection(c.getCurrentPrefs().selectedModel) &&
-      agentQSplitRouter.isRemoteInferenceActive(engineRef?.getDiagnostics().activeSessionId ?? undefined)
+    qwen4Local
   })
 
   const engine = new OpenAgentsEngine({
@@ -241,47 +190,6 @@ function ensureRuntime(): DesktopRuntime {
     sessionsDir: resolveDefaultPsionicSessionsDir(),
     apiOrigin: authManager.apiOrigin,
     requireAuth: true,
-    resolveAgentQUnavailableFallback: async (input) =>
-      resolveDesktopAgentQFallback(
-        {
-          isLocalOnlyMode: () => rt?.localOnlyMode ?? c.initialPrefs.localOnlyMode,
-          isFailClosed: () => c.getCurrentPrefs().agentQFailoverPolicy === "fail_closed",
-          resolveFallbackRemoteRoute: (sessionId) =>
-            agentQSplitRouter.resolveFallbackRemoteRoute(sessionId),
-          getFreshCloudAuthHeader: async () => {
-            if (!authManager.isAuthenticated && !rt?.authVerified) {
-              return null
-            }
-            return await authManager.getFreshAuthHeader({ force: false })
-          },
-          onCloudAuthRefreshed: (header) => {
-            const token = header.replace(/^Bearer\s+/i, "").trim()
-            if (token) engineRef?.setAccessToken(token)
-          },
-          isFireworksAvailable: () => {
-            const hasKey = Boolean(resolveFireworksApiKey(store, safeStorage).apiKey)
-            if (!hasKey) return false
-            const fw = rt?.fireworksStatus
-            return !fw || fw.reachable || fw.checkedAtMs === 0
-          },
-          isSubqAvailable: () => {
-            const hasKey =
-              store.hasSecret(SUBQ_API_KEY_SECRET_NAME) ||
-              Option.isSome(loadDesktopMainEnvConfig().subqApiKey)
-            if (!hasKey) return false
-            const sq = rt?.subqStatus
-            return !sq || sq.reachable || !sq.error
-          },
-          isErgoAvailable: () => {
-            const es = rt?.ergoStatus
-            return Boolean(es?.configured && es.reachable)
-          },
-          onLocalFailureNoFallback: () => {
-            localModels.broadcastNow()
-          }
-        },
-        input
-      ),
     initialAuthHeader: null,
     refreshAuthHeader: ({ force }) => authManager.getFreshAuthHeader({ force }),
     ...(c.localMemoryEncryptionKey !== undefined
@@ -297,19 +205,8 @@ function ensureRuntime(): DesktopRuntime {
       }),
       createCoworkVmOpenCodePlugin({
         resolveSessionVm: (sessionId) => c.coworkVmManager.getSessionVm(sessionId)
-      }),
-      createClaudeDelegatePlugin({
-        manager: claudeDelegate,
-        resolveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd,
-        managedByDynamicNamespace: true
-      }),
-      createAntigravityDelegatePlugin({
-        manager: antigravityDelegate,
-        resolveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd,
-        managedByDynamicNamespace: true
       })
     ],
-    externalSubagentAdapters: [claudeDelegate, antigravityDelegate],
     psionic: {
       ensureServerBaseUrl: sidecarMutex.ensureServerBaseUrl,
       restartServer: sidecarMutex.restartServer,
@@ -342,121 +239,11 @@ function ensureRuntime(): DesktopRuntime {
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
     },
-    subq: {
-      getApiKey: () =>
-        store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
-        Option.getOrNull(Option.map(loadDesktopMainEnvConfig().subqApiKey, Redacted.value)),
-      getBaseUrl: () => Option.getOrElse(loadDesktopMainEnvConfig().subqBaseUrl, () => DEFAULT_SUBQ_BASE_URL),
-      onTelemetry: () => {
-        windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
-      }
-    },
     fireworks: {
       getApiKey: () => resolveFireworksApiKey(store, safeStorage).apiKey,
       getBaseUrl: () => FIREWORKS_DEFAULT_BASE_URL,
       onTelemetry: () => {
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
-      }
-    },
-    agentQ: {
-      resolveInferenceRoute: (sessionId) => agentQSplitRouter.resolveInferenceRoute(sessionId),
-      onRouteTelemetry: (ev) => {
-        qwen4TelemetryHub.setRemoteInferenceRoute(
-          ev.location === "local"
-            ? { location: "local" }
-            : {
-                location: ev.location,
-                hostId: ev.hostId,
-                hostLabel: ev.hostLabel,
-                ...(ev.backend ? { backend: ev.backend } : {}),
-                ...(ev.gpuName ? { gpuName: ev.gpuName } : {}),
-                ...(ev.zdr !== undefined ? { zdr: ev.zdr } : {}),
-                ...(ev.attestationKind ? { attestationKind: ev.attestationKind } : {}),
-                ...(ev.rttMs !== undefined ? { rttMs: ev.rttMs } : {}),
-                ...(ev.queuePosition !== undefined ? { queuePosition: ev.queuePosition } : {}),
-                ...(ev.scrubbedSecretsCount !== undefined
-                  ? { scrubbedSecretsCount: ev.scrubbedSecretsCount }
-                  : {})
-              }
-        )
-      }
-    },
-    fastPath: {
-      enabled: c.getCurrentPrefs().agentQFastPathEnabled !== false,
-      backgroundPrewarmEnabled: c.getCurrentPrefs().agentQFastPathBackgroundPrewarm !== false,
-      registryOptions: {
-        includeBuiltins: true,
-        loadDiskPacks: true,
-        workspaceCwd: c.persistedCwd.cwd,
-        persistProgrammaticRules: true
-      }
-    },
-    fastPathLookupContextProvider: () => {
-      const prefsNow = c.getCurrentPrefs()
-      const activeSid = engineRef?.getDiagnostics().activeSessionId ?? undefined
-      const targets = agentQSplitRouter.getEffectiveTargets(activeSid)
-      const activeCloud = agentQSplitRouter.getActiveCloudSummary(activeSid)
-      const cachedHosts = agentQSplitRouter.getCachedHosts()
-      const matchedInfHost =
-        targets.inferenceTarget !== "local"
-          ? cachedHosts.find(
-              (h) =>
-                h.hostId === targets.inferenceTarget ||
-                h.hostLabel === targets.inferenceTarget ||
-                h.hostname === targets.inferenceTarget
-            )
-          : undefined
-      const agyEnabled = prefsNow.antigravityDelegateEnabled
-      const claudeEnabled = prefsNow.claudeDelegateEnabled
-      const effectiveMode =
-        prefsNow.openagentsMode ?? (rt?.localOnlyMode ? "local" : "cloud")
-      return {
-        appVersion: app.getVersion(),
-        mode: effectiveMode,
-        localOnlyMode: Boolean(rt?.localOnlyMode || effectiveMode === "local"),
-        inferenceHostLabel:
-          activeCloud?.hostLabel ??
-          matchedInfHost?.hostLabel ??
-          (targets.inferenceTarget !== "local" ? targets.inferenceTarget : "This computer"),
-        inferenceBackend:
-          activeCloud?.backend?.toUpperCase() ??
-          (matchedInfHost?.backend
-            ? matchedInfHost.backend.toUpperCase()
-            : process.platform === "darwin"
-              ? "Metal 4"
-              : "Psionic"),
-        inferenceGpuName:
-          activeCloud?.gpuName ??
-          matchedInfHost?.gpuName ??
-          (process.platform === "darwin" ? "Apple Silicon" : "Local GPU"),
-        inferenceTransportLabel:
-          activeCloud
-            ? activeCloud.kind.replace(/_/g, " ")
-            : matchedInfHost
-              ? matchedInfHost.directP2p
-                ? "tailscale direct"
-                : "tailscale relay"
-              : "local loopback",
-        executionHostLabel:
-          targets.executionTarget !== "local" ? targets.executionTarget : "This computer",
-        delegatesSummary: {
-          antigravityStatus: agyEnabled ? "enabled" : "disabled",
-          claudeStatus: claudeEnabled ? "enabled" : "disabled"
-        }
-      }
-    },
-    onFastPathPrewarmSnapshotA: async () => {
-      if (c.getCurrentPrefs().agentQFastPathBackgroundPrewarm === false) return
-      // Non-blocking background warmup while user types Turn 2: wake local Qwen4 only if local inference is active
-      if (!agentQSplitRouter.isRemoteInferenceActive()) {
-        await sidecarMutex.ensureQwen4ServerBaseUrl().catch((err) => {
-          recordNonFatalError("desktop/main", err, "qwen4-prewarm")
-        })
-        if (!engine.getDiagnostics().turnActive) {
-          await qwen4Local.prewarmPrefixSnapshot().catch((err) => {
-            recordNonFatalError("desktop/main", err, "qwen4-snapshot-a-prewarm")
-          })
-        }
       }
     },
     onEvent: createDesktopEngineEventHandler({
@@ -470,10 +257,8 @@ function ensureRuntime(): DesktopRuntime {
   qwen4Local.setTurnActivePredicate(() => engine.getDiagnostics().turnActive)
   qwen4Local.setPrewarmCwdResolver(() => rt?.activeCwd ?? c.persistedCwd.cwd)
   qwen4Local.setPrewarmPayloadProvider(async () => {
-    const selected = c.getCurrentPrefs().selectedModel
-    const providerID = isAgentQModelSelection(selected) ? "agent-q" : "psionic"
     const payload = await engine.buildLocalQwen4PrewarmPayload({
-      providerID,
+      providerID: "psionic",
       cwd: rt?.activeCwd ?? c.persistedCwd.cwd
     })
     return {
@@ -487,7 +272,7 @@ function ensureRuntime(): DesktopRuntime {
     const diag = engine.getDiagnostics()
     if (!diag.turnActive) return
     const selected = c.getCurrentPrefs().selectedModel
-    if (selected !== "psionic/qwen4-35b-a3b" && !isAgentQModelSelection(selected)) return
+    if (selected !== "psionic/qwen4-35b-a3b") return
     windowBus.pushEventToWeb({
       kind: "turn_status",
       phase: status.phase,
@@ -498,135 +283,6 @@ function ensureRuntime(): DesktopRuntime {
   })
   authManager.onSessionChange((session) => {
     engine.setAccessToken(session?.accessToken ?? null)
-  })
-
-  const agentQControl = new AgentQControlCoordinator({
-    engine,
-    antigravityDelegate: c.antigravityDelegate,
-    claudeDelegate: c.claudeDelegate,
-    uiBridge: {
-      getSelectedModel: () => rt?.prefs.selectedModel ?? c.initialPrefs.selectedModel,
-      setSelectedModel: (model) => {
-        if (!rt) return
-        const nextModel = typeof model === "string" && model.trim().length > 0 ? model.trim() : "agent-q/agent-q"
-        const prevPrefs = rt.prefs
-        rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
-        rt.engine.setModel(rt.prefs.selectedModel)
-        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
-        rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
-        windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-        windowBus.pushEventToWeb({
-          kind: "programmatic_ui_sync",
-          selectedModel: rt.prefs.selectedModel
-        })
-      },
-      getActiveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd,
-      setActiveCwd: (cwd) => applyWorkingDirectory(cwd),
-      selectConversationInUi: (conversationId) => {
-        engine.setConversation(conversationId)
-        windowBus.pushEventToWeb({
-          kind: "programmatic_ui_sync",
-          conversationId
-        })
-      },
-      startNewChatInUi: () => {
-        windowBus.sendToFocusedRenderer(OA_IPC.SHORTCUT, "new-chat")
-      },
-      focusWindow: () => {
-        const w = windowBus.primaryWindow()
-        if (w && !w.isDestroyed()) {
-          if (w.isMinimized()) w.restore()
-          w.show()
-          w.focus()
-        }
-      },
-      notifyProgrammaticPromptToUi: (payload) => {
-        windowBus.pushEventToWeb({
-          kind: "programmatic_prompt",
-          ...payload
-        })
-      },
-      listModels: async () => {
-        const localSnap = await localModels.getSnapshotAsync().catch((err) => {
-          recordNonFatalError("desktop/main", err, "local-models-snapshot")
-          return null
-        })
-        return buildDesktopModelsList(
-          localSnap,
-          rt?.ergoStatus ?? null,
-          rt?.subqStatus ?? null,
-          rt?.fireworksStatus ?? null
-        ) as unknown as ReadonlyArray<Record<string, unknown>>
-      },
-      listConnectedHosts: async (opts) => {
-        const hosts = await agentQSplitRouter.refreshHosts({ force: opts?.force === true })
-        return hosts.map(toConnectedHostSummary)
-      },
-      getRoutingSnapshot: (conversationId) =>
-        rt
-          ? buildRoutingSnapshotForRuntime(rt, conversationId)
-          : {
-              inferenceTarget: c.initialPrefs.agentQInferenceTarget ?? "local",
-              executionTarget: c.initialPrefs.agentQExecutionTarget ?? "local",
-              executionCwd: c.persistedCwd.cwd,
-              secretEgressPolicy: c.initialPrefs.agentQSecretEgressPolicy ?? "scrub_secrets",
-              failoverPolicy: c.initialPrefs.agentQFailoverPolicy ?? "ask",
-              shareInferenceOverTailnet: c.initialPrefs.tailnetInferenceShareEnabled === true,
-              idleUnloadMin: c.initialPrefs.tailnetInferenceIdleUnloadMin ?? 15
-            },
-      setInferenceTarget: async (target, conversationId) => {
-        if (!rt) throw new Error("Desktop runtime is not ready")
-        return await applyInferenceTargetForRuntime(rt, target, conversationId)
-      },
-      setExecutionTarget: async (target, cwd, conversationId) => {
-        if (!rt) throw new Error("Desktop runtime is not ready")
-        return await applyExecutionTargetForRuntime(rt, target, cwd, conversationId)
-      },
-      qualifyInferenceHost: async (hostIdOrUrl) => {
-        if (!rt) return { ok: false, error: "Desktop runtime is not ready" }
-        return await qualifyInferenceHostForRuntime(rt, hostIdOrUrl)
-      },
-      getExtraStatus: () => {
-        const isLocal = rt ? rt.localOnlyMode : c.initialPrefs.localOnlyMode
-        return {
-          appVersion: getDisplayAppVersion(),
-          mode: isLocal ? "local" : "cloud",
-          localOnlyMode: isLocal,
-          runtimeTrack: isLocal ? "local" : "pro",
-          egressPolicy: rt?.prefs.egressPolicy ?? c.initialPrefs.egressPolicy ?? "local_with_byo",
-          authVerified: rt?.authVerified ?? false,
-          qwen4Server: qwen4Local.getServerSnapshot(),
-          cloudGpu: agentQSplitRouter.getActiveCloudSummary(),
-          mcpPort: c.sessionMcpHost.getPort(),
-          activeTBenchContainers: rt?.agentQControl.tbench.listActiveSessions().length ?? 0
-        }
-      }
-    },
-    inferControl: {
-      connectInvite: async ({ invite, sessionId }) => {
-        const summary = await agentQSplitRouter.connectCloudTunnelInvite(invite, {
-          ...(sessionId ? { sessionId } : {})
-        })
-        return { cloud: summary, trustTier: "external_cloud", secretScrubbing: true }
-      },
-      disconnect: ({ sessionId } = {}) => {
-        const disconnected = agentQSplitRouter.disconnectCloudGpu(sessionId)
-        return { disconnected, mode: "local" }
-      },
-      status: ({ sessionId } = {}) => {
-        const targets = agentQSplitRouter.getEffectiveTargets(sessionId)
-        const cloud = agentQSplitRouter.getActiveCloudSummary(sessionId)
-        return {
-          inferenceTarget: targets.inferenceTarget,
-          executionTarget: targets.executionTarget,
-          remoteActive: agentQSplitRouter.isRemoteInferenceActive(sessionId),
-          cloud
-        }
-      }
-    },
-    onTBenchCatalogUpdated: (tbenchTasks) => {
-      windowBus.pushIdeEventToWeb({ kind: "tbench_catalog", tbenchTasks })
-    }
   })
 
   const fwResolved = resolveFireworksApiKey(store, safeStorage)
@@ -640,22 +296,14 @@ function ensureRuntime(): DesktopRuntime {
     psionic,
     ergoLocal,
     qwen4Local,
-    hostInferLocal,
     transcribeLocal,
     dictation,
     qwen4TelemetryHub,
-    agentQSplitRouter,
     qwen4Popout,
     surgeryPopout,
     localModels,
     desktopHostSwarmSync: c.desktopHostSwarmSync,
-    walletRpcHandle: null,
-    walletRpcReady: undefined,
     engine,
-    agentQControl,
-    desktopControlManifestPaths: [],
-    claudeDelegate,
-    antigravityDelegate,
     localKeyManager: c.localKeyManager,
     localProjectsStore: c.localProjectsStore,
     localTranscriptsStore: c.localTranscriptsStore,
@@ -671,16 +319,10 @@ function ensureRuntime(): DesktopRuntime {
       store.hasSecret(ERGO_API_KEY_SECRET_NAME) ||
         Option.isSome(loadDesktopMainEnvConfig().ergoApiKey)
     ),
-    subqStatus: makeDefaultSubqEndpointStatus(
-      store.hasSecret(SUBQ_API_KEY_SECRET_NAME) || Option.isSome(loadDesktopMainEnvConfig().subqApiKey),
-      Option.getOrElse(loadDesktopMainEnvConfig().subqBaseUrl, () => DEFAULT_SUBQ_BASE_URL)
-    ),
     fireworksStatus: makeDefaultFireworksEndpointStatus(
       Boolean(fwResolved.apiKey),
       fwResolved.source
     ),
-    claudeDelegateStatus: null,
-    antigravityDelegateStatus: null,
     authVerified: false,
     localOnlyMode: c.initialPrefs.localOnlyMode,
     authCheckInFlight: false,
@@ -719,80 +361,14 @@ function ensureRuntime(): DesktopRuntime {
     .catch((err) => {
       recordNonFatalError("desktop/main", err, "attach-psionic-service-daemon")
     })
-  void syncExternalAgentDelegatesNamespace(engine, {
-    claude: claudeDelegate,
-    antigravity: antigravityDelegate
-  }).catch((err) => {
-    recordNonFatalError("desktop/main", err, "sync-external-delegates")
-  })
   void c.sessionMcpHost
     .start()
-    .then(({ baseUrl }) => {
+    .then(() => {
       if (!rt) return
       syncDesktopMcpServersToEngine(rt)
-      let userDataDir: string | undefined
-      try {
-        userDataDir = app.getPath("userData")
-      } catch {
-        userDataDir = undefined
-      }
-      rt.desktopControlManifestPaths = writeDesktopControlManifest(
-        {
-          version: 1,
-          pid: process.pid,
-          baseUrl,
-          mcpUrl: `${baseUrl}/mcp/openagents`,
-          openAiBaseUrl: `${baseUrl}/v1`,
-          bearerToken: c.sessionMcpHost.getBearerSecret(),
-          startedAtMs: Date.now(),
-          activeCwd: rt.activeCwd,
-          selectedModel: rt.prefs.selectedModel,
-          appVersion: getDisplayAppVersion()
-        },
-        {
-          userDataDir,
-          includeHomeDefault: !isSmokeExitEnabled()
-        }
-      )
     })
     .catch((err) => {
       recordNonFatalError("desktop/main", err, "session-mcp-start")
-    })
-
-  const isolateWalletControlForTest =
-    !process.env["CODER_FOREMAN_CONTROL_FILE"] &&
-    (isSmokeExitEnabled() ||
-      process.env["VITEST"] === "true" ||
-      process.env["NODE_ENV"] === "test")
-  let isolatedWalletControlPath: string | undefined
-  if (isolateWalletControlForTest) {
-    let baseDir: string
-    try {
-      baseDir = app.getPath("userData")
-    } catch {
-      baseDir = os.tmpdir()
-    }
-    isolatedWalletControlPath = path.join(baseDir, `foreman-control-${process.pid}.json`)
-  }
-  rt.walletRpcReady = startDesktopMainWalletRpc({
-    localKeyManager: c.localKeyManager,
-    getPrimaryWindow: () => windowBus.primaryWindow(),
-    showMessageBox: (win, boxOpts) => dialog.showMessageBox(win, boxOpts),
-    ...(isolatedWalletControlPath
-      ? { controlFilePath: isolatedWalletControlPath, mirrorControlFilePaths: [] }
-      : {})
-  })
-    .then((handle) => {
-      if (!rt || runtime !== rt) {
-        void handle.close().catch(() => undefined)
-        return null
-      }
-      rt.walletRpcHandle = handle
-      return handle
-    })
-    .catch((err) => {
-      recordNonFatalError("desktop/main", err, "wallet-rpc-start")
-      return null
     })
 
   runtime = rt
@@ -1038,8 +614,6 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       })
       const hasActiveWork =
         rt.engine.isTurnActive() ||
-        rt.claudeDelegate.getActiveRunCount() > 0 ||
-        rt.antigravityDelegate.getActiveRunCount() > 0 ||
         (runnerHealth !== null && runnerHealth.activeSessions > 0)
       if (hasActiveWork && sleepBlockerId === null) {
         sleepBlockerId = powerSaveBlocker.start("prevent-app-suspension")

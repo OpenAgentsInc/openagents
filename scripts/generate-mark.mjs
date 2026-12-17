@@ -144,18 +144,12 @@ const rasterizeAppIcons = () => {
   const tmp = mkdtempSync(join(tmpdir(), "oa-mark-raster-"))
   try {
     const macSvg = join(tmp, "mac-icon.svg")
-    const iosSvg = join(tmp, "ios-icon.svg")
     writeFileSync(macSvg, macAppIconSvg(1024))
-    writeFileSync(iosSvg, markSvg({ variant: "tile", tileRadius: 0, size: 1024 }))
 
     const renderPng = (svgPath, outPng, px) => {
       mkdirSync(dirname(outPng), { recursive: true })
       execFileSync("rsvg-convert", ["-w", String(px), "-h", String(px), svgPath, "-o", outPng])
     }
-
-    // iOS 1024x1024 full-bleed black tile (iOS applies rounding mask automatically)
-    const iosIcon = join(repoRoot, "apps/ios/OpenAgents/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
-    renderPng(iosSvg, iosIcon, 1024)
 
     // Desktop PNG icons (rounded macOS squircle tile)
     const desktopRes = join(repoRoot, "apps/desktop/resources")

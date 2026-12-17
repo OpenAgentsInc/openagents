@@ -2,7 +2,7 @@
  * Registry editors (`Provider`, `Model`, `Agent`, `Tool`, `Permission`) for
  * `PsionicRuntimeBackend`'s pure Effect v4 `@opencode/plugin/effect` host (`Wave 4B` / `#14810`).
  */
-import { Agent, Model, type Plugin, type Provider, type Tool } from "@opencode/plugin/effect"
+import { Agent, Model, type Plugin, type Provider, type Tool } from "../pluginContract.ts"
 import * as Effect from "effect/Effect"
 import type { McpClientHost } from "./mcpClientHost.ts"
 import type { WebSearchHostState } from "./websearchHost.ts"

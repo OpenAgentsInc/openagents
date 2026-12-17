@@ -6,168 +6,11 @@ export {
   type GoalContinuationSnapshot
 } from "@openagentsinc/shared/goal-verification.ts"
 export {
-  AGENT_Q_CONTEXT_TOKENS,
-  AGENT_Q_DISPLAY_NAME,
-  AGENT_Q_MODEL_ID,
-  AGENT_Q_MODEL_OPTION_ID,
-  AGENT_Q_OUTPUT_TOKENS,
-  AGENT_Q_PROVIDER_ID,
-  buildAgentQPingPongReply,
-  createAgentQProviderPlugin,
-  DEFAULT_AGENT_Q_QWEN4_OUTPUT_TOKENS,
-  ensureAgentQLoopbackUrl,
-  isAgentQModelId,
-  normalizeAgentQQwen4RequestBody,
-  prewarmAgentQSystemPrefix,
-  shouldUseAgentQQwen4Backend,
-  type AgentQBackendMode,
-  type AgentQInferenceLocation,
-  type AgentQProviderPluginOptions,
-  type AgentQRouteTelemetryEvent,
-  type ResolvedAgentQInferenceRoute
-} from "./agentQProviderPlugin.ts"
-export {
   scrubSplitEgressText,
   scrubSplitMessages,
   type ScrubResult
-} from "./q/secretScrubber.ts"
-export {
-  discoverConnectedInferenceHosts,
-  parseSameOwnerTailscalePeers,
-  probeRemoteInferenceGatewayInfo,
-  readLocalTailscaleStatusJson,
-  resolveTailscaleCliBinary,
-  type DiscoveredInferenceHost,
-  type DiscoveredInferenceHostSource,
-  type DiscoverInferenceHostsOptions,
-  type TailscalePeerEntry
-} from "./q/remoteInferenceDiscovery.ts"
-export {
-  computeCertificateSpkiSha256,
-  computeRemoteSessionCacheKey,
-  createSpkiPinnedHttpsFetch,
-  RemoteQwen4Client,
-  signRemoteInferRequestHeaders,
-  type CachedRemoteInferGrant,
-  type ClaimDirectHttpsEndpointInput,
-  type ClaimedCloudTunnelSession,
-  type ClaimedDirectHttpsSession,
-  type RemoteQwen4ClientOptions,
-  type SignRemoteInferRequestInput
-} from "./q/remoteQwen4Client.ts"
-export {
-  connectRemoteTunnelInvite,
-  DEFAULT_TUNNEL_REKEY_MAX_BYTES,
-  DEFAULT_TUNNEL_REKEY_MAX_MS,
-  deriveTunnelRekeyKeys,
-  RemoteTunnelTransport,
-  type ConnectRemoteTunnelOptions,
-  type RemoteTunnelKexMode,
-  type RemoteTunnelP2pResult,
-  type RemoteTunnelTransportStats
-} from "./q/remoteTunnelTransport.ts"
-export {
-  computeAttestationReportDataSha256,
-  type RemoteTunnelHostTelemetry
-} from "./q/remoteTunnelAttestation.ts"
-export {
-  BUILTIN_TEE_TRUSTED_ROOTS,
-  createHardwareTeeQuoteVerifier,
-  verifyHardwareTeeQuote,
-  verifyHardwareTeeQuoteDetailed,
-  type RejectedTeeQuoteResult,
-  type TeeQuoteClaim,
-  type TeeQuoteErrorCode,
-  type TeeQuoteKind,
-  type TeeQuoteVerificationResult,
-  type VerifiedTeeQuoteResult,
-  type VerifyHardwareTeeQuoteOptions
-} from "./q/teeQuoteVerifier.ts"
-export {
-  assertOaciClientPolicy,
-  buildOaciRefusalSigningTranscript,
-  buildOaciRoutingAad,
-  buildOaciUsageSigningTranscript,
-  canonicalizeOaciJcs,
-  generateOaciRequestId,
-  isOaciAtLevel,
-  isOaciAtLevelSufficient,
-  OACI_AT_LEVEL_RANK,
-  OACI_DEFAULT_PACE_INTERVAL_MS,
-  OACI_DEFAULT_PAD_BUCKET_BYTES,
-  OACI_DEFAULT_TTL_MS,
-  OACI_PROTOCOL_VERSION,
-  OACI_REFUSAL_SIGN_DOMAIN,
-  OACI_SIG_HASH_SHRINCS,
-  OACI_SIG_HASH_SLHDSA_256S,
-  OACI_SIG_HYBRID_P256_MLDSA87,
-  OACI_SIG_P256_LEGACY,
-  OACI_USAGE_SIGN_DOMAIN,
-  OaciBlindRefusalError,
-  OaciClient,
-  OaciPolicyError,
-  OaciStreamVerificationError,
-  oaciAtLevelRank, parseOaciSigAlgId, parseOaciStreamEvents, requiresOaciHwPsk,
-  sealOaciInferenceRequest,
-  streamOaciBlindInference,
-  validateOaciRoutingAad,
-  verifyOaciAttestationBindingSignature,
-  type BuildOaciRoutingAadInput,
-  type BuiltOaciRoutingAad,
-  type OaciAtLevel,
-  type OaciBlindInferenceRequest,
-  type OaciBlindInferenceResult,
-  type OaciBlindRefusalReceipt,
-  type OaciBlindRouteConfig,
-  type OaciBlindUsageReceipt,
-  type OaciCachePolicy,
-  type OaciClientOptions,
-  type OaciClientPolicyCheckInput,
-  type OaciCryptoPolicy,
-  type OaciDigestVerifierKeys,
-  type OaciEncryptedUsagePayload,
-  type OaciEndpointDescriptor,
-  type OaciInnerBind,
-  type OaciIsolationPolicy,
-  type OaciPolicyErrorCode,
-  type OaciReceiptSignatureVerifier,
-  type OaciReceiptVerifierConfig,
-  type OaciRefusalSignatureVerifier,
-  type OaciRoutingAad,
-  type OaciRoutingCryptoPolicyWire,
-  type OaciRoutingTraits,
-  type OaciSigAlgId,
-  type OaciSplitStageDescriptor,
-  type OaciStreamChunkEvent,
-  type OaciStreamVerificationErrorCode,
-  type OaciSuiteId,
-  type SealedOaciRequest,
-  type SealOaciRequestInput
-} from "./q/oaciClient.ts"
-export {
-  makeRemoteHostExecutionWorld,
-  RemoteHostTailnetRpcClient,
-  type RemoteExecPollResult,
-  type RemoteFsEditResult,
-  type RemoteFsGlobResult,
-  type RemoteFsGrepMatch,
-  type RemoteFsGrepResult,
-  type RemoteFsReadResult,
-  type RemoteFsWriteResult,
-  type RemoteHostExecutionWorldBundle,
-  type RemoteHostGrant,
-  type RemoteHostHubFallbackTransport,
-  type RemoteHostTailnetRpcClientOptions,
-  type RemoteStepZeroProbeResult
-} from "./q/remoteExecutionWorld.ts"
-export {
-  buildExecutionHostChangedContextDelta,
-  createRemoteHostToolRouterPlugin,
-  shouldUseColocatedControllerFastPath,
-  type RemoteHostExecutionWorldBinding,
-  type RemoteHostToolRouterPluginOptions
-} from "./sandbox/remoteHostToolRouter.ts"
-export * from "./q/index.ts"
+} from "./sandbox/secretScrubber.ts"
+export * from "./providers/oaciClient.ts"
 export {
   buildOpenAgentsSystemNotice,
   CONFIDENTIAL_QWEN4_MODEL_ID,
@@ -268,25 +111,6 @@ export {
   type ResolvedPsionicQwen4Endpoint,
   type ResolvePsionicQwen4EndpointOptions
 } from "./providers/qwen4WorkspaceContext.ts"
-export {
-  createSubqProviderPlugin,
-  DEFAULT_SUBQ_BASE_URL,
-  DEFAULT_SUBQ_MODEL_ID,
-  isOpaqueSubqReasoningToken,
-  isSubqModelId,
-  normalizeSubqRequestBody,
-  resolveSubqBaseUrl,
-  resolveSubqChatCompletionsUrl,
-  resolveSubqModelId,
-  resolveSubqModelsUrl,
-  SUBQ_CONTEXT_TOKENS,
-  SUBQ_MODELS,
-  SUBQ_OUTPUT_TOKENS,
-  SUBQ_PROVIDER_ID,
-  SUBQ_SAVANT_14_MODEL_ID,
-  type SubqProviderModelSpec,
-  type SubqProviderPluginOptions
-} from "./subqProviderPlugin.ts"
 export {
   createFireworksProviderPlugin,
   DEFAULT_FIREWORKS_CONTEXT_TOKENS,
@@ -831,7 +655,6 @@ export {
   type ExternalSubagentEvent,
   type InferencePrewarmResult,
   type OpenAgentsEngineEvent,
-  type AgentQSmartFallbackResolution,
   type OpenAgentsEngineOptions,
   type QuestionAnswerValue
 } from "./OpenAgentsEngine.ts"
@@ -911,38 +734,6 @@ export {
   type PirateFaceSha256Row,
   type PirateFaceSwarmCategoryRow
 } from "./sidecars/piratefaceClient.ts"
-export * from "./delegates/claudeDelegateTypes.ts"
-export {
-  buildClaudeSubprocessEnv,
-  ClaudeDelegateManager,
-  detectLocalClaudeCliAuth,
-  isClaudeVersionAtLeast,
-  isExecutableFile,
-  parseSemverTriplet,
-  resolveClaudeBinaryPath,
-  type ClaudeDelegateManagerDeps,
-  type ClaudeSdkModuleSubset,
-  type CreateGitWorktreeFn
-} from "./delegates/claudeDelegateManager.ts"
-export {
-  buildClaudeDelegateNamespaceRegistration,
-  createClaudeDelegatePlugin,
-  formatClaudeDelegateHandoffNote,
-  syncClaudeDelegateDynamicNamespace,
-  type ClaudeDelegateOpenCodePluginOptions,
-  type DynamicNamespaceHost
-} from "./delegates/claudeDelegatePlugin.ts"
-export {
-  buildAugmentedDeveloperPath,
-  getFastFallbackShellEnv,
-   getUserShell,
-  isNushell,
-  parseShellEnv,
-  prewarmLoginShellEnvOffThread,
-  resetShellEnvCacheForTests,
-  resolveLoginShellEnv,
-  resolveUserShell
-} from "./delegates/shellEnv.ts"
 export {
   readOpenCodeAuthProviderKey,
   readOpenCodeFireworksApiKey,
@@ -957,30 +748,24 @@ export {
   ERGO_MODEL_OPTION_ID,
   FIREWORKS_API_KEY_SECRET_NAME,
   FIREWORKS_MODEL_OPTION_ID,
-  isAgentQModelSelection,
   isConfidentialQwen4ModelSelection,
   isErgoLocalModelSelection,
   isErgoModelSelection,
   isFireworksModelSelection,
   isLocalModelSelection,
   isQwen4LocalModelSelection,
-  isSubqModelSelection,
   isTextOnlyModelSelection,
   LOCAL_MODEL_OPTION_ID,
   makeDefaultErgoEndpointStatus,
   makeDefaultFireworksEndpointStatus,
-  makeDefaultSubqEndpointStatus,
   probeErgoEndpoint,
   probeFireworksEndpoint,
-  probeSubqEndpoint,
   QWEN4_LOCAL_MODEL_OPTION_ID,
   resolveEffectiveErgoEndpointUrl,
   resolveFireworksApiKey,
   sanitizeImageAttachments,
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode,
-  SUBQ_API_KEY_SECRET_NAME,
-  SUBQ_MODEL_OPTION_ID,
   type SecretCipherLike,
   type SecretReaderStore
 } from "./providers/byokDesktopHelpers.ts"
@@ -1073,105 +858,6 @@ export {
   DetachedAgentRunnerClient,
   type DetachedAgentRunnerClientOptions
 } from "./runner/detachedRunnerClient.ts"
-export {
-  ANTIGRAVITY_AUTO_RESUME_PROMPT,
-  ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME,
-  ANTIGRAVITY_DELEGATE_DYNAMIC_NAMESPACE,
-  ANTIGRAVITY_DELEGATE_PERMISSION_PREFIX,
-  ANTIGRAVITY_DELEGATE_RUNTIME_TAG,
-  ANTIGRAVITY_DELEGATE_SUBAGENT_PREFIX,
-  ANTIGRAVITY_DELEGATE_TOOL_NAME,
-  DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
-  MIN_ANTIGRAVITY_ACP_VERSION,
-  type AntigravityAuthMode,
-  type AntigravityDelegateConfig,
-  type AntigravityDelegateRunOutcome,
-  type AntigravityDelegateRunRequest,
-  type AntigravityDelegateStatus,
-  type AntigravityDiscoveredModel,
-  type AntigravityEffortLevel,
-  type AntigravityExecutionMode,
-  type AntigravityProfileMode,
-  type AntigravityQuotaBucket,
-  type AntigravityTierMetadata
-} from "./delegates/antigravityDelegateTypes.ts"
-export {
-  acquireAntigravityRuntimeLease,
-  ANTIGRAVITY_ALLOWED_ARTIFACT_HOST,
-  ANTIGRAVITY_ALLOWED_ARTIFACT_PATH_PREFIX,
-  ANTIGRAVITY_MANIFEST_BASE_URL,
-  compareAntigravitySemver,
-  defaultAntigravityRuntimesDir,
-  detectAntigravityManifestTarget,
-  fetchAntigravityReleaseManifest,
-  installOrUpdateAntigravityCli,
-  isAntigravityVersionSupported,
-  parseAntigravitySemver,
-  probeAntigravityBinaryVersion,
-  pruneUnusedAntigravityVersions,
-  readManagedActiveRecord,
-  releaseAntigravityRuntimeLease,
-  resolveAntigravityBinaryPath,
-  setDirectoryOwnerWritableRecursive,
-  setDirectoryReadOnlyRecursive,
-  validateAntigravityArtifactUrl,
-  type AntigravityInstallProgress,
-  type AntigravityManifestTarget,
-  type AntigravityReleaseManifest,
-  type ManagedAntigravityActiveRecord,
-  type ResolvedAntigravityBinary
-} from "./delegates/antigravityInstaller.ts"
-export {
-  ANTIGRAVITY_QUOTA_TTL_MS,
-  AntigravityQuotaCache,
-  automaticAntigravityAuthMethod,
-  AutoResumeAfterUsageLimitScheduler,
-  buildAntigravitySubprocessEnv,
-  defaultAntigravityProfilesDir,
-  extractValidatedAntigravityTier,
-  isAntigravityAuthRequiredRpcError,
-  openAntigravitySessionWithLazyAuth,
-  parseAntigravityUsageJsonOutput,
-  readAntigravityUsageQuota,
-  sanitizePastedOAuthCallbackInput,
-  startAntigravityOAuthLogin,
-  STRIPPED_ANTIGRAVITY_ENV_KEYS,
-  validateGoogleOAuthAuthorizeUrl,
-  type AntigravityOAuthLoginSession,
-  type PreparedAntigravityLaunchEnv
-} from "./delegates/antigravityAuth.ts"
-export {
-  AcpAgentRunner,
-  DEFAULT_AGY_CONTINUATION_QUIET_MS,
-  DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS,
-  DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS,
-  MAX_AGY_FS_READ_BYTES,
-  type AcpAgentRunnerOptions,
-  type AcpRunnerAttachment,
-  type AcpRunnerPermissionPrompt,
-  type AcpRunnerQuestionPrompt,
-  type AcpRunnerStreamEvent,
-  type AcpRunnerToolEvent,
-  type AcpRunnerTurnInput,
-  type AcpRunnerTurnResult,
-  type AcpRunnerUsageSnapshot
-} from "./delegates/antigravityAcpRunner.ts"
-export {
-  AntigravityDelegateManager,
-  type AntigravityDelegateManagerDeps
-} from "./delegates/antigravityDelegateManager.ts"
-export {
-  buildAntigravityDelegateToolDefinition,
-  createAntigravityDelegatePlugin,
-  DELEGATE_ANTIGRAVITY_INPUT_SCHEMA,
-  formatAntigravityDelegateHandoffNote,
-  type AntigravityDelegateOpenCodePluginOptions
-} from "./delegates/antigravityDelegatePlugin.ts"
-export {
-  buildExternalAgentDelegatesRegistration,
-  syncExternalAgentDelegatesNamespace,
-  type ExternalAgentDelegatesRegistryInput
-} from "./delegates/externalDelegatesNamespace.ts"
 export {
   mcpServerNeedsAuth,
   RECOMMENDED_LOCAL_MCP_CATALOG,
@@ -1350,7 +1036,7 @@ export {
   type OpenAgentsOsVmmRunSummary,
   type OpenAgentsOsVmmStopRunReply
 } from "./os/openagentsOsBridge.ts"
-export * from "./q/tbench/index.ts"
+export * from "./tbench/index.ts"
 export {
   type SessionContainerBinding
 } from "./sandbox/containerToolRouter.ts"
@@ -1358,16 +1044,6 @@ export {
   FileOperationLockAbortedError,
   FileOperationLockManagerService
 } from "./harness/locksAndBudget.ts"
-export {
-  QEventBusService,
-  type QTopicEnvelope
-} from "./q/events.ts"
-export {
-  AntigravityQuotaCacheService,
-  AutoResumeSchedulerService,
-  makeAntigravityQuotaCacheLayer,
-  type AntigravityQuotaCacheApi
-} from "./delegates/antigravityAuth.ts"
 export {
   ShellOutputWatchdogService,
   makeShellOutputWatchdogLayer

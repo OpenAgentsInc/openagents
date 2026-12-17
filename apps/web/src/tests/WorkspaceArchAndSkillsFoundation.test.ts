@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process"
 import http from "node:http"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { promisify } from "node:util"
 import { describe, expect, it } from "vitest"
 import { Context, Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
@@ -40,8 +38,6 @@ import { WorkspaceMachineService } from "../server/WorkspaceMachineService.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 import { WorkspaceWebsiteService } from "../server/WorkspaceWebsiteService.ts"
 import { runCli as runOaProCli } from "../standalone/oa-pro.ts"
-
-const execFileAsync = promisify(execFile)
 
 describe("Architecture Schematics, Blueprint Publishing & Three-Way Skill Sync (#14530)", () => {
   it("mirrors #authority workspace-arch-and-skills-policy.coax three-way sync, bundle secret/path gate, 16px box gutters, and public export sanitizer", () => {
@@ -607,36 +603,6 @@ describe("Architecture Schematics, Blueprint Publishing & Three-Way Skill Sync (
       const archCliJson = JSON.parse(archCliStdout) as { svg: string }
       expect(fs.readFileSync(svgOutFile, "utf8")).toBe(archCliJson.svg)
       expect(archCliJson.svg).toContain("refinery-verify-vm")
-
-      const cliBin = path.resolve(process.cwd(), "../cli/build/openagents")
-      if (!fs.existsSync(cliBin)) {
-        const repoRoot = path.resolve(process.cwd(), "../..")
-        await execFileAsync(
-          "/bin/bash",
-          [path.join(repoRoot, "apps/cli/build.sh"), "--cli"],
-          { cwd: repoRoot, timeout: 90_000 }
-        )
-      }
-      expect(fs.existsSync(cliBin)).toBe(true)
-      const { stdout: cliArchOut } = await execFileAsync(
-        cliBin,
-        [
-          "arch",
-          "describe",
-          "--tag",
-          "sys:release-refinery",
-          "--origin",
-          origin,
-          "--token",
-          aliceToken,
-          "--scope",
-          "project",
-          "--scope-id",
-          proj.projectId
-        ],
-        { timeout: 15_000 }
-      )
-      expect(cliArchOut).toContain("sys:release-refinery")
 
       // 7. Publish leak-gated architecture blueprint and verify live public HTTP route + 422 leak gate
       const pubRes = await invokeHttp(

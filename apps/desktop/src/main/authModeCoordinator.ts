@@ -3,13 +3,12 @@ import type { DesktopAuthManager, DesktopAuthSession } from "./auth.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import {
-  AGENT_Q_MODEL_OPTION_ID,
   ERGO_LOCAL_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
   QWEN4_LOCAL_MODEL_OPTION_ID,
-  isAgentQModelSelection,
+  isErgoLocalModelSelection,
   isLocalModelSelection,
-  shouldBypassCloudAuthForSubmit,
+  isQwen4LocalModelSelection,
   shouldEnterOfflineLocalOnlyMode
 } from "@openagentsinc/agent/providers/byokDesktopHelpers.ts"
 import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
@@ -132,10 +131,22 @@ export function createAuthModeCoordinator(
   }): DesktopPrefs => {
     const rt = deps.ensureRuntime()
     const prevPrefs = rt.prefs
-    const needsModel = !isAgentQModelSelection(rt.prefs.selectedModel)
+    const isStrictLocal =
+      isLocalModelSelection(rt.prefs.selectedModel) ||
+      isQwen4LocalModelSelection(rt.prefs.selectedModel) ||
+      isErgoLocalModelSelection(rt.prefs.selectedModel)
+    const needsModel = !isStrictLocal
     const persistFlag = opts?.persistLocalOnlyFlag === true
     if (needsModel || (persistFlag && !rt.prefs.localOnlyMode)) {
-      const defaultLocalModel = AGENT_Q_MODEL_OPTION_ID
+      const hasInklingInstalled =
+        typeof rt.localModels?.hasAnyInstalledVariant === "function" &&
+        rt.localModels.hasAnyInstalledVariant()
+      const defaultLocalModel =
+        opts?.ergoLocalInstalled && !opts?.qwen4LocalInstalled && !hasInklingInstalled
+          ? ERGO_LOCAL_MODEL_OPTION_ID
+          : hasInklingInstalled && !opts?.qwen4LocalInstalled
+            ? LOCAL_MODEL_OPTION_ID
+            : QWEN4_LOCAL_MODEL_OPTION_ID
       rt.prefs = rt.store.savePrefs({
         ...(persistFlag
           ? { localOnlyMode: true, openagentsMode: "local", runtimeTrack: "local" }
@@ -160,21 +171,22 @@ export function createAuthModeCoordinator(
     rt.authVerified = true
     rt.localOnlyMode = false
     const qwen4Ready = rt.qwen4Local?.getServerSnapshot().state === "ready"
-    const switchAgentQToCloud = isAgentQModelSelection(rt.prefs.selectedModel) && !qwen4Ready
+    const switchUninstalledQwen4ToCloud =
+      isQwen4LocalModelSelection(rt.prefs.selectedModel) && !qwen4Ready
     if (
       rt.prefs.localOnlyMode ||
       rt.prefs.openagentsMode !== "cloud" ||
       rt.prefs.runtimeTrack !== "pro" ||
-      switchAgentQToCloud
+      switchUninstalledQwen4ToCloud
     ) {
       rt.prefs = rt.store.savePrefs({
         localOnlyMode: false,
         openagentsMode: "cloud",
         runtimeTrack: "pro",
         egressPolicy: "pro_cloud",
-        ...(switchAgentQToCloud ? { selectedModel: "google/gemini-4-neon" } : {})
+        ...(switchUninstalledQwen4ToCloud ? { selectedModel: "google/gemini-4-neon" } : {})
       })
-      if (switchAgentQToCloud) {
+      if (switchUninstalledQwen4ToCloud) {
         rt.engine.setModel?.(rt.prefs.selectedModel)
       }
       windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
@@ -219,9 +231,9 @@ export function createAuthModeCoordinator(
     })
     if (
       !isSmokeExitEnabled() &&
-      (isAgentQModelSelection(rt.prefs.selectedModel) ||
-        isLocalModelSelection(rt.prefs.selectedModel) ||
-        rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
+      (isLocalModelSelection(rt.prefs.selectedModel) ||
+        isQwen4LocalModelSelection(rt.prefs.selectedModel) ||
+        isErgoLocalModelSelection(rt.prefs.selectedModel))
     ) {
       void rt.localModels?.probeAndPrewarmIfConfigured?.().catch((err) => {
         recordNonFatalError("desktop/auth-coordinator", err, "local-model-prewarm")

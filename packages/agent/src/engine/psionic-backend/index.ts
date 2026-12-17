@@ -3,7 +3,7 @@
  * powering `OpenAgentsEngine` and Desktop directly on `PsionicEngine` (`< 5ms` boot,
  * `0` `40ms` polling loops, `0` legacy external SDK/client imports).
  */
-import { PermissionSaved, SessionMessage } from "@opencode/schema"
+import { PermissionSaved, SessionMessage } from "../pluginContract.ts"
 import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -278,7 +278,7 @@ function buildBackendImplementation(ctx: {
   readonly registries: ReturnType<typeof createPluginHostRegistries>
   readonly catalogBridge: SessionCatalogBridge
   readonly mcpHost: ReturnType<typeof createMcpClientHost>
-  readonly builtIns: () => ReadonlyArray<import("@opencode/plugin/effect").Tool.Info>
+  readonly builtIns: () => ReadonlyArray<import("../pluginContract.ts").Tool.Info>
   readonly sessions: Map<string, ManagedBackendSession>
   readonly pendingPermissions: Map<string, PendingPermissionSlot>
   readonly pendingForms: Map<string, PendingFormSlot>

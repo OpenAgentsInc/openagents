@@ -1,20 +1,20 @@
-// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190)
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190/#14815)
 /**
- * Canonical Programmatic Multi-Tool Batching (`execute_batch`, #14268 / #14753 / #14780).
+ * Canonical Programmatic Multi-Tool Batching (`execute_batch`, #14268 / #14753 / #14780 / #14815).
  *
- * Shared across OpenAgents Desktop (`buildExecuteBatchTool`) and Psionic Code
- * (`createExecuteBatchWorkspaceTool`, `executeBatchProgram`):
- * - Zero static Tier-1 `event.tools` or `event.system` schema/prompt overhead (`codemode: false`,
- *   excluded from `TIER1_STATIC_CORE_TOOLS` and static system `<dynamic_tool_catalog>` summary);
- * - Hard `<= 120_000 ms` execution timeout (`background` mode strictly disabled);
+ * Pure `node:vm` + Effect v4 implementation shared across Psionic Code
+ * (`createExecuteBatchWorkspaceTool`, `executeBatchProgram`) and OpenAgents Desktop
+ * (`buildExecuteBatchTool`):
+ * - Zero external sandbox dependencies;
+ * - Hard `<= 120_000 ms` CPU + async wall-clock execution timeout (`background` mode disabled);
  * - Unified `BATCH_DISALLOWED_TOOL_NAMES` (`RC-02`) excluding interactive, plan, worktree,
  *   delegation, and synthetic tools from inner batch execution;
- * - No direct `Bun.*` / `fs` / `process` globals — every file and MCP call routes through
- *   the host's audited inner tool gate (`invokeAuditedInnerTool` / `invokeInnerTool`).
+ * - No `Bun.*`, `Deno.*`, `fs`, `process`, `Buffer`, `eval`, or `Function` globals — every
+ *   file and MCP call routes through the host's audited inner tool gate.
  */
-import type { CodeMode, Namespace, Tool as CodeModeTool } from "@opencode/codemode"
-import { Tool } from "@opencode/schema/tool"
-import { Duration, Effect, Option, Schema } from "effect"
+import vm from "node:vm"
+import { Data, Duration, Effect, Option, Schema } from "effect"
+import { Tool } from "../engine/pluginContract.ts"
 import type { ToolSpillBudget } from "../harness/systemPrompt.ts"
 import type { OaHarnessDiagnostics } from "../harness/types.ts"
 import type {
@@ -25,7 +25,11 @@ import type {
   WorkspaceToolOutput
 } from "./workspace/types.ts"
 
-const extractToolInputJsonSchema = (rawInput: unknown): Readonly<Record<string, unknown>> => {
+export class ExecuteBatchToolError extends Data.TaggedError("ExecuteBatchToolError")<{
+  readonly message: string
+}> {}
+
+const extractToolInputJsonSchema = (rawInput: unknown): Record<string, unknown> => {
   if (rawInput === undefined || rawInput === null) {
     return { type: "object", properties: {}, additionalProperties: false }
   }
@@ -35,7 +39,7 @@ const extractToolInputJsonSchema = (rawInput: unknown): Readonly<Record<string, 
         onExcessProperty: "error"
       })
       if (Object.keys(doc.definitions).length === 0) {
-        return doc.schema as unknown as Readonly<Record<string, unknown>>
+        return doc.schema as unknown as Record<string, unknown>
       }
       return {
         ...(doc.schema as unknown as Record<string, unknown>),
@@ -73,6 +77,7 @@ export const EXECUTE_BATCH_MAX_TIMEOUT_MS = 120_000
 export const EXECUTE_BATCH_MAX_TOOL_CALLS = 64
 export const EXECUTE_BATCH_SPILL_THRESHOLD_CHARS = 12_000
 export const EXECUTE_BATCH_SPILL_THRESHOLD_LINES = 600
+const MAX_CAPTURED_BATCH_LOGS = 200
 
 export const EXECUTE_BATCH_SPILL_BUDGET: ToolSpillBudget = {
   thresholdChars: EXECUTE_BATCH_SPILL_THRESHOLD_CHARS,
@@ -81,10 +86,6 @@ export const EXECUTE_BATCH_SPILL_BUDGET: ToolSpillBudget = {
   targetLines: 500
 }
 
-/**
- * Canonical set of interactive, delegation, plan-mode, worktree, and control tools
- * strictly excluded from inner programmatic batch execution (`RC-02`, #14780).
- */
 export const BATCH_DISALLOWED_TOOL_NAMES: ReadonlySet<string> = new Set([
   EXECUTE_BATCH_TOOL_NAME,
   "execute",
@@ -180,34 +181,6 @@ export const parseInnerToolOutputForCodeMode = (result: Tool.Result): Schema.Jso
   return parseInnerContentAsJson(text)
 }
 
-const formatBatchResultText = (result: CodeMode.Result): string => {
-  if (result.ok) {
-    const valStr =
-      typeof result.value === "string"
-        ? result.value
-        : (JSON.stringify(result.value, null, 2) ?? String(result.value))
-    const logsBlock =
-      result.logs && result.logs.length > 0 ? `Logs:\n${result.logs.join("\n")}` : ""
-    const warnBlock =
-      result.warnings && result.warnings.length > 0
-        ? `Warnings:\n${result.warnings.map((w) => `- [${w.kind}] ${w.message}`).join("\n")}`
-        : ""
-    return [valStr, warnBlock, logsBlock].filter((s) => s.length > 0).join("\n\n")
-  }
-  const loc = result.error.location
-    ? ` (line ${result.error.location.line}:${result.error.location.column})`
-    : ""
-  const suggestions =
-    result.error.suggestions && result.error.suggestions.length > 0
-      ? `\nHints: ${result.error.suggestions.join("; ")}`
-      : ""
-  const completedNote =
-    result.toolCalls.length > 0
-      ? `\nAdmitted inner tool calls before failure: ${result.toolCalls.length} (${result.toolCalls.map((c) => c.name).join(", ")}).`
-      : ""
-  return `[execute_batch ${result.error.kind}${loc}] ${result.error.message}${suggestions}${completedNote}`
-}
-
 export interface BatchProgramToolSpec {
   readonly name: string
   readonly namespace?: string | undefined
@@ -240,23 +213,135 @@ export type ExecuteBatchProgramOutcome =
       readonly toolsInvoked: ReadonlyArray<string>
     }
 
-/**
- * Runs a confined `@opencode/codemode` JavaScript batch program over generic tool specs
- * (used by Psionic Code and other hosts that provide their own audited inner tool dispatch).
- */
+const VM_BOOTSTRAP_SOURCE = `(function(hostCall, hostLog, specJson) {
+  const specList = JSON.parse(specJson);
+  const makeUnknownProxy = (scopeLabel, target, knownNames) =>
+    new Proxy(target, {
+      get(obj, prop) {
+        if (typeof prop !== "string" || prop in obj || prop === "then") {
+          return obj[prop];
+        }
+        return async () => {
+          const hint = knownNames.length > 0 ? " Available: " + knownNames.join(", ") : "";
+          const err = new Error("Unknown batch tool '" + scopeLabel + prop + "'." + hint);
+          err.name = "UnknownToolError";
+          throw err;
+        };
+      }
+    });
+
+  const rootTools = Object.create(null);
+  const nsMap = Object.create(null);
+  for (let i = 0; i < specList.length; i++) {
+    const s = specList[i];
+    const invoke = async (args) => {
+      const payload = args === undefined ? "{}" : JSON.stringify(args);
+      const rawRes = await hostCall(s.key, payload === undefined ? "{}" : payload);
+      const parsed = JSON.parse(rawRes);
+      if (!parsed.ok) {
+        const err = new Error(parsed.message);
+        err.name = parsed.kind || "ToolExecutionError";
+        throw err;
+      }
+      return parsed.value;
+    };
+    if (s.namespace) {
+      if (!nsMap[s.namespace]) nsMap[s.namespace] = Object.create(null);
+      nsMap[s.namespace][s.name] = invoke;
+    } else {
+      rootTools[s.name] = invoke;
+    }
+  }
+  for (const ns of Object.keys(nsMap)) {
+    const frozenNs = Object.freeze(nsMap[ns]);
+    rootTools[ns] = makeUnknownProxy("tools." + ns + ".", frozenNs, Object.keys(nsMap[ns]));
+  }
+  const frozenRoot = Object.freeze(rootTools);
+  globalThis.tools = makeUnknownProxy("tools.", frozenRoot, Object.keys(rootTools));
+  globalThis.search = async (query) => {
+    const q = typeof query === "string" ? query.trim().toLowerCase() : "";
+    return specList
+      .filter((s) => !q || s.key.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
+      .map((s) => ({ tool: s.key, description: s.description }));
+  };
+  const fmt = (args) =>
+    args.map((a) => (typeof a === "string" ? a : JSON.stringify(a) ?? String(a))).join(" ");
+  globalThis.console = Object.freeze({
+    log: (...a) => hostLog(fmt(a)),
+    info: (...a) => hostLog(fmt(a)),
+    warn: (...a) => hostLog("[warn] " + fmt(a)),
+    error: (...a) => hostLog("[error] " + fmt(a))
+  });
+})`
+
+const isVmTimeoutError = (err: unknown): boolean => {
+  if (!err || typeof err !== "object") return false
+  const code = (err as { readonly code?: unknown }).code
+  if (code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return true
+  const msg = err instanceof Error ? err.message : String(err)
+  return msg.includes("Script execution timed out")
+}
+
+const classifyBatchError = (err: unknown): { readonly kind: string; readonly message: string } => {
+  if (isVmTimeoutError(err)) {
+    return { kind: "TimeoutExceeded", message: "Script execution timed out." }
+  }
+  if (err && typeof err === "object") {
+    const rawName =
+      typeof (err as { readonly name?: unknown }).name === "string"
+        ? (err as { readonly name: string }).name
+        : ""
+    const rawMsg =
+      typeof (err as { readonly message?: unknown }).message === "string"
+        ? (err as { readonly message: string }).message
+        : String(err)
+    if (
+      rawName === "ToolCallLimitExceeded" ||
+      rawName === "ToolExecutionError" ||
+      rawName === "UnknownToolError" ||
+      rawName === "SyntaxError" ||
+      rawName === "EvalError"
+    ) {
+      return { kind: rawName, message: rawMsg }
+    }
+    return { kind: rawName || "RuntimeError", message: rawMsg }
+  }
+  return { kind: "RuntimeError", message: String(err) }
+}
+
+const formatBatchSuccessText = (value: unknown, logs: ReadonlyArray<string>): string => {
+  const valStr =
+    typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value))
+  const logsBlock = logs.length > 0 ? `Logs:\n${logs.join("\n")}` : ""
+  return [valStr, logsBlock].filter((s) => s.length > 0).join("\n\n")
+}
+
+const formatBatchFailureText = (
+  kind: string,
+  message: string,
+  admittedCalls: ReadonlyArray<string>
+): string => {
+  const completedNote =
+    admittedCalls.length > 0
+      ? `\nAdmitted inner tool calls before failure: ${admittedCalls.length} (${admittedCalls.join(", ")}).`
+      : ""
+  return `[execute_batch ${kind}] ${message}${completedNote}`
+}
+
 export const executeBatchProgram = (
   input: ExecuteBatchProgramInput
 ): Effect.Effect<ExecuteBatchProgramOutcome> =>
   Effect.gen(function* () {
     const validated = validateExecuteBatchCode(input.code, input.background)
     if (!validated.ok) {
-      return {
-        ok: false as const,
+      const out: ExecuteBatchProgramOutcome = {
+        ok: false,
         text: validated.error,
         errorKind: "ValidationError",
         toolCallsCount: 0,
         toolsInvoked: []
       }
+      return out
     }
 
     const timeoutMs = clampExecuteBatchTimeoutMs(input.timeoutMs)
@@ -268,88 +353,185 @@ export const executeBatchProgram = (
       )
     )
 
-    const {
-      CodeMode: CodeModeRuntime,
-      Namespace: NamespaceRuntime,
-      Tool: CodeModeToolRuntime,
-      toolError: makeToolError
-    } = yield* Effect.promise(() => import("@opencode/codemode"))
-    const cmRootTools: Record<string, CodeModeTool.Tool<never> | Namespace.Namespace<never>> = {}
-    const nsBuckets = new Map<string, Record<string, CodeModeTool.Tool<never>>>()
-
-    for (const spec of input.tools) {
-      if (BATCH_DISALLOWED_TOOL_NAMES.has(spec.name)) continue
-      const cmTool = CodeModeToolRuntime.make({
-        description: spec.description,
-        input: spec.inputSchema as CodeModeTool.JsonSchema,
-        output: Schema.Json,
-        execute: (args) =>
-          spec.execute(args ?? {}).pipe(Effect.mapError((message) => makeToolError(message)))
+    let userScript: vm.Script
+    try {
+      userScript = new vm.Script(`(async () => {\n${validated.code}\n})()`, {
+        filename: "execute_batch.js"
       })
-      const ns = spec.namespace?.trim() ?? ""
-      if (ns.length > 0) {
-        let bucket = nsBuckets.get(ns)
-        if (!bucket) {
-          bucket = {}
-          nsBuckets.set(ns, bucket)
-        }
-        bucket[spec.name] = cmTool
-      } else {
-        cmRootTools[spec.name] = cmTool
-      }
-    }
-
-    for (const [nsName, tools] of nsBuckets.entries()) {
-      if (Object.keys(tools).length === 0) continue
-      cmRootTools[nsName] = NamespaceRuntime.make({
-        description: `Tools in namespace '${nsName}'.`,
-        tools
-      })
-    }
-
-    const outcome = yield* CodeModeRuntime.execute({
-      code: validated.code,
-      tools: cmRootTools,
-      limits: {
-        timeoutMs,
-        maxToolCalls
-      }
-    }).pipe(Effect.timeoutOption(Duration.millis(timeoutMs + 250)))
-
-    if (outcome._tag === "None") {
-      return {
-        ok: false as const,
-        text: `[execute_batch TimeoutExceeded] Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`,
-        errorKind: "TimeoutExceeded",
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const out: ExecuteBatchProgramOutcome = {
+        ok: false,
+        text: formatBatchFailureText("SyntaxError", msg, []),
+        errorKind: "SyntaxError",
         toolCallsCount: 0,
         toolsInvoked: []
       }
+      return out
     }
 
-    const result = outcome.value
-    const formatted = formatBatchResultText(result)
-    const toolsInvoked = result.toolCalls.map((c) => c.name)
-    if (!result.ok) {
-      return {
-        ok: false as const,
-        text: formatted,
-        errorKind: result.error.kind,
-        toolCallsCount: result.toolCalls.length,
-        toolsInvoked
+    const dispatchMap = new Map<string, BatchProgramToolSpec>()
+    const serializableSpecs: Array<{
+      readonly key: string
+      readonly name: string
+      readonly namespace: string
+      readonly description: string
+    }> = []
+
+    for (const spec of input.tools) {
+      if (BATCH_DISALLOWED_TOOL_NAMES.has(spec.name)) continue
+      const ns = spec.namespace?.trim() ?? ""
+      const key = ns.length > 0 ? `${ns}.${spec.name}` : spec.name
+      dispatchMap.set(key, spec)
+      serializableSpecs.push({
+        key,
+        name: spec.name,
+        namespace: ns,
+        description: spec.description
+      })
+    }
+
+    const admittedCalls: Array<string> = []
+    const logs: Array<string> = []
+    const abortController = new AbortController()
+
+    const hostLog = (line: string): void => {
+      if (logs.length < MAX_CAPTURED_BATCH_LOGS) {
+        logs.push(String(line))
       }
     }
 
-    return {
-      ok: true as const,
-      text: formatted,
-      value: result.value,
-      toolCallsCount: result.toolCalls.length,
-      toolsInvoked
+    const hostCall = async (key: string, jsonArgs: string): Promise<string> => {
+      if (abortController.signal.aborted) {
+        return JSON.stringify({
+          ok: false,
+          kind: "TimeoutExceeded",
+          message: `Batch execution exceeded hard timeout of ${timeoutMs}ms.`
+        })
+      }
+      const spec = dispatchMap.get(key)
+      if (!spec) {
+        return JSON.stringify({
+          ok: false,
+          kind: "UnknownToolError",
+          message: `Unknown batch tool '${key}'.`
+        })
+      }
+      if (admittedCalls.length >= maxToolCalls) {
+        return JSON.stringify({
+          ok: false,
+          kind: "ToolCallLimitExceeded",
+          message: `Exceeded maximum inner tool call limit of ${maxToolCalls}.`
+        })
+      }
+      admittedCalls.push(key)
+
+      let parsedArgs: unknown = {}
+      try {
+        parsedArgs = jsonArgs ? JSON.parse(jsonArgs) : {}
+      } catch {
+        parsedArgs = {}
+      }
+
+      const exit = await Effect.runPromise(spec.execute(parsedArgs ?? {}).pipe(Effect.result), {
+        signal: abortController.signal
+      })
+      if (exit._tag === "Failure") {
+        return JSON.stringify({
+          ok: false,
+          kind: "ToolExecutionError",
+          message: String(exit.failure)
+        })
+      }
+      return JSON.stringify({
+        ok: true,
+        value: exit.success ?? null
+      })
     }
+
+    const ctx = vm.createContext(Object.create(null), {
+      codeGeneration: { strings: false, wasm: false }
+    })
+    const bootstrapFn = new vm.Script(VM_BOOTSTRAP_SOURCE).runInContext(ctx) as (
+      call: typeof hostCall,
+      log: typeof hostLog,
+      specJson: string
+    ) => void
+    bootstrapFn(hostCall, hostLog, JSON.stringify(serializableSpecs))
+
+    const runEffect = Effect.tryPromise({
+      try: async () => {
+        const rawPromise = userScript.runInContext(ctx, { timeout: timeoutMs })
+        const rawVal = await Promise.resolve(rawPromise)
+        if (
+          rawVal === undefined ||
+          rawVal === null ||
+          typeof rawVal === "string" ||
+          typeof rawVal === "number" ||
+          typeof rawVal === "boolean"
+        ) {
+          return rawVal
+        }
+        return JSON.parse(JSON.stringify(rawVal)) as unknown
+      },
+      catch: (err) => classifyBatchError(err)
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => abortController.abort())),
+      Effect.result,
+      Effect.timeoutOption(Duration.millis(timeoutMs))
+    )
+
+    const timed = yield* runEffect
+    if (timed._tag === "None") {
+      abortController.abort()
+      const msg = `Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
+      const out: ExecuteBatchProgramOutcome = {
+        ok: false,
+        text: formatBatchFailureText("TimeoutExceeded", msg, admittedCalls),
+        errorKind: "TimeoutExceeded",
+        toolCallsCount: admittedCalls.length,
+        toolsInvoked: [...admittedCalls]
+      }
+      return out
+    }
+
+    const res = timed.value
+    if (res._tag === "Failure") {
+      if (res.failure.kind === "TimeoutExceeded") {
+        const msg = `Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
+        const out: ExecuteBatchProgramOutcome = {
+          ok: false,
+          text: formatBatchFailureText("TimeoutExceeded", msg, admittedCalls),
+          errorKind: "TimeoutExceeded",
+          toolCallsCount: admittedCalls.length,
+          toolsInvoked: [...admittedCalls]
+        }
+        return out
+      }
+      const out: ExecuteBatchProgramOutcome = {
+        ok: false,
+        text: formatBatchFailureText(res.failure.kind, res.failure.message, admittedCalls),
+        errorKind: res.failure.kind,
+        toolCallsCount: admittedCalls.length,
+        toolsInvoked: [...admittedCalls]
+      }
+      return out
+    }
+
+    const out: ExecuteBatchProgramOutcome = {
+      ok: true,
+      text: formatBatchSuccessText(res.success, logs),
+      value: res.success,
+      toolCallsCount: admittedCalls.length,
+      toolsInvoked: [...admittedCalls]
+    }
+    return out
   })
 
 export interface BuildExecuteBatchToolDeps {
-  readonly listRegisteredTools: () => Effect.Effect<ReadonlyArray<Tool.Info & { readonly id: string }>>
+  readonly listRegisteredTools: () => Effect.Effect<
+    ReadonlyArray<Tool.Info & { readonly id: string }>
+  >
   readonly dynamicRegistry: DynamicToolRegistryLike
   readonly suppressOpenCodeSessionSearch: boolean
   readonly isPsionicSession: (sessionID: string) => boolean
@@ -366,7 +548,7 @@ export interface BuildExecuteBatchToolDeps {
 }
 
 export const EXECUTE_BATCH_DESCRIPTION = [
-  "Run a confined JavaScript batch program (`@opencode/codemode` sandbox) to compose high-fanout structured MCP or read-only tool calls in memory without sequential LLM round-trips.",
+  "Run a confined JavaScript batch program to compose high-fanout structured MCP or read-only tool calls in memory without sequential LLM round-trips.",
   "USE ONLY WHEN: fanning out, paginating, or joining results across >= 8 structured MCP or read-only tool calls where sequential turns would copy intermediate IDs/JSON back and forth.",
   "NEVER USE FOR: normal 1–5 call `read`/`glob`/`grep`/`edit` coding steps (emit parallel native tool calls instead) or OS commands (use `shell`).",
   "Runtime rules: write plain JS (no code fences); call `await tools.<namespace>.<toolName>(args)` (or `await tools.read(args)` / `await tools.grep(args)`); run independent calls concurrently with `await Promise.all(...)` or `await Promise.allSettled(...)`; end with an explicit `return` of a compact summary.",
@@ -413,25 +595,16 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
         suppressOpenCodeSessionSearch: deps.suppressOpenCodeSessionSearch
       })
 
-      const {
-        CodeMode: CodeModeRuntime,
-        Namespace: NamespaceRuntime,
-        Tool: CodeModeToolRuntime,
-        toolError: makeToolError
-      } = yield* Effect.promise(() => import("@opencode/codemode"))
-      const cmRootTools: Record<string, CodeModeTool.Tool<never> | Namespace.Namespace<never>> = {}
-      const nsBuckets = new Map<string, { note: string; tools: Record<string, CodeModeTool.Tool<never>> }>()
+      const specs: Array<BatchProgramToolSpec> = []
 
-      // 1. Expose Tier-1 core tools (`read`, `glob`, `grep`, `edit`, `write`, `patch`, `shell`)
       for (const reg of allTools) {
         const explicitNs = reg.options?.namespace?.trim() ?? ""
         if (explicitNs.length > 0) continue
         if (BATCH_DISALLOWED_TOOL_NAMES.has(reg.name)) continue
-        const inputSchema = extractToolInputJsonSchema(reg.input) as CodeModeTool.JsonSchema
-        cmRootTools[reg.name] = CodeModeToolRuntime.make({
+        specs.push({
+          name: reg.name,
           description: reg.description ?? "",
-          input: inputSchema,
-          output: Schema.Json,
+          inputSchema: extractToolInputJsonSchema(reg.input),
           execute: (args) =>
             deps
               .invokeAuditedInnerTool({
@@ -444,30 +617,23 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
               })
               .pipe(
                 Effect.map(parseInnerToolOutputForCodeMode),
-                Effect.mapError((err) => makeToolError(err.message, err))
+                Effect.mapError((err) => err.message)
               )
         })
       }
 
-      // 2. Expose Tier-2 dynamic namespaces (`openagents.*`, `lsp.*`, and connected MCP servers)
       for (const nsInfo of deps.dynamicRegistry.listNamespaces()) {
-        const nsName = nsInfo.namespace
-        let bucket = nsBuckets.get(nsName)
-        if (!bucket) {
-          bucket = { note: nsInfo.note, tools: {} }
-          nsBuckets.set(nsName, bucket)
-        }
         for (const entry of nsInfo.tools) {
           if (BATCH_DISALLOWED_TOOL_NAMES.has(entry.toolName)) continue
-          const inputSchema = (entry.inputSchema ?? {
-            type: "object",
-            properties: {},
-            additionalProperties: true
-          }) as CodeModeTool.JsonSchema
-          bucket.tools[entry.toolName] = CodeModeToolRuntime.make({
+          specs.push({
+            name: entry.toolName,
+            namespace: entry.namespace,
             description: entry.description,
-            input: inputSchema,
-            output: Schema.Json,
+            inputSchema: (entry.inputSchema ?? {
+              type: "object",
+              properties: {},
+              additionalProperties: true
+            }) as Record<string, unknown>,
             execute: (args) =>
               deps
                 .invokeAuditedInnerTool({
@@ -481,54 +647,34 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
                 })
                 .pipe(
                   Effect.map(parseInnerToolOutputForCodeMode),
-                  Effect.mapError((err) => makeToolError(err.message, err))
+                  Effect.mapError((err) => err.message)
                 )
           })
         }
       }
 
-      for (const [nsName, bucket] of nsBuckets.entries()) {
-        if (Object.keys(bucket.tools).length === 0) continue
-        cmRootTools[nsName] = NamespaceRuntime.make({
-          description: bucket.note,
-          tools: bucket.tools
-        })
-      }
-
       deps.diagnostics.programmaticBatchCalls += 1
 
-      const outcome = yield* CodeModeRuntime.execute({
+      const outcome = yield* executeBatchProgram({
         code: validated.code,
-        tools: cmRootTools,
-        limits: {
-          timeoutMs,
-          maxToolCalls: EXECUTE_BATCH_MAX_TOOL_CALLS
-        }
-      }).pipe(Effect.timeoutOption(Duration.millis(timeoutMs + 250)))
+        timeoutMs,
+        maxToolCalls: EXECUTE_BATCH_MAX_TOOL_CALLS,
+        tools: specs
+      })
 
-      if (outcome._tag === "None") {
-        return yield* new Tool.Error({
-          message: `[execute_batch TimeoutExceeded] Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`
-        })
-      }
-
-      const result = outcome.value
-      const formatted = formatBatchResultText(result)
-      if (!result.ok) {
-        return yield* new Tool.Error({ message: formatted })
+      if (!outcome.ok) {
+        return yield* new Tool.Error({ message: outcome.text })
       }
 
       return {
-        content: [{ type: "text" as const, text: formatted }],
+        content: [{ type: "text" as const, text: outcome.text }],
         metadata: {
-          batchToolCalls: result.toolCalls.length,
-          toolsInvoked: result.toolCalls.map((c) => c.name)
+          batchToolCalls: outcome.toolCallsCount,
+          toolsInvoked: outcome.toolsInvoked
         }
       }
     })
 })
-
-// --- Shared `WorkspaceTool` Adapter (`createExecuteBatchWorkspaceTool`) ---
 
 const EXECUTE_BATCH_TOOL_BRAND = Symbol.for("@openagentsinc/agent/ExecuteBatchWorkspaceTool")
 
@@ -595,10 +741,6 @@ export function splitMcpNamespace(toolName: string): {
   return { name: toolName }
 }
 
-/**
- * Builds an opt-in `execute_batch` `WorkspaceTool` whose inner calls route exclusively
- * through the caller's permission & safety gate (`invokeInnerTool`).
- */
 export function createExecuteBatchWorkspaceTool(
   options: CreateExecuteBatchToolOptions
 ): ExecuteBatchWorkspaceTool {

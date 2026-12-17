@@ -31,7 +31,7 @@ import {
   type SpawnCommandResult,
   type TBenchCommandRunner,
   type TBenchRuntimeInfo
-} from "../src/q/tbench/index.ts"
+} from "../src/tbench/index.ts"
 
 const tempDirs: Array<string> = []
 const makeTempDir = (prefix: string): string => {

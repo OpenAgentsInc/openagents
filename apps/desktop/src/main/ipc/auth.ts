@@ -6,9 +6,9 @@ import type { DesktopAuthSession } from "../auth.ts"
 import { evaluateComputerUseSafety } from "../computer-use/computerUseGate.ts"
 import { getSharedDesktopMcpAppRegistry } from "../mcp/mcpAppProtocol.ts"
 import {
-  AGENT_Q_MODEL_OPTION_ID,
-  isAgentQModelSelection,
+  isErgoLocalModelSelection,
   isLocalModelSelection,
+  isQwen4LocalModelSelection,
   QWEN4_LOCAL_MODEL_OPTION_ID
 } from "../providers/byokDesktopHelpers.ts"
 import { setDesktopBadgeCount } from "../windows/attention.ts"
@@ -223,11 +223,14 @@ export function handleDesktopAuthMessage(
       }
       rt.localOnlyMode = true
       const prevPrefs = rt.prefs
-      const needsModel = !isAgentQModelSelection(rt.prefs.selectedModel)
+      const needsModel =
+        !isLocalModelSelection(rt.prefs.selectedModel) &&
+        !isQwen4LocalModelSelection(rt.prefs.selectedModel) &&
+        !isErgoLocalModelSelection(rt.prefs.selectedModel)
       if (needsModel || !rt.prefs.localOnlyMode) {
         rt.prefs = rt.store.savePrefs({
           localOnlyMode: true,
-          ...(needsModel ? { selectedModel: AGENT_Q_MODEL_OPTION_ID } : {})
+          ...(needsModel ? { selectedModel: QWEN4_LOCAL_MODEL_OPTION_ID } : {})
         })
         if (needsModel) {
           rt.engine.setModel(rt.prefs.selectedModel)
@@ -243,9 +246,9 @@ export function handleDesktopAuthMessage(
       })
       if (
         !isSmokeExitEnabled() &&
-        (isAgentQModelSelection(rt.prefs.selectedModel) ||
-          isLocalModelSelection(rt.prefs.selectedModel) ||
-          rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
+        (isLocalModelSelection(rt.prefs.selectedModel) ||
+          isQwen4LocalModelSelection(rt.prefs.selectedModel) ||
+          isErgoLocalModelSelection(rt.prefs.selectedModel))
       ) {
         void rt.localModels.probeAndPrewarmIfConfigured().catch((err) => {
           recordNonFatalError("desktop/ipc-auth", err, "local-model-prewarm")

@@ -347,40 +347,7 @@ describe("Deterministic Offline Workspace SDK Codegen (#14529): TS & Python Clie
         fn_rows: [{ label: "from-python-sdk" }]
       })
 
-      // 8. Verify native Coax CLI `openagents sdk generate --check` matches byte-for-byte!
-      const cliBin = path.join(repoRoot, "apps", "cli", "build", "openagents")
-      if (!fs.existsSync(cliBin)) {
-        await execFileAsync(path.join(repoRoot, "apps", "cli", "build.sh"), ["--cli"], {
-          cwd: repoRoot,
-          timeout: 120_000
-        })
-      }
-      const cliOutDir = path.join(tmpDir, "cli-ts-sdk")
-      await execFileAsync(
-        cliBin,
-        ["sdk", "generate", "--lang", "ts", "--catalog", catalogPath, "--out", cliOutDir],
-        { cwd: repoRoot, timeout: 30_000 }
-      )
-      expect(fs.readFileSync(path.join(cliOutDir, "workspace-client.ts"), "utf8")).toBe(
-        origTs
-      )
-      await execFileAsync(
-        cliBin,
-        [
-          "sdk",
-          "generate",
-          "--lang",
-          "ts",
-          "--catalog",
-          catalogPath,
-          "--out",
-          cliOutDir,
-          "--check"
-        ],
-        { cwd: repoRoot, timeout: 30_000 }
-      )
-
-      // 9. Determinism check: generating twice produces byte-identical output
+      // 8. Determinism check: generating twice produces byte-identical output
       const genA = generateWorkspaceSdk({ actions: catJson.actions, lang: "ts" })
       const genB = generateWorkspaceSdk({ actions: [...catJson.actions].reverse(), lang: "ts" })
       expect(genA.content).toBe(genB.content)

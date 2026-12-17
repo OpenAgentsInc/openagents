@@ -33,7 +33,7 @@ import {
   type OaciEncryptedUsagePayload,
   type OaciEndpointDescriptor,
   type OaciRoutingAad
-} from "../src/q/oaciClient.ts"
+} from "../src/providers/oaciClient.ts"
 
 const MODEL_ROOT = "a".repeat(64)
 const LORA_SHA = "b".repeat(64)

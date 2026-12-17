@@ -17,7 +17,7 @@ import {
   RECURSIVE_DELEGATION_BLOCKED_MCP_TOOLS,
   type HostControlMcpBackend
 } from "./hostControlMcpTools.ts"
-import { redactSecretsForAtif } from "../q/lora/rank8LoraAndQuarantine.ts"
+import { scrubSplitEgressText } from "../sandbox/secretScrubber.ts"
 import { expandPureEnvReference, isPureEnvReference } from "./localMcpDiscovery.ts"
 import {
   admitMcpGatewayRoute,
@@ -1269,7 +1269,7 @@ export class SessionMcpHost {
             defaultSid
           )
           const serialized = JSON.stringify(rawOut, null, 2)
-          const scrubbedText = redactSecretsForAtif(serialized).text
+          const scrubbedText = scrubSplitEgressText(serialized).text
           let structured: Record<string, unknown> = {}
           try {
             const parsed = JSON.parse(scrubbedText) as unknown

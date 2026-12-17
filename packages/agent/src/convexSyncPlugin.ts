@@ -5,7 +5,7 @@
  * plugin Scope) to persist durable `conversationId <-> sessionID` mappings in OpenCode
  * plugin storage and project streaming deltas & completed turns to Convex.
  */
-import { Plugin } from "@opencode/plugin/effect"
+import { Plugin } from "./engine/pluginContract.ts"
 import { Effect, Stream } from "effect"
 
 export interface ConvexTurnProjection {

@@ -1,18 +1,13 @@
 // Firm reason: 6 (Electron main web-to-desktop postMessage/IPC dispatcher for submit, RPC, auth, workspace, and local model commands #14325).
-import { compileSovereignDelegationBrief, inspectPdfBuffer } from "@openagentsinc/agent"
+import { inspectPdfBuffer } from "@openagentsinc/agent"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
-  buildTaskWithComposerContext,
-  parseExecSlashCommand,
-  parseInferSlashCommand,
-  parseTBenchSlashCommand,
-  redactCloudTunnelInvitesInText
+  buildTaskWithComposerContext
 } from "@openagentsinc/shared/composer.ts"
-import { executeSplitSlashCommandInDesktop } from "./splitRoutingIpc.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
 import { OA_IPC } from "../../shared/ipc.ts"
 import {
-  isAgentQModelSelection,
+  QWEN4_LOCAL_MODEL_OPTION_ID,
   isQwen4LocalModelSelection,
   isTextOnlyModelSelection,
   sanitizeImageAttachments,
@@ -120,7 +115,6 @@ export function handleDesktopMessageWithContext(
         if (
           !isSmokeExitEnabled() &&
           ((rt.authVerified && !rt.localOnlyMode) ||
-            isAgentQModelSelection(rt.prefs.selectedModel) ||
             isQwen4LocalModelSelection(rt.prefs.selectedModel))
         ) {
           void rt.engine.prewarmInferenceConnection().catch((err) => {
@@ -144,7 +138,6 @@ export function handleDesktopMessageWithContext(
       if (
         !isSmokeExitEnabled() &&
         ((rt.authVerified && !rt.localOnlyMode) ||
-          isAgentQModelSelection(rt.prefs.selectedModel) ||
           isQwen4LocalModelSelection(rt.prefs.selectedModel))
       ) {
         void rt.engine.prewarmInferenceConnection().catch((err) => {
@@ -155,7 +148,7 @@ export function handleDesktopMessageWithContext(
 
     case "setModel": {
       const requested = typeof body["model"] === "string" ? body["model"].trim() : ""
-      const nextModel = requested.length > 0 ? requested : "agent-q/agent-q"
+      const nextModel = requested.length > 0 ? requested : QWEN4_LOCAL_MODEL_OPTION_ID
       const prevPrefs = rt.prefs
       rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
       rt.engine.setModel(rt.prefs.selectedModel)
@@ -311,57 +304,12 @@ export function handleDesktopMessageWithContext(
         return
       }
       rt.replyPreviewByConv.delete(conversationId || "__default__")
-      rt.agentQControl?.recordUiSubmission({
-        conversationId,
-        text: candidateText,
-        model: rt.prefs.selectedModel,
-        mode: "steer"
-      })
       replyAck(id, true)
       const boundSteerContainer = rt.engine.getConversationContainer?.(conversationId) ?? null
       void rt.engine.steer(candidateText, {
         ...(conversationId.length > 0 ? { conversationId } : {}),
         ...(boundSteerContainer ? { cwd: boundSteerContainer.hostMirrorDir } : {}),
         model: rt.prefs.selectedModel
-      })
-      return
-    }
-
-    case "tbenchCommand": {
-      const conversationId =
-        typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
-      const commandText =
-        typeof body["commandText"] === "string" ? body["commandText"].trim() : ""
-      if (commandText.length === 0) {
-        replyAck(id, false)
-        return
-      }
-      if (!rt.authVerified && !rt.localOnlyMode) {
-        rt.localOnlyMode = true
-      }
-      if (!isAgentQModelSelection(rt.prefs.selectedModel)) {
-        const prevPrefs = rt.prefs
-        rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
-        rt.engine.setModel(rt.prefs.selectedModel)
-        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
-        rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
-        ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-        ctx.pushEventToWeb({
-          kind: "programmatic_ui_sync",
-          selectedModel: rt.prefs.selectedModel
-        })
-      }
-      rt.replyPreviewByConv.delete(conversationId || "__default__")
-      rt.agentQControl?.recordUiSubmission({
-        conversationId,
-        text: commandText,
-        model: "agent-q/agent-q",
-        mode: "submit"
-      })
-      replyAck(id, true)
-      void rt.agentQControl.tbench.executeSlashCommand({
-        commandText,
-        ...(conversationId.length > 0 ? { conversationId } : {})
       })
       return
     }
@@ -415,82 +363,15 @@ export function handleDesktopMessageWithContext(
         replyAck(id, false)
         return
       }
-      const parsedInfer =
-        rawFileAttachments.length === 0 ? parseInferSlashCommand(candidateText) : null
-      const parsedExec =
-        rawFileAttachments.length === 0 && parsedInfer === null
-          ? parseExecSlashCommand(candidateText)
-          : null
-      if (parsedInfer !== null || parsedExec !== null) {
-        if (parsedInfer?.action === "connect" && !isAgentQModelSelection(rt.prefs.selectedModel)) {
-          const prevPrefs = rt.prefs
-          rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
-          rt.engine.setModel(rt.prefs.selectedModel)
-          rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
-          rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
-          ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-        }
-        // Strip raw oat1_ bearer invite BEFORE recording UI submission!
-        rt.agentQControl?.recordUiSubmission({
-          conversationId,
-          text: redactCloudTunnelInvitesInText(candidateText),
-          model: rt.prefs.selectedModel,
-          mode: "submit"
-        })
-        replyAck(id, true)
-        void executeSplitSlashCommandInDesktop(rt, {
-          commandText: candidateText,
-          ...(conversationId.length > 0 ? { conversationId } : {})
-        })
-        return
-      }
-      if (rawFileAttachments.length === 0 && parseTBenchSlashCommand(candidateText) !== null) {
-        if (!isAgentQModelSelection(rt.prefs.selectedModel)) {
-          const prevPrefs = rt.prefs
-          rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
-          rt.engine.setModel(rt.prefs.selectedModel)
-          rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
-          rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
-          ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-        }
-        rt.replyPreviewByConv.delete(conversationId || "__default__")
-        rt.agentQControl?.recordUiSubmission({
-          conversationId,
-          text: candidateText,
-          model: "agent-q/agent-q",
-          mode: "submit"
-        })
-        replyAck(id, true)
-        void rt.agentQControl.tbench.executeSlashCommand({
-          commandText: candidateText,
-          ...(conversationId.length > 0 ? { conversationId } : {})
-        })
-        return
-      }
       rt.replyPreviewByConv.delete(conversationId || "__default__")
-      rt.agentQControl?.recordUiSubmission({
-        conversationId,
-        text: candidateText,
-        model: rt.prefs.selectedModel,
-        mode: "submit"
-      })
       replyAck(id, true)
       const boundSubmitContainer = rt.engine.getConversationContainer?.(conversationId) ?? null
-      const bypassFastPath = body["bypassFastPath"] === true
-      const escalateRuleId =
-        typeof body["escalateFastPathRuleId"] === "string"
-          ? body["escalateFastPathRuleId"].trim()
-          : ""
-      if (escalateRuleId.length > 0) {
-        rt.engine.getFastPathRouter().recordExplicitEscalation(escalateRuleId)
-      }
       if (rawFileAttachments.length === 0) {
         void rt.engine.sendPrompt(candidateText, {
           ...(conversationId.length > 0 ? { conversationId } : {}),
           ...(boundSubmitContainer ? { cwd: boundSubmitContainer.hostMirrorDir } : {}),
           attachments,
-          model: rt.prefs.selectedModel,
-          ...(bypassFastPath ? { bypassFastPath: true } : {})
+          model: rt.prefs.selectedModel
         })
         return
       }
@@ -576,20 +457,6 @@ export function handleDesktopMessageWithContext(
       return
     }
 
-    case "delegateDirect": {
-      const conversationId =
-        typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
-      const convField = conversationId.length > 0 ? { conversationId } : {}
-      replyAck(id, true)
-      ctx.pushEventToWeb({
-        kind: "ended",
-        ending: "error",
-        text: "Only Agent Q is enabled.",
-        ...convField
-      })
-      return
-    }
-
     default: {
       if (
         method === "proHydrateSession" ||
@@ -607,13 +474,12 @@ export function handleDesktopMessageWithContext(
           getActiveCwd: () => rt.activeCwd,
           getActiveConversationId: () => rt.engine.getActiveConversationId(),
           injectPromptIntoSession: async ({ conversationId, cwd, prompt }) => {
-            const out = await rt.agentQControl.runTurn({
-              conversationId,
-              prompt,
+            await rt.engine.sendPrompt(prompt, {
+              ...(conversationId ? { conversationId } : {}),
               cwd,
-              syncUi: true
+              model: rt.prefs.selectedModel
             })
-            return out.ok
+            return true
           },
           emitIdeEvent: (ev) => ctx.pushIdeEventToWeb(ev)
         })

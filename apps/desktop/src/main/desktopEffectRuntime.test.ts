@@ -23,7 +23,6 @@ import {
 } from "./state.ts"
 import { DesktopIpcError, serializeDesktopIpcError } from "./effectErrors.ts"
 import {
-  AgentQSplitRouterService,
   ComputerUseGateService,
   CoworkVmManagerService,
   DesktopArtifactStoreService,
@@ -39,7 +38,6 @@ import {
   DesktopWindowRegistryService,
   LocalProjectsStoreService,
   LocalTranscriptsStoreService,
-  makeAgentQSplitRouterLayer,
   makeComputerUseGateLayer,
   makeCoworkVmManagerLayer,
   makeDesktopArtifactStoreLayer,
@@ -259,11 +257,6 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
         getActiveConversationId: () => null,
         injectPromptIntoSession: async () => false
       }),
-      makeAgentQSplitRouterLayer({
-        getPrefs: () => DEFAULT_DESKTOP_PREFS,
-        getActiveCwd: () => tmp,
-        stateDir: tmp
-      }),
       makeDesktopHostSwarmSyncLayer({
         authManager: {
           isAuthenticated: false,
@@ -292,7 +285,6 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
         const computerUse = yield* ComputerUseGateService
         const mcpApps = yield* DesktopMcpAppRegistryService
         const proResume = yield* ProInteractionResumeBridgeService
-        const splitRouter = yield* AgentQSplitRouterService
         const swarmSync = yield* DesktopHostSwarmSyncService
         const qwen4Hub = yield* Qwen4TelemetryHubService
 
@@ -302,7 +294,6 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
         expect(computerUse).toBeDefined()
         expect(mcpApps).toBeDefined()
         expect(proResume).toBeDefined()
-        expect(splitRouter).toBeDefined()
         expect(swarmSync).toBeDefined()
         expect(qwen4Hub).toBeDefined()
       })
@@ -353,8 +344,6 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
     expect(def.smokeExit).toBe(false)
     expect(Option.isNone(def.authToken)).toBe(true)
     expect(Option.isNone(def.ergoApiKey)).toBe(true)
-    expect(Option.isNone(def.subqApiKey)).toBe(true)
-    expect(Option.isNone(def.subqBaseUrl)).toBe(true)
 
     const cfg = Effect.runSync(
       desktopMainEnvConfig.parse(
@@ -363,28 +352,23 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
             OA_SKIP_PSIONIC: "1",
             OA_AUTH_TOKEN: "tok_secret_desktop_123",
             GEMINI_API_KEY: "AIza_secret_456",
-            OA_PSIONIC_ERGO_API_KEY: "ergo_secret_desktop_789",
-            SUBQ_API_KEY: "subq_secret_desktop_321",
-            SUBQ_BASE_URL: "https://subq.internal.example/v1"
+            OA_PSIONIC_ERGO_API_KEY: "ergo_secret_desktop_789"
           }
         })
       )
     )
     expect(cfg.skipPsionic).toBe(true)
-    expect(Option.getOrUndefined(cfg.subqBaseUrl)).toBe("https://subq.internal.example/v1")
-    for (const secretOpt of [cfg.authToken, cfg.geminiApiKey, cfg.ergoApiKey, cfg.subqApiKey]) {
+    for (const secretOpt of [cfg.authToken, cfg.geminiApiKey, cfg.ergoApiKey]) {
       expect(String(Option.getOrThrow(secretOpt))).toBe("<redacted>")
     }
     const serialized = JSON.stringify(cfg)
     expect(serialized).not.toContain("tok_secret_desktop_123")
     expect(serialized).not.toContain("AIza_secret_456")
     expect(serialized).not.toContain("ergo_secret_desktop_789")
-    expect(serialized).not.toContain("subq_secret_desktop_321")
     expect(serialized).toContain("<redacted>")
     expect(Redacted.value(Option.getOrThrow(cfg.authToken))).toBe("tok_secret_desktop_123")
     expect(Redacted.value(Option.getOrThrow(cfg.geminiApiKey))).toBe("AIza_secret_456")
     expect(Redacted.value(Option.getOrThrow(cfg.ergoApiKey))).toBe("ergo_secret_desktop_789")
-    expect(Redacted.value(Option.getOrThrow(cfg.subqApiKey))).toBe("subq_secret_desktop_321")
 
     const qwenDef = loadQwen4LocalEnvConfig({})
     expect(Option.isNone(qwenDef.url)).toBe(true)

@@ -28,18 +28,6 @@ import {
   type MeshRemoteSwarmControlResponse
 } from "@openagentsinc/shared/mesh.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import type {
-  DevWalletBackupStatus,
-  DevWalletExitExport,
-  DevWalletP2mrSweepResult,
-  DevWalletPayResponse,
-  DevWalletQuoteResponse,
-  DevWalletRail,
-  DevWalletReceiptItem,
-  DevWalletReceiveResponse,
-  DevWalletStatus
-} from "@openagentsinc/shared/wallet-bridge.ts"
-import { isDevWalletUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   formatMeshUsd,
   type MeshWorkspaceCoreTab,
@@ -51,7 +39,6 @@ import {
   parseErrorDetailFromText
 } from "../services/fetchSchemaJson.ts"
 import { isMobileHost } from "../services/MobileBridge.ts"
-import { makeDevWalletClient } from "../services/WalletClient.ts"
 import {
   getAppIdeBridge,
   invokeNativeRpc,
@@ -114,14 +101,11 @@ const CORE_MESH_TABS: ReadonlySet<MeshWorkspaceCoreTab> = new Set([
 ])
 
 export const normalizeMeshTab = (
-  rawTab: string | null | undefined,
-  walletAllowed: boolean
-): { readonly tab: MeshWorkspaceTab; readonly redirectedFromWallet: boolean } => {
+  rawTab: string | null | undefined
+): { readonly tab: MeshWorkspaceCoreTab; readonly redirectedFromWallet: boolean } => {
   const clean = (rawTab ?? "").trim().toLowerCase()
   if (clean === "wallet") {
-    return walletAllowed
-      ? { tab: "wallet", redirectedFromWallet: false }
-      : { tab: "credits", redirectedFromWallet: true }
+    return { tab: "credits", redirectedFromWallet: true }
   }
   if (CORE_MESH_TABS.has(clean as MeshWorkspaceCoreTab)) {
     return { tab: clean as MeshWorkspaceCoreTab, redirectedFromWallet: false }
@@ -130,11 +114,10 @@ export const normalizeMeshTab = (
 }
 
 export const meshTabFromRoute = (
-  route: AppRoute,
-  walletAllowed: boolean = isDevWalletUiEnabled()
-): { readonly tab: MeshWorkspaceTab; readonly redirectedFromWallet: boolean } => {
+  route: AppRoute
+): { readonly tab: MeshWorkspaceCoreTab; readonly redirectedFromWallet: boolean } => {
   if (route._tag === "MeshTab") {
-    return normalizeMeshTab(route.params.tab, walletAllowed)
+    return normalizeMeshTab(route.params.tab)
   }
   return { tab: "earn", redirectedFromWallet: false }
 }
@@ -162,8 +145,7 @@ export const meshRouteForTab = (tab: MeshWorkspaceTab): AppRoute =>
 
 export const meshUpdateHandlers = defineAppUpdateHandlers({
   OpenedMesh: ($, { tab }) => {
-    const allowed = isDevWalletUiEnabled()
-    const resolved = normalizeMeshTab(tab, allowed)
+    const resolved = normalizeMeshTab(tab)
     const target = meshRouteForTab(resolved.tab)
     return $.evolve({
       ...($.model.isMobile ? { sidebarOpen: false } : {})
@@ -1007,209 +989,6 @@ export const streamPlaygroundCompletion = (params: {
       )
     )
   )
-
-// ---------------------------------------------------------------------------
-// Feature-Flagged Dev Wallet Commands (Mounted ONLY when isDevWalletUiEnabled)
-// ---------------------------------------------------------------------------
-
-export const WalletRefreshCmd = Command.make(
-  "mesh/WalletRefresh",
-  {},
-  () =>
-    Effect.suspend(() => {
-      if (!isDevWalletUiEnabled()) {
-        return Effect.succeed({
-          ok: false as const,
-          status: null as DevWalletStatus | null,
-          receipts: [] as ReadonlyArray<DevWalletReceiptItem>,
-          backup: null as DevWalletBackupStatus | null,
-          error: "Dev wallet flag disabled"
-        })
-      }
-      const client = makeDevWalletClient()
-      return Effect.all([
-        client.status().pipe(Effect.map((status) => ({ status, error: null as string | null }))),
-        client.history().pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<DevWalletReceiptItem>)),
-        client.backupStatus().pipe(Effect.orElseSucceed(() => null as DevWalletBackupStatus | null))
-      ]).pipe(
-        Effect.map(([statusRes, receipts, backup]) => ({
-          ok: true as const,
-          status: statusRes.status,
-          receipts,
-          backup,
-          error: statusRes.error
-        })),
-        Effect.catch((err) =>
-          Effect.succeed({
-            ok: false as const,
-            status: null as DevWalletStatus | null,
-            receipts: [] as ReadonlyArray<DevWalletReceiptItem>,
-            backup: null as DevWalletBackupStatus | null,
-            error: err.message
-          })
-        )
-      )
-    })
-)
-
-export const WalletReceiveCmd = Command.make(
-  "mesh/WalletReceive",
-  {
-    args: {
-      kind: Schema.Literals(["lightning", "spark", "bitcoin"]),
-      amountSats: Schema.optional(Schema.Number)
-    }
-  },
-  ({ kind, amountSats }) =>
-    Effect.suspend(() => {
-      if (!isDevWalletUiEnabled()) {
-        return Effect.succeed({
-          ok: false as const,
-          result: null as DevWalletReceiveResponse | null,
-          error: "Dev wallet flag disabled"
-        })
-      }
-      return makeDevWalletClient()
-        .receive({ kind: kind as DevWalletRail, amountSats })
-        .pipe(
-          Effect.map((result) => ({ ok: result.ok, result, error: result.error ?? null })),
-          Effect.catch((err) =>
-            Effect.succeed({
-              ok: false as const,
-              result: null as DevWalletReceiveResponse | null,
-              error: err.message
-            })
-          )
-        )
-    })
-)
-
-export const WalletQuoteCmd = Command.make(
-  "mesh/WalletQuote",
-  {
-    args: {
-      destination: Schema.String,
-      amountSats: Schema.optional(Schema.Number)
-    }
-  },
-  ({ destination, amountSats }) =>
-    Effect.suspend(() => {
-      if (!isDevWalletUiEnabled()) {
-        return Effect.succeed({
-          ok: false as const,
-          quote: null as DevWalletQuoteResponse | null,
-          error: "Dev wallet flag disabled"
-        })
-      }
-      return makeDevWalletClient()
-        .quote({ destination, amountSats })
-        .pipe(
-          Effect.map((quote) => ({ ok: quote.ok, quote, error: quote.error ?? null })),
-          Effect.catch((err) =>
-            Effect.succeed({
-              ok: false as const,
-              quote: null as DevWalletQuoteResponse | null,
-              error: err.message
-            })
-          )
-        )
-    })
-)
-
-export const WalletPayCmd = Command.make(
-  "mesh/WalletPay",
-  {
-    args: {
-      destination: Schema.String,
-      amountSats: Schema.optional(Schema.Number)
-    }
-  },
-  ({ destination, amountSats }) =>
-    Effect.suspend(() => {
-      if (!isDevWalletUiEnabled()) {
-        return Effect.succeed({
-          ok: false as const,
-          pay: null as DevWalletPayResponse | null,
-          error: "Dev wallet flag disabled"
-        })
-      }
-      return makeDevWalletClient()
-        .pay({ destination, amountSats, approved: true })
-        .pipe(
-          Effect.map((pay) => ({ ok: pay.ok, pay, error: pay.error ?? null })),
-          Effect.catch((err) =>
-            Effect.succeed({
-              ok: false as const,
-              pay: null as DevWalletPayResponse | null,
-              error: err.message
-            })
-          )
-        )
-    })
-)
-
-export const WalletExportExitCmd = Command.make(
-  "mesh/WalletExportExit",
-  {},
-  () =>
-    Effect.suspend(() => {
-      if (!isDevWalletUiEnabled()) {
-        return Effect.succeed({
-          ok: false as const,
-          result: null as DevWalletExitExport | null,
-          error: "Dev wallet flag disabled"
-        })
-      }
-      return makeDevWalletClient()
-        .exportExit()
-        .pipe(
-          Effect.map((result) => ({ ok: result.ok, result, error: result.error ?? null })),
-          Effect.catch((err) =>
-            Effect.succeed({
-              ok: false as const,
-              result: null as DevWalletExitExport | null,
-              error: err.message
-            })
-          )
-        )
-    })
-)
-
-export const WalletVerifyP2mrCmd = Command.make(
-  "mesh/WalletVerifyP2mr",
-  {
-    args: {
-      destAddress: Schema.String,
-      balanceSat: Schema.Number
-    }
-  },
-  ({ destAddress, balanceSat }) =>
-    Effect.suspend(() => {
-      if (!isDevWalletUiEnabled()) {
-        return Effect.succeed({
-          ok: false as const,
-          result: null as DevWalletP2mrSweepResult | null,
-          error: "Dev wallet flag disabled"
-        })
-      }
-      return makeDevWalletClient()
-        .verifyP2mrSweep({
-          destAddress,
-          balanceSat: Math.max(1000, balanceSat),
-          feeSat: 250
-        })
-        .pipe(
-          Effect.map((result) => ({ ok: result.ok, result, error: null as string | null })),
-          Effect.catch((err) =>
-            Effect.succeed({
-              ok: false as const,
-              result: null as DevWalletP2mrSweepResult | null,
-              error: err.message
-            })
-          )
-        )
-    })
-)
 
 export const FetchPirateFacePyramidCmd = Command.make(
   "mesh/FetchPirateFacePyramid",

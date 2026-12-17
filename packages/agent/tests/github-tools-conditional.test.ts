@@ -7,10 +7,10 @@ import path from "node:path"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import {
-  AGENT_Q_MODEL_OPTION_ID,
   buildGitHubTools,
   GITHUB_TOOL_NAMES,
   OpenAgentsEngine,
+  QWEN4_LOCAL_MODEL_OPTION_ID,
   redactGitHubSecrets,
   validateGitHubOwnerOrRepo
 } from "../src/index.ts"
@@ -468,10 +468,9 @@ describe("User-token-gated GitHub tools (@openagentsinc/agent)", () => {
       projectsDir: path.join(ws, ".oa-projects"),
       indexDir: path.join(ws, ".oa-index"),
       databasePath: ":memory:",
-      harness: { qStepZeroProbes: false },
-      agentQ: {
-        mode: "psionic-qwen4",
-        enablePrefixPrewarm: false,
+      psionic: {
+        ensureServerBaseUrl: async () => llmMock.baseUrl,
+        getContextLimit: () => 262_144,
         ensureQwen4ServerBaseUrl: async () => llmMock.baseUrl
       }
     })
@@ -482,7 +481,7 @@ describe("User-token-gated GitHub tools (@openagentsinc/agent)", () => {
 
       // Turn 1: Disconnected -> ZERO github_* tools in request tools array
       await engine.sendPrompt("Do you have GitHub tools enabled?", {
-        model: AGENT_Q_MODEL_OPTION_ID
+        model: QWEN4_LOCAL_MODEL_OPTION_ID
       })
       await engine.waitForIdle()
 
@@ -503,7 +502,7 @@ describe("User-token-gated GitHub tools (@openagentsinc/agent)", () => {
 
       // Turn 2: Connected -> ALL 10 github_* tools are passed to model and execute live!
       await engine.sendPrompt("Inspect octocat/hello-world root and README.md.", {
-        model: AGENT_Q_MODEL_OPTION_ID
+        model: QWEN4_LOCAL_MODEL_OPTION_ID
       })
       await engine.waitForIdle()
 
@@ -529,7 +528,7 @@ describe("User-token-gated GitHub tools (@openagentsinc/agent)", () => {
 
       // Turn 3: Disconnected -> ZERO github_* tools passed to model
       await engine.sendPrompt("Check GitHub status after disconnect.", {
-        model: AGENT_Q_MODEL_OPTION_ID
+        model: QWEN4_LOCAL_MODEL_OPTION_ID
       })
       await engine.waitForIdle()
 

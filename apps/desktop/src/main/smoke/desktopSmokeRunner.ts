@@ -5,8 +5,7 @@ import path from "node:path"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
   DesktopInitialState,
-  LocalModelHardwareSnapshot,
-  SubqEndpointStatus
+  LocalModelHardwareSnapshot
 } from "../../shared/ipc.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import {
@@ -20,18 +19,12 @@ import {
   ERGO_LOCAL_MODEL_OPTION_ID,
   FIREWORKS_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
-  QWEN4_LOCAL_MODEL_OPTION_ID,
-  SUBQ_MODEL_OPTION_ID,
-  buildDesktopModelsList
+  QWEN4_LOCAL_MODEL_OPTION_ID
 } from "../providers/byokDesktopHelpers.ts"
 import { resolveQwen4LocalPaths } from "../psionic/qwen4-local.ts"
 import { resolveDevRepoRoot } from "../workspace/workingDirSwitcher.ts"
 import { runQwen4PackagedLiveE2E } from "./qwen4SmokeE2E.ts"
-import { runAgentQPackagedProgrammaticE2E } from "./agentQProgrammaticSmokeE2E.ts"
-import { runAgentQFastPathPackagedE2E } from "./agentQFastPathSmokeE2E.ts"
 import { runSmokeBoundaryEffect, waitForEventOnceEffect } from "./smokeEffectHelpers.ts"
-import { runAgentQPackagedSplitE2E } from "./agentQSplitSmokeE2E.ts"
-import { runAgentQTBenchPackagedE2E } from "./agentQTBenchSmokeE2E.ts"
 import { runQwen4SurgicalLoraPackagedE2E } from "./qwen4SurgicalLoraSmokeE2E.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
 import { runSwarmPackagedLiveE2E } from "./swarmSmokeE2E.ts"
@@ -215,85 +208,6 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         const mcpRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideMcpStatus") : null;
         const wtRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideGitWorktrees") : null;
         const voiceRes = window.electron?.invokeIde ? await window.electron.invokeIde("voiceGetConfig") : null;
-        const subqRes = window.electron?.invokeIde ? await window.electron.invokeIde("subqGetStatus") : null;
-        let subqE2E = null;
-        if (${JSON.stringify(smokeEnv.subq)}) {
-          const waitFor = async (predicate, timeoutMs) => {
-            const until = Date.now() + timeoutMs;
-            while (Date.now() < until) {
-              const val = predicate();
-              if (val) return val;
-              await new Promise((r) => setTimeout(r, 80));
-            }
-            return null;
-          };
-          // Ensure interactive auth (signed_in or click local_only if signed out)
-          const findModelTrigger = () =>
-            document.querySelector('[data-testid="oa-model-picker-trigger"]') ||
-            document.querySelector('[data-testid="app-model-trigger"]');
-          let trigger = await waitFor(findModelTrigger, 6000);
-          if (!trigger) {
-            const localBtn = document.querySelector('[data-testid="app-local-only-btn"]');
-            if (localBtn) localBtn.click();
-            trigger = await waitFor(findModelTrigger, 6000);
-          }
-          let pickerRowFound = false;
-          let pickerRowText = null;
-          let selectedSubq = false;
-          let replyText = null;
-          let errorText = null;
-          if (trigger) {
-            if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
-              window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true }));
-            } else {
-              trigger.click();
-            }
-            const row = await waitFor(() => document.querySelector('[data-testid="model-picker-row-subq/subq-savant-latest"]'), 5000);
-            if (row) {
-              pickerRowFound = true;
-              pickerRowText = row.textContent?.trim() || null;
-              row.click();
-              selectedSubq = true;
-            }
-            if (selectedSubq) {
-              const input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 4000);
-              if (input) {
-                const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-                if (input instanceof window.HTMLTextAreaElement && setter) setter.call(input, "Reply with exactly: DESKTOP-SUBQ-VERIFIED");
-                else input.value = "Reply with exactly: DESKTOP-SUBQ-VERIFIED";
-                input.dispatchEvent(new Event("input", { bubbles: true }));
-                const submitBtn = await waitFor(() => {
-                  const btn = document.querySelector('[data-testid="app-submit"]');
-                  return btn && !btn.disabled ? btn : null;
-                }, 4000);
-                if (submitBtn) {
-                  submitBtn.click();
-                  const msg = await waitFor(() => {
-                    const els = Array.from(document.querySelectorAll('[data-testid="app-assistant-msg"]'));
-                    const last = els.at(-1);
-                    const txt = last?.textContent?.trim() || "";
-                    if (txt.includes("DESKTOP-SUBQ-VERIFIED")) return last;
-                    return null;
-                  }, 35000);
-                  replyText = msg?.textContent?.trim() || null;
-                } else {
-                  errorText = "submit button stayed disabled";
-                }
-              } else {
-                errorText = "app-input not found";
-              }
-            }
-          } else {
-            errorText = "app-model-trigger not visible";
-          }
-          subqE2E = {
-            pickerRowFound,
-            pickerRowText,
-            selectedSubq,
-            replyText,
-            errorText
-          };
-        }
         const fwRes = window.electron?.invokeIde ? await window.electron.invokeIde("fireworksGetStatus") : null;
         let fireworksE2E = null;
         if (${JSON.stringify(smokeEnv.fireworks)}) {
@@ -769,10 +683,6 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           wtOk: Boolean(wtRes && wtRes.ok === true),
           voiceOk: Boolean(voiceRes && voiceRes.ok === true),
           voiceE2E,
-          subqOk: Boolean(subqRes && subqRes.ok === true),
-          subqStatus: subqRes?.subqStatus ?? ideState?.subqStatus ?? null,
-          subqInModels: models.some((m) => m && m.id === ${JSON.stringify(SUBQ_MODEL_OPTION_ID)}),
-          subqE2E,
           fireworksOk: Boolean(fwRes && fwRes.ok === true),
           fireworksReachable: Boolean(fwRes?.fireworksStatus?.reachable === true),
           fireworksModelInModels: models.some((m) => m && m.id === ${JSON.stringify(FIREWORKS_MODEL_OPTION_ID)}),
@@ -810,10 +720,6 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       readonly wtOk: boolean
       readonly voiceOk: boolean
       readonly voiceE2E: Record<string, unknown> | null
-      readonly subqOk: boolean
-      readonly subqStatus: SubqEndpointStatus | null
-      readonly subqInModels: boolean
-      readonly subqE2E: Record<string, unknown> | null
       readonly fireworksOk: boolean
       readonly fireworksReachable: boolean
       readonly fireworksModelInModels: boolean
@@ -907,38 +813,6 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       : null
     const swarmSmokeOk = !swarmSmokeRequired || Boolean(swarmLiveE2E?.ok === true)
 
-    const agentQSmokeRequired = smokeEnv.agentQ
-    const agentQLiveE2E = agentQSmokeRequired
-      ? await runAgentQPackagedProgrammaticE2E(rt, win, {
-          repoRoot: resolveDevRepoRoot()
-        })
-      : null
-    const agentQSmokeOk = !agentQSmokeRequired || Boolean(agentQLiveE2E?.ok === true)
-
-    const fastPathSmokeRequired = smokeEnv.fastPath
-    const fastPathLiveE2E = fastPathSmokeRequired
-      ? await runAgentQFastPathPackagedE2E(rt, win, {
-          repoRoot: resolveDevRepoRoot()
-        })
-      : null
-    const fastPathSmokeOk = !fastPathSmokeRequired || Boolean(fastPathLiveE2E?.ok === true)
-
-    const splitRoutingSmokeRequired = smokeEnv.splitRouting
-    const splitRoutingLiveE2E = splitRoutingSmokeRequired
-      ? await runAgentQPackagedSplitE2E(rt, win, {
-          repoRoot: resolveDevRepoRoot(),
-          preferredHost: smokeEnv.splitHost
-        })
-      : null
-    const splitRoutingSmokeOk =
-      !splitRoutingSmokeRequired || Boolean(splitRoutingLiveE2E?.ok === true)
-
-    const tbenchSmokeRequired = smokeEnv.tbench
-    const tbenchLiveE2E = tbenchSmokeRequired
-      ? await runAgentQTBenchPackagedE2E(rt, win)
-      : null
-    const tbenchSmokeOk = !tbenchSmokeRequired || Boolean(tbenchLiveE2E?.ok === true)
-
     const surgicalLoraSmokeRequired = smokeEnv.surgicalLora
     const surgicalLoraLiveE2E = surgicalLoraSmokeRequired
       ? await runQwen4SurgicalLoraPackagedE2E(rt, win, {
@@ -1001,8 +875,6 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       domCheck.mcpOk &&
       domCheck.wtOk &&
       domCheck.voiceOk &&
-      domCheck.subqOk &&
-      domCheck.subqInModels &&
       domCheck.fireworksOk &&
       domCheck.fireworksModelInModels &&
       psionicSmoke.ok &&
@@ -1010,10 +882,6 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       qwen4SmokeOk &&
       swarmSmokeOk &&
       dictationSmokeOk &&
-      agentQSmokeOk &&
-      fastPathSmokeOk &&
-      splitRoutingSmokeOk &&
-      tbenchSmokeOk &&
       surgicalLoraSmokeOk &&
       isolationSmokeOk &&
       composerUxOk &&
@@ -1040,10 +908,6 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         wtOk: domCheck.wtOk,
         voiceOk: domCheck.voiceOk,
         voiceE2E: domCheck.voiceE2E,
-        subqOk: domCheck.subqOk,
-        subqInModels: domCheck.subqInModels,
-        subqStatus: domCheck.subqStatus,
-        subqE2E: domCheck.subqE2E,
         fireworksOk: domCheck.fireworksOk,
         fireworksReachable: domCheck.fireworksReachable,
         fireworksModelInModels: domCheck.fireworksModelInModels,
@@ -1057,10 +921,6 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         qwen4LocalE2E: qwen4LiveE2E ?? domCheck.qwen4LocalE2E,
         swarmUiE2E: swarmLiveE2E,
         dictationE2E: dictationLiveE2E,
-        agentQProgrammaticE2E: agentQLiveE2E,
-        agentQFastPathE2E: fastPathLiveE2E,
-        agentQSplitRoutingE2E: splitRoutingLiveE2E,
-        agentQTBenchE2E: tbenchLiveE2E,
         surgicalLoraE2E: surgicalLoraLiveE2E,
         isolationE2E: domCheck.isolationE2E,
         composerUxCheck: domCheck.composerUxCheck,

@@ -11,8 +11,7 @@ import type {
   DesktopModelOption,
   ErgoEndpointStatus,
   FireworksEndpointStatus,
-  LocalModelSnapshot,
-  SubqEndpointStatus
+  LocalModelSnapshot
 } from "@openagentsinc/shared/electron-bridge.ts"
 import { QWEN4_MODEL_CATALOG, getVariantById } from "../psionic/catalog.ts"
 import { formatQwen4PickerDisplayName, resolveQwen4LocalPaths } from "../psionic/qwen4-local.ts"
@@ -25,7 +24,7 @@ export { formatQwen4PickerDisplayName }
 export function buildDesktopModelsList(
   localSnapshot: LocalModelSnapshot | null,
   ergoStatus?: ErgoEndpointStatus | null,
-  subqStatus?: SubqEndpointStatus | null,
+  _subqStatus?: unknown,
   fireworksStatus?: FireworksEndpointStatus | null,
   ergoLocalReady?: boolean,
   qwen4LocalReady?: boolean
@@ -33,7 +32,7 @@ export function buildDesktopModelsList(
   const base = buildAgentDesktopModelsList(
     localSnapshot,
     ergoStatus,
-    subqStatus,
+    undefined,
     fireworksStatus,
     ergoLocalReady
   )

@@ -4,7 +4,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Tool } from "@opencode/plugin/effect"
+import { Tool } from "../engine/pluginContract.ts"
 import { Effect, Schema } from "effect"
 
 export const CONTAINER_TOOL_PREFIX = "__oa_container_"

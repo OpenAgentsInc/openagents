@@ -18,8 +18,8 @@
  * falls back across healthy built-in keyless providers ordered by latency, with strict
  * per-attempt and total time budgets and automatic failure cooldowns.
  */
-import { Plugin } from "@opencode/plugin/effect"
-import { WebSearch } from "@opencode/schema"
+import { Plugin } from "./engine/pluginContract.ts"
+import { WebSearch } from "./engine/pluginContract.ts"
 import { Data, Duration, Effect } from "effect"
 
 export class WebSearchError extends Data.TaggedError("WebSearchError")<{
