@@ -65,6 +65,9 @@ const PsionicServerPropsSchema = Schema.Struct({
   decoder_harness: Schema.optionalKey(Schema.Boolean),
   dflash_ready: Schema.optionalKey(Schema.Boolean),
   draft_k: Schema.optionalKey(Schema.Number),
+  max_slots: Schema.optionalKey(Schema.Number),
+  total_slots: Schema.optionalKey(Schema.Number),
+  maxSlots: Schema.optionalKey(Schema.Number),
   max_ctx: Schema.optionalKey(Schema.Number),
   maxCtx: Schema.optionalKey(Schema.Number),
   max_ctx_tokens: Schema.optionalKey(Schema.Number),
@@ -90,6 +93,7 @@ export interface PsionicServerProps {
   readonly dflashReady: boolean
   readonly draftK: number | undefined
   readonly contextWindowTokens?: number | undefined
+  readonly maxSlots?: number | undefined
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -316,6 +320,15 @@ function extractContextWindowTokensFromProps(
     : undefined
 }
 
+function extractMaxSlotsFromProps(
+  props: typeof PsionicServerPropsSchema.Type
+): number | undefined {
+  const rawSlots = props.max_slots ?? props.total_slots ?? props.maxSlots
+  return rawSlots !== undefined && Number.isFinite(rawSlots) && rawSlots >= 1
+    ? Math.floor(rawSlots)
+    : undefined
+}
+
 export async function probePsionicServerProps(
   port: number,
   fetchImpl: typeof fetch = fetch,
@@ -343,11 +356,15 @@ export async function probePsionicServerProps(
   let contextWindowTokens = propsData
     ? extractContextWindowTokensFromProps(propsData)
     : undefined
+  let maxSlots = propsData ? extractMaxSlotsFromProps(propsData) : undefined
   let healthData: typeof PsionicServerPropsSchema.Type | undefined
-  if (!propsData || contextWindowTokens === undefined) {
+  if (!propsData || contextWindowTokens === undefined || maxSlots === undefined) {
     healthData = await fetchJson(`http://127.0.0.1:${port}/health`)
     if (contextWindowTokens === undefined && healthData) {
       contextWindowTokens = extractContextWindowTokensFromProps(healthData)
+    }
+    if (maxSlots === undefined && healthData) {
+      maxSlots = extractMaxSlotsFromProps(healthData)
     }
   }
   const merged = propsData ?? healthData
@@ -359,7 +376,8 @@ export async function probePsionicServerProps(
     decoderHarness: (propsData?.decoder_harness ?? healthData?.decoder_harness) === true,
     dflashReady: (propsData?.dflash_ready ?? healthData?.dflash_ready) === true,
     draftK: propsData?.draft_k ?? healthData?.draft_k,
-    ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {})
+    ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
+    ...(maxSlots !== undefined ? { maxSlots } : {})
   }
 }
 

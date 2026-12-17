@@ -60,6 +60,7 @@ import {
   matchCatalogModel,
   optionToEndpoint,
   resolveKnownCloudModel,
+  resolveLocalEndpointSlotLimit,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatMessage,
@@ -172,6 +173,8 @@ export interface SubagentRecord {
   worktreeRemoved?: boolean | undefined
   abortController: AbortController
   readonly session: SubagentSessionLike
+  /** Resolved endpoint targeted by this subagent (used for single-slot local serialization). */
+  readonly endpoint?: ChatEndpoint | undefined
   /** Resolved endpoint for asynchronous side-inference progress summaries. */
   readonly summaryEndpoint?: ChatEndpoint | undefined
   readonly summarySingleSlot?: boolean | undefined
@@ -851,6 +854,188 @@ function createChildAbortController(): AbortController {
   return new AbortController()
 }
 
+export function normalizeEndpointSlotKey(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, "")
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    const normalizedHost =
+      host === "localhost" || host === "::1" || host === "[::1]" ? "127.0.0.1" : host
+    const port = parsed.port ? `:${parsed.port}` : ""
+    const pathname = parsed.pathname.replace(/\/+$/, "").toLowerCase()
+    return `${parsed.protocol.toLowerCase()}//${normalizedHost}${port}${pathname}`
+  } catch {
+    return trimmed.toLowerCase()
+  }
+}
+
+interface EndpointSlotWaiter {
+  readonly signal: AbortSignal | undefined
+  readonly onAbort: () => void
+  readonly onAcquired: (release: (() => void) | undefined) => void
+  settled: boolean
+}
+
+interface EndpointSlotBucket {
+  inUse: number
+  capacity: number
+  readonly queue: Array<EndpointSlotWaiter>
+}
+
+/**
+ * Per-baseUrl async concurrency gate for local Psionic Qwen4/PQ4A servers (`--max-slots 1`).
+ *
+ * Serializes concurrent foreground & background subagents sharing the same single-slot local
+ * `baseUrl` so they run to completion with hot KV cache instead of ping-ponging round-by-round,
+ * while letting subagents targeting different endpoints or multi-slot servers run in parallel.
+ * Supports clean abort cancellation while queued without leaking permits or deadlocking (#14784).
+ */
+export class LocalEndpointSlotGate {
+  private readonly buckets = new Map<string, EndpointSlotBucket>()
+
+  wouldQueue(baseUrl: string, capacity: number): boolean {
+    const key = normalizeEndpointSlotKey(baseUrl)
+    const bucket = this.buckets.get(key)
+    if (!bucket) return false
+    const effectiveCap = Math.max(1, Math.floor(capacity))
+    return bucket.inUse >= effectiveCap || bucket.queue.length > 0
+  }
+
+  getBucketStats(baseUrl: string): { readonly inUse: number; readonly queued: number } {
+    const bucket = this.buckets.get(normalizeEndpointSlotKey(baseUrl))
+    return {
+      inUse: bucket?.inUse ?? 0,
+      queued: bucket?.queue.length ?? 0
+    }
+  }
+
+  acquireWithCallback(
+    baseUrl: string,
+    capacity: number,
+    signal: AbortSignal | undefined,
+    onAcquired: (release: (() => void) | undefined) => void
+  ): () => void {
+    if (signal?.aborted) {
+      onAcquired(undefined)
+      return () => {}
+    }
+
+    const key = normalizeEndpointSlotKey(baseUrl)
+    const effectiveCap = Math.max(1, Math.floor(capacity))
+    let bucket = this.buckets.get(key)
+    if (!bucket) {
+      bucket = { inUse: 0, capacity: effectiveCap, queue: [] }
+      this.buckets.set(key, bucket)
+    } else {
+      bucket.capacity = effectiveCap
+    }
+
+    if (bucket.inUse < bucket.capacity && bucket.queue.length === 0) {
+      bucket.inUse += 1
+      onAcquired(this.makeRelease(key, bucket))
+      return () => {}
+    }
+
+    const targetBucket = bucket
+    const waiter: EndpointSlotWaiter = {
+      signal,
+      onAbort: () => {
+        if (waiter.settled) return
+        waiter.settled = true
+        const idx = targetBucket.queue.indexOf(waiter)
+        if (idx >= 0) {
+          targetBucket.queue.splice(idx, 1)
+        }
+        if (targetBucket.inUse === 0 && targetBucket.queue.length === 0) {
+          this.buckets.delete(key)
+        }
+        onAcquired(undefined)
+      },
+      onAcquired,
+      settled: false
+    }
+
+    if (signal) {
+      signal.addEventListener("abort", waiter.onAbort, { once: true })
+    }
+    targetBucket.queue.push(waiter)
+
+    return () => {
+      if (waiter.settled) return
+      waiter.settled = true
+      const idx = targetBucket.queue.indexOf(waiter)
+      if (idx >= 0) {
+        targetBucket.queue.splice(idx, 1)
+      }
+      if (signal) {
+        signal.removeEventListener("abort", waiter.onAbort)
+      }
+      if (targetBucket.inUse === 0 && targetBucket.queue.length === 0) {
+        this.buckets.delete(key)
+      }
+    }
+  }
+
+  acquire(
+    baseUrl: string,
+    capacity: number,
+    signal?: AbortSignal
+  ): Promise<(() => void) | undefined> {
+    return new Promise<(() => void) | undefined>((resolve) => {
+      this.acquireWithCallback(baseUrl, capacity, signal, resolve)
+    })
+  }
+
+  private makeRelease(key: string, bucket: EndpointSlotBucket): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      bucket.inUse = Math.max(0, bucket.inUse - 1)
+      while (bucket.inUse < bucket.capacity && bucket.queue.length > 0) {
+        const next = bucket.queue.shift()!
+        if (next.settled) continue
+        if (next.signal) {
+          next.signal.removeEventListener("abort", next.onAbort)
+        }
+        if (next.signal?.aborted) {
+          next.settled = true
+          next.onAcquired(undefined)
+          continue
+        }
+        next.settled = true
+        bucket.inUse += 1
+        next.onAcquired(this.makeRelease(key, bucket))
+      }
+      if (bucket.inUse === 0 && bucket.queue.length === 0) {
+        this.buckets.delete(key)
+      }
+    }
+  }
+}
+
+export const localEndpointSlotGate = new LocalEndpointSlotGate()
+
+function acquireLocalEndpointSlotEffect(
+  baseUrl: string,
+  capacity: number,
+  signal: AbortSignal
+): Effect.Effect<(() => void) | undefined> {
+  return Effect.callback<(() => void) | undefined>((resume) => {
+    const cancelWait = localEndpointSlotGate.acquireWithCallback(
+      baseUrl,
+      capacity,
+      signal,
+      (release) => {
+        resume(Effect.succeed(release))
+      }
+    )
+    return Effect.sync(() => {
+      cancelWait()
+    })
+  })
+}
+
 function streamIntoSubagentRecord(
   record: SubagentRecord,
   prompt: string,
@@ -864,8 +1049,14 @@ function streamIntoSubagentRecord(
   readonly turnTools: number
   readonly turnTokens: number
 }> {
+  const childAbort = registry ? registry.resetAbort(record) : createChildAbortController()
+  const onParentAbort = (): void => {
+    childAbort.abort()
+  }
+  let releaseSlot: (() => void) | undefined
+  let summarizer: SubagentLiveSummarizer | undefined
+
   return Effect.gen(function* () {
-    const childAbort = registry ? registry.resetAbort(record) : createChildAbortController()
     record.abortController = childAbort
     record.status = "running"
     record.endTime = undefined
@@ -879,9 +1070,6 @@ function streamIntoSubagentRecord(
 
     pushEntry({ kind: "prompt", text: prompt })
 
-    const onParentAbort = (): void => {
-      childAbort.abort()
-    }
     if (hooks.signal) {
       if (hooks.signal.aborted) {
         childAbort.abort()
@@ -933,7 +1121,38 @@ function streamIntoSubagentRecord(
       notify(true)
     }
 
-    const summarizer = record.summaryEndpoint
+    record.purposeSummary =
+      record.purposeSummary ?? condensePurposeSummary(record.description, record.prompt)
+
+    const slotLimit = record.endpoint ? resolveLocalEndpointSlotLimit(record.endpoint) : undefined
+    if (slotLimit !== undefined && record.endpoint) {
+      if (localEndpointSlotGate.wouldQueue(record.endpoint.baseUrl, slotLimit)) {
+        emitProgress(`${record.subagentType} · Queued for local slot…`, "Queued for local slot")
+      }
+      const acquired = yield* acquireLocalEndpointSlotEffect(
+        record.endpoint.baseUrl,
+        slotLimit,
+        childAbort.signal
+      )
+      if (!acquired) {
+        record.endTime = Date.now()
+        record.activitySummary = undefined
+        record.status = "stopped"
+        record.progressSummary = "Stopped"
+        notify(true)
+        return {
+          ok: false,
+          error: "Subagent aborted while waiting for local endpoint slot.",
+          finalText: "",
+          mutated: false,
+          turnTools: 0,
+          turnTokens: 0
+        }
+      }
+      releaseSlot = acquired
+    }
+
+    summarizer = record.summaryEndpoint
       ? new SubagentLiveSummarizer({
           record,
           endpoint: record.summaryEndpoint,
@@ -955,8 +1174,6 @@ function streamIntoSubagentRecord(
         })
       : undefined
 
-    record.purposeSummary =
-      record.purposeSummary ?? condensePurposeSummary(record.description, record.prompt)
     emitProgress(`${record.subagentType} · Working…`, "Starting up")
 
     const outcome = yield* record.session
@@ -1101,6 +1318,8 @@ function streamIntoSubagentRecord(
       )
 
     summarizer?.stop()
+    releaseSlot?.()
+    releaseSlot = undefined
 
     if (hooks.signal) {
       hooks.signal.removeEventListener("abort", onParentAbort)
@@ -1141,7 +1360,18 @@ function streamIntoSubagentRecord(
       turnTools,
       turnTokens
     }
-  })
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        summarizer?.stop()
+        releaseSlot?.()
+        releaseSlot = undefined
+        if (hooks.signal) {
+          hooks.signal.removeEventListener("abort", onParentAbort)
+        }
+      })
+    )
+  )
 }
 
 export function runSubagentFollowUp(
@@ -1447,8 +1677,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             status: "running",
             progressSummary: args.description,
             session: childSession,
-            summaryEndpoint: selectedSummary.endpoint,
-            summarySingleSlot: selectedSummary.singleSlotLocal
+            endpoint: resolvedEndpoint.endpoint,
+            summaryEndpoint: selectedSummary?.endpoint,
+            summarySingleSlot: selectedSummary?.singleSlotLocal
           })
         : {
             id: subagentId,
@@ -1473,8 +1704,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             entries: [],
             abortController: createChildAbortController(),
             session: childSession,
-            summaryEndpoint: selectedSummary.endpoint,
-            summarySingleSlot: selectedSummary.singleSlotLocal
+            endpoint: resolvedEndpoint.endpoint,
+            summaryEndpoint: selectedSummary?.endpoint,
+            summarySingleSlot: selectedSummary?.singleSlotLocal
           }
 
       if (deps.onSubagentStart) {

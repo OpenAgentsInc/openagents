@@ -1162,8 +1162,9 @@ describe("Psionic Code subagent delegation", () => {
       catalog: [inklingOption],
       mode: "local"
     })
-    expect(withInkling.singleSlotLocal).toBe(false)
-    expect(withInkling.endpoint.baseUrl).toBe("http://127.0.0.1:18794/v1")
+    expect(withInkling).toBeDefined()
+    expect(withInkling?.singleSlotLocal).toBe(false)
+    expect(withInkling?.endpoint.baseUrl).toBe("http://127.0.0.1:18794/v1")
 
     const withCloud = selectSubagentSummaryEndpoint({
       subagentEndpoint: pq4aEndpoint,
@@ -1171,16 +1172,16 @@ describe("Psionic Code subagent delegation", () => {
       mode: "auto",
       cloudAuth
     })
-    expect(withCloud.singleSlotLocal).toBe(false)
-    expect(withCloud.endpoint.model).toBe(OPENAGENTS_CARBON_MODEL_ID)
+    expect(withCloud).toBeDefined()
+    expect(withCloud?.singleSlotLocal).toBe(false)
+    expect(withCloud?.endpoint.model).toBe(OPENAGENTS_CARBON_MODEL_ID)
 
     const pureLocal = selectSubagentSummaryEndpoint({
       subagentEndpoint: pq4aEndpoint,
       catalog: [],
       mode: "local"
     })
-    expect(pureLocal.singleSlotLocal).toBe(true)
-    expect(pureLocal.endpoint.baseUrl).toBe(pq4aEndpoint.baseUrl)
+    expect(pureLocal).toBeUndefined()
 
     // Live side-inference summarizer refines >5-word purpose once and refreshes activity on thinking/tool boundaries
     const abortController = new AbortController()

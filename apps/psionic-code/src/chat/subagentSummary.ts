@@ -9,8 +9,9 @@
  *   `reasoning_effort: "off"`) to produce a crisp present-tense one-line `activitySummary`
  *   of what the subagent is doing right now.
  * - Prefers non-contending fast endpoints (separate live local server or OpenAgents Cloud
- *   Carbon when logged in and not in `--local` mode), falling back cleanly to the
- *   subagent's own endpoint at low-contention thinking/tool boundaries.
+ *   Carbon when logged in and not in `--local` mode). When only a contended single-slot
+ *   local server (`--max-slots 1`) is available, returns `undefined` so `subagent.ts` skips
+ *   LLM summary calls and relies on zero-latency deterministic `formatInstantToolActivity()`.
  */
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -21,6 +22,7 @@ import {
   OPENAGENTS_CARBON_MODEL_ID,
   buildOpenAgentsCloudEndpoint,
   isLocalPsionicQwen4Endpoint,
+  isSingleSlotLocalEndpoint,
   optionToEndpoint,
   type AvailableModelOption,
   type ChatEndpoint,
@@ -211,17 +213,29 @@ export interface SelectedSummaryEndpoint {
 }
 
 function normalizeUrlKey(url: string): string {
-  return url.trim().replace(/\/+$/, "").toLowerCase()
+  const trimmed = url.trim().replace(/\/+$/, "")
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    const normalizedHost =
+      host === "localhost" || host === "::1" || host === "[::1]" ? "127.0.0.1" : host
+    const port = parsed.port ? `:${parsed.port}` : ""
+    const pathname = parsed.pathname.replace(/\/+$/, "").toLowerCase()
+    return `${parsed.protocol.toLowerCase()}//${normalizedHost}${port}${pathname}`
+  } catch {
+    return trimmed.toLowerCase()
+  }
 }
 
 /**
  * Choose the best endpoint for subagent side-inference summaries:
- * - Cloud/remote subagents: prefer OpenAgents Carbon when on OpenAgents Cloud,
+ * - Cloud/remote or multi-slot subagents: prefer OpenAgents Carbon when on OpenAgents Cloud,
  *   otherwise reuse the subagent's own endpoint in parallel.
- * - Single-slot local Psionic subagents: prefer a separate already-live local
- *   server (e.g. Inkling on port 18794) or OpenAgents Cloud Carbon when logged in
- *   (and `mode !== "local"`), otherwise reuse the local endpoint at low-contention
- *   thinking/tool boundaries with `cache_prompt: false` + `reasoning_effort: "off"`.
+ * - Single-slot local Psionic subagents (`--max-slots 1`): prefer a separate already-live
+ *   local server (e.g. Inkling on port 18794) or OpenAgents Cloud Carbon when logged in
+ *   (and `mode !== "local"`). If neither exists, return `undefined` so `subagent.ts` skips
+ *   `SubagentLiveSummarizer` instead of contending on the busy single-slot local server
+ *   with `cache_prompt: false` requests (#14784).
  */
 export function selectSubagentSummaryEndpoint(options: {
   readonly subagentEndpoint: ChatEndpoint
@@ -229,9 +243,9 @@ export function selectSubagentSummaryEndpoint(options: {
   readonly mode: ExecutionMode
   readonly cloudAuth?: OpenAgentsStoredAuth | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
-}): SelectedSummaryEndpoint {
+}): SelectedSummaryEndpoint | undefined {
   const { subagentEndpoint, catalog, mode, cloudAuth, env } = options
-  const isSingleSlotLocal = isLocalPsionicQwen4Endpoint(subagentEndpoint)
+  const isSingleSlotLocal = isSingleSlotLocalEndpoint(subagentEndpoint)
 
   if (!isSingleSlotLocal) {
     if (
@@ -275,14 +289,9 @@ export function selectSubagentSummaryEndpoint(options: {
     }
   }
 
-  // 3. Pure local fallback: tiny non-thinking call on the subagent's local server
-  if (!cloudCapabilities.cloudEnabled) {
-    assertLocalPsionicEndpointUrl(subagentEndpoint.baseUrl, { context: "subagentSummary" })
-  }
-  return {
-    endpoint: subagentEndpoint,
-    singleSlotLocal: true
-  }
+  // 3. Do not fire `cache_prompt: false` summary calls into the contended single-slot local
+  // server (#14784); let `subagent.ts` skip `SubagentLiveSummarizer` and use instant tool labels.
+  return undefined
 }
 
 export interface SummaryMessage {

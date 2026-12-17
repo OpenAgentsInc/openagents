@@ -92,6 +92,38 @@ export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: strin
   return endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4"
 }
 
+/**
+ * Returns the concurrent inference slot cap for a local Psionic Qwen4/PQ4A endpoint
+ * (defaulting to `1` for `--max-slots 1` local Metal servers unless server `/props`
+ * explicitly reports `maxSlots > 1`), or `undefined` for non-local/non-Qwen4 endpoints.
+ */
+export function resolveLocalEndpointSlotLimit(endpoint: {
+  readonly provider: string
+  readonly maxSlots?: number | undefined
+}): number | undefined {
+  if (!isLocalPsionicQwen4Endpoint(endpoint)) return undefined
+  if (
+    endpoint.maxSlots !== undefined &&
+    Number.isFinite(endpoint.maxSlots) &&
+    endpoint.maxSlots >= 1
+  ) {
+    return Math.floor(endpoint.maxSlots)
+  }
+  return 1
+}
+
+/**
+ * True when an endpoint is a single-slot local Psionic Qwen4/PQ4A server (`--max-slots 1`)
+ * where concurrent LLM requests contend on the single Metal inference slot and thrash KV cache.
+ */
+export function isSingleSlotLocalEndpoint(endpoint: {
+  readonly provider: string
+  readonly maxSlots?: number | undefined
+}): boolean {
+  const limit = resolveLocalEndpointSlotLimit(endpoint)
+  return limit !== undefined && limit <= 1
+}
+
 export const PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY =
   "__PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY__" as const
 
@@ -205,7 +237,8 @@ export const ChatEndpoint = Schema.Struct({
   apiKey: Schema.optionalKey(Schema.String),
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   sessionHeader: Schema.optionalKey(Schema.String),
-  contextLimit: Schema.optionalKey(Schema.Number)
+  contextLimit: Schema.optionalKey(Schema.Number),
+  maxSlots: Schema.optionalKey(Schema.Number)
 })
 export type ChatEndpoint = typeof ChatEndpoint.Type
 
@@ -324,6 +357,7 @@ export interface AvailableModelOption {
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly sessionHeader?: string | undefined
   readonly contextLimit?: number | undefined
+  readonly maxSlots?: number | undefined
   readonly status: "live" | "cloud" | "local-installed"
   readonly aliases?: ReadonlyArray<string> | undefined
   readonly localPsionic?: InstalledLocalPsionicModel | undefined
@@ -762,7 +796,8 @@ export function optionToEndpoint(
     ...(option.apiKey ? { apiKey: option.apiKey } : {}),
     ...(option.headers ? { headers: option.headers } : {}),
     ...(option.sessionHeader ? { sessionHeader: option.sessionHeader } : {}),
-    ...(option.contextLimit !== undefined ? { contextLimit: option.contextLimit } : {})
+    ...(option.contextLimit !== undefined ? { contextLimit: option.contextLimit } : {}),
+    ...(option.maxSlots !== undefined ? { maxSlots: option.maxSlots } : {})
   }
 }
 
@@ -821,6 +856,7 @@ export async function discoverAvailableModelsDetailed(
           ...(resolvedContextLimit !== undefined
             ? { contextLimit: resolvedContextLimit }
             : {}),
+          ...(props?.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {}),
           aliases: Array.from(new Set(mergedAliases))
         })
       }
@@ -1157,7 +1193,8 @@ export const resolveChatEndpoint = (
           model: "local/pq4a",
           ...(props.contextWindowTokens !== undefined
             ? { contextLimit: props.contextWindowTokens }
-            : {})
+            : {}),
+          ...(props.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {})
         }
       },
       catch: () => undefined

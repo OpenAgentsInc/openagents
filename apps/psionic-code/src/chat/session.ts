@@ -406,6 +406,7 @@ import {
   DEFAULT_REASONING_EFFORT,
   DecoderHarnessProfile,
   isLocalPsionicQwen4Endpoint,
+  isSingleSlotLocalEndpoint,
   matchCatalogModel,
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
@@ -7073,14 +7074,20 @@ export class ChatSession {
           typeof parsedInput === "object" &&
           parsedInput !== null &&
           (parsedInput as { readonly subagent_type?: unknown }).subagent_type === "fork"
+        // On single-slot local Psionic endpoints (`--max-slots 1`), never fire a child
+        // `agent` LLM request mid-stream while the parent's own slot is still open (#14784).
+        const isSingleSlotLocalSubagent =
+          permTarget.effectiveName === AGENT_TOOL_NAME &&
+          isSingleSlotLocalEndpoint(activeTurnEndpoint)
         // Speculative mid-stream execution runs ONLY concurrency-safe, non-mutating,
-        // non-approval, non-fork calls with valid JSON arguments; mutating/approval/fork
-        // calls remain queued at their exact arrival slot until `Done` arrives.
+        // non-approval, non-fork, non-single-slot-local-subagent calls with valid JSON
+        // arguments; deferred calls remain queued at their exact arrival slot until `Done` arrives.
         const canRunSpeculatively =
           concurrencySafe &&
           parsedArgs.ok &&
           !isMutating &&
           !isForkSubagent &&
+          !isSingleSlotLocalSubagent &&
           permTarget.effectiveName !== EXECUTE_BATCH_TOOL_NAME &&
           permDecision.behavior === "allow"
         return {
