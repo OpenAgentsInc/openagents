@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { OAComposer } from "../composer/prosemirror/index.ts"
+import { OAComposer } from "../composer/index.ts"
 import { UiThemeMode } from "../contracts/index.ts"
 import {
   DesktopActivityDots,

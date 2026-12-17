@@ -17,7 +17,7 @@ Manage scoped credentials and pay-as-you-go credits for hosted inference, cloud 
 
 Create separate keys for local development, CI pipelines, and production services so each key can be rotated independently:
 
-- **Inference only** — Access to `/api/v1/chat/completions` and `/v1/models` with zero access to workspace files or desktop hosts.
+- **Inference only** — Access to `/api/v1/chat/completions` and `/api/v1/models` with zero access to workspace files or desktop hosts.
 - **Workspace read/write** — Conversations, projects, memory ledger, and cloud sandboxes.
 - **Admin** — Key creation, team membership, and daily project budget caps.
 

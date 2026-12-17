@@ -1,7 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs/promises"
 import http from "node:http"
-import { createRequire } from "node:module"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -18,8 +17,6 @@ import {
   type ConvexWsClientLike
 } from "../sandbox/convex-client.ts"
 import type { WorkspaceCheckpoint } from "@openagentsinc/shared/turn-recovery.ts"
-
-const require = createRequire(import.meta.url)
 
 const getFreePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -991,116 +988,7 @@ rl.on("line", (line) => {
     }
   })
 
-  it("supports direct Convex hosts & reactive exec in oa-desktop.cjs and optional Convex path in openagents-mcp.mjs", async () => {
-    const oaDesktop = require("../sandbox/oa-desktop.cjs") as {
-      readTransport: (opts: { env: Record<string, string>; httpOnly?: boolean }) => Record<string, unknown>
-      execConvex: (
-        transport: Record<string, unknown>,
-        payload: Record<string, unknown>,
-        deps: Record<string, unknown>
-      ) => Promise<{ ok: boolean; status: number; body: Record<string, unknown> }>
-    }
-
-    // 1. oa-desktop transport selection: Convex vs HTTP fallback
-    const convexTransport = oaDesktop.readTransport({
-      env: {
-        CONVEX_URL: "https://convex.openagents.com",
-        OA_SYNC_TOKEN: "rs256_sync_jwt",
-        OA_DESKTOP_TOKEN: "http_fallback_tok",
-        OA_CONTROL_PLANE_ORIGIN: "https://openagents.com"
-      }
-    })
-    assert.strictEqual(convexTransport["mode"], "convex")
-
-    const httpOnlyTransport = oaDesktop.readTransport({
-      httpOnly: true,
-      env: {
-        CONVEX_URL: "https://convex.openagents.com",
-        OA_SYNC_TOKEN: "rs256_sync_jwt",
-        OA_DESKTOP_TOKEN: "http_fallback_tok",
-        OA_CONTROL_PLANE_ORIGIN: "https://openagents.com"
-      }
-    })
-    assert.strictEqual(httpOnlyTransport["mode"], "direct")
-
-    // 2. oa-desktop reactive execConvex completes immediately via watchExec subscription
-    const execOut = await oaDesktop.execConvex(
-      convexTransport,
-      { hostId: "mac-studio", command: "uname -s" },
-      {
-        fetchImpl: async (_url: string, init?: RequestInit) => {
-          const body = JSON.parse(String(init?.body ?? "{}")) as { path: string }
-          if (body.path === "desktop:listHosts") {
-            return new Response(
-              JSON.stringify({
-                status: "success",
-                value: [
-                  {
-                    host: {
-                      hostId: "host_mac_1",
-                      label: "mac-studio",
-                      hostname: "mac-studio.local",
-                      platform: "darwin",
-                      arch: "arm64",
-                      generation: 1,
-                      epoch: 2,
-                      workspaceRoots: ["/Users/dev/work"],
-                      capabilities: ["terminal"],
-                      lastSeenMs: Date.now()
-                    },
-                    online: true,
-                    activeGrants: [
-                      {
-                        grantId: "grt_mac_1",
-                        hostId: "host_mac_1",
-                        epoch: 2,
-                        rights: ["terminal"],
-                        workspaceRoots: ["/Users/dev/work"],
-                        issuedMs: Date.now() - 1000,
-                        expiresMs: Date.now() + 60_000
-                      }
-                    ]
-                  }
-                ]
-              }),
-              { status: 200 }
-            )
-          }
-          if (body.path === "desktop:enqueueExec") {
-            return new Response(
-              JSON.stringify({ status: "success", value: { execId: "exe_cli_1" } }),
-              { status: 200 }
-            )
-          }
-          return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 })
-        },
-        makeFunctionRefImpl: (name: string) => name,
-        createWsClientImpl: () => ({
-          setAuth: () => {},
-          onUpdate: (_q: string, _a: unknown, cb: (doc: unknown) => void) => {
-            queueMicrotask(() =>
-              cb({
-                execId: "exe_cli_1",
-                hostId: "host_mac_1",
-                status: "completed",
-                exitCode: 0,
-                signal: null,
-                stdout: "Darwin\n",
-                stderr: "",
-                truncated: false,
-                durationMs: 9
-              })
-            )
-            return () => {}
-          },
-          close: async () => {}
-        })
-      }
-    )
-    assert.isTrue(execOut.ok)
-    assert.strictEqual(execOut.body["stdout"], "Darwin\n")
-
-    // 3. openagents-mcp.mjs optional OA_CONVEX_URL / OA_SYNC_TOKEN path
+  it("supports optional Convex path in openagents-mcp.mjs", async () => {
     // @ts-expect-error ESM script module outside src/
     const mcp = await import("../../scripts/openagents-mcp.mjs")
     const cfg = mcp.resolveMcpConfig({
@@ -1134,7 +1022,6 @@ rl.on("line", (line) => {
   it("passes shell/node syntax verification and wires Convex client in Dockerfile.sandbox", async () => {
     const deployPath = path.resolve("scripts/deploy-sandbox-bridge.sh")
     execFileSync(process.execPath, ["--check", path.resolve("scripts/desktop-host-bridge.mjs")])
-    execFileSync(process.execPath, ["--check", path.resolve("src/sandbox/oa-desktop.cjs")])
     execFileSync(process.execPath, ["--check", path.resolve("scripts/openagents-mcp.mjs")])
 
     try {
@@ -1150,7 +1037,7 @@ rl.on("line", (line) => {
 
     const dockerfile = await fs.readFile(path.resolve("Dockerfile.sandbox"), "utf8")
     assert.include(dockerfile, "FROM node:24-trixie-slim")
-    assert.include(dockerfile, "COPY src/sandbox/convex-client.ts ./src/sandbox/convex-client.ts")
+    assert.include(dockerfile, "COPY src/sandbox/ ./src/sandbox/")
     assert.include(dockerfile, "NODE_PATH=/opt/openagents-bridge/node_modules")
     assert.include(dockerfile, "dependencies: { convex:")
   })

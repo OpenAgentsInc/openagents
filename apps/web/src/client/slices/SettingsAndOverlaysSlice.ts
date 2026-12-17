@@ -4,7 +4,6 @@ import { Command, Component, Router, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
-import { CONNECTOR_CATALOG } from "@openagentsinc/shared/project-connectors.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ThreadActivityAnnouncer } from "@openagentsinc/ui/ai"
@@ -17,8 +16,6 @@ import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
 import { DashboardPage } from "../pages/DashboardPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
-import { ProjectWorkspacePage } from "../pages/ProjectWorkspacePage.ts"
-import { ProjectsPage } from "../pages/ProjectsPage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
 import { MeshPage } from "../pages/MeshPage.ts"
 import {
@@ -127,7 +124,6 @@ export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
       section === "workspaces" ||
       section === "privacy" ||
       section === "accounts" ||
-      section === "connectors" ||
       section === "usage" ||
       section === "notifications" ||
       section === "keybindings" ||
@@ -341,77 +337,6 @@ export const renderEarlyPublicOrAuthRoute = (
     return publicRouteView
   }
 
-  if (model.route._tag === "Projects") {
-    return ThemeProvider(h, {
-      theme: "dark",
-      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(
-      ProjectsPage(h, {
-        key: "workspace-projects-page",
-        props: {
-          signedIn: opts.authStatus?.signedIn === true,
-          sidebarOpen: model.sidebarOpen,
-          activeTeamId: opts.effectiveActiveTeamId,
-          ...(opts.authStatus !== null && opts.authStatus.label.length > 0
-            ? { userName: opts.authStatus.label }
-            : {}),
-          ...(opts.authStatus !== null && opts.authStatus.email !== null
-            ? { userEmail: opts.authStatus.email }
-            : {})
-        },
-        onEmit: {
-          ToggledSidebar: () => AppMessage.ToggledSidebar(),
-          OpenedCommandPalette: () =>
-            AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
-          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
-          OpenedTeams: () => AppMessage.OpenedTeams(),
-          OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
-          RequestedSignOut: () => AppMessage.RequestedSignOut()
-        }
-      }),
-      renderCommandPaletteOverlay(h, model, {
-        onChatScreen: false,
-        githubConnected: opts.authStatus?.githubConnected === true
-      })
-    )
-  }
-
-  if (model.route._tag === "ProjectWorkspace") {
-    return ThemeProvider(h, {
-      theme: "dark",
-      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(
-      ProjectWorkspacePage(h, {
-        key: `project-workspace-page-${model.route.params.id}`,
-        props: {
-          projectId: model.route.params.id,
-          signedIn: opts.authStatus?.signedIn === true,
-          sidebarOpen: model.sidebarOpen,
-          activeTeamId: opts.effectiveActiveTeamId,
-          ...(opts.authStatus !== null && opts.authStatus.label.length > 0
-            ? { userName: opts.authStatus.label }
-            : {}),
-          ...(opts.authStatus !== null && opts.authStatus.email !== null
-            ? { userEmail: opts.authStatus.email }
-            : {})
-        },
-        onEmit: {
-          ToggledSidebar: () => AppMessage.ToggledSidebar(),
-          OpenedCommandPalette: () =>
-            AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
-          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
-          OpenedTeams: () => AppMessage.OpenedTeams(),
-          OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
-          RequestedSignOut: () => AppMessage.RequestedSignOut()
-        }
-      }),
-      renderCommandPaletteOverlay(h, model, {
-        onChatScreen: false,
-        githubConnected: opts.authStatus?.githubConnected === true
-      })
-    )
-  }
-
   if (isSettingsRoute(model.route)) {
     if (
       !opts.platform.local.offlineLocalChat &&
@@ -531,7 +456,7 @@ export const renderEarlyPublicOrAuthRoute = (
   }
 
   if (isMeshRoute(model.route)) {
-    const rawTab = model.route._tag === "MeshTab" ? model.route.params.tab : "earn"
+    const rawTab = model.route._tag === "MeshTab" ? model.route.params.tab : "network"
     if (isMeshPlaygroundAlias(rawTab)) {
       const targetHref = buildPlaygroundDeepLink({
         currentSearch: typeof window !== "undefined" ? window.location.search : ""
@@ -652,24 +577,6 @@ export const renderCommandPaletteOverlay = (
   }
 ) => {
   if (!model.paletteOpen) return null
-  const connectorKeywords = [
-    "connectors",
-    "connector",
-    "integrations",
-    "tools",
-    "mcp",
-    "oauth",
-    "repo",
-    "repository",
-    "git",
-    "channels",
-    ...CONNECTOR_CATALOG.flatMap((entry) => [
-      entry.name,
-      entry.slug,
-      entry.provider,
-      entry.category
-    ])
-  ]
   const paletteGroups: ReadonlyArray<CommandGroup> = opts.onChatScreen
     ? [{ id: "actions", heading: "Actions" }]
     : [
@@ -681,14 +588,6 @@ export const renderCommandPaletteOverlay = (
       ? [
           ...(opts.apiConsoleOnly !== true
             ? [
-                {
-                  value: "setup:connectors",
-                  label: "Manage connectors",
-                  group: "setup",
-                  icon: "plug" as const,
-                  keywords: connectorKeywords,
-                  testId: "command-manage-connectors"
-                },
                 {
                   value: "setup:local",
                   label: "Run locally",
@@ -706,16 +605,7 @@ export const renderCommandPaletteOverlay = (
             keywords: ["billing", "pricing", "credits", "pay"]
           }
         ]
-      : [
-          {
-            value: "action:connectors",
-            label: "Manage connectors",
-            group: "actions",
-            icon: "plug" as const,
-            keywords: connectorKeywords,
-            testId: "command-manage-connectors"
-          }
-        ]),
+      : []),
     ...(opts.apiConsoleOnly !== true
       ? [
           {
@@ -788,9 +678,6 @@ export const renderCommandPaletteOverlay = (
     onQueryChange: (query) => AppMessage.UpdatedCommandPaletteQuery({ query }),
     onValueChange: (value) => AppMessage.ChangedCommandPaletteActive({ value }),
     onSelect: (item) => {
-      if (item.value === "setup:connectors" || item.value === "action:connectors") {
-        return AppMessage.OpenedSettings({ section: "connectors" })
-      }
       if (item.value === "setup:local") {
         return AppMessage.RequestedOpenPath({ url: "/download" })
       }

@@ -11,8 +11,6 @@ import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { GoalVerifier } from "../server/GoalVerifier.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -20,7 +18,7 @@ import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 
 describe("OpenAgents Control Plane MCP Server (scripts/openagents-mcp.mjs)", () => {
-  it("exposes MCP tools and drives conversations, Projects v2, and desktop hosts end-to-end over JSON-RPC", async () => {
+  it("exposes MCP tools and drives conversations and desktop hosts end-to-end over JSON-RPC", async () => {
     // @ts-expect-error ESM script module outside src/
     const mcp = await import("../../scripts/openagents-mcp.mjs")
     const secret = "mcp-test-session-secret-0123456789!"
@@ -40,11 +38,10 @@ describe("OpenAgents Control Plane MCP Server (scripts/openagents-mcp.mjs)", () 
       WorkerBackend.layerUnattached(),
       WorkspaceService.layerFromEnv,
       DesktopHostHub.layerMemory,
-      ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory))
+      TeamProjectStore.layerMemory
     )
     const withGitHub = GitHubPrService.layer.pipe(Layer.provideMerge(baseStores))
-    const withHub = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
-    const fullServices = ProjectCoordinator.layer.pipe(Layer.provideMerge(withHub))
+    const fullServices = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
 
     const testLayer = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(
       Layer.provide(fullServices),
@@ -120,25 +117,9 @@ describe("OpenAgents Control Plane MCP Server (scripts/openagents-mcp.mjs)", () 
         "steer_or_stop",
         "list_desktop_hosts",
         "desktop_exec",
-        "revoke_desktop_host",
-        "list_projects",
-        "create_project",
-        "get_project_workspace",
-        "project_coordinator_message",
-        "list_memory_facts",
-        "upsert_memory_fact",
-        "verify_memory_ledger",
-        "list_project_connectors",
-        "call_project_connector_tool",
-        "rsi_onboard",
-        "rsi_start",
-        "rsi_run_shift",
-        "rsi_status",
-        "rsi_pause",
-        "rsi_resume",
-        "rsi_set_cap"
+        "revoke_desktop_host"
       ])
-      assert.strictEqual(toolNames.length, 46)
+      assert.strictEqual(toolNames.length, 8)
       assert.isDefined(toolList.find((t) => t.name === "list_conversations")?.outputSchema)
       assert.strictEqual(toolList.find((t) => t.name === "list_conversations")?.annotations?.readOnlyHint, true)
       assert.strictEqual(toolList.find((t) => t.name === "desktop_exec")?.annotations?.destructiveHint, true)
@@ -199,66 +180,6 @@ describe("OpenAgents Control Plane MCP Server (scripts/openagents-mcp.mjs)", () 
       assert.isFalse(hostsRes.result.isError)
       const hostsBody = JSON.parse(hostsRes.result.content[0].text) as { hosts: Array<unknown> }
       assert.isArray(hostsBody.hosts)
-
-      // 3b. Projects v2 end-to-end via stdio bridge (create -> library -> memory ledger -> resources -> prompt -> delete)
-      const projCreate = await mcp.handleJsonRpcMessage(
-        {
-          jsonrpc: "2.0",
-          id: 50,
-          method: "tools/call",
-          params: { name: "create_project", arguments: { name: "Stdio Projects v2 Test", goal: "Verify parity" } }
-        },
-        cfg
-      )
-      assert.isFalse(projCreate.result.isError)
-      const createdProj = projCreate.result.structuredContent as { project: { id: string; name: string } }
-      const pid = createdProj.project.id
-      assert.strictEqual(createdProj.project.name, "Stdio Projects v2 Test")
-
-      const factWrite = await mcp.handleJsonRpcMessage(
-        {
-          jsonrpc: "2.0",
-          id: 51,
-          method: "tools/call",
-          params: {
-            name: "upsert_memory_fact",
-            arguments: { scope: "project", project_id: pid, key: "ci.cmd", text: "Run pnpm verify" }
-          }
-        },
-        cfg
-      )
-      assert.isFalse(factWrite.result.isError)
-
-      const ledgerCheck = await mcp.handleJsonRpcMessage(
-        {
-          jsonrpc: "2.0",
-          id: 52,
-          method: "tools/call",
-          params: { name: "verify_memory_ledger", arguments: { scope: "project", project_id: pid } }
-        },
-        cfg
-      )
-      assert.isFalse(ledgerCheck.result.isError)
-      assert.isTrue((ledgerCheck.result.structuredContent as { ok: boolean }).ok)
-
-      const projMemRes = await mcp.handleJsonRpcMessage(
-        { jsonrpc: "2.0", id: 53, method: "resources/read", params: { uri: `openagents://projects/${pid}/memory` } },
-        cfg
-      )
-      assert.include(projMemRes.result.contents[0].text, "Run pnpm verify")
-
-      const triageRes = await mcp.handleJsonRpcMessage(
-        { jsonrpc: "2.0", id: 54, method: "prompts/get", params: { name: "project_triage", arguments: { projectId: pid } } },
-        cfg
-      )
-      assert.include(triageRes.result.messages[0].content.text, pid)
-
-      const projDel = await mcp.handleJsonRpcMessage(
-        { jsonrpc: "2.0", id: 55, method: "tools/call", params: { name: "delete_project", arguments: { project_id: pid } } },
-        cfg
-      )
-      assert.isFalse(projDel.result.isError)
-      assert.isTrue((projDel.result.structuredContent as { ok: boolean }).ok)
 
       // 4. Verify scripts/openagents-mcp.mjs is a thin shim forwarding to public/openagents-mcp.mjs
       const mcpShim = fs.readFileSync(path.resolve("scripts/openagents-mcp.mjs"), "utf8")

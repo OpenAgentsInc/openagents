@@ -27,7 +27,6 @@ import {
   parseAppWorkerEvent
 } from "./schemas.ts"
 import { toAppMessages } from "./helpers.ts"
-import { syncConvexRsiLoopsToClientStore } from "../components/rsiSidebarBridge.ts"
 
 export const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 
@@ -121,7 +120,6 @@ export const focusAppInput = (force = true): void => {
       if (sel && sel.toString().length > 0) return
     }
     const el =
-      document.querySelector<HTMLElement>('.oa-composer-pm-editor[contenteditable="true"]') ??
       document.querySelector<HTMLTextAreaElement>('[data-testid="app-input"]') ??
       document.querySelector<HTMLInputElement>('[data-testid="login-code-input"]') ??
       document.querySelector<HTMLInputElement>('[data-testid="login-email-input"]')
@@ -475,9 +473,6 @@ export const enableAppLiveConvexSync = (opts?: {
     },
     onDesktopHosts: (accountId, rawHosts) => {
       dispatchAppLiveDesktopHosts(accountId, rawHosts)
-    },
-    onRsiLoops: (_accountId, rawPayload) => {
-      syncConvexRsiLoopsToClientStore(rawPayload)
     }
   })
 }

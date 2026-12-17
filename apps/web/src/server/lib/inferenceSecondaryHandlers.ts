@@ -12,13 +12,11 @@ import { estimateAnthropicInputTokens } from "@openagentsinc/shared/gateway.ts"
 import { meshPrivacyTierSatisfies } from "@openagentsinc/shared/mesh.ts"
 import { decodeInferenceRequestBodyStream } from "@openagentsinc/shared/node/inference-compression.ts"
 import { Auth, AuthError } from "../Auth.ts"
-import type { CompanyAlignmentLoraServiceApi } from "../CompanyAlignmentLoraService.ts"
 import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import type { DesktopHostHubApi } from "../DesktopHostHub.ts"
 import type { MeshServiceApi } from "../MeshService.ts"
 import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
-import type { SwarmXpRewardsServiceApi } from "../SwarmXpRewardsService.ts"
 import type { TeamProjectStoreApi } from "../TeamProjectStore.ts"
 import {
   buildTranslatedChatRequest,
@@ -33,10 +31,10 @@ import {
 } from "./fleetTcoWakeupController.ts"
 import {
   buildExpectedRequestUrl,
+  buildModeS2SplitDispatchOverlay,
   InferenceGatewayError,
   isPrincipalAuthorizedForInference,
   jsonResponse,
-  loadCompanyAlignmentCheckpoints,
   normalizeCompletionsRequestBody,
   resolveCheckpointOrgId,
   type InferenceRoutesOptions
@@ -68,10 +66,6 @@ import type {
   RegisterPlaygroundCheckpointInput
 } from "./playgroundCheckpoints.ts"
 import {
-  buildModeS2SplitDispatchOverlay,
-  executePlane3PostTurnSettlementEffect
-} from "./swarmTurnSettlementHook.ts"
-import {
   computePercentileMs,
   formatOaTimingHeader,
   formatOaTimingSseComment,
@@ -89,8 +83,6 @@ export interface InferenceSecondaryHandlersContext {
   readonly teamProjectStore: TeamProjectStoreApi | null
   readonly meshService: MeshServiceApi | null
   readonly desktopHostHub: DesktopHostHubApi | null
-  readonly swarmXp: SwarmXpRewardsServiceApi | null
-  readonly companyAlignment: CompanyAlignmentLoraServiceApi | null
   readonly convexAdmin: ConvexAdminClientApi | null
   readonly checkpointRegistry: PlaygroundCheckpointRegistry
   readonly fleetRouter: OaFleetRouter
@@ -118,17 +110,11 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
     teamProjectStore,
     meshService,
     desktopHostHub,
-    swarmXp,
-    companyAlignment,
     convexAdmin,
     checkpointRegistry,
     fleetRouter,
     fetchImpl,
     oaciDispatcher,
-    nostrPublisher,
-    gatewayCheckerPrivkey,
-    checkerAuditUrl,
-    validatorAccountId,
     tcoWakeupController,
     options,
     handleChatCompletions
@@ -227,17 +213,12 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
         (rawZdrHeader.trim() === "1" || rawZdrHeader.trim().toLowerCase() === "true")
       const checkpointOrgId = resolveCheckpointOrgId(principal, billingTeamId ?? requestedTeamId)
       yield* checkpointRegistry.hydrateForOrgEffect(checkpointOrgId)
-      const extraCheckpoints = yield* loadCompanyAlignmentCheckpoints(
-        companyAlignment,
-        checkpointOrgId
-      )
 
       const normalized = normalizeCompletionsRequestBody(parsedJson, {
         headerMinTier,
         keyMinTier: principal.meshApiKeyMinTier,
         checkpointRegistry,
-        orgId: checkpointOrgId,
-        extraCheckpoints
+        orgId: checkpointOrgId
       })
       if (!normalized.ok) {
         return yield* jsonResponse(
@@ -364,7 +345,7 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
       const dispatchStartMs = performance.now()
       const gatewayMs = Math.max(0, dispatchStartMs - gatewayStartMs)
 
-      let capturedCompEnvelope: SwarmAuditEnvelope | null = null
+      let _capturedCompEnvelope: SwarmAuditEnvelope | null = null
       const compSplitOverlay = buildModeS2SplitDispatchOverlay(
         fleetPlan.candidates,
         fleetPlan.splitPlan
@@ -390,7 +371,8 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
             oaciRequestedMinTier: meshTierToOaciAtLevel(normalized.value.effectiveMinTier),
             oaciZdrRequired: compRequireZdr,
             onSwarmTurnCompleted: (envelope) => {
-              capturedCompEnvelope = envelope
+              _capturedCompEnvelope = envelope
+              void _capturedCompEnvelope
             }
           }),
         catch: (err) =>
@@ -438,41 +420,11 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
         upstream.headers.get("content-type") ??
         (normalized.value.stream ? "text/event-stream; charset=utf-8" : "application/json")
       const shouldBillTurn = meterCredits && chosenPlane !== 0
-      const expectedIr7CompRaw = req.headers["x-oa-expected-ir7-commit"]
-      const expectedIr7Comp =
-        typeof expectedIr7CompRaw === "string" ? expectedIr7CompRaw.trim() : undefined
 
       const recordUsageDeductionEffect = (
         usage: ParsedInferenceUsage | null
       ): Effect.Effect<void> =>
         Effect.gen(function*() {
-          if (chosenPlane === 3) {
-            const plane3Res = yield* executePlane3PostTurnSettlementEffect({
-              meshService,
-              swarmXp,
-              nostrPublisher,
-              checkerPrivateKeyHex: gatewayCheckerPrivkey,
-              checkerAuditUrl,
-              ir7Checker: options?.ir7Checker,
-              validatorAccountId,
-              fetchImpl,
-              envelope: capturedCompEnvelope,
-              chosenBackendId,
-              chosenPylonPubkey: psionicOutcome.candidate.backend.pylonMeta?.pylonPubkey,
-              chosenEndpointUrl: psionicOutcome.candidate.backend.chatCompletionsUrl,
-              splitPlan: fleetPlan.splitPlan,
-              billingAccountId,
-              billingTeamId,
-              meterCredits: shouldBillTurn,
-              isFreeTier: false,
-              model: normalized.value.model,
-              requestedLoraId: normalized.value.requestedLoraId,
-              resolvedCheckpoint: normalized.value.resolvedCheckpoint,
-              usage,
-              expectedIr7CommitSha256: expectedIr7Comp
-            })
-            if (plane3Res.settledBuyerDebit) return
-          }
           if (!shouldBillTurn || !creditLedger || !usage) return
           const costMicros = computeInferenceCostMicros({
             model: normalized.value.model,
@@ -768,7 +720,6 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
       const rawTeamHeader = req.headers["x-openagents-team-id"]
       const requestedTeamId = typeof rawTeamHeader === "string" ? rawTeamHeader.trim() : ""
       const orgId = resolveCheckpointOrgId(principal, requestedTeamId)
-      const extraCheckpoints = yield* loadCompanyAlignmentCheckpoints(companyAlignment, orgId)
 
       let baseModelFilter: string | undefined
       let modeFilter: PlaygroundCheckpointMode | undefined
@@ -784,8 +735,7 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
 
       const checkpoints = yield* checkpointRegistry.listForOrgEffect(orgId, {
         baseModel: baseModelFilter,
-        mode: modeFilter,
-        extraCheckpoints
+        mode: modeFilter
       })
       return yield* jsonResponse({ orgId, checkpoints }, 200)
     }).pipe(

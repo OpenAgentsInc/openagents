@@ -5,24 +5,14 @@ import crypto from "node:crypto"
 import { Config, ConfigProvider, Data, Effect } from "effect"
 import type { DesktopHostPresence } from "@openagentsinc/shared/desktop-host.ts"
 import {
-  DEFAULT_MESH_EARN_CLASSES,
   redactPirateFaceText,
   redactPirateFaceTrackerUrl,
   type CreateMeshApiKeyRequest,
   type CreateMeshApiKeyResponse,
-  type CreateMeshForgeJobRequest,
   type GatewayPromptCacheMode,
   type MeshApiKeyScope,
   type MeshApiKeySummary,
   type MeshComputePlane,
-  type MeshEarnClasses,
-  type MeshEarnMode,
-  type MeshEarnPreferences,
-  type MeshEarnPreferencesUpdateResponse,
-  type MeshEarnStatus,
-  type MeshForgeJob,
-  type MeshForgeJobStatus,
-  type MeshForgePublishResponse,
   type MeshHostPosture,
   type MeshHostedPylon,
   type MeshOverview,
@@ -37,12 +27,10 @@ import {
   type MeshRemoteSwarmControlResponse,
   type MeshSupportedModel,
   type MeshTopology,
-  type UpdateMeshApiKeyRequest,
-  type UpdateMeshEarnPreferencesRequest
+  type UpdateMeshApiKeyRequest
 } from "@openagentsinc/shared/mesh.ts"
 import swarmContent from "../../client/content/swarm.json" with { type: "json" }
 import type { MeshApiKeyAuthRecord, MeshApiKeyVerifier } from "../Auth.ts"
-import type { BehavioralSurgeryMarketplaceServiceApi } from "../BehavioralSurgeryMarketplaceService.ts"
 import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import type { DesktopHostHubApi } from "../DesktopHostHub.ts"
@@ -60,21 +48,6 @@ import type {
   SwarmTurnSettlementInput,
   SwarmTurnSettlementResult
 } from "../lib/swarmDualLedgerSettlement.ts"
-import type {
-  TassadarDecontamLedger,
-  TassadarPeerStrikeRecord,
-  TassadarRolloutBudgetGrant,
-  TassadarRolloutBudgetGrantRequest,
-  TassadarRolloutBundleSubmission,
-  TassadarRolloutLease,
-  TassadarRolloutLeaseRequest,
-  TassadarRolloutSubmitResult,
-  TassadarRolloutValidationReceipt,
-  TassadarRolloutValidationRequest,
-  TassadarShardManifest,
-  TassadarShardStager
-} from "../lib/tassadarTraceFactory.ts"
-import type { SwarmXpRewardsServiceApi } from "../SwarmXpRewardsService.ts"
 
 export type MeshServiceErrorCode =
   | "invalid_input"
@@ -123,14 +96,6 @@ export interface StoredMeshApiKey {
   readonly revokedAtMs: number | null
 }
 
-export interface StoredMeshEarnPreferencesDoc {
-  readonly accountId: string
-  readonly enabled: boolean
-  readonly mode: MeshEarnMode
-  readonly classes: MeshEarnClasses
-  readonly updatedAtMs: number
-}
-
 export interface SwrCacheEntry<T> {
   readonly value: T
   readonly fetchedAtMs: number
@@ -154,13 +119,10 @@ export interface PirateFaceCatalogEntry {
 }
 
 export interface MemoryMeshState {
-  readonly preferencesByAccount: ReadonlyMap<string, MeshEarnPreferences>
   readonly apiKeysById: ReadonlyMap<string, StoredMeshApiKey>
   readonly apiKeyIdByHash: ReadonlyMap<string, string>
-  readonly forgeJobsById: ReadonlyMap<string, MeshForgeJob>
   readonly swarmPylonsById: ReadonlyMap<string, StoredSwarmPylonEntry>
   readonly cacheAffinityByPeerId: ReadonlyMap<string, SignedCacheAffinityHint>
-  readonly publishedAdaptersByJobId: ReadonlyMap<string, PirateFaceCatalogEntry>
   readonly pfPyramidCache: SwrCacheEntry<MeshPirateFacePyramidResponse> | null
   readonly pfSearchCache: ReadonlyMap<string, SwrCacheEntry<MeshPirateFaceSearchResponse>>
   readonly pfBySha256Cache: ReadonlyMap<string, SwrCacheEntry<MeshPirateFaceBySha256Response>>
@@ -806,28 +768,6 @@ export const toApiKeySummary = (doc: StoredMeshApiKey): MeshApiKeySummary => ({
   revokedAtMs: doc.revokedAtMs
 })
 
-export const toForgeJob = (doc: MeshForgeJob): MeshForgeJob => ({
-  jobId: doc.jobId,
-  accountId: doc.accountId,
-  name: doc.name,
-  baseModel: doc.baseModel,
-  mode: doc.mode,
-  status: doc.status,
-  trainedTokens: doc.trainedTokens,
-  epochs: doc.epochs,
-  manifestName: doc.manifestName,
-  adapterSha256: doc.adapterSha256,
-  surgeryJobId: doc.surgeryJobId,
-  events: doc.events.map((ev) => ({
-    atMs: ev.atMs,
-    stage: ev.stage,
-    summary: ev.summary,
-    state: ev.state
-  })),
-  createdAtMs: doc.createdAtMs,
-  updatedAtMs: doc.updatedAtMs
-})
-
 export const toHostPosture = (host: DesktopHostPresence): MeshHostPosture => ({
   hostId: host.id,
   label: host.label || host.hostname || host.id,
@@ -838,49 +778,10 @@ export const toHostPosture = (host: DesktopHostPresence): MeshHostPosture => ({
   seededCount: host.swarmSummary?.seedingCount ?? 0
 })
 
-export const defaultPreferences = (nowMs: number): MeshEarnPreferences => ({
-  enabled: true,
-  mode: "both_me_first",
-  classes: { ...DEFAULT_MESH_EARN_CLASSES },
-  updatedAtMs: nowMs
-})
-
-export const estimateJsonlTokens = (
-  jsonl: string
-): { readonly lines: number; readonly tokens: number } => {
-  const nonEmpty = jsonl
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-  let totalChars = 0
-  for (const line of nonEmpty) totalChars += line.length
-  return { lines: nonEmpty.length, tokens: Math.max(0, Math.round(totalChars / 4)) }
-}
-
 export interface MeshServiceApi {
   readonly persistenceMode: "convex" | "memory"
   readonly getOverview: (accountId: string | null) => Effect.Effect<MeshOverview, MeshServiceError>
-  readonly getEarnPreferences: (
-    accountId: string
-  ) => Effect.Effect<MeshEarnPreferences, MeshServiceError>
-  readonly getEarnStatus: (accountId: string) => Effect.Effect<MeshEarnStatus, MeshServiceError>
-  readonly updateEarnPreferences: (
-    accountId: string,
-    patch: UpdateMeshEarnPreferencesRequest
-  ) => Effect.Effect<MeshEarnPreferencesUpdateResponse, MeshServiceError>
   readonly getTopology: (accountId: string) => Effect.Effect<MeshTopology, MeshServiceError>
-  readonly listForgeJobs: (
-    accountId: string,
-    opts?: { readonly status?: MeshForgeJobStatus | undefined }
-  ) => Effect.Effect<ReadonlyArray<MeshForgeJob>, MeshServiceError>
-  readonly createForgeJob: (
-    accountId: string,
-    input: CreateMeshForgeJobRequest
-  ) => Effect.Effect<MeshForgeJob, MeshServiceError>
-  readonly getForgeJob: (
-    accountId: string,
-    jobId: string
-  ) => Effect.Effect<MeshForgeJob, MeshServiceError>
   readonly listApiKeys: (
     accountId: string
   ) => Effect.Effect<ReadonlyArray<MeshApiKeySummary>, MeshServiceError>
@@ -950,39 +851,11 @@ export interface MeshServiceApi {
     accountId: string,
     input: MeshRemoteSwarmControlRequest
   ) => Effect.Effect<MeshRemoteSwarmControlResponse, MeshServiceError>
-  readonly publishForgeJobToPirateFace: (
-    accountId: string,
-    jobId: string
-  ) => Effect.Effect<MeshForgePublishResponse, MeshServiceError>
-  readonly authorizeRolloutBudget: (
-    buyerAccountId: string,
-    input: TassadarRolloutBudgetGrantRequest
-  ) => Effect.Effect<TassadarRolloutBudgetGrant, MeshServiceError>
-  readonly leaseRolloutBatch: (
-    workerAccountId: string,
-    input: TassadarRolloutLeaseRequest
-  ) => Effect.Effect<TassadarRolloutLease, MeshServiceError>
-  readonly validateRolloutBundle: (
-    validatorAccountId: string,
-    input: TassadarRolloutValidationRequest
-  ) => Effect.Effect<TassadarRolloutValidationReceipt, MeshServiceError>
-  readonly submitRolloutBundle: (
-    input: TassadarRolloutBundleSubmission
-  ) => Effect.Effect<TassadarRolloutSubmitResult, MeshServiceError>
-  readonly getRolloutShardManifest: (
-    shardId: string
-  ) => Effect.Effect<TassadarShardManifest | null>
-  readonly listRolloutShardManifests: () => Effect.Effect<ReadonlyArray<TassadarShardManifest>>
-  readonly getRolloutPeerStrikes: (
-    pubkey: string
-  ) => Effect.Effect<TassadarPeerStrikeRecord | null>
 }
 
 export interface MeshServiceDependencies {
   readonly creditLedger: CreditLedgerServiceApi
-  readonly swarmXp: SwarmXpRewardsServiceApi
   readonly desktopHostHub: DesktopHostHubApi
-  readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
   readonly convexAdmin?: ConvexAdminClientApi | undefined
   readonly nostrPublisher?: NostrRelayPublisherApi | undefined
   readonly fleetEnv?: Readonly<Record<string, string | undefined>> | undefined
@@ -993,7 +866,4 @@ export interface MeshServiceDependencies {
   readonly nostrfaceRelays?: ReadonlyArray<string> | undefined
   readonly nostrfaceTrustedPubkeys?: ReadonlySet<string> | undefined
   readonly nostrfaceWebSocketFactory?: WebSocketFactory | undefined
-  readonly rolloutStorageDir?: string | undefined
-  readonly rolloutDecontamLedger?: TassadarDecontamLedger | undefined
-  readonly rolloutShardStager?: TassadarShardStager | undefined
 }

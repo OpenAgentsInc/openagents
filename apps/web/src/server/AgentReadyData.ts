@@ -327,7 +327,7 @@ export const buildLlmsTxt = (origin: string): string => {
 - [**skill.md**](${o}/skill.md) — Standalone headless AI agent self-registration (\`$5.00\` credit via owner GitHub link) & \`/api/v1\` inference skill
 - [**AGENTS.md**](${o}/AGENTS.md) — Canonical Detect -> Act -> Verify setup, registration & steering router
 - [Agent Self-Registration Playbook](${o}/agents/register.md) · [Local Agent Q Playbook](${o}/agents/local-q.md) · [Split & Cloud GPU Tunnels](${o}/agents/gpu-tunnels.md) · [External Delegation](${o}/agents/delegation.md)
-- [MCP & Handoff Playbook](${o}/agents/mcp-and-handoff.md) · [Slack Agent Playbook](${o}/agents/slack.md) · [Cloud Control Plane](${o}/agents/cloud.md)
+- [MCP & Handoff Playbook](${o}/agents/mcp-and-handoff.md) · [Cloud Control Plane](${o}/agents/cloud.md)
 
 ## When to use OpenAgents
 
@@ -351,7 +351,7 @@ Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/RES
 ## Modular documentation indexes
 
 - [Full Inference Gateway Docs (llms-full.txt)](${o}/llms-full.txt) — Complete inline docs for \`${o}/api/v1\` (OpenAI + Anthropic Messages + Responses, USD credits, ZDR, routing controls)
-- [Inference Gateway OpenAPI 3.1](${o}/api/v1/openapi.json) · [Live Model Catalog](${o}/api/v1/models) · [Live Pricing Markets](${o}/markets)
+- [Inference Gateway OpenAPI 3.1](${o}/api/v1/openapi.json) · [Live Model Catalog](${o}/api/v1/models) · [Models](${o}/models)
 - Coding-agent setup guides: [Claude Code](${o}/docs/integrations/claude-code.md) · [Codex](${o}/docs/integrations/codex.md) · [Cursor](${o}/docs/integrations/cursor.md) · [Cline](${o}/docs/integrations/cline.md) · [Roo Code](${o}/docs/integrations/roo-code.md) · [OpenCode](${o}/docs/integrations/opencode.md) · [OpenAI Node](${o}/docs/integrations/openai-node.md) · [OpenAI Python](${o}/docs/integrations/openai-python.md)
 - [Control Plane & Docs Index](${o}/docs/llms.txt) — Docs, MCP 2026-07-28, and agent auth
 - [Control Plane REST API Index](${o}/api/llms.txt) — OpenAPI 3.1, \`/api/v1/\` endpoints, and errors
@@ -786,7 +786,7 @@ export const buildApiCatalog = (origin: string) => {
             href: `${o}/api/v1/conversations`
           },
           {
-            href: `${o}/api/projects`
+            href: `${o}/api/v1/models`
           },
           {
             href: `${o}/api/desktop/hosts`
@@ -982,7 +982,7 @@ Use this skill when connecting an AI agent to OpenAgents (${o}).
 
 ## Acting through REST
 
-Fetch \`${o}/openapi.json\` for the typed OpenAPI 3.1 contract (\`/api/v1/conversations\`, \`/api/projects\`, \`/api/desktop/hosts\`, \`/api/memory/facts\`, \`/ask\`).
+Fetch \`${o}/openapi.json\` for the typed OpenAPI 3.1 contract (\`/api/v1/conversations\`, \`/api/v1/models\`, \`/api/desktop/hosts\`, \`/api/memory/facts\`, \`/ask\`).
 `
 }
 
@@ -1495,43 +1495,6 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         }
       },
-      "/api/briefings": {
-        get: {
-          operationId: "listBriefings",
-          tags: ["Briefings"],
-          summary: "List daily high-signal briefings",
-          description: "Returns ingested daily briefing items, subscribed sources, and muted topics for the authenticated account.",
-          security: [{ BearerAuth: [] }],
-          parameters: [
-            {
-              name: "status",
-              in: "query",
-              required: false,
-              description: "Optional briefing status filter (unread, read, saved, muted).",
-              schema: { type: "string", enum: ["unread", "read", "saved", "muted"] }
-            },
-            {
-              name: "limit",
-              in: "query",
-              required: false,
-              description: "Maximum number of briefing items to return.",
-              schema: { type: "integer", minimum: 1, maximum: 200 }
-            }
-          ],
-          responses: {
-            "200": {
-              description: "Briefings list and source metadata",
-              headers: standardRateHeaders,
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/BriefingsListResponse" }
-                }
-              }
-            },
-            ...authErrors
-          }
-        }
-      },
       "/api/sessions/{id}/turn": {
         post: {
           operationId: "startSessionTurnAsync",
@@ -1677,60 +1640,6 @@ export const buildOpenApiSpec = (origin: string) => {
               }
             },
             "404": problemResp("Conversation not found"),
-            ...authErrors
-          }
-        }
-      },
-      "/api/projects": {
-        get: {
-          operationId: "listProjects",
-          tags: ["Projects"],
-          summary: "List Projects v2 workspaces",
-          description: "Lists personal and team Projects v2 workspaces accessible to the authenticated account.",
-          security: [{ BearerAuth: [] }],
-          responses: {
-            "200": {
-              description: "Projects list",
-              headers: standardRateHeaders,
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/ProjectsListResponse" }
-                }
-              }
-            },
-            ...authErrors
-          }
-        },
-        post: {
-          operationId: "createProject",
-          tags: ["Projects"],
-          summary: "Create a Project v2 workspace",
-          description: "Creates a new project workspace with optional team scope, repository bindings, goal, and coordinator settings. Supports Idempotency-Key for safe retries.",
-          security: [{ BearerAuth: [] }],
-          parameters: [
-            {
-              $ref: "#/components/parameters/IdempotencyKey"
-            }
-          ],
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: { $ref: "#/components/schemas/CreateProjectRequest" }
-              }
-            }
-          },
-          responses: {
-            "200": {
-              description: "Created project",
-              headers: standardRateHeaders,
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/ProjectSummary" }
-                }
-              }
-            },
-            "400": problemResp("Invalid project payload"),
             ...authErrors
           }
         }
@@ -2061,6 +1970,12 @@ export const buildOpenApiSpec = (origin: string) => {
             authenticated: { type: "boolean" },
             signedIn: { type: "boolean" },
             isAdmin: { type: "boolean" },
+            apiConsoleOnly: { type: "boolean" },
+            apiConsoleLaunch: { type: "boolean" },
+            simpleDec14Launch: { type: "boolean" },
+            launchStarterClaimed: { type: "boolean" },
+            thirdPartyLinked: { type: "boolean" },
+            needsThirdPartyLink: { type: "boolean" },
             mode: { type: "string", enum: ["dev", "required"] },
             workosEnabled: { type: "boolean" },
             principal: {

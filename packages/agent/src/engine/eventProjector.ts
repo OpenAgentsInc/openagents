@@ -346,13 +346,17 @@ export function handleOpenCodeEvent(
         typeof data["input"] === "object" && data["input"] !== null
           ? (data["input"] as Record<string, unknown>)
           : {}
+      const calledRawName = typeof data["name"] === "string" && data["name"].length > 0 ? unwrapContainerDisplayToolName(data["name"]) : ""
       let tracked = trackedTools.get(id) ?? {
         id,
-        name: "tool",
+        name: calledRawName || "tool",
         ticket: ctx.nextTicket++,
         startedAtMs: Date.now(),
-        command: "tool",
+        command: calledRawName || "tool",
         filePath: ""
+      }
+      if (calledRawName.length > 0 && tracked.name !== calledRawName) {
+        tracked = { ...tracked, name: calledRawName }
       }
       let input = rawInput
       if (tracked.name === CALL_DYNAMIC_TOOL_NAME) {

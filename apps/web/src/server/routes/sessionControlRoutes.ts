@@ -24,12 +24,6 @@ import {
   isNonEmptyConversation
 } from "@openagentsinc/shared/turn-recovery.ts"
 import { loadAllConversationEvents } from "../SessionEventStore.ts"
-import { InteractionService } from "../InteractionService.ts"
-import { ProContextService } from "../ProContextService.ts"
-import { ProGovernanceService } from "../ProGovernanceService.ts"
-import { ProWorkAndSurfaceService } from "../ProWorkAndSurfaceService.ts"
-import { ChatControlToolService } from "../ChatControlToolService.ts"
-import { RsiSlashCommandDispatcher } from "../rsiSlashCommandDispatcher.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
@@ -150,12 +144,6 @@ export const SessionControlRoutes = HttpRouter.addAll(
       creditLedger,
       authenticate
     } = yield* ApiRouteSharedContext
-    const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
-    const proContextOpt = yield* Effect.serviceOption(ProContextService)
-    const proGovernanceOpt = yield* Effect.serviceOption(ProGovernanceService)
-    const proWorkAndSurfaceOpt = yield* Effect.serviceOption(ProWorkAndSurfaceService)
-    const chatControlToolOpt = yield* Effect.serviceOption(ChatControlToolService)
-    const rsiSlashDispatcherOpt = yield* Effect.serviceOption(RsiSlashCommandDispatcher)
 
     return [
       declareRoute(
@@ -382,33 +370,6 @@ export const SessionControlRoutes = HttpRouter.addAll(
               )
               return yield* jsonResponse({ ok: true, sessionId, status: "steered" })
             }
-            if (rsiSlashDispatcherOpt._tag === "Some") {
-              const rsiSendSnap = yield* rsiSlashDispatcherOpt.value.tryHandleSessionRsiSlash(
-                principal.accountId,
-                convId,
-                {
-                  task: prompt,
-                  model: snap.model || "google/gemini-4-neon",
-                  effort: "low",
-                  gated: false,
-                  mode: "auto"
-                },
-                {
-                  ctx: {
-                    accountId: principal.accountId,
-                    accountKind: principal.kind,
-                    workosUserId: principal.workosUserId,
-                    organizationId: principal.organizationId,
-                    label: principal.label,
-                    email: principal.email,
-                    callbackUrl: resolveSandboxCallbackUrl(req)
-                  }
-                }
-              )
-              if (rsiSendSnap) {
-                return yield* jsonResponse({ ok: true, sessionId, status: "completed", snapshot: rsiSendSnap }, 202)
-              }
-            }
             yield* hub.startTurn(
               convId,
               {
@@ -574,102 +535,6 @@ export const SessionControlRoutes = HttpRouter.addAll(
               (req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim() ||
               (host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https")
             const reqOrigin = host ? `${proto}://${host}` : "https://openagents.com"
-            if (interactionServiceOpt._tag === "Some") {
-              const slashSnap = yield* interactionServiceOpt.value.tryHandleSessionSlashCommand(
-                principal.accountId,
-                id,
-                payload,
-                {
-                  origin: reqOrigin,
-                  ctx: {
-                    accountId: principal.accountId,
-                    accountKind: principal.kind,
-                    workosUserId: principal.workosUserId,
-                    organizationId: principal.organizationId,
-                    label: principal.label,
-                    email: principal.email,
-                    callbackUrl: resolveSandboxCallbackUrl(req)
-                  }
-                }
-              )
-              if (slashSnap) {
-                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, slashSnap)
-                return yield* jsonResponse(slashSnap, 202)
-              }
-            }
-            const slashTurnCtx = {
-              accountId: principal.accountId,
-              accountKind: principal.kind,
-              workosUserId: principal.workosUserId,
-              organizationId: principal.organizationId,
-              label: principal.label,
-              email: principal.email,
-              callbackUrl: resolveSandboxCallbackUrl(req)
-            }
-            if (proContextOpt._tag === "Some") {
-              const remSnap = yield* proContextOpt.value.tryHandleSessionRememberSlash(
-                principal.accountId,
-                id,
-                payload,
-                slashTurnCtx
-              )
-              if (remSnap) {
-                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, remSnap)
-                return yield* jsonResponse(remSnap, 202)
-              }
-            }
-            if (proGovernanceOpt._tag === "Some") {
-              const conSnap = yield* proGovernanceOpt.value.tryHandleSessionConsultSlash(
-                principal.accountId,
-                id,
-                payload,
-                slashTurnCtx
-              )
-              if (conSnap) {
-                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, conSnap)
-                return yield* jsonResponse(conSnap, 202)
-              }
-            }
-            if (proWorkAndSurfaceOpt._tag === "Some") {
-              const surfSnap = yield* proWorkAndSurfaceOpt.value.tryHandleSessionSurfaceSlash(
-                principal.accountId,
-                id,
-                payload,
-                slashTurnCtx
-              )
-              if (surfSnap) {
-                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, surfSnap)
-                return yield* jsonResponse(surfSnap, 202)
-              }
-            }
-            if (chatControlToolOpt._tag === "Some") {
-              const settingsSnap = yield* chatControlToolOpt.value.tryHandleSessionSettingsSlash(
-                principal.accountId,
-                id,
-                payload,
-                slashTurnCtx
-              )
-              if (settingsSnap) {
-                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, settingsSnap)
-                return yield* jsonResponse(settingsSnap, 202)
-              }
-            }
-            if (rsiSlashDispatcherOpt._tag === "Some") {
-              const host = (req.headers["x-forwarded-host"] ?? req.headers["host"] ?? "").trim()
-              const proto = (req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim() ||
-                (host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https")
-              const reqOrigin = host ? `${proto}://${host}` : "http://127.0.0.1"
-              const rsiSnap = yield* rsiSlashDispatcherOpt.value.tryHandleSessionRsiSlash(
-                principal.accountId,
-                id,
-                payload,
-                { origin: reqOrigin, ctx: slashTurnCtx }
-              )
-              if (rsiSnap) {
-                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, rsiSnap)
-                return yield* jsonResponse(rsiSnap, 202)
-              }
-            }
             const usesByoProvider = !isManagedProviderAccountId(payload.providerAccountId)
             if (
               creditLedger.enforceBalance &&

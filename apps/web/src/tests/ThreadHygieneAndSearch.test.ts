@@ -8,7 +8,6 @@ import confectSchema from "../../confect/_generated/schema"
 import crons from "../../confect/crons"
 import { Auth } from "../server/Auth.ts"
 import { processGitHubWebhookEvent } from "../server/GitHubWebhookService.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import {
   REGISTERED_ROUTE_MODULES,
   validateDeclaredRouteSpecs
@@ -65,12 +64,11 @@ const modules: Record<string, () => Promise<unknown>> = {
 const makeRouteHarness = () => {
   const storeLayer = SessionEventStore.layerMemory
   const teamLayer = TeamProjectStore.layerMemory
-  const workspaceLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(teamLayer))
   const servicesLayer = Layer.mergeAll(
     Auth.layerDev("dev-local"),
     SyncTokenService.layer(),
     storeLayer,
-    workspaceLayer,
+    teamLayer,
     HttpServer.layerServices
   )
 
@@ -97,27 +95,27 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
         const syncTokens = yield* SyncTokenService
         const store = yield* SessionEventStore
         const teams = yield* TeamProjectStore
-        const wsStore = yield* ProjectWorkspaceStore
 
         const sharedLayer = Layer.mergeAll(
           Layer.succeed(Auth, auth),
           Layer.succeed(SyncTokenService, syncTokens),
           Layer.succeed(SessionEventStore, store),
-          Layer.succeed(TeamProjectStore, teams),
-          Layer.succeed(ProjectWorkspaceStore, wsStore)
+          Layer.succeed(TeamProjectStore, teams)
         )
-        const { handler, dispose } = HttpRouter.toWebHandler(
+        const web = HttpRouter.toWebHandler(
           Layer.mergeAll(ThreadHygieneRoutes, HttpServer.layerServices).pipe(
             Layer.provide(sharedLayer)
           )
         )
+        const handler = (req: Request) => web.handler(req)
+        const dispose = () => web.dispose()
 
         return yield* Effect.gen(function*() {
 
-        // Seed a project, PR, and conversations with multi-turn messages
+        // Seed a project and conversations with multi-turn messages
         const project = yield* teams.upsertProject("dev-local", {
           name: "Neon Control Plane",
-          description: "Zero-latency cloud control plane for coding agents",
+          description: "Zero-latency edge control plane for coding agents",
           repos: [{ slug: "OpenAgentsInc/openagents.com", ref: "main" }]
         })
         const mainConv = yield* store.createConversation("dev-local", {
@@ -126,15 +124,6 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
           workspace: "/workspace/openagents",
           projectId: project.id,
           branchName: "feat/auth-refactor"
-        })
-        yield* wsStore.upsertPullRequest("dev-local", project.id, {
-          repoSlug: "OpenAgentsInc/openagents.com",
-          prNumber: 421,
-          title: "Refactor auth middleware for edge tokens",
-          url: "https://github.com/OpenAgentsInc/openagents.com/pull/421",
-          branchName: "feat/auth-refactor",
-          conversationId: mainConv.id,
-          status: "open"
         })
 
         // Turn 1 + Turn 2 events on mainConv
@@ -450,11 +439,11 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
         const multiSearch = (yield* Effect.promise(() => multiSearchRes.json())) as {
           readonly counts: {
             readonly conversations: number
-            readonly pullRequests: number
+            readonly projects: number
           }
         }
         expect(multiSearch.counts.conversations).toBeGreaterThanOrEqual(1)
-        expect(multiSearch.counts.pullRequests).toBeGreaterThanOrEqual(1)
+        expect(multiSearch.counts.projects).toBeGreaterThanOrEqual(1)
 
         const settingsSearchRes = yield* Effect.promise(() =>
           handler(new Request("http://localhost/api/search?q=keybindings"))

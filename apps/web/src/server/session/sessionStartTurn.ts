@@ -43,10 +43,6 @@ import {
   parseGoalCommand
 } from "@openagentsinc/shared/goal-verification.ts"
 import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
-import {
-  buildSandboxLibraryFiles,
-  type SandboxLibraryFile
-} from "@openagentsinc/shared/project-library-files.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-accounts.ts"
 import type { ProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
 import {
@@ -108,7 +104,6 @@ export const createStartTurnHandler = (
     backend,
     desktopHostHubOpt,
     teamProjectStore,
-    projectWorkspaceStore,
     agentRuntimeStoreOpt,
     creditLedgerOpt,
     uploadStoreOpt,
@@ -569,21 +564,11 @@ export const createStartTurnHandler = (
         memoryProxyAvailable: backend.mode === "remote_sandbox"
       })
       let pinnedContext = ""
-      let projectLibraryFiles: ReadonlyArray<SandboxLibraryFile> = []
       if (activeProject !== null) {
-        const wsBundle =
-          projectWorkspaceStore._tag === "Some"
-            ? yield* projectWorkspaceStore.value
-                .getWorkspace(accountId, activeProject.id)
-                .pipe(Effect.orElseSucceed(() => null))
-            : null
-        if (wsBundle && wsBundle.libraryItems.length > 0) {
-          projectLibraryFiles = buildSandboxLibraryFiles(wsBundle.libraryItems)
-        }
         const liveMcp = yield* turnCtx.resolveLiveProjectMcpContext(
           accountId,
           activeProject.id,
-          wsBundle?.connectors ?? []
+          []
         )
         pinnedContext = formatPinnedProjectContext({
           projectName: activeProject.name,
@@ -591,7 +576,6 @@ export const createStartTurnHandler = (
           instructions: activeProject.instructions,
           memoryDoc: req.memoryDoc !== undefined ? req.memoryDoc : activeProject.memoryDoc,
           ...(pinnedMemory !== undefined ? { memory: pinnedMemory } : {}),
-          libraryItems: wsBundle?.libraryItems,
           liveConnectors: liveMcp.liveConnectors,
           mcpProxyAvailable: liveMcp.mcpProxyAvailable,
           ...(req.extraPinnedContext !== undefined
@@ -622,19 +606,6 @@ export const createStartTurnHandler = (
         pinnedContext = appendExtraPinnedContext(
           pinnedContext,
           multiplayerContext,
-          MAX_PINNED_CONTEXT_BYTES
-        )
-      }
-      if (activeTeam !== null) {
-        const teamDocsHint = [
-          "## Team Docs (Living Collaborative Documents)",
-          `Active team: ${activeTeam.name} (teamId: \`${activeTeam.id}\`).`,
-          "You can read, create, and collaboratively edit this team's living docs without locking the user out using the OpenAgents MCP gateway tools (`openagents.docs.list`, `openagents.docs.get`, `openagents.docs.create`, `openagents.docs.edit`, `openagents.docs.update`) via the `openagents-gateway` MCP server or `oa-mcp call openagents.docs.<op> '<json>'`.",
-          "Always call `openagents.docs.get` before `openagents.docs.edit` so edits build cleanly on the latest doc state, and share the returned `/teams/<teamId>/docs/<docId>` link."
-        ].join("\n")
-        pinnedContext = appendExtraPinnedContext(
-          pinnedContext,
-          teamDocsHint,
           MAX_PINNED_CONTEXT_BYTES
         )
       }
@@ -1043,28 +1014,17 @@ export const createStartTurnHandler = (
         isMultiplayer && speakerAuthor !== undefined
           ? formatMultiplayerSpeakerTask(task, speakerAuthor)
           : task
-      const needsTeamDocTools =
-        /\b(?:openagents\.docs\.[a-z_]+|docs_(?:list|get|create|edit|update)|doc_[a-f0-9]{8,})\b/i.test(
-          task
-        ) ||
-        /\/teams\/[^/\s]+\/docs\/doc_[a-f0-9]+/i.test(task) ||
-        (activeTeam !== null &&
-          (/\b(?:team\s+docs?|living\s+docs?)\b/i.test(task) ||
-            /\b(?:create|draft|write|edit|update|revise|read|open|append|add\s+to|summarize|review)\b[\s\S]{0,60}\b(?:doc|document)\b/i.test(
-              task
-            )))
       const needsGitHubTools =
         gitAuth !== undefined &&
         /\b(?:github(?:_[a-z_]+)?|pull\s*requests?|prs?\b|issues?\b|repos?|repositories|commits?|branches)\b/i.test(
           task
         )
-      if ((needsTeamDocTools || needsGitHubTools) && executionRoute === "simple_chat") {
+      if (needsGitHubTools && executionRoute === "simple_chat") {
         executionRoute = "cloud_sandbox"
         managed.activeRoute = executionRoute
       }
       const canUseDirectSimpleChat =
         !isLocalWorker &&
-        !needsTeamDocTools &&
         !needsGitHubTools &&
         executionRoute === "simple_chat" &&
         !bootSandbox &&
@@ -1308,7 +1268,6 @@ export const createStartTurnHandler = (
           : activeProject?.memoryDoc && activeProject.memoryDoc.trim().length > 0
             ? { memoryDoc: activeProject.memoryDoc }
             : {}),
-        ...(projectLibraryFiles.length > 0 ? { libraryFiles: projectLibraryFiles } : {}),
         repos: envConfig.repos ? [...envConfig.repos] : undefined,
         setupCommand: envConfig.setupCommand,
         gitAuth,

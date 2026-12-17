@@ -8,7 +8,6 @@ import {
 import { makeEncryptionKeyService } from "../server/crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope } from "../server/crypto/VaultCryptoV2.ts"
 import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { EventStoreError, SessionEventStore } from "../server/SessionEventStore.ts"
 import {
   computeAccountSessionHydrationDigest,
@@ -643,44 +642,16 @@ describe("SessionEventBackfillKms", () => {
     }
   })
 
-  it("encrypts and decrypts ProjectWorkspaceStore threads and detects oa_v2 in kmsHydrationBridge", async () => {
-    const dekStore = new InMemoryTenantDekStore()
-    const { provider: kms } = makeSimulatedCloudKms("proj-ws-seed")
-    const keySvc = makeEncryptionKeyService({
-      store: dekStore,
-      kmsProvider: kms,
-      defaultKeyResource: EXAMPLE_KEK
-    })
-    const mock = makeBackfillMockConvex()
-    const wsStore = ProjectWorkspaceStore.makeConvex(mock.client, {
-      encryptionService: keySvc
-    })
-
-    const spawned = await Effect.runPromise(
-      wsStore.spawnThread("acct_owner", "proj_1", {
-        externalId: "conv_proj_thread_1",
-        title: "Confidential Roadmap Thread",
-        triageSummary: "Awaiting KMS verification",
-        blockedQuestion: "Approve prod deploy?"
-      })
-    )
-    assert.strictEqual(spawned.title, "Confidential Roadmap Thread")
-    assert.strictEqual(spawned.triageSummary, "Awaiting KMS verification")
-    assert.strictEqual(spawned.blockedQuestion, "Approve prod deploy?")
-
-    const rawStored = mock.conversations.get("doc_conv_proj_thread_1")!
-    assert.isTrue(isVaultCryptoV2Envelope(rawStored.title))
-    assert.isTrue(isVaultCryptoV2Envelope(rawStored.triageSummary))
-    assert.isTrue(isVaultCryptoV2Envelope(rawStored.blockedQuestion))
+  it("detects oa_v2 ciphertext in kmsHydrationBridge and hydrates encrypted conversations", async () => {
+    const rawStored = {
+      id: "conv_proj_thread_1",
+      title: "oa_v2:k1:team:t1:conversations:c1:title:AAAA:BBBB",
+      triageSummary: "oa_v2:k1:team:t1:conversations:c1:triageSummary:AAAA:BBBB",
+      blockedQuestion: "oa_v2:k1:team:t1:conversations:c1:blockedQuestion:AAAA:BBBB"
+    }
 
     assert.isTrue(conversationsListHasVaultV2Ciphertext([rawStored]))
     assert.isTrue(projectWorkspaceDocHasVaultV2Ciphertext({ threads: [rawStored] }))
-
-    const bundle = await Effect.runPromise(wsStore.getWorkspace("acct_owner", "proj_1"))
-    assert.strictEqual(bundle?.threads.length, 1)
-    assert.strictEqual(bundle?.threads[0]?.title, "Confidential Roadmap Thread")
-    assert.strictEqual(bundle?.threads[0]?.triageSummary, "Awaiting KMS verification")
-    assert.strictEqual(bundle?.threads[0]?.blockedQuestion, "Approve prod deploy?")
 
     const origFetch = globalThis.fetch
     try {

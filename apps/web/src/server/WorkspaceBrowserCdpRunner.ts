@@ -15,6 +15,7 @@ import os from "node:os"
 import path from "node:path"
 import {
   Context,
+  Data,
   Duration,
   Effect,
   Layer,
@@ -37,11 +38,16 @@ import {
   buildHeadlessChromiumArgs,
   CdpConnection
 } from "../sandbox/preview-chromium-host.ts"
-import { ActionInvokeError } from "./ActionInvokeService.ts"
 import {
   type WorkspaceBrowserCdpEnvConfig,
   workspaceBrowserCdpEnvConfig
 } from "./ServerEnvConfig.ts"
+
+export class ActionInvokeError extends Data.TaggedError("ActionInvokeError")<{
+  readonly status: number
+  readonly code: string
+  readonly message: string
+}> {}
 
 export interface LiveCdpSnapshotElement {
   readonly ref: string

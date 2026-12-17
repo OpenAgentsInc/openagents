@@ -75,9 +75,11 @@ export function makePsionicRuntimeBackendLayer(
         readonly queue: Queue.Queue<BackendBusEvent, Cause.Done>
       }>()
 
+      let hostClosed = false
       yield* Scope.addFinalizer(
         hostScope,
         Effect.sync(() => {
+          hostClosed = true
           for (const sh of shells.values()) {
             if (sh.status === "running") sh.kill()
           }
@@ -145,7 +147,8 @@ export function makePsionicRuntimeBackendLayer(
               fetchImpl,
               emitEvent,
               jobs,
-              onSlotAcquired: () => Deferred.succeed(slotAcquired, undefined).pipe(Effect.asVoid)
+              onSlotAcquired: () => Deferred.succeed(slotAcquired, undefined).pipe(Effect.asVoid),
+              onScheduleFollowupTurn: (s) => startTurnOnSession(s)
             }).pipe(
               Effect.ensuring(Deferred.succeed(slotAcquired, undefined).pipe(Effect.ignore))
             )
@@ -168,6 +171,22 @@ export function makePsionicRuntimeBackendLayer(
               }
             }),
           emitEvent,
+          onBackgroundShellExited: (info) => {
+            if (hostClosed) return
+            const parent = sessions.get(info.sessionID)
+            if (!parent) return
+            const tail = info.output.slice(-4_000).trim() || `(exit ${info.exit ?? 0})`
+            parent.runner.forkBackgroundSync(
+              `shell-wakeup:${info.shellID}`,
+              backendRef.sessions
+                .synthetic({
+                  sessionID: info.sessionID,
+                  text: `<background-result kind="shell" shell_id="${info.shellID}" exit="${info.exit ?? 0}">\n${tail}\n</background-result>`,
+                  resume: true
+                })
+                .pipe(Effect.ignore)
+            )
+          },
           shells,
           jobs,
           signal
@@ -357,7 +376,7 @@ function buildBackendImplementation(ctx: {
           const parts: ReadonlyArray<StoredMessagePart> = [{ type: "text", text: inp.text }]
           s.items.push({
             id: String(SessionMessage.ID.create()),
-            type: "user",
+            type: "synthetic",
             role: "user",
             text: inp.text,
             content: parts,

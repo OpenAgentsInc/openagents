@@ -22,7 +22,6 @@ import {
   ScreenReaderAnnouncerLevel,
   ThreadUndoToastState
 } from "@openagentsinc/shared/thread-hygiene.ts"
-import { RsiClientLoopOverride } from "../components/rsiSidebarBridge.ts"
 import {
   type ChatMessage,
   ContextChipRecord,
@@ -44,7 +43,6 @@ import {
 } from "../queries/DesktopQueries.ts"
 import { ProviderAccountsQuery } from "../queries/ProviderAccountQueries.ts"
 import { RuntimesQuery } from "../queries/RuntimeQueries.ts"
-import { extractLatestDocFromAssistantMessage } from "@openagentsinc/shared/team-doc-schema.ts"
 import { SessionStream } from "../queries/SessionStream.ts"
 import {
   AccountBalancesQuery,
@@ -53,8 +51,6 @@ import {
   DesktopHostsQuery,
   EnvironmentsQuery,
   IntrospectQuery,
-  ProjectsQuery,
-  ProjectWorkspaceQuery,
   TeamsQuery,
   UsageSummaryQuery
 } from "../queries/WorkspaceQueries.ts"
@@ -96,7 +92,6 @@ export const SettingsSection = Schema.Literals([
   "workspaces",
   "privacy",
   "accounts",
-  "connectors",
   "notifications",
   "voice",
   "usage",
@@ -234,7 +229,6 @@ export const AppModel = Schema.Struct({
   projectOverviewOpen: Schema.Boolean,
   threadRightSidebarOpen: Schema.Boolean,
   approvalsDrawerOpen: Schema.Boolean,
-  rsiLoopOverrides: Schema.optional(Schema.Record(Schema.String, RsiClientLoopOverride)),
   projectSettingsOpen: Schema.Boolean,
   activeEnvId: Schema.NullOr(Schema.String),
   unsavedDraftSessionId: Schema.NullOr(Schema.String),
@@ -345,15 +339,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChatWithPrompt: { prompt: Schema.String },
   OpenedEnvironments: {},
   OpenedTeams: {},
-  /** Opens a team's docs: the list, or one doc. */
-  OpenedTeamDocs: { teamId: Schema.String, docId: Schema.NullOr(Schema.String) },
-  ChangedTeamDocHeader: {
-    title: Schema.String,
-    sync: Schema.Literals(["idle", "saving", "offline", "rejected"])
-  },
-  SetTeamDocShare: { open: Schema.Boolean },
-  RequestedCopyTeamDocLink: { teamId: Schema.String, docId: Schema.String },
-  RequestedArchiveTeamDoc: { teamId: Schema.String, docId: Schema.String },
   OpenedProjects: {},
   OpenedInbox: {},
   OpenedMesh: { tab: Schema.optional(Schema.String) },
@@ -368,11 +353,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledProjectOverview: {},
   ToggledThreadRightSidebar: {},
   ToggledApprovalsDrawer: {},
-  SelectedRsiPresetCap: { loopId: Schema.String, capMicros: Schema.Number },
-  StartedRsiLoopFromCard: { loopId: Schema.String, selectedCapMicros: Schema.Number },
-  RaisedRsiCapFromCard: { loopId: Schema.String, nextCapMicros: Schema.optional(Schema.Number) },
-  ResumedRsiLoopFromCard: { loopId: Schema.String },
-  SettledRsiCardAction: { loopId: Schema.String, ok: Schema.Boolean, override: Schema.NullOr(RsiClientLoopOverride) },
   OpenedProjectOverview: {},
   ClosedProjectOverview: {},
   OpenedProjectSettings: {},
@@ -581,18 +561,15 @@ export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "SettingsPrivacy" ||
   route._tag === "SettingsKeybindings" ||
   route._tag === "SettingsAccounts" ||
-  route._tag === "SettingsConnectors" ||
   route._tag === "SettingsNotifications" ||
   route._tag === "SettingsVoice" ||
   route._tag === "SettingsUsage" ||
   route._tag === "SettingsDiagnostics" ||
   route._tag === "SettingsCatchAll"
 
-export const isProjectsRoute = (route: AppRoute): boolean =>
-  route._tag === "Projects" || route._tag === "ProjectWorkspace"
+export const isProjectsRoute = (_route: AppRoute): boolean => false
 
-export const isTeamDocsRoute = (route: AppRoute): boolean =>
-  route._tag === "TeamDocs" || route._tag === "TeamDoc"
+export const isTeamDocsRoute = (_route: AppRoute): boolean => false
 
 export const isLegacyRetiredWorkspaceRoute = (route: AppRoute): boolean =>
   route._tag === "Inbox" ||
@@ -601,9 +578,7 @@ export const isLegacyRetiredWorkspaceRoute = (route: AppRoute): boolean =>
 
 export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   isChatRoute(route) ||
-  isTeamDocsRoute(route) ||
   isSettingsRoute(route) ||
-  isProjectsRoute(route) ||
   isLegacyRetiredWorkspaceRoute(route)
 
 export const isUiShowcaseRoute = (route: AppRoute): boolean => isLibraryRoute(route)
@@ -651,55 +626,43 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
     ? `/chat/${encodeURIComponent(route.params.id)}`
     : route._tag === "LegacyConversation"
       ? `/c/${encodeURIComponent(route.params.id)}`
-      : route._tag === "Projects"
-        ? "/projects"
-        : route._tag === "ProjectWorkspace"
-          ? `/projects/${encodeURIComponent(route.params.id)}`
-          : route._tag === "Inbox"
-            ? "/inbox"
-            : route._tag === "Teams"
-            ? "/teams"
-            : route._tag === "TeamDocs"
-            ? `/teams/${encodeURIComponent(route.params.teamId)}/docs`
-            : route._tag === "TeamDoc"
-            ? `/teams/${encodeURIComponent(route.params.teamId)}/docs/${encodeURIComponent(route.params.docId)}`
-            : route._tag === "Environments"
-              ? "/environments"
-              : route._tag === "Mesh"
-                ? "/mesh"
-                : route._tag === "Earn"
-                  ? "/earn"
-                  : route._tag === "MeshTab"
-                  ? `/mesh/${encodeURIComponent(route.params.tab)}`
-                  : route._tag === "Settings"
-                ? "/settings"
-                : route._tag === "SettingsApiKeys"
-                  ? "/settings/api-keys"
-                  : route._tag === "SettingsBilling"
-                    ? "/settings/billing"
-                    : route._tag === "SettingsMembers"
-                      ? "/settings/members"
-                      : route._tag === "SettingsWorkspaces"
-                        ? "/settings/workspaces"
-                        : route._tag === "SettingsRateLimits"
-                          ? "/settings/rate-limits"
-                          : route._tag === "SettingsPrivacy"
-                            ? "/settings/privacy"
-                            : route._tag === "SettingsKeybindings"
-                              ? "/settings/keybindings"
-                  : route._tag === "SettingsAccounts"
-                    ? "/settings/accounts"
-                    : route._tag === "SettingsConnectors"
-                      ? "/settings/connectors"
-                      : route._tag === "SettingsNotifications"
-                      ? "/settings/notifications"
-                      : route._tag === "SettingsVoice"
-                        ? "/settings/voice"
-                        : route._tag === "SettingsUsage"
-                          ? "/settings/usage"
-                          : route._tag === "SettingsDiagnostics"
-                            ? "/settings/diagnostics"
-                            : "/chat"
+      : route._tag === "Inbox"
+        ? "/inbox"
+        : route._tag === "Teams"
+          ? "/teams"
+          : route._tag === "Environments"
+            ? "/environments"
+            : route._tag === "Mesh"
+              ? "/mesh"
+              : route._tag === "MeshTab"
+                ? `/mesh/${encodeURIComponent(route.params.tab)}`
+                : route._tag === "Settings"
+                  ? "/settings"
+                  : route._tag === "SettingsApiKeys"
+                    ? "/settings/api-keys"
+                    : route._tag === "SettingsBilling"
+                      ? "/settings/billing"
+                      : route._tag === "SettingsMembers"
+                        ? "/settings/members"
+                        : route._tag === "SettingsWorkspaces"
+                          ? "/settings/workspaces"
+                          : route._tag === "SettingsRateLimits"
+                            ? "/settings/rate-limits"
+                            : route._tag === "SettingsPrivacy"
+                              ? "/settings/privacy"
+                              : route._tag === "SettingsKeybindings"
+                                ? "/settings/keybindings"
+                                : route._tag === "SettingsAccounts"
+                                  ? "/settings/accounts"
+                                  : route._tag === "SettingsNotifications"
+                                    ? "/settings/notifications"
+                                    : route._tag === "SettingsVoice"
+                                      ? "/settings/voice"
+                                      : route._tag === "SettingsUsage"
+                                        ? "/settings/usage"
+                                        : route._tag === "SettingsDiagnostics"
+                                          ? "/settings/diagnostics"
+                                          : "/chat"
 
 export const mintFreshSessionId = (): string => {
   if (typeof globalThis.crypto !== "undefined" && typeof globalThis.crypto.randomUUID === "function") {
@@ -753,7 +716,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     unsavedDraftSessionId: null,
     activeTeamId: routeTeamIdOf(route) ?? null,
     activeTeamVerified: true,
-    activeProjectId: route._tag === "ProjectWorkspace" ? route.params.id : null,
+    activeProjectId: null,
     invalidations: INITIAL_QUERY_INVALIDATIONS,
     nowMs: 0,
     pendingPrompt: null,
@@ -829,8 +792,7 @@ export const AppSpec = Html.component({
         const sessionTeamId = snap.teamId?.trim() || null
         const sessionProjectId = snap.projectId?.trim() || null
         const last = findLastAssistantMessage(snap.messages)
-        const detectedDoc = last ? extractLatestDocFromAssistantMessage(last) : null
-        return hasExistingThread || (last !== undefined && last.text.length > 0) || detectedDoc !== null
+        return hasExistingThread || (last !== undefined && last.text.length > 0)
           ? AppMessage.UpdatedSessionAssistantVoice({
               sessionId: snap.sessionId,
               messageId: last?.id ?? "",
@@ -838,14 +800,7 @@ export const AppSpec = Html.component({
               complete: last ? !last.streaming : true,
               hasExistingThread,
               sessionTeamId,
-              sessionProjectId,
-              ...(detectedDoc !== null
-                ? {
-                    detectedDocId: detectedDoc.docId,
-                    detectedDocTeamId: detectedDoc.teamId,
-                    detectedDocFromWriteTool: detectedDoc.fromWriteTool
-                  }
-                : {})
+              sessionProjectId
             })
           : undefined
       }
@@ -870,16 +825,6 @@ export const AppSpec = Html.component({
           ? AppMessage.ReconciledActiveTeam({
               validTeamIds: result.value.teams.map((t) => t.id)
             })
-          : undefined
-    },
-    projects: {
-      query: ProjectsQuery,
-      args: ({ model }) =>
-        isChatWorkspaceRoute(model.route) && !isSettingsRoute(model.route)
-          ? {
-              refresh: invalidationToken(model.invalidations, "projects"),
-              teamId: verifiedTeamIdForQueries(model)
-            }
           : undefined
     },
     auth: {
@@ -948,18 +893,6 @@ export const AppSpec = Html.component({
             }
           : undefined
     },
-    mentionProjectWorkspace: {
-      query: ProjectWorkspaceQuery,
-      args: ({ model }) =>
-        isChatRoute(model.route) &&
-        isBrowserHydrated(model.invalidations) &&
-        model.activeProjectId !== null
-          ? {
-              projectId: model.activeProjectId,
-              refresh: invalidationToken(model.invalidations, "projects")
-            }
-          : undefined
-    },
     desktopHost: {
       query: DesktopHostStateQuery,
       args: ({ model }) => ({
@@ -1005,8 +938,7 @@ export type AppViewH = Parameters<AppViewFn>[0]
 export type AppUpdateCtx<T extends AppMessage["_tag"]> = Parameters<AppUpdateRecord[T]>[0]
 export type AppUpdateArg<T extends AppMessage["_tag"]> = Parameters<AppUpdateRecord[T]>[1]
 
-export const routeTeamIdOf = (route: AppRoute): string | undefined =>
-  route._tag === "TeamDocs" || route._tag === "TeamDoc" ? route.params.teamId : undefined
+export const routeTeamIdOf = (_route: AppRoute): string | undefined => undefined
 
 /**
  * Return the active team ID only when it came from the current URL route or
@@ -1076,13 +1008,9 @@ export const computeTeamSwitchReset = (
     return { patch: {}, nextRoute: null }
   }
   const nextSessionId = mintFreshSessionId()
-  const nextRoute: AppRoute | null = isTeamDocsRoute(model.route)
-    ? nextTeamId !== null
-      ? AppRoute.TeamDocs({ params: { teamId: nextTeamId } })
-      : AppRoute.Conversation({ params: { id: nextSessionId } })
-    : isChatWorkspaceRoute(model.route)
-      ? AppRoute.Conversation({ params: { id: nextSessionId } })
-      : null
+  const nextRoute: AppRoute | null = isChatWorkspaceRoute(model.route)
+    ? AppRoute.Conversation({ params: { id: nextSessionId } })
+    : null
   return {
     patch: {
       sessionId: nextSessionId,

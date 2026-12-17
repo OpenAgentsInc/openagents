@@ -74,28 +74,7 @@
     outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
-  .oa-composer-popover {
-    position: absolute;
-    bottom: calc(100% + 0.5rem);
-    right: 0;
-    left: auto;
-    z-index: 50;
-    max-height: min(26rem, 60vh);
-    overflow-y: auto;
-    color: var(--color-text-primary);
-  }
-  .oa-composer-popover.oa-model-picker-popover {
-    left: 0;
-    right: auto;
-  }
-  .oa-composer-popover {
-    max-width: calc(100vw - 1.5rem);
-  }
-  @media (max-width: 767px) {
-    .oa-composer-popover {
-      max-height: min(22rem, calc(var(--oa-mobile-vh, 100dvh) - 8.5rem));
-    }
-  }
+
   @media (max-width: 767px) {
     .oa-composer-send-btn {
       width: 2rem;
@@ -108,41 +87,7 @@
       border-width: 0.5px;
     }
   }
-  .oa-composer-popover {
-    transition: opacity var(--oa-dur-fast) var(--oa-ease),
-    transform var(--oa-dur-fast) var(--oa-ease);
-  }
-  .oa-composer-pm-host {
-    position: relative;
-    width: 100%;
-    overflow-x: hidden;
-    overflow-y: auto;
-    cursor: text;
-  }
-  .oa-pm-editor,
-  .oa-pm-editor.ProseMirror {
-    position: relative;
-    width: 100%;
-    white-space: break-spaces;
-    word-wrap: break-word;
-    font-feature-settings: inherit;
-    font-variant-ligatures: inherit;
-    -webkit-font-variant-ligatures: inherit;
-    app-region: no-drag;
-    -webkit-user-select: text;
-    user-select: text;
-    outline: none;
-  }
-  .oa-pm-editor p.is-editor-empty:first-child::before {
-    content: attr(data-placeholder);
-    content: attr(data-placeholder) / "";
-    position: absolute;
-    inset-inline: 0;
-    pointer-events: none;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+
 }
 
 @layer oa.workbench {
@@ -210,9 +155,7 @@
 
   /* 13/18 text with full-width typing body above the controls footer. Eight
      lines is the most it grows to. */
-  .oa-composer-textarea,
-  .oa-pm-editor,
-  .oa-pm-editor.ProseMirror {
+  .oa-composer-textarea {
     min-height: 44px;
     padding: 12px 16px 6px;
     font-family: var(--font-sans);
@@ -221,13 +164,11 @@
     letter-spacing: var(--text-ui--letter-spacing);
     color: var(--oa-ink-primary);
   }
-  .oa-composer-textarea,
-  .oa-composer-pm-host {
+  .oa-composer-textarea {
     min-height: 44px;
     max-height: 244px;
   }
-  .oa-composer-textarea::placeholder,
-  .oa-pm-editor p.is-editor-empty:first-child::before {
+  .oa-composer-textarea::placeholder {
     color: var(--oa-ink-muted);
   }
   .oa-composer-ghost-overlay {
@@ -1331,15 +1272,12 @@
 
   /* Touch: 16px text stops the page zooming on focus, and targets are 44px. */
   @media (pointer: coarse) {
-    .oa-composer-textarea,
-    .oa-pm-editor,
-    .oa-pm-editor.ProseMirror {
+    .oa-composer-textarea {
       padding: 12px 14px 6px;
       font-size: 16px;
       line-height: 22px;
     }
-    .oa-composer-textarea,
-    .oa-composer-pm-host {
+    .oa-composer-textarea {
       max-height: 200px;
     }
     .oa-composer-ghost-overlay {

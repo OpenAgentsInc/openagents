@@ -37,7 +37,6 @@ import { renderSwarmDetailInspector } from "./swarmInspectorView.ts"
 import { computeSwarmProgressRatio, swarmRowActionMsg, swarmRowActions } from "./swarmRowActions.ts"
 import { renderSwarmActiveModal } from "./swarmModalsView.ts"
 import { groupSwarmTorrentRows } from "./swarmShardGrouping.ts"
-import { SwarmXpRewardsPanel } from "../../components/SwarmXpRewardsPanel.ts"
 
 const UPLOAD_LIMIT_ITEMS = [
   { value: "2", label: "2 MB/s" },
@@ -767,14 +766,7 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                     })
                   )
               : null,
-            model.swarm.rewardsOpen
-              ? h.div.class("oa-swarm-rewards-stage").children(
-                  SwarmXpRewardsPanel(h, {
-                    key: "swarm-xp-rewards-panel",
-                    props: { accountId: null }
-                  })
-                )
-              : !hasTransfers
+            !hasTransfers
               ? h.div
                   .class("oa-swarm-rest")
                   .attrs({ "data-testid": "swarm-empty" })

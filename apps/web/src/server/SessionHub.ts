@@ -28,7 +28,6 @@ import type {
 } from "@openagentsinc/shared/wire.ts"
 import { McpCredentialVault } from "../mcp/CredentialVault.ts"
 import { McpGateway } from "../mcp/Gateway.ts"
-import { ScopedConnectorService } from "./connectors/ScopedConnectorService.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
@@ -37,8 +36,6 @@ import { GitHubConnectionStore } from "./GitHubConnectionStore.ts"
 import { GitHubPrService } from "./GitHubPrService.ts"
 import { GoalVerifier } from "./GoalVerifier.ts"
 import { MemoryLedgerStore } from "./MemoryLedgerStore.ts"
-import { MobilePushService } from "./MobilePushService.ts"
-import { ProjectWorkspaceStore } from "./ProjectWorkspaceStore.ts"
 import { ProviderAccountService } from "./ProviderAccountService.ts"
 import {
   type SandboxBridgeError,
@@ -269,18 +266,15 @@ export class SessionHub extends Context.Service<
       const envStore = yield* Effect.serviceOption(EnvironmentStore)
       const desktopHostHubOpt = yield* Effect.serviceOption(DesktopHostHub)
       const teamProjectStore = yield* Effect.serviceOption(TeamProjectStore)
-      const projectWorkspaceStore = yield* Effect.serviceOption(ProjectWorkspaceStore)
       const ghStoreOpt = yield* Effect.serviceOption(GitHubConnectionStore)
       const workosOpt = yield* Effect.serviceOption(WorkOSService)
       const ghPrServiceOpt = yield* Effect.serviceOption(GitHubPrService)
       const mcpVaultOpt = yield* Effect.serviceOption(McpCredentialVault)
       const mcpGatewayOpt = yield* Effect.serviceOption(McpGateway)
-      const scopedConnectorsOpt = yield* Effect.serviceOption(ScopedConnectorService)
       const memoryLedgerStoreOpt = yield* Effect.serviceOption(MemoryLedgerStore)
       const providerAccountServiceOpt = yield* Effect.serviceOption(ProviderAccountService)
       const agentRuntimeStoreOpt = yield* Effect.serviceOption(AgentRuntimeStore)
       const workspaceServiceOpt = yield* Effect.serviceOption(WorkspaceService)
-      const mobilePushOpt = yield* Effect.serviceOption(MobilePushService)
       const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
       const uploadStoreOpt = yield* Effect.serviceOption(SessionUploadStore)
       const goalVerifierOpt = yield* Effect.serviceOption(GoalVerifier)
@@ -302,18 +296,15 @@ export class SessionHub extends Context.Service<
         envStore,
         desktopHostHubOpt,
         teamProjectStore,
-        projectWorkspaceStore,
         ghStoreOpt,
         workosOpt,
         ghPrServiceOpt,
         mcpVaultOpt,
         mcpGatewayOpt,
-        scopedConnectorsOpt,
         memoryLedgerStoreOpt,
         providerAccountServiceOpt,
         agentRuntimeStoreOpt,
         workspaceServiceOpt,
-        mobilePushOpt,
         creditLedgerOpt,
         uploadStoreOpt,
         goalVerifier,

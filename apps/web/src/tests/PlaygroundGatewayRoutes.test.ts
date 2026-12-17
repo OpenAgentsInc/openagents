@@ -537,7 +537,8 @@ describe("Playground Gateway APIs (PI-07: Inkling 64k/1m/Base, /v1/completions, 
       const paidBalAfter = (
         await Effect.runPromise(creditLedger.getAccountSummary("wos_paid"))
       ).balanceUsdMicros
-      expect(paidBalAfter).toBeLessThan(paidBalBefore)
+      // Inkling 2 Mini Base is $0.00/M for launch while still requiring a positive credit balance
+      expect(paidBalAfter).toBe(paidBalBefore)
 
       // 7. GET/POST /api/v1/checkpoints + org isolation + warm-LoRA sticky routing for ckpt:<id>
       const listRes = await handler(

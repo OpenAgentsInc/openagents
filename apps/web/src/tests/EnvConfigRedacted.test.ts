@@ -189,20 +189,18 @@ describe("Effect Config & Config.Redacted env parsers (#14523)", () => {
     expect(Redacted.value(Option.getOrThrow(gvCfg.apiKey))).toBe("gv-secret-gem-1")
 
     const wbDef = loadWorkerBackendEnvConfig({})
-    expect(wbDef.legacyOaWorker).toBe(false)
+    expect(Option.isNone(wbDef.sandboxBridgeUrl)).toBe(true)
     const wbCfg = Effect.runSync(
       workerBackendEnvConfig.parse(
         ConfigProvider.fromEnv({
           env: {
             OA_CONTROL_PLANE_ORIGIN: "https://cp.example.com",
-            OA_LEGACY_OA_WORKER: "1",
             OA_SANDBOX_BRIDGE_URL: "https://sb.example.com",
             OA_SANDBOX_BRIDGE_TOKEN: "wb-secret-tok-1"
           }
         })
       )
     )
-    expect(wbCfg.legacyOaWorker).toBe(true)
     expect(String(Option.getOrThrow(wbCfg.sandboxBridgeToken))).toBe("<redacted>")
     expect(JSON.stringify(wbCfg)).not.toContain("wb-secret-tok-1")
 

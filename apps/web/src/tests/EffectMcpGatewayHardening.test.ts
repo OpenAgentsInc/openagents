@@ -16,7 +16,6 @@ import { McpOAuthClient } from "../mcp/OAuthClient.ts"
 import { validateProtectedResourceMetadata } from "../mcp/OAuthPolicy.ts"
 import { validateOutputAgainstSchema } from "../mcp/OutputSchemaValidator.ts"
 import { Auth, signSessionToken } from "../server/Auth.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -866,7 +865,6 @@ describe("MCP Gateway Hardening (#12): Circuit Breaker, Idempotent-Read Retries,
 
       const eventLayer = SessionEventStore.layerMemory
       const teamLayer = TeamProjectStore.layerMemory
-      const wsLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(teamLayer))
       const vaultLayer = McpCredentialVault.layerMemory("sessionhub-mcp-vault-secret")
       const cacheLayer = McpCacheStore.layerMemory()
       const oauthLayer = McpOAuthClient.layer.pipe(
@@ -876,14 +874,13 @@ describe("MCP Gateway Hardening (#12): Circuit Breaker, Idempotent-Read Retries,
         Layer.provideMerge(Layer.mergeAll(oauthLayer, cacheLayer, vaultLayer, FetchHttpClient.layer))
       )
       const hubLayer = SessionHub.layer.pipe(
-        Layer.provide(Layer.mergeAll(mockBackend, eventLayer, teamLayer, wsLayer, vaultLayer, gatewayLayer))
+        Layer.provide(Layer.mergeAll(mockBackend, eventLayer, teamLayer, vaultLayer, gatewayLayer))
       )
-      const fullLayer = Layer.mergeAll(hubLayer, teamLayer, wsLayer, eventLayer, vaultLayer, gatewayLayer)
+      const fullLayer = Layer.mergeAll(hubLayer, teamLayer, eventLayer, vaultLayer, gatewayLayer)
 
       await Effect.runPromise(
         Effect.gen(function*() {
           const teamStore = yield* TeamProjectStore
-          const wsStore = yield* ProjectWorkspaceStore
           const vault = yield* McpCredentialVault
           const hub = yield* SessionHub
 
@@ -893,10 +890,6 @@ describe("MCP Gateway Hardening (#12): Circuit Breaker, Idempotent-Read Retries,
             goal: "Keep error budgets healthy",
             githubRepo: "OpenAgentsInc/openagents.com"
           })
-
-          // Enable TWO metadata connectors in workspace store
-          yield* wsStore.toggleConnector(acct, project.id, "sentry", { enabled: true })
-          yield* wsStore.toggleConnector(acct, project.id, "linear", { enabled: true })
 
           // Wire ONLY Sentry + Custom Ops as LIVE connectors in McpCredentialVault
           yield* vault.upsertConnector(acct, project.id, {
@@ -937,7 +930,7 @@ describe("MCP Gateway Hardening (#12): Circuit Breaker, Idempotent-Read Retries,
           // Live mounted connectors appear as compact namespace summaries (progressive disclosure #19)
           // without dumping individual tool schemas/names into MWW_PINNED
           assert.include(sent.pinned!, "## Connected Project Tools (Live MCP)")
-          assert.include(sent.pinned!, "Sentry (Logs & errors, namespace `sentry`, 2 tools)")
+          assert.include(sent.pinned!, "Sentry (MCP, namespace `sentry`, 2 tools)")
           assert.include(sent.pinned!, "Custom Ops (MCP, namespace `custom-ops`, 1 tool)")
           assert.include(sent.pinned!, "oa-mcp search --namespace")
           assert.notInclude(sent.pinned!, "`sentry__search_issues`")

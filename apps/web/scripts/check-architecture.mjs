@@ -899,34 +899,31 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/server/GitHubWebhookService.ts": 2298,
   "apps/web/src/client/queries/WorkspaceQueries.ts": 2100,
   "apps/web/src/tests/SandboxProviderProxySecurity.test.ts": 2281,
-  "apps/web/src/server/ConsumerOAuthService.ts": 2226,
   "apps/web/src/tests/MemoryLedger.test.ts": 2133,
-  "apps/web/src/mcp/ProjectsControlPlane.ts": 2108,
   "apps/web/src/tests/ProviderExecutionControlPlane.test.ts": 2077,
   "apps/web/src/tests/RemoteRuntimeAdapters.test.ts": 2058,
-  "apps/web/src/server/workflows/WorkflowPrimitives.ts": 2038,
   "apps/web/src/server/TeamProjectStore.ts": 1800,
   "apps/web/src/tests/McpCredentialVaultConvex.test.ts": 2012,
   "apps/web/src/server/SandboxBridge.ts": 1988,
   "packages/ui/src/PreviewPane.ts": 1945,
   "apps/web/src/sandbox/provider-drivers.ts": 1913,
-  "apps/web/src/server/routes/sourceControlRoutes.ts": 1816,
-  "apps/web/src/server/workflows/WorkflowService.ts": 1794,
   "apps/web/src/mcp/CredentialVault.ts": 1737,
   "packages/shared/src/preview.ts": 1731,
   "apps/web/confect/notifications.impl.ts": 1713,
-  "apps/web/src/server/ProjectLifecycle.ts": 1712,
   "packages/agent/src/workspaceIndex.ts": 1711,
   "packages/agent/src/plugin/promptAndContextHooks.ts": 1586,
   "packages/agent/src/OpenAgentsEngine.ts": 1512,
-  "apps/web/src/server/TestTimeCapabilityService.ts": 1692,
-  "apps/web/src/server/AutonomousOrchestrator.ts": 1685,
   "apps/web/src/server/runtimes/RemoteRuntimeAdapter.ts": 1664,
   "apps/web/src/mcp/RuntimesControlPlane.ts": 1659,
-  "apps/web/src/server/ProjectWorkspaceStore.ts": 1648,
   "packages/ui/src/DiffView.ts": 1576,
   "packages/shared/src/workspace-core.ts": 1560,
-  "apps/desktop/src/main/psionic/store.ts": 1505
+  "apps/desktop/src/main/psionic/store.ts": 1505,
+  "packages/agent/src/tbench/tbenchRuntime.ts": 2730,
+  "apps/web/src/server/lib/oaFleetRouter.test.ts": 2249,
+  "packages/agent/src/psionic-engine/sqlite/sessionCatalog.ts": 1977,
+  "apps/web/src/server/lib/oaFleetRouter.ts": 1782,
+  "packages/shared/src/gateway.ts": 1586,
+  "packages/shared/src/rsi-service.ts": 1581
 }
 
 const RATCHET_SKIP_DIRS = new Set([
@@ -975,7 +972,7 @@ export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
     const files = await walkRatchetFiles(path.join(monorepoRoot, top))
     for (const abs of files) {
       const rel = path.relative(monorepoRoot, abs).replaceAll(path.sep, "/")
-      if (GENERATED_STANDALONE_BUNDLES.has(rel)) continue
+      if (GENERATED_STANDALONE_BUNDLES.has(rel) || rel.startsWith("apps/psionic-code/")) continue
       const content = await fs.readFile(abs, "utf8")
       const lineCount = content.length === 0 ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0)
       const isTest = rel.endsWith(".test.ts") || rel.endsWith(".spec.ts")

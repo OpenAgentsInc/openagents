@@ -19,7 +19,7 @@ import {
   type OAComposerProps,
   parseLeadingSlashCommand
 } from "@openagentsinc/ui/composer"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { OAComposer } from "@openagentsinc/ui/composer"
 import { formatInitialTBenchStatus } from "../client/app/delegateCommands.ts"
 
 const SAMPLE_TBENCH_TASKS: ReadonlyArray<ComposerTBenchTaskOption> = [

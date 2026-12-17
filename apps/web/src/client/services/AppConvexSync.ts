@@ -35,7 +35,6 @@ import {
   clearKmsHydrationCache,
   hydrateConvexConversationsIfEncrypted,
   hydrateConvexEventsIfEncrypted,
-  hydrateConvexProjectWorkspaceIfEncrypted,
   hydrateConvexSnapshotIfEncrypted,
   isVaultV2CiphertextString,
   type KmsCloudJsonGetter
@@ -1030,48 +1029,11 @@ export class AppConvexSyncClient {
     return normalizeConvexTeamDetails(clean, raw)
   }
 
-  async listProjects(teamId: string | null): Promise<ReadonlyArray<unknown> | null> {
-    const clean = teamId?.trim() ?? ""
-    const args: Record<string, unknown> =
-      clean.length > 0 ? { teamId: clean, includeArchived: true } : { includeArchived: true }
-    const raw = await this.runtime.runPromise(
-      this.callConvexEffect<unknown>("query", "projects:list", args)
-    )
-    return Array.isArray(raw) ? raw : null
-  }
-
   async listEnvironmentRepos(): Promise<ReadonlyArray<string> | null> {
     const raw = await this.runtime.runPromise(
       this.callConvexEffect<unknown>("query", "environments:list", {})
     )
     return Array.isArray(raw) ? extractConvexEnvironmentRepos(raw) : null
-  }
-
-  async getProjectWorkspace(projectId: string): Promise<unknown> {
-    const clean = projectId.trim()
-    if (clean.length === 0) return null
-    const raw = await this.runtime.runPromise(
-      this.callConvexEffect<unknown>("query", "projectWorkspace:getWorkspace", {
-        projectId: clean
-      })
-    )
-    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      return await hydrateConvexProjectWorkspaceIfEncrypted(
-        raw as {
-          readonly threads?: ReadonlyArray<{
-            readonly externalId?: string | undefined
-            readonly id?: string | undefined
-            readonly teamId?: string | undefined
-            readonly title?: string | undefined
-            readonly triageSummary?: string | undefined
-            readonly blockedQuestion?: string | undefined
-          }> | undefined
-        },
-        100,
-        this.cloudApiGetJson
-      )
-    }
-    return raw
   }
 
   async getGitHubStatus(): Promise<AppLiveGitHubStatus | null> {

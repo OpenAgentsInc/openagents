@@ -1,7 +1,7 @@
 /**
  * PirateFace + NostrFace Discovery, SWR Caching, Remote Swarm Control & Forge Publishing Handlers (`#14625`, `#14704`).
  */
-import { Clock, Duration, Effect, Option, Ref, type Semaphore } from "effect"
+import { Clock, Duration, Effect, Option, Ref } from "effect"
 import type { DesktopHostPresence } from "@openagentsinc/shared/desktop-host.ts"
 import {
   PIRATEFACE_BY_SHA256_WEB_MAX_HASHES,
@@ -36,7 +36,6 @@ import {
 
 export const createMeshPirateFaceAndControlHandlers = (ctx: {
   readonly deps: MeshServiceDependencies
-  readonly writeLock: Semaphore.Semaphore
   readonly stateRef: Ref.Ref<MemoryMeshState>
   readonly pfBaseUrl: string
   readonly pfFetch: typeof fetch
@@ -47,18 +46,15 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
   readonly listAccountHostsSafe: (
     accountId: string
   ) => Effect.Effect<ReadonlyArray<DesktopHostPresence>>
-  readonly getForgeJob: MeshServiceApi["getForgeJob"]
 }): Pick<
   MeshServiceApi,
   | "getPirateFacePyramid"
   | "searchPirateFace"
   | "lookupPirateFaceBySha256"
   | "dispatchRemoteSwarmControl"
-  | "publishForgeJobToPirateFace"
 > => {
   const {
     deps,
-    writeLock,
     stateRef,
     pfBaseUrl,
     pfFetch,
@@ -66,8 +62,7 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
     pfSwrFreshMs,
     pfSwrStaleMs,
     effectiveFleetEnv,
-    listAccountHostsSafe,
-    getForgeJob
+    listAccountHostsSafe
   } = ctx
 
   const fetchPirateFaceJsonBounded = (
@@ -142,7 +137,6 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
   const fetchLivePirateFacePyramid = (): Effect.Effect<MeshPirateFacePyramidResponse> =>
     Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis
-      const state = yield* Ref.get(stateRef)
       const raw = yield* fetchPirateFaceJsonBounded("/api/swarm/categories")
       if (Array.isArray(raw)) {
         const categories: Array<RawPyramidCategory> = []
@@ -186,12 +180,8 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
           return liveResp
         }
       }
-      const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = [
-        ...PIRATEFACE_PINNED_CATALOG,
-        ...Array.from(state.publishedAdaptersByJobId.values())
-      ]
       const fallbackResp = buildPyramidResponseFromCategories({
-        categories: buildFallbackPyramidCategories(combinedCatalog),
+        categories: buildFallbackPyramidCategories(PIRATEFACE_PINNED_CATALOG),
         nowMs,
         source: "fallback",
         cached: false,
@@ -337,7 +327,6 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
   ): Effect.Effect<MeshPirateFaceSearchResponse> =>
     Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis
-      const state = yield* Ref.get(stateRef)
       const qs = new URLSearchParams()
       if (query.length > 0) {
         if (query.includes("/")) qs.set("repo", query)
@@ -384,12 +373,8 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
         }
       }
 
-      const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = [
-        ...PIRATEFACE_PINNED_CATALOG,
-        ...Array.from(state.publishedAdaptersByJobId.values())
-      ]
       const needle = query.toLowerCase()
-      const fallbackItems = combinedCatalog
+      const fallbackItems = PIRATEFACE_PINNED_CATALOG
         .filter((entry) => {
           if (category !== null && entry.category !== category) return false
           if (needle.length === 0) return true
@@ -455,11 +440,7 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
   ): Effect.Effect<MeshPirateFaceBySha256Response> =>
     Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis
-      const state = yield* Ref.get(stateRef)
-      const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = [
-        ...PIRATEFACE_PINNED_CATALOG,
-        ...Array.from(state.publishedAdaptersByJobId.values())
-      ]
+      const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = PIRATEFACE_PINNED_CATALOG
       const raw = yield* fetchPirateFaceJsonBounded("/api/files/by-sha256", {
         method: "POST",
         body: JSON.stringify({ hashes: normalizedHashes })
@@ -742,71 +723,10 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
       }
     })
 
-  const publishForgeJobToPirateFace: MeshServiceApi["publishForgeJobToPirateFace"] = (
-    accountId,
-    jobId
-  ) =>
-    Effect.gen(function* () {
-      const nowMs = yield* Clock.currentTimeMillis
-      const job = yield* getForgeJob(accountId, jobId)
-      if (job.status !== "done") {
-        return yield* Effect.fail(
-          new MeshServiceError(
-            "Only completed Forge jobs can be published to PirateFace.",
-            409,
-            "invalid_input"
-          )
-        )
-      }
-      const piecesRoot =
-        job.adapterSha256 !== null && HEX_64_RE.test(job.adapterSha256.trim().toLowerCase())
-          ? job.adapterSha256.trim().toLowerCase()
-          : sha256Hex(`openagents:bep52:forge:${job.jobId}:${job.name}:${job.baseModel}`)
-      const btmh = `urn:btmh:1220${piecesRoot}`
-      const psigSha256 = sha256Hex(
-        `psionic-tensor-manifest-v1:${job.jobId}:${piecesRoot}:${job.baseModel}`
-      )
-      const magnet = buildMagnetForPiecesRoot(piecesRoot, job.name)
-      const entry: PirateFaceCatalogEntry = {
-        id: `ckpt-${job.jobId}`,
-        name: `${job.name} (${job.baseModel})`,
-        repoId: `OpenAgentsInc/${job.name.replace(/[^A-Za-z0-9._-]+/g, "-")}`,
-        category: "adapters",
-        btmh: piecesRoot,
-        sha256: psigSha256,
-        expectedBytes: 90_177_536,
-        seeders: 1,
-        leechers: 0,
-        quants: ["BF16-LoRA"],
-        psigVerified: true,
-        manifestKind: "psionic-tensor-manifest-v1"
-      }
-      yield* writeLock.withPermits(1)(
-        Ref.update(stateRef, (cur) => {
-          const nextAdapters = new Map(cur.publishedAdaptersByJobId)
-          nextAdapters.set(job.jobId, entry)
-          return { ...cur, publishedAdaptersByJobId: nextAdapters }
-        })
-      )
-      return {
-        ok: true,
-        jobId: job.jobId,
-        checkpointId: `ckpt:${job.jobId}`,
-        piecesRoot,
-        btmh,
-        magnet,
-        manifestKind: "psionic-tensor-manifest-v1",
-        psigSha256,
-        royaltyMaxPct: 25,
-        publishedAtMs: nowMs
-      }
-    })
-
   return {
     getPirateFacePyramid,
     searchPirateFace,
     lookupPirateFaceBySha256,
-    dispatchRemoteSwarmControl,
-    publishForgeJobToPirateFace
+    dispatchRemoteSwarmControl
   }
 }

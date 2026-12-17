@@ -20,7 +20,6 @@ export default {
         primitives: path.resolve(here, "src/primitives/index.ts"),
         ai: path.resolve(here, "src/ai/index.ts"),
         composer: path.resolve(here, "src/composer/index.ts"),
-        "composer-prosemirror": path.resolve(here, "src/composer/prosemirror/index.ts"),
         workbench: path.resolve(here, "src/workbench/index.ts"),
         "desktop-kit": path.resolve(here, "src/desktop-kit/index.ts"),
         voice: path.resolve(here, "src/voice/index.ts"),
@@ -36,7 +35,6 @@ export default {
         id === "@floating-ui/dom" ||
         id.startsWith("@openagentsinc/") ||
         id.startsWith("@ui-sdk/") ||
-        id.startsWith("prosemirror-") ||
         id.startsWith("node:")
     }
   }

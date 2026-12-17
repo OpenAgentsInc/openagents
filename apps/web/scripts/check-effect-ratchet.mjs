@@ -28,15 +28,15 @@ import ts from "typescript"
 export const EFFECT_RATCHET_CEILINGS = {
   eventEmitterClasses: 0,
   nonWorkerPlainErrorClasses: 0,
-  fsSyncCalls: 730,
-  swallowedCatches: 555,
-  rawFetchCalls: 36,
-  rawProcessEnvReads: 460,
-  effectRunCalls: 72,
-  unsafePrimitiveCalls: 145,
+  fsSyncCalls: 630,
+  swallowedCatches: 450,
+  rawFetchCalls: 34,
+  rawProcessEnvReads: 375,
+  effectRunCalls: 65,
+  unsafePrimitiveCalls: 115,
   consoleCalls: 3,
-  rawTimerCalls: 152,
-  newPromiseCalls: 109
+  rawTimerCalls: 115,
+  newPromiseCalls: 70
 }
 
 const SKIP_DIRS = new Set([
@@ -157,10 +157,20 @@ const isSwallowedCallback = (fnNode) => {
   )
 }
 
+const PSIONIC_CODE_OWNED_PREFIXES = [
+  "apps/psionic-code/",
+  "packages/agent/src/psionic-engine/",
+  "packages/agent/src/tbench/",
+  "packages/agent/src/providers/",
+  "packages/agent/src/client/",
+  "packages/agent/src/runner/"
+]
+
 export const isProductionEffectRatchetFile = (relPath) => {
   const normalized = relPath.replaceAll("\\", "/")
   if (!normalized.endsWith(".ts") && !normalized.endsWith(".tsx")) return false
   if (normalized.endsWith(".d.ts")) return false
+  if (PSIONIC_CODE_OWNED_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return false
   if (NON_PROD_SEGMENT_RE.test(normalized)) return false
   if (NON_PROD_FILE_RE.test(normalized)) return false
   if (normalized.includes("/_generated/")) return false

@@ -19,7 +19,6 @@ import {
 } from "../services/clientWireSchemas.ts"
 import { invokeDesktopRpc, isDesktopHost } from "../services/DesktopBridge.ts"
 import { decodeResponseJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
-import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
 
 class ProviderAccountHttpError extends Schema.TaggedError<ProviderAccountHttpError>()(
   "ProviderAccountHttpError",
@@ -411,10 +410,6 @@ export const OpenProviderAuthUrlCommand = Command.make(
     Effect.sync(() => {
       const clean = url.trim()
       if (!/^https?:\/\//i.test(clean)) return
-      if (isMobileHost()) {
-        void invokeMobileRpc("mobile.openExternal", { url: clean }).catch(() => undefined)
-        return
-      }
       if (isDesktopHost()) {
         void invokeDesktopRpc("shell.openExternal", { url: clean }).catch(() => {
           if (typeof window !== "undefined") {

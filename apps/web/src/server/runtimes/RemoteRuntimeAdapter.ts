@@ -14,7 +14,6 @@ import {
   GitHubWebhookStateStore,
   type GitHubWebhookStateStoreApi
 } from "../GitHubWebhookService.ts"
-import { MobilePushService, type MobilePushServiceApi } from "../MobilePushService.ts"
 import {
   ProviderAccountService,
   type ProviderAccountServiceApi
@@ -40,7 +39,6 @@ import {
   type ExtractedPullRequestLink,
   type RemoteCredentialResolver,
   type RemoteEventSink,
-  type RemotePushNotificationInput,
   type ResolvedRemoteCredentials
 } from "./common.ts"
 import {
@@ -269,7 +267,6 @@ export interface RemoteRuntimeAdapterApi {
 export interface RemoteRuntimeAdapterDeps {
   readonly runtimeStore: AgentRuntimeStoreApi
   readonly eventStore: SessionEventStoreApi
-  readonly mobilePush: MobilePushServiceApi
   readonly webhookStateStore: GitHubWebhookStateStoreApi
   readonly secretRegistry?: SecretProviderRegistryApi | undefined
   readonly providerAccounts?: ProviderAccountServiceApi | undefined
@@ -474,20 +471,7 @@ export const makeRemoteRuntimeAdapter = (
               )
           )
         ),
-    notifyPush: (notif: RemotePushNotificationInput) =>
-      deps.mobilePush
-        .notifyStateTransition({
-          accountId: ctx.accountId,
-          conversationId: ctx.conversationId,
-          turnId: ctx.turnId,
-          ...(notif.ticket !== undefined ? { ticket: notif.ticket } : {}),
-          threadTitle: notif.threadTitle ?? ctx.threadTitle,
-          triggerKind: notif.triggerKind,
-          ...(notif.detail !== undefined ? { detail: notif.detail } : {}),
-          ...(notif.discriminator !== undefined ? { discriminator: notif.discriminator } : {}),
-          coalesceWindowMs: 3_000
-        })
-        .pipe(Effect.asVoid, Effect.catch(() => Effect.void))
+    notifyPush: () => Effect.void
   })
 
   const checkDesktopBridgeTunnelAllowed = (
@@ -1604,14 +1588,13 @@ export class RemoteRuntimeAdapter extends Context.Service<
   ): Layer.Layer<
     RemoteRuntimeAdapter,
     never,
-    AgentRuntimeStore | SessionEventStore | MobilePushService | GitHubWebhookStateStore
+    AgentRuntimeStore | SessionEventStore | GitHubWebhookStateStore
   > =>
     Layer.effect(
       RemoteRuntimeAdapter,
       Effect.gen(function*() {
         const runtimeStore = yield* AgentRuntimeStore
         const eventStore = yield* SessionEventStore
-        const mobilePush = yield* MobilePushService
         const webhookStateStore = yield* GitHubWebhookStateStore
         const secretRegistryOpt = yield* Effect.serviceOption(SecretProviderRegistry)
         const providerAccountsOpt = yield* Effect.serviceOption(ProviderAccountService)
@@ -1621,7 +1604,6 @@ export class RemoteRuntimeAdapter extends Context.Service<
           makeRemoteRuntimeAdapter({
             runtimeStore,
             eventStore,
-            mobilePush,
             webhookStateStore,
             ...(Option.isSome(secretRegistryOpt)
               ? { secretRegistry: secretRegistryOpt.value }

@@ -5,17 +5,9 @@ import type { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { type MenuActionItem } from "@openagentsinc/ui/primitives"
 import { renderChatAppShellHeader } from "../shell/ChatAppShell.ts"
-import {
-  computeNextRaisedCapMicros,
-  deriveConversationRsiLoopSnapshot,
-  type RsiClientLoopOverride
-} from "../components/rsiSidebarBridge.ts"
-import { RsiCardActionClient } from "../services/RsiCardActionClient.ts"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
-import { TeamDocsPage } from "../pages/TeamDocsPage.ts"
 import { copyTextToClipboard } from "../services/WebIdeBridge.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
-import { triggerMobileHaptic } from "../services/MobileBridge.ts"
 import { getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 import { AppMessage, type AppModel, type AppViewH, defineAppUpdateHandlers, type DesktopHostSelectSummary, invalidateQueryDomains } from "./AppTypes.ts"
 
@@ -217,7 +209,6 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
   ClickedDiscardOutboxItem: ($, { id }) =>
     $.run(DiscardOfflineOutboxItemCommand.make({ id })),
   SubmittedComposerTask: ($, { task, attachments, fileAttachments, contextChips, messageCount }) => {
-    triggerMobileHaptic("light")
     const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
     const acctKey = auth?.accountId ?? auth?.email ?? null
     const evolved = $.evolve({
@@ -255,9 +246,8 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
         )
       : evolved
   },
-  SubmittedComposerSteer: ($, { steer, messageCount }) => {
-    triggerMobileHaptic("light")
-    return $.evolve({
+  SubmittedComposerSteer: ($, { steer, messageCount }) =>
+    $.evolve({
       pendingSteers: [
         ...$.model.pendingSteers.filter((p) => p.sessionId === $.model.sessionId),
         {
@@ -266,8 +256,7 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
           minCount: messageCount
         }
       ]
-    })
-  },
+    }),
   ChangedDispatchMode: ($, { mode }) => $.evolve({ dispatchMode: mode }),
   UpdatedStashEntries: ($, { entries }) => $.evolve({ stashEntries: [...entries] }),
   ExecutedSlashCommand: ($, { command, args, messageCount }) => {
@@ -290,50 +279,6 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
           (result) => AppMessage.SettledNewConversation({ result })
         )
       )
-    }
-    if (command === "docs") {
-      const trimmed = args.trim()
-      if (trimmed.length === 0) {
-        if ($.model.activeTeamId !== null) {
-          return $.run(
-            Command.map(
-              CreateConversationCommand.make({ teamId: $.model.activeTeamId }),
-              () => Component.noop
-            )
-          )
-        }
-        return $.model
-      }
-      const docPrompt = [
-        `Create or update a living team doc using the OpenAgents Docs tools (\`openagents.docs.create\` / \`openagents.docs.edit\` / \`openagents.docs.get\` via the \`openagents-gateway\` MCP server or \`oa-mcp call openagents.docs.<op> '<json>'\`).`,
-        $.model.activeTeamId ? `Target teamId: ${$.model.activeTeamId}.` : "Ask which team to publish into if none is active.",
-        `Request: ${trimmed}`,
-        `Use concise clarifying questions only if essential, otherwise draft or edit immediately with Markdown and share the returned /teams/<teamId>/docs/<docId> link.`
-      ]
-        .filter((line) => line.length > 0)
-        .join("\n")
-      const startCmd = Command.map(
-        StartTurnCommand.make({
-          sessionId: $.model.sessionId,
-          task: docPrompt,
-          model: $.model.model,
-          effort: $.model.effort,
-          gated: $.model.gated,
-          mode: $.model.executionMode,
-          ...($.model.activeEnvId ? { environmentId: $.model.activeEnvId } : {}),
-          ...($.model.activeTeamId ? { teamId: $.model.activeTeamId } : {}),
-          ...($.model.activeProjectId ? { projectId: $.model.activeProjectId } : {})
-        }),
-        () => Component.noop
-      )
-      return $.evolve({
-        pendingPrompt: {
-          sessionId: $.model.sessionId,
-          text: `/docs ${trimmed}`,
-          minCount: messageCount
-        },
-        pendingSteers: []
-      }).run(startCmd)
     }
     if (command === "settings") {
       const trimmed = args.trim()
@@ -637,175 +582,8 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
   ToggledThreadRightSidebar: ($) =>
     $.evolve({ threadRightSidebarOpen: false }),
   ToggledApprovalsDrawer: ($) =>
-    $.evolve({ approvalsDrawerOpen: !$.model.approvalsDrawerOpen }),
-  SelectedRsiPresetCap: ($, { loopId, capMicros }) => {
-    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
-    const nextOverrides: Record<string, RsiClientLoopOverride> = {
-      ...($.model.rsiLoopOverrides ?? {}),
-      [loopId]: {
-        ...prev,
-        loopId,
-        monthlyCapUsdMicros: capMicros,
-        busyAction: "select_cap",
-        selectingCapMicros: capMicros
-      }
-    }
-    const msgs = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value.messages : []
-    const baseSnap = deriveConversationRsiLoopSnapshot({ messages: msgs })
-    return $.evolve({ rsiLoopOverrides: nextOverrides }).run(
-      ExecuteSessionRsiCardCmd.make({
-        kind: "select_cap",
-        loopId,
-        capMicros,
-        conversationId: $.model.sessionId,
-        baseSnapshot: baseSnap
-      })
-    )
-  },
-  StartedRsiLoopFromCard: ($, { loopId, selectedCapMicros }) => {
-    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
-    const nextOverrides: Record<string, RsiClientLoopOverride> = {
-      ...($.model.rsiLoopOverrides ?? {}),
-      [loopId]: {
-        ...prev,
-        loopId,
-        monthlyCapUsdMicros: selectedCapMicros,
-        busyAction: "start"
-      }
-    }
-    const msgs = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value.messages : []
-    const baseSnap = deriveConversationRsiLoopSnapshot({ messages: msgs })
-    return $.evolve({ rsiLoopOverrides: nextOverrides }).run(
-      ExecuteSessionRsiCardCmd.make({
-        kind: "start",
-        loopId,
-        capMicros: selectedCapMicros,
-        conversationId: $.model.sessionId,
-        baseSnapshot: baseSnap
-      })
-    )
-  },
-  RaisedRsiCapFromCard: ($, { loopId, nextCapMicros }) => {
-    const msgs = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value.messages : []
-    const baseSnap = deriveConversationRsiLoopSnapshot({
-      messages: msgs,
-      overridesByLoopId: $.model.rsiLoopOverrides
-    })
-    const resolvedNext =
-      nextCapMicros ?? computeNextRaisedCapMicros(baseSnap?.monthlyCapUsdMicros ?? 40_000_000)
-    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
-    const nextOverrides: Record<string, RsiClientLoopOverride> = {
-      ...($.model.rsiLoopOverrides ?? {}),
-      [loopId]: {
-        ...prev,
-        loopId,
-        monthlyCapUsdMicros: resolvedNext,
-        busyAction: "raise_cap"
-      }
-    }
-    return $.evolve({ rsiLoopOverrides: nextOverrides }).run(
-      ExecuteSessionRsiCardCmd.make({
-        kind: "raise_cap",
-        loopId,
-        capMicros: resolvedNext,
-        conversationId: $.model.sessionId,
-        baseSnapshot: baseSnap
-      })
-    )
-  },
-  ResumedRsiLoopFromCard: ($, { loopId }) => {
-    const msgs = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value.messages : []
-    const baseSnap = deriveConversationRsiLoopSnapshot({
-      messages: msgs,
-      overridesByLoopId: $.model.rsiLoopOverrides
-    })
-    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
-    const nextOverrides: Record<string, RsiClientLoopOverride> = {
-      ...($.model.rsiLoopOverrides ?? {}),
-      [loopId]: {
-        ...prev,
-        loopId,
-        busyAction: "resume"
-      }
-    }
-    return $.evolve({ rsiLoopOverrides: nextOverrides }).run(
-      ExecuteSessionRsiCardCmd.make({
-        kind: "resume",
-        loopId,
-        conversationId: $.model.sessionId,
-        baseSnapshot: baseSnap
-      })
-    )
-  },
-  SettledRsiCardAction: ($, { loopId, ok, override }) => {
-    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
-    const settled: RsiClientLoopOverride =
-      ok && override !== null
-        ? override
-        : { ...prev, loopId, busyAction: null, selectingCapMicros: null }
-    return $.evolve({
-      rsiLoopOverrides: {
-        ...($.model.rsiLoopOverrides ?? {}),
-        [loopId]: settled
-      }
-    })
-  }
+    $.evolve({ approvalsDrawerOpen: !$.model.approvalsDrawerOpen })
 })
-
-const ExecuteSessionRsiCardCmd = Command.make(
-  "openagents/SessionRsiCardAction",
-  {
-    args: {
-      kind: Schema.Literals(["select_cap", "start", "raise_cap", "resume"]),
-      loopId: Schema.String,
-      capMicros: Schema.optional(Schema.Number),
-      conversationId: Schema.String,
-      baseSnapshot: Schema.NullOr(Schema.Any)
-    },
-    mode: "switch"
-  },
-  ({ kind, loopId, capMicros, conversationId, baseSnapshot }) => {
-    const reqOpts = {
-      conversationId,
-      baseSnapshot: baseSnapshot as ReturnType<typeof deriveConversationRsiLoopSnapshot>
-    }
-    const effect =
-      kind === "select_cap"
-        ? RsiCardActionClient.selectPresetCap(loopId, capMicros ?? 50_000_000, reqOpts)
-        : kind === "start"
-          ? RsiCardActionClient.startLoop(loopId, capMicros, reqOpts)
-          : kind === "raise_cap"
-            ? RsiCardActionClient.raiseCap(loopId, capMicros ?? 50_000_000, reqOpts)
-            : RsiCardActionClient.resumeLoop(loopId, reqOpts)
-    return effect.pipe(
-      Effect.map((res) =>
-        AppMessage.SettledRsiCardAction({
-          loopId: res.loopId,
-          ok: true,
-          override: {
-            loopId: res.loopId,
-            status: res.status,
-            monthlyCapUsdMicros: res.monthlyCapUsdMicros,
-            spentUsdMicros: res.spentUsdMicros,
-            snapshot: res.snapshot,
-            busyAction: null,
-            selectingCapMicros: null,
-            lastRpcLatencyMs: res.latencyMs
-          }
-        })
-      ),
-      Effect.catch(() =>
-        Effect.succeed(
-          AppMessage.SettledRsiCardAction({
-            loopId,
-            ok: false,
-            override: null
-          })
-        )
-      )
-    )
-  }
-)
 
 const CopyChatTextCmd = Command.make(
   "openagents/CopyChatText",
@@ -834,8 +612,6 @@ const AssignLocationCmd = Command.make(
 
 export interface WorkspaceHeaderViewContext {
   readonly teamContextReady: boolean
-  readonly teamDocs?: { readonly teamId: string; readonly docId: string | null } | null | undefined
-  readonly teamDocTitle?: string | undefined
   readonly headerProject: ProjectRecord | null
   readonly sessionTitle: string
   readonly isEmptyChat: boolean
@@ -848,46 +624,24 @@ export interface WorkspaceHeaderViewContext {
 
 /** The place named in the header. A thread shows its own title. */
 const workspaceHeaderTitle = (ctx: WorkspaceHeaderViewContext): string =>
-  ctx.teamDocs != null
-    ? ctx.teamDocs.docId === null
-      ? "Docs"
-      : ctx.teamDocTitle && ctx.teamDocTitle.length > 0
-        ? ctx.teamDocTitle
-        : "Untitled"
-    : ctx.isEmptyChat && ctx.headerProject !== null
-      ? ctx.headerProject.name
-      : ctx.sessionTitle.length > 0
-        ? ctx.sessionTitle
-        : (ctx.headerProject?.name ?? "OpenAgents")
+  ctx.isEmptyChat && ctx.headerProject !== null
+    ? ctx.headerProject.name
+    : ctx.sessionTitle.length > 0
+      ? ctx.sessionTitle
+      : (ctx.headerProject?.name ?? "OpenAgents")
 
 /** Every header action except the leading control lives in this one menu. */
 export const buildWorkspaceHeaderMenu = (
   model: AppModel,
   ctx: WorkspaceHeaderViewContext
 ): ReadonlyArray<MenuActionItem> => {
-  const onTeamDoc = ctx.teamDocs != null && ctx.teamDocs.docId !== null
   // Thread tools that need room. A phone doesn't show them.
   const hasThread =
-    ctx.teamDocs == null && !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
+    !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
   const sidebarVisible = model.sidebarOpen && !model.isMobile
   return [
     ...(!sidebarVisible
       ? [{ value: "new", label: "New chat", icon: "square-pen" as const, testId: "header-new-chat-btn" }]
-      : []),
-    ...(onTeamDoc
-      ? [
-          { value: "docs", label: "Docs", icon: "file-text" as const, testId: "header-team-docs" },
-          { value: "doc-share", label: "Share", icon: "users" as const, testId: "header-doc-share" },
-          { value: "doc-copy-link", label: "Copy link", icon: "copy" as const, testId: "header-doc-copy-link" },
-          {
-            value: "doc-archive",
-            label: "Archive",
-            icon: "archive" as const,
-            danger: true,
-            separatorBefore: true,
-            testId: "header-doc-archive"
-          }
-        ]
       : []),
     ...(!ctx.isDesktop &&
     !model.isMobile &&
@@ -921,26 +675,6 @@ const workspaceHeaderMenuTarget = (
   switch (value) {
     case "new":
       return AppMessage.StartedNewConversation({})
-    case "docs":
-      return ctx.teamDocs != null
-        ? AppMessage.OpenedTeamDocs({ teamId: ctx.teamDocs.teamId, docId: null })
-        : undefined
-    case "doc-share":
-      return AppMessage.SetTeamDocShare({ open: true })
-    case "doc-copy-link":
-      return ctx.teamDocs != null && ctx.teamDocs.docId !== null
-        ? AppMessage.RequestedCopyTeamDocLink({
-            teamId: ctx.teamDocs.teamId,
-            docId: ctx.teamDocs.docId
-          })
-        : undefined
-    case "doc-archive":
-      return ctx.teamDocs != null && ctx.teamDocs.docId !== null
-        ? AppMessage.RequestedArchiveTeamDoc({
-            teamId: ctx.teamDocs.teamId,
-            docId: ctx.teamDocs.docId
-          })
-        : undefined
     case "github":
       return AppMessage.RequestedOpenPath({
         url:
@@ -971,13 +705,12 @@ export const renderWorkspaceHeader = (
   const title = workspaceHeaderTitle(ctx)
   // An empty chat with no project has nothing to name, so the header shows no words.
   const titleHidden =
-    ctx.teamDocs == null &&
-    (!ctx.teamContextReady || (ctx.sessionTitle.length === 0 && ctx.headerProject === null))
+    !ctx.teamContextReady || (ctx.sessionTitle.length === 0 && ctx.headerProject === null)
   return renderChatAppShellHeader(h, {
     attrs: {
       "data-slot": "workspace-header",
       "data-mobile": model.isMobile ? "true" : undefined,
-      "data-quiet": ctx.teamDocs == null && ctx.isEmptyChat ? "true" : undefined,
+      "data-quiet": ctx.isEmptyChat ? "true" : undefined,
       "aria-busy": !ctx.teamContextReady ? "true" : undefined
     },
     sidebarOpen: ctx.inDashboardShell === true ? true : model.sidebarOpen,
@@ -996,43 +729,5 @@ export const renderWorkspaceHeader = (
     onPickMenu: (value) => workspaceHeaderMenuTarget(model, ctx, value)
   })
 }
-
-export const CopyTeamDocLinkCmd = Command.make(
-  "openagents/CopyTeamDocLink",
-  { args: { teamId: Schema.String, docId: Schema.String }, mode: "switch" },
-  ({ teamId, docId }) =>
-    Effect.promise(async () => {
-      const origin = typeof window !== "undefined" ? window.location.origin : ""
-      const copied = await copyTextToClipboard(
-        `${origin}/teams/${encodeURIComponent(teamId)}/docs/${encodeURIComponent(docId)}`
-      )
-      return AppMessage.SettledSessionUtility({
-        ok: copied,
-        message: copied ? "Copied." : "Copy failed."
-      })
-    })
-)
-
-export const renderTeamDocsWorkspaceParts = (
-  h: AppViewH,
-  model: AppModel,
-  teamDocs: { readonly teamId: string; readonly docId: string | null }
-) => ({
-  center: TeamDocsPage(h, {
-    key: `team-docs-${teamDocs.teamId}`,
-    props: {
-      teamId: teamDocs.teamId,
-      docId: teamDocs.docId,
-      shareOpen: model.teamDocShareOpen
-    },
-    onEmit: {
-      OpenedDoc: ({ docId }) => AppMessage.OpenedTeamDocs({ teamId: teamDocs.teamId, docId }),
-      ChangedHeader: ({ title, sync }) => AppMessage.ChangedTeamDocHeader({ title, sync }),
-      ClosedShare: () => AppMessage.SetTeamDocShare({ open: false })
-    }
-  }),
-  rightPanel: null,
-  rightPaneMode: "closed" as const
-})
 
 export { type DesktopHostSelectSummary }

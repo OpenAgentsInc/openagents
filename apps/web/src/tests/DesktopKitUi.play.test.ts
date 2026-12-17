@@ -27,7 +27,7 @@ describe("Fixed viewport & Decompiled Desktop Kit UI", () => {
     // Nothing in the reset makes html or body a competing scroll container.
     assert.notMatch(baseCss, /(?:html|body)[^{}]*\{[^}]*overflow(?:-[xy])?:\s*(?:auto|scroll)/s)
 
-    for (const entry of ["index.html", "app.html", "mobile.html"]) {
+    for (const entry of ["index.html", "app.html"]) {
       const html = fs.readFileSync(path.resolve(process.cwd(), entry), "utf8")
       assert.include(html, 'data-theme="dark" data-color-theme="darklit"', entry)
       assert.include(html, '<meta name="theme-color" content="#000000" />', entry)

@@ -11,14 +11,11 @@ import {
   summarizeRsiUsageSteps
 } from "@openagentsinc/shared/rsi-service.ts"
 import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
-import { ActionInvokeService } from "../ActionInvokeService.ts"
 import { Auth, signNativeAccessToken } from "../Auth.ts"
-import { BehavioralSurgeryMarketplaceService } from "../BehavioralSurgeryMarketplaceService.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { MeshService } from "../MeshService.ts"
 import { StatusTelemetryService, StatusTelemetryServiceLive } from "../StatusTelemetryService.ts"
-import { SwarmXpRewardsService } from "../SwarmXpRewardsService.ts"
 import { makeInferenceRoutes } from "../routes/inferenceRoutes.ts"
 import {
   admitModeS2SplitTopology,
@@ -510,21 +507,12 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
       })
 
       const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
-      const swarmXp = SwarmXpRewardsService.make(creditLedger)
       const desktopHostHub = DesktopHostHub.makeMemory()
-      const surgeryLayer = BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
-        Layer.provideMerge(ActionInvokeService.layerMemory)
-      )
       const meshService = await Effect.runPromise(
-        Effect.gen(function*() {
-          const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
-          return yield* MeshService.makeEffect({
-            creditLedger,
-            swarmXp,
-            desktopHostHub,
-            surgeryMarketplace
-          })
-        }).pipe(Effect.provide(surgeryLayer))
+        MeshService.makeEffect({
+          creditLedger,
+          desktopHostHub
+        })
       )
 
       const swarmHookDispatchedIds: Array<string> = []
@@ -1499,21 +1487,12 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
       })
 
       const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
-      const swarmXp = SwarmXpRewardsService.make(creditLedger)
       const desktopHostHub = DesktopHostHub.makeMemory()
-      const surgeryLayer = BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
-        Layer.provideMerge(ActionInvokeService.layerMemory)
-      )
       const meshService = await Effect.runPromise(
-        Effect.gen(function*() {
-          const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
-          return yield* MeshService.makeEffect({
-            creditLedger,
-            swarmXp,
-            desktopHostHub,
-            surgeryMarketplace
-          })
-        }).pipe(Effect.provide(surgeryLayer))
+        MeshService.makeEffect({
+          creditLedger,
+          desktopHostHub
+        })
       )
 
       const authLayer = Layer.succeed(
@@ -1781,21 +1760,12 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
       const fleetRouter = new OaFleetRouter({ backends })
       const pooled = createPooledUpstreamClient()
       const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
-      const swarmXp = SwarmXpRewardsService.make(creditLedger)
       const desktopHostHub = DesktopHostHub.makeMemory()
-      const surgeryLayer = BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
-        Layer.provideMerge(ActionInvokeService.layerMemory)
-      )
       const meshService = await Effect.runPromise(
-        Effect.gen(function*() {
-          const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
-          return yield* MeshService.makeEffect({
-            creditLedger,
-            swarmXp,
-            desktopHostHub,
-            surgeryMarketplace
-          })
-        }).pipe(Effect.provide(surgeryLayer))
+        MeshService.makeEffect({
+          creditLedger,
+          desktopHostHub
+        })
       )
       const authLayer = Layer.succeed(
         Auth,

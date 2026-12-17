@@ -16,17 +16,14 @@ import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { AgentDeviceAuthRoutes } from "../server/routes/agentDeviceAuthRoutes.ts"
 import { AuthWorkosRoutes } from "../server/routes/authWorkosRoutes.ts"
 import { ConversationSyncRoutes } from "../server/routes/conversationSyncRoutes.ts"
-import { TeamDocsRoutes } from "../server/routes/teamDocsRoutes.ts"
 import { TeamsRoutes } from "../server/routes/teamsRoutes.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { SyncTokenService } from "../server/SyncTokenService.ts"
-import { TeamDocStore } from "../server/TeamDocStore.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { TraceArchiveStore } from "../server/TraceArchiveStore.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
@@ -84,10 +81,6 @@ const makeFullTestHandler = async () => {
     SessionEventStore.makeMemoryEffect({ encryptionService, resolveTeamRole })
   )
   const traceStore = TraceArchiveStore.makeMemory({ encryptionService, resolveTeamRole })
-  const teamDocStore = TeamDocStore.makeMemory(teamProjectStore, {
-    encryptionService,
-    encryptAtRest: true
-  })
   const deviceAuth = AgentDeviceAuthService.make({
     sessionSecret: SESSION_SECRET,
     syncTokens,
@@ -102,11 +95,7 @@ const makeFullTestHandler = async () => {
     Layer.succeed(EncryptionKeyService, encryptionService),
     Layer.succeed(SessionEventStore, sessionStore),
     Layer.succeed(TraceArchiveStore, traceStore),
-    Layer.succeed(TeamDocStore, teamDocStore),
     Layer.succeed(AgentDeviceAuthService, deviceAuth),
-    ProjectWorkspaceStore.layerMemory.pipe(
-      Layer.provide(Layer.succeed(TeamProjectStore, teamProjectStore))
-    ),
     EnvironmentStore.layerMemory,
     GitHubConnectionStore.layerMemory,
     CreditLedgerService.layerMemory({ enforceBalance: false }),
@@ -124,18 +113,16 @@ const makeFullTestHandler = async () => {
     AuthWorkosRoutes,
     ConversationSyncRoutes,
     TeamsRoutes,
-    TeamDocsRoutes,
     McpHttpRoutes
   ).pipe(Layer.provide([servicesLayer, HttpServer.layerServices]))
 
-  const { handler, dispose } = HttpRouter.toWebHandler(routesLayer)
+  const web = HttpRouter.toWebHandler(routesLayer)
   return {
-    handler,
-    dispose,
+    handler: (req: Request) => web.handler(req),
+    dispose: () => web.dispose(),
     teamProjectStore,
     sessionStore,
-    traceStore,
-    teamDocStore
+    traceStore
   }
 }
 
@@ -468,16 +455,6 @@ describe("Issue #14514: Zero-Install Pasteable Agent Auth (/import.md + /activat
       assert.strictEqual(listTeamsMcpRes.status, 200)
       const listTeamsBody = await listTeamsMcpRes.text()
       assert.include(listTeamsBody, team.id)
-
-      const docCreateMcpRes = await mcpCall("docs_create", {
-        teamId: team.id,
-        title: "POS & Scheduling Architecture Brief",
-        markdown: "# POS & Scheduling Brief\n\nSynthesized from imported sessions.",
-        access: "team"
-      })
-      assert.strictEqual(docCreateMcpRes.status, 200)
-      const docCreateBody = await docCreateMcpRes.text()
-      assert.include(docCreateBody, "POS & Scheduling Architecture Brief")
 
       // 7. Read-only `mcp:read` token MUST be rejected with 403 on both REST write and MCP import!
       const readOnlyToken = signMcpAccessToken(

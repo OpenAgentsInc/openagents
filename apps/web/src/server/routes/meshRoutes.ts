@@ -3,7 +3,7 @@
  *
  * Security & policy invariants:
  *  - Every route declares an explicit static `authScope` in `routeAuth.ts`.
- *  - Every response sets `Cache-Control: no-store`.
+ *  - Every response sets `Cache-Control: no-store` (or SWR headers on public PirateFace lookups).
  *  - `GET /api/mesh/overview` is `public` and returns `account: null` when unauthenticated;
  *    when authenticated, it enriches the response with account-scoped metrics.
  *  - All other routes require authentication and enforce strict account ownership isolation.
@@ -13,13 +13,9 @@ import { Clock, Effect } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
 import {
   CreateMeshApiKeyRequestSchema,
-  CreateMeshForgeJobRequestSchema,
-  MESH_FORGE_JOB_STATUSES,
   MeshPirateFaceBySha256RequestSchema,
   MeshRemoteSwarmControlRequestSchema,
-  UpdateMeshApiKeyRequestSchema,
-  UpdateMeshEarnPreferencesRequestSchema,
-  type MeshForgeJobStatus
+  UpdateMeshApiKeyRequestSchema
 } from "@openagentsinc/shared/mesh.ts"
 import { Auth } from "../Auth.ts"
 import { decodeJsonBody, jsonResponse, mapAnyError } from "../http/apiRouteHelpers.ts"
@@ -30,12 +26,6 @@ import {
   normalizeAnnouncedSwarmPylon,
   normalizeCacheAffinityHint
 } from "../lib/meshSwarmPylonStore.ts"
-import {
-  TassadarRolloutBudgetGrantRequestSchema,
-  TassadarRolloutBundleSubmissionSchema,
-  TassadarRolloutLeaseRequestSchema,
-  TassadarRolloutValidationRequestSchema
-} from "../lib/tassadarTraceFactory.ts"
 import {
   declareRoute,
   MESH_ROUTE_AUTH_SPECS,
@@ -66,9 +56,6 @@ const readRequiredParam = (key: string) =>
     })
   )
 
-const isMeshForgeJobStatus = (value: string): value is MeshForgeJobStatus =>
-  (MESH_FORGE_JOB_STATUSES as ReadonlyArray<string>).includes(value)
-
 export const MeshRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const auth = yield* Auth
@@ -90,71 +77,11 @@ export const MeshRoutes = HttpRouter.addAll(
         }).pipe(Effect.catch((err) => mapMeshError(err)))
       ),
 
-      declareRoute(MESH_ROUTE_AUTH_SPECS.earnStatus, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const status = yield* mesh.getEarnStatus(principal.accountId)
-          return yield* jsonResponse(status, 200, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.updateEarnPreferences, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(UpdateMeshEarnPreferencesRequestSchema, req)
-          const updated = yield* mesh.updateEarnPreferences(principal.accountId, body)
-          return yield* jsonResponse(updated, 200, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
       declareRoute(MESH_ROUTE_AUTH_SPECS.topology, (req) =>
         Effect.gen(function*() {
           const principal = yield* authenticate(req)
           const topology = yield* mesh.getTopology(principal.accountId)
           return yield* jsonResponse(topology, 200, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.listForgeJobs, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const url = new URL(req.url, "http://localhost")
-          const rawStatus = (url.searchParams.get("status") ?? "").trim().toLowerCase()
-          let statusFilter: MeshForgeJobStatus | undefined
-          if (rawStatus.length > 0 && rawStatus !== "all") {
-            if (!isMeshForgeJobStatus(rawStatus)) {
-              return yield* Effect.fail(
-                new MeshServiceError(
-                  `Invalid status filter "${rawStatus}". Expected one of: ${MESH_FORGE_JOB_STATUSES.join(", ")}.`,
-                  400,
-                  "invalid_input"
-                )
-              )
-            }
-            statusFilter = rawStatus
-          }
-          const jobs = yield* mesh.listForgeJobs(principal.accountId, {
-            ...(statusFilter !== undefined ? { status: statusFilter } : {})
-          })
-          return yield* jsonResponse({ jobs }, 200, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.createForgeJob, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(CreateMeshForgeJobRequestSchema, req)
-          const created = yield* mesh.createForgeJob(principal.accountId, body)
-          return yield* jsonResponse(created, 201, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.getForgeJob, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const jobId = yield* readRequiredParam("id")
-          const job = yield* mesh.getForgeJob(principal.accountId, jobId)
-          return yield* jsonResponse(job, 200, NO_STORE_HEADERS)
         }).pipe(Effect.catch((err) => mapMeshError(err)))
       ),
 
@@ -253,56 +180,6 @@ export const MeshRoutes = HttpRouter.addAll(
           const body = yield* decodeJsonBody(MeshRemoteSwarmControlRequestSchema, req)
           const dispatched = yield* mesh.dispatchRemoteSwarmControl(principal.accountId, body)
           return yield* jsonResponse(dispatched, 200, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.publishForgeJob, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const jobId = yield* readRequiredParam("id")
-          const published = yield* mesh.publishForgeJobToPirateFace(principal.accountId, jobId)
-          return yield* jsonResponse(published, 200, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.fundRollout, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(TassadarRolloutBudgetGrantRequestSchema, req)
-          const grant = yield* mesh.authorizeRolloutBudget(principal.accountId, body)
-          return yield* jsonResponse(grant, 201, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.leaseRollout, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(TassadarRolloutLeaseRequestSchema, req)
-          const lease = yield* mesh.leaseRolloutBatch(principal.accountId, body)
-          return yield* jsonResponse(lease, 201, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.validateRollout, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(TassadarRolloutValidationRequestSchema, req)
-          const receipt = yield* mesh.validateRolloutBundle(principal.accountId, body)
-          return yield* jsonResponse(receipt, 201, NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapMeshError(err)))
-      ),
-
-      declareRoute(MESH_ROUTE_AUTH_SPECS.submitRollout, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(TassadarRolloutBundleSubmissionSchema, req)
-          const result = yield* mesh.submitRolloutBundle({
-            ...body,
-            callerAccountId: principal.accountId,
-            workerAccountId: body.workerAccountId ?? principal.accountId
-          })
-          const httpStatus = result.ok ? 201 : result.strikeRecorded ? 422 : 400
-          return yield* jsonResponse(result, httpStatus, NO_STORE_HEADERS)
         }).pipe(Effect.catch((err) => mapMeshError(err)))
       ),
 

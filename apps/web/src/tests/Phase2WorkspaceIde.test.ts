@@ -17,13 +17,9 @@ import {
   SessionStream
 } from "../client/queries/SessionStream.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
-import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
-import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
-import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
-import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import {
@@ -35,10 +31,6 @@ import {
   HealthQuery,
   IntrospectQuery,
   NetworkUsageQuery,
-  ProjectsQuery,
-  ProjectMcpStateQuery,
-  ProjectWorkflowsQuery,
-  ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
   UsageSummaryQuery,
@@ -218,16 +210,9 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         EnvironmentsQuery.layerSsr,
         TeamsQuery.layerSsr,
         TeamDetailsQuery.layerSsr,
-        ProjectsQuery.layerSsr,
-        ProjectWorkspaceQuery.layerSsr,
-        ProjectMcpStateQuery.layerSsr,
-        ProjectWorkflowsQuery.layerSsr,
         DiagnosticsQueriesSsr,
         RuntimeQueriesSsr,
         BrowserSessionQueriesSsr,
-        ConsumerAppsQueriesSsr,
-        SourceControlQueriesSsr,
-        PublicProjectQueriesSsr,
         HealthQuery.toLayer(() =>
           Effect.succeed({
             ok: true,
@@ -277,7 +262,6 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           })
         ),
         DesktopQueriesWeb,
-        MobilePushQueriesSsr,
         ProviderAccountQueriesSsr,
         PlatformCapabilitiesQuery.layerWeb
       )
@@ -502,32 +486,6 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         SessionCommandsNoop,
         SessionStream.toLayer(({ sessionId }) => Stream.succeed(sampleSnapshot(sessionId))),
         WorkspaceQueriesSsr,
-        ProjectsQuery.toLayer(() =>
-          Stream.succeed({
-            projects: [
-              {
-                id: "prj_oa",
-                accountId: "acct_chris",
-                teamId: null,
-                name: "OpenAgents",
-                slug: "openagents",
-                description: "",
-                githubRepo: "OpenAgentsInc/openagents",
-                repos: [{ slug: "OpenAgentsInc/openagents", ref: "main" }],
-                instructions: "",
-                defaultEnvironmentId: null,
-                defaultModel: null,
-                defaultTools: [],
-                visibility: "private" as const,
-                pinned: false,
-                archived: false,
-                createdByAccountId: "acct_chris",
-                createdAtMs: now - 10_000,
-                updatedAtMs: now - 10_000
-              }
-            ]
-          })
-        ),
         ConversationsStreamQuery.toLayer(() =>
           Stream.concat(Stream.sync(() => latestConvs), Stream.fromPubSub(convPubSub))
         )

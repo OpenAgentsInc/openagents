@@ -62,8 +62,8 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
       inputTokens: 100_000,
       outputTokens: 10_000
     })
-    // 100k * $2.50/M = $0.25 (250k micros) + 10k * $10/M = $0.10 (100k micros) = 350_000 micros
-    expect(cost).toBe(350_000)
+    // 100k * $1.35/M = 135k micros + 10k * $6.75/M = 67.5k micros = 202_500 micros
+    expect(cost).toBe(202_500)
   })
 
   it.effect("disables free $100 starter claims while still deducting and expiring existing grants", () =>
@@ -394,8 +394,8 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
         balanceUsdMicros: number
         balanceFormatted: string
       }
-      expect(afterStatus.balanceUsdMicros).toBe(99_000_000)
-      expect(afterStatus.balanceFormatted).toBe("$99.00")
+      expect(afterStatus.balanceUsdMicros).toBe(99_392_500)
+      expect(afterStatus.balanceFormatted).toBe("$99.39")
 
       // 7. POST /api/auth/github/connect returns signed authorize URL for native apps
       const ghConnectRes = await handler(
@@ -457,7 +457,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
         )
         expect(ingestRes.status).toBe(200)
 
-        // 100k * $2.50/M = 250_000 + 10k * $10/M = 100_000 => 350_000 micros deducted ($99.00 -> $98.65)
+        // 100k * $1.35/M = 135_000 + 10k * $6.75/M = 67_500 => 202_500 micros deducted (99_392_500 -> 99_190_000)
         const afterSandboxRes = await handler(
           new Request("https://openagents.test/api/credits/status", {
             method: "GET",
@@ -465,7 +465,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
           })
         )
         const afterSandbox = (await afterSandboxRes.json()) as { balanceUsdMicros: number }
-        expect(afterSandbox.balanceUsdMicros).toBe(98_650_000)
+        expect(afterSandbox.balanceUsdMicros).toBe(99_190_000)
 
         // Replaying exact same operation must NOT double-deduct
         const replayRes = await handler(
@@ -486,7 +486,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
           })
         )
         const afterReplay = (await afterReplayRes.json()) as { balanceUsdMicros: number }
-        expect(afterReplay.balanceUsdMicros).toBe(98_650_000)
+        expect(afterReplay.balanceUsdMicros).toBe(99_190_000)
 
         // BYO provider sandbox turn must deduct $0
         const byoRes = await handler(
@@ -512,7 +512,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
           })
         )
         const afterByo = (await afterByoRes.json()) as { balanceUsdMicros: number }
-        expect(afterByo.balanceUsdMicros).toBe(98_650_000)
+        expect(afterByo.balanceUsdMicros).toBe(99_190_000)
       } finally {
         if (prevBridgeToken === undefined) delete process.env["OA_SANDBOX_BRIDGE_TOKEN"]
         else process.env["OA_SANDBOX_BRIDGE_TOKEN"] = prevBridgeToken
@@ -551,8 +551,8 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
       usageEvents: [{ input: 0, output: 10_000 }],
       userPromptChars: 400
     })
-    // estInput = max(128, 100 + 20_000) = 20_100 => 20_100 * 2.5 + 10_000 * 10 = 50_250 + 100_000 = 150_250 micros
-    expect(outOnlyCost).toBe(150_250)
+    // estInput = max(128, 100 + 20_000) = 20_100 => 20_100 * 1.35 + 10_000 * 6.75 = 27_135 + 67_500 = 94_635 micros
+    expect(outOnlyCost).toBe(94_635)
   })
 
   it.effect(
@@ -638,7 +638,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
             nowMs: now + 2500
           }
         )
-        expect(afterDirect.balanceUsdMicros).toBe(99_000_000)
+        expect(afterDirect.balanceUsdMicros).toBe(99_392_500)
 
         // Duplicate completed event for the SAME turnId must NOT double-deduct
         yield* asAlice.mutation(refs.public.events.appendEvent, {
@@ -655,7 +655,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           refs.internal.accounts.getCreditStatusInternal,
           { accountId: aliceIdentity.subject, nowMs: now + 2700 }
         )
-        expect(afterDupDirect.balanceUsdMicros).toBe(99_000_000)
+        expect(afterDupDirect.balanceUsdMicros).toBe(99_392_500)
 
         // 3. Local compute turn via events:appendEvent must NOT deduct in Convex (Desktop meters via /api/v1/inference)
         yield* asAlice.mutation(refs.public.events.appendEvent, {
@@ -683,7 +683,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
             nowMs: now + 3200
           }
         )
-        expect(afterLocal.balanceUsdMicros).toBe(99_000_000)
+        expect(afterLocal.balanceUsdMicros).toBe(99_392_500)
 
         // 4. BYO provider conversation must NOT deduct managed credits
         yield* asAlice.mutation(refs.public.conversations.ensure, {
@@ -715,7 +715,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           accountId: aliceIdentity.subject,
           nowMs: now + 4200
         })
-        expect(afterByo.balanceUsdMicros).toBe(99_000_000)
+        expect(afterByo.balanceUsdMicros).toBe(99_392_500)
 
         // 5. Fallback snapshots:applySyncInternal path deducts once and is idempotent on replay
         const syncRes = yield* testConfect.mutation(refs.internal.snapshots.applySyncInternal, {
@@ -745,12 +745,12 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           ]
         })
         expect(syncRes.ok).toBe(true)
-        // 100k * $2.50/M + 10k * $10/M = 350_000 micros ($99.00 -> $98.65)
+        // 100k * $1.35/M + 10k * $6.75/M = 202_500 micros (99_392_500 -> 99_190_000)
         const afterSync = yield* testConfect.query(refs.internal.accounts.getCreditStatusInternal, {
           accountId: aliceIdentity.subject,
           nowMs: now + 5000
         })
-        expect(afterSync.balanceUsdMicros).toBe(98_650_000)
+        expect(afterSync.balanceUsdMicros).toBe(99_190_000)
 
         // Replaying exact same operation does NOT double-deduct
         const replaySync = yield* testConfect.mutation(refs.internal.snapshots.applySyncInternal, {
@@ -785,7 +785,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           refs.internal.accounts.getCreditStatusInternal,
           { accountId: aliceIdentity.subject, nowMs: now + 5100 }
         )
-        expect(afterReplaySync.balanceUsdMicros).toBe(98_650_000)
+        expect(afterReplaySync.balanceUsdMicros).toBe(99_190_000)
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
 

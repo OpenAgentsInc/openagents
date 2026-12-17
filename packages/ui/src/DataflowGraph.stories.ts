@@ -10,10 +10,6 @@ import {
   type DataflowInspectorDetail
 } from "./DataflowGraph.ts"
 import { projectSwarmPlanesToDataflowGraph } from "./desktop-kit/meshDataflowProjection.ts"
-import {
-  projectProjectRoutinesToDataflowGraph,
-  projectWorkflowRunToDataflowGraph
-} from "./workflowDataflowProjection.ts"
 
 const STATUS_NETWORK_FIXTURE: DataflowGraphSpec = {
   schemaVersion: DATAFLOW_GRAPH_SCHEMA_VERSION,
@@ -176,116 +172,6 @@ const SWARM_BASELINE_FIXTURE = projectSwarmPlanesToDataflowGraph({
   isLive: false
 })
 
-const WORKFLOW_FIXTURE = projectWorkflowRunToDataflowGraph({
-  workflow: {
-    workflowId: "wf-pr",
-    projectId: "p1",
-    name: "Review",
-    version: 1,
-    description: "PR",
-    enabled: true,
-    concurrency: 1,
-    triggers: [{ id: "pr", kind: "github_pr", label: "PR" }],
-    asks: {},
-    createdAtMs: 1,
-    updatedAtMs: 2
-  },
-  run: {
-    runId: "run-42",
-    workflowId: "wf-pr",
-    workflowName: "Review",
-    workflowVersion: 1,
-    projectId: "p1",
-    idempotencyKey: "k1",
-    parentRunId: null,
-    title: "PR",
-    status: "waiting",
-    detail: null,
-    tags: [],
-    subject: null,
-    payloadJson: "{}",
-    resultJson: null,
-    openQuestions: [
-      {
-        runId: "run-42",
-        workflowId: "wf-pr",
-        workflowName: "Review",
-        projectId: "p1",
-        stepName: "Approve",
-        title: "Merge?",
-        choices: [{ value: "yes" }],
-        links: [],
-        askedAtMs: 20
-      }
-    ],
-    pauses: 1,
-    resumesAtMs: null,
-    steps: [
-      {
-        name: "Analyze",
-        kind: "agent",
-        status: "completed",
-        attempts: 1,
-        startedAtMs: 10,
-        endedAtMs: 18,
-        detail: null,
-        resultJson: "{}",
-        said: null,
-        model: "Qwen4"
-      },
-      {
-        name: "Approve",
-        kind: "ask",
-        status: "running",
-        attempts: 1,
-        startedAtMs: 19,
-        endedAtMs: null,
-        detail: null,
-        resultJson: null,
-        said: null
-      }
-    ],
-    startedAtMs: 10,
-    endedAtMs: null,
-    updatedAtMs: 21
-  }
-})
-
-const ROUTINES_FIXTURE = projectProjectRoutinesToDataflowGraph([
-  {
-    id: "r-eval",
-    name: "Eval",
-    scheduleLabel: "Daily",
-    cronExpression: "0 9 * * *",
-    enabled: true,
-    lastStatus: "completed"
-  },
-  {
-    id: "r-triage",
-    name: "Triage",
-    scheduleLabel: "Hourly",
-    cronExpression: "0 * * * *",
-    enabled: true,
-    lastStatus: "running"
-  },
-  {
-    id: "r-audit",
-    name: "Audit",
-    scheduleLabel: "Weekly",
-    cronExpression: "0 6 * * 1",
-    enabled: true,
-    lastStatus: "failed"
-  },
-  {
-    id: "r-digest",
-    name: "Digest",
-    scheduleLabel: "Paused",
-    cronExpression: "0 18 * * 5",
-    enabled: false,
-    lastStatus: "idle"
-  }
-])
-
 const AGENTS_FIXTURE: DataflowGraphSpec = {
   schemaVersion: DATAFLOW_GRAPH_SCHEMA_VERSION,
   id: "agent-causal-tree",
@@ -376,8 +262,6 @@ const FIXTURES = {
   status: STATUS_NETWORK_FIXTURE,
   swarm: SWARM_LIVE_FIXTURE,
   baseline: SWARM_BASELINE_FIXTURE,
-  workflow: WORKFLOW_FIXTURE,
-  routines: ROUTINES_FIXTURE,
   agents: AGENTS_FIXTURE,
   empty: EMPTY_FIXTURE
 } as const
@@ -420,7 +304,7 @@ export default defineStories({
   ],
   args: {
     fixture: control.select(
-      ["status", "swarm", "baseline", "workflow", "routines", "agents", "empty"] as ReadonlyArray<FixtureKey>,
+      ["status", "swarm", "baseline", "agents", "empty"] as ReadonlyArray<FixtureKey>,
       "status"
     ),
     state: control.text("graph||"),
@@ -431,7 +315,6 @@ export default defineStories({
     const state = readState(args.state)
     const selected = spec.units.find((u) => u.id === state.selectedId)
     const isGate = selected?.kind === "gate"
-    const isRoutine = args.fixture === "routines" && selected !== undefined && !selected.id.startsWith("routines:")
 
     const details: Array<DataflowInspectorDetail> = selected
       ? [
@@ -479,21 +362,8 @@ export default defineStories({
                             onPress: ctx.action("Approve", selected.id)
                           }
                         }
-                      : isRoutine
-                        ? {
-                            action: {
-                              label: "Run",
-                              onPress: ctx.action("Run", selected.id)
-                            }
-                          }
-                        : {})
+                      : {})
                   },
-                  menu: isRoutine
-                    ? [
-                        { value: "pause", label: "Pause", onPick: ctx.action("Pause", selected.id) },
-                        { value: "delete", label: "Delete", danger: true, onPick: ctx.action("Delete", selected.id) }
-                      ]
-                    : undefined,
                   details,
                   detailsOpen: args.detailsOpen,
                   onDetailsOpen: (open) => ctx.set("detailsOpen", open),
@@ -535,22 +405,6 @@ export default defineStories({
             "data-status",
             "inactive"
           )
-        })
-    },
-    WorkflowGate: {
-      args: { fixture: "workflow", state: "graph|step:1:Approve|step:1:Approve", detailsOpen: true },
-      play: ({ play, Locator }) =>
-        Effect.gen(function* () {
-          yield* play.expect(Locator.testId("story-dataflow-workflow-svg")).toExist()
-          yield* play.expect(Locator.testId("story-dataflow-workflow-inspector")).toExist()
-        })
-    },
-    ProjectRoutines: {
-      args: { fixture: "routines", state: "graph|r-eval|r-eval", detailsOpen: false },
-      play: ({ play, Locator }) =>
-        Effect.gen(function* () {
-          yield* play.expect(Locator.testId("story-dataflow-routines-svg")).toExist()
-          yield* play.expect(Locator.testId("story-dataflow-routines-inspector")).toExist()
         })
     },
     AgentCausalTree: {

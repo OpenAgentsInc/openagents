@@ -1,13 +1,10 @@
 import docsDatesData from "../generated/docs/docs-dates.json" with { type: "json" }
 import {
-  renderActionBusCatalogMarkdown,
   renderApiEndpointGroupsMarkdown,
   renderCliOverviewMarkdown,
   renderMcpToolCatalogMarkdown,
   renderMeshModelsTableMarkdown,
-  renderOaDesktopCliMarkdown,
-  renderOaMcpCliMarkdown,
-  renderOaProCliMarkdown
+  renderOaMcpCliMarkdown
 } from "./generatedDocsData.ts"
 
 export interface DocsNavItem {
@@ -141,10 +138,7 @@ const interpolateDocTemplate = (
     .replaceAll("{{generated:api_groups}}", renderApiEndpointGroupsMarkdown(origin))
     .replaceAll("{{generated:mcp_tools}}", renderMcpToolCatalogMarkdown())
     .replaceAll("{{generated:cli_overview}}", renderCliOverviewMarkdown(origin))
-    .replaceAll("{{generated:cli_oa_desktop}}", renderOaDesktopCliMarkdown(origin))
-    .replaceAll("{{generated:cli_oa_pro}}", renderOaProCliMarkdown(origin))
     .replaceAll("{{generated:cli_oa_mcp}}", renderOaMcpCliMarkdown(origin))
-    .replaceAll("{{generated:action_bus}}", renderActionBusCatalogMarkdown(origin))
 }
 
 export const DOCS_PAGES: ReadonlyArray<DocsPageEntry> = Object.entries(RAW_DOC_MODULES)

@@ -74,7 +74,7 @@ describe("Darklit key screens contract (#14436 Phase 9.4)", () => {
         dateModified: "2026-12-07"
       })
       assert.include(html, 'class="oa-site-header"')
-      assert.include(html, "Log in")
+      assert.include(html, 'class="oa-site-login-btn"')
       assert.notMatch(html, /\bSign[ -][Ii]n\b/)
       assert.notInclude(html, 'data-theme="light"')
       assert.include(html, "max-width: 720px")

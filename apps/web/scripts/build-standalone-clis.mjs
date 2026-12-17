@@ -4,10 +4,8 @@
  * Deterministic standalone CLI/daemon bundler for `apps/web/public/`:
  *   - `src/standalone/desktop-host-bridge.ts` -> `public/desktop-host-bridge.mjs`
  *   - `src/standalone/openagents-mcp.ts`      -> `public/openagents-mcp.mjs`
- *   - `src/standalone/oa-desktop.ts`          -> `public/oa-desktop.cjs`
  *   - `src/standalone/oa-chats.ts`            -> `public/oa-chats.cjs`
  *   - `src/standalone/oa-mcp.ts`              -> `public/oa-mcp.cjs`
- *   - `src/standalone/oa-pro.ts`              -> `public/oa-pro.cjs`
  *
  * Usage:
  *   node scripts/build-standalone-clis.mjs          # Build & write artifacts into apps/web/public/
@@ -42,23 +40,6 @@ const TARGETS = [
     footer: ""
   },
   {
-    entry: "src/standalone/oa-desktop.ts",
-    outFile: "oa-desktop.cjs",
-    format: "cjs",
-    header:
-      "#!/usr/bin/env node\n// Firm reason: 6 (Bundled standalone oa-desktop CLI from strict TypeScript source, #14322).",
-    footer: [
-      'if (typeof require === "function" && typeof module === "object" && require.main === module) {',
-      "  exports.runCli(process.argv.slice(2))",
-      "    .then((code) => process.exit(code))",
-      "    .catch((err) => {",
-      '      process.stderr.write(`oa-desktop error: ${err instanceof Error ? err.message : String(err)}\\n`);',
-      "      process.exit(1);",
-      "    });",
-      "}"
-    ].join("\n")
-  },
-  {
     entry: "src/standalone/oa-chats.ts",
     outFile: "oa-chats.cjs",
     format: "cjs",
@@ -81,23 +62,6 @@ const TARGETS = [
     format: "cjs",
     header:
       "#!/usr/bin/env node\n// Firm reason: 6 (Bundled standalone oa-mcp CLI from strict TypeScript source, #14322).",
-    footer: [
-      'if (typeof require === "function" && typeof module === "object" && require.main === module) {',
-      "  exports.runCli(process.argv.slice(2))",
-      "    .then((code) => { process.exitCode = code; })",
-      "    .catch((err) => {",
-      '      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\\n`);',
-      "      process.exitCode = 1;",
-      "    });",
-      "}"
-    ].join("\n")
-  },
-  {
-    entry: "src/standalone/oa-pro.ts",
-    outFile: "oa-pro.cjs",
-    format: "cjs",
-    header:
-      "#!/usr/bin/env node\n// Firm reason: 6 (Bundled standalone oa-pro CLI from strict TypeScript source, #14383).",
     footer: [
       'if (typeof require === "function" && typeof module === "object" && require.main === module) {',
       "  exports.runCli(process.argv.slice(2))",

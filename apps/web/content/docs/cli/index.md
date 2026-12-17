@@ -5,9 +5,9 @@ title: CLI Overview
 navLabel: CLI Overview
 group: CLI & SDKs
 order: 80
-description: "Complete guide to OpenAgents CLIs and daemons: psionic-code, oa-desktop, oa-pro, oa-mcp, oa-chats, openagents-mcp, and oa:slack."
+description: "Complete guide to OpenAgents CLIs and daemons: psionic-code, oa-mcp, oa-chats, openagents-mcp, and desktop-host-bridge."
 schemaType: TechArticle
-keywords: cli, psionic-code, oa-desktop, oa-pro, oa-mcp, oa-chats, openagents-mcp, install
+keywords: cli, psionic-code, oa-mcp, oa-chats, openagents-mcp, install
 ---
 {{generated:cli_overview}}
 

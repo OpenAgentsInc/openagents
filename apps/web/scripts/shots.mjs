@@ -261,23 +261,10 @@ const loginSeededUser = async (origin) => {
     throw new Error("Seeded team was not found for test user.")
   }
 
-  const docsRes = await fetch(`${origin}/api/teams/${encodeURIComponent(team.id)}/docs`, {
-    headers: { Cookie: cookieHeader }
-  })
-  if (!docsRes.ok) {
-    throw new Error(`GET /api/teams/:id/docs failed (${docsRes.status})`)
-  }
-  const docsData = await docsRes.json()
-  const doc = Array.isArray(docsData.docs) ? docsData.docs[0] : null
-  if (!doc?.docId) {
-    throw new Error("Seeded team doc was not found for test user.")
-  }
-
   return {
     cookieValue,
     teamId: team.id,
-    projectId: DEV_SEED_PROJECT_ID,
-    docId: doc.docId
+    projectId: DEV_SEED_PROJECT_ID
   }
 }
 
@@ -723,17 +710,6 @@ const main = async () => {
     await driver.navigate("/login", { settleMs: 500 })
     await record("03-login", "Log in")
 
-    await driver.navigate("/markets", {
-      waitSelector: '[data-testid="markets-page"]',
-      settleMs: 550
-    })
-    await record("03b-markets", "Markets — live pricing")
-    await driver.clickCenter('[data-testid^="markets-row-"]')
-    await driver.waitForSelector('[data-testid="markets-inspector"]', 5_000)
-    await driver.moveMouseAway()
-    await sleep(250)
-    await record("03c-markets-inspector", "Markets — model inspector")
-
     // 2. Real NIP-98 login for seeded test user
     const session = await loginSeededUser(server.origin)
     await page.send("Network.setCookie", {
@@ -856,24 +832,18 @@ const main = async () => {
     })
     await sleep(200)
 
-    // 6. Project deep-link routes cleanly into project workspace (#14576, ProjectsV2)
-    await driver.navigateSpa(`/projects/${session.projectId}`, {
-      waitSelector: '[data-testid="project-workspace-page"]',
-      settleMs: 550
-    })
-    await driver.moveMouseAway()
-    await sleep(250)
-    await record("12-project-scoped-chat", "Project workspace")
-
-    // 6b. Playground, Model detail & Settings connectors
+    // 6. Playground, Model detail & Settings
     await driver.navigate("/playground", { settleMs: 650 })
     await record("13-playground", "Playground")
 
     await driver.navigate("/models/inkling-2-mini", { settleMs: 650 })
     await record("14-model-detail-inkling", "Model detail — Inkling-2-Mini")
 
-    await driver.navigate("/settings/connectors", { settleMs: 650 })
-    await record("15-settings-connectors", "Settings — Connectors")
+    await driver.navigate("/settings", { settleMs: 650 })
+    await record("15-settings", "Settings")
+
+    await driver.navigate("/mesh", { settleMs: 650 })
+    await record("15b-mesh", "Mesh Network")
 
     // 7. Phone-width pass (390px via CDP device emulation, never --window-size) of chat
     await driver.setViewport({ width: 390, height: 844, mobile: true, deviceScaleFactor: 2 })

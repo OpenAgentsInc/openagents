@@ -498,25 +498,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   user-select: none;
 }
 
-.oa-right-pane-splitter {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 4px;
-  cursor: col-resize;
-  z-index: 20;
-  background: transparent;
-  transition: background-color 120ms ease;
-}
-
-.oa-right-pane-splitter:hover,
-.oa-right-pane-splitter:focus-visible,
-.oa-right-pane-splitter[data-dragging="true"] {
-  background: var(--color-border-strong);
-  outline: none;
-}
-
 .oa-right-pane-bar-title {
   display: inline-flex;
   align-items: center;
@@ -667,9 +648,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
     border-left: 0;
   }
 
-  .oa-right-pane-splitter {
-    display: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

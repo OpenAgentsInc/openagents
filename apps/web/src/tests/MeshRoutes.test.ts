@@ -6,10 +6,6 @@ import type {
   CreateMeshApiKeyResponse,
   MeshApiKeyListResponse,
   MeshApiKeySummary,
-  MeshEarnPreferencesUpdateResponse,
-  MeshEarnStatus,
-  MeshForgeJob,
-  MeshForgeJobListResponse,
   MeshOverview,
   MeshPirateFaceBySha256Response,
   MeshPirateFacePyramidResponse,
@@ -18,23 +14,11 @@ import type {
   MeshTopology
 } from "@openagentsinc/shared/mesh.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
-import { ActionInvokeService } from "../server/ActionInvokeService.ts"
-import { BehavioralSurgeryMarketplaceService } from "../server/BehavioralSurgeryMarketplaceService.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { MeshService } from "../server/MeshService.ts"
-import {
-  buildTassadarValidatorAttestation,
-  computeCh234ExecSpanDigestHex,
-  type TassadarRolloutBudgetGrant,
-  type TassadarRolloutItem,
-  type TassadarRolloutLease,
-  type TassadarRolloutSubmitResult
-} from "../server/lib/tassadarTraceFactory.ts"
-import { generateNostrKeypair, signNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import { makeInferenceRoutes, resetInferenceTokenCacheForTests } from "../server/routes/inferenceRoutes.ts"
 import { MeshRoutes } from "../server/routes/meshRoutes.ts"
-import { SwarmXpRewardsService } from "../server/SwarmXpRewardsService.ts"
 
 const TEST_SECRET = "test-mesh-routes-session-secret-0123456789abcdef"
 
@@ -88,29 +72,19 @@ const makeMeshHarness = (opts?: {
   Effect.gen(function*() {
     resetInferenceTokenCacheForTests()
     const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
-    const swarmXp = SwarmXpRewardsService.make(creditLedger)
     const desktopHostHub = DesktopHostHub.makeMemory()
-    const actionInvokeLayer = ActionInvokeService.layerMemory
-    const surgeryLayer = BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
-      Layer.provideMerge(actionInvokeLayer)
-    )
-    const meshService = yield* Effect.gen(function*() {
-      const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
-      return yield* MeshService.makeEffect({
-        creditLedger,
-        swarmXp,
-        desktopHostHub,
-        surgeryMarketplace,
-        ...(opts?.fleetEnv !== undefined ? { fleetEnv: opts.fleetEnv } : {}),
-        ...(opts?.piratefaceFetch !== undefined ? { piratefaceFetch: opts.piratefaceFetch } : {}),
-        ...(opts?.piratefaceTimeoutMs !== undefined
-          ? { piratefaceTimeoutMs: opts.piratefaceTimeoutMs }
-          : {}),
-        ...(opts?.piratefaceCacheTtlMs !== undefined
-          ? { piratefaceCacheTtlMs: opts.piratefaceCacheTtlMs }
-          : {})
-      })
-    }).pipe(Effect.provide(surgeryLayer))
+    const meshService = yield* MeshService.makeEffect({
+      creditLedger,
+      desktopHostHub,
+      ...(opts?.fleetEnv !== undefined ? { fleetEnv: opts.fleetEnv } : {}),
+      ...(opts?.piratefaceFetch !== undefined ? { piratefaceFetch: opts.piratefaceFetch } : {}),
+      ...(opts?.piratefaceTimeoutMs !== undefined
+        ? { piratefaceTimeoutMs: opts.piratefaceTimeoutMs }
+        : {}),
+      ...(opts?.piratefaceCacheTtlMs !== undefined
+        ? { piratefaceCacheTtlMs: opts.piratefaceCacheTtlMs }
+        : {})
+    })
     const meshLayer = Layer.succeed(MeshService, meshService)
 
     const authLayer = Layer.effect(
@@ -146,7 +120,6 @@ const makeMeshHarness = (opts?: {
           authLayer,
           meshLayer,
           Layer.succeed(CreditLedgerService, creditLedger),
-          Layer.succeed(SwarmXpRewardsService, swarmXp),
           Layer.succeed(DesktopHostHub, desktopHostHub)
         )
       )
@@ -234,75 +207,10 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           expect(authOverview.account?.balanceCents).toBe(1500)
           expect(authOverview.account?.pairedHostsCount).toBe(1)
           expect(authOverview.account?.onlineHostsCount).toBe(1)
-          expect(authOverview.account?.earning).toBe(true)
+          expect(authOverview.account?.earning).toBe(false)
           assertUsdOnlyPayload(authOverview)
 
-          // 3. Unauthenticated GET /api/mesh/earn/status -> 401 fail-closed.
-          const unauthEarn = yield* Effect.promise(() =>
-            harness.callRoute(new Request("http://localhost/api/mesh/earn/status"))
-          )
-          expect(unauthEarn.status).toBe(401)
-
-          // 4. Default Earn status -> enabled: true, mode: both_me_first, live activity.
-          const earnBeforeRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/earn/status", {
-                headers: { authorization: bearerA }
-              })
-            )
-          )
-          expect(earnBeforeRes.status).toBe(200)
-          const earnBefore = (yield* Effect.promise(() => earnBeforeRes.json())) as MeshEarnStatus
-          expect(earnBefore.preferences.enabled).toBe(true)
-          expect(earnBefore.preferences.mode).toBe("both_me_first")
-          expect(earnBefore.preferences.classes.rogue).toBe(false)
-          expect(earnBefore.balanceCents).toBe(1500)
-          expect(earnBefore.hosts.length).toBe(1)
-          expect(earnBefore.classes.length).toBe(5)
-          assertUsdOnlyPayload(earnBefore)
-
-          // 5. POST /api/mesh/earn/preferences -> persists round-trip & dispatches sync to online host.
-          const prefUpdateRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/earn/preferences", {
-                method: "POST",
-                headers: {
-                  authorization: bearerA,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  enabled: true,
-                  mode: "overnight_bare",
-                  classes: { rogue: true, pirate: false }
-                })
-              })
-            )
-          )
-          expect(prefUpdateRes.status).toBe(200)
-          const prefUpdated = (yield* Effect.promise(() =>
-            prefUpdateRes.json()
-          )) as MeshEarnPreferencesUpdateResponse
-          expect(prefUpdated.ok).toBe(true)
-          expect(prefUpdated.preferences.mode).toBe("overnight_bare")
-          expect(prefUpdated.preferences.classes.rogue).toBe(true)
-          expect(prefUpdated.preferences.classes.pirate).toBe(false)
-          expect(prefUpdated.preferences.classes.pylon).toBe(true)
-          expect(prefUpdated.syncedHostIds).toEqual(["host-alice-mac-studio"])
-
-          // Verify persistence round-trip on GET /api/mesh/earn/status.
-          const earnAfterRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/earn/status", {
-                headers: { authorization: bearerA }
-              })
-            )
-          )
-          const earnAfter = (yield* Effect.promise(() => earnAfterRes.json())) as MeshEarnStatus
-          expect(earnAfter.preferences.mode).toBe("overnight_bare")
-          expect(earnAfter.preferences.classes.rogue).toBe(true)
-          expect(earnAfter.preferences.classes.pirate).toBe(false)
-
-          // 6. GET /api/mesh/topology -> projects paired host + hosted Pylons + PirateFace categories.
+          // 3. GET /api/mesh/topology -> projects paired host + hosted Pylons + PirateFace categories.
           const topoRes = yield* Effect.promise(() =>
             harness.callRoute(
               new Request("http://localhost/api/mesh/topology", {
@@ -322,158 +230,6 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           expect(topo.swarmCategories.length).toBeGreaterThanOrEqual(4)
           expect(topo.swarmModels.length).toBeGreaterThanOrEqual(3)
           assertUsdOnlyPayload(topo)
-        } finally {
-          yield* Effect.promise(() => harness.dispose())
-        }
-      })
-  )
-
-  it.effect(
-    "creates, lists, filters, inspects Forge jobs wired to BehavioralSurgeryMarketplaceService and enforces ownership isolation",
-    () =>
-      Effect.gen(function*() {
-        const harness = yield* makeMeshHarness()
-        const acctA = "acct_forge_alice"
-        const acctB = "acct_forge_bob"
-        const bearerA = makeBearerForAccount(acctA)
-        const bearerB = makeBearerForAccount(acctB)
-        try {
-          // 1. Create a Surgical LoRA job wired to BehavioralSurgeryMarketplaceService.
-          const createSurgeryRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/forge/jobs", {
-                method: "POST",
-                headers: {
-                  authorization: bearerA,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  name: "qwen4-repo-coder-v3",
-                  baseModel: "Qwen4-35B-A3B",
-                  mode: "surgical_lora",
-                  epochs: 4,
-                  targetBehavior: "prefer_concise_diffs"
-                })
-              })
-            )
-          )
-          expect(createSurgeryRes.status).toBe(201)
-          const surgeryJob = (yield* Effect.promise(() =>
-            createSurgeryRes.json()
-          )) as MeshForgeJob
-          expect(surgeryJob.jobId.startsWith("forge_")).toBe(true)
-          expect(surgeryJob.accountId).toBe(acctA)
-          expect(surgeryJob.mode).toBe("surgical_lora")
-          expect(surgeryJob.status).toBe("running")
-          expect(surgeryJob.surgeryJobId).toBe(surgeryJob.jobId)
-          expect(surgeryJob.events.some((ev) => ev.stage === "surgery_order")).toBe(true)
-          assertUsdOnlyPayload(surgeryJob)
-
-          // 2. Create a JSONL fine-tune job and verify token estimation + invalid JSONL rejection.
-          const badJsonlRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/forge/jobs", {
-                method: "POST",
-                headers: {
-                  authorization: bearerA,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  name: "bad-jsonl",
-                  baseModel: "google/gemini-4-neon",
-                  mode: "jsonl_finetune",
-                  datasetJsonl: "{not-valid-json"
-                })
-              })
-            )
-          )
-          expect(badJsonlRes.status).toBe(400)
-
-          const createJsonlRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/forge/jobs", {
-                method: "POST",
-                headers: {
-                  authorization: bearerA,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  name: "support-triage-sft",
-                  baseModel: "google/gemini-4-neon",
-                  mode: "jsonl_finetune",
-                  epochs: 2,
-                  datasetJsonl: [
-                    JSON.stringify({ messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }] }),
-                    JSON.stringify({ messages: [{ role: "user", content: "status?" }, { role: "assistant", content: "all green" }] })
-                  ].join("\n")
-                })
-              })
-            )
-          )
-          expect(createJsonlRes.status).toBe(201)
-          const jsonlJob = (yield* Effect.promise(() => createJsonlRes.json())) as MeshForgeJob
-          expect(jsonlJob.trainedTokens).toBeGreaterThan(0)
-          expect(jsonlJob.events.some((ev) => ev.stage === "dataset_ingest")).toBe(true)
-
-          // 3. List + status filter for Alice.
-          const listRunningRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/forge/jobs?status=running", {
-                headers: { authorization: bearerA }
-              })
-            )
-          )
-          expect(listRunningRes.status).toBe(200)
-          const listRunning = (yield* Effect.promise(() =>
-            listRunningRes.json()
-          )) as MeshForgeJobListResponse
-          expect(listRunning.jobs.length).toBe(2)
-
-          const listDoneRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/forge/jobs?status=done", {
-                headers: { authorization: bearerA }
-              })
-            )
-          )
-          const listDone = (yield* Effect.promise(() =>
-            listDoneRes.json()
-          )) as MeshForgeJobListResponse
-          expect(listDone.jobs.length).toBe(0)
-
-          // 4. Inspect job as owner (200) vs another account Bob (403 ownership isolation).
-          const inspectOwnerRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request(`http://localhost/api/mesh/forge/jobs/${surgeryJob.jobId}`, {
-                headers: { authorization: bearerA }
-              })
-            )
-          )
-          expect(inspectOwnerRes.status).toBe(200)
-          const inspected = (yield* Effect.promise(() => inspectOwnerRes.json())) as MeshForgeJob
-          expect(inspected.jobId).toBe(surgeryJob.jobId)
-
-          const inspectBobRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request(`http://localhost/api/mesh/forge/jobs/${surgeryJob.jobId}`, {
-                headers: { authorization: bearerB }
-              })
-            )
-          )
-          expect(inspectBobRes.status).toBe(403)
-
-          // Bob's list must NOT include Alice's jobs.
-          const listBobRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/forge/jobs", {
-                headers: { authorization: bearerB }
-              })
-            )
-          )
-          const listBob = (yield* Effect.promise(() =>
-            listBobRes.json()
-          )) as MeshForgeJobListResponse
-          expect(listBob.jobs.length).toBe(0)
         } finally {
           yield* Effect.promise(() => harness.dispose())
         }
@@ -640,7 +396,7 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           )
           expect(downgradeAttemptRes.status).toBe(422)
 
-          // 6. API key cannot manage /api/mesh/api-keys or forge without mesh:forge scope (403).
+          // 6. API key cannot manage /api/mesh/api-keys (403).
           const selfManageRes = yield* Effect.promise(() =>
             harness.callRoute(
               new Request("http://localhost/api/mesh/api-keys", {
@@ -649,24 +405,6 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
             )
           )
           expect(selfManageRes.status).toBe(403)
-
-          const forgeNoScopeRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/forge/jobs", {
-                method: "POST",
-                headers: {
-                  authorization: `Bearer ${minted.secret}`,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  name: "unauthorized-forge",
-                  baseModel: "google/gemini-4-neon",
-                  mode: "surgical_lora"
-                })
-              })
-            )
-          )
-          expect(forgeNoScopeRes.status).toBe(403)
 
           // 7. Atomic rotation revokes prior key and issues fresh working key.
           const rotateRes = yield* Effect.promise(() =>
@@ -960,9 +698,6 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
         const stage1Op = "acct_swarm_stage1"
         const validator = "acct_swarm_validator"
         const author = "acct_swarm_author"
-        const bearerOp0 = makeBearerForAccount(stage0Op)
-        const bearerVal = makeBearerForAccount(validator)
-        const bearerAuthor = makeBearerForAccount(author)
         try {
           yield* harness.creditLedger.grantCredits!({
             accountId: buyer,
@@ -1035,47 +770,6 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           expect(valSummary.validatorEarnedMicros).toBe(350_000) // $0.10 + $0.25 = $0.35
           expect(valSummary.validatorEarnedFormatted).toBe("$0.35")
           assertUsdOnlyPayload(valSummary)
-
-          // 4. Verify live HTTP GET /api/mesh/earn/status for operator, validator, and LoRA author (zero crypto leaks!)
-          const op0EarnRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/earn/status", {
-                headers: { authorization: bearerOp0 }
-              })
-            )
-          )
-          expect(op0EarnRes.status).toBe(200)
-          const op0Earn = (yield* Effect.promise(() => op0EarnRes.json())) as MeshEarnStatus
-          expect(op0Earn.balanceFormatted).toBe("$1.00")
-          expect(op0Earn.classes.find((c) => c.id === "pylon")?.metric).toBe("$1.00 earned")
-          expect(op0Earn.activity.some((item) => item.title === "Swarm operator payout")).toBe(true)
-          assertUsdOnlyPayload(op0Earn)
-
-          const valEarnRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/earn/status", {
-                headers: { authorization: bearerVal }
-              })
-            )
-          )
-          expect(valEarnRes.status).toBe(200)
-          const valEarn = (yield* Effect.promise(() => valEarnRes.json())) as MeshEarnStatus
-          expect(valEarn.balanceFormatted).toBe("$0.35")
-          expect(valEarn.classes.find((c) => c.id === "rogue")?.metric).toBe("$0.35 audits")
-          assertUsdOnlyPayload(valEarn)
-
-          const autEarnRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/earn/status", {
-                headers: { authorization: bearerAuthor }
-              })
-            )
-          )
-          expect(autEarnRes.status).toBe(200)
-          const autEarn = (yield* Effect.promise(() => autEarnRes.json())) as MeshEarnStatus
-          expect(autEarn.balanceFormatted).toBe("$0.30")
-          expect(autEarn.classes.find((c) => c.id === "wizard")?.metric).toBe("$0.30 royalties")
-          assertUsdOnlyPayload(autEarn)
         } finally {
           yield* Effect.promise(() => harness.dispose())
         }
@@ -1470,338 +1164,6 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           } finally {
             yield* Effect.promise(() => configuredHarness.dispose())
           }
-        } finally {
-          yield* Effect.promise(() => harness.dispose())
-        }
-      })
-  )
-
-  it.effect(
-    "serves POST /api/mesh/v1/rollouts/lease and /api/mesh/v1/rollouts/submit with USD-only payloads and fail-closed strike gating (OO-15)",
-    () =>
-      Effect.gen(function*() {
-        const harness = yield* makeMeshHarness()
-        const workerAcct = "acct_mesh_rollout_worker"
-        const buyerAcct = "acct_mesh_rollout_buyer"
-        const validatorAcct = "acct_mesh_rollout_validator"
-        const workerBearer = makeBearerForAccount(workerAcct)
-        const workerKp = generateNostrKeypair()
-        const validatorKp = generateNostrKeypair()
-        const mmr = "a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a"
-        const coreSha = "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
-
-        try {
-          yield* harness.creditLedger.grantCredits!({
-            accountId: buyerAcct,
-            grantId: "grant_mesh_rollout_buyer",
-            amountMicros: 5_000_000,
-            expiresAtMs: 4_000_000_000_000,
-            reason: "rollout_pool"
-          })
-
-          // 1. Unauthenticated fails closed 401
-          const unauthRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/v1/rollouts/lease", {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({})
-              })
-            )
-          )
-          expect(unauthRes.status).toBe(401)
-
-          // 2. Lease a G=4 W4 rollout batch
-          const leaseRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/v1/rollouts/lease", {
-                method: "POST",
-                headers: {
-                  authorization: workerBearer,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  workerDeviceId: "mac-pylon-mesh-route-1",
-                  workerPubkey: workerKp.pubkeyHex,
-                  parentModelMerkleRoot: mmr,
-                  groupSize: 4,
-                  oracleKind: "vitest",
-                  programHash: "11".repeat(32),
-                  promptHash: "22".repeat(32)
-                })
-              })
-            )
-          )
-          expect(leaseRes.status).toBe(201)
-          const lease = (yield* Effect.promise(() => leaseRes.json())) as TassadarRolloutLease
-          assertUsdOnlyPayload(lease)
-
-          const mkItem = (idx: number, passed: boolean, tokens: number): TassadarRolloutItem => {
-            const callP = `mesh-route-call-${idx}`
-            const outP = passed ? `ok-${idx}` : `err-${idx}`
-            return {
-              rolloutId: `mr-${idx}`,
-              passed,
-              verifierExitCode: passed ? 0 : 1,
-              oracleKind: "vitest",
-              tokenCount: tokens,
-              ir7: {
-                commitSha256: `${idx}`.repeat(64),
-                topK: 128,
-                verifiedTokens: tokens
-              },
-              execSpans: [
-                {
-                  callIndex: 0,
-                  moduleName: "exec-vm-v1",
-                  coreModuleSha256: coreSha,
-                  callPayload: callP,
-                  replayOutput: outP,
-                  claimedDigestSha256: computeCh234ExecSpanDigestHex(coreSha, callP, outP)!
-                }
-              ],
-              spans: [
-                { kind: "prompt", text: "Implement exact parser check", tokenCount: 10, lossMask: 0 },
-                { kind: "model", text: `Applying deterministic fix ${idx}`, tokenCount: 40, lossMask: 1 },
-                { kind: "exec_result", text: `<exec_result>${outP}</exec_result>`, tokenCount: 8, lossMask: 0 }
-              ]
-            }
-          }
-
-          // 3. SEC-01 guard: worker cannot debit buyerAcct without buyer-signed grant (403)
-          const batchItems = [
-            mkItem(0, true, 160),
-            mkItem(1, false, 140),
-            mkItem(2, true, 110),
-            mkItem(3, false, 150)
-          ]
-          const validatorAttestation = buildTassadarValidatorAttestation({
-            validatorPrivateKeyHex: validatorKp.privateKeyHex,
-            leaseId: lease.leaseId,
-            parentModelMerkleRoot: mmr,
-            workerDeviceId: "mac-pylon-mesh-route-1",
-            workerPubkey: workerKp.pubkeyHex,
-            validatorAccountId: validatorAcct,
-            validatorDeviceId: "validator-mesh-route-2",
-            rollouts: batchItems
-          })
-
-          const unauthDrain = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/v1/rollouts/submit", {
-                method: "POST",
-                headers: {
-                  authorization: workerBearer,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  leaseId: lease.leaseId,
-                  buyerAccountId: buyerAcct,
-                  workerDeviceId: "mac-pylon-mesh-route-1",
-                  workerPubkey: workerKp.pubkeyHex,
-                  validatorAccountId: validatorAcct,
-                  validatorDeviceId: "validator-mesh-route-2",
-                  validatorPubkey: validatorKp.pubkeyHex,
-                  validatorAttestation,
-                  parentModelMerkleRoot: mmr,
-                  sandbox: {
-                    networkIsolated: true,
-                    readonlyRootfs: true,
-                    pidsLimit: 64,
-                    memoryMb: 2048,
-                    timeoutS: 120,
-                    cpuMillicores: 2000,
-                    secretsMounted: false
-                  },
-                  rollouts: batchItems
-                })
-              })
-            )
-          )
-          expect(unauthDrain.status).toBe(403)
-
-          const buyerBearer = makeBearerForAccount(buyerAcct)
-          const fundRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/v1/rollouts/fund", {
-                method: "POST",
-                headers: {
-                  authorization: buyerBearer,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  leaseId: lease.leaseId,
-                  parentModelMerkleRoot: mmr,
-                  maxTotalDebitMicros: 1_000_000
-                })
-              })
-            )
-          )
-          expect(fundRes.status).toBe(201)
-          const grant = (yield* Effect.promise(() => fundRes.json())) as TassadarRolloutBudgetGrant
-
-          // 4a. SEC-02b guard: submitting throwaway keypair WITHOUT second-party /validate or registered Pylon -> 422 strike, 0 referee bounty
-          const sybilRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/v1/rollouts/submit", {
-                method: "POST",
-                headers: {
-                  authorization: workerBearer,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  leaseId: lease.leaseId,
-                  buyerAccountId: buyerAcct,
-                  buyerGrantId: grant.grantId,
-                  workerDeviceId: "mac-pylon-mesh-route-1",
-                  workerPubkey: workerKp.pubkeyHex,
-                  validatorAccountId: validatorAcct,
-                  validatorDeviceId: "validator-mesh-route-2",
-                  validatorPubkey: validatorKp.pubkeyHex,
-                  validatorAttestation,
-                  parentModelMerkleRoot: mmr,
-                  sandbox: {
-                    networkIsolated: true,
-                    readonlyRootfs: true,
-                    pidsLimit: 64,
-                    memoryMb: 2048,
-                    timeoutS: 120,
-                    cpuMillicores: 2000,
-                    secretsMounted: false
-                  },
-                  rollouts: batchItems
-                })
-              })
-            )
-          )
-          expect(sybilRes.status).toBe(422)
-          const sybilBody = (yield* Effect.promise(() => sybilRes.json())) as TassadarRolloutSubmitResult
-          expect(sybilBody.status).toBe("self_validated")
-          expect(sybilBody.strikeReason).toBe("unregistered_validator_pubkey")
-          expect(sybilBody.settlement).toBeNull()
-
-          // 4b. Second-party validator principal co-signs via POST /api/mesh/v1/rollouts/validate -> 201, then worker submits -> 201 ADMIT
-          const validatorBearer = makeBearerForAccount(validatorAcct)
-          const valRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/v1/rollouts/validate", {
-                method: "POST",
-                headers: {
-                  authorization: validatorBearer,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  leaseId: lease.leaseId,
-                  validatorDeviceId: "validator-mesh-route-2",
-                  validatorPubkey: validatorKp.pubkeyHex,
-                  validatorAttestation
-                })
-              })
-            )
-          )
-          expect(valRes.status).toBe(201)
-
-          // Re-fund a second bundle slot on lease (since first 422 strike reserved 1 bundle slot)
-          const fundRes2 = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/v1/rollouts/fund", {
-                method: "POST",
-                headers: {
-                  authorization: buyerBearer,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  leaseId: lease.leaseId,
-                  parentModelMerkleRoot: mmr,
-                  maxTotalDebitMicros: 1_000_000
-                })
-              })
-            )
-          )
-          expect(fundRes2.status).toBe(201)
-          const grant2 = (yield* Effect.promise(() => fundRes2.json())) as TassadarRolloutBudgetGrant
-
-          const submitRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("http://localhost/api/mesh/v1/rollouts/submit", {
-                method: "POST",
-                headers: {
-                  authorization: workerBearer,
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  leaseId: lease.leaseId,
-                  buyerAccountId: buyerAcct,
-                  buyerGrantId: grant2.grantId,
-                  workerDeviceId: "mac-pylon-mesh-route-1",
-                  workerPubkey: workerKp.pubkeyHex,
-                  validatorAccountId: validatorAcct,
-                  validatorDeviceId: "validator-mesh-route-2",
-                  validatorPubkey: validatorKp.pubkeyHex,
-                  validatorAttestation,
-                  parentModelMerkleRoot: mmr,
-                  sandbox: {
-                    networkIsolated: true,
-                    readonlyRootfs: true,
-                    pidsLimit: 64,
-                    memoryMb: 2048,
-                    timeoutS: 120,
-                    cpuMillicores: 2000,
-                    secretsMounted: false
-                  },
-                  rollouts: batchItems
-                })
-              })
-            )
-          )
-          expect(submitRes.status).toBe(201)
-          const submitted = (yield* Effect.promise(() =>
-            submitRes.json()
-          )) as TassadarRolloutSubmitResult
-          expect(submitted.ok).toBe(true)
-          expect(submitted.verdict).toBe("ADMIT")
-          expect(submitted.bestPositiveRolloutId).toBe("mr-2")
-          expect(submitted.manifest?.readyForDilocoOO16).toBe(true)
-          assertUsdOnlyPayload(submitted)
-
-          // 5. Verify NIP-98 Nostr HTTP auth against relative req.url in MeshRoutes (Vercel/Web Handler path)
-          const nip98Worker = generateNostrKeypair()
-          const nip98Ev = signNostrEvent(
-            {
-              created_at: Math.floor(Date.now() / 1000),
-              kind: 27235,
-              tags: [
-                ["u", "https://openagents.com/api/mesh/v1/rollouts/lease"],
-                ["method", "POST"]
-              ],
-              content: ""
-            },
-            nip98Worker.privateKeyHex
-          )
-          const nip98Auth = `Nostr ${Buffer.from(JSON.stringify(nip98Ev), "utf8").toString("base64")}`
-          const nip98LeaseRes = yield* Effect.promise(() =>
-            harness.callRoute(
-              new Request("https://openagents.com/api/mesh/v1/rollouts/lease", {
-                method: "POST",
-                headers: {
-                  authorization: nip98Auth,
-                  "x-forwarded-host": "openagents.com",
-                  "x-forwarded-proto": "https",
-                  "content-type": "application/json"
-                },
-                body: JSON.stringify({
-                  workerDeviceId: "nip98-pylon-1",
-                  workerPubkey: nip98Worker.pubkeyHex,
-                  parentModelMerkleRoot: mmr,
-                  groupSize: 4,
-                  oracleKind: "vitest",
-                  programHash: "33".repeat(32),
-                  promptHash: "44".repeat(32)
-                })
-              })
-            )
-          )
-          expect(nip98LeaseRes.status).toBe(201)
         } finally {
           yield* Effect.promise(() => harness.dispose())
         }

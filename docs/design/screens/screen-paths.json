@@ -8,8 +8,7 @@
     "home",
     "login",
     "mesh",
-    "status",
-    "markets"
+    "status"
   ],
   "rules": [
     { "pattern": "apps/web/src/client/pages/HomePage.ts", "screens": ["home"] },
@@ -25,7 +24,6 @@
     { "pattern": "apps/web/src/client/slices/SessionViewSlice.ts", "screens": ["header"] },
     { "pattern": "packages/ui/styles/darklit-shell-nav.css", "screens": ["header", "sidebar"] },
     { "pattern": "apps/web/src/client/slices/SessionChatViewSlice.ts", "screens": ["chat"] },
-    { "pattern": "apps/web/src/client/components/ThreadRightSidebar.ts", "screens": ["chat"] },
     { "pattern": "apps/web/src/client/slices/ThreadViewsSlice.ts", "screens": ["chat", "header"] },
     { "pattern": "apps/web/src/client/components/Composer.ts", "screens": ["chat", "model-picker"] },
     { "pattern": "apps/web/src/client/components/ApprovalCard.ts", "screens": ["chat"] },
@@ -45,7 +43,6 @@
     { "pattern": "packages/ui/src/desktop-kit/meshWorkspaceSupplyTabs.ts", "screens": ["mesh"] },
     { "pattern": "packages/ui/src/desktop-kit/meshWorkspaceConsumeTabs.ts", "screens": ["mesh"] },
     { "pattern": "apps/web/src/client/pages/StatusPage.ts", "screens": ["status"] },
-    { "pattern": "apps/web/src/client/pages/MarketsPage.ts", "screens": ["markets"] },
     { "pattern": "apps/web/src/client/pages/StatusVectorGraph.ts", "screens": ["status"] },
     { "pattern": "packages/ui/styles/darklit-status.css", "screens": ["status"] }
   ]

@@ -1,14 +1,7 @@
 import { Command } from "effect/ui"
 import { Effect, Schema } from "effect"
-import { RsiChatInfoLoopSnapshot } from "@openagentsinc/ui/rsi"
-import {
-  computeNextRaisedCapMicros,
-  deriveConversationRsiLoopSnapshot,
-  patchRsiClientLoopOverride
-} from "../../components/rsiSidebarBridge.ts"
 import { fetchIdeWorkspaceFile } from "../../services/IdeWorkspace.ts"
 import { fetchSchemaJsonEffect, type HttpJsonError } from "../../services/fetchSchemaJson.ts"
-import { RsiCardActionClient } from "../../services/RsiCardActionClient.ts"
 import { LoadAppConversation } from "../commands.ts"
 import { getAppIdeBridge } from "../bridge.ts"
 import { parseAppMcpConnectors } from "../chatInfoSchemas.ts"
@@ -16,8 +9,9 @@ import { AppMsg } from "../msg.ts"
 import { isAppInteractiveAuth } from "../schemas.ts"
 import { defineAppUpdateHandlers } from "./types.ts"
 
-const ForkInvokeEnvelope = Schema.Struct({
-  result: Schema.optional(Schema.Unknown),
+const ForkResponseEnvelope = Schema.Struct({
+  conversation: Schema.optional(Schema.Unknown),
+  copiedEvents: Schema.optional(Schema.Number),
   error: Schema.optional(Schema.Unknown)
 })
 
@@ -28,43 +22,32 @@ const ForkSessionFromTurnCommand = Command.make(
   "openagents/ForkSessionFromTurn",
   {
     args: {
-      scope: Schema.Literals(["account", "team", "project"]),
-      scopeId: Schema.String,
       sessionId: Schema.String,
       replySeq: Schema.Number,
       turnId: Schema.String
     },
     mode: "queue"
   },
-  ({ scope, scopeId, sessionId, replySeq, turnId }) =>
-    fetchSchemaJsonEffect("/api/v1/invoke", ForkInvokeEnvelope, {
+  ({ sessionId, replySeq, turnId }) =>
+    fetchSchemaJsonEffect(`/api/sessions/${encodeURIComponent(sessionId)}/fork`, ForkResponseEnvelope, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        action: "openagents.agent_session.fork",
-        scope,
-        scope_id: scopeId,
-        input: {
-          session_id: sessionId,
-          reply_seq: replySeq,
-          ...(turnId.trim().length > 0 ? { turn_id: turnId.trim() } : {})
-        },
-        options: { version: 1 }
+        ...(turnId.trim().length > 0 ? { turnId: turnId.trim() } : {})
       }),
       errorFallback: "Forking session failed"
     }).pipe(
       Effect.map((env) => {
-        const res = recOf(env.result)
-        const session = recOf(res["session"])
-        const forkedId = String(session["session_id"] ?? res["session_id"] ?? "")
-        const forkedTitle = String(session["title"] ?? `Fork @${replySeq}`)
-        const copiedTurns = typeof res["copied_turns"] === "number" ? res["copied_turns"] : 0
+        const conv = recOf(env.conversation)
+        const forkedId = String(conv["id"] ?? "")
+        const forkedTitle = String(conv["title"] ?? `Fork @${replySeq}`)
+        const copiedTurns = typeof env.copiedEvents === "number" ? env.copiedEvents : 0
         return AppMsg.SettledForkFromTurn({
           ok: forkedId.length > 0,
           forkedSessionId: forkedId,
           forkedTitle,
           copiedTurns,
-          error: forkedId.length > 0 ? null : "Fork response missing session_id."
+          error: forkedId.length > 0 ? null : "Fork response missing conversation id."
         })
       }),
       Effect.catch((err: HttpJsonError) =>
@@ -105,33 +88,6 @@ const LoadAppChatInfoFileCmd = Command.make(
         })
       }
     })
-)
-
-const ExecuteAppChatInfoRsiCmd = Command.make(
-  "openagents/AppChatInfoRsiAction",
-  {
-    args: {
-      kind: Schema.Literals(["pause", "resume", "raise_cap"]),
-      loopId: Schema.String,
-      nextCapMicros: Schema.optional(Schema.Number),
-      conversationId: Schema.String,
-      baseSnapshot: Schema.NullOr(RsiChatInfoLoopSnapshot)
-    },
-    mode: "switch"
-  },
-  ({ kind, loopId, nextCapMicros, conversationId, baseSnapshot }) => {
-    const reqOpts = { conversationId, baseSnapshot }
-    const effect =
-      kind === "pause"
-        ? RsiCardActionClient.pauseLoop(loopId, reqOpts)
-        : kind === "resume"
-          ? RsiCardActionClient.resumeLoop(loopId, reqOpts)
-          : RsiCardActionClient.raiseCap(loopId, nextCapMicros ?? 50_000_000, reqOpts)
-    return effect.pipe(
-      Effect.map(() => AppMsg.ChatInfoRsiActionSettled({ loopId })),
-      Effect.catch(() => Effect.succeed(AppMsg.ChatInfoRsiActionSettled({ loopId })))
-    )
-  }
 )
 
 const ConnectAppMcpConnectorCmd = Command.make(
@@ -332,50 +288,6 @@ export const chatInfoHandlers = defineAppUpdateHandlers({
 
   ChatInfoClosedPreview: ($) => $.evolve({ chatInfoPreview: null }),
 
-  ChatInfoToggledRsiPause: ($, { action, loopId }) => {
-    const baseSnap = deriveConversationRsiLoopSnapshot({
-      messages: $.model.messages,
-      includeClientStore: true
-    })
-    patchRsiClientLoopOverride(loopId, {
-      status: action === "pause" ? "paused_user" : "active",
-      busyAction: action
-    })
-    return $.evolve({ chatInfoRsiEpoch: ($.model.chatInfoRsiEpoch ?? 0) + 1 }).run(
-      ExecuteAppChatInfoRsiCmd.make({
-        kind: action,
-        loopId,
-        conversationId: $.model.conversationId,
-        baseSnapshot: baseSnap
-      })
-    )
-  },
-
-  ChatInfoRaisedRsiCap: ($, { loopId }) => {
-    const baseSnap = deriveConversationRsiLoopSnapshot({
-      messages: $.model.messages,
-      includeClientStore: true
-    })
-    const nextCapMicros = computeNextRaisedCapMicros(baseSnap?.monthlyCapUsdMicros ?? 40_000_000)
-    patchRsiClientLoopOverride(loopId, {
-      status: "active",
-      monthlyCapUsdMicros: nextCapMicros,
-      busyAction: "raise_cap"
-    })
-    return $.evolve({ chatInfoRsiEpoch: ($.model.chatInfoRsiEpoch ?? 0) + 1 }).run(
-      ExecuteAppChatInfoRsiCmd.make({
-        kind: "raise_cap",
-        loopId,
-        nextCapMicros,
-        conversationId: $.model.conversationId,
-        baseSnapshot: baseSnap
-      })
-    )
-  },
-
-  ChatInfoRsiActionSettled: ($) =>
-    $.evolve({ chatInfoRsiEpoch: ($.model.chatInfoRsiEpoch ?? 0) + 1 }),
-
   ChatInfoFilePreviewLoaded: ($, { path, ok, content, truncated, error }) => {
     if ($.model.chatInfoPreview === null || $.model.chatInfoPreview.path !== path) return $.model
     return $.evolve({
@@ -389,24 +301,11 @@ export const chatInfoHandlers = defineAppUpdateHandlers({
     })
   },
 
-  ToggledApprovalsDrawer: ($) =>
-    $.evolve({
-      rightPaneMode:
-        $.model.rightPaneMode === "approvals" ? ("closed" as const) : ("approvals" as const),
-      rightPaneExpanded: false
-    }),
-
   RequestedForkFromTurn: ($, { sessionId, replySeq, turnId }) => {
     const cleanId = sessionId.trim()
     if (!cleanId) return $.model
-    const projectId = $.model.tp.activeProjectId?.trim() ?? ""
-    const scope: "account" | "team" | "project" = projectId.length > 0 ? "project" : "account"
-    const scopeId =
-      projectId.length > 0 ? projectId : $.model.authAccountId.trim() || "acct_local_dev"
     return $.evolve({ loadingConversationId: cleanId }).run(
       ForkSessionFromTurnCommand.make({
-        scope,
-        scopeId,
         sessionId: cleanId,
         replySeq,
         turnId

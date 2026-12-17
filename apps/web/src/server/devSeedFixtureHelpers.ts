@@ -9,7 +9,6 @@ import {
   DEV_SEED_NPUB,
   DEV_SEED_PROJECT_ID,
   DEV_SEED_PUBKEY_HEX,
-  DEV_SEED_TEAM_MEMBER_ACCOUNT_ID,
   DEV_SEED_WORKING_THREAD_ID,
   isSeededTestAccountId
 } from "@openagentsinc/shared/dev-seed-fixture.ts"
@@ -18,11 +17,8 @@ import { isProductionEnvironment } from "./Auth.ts"
 import { resolveBillingAccountId } from "@openagentsinc/shared/credits.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { GitHubConnectionStore } from "./GitHubConnectionStore.ts"
-import { InteractionService } from "./InteractionService.ts"
 import { NostrIdentityService } from "./NostrIdentityService.ts"
-import { ProjectWorkspaceStore } from "./ProjectWorkspaceStore.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
-import { TeamDocStore } from "./TeamDocStore.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
 
 export { isSeededTestAccountId }
@@ -74,68 +70,15 @@ export const assertDevSeedFixtureAllowed = (
   return true
 }
 
-const buildReleaseChecklistDocJson = (): string =>
-  JSON.stringify({
-    type: "doc",
-    content: [
-      {
-        type: "paragraph",
-        content: [
-          {
-            type: "text",
-            text: "Verify session key rotation, webhook signatures, and zero-downtime rollout steps before promoting staging."
-          }
-        ]
-      },
-      {
-        type: "bullet_list",
-        content: [
-          {
-            type: "list_item",
-            content: [
-              {
-                type: "paragraph",
-                content: [{ type: "text", text: "Confirm epoch header verification passes unit suite." }]
-              }
-            ]
-          },
-          {
-            type: "list_item",
-            content: [
-              {
-                type: "paragraph",
-                content: [{ type: "text", text: "Review database index migration plan with Marcus." }]
-              }
-            ]
-          },
-          {
-            type: "list_item",
-            content: [
-              {
-                type: "paragraph",
-                content: [{ type: "text", text: "Run smoke checks on Harbor staging worker." }]
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  })
-
 export const seedLocalDevFixture = Effect.gen(function*() {
   const teamProjectStore = yield* TeamProjectStore
-  const projectWorkspaceStore = yield* ProjectWorkspaceStore
-  const teamDocStore = yield* TeamDocStore
   const eventStore = yield* SessionEventStore
   const creditLedger = yield* CreditLedgerService
   const gitHubStore = yield* GitHubConnectionStore
-  const interactionService = yield* InteractionService
   const nostrIdentity = yield* NostrIdentityService
 
   if (
     teamProjectStore.mode !== "memory" ||
-    projectWorkspaceStore.mode !== "memory" ||
-    teamDocStore.mode !== "memory" ||
     eventStore.mode !== "memory" ||
     creditLedger.mode !== "memory"
   ) {
@@ -232,7 +175,7 @@ export const seedLocalDevFixture = Effect.gen(function*() {
     }
   }
 
-  // 4. Seed Project ("Harbor") with memory context, routine, and connector
+  // 4. Seed Project ("Harbor")
   const project = yield* teamProjectStore.upsertProject(accountId, {
     id: DEV_SEED_PROJECT_ID,
     teamId: team.id,
@@ -248,32 +191,7 @@ export const seedLocalDevFixture = Effect.gen(function*() {
     pinned: true
   })
 
-  yield* projectWorkspaceStore.toggleConnector(accountId, project.id, "github", {
-    enabled: true,
-    name: "GitHub",
-    category: "code",
-    description: "Pull requests and check runs for northstar/harbor"
-  })
-
-  yield* projectWorkspaceStore.upsertRoutine(accountId, project.id, {
-    id: "rt_seed_nightly_01",
-    name: "Nightly typecheck",
-    scheduleLabel: "Daily 03:00 CT",
-    cronExpression: "0 3 * * *",
-    timezone: "America/Chicago",
-    prompt: "Run full typecheck and report any broken contracts.",
-    enabled: true
-  })
-
-  // 5. Seed Team Doc ("Harbor Release Checklist")
-  const createdDoc = yield* teamDocStore.create(accountId, team.id, {
-    title: "Harbor Release Checklist",
-    access: "team",
-    memberAccountIds: [accountId, DEV_SEED_TEAM_MEMBER_ACCOUNT_ID],
-    docJson: buildReleaseChecklistDocJson()
-  })
-
-  // 6. Seed Empty Chat + 5 Project Threads in mixed states (working, waiting_on_user x2, ready_for_review, resolved)
+  // 5. Seed Empty Chat + 5 Threads in mixed states (working, waiting_on_user x2, ready_for_review, resolved)
   yield* eventStore.ensureConversation(accountId, DEV_SEED_EMPTY_CHAT_ID, {
     title: "",
     workspace: workspaceDir,
@@ -301,16 +219,6 @@ export const seedLocalDevFixture = Effect.gen(function*() {
     )
 
   // Thread 1: Working
-  yield* projectWorkspaceStore.spawnThread(accountId, project.id, {
-    externalId: DEV_SEED_WORKING_THREAD_ID,
-    title: "Streamline token refresh retry",
-    branchName: "feat/token-refresh-retry",
-    executionTarget: "cloud",
-    triageState: "working",
-    triageSummary: "Running retry backoff test suite",
-    progressDone: 2,
-    progressTotal: 4
-  })
   yield* eventStore.ensureConversation(accountId, DEV_SEED_WORKING_THREAD_ID, {
     title: "Streamline token refresh retry",
     teamId: team.id,
@@ -343,17 +251,6 @@ export const seedLocalDevFixture = Effect.gen(function*() {
   // Thread 2: Long transcript + tool rows + open question (Waiting on user)
   const openQuestionText =
     "Allow a 24-hour key overlap window during rotation, or cut over immediately?"
-  yield* projectWorkspaceStore.spawnThread(accountId, project.id, {
-    externalId: DEV_SEED_LONG_THREAD_ID,
-    title: "Choose session key rotation policy",
-    branchName: "feat/key-epoch-rotation",
-    executionTarget: "cloud",
-    triageState: "waiting_on_user",
-    triageSummary: "Waiting on key overlap window decision",
-    blockedQuestion: openQuestionText,
-    progressDone: 3,
-    progressTotal: 4
-  })
   yield* eventStore.ensureConversation(accountId, DEV_SEED_LONG_THREAD_ID, {
     title: "Choose session key rotation policy",
     teamId: team.id,
@@ -526,18 +423,8 @@ export const seedLocalDevFixture = Effect.gen(function*() {
       createdAtMs: (tsCursor += 200)
     }
   ])
-  void interactionService
 
   // Thread 3: Waiting on user (approval)
-  yield* projectWorkspaceStore.spawnThread(accountId, project.id, {
-    externalId: DEV_SEED_APPROVAL_THREAD_ID,
-    title: "Approve index migration",
-    branchName: "feat/session-epoch-index",
-    executionTarget: "cloud",
-    triageState: "waiting_on_user",
-    triageSummary: "Waiting to run index migration check",
-    blockedQuestion: "Run concurrent index creation against local test schema?"
-  })
   yield* eventStore.ensureConversation(accountId, DEV_SEED_APPROVAL_THREAD_ID, {
     title: "Approve index migration",
     teamId: team.id,
@@ -564,15 +451,7 @@ export const seedLocalDevFixture = Effect.gen(function*() {
     }
   ])
 
-  // Thread 4: Done (ready_for_review) + PR
-  yield* projectWorkspaceStore.spawnThread(accountId, project.id, {
-    externalId: DEV_SEED_DONE_THREAD_1_ID,
-    title: "Trim bundle size on mobile shell",
-    branchName: "fix/mobile-bundle-trim",
-    executionTarget: "cloud",
-    triageState: "ready_for_review",
-    triageSummary: "Reduced mobile chunk by 38 KB; PR #42 green"
-  })
+  // Thread 4: Done (ready_for_review)
   yield* eventStore.ensureConversation(accountId, DEV_SEED_DONE_THREAD_1_ID, {
     title: "Trim bundle size on mobile shell",
     teamId: team.id,
@@ -595,31 +474,8 @@ export const seedLocalDevFixture = Effect.gen(function*() {
     },
     { kind: "completed", stopReason: "finished", createdAtMs: (tsCursor += 100) }
   ])
-  yield* projectWorkspaceStore.upsertPullRequest(accountId, project.id, {
-    id: "pr_seed_42",
-    conversationId: DEV_SEED_DONE_THREAD_1_ID,
-    repoSlug: "northstar/harbor",
-    prNumber: 42,
-    title: "perf(mobile): lazy-load syntax grammars",
-    branchName: "fix/mobile-bundle-trim",
-    baseBranch: "main",
-    status: "open",
-    additions: 46,
-    deletions: 118,
-    ciPassed: 4,
-    ciInProgress: 0,
-    ciFailed: 0
-  })
 
   // Thread 5: Done (resolved)
-  yield* projectWorkspaceStore.spawnThread(accountId, project.id, {
-    externalId: DEV_SEED_DONE_THREAD_2_ID,
-    title: "Harden webhook signature check",
-    branchName: "fix/webhook-timing-safe",
-    executionTarget: "cloud",
-    triageState: "resolved",
-    triageSummary: "Merged constant-time signature check"
-  })
   yield* eventStore.ensureConversation(accountId, DEV_SEED_DONE_THREAD_2_ID, {
     title: "Harden webhook signature check",
     teamId: team.id,
@@ -648,8 +504,7 @@ export const seedLocalDevFixture = Effect.gen(function*() {
     npub: DEV_SEED_NPUB,
     pubkeyHex: DEV_SEED_PUBKEY_HEX,
     teamId: team.id,
-    projectId: project.id,
-    docId: createdDoc.docId
+    projectId: project.id
   }
 })
 

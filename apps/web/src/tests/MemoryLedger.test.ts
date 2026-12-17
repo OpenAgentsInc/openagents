@@ -30,7 +30,6 @@ import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth } from "../server/Auth.ts"
 import { ConvexAdminClient, ConvexAdminError } from "../server/ConvexAdminClient.ts"
 import { MemoryLedgerStore, MemoryLedgerStoreError } from "../server/MemoryLedgerStore.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -1472,16 +1471,14 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
           const mockBackend = makeMockRemoteBackend(dispatched)
           const eventLayer = SessionEventStore.layerMemory
           const teamLayer = TeamProjectStore.layerMemory
-          const wsLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(teamLayer))
           const memLayer = MemoryLedgerStore.layerMemory
           const hubLayer = SessionHub.layer.pipe(
-            Layer.provide(Layer.mergeAll(mockBackend, eventLayer, teamLayer, wsLayer, memLayer))
+            Layer.provide(Layer.mergeAll(mockBackend, eventLayer, teamLayer, memLayer))
           )
-          const fullLayer = Layer.mergeAll(hubLayer, eventLayer, teamLayer, wsLayer, memLayer)
+          const fullLayer = Layer.mergeAll(hubLayer, eventLayer, teamLayer, memLayer)
 
           yield* Effect.gen(function*() {
             const teamStore = yield* TeamProjectStore
-            const wsStore = yield* ProjectWorkspaceStore
             const memStore = yield* MemoryLedgerStore
             const hub = yield* SessionHub
             const acct = "acct_project_mem"
@@ -1491,9 +1488,9 @@ describe("Hash-Chained Memory Ledger (#14172)", () => {
               name: "Cloud Memory Bridge",
               goal: "Guarantee durable recall across compactions",
               instructions: "Z".repeat(MAX_PINNED_CONTEXT_BYTES + 2048),
+              memoryDoc: "- Canonical branch is main",
               githubRepo: "OpenAgentsInc/openagents.com"
             })
-            yield* wsStore.updateMemory(acct, project.id, "- Canonical branch is main")
 
             yield* memStore.rememberFact(acct, {
               scope: "user",
@@ -1978,13 +1975,12 @@ rl.on("line", async (line) => {
             WorkerBackend.makeRemote({ baseUrl: bridgeBaseUrl, token: bridgeToken })
           )
           const teamLayer = TeamProjectStore.layerMemory
-          const wsLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(teamLayer))
           const memLayer = Layer.succeed(MemoryLedgerStore, memoryStore)
           const eventLayer = SessionEventStore.layerMemory
           const hubLayer = SessionHub.layer.pipe(
-            Layer.provide(Layer.mergeAll(remoteBackend, eventLayer, teamLayer, wsLayer, memLayer))
+            Layer.provide(Layer.mergeAll(remoteBackend, eventLayer, teamLayer, memLayer))
           )
-          const fullHubLayer = Layer.mergeAll(hubLayer, teamLayer, wsLayer, memLayer, eventLayer)
+          const fullHubLayer = Layer.mergeAll(hubLayer, teamLayer, memLayer, eventLayer)
 
           await Effect.runPromise(
             Effect.gen(function*() {

@@ -15,7 +15,6 @@ import {
   type PersistedDraftRecord,
   type PersistedOutboxRecord
 } from "./LocalCache.ts"
-import { isMobileHost, subscribeMobileEvents } from "./MobileBridge.ts"
 import { webLocalCrypto } from "./WebLocalCrypto.ts"
 
 export const OutboxEntryStatus = Schema.Literals(["pending", "syncing", "failed"])
@@ -1129,27 +1128,6 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
         }
         document.addEventListener("visibilitychange", onVis)
         cleanups.push(() => document.removeEventListener("visibilitychange", onVis))
-      }
-
-      if (isMobileHost()) {
-        const unsub = subscribeMobileEvents((ev) => {
-          if (ev.topic === "mobile.networkStatus" && ev.payload && typeof ev.payload === "object") {
-            const rec = ev.payload as Record<string, unknown>
-            if (typeof rec["online"] === "boolean") {
-              online = rec["online"]
-              emit()
-              if (rec["online"]) {
-                void flush({ forceRetry: false })
-              }
-            }
-          } else if (ev.topic === "mobile.appForeground") {
-            if (readOnline()) {
-              online = true
-              void flush({ forceRetry: false })
-            }
-          }
-        })
-        cleanups.push(unsub)
       }
 
       void runtime.runPromise(loadUnlockedEffect(activeAccountId)).then(() => {

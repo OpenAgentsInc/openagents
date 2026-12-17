@@ -573,7 +573,6 @@ rl.on("line", async (line) => {
           PORT: String(bridgePort),
           OA_SANDBOX_BRIDGE_HOST: "127.0.0.1",
           OA_SANDBOX_BRIDGE_TOKEN: bridgeToken,
-          OA_LEGACY_OA_WORKER: "1",
           OA_WORKER_BIN: mockWorkerPath,
           OA_SANDBOX_WORKSPACE: wsDir,
           OA_PERSIST_DELTA_CHECKPOINT_MS: "4000",

@@ -12,15 +12,11 @@ import {
   WorkingDirPicker,
   WorkingRow
 } from "@openagentsinc/ui/ai"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
-import { isMobileHost } from "../../services/MobileBridge.ts"
-import type { OAModelOption } from "@openagentsinc/ui/composer"
+import { OAComposer, type OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
 import { PlatformConsoleShell } from "@openagentsinc/ui/showcase"
 import { renderChatAppShellFrame } from "../../shell/ChatAppShell.ts"
-import { ChatWaitingQueueBar } from "../../components/ChatWaitingQueueBar.ts"
-import { GovernanceApprovalsDrawer } from "../../components/GovernanceApprovalsDrawer.ts"
 import { EmbeddedMeshPage } from "../../pages/MeshPage.ts"
 import {
   type AppModel,
@@ -61,11 +57,6 @@ import { renderAppSidebar } from "./sidebarView.ts"
 import { renderSwarmClientPane } from "./swarmClientView.ts"
 import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
 import { renderAppChatInfoSidebar } from "./chatInfoView.ts"
-import {
-  renderSurgeryStudioRightPane
-} from "./subagentsAndJobsViews.ts"
-import { isSurgeryPopoutWindowMode } from "../surgeryStudioHelpers.ts"
-import { renderSurgeryStudioPane } from "./surgeryStudioPaneView.ts"
 import {
   renderActiveSurgicalLoraBanner,
   renderComposerProviderSetupBanner,
@@ -201,12 +192,6 @@ const renderInlineVoiceBar = (h: Html.H<AppMsg>, model: AppModel) => {
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     setLatestAppVoiceModel(model)
-    if (isSurgeryPopoutWindowMode()) {
-      return h.main
-        .class("oa-surgery-popout-shell")
-        .attrs({ "data-testid": "app-surgery-studio-popout-shell" })
-        .children(renderSurgeryStudioPane(h, model, false))
-    }
     if (model.authState === "checking") {
       return h.main
         .class("lw-page")
@@ -273,28 +258,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const activePendingQuestions = selectActivePendingQuestions(model)
     const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
 
-    const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
-    const activeSubstrateScope: "account" | "team" | "project" =
-      activeProjectId.length > 0 ? "project" : "account"
-    const activeSubstrateScopeId =
-      activeProjectId.length > 0
-        ? activeProjectId
-        : model.authAccountId.trim() || "acct_local_dev"
-    const showApprovalsPane = !model.focusMode && model.rightPaneMode === "approvals"
-    const showSurgeryStudioPane =
-      !model.focusMode && !showApprovalsPane && model.rightPaneMode === "surgery_studio"
-    const showChatInfoSidebar =
-      !model.focusMode &&
-      !showApprovalsPane &&
-      !showSurgeryStudioPane &&
-      model.chatInfoOpen
-    const rightPaneMode = showApprovalsPane
-      ? ("approvals" as const)
-      : showSurgeryStudioPane
-        ? ("surgery_studio" as const)
-        : showChatInfoSidebar
-          ? ("chat_info" as const)
-          : ("closed" as const)
+    const showChatInfoSidebar = !model.focusMode && model.chatInfoOpen
+    const rightPaneMode = showChatInfoSidebar ? ("chat_info" as const) : ("closed" as const)
 
     const centerNode =
       model.activeView === "swarm" || model.activeView === "mesh"
@@ -319,7 +284,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       orgLabel: "Model Mesh",
                       orgHref: "/",
                       title: "Swarm",
-                      leftOpen: !isMobileHost(),
+                      leftOpen: true,
                       mobileNavMode: "inline",
                       navSections: [
                         {
@@ -327,7 +292,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           label: "Consume",
                           items: [
                             { key: "playground", label: "Playground", icon: "terminal", href: "/playground" },
-                            { key: "forge", label: "Forge", icon: "sliders", href: "/mesh/forge" },
                             { key: "api", label: "API Keys", icon: "key", href: "/mesh/api" },
                             { key: "credits", label: "Credits", icon: "credit-card", href: "/mesh/credits" }
                           ]
@@ -336,8 +300,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           key: "supply",
                           label: "Supply",
                           items: [
-                            { key: "network", label: "Swarm", icon: "rings", active: true, href: "/mesh/network" },
-                            { key: "earn", label: "Earn", icon: "activity", href: "/mesh/earn" }
+                            { key: "network", label: "Swarm", icon: "rings", active: true, href: "/mesh/network" }
                           ]
                         }
                       ],
@@ -351,7 +314,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                   : EmbeddedMeshPage(h, {
                       key: "app-mesh-page",
                       props: {
-                        routeTab: "earn",
+                        routeTab: "network",
                         authenticated: model.authState === "signed_in",
                         authChecked: true,
                         isDesktop: isElectronLocalModelHost(),
@@ -657,17 +620,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
               h.div.key("app-composer").class("oa-app-composer-wrap").children(
                 h.div.class("oa-app-composer-col").children(
                   renderPendingQuestionsStrip(h, model, activePendingQuestions),
-                  model.conversationId.trim().length > 0
-                    ? ChatWaitingQueueBar(h, {
-                        key: "app-chat-waiting-queue",
-                        props: {
-                          sessionId: model.conversationId,
-                          scope: activeSubstrateScope,
-                          scopeId: activeSubstrateScopeId,
-                          streaming: model.streaming
-                        }
-                      })
-                    : null,
                   (() => {
                     const RichComposer = OAComposer
                     const placeholderText = "Ask anything"
@@ -773,8 +725,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           props: {
                             sessionId: model.conversationId || "desktop-draft",
                             draftKey: model.conversationId || "desktop-draft",
-                            // Phones use the plain text field: it follows the system keyboard.
-                            editorEngine: isMobileHost() ? "textarea" : "prosemirror",
+                            editorEngine: "textarea",
                             models: oaModels,
                             model: model.selectedModel,
                             ...(model.streaming ? {} : { placeholder: placeholderText }),
@@ -896,12 +847,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                   attachments: []
                                 })
                               }
-                              if (command === "rsi") {
-                                return AppMsg.SubmittedRichComposer({
-                                  prompt: args.trim().length > 0 ? `/rsi ${args.trim()}` : "/rsi",
-                                  attachments: []
-                                })
-                              }
                               if (command === "tbench") {
                                 return AppMsg.SubmittedRichComposer({
                                   prompt: args.trim().length > 0 ? `/tbench ${args.trim()}` : "/tbench",
@@ -911,13 +856,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               if (command === "plan" && args.trim().length > 0) {
                                 return AppMsg.SubmittedRichComposer({
                                   prompt: `/plan ${args.trim()}`,
-                                  attachments: []
-                                })
-                              }
-                              if (command === "docs") {
-                                return AppMsg.SubmittedRichComposer({
-                                  prompt:
-                                    args.trim().length > 0 ? `/docs ${args.trim()}` : "/docs",
                                   attachments: []
                                 })
                               }
@@ -1018,34 +956,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                 )
               )
             )
-    const rightPanelNode = showApprovalsPane
-      ? h.div
-          .key("app-approvals-right-pane")
-          .class("oa-app-right-pane")
-          .attrs({
-            "data-testid": "app-approvals-right-pane",
-            style: `width:${model.rightPaneWidthPx}px;min-width:340px;max-width:460px;`
-          })
-          .children(
-            GovernanceApprovalsDrawer(h, {
-              key: "app-governance-approvals",
-              props: {
-                scope: activeSubstrateScope,
-                scopeId: activeSubstrateScopeId
-              },
-              onEmit: {
-                Closed: () => AppMsg.ToggledApprovalsDrawer()
-              }
-            })
-          )
-      : showSurgeryStudioPane
-        ? renderSurgeryStudioRightPane(h, model)
-        : showChatInfoSidebar
-            ? renderAppChatInfoSidebar(h, model, isBusy)
-            : null
+    const rightPanelNode = showChatInfoSidebar
+      ? renderAppChatInfoSidebar(h, model, isBusy)
+      : null
 
     return renderChatAppShellFrame(h, {
-      platform: isMobileHost() ? "mobile" : "desktop",
+      platform: "desktop",
       sidebarOpen: model.sidebarOpen,
       focusMode: model.focusMode,
       rightPaneMode,

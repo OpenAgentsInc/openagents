@@ -141,10 +141,12 @@ export const isProtectedChatPagePath = (pathname: string): boolean =>
 const isRetiredStandaloneRedirectPath = (pathname: string): boolean =>
   pathname === "/claim" ||
   pathname === "/claim/" ||
+  pathname === "/projects" ||
+  pathname.startsWith("/projects/") ||
   pathname === "/inbox" ||
   pathname.startsWith("/inbox/") ||
   pathname === "/teams" ||
-  pathname === "/teams/" ||
+  pathname.startsWith("/teams/") ||
   pathname === "/environments" ||
   pathname.startsWith("/environments/")
 

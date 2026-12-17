@@ -65,7 +65,7 @@ import {
   OAComposerEvents,
   type OAComposerProps
 } from "@openagentsinc/ui/composer"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { OAComposer } from "@openagentsinc/ui/composer"
 
 const startLocalHttpServer = async (
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>

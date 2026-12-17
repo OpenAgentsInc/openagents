@@ -183,7 +183,7 @@ export function createManagedSessionEffect(input: {
       : { ...input.registries.defaultModelRef }
     const agent = input.createReq.agent ? String(input.createReq.agent) : input.registries.defaultAgentId
     const parentID = input.createReq.parentID ? Session.ID.make(String(input.createReq.parentID)) : undefined
-    const title = input.createReq.title?.trim() || "OpenAgents"
+    const title = input.createReq.title?.trim() || "New Session"
 
     const engineScope = yield* Scope.make()
     yield* Scope.addFinalizer(input.hostScope, Scope.close(engineScope, Exit.void))

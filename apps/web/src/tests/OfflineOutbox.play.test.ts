@@ -1,41 +1,19 @@
 // @vitest-environment happy-dom
-import { Router, UiSchema } from "effect/ui"
+import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Schema, Stream } from "effect"
-import { TestClock } from "effect/testing"
+import { Effect, Schema } from "effect"
 import { afterEach, beforeEach } from "vitest"
 import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
-import { App } from "../client/App.ts"
-import {
-  MobilePushDeviceRemoveAck,
-  MobilePushMutationAck,
-  UnregisterPushDeviceCommand,
-  UpdateNotificationPreferencesCommand
-} from "../client/commands/MobilePushCommands.ts"
-import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { MobilePushSettingsQuery } from "../client/queries/MobilePushQueries.ts"
-import { SessionStream } from "../client/queries/SessionStream.ts"
-import { AuthStatusQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
 import { LocalCache } from "../client/services/LocalCache.ts"
-import {
-  installMobilePushBridge,
-  setMobileBridgeTestAdapter,
-  type MobileBridgeEvent
-} from "../client/services/MobileBridge.ts"
 import {
   applyOutboxTriageOverlay,
   createOfflineOutbox,
   setDefaultOfflineOutboxForTest
 } from "../client/services/OfflineOutbox.ts"
-import {
-  DEFAULT_NOTIFICATION_PREFERENCES,
-  type MobilePushSettingsResult
-} from "@openagentsinc/shared/mobile-notifications.ts"
 import type { ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
-import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { OfflineOutboxIndicator } from "@openagentsinc/ui/ai"
 
 /**
@@ -246,7 +224,6 @@ afterEach(() => {
     writable: true
   })
   setDefaultOfflineOutboxForTest(null)
-  setMobileBridgeTestAdapter(null)
   if (typeof window !== "undefined") {
     window.history.replaceState(null, "", "/")
   }
@@ -496,111 +473,6 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
     expect(new Set(serverRequests.map((r) => r.idempotencyKey)).size).toBe(4)
   })
 
-  it("wires MobileBridge native push registration, token rotation, and deep-link routing", async () => {
-    const listeners = new Set<(ev: MobileBridgeEvent) => void>()
-    const postedCalls: Array<{ url: string; method: string; body: Record<string, unknown> }> = []
-    const routedDeepLinks: Array<unknown> = []
-
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input.toString()
-      const body =
-        typeof init?.body === "string"
-          ? (JSON.parse(init.body) as Record<string, unknown>)
-          : {}
-      postedCalls.push({
-        url,
-        method: (init?.method ?? "GET").toUpperCase(),
-        body
-      })
-      return new Response(
-        JSON.stringify({
-          ok: true,
-          device: {
-            deviceId: "ios_native_9",
-            platform: "ios",
-            deviceName: "iPhone 16",
-            appVersion: "1.5.0",
-            bundleId: "com.openagents.mobile",
-            apsEnvironment: "production",
-            hasPushToken: true,
-            pushTokenSuffix: "…tok12345",
-            hasLiveActivityPushToStartToken: true,
-            hasLiveActivityUpdateToken: false,
-            liveActivityId: null,
-            preferences: DEFAULT_NOTIFICATION_PREFERENCES,
-            lastSeenMs: Date.now(),
-            updatedMs: Date.now()
-          }
-        }),
-        { status: 200, headers: { "content-type": "application/json" } }
-      )
-    }) as typeof globalThis.fetch
-
-    setMobileBridgeTestAdapter({
-      initMeta: { os: "ios", appVersion: "1.5.0" },
-      invoke: async (method) => {
-        if (method === "mobile.push.getTokens" || method === "mobile.push.register") {
-          return {
-            deviceId: "ios_native_9",
-            platform: "ios",
-            deviceName: "iPhone 16",
-            pushToken: "apns_initial_tok12345",
-            liveActivityPushToStartToken: "la_start_initial"
-          }
-        }
-        return null
-      },
-      subscribe: (listener) => {
-        listeners.add(listener)
-        return () => listeners.delete(listener)
-      }
-    })
-
-    const cleanup = installMobilePushBridge({
-      onDeepLink: (parsed) => routedDeepLinks.push(parsed)
-    })
-
-    // Allow initial registration microtasks to resolve
-    await new Promise((r) => setTimeout(r, 20))
-    expect(postedCalls).toHaveLength(1)
-    expect(postedCalls[0]!.url).toBe("/api/mobile/push/devices")
-    expect(postedCalls[0]!.method).toBe("POST")
-    expect(postedCalls[0]!.body["pushToken"]).toBe("apns_initial_tok12345")
-
-    // Emit native Live Activity update token rotation event
-    for (const fn of listeners) {
-      fn({
-        seq: 1,
-        topic: "mobile.liveActivityUpdateToken",
-        payload: {
-          deviceId: "ios_native_9",
-          liveActivityUpdateToken: "la_update_rotated_99",
-          liveActivityId: "la_active_99"
-        }
-      })
-      fn({
-        seq: 2,
-        topic: "mobile.openDeepLink",
-        payload: { url: "openagents://projects/proj_alpha/threads/thr_42" }
-      })
-    }
-
-    await new Promise((r) => setTimeout(r, 20))
-    expect(postedCalls).toHaveLength(2)
-    expect(postedCalls[1]!.url).toBe("/api/mobile/push/devices/ios_native_9/tokens")
-    expect(postedCalls[1]!.method).toBe("PATCH")
-    expect(postedCalls[1]!.body["liveActivityUpdateToken"]).toBe("la_update_rotated_99")
-    expect(routedDeepLinks).toEqual([
-      {
-        kind: "project_thread",
-        projectId: "proj_alpha",
-        conversationId: "thr_42"
-      }
-    ])
-
-    cleanup()
-  })
-
   it.effect(
     "renders quiet monochrome OfflineOutboxIndicator (null when online+empty)",
     () =>
@@ -662,101 +534,5 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
         yield* play.expect(Locator.testId("offline-outbox-indicator")).toBeAbsent()
         expect(events).toEqual([])
       }).pipe(Effect.provide(TestHost.layer()))
-  )
-
-  it.effect(
-    "renders Settings -> Notifications monochrome @effect/ui panel, toggles preferences/quiet hours, and unregisters devices",
-    () =>
-      Effect.gen(function*() {
-        let settingsState: MobilePushSettingsResult = {
-          preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
-          devices: [
-            {
-              deviceId: "ios_play_1",
-              platform: "ios",
-              deviceName: "Chris iPhone",
-              appVersion: "1.4.2",
-              bundleId: "com.openagents.mobile",
-              apsEnvironment: "production",
-              hasPushToken: true,
-              pushTokenSuffix: "…9a8b7c6d",
-              hasLiveActivityPushToStartToken: true,
-              hasLiveActivityUpdateToken: true,
-              liveActivityId: "la_play_1",
-              preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
-              lastSeenMs: Date.now() - 60_000,
-              updatedMs: Date.now() - 60_000
-            }
-          ],
-          updatedAtMs: Date.now()
-        }
-        const prefUpdates: Array<Record<string, unknown>> = []
-        const removedDevices: Array<string> = []
-
-        const testLayer = Layer.mergeAll(
-          Router.memory({ routes: AppRoute, url: "/settings/notifications" }),
-          TestHost.layer(),
-          SessionCommandsNoop,
-          SessionStream.layerSsr,
-          WorkspaceQueriesSsr,
-          AuthStatusQuery.toLayer(() =>
-            Effect.succeed({
-              checked: true,
-              authenticated: true,
-              signedIn: true,
-              isAdmin: false,
-              authRequired: false,
-              workosEnabled: true,
-              label: "Chris Dev",
-              email: "chris@openagents.com",
-              githubConnected: true,
-              githubNeedsReauth: false,
-              githubLogin: "chrisdev",
-              githubScopes: ["repo"]
-            })
-          ),
-          MobilePushSettingsQuery.toLayer(() => Stream.succeed(settingsState)),
-          UpdateNotificationPreferencesCommand.toLayer(({ preferences }) => {
-            prefUpdates.push(preferences as Record<string, unknown>)
-            settingsState = {
-              ...settingsState,
-              preferences: {
-                ...settingsState.preferences,
-                ...(preferences.notificationsEnabled !== undefined
-                  ? { notificationsEnabled: preferences.notificationsEnabled }
-                  : {}),
-                ...(preferences.liveActivitiesEnabled !== undefined
-                  ? { liveActivitiesEnabled: preferences.liveActivitiesEnabled }
-                  : {}),
-                ...(preferences.quietHoursEnabled !== undefined
-                  ? { quietHoursEnabled: preferences.quietHoursEnabled }
-                  : {})
-              },
-              updatedAtMs: Date.now()
-            }
-            return Effect.succeed(MobilePushMutationAck.Saved({ settings: settingsState }))
-          }),
-          UnregisterPushDeviceCommand.toLayer(({ deviceId }) => {
-            removedDevices.push(deviceId)
-            settingsState = {
-              ...settingsState,
-              devices: settingsState.devices.filter((d) => d.deviceId !== deviceId),
-              updatedAtMs: Date.now()
-            }
-            return Effect.succeed(MobilePushDeviceRemoveAck.Removed({ deviceId }))
-          })
-        )
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
-          yield* TestClock.adjust("50 millis")
-
-          // /settings/notifications renders standalone SettingsPage cleanly
-          yield* play.expect(Locator.testId("settings-page")).toExist()
-          yield* play.expect(Locator.testId("not-found")).toBeAbsent()
-          expect(prefUpdates).toEqual([])
-          expect(removedDevices).toEqual([])
-        }).pipe(Effect.provide(testLayer))
-      })
   )
 })

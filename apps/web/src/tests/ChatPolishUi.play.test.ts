@@ -14,14 +14,10 @@ import {
 import { formatAbnormalEndingLabel } from "@openagentsinc/ui/ai"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
-import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
-import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
-import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
-import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
@@ -30,10 +26,6 @@ import {
   EnvironmentsQuery,
   HealthQuery,
   IntrospectQuery,
-  ProjectMcpStateQuery,
-  ProjectWorkflowsQuery,
-  ProjectsQuery,
-  ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
   NetworkUsageQuery,
@@ -47,7 +39,7 @@ import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   formatTurnInfoText
 } from "@openagentsinc/ui/ai"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { OAComposer } from "@openagentsinc/ui/composer"
 import { Switch } from "@openagentsinc/ui/primitives"
 
 const textOf = (node: TestHost.TestNode): string => {
@@ -251,10 +243,6 @@ const makePolishAppLayer = (opts?: {
     ),
     TeamsQuery.layerSsr,
     TeamDetailsQuery.layerSsr,
-    ProjectsQuery.layerSsr,
-    ProjectWorkspaceQuery.layerSsr,
-    ProjectMcpStateQuery.layerSsr,
-    ProjectWorkflowsQuery.layerSsr,
     AccountBalancesQuery.layerSsr,
     UsageSummaryQuery.layerSsr,
     NetworkUsageQuery.layerSsr,
@@ -310,10 +298,6 @@ const makePolishAppLayer = (opts?: {
     ProviderAccountQueriesSsr,
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
-    ConsumerAppsQueriesSsr,
-    MobilePushQueriesSsr,
-    SourceControlQueriesSsr,
-    PublicProjectQueriesSsr,
     PlatformCapabilitiesQuery.layerWeb
   )
 }

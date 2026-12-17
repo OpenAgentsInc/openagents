@@ -8,7 +8,6 @@ import { HttpRouter, HttpServer } from "effect/http"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
 import { GitHubWebhookStateStore } from "../server/GitHubWebhookService.ts"
-import { MobilePushService } from "../server/MobilePushService.ts"
 import {
   REMOTE_RUNTIME_ROUTE_SPECS,
   RemoteRuntimeRoutes
@@ -881,7 +880,6 @@ describe("Issue #46 [ACP-5] Remote External Agent Loop Adapters & External Sessi
     )
     const runtimeStoreLayer = AgentRuntimeStore.layerMemory()
     const eventStoreLayer = SessionEventStore.layerMemory
-    const mobilePushLayer = MobilePushService.layerMemory
     const webhookStateLayer = GitHubWebhookStateStore.layerMemory
     const secretRegistryLayer = SecretProviderRegistry.makeLayer({
       drivers: [
@@ -908,7 +906,6 @@ describe("Issue #46 [ACP-5] Remote External Agent Loop Adapters & External Sessi
       authLayer,
       runtimeStoreLayer,
       eventStoreLayer,
-      mobilePushLayer,
       webhookStateLayer,
       secretRegistryLayer
     )
@@ -951,19 +948,13 @@ describe("Issue #46 [ACP-5] Remote External Agent Loop Adapters & External Sessi
 
       const program = Effect.gen(function*() {
         const eventStore = yield* SessionEventStore
-        const mobilePush = yield* MobilePushService
         const adapter = yield* RemoteRuntimeAdapter
-        const { handler, dispose } = yield* makeSharedWebHandler
+        const webHandler = yield* makeSharedWebHandler
+        const handler = (req: Request) => webHandler.handler(req)
+        const dispose = () => webHandler.dispose()
 
         return yield* Effect.ensuring(
           Effect.gen(function*() {
-
-        // Register mobile push device so MobilePushService dispatches real notifications
-        yield* mobilePush.registerDevice(TEST_ACCOUNT, {
-          deviceId: "ios_devin_1",
-          platform: "ios",
-          pushToken: "apns_test_token_devin_12345"
-        })
 
         // Register Devin runtime directly (bypassing AgentRuntimeStore loopback guard for local mock server)
         const devinRuntime = makeTestRuntime({
@@ -1095,11 +1086,6 @@ describe("Issue #46 [ACP-5] Remote External Agent Loop Adapters & External Sessi
           )
         ).toBe(true)
 
-        const pushesAfterBlocked = yield* mobilePush.listRecordedTransitions(TEST_ACCOUNT, {
-          conversationId: turnResult.conversationId
-        })
-        expect(pushesAfterBlocked.some((p) => p.triggerKind === "waiting_on_user")).toBe(true)
-
         // 1d. Duplicate webhook delivery MUST be 100% idempotent (ZERO duplicate events or notifications!)
         const dupRes = yield* Effect.promise(() =>
           handler(
@@ -1151,10 +1137,6 @@ describe("Issue #46 [ACP-5] Remote External Agent Loop Adapters & External Sessi
           )
         )
         expect(finRes.status).toBe(200)
-        const pushesAfterFin = yield* mobilePush.listRecordedTransitions(TEST_ACCOUNT, {
-          conversationId: turnResult.conversationId
-        })
-        expect(pushesAfterFin.some((p) => p.triggerKind === "ready_for_review")).toBe(true)
 
         // 1f. Cancel session
         const cancelled = yield* adapter.cancelTurn({
@@ -1182,13 +1164,6 @@ describe("Issue #46 [ACP-5] Remote External Agent Loop Adapters & External Sessi
       const program = Effect.gen(function*() {
         const adapter = yield* RemoteRuntimeAdapter
         const eventStore = yield* SessionEventStore
-        const mobilePush = yield* MobilePushService
-
-        yield* mobilePush.registerDevice(TEST_ACCOUNT, {
-          deviceId: "ios_openclaw_1",
-          platform: "ios",
-          pushToken: "apns_test_token_openclaw_999"
-        })
 
         const ocRuntime = makeTestRuntime({
           runtimeId: "rt_openclaw_ws",
@@ -1248,16 +1223,11 @@ describe("Issue #46 [ACP-5] Remote External Agent Loop Adapters & External Sessi
         const ticket = yield* Deferred.await(approvalReady)
         yield* Fiber.interrupt(watcherFiber)
 
-        // Verify pending approval + MobilePush fired BEFORE responding!
+        // Verify pending approval BEFORE responding!
         const pending = yield* adapter.listPendingApprovals(TEST_ACCOUNT, convId)
         expect(pending.length).toBe(1)
         expect(pending[0]!.ticket).toBe(ticket)
         expect(pending[0]!.approvalId).toBe("oc_appr_deploy_42")
-
-        const pushes = yield* mobilePush.listRecordedTransitions(TEST_ACCOUNT, {
-          conversationId: convId
-        })
-        expect(pushes.some((p) => p.triggerKind === "approval_pending" && p.ticket === ticket)).toBe(true)
 
         // Respond to blocking approval via adapter (simulating ApprovalCard click!)
         const ack = yield* adapter.respondApproval({

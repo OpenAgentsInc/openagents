@@ -10,7 +10,6 @@ import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth, resolvePrincipalSessionId, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
 import { ConvexAdminClient } from "../server/ConvexAdminClient.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "../server/DesktopHostHub.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { isValidRouteAuthScope } from "../server/routes/routeAuth.ts"
 import { WORKSPACE_PROXY_ROUTE_SPECS, WorkspaceProxyRoutes } from "../server/routes/workspaceProxyRoutes.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
@@ -65,7 +64,6 @@ const makeTestApp = async (opts: {
     }).pipe(Effect.provide(SessionEventStore.layerMemory))
   )
   const teamStore = opts.teamStore ?? TeamProjectStore.makeMemory()
-  const projectWorkspaceStore = ProjectWorkspaceStore.makeMemory(teamStore)
   const desktopHub = opts.desktopHub ?? DesktopHostHub.makeMemory()
   const syncTokens = opts.syncTokens ?? SyncTokenService.makeEphemeral()
 
@@ -83,7 +81,6 @@ const makeTestApp = async (opts: {
     authLayer,
     Layer.succeed(SessionEventStore, store),
     Layer.succeed(TeamProjectStore, teamStore),
-    Layer.succeed(ProjectWorkspaceStore, projectWorkspaceStore),
     Layer.succeed(DesktopHostHub, desktopHub),
     Layer.succeed(SyncTokenService, syncTokens),
     opts.backendLayer,
@@ -97,8 +94,10 @@ const makeTestApp = async (opts: {
     HttpServer.layerServices
   ).pipe(Layer.provide(servicesLayer))
 
-  const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
-  return { handler, dispose, store, teamStore, projectWorkspaceStore, desktopHub, syncTokens }
+  const web = HttpRouter.toWebHandler(routerLayer)
+  const handler = (req: Request) => web.handler(req)
+  const dispose = () => web.dispose()
+  return { handler, dispose, store, teamStore, desktopHub, syncTokens }
 }
 
 describe("WP-0.2 Tenant-Scoped /api/workspace/* Proxy Routes", () => {

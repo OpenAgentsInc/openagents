@@ -53,6 +53,7 @@ export interface StoredToolPart {
   readonly type: "tool"
   readonly id: string
   readonly name: string
+  extraContent?: Record<string, unknown> | undefined
   state: {
     status: "running" | "completed" | "error"
     input: Record<string, unknown>
@@ -70,11 +71,13 @@ export type StoredMessagePart =
 
 export interface StoredSessionItem {
   readonly id: string
-  readonly type: "user" | "assistant" | "idle" | "location-switched"
+  readonly type: "user" | "synthetic" | "assistant" | "idle" | "location-switched"
   readonly role?: "user" | "assistant" | undefined
   text?: string | undefined
   content?: ReadonlyArray<StoredMessagePart> | undefined
   parts?: ReadonlyArray<StoredMessagePart> | undefined
+  extraContent?: Record<string, unknown> | undefined
+  reasoningDetails?: ReadonlyArray<unknown> | undefined
   files?: ReadonlyArray<BackendSessionPromptFile> | undefined
   outcome?: "succeeded" | "failed" | "interrupted" | undefined
   error?: { readonly message: string; readonly status?: number | undefined } | undefined

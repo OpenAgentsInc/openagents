@@ -17,7 +17,6 @@ export type AgentSetupIntentId =
   | "delegate-agy"
   | "delegate-claude"
   | "mcp-import"
-  | "slack-agent"
   | "workspace-handoff"
 
 export type AgentPlaybookPath =
@@ -26,7 +25,6 @@ export type AgentPlaybookPath =
   | "/agents/gpu-tunnels.md"
   | "/agents/delegation.md"
   | "/agents/mcp-and-handoff.md"
-  | "/agents/slack.md"
   | "/agents/cloud.md"
 
 export interface AgentSetupPromptSpec {
@@ -42,7 +40,7 @@ export const AGENT_SETUP_PROMPTS: Readonly<Record<AgentSetupIntentId, AgentSetup
     id: "bootstrap",
     shortLabel: "Agent setup",
     playbookPath: "/AGENTS.md",
-    goal: "detect my OpenAgents Desktop setup via `oa-desktop doctor --json` and configure local Agent Q"
+    goal: "detect my OpenAgents setup via `psionic-code doctor` and configure local Agent Q"
   },
   "local-q": {
     id: "local-q",
@@ -66,25 +64,19 @@ export const AGENT_SETUP_PROMPTS: Readonly<Record<AgentSetupIntentId, AgentSetup
     id: "delegate-agy",
     shortLabel: "Setup Antigravity",
     playbookPath: "/agents/delegation.md",
-    goal: "verify Google Antigravity delegation readiness (`oa-desktop agent-q delegates --json`) using safe SSH_CONNECTION=1 probes"
+    goal: "verify Google Antigravity delegation readiness using safe SSH_CONNECTION=1 probes"
   },
   "delegate-claude": {
     id: "delegate-claude",
     shortLabel: "Setup Claude",
     playbookPath: "/agents/delegation.md",
-    goal: "verify Claude Agent SDK delegation readiness (`oa-desktop agent-q delegates --json`) for isolated worktree patches"
+    goal: "verify Claude Agent SDK delegation readiness for isolated worktree patches"
   },
   "mcp-import": {
     id: "mcp-import",
     shortLabel: "Setup MCP",
     playbookPath: "/agents/mcp-and-handoff.md",
     goal: "inspect the local Desktop MCP control plane and zero-secret `/mcp/up/` gateway configuration"
-  },
-  "slack-agent": {
-    id: "slack-agent",
-    shortLabel: "Setup Slack",
-    playbookPath: "/agents/slack.md",
-    goal: "validate my Slack agent workspace (`pnpm --dir apps/web oa:slack check`) and generate a Slack App Manifest"
   },
   "workspace-handoff": {
     id: "workspace-handoff",

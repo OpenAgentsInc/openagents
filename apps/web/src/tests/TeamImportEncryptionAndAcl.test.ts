@@ -2,7 +2,6 @@ import { gzipSync } from "node:zlib"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import { markdownToTeamDocJson } from "@openagentsinc/shared/team-doc-schema.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import { ConversationImportUploadStore } from "../server/ConversationImportUploadStore.ts"
@@ -21,9 +20,6 @@ import {
   importConversationFromRaw,
   importConversationsBatch
 } from "../server/ConversationImportService.ts"
-import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { ProContextService } from "../server/ProContextService.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { EventStoreError, SessionEventStore } from "../server/SessionEventStore.ts"
 import type {
   ConvexConversationDoc,
@@ -31,7 +27,6 @@ import type {
   ConvexTurnEventDoc
 } from "../server/sessionEventConvex.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { TeamDocStore, TeamDocStoreError } from "../server/TeamDocStore.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { TraceArchiveStore, TraceArchiveStoreError } from "../server/TraceArchiveStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
@@ -340,182 +335,7 @@ describe("Issues #14512 & #14513: KMS/CMEK Parity Across Import, TraceArchive, T
     assert.strictEqual(lockedTraceErr!.status, 423)
   })
 
-  it("seals TeamDocs (title, docJson, stepJson) and ProContextService contextChunks under oa_v2: KMS/CMEK and enforces 423 Locked", async () => {
-    const localKms = new LocalDevKmsAdapter({ seed: "teamdocs-context-cmek-seed" })
-    const encryptionService = makeEncryptionKeyService({
-      kmsProvider: localKms,
-      defaultKeyResource: EXAMPLE_KEK
-    })
-
-    const teamProjectStore = TeamProjectStore.makeMemory()
-    const aliceId = "acct_doc_alice"
-    const team = await Effect.runPromise(
-      teamProjectStore.createTeam(
-        aliceId,
-        { name: "Confidential Engineering", visibility: "private" },
-        { email: "alice@example.com", displayName: "Alice" }
-      )
-    )
-    const project = await Effect.runPromise(
-      teamProjectStore.upsertProject(aliceId, {
-        name: "Scheduling Initiative",
-        teamId: team.id,
-        visibility: "private"
-      })
-    )
-
-    await Effect.runPromise(
-      encryptionService.registerTeamCmk({
-        teamId: team.id,
-        kmsKeyResource: TEAM_CMEK,
-        kmsProvider: "gcp_kms"
-      })
-    )
-
-    // 1. TeamDocStore at-rest oa_v2: encryption + ProseMirror step encryption + 423 Locked
-    const docStore = TeamDocStore.makeMemory(teamProjectStore, {
-      encryptionService,
-      encryptAtRest: true
-    })
-    const docTitleSentinel = "SECRET-INITIATIVE-ROADMAP-TITLE-901"
-    const docBodySentinel = "SECRET-POS-RESERVATION-SPEC-BODY-902"
-    const initialDocJson = markdownToTeamDocJson(`# Plan\n\nInitial outline for ${docBodySentinel}.`)
-    const createdDoc = await Effect.runPromise(
-      docStore.create(aliceId, team.id, {
-        title: docTitleSentinel,
-        access: "team",
-        memberAccountIds: [],
-        docJson: initialDocJson
-      })
-    )
-    const createdDocDetail = await Effect.runPromise(docStore.get(aliceId, createdDoc.docId))
-    assert.isNotNull(createdDocDetail)
-    assert.strictEqual(createdDocDetail!.title, docTitleSentinel)
-
-    const updatedDocSentinel = "SECRET-STEP-DIFF-PAYLOAD-903"
-    const editedDoc = await Effect.runPromise(
-      docStore.applyEdit(aliceId, createdDoc.docId, {
-        docJson: markdownToTeamDocJson(
-          `# Plan\n\nInitial outline for ${docBodySentinel}.\n\nAdded ${updatedDocSentinel}.`
-        ),
-        actorKind: "agent",
-        actorLabel: "Alice Agent"
-      })
-    )
-    assert.isTrue(editedDoc.ok)
-    assert.isAtLeast(editedDoc.stepsApplied, 1)
-
-    const rawDoc = await Effect.runPromise(
-      docStore.getRawStoredDocForInspection!(createdDoc.docId)
-    )
-    assert.isNotNull(rawDoc)
-    assert.isTrue(rawDoc!.encrypted)
-    assert.isTrue(isVaultCryptoV2Envelope(rawDoc!.title))
-    assert.isTrue(isVaultCryptoV2Envelope(rawDoc!.docJson))
-    assert.notInclude(rawDoc!.title, docTitleSentinel)
-    assert.notInclude(rawDoc!.docJson, docBodySentinel)
-    assert.notInclude(rawDoc!.docJson, updatedDocSentinel)
-    assert.isAtLeast(rawDoc!.steps.length, 1)
-    for (const s of rawDoc!.steps) {
-      assert.isTrue(isVaultCryptoV2Envelope(s.stepJson))
-      assert.notInclude(s.stepJson, docBodySentinel)
-      assert.notInclude(s.stepJson, updatedDocSentinel)
-    }
-
-    // 2. ProContextService contextChunks oa_v2: persistence + cold-start read-through
-    const storedContextRows = new Map<string, Record<string, unknown>>()
-    const mockContextConvex: ConvexAdminClientApi = {
-      url: "https://mock.convex.local",
-      query: <T>(pathName: string, args?: Record<string, unknown>) => {
-        if (pathName === "contextStores:listContextChunksInternal") {
-          const pid = String(args?.["projectId"] ?? "")
-          const rows = [...storedContextRows.values()].filter((r) => r["projectId"] === pid)
-          return Effect.succeed(rows as unknown as T)
-        }
-        return Effect.succeed([] as unknown as T)
-      },
-      mutation: <T>(pathName: string, args?: Record<string, unknown>) => {
-        if (pathName === "contextStores:upsertContextChunkInternal") {
-          const rec = { ...(args ?? {}) }
-          storedContextRows.set(String(rec["chunkId"] ?? ""), rec)
-          return Effect.succeed({ created: true } as unknown as T)
-        }
-        return Effect.succeed({ ok: true } as unknown as T)
-      },
-      action: <T>() => Effect.succeed(null as unknown as T),
-      watchDesktopExec: () => Effect.succeed(null)
-    }
-
-    const baseLayer = Layer.mergeAll(
-      Layer.succeed(TeamProjectStore, teamProjectStore),
-      Layer.succeed(TeamDocStore, docStore),
-      Layer.succeed(EncryptionKeyService, encryptionService),
-      ProjectWorkspaceStore.layerMemory.pipe(
-        Layer.provide(Layer.succeed(TeamProjectStore, teamProjectStore))
-      ),
-      SessionEventStore.layerMemory,
-      MemoryLedgerStore.layerMemory,
-      WorkerBackend.layerUnattached()
-    )
-    const hubLayer = SessionHub.layer.pipe(Layer.provideMerge(baseLayer))
-    const contextLayer1 = ProContextService.layerMemory({
-      convexClient: mockContextConvex
-    }).pipe(Layer.provideMerge(hubLayer))
-
-    const chunkSentinel = "ENCRYPTED_CONTEXT_CHUNK_SENTINEL_4455"
-    await Effect.runPromise(
-      Effect.gen(function*() {
-        const ctxSvc = yield* ProContextService
-        yield* ctxSvc.upsertContextChunk(aliceId, {
-          ownerId: project.id,
-          projectId: project.id,
-          teamId: team.id,
-          scope: "project",
-          visibility: "team",
-          sourceKind: "repo_doc",
-          sourceId: "doc_arch_1",
-          pathOrUrl: "/docs/arch-1.md",
-          title: `Architecture ${chunkSentinel}`,
-          text: `Detailed specification for ${chunkSentinel} under CMEK.`
-        })
-      }).pipe(Effect.provide(contextLayer1))
-    )
-
-    assert.strictEqual(storedContextRows.size, 1)
-    const rawChunkRow = [...storedContextRows.values()][0]!
-    assert.isTrue(isVaultCryptoV2Envelope(String(rawChunkRow["title"] ?? "")))
-    assert.isTrue(isVaultCryptoV2Envelope(String(rawChunkRow["text"] ?? "")))
-    assert.notInclude(JSON.stringify(rawChunkRow), chunkSentinel)
-
-    // Fresh cold-start ProContextService instance hydrates encrypted Convex chunks AND TeamDocs!
-    const contextLayerCold = ProContextService.layerMemory({
-      convexClient: mockContextConvex
-    }).pipe(Layer.provideMerge(hubLayer))
-    const selected = await Effect.runPromise(
-      Effect.gen(function*() {
-        const ctxSvc = yield* ProContextService
-        return yield* ctxSvc.selectProjectContext(aliceId, project.id, {
-          query: `${chunkSentinel} ${updatedDocSentinel}`,
-          maxTokens: 4_000
-        })
-      }).pipe(Effect.provide(contextLayerCold))
-    )
-    const combinedSelectedText = selected.selected
-      .map((s) => `${s.chunk.title} ${s.chunk.text}`)
-      .join("\n")
-    assert.include(combinedSelectedText, chunkSentinel)
-    assert.include(combinedSelectedText, updatedDocSentinel)
-
-    // Disable Team CMEK -> TeamDocStore fails closed with 423 Locked!
-    localKms.disableKey(TEAM_CMEK)
-    await Effect.runPromise(encryptionService.evictTeamDeks(team.id))
-    const lockedDocExit = await Effect.runPromiseExit(docStore.get(aliceId, createdDoc.docId))
-    const lockedDocErr = extractFailure(lockedDocExit) as TeamDocStoreError | null
-    assert.isNotNull(lockedDocErr)
-    assert.strictEqual(lockedDocErr!.status, 423)
-  })
-
-  it("enforces private / people / team conversation & trace ACLs across Alice, Bob, Carol, removed members, and agent context selection", async () => {
+  it("enforces private / people / team conversation & trace ACLs across Alice, Bob, Carol, and removed members", async () => {
     const teamProjectStore = TeamProjectStore.makeMemory()
     const aliceId = "acct_acl_alice"
     const bobId = "acct_acl_bob"
@@ -669,51 +489,7 @@ describe("Issues #14512 & #14513: KMS/CMEK Parity Across Import, TraceArchive, T
     assert.strictEqual(bobTraces.length, 1)
     assert.strictEqual(carolTraces.length, 2)
 
-    // 4. Agent Context Inheritance (ProContextService.selectProjectContext)
-    const docStore = TeamDocStore.makeMemory(teamProjectStore)
-    const baseLayer = Layer.mergeAll(
-      Layer.succeed(TeamProjectStore, teamProjectStore),
-      Layer.succeed(TeamDocStore, docStore),
-      Layer.succeed(SessionEventStore, sessionStore),
-      ProjectWorkspaceStore.layerMemory.pipe(
-        Layer.provide(Layer.succeed(TeamProjectStore, teamProjectStore))
-      ),
-      MemoryLedgerStore.layerMemory,
-      WorkerBackend.layerUnattached()
-    )
-    const ctxLayer = ProContextService.layerMemory().pipe(
-      Layer.provideMerge(SessionHub.layer.pipe(Layer.provideMerge(baseLayer)))
-    )
-
-    const aliceAgentCtx = await Effect.runPromise(
-      Effect.gen(function*() {
-        const svc = yield* ProContextService
-        return yield* svc.selectProjectContext(aliceId, project.id, {
-          query: `${privateSentinel} ${peopleSentinel} ${teamSentinel}`,
-          maxTokens: 6_000
-        })
-      }).pipe(Effect.provide(ctxLayer))
-    )
-    const bobAgentCtx = await Effect.runPromise(
-      Effect.gen(function*() {
-        const svc = yield* ProContextService
-        return yield* svc.selectProjectContext(bobId, project.id, {
-          query: `${privateSentinel} ${peopleSentinel} ${teamSentinel}`,
-          maxTokens: 6_000
-        })
-      }).pipe(Effect.provide(ctxLayer))
-    )
-
-    const aliceCtxDump = JSON.stringify(aliceAgentCtx.selected)
-    const bobCtxDump = JSON.stringify(bobAgentCtx.selected)
-    assert.include(aliceCtxDump, privateSentinel)
-    assert.include(aliceCtxDump, peopleSentinel)
-    assert.include(aliceCtxDump, teamSentinel)
-    assert.notInclude(bobCtxDump, privateSentinel)
-    assert.notInclude(bobCtxDump, peopleSentinel)
-    assert.include(bobCtxDump, teamSentinel)
-
-    // 5. Promote Alice's private conversation -> team: Bob immediately gains access!
+    // 4. Promote Alice's private conversation -> team: Bob immediately gains access!
     await Effect.runPromise(
       sessionStore.updateConversationMeta(aliceId, privConvId, { access: "team" })
     )
@@ -795,7 +571,9 @@ describe("Issues #14512 & #14513: KMS/CMEK Parity Across Import, TraceArchive, T
     const router = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(
       Layer.provide(SessionHub.layer.pipe(Layer.provideMerge(baseLayer)))
     )
-    const { handler, dispose } = HttpRouter.toWebHandler(router)
+    const web = HttpRouter.toWebHandler(router)
+    const handler = (req: Request) => web.handler(req)
+    const dispose = () => web.dispose()
 
     const bearer = (acct: string) =>
       `Bearer ${signNativeAccessToken({ accountId: acct, kind: "person", label: acct }, SECRET)}`

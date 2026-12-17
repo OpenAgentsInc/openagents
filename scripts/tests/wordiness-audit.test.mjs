@@ -176,5 +176,4 @@ test("runAudit returns non-empty multi-surface repo metrics", () => {
   assert.ok(report.surfaces["web-app"])
   assert.ok(report.surfaces["ui-kit"])
   assert.ok(report.surfaces["desktop-native"])
-  assert.ok(report.surfaces["mobile-native"])
 })

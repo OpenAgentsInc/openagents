@@ -5,9 +5,9 @@ title: Desktop & CLI
 navLabel: Desktop & CLI
 group: Clients
 order: 100
-description: "Install OpenAgents Desktop on macOS, Windows, or Linux, run local Agent Q for $0, and inspect hosts with the oa-desktop CLI."
+description: "Install OpenAgents Desktop on macOS, Windows, or Linux, run local Agent Q for $0, and inspect setups with Psionic Code."
 schemaType: TechArticle
-keywords: desktop, cli, macos, windows, linux, agent q, local, oa-desktop
+keywords: desktop, cli, macos, windows, linux, agent q, local, psionic-code
 ---
 # Desktop & CLI
 
@@ -29,13 +29,13 @@ OpenAgents Desktop runs local Agent Q coding turns directly against your folders
 
 ## CLI diagnostics & tooling
 
-Use the `oa-desktop` CLI to verify local setup, list paired workstations, inspect chats, and drive local Agent Q:
+Use `psionic-code` and standalone helpers to verify local setup, inspect synced chats, and search MCP tools:
 
 ```sh
-oa-desktop doctor --json
-oa-desktop hosts --json
-oa-desktop chats list --source all --limit 10 --json
-oa-desktop agent-q status --json
+psionic-code doctor
+psionic-code models
+oa-chats list --limit 10 --json
+oa-mcp search --limit 10 --json
 ```
 
-OpenAgents also ships **[Psionic Code]({{origin}}/docs/psionic-code)** (our fullscreen Effect v4 terminal coding agent with Cloud & Local Metal inference, parallel subagents, MCP, checkpoints, and `/goal` + `/persistent` modes) alongside focused standalone CLIs (`oa-pro`, `oa-mcp`, `oa-chats`, `openagents-mcp`) downloadable directly from `{{origin}}/<name>.cjs`. See [CLI Overview]({{origin}}/docs/cli) for the complete reference.
+OpenAgents ships **[Psionic Code]({{origin}}/docs/psionic-code)** (our fullscreen Effect v4 terminal coding agent with Cloud & Local Metal inference, parallel subagents, MCP, checkpoints, and `/goal` + `/persistent` modes) alongside focused standalone CLIs (`oa-mcp`, `oa-chats`, `openagents-mcp`) downloadable directly from `{{origin}}/<name>.cjs`. See [CLI Overview]({{origin}}/docs/cli) for the complete reference.

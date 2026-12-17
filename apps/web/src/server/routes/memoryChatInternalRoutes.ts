@@ -234,7 +234,6 @@ export const MemoryChatInternalRoutes = HttpRouter.addAll(
     const {
       store,
       teamProjectStore,
-      projectWorkspaceStore,
       memoryStore,
       authenticate
     } = yield* ApiRouteSharedContext
@@ -389,15 +388,15 @@ export const MemoryChatInternalRoutes = HttpRouter.addAll(
               ? rawProjectId
               : undefined
 
-        const wsBundle =
+        const ownedProject =
           effectiveProjectId !== undefined
-            ? yield* projectWorkspaceStore
-                .getWorkspace(opts.accountId, effectiveProjectId)
+            ? yield* teamProjectStore
+                .getProject(opts.accountId, effectiveProjectId)
                 .pipe(Effect.orElseSucceed(() => null))
             : null
 
         let effectiveTeamId: string | undefined =
-          rawTeamId.length > 0 ? rawTeamId : (wsBundle?.project.teamId ?? undefined)
+          rawTeamId.length > 0 ? rawTeamId : (ownedProject?.teamId ?? undefined)
 
         if (effectiveTeamId !== undefined) {
           const allowedTeam = yield* teamProjectStore
@@ -407,19 +406,13 @@ export const MemoryChatInternalRoutes = HttpRouter.addAll(
             return {
               scope,
               effectiveProjectId,
-              wsBundle: null,
               conversations: [] as ReadonlyArray<ConversationSummary>
             }
           }
         }
 
-        if (effectiveProjectId !== undefined && wsBundle === null) {
-          const ownedProject = yield* teamProjectStore
-            .getProject(opts.accountId, effectiveProjectId)
-            .pipe(Effect.orElseSucceed(() => null))
-          if (ownedProject === null) {
-            effectiveTeamId = undefined
-          }
+        if (effectiveProjectId !== undefined && ownedProject === null) {
+          effectiveTeamId = undefined
         }
 
         const fetchLimit = Math.min(250, Math.max(opts.limit * 2, MAX_CHAT_LIST_LIMIT))
@@ -437,7 +430,6 @@ export const MemoryChatInternalRoutes = HttpRouter.addAll(
         return {
           scope,
           effectiveProjectId,
-          wsBundle,
           conversations: filtered.slice(0, opts.limit)
         }
       })
@@ -653,57 +645,17 @@ export const MemoryChatInternalRoutes = HttpRouter.addAll(
               includeEmpty: payload.includeEmpty === true
             })
 
-            const threadByConvId = new Map(
-              (scoped.wsBundle?.threads ?? []).map((t) => [t.conversationId, t] as const)
-            )
-            const openPrsByConvId = new Map<string, Set<number>>()
-            for (const t of scoped.wsBundle?.threads ?? []) {
-              for (const pr of t.prs) {
-                if (pr.status !== "merged" && pr.status !== "closed") {
-                  const set = openPrsByConvId.get(t.conversationId) ?? new Set<number>()
-                  set.add(pr.prNumber)
-                  openPrsByConvId.set(t.conversationId, set)
-                }
-              }
-            }
-            for (const pr of scoped.wsBundle?.pullRequests ?? []) {
-              if (pr.status !== "merged" && pr.status !== "closed") {
-                const set = openPrsByConvId.get(pr.conversationId) ?? new Set<number>()
-                set.add(pr.prNumber)
-                openPrsByConvId.set(pr.conversationId, set)
-              }
-            }
-
-            const chats = scoped.conversations.map((c) => {
-              const thread = threadByConvId.get(c.id)
-              const openPrNumbers = Array.from(openPrsByConvId.get(c.id) ?? []).sort(
-                (a, b) => a - b
-              )
-              return {
-                id: c.id,
-                title: c.title,
-                projectId: c.projectId ?? null,
-                teamId: c.teamId ?? null,
-                pinned: c.pinned,
-                archived: c.archived,
-                lastEventId: c.lastEventId,
-                createdAtMs: c.createdAtMs,
-                updatedAtMs: c.updatedAtMs,
-                ...(scoped.wsBundle?.coordinatorConversationId === c.id
-                  ? { isCoordinator: true }
-                  : {}),
-                ...(thread !== undefined
-                  ? {
-                      triageState: thread.triageState,
-                      branchName: thread.branchName,
-                      triageSummary: thread.triageSummary,
-                      openPrNumbers
-                    }
-                  : openPrNumbers.length > 0
-                    ? { openPrNumbers }
-                    : {})
-              }
-            })
+            const chats = scoped.conversations.map((c) => ({
+              id: c.id,
+              title: c.title,
+              projectId: c.projectId ?? null,
+              teamId: c.teamId ?? null,
+              pinned: c.pinned,
+              archived: c.archived,
+              lastEventId: c.lastEventId,
+              createdAtMs: c.createdAtMs,
+              updatedAtMs: c.updatedAtMs
+            }))
 
             return yield* jsonResponse(
               {

@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
-import { BlogFigure, BlogPage } from "@openagentsinc/ui/docs"
+import { BlogFigure, BlogPage } from "@openagentsinc/ui"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 import {

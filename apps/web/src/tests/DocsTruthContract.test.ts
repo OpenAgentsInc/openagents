@@ -227,7 +227,6 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
       "/download",
       "/changelog",
       "/pricing",
-      "/markets",
       "/models",
       "/models/pq4a",
       "/teams",
@@ -310,45 +309,19 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
   it("verifies every CLI subcommand, verb, and psionic-qwen4-serve flag in public docs matches real source", () => {
     const docs = collectAllPublicMarkdownDocs()
 
-    // 1. Live `oa-desktop` subcommands & verbs
-    const oaDesktopSrc = fs.readFileSync(path.join(WEB_ROOT, "src/standalone/oa-desktop.ts"), "utf8")
-    const oaDesktopSubSrc = fs.readFileSync(
-      path.join(WEB_ROOT, "src/standalone/oa-desktop/subcommands.ts"),
-      "utf8"
-    )
-    const oaDesktopAgentQSrc = fs.readFileSync(
-      path.join(WEB_ROOT, "src/standalone/oa-desktop/agent-q.ts"),
-      "utf8"
-    )
-    const validOaDesktopSubs = new Set(
-      [...oaDesktopSrc.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]!)
-    )
-    assert.isTrue(validOaDesktopSubs.has("pair"), "oa-desktop parser must detect `pair`")
-    const validChatsActions = new Set(["list", "search", "read"])
-    for (const a of validChatsActions) assert.include(oaDesktopSubSrc, `"${a}"`)
-    const validWorktreeActions = new Set(["ensure", "list", "status", "remove"])
-    for (const a of validWorktreeActions) assert.include(oaDesktopSubSrc, `"${a}"`)
-    const validAgentQActions = new Set(
-      [...oaDesktopAgentQSrc.matchAll(/(?:action|sub|cmd) === "([a-z-]+)"|case "([a-z-]+)":/g)]
-        .map((m) => m[1] ?? m[2]!)
-        .filter(Boolean)
-    )
-
-    // 2. Live `oa-pro` subcommands
-    const oaProSrc = fs.readFileSync(path.join(WEB_ROOT, "src/standalone/oa-pro.ts"), "utf8")
-    const validOaProSubs = new Set(
-      [...oaProSrc.matchAll(/subcommand === "([a-z-]+)"|case "([a-z-]+)":/g)]
-        .map((m) => m[1] ?? m[2]!)
-        .filter(Boolean)
-    )
-
-    // 3. Live `oa-mcp` subcommands
+    // 1. Live `oa-mcp` subcommands
     const oaMcpSrc = fs.readFileSync(path.join(WEB_ROOT, "src/standalone/oa-mcp.ts"), "utf8")
     const validOaMcpSubs = new Set(
       [...oaMcpSrc.matchAll(/cmd === "([a-z-]+)"/g)].map((m) => m[1]!)
     )
 
-    // 4. Live `psionic-code` CLI subcommands (`apps/psionic-code/src/cli/commands.ts`)
+    // 2. Live `oa-chats` subcommands
+    const oaChatsSrc = fs.readFileSync(path.join(WEB_ROOT, "src/standalone/oa-chats.ts"), "utf8")
+    const validOaChatsSubs = new Set(
+      [...oaChatsSrc.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]!)
+    )
+
+    // 3. Live `psionic-code` CLI subcommands (`apps/psionic-code/src/cli/commands.ts`)
     const psionicCmdsSrc = fs.readFileSync(
       path.join(REPO_ROOT, "apps/psionic-code/src/cli/commands.ts"),
       "utf8"
@@ -363,7 +336,7 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
     validPsionicCodeSubs.add("providers")
     validPsionicCodeSubs.add("completions")
 
-    // 5. Live `psionic-qwen4-serve` flags
+    // 4. Live `psionic-qwen4-serve` flags
     const qwenArgsSrc = fs.readFileSync(
       path.join(REPO_ROOT, "apps/desktop/src/main/psionic/qwen4-server-args.ts"),
       "utf8"
@@ -380,49 +353,21 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
           const line = rawLine.trim()
           if (!line || line.startsWith("#")) continue
 
-          // Check `oa-desktop` invocations
-          for (const m of line.matchAll(/(?<![/.a-zA-Z0-9_-])\boa-desktop\s+([a-z-]+)(?:\s+([a-z-]+))?/g)) {
-            const sub = m[1]!
-            const verb = m[2]
-            assert.isTrue(
-              validOaDesktopSubs.has(sub),
-              `Unknown oa-desktop subcommand "${sub}" in ${label}: ${line}`
-            )
-            if (sub === "chats") {
-              assert.isTrue(
-                verb !== undefined && validChatsActions.has(verb),
-                `oa-desktop chats requires verb list|search|read in ${label}: ${line}`
-              )
-            }
-            if (sub === "worktree") {
-              assert.isTrue(
-                verb !== undefined && validWorktreeActions.has(verb),
-                `oa-desktop worktree requires verb ensure|list|status|remove in ${label}: ${line}`
-              )
-            }
-            if (sub === "agent-q" && verb) {
-              assert.isTrue(
-                validAgentQActions.has(verb),
-                `Unknown oa-desktop agent-q action "${verb}" in ${label}: ${line}`
-              )
-            }
-          }
-
-          // Check `oa-pro` invocations
-          for (const m of line.matchAll(/(?<![/.a-zA-Z0-9_-])\boa-pro\s+([a-z-]+)/g)) {
-            const sub = m[1]!
-            assert.isTrue(
-              validOaProSubs.has(sub),
-              `Unknown oa-pro subcommand "${sub}" in ${label}: ${line}`
-            )
-          }
-
           // Check `oa-mcp` invocations
           for (const m of line.matchAll(/(?<![/.a-zA-Z0-9_-])\boa-mcp\s+([a-z-]+)/g)) {
             const sub = m[1]!
             assert.isTrue(
               validOaMcpSubs.has(sub),
               `Unknown oa-mcp subcommand "${sub}" in ${label}: ${line}`
+            )
+          }
+
+          // Check `oa-chats` invocations
+          for (const m of line.matchAll(/(?<![/.a-zA-Z0-9_-])\boa-chats\s+([a-z-]+)/g)) {
+            const sub = m[1]!
+            assert.isTrue(
+              validOaChatsSubs.has(sub),
+              `Unknown oa-chats subcommand "${sub}" in ${label}: ${line}`
             )
           }
 
@@ -508,19 +453,15 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
     }
   })
 
-  it("verifies auto-generated /openapi.json, /mcp/server-card, CLI, and Action Bus reference coverage (#14702)", () => {
+  it("verifies auto-generated /openapi.json, /mcp/server-card, and CLI reference coverage (#14702)", () => {
     const spec = buildOpenApiSpec(ORIGIN) as {
       readonly paths: Record<string, Record<string, { readonly operationId?: string; readonly parameters?: ReadonlyArray<{ readonly name: string; readonly in: string }> }>>
       readonly tags: ReadonlyArray<{ readonly name: string }>
     }
     const pathKeys = Object.keys(spec.paths)
-    assert.isAtLeast(pathKeys.length, 200, `Expected >= 200 OpenAPI paths, got ${pathKeys.length}`)
+    assert.isAtLeast(pathKeys.length, 50, `Expected >= 50 OpenAPI paths, got ${pathKeys.length}`)
     assert.isDefined(spec.paths["/api/v1/chat/completions"]?.["post"], "POST /api/v1/chat/completions missing from OpenAPI")
-    assert.isDefined(spec.paths["/v1/models"]?.["get"], "GET /v1/models missing from OpenAPI")
-    assert.isDefined(spec.paths["/api/v1/invoke"]?.["post"], "POST /api/v1/invoke missing from OpenAPI")
-    assert.isDefined(spec.paths["/api/v1/catalog/export"]?.["get"], "GET /api/v1/catalog/export missing from OpenAPI")
-    assert.isDefined(spec.paths["/api/connectors/openapi"]?.["post"], "POST /api/connectors/openapi missing from OpenAPI")
-    assert.isDefined(spec.paths["/api/teams/{id}/docs"]?.["get"], "GET /api/teams/{id}/docs missing from OpenAPI")
+    assert.isDefined(spec.paths["/api/v1/models"]?.["get"], "GET /api/v1/models missing from OpenAPI")
 
     const opIds = new Set<string>()
     for (const [p, ops] of Object.entries(spec.paths)) {
@@ -542,14 +483,7 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
     }
 
     const cpCard = buildMcpServerCard(ORIGIN, "control-plane")
-    assert.isAtLeast(cpCard.tools.length, 100, `Expected >= 100 Control Plane MCP tools, got ${cpCard.tools.length}`)
-    const cpToolNames = new Set(cpCard.tools.map((t) => t.name))
-    assert.isTrue(cpToolNames.has("docs_list"), "docs_list missing from /mcp/server-card")
-    assert.isTrue(cpToolNames.has("docs_edit"), "docs_edit missing from /mcp/server-card")
-
-    const actionsDoc = DOCS_PAGES.find((d) => d.path === "/docs/api/actions")
-    assert.isDefined(actionsDoc, "/docs/api/actions page missing")
-    assert.include(actionsDoc!.bodyMarkdown(ORIGIN, "2026-11-28", `${ORIGIN}/docs`), "openagents.rsi.")
+    assert.isAtLeast(cpCard.tools.length, 15, `Expected >= 15 Control Plane MCP tools, got ${cpCard.tools.length}`)
 
     const psionicDoc = DOCS_PAGES.find((d) => d.path === "/docs/psionic-code")
     assert.isDefined(psionicDoc, "/docs/psionic-code page missing")

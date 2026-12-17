@@ -323,8 +323,7 @@ export const DesktopHostRoutes = HttpRouter.addAll(
                   )
                 : ""
             const bridgeUrl = `${origin}/desktop-host-bridge.mjs`
-            const cliUrl = `${origin}/oa-desktop.cjs`
-            const installPrefix = `mkdir -p ~/.openagents/bin && curl -fsSL ${bridgeUrl} -o ~/.openagents/bin/desktop-host-bridge.mjs && curl -fsSL ${cliUrl} -o ~/.openagents/bin/oa-desktop && chmod +x ~/.openagents/bin/oa-desktop`
+            const installPrefix = `mkdir -p ~/.openagents/bin && curl -fsSL ${bridgeUrl} -o ~/.openagents/bin/desktop-host-bridge.mjs`
             const command =
               token.length > 0
                 ? `${installPrefix} && node ~/.openagents/bin/desktop-host-bridge.mjs --origin ${origin} --token "${token}" --workspace "$PWD"`
@@ -380,8 +379,7 @@ export const DesktopHostRoutes = HttpRouter.addAll(
                   )
                 : ""
             const bridgeUrl = `${origin}/desktop-host-bridge.mjs`
-            const cliUrl = `${origin}/oa-desktop.cjs`
-            const installPrefix = `mkdir -p ~/.openagents/bin && curl -fsSL ${bridgeUrl} -o ~/.openagents/bin/desktop-host-bridge.mjs && curl -fsSL ${cliUrl} -o ~/.openagents/bin/oa-desktop && chmod +x ~/.openagents/bin/oa-desktop`
+            const installPrefix = `mkdir -p ~/.openagents/bin && curl -fsSL ${bridgeUrl} -o ~/.openagents/bin/desktop-host-bridge.mjs`
             const command =
               token.length > 0
                 ? `${installPrefix} && node ~/.openagents/bin/desktop-host-bridge.mjs --origin ${origin} --token "${token}" --workspace "$PWD"`

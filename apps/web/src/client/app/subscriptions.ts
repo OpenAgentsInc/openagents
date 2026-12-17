@@ -136,15 +136,6 @@ export const bareWorkerEventsSubscription = Subscription.make(
           ) {
             ev.preventDefault()
             emitMsg(queue, AppMsg.ToggledChatInfoSidebar())
-          } else if (
-            (ev.metaKey || ev.ctrlKey) &&
-            ev.shiftKey &&
-            !ev.altKey &&
-            ev.key.toLowerCase() === "u"
-          ) {
-            ev.preventDefault()
-            emitMsg(queue, AppMsg.ToggledSurgeryStudio())
-
           }
         }
         const onLiveConversations = (
@@ -517,27 +508,6 @@ export const makeAppConvexTeamDetailsLiveSubscription = (accountId: string, team
             const _liveConn = getLiveConvexConnection()
               if (_liveConn !== null) {
                 _liveConn.unwatchTeamDetails(tid)
-            }
-          }
-        }),
-        (cleanup) => Effect.sync(cleanup)
-      )
-    )
-  )
-
-export const makeAppConvexProjectWorkspaceLiveSubscription = (accountId: string, projectId: string) =>
-  Subscription.make("openagents/AppConvexProjectWorkspaceLive", [accountId, projectId] as const, ([, pid]) =>
-    Stream.callback<AppMsg>(() =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const _liveConn = getLiveConvexConnection()
-            if (_liveConn !== null) {
-              _liveConn.watchProjectWorkspace(pid)
-          }
-          return () => {
-            const _liveConn = getLiveConvexConnection()
-              if (_liveConn !== null) {
-                _liveConn.unwatchProjectWorkspace(pid)
             }
           }
         }),
@@ -1245,13 +1215,6 @@ export const bareLocalModelSubscription = Subscription.make(
             if (ev["kind"] === "mcp_state") {
               const connectors = parseAppMcpConnectors(ev["mcpState"])
               emitMsg(queue, AppMsg.McpConnectorsReceived({ connectors: [...connectors] }))
-            }
-
-            if (ev["kind"] === "surgery_studio_popout") {
-              emitMsg(
-                queue,
-                AppMsg.SurgeryStudioPopoutSettled({ poppedOut: ev["poppedOut"] === true })
-              )
             }
             if (ev["kind"] === "dictation_event") { const dm = mapDictationIdeEventToMsg(ev); if (dm) emitMsg(queue, dm) }
             if (ev["kind"] === "voice_open_view") {

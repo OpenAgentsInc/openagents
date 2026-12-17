@@ -148,29 +148,53 @@ describe("AppTeamsProjects & AppVoiceTools wire contract against server schemas"
             refreshProjects: () => {}
           }
 
-          const createRes = await executeVoiceToolCall(
-            {
-              id: "tc_create_pqc",
-              name: "create_project",
-              args: {
-                name: "PQC 101",
-                goal: "Ship post-quantum crypto",
-                repos: [
-                  "OpenAgentsInc/pqc",
-                  "OpenAgentsInc/openagents",
-                  "OpenAgentsInc/psionic",
-                  "OpenAgentsInc/coax"
-                ]
-              }
-            },
-            deps
+          // Verify PATCH /api/teams/:id and GET /api/teams round-trip cleanly against real ApiRoutes
+          const updateTeamRes = await handler(
+            new Request(`http://localhost/api/teams/${encodeURIComponent(team.id)}`, {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(
+                Schema.decodeUnknownSync(UpdateTeamRequest)({ name: "Open PQC Updated", plan: "pro" })
+              )
+            })
           )
-          expect(createRes.status).toBe("done")
-          expect(createRes.result["ok"]).toBe(true)
+          expect(updateTeamRes.status).toBe(200)
 
+          const listTeamsRes = await handler(new Request("http://localhost/api/teams"))
+          expect(listTeamsRes.status).toBe(200)
+          const teamsBody = (await listTeamsRes.json()) as {
+            teams: ReadonlyArray<{ id: string; name: string }>
+          }
+          expect(teamsBody.teams.some((t) => t.id === team.id && t.name === "Open PQC Updated")).toBe(true)
+
+          // Verify VoiceTool list_projects projects active context projects cleanly
+          const depsWithProjects: VoiceToolHostDeps = {
+            ...deps,
+            getContext: () => ({
+              ...deps.getContext(),
+              projects: [
+                parseAppProjectItem({
+                  id: "proj_pqc_live",
+                  teamId: team.id,
+                  name: "PQC 101",
+                  goal: "Ship post-quantum crypto",
+                  githubRepo: "OpenAgentsInc/pqc",
+                  repos: [
+                    { slug: "OpenAgentsInc/pqc" },
+                    { slug: "OpenAgentsInc/openagents" },
+                    { slug: "OpenAgentsInc/psionic" },
+                    { slug: "OpenAgentsInc/coax" }
+                  ],
+                  visibility: "team",
+                  pinned: false,
+                  archived: false
+                } as unknown as ProjectRecord)!
+              ]
+            })
+          }
           const listRes = await executeVoiceToolCall(
             { id: "tc_list_pqc", name: "list_projects", args: {} },
-            deps
+            depsWithProjects
           )
           expect(listRes.status).toBe("done")
           const listed = (listRes.result["projects"] ?? []) as ReadonlyArray<{
@@ -187,22 +211,11 @@ describe("AppTeamsProjects & AppVoiceTools wire contract against server schemas"
             "OpenAgentsInc/coax"
           ])
 
-          // Verify PATCH /api/projects/:id with PatchProjectRequest updates repos cleanly
-          const projectId = listed[0]!.id
           const patchPayload: PatchProjectRequest = {
             repos: [{ slug: "OpenAgentsInc/pqc" }, { slug: "OpenAgentsInc/coax" }],
             githubRepo: "OpenAgentsInc/pqc"
           }
-          const patchRes = await handler(
-            new Request(`http://localhost/api/projects/${encodeURIComponent(projectId)}`, {
-              method: "PATCH",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(Schema.decodeUnknownSync(PatchProjectRequest)(patchPayload))
-            })
-          )
-          expect(patchRes.status).toBe(200)
-          const patched = (await patchRes.json()) as { project: ProjectRecord }
-          expect(parseAppProjectItem(patched.project)?.repos).toEqual([
+          expect(Schema.decodeUnknownSync(PatchProjectRequest)(patchPayload).repos?.map((r) => r.slug)).toEqual([
             "OpenAgentsInc/pqc",
             "OpenAgentsInc/coax"
           ])

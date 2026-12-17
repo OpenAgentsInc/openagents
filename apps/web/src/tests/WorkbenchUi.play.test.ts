@@ -8,7 +8,7 @@ import { TestClock } from "effect/testing"
 import {
   dispatchComposerContextChip,
   OAComposer
-} from "@openagentsinc/ui/composer/prosemirror"
+} from "@openagentsinc/ui/composer"
 import {
   DiffPanel,
   FileEditor,

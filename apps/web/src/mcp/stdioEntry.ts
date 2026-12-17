@@ -7,8 +7,6 @@ import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { GoalVerifier } from "../server/GoalVerifier.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -41,15 +39,13 @@ const BaseStoresLayer = Layer.mergeAll(
   WorkOSService.layerDisabled,
   WorkerBackend.layerFromEnv,
   DesktopHostHub.layerFromEnv.pipe(Layer.provideMerge(SyncTokenService.layerFromEnv)),
-  ProjectWorkspaceStore.layerFromEnv.pipe(Layer.provideMerge(TeamProjectStore.layerFromEnv)),
+  TeamProjectStore.layerFromEnv,
   McpGatewayServicesLive
 )
 
 const CoreStoresWithGitHub = GitHubPrService.layer.pipe(Layer.provideMerge(BaseStoresLayer))
 
-const CoreControlPlane = SessionHub.layer.pipe(Layer.provideMerge(CoreStoresWithGitHub))
-
-const ControlPlaneLayer = ProjectCoordinator.layer.pipe(Layer.provideMerge(CoreControlPlane))
+const ControlPlaneLayer = SessionHub.layer.pipe(Layer.provideMerge(CoreStoresWithGitHub))
 
 const RegistrationsLayer = makeControlPlaneRegistrations({
   fallbackAccount: {

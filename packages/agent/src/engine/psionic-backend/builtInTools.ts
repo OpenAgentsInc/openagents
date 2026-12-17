@@ -3,7 +3,9 @@
  * `shell`, `bash`, `todoread`, `todowrite`, `webfetch`, `websearch`, `question`,
  * `subagent`) for `PsionicRuntimeBackend` (`Wave 4B` / `#14810`).
  */
+import fs from "node:fs"
 import path from "node:path"
+import { detectImageMediaType } from "../../tools/workspaceTools.ts"
 import { Tool, type WebSearch } from "../pluginContract.ts"
 import { Form } from "../pluginContract.ts"
 import * as Deferred from "effect/Deferred"
@@ -158,17 +160,70 @@ export function createBuiltInTools(bridge: BuiltInToolsBridge): ReadonlyArray<To
         required: ["filePath"]
       } as unknown as Tool.Info["input"],
       execute: (inp, ctx) =>
-        runWsTool("read", "read", inp, ctx, (rec, cwd) => {
+        Effect.gen(function* () {
+          const sid = String(ctx.sessionID)
+          const cwd = bridge.getSessionCwd(sid)
+          const rec = asObj(inp)
           const p = pickStr(rec, "filePath", "path", "file_path")
           const abs = p ? (path.isAbsolute(p) ? p : path.resolve(cwd, p)) : cwd
-          return {
+          const start =
+            typeof rec["offset"] === "number" && Number.isFinite(rec["offset"])
+              ? Math.max(1, Math.floor(rec["offset"]))
+              : 1
+          const maxLines =
+            typeof rec["limit"] === "number" && Number.isFinite(rec["limit"])
+              ? Math.max(1, Math.min(5_000, Math.floor(rec["limit"])))
+              : 2_000
+
+          let textSliceResult: string | null = null
+          try {
+            const st = fs.statSync(abs)
+            if (st.isFile() && st.size <= 10 * 1024 * 1024) {
+              const rawBuf = fs.readFileSync(abs)
+              if (detectImageMediaType(rawBuf, abs) === null) {
+                let hasNul = false
+                const probe = Math.min(rawBuf.length, 4_096)
+                for (let i = 0; i < probe; i += 1) {
+                  if (rawBuf[i] === 0) {
+                    hasNul = true
+                    break
+                  }
+                }
+                if (!hasNul) {
+                  yield* bridge
+                    .assertPermission({ sessionID: sid, action: "read", resources: [abs] })
+                    .pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))
+                  const allLines = rawBuf.toString("utf8").split(/\r?\n/)
+                  const totalLines = allLines.length
+                  const startIdx = Math.min(totalLines, start - 1)
+                  const endIdx = Math.min(totalLines, startIdx + maxLines)
+                  const rel = path.relative(cwd, abs)
+                  const display = !rel.startsWith("..") && !path.isAbsolute(rel) && rel.length > 0 ? rel : path.basename(abs)
+                  const width = String(Math.max(1, endIdx)).length
+                  const body = allLines
+                    .slice(startIdx, endIdx)
+                    .map((line, idx) => `${String(startIdx + idx + 1).padStart(width, " ")} | ${line}`)
+                    .join("\n")
+                  textSliceResult = `File: ${display} (lines ${startIdx + 1}-${Math.max(startIdx + 1, endIdx)} of ${totalLines})\n${body}`
+                }
+              }
+            }
+          } catch (err) {
+            if (err instanceof Tool.Error) return yield* err
+          }
+
+          if (textSliceResult !== null) {
+            return { content: [{ type: "text" as const, text: textSliceResult }] }
+          }
+
+          return yield* runWsTool("read", "read", inp, ctx, () => ({
             args: {
               filePath: abs,
               ...(typeof rec["offset"] === "number" ? { offset: rec["offset"] } : {}),
-              ...(typeof rec["limit"] === "number" ? { limit: rec["limit"] } : {})
+              limit: maxLines
             },
             resources: [abs]
-          }
+          }))
         })
     },
     {
@@ -459,14 +514,18 @@ export function createBuiltInTools(bridge: BuiltInToolsBridge): ReadonlyArray<To
       execute: (inp, ctx) =>
         Effect.gen(function* () {
           const rec = asObj(inp)
+          const agentName = pickStr(rec, "agent") || "general"
+          const agentLower = agentName.toLowerCase()
+          const defaultBg = agentLower !== "explore" && agentLower !== "past_chat"
+          const isBackground = typeof rec["background"] === "boolean" ? rec["background"] : defaultBg
           const res = yield* bridge.runSubagentCall({
             parentSessionID: String(ctx.sessionID),
-            agent: pickStr(rec, "agent") || "general",
+            agent: agentName,
             description: pickStr(rec, "description") || "Subagent",
             prompt: typeof rec["prompt"] === "string" ? rec["prompt"] : "",
             ...(typeof rec["model"] === "string" && rec["model"].trim() ? { model: rec["model"].trim() } : {}),
             ...(typeof rec["sessionID"] === "string" && rec["sessionID"].trim() ? { sessionID: rec["sessionID"].trim() } : {}),
-            ...(rec["background"] === true ? { background: true } : {})
+            ...(isBackground ? { background: true } : {})
           }).pipe(Effect.mapError((e) => new Tool.Error({ message: e.message })))
           return {
             content: [{ type: "text" as const, text: res.output }],

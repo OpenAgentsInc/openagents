@@ -6,28 +6,20 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { MeshWorkspaceCoreTab } from "@openagentsinc/ui/desktop-kit"
 import { SPLINE_GRAPH_INITIAL_STATE } from "@openagentsinc/ui"
 import {
-  ClaimMeshSwarmXpCmd,
   CreateCreditsCheckoutCmd,
   CreateMeshApiKeyCmd,
-  CreateMeshForgeJobCmd,
   DispatchRemoteSwarmControlCmd,
   FetchMeshApiKeysCmd,
   FetchMeshCreditsCmd,
-  FetchMeshEarnStatusCmd,
-  FetchMeshForgeJobDetailCmd,
-  FetchMeshForgeJobsCmd,
   FetchMeshOverviewCmd,
   FetchMeshTopologyCmd,
   FetchPirateFacePyramidCmd,
   InitDesktopPairCmd,
-  PublishForgeJobCmd,
   RevokeMeshApiKeyCmd,
   SearchPirateFaceCmd,
   ToggleDesktopSwarmSeedCmd,
   UpdateMeshApiKeyCmd,
-  UpdateMeshEarnPrefsCmd,
   buildPlaygroundDeepLink,
-  forgeModeToApi,
   isMeshPlaygroundAlias,
   meshRouteForTab,
   normalizeMeshTab,
@@ -59,13 +51,7 @@ const commandsForTab = (tab: MeshWorkspaceCoreTab, authenticated: boolean) => {
   )
   switch (tab) {
     case "earn":
-      return [
-        overviewCmd,
-        creditsCmd,
-        Command.map(FetchMeshEarnStatusCmd.make({}), (res) =>
-          MeshPageMessage.SettledEarnStatus(res)
-        )
-      ]
+    case "forge":
     case "network":
       return [
         overviewCmd,
@@ -85,13 +71,6 @@ const commandsForTab = (tab: MeshWorkspaceCoreTab, authenticated: boolean) => {
       ]
     case "playground":
       return [overviewCmd, creditsCmd]
-    case "forge":
-      return [
-        overviewCmd,
-        Command.map(FetchMeshForgeJobsCmd.make({}), (res) =>
-          MeshPageMessage.SettledForgeJobs(res)
-        )
-      ]
     case "api":
       return [
         overviewCmd,
@@ -312,90 +291,13 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       })
     },
 
-    // --- Earn ---
-    SettledEarnStatus: ($, { ok, status, error }) =>
-      ok && status !== null
-        ? $.evolve({ earnStatus: status, creditsBalanceMicros: status.balanceUsdMicros })
-        : error !== null
-          ? $.evolve({ notice: { tone: "danger", text: clampNotice(error) } })
-          : $.model,
-
-    ClickedToggleEarning: ($) => {
-      const nextEnabled = !($.model.earnStatus?.earning ?? $.model.overview?.account?.earning ?? true)
-      return $.evolve({ togglingEarning: true, notice: null }).run(
-        Command.map(UpdateMeshEarnPrefsCmd.make({ enabled: nextEnabled }), (res) =>
-          MeshPageMessage.SettledEarnPrefs({
-            ok: res.ok,
-            enabled: res.preferences?.enabled ?? null,
-            error: res.error
-          })
-        )
-      )
-    },
-
-    ToggledEarnClass: ($, { classId, enabled }) =>
-      $.evolve({ updatingClassId: classId, notice: null }).run(
-        Command.map(UpdateMeshEarnPrefsCmd.make({ classId, classEnabled: enabled }), (res) =>
-          MeshPageMessage.SettledEarnPrefs({
-            ok: res.ok,
-            enabled: res.preferences?.enabled ?? null,
-            error: res.error
-          })
-        )
-      ),
-
-    SettledEarnPrefs: ($, { ok, enabled, error }) => {
-      const nextNotice = ok
-        ? enabled === false
-          ? { tone: "info" as const, text: "Earn mode paused." }
-          : { tone: "success" as const, text: "Earn preferences saved." }
-        : { tone: "danger" as const, text: clampNotice(error ?? "Could not save preferences.") }
-      return $.evolve({
-        togglingEarning: false,
-        updatingClassId: null,
-        notice: nextNotice
-      }).run(
-        Command.map(FetchMeshEarnStatusCmd.make({}), (res) =>
-          MeshPageMessage.SettledEarnStatus(res)
-        ),
-        Command.map(FetchMeshOverviewCmd.make({}), (res) =>
-          MeshPageMessage.SettledOverview(res)
-        )
-      )
-    },
-
-    ClickedClaimRewards: ($) =>
-      $.evolve({ claimingRewards: true, notice: null }).run(
-        Command.map(ClaimMeshSwarmXpCmd.make({}), (res) =>
-          MeshPageMessage.SettledClaimRewards({
-            ok: res.ok,
-            claimedCents: res.claimedCents,
-            error: res.error
-          })
-        )
-      ),
-
-    SettledClaimRewards: ($, { ok, claimedCents, error }) =>
-      $.evolve({
-        claimingRewards: false,
-        notice: ok
-          ? {
-              tone: "success",
-              text:
-                claimedCents > 0
-                  ? `Claimed $${(claimedCents / 100).toFixed(2)} in credits.`
-                  : "Rewards synced."
-            }
-          : { tone: "danger", text: clampNotice(error ?? "Could not claim rewards.") }
-      }).run(
-        Command.map(FetchMeshEarnStatusCmd.make({}), (res) =>
-          MeshPageMessage.SettledEarnStatus(res)
-        ),
-        Command.map(FetchMeshCreditsCmd.make({}), (res) =>
-          MeshPageMessage.SettledCredits(res)
-        )
-      ),
-
+    // --- Earn (retired in v1) ---
+    SettledEarnStatus: ($) => $.model,
+    ClickedToggleEarning: ($) => $.model,
+    ToggledEarnClass: ($) => $.model,
+    SettledEarnPrefs: ($) => $.model,
+    ClickedClaimRewards: ($) => $.model,
+    SettledClaimRewards: ($) => $.model,
     ToggledActivityItem: ($, { id }) =>
       $.evolve({
         expandedActivityId: $.model.expandedActivityId === id ? null : id
@@ -468,9 +370,9 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       ),
 
     ClickedSyncFleet: ($) =>
-      $.evolve({ syncingFleet: true, notice: null }).run(
-        Command.map(UpdateMeshEarnPrefsCmd.make({}), (res) =>
-          MeshPageMessage.SettledSyncFleet({ ok: res.ok, error: res.error })
+      $.evolve({ syncingFleet: false, fleetSynced: true, notice: { tone: "success", text: "Fleet refreshed." } }).run(
+        Command.map(FetchMeshTopologyCmd.make({}), (res) =>
+          MeshPageMessage.SettledTopology(res)
         )
       ),
 
@@ -621,125 +523,20 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
         pgTelemetry: null
       }),
 
-    // --- Forge ---
-    SettledForgeJobs: ($, { ok, jobs, error }) => {
-      if (!ok) {
-        return error !== null
-          ? $.evolve({ notice: { tone: "danger", text: clampNotice(error) } })
-          : $.model
-      }
-      const nextSelected =
-        $.model.forgeSelectedJobId !== null &&
-        jobs.some((j) => j.jobId === $.model.forgeSelectedJobId)
-          ? $.model.forgeSelectedJobId
-          : (jobs[0]?.jobId ?? null)
-      return $.evolve({ forgeJobs: [...jobs], forgeSelectedJobId: nextSelected })
-    },
-
+    // --- Forge (retired in v1) ---
+    SettledForgeJobs: ($) => $.model,
     SelectedForgeFilter: ($, { filter }) => $.evolve({ forgeFilter: filter }),
-
-    SelectedForgeJob: ($, { id }) =>
-      $.evolve({ forgeSelectedJobId: id }).run(
-        Command.map(FetchMeshForgeJobDetailCmd.make({ jobId: id }), (res) =>
-          MeshPageMessage.SettledForgeJobDetail(res)
-        )
-      ),
-
-    SettledForgeJobDetail: ($, { ok, job }) => {
-      if (!ok || job === null) return $.model
-      const exists = $.model.forgeJobs.some((j) => j.jobId === job.jobId)
-      const nextJobs = exists
-        ? $.model.forgeJobs.map((j) => (j.jobId === job.jobId ? job : j))
-        : [job, ...$.model.forgeJobs]
-      return $.evolve({ forgeJobs: nextJobs })
-    },
-
-    ToggledForgeNewJob: ($) =>
-      $.evolve({ forgeNewJobOpen: !$.model.forgeNewJobOpen, notice: null }),
-
+    SelectedForgeJob: ($, { id }) => $.evolve({ forgeSelectedJobId: id }),
+    SettledForgeJobDetail: ($) => $.model,
+    ToggledForgeNewJob: ($) => $.model,
     ChangedForgeNewJobName: ($, { value }) => $.evolve({ forgeNewJobName: value }),
     ChangedForgeNewJobMode: ($, { mode }) => $.evolve({ forgeNewJobMode: mode }),
     ChangedForgeNewJobBaseModel: ($, { value }) => $.evolve({ forgeNewJobBaseModel: value }),
-
-    ClickedCreateForgeJob: ($) => {
-      const name = $.model.forgeNewJobName.trim()
-      if (name.length === 0) {
-        return $.evolve({ notice: { tone: "warning", text: "Enter an adapter name first." } })
-      }
-      return $.evolve({ forgeCreating: true, notice: null }).run(
-        Command.map(
-          CreateMeshForgeJobCmd.make({
-            name,
-            baseModel: $.model.forgeNewJobBaseModel,
-            mode: forgeModeToApi($.model.forgeNewJobMode)
-          }),
-          (res) => MeshPageMessage.SettledCreateForgeJob(res)
-        )
-      )
-    },
-
-    SettledCreateForgeJob: ($, { ok, job, error }) =>
-      ok && job !== null
-        ? $.evolve({
-            forgeCreating: false,
-            forgeNewJobOpen: false,
-            forgeNewJobName: "",
-            forgeSelectedJobId: job.jobId,
-            forgeJobs: [job, ...$.model.forgeJobs.filter((j) => j.jobId !== job.jobId)],
-            notice: { tone: "success", text: "Forge job queued." }
-          })
-        : $.evolve({
-            forgeCreating: false,
-            notice: { tone: "danger", text: clampNotice(error ?? "Could not queue Forge job.") }
-          }),
-
-    ClickedTestForgeJob: ($, { id }) => {
-      const job = $.model.forgeJobs.find((j) => j.jobId === id)
-      const checkpointHref = buildPlaygroundDeepLink({
-        model: job?.status === "done" ? `ckpt:${id}` : (job?.baseModel ?? $.model.pgModel)
-      })
-      if (typeof window !== "undefined" && $.props.embedded !== true) {
-        window.location.assign(checkpointHref)
-        return $.model
-      }
-      const targetModel = job?.status === "done" ? `ckpt:${id}` : (job?.baseModel ?? $.model.pgModel)
-      const prompt = job
-        ? `Evaluate adapter ${job.name} on a concise test task.`
-        : $.model.pgPrompt
-      const tr = $.evolve({
-        tab: "playground",
-        pgModel: targetModel,
-        pgPrompt: prompt,
-        notice: { tone: "info", text: `Loaded ${job?.name ?? "adapter"} in Playground.` }
-      })
-      if ($.props.embedded === true) {
-        return tr.run(...commandsForTab("playground", $.props.authenticated))
-      }
-      const pushCmd = nav.pushTab("playground")
-      return pushCmd !== null ? tr.run(pushCmd) : tr
-    },
-
-    ClickedPublishForgeJob: ($, { id }) =>
-      $.evolve({ forgePublishingJobId: id, notice: null }).run(
-        Command.map(PublishForgeJobCmd.make({ jobId: id }), (res) =>
-          MeshPageMessage.SettledPublishForgeJob(res)
-        )
-      ),
-
-    SettledPublishForgeJob: ($, { ok, published, error }) =>
-      ok && published !== null
-        ? $.evolve({
-            forgePublishingJobId: null,
-            forgePublishedByJobId: {
-              ...$.model.forgePublishedByJobId,
-              [published.jobId]: published
-            },
-            notice: { tone: "success", text: "Published adapter to PirateFace." }
-          })
-        : $.evolve({
-            forgePublishingJobId: null,
-            notice: { tone: "warning", text: clampNotice(error ?? "Could not publish adapter.") }
-          }),
+    ClickedCreateForgeJob: ($) => $.model,
+    SettledCreateForgeJob: ($) => $.model,
+    ClickedTestForgeJob: ($) => $.model,
+    ClickedPublishForgeJob: ($) => $.model,
+    SettledPublishForgeJob: ($) => $.model,
 
     // --- API Keys ---
     SettledApiKeys: ($, { ok, keys, error }) =>

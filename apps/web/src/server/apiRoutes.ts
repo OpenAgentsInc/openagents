@@ -17,13 +17,8 @@ import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
-import { OperatorInboxRoutes } from "./routes/operatorInboxRoutes.ts"
-import { OperatorRolesRoutes } from "./routes/operatorRolesRoutes.ts"
 import { PreviewRoutes } from "./routes/previewRoutes.ts"
-import { ProjectAutomationRoutes } from "./routes/projectAutomationRoutes.ts"
-import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
 import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
-import { TeamDocsRoutes } from "./routes/teamDocsRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { TraceRoutes } from "./routes/traceRoutes.ts"
 
@@ -317,12 +312,7 @@ export const ApiRoutes = Layer.mergeAll(
   ConversationSyncRoutes,
   SessionControlRoutes,
   TeamsRoutes,
-  TeamDocsRoutes,
-  ProjectsRoutes,
-  ProjectAutomationRoutes,
   DesktopHostRoutes,
   MemoryChatInternalRoutes,
   TraceRoutes
 )
-
-export { OperatorInboxRoutes, OperatorRolesRoutes }

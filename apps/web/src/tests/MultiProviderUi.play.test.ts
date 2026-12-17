@@ -21,7 +21,7 @@ import {
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { OAComposer } from "@openagentsinc/ui/composer"
 
 const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
   makeManagedProviderAccount("acct_ui_29", 1_750_000_000_000),

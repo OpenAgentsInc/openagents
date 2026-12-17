@@ -24,56 +24,21 @@ import { runCodeModeProgram } from "./CodeModeRuntime.ts"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth } from "../server/Auth.ts"
-import { BriefingService } from "../server/BriefingService.ts"
-import {
-  InteractionService,
-  makeInteractionServiceImpl
-} from "../server/InteractionService.ts"
 import { BrowserSessionVault } from "../server/BrowserSessionVault.ts"
-import { CapabilityGrantService } from "../server/CapabilityGrantService.ts"
-import { ConsumerOAuthService } from "../server/ConsumerOAuthService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
-import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { HybridOffloadRouter } from "../server/HybridOffloadRouter.ts"
 import { ManagedPolicy } from "../server/ManagedPolicy.ts"
-import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { MobilePushService } from "../server/MobilePushService.ts"
 import { PreviewService } from "../server/PreviewService.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SecretProviderRegistry } from "../server/secrets/SecretProvider.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { TeamDocStore } from "../server/TeamDocStore.ts"
-import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { TestTimeCapabilityService } from "../server/TestTimeCapabilityService.ts"
 import { UrlReaderService } from "../server/UrlReaderService.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import {
-  BriefingsMcpToolkit,
-  makeBriefingsToolkitHandlers
-} from "./BriefingsControlPlane.ts"
-import {
-  InteractionsMcpToolkit,
-  makeInteractionsToolkitHandlers
-} from "./InteractionsControlPlane.ts"
-import {
-  makeProPrimitivesToolkitHandlers,
-  ProPrimitivesMcpToolkit,
-  resolveProPrimitivesServicesWithFallbacks
-} from "./ProPrimitivesControlPlane.ts"
-import { ActionInvokeService } from "../server/ActionInvokeService.ts"
-import { ActionBusMcpToolkit, makeActionBusToolkitHandlers } from "./ActionBusControlPlane.ts"
-import { DocsMcpToolkit, makeDocsToolkitHandlers } from "./DocsControlPlane.ts"
 import {
   BrowserMcpToolkit,
   makeBrowserToolkitHandlers
 } from "./BrowserControlPlane.ts"
-import {
-  CapabilitiesMcpToolkit,
-  makeCapabilitiesToolkitHandlers
-} from "./CapabilitiesControlPlane.ts"
 import {
   makeOpenAgentsToolkitHandlers,
   OPENAGENTS_CONTROL_PLANE_SKILL_FILES,
@@ -81,7 +46,6 @@ import {
   OpenAgentsControlPlaneSkill,
   OpenAgentsMcpToolkit
 } from "./ControlPlaneServer.ts"
-import { McpCredentialVault } from "./CredentialVault.ts"
 import { summarizeTurnEvents } from "./ext/Tasks.ts"
 import { McpGateway, type GatewayToolDescriptor } from "./Gateway.ts"
 import { hasRequiredScopes } from "./OAuthPolicy.ts"
@@ -92,26 +56,9 @@ import {
   type McpAccountContext
 } from "./OAuthServer.ts"
 import {
-  makePersonalConnectorsToolkitHandlers,
-  PersonalConnectorsMcpToolkit
-} from "./PersonalConnectorsControlPlane.ts"
-import {
-  makeScopedConnectorsToolkitHandlers,
-  ScopedConnectorsMcpToolkit
-} from "./ScopedConnectorsControlPlane.ts"
-import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
-import {
-  OpenApiConnectorRegistry,
-  type IndexedOpenApiToolDescriptor
-} from "../server/connectors/openapi/OpenApiConnectorRegistry.ts"
-import {
   makePreviewToolkitHandlers,
   PreviewMcpToolkit
 } from "./PreviewControlPlane.ts"
-import {
-  makeProjectsToolkitHandlers,
-  ProjectsMcpToolkit
-} from "./ProjectsControlPlane.ts"
 import {
   makeRuntimesToolkitHandlers,
   RuntimesMcpToolkit
@@ -361,7 +308,6 @@ interface IndexedGatewayTool {
   readonly flatName: string
   readonly connectorId?: string | undefined
   readonly remoteToolName?: string | undefined
-  readonly openApi?: IndexedOpenApiToolDescriptor | undefined
   readonly description: string
   readonly inputSchema: unknown
   readonly outputSchema?: unknown
@@ -383,19 +329,10 @@ const extractPropNames = (schema: unknown): ReadonlyArray<string> => {
 
 export const ALL_BUILTIN_GATEWAY_TOOLS: ReadonlyArray<Tool.Any> = [
   ...Object.values(OpenAgentsMcpToolkit.tools),
-  ...Object.values(ProjectsMcpToolkit.tools),
   ...Object.values(PreviewMcpToolkit.tools),
   ...Object.values(RuntimesMcpToolkit.tools),
-  ...Object.values(CapabilitiesMcpToolkit.tools),
   ...Object.values(BrowserMcpToolkit.tools),
-  ...Object.values(WebMcpToolkit.tools),
-  ...Object.values(PersonalConnectorsMcpToolkit.tools),
-  ...Object.values(ScopedConnectorsMcpToolkit.tools),
-  ...Object.values(BriefingsMcpToolkit.tools),
-  ...Object.values(InteractionsMcpToolkit.tools),
-  ...Object.values(ProPrimitivesMcpToolkit.tools),
-  ...Object.values(DocsMcpToolkit.tools),
-  ...Object.values(ActionBusMcpToolkit.tools)
+  ...Object.values(WebMcpToolkit.tools)
 ]
 
 const buildBuiltinCatalog = (): ReadonlyArray<IndexedGatewayTool> => {
@@ -434,26 +371,6 @@ const buildBuiltinCatalog = (): ReadonlyArray<IndexedGatewayTool> => {
 }
 
 const BUILTIN_CATALOG: ReadonlyArray<IndexedGatewayTool> = buildBuiltinCatalog()
-
-const openApiDescriptorToIndexed = (desc: IndexedOpenApiToolDescriptor): IndexedGatewayTool => ({
-  path: desc.path,
-  namespace: desc.namespace,
-  source: "connector",
-  flatName: desc.path,
-  openApi: desc,
-  description: desc.operation.description || desc.operation.summary,
-  inputSchema: normalizeJsonSchema(desc.operation.inputSchema),
-  ...(desc.operation.outputSchema !== undefined
-    ? { outputSchema: normalizeJsonSchema(desc.operation.outputSchema) }
-    : {}),
-  inputPropNames: extractPropNames(desc.operation.inputSchema),
-  annotations: {
-    readOnlyHint: desc.operation.readOnlyHint,
-    destructiveHint: desc.operation.destructiveHint,
-    idempotentHint: desc.operation.idempotentHint,
-    openWorldHint: true
-  }
-})
 
 const connectorDescriptorToIndexed = (desc: GatewayToolDescriptor): IndexedGatewayTool => {
   const ann =
@@ -514,13 +431,7 @@ export class ProgressiveGateway extends Context.Service<
       const hub = yield* SessionHub
       const store = yield* SessionEventStore
       const desktopHub = yield* DesktopHostHub
-      const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
-      const workspaceStoreOpt = yield* Effect.serviceOption(ProjectWorkspaceStore)
-      const coordinatorOpt = yield* Effect.serviceOption(ProjectCoordinator)
-      const memoryLedgerOpt = yield* Effect.serviceOption(MemoryLedgerStore)
-      const ghPrOpt = yield* Effect.serviceOption(GitHubPrService)
       const mcpGatewayOpt = yield* Effect.serviceOption(McpGateway)
-      const mcpVaultOpt = yield* Effect.serviceOption(McpCredentialVault)
       const backendOpt = yield* Effect.serviceOption(WorkerBackend)
       const backend = backendOpt._tag === "Some" ? backendOpt.value : undefined
       const workspaceOpt = yield* Effect.serviceOption(WorkspaceService)
@@ -551,17 +462,6 @@ export class ProgressiveGateway extends Context.Service<
               registry: acpRegistry,
               policy: Option.getOrUndefined(policyOpt)
             })
-      const capabilityServiceOpt = yield* Effect.serviceOption(TestTimeCapabilityService)
-      const capabilityGrantServiceOpt = yield* Effect.serviceOption(CapabilityGrantService)
-      const capabilityService =
-        capabilityServiceOpt._tag === "Some"
-          ? capabilityServiceOpt.value
-          : TestTimeCapabilityService.make({
-              grantService:
-                capabilityGrantServiceOpt._tag === "Some"
-                  ? capabilityGrantServiceOpt.value
-                  : CapabilityGrantService.makeMemory()
-            })
       const browserVaultOpt = yield* Effect.serviceOption(BrowserSessionVault)
       const browserVault =
         browserVaultOpt._tag === "Some"
@@ -574,76 +474,8 @@ export class ProgressiveGateway extends Context.Service<
         urlReaderOpt._tag === "Some"
           ? urlReaderOpt.value
           : yield* Effect.provide(UrlReaderService, UrlReaderService.layerFromEnv)
-      const mobilePushOpt = yield* Effect.serviceOption(MobilePushService)
-      const consumerOAuthOpt = yield* Effect.serviceOption(ConsumerOAuthService)
-      const consumerOAuth =
-        consumerOAuthOpt._tag === "Some"
-          ? consumerOAuthOpt.value
-          : ConsumerOAuthService.makeMemory({
-              mobilePush: Option.getOrUndefined(mobilePushOpt)
-            })
-      const scopedConnectorsOpt = yield* Effect.serviceOption(ScopedConnectorService)
-      const scopedConnectors =
-        scopedConnectorsOpt._tag === "Some"
-          ? scopedConnectorsOpt.value
-          : ScopedConnectorService.makeMemory()
-      const openApiRegistryOpt = yield* Effect.serviceOption(OpenApiConnectorRegistry)
-      const openApiRegistry =
-        openApiRegistryOpt._tag === "Some"
-          ? openApiRegistryOpt.value
-          : OpenApiConnectorRegistry.make()
-      const briefingServiceOpt = yield* Effect.serviceOption(BriefingService)
-      const briefingService =
-        briefingServiceOpt._tag === "Some"
-          ? briefingServiceOpt.value
-          : BriefingService.makeMemory({
-              memoryLedger: Option.getOrUndefined(memoryLedgerOpt),
-              mobilePush: Option.getOrUndefined(mobilePushOpt)
-            })
-      const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
-      const fallbackWorkspaceStore =
-        workspaceStoreOpt._tag === "Some"
-          ? workspaceStoreOpt.value
-          : yield* Effect.provide(
-              ProjectWorkspaceStore,
-              ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(TeamProjectStore.layerMemory))
-            )
-      const interactionService =
-        interactionServiceOpt._tag === "Some"
-          ? interactionServiceOpt.value
-          : makeInteractionServiceImpl({
-              workspaceStore: fallbackWorkspaceStore,
-              eventStore: store,
-              hub
-            })
-      const proSvcs = yield* resolveProPrimitivesServicesWithFallbacks({
-        interactionService,
-        workspaceStore: fallbackWorkspaceStore,
-        eventStore: store,
-        hub
-      })
-      const teamDocStoreOpt = yield* Effect.serviceOption(TeamDocStore)
-      const teamDocStore =
-        teamDocStoreOpt._tag === "Some"
-          ? teamDocStoreOpt.value
-          : TeamDocStore.makeMemory(
-              teamProjectStoreOpt._tag === "Some"
-                ? teamProjectStoreOpt.value
-                : TeamProjectStore.makeMemory()
-            )
 
       const coreHandlersLayer = makeOpenAgentsToolkitHandlers({ hub, store, desktopHub })
-      const projectsHandlersLayer = makeProjectsToolkitHandlers({
-        hub,
-        eventStore: store,
-        teamProjectStoreOpt,
-        workspaceStoreOpt,
-        coordinatorOpt,
-        memoryLedgerOpt,
-        ghPrOpt,
-        mcpGatewayOpt,
-        mcpVaultOpt
-      })
       const previewHandlersLayer = makePreviewToolkitHandlers({
         previewService,
         store,
@@ -658,71 +490,22 @@ export class ProgressiveGateway extends Context.Service<
         policy: Option.getOrUndefined(policyOpt),
         secretRegistry: Option.getOrUndefined(secretRegOpt)
       })
-      const capabilitiesHandlersLayer = makeCapabilitiesToolkitHandlers({
-        capabilityService
-      })
       const browserHandlersLayer = makeBrowserToolkitHandlers({
         vault: browserVault
       })
       const webHandlersLayer = makeWebToolkitHandlers({ urlReader })
-      const personalConnectorsHandlersLayer = makePersonalConnectorsToolkitHandlers({
-        consumerOAuth
-      })
-      const scopedConnectorsHandlersLayer = makeScopedConnectorsToolkitHandlers({
-        scopedConnectors,
-        teamProjectStoreOpt
-      })
-      const briefingsHandlersLayer = makeBriefingsToolkitHandlers({
-        briefings: briefingService
-      })
-      const interactionsHandlersLayer = makeInteractionsToolkitHandlers({
-        interactions: interactionService
-      })
-      const proPrimitivesHandlersLayer = makeProPrimitivesToolkitHandlers(proSvcs)
-      const actionInvokeOpt = yield* Effect.serviceOption(ActionInvokeService)
-      const actionInvoke =
-        actionInvokeOpt._tag === "Some"
-          ? actionInvokeOpt.value
-          : ActionInvokeService.makeMemory()
-      const docsHandlersLayer = makeDocsToolkitHandlers({ docs: teamDocStore })
-      const actionBusHandlersLayer = makeActionBusToolkitHandlers({ actionInvoke })
 
       const coreWithHandler = yield* OpenAgentsMcpToolkit.pipe(Effect.provide(coreHandlersLayer))
-      const projectsWithHandler = yield* ProjectsMcpToolkit.pipe(
-        Effect.provide(projectsHandlersLayer)
-      )
       const previewWithHandler = yield* PreviewMcpToolkit.pipe(
         Effect.provide(previewHandlersLayer)
       )
       const runtimesWithHandler = yield* RuntimesMcpToolkit.pipe(
         Effect.provide(runtimesHandlersLayer)
       )
-      const capabilitiesWithHandler = yield* CapabilitiesMcpToolkit.pipe(
-        Effect.provide(capabilitiesHandlersLayer)
-      )
       const browserWithHandler = yield* BrowserMcpToolkit.pipe(
         Effect.provide(browserHandlersLayer)
       )
       const webWithHandler = yield* WebMcpToolkit.pipe(Effect.provide(webHandlersLayer))
-      const personalConnectorsWithHandler = yield* PersonalConnectorsMcpToolkit.pipe(
-        Effect.provide(personalConnectorsHandlersLayer)
-      )
-      const scopedConnectorsWithHandler = yield* ScopedConnectorsMcpToolkit.pipe(
-        Effect.provide(scopedConnectorsHandlersLayer)
-      )
-      const briefingsWithHandler = yield* BriefingsMcpToolkit.pipe(
-        Effect.provide(briefingsHandlersLayer)
-      )
-      const interactionsWithHandler = yield* InteractionsMcpToolkit.pipe(
-        Effect.provide(interactionsHandlersLayer)
-      )
-      const proPrimitivesWithHandler = yield* ProPrimitivesMcpToolkit.pipe(
-        Effect.provide(proPrimitivesHandlersLayer)
-      )
-      const docsWithHandler = yield* DocsMcpToolkit.pipe(Effect.provide(docsHandlersLayer))
-      const actionBusWithHandler = yield* ActionBusMcpToolkit.pipe(
-        Effect.provide(actionBusHandlersLayer)
-      )
       type ToolkitHandleFn = (
         n: string,
         a: unknown
@@ -733,16 +516,8 @@ export class ProgressiveGateway extends Context.Service<
         [OpenAgentsMcpToolkit.tools, coreWithHandler],
         [PreviewMcpToolkit.tools, previewWithHandler],
         [RuntimesMcpToolkit.tools, runtimesWithHandler],
-        [CapabilitiesMcpToolkit.tools, capabilitiesWithHandler],
         [BrowserMcpToolkit.tools, browserWithHandler],
-        [WebMcpToolkit.tools, webWithHandler],
-        [PersonalConnectorsMcpToolkit.tools, personalConnectorsWithHandler],
-        [ScopedConnectorsMcpToolkit.tools, scopedConnectorsWithHandler],
-        [BriefingsMcpToolkit.tools, briefingsWithHandler],
-        [InteractionsMcpToolkit.tools, interactionsWithHandler],
-        [ProPrimitivesMcpToolkit.tools, proPrimitivesWithHandler],
-        [DocsMcpToolkit.tools, docsWithHandler],
-        [ActionBusMcpToolkit.tools, actionBusWithHandler]
+        [WebMcpToolkit.tools, webWithHandler]
       ]
 
       const loadDynamicCatalog = (
@@ -757,7 +532,6 @@ export class ProgressiveGateway extends Context.Service<
           const unavailable: Array<GatewayUnavailableEntry> = []
           const dynamicTools: Array<IndexedGatewayTool> = []
 
-          // 1. Mounted Project MCP Connectors
           if (cleanPid.length > 0 && mcpGatewayOpt._tag === "Some") {
             const res = yield* mcpGatewayOpt.value
               .listProjectTools({
@@ -782,43 +556,6 @@ export class ProgressiveGateway extends Context.Service<
                 dynamicTools.push(connectorDescriptorToIndexed(t))
               }
             }
-          }
-
-          // 2. Declarative OpenAPI Connectors (live scoped mounts + persisted & custom specs)
-          let liveMounts: ReadonlyArray<import("@openagentsinc/shared/scoped-connectors.ts").ConnectorMountRecord> = []
-          let resolvedTeamId: string | undefined
-          if (cleanPid.length > 0) {
-            const project =
-              teamProjectStoreOpt._tag === "Some"
-                ? yield* teamProjectStoreOpt.value
-                    .getProject(account.accountId, cleanPid)
-                    .pipe(Effect.orElseSucceed(() => null))
-                : null
-            resolvedTeamId = project?.teamId ?? undefined
-            const eff = yield* scopedConnectors
-              .resolveEffectiveProjectConnectors({
-                callerAccountId: account.accountId,
-                projectId: cleanPid,
-                teamId: project?.teamId ?? null
-              })
-              .pipe(Effect.orElseSucceed(() => null))
-            if (eff) liveMounts = eff.effectiveMounts
-          } else {
-            const acctMounts = yield* scopedConnectors
-              .listMounts("account", account.accountId)
-              .pipe(Effect.orElseSucceed(() => []))
-            liveMounts = acctMounts.filter((m) => m.liveToolsMounted && m.enabled)
-          }
-          const openApiTools = yield* openApiRegistry
-            .listToolsForContext({
-              accountId: account.accountId,
-              ...(cleanPid.length > 0 ? { projectId: cleanPid } : {}),
-              ...(resolvedTeamId ? { teamId: resolvedTeamId } : {}),
-              liveMounts
-            })
-            .pipe(Effect.orElseSucceed(() => []))
-          for (const desc of openApiTools) {
-            dynamicTools.push(openApiDescriptorToIndexed(desc))
           }
 
           return {
@@ -896,39 +633,10 @@ export class ProgressiveGateway extends Context.Service<
               ? { ...entry.input }
               : {}
 
-          // Check approval gates before mutating tool execution when a PauseController is active
-          let gatedMountId: string | undefined
-          let gatedProvider: string | undefined
-          let mountRequiresApproval = false
-          if (
-            options?.pause &&
-            !found.annotations.readOnlyHint &&
-            found.openApi?.accessMode === "approval_gated_write"
-          ) {
-            mountRequiresApproval = true
-            gatedMountId = found.openApi.mountId
-            gatedProvider = found.openApi.provider ?? found.namespace
-          } else if (
-            options?.pause &&
-            !found.annotations.readOnlyHint &&
-            typeof argsObj["mount_id"] === "string" &&
-            argsObj["mount_id"].trim().length > 0
-          ) {
-            const candidateMountId = argsObj["mount_id"].trim()
-            const matchedMount = yield* scopedConnectors
-              .getMount(candidateMountId)
-              .pipe(Effect.orElseSucceed(() => null))
-            if (matchedMount && matchedMount.accessMode === "approval_gated_write") {
-              mountRequiresApproval = true
-              gatedMountId = matchedMount.mountId
-              gatedProvider = matchedMount.provider
-            }
-          }
-
           const needsApproval =
             Boolean(options?.pause) &&
             !found.annotations.readOnlyHint &&
-            (options?.requireApprovalForWrites === true || mountRequiresApproval)
+            options?.requireApprovalForWrites === true
 
           if (needsApproval && options?.pause) {
             const approvalDecision = yield* options.pause.requestApproval({
@@ -937,22 +645,10 @@ export class ProgressiveGateway extends Context.Service<
                 namespace: found.namespace,
                 kind: "write",
                 input: toPlainJson(argsObj),
-                ...(projectId ? { projectId } : {}),
-                ...(gatedMountId ? { mountId: gatedMountId } : {}),
-                ...(gatedProvider ? { provider: gatedProvider } : {})
+                ...(projectId ? { projectId } : {})
               },
               message: `Approve mutating tool call '${found.path}'?`,
-              approvalUrl: `${account.origin}/teams?tab=connectors`,
-              ...(gatedProvider
-                ? {
-                    connectorActionCard: {
-                      provider: gatedProvider,
-                      action: "approve_write",
-                      detail: `Tool '${found.path}' requires write approval on mount '${gatedMountId ?? ""}'.`,
-                      ...(gatedMountId ? { mountId: gatedMountId } : {})
-                    }
-                  }
-                : {})
+              approvalUrl: `${account.origin}/chat`
             })
             if (!approvalDecision.approved) {
               return {
@@ -994,7 +690,7 @@ export class ProgressiveGateway extends Context.Service<
             const matchedDispatcher = toolkitDispatchers.find(([tools]) =>
               Object.prototype.hasOwnProperty.call(tools, found.flatName)
             )
-            const targetHandler = (matchedDispatcher?.[1] ?? projectsWithHandler)
+            const targetHandler = (matchedDispatcher?.[1] ?? coreWithHandler)
               .handle as ToolkitHandleFn
             const execEffect = targetHandler(found.flatName, argsObj)
 
@@ -1037,73 +733,6 @@ export class ProgressiveGateway extends Context.Service<
               path: found.path,
               ok: true,
               value: toPlainJson(last?.result ?? null),
-              durationMs: Date.now() - startedAt
-            }
-          }
-
-          // Declarative OpenAPI Connector tool (custom spec or scoped OAuth mount)
-          if (found.openApi) {
-            const desc = found.openApi
-            const requiredScopes = found.annotations.readOnlyHint ? ["mcp:read"] : ["mcp:write"]
-            if (!hasRequiredScopes(account.scopes, requiredScopes)) {
-              return {
-                path: found.path,
-                ok: false,
-                error: {
-                  code: "insufficient_scope",
-                  message: `OpenAPI tool '${found.path}' requires scope(s): ${requiredScopes.join(" ")}`
-                },
-                durationMs: Date.now() - startedAt
-              }
-            }
-            const callEff =
-              desc.kind === "custom"
-                ? openApiRegistry.invokeCustomTool({
-                    accountId: account.accountId,
-                    customId: desc.customId!,
-                    operationName: desc.operation.name,
-                    input: argsObj
-                  })
-                : desc.kind === "persisted"
-                  ? openApiRegistry.invokePersistedTool({
-                      callerAccountId: account.accountId,
-                      mountId: desc.mountId!,
-                      operationName: desc.operation.name,
-                      input: argsObj
-                    })
-                  : scopedConnectors
-                      .resolveMountAuth(
-                        account.accountId,
-                        desc.mountId!,
-                        found.annotations.readOnlyHint ? "read" : "write"
-                      )
-                      .pipe(
-                        Effect.flatMap(({ mount, accessToken }) =>
-                          openApiRegistry.invokeMountTool({
-                            mount,
-                            accessToken,
-                            operationName: desc.operation.name,
-                            input: argsObj
-                          })
-                        )
-                      )
-            const openApiRes = yield* callEff.pipe(Effect.result)
-            if (openApiRes._tag === "Failure") {
-              const err = openApiRes.failure
-              return {
-                path: found.path,
-                ok: false,
-                error: {
-                  code: "code" in err ? err.code : "openapi_error",
-                  message: err.message
-                },
-                durationMs: Date.now() - startedAt
-              }
-            }
-            return {
-              path: found.path,
-              ok: true,
-              value: toPlainJson(openApiRes.success.data),
               durationMs: Date.now() - startedAt
             }
           }
@@ -2023,15 +1652,6 @@ export class ProgressiveGateway extends Context.Service<
             return yield* Effect.fail(`Resource not found: ${uri}`)
           }
 
-          if (uri === "openagents://projects") {
-            if (teamProjectStoreOpt._tag !== "Some") {
-              return { uri, mimeType: "application/json", text: JSON.stringify({ projects: [] }, null, 2) }
-            }
-            const projects = yield* teamProjectStoreOpt.value
-              .listProjects(account.accountId, { includeArchived: false })
-              .pipe(Effect.mapError((e) => e.message))
-            return { uri, mimeType: "application/json", text: JSON.stringify({ projects }, null, 2) }
-          }
           if (uri === "openagents://conversations") {
             const conversations = yield* store
               .listConversations(account.accountId, { includeArchived: false, limit: 50 })
@@ -2050,21 +1670,11 @@ export class ProgressiveGateway extends Context.Service<
               .pipe(Effect.mapError((e) => e.message))
             return { uri, mimeType: "application/json", text: JSON.stringify({ runtimes }, null, 2) }
           }
-          if (uri === "openagents://capabilities") {
-            const capabilities = yield* capabilityService.listCapabilities(account.accountId)
-            return { uri, mimeType: "application/json", text: JSON.stringify({ capabilities }, null, 2) }
-          }
           if (uri === "openagents://browser-sessions") {
             const sessions = yield* browserVault
               .listSessions(account.accountId)
               .pipe(Effect.mapError((e) => e.message))
             return { uri, mimeType: "application/json", text: JSON.stringify({ sessions }, null, 2) }
-          }
-          if (uri === "openagents://briefings") {
-            const listed = yield* briefingService
-              .listBriefings(account.accountId)
-              .pipe(Effect.mapError((e) => e.message))
-            return { uri, mimeType: "application/json", text: JSON.stringify(listed, null, 2) }
           }
           const convMatch = /^openagents:\/\/conversations\/([^/]+)$/.exec(uri)
           if (convMatch) {
@@ -2085,63 +1695,6 @@ export class ProgressiveGateway extends Context.Service<
                 2
               )
             }
-          }
-          const projMatch = /^openagents:\/\/projects\/([^/]+)\/(workspace|memory|prs|library|routines)$/.exec(uri)
-          if (projMatch) {
-            const pid = decodeURIComponent(projMatch[1]!)
-            const section = projMatch[2]!
-            if (section === "memory") {
-              if (teamProjectStoreOpt._tag !== "Some") {
-                return yield* Effect.fail("TeamProjectStore is not configured")
-              }
-              const project = yield* teamProjectStoreOpt.value
-                .getProject(account.accountId, pid)
-                .pipe(Effect.mapError((e) => e.message))
-              if (!project) return yield* Effect.fail(`Project '${pid}' not found`)
-              const ledger =
-                memoryLedgerOpt._tag === "Some"
-                  ? yield* memoryLedgerOpt.value
-                      .searchFacts(account.accountId, { scope: "project", ownerKey: pid, limit: 100 })
-                      .pipe(Effect.orElseSucceed(() => null))
-                  : null
-              const verification =
-                memoryLedgerOpt._tag === "Some"
-                  ? yield* memoryLedgerOpt.value
-                      .verifyChain(account.accountId, { scope: "project", ownerKey: pid })
-                      .pipe(Effect.orElseSucceed(() => null))
-                  : null
-              return {
-                uri,
-                mimeType: "application/json",
-                text: JSON.stringify(
-                  {
-                    projectId: pid,
-                    memoryDoc: project.memoryDoc ?? "",
-                    memoryUpdatedAtMs: project.memoryUpdatedAtMs ?? null,
-                    ledger,
-                    verification
-                  },
-                  null,
-                  2
-                )
-              }
-            }
-            if (workspaceStoreOpt._tag !== "Some") {
-              return yield* Effect.fail("ProjectWorkspaceStore is not configured")
-            }
-            const ws = yield* workspaceStoreOpt.value
-              .getWorkspace(account.accountId, pid)
-              .pipe(Effect.mapError((e) => e.message))
-            if (!ws) return yield* Effect.fail(`Project '${pid}' not found`)
-            const payload =
-              section === "workspace"
-                ? { workspace: ws, url: `${account.origin}/projects/${pid}` }
-                : section === "prs"
-                  ? { projectId: pid, pullRequests: ws.pullRequests }
-                  : section === "library"
-                    ? { projectId: pid, items: ws.libraryItems }
-                    : { projectId: pid, routines: ws.routines }
-            return { uri, mimeType: "application/json", text: JSON.stringify(payload, null, 2) }
           }
           return yield* Effect.fail(`Resource not found: ${uri}`)
         }).pipe(withMcpSpan({ method: "gateway/resource" }))

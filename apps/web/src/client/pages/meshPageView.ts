@@ -15,8 +15,6 @@ import {
 } from "@openagentsinc/shared/mesh.ts"
 import {
   MeshWorkspaceView,
-  type MeshForgeFilter,
-  type MeshForgeMode,
   type MeshNetworkSubView,
   type MeshWorkspaceCoreTab
 } from "@openagentsinc/ui/desktop-kit"
@@ -27,14 +25,9 @@ import {
 } from "../app/views/swarmReadOnlyView.ts"
 import { SwarmShowcasePage } from "./SwarmShowcasePage.ts"
 import {
-  buildPlaygroundDeepLink,
   MeshCreditLedgerEntrySchema,
-  meshEarnModeSummary,
   microsToCents,
   projectApiKeyToUi,
-  projectEarnActivity,
-  projectEarnClasses,
-  projectForgeJobToUi,
   projectLedgerEntryToUi,
   projectOverviewToUi,
   projectSupportedModelsToOptions,
@@ -348,8 +341,6 @@ export const renderMeshPageView = (
       ? `${window.location.origin}/api/v1`
       : "https://openagents.com/api/v1"
 
-  const earn = model.earnStatus
-  const activeClasses = earn ? earn.classes.filter((c) => c.enabled).length : 0
   const topologyProjection = model.topology
     ? projectTopologyToUi(model.topology, model.seedingBusyId)
     : null
@@ -441,35 +432,6 @@ export const renderMeshPageView = (
     notice: model.notice,
     onDismissNotice: MeshPageMessage.DismissedNotice(),
     piratefaceSlot,
-    forgeActions: {
-      publishingJobId: model.forgePublishingJobId,
-      publishedByJobId: model.forgePublishedByJobId,
-      onPublishJob: (id) => MeshPageMessage.ClickedPublishForgeJob({ id }),
-      testJobHref: (id) => buildPlaygroundDeepLink({ model: `ckpt:${id}` })
-    },
-    earn: earn
-      ? {
-          earning: earn.earning,
-          modeSummary: meshEarnModeSummary(earn.preferences.mode, activeClasses),
-          todayCents: microsToCents(earn.monthlyEarnedMicros),
-          tierLabel: earn.onlineHostsCount > 0 ? "Paired host" : "Cloud mesh",
-          claimableCents: earn.claimableCents,
-          overallLevel: earn.overallLevel,
-          totalXp: earn.totalXp,
-          seedingModelsCount: earn.linkedSeederCount,
-          onlineNodes: earn.onlineHostsCount > 0 ? earn.onlineHostsCount : onlineNodes,
-          classes: projectEarnClasses(earn, model.updatingClassId),
-          activity: projectEarnActivity(earn),
-          expandedActivityId: model.expandedActivityId,
-          togglingEarning: model.togglingEarning,
-          claiming: model.claimingRewards,
-          onToggleEarning: MeshPageMessage.ClickedToggleEarning(),
-          onClaimRewards: MeshPageMessage.ClickedClaimRewards(),
-          onToggleClass: (id, checked) =>
-            MeshPageMessage.ToggledEarnClass({ classId: id, enabled: checked }),
-          onToggleActivity: (id) => MeshPageMessage.ToggledActivityItem({ id })
-        }
-      : undefined,
     network: topologyProjection
       ? {
           subView: model.networkSubView as MeshNetworkSubView,
@@ -550,25 +512,6 @@ export const renderMeshPageView = (
       onPromptChange: (value) => MeshPageMessage.ChangedPgPrompt({ value }),
       onRun: MeshPageMessage.ClickedRunPlayground(),
       onToggleCode: MeshPageMessage.ToggledPgCode()
-    },
-    forge: {
-      filter: model.forgeFilter as MeshForgeFilter,
-      jobs: model.forgeJobs.map((j) => projectForgeJobToUi(j)),
-      selectedJobId: model.forgeSelectedJobId,
-      newJobOpen: model.forgeNewJobOpen,
-      newJobName: model.forgeNewJobName,
-      newJobMode: model.forgeNewJobMode as MeshForgeMode,
-      newJobBaseModel: model.forgeNewJobBaseModel,
-      baseModels: supportedModels,
-      creating: model.forgeCreating,
-      onFilterChange: (filter) => MeshPageMessage.SelectedForgeFilter({ filter }),
-      onSelectJob: (id) => MeshPageMessage.SelectedForgeJob({ id }),
-      onToggleNewJob: MeshPageMessage.ToggledForgeNewJob(),
-      onNewJobNameChange: (value) => MeshPageMessage.ChangedForgeNewJobName({ value }),
-      onNewJobModeChange: (mode) => MeshPageMessage.ChangedForgeNewJobMode({ mode }),
-      onNewJobBaseModelChange: (value) => MeshPageMessage.ChangedForgeNewJobBaseModel({ value }),
-      onCreateJob: MeshPageMessage.ClickedCreateForgeJob(),
-      onTestJob: (id) => MeshPageMessage.ClickedTestForgeJob({ id })
     },
     api: {
       baseUrl,

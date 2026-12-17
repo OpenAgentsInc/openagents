@@ -164,27 +164,7 @@ export const buildClientIdMetadataDocument = (origin: string): ClientIdMetadataD
   }
 }
 
-export const PROJECTS_MCP_WRITE_TOOLS = new Set<string>([
-  "create_project",
-  "update_project",
-  "delete_project",
-  "project_coordinator_message",
-  "project_launch_plan",
-  "answer_project_thread",
-  "update_project_thread",
-  "sync_project_prs",
-  "merge_project_pr",
-  "add_project_library_item",
-  "comment_project_library_item",
-  "delete_project_library_item",
-  "create_project_routine",
-  "update_project_routine",
-  "run_project_routine",
-  "delete_project_routine",
-  "update_project_memory",
-  "upsert_memory_fact",
-  "delete_memory_fact",
-  "call_project_connector_tool",
+export const PREVIEW_MCP_WRITE_TOOLS = new Set<string>([
   "preview_navigate",
   "preview_click",
   "preview_type",
@@ -202,57 +182,11 @@ export const RUNTIMES_MCP_WRITE_TOOLS = new Set<string>([
   "runtimes_attach_model_endpoint"
 ])
 
-export const CAPABILITIES_MCP_WRITE_TOOLS = new Set<string>([
-  "capabilities_draft",
-  "capabilities_run_evals",
-  "capabilities_request_admission",
-  "capabilities_revoke"
-])
-
 export const BROWSER_MCP_WRITE_TOOLS = new Set<string>([
   "browser_open_signin",
   "browser_revoke_session",
   "browser_navigate",
   "browser_act"
-])
-
-export const PERSONAL_CONNECTORS_MCP_WRITE_TOOLS = new Set<string>([
-  "mail_create_draft",
-  "mail_send_draft",
-  "calendar_create_event",
-  "notes_append"
-])
-
-export const BRIEFINGS_MCP_WRITE_TOOLS = new Set<string>([
-  "briefings_subscribe",
-  "briefings_mute",
-  "briefings_run_now",
-  "briefings_mark_read"
-])
-
-export const DOCS_MCP_WRITE_TOOLS = new Set<string>([
-  "docs_create",
-  "docs_edit",
-  "docs_update"
-])
-
-export const INTERACTIONS_MCP_WRITE_TOOLS = new Set<string>([
-  "create_project_interaction",
-  "resolve_project_interaction"
-])
-
-export const PRO_PRIMITIVES_MCP_WRITE_TOOLS = new Set<string>([
-  "pro_memory_mutate",
-  "pro_work_upsert",
-  "pro_surface_publish",
-  "pro_acp_consult"
-])
-
-export const ACTION_BUS_MCP_WRITE_TOOLS = new Set<string>([
-  "tag_assign",
-  "tag_unassign",
-  "tag_rename",
-  "tag_delete"
 ])
 
 /**
@@ -277,16 +211,9 @@ export const requiredScopesForMcpCall = (
       target === "import_trace_conversation" ||
       target === "import_conversations_batch" ||
       target === "ingest_trace" ||
-      PROJECTS_MCP_WRITE_TOOLS.has(target) ||
+      PREVIEW_MCP_WRITE_TOOLS.has(target) ||
       RUNTIMES_MCP_WRITE_TOOLS.has(target) ||
-      CAPABILITIES_MCP_WRITE_TOOLS.has(target) ||
-      BROWSER_MCP_WRITE_TOOLS.has(target) ||
-      PERSONAL_CONNECTORS_MCP_WRITE_TOOLS.has(target) ||
-      BRIEFINGS_MCP_WRITE_TOOLS.has(target) ||
-      DOCS_MCP_WRITE_TOOLS.has(target) ||
-      INTERACTIONS_MCP_WRITE_TOOLS.has(target) ||
-      PRO_PRIMITIVES_MCP_WRITE_TOOLS.has(target) ||
-      ACTION_BUS_MCP_WRITE_TOOLS.has(target)
+      BROWSER_MCP_WRITE_TOOLS.has(target)
     ) {
       return ["mcp:write"]
     }

@@ -19,8 +19,6 @@ import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { GoalVerifier } from "../server/GoalVerifier.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -172,7 +170,7 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
       WorkerBackend.layerUnattached(),
       DesktopHostHub.layerMemory,
       WorkspaceService.layerFromEnv,
-      ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory)),
+      TeamProjectStore.layerMemory,
       McpGateway.layer.pipe(
         Layer.provideMerge(McpOAuthClient.layer),
         Layer.provideMerge(
@@ -185,8 +183,7 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
       )
     )
     const withGitHub = GitHubPrService.layer.pipe(Layer.provideMerge(baseStores))
-    const withHub = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
-    const fullControlPlane = ProjectCoordinator.layer.pipe(Layer.provideMerge(withHub))
+    const fullControlPlane = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
 
     const routesLayer = Layer.mergeAll(makeMcpHttpRoutes(), HttpServer.layerServices).pipe(
       Layer.provide(fullControlPlane),
@@ -230,7 +227,7 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
           // 1. Unknown tool produces structured UnknownTool diagnostic with suggestions + location
           const unknownRes = yield* client.callTool({
             tool: executeTool,
-            arguments: { code: `const r = await tools.openagents.projects.lst({});\nreturn r;` }
+            arguments: { code: `const r = await tools.openagents.conversations.lst({});\nreturn r;` }
           })
           const unknownData = unknownRes.structuredContent as {
             ok: boolean
@@ -239,7 +236,7 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
           assert.isFalse(unknownData.ok)
           assert.strictEqual(unknownData.error?.kind, "UnknownTool")
           assert.strictEqual(unknownData.error?.location?.line, 1)
-          assert.include(unknownData.error?.suggestions ?? [], "openagents.projects.list")
+          assert.include(unknownData.error?.suggestions ?? [], "openagents.conversations.list")
 
           // 2. Multi-step script: read first, then write with require_approval_for_writes=true -> pauses!
           const pausedRes = yield* client.callTool({
@@ -247,13 +244,12 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
             arguments: {
               require_approval_for_writes: true,
               code: `
-                const before = await tools.openagents.projects.list({});
-                const tag = "beforeCount=" + before.projects.length;
-                const created = await tools.openagents.projects.create({
-                  name: "Approved Project",
-                  goal: tag
+                const before = await tools.openagents.conversations.list({});
+                const tag = "beforeCount=" + before.conversations.length;
+                const created = await tools.openagents.conversations.create({
+                  title: "Approved Conversation " + tag
                 });
-                return { tag, createdName: created.project.name, createdGoal: created.project.goal };
+                return { tag, createdTitle: created.conversation.title };
               `
             }
           })
@@ -268,11 +264,11 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
           assert.isFalse(pausedData.ok)
           assert.strictEqual(pausedData.status, "approval-required")
           assert.isTrue((pausedData.requestId ?? "").startsWith("apr_"))
-          assert.strictEqual(pausedData.invocation?.path, "openagents.projects.create")
+          assert.strictEqual(pausedData.invocation?.path, "openagents.conversations.create")
           assert.strictEqual(pausedData.invocation?.kind, "write")
           // Step 1 read already ran once before the pause
           assert.strictEqual(pausedData.callLog.length, 1)
-          assert.strictEqual(pausedData.callLog[0]!.path, "openagents.projects.list")
+          assert.strictEqual(pausedData.callLog[0]!.path, "openagents.conversations.list")
 
           const requestId = pausedData.requestId!
 
@@ -294,7 +290,7 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
           assert.strictEqual(bobRes.status, "unavailable")
           assert.strictEqual(bobRes.reason, "not-found")
 
-          // 4. Alice approves via MCP resume() -> script continues with preserved `tag` and does NOT replay projects.list!
+          // 4. Alice approves via MCP resume() -> script continues with preserved `tag` and does NOT replay conversations.list!
           const resumed = yield* client.callTool({
             tool: resumeTool,
             arguments: {
@@ -306,18 +302,17 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
           const resumedData = resumed.structuredContent as {
             ok: boolean
             status: string
-            value?: { tag: string; createdName: string; createdGoal: string }
+            value?: { tag: string; createdTitle: string }
             callLog?: Array<{ path: string; ok: boolean }>
           }
           assert.isTrue(resumedData.ok)
           assert.strictEqual(resumedData.status, "completed")
           assert.strictEqual(resumedData.value?.tag, "beforeCount=0")
-          assert.strictEqual(resumedData.value?.createdName, "Approved Project")
-          assert.strictEqual(resumedData.value?.createdGoal, "beforeCount=0")
-          // Total calls: 1 projects.list + 1 projects.create (NO replay!)
+          assert.strictEqual(resumedData.value?.createdTitle, "Approved Conversation beforeCount=0")
+          // Total calls: 1 conversations.list + 1 conversations.create (NO replay!)
           assert.strictEqual(resumedData.callLog?.length, 2)
           assert.strictEqual(
-            resumedData.callLog?.filter((c) => c.path === "openagents.projects.list").length,
+            resumedData.callLog?.filter((c) => c.path === "openagents.conversations.list").length,
             1
           )
 
@@ -341,7 +336,7 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
               require_approval_for_writes: true,
               code: `
                 try {
-                  await tools.openagents.projects.create({ name: "Should Not Exist" });
+                  await tools.openagents.conversations.create({ title: "Should Not Exist" });
                   return { created: true };
                 } catch (err) {
                   return { created: false, denied: err.message };
@@ -372,7 +367,7 @@ describe("CodeModeRuntime & Resumable ProgressiveGateway (#14675)", () => {
             arguments: {
               require_approval_for_writes: true,
               approval_ttl_ms: 260,
-              code: `return await tools.openagents.projects.create({ name: "Will Expire" });`
+              code: `return await tools.openagents.conversations.create({ title: "Will Expire" });`
             }
           })
           const expReqId = (shortPause.structuredContent as { requestId: string }).requestId

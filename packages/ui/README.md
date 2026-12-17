@@ -27,8 +27,7 @@ Browse every primitive at `/library` in the web dev server.
 | `@openagentsinc/ui/dom` | `autoResizeTextarea`, `streamingMarkdown`, `outsidePressGuard`, `scrollFadeMask`, `codeTokenizerPort`, `httpTransport`, `storageAdapter` | Zero WASM |
 | `@openagentsinc/ui/primitives` | 40 foundational controls (`Button`, `Input`, `Select`, `Dialog`, `Menu`, `Popover`, `Tabs`, `Toast`, `CodeBlock`, `ScrollArea`, etc.) | Zero WASM, zero ProseMirror |
 | `@openagentsinc/ui/ai` | Agent conversation, `Transcript`, `MessageRow`, `ApprovalCardView`, `ErrorBanner`, `TodosPanel`, `UsageStrip`, `ActivityGroup`, `ModelPicker`, `WorkingDirPicker` | **Zero WASM, zero ProseMirror** |
-| `@openagentsinc/ui/composer` | `ComposerEditorPort`, `textareaAdapter`, `eventBus` | **Zero ProseMirror**, zero WASM |
-| `@openagentsinc/ui/composer/prosemirror` | Isolated headless ProseMirror `OAComposer` adapter & plugins | Optional rich-text adapter |
+| `@openagentsinc/ui/composer` | `OAComposer`, `ComposerEditorPort`, `textareaAdapter`, `eventBus` | **Zero ProseMirror**, zero WASM |
 | `@openagentsinc/ui/workbench` | `Sidebar`, `ChatInfoSidebar`, `DiffView`, `FileEditor`, `GitActionsBar`, `PreviewPane`, `WorkspaceBanner` | Zero WASM, zero ProseMirror |
 | `@openagentsinc/ui/desktop-kit` | `DesktopFrame`, `DesktopArtifactPane`, `DesktopMcpPanel`, `DesktopMessages`, `DesktopOverlays` | Zero WASM |
 | `@openagentsinc/ui/showcase` | Interactive component galleries (`UiShowcase`, `UiComposerPage`, `UiDesktopKitPage`, `UiSidebarShowcase`) | Gallery / dev routes |

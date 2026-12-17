@@ -4,11 +4,7 @@ import { Effect, Queue, Stream } from "effect"
 import { ActivityGroup, WorkingRow } from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, MarkdownView, Textarea } from "@openagentsinc/ui/primitives"
-import {
-  ActiveSurgicalLoraSection,
-  RsiChatInfoSection,
-  sanitizeRsiActionHref
-} from "@openagentsinc/ui/rsi"
+import { ActiveSurgicalLoraSection } from "@openagentsinc/ui/rsi"
 import {
   ChatInfoSidebar,
   type ChatInfoConnectorItem,
@@ -16,11 +12,6 @@ import {
   type ChatInfoInlinePreview,
   type ChatInfoWorkItem
 } from "@openagentsinc/ui/workbench"
-import {
-  deriveConversationRsiLoopSnapshot,
-  getRsiClientLoopOverride
-} from "../../components/rsiSidebarBridge.ts"
-import { inferOutputFileKind } from "../../components/ThreadRightSidebar.ts"
 import { fetchIdeWorkspaceDiff } from "../../services/IdeWorkspace.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
 import { formatLocalBytes, isNarrowViewport } from "../helpers.ts"
@@ -38,6 +29,19 @@ import {
   formatSubagentElapsed,
   formatSubagentStatusLabel
 } from "./subagentsAndJobsViews.ts"
+
+const inferOutputFileKind = (
+  rawPath: string
+): "image" | "video" | "code" | "doc" | "file" => {
+  const lower = rawPath.trim().toLowerCase()
+  if (/\.(png|jpg|jpeg|gif|webp|svg|avif)$/i.test(lower)) return "image"
+  if (/\.(mp4|webm|mov|m4v)$/i.test(lower)) return "video"
+  if (/\.(md|mdx|txt|pdf|rst)$/i.test(lower)) return "doc"
+  if (/\.(ts|tsx|js|jsx|mjs|cjs|py|rs|go|c|cc|cpp|h|json|toml|yaml|yml|sh|css|html|coax)$/i.test(lower)) {
+    return "code"
+  }
+  return "file"
+}
 
 const baseNameOf = (rawPath: string): string => {
   const cleaned = rawPath.trim().replace(/[\\/]+$/, "")
@@ -499,29 +503,6 @@ export const renderAppChatInfoSidebar = (
   const hasChanges =
     model.chatInfoDiffFiles.length > 0 || totalAdditions > 0 || totalDeletions > 0
 
-  void model.chatInfoRsiEpoch
-  const rsiLoop = deriveConversationRsiLoopSnapshot({
-    messages: model.messages,
-    includeClientStore: true
-  })
-  const rsiOverride = rsiLoop ? getRsiClientLoopOverride(rsiLoop.loopId) : undefined
-  const rsiSectionSlot = RsiChatInfoSection(h, {
-    loop: rsiLoop,
-    togglingPause: rsiOverride?.busyAction === "pause" || rsiOverride?.busyAction === "resume",
-    raisingCap: rsiOverride?.busyAction === "raise_cap",
-    onTogglePause: (action, loopId) => AppMsg.ChatInfoToggledRsiPause({ action, loopId }),
-    onRaiseCap: (loopId) => AppMsg.ChatInfoRaisedRsiCap({ loopId }),
-    onOpenArtifact: (item) => {
-      const safeHref = sanitizeRsiActionHref(item.href)
-      if (safeHref !== undefined) return undefined
-      return AppMsg.ChatInfoSelectedFile({
-        path: item.label,
-        name: item.label,
-        source: "message"
-      })
-    }
-  })
-
   return ChatInfoSidebar(h, {
     key: "app-chat-info-sidebar",
     testId: "app-chat-info-sidebar",
@@ -585,8 +566,7 @@ export const renderAppChatInfoSidebar = (
       ActiveSurgicalLoraSection(h, {
         activeLoraPath: model.localModel?.qwen4?.server.activeLoraPath,
         scorecard: model.localModel?.qwen4?.server.activeSurgicalScorecard
-      }),
-      rsiSectionSlot
+      })
     ]
   })
 }

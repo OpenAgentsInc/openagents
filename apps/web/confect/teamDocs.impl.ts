@@ -14,16 +14,60 @@ import {
   teamDocPermission,
 } from "@openagentsinc/shared/team-doc-access";
 import {
-  applyTeamDocSteps,
-  diffTeamDocToSteps,
-  parseTeamDocJson,
-} from "@openagentsinc/shared/team-doc-schema";
-import {
   EMPTY_TEAM_DOC_JSON,
   TEAM_DOC_RESET_STEP,
   TEAM_DOC_STEPS_KEPT,
   type TeamDocActorKind,
 } from "@openagentsinc/shared/team-docs";
+
+type ApplyTeamDocStepsResult =
+  | { readonly ok: true; readonly docJson: string }
+  | { readonly ok: false; readonly reason: string };
+
+const parseTeamDocJson = (docJson: string): { readonly toJSON: () => unknown } => {
+  const parsed: unknown = JSON.parse(docJson);
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    (parsed as { readonly type?: unknown }).type !== "doc"
+  ) {
+    throw new Error("invalid doc json");
+  }
+  return { toJSON: () => parsed };
+};
+
+const applyTeamDocSteps = (
+  docJson: string,
+  stepJsons: ReadonlyArray<string>,
+): ApplyTeamDocStepsResult => {
+  try {
+    let current = JSON.stringify(parseTeamDocJson(docJson).toJSON());
+    for (const stepJson of stepJsons) {
+      const step: unknown = JSON.parse(stepJson);
+      if (typeof step !== "object" || step === null || Array.isArray(step)) {
+        return { ok: false, reason: "invalid step" };
+      }
+      const rec = step as { readonly docJson?: unknown };
+      if (typeof rec.docJson === "string") {
+        current = JSON.stringify(parseTeamDocJson(rec.docJson).toJSON());
+      }
+    }
+    return { ok: true, docJson: current };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : "invalid step" };
+  }
+};
+
+const diffTeamDocToSteps = (
+  currentDocJson: string,
+  targetDocJson: string,
+): ReadonlyArray<string> => {
+  const cur = JSON.stringify(parseTeamDocJson(currentDocJson).toJSON());
+  const next = JSON.stringify(parseTeamDocJson(targetDocJson).toJSON());
+  if (cur === next) return [];
+  return [JSON.stringify({ stepType: "replaceDoc", docJson: next })];
+};
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

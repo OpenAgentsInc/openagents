@@ -25,8 +25,8 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
   it("keeps SITE_NAV_LINKS and SITE_FOOTER_COLUMNS 100% unified with lander.json (Models, auth-gated Playground, and Swarm in footer)", () => {
     const expectedNav = [
       { label: "Docs", href: "/docs" },
-      { label: "Pricing", href: "/pricing" },
-      { label: "Download", href: "/download" }
+      { label: "Models", href: "/models" },
+      { label: "Status", href: "/status" }
     ]
     assert.deepStrictEqual(
       SITE_NAV_LINKS.map((l) => ({ label: l.label, href: l.href })),
@@ -37,10 +37,9 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
       expectedNav
     )
     const expectedPlatform = [
+      { label: "API", href: "/", requiresAuth: false },
       { label: "Models", href: "/models", requiresAuth: false },
-      { label: "Swarm", href: "/swarm", requiresAuth: false },
-      { label: "Status", href: "/status", requiresAuth: false },
-      { label: "Playground", href: "/playground", requiresAuth: true }
+      { label: "Status", href: "/status", requiresAuth: false }
     ]
     assert.deepStrictEqual(
       SITE_FOOTER_COLUMNS[0]?.links.map((l) => ({
@@ -58,8 +57,8 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
       })),
       expectedPlatform
     )
-    assert.strictEqual(SITE_LOGIN_LINK.label, "Log in")
-    assert.strictEqual(landerContent.loginLabel, "Log in")
+    assert.strictEqual(SITE_LOGIN_LINK.label, "API")
+    assert.strictEqual(landerContent.loginLabel, "API")
 
     const swarmRoute = AppRoute.Swarm()
     assert.strictEqual(swarmRoute._tag, "Swarm")
@@ -173,8 +172,8 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
           yield* TestHost.settle
 
           yield* play.expect(Locator.testId("swarm-showcase-page")).toExist()
-          yield* play.expect(Locator.testId("landing-footer-playground")).toHaveAttribute("data-requires-auth", "true")
-          yield* play.expect(Locator.testId("landing-footer-swarm")).toExist()
+          yield* play.expect(Locator.testId("landing-footer-models")).toExist()
+          yield* play.expect(Locator.testId("landing-footer-status")).toExist()
           yield* play.expect(Locator.testId("swarm-planes-graph-wrap")).toExist()
           yield* play.expect(Locator.testId("swarm-bento-grid")).toExist()
           yield* play.expect(Locator.testId("swarm-bento-planes")).toExist()

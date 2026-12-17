@@ -36,10 +36,6 @@ import {
   type SynthesizedPluginManifestV1
 } from "@openagentsinc/shared/test-time-capabilities.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
-import {
-  TestTimeCapabilityService,
-  type TestTimeCapabilityServiceApi
-} from "./TestTimeCapabilityService.ts"
 
 export const OPENAGENTS_CLOUD_MODEL_ID = "openagents" as const
 export const CODER_ROUTE_V3_SCHEMA = "coder.route.v3" as const
@@ -252,7 +248,6 @@ export interface CloudRouteDecision {
 
 export interface OpenAgentsCloudRouterDeps {
   readonly desktopHub?: DesktopHostHubApi | undefined
-  readonly capabilityService?: TestTimeCapabilityServiceApi | undefined
   readonly doorAdapter?: SystemOneDoorAdapter | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
@@ -884,21 +879,11 @@ export const makeOpenAgentsCloudRouter = (
     })
 
   const collectVerifiedPlugins = (
-    accountId: string,
+    _accountId: string,
     explicit?: ReadonlyArray<SynthesizedPluginManifestV1>
   ): Effect.Effect<ReadonlyArray<SynthesizedPluginManifestV1>> =>
-    Effect.gen(function*() {
+    Effect.sync(() => {
       const merged = new Map<string, SynthesizedPluginManifestV1>()
-      if (deps.capabilityService) {
-        const listed = yield* deps.capabilityService
-          .listVerifiedPlugins(accountId)
-          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SynthesizedPluginManifestV1>))
-        for (const plugin of listed) {
-          if (plugin.quarantineReceipt?.passed === true) {
-            merged.set(plugin.pluginId, plugin)
-          }
-        }
-      }
       for (const plugin of explicit ?? []) {
         if (plugin.quarantineReceipt?.passed === true) {
           merged.set(plugin.pluginId, plugin)
@@ -1313,7 +1298,6 @@ export class OpenAgentsCloudRouter extends Context.Service<
     OpenAgentsCloudRouter,
     Effect.gen(function*() {
       const desktopHubOpt = yield* Effect.serviceOption(DesktopHostHub)
-      const capabilityServiceOpt = yield* Effect.serviceOption(TestTimeCapabilityService)
       const routerConfig = yield* Config.all({
         OA_GEMINI_DECISIONS_KEY: Config.option(Config.String("OA_GEMINI_DECISIONS_KEY")),
         GEMINI_API_KEY: Config.option(Config.String("GEMINI_API_KEY")),
@@ -1347,8 +1331,7 @@ export class OpenAgentsCloudRouter extends Context.Service<
       }
       return makeOpenAgentsCloudRouter({
         env,
-        desktopHub: Option.getOrUndefined(desktopHubOpt),
-        capabilityService: Option.getOrUndefined(capabilityServiceOpt)
+        desktopHub: Option.getOrUndefined(desktopHubOpt)
       })
     })
   )

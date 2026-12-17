@@ -25,7 +25,6 @@ import { AppVoiceState } from "../services/AppVoiceRuntime.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"
 import { AppSwarmUiState } from "./swarmSchemas.ts"
 import { COMMAND_PALETTE_MODEL_SCHEMA_FIELDS } from "./commandPaletteSchemas.ts"
-import { SURGERY_STUDIO_MODEL_SCHEMA_FIELDS } from "./surgeryStudioSchemas.ts"
 
 export * from "./localModelSchemas.ts"
 export * from "./swarmSchemas.ts"
@@ -1369,7 +1368,6 @@ export const AppModel = Schema.Struct({
   chatInfoGitBranch: Schema.NullOr(Schema.String),
   chatInfoDiffFiles: Schema.Array(AppChatInfoDiffFile),
   chatInfoPreview: Schema.NullOr(AppChatInfoPreview),
-  chatInfoRsiEpoch: Schema.optional(Schema.Number),
   recentCollapsed: Schema.Boolean,
   olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,
@@ -1451,10 +1449,9 @@ export const AppModel = Schema.Struct({
   jobsStripExpanded: Schema.NullOr(Schema.Boolean),
   jobStoppingId: Schema.NullOr(Schema.String),
   jobLoadingId: Schema.NullOr(Schema.String),
-  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs", "surgery_studio", "approvals"]),
+  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs"]),
   rightPaneExpanded: Schema.Boolean,
   rightPaneWidthPx: Schema.Number,
-  ...SURGERY_STUDIO_MODEL_SCHEMA_FIELDS,
   subagentsStripExpanded: Schema.NullOr(Schema.Boolean),
   subagentDraft: Schema.String,
   subagentSubmitting: Schema.Boolean,

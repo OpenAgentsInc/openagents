@@ -911,7 +911,6 @@ rl.on("line", (line) => {
           PORT: String(bridgePort),
           OA_SANDBOX_BRIDGE_HOST: "127.0.0.1",
           OA_SANDBOX_BRIDGE_TOKEN: bridgeToken,
-          OA_LEGACY_OA_WORKER: "1",
           OA_WORKER_BIN: mockWorkerPath,
           OA_SANDBOX_WORKSPACE: wsDir,
           OA_CONTROL_PLANE_EVENTS_URL: `http://127.0.0.1:${cbPort}/api/internal/sandbox/events`,
@@ -926,7 +925,7 @@ rl.on("line", (line) => {
         "x-oa-sandbox-token": bridgeToken
       })
 
-      // Turn 1: completed turn with stats (10k input, 4k cached, 200 output -> 6k*2.5 + 4k*0.625 + 200*10 = 19_500 micros)
+      // Turn 1: completed turn with stats (10k input, 4k cached, 200 output -> 6k*1.35 + 4k*0.0675 + 200*6.75 = 9_720 micros)
       const t1 = await fetch(`http://127.0.0.1:${bridgePort}/sessions/sess_bill_1/turn`, {
         method: "POST",
         headers: {
@@ -951,10 +950,10 @@ rl.on("line", (line) => {
         .flatMap((c) => c.events)
       const t1Usage = t1Events.find((e) => e["kind"] === "usage")
       expect(t1Usage).toBeDefined()
-      expect(t1Usage!["costMsat"]).toBe(19_500)
+      expect(t1Usage!["costMsat"]).toBe(9_720)
       const t1UsageInner = t1Usage!["usage"] as Record<string, unknown>
       expect(t1UsageInner["cacheRead"]).toBe(4_000)
-      expect(t1UsageInner["costUsdMicros"]).toBe(19_500)
+      expect(t1UsageInner["costUsdMicros"]).toBe(9_720)
 
       // Turn 2: cancelled mid-stream with 400 chars streamed and ZERO worker stats -> bridge emits auditable usage BEFORE cancelled
       const t2 = await fetch(`http://127.0.0.1:${bridgePort}/sessions/sess_bill_1/turn`, {

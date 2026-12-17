@@ -32,7 +32,6 @@ import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { SwarmXpRewardsService } from "../server/SwarmXpRewardsService.ts"
 import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 
@@ -133,12 +132,10 @@ const makeE2eRouter = async (opts?: {
   }
 
   const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
-  const swarmXp = SwarmXpRewardsService.make(creditLedger)
   const desktopHostHub = DesktopHostHub.makeMemory()
   const meshService = await Effect.runPromise(
     MeshService.makeEffect({
       creditLedger,
-      swarmXp,
       desktopHostHub
     })
   )
@@ -182,7 +179,6 @@ const makeE2eRouter = async (opts?: {
   const baseServicesLayer = Layer.mergeAll(
     Layer.succeed(Auth, auth),
     Layer.succeed(CreditLedgerService, creditLedger),
-    Layer.succeed(SwarmXpRewardsService, swarmXp),
     Layer.succeed(MeshService, meshService),
     Layer.succeed(GatewayV1Service, gatewayV1),
     Layer.succeed(GitHubConnectionStore, ghStore),

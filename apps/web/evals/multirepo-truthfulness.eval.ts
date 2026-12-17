@@ -18,6 +18,7 @@ import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { encodeStopLine, encodeTaskLine } from "@openagentsinc/shared/wire-encode.ts"
@@ -92,11 +93,16 @@ const initFixtureRepo = (dir: string, remoteUrl: string, fileCount: number, extr
 }
 
 const runLocalEval = async (): Promise<EvalResult> => {
-  const workerBin =
-    EVAL_ENV["OA_WORKER_BIN"] ||
-    "/Applications/OpenAgents.app/Contents/Resources/oa-worker"
-  if (!fs.existsSync(workerBin)) {
-    throw new Error(`OA_WORKER_BIN not found at ${workerBin}`)
+  const customWorkerBin = EVAL_ENV["OA_WORKER_BIN"] || ""
+  const defaultWorkerCli = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../src/sandbox/opencode-worker-cli.ts"
+  )
+  const spawnCmd = customWorkerBin.length > 0 ? customWorkerBin : process.execPath
+  const spawnArgs =
+    customWorkerBin.length > 0 ? [] : ["--experimental-strip-types", defaultWorkerCli]
+  if (customWorkerBin.length > 0 && !fs.existsSync(customWorkerBin)) {
+    throw new Error(`OA_WORKER_BIN not found at ${customWorkerBin}`)
   }
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "oa-eval-multirepo-"))
@@ -119,7 +125,7 @@ const runLocalEval = async (): Promise<EvalResult> => {
     let reply = ""
 
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(workerBin, [], {
+      const child = spawn(spawnCmd, spawnArgs, {
         cwd: tmpRoot,
         stdio: ["pipe", "pipe", "pipe"],
         env: {

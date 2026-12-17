@@ -43,7 +43,6 @@ export interface SandboxBridgeConfig {
   readonly convexDeployKey: Option.Option<Redacted.Redacted<string>>
   readonly rawWorkerBin: string
   readonly explicitWorkerEngine: string
-  readonly legacyOaWorker: boolean
   readonly opencodeWorkerCli: Option.Option<string>
   readonly workspaceRoot: Option.Option<string>
   readonly homesRoot: Option.Option<string>
@@ -79,7 +78,6 @@ export const sandboxBridgeConfig: Config.Config<SandboxBridgeConfig> = Config.al
   convexDeployKey: optRedacted("CONVEX_DEPLOY_KEY"),
   rawWorkerBin: optString("OA_WORKER_BIN"),
   explicitWorkerEngine: optString("OA_SANDBOX_WORKER_ENGINE"),
-  legacyOaWorkerRaw: optString("OA_LEGACY_OA_WORKER"),
   opencodeWorkerCli: optString("OA_OPENCODE_WORKER_CLI"),
   workspaceRoot: optString("OA_SANDBOX_WORKSPACE"),
   homesRoot: optString("OA_SANDBOX_HOMES_ROOT"),
@@ -119,7 +117,6 @@ export const sandboxBridgeConfig: Config.Config<SandboxBridgeConfig> = Config.al
       convexDeployKey: raw.convexDeployKey,
       rawWorkerBin: Option.getOrElse(raw.rawWorkerBin, () => ""),
       explicitWorkerEngine: Option.getOrElse(raw.explicitWorkerEngine, () => "").toLowerCase(),
-      legacyOaWorker: Option.getOrElse(raw.legacyOaWorkerRaw, () => "") === "1",
       opencodeWorkerCli: raw.opencodeWorkerCli,
       workspaceRoot: raw.workspaceRoot,
       homesRoot: raw.homesRoot,

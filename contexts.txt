@@ -1,10 +1,8 @@
 # Bounded contexts for OpenAgentsInc/openagents (checked by ./vendor/coax/coax/web/tool.sh layer-check).
 payments folders: vendor/psionic/psionic/lib/peer/executor-settlement.coax vendor/coax/coax/lib/bitcoin/ vendor/coax/coax/lib/lightning/ vendor/coax/coax/lib/lnaddr/ vendor/coax/coax/lib/nostr/nipkeys vendor/coax/coax/lib/nostr/vault-wallet.coax may load: nostr toolchain
-coder folders: apps/desktop/ apps/psionic-code/ runtime/agent/ vendor/coax/coax/lib/microcoder/ runtime/microcoder/ vendor/coax/coax/lib/gateway/ runtime/gateway/ runtime/repo/ runtime/local/ may load: psionic nostr protocol toolchain agent-core projects payments
-projects folders: runtime/project/ may load: payments nostr psionic toolchain
+coder folders: apps/desktop/ apps/psionic-code/ vendor/coax/coax/lib/microcoder/ vendor/coax/coax/lib/gateway/ runtime/local/ may load: psionic nostr protocol toolchain payments
 nostr folders: vendor/coax/coax/lib/nostr/ may load: toolchain
 psionic folders: vendor/psionic/psionic/ vendor/coax/coax/lib/systemone/ may load: nostr protocol payments toolchain
 protocol folders: protocols/proto/ may load:
-toolchain folders: vendor/coax/coax/ vendor/coax/coax/lib/bitcoin/base58.coax vendor/coax/coax/lib/bitcoin/hash160.coax vendor/coax/coax/lib/bitcoin/hash.coax vendor/coax/coax/lib/consent.coax vendor/coax/coax/tests/consent-checks.coax runtime/crypto/ may load:
-agent-core folders: runtime/agent/core/ may load: protocol toolchain
+toolchain folders: vendor/coax/coax/ vendor/coax/coax/lib/bitcoin/base58.coax vendor/coax/coax/lib/bitcoin/hash160.coax vendor/coax/coax/lib/bitcoin/hash.coax vendor/coax/coax/lib/consent.coax vendor/coax/coax/tests/consent-checks.coax may load:
 web folders: apps/web/ packages/ may load: toolchain

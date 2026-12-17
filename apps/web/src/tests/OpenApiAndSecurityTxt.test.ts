@@ -113,7 +113,6 @@ describe("Issue #14232: OpenAPI Contract Drift, /api/auth/refresh RFC 9457, secu
         "/api/v1/usage/summary",
         "/api/credits/status",
         "/api/workspace/tree",
-        "/api/briefings",
         "/ask"
       ]) {
         assert.isDefined(spec.paths[requiredPath], `OpenAPI missing path ${requiredPath}`)

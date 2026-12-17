@@ -17,7 +17,6 @@ import {
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import {
   AuthStatusQuery,
-  ProjectsQuery,
   TeamsQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
@@ -59,7 +58,6 @@ describe("ChatFlow Play & SSR", () => {
         TestHost.layer(),
         WorkspaceQueriesSsr,
         TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
-        ProjectsQuery.toLayer(() => Stream.succeed({ projects: [], confirmed: true })),
         SessionCommandsNoop,
         SessionStream.toLayer(() =>
           Stream.concat(
@@ -358,33 +356,6 @@ describe("ChatFlow Play & SSR", () => {
         Router.memory({ routes: AppRoute, url: "/chat/demo" }),
         TestHost.layer(),
         WorkspaceQueriesSsr,
-        ProjectsQuery.toLayer(() =>
-          Stream.succeed({
-            projects: [
-              {
-                id: "prj_splicebots",
-                accountId: "acct_1",
-                teamId: null,
-                name: "SPLICEBOTS",
-                slug: "splicebots",
-                description: "",
-                githubRepo: "",
-                repos: [],
-                instructions: "",
-                coordinatorConversationId: "demo",
-                defaultEnvironmentId: null,
-                defaultModel: null,
-                defaultTools: [],
-                visibility: "private" as const,
-                pinned: false,
-                archived: false,
-                createdByAccountId: "acct_1",
-                createdAtMs: 1000,
-                updatedAtMs: 1000
-              }
-            ]
-          })
-        ),
         SessionCommandsNoop,
         SessionStream.toLayer(() =>
           Stream.succeed(

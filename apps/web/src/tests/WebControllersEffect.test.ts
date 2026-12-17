@@ -1,4 +1,4 @@
-import { Duration, Effect, Fiber, Layer, Option, Ref } from "effect"
+import { Duration, Effect, Fiber, Option, Ref } from "effect"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import {
@@ -6,15 +6,6 @@ import {
   awaitHubWaiterEffect,
   makeDesktopHostHeartbeatScheduler
 } from "../server/DesktopHostHubTimers.ts"
-import {
-  makePersistedMapEffect,
-  makeSubstratePersistenceLayer,
-  SubstratePersistenceService
-} from "../server/substrateSqliteStore.ts"
-import {
-  makeSarahFunnelClientControllerLayer,
-  SarahFunnelClientControllerService
-} from "../client/pages/sarahClientController.ts"
 import { LocalCache } from "../client/services/LocalCache.ts"
 
 describe("apps/web Wave 2 controllers, timers, LocalCache & substrate services (#14525)", () => {
@@ -60,35 +51,15 @@ describe("apps/web Wave 2 controllers, timers, LocalCache & substrate services (
     await Effect.runPromise(program)
   })
 
-  it("composes SubstratePersistenceService, makePersistedMapEffect, SarahFunnelClientControllerService, and LocalCache", async () => {
-    const res = await Effect.runPromise(
+  it("persists and reads LocalCache account state in memory", async () => {
+    const acct = await Effect.runPromise(
       Effect.gen(function*() {
-        const persistence = yield* SubstratePersistenceService
-        const map = yield* makePersistedMapEffect<{ readonly name: string }>(
-          persistence,
-          "test-ns"
-        )
-        yield* map.set("k1", { name: "Alpha" })
-        const got = yield* map.get("k1")
-
-        const sarah = yield* SarahFunnelClientControllerService
         const cache = yield* LocalCache
         yield* cache.setLastAccountId("acct_1")
-        const acct = yield* cache.getLastAccountId()
-        return { got, hasSarah: Boolean(sarah), acct }
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            makeSubstratePersistenceLayer({ dbPath: ":memory:" }),
-            makeSarahFunnelClientControllerLayer(),
-            LocalCache.layerMemory
-          )
-        )
-      )
+        return yield* cache.getLastAccountId()
+      }).pipe(Effect.provide(LocalCache.layerMemory))
     )
 
-    expect(Option.getOrUndefined(res.got)).toEqual({ name: "Alpha" })
-    expect(res.hasSarah).toBe(true)
-    expect(res.acct).toBe("acct_1")
+    expect(acct).toBe("acct_1")
   })
 })

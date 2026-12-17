@@ -2,6 +2,7 @@ import { Effect, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
+  BlogFigure,
   CodeBlock,
   CopyButton,
   ExternalLink,
@@ -9,7 +10,6 @@ import {
   RingGlyph,
   SegmentedControl
 } from "@openagentsinc/ui"
-import { BlogFigure } from "@openagentsinc/ui/docs"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 import modelsContent from "../content/models.json" with { type: "json" }

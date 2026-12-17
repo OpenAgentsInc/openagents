@@ -76,18 +76,10 @@ for (const secretKey of [
   delete process.env[secretKey]
 }
 
-export const RAW_WORKER_BIN = BRIDGE_CFG.rawWorkerBin
-export const WORKER_BIN = RAW_WORKER_BIN || "/usr/local/bin/oa-worker"
 export const BRIDGE_DIR = path.dirname(fileURLToPath(import.meta.url))
-const EXPLICIT_WORKER_ENGINE = BRIDGE_CFG.explicitWorkerEngine
-const CUSTOM_WORKER_BIN_OVERRIDE =
-  RAW_WORKER_BIN.length > 0 &&
-  RAW_WORKER_BIN !== "/usr/local/bin/oa-worker" &&
-  EXPLICIT_WORKER_ENGINE.length === 0
-const LEGACY_OA_WORKER_REQUESTED =
-  BRIDGE_CFG.legacyOaWorker ||
-  EXPLICIT_WORKER_ENGINE === "oa-worker" ||
-  CUSTOM_WORKER_BIN_OVERRIDE
+export const RAW_WORKER_BIN = BRIDGE_CFG.rawWorkerBin
+const CUSTOM_WORKER_BIN =
+  RAW_WORKER_BIN.length > 0 && fs.existsSync(RAW_WORKER_BIN) ? RAW_WORKER_BIN : null
 
 const resolveOpenCodeWorkerCliPath = (): string | null => {
   const explicit = Option.getOrElse(BRIDGE_CFG.opencodeWorkerCli, () => "")
@@ -102,8 +94,9 @@ const resolveOpenCodeWorkerCliPath = (): string | null => {
 }
 
 export const OPENCODE_WORKER_CLI = resolveOpenCodeWorkerCliPath()
+export const WORKER_BIN = CUSTOM_WORKER_BIN ?? OPENCODE_WORKER_CLI ?? "psionic-engine"
 export const ACTIVE_WORKER_ENGINE: "opencode" | "oa-worker" =
-  !LEGACY_OA_WORKER_REQUESTED && OPENCODE_WORKER_CLI !== null ? "opencode" : "oa-worker"
+  CUSTOM_WORKER_BIN === null && OPENCODE_WORKER_CLI !== null ? "opencode" : "oa-worker"
 export const WORKSPACE_ROOT = path.resolve(
   Option.getOrElse(BRIDGE_CFG.workspaceRoot, () => process.cwd())
 )

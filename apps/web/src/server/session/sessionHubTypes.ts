@@ -30,7 +30,6 @@ import type {
 } from "@openagentsinc/shared/wire.ts"
 import type { McpCredentialVault } from "../../mcp/CredentialVault.ts"
 import type { McpGateway } from "../../mcp/Gateway.ts"
-import type { ScopedConnectorService } from "../connectors/ScopedConnectorService.ts"
 import type { AgentRuntimeStore } from "../AgentRuntimeStore.ts"
 import type { CreditLedgerService } from "../CreditLedgerService.ts"
 import type { DesktopHostHub } from "../DesktopHostHub.ts"
@@ -39,8 +38,6 @@ import type { GitHubConnectionStore } from "../GitHubConnectionStore.ts"
 import type { GitHubPrService } from "../GitHubPrService.ts"
 import type { GoalVerifier } from "../GoalVerifier.ts"
 import type { MemoryLedgerStore } from "../MemoryLedgerStore.ts"
-import type { MobilePushService } from "../MobilePushService.ts"
-import type { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"
 import type { ProviderAccountService } from "../ProviderAccountService.ts"
 import type {
   AttachedWorkerSession,
@@ -238,20 +235,17 @@ export interface SessionHubDeps {
   readonly envStore: Option.Option<Context.Service.Shape<typeof EnvironmentStore>>
   readonly desktopHostHubOpt: Option.Option<Context.Service.Shape<typeof DesktopHostHub>>
   readonly teamProjectStore: Option.Option<Context.Service.Shape<typeof TeamProjectStore>>
-  readonly projectWorkspaceStore: Option.Option<Context.Service.Shape<typeof ProjectWorkspaceStore>>
   readonly ghStoreOpt: Option.Option<Context.Service.Shape<typeof GitHubConnectionStore>>
   readonly workosOpt: Option.Option<Context.Service.Shape<typeof WorkOSService>>
   readonly ghPrServiceOpt: Option.Option<Context.Service.Shape<typeof GitHubPrService>>
   readonly mcpVaultOpt: Option.Option<Context.Service.Shape<typeof McpCredentialVault>>
   readonly mcpGatewayOpt: Option.Option<Context.Service.Shape<typeof McpGateway>>
-  readonly scopedConnectorsOpt?: Option.Option<Context.Service.Shape<typeof ScopedConnectorService>> | undefined
   readonly memoryLedgerStoreOpt: Option.Option<Context.Service.Shape<typeof MemoryLedgerStore>>
   readonly providerAccountServiceOpt: Option.Option<
     Context.Service.Shape<typeof ProviderAccountService>
   >
   readonly agentRuntimeStoreOpt: Option.Option<Context.Service.Shape<typeof AgentRuntimeStore>>
   readonly workspaceServiceOpt: Option.Option<Context.Service.Shape<typeof WorkspaceService>>
-  readonly mobilePushOpt: Option.Option<Context.Service.Shape<typeof MobilePushService>>
   readonly creditLedgerOpt: Option.Option<Context.Service.Shape<typeof CreditLedgerService>>
   readonly uploadStoreOpt: Option.Option<Context.Service.Shape<typeof SessionUploadStore>>
   readonly goalVerifier: Context.Service.Shape<typeof GoalVerifier>

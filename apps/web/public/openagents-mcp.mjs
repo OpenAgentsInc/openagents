@@ -33,1547 +33,6 @@ var parseEnvFile = (filePath) => {
 	} catch {}
 	return out;
 };
-// src/standalone/openagents-mcp/catalog-projects.ts
-var MCP_PROJECT_TOOLS = [
-	{
-		name: "list_projects",
-		description: "List OpenAgents Projects accessible to the authenticated account (personal and team projects).",
-		inputSchema: {
-			type: "object",
-			properties: {
-				team_id: { type: "string" },
-				include_archived: { type: "boolean" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["projects"],
-			properties: { projects: { type: "array", items: { type: "object" } } }
-		},
-		annotations: {
-			title: "List Projects",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "create_project",
-		description: "Create a new OpenAgents Project workspace with optional repository, goal, instructions, and coordinator settings.",
-		inputSchema: {
-			type: "object",
-			required: ["name"],
-			properties: {
-				name: { type: "string" },
-				team_id: { type: ["string", "null"] },
-				icon: { type: "string" },
-				description: { type: "string" },
-				goal: { type: "string" },
-				github_repo: { type: "string" },
-				instructions: { type: "string" },
-				default_environment_id: { type: ["string", "null"] },
-				default_model: { type: ["string", "null"] },
-				coordinator_model: { type: ["string", "null"] },
-				coordinator_effort: {
-					type: "string",
-					enum: [
-						"low",
-						"medium",
-						"high"
-					]
-				},
-				thread_model: { type: ["string", "null"] },
-				thread_effort: {
-					type: "string",
-					enum: [
-						"low",
-						"medium",
-						"high"
-					]
-				},
-				max_concurrent_threads: { type: "number" },
-				plan_before_start: { type: "boolean" },
-				auto_continue_on_limit_reset: { type: "boolean" },
-				paused: { type: "boolean" },
-				memory_doc: { type: "string" },
-				default_tools: { type: "array", items: { type: "string" } },
-				visibility: {
-					type: "string",
-					enum: [
-						"private",
-						"team",
-						"public"
-					]
-				},
-				pinned: { type: "boolean" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["project", "url"],
-			properties: {
-				project: { type: "object" },
-				url: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Create Project",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "update_project",
-		description: "Patch an existing OpenAgents Project (name, goal, instructions, coordinator/thread defaults, paused/archived/pinned state).",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: {
-				project_id: { type: "string" },
-				name: { type: "string" },
-				icon: { type: "string" },
-				description: { type: "string" },
-				goal: { type: "string" },
-				github_repo: { type: "string" },
-				instructions: { type: "string" },
-				default_environment_id: { type: ["string", "null"] },
-				default_model: { type: ["string", "null"] },
-				coordinator_model: { type: ["string", "null"] },
-				coordinator_effort: {
-					type: "string",
-					enum: [
-						"low",
-						"medium",
-						"high"
-					]
-				},
-				thread_model: { type: ["string", "null"] },
-				thread_effort: {
-					type: "string",
-					enum: [
-						"low",
-						"medium",
-						"high"
-					]
-				},
-				max_concurrent_threads: { type: "number" },
-				plan_before_start: { type: "boolean" },
-				auto_continue_on_limit_reset: { type: "boolean" },
-				paused: { type: "boolean" },
-				memory_doc: { type: "string" },
-				default_tools: { type: "array", items: { type: "string" } },
-				visibility: {
-					type: "string",
-					enum: [
-						"private",
-						"team",
-						"public"
-					]
-				},
-				pinned: { type: "boolean" },
-				archived: { type: "boolean" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["project", "url"],
-			properties: {
-				project: { type: "object" },
-				url: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Update Project",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "delete_project",
-		description: "Permanently remove an OpenAgents Project.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: { project_id: { type: "string" } }
-		},
-		outputSchema: {
-			type: "object",
-			required: ["ok", "projectId"],
-			properties: {
-				ok: { type: "boolean" },
-				projectId: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Delete Project",
-			readOnlyHint: false,
-			destructiveHint: true,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "get_project_workspace",
-		description: "Fetch the complete Projects v2 workspace bundle: project metadata, coordinator conversation ID, threads, PRs, library items, routines, connectors, activity feed, and usage counts.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: { project_id: { type: "string" } }
-		},
-		outputSchema: {
-			type: "object",
-			required: ["workspace", "url"],
-			properties: {
-				workspace: { type: "object" },
-				url: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Get Project Workspace",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "project_coordinator_message",
-		description: "Send a message to the Project Coordinator (direct reply, proposed multi-thread plan, spawn threads, update memory, or create routines).",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "text"],
-			properties: {
-				project_id: { type: "string" },
-				text: { type: "string" },
-				execution_target: {
-					type: "string",
-					enum: ["cloud", "desktop"]
-				},
-				desktop_host_id: { type: "string" },
-				skip_plan: { type: "boolean" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"action",
-				"coordinatorConversationId",
-				"summary"
-			],
-			properties: {
-				action: { type: "string" },
-				coordinatorConversationId: { type: "string" },
-				summary: { type: "string" },
-				spawnedThreadIds: { type: "array", items: { type: "string" } },
-				proposedPlan: { type: ["object", "null"] }
-			}
-		},
-		annotations: {
-			title: "Message Project Coordinator",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: true
-		}
-	},
-	{
-		name: "project_launch_plan",
-		description: "Approve and launch a Coordinator proposed multi-thread plan.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "tasks"],
-			properties: {
-				project_id: { type: "string" },
-				tasks: { type: "array", items: { type: "object" } }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"action",
-				"coordinatorConversationId",
-				"summary"
-			],
-			properties: {
-				action: { type: "string" },
-				coordinatorConversationId: { type: "string" },
-				summary: { type: "string" },
-				spawnedThreadIds: { type: "array", items: { type: "string" } }
-			}
-		},
-		annotations: {
-			title: "Launch Project Plan",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: true
-		}
-	},
-	{
-		name: "list_project_threads",
-		description: "List worker threads in an OpenAgents Project, optionally filtered by triage state.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: {
-				project_id: { type: "string" },
-				triage_state: {
-					type: "string",
-					enum: [
-						"waiting_on_user",
-						"ready_for_review",
-						"working",
-						"idle",
-						"resolved"
-					]
-				}
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"projectId",
-				"coordinatorConversationId",
-				"threads"
-			],
-			properties: {
-				projectId: { type: "string" },
-				coordinatorConversationId: { type: "string" },
-				threads: { type: "array", items: { type: "object" } }
-			}
-		},
-		annotations: {
-			title: "List Project Threads",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "answer_project_thread",
-		description: "Send a quick answer to a blocked project worker thread (`waiting_on_user`).",
-		inputSchema: {
-			type: "object",
-			required: [
-				"project_id",
-				"thread_id",
-				"answer"
-			],
-			properties: {
-				project_id: { type: "string" },
-				thread_id: { type: "string" },
-				answer: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["thread"],
-			properties: { thread: { type: "object" } }
-		},
-		annotations: {
-			title: "Answer Project Thread",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: true
-		}
-	},
-	{
-		name: "update_project_thread",
-		description: "Update a project worker thread's metadata, triage state, progress, or read flag.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "thread_id"],
-			properties: {
-				project_id: { type: "string" },
-				thread_id: { type: "string" },
-				title: { type: "string" },
-				branch_name: { type: "string" },
-				triage_state: {
-					type: "string",
-					enum: [
-						"waiting_on_user",
-						"ready_for_review",
-						"working",
-						"idle",
-						"resolved"
-					]
-				},
-				triage_summary: { type: "string" },
-				blocked_question: { type: ["string", "null"] },
-				progress_done: { type: "number" },
-				progress_total: { type: "number" },
-				unread: { type: "boolean" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["thread"],
-			properties: { thread: { type: "object" } }
-		},
-		annotations: {
-			title: "Update Project Thread",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "list_project_prs",
-		description: "List pull requests tracked in an OpenAgents Project, optionally filtered by status.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: {
-				project_id: { type: "string" },
-				status: {
-					type: "string",
-					enum: [
-						"draft",
-						"open",
-						"approved",
-						"merged",
-						"closed"
-					]
-				}
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["projectId", "pullRequests"],
-			properties: {
-				projectId: { type: "string" },
-				pullRequests: { type: "array", items: { type: "object" } }
-			}
-		},
-		annotations: {
-			title: "List Project PRs",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "sync_project_prs",
-		description: "Synchronize open project pull requests and CI check statuses from GitHub, evaluating auto-fix CI and auto-merge directives.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: { project_id: { type: "string" } }
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"projectId",
-				"prs",
-				"syncedCount"
-			],
-			properties: {
-				projectId: { type: "string" },
-				prs: { type: "array", items: { type: "object" } },
-				syncedCount: { type: "number" },
-				autoFixedPrIds: { type: "array", items: { type: "string" } },
-				autoMergedPrIds: { type: "array", items: { type: "string" } },
-				errors: { type: "array", items: { type: "object" } }
-			}
-		},
-		annotations: {
-			title: "Sync Project PRs",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: true
-		}
-	},
-	{
-		name: "merge_project_pr",
-		description: "Merge a tracked project pull request directly on GitHub and mark it merged.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "pr_id"],
-			properties: {
-				project_id: { type: "string" },
-				pr_id: { type: "string" },
-				merge_method: {
-					type: "string",
-					enum: [
-						"squash",
-						"merge",
-						"rebase"
-					]
-				},
-				commit_title: { type: "string" },
-				idempotency_key: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"pr",
-				"sha",
-				"message"
-			],
-			properties: {
-				pr: { type: ["object", "null"] },
-				sha: { type: ["string", "null"] },
-				message: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Merge Project PR",
-			readOnlyHint: false,
-			destructiveHint: true,
-			idempotentHint: false,
-			openWorldHint: true
-		}
-	},
-	{
-		name: "list_project_library",
-		description: "List documents, uploads, and agent artifacts stored in a project's Library.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: {
-				project_id: { type: "string" },
-				kind: {
-					type: "string",
-					enum: ["upload", "artifact"]
-				},
-				folder: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["projectId", "items"],
-			properties: {
-				projectId: { type: "string" },
-				items: { type: "array", items: { type: "object" } }
-			}
-		},
-		annotations: {
-			title: "List Project Library",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "add_project_library_item",
-		description: "Create or update an artifact or document in a project's Library.",
-		inputSchema: {
-			type: "object",
-			required: [
-				"project_id",
-				"title",
-				"content"
-			],
-			properties: {
-				project_id: { type: "string" },
-				id: { type: "string" },
-				kind: {
-					type: "string",
-					enum: ["upload", "artifact"]
-				},
-				folder: { type: "string" },
-				title: { type: "string" },
-				mime_type: { type: "string" },
-				content: { type: "string" },
-				summary: { type: "string" },
-				source_conversation_id: { type: ["string", "null"] },
-				pinned: { type: "boolean" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["item"],
-			properties: { item: { type: "object" } }
-		},
-		annotations: {
-			title: "Add Project Library Item",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "comment_project_library_item",
-		description: "Add a comment to a project Library artifact or upload.",
-		inputSchema: {
-			type: "object",
-			required: [
-				"project_id",
-				"item_id",
-				"text"
-			],
-			properties: {
-				project_id: { type: "string" },
-				item_id: { type: "string" },
-				text: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["item"],
-			properties: { item: { type: "object" } }
-		},
-		annotations: {
-			title: "Comment on Project Library Item",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "delete_project_library_item",
-		description: "Delete an item from a project's Library.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "item_id"],
-			properties: {
-				project_id: { type: "string" },
-				item_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["ok", "itemId"],
-			properties: {
-				ok: { type: "boolean" },
-				itemId: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Delete Project Library Item",
-			readOnlyHint: false,
-			destructiveHint: true,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "list_project_routines",
-		description: "List scheduled Routines configured on an OpenAgents Project.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: { project_id: { type: "string" } }
-		},
-		outputSchema: {
-			type: "object",
-			required: ["projectId", "routines"],
-			properties: {
-				projectId: { type: "string" },
-				routines: { type: "array", items: { type: "object" } }
-			}
-		},
-		annotations: {
-			title: "List Project Routines",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "create_project_routine",
-		description: "Create a scheduled Routine on an OpenAgents Project.",
-		inputSchema: {
-			type: "object",
-			required: [
-				"project_id",
-				"name",
-				"prompt"
-			],
-			properties: {
-				project_id: { type: "string" },
-				name: { type: "string" },
-				prompt: { type: "string" },
-				schedule_label: { type: "string" },
-				cron_expression: { type: "string" },
-				timezone: { type: "string" },
-				enabled: { type: "boolean" },
-				misfire_window_ms: { type: "number" },
-				overlap_policy: {
-					type: "string",
-					enum: [
-						"skip_if_running",
-						"queue",
-						"cancel_previous"
-					]
-				},
-				max_retries: { type: "number" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["routine"],
-			properties: { routine: { type: "object" } }
-		},
-		annotations: {
-			title: "Create Project Routine",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "update_project_routine",
-		description: "Toggle enabled state or update schedule/prompt/settings on an existing Project Routine.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "routine_id"],
-			properties: {
-				project_id: { type: "string" },
-				routine_id: { type: "string" },
-				name: { type: "string" },
-				prompt: { type: "string" },
-				schedule_label: { type: "string" },
-				cron_expression: { type: "string" },
-				timezone: { type: "string" },
-				enabled: { type: "boolean" },
-				misfire_window_ms: { type: "number" },
-				overlap_policy: {
-					type: "string",
-					enum: [
-						"skip_if_running",
-						"queue",
-						"cancel_previous"
-					]
-				},
-				max_retries: { type: "number" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["routine"],
-			properties: { routine: { type: "object" } }
-		},
-		annotations: {
-			title: "Update Project Routine",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "run_project_routine",
-		description: "Trigger an immediate on-demand run of a Project Routine via the Coordinator.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "routine_id"],
-			properties: {
-				project_id: { type: "string" },
-				routine_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["thread"],
-			properties: { thread: { type: "object" } }
-		},
-		annotations: {
-			title: "Run Project Routine",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: true
-		}
-	},
-	{
-		name: "delete_project_routine",
-		description: "Delete a scheduled Routine from a Project.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "routine_id"],
-			properties: {
-				project_id: { type: "string" },
-				routine_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["ok", "routineId"],
-			properties: {
-				ok: { type: "boolean" },
-				routineId: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Delete Project Routine",
-			readOnlyHint: false,
-			destructiveHint: true,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "get_project_memory",
-		description: "Read a project's Markdown memory document (`memoryDoc`) and last-updated timestamp.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: { project_id: { type: "string" } }
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"projectId",
-				"memoryDoc",
-				"memoryUpdatedAtMs"
-			],
-			properties: {
-				projectId: { type: "string" },
-				memoryDoc: { type: "string" },
-				memoryUpdatedAtMs: { type: ["number", "null"] }
-			}
-		},
-		annotations: {
-			title: "Get Project Memory",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "update_project_memory",
-		description: "Replace or apply an instruction to a project's Markdown memory document.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id", "text"],
-			properties: {
-				project_id: { type: "string" },
-				mode: {
-					type: "string",
-					enum: ["replace", "instruction"]
-				},
-				text: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"projectId",
-				"memoryDoc",
-				"memoryUpdatedAtMs"
-			],
-			properties: {
-				projectId: { type: "string" },
-				memoryDoc: { type: "string" },
-				memoryUpdatedAtMs: { type: ["number", "null"] }
-			}
-		},
-		annotations: {
-			title: "Update Project Memory",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "list_memory_facts",
-		description: "Search and rank active facts in the hash-chained Memory Ledger (#14172).",
-		inputSchema: {
-			type: "object",
-			properties: {
-				scope: {
-					type: "string",
-					enum: [
-						"session",
-						"user",
-						"project",
-						"team"
-					]
-				},
-				owner_key: { type: "string" },
-				project_id: { type: "string" },
-				query: { type: "string" },
-				limit: { type: "number" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"facts",
-				"conflicts",
-				"conflictKeys",
-				"totalActive"
-			],
-			properties: {
-				facts: { type: "array", items: { type: "object" } },
-				conflicts: { type: "array", items: { type: "object" } },
-				conflictKeys: { type: "array", items: { type: "string" } },
-				totalActive: { type: "number" }
-			}
-		},
-		annotations: {
-			title: "List Memory Ledger Facts",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "upsert_memory_fact",
-		description: "Remember a new fact or revise an existing fact (when `reason` is set) in the hash-chained Memory Ledger (#14172). Enforces fail-closed secret scanning.",
-		inputSchema: {
-			type: "object",
-			required: [
-				"scope",
-				"key",
-				"text"
-			],
-			properties: {
-				scope: {
-					type: "string",
-					enum: [
-						"session",
-						"user",
-						"project",
-						"team"
-					]
-				},
-				owner_key: { type: "string" },
-				project_id: { type: "string" },
-				key: { type: "string" },
-				text: { type: "string" },
-				reason: {
-					type: "string",
-					enum: [
-						"correction",
-						"update",
-						"resolve"
-					]
-				},
-				source_kind: {
-					type: "string",
-					enum: ["event", "cite"]
-				},
-				source_ref: { type: "string" },
-				source_conversation_id: { type: "string" },
-				source_turn_id: { type: "string" },
-				citation_ref: { type: "string" },
-				valid_from_ms: { type: "number" },
-				valid_until_ms: { type: "number" },
-				ttl_ms: { type: "number" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"ok",
-				"op",
-				"fact",
-				"event"
-			],
-			properties: {
-				ok: { type: "boolean" },
-				op: { type: "string" },
-				fact: { type: "object" },
-				event: { type: "object" },
-				digestPrefix: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Upsert Memory Ledger Fact",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "delete_memory_fact",
-		description: "Cryptographically forget/redact a fact key in the hash-chained Memory Ledger (#14172) while preserving SHA-256 chain integrity.",
-		inputSchema: {
-			type: "object",
-			required: ["scope", "key"],
-			properties: {
-				scope: {
-					type: "string",
-					enum: [
-						"session",
-						"user",
-						"project",
-						"team"
-					]
-				},
-				owner_key: { type: "string" },
-				project_id: { type: "string" },
-				key: { type: "string" },
-				source_ref: { type: "string" },
-				source_conversation_id: { type: "string" },
-				source_turn_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"ok",
-				"op",
-				"key",
-				"chainVerified"
-			],
-			properties: {
-				ok: { type: "boolean" },
-				op: { type: "string" },
-				key: { type: "string" },
-				chainVerified: { type: "boolean" }
-			}
-		},
-		annotations: {
-			title: "Delete Memory Ledger Fact",
-			readOnlyHint: false,
-			destructiveHint: true,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "verify_memory_ledger",
-		description: "Verify the full SHA-256 hash chain and redaction commitments of a Memory Ledger scope.",
-		inputSchema: {
-			type: "object",
-			required: ["scope"],
-			properties: {
-				scope: {
-					type: "string",
-					enum: [
-						"session",
-						"user",
-						"project",
-						"team"
-					]
-				},
-				owner_key: { type: "string" },
-				project_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"ok",
-				"status",
-				"checkedCount",
-				"headDigest"
-			],
-			properties: {
-				ok: { type: "boolean" },
-				status: { type: "string" },
-				checkedCount: { type: "number" },
-				headDigest: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Verify Memory Ledger",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "list_project_connectors",
-		description: "List MCP connectors mounted on a project (with Gateway health) plus catalog connectors.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: { project_id: { type: "string" } }
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"projectId",
-				"connectors",
-				"catalogConnectors"
-			],
-			properties: {
-				projectId: { type: "string" },
-				connectors: { type: "array", items: { type: "object" } },
-				catalogConnectors: { type: "array", items: { type: "object" } }
-			}
-		},
-		annotations: {
-			title: "List Project Connectors",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "list_project_connector_tools",
-		description: "Discover live tools across a project's enabled MCP connectors.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: {
-				project_id: { type: "string" },
-				connector_id: { type: "string" },
-				query: { type: "string" },
-				refresh: { type: "boolean" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["projectId", "tools"],
-			properties: {
-				projectId: { type: "string" },
-				tools: { type: "array", items: { type: "object" } },
-				fromCache: { type: "boolean" },
-				authRequired: { type: "array", items: { type: "object" } },
-				errors: { type: "array", items: { type: "object" } }
-			}
-		},
-		annotations: {
-			title: "List Project Connector Tools",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: true
-		}
-	},
-	{
-		name: "call_project_connector_tool",
-		description: "Invoke a tool on one of a project's mounted MCP connectors via the MCP Gateway.",
-		inputSchema: {
-			type: "object",
-			required: ["project_id"],
-			properties: {
-				project_id: { type: "string" },
-				connector_id: { type: "string" },
-				tool_name: { type: "string" },
-				qualified_name: { type: "string" },
-				arguments: { type: "object" },
-				timeout_ms: { type: "number" },
-				idempotency_key: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["status"],
-			properties: {
-				status: { type: "string" },
-				connectorId: { type: "string" },
-				toolName: { type: "string" },
-				result: { type: "object" }
-			}
-		},
-		annotations: {
-			title: "Call Project Connector Tool",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: true
-		}
-	}
-];
-// src/standalone/openagents-mcp/catalog-rsi.ts
-var RSI_MCP_TOOL_NAMES = [
-	"rsi_onboard",
-	"rsi_start",
-	"rsi_run_shift",
-	"rsi_status",
-	"rsi_pause",
-	"rsi_resume",
-	"rsi_set_cap"
-];
-var MCP_RSI_TOOLS = [
-	{
-		name: "rsi_onboard",
-		description: "Synthesize a sealed Dev/Confirm/Vault RSI benchmark (T1-T6), verify 403 holdout isolation across 4 non-colluding principals, run Day-Zero Null/CV calibration, and configure a Cloud credit cap (`openagents.rsi_chat.onboard`).",
-		inputSchema: {
-			type: "object",
-			properties: {
-				goal_statement: {
-					type: "string",
-					description: "Plain-English recursive self-improvement goal."
-				},
-				slug: {
-					type: "string",
-					description: "Optional stable loop slug."
-				},
-				title: {
-					type: "string",
-					description: "Optional human-readable loop title."
-				},
-				template: {
-					type: "string",
-					description: "Benchmark template (T1_repo_performance, T2_pr_replay_harbor, T3_support_ops, T4_company_operator, T5_browser_workflow, T6_custom_scorer, or shorthand T1..T6)."
-				},
-				monthly_cap_usd: {
-					type: "number",
-					description: "Optional monthly Cloud credit cap in dollars (e.g. 25 for $25.00)."
-				},
-				monthly_cap_usd_micros: {
-					type: "number",
-					description: "Optional monthly Cloud credit cap in USD micros (e.g. 25000000 for $25.00)."
-				},
-				workspace_dir: {
-					type: "string",
-					description: "Optional workspace directory for local/hybrid shifts."
-				},
-				conversation_id: {
-					type: "string",
-					description: "Optional linked conversation ID."
-				},
-				project_id: {
-					type: "string",
-					description: "Optional linked project ID."
-				},
-				scope: {
-					type: "string",
-					enum: [
-						"account",
-						"project",
-						"team"
-					]
-				},
-				scope_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"loopId",
-				"slug",
-				"status",
-				"currency"
-			],
-			properties: {
-				loopId: { type: "string" },
-				slug: { type: "string" },
-				benchmarkId: { type: "string" },
-				status: { type: "string" },
-				currency: { type: "string" },
-				monthlyCapUsd: { type: "string" },
-				baselineFormatted: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Onboard RSI Loop",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "rsi_start",
-		description: "Apply an optional monthly Cloud credit cap and start a calibrated RSI loop's autonomous RRULE shift schedule (`openagents.rsi_chat.start`).",
-		inputSchema: {
-			type: "object",
-			required: ["loop_id"],
-			properties: {
-				loop_id: {
-					type: "string",
-					description: "RSI loop ID or slug."
-				},
-				monthly_cap_usd: {
-					type: "number",
-					description: "Optional monthly Cloud credit cap in dollars."
-				},
-				monthly_cap_usd_micros: {
-					type: "number",
-					description: "Optional monthly Cloud credit cap in USD micros."
-				},
-				rrule: {
-					type: "string",
-					description: "Optional RRULE schedule override."
-				},
-				conversation_id: { type: "string" },
-				scope: {
-					type: "string",
-					enum: [
-						"account",
-						"project",
-						"team"
-					]
-				},
-				scope_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"loopId",
-				"status",
-				"currency"
-			],
-			properties: {
-				loopId: { type: "string" },
-				slug: { type: "string" },
-				status: { type: "string" },
-				currency: { type: "string" },
-				monthlyCapUsd: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Start RSI Loop",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "rsi_run_shift",
-		description: "Execute one bounded 5-stage autonomous RSI shift (`Budget Gate -> Explorer Autopsy -> Proposer Single-Causal Mutation -> Rung 0..3 Scorer/Judge -> Refinery Promote or Rollback`) (`openagents.rsi.run_shift`).",
-		inputSchema: {
-			type: "object",
-			required: ["loop_id"],
-			properties: {
-				loop_id: {
-					type: "string",
-					description: "RSI loop ID or slug."
-				},
-				workspace_dir: {
-					type: "string",
-					description: "Optional workspace directory."
-				},
-				conversation_id: {
-					type: "string",
-					description: "Optional linked conversation ID."
-				},
-				timeout_ms: {
-					type: "number",
-					description: "Optional shift timeout in milliseconds."
-				},
-				scope: {
-					type: "string",
-					enum: [
-						"account",
-						"project",
-						"team"
-					]
-				},
-				scope_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			properties: {
-				shift: { type: "object" },
-				loop_id: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Run RSI Autonomous Shift",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: false,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "rsi_status",
-		description: "Query live RSI loop Baseline -> Champion trajectory, Cloud credit spend vs monthly cap, cutoff status, and verified promotion receipts (`openagents.rsi_chat.status`).",
-		inputSchema: {
-			type: "object",
-			properties: {
-				loop_id: {
-					type: "string",
-					description: "Optional RSI loop ID or slug (defaults to active account loop)."
-				},
-				scope: {
-					type: "string",
-					enum: [
-						"account",
-						"project",
-						"team"
-					]
-				},
-				scope_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: ["status", "currency"],
-			properties: {
-				loopId: { type: "string" },
-				slug: { type: "string" },
-				status: { type: "string" },
-				currency: { type: "string" },
-				loop: { type: "object" },
-				rsiLoop: { type: "object" }
-			}
-		},
-		annotations: {
-			title: "Get RSI Loop Status",
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "rsi_pause",
-		description: "Pause an active RSI loop's autonomous shift schedule (`openagents.rsi_chat.pause`).",
-		inputSchema: {
-			type: "object",
-			required: ["loop_id"],
-			properties: {
-				loop_id: {
-					type: "string",
-					description: "RSI loop ID or slug."
-				},
-				scope: {
-					type: "string",
-					enum: [
-						"account",
-						"project",
-						"team"
-					]
-				},
-				scope_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"loopId",
-				"status",
-				"currency"
-			],
-			properties: {
-				loopId: { type: "string" },
-				slug: { type: "string" },
-				status: { type: "string" },
-				currency: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Pause RSI Loop",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "rsi_resume",
-		description: "Resume a paused RSI loop and return updated Cloud credit telemetry (`openagents.rsi_chat.resume`).",
-		inputSchema: {
-			type: "object",
-			required: ["loop_id"],
-			properties: {
-				loop_id: {
-					type: "string",
-					description: "RSI loop ID or slug."
-				},
-				conversation_id: { type: "string" },
-				scope: {
-					type: "string",
-					enum: [
-						"account",
-						"project",
-						"team"
-					]
-				},
-				scope_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"loopId",
-				"status",
-				"currency"
-			],
-			properties: {
-				loopId: { type: "string" },
-				slug: { type: "string" },
-				status: { type: "string" },
-				currency: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Resume RSI Loop",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	},
-	{
-		name: "rsi_set_cap",
-		description: "Update an RSI loop's monthly Cloud credit cap (`$XX.XX`) and optional reserve floor, auto-resuming if paused on monthly cutoff (`openagents.rsi_chat.set_cap`).",
-		inputSchema: {
-			type: "object",
-			required: ["loop_id"],
-			properties: {
-				loop_id: {
-					type: "string",
-					description: "RSI loop ID or slug."
-				},
-				monthly_cap_usd: {
-					type: "number",
-					description: "Monthly Cloud credit cap in dollars (e.g. 50 for $50.00)."
-				},
-				monthly_cap_usd_micros: {
-					type: "number",
-					description: "Monthly Cloud credit cap in USD micros (e.g. 50000000)."
-				},
-				reserve_floor_usd_micros: {
-					type: "number",
-					description: "Optional account reserve floor in USD micros."
-				},
-				auto_resume: {
-					type: "boolean",
-					description: "Auto-resume when paused on monthly cutoff (default true)."
-				},
-				scope: {
-					type: "string",
-					enum: [
-						"account",
-						"project",
-						"team"
-					]
-				},
-				scope_id: { type: "string" }
-			}
-		},
-		outputSchema: {
-			type: "object",
-			required: [
-				"loopId",
-				"status",
-				"currency",
-				"monthlyCapUsdMicros"
-			],
-			properties: {
-				loopId: { type: "string" },
-				slug: { type: "string" },
-				status: { type: "string" },
-				currency: { type: "string" },
-				monthlyCapUsdMicros: { type: "number" },
-				monthlyCapUsd: { type: "string" }
-			}
-		},
-		annotations: {
-			title: "Set RSI Loop USD Cap",
-			readOnlyHint: false,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint: false
-		}
-	}
-];
 // src/standalone/openagents-mcp/catalog-core.ts
 var LATEST_PROTOCOL_VERSION = "2026-07-28";
 var SUPPORTED_PROTOCOL_VERSIONS = [
@@ -1586,10 +45,10 @@ var SUPPORTED_PROTOCOL_VERSIONS = [
 var SERVER_INFO = {
 	name: "openagents-mcp",
 	version: "2.0.0",
-	description: "OpenAgents Cloud Control Plane, Projects v2 & Connected Desktop MCP Server",
+	description: "OpenAgents Cloud Control Plane & Connected Desktop MCP Server",
 	websiteUrl: "https://openagents.com"
 };
-var SERVER_INSTRUCTIONS = "Manage OpenAgents Cloud conversations, Projects v2 workspaces (coordinator, threads, PRs, library, routines, hash-chained memory ledger, project MCP connectors), OpenAgents RSI recursive self-improvement loops (rsi_onboard, rsi_start, rsi_run_shift, rsi_status, rsi_pause, rsi_resume, rsi_set_cap), durable tasks, and connected desktop hosts.";
+var SERVER_INSTRUCTIONS = "Manage OpenAgents Cloud conversations, durable tasks, and connected desktop hosts.";
 var SERVER_CAPABILITIES = {
 	tools: { listChanged: false },
 	resources: {
@@ -1604,458 +63,388 @@ var SERVER_CAPABILITIES = {
 	} }
 };
 var MCP_TOOLS = [
-	...[
-		{
-			name: "list_conversations",
-			description: "List conversations on OpenAgents (https://openagents.com) for the authenticated account.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					limit: {
-						type: "number",
-						description: "Max conversations to return (default 25)."
-					},
-					archived: {
-						type: "boolean",
-						description: "Include archived conversations (default false)."
-					}
+	{
+		name: "list_conversations",
+		description: "List conversations on OpenAgents (https://openagents.com) for the authenticated account.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				limit: {
+					type: "number",
+					description: "Max conversations to return (default 25)."
+				},
+				archived: {
+					type: "boolean",
+					description: "Include archived conversations (default false)."
 				}
-			},
-			outputSchema: {
-				type: "object",
-				required: ["conversations"],
-				properties: {
-					conversations: { type: "array", items: { type: "object" } },
-					transport: { type: "string" }
-				}
-			},
-			annotations: {
-				title: "List Conversations",
-				readOnlyHint: true,
-				destructiveHint: false,
-				idempotentHint: true,
-				openWorldHint: false
 			}
 		},
-		{
-			name: "create_conversation",
-			description: "Create a new OpenAgents Cloud conversation visible in the user's web sidebar.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					title: {
-						type: "string",
-						description: "Optional initial conversation title."
-					},
-					model: {
-						type: "string",
-						description: "Optional model ID (defaults to account routing)."
-					}
-				}
-			},
-			outputSchema: {
-				type: "object",
-				required: ["conversation", "url"],
-				properties: {
-					conversation: { type: "object" },
-					url: { type: "string" }
-				}
-			},
-			annotations: {
-				title: "Create Conversation",
-				readOnlyHint: false,
-				destructiveHint: false,
-				idempotentHint: false,
-				openWorldHint: false
+		outputSchema: {
+			type: "object",
+			required: ["conversations"],
+			properties: {
+				conversations: { type: "array", items: { type: "object" } },
+				transport: { type: "string" }
 			}
 		},
-		{
-			name: "send_message",
-			description: "Send a prompt/message to an OpenAgents Cloud conversation (creates a new conversation if conversation_id is omitted). Set wait=true to poll until the Neon Core agent finishes and return the assistant reply + tool summary.",
-			inputSchema: {
-				type: "object",
-				required: ["message"],
-				properties: {
-					conversation_id: {
-						type: "string",
-						description: "Existing conversation UUID; omit to create a new chat."
-					},
-					title: {
-						type: "string",
-						description: "Optional title when creating a new conversation."
-					},
-					message: {
-						type: "string",
-						description: "The user prompt to send to the agent."
-					},
-					model: {
-						type: "string",
-						description: "Optional model ID (defaults to google/gemini-4-neon)."
-					},
-					mode: {
-						type: "string",
-						enum: [
-							"auto",
-							"plan",
-							"full"
-						],
-						description: "Permission mode (default auto)."
-					},
-					environment_id: {
-						type: "string",
-						description: "Optional sandbox environment ID."
-					},
-					wait: {
-						type: "boolean",
-						description: "If true, wait up to timeout_seconds for turn completion (default false)."
-					},
-					timeout_seconds: {
-						type: "number",
-						description: "Max seconds to wait when wait=true (default 180, max 600)."
-					}
-				}
-			},
-			outputSchema: {
-				type: "object",
-				required: [
-					"ok",
-					"conversationId",
-					"url",
-					"status"
-				],
-				properties: {
-					ok: { type: "boolean" },
-					conversationId: { type: "string" },
-					taskId: { type: "string" },
-					url: { type: "string" },
-					status: { type: "string" },
-					assistantText: { type: "string" },
-					toolCalls: { type: "array", items: { type: "object" } },
-					eventCount: { type: "number" }
-				}
-			},
-			annotations: {
-				title: "Send Message",
-				readOnlyHint: false,
-				destructiveHint: false,
-				idempotentHint: false,
-				openWorldHint: true
-			}
-		},
-		{
-			name: "get_conversation",
-			description: "Fetch a conversation's metadata, active turn status, and recent persisted events/messages.",
-			inputSchema: {
-				type: "object",
-				required: ["conversation_id"],
-				properties: {
-					conversation_id: { type: "string" },
-					after_event_id: {
-						type: "number",
-						description: "Only return events with id > after_event_id."
-					},
-					limit: {
-						type: "number",
-						description: "Max events to return (default 100)."
-					}
-				}
-			},
-			outputSchema: {
-				type: "object",
-				required: [
-					"conversation",
-					"url",
-					"summary",
-					"events"
-				],
-				properties: {
-					conversation: { type: "object" },
-					url: { type: "string" },
-					summary: { type: "object" },
-					events: { type: "array", items: { type: "object" } }
-				}
-			},
-			annotations: {
-				title: "Get Conversation",
-				readOnlyHint: true,
-				destructiveHint: false,
-				idempotentHint: true,
-				openWorldHint: false
-			}
-		},
-		{
-			name: "steer_or_stop",
-			description: "Steer a currently running OpenAgents session with follow-up guidance, or stop/cancel it.",
-			inputSchema: {
-				type: "object",
-				required: ["conversation_id", "action"],
-				properties: {
-					conversation_id: { type: "string" },
-					action: {
-						type: "string",
-						enum: ["steer", "stop"]
-					},
-					message: {
-						type: "string",
-						description: "Steering text (required when action='steer')."
-					}
-				}
-			},
-			outputSchema: {
-				type: "object",
-				required: [
-					"ok",
-					"conversationId",
-					"action"
-				],
-				properties: {
-					ok: { type: "boolean" },
-					conversationId: { type: "string" },
-					action: { type: "string" },
-					response: { type: "object" }
-				}
-			},
-			annotations: {
-				title: "Steer or Stop Session",
-				readOnlyHint: false,
-				destructiveHint: false,
-				idempotentHint: false,
-				openWorldHint: false
-			}
-		},
-		{
-			name: "list_desktop_hosts",
-			description: "List connected personal computers (Mac, Linux/NixOS desktops, GPU workstations), online status, active NIP-HOST grants, and admitted NIP-WS workspace roots.",
-			inputSchema: {
-				type: "object",
-				properties: {}
-			},
-			outputSchema: {
-				type: "object",
-				required: ["hosts"],
-				properties: { hosts: { type: "array", items: { type: "object" } } }
-			},
-			annotations: {
-				title: "List Desktop Hosts",
-				readOnlyHint: true,
-				destructiveHint: false,
-				idempotentHint: true,
-				openWorldHint: false
-			}
-		},
-		{
-			name: "desktop_exec",
-			description: "Delegate a scoped shell command directly to a connected desktop host inside an admitted NIP-WS workspace root.",
-			inputSchema: {
-				type: "object",
-				required: ["command"],
-				properties: {
-					host: {
-						type: "string",
-						description: "Host label (e.g. 'coderos-4080', 'ChristohersMBP2.lan'), hostname, or host ID."
-					},
-					command: {
-						type: "string",
-						description: "Shell command to run on the connected desktop."
-					},
-					cwd: {
-						type: "string",
-						description: "Working directory inside an admitted workspace root (optional; defaults to first admitted root)."
-					},
-					timeout_ms: {
-						type: "number",
-						description: "Execution timeout in ms (default 60000, max 180000)."
-					}
-				}
-			},
-			outputSchema: {
-				type: "object",
-				required: ["ok"],
-				properties: {
-					ok: { type: "boolean" },
-					requestId: { type: "string" },
-					hostId: { type: "string" },
-					exitCode: { type: ["number", "null"] },
-					stdout: { type: "string" },
-					stderr: { type: "string" },
-					truncated: { type: "boolean" },
-					durationMs: { type: "number" }
-				}
-			},
-			annotations: {
-				title: "Execute on Desktop Host",
-				readOnlyHint: false,
-				destructiveHint: true,
-				idempotentHint: false,
-				openWorldHint: true
-			}
-		},
-		{
-			name: "revoke_desktop_host",
-			description: "Immediately revoke active NIP-HOST grants on a connected desktop host and bump its revocation epoch.",
-			inputSchema: {
-				type: "object",
-				required: ["host_id"],
-				properties: {
-					host_id: {
-						type: "string",
-						description: "Exact desktop host ID."
-					},
-					reason: {
-						type: "string",
-						description: "Optional audit reason."
-					}
-				}
-			},
-			outputSchema: {
-				type: "object",
-				required: [
-					"hostId",
-					"epoch",
-					"revokedCount"
-				],
-				properties: {
-					hostId: { type: "string" },
-					epoch: { type: "number" },
-					revokedCount: { type: "number" }
-				}
-			},
-			annotations: {
-				title: "Revoke Desktop Host",
-				readOnlyHint: false,
-				destructiveHint: true,
-				idempotentHint: true,
-				openWorldHint: false
-			}
+		annotations: {
+			title: "List Conversations",
+			readOnlyHint: true,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: false
 		}
-	],
-	...MCP_PROJECT_TOOLS,
-	...MCP_RSI_TOOLS
-];
-var MCP_RESOURCES = [
-	{
-		uri: "openagents://conversations",
-		name: "conversations",
-		description: "Recent OpenAgents Cloud conversations for the authenticated account.",
-		mimeType: "application/json"
 	},
 	{
-		uri: "openagents://hosts",
-		name: "desktop_hosts",
-		description: "Connected desktop hosts, online status, active grants, and admitted workspace roots.",
-		mimeType: "application/json"
-	},
-	{
-		uri: "openagents://projects",
-		name: "projects",
-		description: "OpenAgents Projects accessible to the authenticated account.",
-		mimeType: "application/json"
-	}
-];
-var MCP_RESOURCE_TEMPLATES = [
-	{
-		uriTemplate: "openagents://conversations/{conversationId}",
-		name: "conversation_detail",
-		description: "Read a specific OpenAgents conversation metadata and recent event log.",
-		mimeType: "application/json"
-	},
-	{
-		uriTemplate: "openagents://projects/{projectId}/workspace",
-		name: "project_workspace",
-		description: "Complete Projects v2 workspace bundle (project, threads, PRs, library, routines, connectors, activity, usage).",
-		mimeType: "application/json"
-	},
-	{
-		uriTemplate: "openagents://projects/{projectId}/memory",
-		name: "project_memory",
-		description: "Project Markdown memoryDoc plus active hash-chained Memory Ledger facts and chain verification.",
-		mimeType: "application/json"
-	},
-	{
-		uriTemplate: "openagents://projects/{projectId}/prs",
-		name: "project_prs",
-		description: "Pull requests tracked in an OpenAgents Project, including CI check counts and automation flags.",
-		mimeType: "application/json"
-	},
-	{
-		uriTemplate: "openagents://projects/{projectId}/library",
-		name: "project_library",
-		description: "Project Library uploads, agent artifacts, and comments.",
-		mimeType: "application/json"
-	},
-	{
-		uriTemplate: "openagents://projects/{projectId}/routines",
-		name: "project_routines",
-		description: "Scheduled Routines configured on an OpenAgents Project.",
-		mimeType: "application/json"
-	}
-];
-var MCP_PROMPTS = [
-	{
-		name: "delegate_task",
-		title: "Delegate Engineering Task",
-		description: "Compose a structured prompt to delegate an engineering task to an OpenAgents Cloud or desktop worker.",
-		arguments: [
-			{
-				name: "goal",
-				description: "Engineering goal to accomplish",
-				required: true
-			},
-			{
-				name: "repo",
-				description: "Optional repository slug",
-				required: false
-			},
-			{
-				name: "host",
-				description: "Optional preferred desktop host",
-				required: false
+		name: "create_conversation",
+		description: "Create a new OpenAgents Cloud conversation visible in the user's web sidebar.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				title: {
+					type: "string",
+					description: "Optional initial conversation title."
+				},
+				model: {
+					type: "string",
+					description: "Optional model ID (defaults to account routing)."
+				}
 			}
-		]
+		},
+		outputSchema: {
+			type: "object",
+			required: ["conversation", "url"],
+			properties: {
+				conversation: { type: "object" },
+				url: { type: "string" }
+			}
+		},
+		annotations: {
+			title: "Create Conversation",
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: false
+		}
 	},
 	{
-		name: "debug_desktop_host",
-		title: "Debug Connected Desktop Host",
-		description: "Diagnose an issue on a connected Mac/Linux desktop host using scoped NIP-WS commands.",
-		arguments: [{
-			name: "host",
-			description: "Connected desktop host label or ID",
-			required: true
-		}, {
-			name: "symptom",
-			description: "Optional observed symptom",
-			required: false
-		}]
+		name: "send_message",
+		description: "Send a prompt/message to an OpenAgents Cloud conversation (creates a new conversation if conversation_id is omitted). Set wait=true to poll until the Neon Core agent finishes and return the assistant reply + tool summary.",
+		inputSchema: {
+			type: "object",
+			required: ["message"],
+			properties: {
+				conversation_id: {
+					type: "string",
+					description: "Existing conversation UUID; omit to create a new chat."
+				},
+				title: {
+					type: "string",
+					description: "Optional title when creating a new conversation."
+				},
+				message: {
+					type: "string",
+					description: "The user prompt to send to the agent."
+				},
+				model: {
+					type: "string",
+					description: "Optional model ID (defaults to google/gemini-4-neon)."
+				},
+				mode: {
+					type: "string",
+					enum: [
+						"auto",
+						"plan",
+						"full"
+					],
+					description: "Permission mode (default auto)."
+				},
+				environment_id: {
+					type: "string",
+					description: "Optional sandbox environment ID."
+				},
+				wait: {
+					type: "boolean",
+					description: "If true, wait up to timeout_seconds for turn completion (default false)."
+				},
+				timeout_seconds: {
+					type: "number",
+					description: "Max seconds to wait when wait=true (default 180, max 600)."
+				}
+			}
+		},
+		outputSchema: {
+			type: "object",
+			required: [
+				"ok",
+				"conversationId",
+				"url",
+				"status"
+			],
+			properties: {
+				ok: { type: "boolean" },
+				conversationId: { type: "string" },
+				taskId: { type: "string" },
+				url: { type: "string" },
+				status: { type: "string" },
+				assistantText: { type: "string" },
+				toolCalls: { type: "array", items: { type: "object" } },
+				eventCount: { type: "number" }
+			}
+		},
+		annotations: {
+			title: "Send Message",
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: true
+		}
 	},
 	{
-		name: "project_triage",
-		title: "Triage OpenAgents Project Workspace",
-		description: "Inspect an OpenAgents Project's blocked threads, open PRs/CI checks, routines, and memory ledger to produce an actionable triage plan.",
-		arguments: [{
-			name: "projectId",
-			description: "Project ID to triage",
-			required: true
-		}, {
-			name: "focus",
-			description: "Optional triage focus area",
-			required: false
-		}]
+		name: "get_conversation",
+		description: "Fetch a conversation's metadata, active turn status, and recent persisted events/messages.",
+		inputSchema: {
+			type: "object",
+			required: ["conversation_id"],
+			properties: {
+				conversation_id: { type: "string" },
+				after_event_id: {
+					type: "number",
+					description: "Only return events with id > after_event_id."
+				},
+				limit: {
+					type: "number",
+					description: "Max events to return (default 100)."
+				}
+			}
+		},
+		outputSchema: {
+			type: "object",
+			required: [
+				"conversation",
+				"url",
+				"summary",
+				"events"
+			],
+			properties: {
+				conversation: { type: "object" },
+				url: { type: "string" },
+				summary: { type: "object" },
+				events: { type: "array", items: { type: "object" } }
+			}
+		},
+		annotations: {
+			title: "Get Conversation",
+			readOnlyHint: true,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: false
+		}
+	},
+	{
+		name: "steer_or_stop",
+		description: "Steer a currently running OpenAgents session with follow-up guidance, or stop/cancel it.",
+		inputSchema: {
+			type: "object",
+			required: ["conversation_id", "action"],
+			properties: {
+				conversation_id: { type: "string" },
+				action: {
+					type: "string",
+					enum: ["steer", "stop"]
+				},
+				message: {
+					type: "string",
+					description: "Steering text (required when action='steer')."
+				}
+			}
+		},
+		outputSchema: {
+			type: "object",
+			required: [
+				"ok",
+				"conversationId",
+				"action"
+			],
+			properties: {
+				ok: { type: "boolean" },
+				conversationId: { type: "string" },
+				action: { type: "string" },
+				response: { type: "object" }
+			}
+		},
+		annotations: {
+			title: "Steer or Stop Session",
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: false,
+			openWorldHint: false
+		}
+	},
+	{
+		name: "list_desktop_hosts",
+		description: "List connected personal computers (Mac, Linux/NixOS desktops, GPU workstations), online status, active NIP-HOST grants, and admitted NIP-WS workspace roots.",
+		inputSchema: {
+			type: "object",
+			properties: {}
+		},
+		outputSchema: {
+			type: "object",
+			required: ["hosts"],
+			properties: { hosts: { type: "array", items: { type: "object" } } }
+		},
+		annotations: {
+			title: "List Desktop Hosts",
+			readOnlyHint: true,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: false
+		}
+	},
+	{
+		name: "desktop_exec",
+		description: "Delegate a scoped shell command directly to a connected desktop host inside an admitted NIP-WS workspace root.",
+		inputSchema: {
+			type: "object",
+			required: ["command"],
+			properties: {
+				host: {
+					type: "string",
+					description: "Host label (e.g. 'coderos-4080', 'ChristohersMBP2.lan'), hostname, or host ID."
+				},
+				command: {
+					type: "string",
+					description: "Shell command to run on the connected desktop."
+				},
+				cwd: {
+					type: "string",
+					description: "Working directory inside an admitted workspace root (optional; defaults to first admitted root)."
+				},
+				timeout_ms: {
+					type: "number",
+					description: "Execution timeout in ms (default 60000, max 180000)."
+				}
+			}
+		},
+		outputSchema: {
+			type: "object",
+			required: ["ok"],
+			properties: {
+				ok: { type: "boolean" },
+				requestId: { type: "string" },
+				hostId: { type: "string" },
+				exitCode: { type: ["number", "null"] },
+				stdout: { type: "string" },
+				stderr: { type: "string" },
+				truncated: { type: "boolean" },
+				durationMs: { type: "number" }
+			}
+		},
+		annotations: {
+			title: "Execute on Desktop Host",
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+			openWorldHint: true
+		}
+	},
+	{
+		name: "revoke_desktop_host",
+		description: "Immediately revoke active NIP-HOST grants on a connected desktop host and bump its revocation epoch.",
+		inputSchema: {
+			type: "object",
+			required: ["host_id"],
+			properties: {
+				host_id: {
+					type: "string",
+					description: "Exact desktop host ID."
+				},
+				reason: {
+					type: "string",
+					description: "Optional audit reason."
+				}
+			}
+		},
+		outputSchema: {
+			type: "object",
+			required: [
+				"hostId",
+				"epoch",
+				"revokedCount"
+			],
+			properties: {
+				hostId: { type: "string" },
+				epoch: { type: "number" },
+				revokedCount: { type: "number" }
+			}
+		},
+		annotations: {
+			title: "Revoke Desktop Host",
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: true,
+			openWorldHint: false
+		}
 	}
 ];
+var MCP_RESOURCES = [{
+	uri: "openagents://conversations",
+	name: "conversations",
+	description: "Recent OpenAgents Cloud conversations for the authenticated account.",
+	mimeType: "application/json"
+}, {
+	uri: "openagents://hosts",
+	name: "desktop_hosts",
+	description: "Connected desktop hosts, online status, active grants, and admitted workspace roots.",
+	mimeType: "application/json"
+}];
+var MCP_RESOURCE_TEMPLATES = [{
+	uriTemplate: "openagents://conversations/{conversationId}",
+	name: "conversation_detail",
+	description: "Read a specific OpenAgents conversation metadata and recent event log.",
+	mimeType: "application/json"
+}];
+var MCP_PROMPTS = [{
+	name: "delegate_task",
+	title: "Delegate Engineering Task",
+	description: "Compose a structured prompt to delegate an engineering task to an OpenAgents Cloud or desktop worker.",
+	arguments: [
+		{
+			name: "goal",
+			description: "Engineering goal to accomplish",
+			required: true
+		},
+		{
+			name: "repo",
+			description: "Optional repository slug",
+			required: false
+		},
+		{
+			name: "host",
+			description: "Optional preferred desktop host",
+			required: false
+		}
+	]
+}, {
+	name: "debug_desktop_host",
+	title: "Debug Connected Desktop Host",
+	description: "Diagnose an issue on a connected Mac/Linux desktop host using scoped NIP-WS commands.",
+	arguments: [{
+		name: "host",
+		description: "Connected desktop host label or ID",
+		required: true
+	}, {
+		name: "symptom",
+		description: "Optional observed symptom",
+		required: false
+	}]
+}];
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
 var pipeArguments = (self, args) => {
 	let ret = self;
 	for (let i = 0; i < args.length; i++) ret = args[i](ret);
 	return ret;
 };
-var Prototype$1 = { pipe() {
-	return pipeArguments(this, arguments);
-} };
-var Class$2 = function() {
-	function PipeableBase() {}
-	PipeableBase.prototype = Prototype$1;
-	return PipeableBase;
-}();
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
 var dual = function(arity, body) {
 	switch (arity) {
@@ -2086,27 +475,6 @@ var constTrue = constant(true);
 var constFalse = constant(false);
 var constUndefined = constant(void 0);
 var constVoid = constUndefined;
-function memoize(f) {
-	const cache = new WeakMap();
-	return (a) => {
-		const cached = cache.get(a);
-		if (cached !== void 0) return cached;
-		const result = f(a);
-		cache.set(a, result);
-		return result;
-	};
-}
-function memoizeIdempotent(f) {
-	const cache = new WeakMap();
-	return (a) => {
-		const cached = cache.get(a);
-		if (cached !== void 0) return cached;
-		const result = f(a);
-		cache.set(a, result);
-		if (result !== a) cache.set(result, result);
-		return result;
-	};
-}
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
 var errorSiteKeys = [
 	"line",
@@ -2165,24 +533,24 @@ var hasProperty$1 = (self, property) => (typeof self === "object" && self !== nu
 var symbol$1 = "~effect/Hash";
 var hash = (self) => {
 	switch (typeof self) {
-		case "number": return number$1(self);
-		case "bigint": return string$1(self.toString(10));
-		case "string": return string$1(self);
+		case "number": return number(self);
+		case "bigint": return string(self.toString(10));
+		case "string": return string(self);
 		case "function":
 		case "object": {
 			if (self === null) break;
 			const kind = objectKind(self);
 			if (kind === 1) {
-				if (Number.isNaN(self.getTime())) return string$1("Invalid Date");
-				return string$1(self.toISOString());
-			} else if (kind === 2) return string$1(self.toString());
+				if (Number.isNaN(self.getTime())) return string("Invalid Date");
+				return string(self.toISOString());
+			} else if (kind === 2) return string(self.toString());
 			else {
 				if (byReferenceInstances.has(self)) return random$1(self);
 				const cached = hashCache.get(self);
 				if (cached !== void 0) return cached;
 				if (visitedObjects.has(self)) {
 					addBackEdge();
-					return string$1("[Circular]");
+					return string("[Circular]");
 				}
 				visitedObjects.add(self);
 				const seen = backEdges;
@@ -2205,7 +573,7 @@ var hash = (self) => {
 			}
 		}
 	}
-	return optimize(mix(string$1(String(self))));
+	return optimize(mix(string(String(self))));
 };
 var random$1 = (self) => {
 	let h = randomHashCache.get(self);
@@ -2216,13 +584,13 @@ var combine = dual(2, combine$1);
 var optimize = (n) => n & 0xbfffffff | n >>> 1 & 0x40000000;
 var isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
 var float64 = new DataView(new ArrayBuffer(8));
-var number$1 = (n) => {
+var number = (n) => {
 	const h = n | 0;
 	if (h === n) return optimize(h);
 	float64.setFloat64(0, n !== n ? NaN : n);
 	return optimize(combine$1(float64.getInt32(0), float64.getInt32(4)));
 };
-var string$1 = (str) => {
+var string = (str) => {
 	let h = 5381, i = str.length;
 	while (i) h = h * 33 ^ str.charCodeAt(--i);
 	return optimize(h);
@@ -2244,8 +612,8 @@ var hashIndexed = (arr) => {
 	for (let i = 0; i < arr.length; i++) h = combine$1(h, hash(arr[i]));
 	return optimize(h);
 };
-var mapSeed = string$1("Map");
-var setSeed = string$1("Set");
+var mapSeed = string("Map");
+var setSeed = string("Set");
 var hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
 var hashSetElement = (element) => combine$1(setSeed, hash(element));
 var randomHashCache = new WeakMap();
@@ -2407,32 +775,14 @@ function assignProperties(self, source) {
 	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
-function isString$1(input) {
+function isString(input) {
 	return typeof input === "string";
 }
 function isNumber(input) {
 	return typeof input === "number";
 }
-function isBoolean(input) {
-	return typeof input === "boolean";
-}
-function isSymbol(input) {
-	return typeof input === "symbol";
-}
-function isPropertyKey(u) {
-	return isString$1(u) || isNumber(u) || isSymbol(u);
-}
 function isFunction(input) {
 	return typeof input === "function";
-}
-function isNotNullish(input) {
-	return input != null;
-}
-function isUnknown(_) {
-	return true;
-}
-function isObjectKeyword(input) {
-	return typeof input === "object" && input !== null || isFunction(input);
 }
 var hasProperty = dual(2, hasProperty$1);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
@@ -2457,7 +807,7 @@ var emptyContext$1 = {
 	}
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
-function format$1(input, options) {
+function format(input, options) {
 	const space = options?.space ?? 0;
 	const ancestors = new WeakSet();
 	const gap = !space ? "" : typeof space === "number" ? " ".repeat(space) : space;
@@ -2559,7 +909,7 @@ var BaseProto = {
 		return this.toJSON();
 	},
 	toString() {
-		return format$1(this.toJSON());
+		return format(this.toJSON());
 	}
 };
 var Class$1 = class {
@@ -2567,7 +917,7 @@ var Class$1 = class {
 		return this.toJSON();
 	}
 	toString() {
-		return format$1(this.toJSON());
+		return format(this.toJSON());
 	}
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
@@ -2640,7 +990,7 @@ var PipeInspectableProto = {
 		return { ...this };
 	},
 	toString() {
-		return format$1(this.toJSON(), {
+		return format(this.toJSON(), {
 			ignoreToString: true,
 			space: 2
 		});
@@ -2676,7 +1026,7 @@ var CauseImpl = class {
 		};
 	}
 	toString() {
-		return `Cause(${format$1(this.reasons)})`;
+		return `Cause(${format(this.reasons)})`;
 	}
 	[NodeInspectSymbol]() {
 		return this.toJSON();
@@ -2727,7 +1077,7 @@ var Fail = class extends ReasonBase {
 		this.error = error;
 	}
 	toString() {
-		return `Fail(${format$1(this.error)})`;
+		return `Fail(${format(this.error)})`;
 	}
 	toJSON() {
 		return {
@@ -2740,7 +1090,7 @@ var Fail = class extends ReasonBase {
 	}
 	[symbol$1]() {
 		const error = hash(this.error);
-		return combine$1(combine$1(hash(this.annotations), error), string$1(this._tag));
+		return combine$1(combine$1(hash(this.annotations), error), string(this._tag));
 	}
 };
 var causeFromReasons = (reasons) => new CauseImpl(reasons);
@@ -2775,7 +1125,7 @@ var Die = class extends ReasonBase {
 		this.defect = defect;
 	}
 	toString() {
-		return `Die(${format$1(this.defect)})`;
+		return `Die(${format(this.defect)})`;
 	}
 	toJSON() {
 		return {
@@ -2788,7 +1138,7 @@ var Die = class extends ReasonBase {
 	}
 	[symbol$1]() {
 		const defect = hash(this.defect);
-		return combine$1(combine$1(hash(this.annotations), defect), string$1(this._tag));
+		return combine$1(combine$1(hash(this.annotations), defect), string(this._tag));
 	}
 };
 var causeDie = (defect) => new CauseImpl([new Die(defect)]);
@@ -2828,7 +1178,7 @@ var makePrimitive = (options) => {
 	};
 };
 var makeExit = (options) => {
-	const opHash = string$1(options.op);
+	const opHash = string(options.op);
 	const Proto = {
 		[ExitTypeId]: ExitTypeId,
 		_tag: options.op,
@@ -2839,7 +1189,7 @@ var makeExit = (options) => {
 		[identifier]: options.op,
 		[evaluate]: options[evaluate],
 		toString() {
-			return `${options.op}(${format$1(this[args])})`;
+			return `${options.op}(${format(this[args])})`;
 		},
 		toJSON() {
 			return {
@@ -2922,7 +1272,7 @@ var YieldableError = function() {
 	Object.assign(YieldableError.prototype, proto);
 	return YieldableError;
 }();
-var Error$3 = function() {
+var Error$2 = function() {
 	const plainArgsSymbol = Symbol.for("effect/Data/Error/plainArgs");
 	return class Base extends YieldableError {
 		constructor(args) {
@@ -2943,8 +1293,8 @@ var Error$3 = function() {
 		}
 	};
 }();
-var TaggedError$2 = (tag) => {
-	class Base extends Error$3 {
+var TaggedError$1 = (tag) => {
+	class Base extends Error$2 {
 		_tag = tag;
 	}
 	Base.prototype.name = tag;
@@ -3001,27 +1351,27 @@ var fiberCachedKeys = new Set([
 	PreventSchedulerYieldKey
 ]);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equivalence.js
-var make$21 = (isEquivalent) => (self, that) => self === that || isEquivalent(self, that);
+var make$15 = (isEquivalent) => (self, that) => self === that || isEquivalent(self, that);
 var isStrictEquivalent = (x, y) => x === y;
 var strictEqual = () => isStrictEquivalent;
-function Tuple$1(elements) {
-	return make$21((self, that) => {
+function Tuple(elements) {
+	return make$15((self, that) => {
 		if (self.length !== that.length) return false;
 		for (let i = 0; i < self.length; i++) if (!elements[i](self[i], that[i])) return false;
 		return true;
 	});
 }
 function Array_(item) {
-	return make$21((self, that) => {
+	return make$15((self, that) => {
 		if (self.length !== that.length) return false;
 		for (let i = 0; i < self.length; i++) if (!item(self[i], that[i])) return false;
 		return true;
 	});
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
-var TypeId$30 = "~effect/Option";
+var TypeId$21 = "~effect/Option";
 var CommonProto$1 = {
-	[TypeId$30]: { _A: (_) => _ },
+	[TypeId$21]: { _A: (_) => _ },
 	...PipeInspectableProto,
 	[Symbol.iterator]() {
 		return new SingleShotGen(this);
@@ -3037,7 +1387,7 @@ var SomeProto = Object.defineProperty(Object.assign(Object.create(CommonProto$1)
 		return combine(hash(this._tag))(hash(this.value));
 	},
 	toString() {
-		return `some(${format$1(this.value)})`;
+		return `some(${format(this.value)})`;
 	},
 	toJSON() {
 		return {
@@ -3070,7 +1420,7 @@ var NoneProto = Object.assign(Object.create(CommonProto$1), {
 		};
 	}
 });
-var isOption = (input) => hasProperty(input, TypeId$30);
+var isOption = (input) => hasProperty(input, TypeId$21);
 var isNone$1 = (fa) => fa._tag === "None";
 var isSome$1 = (fa) => fa._tag === "Some";
 var none$1 = Object.create(NoneProto);
@@ -3080,9 +1430,9 @@ var SomeImpl = function(value) {
 SomeImpl.prototype = SomeProto;
 var some$1 = (value) => new SomeImpl(value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
-var TypeId$29 = "~effect/Result";
+var TypeId$20 = "~effect/Result";
 var CommonProto = {
-	[TypeId$29]: {
+	[TypeId$20]: {
 		_A: (_) => _,
 		_E: (_) => _
 	},
@@ -3095,13 +1445,13 @@ var SuccessProto = Object.assign(Object.create(CommonProto), {
 	_tag: "Success",
 	_op: "Success",
 	[symbol](that) {
-		return isResult(that) && isSuccess$2(that) && equals$1(this.success, that.success);
+		return isResult(that) && isSuccess$1(that) && equals$1(this.success, that.success);
 	},
 	[symbol$1]() {
 		return combine(hash(this._tag))(hash(this.success));
 	},
 	toString() {
-		return `success(${format$1(this.success)})`;
+		return `success(${format(this.success)})`;
 	},
 	toJSON() {
 		return {
@@ -3121,7 +1471,7 @@ var FailureProto = Object.assign(Object.create(CommonProto), {
 		return combine(hash(this._tag))(hash(this.failure));
 	},
 	toString() {
-		return `failure(${format$1(this.failure)})`;
+		return `failure(${format(this.failure)})`;
 	},
 	toJSON() {
 		return {
@@ -3131,38 +1481,37 @@ var FailureProto = Object.assign(Object.create(CommonProto), {
 		};
 	}
 });
-var isResult = (input) => hasProperty(input, TypeId$29);
+var isResult = (input) => hasProperty(input, TypeId$20);
 var isFailure$1 = (result) => result._tag === "Failure";
-var isSuccess$2 = (result) => result._tag === "Success";
+var isSuccess$1 = (result) => result._tag === "Success";
 var FailureImpl = function(failure) {
 	this.failure = failure;
 };
 FailureImpl.prototype = FailureProto;
-var fail$8 = (failure) => new FailureImpl(failure);
+var fail$7 = (failure) => new FailureImpl(failure);
 var SuccessImpl = function(success) {
 	this.success = success;
 };
 SuccessImpl.prototype = SuccessProto;
-var succeed$5 = (success) => new SuccessImpl(success);
+var succeed$4 = (success) => new SuccessImpl(success);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
-function make$20(compare) {
+function make$14(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
-var String$5 = make$20((self, that) => self < that ? -1 : 1);
-var Number$4 = make$20((self, that) => {
+var Number$1 = make$14((self, that) => {
 	if (globalThis.Number.isNaN(self) && globalThis.Number.isNaN(that)) return 0;
 	if (globalThis.Number.isNaN(self)) return -1;
 	if (globalThis.Number.isNaN(that)) return 1;
 	return self < that ? -1 : 1;
 });
-var mapInput = dual(2, (self, f) => make$20((b1, b2) => self(f(b1), f(b2))));
-var isGreaterThan$1 = (O) => dual(2, (self, that) => O(self, that) === 1);
+var mapInput = dual(2, (self, f) => make$14((b1, b2) => self(f(b1), f(b2))));
+var isGreaterThan = (O) => dual(2, (self, that) => O(self, that) === 1);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
 var none = () => none$1;
 var some = some$1;
 var isNone = isNone$1;
 var isSome = isSome$1;
-var match$2 = dual(2, (self, { onNone, onSome }) => isNone(self) ? onNone() : onSome(self.value));
+var match$1 = dual(2, (self, { onNone, onSome }) => isNone(self) ? onNone() : onSome(self.value));
 var getOrElse = dual(2, (self, onNone) => isNone(self) ? onNone() : self.value);
 var fromNullishOr = (a) => a == null ? none() : some(a);
 var getOrUndefined$1 = getOrElse(constUndefined);
@@ -3200,7 +1549,7 @@ var ServiceProto = Object.assign({ [ServiceTypeId]: ServiceTypeId }, Prototype({
 		return self;
 	},
 	context(self) {
-		return make$19(this, self);
+		return make$13(this, self);
 	},
 	use(f) {
 		return withFiber$1((fiber) => f(get(fiber.context, this)));
@@ -3210,10 +1559,10 @@ var ServiceProto = Object.assign({ [ServiceTypeId]: ServiceTypeId }, Prototype({
 	}
 });
 var ReferenceTypeId = "~effect/Context/Reference";
-var TypeId$28 = "~effect/Context";
+var TypeId$19 = "~effect/Context";
 var FlattenAfterBaseHits = 8;
 var makeFlat = (cacheRoot, base, maxDepth) => {
-	const self = Object.create(Proto$8);
+	const self = Object.create(Proto$7);
 	self.cacheRoot = cacheRoot ?? {};
 	self.base = base;
 	self.depth = 0;
@@ -3289,16 +1638,16 @@ var overlayLookup = (self, key) => {
 	}
 	return value;
 };
-var makeUnsafe$5 = (mapUnsafe, options) => {
+var makeUnsafe$3 = (mapUnsafe, options) => {
 	const maxDepth = options?.maxDepth;
 	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
 };
-var Proto$8 = {
+var Proto$7 = {
 	get mapUnsafe() {
 		return this.base;
 	},
 	...PipeInspectableProto,
-	[TypeId$28]: { _Services: identity },
+	[TypeId$19]: { _Services: identity },
 	toJSON() {
 		return {
 			_id: "Context",
@@ -3317,10 +1666,10 @@ var Proto$8 = {
 		return true;
 	},
 	[symbol$1]() {
-		return number$1(this.mapUnsafe.size);
+		return number(this.mapUnsafe.size);
 	}
 };
-var OverlayProto = Object.create(Proto$8, { mapUnsafe: {
+var OverlayProto = Object.create(Proto$7, { mapUnsafe: {
 	get() {
 		return flatten$2(this);
 	},
@@ -3328,11 +1677,11 @@ var OverlayProto = Object.create(Proto$8, { mapUnsafe: {
 	configurable: true
 } });
 var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
-var isContext = (u) => hasProperty$1(u, TypeId$28);
+var isContext = (u) => hasProperty$1(u, TypeId$19);
 var isReference = (u) => !!u[ReferenceTypeId];
 var empty$6 = () => emptyContext;
-var emptyContext = makeUnsafe$5(new Map());
-var make$19 = (key, service) => makeUnsafe$5(new Map([[key.key, service]]));
+var emptyContext = makeUnsafe$3(new Map());
+var make$13 = (key, service) => makeUnsafe$3(new Map([[key.key, service]]));
 var add = dual(3, (self, key, service) => addUnsafe(self, key.key, service));
 var addUnsafe = (self, key, service) => {
 	const impl = self;
@@ -3416,29 +1765,27 @@ var merge$2 = dual(2, (self, that) => {
 	return makeFlat(cacheRoot, map, impl.maxDepth);
 });
 var Reference = Service;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/array.js
-var isArrayNonEmpty$1 = (self) => self.length > 0;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/count.js
-var normalize$1 = (n) => n > 0 ? Math.floor(n) : 0;
+var normalize = (n) => n > 0 ? Math.floor(n) : 0;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Result.js
-var succeed$4 = succeed$5;
-var fail$7 = fail$8;
+var succeed$3 = succeed$4;
+var fail$6 = fail$7;
 var try_$2 = (evaluate) => {
 	if (isFunction(evaluate)) try {
-		return succeed$4(evaluate());
+		return succeed$3(evaluate());
 	} catch (e) {
-		return fail$7(e);
+		return fail$6(e);
 	}
 	else try {
-		return succeed$4(evaluate.try());
+		return succeed$3(evaluate.try());
 	} catch (e) {
-		return fail$7(evaluate.catch(e));
+		return fail$6(evaluate.catch(e));
 	}
 };
 var isFailure = isFailure$1;
-var isSuccess$1 = isSuccess$2;
+var isSuccess = isSuccess$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tuple.js
-var makeEquivalence$2 = Tuple$1;
+var makeEquivalence$2 = Tuple;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Record.js
 var has = dual(2, (self, key) => Object.hasOwn(self, key));
 var keys = (self) => Object.keys(self);
@@ -3454,18 +1801,15 @@ var makeEquivalence$1 = (equivalence) => {
 var Array$1 = globalThis.Array;
 var fromIterable$1 = (collection) => Array$1.isArray(collection) ? collection : Array$1.from(collection);
 Array$1.isArray;
-var isArrayNonEmpty = isArrayNonEmpty$1;
-var isReadonlyArrayNonEmpty = isArrayNonEmpty$1;
 var empty$5 = () => [];
 var of = (a) => [a];
-var map$3 = dual(2, (self, f) => self.map(f));
 var makeEquivalence = Array_;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
-var TypeId$27 = "~effect/Duration";
-var bigint0$2 = BigInt(0);
-var bigint1$1 = BigInt(1);
+var TypeId$18 = "~effect/Duration";
+var bigint0$1 = BigInt(0);
+var bigint1 = BigInt(1);
 var bigint2 = BigInt(2);
-var bigint10$1 = BigInt(10);
+var bigint10 = BigInt(10);
 var bigint1e3 = BigInt(1e3);
 var bigint1e6 = BigInt(1e6);
 var bigint1e9 = BigInt(1e9);
@@ -3475,7 +1819,7 @@ var bigintNanosPerDay = BigInt(864e11);
 var bigintNanosPerWeek = BigInt(6048e11);
 var roundTiesAwayFromZero = (input) => BigInt(Math.sign(input) * Math.round(Math.abs(input)));
 var roundMillisToNanos = (millis) => Number.isInteger(millis) ? BigInt(millis) * bigint1e6 : roundTiesAwayFromZero(millis * 1e6);
-var fromNanosNumber = (nanos) => make$18(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
+var fromNanosNumber = (nanos) => make$12(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
 var nanosToUnit = (nanos, divisor) => {
 	const value = Number(nanos);
 	if (Number.isFinite(value)) return value / divisor;
@@ -3487,20 +1831,20 @@ var parseNanos = (input, scale) => {
 	if (decimalIndex === -1) return BigInt(input) * scale;
 	const isNegative = input[0] === "-";
 	const fractional = input.slice(decimalIndex + 1);
-	const fractionalScale = bigint10$1 ** BigInt(fractional.length);
+	const fractionalScale = bigint10 ** BigInt(fractional.length);
 	const scaled = (BigInt(input.slice(isNegative ? 1 : 0, decimalIndex)) * fractionalScale + BigInt(fractional)) * scale;
 	return divideTiesAwayFromZero(isNegative ? -scaled : scaled, fractionalScale);
 };
 var divideTiesAwayFromZero = (numerator, denominator) => {
-	const absolute = numerator < bigint0$2 ? -numerator : numerator;
-	const rounded = absolute / denominator + (absolute % denominator * bigint2 >= denominator ? bigint1$1 : bigint0$2);
-	return numerator < bigint0$2 ? -rounded : rounded;
+	const absolute = numerator < bigint0$1 ? -numerator : numerator;
+	const rounded = absolute / denominator + (absolute % denominator * bigint2 >= denominator ? bigint1 : bigint0$1);
+	return numerator < bigint0$1 ? -rounded : rounded;
 };
 var fromMillisString = (input, scale) => {
 	const millis = Number(input) * scale;
-	if (!Number.isFinite(millis)) return make$18(millis);
+	if (!Number.isFinite(millis)) return make$12(millis);
 	const nanos = parseNanos(input, BigInt(scale) * bigint1e6);
-	return make$18(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
+	return make$12(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
 };
 var DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$/;
 var fromInputUnsafe = (input) => {
@@ -3513,7 +1857,7 @@ var fromInputUnsafe = (input) => {
 			const match = DURATION_REGEXP.exec(input);
 			if (!match) break;
 			const [_, valueStr, unit] = match;
-			if (unit === "nano" || unit === "nanos") return nanos(parseNanos(valueStr, bigint1$1));
+			if (unit === "nano" || unit === "nanos") return nanos(parseNanos(valueStr, bigint1));
 			if (unit === "micro" || unit === "micros") return nanos(parseNanos(valueStr, bigint1e3));
 			switch (unit) {
 				case "milli":
@@ -3533,14 +1877,14 @@ var fromInputUnsafe = (input) => {
 		}
 		case "object": {
 			if (input === null) break;
-			if (TypeId$27 in input) return input;
+			if (TypeId$18 in input) return input;
 			if (Array.isArray(input)) {
-				if (input.length !== 2 || !input.every(isNumber)) return invalid$1(input);
-				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
+				if (input.length !== 2 || !input.every(isNumber)) return invalid(input);
+				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero;
 				if (input[0] === -1e400 || input[1] === -1e400) return negativeInfinity;
 				if (input[0] === 1e400 || input[1] === 1e400) return infinity;
 				const nanos = input[0] * 1e9 + input[1];
-				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$18(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
+				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$12(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
 			}
 			const obj = input;
 			let millis = 0;
@@ -3551,21 +1895,21 @@ var fromInputUnsafe = (input) => {
 			if (obj.seconds) millis += obj.seconds * 1e3;
 			if (obj.milliseconds) millis += obj.milliseconds;
 			if (!obj.microseconds && !obj.nanoseconds) {
-				if (!Number.isFinite(millis)) return make$18(millis);
+				if (!Number.isFinite(millis)) return make$12(millis);
 				const exact = sumObjectNanos(obj);
-				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$18(millis) : make$18(exact);
+				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$12(millis) : make$12(exact);
 			}
 			const nanos = millis * 1e6 + (obj.microseconds ?? 0) * 1e3 + (obj.nanoseconds ?? 0);
 			const exact = Number.isFinite(nanos) ? sumObjectNanos(obj) : void 0;
-			return exact === void 0 ? fromNanosNumber(nanos) : make$18(exact);
+			return exact === void 0 ? fromNanosNumber(nanos) : make$12(exact);
 		}
 	}
-	return invalid$1(input);
+	return invalid(input);
 };
 var isIntegerOrUnset = (n) => !n || Number.isInteger(n);
 var sumObjectNanos = (obj) => {
 	if (!isIntegerOrUnset(obj.weeks) || !isIntegerOrUnset(obj.days) || !isIntegerOrUnset(obj.hours) || !isIntegerOrUnset(obj.minutes) || !isIntegerOrUnset(obj.seconds) || !isIntegerOrUnset(obj.milliseconds) || !isIntegerOrUnset(obj.microseconds) || !isIntegerOrUnset(obj.nanoseconds)) return void 0;
-	let nanos = bigint0$2;
+	let nanos = bigint0$1;
 	if (obj.weeks) nanos += BigInt(obj.weeks) * bigintNanosPerWeek;
 	if (obj.days) nanos += BigInt(obj.days) * bigintNanosPerDay;
 	if (obj.hours) nanos += BigInt(obj.hours) * bigintNanosPerHour;
@@ -3576,7 +1920,7 @@ var sumObjectNanos = (obj) => {
 	if (obj.nanoseconds) nanos += BigInt(obj.nanoseconds);
 	return nanos;
 };
-var invalid$1 = (input) => {
+var invalid = (input) => {
 	throw new Error(`Invalid Input: ${input}`);
 };
 var zeroDurationValue = {
@@ -3586,7 +1930,7 @@ var zeroDurationValue = {
 var infinityDurationValue = { _tag: "Infinity" };
 var negativeInfinityDurationValue = { _tag: "NegativeInfinity" };
 var DurationProto = {
-	[TypeId$27]: TypeId$27,
+	[TypeId$18]: TypeId$18,
 	[symbol$1]() {
 		switch (this.value._tag) {
 			case "Millis": return hash(roundMillisToNanos(this.value.millis));
@@ -3634,7 +1978,7 @@ var DurationProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-var make$18 = (input) => {
+var make$12 = (input) => {
 	const duration = Object.create(DurationProto);
 	if (typeof input === "number") {
 		if (isNaN(input) || input === 0 || Object.is(input, -0)) duration.value = zeroDurationValue;
@@ -3647,20 +1991,20 @@ var make$18 = (input) => {
 			_tag: "Millis",
 			millis: input
 		};
-	} else if (input === bigint0$2) duration.value = zeroDurationValue;
+	} else if (input === bigint0$1) duration.value = zeroDurationValue;
 	else duration.value = {
 		_tag: "Nanos",
 		nanos: input
 	};
 	return duration;
 };
-var isDuration = (u) => hasProperty(u, TypeId$27);
-var zero$1 = make$18(0);
-var infinity = make$18(1e400);
-var negativeInfinity = make$18(-1e400);
-var nanos = (nanos) => make$18(nanos);
-var millis = (millis) => make$18(millis);
-var seconds = (seconds) => make$18(seconds * 1e3);
+var isDuration = (u) => hasProperty(u, TypeId$18);
+var zero = make$12(0);
+var infinity = make$12(1e400);
+var negativeInfinity = make$12(-1e400);
+var nanos = (nanos) => make$12(nanos);
+var millis = (millis) => make$12(millis);
+var seconds = (seconds) => make$12(seconds * 1e3);
 var toMillis = (self) => match(fromInputUnsafe(self), {
 	onMillis: identity,
 	onNanos: (nanos) => nanosToUnit(nanos, 1e6),
@@ -3689,12 +2033,12 @@ var matchPair = dual(3, (self, that, options) => {
 	if (self.value._tag === "Millis") return that.value._tag === "Millis" ? options.onMillis(self.value.millis, that.value.millis) : options.onNanos(toNanosUnsafe(self), that.value.nanos);
 	else return options.onNanos(self.value.nanos, toNanosUnsafe(that));
 });
-var Equivalence$3 = (self, that) => matchPair(self, that, {
+var Equivalence$2 = (self, that) => matchPair(self, that, {
 	onMillis: (self, that) => self === that,
 	onNanos: (self, that) => self === that,
 	onInfinity: (self, that) => self.value._tag === that.value._tag
 });
-var equals = dual(2, (self, that) => Equivalence$3(self, that));
+var equals = dual(2, (self, that) => Equivalence$2(self, that));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
 var defaultScheduler;
 var getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
@@ -3789,7 +2133,8 @@ var MixedSchedulerDispatcher = class {
 		}
 	}
 };
-var TaggedError$1 = TaggedError$2;
+var TaggedError = TaggedError$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/encoding/Hex.js
 var random = (length) => {
 	switch (length) {
 		case 16: return random16();
@@ -3822,11 +2167,11 @@ var random32 = () => {
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tracer.js
 var ParentSpanKey = "effect/Tracer/ParentSpan";
 var ParentSpan = class extends Service()(ParentSpanKey) {};
-var make$17 = (options) => options;
+var make$11 = (options) => options;
 var DisablePropagation = Reference("effect/Tracer/DisablePropagation", { defaultValue: constFalse });
 var CurrentTraceLevel = Reference("effect/Tracer/CurrentTraceLevel", { defaultValue: () => "Info" });
 var MinimumTraceLevel = Reference("effect/Tracer/MinimumTraceLevel", { defaultValue: () => "All" });
-var nativeTracer = make$17({ span: (options) => new NativeSpan(options) });
+var nativeTracer = make$11({ span: (options) => new NativeSpan(options) });
 var NativeSpan = class {
 	_tag = "Span";
 	sampled;
@@ -3948,7 +2293,7 @@ var Interrupt = class extends ReasonBase {
 		return isInterruptReason(that) && this.fiberId === that.fiberId && this.annotations === that.annotations;
 	}
 	[symbol$1]() {
-		return string$1(`${this._tag}:${this.fiberId}`);
+		return string(`${this._tag}:${this.fiberId}`);
 	}
 };
 var causeInterrupt = (fiberId) => new CauseImpl([new Interrupt(fiberId)]);
@@ -3964,7 +2309,7 @@ var causeFilterInterruptors = (self) => {
 		interruptors ??= new Set();
 		if (f.fiberId !== void 0) interruptors.add(f.fiberId);
 	}
-	return interruptors ? succeed$4(interruptors) : fail$7(self);
+	return interruptors ? succeed$3(interruptors) : fail$6(self);
 };
 var causeMap = dual(2, (self, f) => {
 	let hasFail = false;
@@ -4266,14 +2611,14 @@ var fiberStackAnnotations = (fiber) => {
 	if (!fiber.cache.stackFrame) return void 0;
 	const annotations = new Map();
 	annotations.set(InterruptorStackTrace.key, fiber.cache.stackFrame);
-	return makeUnsafe$5(annotations);
+	return makeUnsafe$3(annotations);
 };
 var fiberAwait = (self) => {
 	const impl = self;
-	if (impl._exit) return succeed$3(impl._exit);
+	if (impl._exit) return succeed$2(impl._exit);
 	return callbackNoSignal((resume) => {
-		if (impl._exit) return resume(succeed$3(impl._exit));
-		return sync$1(self.addObserver((exit) => resume(succeed$3(exit))));
+		if (impl._exit) return resume(succeed$2(impl._exit));
+		return sync$1(self.addObserver((exit) => resume(succeed$2(exit))));
 	}, impl);
 };
 var fiberAwaitAll = (self) => suspend$3(() => {
@@ -4294,7 +2639,7 @@ var fiberAwaitAll = (self) => suspend$3(() => {
 				});
 				return;
 			}
-			resume(succeed$3(exits));
+			resume(succeed$2(exits));
 		}
 		loop();
 		return sync$1(() => cancel?.());
@@ -4324,9 +2669,9 @@ var fiberInterruptAll = (fibers) => withFiber$1((parent) => {
 	}
 	return asVoid$1(fiberAwaitAll(fiberArr));
 });
-var succeed$3 = exitSucceed;
+var succeed$2 = exitSucceed;
 var failCause$3 = exitFailCause;
-var fail$6 = exitFail;
+var fail$5 = exitFail;
 var sync$1 = makePrimitive({
 	op: "Sync",
 	[evaluate](fiber) {
@@ -4347,22 +2692,21 @@ var yieldNow = makePrimitive({
 		return fiber.yieldNow(exitVoid, this["~effect/Effect/args"] ?? 0);
 	}
 })(0);
-var failCauseSync$1 = (evaluate) => suspend$3(() => failCause$3(evaluate()));
-var die$2 = (defect) => exitDie(defect);
-var void_$2 = succeed$3(void 0);
+var die$1 = (defect) => exitDie(defect);
+var void_$2 = succeed$2(void 0);
 var try_$1 = (options) => {
 	const evaluate = typeof options === "function" ? options : options.try;
 	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.try") : options.catch;
 	return suspend$3(() => {
 		try {
-			return succeed$3(evaluate());
+			return succeed$2(evaluate());
 		} catch (err) {
-			return fail$6(catcher(err));
+			return fail$5(catcher(err));
 		}
 	});
 };
 var promise$1 = (evaluate) => callbackOptions(function(resume, signal) {
-	evaluate(signal).then((a) => resume(succeed$3(a)), (e) => resume(die$2(e)));
+	evaluate(signal).then((a) => resume(succeed$2(a)), (e) => resume(die$1(e)));
 }, evaluate.length !== 0);
 var tryPromise$1 = (options) => {
 	const f = typeof options === "function" ? options : options.try;
@@ -4370,13 +2714,13 @@ var tryPromise$1 = (options) => {
 	return callbackOptions(function(resume, signal) {
 		const failWithCatch = (cause) => suspend$3(() => {
 			try {
-				return fail$6(internalCall(() => catcher(cause)));
+				return fail$5(internalCall(() => catcher(cause)));
 			} catch (err) {
-				return die$2(err);
+				return die$1(err);
 			}
 		});
 		try {
-			f(signal).then((a) => resume(succeed$3(a)), (e) => resume(failWithCatch(e)));
+			f(signal).then((a) => resume(succeed$2(a)), (e) => resume(failWithCatch(e)));
 		} catch (err) {
 			resume(failWithCatch(err));
 		}
@@ -4463,42 +2807,6 @@ var defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length", {
 	value: length,
 	configurable: true
 });
-var fnUntracedEager$1 = (bodyOrOptions, ...pipeables) => {
-	const body = fnBody(bodyOrOptions, pipeables);
-	return defineFunctionLength(body.length, pipeables.length === 0 ? function() {
-		return fromIteratorEagerUnsafe(() => body.apply(this, arguments));
-	} : function(...args) {
-		let effect = fromIteratorEagerUnsafe(() => body.apply(this, args));
-		for (const pipeable of pipeables) effect = pipeable(effect, ...args);
-		return effect;
-	});
-};
-var fromIteratorEagerUnsafe = (evaluate) => {
-	try {
-		const iterator = evaluate();
-		let value = void 0;
-		while (true) {
-			const state = iterator.next(value);
-			if (state.done) return succeed$3(state.value);
-			const primitive = state.value;
-			if (primitive && primitive._tag === "Success") {
-				value = primitive.value;
-				continue;
-			} else if (primitive && primitive._tag === "Failure") return state.value;
-			else {
-				let isFirstExecution = true;
-				return suspend$3(() => {
-					if (isFirstExecution) {
-						isFirstExecution = false;
-						return flatMap$1(state.value, (value) => fromIteratorUnsafe(iterator, value));
-					} else return suspend$3(() => fromIteratorUnsafe(evaluate()));
-				});
-			}
-		}
-	} catch (error) {
-		return die$2(error);
-	}
-};
 var fromIteratorUnsafe = function() {
 	const Proto = makePrimitiveProto({
 		op: "Iterator",
@@ -4527,7 +2835,7 @@ var fromIteratorUnsafe = function() {
 		return new IteratorImpl(iterator, initial);
 	};
 }();
-var as$1 = dual(2, (self, value) => new ContImpl(self, returnPayload, succeed$3(value)));
+var as$1 = dual(2, (self, value) => new ContImpl(self, returnPayload, succeed$2(value)));
 var evaluateCont = function(fiber) {
 	fiber._stack.push(this);
 	return this[args];
@@ -4573,7 +2881,7 @@ var tapCont = function(value) {
 var tapEffectCont = function(value) {
 	return new ContImpl(this.payload, succeedPayload, value);
 };
-var asSome = (self) => map$2(self, some);
+var asSome = (self) => map$1(self, some);
 var andThen$1 = dual(2, (self, f) => new ContImpl(self, isEffect(f) ? returnPayload : andThenCont, f));
 var tap$1 = dual(2, (self, f) => new ContImpl(self, isEffect(f) ? tapEffectCont : tapCont, f));
 var asVoid$1 = (self) => new ContImpl(self, returnPayload, exitVoid);
@@ -4615,26 +2923,20 @@ var interruptRaceLosers = (fibers, parent) => {
 var raceFirst$1 = dual((args) => isEffect(args[1]), (self, that, options) => raceAllFirst([self, that], options));
 var flatMap$1 = dual(2, (self, f) => new ContImpl(self, andThenCont, f));
 var effectIsExit = (effect) => effect[ExitTypeId] !== void 0;
-var flatMapEager$1 = dual(2, (self, f) => {
-	if (effectIsExit(self)) return self._tag === "Success" ? f(self.value) : self;
-	return flatMap$1(self, f);
-});
 var flatten$1 = (self) => flatMap$1(self, identity);
-var map$2 = dual(2, (self, f) => new ContImpl(self, mapCont, f));
-var mapEager$1 = dual(2, (self, f) => effectIsExit(self) ? exitMap(self, f) : map$2(self, f));
+var map$1 = dual(2, (self, f) => new ContImpl(self, mapCont, f));
 var exitInterrupt$1 = (fiberId) => exitFailCause(causeInterrupt(fiberId));
 var exitIsSuccess = (self) => self._tag === "Success";
-var exitFilterCause = (self) => self._tag === "Failure" ? succeed$4(self.cause) : fail$7(self);
+var exitFilterCause = (self) => self._tag === "Failure" ? succeed$3(self.cause) : fail$6(self);
 var exitHasInterrupts = (self) => self._tag === "Failure" && hasInterrupts$1(self.cause);
 var exitVoid = exitSucceed(void 0);
-var exitMap = dual(2, (self, f) => self._tag === "Success" ? exitSucceed(f(self.value)) : self);
 var exitZipRight = dual(2, (self, that) => exitIsSuccess(self) ? that : self);
 var exitAsVoidAll = (exits) => {
 	const failures = [];
 	for (const exit of exits) if (exit._tag === "Failure") failures.push(...exit.cause.reasons);
 	return failures.length === 0 ? exitVoid : exitFailCause(causeFromReasons(failures));
 };
-var updateContext$2 = dual(2, (self, f) => withFiber$1((fiber) => {
+var updateContext$1 = dual(2, (self, f) => withFiber$1((fiber) => {
 	const prevContext = fiber.context;
 	const nextContext = f(prevContext);
 	if (prevContext === nextContext) return self;
@@ -4644,18 +2946,18 @@ var updateContext$2 = dual(2, (self, f) => withFiber$1((fiber) => {
 	});
 	return self;
 }));
-var updateService = dual(3, (self, service, f) => updateContext$2(self, (s) => {
+var updateService = dual(3, (self, service, f) => updateContext$1(self, (s) => {
 	const prev = getUnsafe(s, service);
 	const next = f(prev);
 	if (prev === next) return s;
 	return add(s, service, next);
 }));
 var context$1 = () => getContext;
-var getContext = withFiber$1((fiber) => succeed$3(fiber.context));
+var getContext = withFiber$1((fiber) => succeed$2(fiber.context));
 var contextWith$1 = (f) => withFiber$1((fiber) => f(fiber.context));
 var provideContext$1 = dual(2, (self, context) => {
 	if (effectIsExit(self)) return self;
-	return updateContext$2(self, merge$2(context));
+	return updateContext$1(self, merge$2(context));
 });
 var provideService$1 = function(first, second, third) {
 	switch (arguments.length) {
@@ -4664,7 +2966,7 @@ var provideService$1 = function(first, second, third) {
 	}
 	return provideServiceImpl(first, second, third);
 };
-var provideServiceImpl = (self, service, implementation) => updateContext$2(self, add(service, implementation));
+var provideServiceImpl = (self, service, implementation) => updateContext$1(self, add(service, implementation));
 var forever$1 = dual((args) => isEffect(args[0]), (self, options) => whileLoop$1({
 	while: constTrue,
 	body: constant(options?.disableYield ? self : flatMap$1(self, (_) => yieldNow)),
@@ -4697,7 +2999,7 @@ var OnSuccessAndFailureImpl = function(self, onSuccess, onFailure) {
 	this[contE] = onFailure;
 };
 OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto;
-var exit$1 = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
+var exit = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
 var exitPrimitive = makePrimitive({
 	op: "Exit",
 	[evaluate](fiber) {
@@ -4748,7 +3050,7 @@ var scopeCloseFinalizers = fnUntraced$1(function* (self, finalizers, exit_) {
 	const parent = getCurrentFiber();
 	for (let i = arr.length - 1; i >= 0; i--) {
 		const [key, finalizer] = arr[i];
-		if (self.strategy === "sequential") exits.push(yield* exit$1(runFinalizer(finalizer, exit_)));
+		if (self.strategy === "sequential") exits.push(yield* exit(runFinalizer(finalizer, exit_)));
 		else if (key !== parent) fibers.push(forkUnsafe$1(parent, runFinalizer(finalizer, exit_), true, true, "inherit"));
 	}
 	if (fibers.length > 0) exits = yield* fiberAwaitAll(fibers);
@@ -4909,12 +3211,6 @@ var makeCachedUnsafe = (self, ttlMillis) => {
 };
 var cached$1 = (self) => sync$1(() => makeCachedUnsafe(self, infiniteTTL)[0]);
 var interrupt$2 = withFiber$1((fiber) => failCause$3(causeInterrupt(fiber.id)));
-var uninterruptible = (self) => withFiber$1((fiber) => {
-	if (!fiber.interruptible) return self;
-	fiber.interruptible = false;
-	fiber._stack.push(setInterruptibleTrue);
-	return self;
-});
 var setInterruptible = makePrimitive({
 	op: "SetInterruptible",
 	[contAll](fiber) {
@@ -4964,126 +3260,6 @@ var whileLoop$1 = makePrimitive({
 	}
 });
 Array.prototype[Symbol.iterator];
-var resolveConcurrency = (concurrency) => concurrency === "unbounded" ? Number.POSITIVE_INFINITY : Math.max(1, concurrency ?? 1);
-var iterateEager = () => (options) => {
-	const onItem = options.onItem;
-	const step = options.step;
-	const resumeSequential = (state, items, index, end, effect) => flatMap$1(exit$1(effect), (itemExit) => step(state, items[index], itemExit, index) ?? runSequential(state, items, index + 1, end) ?? void_$2);
-	const runSequential = (state, items, index = 0, end = items.length) => {
-		for (; index < end; index++) {
-			const item = items[index];
-			const effect = onItem(state, item, index);
-			if (!effectIsExit(effect)) return resumeSequential(state, items, index, end, effect);
-			const terminal = step(state, item, effect, index);
-			if (terminal) return terminal._tag === "Failure" ? terminal : void 0;
-		}
-	};
-	return runSequential;
-};
-var iterateConcurrentImpl = (options) => {
-	const onItem = options.onItem;
-	const step = options.step;
-	return (state, items, opts) => {
-		let index = 0;
-		const end = opts.end ?? items.length;
-		const concurrency = opts.concurrency;
-		let done = false;
-		let parentFiber;
-		let fibers;
-		let resume;
-		let terminal;
-		let effect;
-		const failDefect = (error) => {
-			const defect = exitDie(error);
-			terminal = defect;
-			done = true;
-			return fibers && fibers.size > 0 ? flatMap$1(uninterruptible(fiberInterruptAll(Array.from(fibers))), () => terminal ?? defect) : defect;
-		};
-		const go = () => {
-			let paused = false;
-			for (; !terminal && index < end; index++) {
-				const item = items[index];
-				const eff = effect ?? onItem(state, item, index);
-				if (effectIsExit(eff)) {
-					terminal = step(state, item, eff, index);
-					if (terminal) break;
-				} else if (!parentFiber) {
-					fibers = new Set();
-					return callbackNoSignal((cb) => {
-						parentFiber = getCurrentFiber();
-						effect = eff;
-						resume = cb;
-						let result;
-						try {
-							result = go();
-						} catch (error) {
-							return cb(failDefect(error));
-						}
-						if (result) return cb(result);
-						return suspend$3(() => {
-							terminal ??= exitVoid;
-							return flatMap$1(fibers ? fiberInterruptAll(fibers) : void_$2, () => terminal?._tag === "Failure" ? terminal : void_$2);
-						});
-					}, fibers);
-				} else {
-					effect = void 0;
-					const fiber = forkUnsafe$1(parentFiber, eff, true, true, "inherit");
-					if (fiber._exit) {
-						terminal = step(state, item, fiber._exit, index);
-						if (terminal) break;
-						continue;
-					}
-					fibers.add(fiber);
-					const currentIndex = index;
-					fiber.addObserver((exit) => {
-						fibers.delete(fiber);
-						try {
-							if (terminal) {
-								if (exit._tag === "Failure") {
-									const reasons = exit.cause.reasons.filter((reason) => reason._tag !== "Interrupt");
-									if (reasons.length > 0) {
-										const cause = causeFromReasons(reasons);
-										terminal = exitFailCause(terminal._tag === "Failure" ? causeElectDefects(causeCombine(terminal.cause, cause)) : cause);
-									}
-								}
-							} else {
-								const result = step(state, item, exit, currentIndex);
-								if (result) {
-									terminal = result;
-									go();
-								}
-							}
-							if (paused) {
-								const eff = go();
-								if (eff) resume(eff);
-							} else if (done && fibers.size === 0) resume(terminal ?? void_$2);
-						} catch (error) {
-							resume(failDefect(error));
-						}
-					});
-					if (fibers.size < concurrency) continue;
-					paused = true;
-					index++;
-					return;
-				}
-			}
-			done = true;
-			if (terminal) {
-				if (fibers && fibers.size > 0) {
-					const annotations = fiberStackAnnotations(parentFiber);
-					fibers.forEach((f) => f.interruptUnsafe(parentFiber.id, annotations));
-					return;
-				}
-				if (resume || terminal._tag === "Failure") return terminal;
-			} else if (resume) {
-				if (!fibers) return exitVoid;
-				else if (fibers.size === 0) resume(void_$2);
-			}
-		};
-		return go();
-	};
-};
-var iterateConcurrent = () => (options) => iterateConcurrentImpl(options);
 var forkUnsafe$1 = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
 	const parentRuntime = parent;
 	const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible;
@@ -5108,7 +3284,7 @@ var forkIn$1 = dual((args) => isEffect(args[0]), (self, scope, options) => withF
 			fiber.addObserver(() => scopeRemoveFinalizerUnsafe(scope, fiber));
 		} else fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent));
 	}
-	return succeed$3(fiber);
+	return succeed$2(fiber);
 }));
 var runFiber = (context, effect, options) => {
 	const fiber = new FiberImpl(context, options?.uninterruptible !== true);
@@ -5139,7 +3315,7 @@ var fiberRunIn = dual(2, (self, scope) => {
 	self.addObserver(() => scopeRemoveFinalizerUnsafe(scope, self));
 	return self;
 });
-var runFork$1 = (effect, options) => runFiber(options?.scheduler ? makeUnsafe$5(new Map([[SchedulerKey, options.scheduler]])) : empty$6(), effect, options);
+var runFork$1 = (effect, options) => runFiber(options?.scheduler ? makeUnsafe$3(new Map([[SchedulerKey, options.scheduler]])) : empty$6(), effect, options);
 var runCallbackWith$1 = (context) => {
 	const runFork = runForkWith$1(context);
 	return (effect, options) => {
@@ -5188,9 +3364,9 @@ var runSyncWith$1 = (context) => {
 		return exit.value;
 	};
 };
-var runSync$2 = runSyncWith$1(empty$6());
-var succeedTrue = succeed$3(true);
-var succeedFalse = succeed$3(false);
+var runSync$1 = runSyncWith$1(empty$6());
+var succeedTrue = succeed$2(true);
+var succeedFalse = succeed$2(false);
 var LatchTypeId = "~effect/Latch";
 var Latch = class {
 	[LatchTypeId] = LatchTypeId;
@@ -5257,7 +3433,7 @@ var Latch = class {
 	}
 };
 var makeLatchUnsafe = (open) => new Latch(open ?? false);
-var bigint0$1 = BigInt(0);
+var bigint0 = BigInt(0);
 var NoopSpanProto = {
 	_tag: "Span",
 	spanId: "noop",
@@ -5265,8 +3441,8 @@ var NoopSpanProto = {
 	sampled: false,
 	status: {
 		_tag: "Ended",
-		startTime: bigint0$1,
-		endTime: bigint0$1,
+		startTime: bigint0,
+		endTime: bigint0,
 		exit: exitVoid
 	},
 	attributes: new Map(),
@@ -5304,7 +3480,7 @@ var makeSpanUnsafe = (fiber, name, options) => {
 			parent,
 			annotations: options?.annotations ?? empty$6(),
 			links,
-			startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$1,
+			startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0,
 			kind: options?.kind ?? "internal",
 			root: options?.root ?? false,
 			sampled: options?.sampled ?? (isSome(parent) && parent.value.sampled === false ? false : !isLogLevelGreaterThan(fiber.getRef(MinimumTraceLevel), level))
@@ -5324,7 +3500,7 @@ var provideSpanStackFrame = (name, stack) => {
 };
 var endSpanUnsafe = (span, exit, clock, timingEnabled) => {
 	if (span.status._tag === "Ended") return;
-	span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$1, exit);
+	span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0, exit);
 };
 var endSpan = (span, exit, clock, timingEnabled) => sync$1(() => endSpanUnsafe(span, exit, clock, timingEnabled));
 var useSpan$1 = (name, ...args) => {
@@ -5408,7 +3584,7 @@ var wallTimeNanos = function() {
 var clockWith = (f) => withFiber$1((fiber) => f(fiber.getRef(ClockRef)));
 var sleep = (duration) => clockWith((clock) => clock.sleep(fromInputUnsafe(duration)));
 var AsyncFiberErrorTypeId = "~effect/Cause/AsyncFiberError";
-var AsyncFiberError = class extends TaggedError$2("AsyncFiberError") {
+var AsyncFiberError = class extends TaggedError$1("AsyncFiberError") {
 	[AsyncFiberErrorTypeId] = AsyncFiberErrorTypeId;
 	constructor(fiber) {
 		super({
@@ -5418,7 +3594,7 @@ var AsyncFiberError = class extends TaggedError$2("AsyncFiberError") {
 	}
 };
 var UnknownErrorTypeId = "~effect/Cause/UnknownError";
-var UnknownError = class extends TaggedError$2("UnknownError") {
+var UnknownError = class extends TaggedError$1("UnknownError") {
 	[UnknownErrorTypeId] = UnknownErrorTypeId;
 	constructor(cause, message) {
 		super({
@@ -5439,7 +3615,7 @@ var logLevelToOrder = (level) => {
 		case "None": return Number.MAX_SAFE_INTEGER;
 	}
 };
-var isLogLevelGreaterThan = isGreaterThan$1(mapInput(Number$4, logLevelToOrder));
+var isLogLevelGreaterThan = isGreaterThan(mapInput(Number$1, logLevelToOrder));
 var colors = {
 	bold: "1",
 	red: "31",
@@ -5456,19 +3632,16 @@ colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrig
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
 var isFailReason = isFailReason$1;
 var fromReasons = causeFromReasons;
-var fail$5 = causeFail;
-var die$1 = causeDie;
-var map$1 = causeMap;
+var fail$4 = causeFail;
 var squash = causeSquash;
 var hasInterrupts = hasInterrupts$1;
 var isDone = isDone$1;
 var done$1 = done$2;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
-var succeed$2 = exitSucceed;
+var succeed$1 = exitSucceed;
 var failCause$2 = exitFailCause;
-var fail$4 = exitFail;
+var fail$3 = exitFail;
 var void_$1 = exitVoid;
-var isSuccess = exitIsSuccess;
 var DeferredProto = {
 	["~effect/Deferred"]: {
 		_A: identity,
@@ -5483,7 +3656,7 @@ var DeferredImpl = function() {
 	this.effect = void 0;
 };
 DeferredImpl.prototype = DeferredProto;
-var makeUnsafe$4 = () => new DeferredImpl();
+var makeUnsafe$2 = () => new DeferredImpl();
 var _await = (self) => callbackNoSignal((resume) => {
 	if (self.effect) return resume(self.effect);
 	self.resumes ??= [];
@@ -5510,20 +3683,20 @@ var doneUnsafe = (self, effect) => {
 var TracerEnabled = TracerEnabled$1;
 var TracerTimingEnabled = TracerTimingEnabled$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scope.js
-var makeUnsafe$3 = scopeMakeUnsafe;
+var makeUnsafe$1 = scopeMakeUnsafe;
 var provide$1 = provideScope;
 var addFinalizerExit = scopeAddFinalizerExit;
 var addFinalizer = scopeAddFinalizer;
 var forkUnsafe = scopeForkUnsafe;
 var close = scopeClose;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Layer.js
-var TypeId$25 = "~effect/Layer";
+var TypeId$16 = "~effect/Layer";
 var MemoMapTypeId = "~effect/Layer/MemoMap";
 var makeMemoMapEntry = (memoMap, layer) => {
 	const entry = {
 		observers: 0,
-		deferred: makeUnsafe$4(),
-		scope: makeUnsafe$3(),
+		deferred: makeUnsafe$2(),
+		scope: makeUnsafe$1(),
 		finalizer: (exit) => suspend$3(() => {
 			if (--entry.observers > 0) return void_$2;
 			memoMap.map.delete(layer);
@@ -5539,7 +3712,7 @@ var memoMapObserve = (entry, scope) => {
 	return true;
 };
 var LayerProto = {
-	[TypeId$25]: {
+	[TypeId$16]: {
 		_ROut: identity,
 		_E: identity,
 		_RIn: identity
@@ -5606,141 +3779,15 @@ var CurrentMemoMap = class CurrentMemoMap extends Service()("effect/Layer/Curren
 		return current ? forkMemoMapUnsafe(current, options) : makeMemoMapUnsafe();
 	}
 };
-var buildWithMemoMap = dual(3, (self, memoMap, scope) => provideService$1(map$2(suspend$3(() => self.build(memoMap, scope)), add(CurrentMemoMap, memoMap)), CurrentMemoMap, memoMap));
+var buildWithMemoMap = dual(3, (self, memoMap, scope) => provideService$1(map$1(suspend$3(() => self.build(memoMap, scope)), add(CurrentMemoMap, memoMap)), CurrentMemoMap, memoMap));
 var effect = function() {
 	if (arguments.length === 1) return (effect) => effectImpl(arguments[0], effect);
 	return effectImpl(arguments[0], arguments[1]);
 };
-var effectImpl = (service, effect) => effectContext(map$2(effect, (value) => make$19(service, value)));
+var effectImpl = (service, effect) => effectContext(map$1(effect, (value) => make$13(service, value)));
 var effectContext = (effect) => fromBuildMemo((_, scope) => provide$1(effect, scope));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Clock.js
 var Clock = ClockRef;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
-var TypeId$24 = "~effect/DateTime";
-var TimeZoneTypeId = "~effect/DateTime/TimeZone";
-var Proto$7 = {
-	[TypeId$24]: TypeId$24,
-	pipe() {
-		return pipeArguments(this, arguments);
-	},
-	[NodeInspectSymbol]() {
-		return this.toString();
-	},
-	toJSON() {
-		return toDateUtc$1(this).toJSON();
-	}
-};
-var ProtoUtc = {
-	...Proto$7,
-	_tag: "Utc",
-	[symbol$1]() {
-		return number$1(this.epochMilliseconds);
-	},
-	[symbol](that) {
-		return isDateTime$1(that) && that._tag === "Utc" && this.epochMilliseconds === that.epochMilliseconds;
-	},
-	toString() {
-		return `DateTime.Utc(${toDateUtc$1(this).toJSON()})`;
-	}
-};
-var ProtoZoned = {
-	...Proto$7,
-	_tag: "Zoned",
-	[symbol$1]() {
-		return combine(number$1(this.epochMilliseconds))(hash(this.zone));
-	},
-	[symbol](that) {
-		return isDateTime$1(that) && that._tag === "Zoned" && this.epochMilliseconds === that.epochMilliseconds && equals$1(this.zone, that.zone);
-	},
-	toString() {
-		return `DateTime.Zoned(${formatIsoZoned(this)})`;
-	}
-};
-var ProtoTimeZone = {
-	[TimeZoneTypeId]: TimeZoneTypeId,
-	[NodeInspectSymbol]() {
-		return this.toString();
-	}
-};
-({ ...ProtoTimeZone });
-({ ...ProtoTimeZone });
-var cacheSlot = {
-	value: void 0,
-	enumerable: false,
-	writable: true
-};
-var sealedCaches = new WeakMap();
-var cacheAccessor = (key, slots) => ({
-	get() {
-		return Object.isExtensible(this) ? void 0 : sealedCaches.get(this)?.[key];
-	},
-	set(value) {
-		if (Object.isExtensible(this)) {
-			for (const slot of slots) Object.defineProperty(this, slot, cacheSlot);
-			this[key] = value;
-		} else {
-			let caches = sealedCaches.get(this);
-			if (caches === void 0) {
-				caches = {};
-				sealedCaches.set(this, caches);
-			}
-			caches[key] = value;
-		}
-	}
-});
-var zonedSlots = [
-	"partsUtc",
-	"adjustedEpochMilliseconds",
-	"partsAdjusted"
-];
-Object.defineProperty(ProtoUtc, "partsUtc", cacheAccessor("partsUtc", ["partsUtc"]));
-Object.defineProperties(ProtoZoned, {
-	partsUtc: cacheAccessor("partsUtc", zonedSlots),
-	adjustedEpochMilliseconds: cacheAccessor("adjustedEpochMilliseconds", zonedSlots),
-	partsAdjusted: cacheAccessor("partsAdjusted", zonedSlots)
-});
-var isDateTime$1 = (u) => hasProperty(u, TypeId$24);
-var toDateUtc$1 = (self) => new Date(self.epochMilliseconds);
-var toDate = (self) => {
-	if (self._tag === "Utc") return new Date(self.epochMilliseconds);
-	else if (self.zone._tag === "Offset") return new Date(self.epochMilliseconds + self.zone.offset);
-	else if (self.adjustedEpochMilliseconds !== void 0) return new Date(self.adjustedEpochMilliseconds);
-	let bc = false;
-	const parts = self.zone.format.formatToParts(self.epochMilliseconds).filter((_) => {
-		if (_.type === "era") {
-			bc = _.value === "BC";
-			return false;
-		}
-		return _.type !== "literal";
-	});
-	const year = Number(parts[2].value);
-	const date = new Date(0);
-	date.setUTCFullYear(bc ? 1 - year : year, Number(parts[0].value) - 1, Number(parts[1].value));
-	date.setUTCHours(Number(parts[3].value), Number(parts[4].value), Number(parts[5].value), parts[6]?.type === "fractionalSecond" ? Number(parts[6].value) : (self.epochMilliseconds % 1e3 + 1e3) % 1e3);
-	self.adjustedEpochMilliseconds = date.getTime();
-	return date;
-};
-var zonedOffset = (self) => {
-	return toDate(self).getTime() - toEpochMillis$1(self);
-};
-var offsetToString = (offset) => {
-	const abs = Math.abs(offset);
-	let hours = Math.floor(abs / 36e5);
-	let minutes = Math.round(abs % 36e5 / 6e4);
-	if (minutes === 60) {
-		hours += 1;
-		minutes = 0;
-	}
-	return `${offset < 0 ? "-" : "+"}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-};
-var zonedOffsetIso = (self) => offsetToString(zonedOffset(self));
-var toEpochMillis$1 = (self) => self.epochMilliseconds;
-var formatIsoOffset = (self) => {
-	const date = toDate(self);
-	return self._tag === "Utc" ? date.toISOString() : `${date.toISOString().slice(0, -1)}${zonedOffsetIso(self)}`;
-};
-var formatIsoZoned = (self) => self.zone._tag === "Offset" ? formatIsoOffset(self) : `${formatIsoOffset(self)}[${self.zone.id}]`;
-globalThis.String;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pull.js
 var catchDone = dual(2, (effect, f) => catchCauseFilter(effect, filterDoneLeftover, (l) => f(l)));
 var isDoneCause = (cause) => cause.reasons.some(isDoneFailure);
@@ -5750,39 +3797,37 @@ var filterDone = (cause) => {
 	let hasFailure = false;
 	for (const reason of cause.reasons) if (isDoneFailure(reason)) done ??= reason.error;
 	else if (reason._tag !== "Interrupt") hasFailure = true;
-	if (done === void 0) return fail$7(cause);
-	return hasFailure ? fail$7(fromReasons(cause.reasons.filter((reason) => !isDoneFailure(reason)))) : succeed$4(done);
+	if (done === void 0) return fail$6(cause);
+	return hasFailure ? fail$6(fromReasons(cause.reasons.filter((reason) => !isDoneFailure(reason)))) : succeed$3(done);
 };
 var filterDoneLeftover = (cause) => {
 	const done = filterDone(cause);
-	return isFailure(done) ? done : succeed$4(done.success.value);
+	return isFailure(done) ? done : succeed$3(done.success.value);
 };
 var doneExitFromCause = (cause) => {
 	const halt = filterDone(cause);
-	return !isFailure(halt) ? succeed$2(halt.success.value) : failCause$2(halt.failure);
+	return !isFailure(halt) ? succeed$1(halt.success.value) : failCause$2(halt.failure);
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effect.js
 var whileLoop = whileLoop$1;
 var promise = promise$1;
 var tryPromise = tryPromise$1;
-var succeed$1 = succeed$3;
+var succeed = succeed$2;
 var suspend$2 = suspend$3;
 var sync = sync$1;
 var void_ = void_$2;
 var callback = callback$1;
 var gen = gen$1;
-var fail$3 = fail$6;
+var fail$2 = fail$5;
 var failCause$1 = failCause$3;
-var failCauseSync = failCauseSync$1;
-var die = die$2;
+var die = die$1;
 var try_ = try_$1;
 var withFiber = withFiber$1;
 var flatMap = flatMap$1;
 var flatten = flatten$1;
 var andThen = andThen$1;
 var tap = tap$1;
-var exit = exit$1;
-var map = map$2;
+var map = map$1;
 var as = as$1;
 var asVoid = asVoid$1;
 var catchCause = catchCause$1;
@@ -5793,7 +3838,7 @@ var matchCauseEffect = matchCauseEffect$1;
 var context = context$1;
 var contextWith = contextWith$1;
 var provideContext = provideContext$1;
-var updateContext$1 = updateContext$2;
+var updateContext = updateContext$1;
 var provideService = provideService$1;
 var ensuring$2 = ensuring$3;
 var onError = onError$1;
@@ -5815,21 +3860,18 @@ var runPromise = runPromise$1;
 var runPromiseWith = runPromiseWith$1;
 var runPromiseExit = runPromiseExit$1;
 var runPromiseExitWith = runPromiseExitWith$1;
-var runSync$1 = runSync$2;
+var runSync = runSync$1;
 var runSyncWith = runSyncWith$1;
 var runSyncExit = runSyncExit$1;
 var runSyncExitWith = runSyncExitWith$1;
 var fnUntraced = fnUntraced$1;
-var mapEager = mapEager$1;
-var flatMapEager = flatMapEager$1;
-var fnUntracedEager = fnUntracedEager$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Fiber.js
 var await_ = fiberAwait;
 var interrupt = fiberInterrupt;
 var runIn = fiberRunIn;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableList.js
 var Empty$1 = Symbol.for("effect/MutableList/Empty");
-var make$15 = () => ({
+var make$10 = () => ({
 	head: void 0,
 	tail: void 0,
 	length: 0
@@ -5863,7 +3905,7 @@ var clear = (self) => {
 	self.length = 0;
 };
 var takeNVoid = (self, n) => {
-	n = normalize$1(n);
+	n = normalize(n);
 	if (n <= 0 || !self.head) return;
 	n = Math.min(n, self.length);
 	if (n === self.length && self.head?.offset === 0 && !self.head.next) {
@@ -5899,7 +3941,7 @@ var take$1 = (self) => {
 	return message;
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Queue.js
-var TypeId$23 = "~effect/Queue";
+var TypeId$15 = "~effect/Queue";
 var EnqueueTypeId = "~effect/Queue/Enqueue";
 var DequeueTypeId = "~effect/Queue/Dequeue";
 var variance = {
@@ -5907,7 +3949,7 @@ var variance = {
 	_E: identity
 };
 var QueueProto = {
-	[TypeId$23]: variance,
+	[TypeId$15]: variance,
 	[EnqueueTypeId]: variance,
 	[DequeueTypeId]: variance,
 	...PipeInspectableProto,
@@ -5919,12 +3961,12 @@ var QueueProto = {
 		};
 	}
 };
-var make$14 = (options) => withFiber$1((fiber) => {
+var make$9 = (options) => withFiber$1((fiber) => {
 	const self = Object.create(QueueProto);
 	self.dispatcher = fiber.currentDispatcher;
 	self.capacity = options?.capacity ?? Number.POSITIVE_INFINITY;
 	self.strategy = options?.strategy ?? "suspend";
-	self.messages = make$15();
+	self.messages = make$10();
 	self.scheduleRunning = false;
 	self.state = {
 		_tag: "Open",
@@ -5932,9 +3974,9 @@ var make$14 = (options) => withFiber$1((fiber) => {
 		offers: new Set(),
 		awaiters: new Set()
 	};
-	return succeed$3(self);
+	return succeed$2(self);
 });
-var bounded = (capacity) => make$14({ capacity });
+var bounded = (capacity) => make$9({ capacity });
 var offer = dual(2, (self, message) => self.strategy === "suspend" ? offerOrWait(self, message) : suspend$3(() => offerUnsafe(self, message) ? exitTrue : exitFalse));
 var offerUnsafe = (self, message) => {
 	if (self.state._tag !== "Open") return false;
@@ -6114,125 +4156,11 @@ var finalize = (self, exit, deferNotify = false) => {
 	if (deferNotify) self.dispatcher.scheduleTask(notify, 0);
 	else notify();
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
-var TypeId$22 = "~effect/BigDecimal";
-var BigDecimalProto = {
-	[TypeId$22]: TypeId$22,
-	[symbol$1]() {
-		const normalized = normalize(this);
-		return combine(string$1(String(normalized.value)), number$1(normalized.scale));
-	},
-	[symbol](that) {
-		return isBigDecimal(that) && compare(this, that) === 0;
-	},
-	toString() {
-		return `BigDecimal(${format(this)})`;
-	},
-	toJSON() {
-		return {
-			_id: "BigDecimal",
-			value: String(this.value),
-			scale: this.scale
-		};
-	},
-	[NodeInspectSymbol]() {
-		return this.toJSON();
-	},
-	pipe() {
-		return pipeArguments(this, arguments);
-	}
-};
-var isBigDecimal = (u) => hasProperty(u, TypeId$22);
-var make$13 = (value, scale) => {
-	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
-	const o = Object.create(BigDecimalProto);
-	o.value = value;
-	o.scale = scale;
-	return o;
-};
-var makeNormalized = (value, scale) => {
-	const o = make$13(value, scale);
-	o.normalized = o;
-	return o;
-};
-var bigint0 = BigInt(0);
-var bigint1 = BigInt(1);
-var bigint10 = BigInt(10);
-var zero = makeNormalized(bigint0, 0);
-var normalize = (self) => {
-	if (self.normalized === void 0) {
-		if (self.value === bigint0) self.normalized = zero;
-		else {
-			const digits = `${self.value}`;
-			const zeros = trailingZeros(digits);
-			self.normalized = makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros);
-		}
-	}
-	return self.normalized;
-};
-var trailingZeros = (digits) => {
-	let end = digits.length;
-	while (digits[end - 1] === "0") end--;
-	return digits.length - end;
-};
-var MAX_COMPARISON_SCALE_ALIGNMENT = 100;
-var comparisonPowersOfTen = [bigint1];
-var compareBigInt = (self, that) => self === that ? 0 : self < that ? -1 : 1;
-var compareMagnitude = (self, that) => {
-	const selfDigits = `${self.value < bigint0 ? -self.value : self.value}`;
-	const thatDigits = `${that.value < bigint0 ? -that.value : that.value}`;
-	const exponentDifference = BigInt(selfDigits.length - thatDigits.length) - BigInt(self.scale) + BigInt(that.scale);
-	if (exponentDifference !== bigint0) return exponentDifference < bigint0 ? -1 : 1;
-	const length = Math.max(selfDigits.length, thatDigits.length);
-	return String$5(selfDigits.padEnd(length, "0"), thatDigits.padEnd(length, "0"));
-};
-var compare = (self, that) => {
-	if (self.scale === that.scale) return compareBigInt(self.value, that.value);
-	const selfSign = sign(self);
-	const thatSign = sign(that);
-	if (selfSign !== thatSign) return selfSign < thatSign ? -1 : 1;
-	if (selfSign === 0) return 0;
-	const scaleDifference = self.scale - that.scale;
-	const absoluteScaleDifference = Math.abs(scaleDifference);
-	if (absoluteScaleDifference > MAX_COMPARISON_SCALE_ALIGNMENT) return selfSign === -1 ? compareMagnitude(that, self) : compareMagnitude(self, that);
-	const powerOfTen = comparisonPowersOfTen[absoluteScaleDifference] ??= bigint10 ** BigInt(absoluteScaleDifference);
-	return scaleDifference > 0 ? compareBigInt(self.value, that.value * powerOfTen) : compareBigInt(self.value * powerOfTen, that.value);
-};
-var sign = (n) => n.value === bigint0 ? 0 : n.value < bigint0 ? -1 : 1;
-var format = (n) => {
-	const normalized = normalize(n);
-	if (Math.abs(normalized.scale) >= 16) return toExponential(normalized);
-	const negative = normalized.value < bigint0;
-	const absolute = `${negative ? -normalized.value : normalized.value}`;
-	const digits = normalized.scale > 0 ? absolute.padStart(normalized.scale + 1, "0") : absolute.padEnd(absolute.length - normalized.scale, "0");
-	const point = digits.length - normalized.scale;
-	const complete = normalized.scale > 0 ? `${digits.slice(0, point)}.${digits.slice(point)}` : digits;
-	return negative ? `-${complete}` : complete;
-};
-var toExponential = (n) => {
-	if (isZero(n)) return "0e+0";
-	const normalized = normalize(n);
-	const digits = `${normalized.value}`;
-	const point = normalized.value < bigint0 ? 2 : 1;
-	const head = digits.slice(0, point);
-	const tail = digits.slice(point);
-	const exp = tail.length - normalized.scale;
-	return `${head}${tail === "" ? "" : `.${tail}`}e${exp >= 0 ? "+" : ""}${exp}`;
-};
-var isZero = (n) => n.value === bigint0;
-var typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
-Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer").get;
-Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset").get;
-Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength").get;
-var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-var codes = new Uint8Array(123).fill(255);
-for (let i = 0; i < 64; i++) codes[alphabet.charCodeAt(i)] = i;
-codes["=".charCodeAt(0)] = 0;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Cookies.js
-var TypeId$21 = "~effect/http/Cookies";
+var TypeId$14 = "~effect/http/Cookies";
 var CookieTypeId = "~effect/http/Cookies/Cookie";
 var Proto$6 = {
-	[TypeId$21]: TypeId$21,
+	[TypeId$14]: TypeId$14,
 	...BaseProto,
 	toJSON() {
 		return {
@@ -6244,7 +4172,7 @@ var Proto$6 = {
 		return pipeArguments(this, arguments);
 	}
 };
-var make$11 = (cookies) => {
+var make$8 = (cookies) => {
 	const self = Object.create(Proto$6);
 	self.cookies = cookies;
 	return self;
@@ -6342,7 +4270,7 @@ function parseSetCookie(header) {
 		options: Object.keys(options).length > 0 ? options : void 0
 	});
 }
-var empty$4 = make$11([]);
+var empty$4 = make$8([]);
 var cookieNameRegExp = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 var cookieWhitespaceRegExp = /^[\t ]+|[\t ]+$/g;
 var maxAgeRegExp = /^-?[0-9]+$/;
@@ -6367,7 +4295,7 @@ var setAllCookie = dual(2, (self, cookies) => {
 		if (index !== -1) result.splice(index, 1);
 		result.push(cookie);
 	}
-	return make$11(result);
+	return make$8(result);
 });
 var tryDecodeURIComponent = (str) => {
 	try {
@@ -6383,23 +4311,23 @@ var value$1 = (self) => {
 	else throw new Error("Unable to get redacted value" + (self.label ? ` with label: "${self.label}"` : ""));
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redacted.js
-var TypeId$20 = "~effect/Redacted";
-var isRedacted = (u) => hasProperty(u, TypeId$20);
-var make$10 = (value, options) => {
+var TypeId$13 = "~effect/Redacted";
+var isRedacted = (u) => hasProperty(u, TypeId$13);
+var make$7 = (value, options) => {
 	const self = Object.create(Proto$5);
 	if (options?.label) self.label = options.label;
 	redactedRegistry.set(self, value);
 	return self;
 };
 var Proto$5 = {
-	[TypeId$20]: { _A: (_) => _ },
+	[TypeId$13]: { _A: (_) => _ },
 	label: void 0,
 	...PipeInspectableProto,
 	toJSON() {
 		return this.toString();
 	},
 	toString() {
-		return `<redacted${isString$1(this.label) ? ":" + this.label : ""}>`;
+		return `<redacted${isString(this.label) ? ":" + this.label : ""}>`;
 	},
 	[symbol$1]() {
 		return hash(redactedRegistry.get(this));
@@ -6410,9 +4338,9 @@ var Proto$5 = {
 };
 var value = value$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Headers.js
-var TypeId$19 = Symbol.for("~effect/http/Headers");
+var TypeId$12 = Symbol.for("~effect/http/Headers");
 var Proto$4 = Object.defineProperties(Object.create(null), {
-	[TypeId$19]: { value: TypeId$19 },
+	[TypeId$12]: { value: TypeId$12 },
 	[symbolRedactable]: { value(context) {
 		return redact$1(this, get(context, CurrentRedactedNames$1));
 	} },
@@ -6420,7 +4348,7 @@ var Proto$4 = Object.defineProperties(Object.create(null), {
 		return redact$2(this);
 	} },
 	[symbol]: { value(that) {
-		return Equivalence$2(this, that);
+		return Equivalence$1(this, that);
 	} },
 	[symbol$1]: { value() {
 		return structure(this);
@@ -6428,8 +4356,8 @@ var Proto$4 = Object.defineProperties(Object.create(null), {
 	toString: { value: BaseProto.toString },
 	[NodeInspectSymbol]: { value: BaseProto[NodeInspectSymbol] }
 });
-var make$9 = (input) => Object.assign(Object.create(Proto$4), input);
-var Equivalence$2 = makeEquivalence$1(strictEqual());
+var make$6 = (input) => Object.assign(Object.create(Proto$4), input);
+var Equivalence$1 = makeEquivalence$1(strictEqual());
 var empty$3 = Object.create(Proto$4);
 var fromInput$1 = (input) => {
 	if (input === void 0) return empty$3;
@@ -6448,21 +4376,21 @@ var fromInput$1 = (input) => {
 };
 var fromRecordUnsafe = (input) => Object.setPrototypeOf(input, Proto$4);
 var set = dual(3, (self, key, value) => {
-	const out = make$9(self);
+	const out = make$6(self);
 	out[key.toLowerCase()] = value;
 	return out;
 });
-var setAll$1 = dual(2, (self, headers) => make$9({
+var setAll$1 = dual(2, (self, headers) => make$6({
 	...self,
 	...fromInput$1(headers)
 }));
 var merge$1 = dual(2, (self, headers) => {
-	const out = make$9(self);
+	const out = make$6(self);
 	Object.assign(out, headers);
 	return out;
 });
 var remove = dual(2, (self, key) => {
-	const out = make$9(self);
+	const out = make$6(self);
 	delete out[key.toLowerCase()];
 	return out;
 });
@@ -6471,8 +4399,8 @@ var redact$1 = dual(2, (self, key) => {
 	const modify = (key) => {
 		if (typeof key === "string") {
 			const k = key.toLowerCase();
-			if (k in self) out[k] = make$10(self[k]);
-		} else for (const name in self) if (name.search(key) !== -1) out[name] = make$10(self[name]);
+			if (k in self) out[k] = make$7(self[k]);
+		} else for (const name in self) if (name.search(key) !== -1) out[name] = make$7(self[name]);
 	};
 	if (Array.isArray(key)) for (let i = 0; i < key.length; i++) modify(key[i]);
 	else modify(key);
@@ -6505,7 +4433,7 @@ var CurrentRedactedNames$1 = Reference("effect/Headers/CurrentRedactedNames", { 
 	"x-api-key"
 ] });
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/urlParams.js
-var unwrap = (value$6) => typeof value$6 === "string" ? value$6 : value(value$6);
+var unwrap = (value$2) => typeof value$2 === "string" ? value$2 : value(value$2);
 var stripSearchAndHash = (url) => {
 	const queryIndex = url.indexOf("?");
 	const hashIndex = url.indexOf("#");
@@ -6516,11 +4444,11 @@ var stripSearchAndHash = (url) => {
 var bodyDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 var fromBody = (bytes) => new URLSearchParams(bodyDecoder.decode(bytes).replace(/^\?/, "%3F"));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/UrlParams.js
-var TypeId$18 = "~effect/http/UrlParams";
-var isUrlParams = (u) => hasProperty(u, TypeId$18);
+var TypeId$11 = "~effect/http/UrlParams";
+var isUrlParams = (u) => hasProperty(u, TypeId$11);
 var Proto$3 = {
 	...PipeInspectableProto,
-	[TypeId$18]: TypeId$18,
+	[TypeId$11]: TypeId$11,
 	[Symbol.iterator]() {
 		return this.params[Symbol.iterator]();
 	},
@@ -6534,13 +4462,13 @@ var Proto$3 = {
 		return redact$2(this);
 	},
 	[symbol](that) {
-		return Equivalence$1(this, that);
+		return Equivalence(this, that);
 	},
 	[symbol$1]() {
 		return array(this.params.flat());
 	}
 };
-var make$8 = (params) => {
+var make$5 = (params) => {
 	const self = Object.create(Proto$3);
 	self.params = params;
 	return self;
@@ -6553,7 +4481,7 @@ var fromInput = (input) => {
 		const [keys, value] = parsed[i];
 		out.push([`${keys[0]}[${keys.slice(1).join("][")}]`, value]);
 	} else out.push(parsed[i]);
-	return make$8(out);
+	return make$5(out);
 };
 var fromInputNested = (input) => {
 	const entries = typeof input[Symbol.iterator] === "function" ? fromIterable$1(input) : Object.entries(input);
@@ -6567,9 +4495,9 @@ var fromInputNested = (input) => {
 	return out;
 };
 var coerce = (value) => isRedacted(value) ? value : String(value);
-var Equivalence$1 = make$21((a, b) => arrayEquivalence(a.params, b.params));
+var Equivalence = make$15((a, b) => arrayEquivalence(a.params, b.params));
 var arrayEquivalence = makeEquivalence(makeEquivalence$2([strictEqual(), asEquivalence()]));
-var empty$2 = make$8([]);
+var empty$2 = make$5([]);
 var setAll = dual(2, (self, input) => {
 	const params = fromInput(input).params.slice();
 	const keys = new Set();
@@ -6578,11 +4506,11 @@ var setAll = dual(2, (self, input) => {
 		if (keys.has(self.params[i][0])) continue;
 		params.push(self.params[i]);
 	}
-	return make$8(params);
+	return make$5(params);
 });
 var redact = dual(2, (self, key) => {
 	const patterns = Array.isArray(key) ? key : [key];
-	return self.params.map(([name, value]) => [name, typeof value === "string" && isRedactedName(name, patterns) ? make$10(value) : value]);
+	return self.params.map(([name, value]) => [name, typeof value === "string" && isRedactedName(name, patterns) ? make$7(value) : value]);
 });
 var isRedactedName = isRedactedName$1;
 var redactUrl = (url, redactedNames = currentRedactedNames()) => {
@@ -6637,2251 +4565,6 @@ var CurrentRedactedNames = Reference("effect/http/UrlParams/CurrentRedactedNames
 	"sig",
 	"X-Goog-Signature"
 ] });
-var SENTINELS_ANNOTATION_KEY = "~sentinels";
-var CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/parser.js
-var missing = Symbol.for("effect/schema/parser/missing");
-var succeed = succeed$2;
-var missingExit = succeed(missing);
-var sameExit = Object.assign(succeed(missing), { [missing]: true });
-var isSameExit = (result) => result[missing] === true;
-var toOption = (value) => value === missing ? none() : some(value);
-var fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
-var TypeId$17 = "~effect/SchemaIssue/Issue";
-function isIssue(u) {
-	return hasProperty(u, TypeId$17) && u[TypeId$17] === TypeId$17;
-}
-var IssueNodeImpl = class {
-	[TypeId$17] = TypeId$17;
-	constructor(input, options) {
-		if (options?.reportInput === true && input !== missing) this.input = input;
-	}
-};
-var Filter$1 = class extends IssueNodeImpl {
-	_tag = "Filter";
-	filter;
-	issue;
-	constructor(filter, issue, input, options) {
-		super(input, options);
-		this.filter = filter;
-		this.issue = issue;
-	}
-};
-var Encoding = class extends IssueNodeImpl {
-	_tag = "Encoding";
-	ast;
-	issue;
-	constructor(ast, issue, input, options) {
-		super(input, options);
-		this.ast = ast;
-		this.issue = issue;
-	}
-};
-var Pointer = class extends IssueNodeImpl {
-	_tag = "Pointer";
-	path;
-	issue;
-	constructor(path, issue) {
-		super();
-		this.path = path;
-		this.issue = issue;
-	}
-};
-var MissingKey = class extends IssueNodeImpl {
-	_tag = "MissingKey";
-	annotations;
-	constructor(annotations) {
-		super();
-		this.annotations = annotations;
-	}
-};
-var UnexpectedKey = class extends IssueNodeImpl {
-	_tag = "UnexpectedKey";
-	ast;
-	constructor(ast, input, options) {
-		super(input, options);
-		this.ast = ast;
-	}
-};
-var Composite = class extends IssueNodeImpl {
-	_tag = "Composite";
-	ast;
-	issues;
-	constructor(ast, issues, input, options) {
-		super(input, options);
-		this.ast = ast;
-		this.issues = issues;
-	}
-};
-var InvalidType = class extends IssueNodeImpl {
-	_tag = "InvalidType";
-	ast;
-	constructor(ast, input, options) {
-		super(input, options);
-		this.ast = ast;
-	}
-};
-var InvalidValue = class extends IssueNodeImpl {
-	_tag = "InvalidValue";
-	annotations;
-	constructor(annotations, input, options) {
-		super(input, options);
-		this.annotations = annotations;
-	}
-};
-var AnyOf = class extends IssueNodeImpl {
-	_tag = "AnyOf";
-	ast;
-	issues;
-	constructor(ast, issues, input, options) {
-		super(input, options);
-		this.ast = ast;
-		this.issues = issues;
-	}
-};
-var OneOf = class extends IssueNodeImpl {
-	_tag = "OneOf";
-	ast;
-	successes;
-	constructor(ast, successes, input, options) {
-		super(input, options);
-		this.ast = ast;
-		this.successes = successes;
-	}
-};
-function makeFilterIssue(entry, input, options) {
-	if (isIssue(entry)) return entry;
-	if (typeof entry === "string") return new InvalidValue({ message: entry }, input, options);
-	const inner = typeof entry.issue === "string" ? new InvalidValue({ message: entry.issue }, input, options) : entry.issue;
-	return new Pointer(entry.path, inner);
-}
-function makeSingle(out, input, options) {
-	if (out === void 0) return;
-	if (typeof out === "boolean") return out ? void 0 : new InvalidValue(void 0, input, options);
-	return makeFilterIssue(out, input, options);
-}
-function normalizeFilterOutput(ast, out, input, options) {
-	if (Array.isArray(out)) {
-		if (!isReadonlyArrayNonEmpty(out)) return;
-		return out.length === 1 ? makeFilterIssue(out[0], input, options) : new Composite(ast, map$3(out, (entry) => makeFilterIssue(entry, input, options)), input, options);
-	}
-	return makeSingle(out, input, options);
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/cause.js
-function getSchemaIssue(cause) {
-	let issue;
-	for (const reason of cause.reasons) {
-		if (!isFailReason(reason) || !isIssue(reason.error)) return;
-		issue ??= reason.error;
-	}
-	return issue;
-}
-function getSchemaIssueOrThrow(cause, message) {
-	const issue = getSchemaIssue(cause);
-	if (issue === void 0) throw new Error(message, { cause });
-	return issue;
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaGetter.js
-var makeGetter = (fields) => Object.assign(Object.create(Prototype$1), fields);
-var passthrough_$1 = makeGetter({ _tag: "Passthrough" });
-function passthrough$1() {
-	return passthrough_$1;
-}
-function transform$1(f) {
-	return makeGetter({
-		_tag: "Transform",
-		transform: f
-	});
-}
-function transformEffect$1(f) {
-	return makeGetter({
-		_tag: "TransformEffect",
-		transform: f
-	});
-}
-function Number$3() {
-	return transform$1(globalThis.Number);
-}
-function parseJson(options) {
-	return transformEffect$1((input, parseOptions) => try_({
-		try: () => JSON.parse(input, options?.reviver),
-		catch: () => new InvalidValue({ expected: "a valid JSON string" }, input, parseOptions)
-	}));
-}
-function stringifyJson(options) {
-	return transformEffect$1((input, parseOptions) => try_({
-		try: () => {
-			const output = JSON.stringify(input, options?.replacer, options?.space);
-			if (output === void 0) throw new TypeError("Value cannot be represented as JSON");
-			return output;
-		},
-		catch: () => new InvalidValue({ expected: "a JSON-serializable value" }, input, parseOptions)
-	}));
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/content.js
-var ContentTypeId = Symbol.for("~effect/Schema/content");
-function setContent(operation, content) {
-	Object.defineProperty(operation, ContentTypeId, { value: content });
-	return operation;
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
-var Middleware = class extends Class$2 {
-	_tag = "Middleware";
-	decode;
-	encode;
-	constructor(decode, encode) {
-		super();
-		this.decode = decode;
-		this.encode = encode;
-	}
-	flip() {
-		return new Middleware(this.encode, this.decode);
-	}
-};
-var TypeId$16 = "~effect/SchemaTransformation/Transformation";
-var Transformation = class extends Class$2 {
-	[TypeId$16] = TypeId$16;
-	_tag = "Transformation";
-	decode;
-	encode;
-	constructor(decode, encode) {
-		super();
-		this.decode = decode;
-		this.encode = encode;
-	}
-	flip() {
-		return new Transformation(this.encode, this.decode);
-	}
-};
-function isTransformation(u) {
-	return hasProperty(u, TypeId$16) && u[TypeId$16] === TypeId$16;
-}
-var makeTransformation = (options) => {
-	if (isTransformation(options)) return options;
-	return new Transformation(options.decode, options.encode);
-};
-var passthrough_ = new Transformation(passthrough$1(), passthrough$1());
-function passthrough() {
-	return passthrough_;
-}
-var numberFromString = new Transformation(Number$3(), transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
-function fromJsonString$1(options) {
-	return new Transformation(parseJson(options ?? {}), setContent(stringifyJson(options), {
-		mediaType: "application/json",
-		preserveSchema: options?.reviver === void 0 && options?.replacer === void 0
-	}));
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
-function makeGuard(tag) {
-	return (ast) => ast._tag === tag;
-}
-var isDeclaration = makeGuard("Declaration");
-var isNever = makeGuard("Never");
-var isLiteral = makeGuard("Literal");
-var isUniqueSymbol = makeGuard("UniqueSymbol");
-var isArrays = makeGuard("Arrays");
-var isObjects = makeGuard("Objects");
-var isSuspend = makeGuard("Suspend");
-var Link = class {
-	to;
-	transformation;
-	constructor(to, transformation) {
-		this.to = to;
-		this.transformation = transformation;
-	}
-};
-var defaultParseOptions = {};
-var Context = class {
-	isOptional;
-	isMutable;
-	constructorDefault;
-	annotations;
-	constructor(isOptional, isMutable, constructorDefault = void 0, annotations = void 0) {
-		this.isOptional = isOptional;
-		this.isMutable = isMutable;
-		this.constructorDefault = constructorDefault;
-		this.annotations = annotations;
-	}
-};
-var TypeId$15 = "~effect/Schema";
-var ASTNodeImpl = class {
-	[TypeId$15] = TypeId$15;
-	annotations;
-	checks;
-	encoding;
-	context;
-	constructor(annotations = void 0, checks = void 0, encoding = void 0, context = void 0) {
-		this.annotations = annotations;
-		this.checks = checks;
-		this.encoding = encoding;
-		this.context = context;
-	}
-	toString() {
-		return `<${this._tag}>`;
-	}
-};
-function flipChecks(ast) {
-	return ast.checks === ast.encodingChecks ? ast : copy(ast, {
-		checks: ast.encodingChecks,
-		encodingChecks: ast.checks,
-		encoding: void 0
-	});
-}
-var Declaration = class extends ASTNodeImpl {
-	_tag = "Declaration";
-	typeParameters;
-	run;
-	encodingChecks;
-	encodingRun;
-	constructor(typeParameters, run, annotations, checks, encoding, context, encodingChecks, encodingRun) {
-		super(annotations, checks, encoding, context);
-		this.typeParameters = typeParameters;
-		this.run = run;
-		this.encodingChecks = encodingChecks;
-		this.encodingRun = encodingRun;
-	}
-	getParser() {
-		let run;
-		return (input, options) => {
-			if (input === missing) return missingExit;
-			run ??= this.run(this.typeParameters);
-			try {
-				return run(input, this, options);
-			} catch (error) {
-				return die(error);
-			}
-		};
-	}
-	recur(recur) {
-		const typeParameters = mapOrSame(this.typeParameters, recur);
-		return typeParameters === this.typeParameters ? this : copy(this, {
-			typeParameters,
-			encoding: void 0
-		});
-	}
-	flip(recur) {
-		const out = flipChecks(this.recur(recur));
-		return this.run === this.encodingRun ? out : copy(out, {
-			run: this.encodingRun ?? this.run,
-			encodingRun: this.run,
-			encoding: void 0
-		});
-	}
-	getExpected() {
-		const expected = this.annotations?.expected;
-		if (typeof expected === "string") return expected;
-		return "<Declaration>";
-	}
-};
-var Null$1 = class extends ASTNodeImpl {
-	_tag = "Null";
-	getParser() {
-		return fromConst(this, null);
-	}
-	getExpected() {
-		return "null";
-	}
-};
-var null_ = new Null$1();
-var Undefined$1 = class extends ASTNodeImpl {
-	_tag = "Undefined";
-	getParser() {
-		return fromConst(this, void 0);
-	}
-	toCodecJson() {
-		return replaceEncoding(this, [undefinedToNull]);
-	}
-	getExpected() {
-		return "undefined";
-	}
-};
-var undefinedToNull = new Link(null_, new Transformation(transform$1(() => void 0), transform$1(() => null)));
-var undefined_ = new Undefined$1();
-var Unknown$1 = class extends ASTNodeImpl {
-	_tag = "Unknown";
-	getParser() {
-		return fromRefinement(this, isUnknown);
-	}
-	getExpected() {
-		return "unknown";
-	}
-};
-var unknown = new Unknown$1();
-var Literal$1 = class extends ASTNodeImpl {
-	_tag = "Literal";
-	literal;
-	constructor(literal, annotations, checks, encoding, context) {
-		super(annotations, checks, encoding, context);
-		if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) throw new Error(`A numeric literal must be finite, got ${format$1(literal)}`);
-		this.literal = literal;
-	}
-	getParser() {
-		return fromConst(this, this.literal);
-	}
-	matchPart(s, _options) {
-		return s === globalThis.String(this.literal) ? this.literal : void 0;
-	}
-	toCodecJson() {
-		return typeof this.literal === "bigint" ? literalToString(this) : this;
-	}
-	toCodecStringTree() {
-		return typeof this.literal === "string" ? this : literalToString(this);
-	}
-	getExpected() {
-		return typeof this.literal === "string" ? JSON.stringify(this.literal) : globalThis.String(this.literal);
-	}
-};
-function literalToString(ast) {
-	const literalAsString = globalThis.String(ast.literal);
-	return replaceEncoding(ast, [new Link(new Literal$1(literalAsString), new Transformation(transform$1(() => ast.literal), transform$1(() => literalAsString)))]);
-}
-var String$2 = class extends ASTNodeImpl {
-	_tag = "String";
-	getParser() {
-		return fromRefinement(this, isString$1);
-	}
-	matchPart(s, options) {
-		const checks = this.checks;
-		return checks && !options.disableChecks && collectIssues(checks, s, void 0, this, options) ? void 0 : s;
-	}
-	getExpected() {
-		return "string";
-	}
-};
-var string = new String$2();
-var Number$2 = class extends ASTNodeImpl {
-	_tag = "Number";
-	getParser() {
-		return fromRefinement(this, isNumber);
-	}
-	matchKey(s, options) {
-		return this._match(isStringNumberRegExp, s, options);
-	}
-	matchPart(s, options) {
-		return this._match(isStringFiniteRegExp, s, options);
-	}
-	_match(regexp, s, options) {
-		if (!regexp.test(s)) return void 0;
-		const value = globalThis.Number(s);
-		if (options.disableChecks || !this.checks) return value;
-		return collectIssues(this.checks, value, void 0, this, options) ? void 0 : value;
-	}
-	toCodecJson() {
-		if (this.checks && (hasCheck(this.checks, "effect/schema/isFinite") || hasCheck(this.checks, "effect/schema/isInt"))) return this;
-		return replaceEncoding(this, [numberToJson]);
-	}
-	toCodecStringTree() {
-		if (this.toCodecJson() === this) return replaceEncoding(this, [finiteToString]);
-		return replaceEncoding(this, [numberToString]);
-	}
-	getExpected() {
-		return "number";
-	}
-};
-function hasCheck(checks, id) {
-	return checks.some((check) => check.annotations?.representation?.id === id || check._tag === "FilterGroup" && hasCheck(check.checks, id));
-}
-var number = new Number$2();
-var Boolean$2 = class extends ASTNodeImpl {
-	_tag = "Boolean";
-	getParser() {
-		return fromRefinement(this, isBoolean);
-	}
-	getExpected() {
-		return "boolean";
-	}
-};
-var boolean = new Boolean$2();
-var Arrays = class extends ASTNodeImpl {
-	_tag = "Arrays";
-	isMutable;
-	elements;
-	rest;
-	encodingChecks;
-	constructor(isMutable, elements, rest, annotations, checks, encoding, context, encodingChecks) {
-		super(annotations, checks, encoding, context);
-		this.isMutable = isMutable;
-		this.elements = elements;
-		this.rest = rest;
-		this.encodingChecks = encodingChecks;
-		let hasOptional = false;
-		for (let i = 0; i < elements.length; i++) if (isOptional(elements[i])) hasOptional = true;
-		else if (hasOptional) throw new Error("A required element cannot follow an optional element. ts(1257)");
-		if (hasOptional && rest.length > 1) throw new Error("A required element cannot follow an optional element. ts(1257)");
-		for (let i = 1; i < rest.length; i++) if (isOptional(rest[i])) throw new Error("An optional element cannot follow a rest element. ts(1266)");
-	}
-	getParser(compile, compileField = compile) {
-		const ast = this;
-		let elements;
-		let rest;
-		let itemRefinement;
-		const elementLen = ast.elements.length;
-		const tailLen = Math.max(0, ast.rest.length - 1);
-		function getParser(tailThreshold, index) {
-			if (index < elementLen) return elements[index];
-			else if (index >= tailThreshold) return rest[index - tailThreshold + 1];
-			return rest[0];
-		}
-		const finish = (state) => {
-			const { input, len, options } = state;
-			if (ast.rest.length === 0 && len > elementLen) for (let i = elementLen; i < len; i++) {
-				const unexpected = new UnexpectedKey(ast, input[i], options);
-				const failure = addIssue(state, ast, new Pointer([i], unexpected));
-				if (failure) return failure;
-			}
-			if (state.issues) return fail$3(new Composite(ast, state.issues, input, options));
-			return succeed(state.output);
-		};
-		const parse = (input, options) => {
-			const len = input.length;
-			const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
-			const output = [];
-			const refinement = concurrency === 1 ? itemRefinement : void 0;
-			let start = 0;
-			let item;
-			if (refinement !== void 0) {
-				while (start < len && refinement(item = input[start])) output[start++] = item;
-				if (start === len) return succeed(output);
-			}
-			const state = {
-				ast,
-				getParser,
-				input,
-				len,
-				tailThreshold: Math.max(elementLen, len - tailLen),
-				output,
-				issues: void 0,
-				options
-			};
-			if (refinement !== void 0) {
-				const exit = rest[0].parser(item, options);
-				const terminal = stepArray(state, item, exit, start++);
-				if (terminal) return terminal;
-			}
-			const end = ast.rest.length === 0 ? elementLen : Math.max(len, elementLen + tailLen);
-			const eff = concurrency === 1 ? parseArray(state, input, start, end) : parseArrayConcurrent(state, input, {
-				concurrency,
-				end
-			});
-			if (!eff) return finish(state);
-			if (effectIsExit(eff)) return flatMapEager(eff, () => finish(state));
-			let first = true;
-			return suspend$2(() => {
-				if (!first) return parse(input, options);
-				first = false;
-				return flatMap(eff, () => finish(state));
-			});
-		};
-		return (input, options) => {
-			if (input === missing) return missingExit;
-			try {
-				if (!Array.isArray(input)) return fail$3(new InvalidType(ast, input, options));
-				if (!elements) {
-					elements = ast.elements.map((ast) => ({
-						ast,
-						parser: compileField(ast)
-					}));
-					rest = ast.rest.map((ast) => ({
-						ast,
-						parser: compileField(ast)
-					}));
-					if (elementLen === 0 && rest.length === 1) itemRefinement = refinements.get(rest[0].parser);
-				}
-				return parse(input, options);
-			} catch (error) {
-				return die(error);
-			}
-		};
-	}
-	recur(recur) {
-		const elements = mapOrSame(this.elements, recur);
-		const rest = mapOrSame(this.rest, recur);
-		return elements === this.elements && rest === this.rest ? this : new Arrays(this.isMutable, elements, rest, this.annotations, this.checks, void 0, this.context, this.encodingChecks);
-	}
-	flip(recur) {
-		return flipChecks(this.recur(recur));
-	}
-	getExpected() {
-		return "array";
-	}
-};
-function stepArray(s, item, exit, i) {
-	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, i, exit);
-	const value = isSameExit(exit) ? item : exit[args];
-	if (value !== missing) s.output[i] = value;
-	else {
-		const p = s.getParser(s.tailThreshold, i);
-		if (isOptional(p.ast)) return;
-		return addIssue(s, s.ast, new Pointer([i], new MissingKey(p.ast.context?.annotations)));
-	}
-}
-var parseArrayOptions = {
-	onItem(s, item, i) {
-		const value = i < s.len ? item : missing;
-		return s.getParser(s.tailThreshold, i).parser(value, s.options);
-	},
-	step: stepArray
-};
-var parseArray = iterateEager()(parseArrayOptions);
-var parseArrayConcurrent = iterateConcurrent()(parseArrayOptions);
-var wrapPropertyKeyIssue = (s, ast, key, exit) => {
-	if (exit.cause.reasons.length === 0) return exit;
-	const issue = getSchemaIssue(exit.cause);
-	if (issue === void 0) return failCause$2(map$1(exit.cause, (issue) => new Composite(ast, [new Pointer([key], issue)], s.input, s.options)));
-	return addIssue(s, ast, new Pointer([key], issue));
-};
-var addIssue = (s, ast, issue) => {
-	if (s.options.errors !== "all") return fail$4(new Composite(ast, [issue], s.input, s.options));
-	if (s.issues) s.issues.push(issue);
-	else s.issues = [issue];
-};
-var FINITE_PATTERN = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?";
-function getIndexSignatureKeys(input, parameter, options = defaultParseOptions) {
-	let stringKeys;
-	let symbolKeys;
-	function go(parameter) {
-		switch (parameter._tag) {
-			case "String":
-			case "TemplateLiteral": return (stringKeys ??= Object.keys(input)).filter((k) => parameter.matchPart(k, options) !== void 0);
-			case "Number": return (stringKeys ??= Object.keys(input)).filter((k) => parameter.matchKey(k, options) !== void 0);
-			case "Symbol": return (symbolKeys ??= Object.getOwnPropertySymbols(input)).filter((k) => Object.prototype.propertyIsEnumerable.call(input, k) && parameter.matchKey(k, options) !== void 0);
-			case "Union": return [...new Set(parameter.types.flatMap(go))];
-			default: return [];
-		}
-	}
-	return go(parameterFromPropertyKey(toEncoded(parameter)));
-}
-var PropertySignature = class {
-	name;
-	type;
-	constructor(name, type) {
-		this.name = name;
-		this.type = type;
-	}
-};
-function isIndexSignatureParameterSide(ast) {
-	switch (ast._tag) {
-		case "String":
-		case "Number":
-		case "Symbol":
-		case "TemplateLiteral": return true;
-		case "Union": return ast.types.every(isIndexSignatureParameterSide);
-		default: return false;
-	}
-}
-function isIndexSignatureParameterEncodedSide(ast) {
-	const encoded = getLastEncoding(ast);
-	switch (encoded._tag) {
-		case "String":
-		case "Number":
-		case "Symbol":
-		case "TemplateLiteral": return true;
-		case "Union": return encoded.types.every(isIndexSignatureParameterEncodedSide);
-		default: return false;
-	}
-}
-function isIndexSignatureParameter(ast) {
-	return isIndexSignatureParameterSide(ast) && isIndexSignatureParameterEncodedSide(ast);
-}
-var IndexSignature = class {
-	parameter;
-	type;
-	constructor(parameter, type) {
-		if (!isIndexSignatureParameter(parameter)) throw new Error(`Invalid index signature parameter ${parameter._tag}`);
-		this.parameter = parameter;
-		this.type = type;
-		if (isOptional(type) || type.encoding !== void 0 && isOptional(toEncoded(type))) throw new Error("Cannot use `Schema.optionalKey` or `Schema.optional` with index signatures. Index signatures already allow keys to be absent; use `Schema.UndefinedOr` to allow `undefined` values.");
-	}
-};
-var Objects = class extends ASTNodeImpl {
-	_tag = "Objects";
-	propertySignatures;
-	indexSignatures;
-	encodingChecks;
-	constructor(propertySignatures, indexSignatures, annotations, checks, encoding, context, encodingChecks) {
-		super(annotations, checks, encoding, context);
-		this.propertySignatures = propertySignatures;
-		this.indexSignatures = indexSignatures;
-		this.encodingChecks = encodingChecks;
-	}
-	getParser(compile, compileField = compile) {
-		const ast = this;
-		const hasProperties = ast.propertySignatures.length;
-		const indexCount = ast.indexSignatures.length;
-		if (!hasProperties && !indexCount) return fromRefinement(ast, isNotNullish);
-		let properties;
-		let indexes;
-		const compileMembers = () => {
-			if (!properties) {
-				properties = ast.propertySignatures.map((ps) => ({
-					parser: compileField(ps.type),
-					name: ps.name,
-					type: ps.type,
-					ownOnly: requiresOwnProperty(ps.name)
-				}));
-				indexes = indexCount ? ast.indexSignatures.map((is) => ({
-					is,
-					parserKey: compile(parameterFromPropertyKey(is.parameter)),
-					parserValue: compileField(is.type)
-				})) : void 0;
-			}
-			return properties;
-		};
-		const makeFallback = () => {
-			const expectedKeys = new Set(ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name));
-			const finishIndex = (s, key, k2, inputValue, exitValue) => {
-				if (exitValue._tag === "Failure") return wrapPropertyKeyIssue(s, ast, key, exitValue) ?? void_$1;
-				const value = isSameExit(exitValue) ? inputValue : exitValue[args];
-				if (k2 !== missing && value !== missing) {
-					if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(typeof k2 === "number" ? globalThis.String(k2) : k2))) return void_$1;
-					assignProperty(s.out, k2, value);
-				}
-				return void_$1;
-			};
-			const parseIndex = (s, key, index, exitKey) => {
-				if (!exitKey) {
-					const eff = index.parserKey(key, s.options);
-					if (!effectIsExit(eff)) return flatMap(exit(eff), (exit) => parseIndex(s, key, index, exit));
-					exitKey = eff;
-				}
-				if (exitKey._tag === "Failure") return wrapPropertyKeyIssue(s, ast, key, exitKey) ?? void_$1;
-				const k2 = isSameExit(exitKey) ? key : exitKey[args];
-				const inputValue = s.input[key];
-				const result = index.parserValue(inputValue, s.options);
-				return effectIsExit(result) ? finishIndex(s, key, k2, inputValue, result) : flatMap(exit(result), (exit) => finishIndex(s, key, k2, inputValue, exit));
-			};
-			const parseStringIndex = (s, key, index) => {
-				const inputValue = s.input[key];
-				const result = index.parserValue(inputValue, s.options);
-				return effectIsExit(result) ? finishIndex(s, key, key, inputValue, result) : flatMap(exit(result), (exit) => finishIndex(s, key, key, inputValue, exit));
-			};
-			const parseIndexes = indexCount ? iterateConcurrent()({
-				onItem: (s, [key, index]) => index.is.parameter === string ? parseStringIndex(s, key, index) : parseIndex(s, key, index),
-				step: (_s, _item, exit) => exit._tag === "Failure" ? exit : void 0
-			}) : void 0;
-			return fnUntracedEager(function* (input, options) {
-				if (input === missing) return missing;
-				if (!(typeof input === "object" && input !== null && !Array.isArray(input))) return yield* fail$3(new InvalidType(ast, input, options));
-				compileMembers();
-				const record = input;
-				const out = {};
-				const state = {
-					ast,
-					input: record,
-					out,
-					issues: void 0,
-					options
-				};
-				const onExcessPropertyError = options.onExcessProperty === "error";
-				const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
-				const indexKeys = indexCount && onExcessPropertyError ? ast.indexSignatures.map((index) => getIndexSignatureKeys(record, index.parameter, options)) : void 0;
-				if (onExcessPropertyError) {
-					const coveredKeys = indexKeys ? new Set(expectedKeys) : expectedKeys;
-					if (indexKeys) for (const keys of indexKeys) for (const key of keys) coveredKeys.add(key);
-					const inputKeys = ownEnumerableKeys(record);
-					for (let i = 0; i < inputKeys.length; i++) {
-						const key = inputKeys[i];
-						if (!coveredKeys.has(key)) {
-							const unexpected = new UnexpectedKey(ast, record[key], options);
-							const failure = addIssue(state, ast, new Pointer([key], unexpected));
-							if (failure) return yield* failure;
-						}
-					}
-				}
-				if (hasProperties) {
-					const eff = concurrency === 1 ? parseProperties(state, properties) : parsePropertiesConcurrent(state, properties, { concurrency });
-					if (eff) yield* eff;
-				}
-				if (indexCount && concurrency === 1) for (let i = 0; i < indexCount; i++) {
-					const index = indexes[i];
-					const parse = index.is.parameter === string ? parseStringIndex : parseIndex;
-					const keys = indexKeys?.[i] ?? (index.is.parameter === string ? Object.keys(record) : getIndexSignatureKeys(record, index.is.parameter, options));
-					for (let j = 0; j < keys.length; j++) {
-						const eff = parse(state, keys[j], index);
-						if (!effectIsExit(eff)) yield* eff;
-						else if (eff._tag === "Failure") return yield* eff;
-					}
-				}
-				else if (parseIndexes) {
-					const keyPairs = empty$5();
-					for (let i = 0; i < indexCount; i++) {
-						const index = indexes[i];
-						const keys = indexKeys?.[i] ?? (index.is.parameter === string ? Object.keys(record) : getIndexSignatureKeys(record, index.is.parameter, options));
-						for (let j = 0; j < keys.length; j++) keyPairs.push([keys[j], index]);
-					}
-					const eff = parseIndexes(state, keyPairs, { concurrency });
-					if (eff) yield* eff;
-				}
-				if (state.issues) return yield* fail$3(new Composite(ast, state.issues, input, options));
-				return out;
-			});
-		};
-		if (indexCount) return makeFallback();
-		let fallback;
-		const resume = (snapshot, index, pending) => {
-			const property = properties[index];
-			return flatMap(exit(pending), (exit) => {
-				const state = {
-					...snapshot,
-					out: { ...snapshot.out }
-				};
-				const terminal = stepProperty(state, property, exit);
-				if (terminal) return terminal;
-				const done = () => succeed(state.out);
-				const eff = parseProperties(state, properties.slice(index + 1));
-				return eff ? flatMapEager(eff, done) : done();
-			});
-		};
-		return (input, options) => {
-			if (input === missing) return missingExit;
-			if (options.errors === "all" || options.onExcessProperty !== void 0 || options.concurrency !== void 0 && resolveConcurrency(options.concurrency) !== 1) return (fallback ??= makeFallback())(input, options);
-			if (!(typeof input === "object" && input !== null && !Array.isArray(input))) return fail$3(new InvalidType(ast, input, options));
-			const props = compileMembers();
-			const record = input;
-			const out = {};
-			const state = {
-				ast,
-				input: record,
-				out,
-				issues: void 0,
-				options
-			};
-			try {
-				for (let index = 0; index < props.length; index++) {
-					const property = props[index];
-					const name = property.name;
-					const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record;
-					const value = hasKey ? record[name] : missing;
-					const exit = property.parser(value, options);
-					if (!effectIsExit(exit)) return resume(state, index, exit);
-					if (isSameExit(exit)) {
-						if (hasKey) assignProperty(out, name, value);
-						continue;
-					}
-					const terminal = stepProperty(state, property, exit);
-					if (terminal) return terminal;
-				}
-			} catch (error) {
-				return die(error);
-			}
-			return succeed(out);
-		};
-	}
-	recur(recur, recurParameter = recur) {
-		const props = mapOrSame(this.propertySignatures, (ps) => {
-			const t = recur(ps.type);
-			return t === ps.type ? ps : new PropertySignature(ps.name, t);
-		});
-		const indexes = mapOrSame(this.indexSignatures, (is) => {
-			const p = recurParameter(is.parameter);
-			const t = recur(is.type);
-			return p === is.parameter && t === is.type ? is : new IndexSignature(p, t);
-		});
-		return props === this.propertySignatures && indexes === this.indexSignatures ? this : copy(this, {
-			propertySignatures: props,
-			indexSignatures: indexes,
-			encoding: void 0
-		});
-	}
-	flip(recur) {
-		return flipChecks(this.recur(recur));
-	}
-	getExpected() {
-		if (this.propertySignatures.length === 0 && this.indexSignatures.length === 0) return "object | array";
-		return "object";
-	}
-};
-function stepProperty(s, p, exit) {
-	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, p.name, exit);
-	if (isSameExit(exit)) return;
-	const value = exit[args];
-	if (value !== missing) {
-		assignProperty(s.out, p.name, value);
-		return;
-	}
-	delete s.out[p.name];
-	if (!isOptional(p.type)) return addIssue(s, s.ast, new Pointer([p.name], new MissingKey(p.type.context?.annotations)));
-}
-var parsePropertiesOptions = {
-	onItem(s, p) {
-		if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : p.name in s.input)) return p.parser(missing, s.options);
-		const value = s.input[p.name];
-		assignProperty(s.out, p.name, value);
-		return p.parser(value, s.options);
-	},
-	step: stepProperty
-};
-var parseProperties = iterateEager()(parsePropertiesOptions);
-var parsePropertiesConcurrent = iterateConcurrent()(parsePropertiesOptions);
-function combineChecks(a, b) {
-	if (!a) return b;
-	if (!b) return a;
-	return [...a, ...b];
-}
-function struct(fields, checks, annotations) {
-	return new Objects(ownEnumerableKeys(fields).map((key) => {
-		return new PropertySignature(key, fields[key].ast);
-	}), [], annotations, checks);
-}
-function getAST(self) {
-	return self.ast;
-}
-function union(members, options, checks) {
-	return new Union$1(members.map(getAST), options, void 0, checks);
-}
-var toCandidate = memoizeIdempotent((ast) => {
-	while (true) {
-		if (isSuspend(ast)) return unknown;
-		const encoding = ast.encoding;
-		if (!encoding) return ast.recur?.(toCandidate, identity) ?? ast;
-		if (encoding.some((link) => link.transformation._tag === "Middleware" && link.transformation.decode !== identity)) return unknown;
-		ast = encoding[encoding.length - 1].to;
-	}
-});
-function getCandidateTypes(ast) {
-	switch (ast._tag) {
-		case "Null": return ["null"];
-		case "Undefined": return ["undefined"];
-		case "String":
-		case "TemplateLiteral": return ["string"];
-		case "Number": return ["number"];
-		case "Boolean": return ["boolean"];
-		case "Symbol":
-		case "UniqueSymbol": return ["symbol"];
-		case "BigInt": return ["bigint"];
-		case "Arrays": return ["array"];
-		case "ObjectKeyword": return [
-			"object",
-			"array",
-			"function"
-		];
-		case "Objects": return ast.propertySignatures.length || ast.indexSignatures.length ? ["object"] : [
-			"string",
-			"number",
-			"boolean",
-			"symbol",
-			"bigint",
-			"object",
-			"array",
-			"function"
-		];
-		case "Enum": return Array.from(new Set(ast.enums.map(([, v]) => typeof v)));
-		case "Literal": return [typeof ast.literal];
-		case "Union": return Array.from(new Set(ast.types.flatMap(getCandidateTypes)));
-		default: return [
-			"null",
-			"undefined",
-			"string",
-			"number",
-			"boolean",
-			"symbol",
-			"bigint",
-			"object",
-			"array",
-			"function"
-		];
-	}
-}
-function collectSentinels(ast) {
-	switch (ast._tag) {
-		default: return [];
-		case "Declaration": {
-			const s = ast.annotations?.[SENTINELS_ANNOTATION_KEY];
-			return Array.isArray(s) ? s : [];
-		}
-		case "Objects": return ast.propertySignatures.flatMap((ps) => {
-			const type = ps.type;
-			if (!isOptional(type)) {
-				if (isLiteral(type)) return [{
-					key: ps.name,
-					literal: type.literal
-				}];
-				if (isUniqueSymbol(type)) return [{
-					key: ps.name,
-					literal: type.symbol
-				}];
-			}
-			return [];
-		});
-		case "Arrays": return ast.elements.flatMap((e, i) => {
-			if (!isOptional(e)) {
-				if (isLiteral(e)) return [{
-					key: i,
-					literal: e.literal
-				}];
-				if (isUniqueSymbol(e)) return [{
-					key: i,
-					literal: e.symbol
-				}];
-			}
-			return [];
-		});
-		case "Union": {
-			if (ast.types.length === 0) return [];
-			const members = ast.types.map((type) => collectSentinels(toCandidate(type)));
-			return members[0].filter((s) => members.every((sentinels) => sentinels.some((o) => o.key === s.key && o.literal === s.literal)));
-		}
-		case "Suspend": return collectSentinels(ast.thunk());
-	}
-}
-var candidateIndexCache = new WeakMap();
-var emptyCandidates = Object.freeze([]);
-var getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
-var objectPrototypeKeys = new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
-var requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
-var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
-function getCandidateIndex(types) {
-	let index = candidateIndexCache.get(types);
-	if (index) return index;
-	let bySentinel;
-	let sentinelCandidateCount = 0;
-	let otherwise;
-	let literalCandidates;
-	let onlyLiterals = true;
-	const literalOf = [];
-	for (let i = 0; i < types.length; i++) {
-		const encoded = toCandidate(types[i]);
-		if (isNever(encoded)) continue;
-		if (isLiteral(encoded) || isUniqueSymbol(encoded)) {
-			literalCandidates ??= new Map();
-			const literal = isLiteral(encoded) ? encoded.literal : encoded.symbol;
-			literalOf[i] = literal;
-			let arr = literalCandidates.get(literal);
-			if (!arr) literalCandidates.set(literal, arr = []);
-			arr.push(i);
-		} else onlyLiterals = false;
-		const sentinels = collectSentinels(encoded);
-		if (sentinels.length) {
-			bySentinel ??= new Map();
-			sentinelCandidateCount++;
-			for (const { key, literal } of sentinels) {
-				let entry = bySentinel.get(key);
-				if (!entry) bySentinel.set(key, entry = [new Map(), new Set()]);
-				entry[1].add(i);
-				let indexes = entry[0].get(literal);
-				if (!indexes) entry[0].set(literal, indexes = new Set());
-				indexes.add(i);
-			}
-		} else {
-			otherwise ??= {};
-			const candidateTypes = getCandidateTypes(encoded);
-			for (const t of candidateTypes) (otherwise[t] ??= []).push(i);
-		}
-	}
-	const fallbacks = {};
-	const getFallback = (type) => fallbacks[type] ??= Object.freeze(otherwise?.[type] ?? emptyCandidates);
-	if (onlyLiterals && literalCandidates) {
-		literalCandidates.forEach(Object.freeze);
-		index = (input) => literalCandidates.get(input) ?? emptyCandidates;
-	} else if (bySentinel?.size === 1 && !otherwise) {
-		const [key, [byValue]] = bySentinel.entries().next().value;
-		const candidates = new Map();
-		for (const [literal, indexes] of byValue) candidates.set(literal, Object.freeze(Array.from(indexes)));
-		const all = Object.freeze(types.map((_, i) => i));
-		index = (input, isConstructor) => {
-			if (isObjectKeyword(input)) {
-				const value = hasPropertySignature(input, key) ? input[key] : void 0;
-				if (value !== void 0) return candidates.get(value) ?? emptyCandidates;
-				if (isConstructor) return all;
-			}
-			return emptyCandidates;
-		};
-	} else if (bySentinel) {
-		let commonSentinel;
-		for (const entry of bySentinel) if ((!commonSentinel || entry[1][0].size > commonSentinel[1][0].size) && entry[1][1].size === sentinelCandidateCount) commonSentinel = entry;
-		index = (input, isConstructor) => {
-			const runtimeType = getRuntimeType(input);
-			if (!isObjectKeyword(input)) return getFallback(runtimeType);
-			const selected = new Set(otherwise?.[runtimeType]);
-			let directKey;
-			if (commonSentinel) {
-				const [key, [byValue]] = commonSentinel;
-				const hasKey = hasPropertySignature(input, key);
-				const value = hasKey ? input[key] : void 0;
-				if (hasKey && (!isConstructor || value !== void 0)) {
-					const match = byValue.get(value);
-					if (!match) return getFallback(runtimeType);
-					for (const i of match) selected.add(i);
-					directKey = key;
-				}
-			}
-			if (directKey === void 0) for (const [key, [byValue, all]] of bySentinel) {
-				const hasKey = hasPropertySignature(input, key);
-				const value = hasKey ? input[key] : void 0;
-				if (hasKey && (!isConstructor || value !== void 0)) {
-					const match = byValue.get(value);
-					if (match) for (const i of match) selected.add(i);
-				} else if (isConstructor) for (const i of all) selected.add(i);
-			}
-			for (const [key, [byValue, all]] of bySentinel) {
-				if (key === directKey) continue;
-				const hasKey = hasPropertySignature(input, key);
-				const value = hasKey ? input[key] : void 0;
-				if (hasKey && (!isConstructor || value !== void 0)) {
-					const match = byValue.get(value);
-					for (const i of selected) if (all.has(i) && !match?.has(i)) selected.delete(i);
-				}
-			}
-			return Array.from(selected).sort((a, b) => a - b);
-		};
-	} else index = (input) => {
-		const fallback = getFallback(getRuntimeType(input));
-		return literalCandidates ? fallback.filter((i) => literalOf[i] === void 0 || literalOf[i] === input) : fallback;
-	};
-	candidateIndexCache.set(types, index);
-	return index;
-}
-var Union$1 = class extends ASTNodeImpl {
-	_tag = "Union";
-	types;
-	options;
-	encodingChecks;
-	constructor(types, options, annotations, checks, encoding, context, encodingChecks) {
-		super(annotations, checks, encoding, context);
-		this.types = types;
-		this.options = options;
-		this.encodingChecks = encodingChecks;
-	}
-	getParser(compile, compileField) {
-		const ast = this;
-		const isConstructor = compileField !== void 0;
-		const parsers = [];
-		const parser = (i) => parsers[i] ??= compile(ast.types[i]);
-		let index;
-		return (input, options) => {
-			if (input === missing) return missingExit;
-			const candidates = (index ??= getCandidateIndex(ast.types))(input, isConstructor);
-			if (candidates.length === 0) return fail$3(new AnyOf(ast, [], input, options));
-			if (candidates.length === 1) {
-				const result = parser(candidates[0])(input, options);
-				if (result._tag === "Success") return result;
-				return effectIsExit(result) ? failSingleUnionCandidate(ast, result.cause, input, options) : catchSingleUnionCandidate(ast, result, input, options);
-			}
-			return parseUnionCandidates(ast, parser, candidates, input, options);
-		};
-	}
-	recur(recur) {
-		const types = mapOrSame(this.types, recur);
-		return types === this.types ? this : copy(this, {
-			types,
-			encoding: void 0
-		});
-	}
-	flip(recur) {
-		return flipChecks(this.recur(recur));
-	}
-	matchPart(s, options) {
-		for (const type of this.types) {
-			const out = type.matchPart(s, options);
-			if (out !== void 0) return out;
-		}
-	}
-	getExpected(getExpected) {
-		const expected = this.annotations?.expected;
-		if (typeof expected === "string") return expected;
-		if (this.types.length === 0) return "never";
-		const types = this.types.map((type) => {
-			const encoded = toEncoded(type);
-			switch (encoded._tag) {
-				case "Arrays": {
-					const literals = encoded.elements.filter(isLiteral);
-					if (literals.length > 0) return `${formatIsMutable(encoded.isMutable)}[ ${literals.map((e) => getExpected(e) + formatIsOptional(e.context?.isOptional)).join(", ")}, ... ]`;
-					break;
-				}
-				case "Objects": {
-					const literals = encoded.propertySignatures.filter((ps) => isLiteral(ps.type));
-					if (literals.length > 0) return `{ ${literals.map((ps) => `${formatIsMutable(ps.type.context?.isMutable)}${formatPropertyKey(ps.name)}${formatIsOptional(ps.type.context?.isOptional)}: ${getExpected(ps.type)}`).join(", ")}, ... }`;
-					break;
-				}
-			}
-			return getExpected(encoded);
-		});
-		return Array.from(new Set(types)).join(" | ");
-	}
-};
-function failSingleUnionCandidate(ast, cause, input, options) {
-	const issue = getSchemaIssue(cause);
-	if (!issue) return failCause$2(cause);
-	return fail$4(new AnyOf(ast, [issue], input, options));
-}
-function catchSingleUnionCandidate(ast, result, input, options) {
-	return catchCause(result, (cause) => failSingleUnionCandidate(ast, cause, input, options));
-}
-function parseUnionCandidates(ast, parser, candidates, input, options) {
-	const state = {
-		ast,
-		parser,
-		input,
-		out: void 0,
-		successes: ast.options?.mode === "oneOf" ? [] : void 0,
-		issues: void 0,
-		options
-	};
-	const eff = parseUnion(state, candidates);
-	if (!eff) {
-		if (state.out) return state.out;
-		return fail$3(new AnyOf(ast, state.issues ?? [], input, options));
-	}
-	if (effectIsExit(eff)) return resumeUnion(eff, state);
-	let first = true;
-	return suspend$2(() => {
-		if (!first) return parseUnionCandidates(ast, parser, candidates, input, options);
-		first = false;
-		return resumeUnion(eff, state);
-	});
-}
-function resumeUnion(eff, state) {
-	return flatMapEager(eff, (_) => {
-		if (state.out) return isSameExit(state.out) ? succeed$1(state.input) : state.out;
-		return fail$3(new AnyOf(state.ast, state.issues ?? [], state.input, state.options));
-	});
-}
-var parseUnion = iterateEager()({
-	onItem(s, i) {
-		return s.parser(i)(s.input, s.options);
-	},
-	step(s, i, exit) {
-		if (exit._tag === "Failure") {
-			const issue = getSchemaIssue(exit.cause);
-			if (issue === void 0) return exit;
-			if (s.issues) s.issues.push(issue);
-			else s.issues = [issue];
-		} else {
-			if (s.out && s.successes) {
-				s.successes.push(s.ast.types[i]);
-				return fail$4(new OneOf(s.ast, s.successes, s.input, s.options));
-			}
-			s.out = exit;
-			if (s.successes) s.successes.push(s.ast.types[i]);
-			else return void_$1;
-		}
-	}
-});
-var nonFiniteLiterals = new Union$1([
-	new Literal$1("Infinity"),
-	new Literal$1("-Infinity"),
-	new Literal$1("NaN")
-]);
-function formatIsMutable(isMutable) {
-	return isMutable ? "" : "readonly ";
-}
-function formatIsOptional(isOptional) {
-	return isOptional ? "?" : "";
-}
-function memoizeThunk(thunk) {
-	let ast;
-	return () => ast ??= thunk();
-}
-var Filter = class extends Class$2 {
-	_tag = "Filter";
-	run;
-	annotations;
-	aborted;
-	constructor(run, annotations = void 0, aborted = false) {
-		super();
-		this.run = run;
-		this.annotations = annotations;
-		this.aborted = aborted;
-	}
-	annotate(annotations) {
-		return new Filter(this.run, {
-			...this.annotations,
-			...annotations
-		}, this.aborted);
-	}
-	abort() {
-		return new Filter(this.run, this.annotations, true);
-	}
-	and(other, annotations) {
-		return new FilterGroup([this, other], annotations);
-	}
-};
-var FilterGroup = class extends Class$2 {
-	_tag = "FilterGroup";
-	checks;
-	annotations;
-	constructor(checks, annotations = void 0) {
-		super();
-		this.checks = checks;
-		this.annotations = annotations;
-	}
-	annotate(annotations) {
-		return new FilterGroup(this.checks, {
-			...this.annotations,
-			...annotations
-		});
-	}
-	and(other, annotations) {
-		return new FilterGroup([this, other], annotations);
-	}
-};
-function makeFilter$1(filter, annotations, aborted = false) {
-	return new Filter((input, ast, options) => normalizeFilterOutput(ast, filter(input, ast, options), input, options), annotations, aborted);
-}
-function isFinite(annotations) {
-	return makeFilter$1((n) => globalThis.Number.isFinite(n), {
-		expected: "a finite number",
-		representation: {
-			id: "effect/schema/isFinite",
-			payload: null
-		},
-		toJsonSchema: () => ({ type: "number" }),
-		arbitraryConstraint: { number: "finite" },
-		...annotations
-	});
-}
-var numberToJson = new Link(new Union$1([appendChecks(number, [isFinite()]), nonFiniteLiterals]), new Transformation(Number$3(), transform$1((n) => globalThis.Number.isFinite(n) ? n : globalThis.String(n))));
-function isPattern(regExp, annotations) {
-	const copy = new globalThis.RegExp(regExp);
-	const payload = {
-		source: copy.source,
-		flags: copy.flags
-	};
-	return makeFilter$1((s) => {
-		copy.lastIndex = 0;
-		return copy.test(s);
-	}, {
-		expected: `a string matching the RegExp ${payload.source}`,
-		representation: {
-			id: "effect/schema/isPattern",
-			payload
-		},
-		toJsonSchema: () => [{}, true],
-		arbitraryConstraint: { patterns: [payload] },
-		...annotations
-	});
-}
-var bodyOwners = new WeakMap();
-function copy(ast, changes) {
-	return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, changes);
-}
-function copyBody(ast, changes) {
-	const out = copy(ast, changes);
-	bodyOwners.set(out, getContextOwner(ast));
-	return out;
-}
-function getContextOwner(ast) {
-	const existing = bodyOwners.get(ast);
-	if (existing !== void 0) return existing;
-	if (ast.encoding === void 0) return ast;
-	const owner = copy(ast, { encoding: void 0 });
-	bodyOwners.set(ast, owner);
-	return owner;
-}
-function replaceEncoding(ast, encoding) {
-	return ast.encoding === encoding ? ast : copyBody(ast, { encoding });
-}
-function replaceContext(ast, context) {
-	if (ast.context === context) return ast;
-	const owner = getContextOwner(ast);
-	if (owner.context === context && owner.encoding === ast.encoding) return owner;
-	return copyBody(ast, { context });
-}
-function getLastEncoding(ast) {
-	return ast.encoding ? getLastEncoding(ast.encoding[ast.encoding.length - 1].to) : ast;
-}
-function annotate(ast, annotations) {
-	if (ast.checks) return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)));
-	return copy(ast, { annotations: {
-		...ast.annotations,
-		...annotations
-	} });
-}
-function replaceChecks(ast, checks) {
-	if (ast._tag === "Suspend" && checks) throw new Error("Cannot add checks to Suspend");
-	if (ast.checks === checks) return ast;
-	return copy(ast, { checks });
-}
-function appendChecks(ast, checks) {
-	return replaceChecks(ast, combineChecks(ast.checks, checks));
-}
-function mapLink(link, f) {
-	const to = f(link.to);
-	return to === link.to ? link : new Link(to, link.transformation);
-}
-function mapLast(items, f) {
-	const last = items[items.length - 1];
-	const out = f(last);
-	if (last === out) return items;
-	const copy = [...items];
-	copy[copy.length - 1] = out;
-	return copy;
-}
-function updateLastLink(encoding, f) {
-	return mapLast(encoding, (link) => mapLink(link, f));
-}
-function applyToLastLink(f) {
-	return (ast) => ast.encoding ? replaceEncoding(ast, updateLastLink(ast.encoding, f)) : ast;
-}
-function applyToSelfOrLastLinkEncodingIdempotent(f, options) {
-	function out(ast) {
-		if (ast.encoding) {
-			const last = ast.encoding[ast.encoding.length - 1];
-			return options?.stopAt?.(last) ? ast : replaceEncoding(ast, updateLastLink(ast.encoding, out));
-		}
-		return f(ast);
-	}
-	return memoizeIdempotent(out);
-}
-function appendTransformation(from, transformation, to) {
-	const link = new Link(from, transformation);
-	return replaceEncoding(to, to.encoding ? [...to.encoding, link] : [link]);
-}
-function mapOrSame(as, f) {
-	let out;
-	for (let i = 0; i < as.length; i++) {
-		const a = as[i];
-		const fa = f(a);
-		if (out) out[i] = fa;
-		else if (fa !== a) {
-			out = new Array(as.length);
-			for (let j = 0; j < i; j++) out[j] = as[j];
-			out[i] = fa;
-		}
-	}
-	return out ?? as;
-}
-function updateContext(ast, optional = isOptional(ast), mutable = isMutable(ast), constructorDefault = ast.context?.constructorDefault, annotations = ast.context?.annotations) {
-	return replaceContext(ast, new Context(optional, mutable, constructorDefault, annotations));
-}
-function setContextFlag(key) {
-	const optional = key === "isOptional" ? true : void 0;
-	const mutable = key === "isMutable" ? true : void 0;
-	const set = memoizeIdempotent((ast) => last(ast.context?.[key] ? ast : updateContext(ast, optional, mutable)));
-	const last = applyToLastLink(set);
-	return set;
-}
-function annotateKey(ast, annotations) {
-	return updateContext(ast, void 0, void 0, void 0, ast.context ? {
-		...ast.context.annotations,
-		...annotations
-	} : annotations);
-}
-var optionalKey = setContextFlag("isOptional");
-var optional$1 = memoize((ast) => optionalKey(new Union$1([ast, undefined_])));
-function withConstructorDefault$1(ast, defaultValue) {
-	return updateContext(ast, void 0, void 0, defaultValue);
-}
-function decodeTo$1(from, to, transformation) {
-	return appendTransformation(from, transformation, to);
-}
-function parseParameter(ast) {
-	const literals = [];
-	const parameters = [];
-	function addLiteral(literal) {
-		if (!literals.includes(literal)) literals.push(literal);
-	}
-	function go(ast) {
-		switch (ast._tag) {
-			case "Literal":
-				if (isPropertyKey(ast.literal)) addLiteral(ast.literal);
-				return;
-			case "UniqueSymbol":
-				addLiteral(ast.symbol);
-				return;
-			case "Enum":
-				for (const [, value] of ast.enums) addLiteral(value);
-				return;
-			case "Never": return;
-			case "Union":
-				for (let i = 0; i < ast.types.length; i++) go(ast.types[i]);
-				return;
-			default: parameters.push(ast);
-		}
-	}
-	go(ast);
-	return {
-		literals,
-		parameters
-	};
-}
-function record(key, value) {
-	const { literals, parameters: indexSignatures } = parseParameter(key);
-	return new Objects(literals.map((literal) => new PropertySignature(literal, value)), indexSignatures.map((parameter) => new IndexSignature(parameter, value)));
-}
-function isOptional(ast) {
-	return ast.context?.isOptional ?? false;
-}
-function isMutable(ast) {
-	return ast.context?.isMutable ?? false;
-}
-function isStructuralCheck(check) {
-	return check.annotations?.["~structural"] === true || check._tag === "FilterGroup" && check.checks.every(isStructuralCheck);
-}
-function extractStructuralChecks(checks) {
-	function extract(check) {
-		if (isStructuralCheck(check)) return [check];
-		return check._tag === "FilterGroup" ? check.checks.flatMap(extract) : [];
-	}
-	const out = checks.flatMap(extract);
-	return isArrayNonEmpty(out) ? out : void 0;
-}
-function everyNode(root, predicate, proven) {
-	const nodes = new Set([root]);
-	for (const ast of nodes) {
-		if (proven?.has(ast)) continue;
-		if (!predicate(ast)) return false;
-		if (!isSuspend(ast) && "recur" in ast) ast.recur(visit);
-	}
-	if (proven) for (const ast of nodes) proven.add(ast);
-	return true;
-	function visit(child) {
-		nodes.add(child);
-		return child;
-	}
-}
-var preservesShape = new WeakSet();
-function projectChecks(ast, checks) {
-	const structural = isArrays(ast) || isObjects(ast) || isDeclaration(ast) && ast.typeParameters.length > 0;
-	if (structural && checks.every(isStructuralCheck) || everyNode(ast, (node) => !node.encoding && !isSuspend(node), preservesShape)) return checks;
-	if (structural) return extractStructuralChecks(checks);
-}
-function hasDirectionalParser(ast) {
-	return isDeclaration(ast) && ast.encodingRun !== void 0 && ast.encodingRun !== ast.run;
-}
-function canReuse(root, edge) {
-	function same(ast) {
-		if (isSuspend(ast)) return ast.thunk === edge;
-		return !hasDirectionalParser(ast) && !("encodingChecks" in ast && ast.checks && projectChecks(ast, ast.checks) !== ast.checks);
-	}
-	return everyNode(root, same);
-}
-var types = new WeakMap();
-var reversed = new WeakMap();
-var encoded = new WeakSet();
-var reprojected = new WeakSet();
-var flippedFrom = new WeakMap();
-var flippedThunks = new WeakMap();
-var toType = (ast) => flippedFrom.has(ast) ? toFlippedType(ast) : stripEncoding(ast);
-var toFlippedType = memoize((ast) => {
-	const source = flippedFrom.get(ast);
-	if (source && encoded.has(source)) return source;
-	const out = stripEncoding(ast);
-	if (source) encoded.add(out);
-	return out;
-});
-function stripEncoding(ast) {
-	const cached = types.get(ast);
-	if (cached) return cached;
-	const source = flippedFrom.get(ast);
-	const wasProjected = source && types.get(source) === source;
-	const out = source && reversed.get(source) || projectType(ast);
-	if (wasProjected) reversed.set(source, out);
-	types.set(ast, out);
-	if (out !== ast) types.set(out, out);
-	return out;
-}
-function projectOwner(ast, project) {
-	const owner = getContextOwner(ast);
-	if (owner !== ast) {
-		const out = project(owner);
-		return out === owner && !ast.encoding ? ast : replaceContext(out, ast.context);
-	}
-}
-function projectType(ast) {
-	const owned = projectOwner(ast, stripEncoding);
-	if (owned) return owned;
-	if (isSuspend(ast)) return flippedThunks.get(ast.thunk)?.project(ast) ?? ast.recur(stripEncoding);
-	const type = "recur" in ast ? ast.recur(stripEncoding) : ast;
-	if ("encodingChecks" in type && type.encodingChecks) return copy(type, {
-		encodingChecks: void 0,
-		checks: combineChecks(projectChecks(ast, type.encodingChecks), type.checks)
-	});
-	return type === ast && hasDirectionalParser(type) && flippedFrom.has(ast) ? copy(type, {}) : type;
-}
-var toEncoded = (ast) => toType(flip(ast));
-function flipEncoding(ast, encoding) {
-	let from = replaceEncoding(ast, void 0);
-	const reversed = encoding.map((link) => {
-		const out = new Link(flip(from), link.transformation.flip());
-		from = link.to;
-		return out;
-	}).reverse();
-	const to = flip(from);
-	return replaceEncoding(to, to.encoding ? [...to.encoding, ...reversed] : reversed);
-}
-var flip = memoize((ast) => {
-	const out = flipAST(ast);
-	if (out !== ast) flippedFrom.set(out, ast);
-	return out;
-});
-function flipAST(ast) {
-	if (ast.encoding) return flipEncoding(ast, ast.encoding);
-	const owned = projectOwner(ast, flip);
-	if (owned) return owned;
-	if (isSuspend(ast)) {
-		const previous = flippedThunks.get(ast.thunk);
-		if (previous) return copy(ast, { thunk: previous.source.thunk });
-		const flipped = ast.recur(flip);
-		flippedThunks.set(flipped.thunk, {
-			source: ast,
-			project(node) {
-				const thunk = memoizeThunk(() => reverseBody(ast.thunk(), thunk));
-				return copy(node, { thunk });
-			}
-		});
-		return flipped;
-	}
-	return "flip" in ast ? ast.flip(flip) : ast;
-}
-function reverseBody(body, edge) {
-	if (types.get(body) !== body) return stripEncoding(flip(body));
-	const existing = reversed.get(body);
-	if (existing) return existing;
-	if (canReuse(body, edge)) {
-		reversed.set(body, body);
-		return body;
-	}
-	const out = stripEncoding(flip(body));
-	if (reprojected.has(body) && !reversed.has(out)) reversed.set(out, body);
-	reprojected.add(out);
-	return out;
-}
-function fromConst(ast, value) {
-	const succeed$6 = value === 0 ? sameExit : succeed(value);
-	return (input, options) => {
-		if (input === missing) return missingExit;
-		if (input === value) return succeed$6;
-		return fail$3(new InvalidType(ast, input, options));
-	};
-}
-var refinements = new WeakMap();
-function fromRefinement(ast, refinement) {
-	const parser = (input, options) => {
-		if (input === missing) return missingExit;
-		if (refinement(input)) return sameExit;
-		return fail$3(new InvalidType(ast, input, options));
-	};
-	refinements.set(parser, refinement);
-	return parser;
-}
-var parameterFromPropertyKey = applyToSelfOrLastLinkEncodingIdempotent((ast) => {
-	switch (ast._tag) {
-		default: return ast;
-		case "Number": return ast.toCodecStringTree();
-		case "Union": return ast.recur(parameterFromPropertyKey);
-	}
-});
-var isStringFiniteRegExp = new globalThis.RegExp(`^${FINITE_PATTERN}$`);
-var isStringNumberRegExp = new globalThis.RegExp(`^(?:${FINITE_PATTERN}|Infinity|-Infinity|NaN)$`);
-function isStringFinite(annotations) {
-	return isPattern(isStringFiniteRegExp, {
-		expected: "a string representing a finite number",
-		representation: {
-			id: "effect/schema/isStringFinite",
-			payload: null
-		},
-		toJsonSchema: () => ({ pattern: isStringFiniteRegExp.source }),
-		...annotations
-	});
-}
-var finiteString = appendChecks(string, [isStringFinite()]);
-var finiteToString = new Link(finiteString, numberFromString);
-var numberToString = new Link(new Union$1([finiteString, nonFiniteLiterals]), numberFromString);
-function collectIssues(checks, value, issues, ast, options) {
-	for (let i = 0; i < checks.length; i++) {
-		const check = checks[i];
-		if (check._tag === "FilterGroup") {
-			issues = collectIssues(check.checks, value, issues, ast, options);
-			if (issues && (options.errors !== "all" || issues[issues.length - 1].filter.aborted)) return issues;
-		} else {
-			const issue = check.run(value, ast, options);
-			if (issue) {
-				const filter = new Filter$1(check, issue, value, options);
-				if (issues) issues.push(filter);
-				else issues = [filter];
-				if (options.errors !== "all" || check.aborted) return issues;
-			}
-		}
-	}
-	return issues;
-}
-function getConstructorDescriptor(ast) {
-	if (!isDeclaration(ast)) return void 0;
-	const getDescriptor = ast.annotations?.[CONSTRUCTOR_ANNOTATION_KEY];
-	return isFunction(getDescriptor) ? getDescriptor(ast.typeParameters) : void 0;
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/interpreter.js
-var flatMapTransformation = (result, current, f) => isSameExit(result) ? f(current) : flatMapEager(result, f);
-function compileTransformation(transformation) {
-	const apply = compileTransformationUnsafe(transformation);
-	return (result, current, options) => {
-		try {
-			return apply(result, current, options);
-		} catch (error) {
-			return die(error);
-		}
-	};
-}
-function compileTransformationUnsafe(transformation) {
-	if (transformation._tag === "Middleware") return (result, current, options) => {
-		return fromOptionalEffect(isSameExit(result) ? transformation.decode(succeed(toOption(current)), options) : transformation.decode(mapEager(result, toOption), options));
-	};
-	const getter = transformation.decode;
-	switch (getter._tag) {
-		case "Passthrough": return (result, current) => isSameExit(result) ? succeed(current) : result;
-		case "Transform": {
-			const transform = (value) => value === missing ? missingExit : succeed(getter.transform(value));
-			return (result, current) => flatMapTransformation(result, current, transform);
-		}
-		case "TransformOptional": {
-			const transform = (value) => fromOptionExit(getter.transform(toOption(value)));
-			return (result, current) => flatMapTransformation(result, current, transform);
-		}
-		case "TransformEffect": return (result, current, options) => flatMapTransformation(result, current, (value) => value === missing ? missingExit : getter.transform(value, options));
-		case "TransformOptionalEffect": return (result, current, options) => flatMapTransformation(result, current, (value) => fromOptionalEffect(getter.transform(toOption(value), options)));
-	}
-}
-var fromOptionalEffect = (effect) => flatMapEager(effect, fromOptionExit);
-var wrapEncoding = (ast, input, options, effect) => catchCause(effect, (cause) => failCauseSync(() => map$1(cause, (issue) => new Encoding(ast, issue, input, options))));
-function makeConstructorParser(descriptor, compile) {
-	const transform = compileTransformation(descriptor.link.transformation);
-	let sourceParser;
-	return (input, options) => {
-		if (input === missing) return missingExit;
-		if (descriptor.isConstructed(input)) return sameExit;
-		const result = (sourceParser ??= compile(descriptor.link.to))(input, options);
-		return transform(result, input, options);
-	};
-}
-function withDefault(ast, parser) {
-	const defaultValue = ast.context.constructorDefault;
-	return (input, options) => {
-		if (input !== missing && input !== void 0) return parser(input, options);
-		const result = defaultValue;
-		if (effectIsExit(result) && result._tag === "Success") {
-			const local = parser(result[args], options);
-			return isSameExit(local) ? result : local;
-		}
-		return flatMapEager(wrapEncoding(ast, input, options, result), (value) => {
-			const local = parser(value, options);
-			return isSameExit(local) ? succeed(value) : local;
-		});
-	};
-}
-function compileField(ast, compile) {
-	const parser = compile(ast);
-	return ast.context?.constructorDefault === void 0 ? parser : withDefault(ast, parser);
-}
-function compile(ast, compile, compileField, base, specialize) {
-	if (ast._tag === "Declaration") for (const parameter of ast.typeParameters) compile(parameter);
-	const descriptor = compileField ? getConstructorDescriptor(ast) : void 0;
-	const parser = descriptor ? makeConstructorParser(descriptor, compile) : base ?? ast.getParser(compile, compileField);
-	const checks = ast.checks;
-	const links = ast.encoding;
-	const transformations = links?.map((link) => compileTransformation(link.transformation));
-	const encodingChecks = ast.encodingChecks;
-	if (!links && !checks && !encodingChecks) return parser;
-	let encodingParsers;
-	const parseChecks = (input, options) => {
-		let result = parser(input, options);
-		try {
-			if (encodingChecks && !options.disableChecks) {
-				if (effectIsExit(result)) {
-					if (result._tag === "Success") {
-						const output = isSameExit(result) ? input : result[args];
-						if (input !== missing && output !== missing) {
-							const issues = collectIssues(encodingChecks, input, void 0, ast, options);
-							if (issues) result = fail$3(new Composite(ast, issues, input, options));
-						}
-					}
-				} else result = flatMap(result, (value) => {
-					if (input !== missing && value !== missing) {
-						const issues = collectIssues(encodingChecks, input, void 0, ast, options);
-						if (issues) return fail$3(new Composite(ast, issues, input, options));
-					}
-					return succeed$1(value);
-				});
-			}
-			if (checks && !options.disableChecks) {
-				if (effectIsExit(result)) {
-					if (result._tag === "Success") {
-						const value = isSameExit(result) ? input : result[args];
-						if (value === missing) return result;
-						const issues = collectIssues(checks, value, void 0, ast, options);
-						if (issues) result = fail$3(new Composite(ast, issues, value, options));
-					}
-				} else result = flatMap(result, (value) => {
-					if (value !== missing) {
-						const issues = collectIssues(checks, value, void 0, ast, options);
-						if (issues) return fail$3(new Composite(ast, issues, value, options));
-					}
-					return succeed$1(value);
-				});
-			}
-			return result;
-		} catch (error) {
-			return die(error);
-		}
-	};
-	const parseLocal = specialize === void 0 ? parseChecks : specialize(parseChecks);
-	if (!links) return parseLocal;
-	return (input, options) => {
-		const parsers = encodingParsers ??= links.map((link) => compile(link.to));
-		let current = input;
-		let result = parsers[parsers.length - 1](input, options);
-		for (let i = links.length - 1; i >= 0; i--) {
-			result = transformations[i](result, current, options);
-			if (i !== 0) {
-				const next = parsers[i - 1];
-				if (result._tag === "Success") {
-					current = result[args];
-					result = next(current, options);
-				} else result = flatMapEager(result, (value) => {
-					const nextResult = next(value, options);
-					return isSameExit(nextResult) ? succeed(value) : nextResult;
-				});
-			}
-		}
-		if (result._tag === "Success") {
-			const value = result[args];
-			const local = parseLocal(value, options);
-			return isSameExit(local) ? result : local;
-		}
-		result = wrapEncoding(ast, input, options, result);
-		return flatMapEager(result, (value) => {
-			const local = parseLocal(value, options);
-			return isSameExit(local) ? succeed(value) : local;
-		});
-	};
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/compilerRegistry.js
-var invalid = Symbol();
-var cache = new WeakMap();
-var compilerAdaptersEnabled = false;
-var decodeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve, ast, "parser") : resolve(ast).parser;
-var makeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve, ast, "makeEffect") : resolve(ast).makeEffect;
-var makeField = (ast) => compileField(ast, makeChild);
-var InterpretedEntry = class {
-	ast;
-	constructor(ast) {
-		this.ast = ast;
-	}
-	get decodeEffect() {
-		return this.cachedDecodeEffect ??= compile(this.ast, decodeChild);
-	}
-	get parser() {
-		return this.decodeEffect;
-	}
-	get makeEffect() {
-		return this.cachedMakeEffect ??= compile(this.ast, makeChild, makeField);
-	}
-};
-function lazyParser(resolve, ast, operation) {
-	const entry = resolve(ast);
-	if (entry.compiled === void 0 || Object.hasOwn(entry, operation)) return entry[operation];
-	let parser;
-	return (input, options) => (parser ??= entry[operation])(input, options);
-}
-function resolve(ast) {
-	const cached = cache.get(ast);
-	if (cached !== void 0) return cached;
-	const entry = new InterpretedEntry(ast);
-	cache.set(ast, entry);
-	return entry;
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaParser.js
-function makeEffect(schema) {
-	const ast = schema.ast;
-	let entry;
-	return (input, options) => constructEffect(entry ??= resolve(toType(ast)), input, constructorParseOptions(options));
-}
-function makeOption(schema) {
-	const parser = makeEffect(schema);
-	return (input, options) => exitToOption(runSyncExit(parser(input, options)));
-}
-function make$7(schema) {
-	return makeConstructorSync(toType(schema.ast));
-}
-function decodeUnknownEffect(schema, options) {
-	return withParseOptions(run(schema.ast), options);
-}
-function decodeUnknownOption$1(schema, options) {
-	return asOption(decodeUnknownEffect(schema, options));
-}
-function withParseOptions(parse, options) {
-	return options === void 0 ? parse : (input, overrides) => parse(input, overrides ? {
-		...options,
-		...overrides
-	} : options);
-}
-var getValue = (value) => {
-	if (value === missing) return fail$3(new InvalidValue());
-	return succeed$1(value);
-};
-function run(ast) {
-	return runWithCompiler(normalCompiler, ast);
-}
-function parserResult(result, input) {
-	if (isSameExit(result)) return succeed$1(input);
-	if (!effectIsExit(result)) return flatMapEager(result, getValue);
-	return result["~effect/Effect/args"] === missing ? getValue(missing) : result;
-}
-function runWithCompiler(compiler, ast) {
-	let parser;
-	return (input, options) => {
-		return parserResult((parser ??= compiler(ast))(input, options ?? defaultParseOptions), input);
-	};
-}
-function asExit(parser) {
-	return (input, options) => runSyncExit(parser(input, options));
-}
-function asOption(parser) {
-	const parserExit = asExit(parser);
-	return (input, options) => {
-		const exit = parserExit(input, options);
-		if (isSuccess(exit)) return some(exit.value);
-		getSchemaIssueOrThrow(exit.cause, "Option adapter can only return none for schema issues");
-		return none();
-	};
-}
-function exitToOption(exit) {
-	if (isSuccess(exit)) return some(exit.value);
-	getSchemaIssueOrThrow(exit.cause, "Option adapter can only return none for schema issues");
-	return none();
-}
-function runSync(effect, message) {
-	const exit = runSyncExit(effect);
-	if (isSuccess(exit)) return exit.value;
-	const issue = getSchemaIssueOrThrow(exit.cause, message);
-	throw new Error("Schema validation failed", { cause: issue });
-}
-var constructorDefectMessage = "Constructor adapter can only throw schema issues";
-function throwConstructorDefect(error) {
-	throw new Error(constructorDefectMessage, { cause: die$1(error) });
-}
-function makeConstructorSync(ast) {
-	let entry;
-	return (input, options) => constructSync(entry ??= resolve(ast), input, options);
-}
-function constructorParseOptions(options) {
-	return options?.disableChecks ? {
-		...options.parseOptions,
-		disableChecks: true
-	} : options?.parseOptions ?? defaultParseOptions;
-}
-function constructEffect(entry, input, options) {
-	return parserResult(entry.makeEffect(input, options), input);
-}
-function constructSync(entry, input, options) {
-	const parseOptions = constructorParseOptions(options);
-	const make = compilerAdaptersEnabled ? entry.make : void 0;
-	if (make !== void 0 && input !== missing) {
-		let output;
-		try {
-			output = make(input, parseOptions);
-		} catch (error) {
-			throwConstructorDefect(error);
-		}
-		if (output !== invalid && output !== missing) return output;
-	}
-	return runSync(constructEffect(entry, input, parseOptions), constructorDefectMessage);
-}
-function makeClassSync(ast, input, options, construct) {
-	const entry = resolve(ast);
-	const descriptor = getConstructorDescriptor(ast);
-	if (descriptor === void 0 || entry.make !== void 0 || entry.compiledMakeEffect !== void 0) return constructSync(entry, input, options);
-	if (descriptor.isConstructed(input)) return input;
-	const fields = constructSync((entry.resolve ?? resolve)(descriptor.link.to), input, options);
-	try {
-		return construct(fields);
-	} catch (error) {
-		throwConstructorDefect(error);
-	}
-}
-var normalCompiler = (ast) => resolve(ast).parser;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
-var TypeId$14 = "~effect/Schema/Schema";
-var RebuildOptions = Symbol();
-var SchemaProto = {
-	[TypeId$14]: TypeId$14,
-	get make() {
-		const value = make$7(this);
-		Object.defineProperty(this, "make", {
-			value,
-			enumerable: true
-		});
-		return value;
-	},
-	get makeEffect() {
-		const value = makeEffect(this);
-		Object.defineProperty(this, "makeEffect", {
-			value,
-			enumerable: true
-		});
-		return value;
-	},
-	get makeOption() {
-		const value = makeOption(this);
-		Object.defineProperty(this, "makeOption", {
-			value,
-			enumerable: true
-		});
-		return value;
-	},
-	pipe() {
-		return pipeArguments(this, arguments);
-	},
-	annotate(annotations) {
-		return this.rebuild(annotate(this.ast, annotations));
-	},
-	annotateKey(annotations) {
-		return this.rebuild(annotateKey(this.ast, annotations));
-	},
-	check(...checks) {
-		return this.rebuild(appendChecks(this.ast, checks));
-	},
-	rebuild(ast) {
-		return make$6(ast, this[RebuildOptions]);
-	}
-};
-function make$6(ast, options) {
-	function Schema() {}
-	const self = Object.setPrototypeOf(Schema, SchemaProto);
-	if (options && (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))) Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }));
-	else Object.assign(self, options);
-	self[RebuildOptions] = options;
-	self.ast = ast;
-	return self;
-}
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Struct.js
-var lambda = (f) => f;
-({ ...BaseProto });
-({ ...BaseProto });
-({ ...BaseProto });
-({ ...BaseProto });
-({ ...BaseProto });
-({ ...BaseProto });
-({ ...BaseProto });
-({ ...BaseProto });
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schema.js
-var TypeId$11 = TypeId$14;
-var decodeUnknownOption = decodeUnknownOption$1;
-var make$5 = make$6;
-function isSchema(u) {
-	return hasProperty(u, TypeId$11) && u[TypeId$11] === TypeId$11;
-}
-var optional = lambda((self) => {
-	const schema = UndefinedOr(self);
-	return make$5(optional$1(self.ast), { schema });
-});
-function Literal(literal) {
-	const out = make$5(new Literal$1(literal), {
-		literal,
-		transform(to) {
-			return out.pipe(decodeTo(Literal(to), {
-				decode: transform$1(() => to),
-				encode: transform$1(() => literal)
-			}));
-		}
-	});
-	return out;
-}
-var Unknown = make$5(unknown);
-var Null = make$5(null_);
-var Undefined = make$5(undefined_);
-var String$1 = make$5(string);
-var Number$1 = make$5(number);
-var Boolean$1 = make$5(boolean);
-function makeStruct(ast, fields) {
-	return make$5(ast, {
-		fields,
-		mapFields(f, options) {
-			const fields = f(this.fields);
-			return makeStruct(struct(fields, options?.unsafePreserveChecks ? this.ast.checks : void 0), fields);
-		}
-	});
-}
-function Struct(fields) {
-	return makeStruct(struct(fields, void 0), fields);
-}
-function Record(key, value) {
-	return make$5(record(key.ast, value.ast), {
-		key,
-		value
-	});
-}
-var ArraySchema = lambda((schema) => make$5(new Arrays(false, [], [schema.ast]), { value: schema }));
-function makeUnion(ast, members) {
-	return make$5(ast, {
-		members,
-		mapMembers(f, options) {
-			const members = f(this.members);
-			return makeUnion(union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : void 0), members);
-		}
-	});
-}
-function Union(members, options) {
-	return makeUnion(union(members, options, void 0), members);
-}
-function Literals(literals) {
-	const members = literals.map(Literal);
-	return make$5(union(members, void 0, void 0), {
-		literals,
-		members,
-		mapMembers(f) {
-			return Union(f(this.members));
-		},
-		pick(literals) {
-			return Literals(literals);
-		},
-		transform(to) {
-			return Union(members.map((member, index) => member.transform(to[index])));
-		}
-	});
-}
-var NullOr = lambda((self) => Union([self, Null]));
-var UndefinedOr = lambda((self) => Union([self, Undefined]));
-function decodeTo(to, transformation) {
-	return (from) => {
-		return make$5(decodeTo$1(from.ast, to.ast, transformation ? makeTransformation(transformation) : passthrough()), {
-			from,
-			to
-		});
-	};
-}
-function withConstructorDefault(defaultValue) {
-	return (schema) => make$5(withConstructorDefault$1(schema.ast, defaultValue), { schema });
-}
-function tag(literal) {
-	return Literal(literal).pipe(withConstructorDefault(succeed$1(literal)));
-}
-function TaggedStruct(value, fields) {
-	return Struct({
-		_tag: tag(value),
-		...fields
-	});
-}
-globalThis.RegExp;
-globalThis.URL;
-var JsonString = String$1.annotate({ expected: "a string that will be decoded as JSON" });
-function fromJsonString(schema, options) {
-	return JsonString.pipe(decodeTo(schema, fromJsonString$1(options)));
-}
-globalThis.File;
-globalThis.URLSearchParams;
-globalThis.Uint8Array;
-var immerable = globalThis.Symbol.for("immer-draftable");
-var payloadToken = {};
-function makeClass(Inherited, identifier, struct$1, annotations, proto) {
-	const getClassSchema = getClassSchemaFactory(struct$1, identifier, annotations);
-	const ClassTypeId = getClassTypeId(identifier);
-	const out = class extends Inherited {
-		constructor(...[input, options]) {
-			const payload = options?.["~payload"];
-			const value = payload?.token === payloadToken ? payload.value : struct$1.make(input ?? {}, options);
-			super(value, {
-				...options,
-				disableChecks: true,
-				"~payload": {
-					token: payloadToken,
-					value
-				}
-			});
-		}
-		static [TypeId$11] = TypeId$11;
-		get [ClassTypeId]() {
-			return ClassTypeId;
-		}
-		static [immerable] = true;
-		static identifier = identifier;
-		static fields = struct$1.fields;
-		static get ast() {
-			return getClassSchema(this).ast;
-		}
-		static pipe() {
-			return pipeArguments(this, arguments);
-		}
-		static rebuild(ast) {
-			return getClassSchema(this).rebuild(ast);
-		}
-		static make(input, options) {
-			return makeClassSync(toType(getClassSchema(this).ast), input ?? {}, options, (fields) => makeClassTrusted(this, fields));
-		}
-		static makeOption(input, options) {
-			return makeOption(getClassSchema(this))(input ?? {}, options);
-		}
-		static makeEffect(input, options) {
-			return getClassSchema(this).makeEffect(input ?? {}, options);
-		}
-		static annotate(annotations) {
-			return this.rebuild(annotate(this.ast, annotations));
-		}
-		static annotateKey(annotations) {
-			return this.rebuild(annotateKey(this.ast, annotations));
-		}
-		static check(...checks) {
-			return this.rebuild(appendChecks(this.ast, checks));
-		}
-		static extend(identifier) {
-			return (schema, annotations) => {
-				const extension = isStruct(schema) ? schema : Struct(schema);
-				const fields = {
-					...struct$1.fields,
-					...extension.fields
-				};
-				const ast = struct(fields, struct$1.ast.checks, { identifier });
-				return makeClass(this, identifier, makeStruct(appendChecks(ast, extension.ast.checks), fields), annotations, proto);
-			};
-		}
-		static mapFields(f, options) {
-			return struct$1.mapFields(f, options);
-		}
-	};
-	if (proto !== void 0) Object.assign(out.prototype, proto(identifier));
-	return out;
-}
-function makeClassTrusted(self, fields) {
-	return new self(fields, { "~payload": {
-		token: payloadToken,
-		value: fields
-	} });
-}
-function getClassTransformation(self) {
-	return new Transformation(transform$1((input) => makeClassTrusted(self, input)), passthrough$1());
-}
-function getClassTypeId(identifier) {
-	return `~effect/Schema/Class/${identifier}`;
-}
-function getClassSchemaFactory(from, identifier, annotations) {
-	let memo;
-	return (self) => {
-		if (memo !== void 0) return memo;
-		const ClassTypeId = getClassTypeId(identifier);
-		const isClassValue = (input) => input instanceof self || hasProperty(input, ClassTypeId);
-		const transformation = getClassTransformation(self);
-		return memo = decodeTo(make$5(new Declaration([from.ast], () => (input, ast, options) => {
-			return isClassValue(input) ? succeed$1(input) : fail$3(new InvalidType(ast, input, options));
-		}, {
-			identifier,
-			[CONSTRUCTOR_ANNOTATION_KEY]: ([from]) => ({
-				isConstructed: isClassValue,
-				link: new Link(from, transformation)
-			}),
-			toCodec: ([from]) => new Link(from.ast, transformation),
-			toEquivalence: ([from]) => from,
-			toFormatter: ([from]) => (t) => `${self.identifier}(${from(t)})`,
-			[SENTINELS_ANNOTATION_KEY]: collectSentinels(from.ast),
-			...annotations
-		})), transformation)(from);
-	};
-}
-function isStruct(schema) {
-	return isSchema(schema);
-}
-var Error$1 = (identifier) => (schema, annotations) => {
-	return makeClass(Error$3, identifier, isStruct(schema) ? schema : Struct(schema), annotations, (identifier) => ({ name: identifier }));
-};
-var TaggedError = (identifier) => {
-	return (tagValue, schema, annotations) => {
-		const struct = isStruct(schema) ? schema.mapFields((fields) => ({
-			_tag: tag(tagValue),
-			...fields
-		}), { unsafePreserveChecks: true }) : TaggedStruct(tagValue, schema);
-		return Error$1(identifier ?? tagValue)(struct, annotations);
-	};
-};
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Latch.js
 var makeUnsafe = makeLatchUnsafe;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableRef.js
@@ -8918,7 +4601,7 @@ var ChannelProto = {
 };
 var fromTransform = (transform) => {
 	const self = Object.create(ChannelProto);
-	self.transform = (upstream, scope) => catchCause(transform(upstream, scope), (cause) => succeed$1(failCause$1(cause)));
+	self.transform = (upstream, scope) => catchCause(transform(upstream, scope), (cause) => succeed(failCause$1(cause)));
 	return self;
 };
 var transformPull = (self, f) => fromTransform((upstream, scope) => flatMap(toTransform(self)(upstream, scope), (pull) => f(pull, scope)));
@@ -8930,7 +4613,7 @@ var fromTransformBracket = (f) => fromTransform(fnUntraced(function* (upstream, 
 }));
 var toTransform = (channel) => channel.transform;
 var suspend$1 = (evaluate) => fromTransform((upstream, scope) => suspend$2(() => toTransform(evaluate())(upstream, scope)));
-var fail$1 = (error) => fromPull(succeed$1(fail$3(error)));
+var fail$1 = (error) => fromPull(succeed(fail$2(error)));
 var fromReadableStream$1 = (options) => fromTransform((_, scope) => readableStreamToPullUnsafe({
 	scope,
 	readable: options.evaluate(),
@@ -8949,7 +4632,7 @@ var readableStreamToPullUnsafe = (options) => {
 			onFailure: (cause) => exit.current ?? failCause$1(cause),
 			onSuccess: ({ done, value }) => {
 				if (exit.current) return exit.current;
-				return done ? done$1() : succeed$1(of(value));
+				return done ? done$1() : succeed(of(value));
 			}
 		});
 	});
@@ -8978,12 +4661,12 @@ var merge = dual((args) => isChannel(args[0]) && isChannel(args[1]), (left, righ
 	yield* runSide("right", right, forkUnsafe(forkedScope));
 	return take(queue);
 })));
-var interruptWhen$1 = dual(2, (self, effect) => merge(self, fromPull(succeed$1(flatMap(effect, done$1))), { haltStrategy: "either" }));
+var interruptWhen$1 = dual(2, (self, effect) => merge(self, fromPull(succeed(flatMap(effect, done$1))), { haltStrategy: "either" }));
 var onExit = dual(2, (self, finalizer) => fromTransformBracket((upstream, scope, forkedScope) => addFinalizerExit(forkedScope, finalizer).pipe(andThen(toTransform(self)(upstream, scope)))));
 var ensuring$1 = dual(2, (self, finalizer) => onExit(self, (_) => finalizer));
 var runWith = (self, f, onHalt) => suspend$2(() => {
-	const scope = makeUnsafe$3();
-	return catchDone(flatMap(toTransform(self)(done$1(), scope), f), onHalt ? onHalt : succeed$1).pipe(onExit$1((exit) => close(scope, exit)));
+	const scope = makeUnsafe$1();
+	return catchDone(flatMap(toTransform(self)(done$1(), scope), f), onHalt ? onHalt : succeed).pipe(onExit$1((exit) => close(scope, exit)));
 });
 var runForEach = dual(2, (self, f) => runWith(self, (pull) => forever(flatMap(pull, f), { disableYield: true })));
 var mkUint8Array = (self) => map(runFold(self, () => ({
@@ -9013,7 +4696,7 @@ var runFold = dual(3, (self, initial, f) => suspend$2(() => {
 		step: (value) => {
 			state = f(state, value);
 		}
-	}), () => succeed$1(state));
+	}), () => succeed(state));
 }));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stream.js
 var TypeId$8 = "~effect/Stream";
@@ -9056,7 +4739,7 @@ var toReadableStreamWith = dual((args) => isStream(args[0]), (self, context, opt
 	const onAbort = () => fiber.interruptUnsafe();
 	return new ReadableStream({
 		start(controller) {
-			fiber = runFork(provideContext(runForEach(transformPull(self.channel, (pull) => succeed$1(latch.whenOpen(pull))), (chunk) => sync(() => {
+			fiber = runFork(provideContext(runForEach(transformPull(self.channel, (pull) => succeed(latch.whenOpen(pull))), (chunk) => sync(() => {
 				latch.closeUnsafe();
 				for (let i = 0; i < chunk.length; i++) controller.enqueue(chunk[i]);
 				currentResolve();
@@ -9092,7 +4775,7 @@ var TypeId$6 = "~effect/ManagedRuntime";
 var DisposingRuntimes = Reference("effect/ManagedRuntime/DisposingRuntimes", { defaultValue: () => new Set() });
 var make$3 = (layer, options) => {
 	const memoMap = options?.memoMap ?? makeMemoMapUnsafe();
-	const scope = makeUnsafe$3("sequential");
+	const scope = makeUnsafe$1("sequential");
 	const layerScope = forkUnsafe(scope, "sequential");
 	const fiberScope = forkUnsafe(scope, "parallel");
 	const managedFibers = new WeakSet();
@@ -9145,7 +4828,7 @@ var make$3 = (layer, options) => {
 				return _await(disposed);
 			}
 			fiberEnterUninterruptibleUnsafe(fiber);
-			const done$3 = disposed = makeUnsafe$4();
+			const done$3 = disposed = makeUnsafe$2();
 			for (let current = fiber; current; current = current._parent) {
 				disposingFibers.add(current);
 				scopeRemoveFinalizerUnsafe(fiberScope, current);
@@ -9164,7 +4847,7 @@ var make$3 = (layer, options) => {
 			return self.cachedContext === void 0 ? runSyncExit(provide(self, effect)) : runSyncExitWith(self.cachedContext)(effect);
 		},
 		runSync(effect) {
-			return self.cachedContext === void 0 ? runSync$1(provide(self, effect)) : runSyncWith(self.cachedContext)(effect);
+			return self.cachedContext === void 0 ? runSync(provide(self, effect)) : runSyncWith(self.cachedContext)(effect);
 		},
 		runPromiseExit(effect, options) {
 			return self.cachedContext === void 0 ? runPromiseExit(provide(self, effect), mergeRunOptions(options)) : runPromiseExitWith(self.cachedContext)(effect, mergeRunOptions(options));
@@ -9178,666 +4861,6 @@ var make$3 = (layer, options) => {
 function provide(managed, effect) {
 	return flatMap(managed.contextEffect, (context) => provideContext(effect, context));
 }
-decodeUnknownOption(fromJsonString(Record(String$1, Unknown)));
-Literals([
-	"1h",
-	"3h",
-	"tomorrow-9am",
-	"next-monday",
-	"indefinite"
-]);
-Literals([
-	"active",
-	"snoozed",
-	"settled",
-	"archived"
-]);
-Struct({
-	id: String$1,
-	conversationId: String$1,
-	title: String$1,
-	action: Literals([
-		"settle",
-		"unsettle",
-		"snooze",
-		"wake",
-		"archive",
-		"unarchive",
-		"pin",
-		"unpin",
-		"delete"
-	]),
-	label: String$1,
-	previousPinned: optional(Boolean$1),
-	previousArchived: optional(Boolean$1),
-	previousSettledAtMs: optional(NullOr(Number$1)),
-	previousSnoozedUntilMs: optional(NullOr(Number$1)),
-	createdAtMs: Number$1,
-	expiresAtMs: Number$1
-});
-var ActivityLogDisplayMode = Literals([
-	"show_all",
-	"hide_successful",
-	"hide_all",
-	"zen"
-]);
-Literals([
-	"status",
-	"messages",
-	"everything"
-]);
-var GlobalSearchHit = Struct({
-	id: String$1,
-	kind: Literals([
-		"conversation",
-		"project",
-		"pull_request",
-		"setting"
-	]),
-	title: String$1,
-	subtitle: String$1,
-	snippet: optional(String$1),
-	matchTerm: optional(String$1),
-	conversationId: optional(String$1),
-	projectId: optional(String$1),
-	prNumber: optional(Number$1),
-	repoSlug: optional(String$1),
-	settingSection: optional(String$1),
-	archived: optional(Boolean$1),
-	settled: optional(Boolean$1),
-	snoozed: optional(Boolean$1),
-	updatedAtMs: optional(Number$1),
-	score: Number$1
-});
-Struct({
-	query: String$1,
-	phrases: ArraySchema(String$1),
-	tokens: ArraySchema(String$1),
-	hits: ArraySchema(GlobalSearchHit),
-	counts: Struct({
-		conversations: Number$1,
-		projects: Number$1,
-		pullRequests: Number$1,
-		settings: Number$1
-	})
-});
-Literals([
-	"openagents.settings.get",
-	"openagents.settings.set",
-	"openagents.project.list",
-	"openagents.project.create",
-	"openagents.project.update",
-	"openagents.project.archive",
-	"openagents.team.list",
-	"openagents.team.create",
-	"openagents.team.invite",
-	"openagents.team.switch",
-	"openagents.environment.list",
-	"openagents.environment.upsert",
-	"openagents.environment.select",
-	"openagents.connectors.start_oauth",
-	"openagents.local_model.status",
-	"openagents.local_model.download",
-	"openagents.local_model.select",
-	"openagents.local_model.sharing",
-	...[
-		"openagents.rsi_chat.onboard",
-		"openagents.rsi_chat.start",
-		"openagents.rsi_chat.pause",
-		"openagents.rsi_chat.resume",
-		"openagents.rsi_chat.set_cap",
-		"openagents.rsi_chat.status"
-	]
-]);
-var ChatApprovalsMode = Literals([
-	"ask",
-	"plan",
-	"auto"
-]);
-Struct({
-	approvals: ChatApprovalsMode,
-	notifications: Struct({
-		desktop: Boolean$1,
-		sound: Boolean$1,
-		push: Boolean$1
-	}),
-	voice: Struct({
-		enabled: Boolean$1,
-		autoSpeak: Boolean$1,
-		dictationShortcut: optional(String$1)
-	}),
-	activityLogMode: ActivityLogDisplayMode,
-	defaultModel: String$1,
-	defaultHost: String$1,
-	activeTeamId: NullOr(String$1),
-	activeEnvironmentId: NullOr(String$1),
-	updatedAtMs: Number$1
-});
-var ChatSettingChange = Struct({
-	id: String$1,
-	setting: String$1,
-	key: String$1,
-	previousValue: String$1,
-	nextValue: String$1,
-	previousRaw: optional(Unknown),
-	undoable: optional(Boolean$1),
-	undone: optional(Boolean$1)
-});
-var ChatActionCardPayload = Struct({
-	id: String$1,
-	kind: Literals([
-		"oauth",
-		"folder",
-		"credits",
-		"pair_device",
-		"sign_in",
-		"app_update",
-		"custom"
-	]),
-	icon: optional(String$1),
-	title: String$1,
-	detail: optional(String$1),
-	actionLabel: String$1,
-	href: optional(String$1),
-	external: optional(Boolean$1),
-	actionId: optional(String$1),
-	provider: optional(String$1),
-	completed: optional(Boolean$1),
-	completedLabel: optional(String$1)
-});
-Struct({ keys: optional(ArraySchema(String$1)) });
-Struct({
-	approvals: optional(ChatApprovalsMode),
-	notifications: optional(Struct({
-		desktop: optional(Boolean$1),
-		sound: optional(Boolean$1),
-		push: optional(Boolean$1)
-	})),
-	voice: optional(Struct({
-		enabled: optional(Boolean$1),
-		autoSpeak: optional(Boolean$1),
-		dictationShortcut: optional(String$1)
-	})),
-	activityLogMode: optional(ActivityLogDisplayMode),
-	defaultModel: optional(String$1),
-	defaultHost: optional(String$1)
-});
-Struct({
-	teamId: optional(String$1),
-	includeArchived: optional(Boolean$1)
-});
-Struct({
-	name: String$1,
-	teamId: optional(NullOr(String$1)),
-	description: optional(String$1),
-	goal: optional(String$1),
-	instructions: optional(String$1),
-	githubRepo: optional(String$1),
-	defaultModel: optional(String$1),
-	defaultEnvironmentId: optional(String$1)
-});
-Struct({
-	projectId: String$1,
-	name: optional(String$1),
-	description: optional(String$1),
-	goal: optional(String$1),
-	instructions: optional(String$1),
-	githubRepo: optional(String$1),
-	defaultModel: optional(NullOr(String$1)),
-	defaultEnvironmentId: optional(NullOr(String$1))
-});
-Struct({
-	projectId: String$1,
-	archived: optional(Boolean$1)
-});
-Struct({});
-Struct({
-	name: String$1,
-	description: optional(String$1)
-});
-Struct({
-	teamId: String$1,
-	email: String$1,
-	role: optional(Literals([
-		"owner",
-		"admin",
-		"member",
-		"viewer"
-	]))
-});
-Struct({ teamId: NullOr(String$1) });
-Struct({ teamId: optional(NullOr(String$1)) });
-Struct({
-	id: optional(String$1),
-	teamId: optional(NullOr(String$1)),
-	name: String$1,
-	description: optional(String$1),
-	image: optional(String$1),
-	repos: optional(ArraySchema(Struct({
-		slug: optional(String$1),
-		ref: optional(String$1),
-		dir: optional(String$1),
-		repo: optional(String$1),
-		branch: optional(String$1)
-	}))),
-	setupCommand: optional(String$1),
-	isDefault: optional(Boolean$1)
-});
-Struct({ environmentId: String$1 });
-Struct({
-	provider: String$1,
-	accessMode: optional(Literals(["read_only", "read_write"])),
-	accountHint: optional(String$1),
-	returnTo: optional(String$1)
-});
-Struct({ hostId: optional(String$1) });
-Struct({
-	modelId: String$1,
-	hostId: optional(String$1)
-});
-Struct({
-	modelId: String$1,
-	hostId: optional(String$1)
-});
-Struct({
-	enabled: Boolean$1,
-	hostId: optional(String$1),
-	maxConcurrent: optional(Number$1)
-});
-Struct({
-	slug: optional(String$1),
-	title: optional(String$1),
-	targetTitle: optional(String$1),
-	goalStatement: optional(String$1),
-	template: optional(String$1),
-	benchmarkId: optional(String$1),
-	repoSlug: optional(String$1),
-	goldenTestCmd: optional(String$1),
-	benchCmd: optional(String$1),
-	scorerCmd: optional(String$1),
-	direction: optional(Literals([
-		"maximize",
-		"minimize",
-		"higher_is_better",
-		"lower_is_better"
-	])),
-	unitLabel: optional(String$1),
-	workloadCount: optional(Number$1),
-	baselineScoreBps: optional(Number$1),
-	calibrationUsdMicros: optional(Number$1),
-	targetKind: optional(String$1),
-	confidentialityTier: optional(String$1),
-	monthlyCapUsdMicros: optional(Number$1),
-	reserveFloorUsdMicros: optional(Number$1),
-	conversationId: optional(String$1),
-	projectId: optional(String$1)
-});
-Struct({
-	loopId: String$1,
-	monthlyCapUsdMicros: optional(Number$1),
-	rrule: optional(String$1),
-	conversationId: optional(String$1)
-});
-Struct({ loopId: String$1 });
-Struct({
-	loopId: String$1,
-	conversationId: optional(String$1)
-});
-Struct({
-	loopId: String$1,
-	monthlyCapUsdMicros: Number$1,
-	reserveFloorUsdMicros: optional(Number$1),
-	autoResume: optional(Boolean$1)
-});
-Struct({ loopId: String$1 });
-var SECRET_KEY_RE = /(?:^|_|-)(?:secret|token|password|passwd|apikey|api_key|private_key|client_secret|access_token|refresh_token|id_token|code_verifier|authorization|cookie|credential|mnemonic|seed|bearer)(?:$|_|-)|(?:access|refresh|id|auth|bearer|session)Token|(?:client|api|private|shared|webhook)Secret|(?:api|private|encryption|signing)Key|codeVerifier/i;
-var SECRET_VALUE_PATTERNS = [
-	/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi,
-	/\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g,
-	/\b(?:gho|ghp|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
-	/\bxox[baprs]-[A-Za-z0-9-]{16,}/g,
-	/\bya29\.[A-Za-z0-9._-]{20,}/g,
-	/\bAIza[0-9A-Za-z_-]{30,}/g,
-	/\b(?:eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g,
-	/([?&](?:access_token|refresh_token|client_secret|code_verifier|api_key|token|secret)=)([^&\s]+)/gi
-];
-var redactChatControlText = (value) => {
-	let out = value;
-	for (const re of SECRET_VALUE_PATTERNS) {
-		re.lastIndex = 0;
-		if (re.source.startsWith("([?&]")) out = out.replace(re, "$1[REDACTED]");
-		else out = out.replace(re, "[REDACTED]");
-	}
-	return out;
-};
-var redactChatControlSecrets = (value, depth = 0) => {
-	if (depth > 12 || value === null || value === void 0) return value;
-	if (typeof value === "string") return redactChatControlText(value);
-	if (Array.isArray(value)) return value.map((item) => redactChatControlSecrets(item, depth + 1));
-	if (typeof value === "object") {
-		const out = {};
-		for (const [k, v] of Object.entries(value)) {
-			if (SECRET_KEY_RE.test(k)) continue;
-			out[k] = redactChatControlSecrets(v, depth + 1);
-		}
-		return out;
-	}
-	return value;
-};
-decodeUnknownOption(ChatSettingChange);
-decodeUnknownOption(ChatActionCardPayload);
-// ../../packages/shared/src/rsi-service.ts
-var RSI_SCORE_SCHEMA_ID = "openagents.rsi.score.v1";
-var RSI_CALIBRATION_SCHEMA_ID = "openagents.rsi.calibration.v1";
-var RSI_PROMOTION_RECEIPT_SCHEMA_ID = "openagents.rsi.promotion-receipt.v1";
-var RsiTargetKind = Literals([
-	"codebase",
-	"coding_agent",
-	"support_ops",
-	"company_operator",
-	"browser_workflow",
-	"model_surgery",
-	"custom"
-]);
-var RsiLeverKind = Literals([
-	"L-A_prompt_context",
-	"L-B_skill_tool_recipe",
-	"L-C_repo_code_harness",
-	"L-D_operator_policy",
-	"L-E_exact_authority_core",
-	"L-F_sovereign_lora"
-]);
-var RsiLoopStatus = Literals([
-	"draft",
-	"calibrating",
-	"ready",
-	"active",
-	"conserving_85",
-	"paused_user",
-	"paused_cutoff",
-	"frozen_overfit_audit",
-	"archived"
-]);
-var RsiPromotionMode = Literals([
-	"draft_pr_human_merge",
-	"refinery_auto_merge",
-	"artifact_auto_activate"
-]);
-var RsiConfidentialityTier = Literals([
-	"standard_zdr",
-	"hardened_os",
-	"measured_bare_metal",
-	"confidential_silicon",
-	"local_enrolled_only"
-]);
-Literals([
-	"cloud_managed",
-	"hybrid_enrolled_host",
-	"earn_offset"
-]);
-var RsiFailureCode = Literals([
-	"F1_PREMISE_DRIFT",
-	"F2_BLIND_MUTATION",
-	"F3_EXACT_CALC_CFG",
-	"F4_TOOL_GRAMMAR_TRUNC",
-	"F5_EPOCH_MEMORY_LOSS",
-	"F6_PREMATURE_FINISH",
-	"F7_DEAD_END_THRASH",
-	"F8_THINKING_TIMEOUT_BURN",
-	"F9_DOMAIN_TOOLCHAIN_GAP",
-	"F10_INFRA_ENV_FAULT"
-]);
-var RsiRungId = Literals([
-	"rung_0_preflight",
-	"rung_0_5_fast_screen",
-	"rung_1_canary",
-	"rung_2_dev_ablation",
-	"rung_3_confirm_abba",
-	"rung_4_vault_audit"
-]);
-var RsiCalibrationReasonCode = Literals([
-	"ok",
-	"invalid_cases_sha256",
-	"invalid_scorer_sha256",
-	"invalid_policy_sha256",
-	"empty_dev_split",
-	"empty_confirm_split",
-	"null_probe_vacuous",
-	"baseline_harness_errors",
-	"confirm_boundary_unverified",
-	"invalid_cv_bounds",
-	"cv_exceeded"
-]);
-Literals([
-	"continue",
-	"abort_budget_cap",
-	"abort_futility_sprt"
-]);
-Literals([
-	"ok",
-	"warn_high_gap",
-	"freeze_overfit_audit"
-]);
-Literals([
-	"reanchor_coord_cv.v1",
-	"bounded_reflection.v1",
-	"code_patch.v1",
-	"classe.v1",
-	"lora.v1"
-]);
-Literals([
-	"ok",
-	"dse_missing_compiled_artifact_id",
-	"dse_missing_sealed_holdout",
-	"dse_holdout_train_reuse",
-	"dse_invalid_optimizer_kind",
-	"dse_missing_dataset_rev",
-	"dse_missing_cost_evidence",
-	"dse_expected_loss_regressed"
-]);
-var RsiPromotionReasonCode = Literals([
-	"promoted",
-	"cutoff_tripped",
-	"forbidden_path_touched",
-	"contamination_detected",
-	"scaffold_mismatch",
-	"confirm_harness_errors",
-	"golden_regressed",
-	"no_verified_win",
-	"memory_below_simple_search_floor",
-	"authority_mutants_survived",
-	"surgery_gates_failed",
-	"refinery_review_incomplete",
-	"dse_missing_compiled_artifact_id",
-	"dse_missing_sealed_holdout",
-	"dse_holdout_train_reuse",
-	"dse_invalid_optimizer_kind",
-	"dse_missing_dataset_rev",
-	"dse_missing_cost_evidence",
-	"dse_expected_loss_regressed"
-]);
-var RsiBenchmarkContract = Struct({
-	benchmarkId: String$1,
-	scaffoldId: String$1,
-	direction: Literals(["maximize", "minimize"]),
-	unitLabel: String$1,
-	casesSha256: String$1,
-	scorerSha256: String$1,
-	policySha256: String$1,
-	devCaseCount: Number$1,
-	canaryCaseCount: Number$1,
-	confirmCaseCount: Number$1,
-	vaultCaseCount: Number$1,
-	confirmTrialsPerCase: Number$1,
-	maxRepeatabilityCvBps: Number$1,
-	forbiddenPathGlobs: ArraySchema(String$1)
-});
-var RsiBudgetPolicy = Struct({
-	systemTag: String$1,
-	monthlyCapUsdMicros: Number$1,
-	minAccountFloorUsdMicros: Number$1,
-	maxExperimentUsdMicros: Number$1,
-	maxConsecutiveFailures: Number$1
-});
-Struct({
-	loopId: String$1,
-	projectId: String$1,
-	teamId: NullOr(String$1),
-	ownerAccountId: String$1,
-	slug: String$1,
-	title: String$1,
-	goalStatement: String$1,
-	targetKind: RsiTargetKind,
-	allowedLevers: ArraySchema(RsiLeverKind),
-	promotionMode: RsiPromotionMode,
-	confidentialityTier: RsiConfidentialityTier,
-	benchmark: RsiBenchmarkContract,
-	budget: RsiBudgetPolicy,
-	baselineScoreBps: NullOr(Number$1),
-	championScoreBps: NullOr(Number$1),
-	championArtifactRef: NullOr(String$1),
-	status: RsiLoopStatus,
-	revision: Number$1,
-	createdAtMs: Number$1,
-	updatedAtMs: Number$1
-});
-var RsiScoreOutputV1Json = fromJsonString(Struct({
-	schema: Literal(RSI_SCORE_SCHEMA_ID),
-	passed: Boolean$1,
-	score_bps: Number$1,
-	golden_regressed: Boolean$1,
-	harness_errors: Number$1,
-	metrics: optional(Record(String$1, Number$1))
-}));
-var RsiCalibrationReceiptJson = fromJsonString(Struct({
-	schema: Literal(RSI_CALIBRATION_SCHEMA_ID),
-	receiptId: String$1,
-	loopId: String$1,
-	benchmarkId: String$1,
-	casesSha256: String$1,
-	scorerSha256: String$1,
-	policySha256: String$1,
-	devCaseCount: Number$1,
-	canaryCaseCount: Number$1,
-	confirmCaseCount: Number$1,
-	vaultCaseCount: Number$1,
-	nullProbeScoreBps: Number$1,
-	nullProbeCaughtFailure: Boolean$1,
-	baselineScoreBps: Number$1,
-	baselineRepeatabilityCvBps: Number$1,
-	maxRepeatabilityCvBps: Number$1,
-	baselineHarnessErrors: Number$1,
-	confirmProtected403Verified: Boolean$1,
-	estimatedCycleUsdMicros: Number$1,
-	admitted: Boolean$1,
-	reason: RsiCalibrationReasonCode,
-	calibratedAtMs: Number$1
-}));
-Struct({
-	claimId: String$1,
-	loopId: String$1,
-	fencingEpoch: Number$1,
-	lever: RsiLeverKind,
-	failureCodeTargeted: NullOr(RsiFailureCode),
-	hypothesisSummary: String$1,
-	deadEndSignature: String$1,
-	baseChampionRef: NullOr(String$1),
-	maxExperimentUsdMicros: Number$1,
-	claimedAtMs: Number$1
-});
-Struct({
-	claimId: String$1,
-	loopId: String$1,
-	rung: RsiRungId,
-	passed: Boolean$1,
-	stopReason: Literals([
-		"completed",
-		"preflight_failed",
-		"early_futility_bailout",
-		"budget_cap_exceeded",
-		"ablation_no_gain",
-		"confirm_quarantined",
-		"overfit_freeze"
-	]),
-	completedPairs: Number$1,
-	rescuesN01: Number$1,
-	regressionsN10: Number$1,
-	candidateScoreBps: Number$1,
-	championScoreBps: Number$1,
-	deltaScoreBps: Number$1,
-	pMcNemarOneSided: NullOr(Number$1),
-	bootstrapLow95Bps: NullOr(Number$1),
-	bootstrapHigh95Bps: NullOr(Number$1),
-	efficiencyGainBps: Number$1,
-	harnessErrors: Number$1,
-	goldenRegressed: Boolean$1,
-	spentUsdMicros: Number$1,
-	evaluatedAtMs: Number$1
-});
-var RsiPromotionReceiptJson = fromJsonString(Struct({
-	schema: Literal(RSI_PROMOTION_RECEIPT_SCHEMA_ID),
-	promotionId: String$1,
-	loopId: String$1,
-	claimId: String$1,
-	lever: RsiLeverKind,
-	promotionMode: RsiPromotionMode,
-	admitted: Boolean$1,
-	reason: RsiPromotionReasonCode,
-	previousScoreBps: Number$1,
-	newChampionScoreBps: Number$1,
-	confirmDeltaBps: Number$1,
-	devDeltaBps: Number$1,
-	generalizationGapBps: Number$1,
-	rescuesN01: Number$1,
-	regressionsN10: Number$1,
-	pMcNemarOneSided: Number$1,
-	bootstrapLow95Bps: Number$1,
-	bootstrapHigh95Bps: Number$1,
-	efficiencyGainBps: Number$1,
-	spentUsdMicros: Number$1,
-	costPerBasisPointMicros: NullOr(Number$1),
-	promotedArtifactRef: NullOr(String$1),
-	createdAtMs: Number$1
-}));
-var RsiLoopErrorCode = Literals([
-	"loop_not_found",
-	"calibration_failed",
-	"holdout_boundary_violated",
-	"duplicate_dead_end_signature",
-	"forbidden_path_modified",
-	"cutoff_tripped",
-	"promotion_gate_rejected",
-	"cas_revision_conflict",
-	"invalid_wire_payload"
-]);
-TaggedError()("RsiLoopError", {
-	code: RsiLoopErrorCode,
-	status: Number$1,
-	message: String$1
-});
-decodeUnknownOption(RsiScoreOutputV1Json);
-decodeUnknownOption(RsiCalibrationReceiptJson);
-decodeUnknownOption(RsiPromotionReceiptJson);
-Literals([
-	"P1_explorer",
-	"P2_proposer",
-	"P3_judge",
-	"P4_refinery",
-	"scorer"
-]);
-// src/standalone/oa-pro-rsi.ts
-var TEMPLATE_SHORTHAND_MAP = {
-	t1: "T1_repo_performance",
-	t2: "T2_pr_replay_harbor",
-	t3: "T3_support_ops",
-	t4: "T4_company_operator",
-	t5: "T5_browser_workflow",
-	t6: "T6_custom_scorer"
-};
-var normalizeRsiTemplateArg = (raw) => {
-	const clean = (raw ?? "").trim();
-	return clean.length > 0 ? TEMPLATE_SHORTHAND_MAP[clean.toLowerCase()] ?? clean : void 0;
-};
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpBody.js
 var TypeId$5 = "~effect/http/HttpBody";
 var Proto$2 = class {
@@ -9849,7 +4872,7 @@ var Proto$2 = class {
 		return this.toJSON();
 	}
 	toString() {
-		return format$1(this, { ignoreToString: true });
+		return format(this, { ignoreToString: true });
 	}
 };
 var Empty = class extends Proto$2 {
@@ -9913,7 +4936,7 @@ var urlTemplate = (url, path) => path?.template !== void 0 && stripSearchAndHash
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientError.js
 var TypeId$4 = "~effect/http/HttpClientError";
 var isHttpClientError = (u) => hasProperty(u, TypeId$4);
-var HttpClientError = class extends TaggedError$1("HttpClientError") {
+var HttpClientError = class extends TaggedError("HttpClientError") {
 	constructor(props) {
 		if ("cause" in props.reason) super({
 			...props,
@@ -9958,7 +4981,7 @@ var addFailureRedactedNames = (cause, names, path) => {
 	for (const reason of cause.reasons) if (isFailReason(reason) && isHttpClientError(reason.error)) addRedactedNames(reason.error.reason, names, path && [path]);
 };
 var ReasonError = (tag) => {
-	class Base extends TaggedError$1(tag) {
+	class Base extends TaggedError(tag) {
 		constructor(props) {
 			super(props);
 			const url = redactUrl(props.request.url);
@@ -10076,7 +5099,7 @@ var updateContentLength = (headers, body) => {
 	return contentLength === void 0 ? remove(headers, "content-length") : set(headers, "content-length", contentLength.toString());
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Url.js
-var UrlError = class extends TaggedError$1("UrlError") {};
+var UrlError = class extends TaggedError("UrlError") {};
 var make$2 = (url, params, hash) => try_$2({
 	try: () => {
 		const urlInstance = new URL(url, baseUrl());
@@ -10170,7 +5193,7 @@ var setBody = dual(2, (self, body) => {
 var bodyText = dual((args) => isHttpClientRequest(args[0]), (self, body, contentType) => setBody(self, text(body, contentType)));
 function toUrl(self) {
 	const r = make$2(self.url, self.urlParams, getOrUndefined$1(self.hash));
-	if (isSuccess$1(r)) return some(r.success);
+	if (isSuccess(r)) return some(r.success);
 	return none();
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpIncomingMessage.js
@@ -10279,7 +5302,7 @@ var WebHttpClientResponse = class extends Class$1 {
 				response: this,
 				cause
 			}) })
-		}).pipe(cached, runSync$1);
+		}).pipe(cached, runSync);
 	}
 	arrayBufferBody;
 	get arrayBuffer() {
@@ -10291,11 +5314,11 @@ var WebHttpClientResponse = class extends Class$1 {
 				response: this,
 				cause
 			}) })
-		}).pipe(cached, runSync$1);
+		}).pipe(cached, runSync);
 		return this.arrayBufferBody;
 	}
 	get upgrade() {
-		return fail$3(new HttpClientError({ reason: new StatusCodeError({
+		return fail$2(new HttpClientError({ reason: new StatusCodeError({
 			request: this.request,
 			response: this,
 			description: "fetch cannot hand over the connection of an HTTP upgrade"
@@ -10307,7 +5330,7 @@ var WebHttpClientResponse = class extends Class$1 {
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpTraceContext.js
 var toHeaders = (span) => fromRecordUnsafe({
-	b3: `${span.traceId}-${span.spanId}-${span.sampled ? "1" : "0"}${match$2(span.parent, {
+	b3: `${span.traceId}-${span.spanId}-${span.sampled ? "1" : "0"}${match$1(span.parent, {
 		onNone: () => "",
 		onSome: (parent) => `-${parent.spanId}`
 	})}`,
@@ -10376,7 +5399,7 @@ var make = (f) => makeWith((effect) => flatMap(effect, (request) => withFiber((f
 	const redactedPath = fiber.getRef(CurrentClientPath);
 	const urlResult = make$2(request.url, request.urlParams, getOrUndefined$1(request.hash));
 	if (isFailure(urlResult)) {
-		const cause = fail$5(new HttpClientError({ reason: new InvalidUrlError({
+		const cause = fail$4(new HttpClientError({ reason: new InvalidUrlError({
 			request,
 			cause: urlResult.failure
 		}) }));
@@ -10389,7 +5412,7 @@ var make = (f) => makeWith((effect) => flatMap(effect, (request) => withFiber((f
 		onSuccess: (response) => {
 			response = trackResponse(response, controller, scope !== void 0, urlParamsRedactedNames, redactedPath);
 			onResponse?.(response);
-			return succeed$1(response);
+			return succeed(response);
 		},
 		onFailure: (cause) => {
 			if (hasInterrupts(cause)) controller.abort();
@@ -10416,13 +5439,13 @@ var make = (f) => makeWith((effect) => flatMap(effect, (request) => withFiber((f
 			}
 		}), span, { captureStackTrace: false });
 	});
-})), succeed$1);
+})), succeed);
 var endSpanWithStatusError = (fiber, span, request, response) => {
 	const stackTraceLimit = getStackTraceLimit();
 	setStackTraceLimit(0);
 	let exit;
 	try {
-		exit = fail$4(new HttpClientError({ reason: new StatusCodeError({
+		exit = fail$3(new HttpClientError({ reason: new StatusCodeError({
 			request,
 			response
 		}) }));
@@ -10435,7 +5458,7 @@ var TracerDisabledWhen = Reference("effect/http/HttpClient/TracerDisabledWhen", 
 var TracerHeaderFilter = Reference("effect/http/HttpClient/TracerHeaderFilter", { defaultValue: () => constFalse });
 var TracerPropagationEnabled = Reference("effect/http/HttpClient/TracerPropagationEnabled", { defaultValue: constTrue });
 var SpanNameGenerator = Reference("effect/http/HttpClient/SpanNameGenerator", { defaultValue: () => (request, { template }) => template === void 0 ? request.method : `${request.method} ${template}` });
-var layerMergedContext = (effect$1) => effect(HttpClient)(contextWith((context) => map(effect$1, (client) => transformResponse(client, updateContext$1((input) => merge$2(context, input))))));
+var layerMergedContext = (effect$1) => effect(HttpClient)(contextWith((context) => map(effect$1, (client) => transformResponse(client, updateContext((input) => merge$2(context, input))))));
 var responseRegistry = (() => {
 	if ("FinalizationRegistry" in globalThis && globalThis.FinalizationRegistry) {
 		const registry = new FinalizationRegistry((controller) => {
@@ -10576,8 +5599,8 @@ var detectStreamBodySupport = () => {
 	}
 };
 // src/standalone/openagents-mcp/transport.ts
-var mcpHttpRuntime = make$3(layerMergedContext(succeed$1(make((request, url, signal, fiber) => {
-	if (request.headers.upgrade !== void 0) return fail$3(new HttpClientError({ reason: new TransportError({
+var mcpHttpRuntime = make$3(layerMergedContext(succeed(make((request, url, signal, fiber) => {
+	if (request.headers.upgrade !== void 0) return fail$2(new HttpClientError({ reason: new TransportError({
 		request,
 		description: "fetch cannot send an HTTP upgrade request"
 	}) }));
@@ -10638,7 +5661,7 @@ var mcpHttpRuntime = make$3(layerMergedContext(succeed$1(make((request, url, sig
 				});
 				return flatMap(toReadableStreamEffect(interruptWhen(request.body.stream, stopped)), send);
 			}
-			if (fiber.getRef(StreamBodyFallback) === "error") return fail$3(new HttpClientError({ reason: new EncodeError({
+			if (fiber.getRef(StreamBodyFallback) === "error") return fail$2(new HttpClientError({ reason: new EncodeError({
 				request,
 				description: "Streaming request bodies are not supported in this runtime"
 			}) }));
@@ -10670,11 +5693,11 @@ var mcpHttpRequestEffect = (url, options) => gen(function* () {
 	const withAbort = options.signal ? raceFirst(executeEffect, callback((resume) => {
 		const sig = options.signal;
 		if (sig.aborted) {
-			resume(fail$3(sig.reason instanceof Error ? sig.reason : new Error("Request cancelled")));
+			resume(fail$2(sig.reason instanceof Error ? sig.reason : new Error("Request cancelled")));
 			return void_;
 		}
 		const onAbort = () => {
-			resume(fail$3(sig.reason instanceof Error ? sig.reason : new Error("Request cancelled")));
+			resume(fail$2(sig.reason instanceof Error ? sig.reason : new Error("Request cancelled")));
 		};
 		sig.addEventListener("abort", onAbort, { once: true });
 		return sync(() => {
@@ -10683,7 +5706,7 @@ var mcpHttpRequestEffect = (url, options) => gen(function* () {
 	})) : executeEffect;
 	if (options.timeoutMs !== void 0) {
 		const timed = yield* withAbort.pipe(timeoutOption(millis(Math.max(1, options.timeoutMs))));
-		if (isNone(timed)) return yield* fail$3(new Error("Request timed out"));
+		if (isNone(timed)) return yield* fail$2(new Error("Request timed out"));
 		return timed.value;
 	}
 	return yield* withAbort;
@@ -10912,176 +5935,10 @@ var sleepAbortable = (ms, signal) => new Promise((resolve, reject) => {
 	}, ms);
 	if (signal) signal.addEventListener("abort", onAbort, { once: true });
 });
-// src/standalone/openagents-mcp/dispatch-rsi.ts
-var isRsiMcpToolName = (name) => RSI_MCP_TOOL_NAMES.includes(name);
-var strArg = (args, ...keys) => {
-	for (const k of keys) {
-		const v = args[k];
-		if (typeof v === "string" && v.trim().length > 0) return v.trim();
-	}
-};
-var numArg = (args, ...keys) => {
-	for (const k of keys) {
-		const v = args[k];
-		if (typeof v === "number" && Number.isFinite(v)) return v;
-	}
-};
-var resolveCapMicros = (args) => {
-	const micros = numArg(args, "monthly_cap_usd_micros", "monthlyCapUsdMicros");
-	if (micros !== void 0 && micros > 0) return Math.round(micros);
-	const usd = numArg(args, "monthly_cap_usd", "monthlyCapUsd", "usd", "capUsd");
-	if (usd !== void 0 && usd > 0) return Math.round(usd * 1e6);
-};
-var requireLoopId = (args, toolName) => {
-	const loopId = strArg(args, "loop_id", "loopId", "slug");
-	if (!loopId) throw new Error(`${toolName}: loop_id is required`);
-	return loopId;
-};
-var dispatchRsiMcpTool = async (name, args, cfg, signal) => {
-	const scope = strArg(args, "scope");
-	const scopeId = strArg(args, "scope_id", "scopeId");
-	let action;
-	let input;
-	switch (name) {
-		case "rsi_onboard": {
-			action = "openagents.rsi_chat.onboard";
-			const goal = strArg(args, "goal_statement", "goalStatement", "goal");
-			const slug = strArg(args, "slug");
-			const title = strArg(args, "title", "targetTitle", "target_title");
-			const template = normalizeRsiTemplateArg(strArg(args, "template"));
-			const capMicros = resolveCapMicros(args);
-			const workspaceDir = strArg(args, "workspace_dir", "workspaceDir");
-			const conversationId = strArg(args, "conversation_id", "conversationId");
-			const projectId = strArg(args, "project_id", "projectId");
-			const benchmarkId = strArg(args, "benchmark_id", "benchmarkId");
-			input = {
-				...args,
-				...goal ? { goalStatement: goal } : {},
-				...slug ? { slug } : {},
-				...title ? { title } : {},
-				...template ? { template } : {},
-				...capMicros !== void 0 ? { monthlyCapUsdMicros: capMicros } : {},
-				...workspaceDir ? { workspaceDir } : {},
-				...conversationId ? { conversationId } : {},
-				...projectId ? { projectId } : {},
-				...benchmarkId ? { benchmarkId } : {}
-			};
-			break;
-		}
-		case "rsi_start": {
-			action = "openagents.rsi_chat.start";
-			const loopId = requireLoopId(args, name);
-			const capMicros = resolveCapMicros(args);
-			const rrule = strArg(args, "rrule");
-			const conversationId = strArg(args, "conversation_id", "conversationId");
-			input = {
-				loopId,
-				...capMicros !== void 0 ? { monthlyCapUsdMicros: capMicros } : {},
-				...rrule ? { rrule } : {},
-				...conversationId ? { conversationId } : {}
-			};
-			break;
-		}
-		case "rsi_run_shift": {
-			action = "openagents.rsi.run_shift";
-			const loopId = requireLoopId(args, name);
-			const workspaceDir = strArg(args, "workspace_dir", "workspaceDir");
-			const conversationId = strArg(args, "conversation_id", "conversationId");
-			const timeoutMs = numArg(args, "timeout_ms", "timeoutMs");
-			input = {
-				...args,
-				loop_id: loopId,
-				...workspaceDir ? { workspace_dir: workspaceDir } : {},
-				...conversationId ? { conversation_id: conversationId } : {},
-				...timeoutMs !== void 0 ? { timeout_ms: Math.trunc(timeoutMs) } : {}
-			};
-			break;
-		}
-		case "rsi_status": {
-			action = "openagents.rsi_chat.status";
-			const loopId = strArg(args, "loop_id", "loopId", "slug");
-			input = { ...loopId ? { loopId } : {} };
-			break;
-		}
-		case "rsi_pause":
-			action = "openagents.rsi_chat.pause";
-			input = { loopId: requireLoopId(args, name) };
-			break;
-		case "rsi_resume": {
-			action = "openagents.rsi_chat.resume";
-			const loopId = requireLoopId(args, name);
-			const conversationId = strArg(args, "conversation_id", "conversationId");
-			input = {
-				loopId,
-				...conversationId ? { conversationId } : {}
-			};
-			break;
-		}
-		case "rsi_set_cap": {
-			action = "openagents.rsi_chat.set_cap";
-			const loopId = requireLoopId(args, name);
-			const capMicros = resolveCapMicros(args);
-			if (capMicros === void 0) throw new Error("rsi_set_cap: monthly_cap_usd or monthly_cap_usd_micros is required");
-			const floorMicros = numArg(args, "reserve_floor_usd_micros", "reserveFloorUsdMicros");
-			const autoResume = typeof args["auto_resume"] === "boolean" ? args["auto_resume"] : typeof args["autoResume"] === "boolean" ? args["autoResume"] : void 0;
-			input = {
-				loopId,
-				monthlyCapUsdMicros: capMicros,
-				...floorMicros !== void 0 ? { reserveFloorUsdMicros: Math.round(floorMicros) } : {},
-				...autoResume !== void 0 ? { autoResume } : {}
-			};
-			break;
-		}
-	}
-	const res = await apiRequest(cfg, "POST", "/api/v1/invoke", {
-		action,
-		...scope ? { scope } : {},
-		...scopeId ? { scope_id: scopeId } : {},
-		input,
-		options: { version: 1 }
-	}, 12e4, signal);
-	if (!res.ok) throw new Error(`${name} failed (${res.status}): ${JSON.stringify(res.body)}`);
-	return redactChatControlSecrets(isRecord(res.body["result"]) ? res.body["result"] : res.body);
-};
 // src/standalone/openagents-mcp/dispatch.ts
-var reqStr = (v, label) => {
-	const s = String(v ?? "").trim();
-	if (!s) throw new Error(`${label} is required`);
-	return s;
-};
-var resolveOwnerKey = (scope, ownerKey, projectId) => {
-	const explicit = String(ownerKey ?? "").trim();
-	if (explicit) return explicit;
-	if ((!scope || scope === "project") && projectId && String(projectId).trim()) return String(projectId).trim();
-};
-var mapProjectPayload = (a) => ({
-	...a["name"] !== void 0 ? { name: String(a["name"]) } : {},
-	...a["team_id"] !== void 0 ? { teamId: a["team_id"] } : {},
-	...a["icon"] !== void 0 ? { icon: String(a["icon"]) } : {},
-	...a["description"] !== void 0 ? { description: String(a["description"]) } : {},
-	...a["goal"] !== void 0 ? { goal: String(a["goal"]) } : {},
-	...a["github_repo"] !== void 0 ? { githubRepo: String(a["github_repo"]) } : {},
-	...a["instructions"] !== void 0 ? { instructions: String(a["instructions"]) } : {},
-	...a["default_environment_id"] !== void 0 ? { defaultEnvironmentId: a["default_environment_id"] } : {},
-	...a["default_model"] !== void 0 ? { defaultModel: a["default_model"] } : {},
-	...a["coordinator_model"] !== void 0 ? { coordinatorModel: a["coordinator_model"] } : {},
-	...a["coordinator_effort"] !== void 0 ? { coordinatorEffort: String(a["coordinator_effort"]) } : {},
-	...a["thread_model"] !== void 0 ? { threadModel: a["thread_model"] } : {},
-	...a["thread_effort"] !== void 0 ? { threadEffort: String(a["thread_effort"]) } : {},
-	...a["max_concurrent_threads"] !== void 0 ? { maxConcurrentThreads: Number(a["max_concurrent_threads"]) } : {},
-	...a["plan_before_start"] !== void 0 ? { planBeforeStart: Boolean(a["plan_before_start"]) } : {},
-	...a["auto_continue_on_limit_reset"] !== void 0 ? { autoContinueOnLimitReset: Boolean(a["auto_continue_on_limit_reset"]) } : {},
-	...a["paused"] !== void 0 ? { paused: Boolean(a["paused"]) } : {},
-	...a["memory_doc"] !== void 0 ? { memoryDoc: String(a["memory_doc"]) } : {},
-	...Array.isArray(a["default_tools"]) ? { defaultTools: a["default_tools"].map(String) } : {},
-	...a["visibility"] !== void 0 ? { visibility: String(a["visibility"]) } : {},
-	...a["pinned"] !== void 0 ? { pinned: Boolean(a["pinned"]) } : {},
-	...a["archived"] !== void 0 ? { archived: Boolean(a["archived"]) } : {}
-});
 var callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
 	const args = isRecord(rawArgs) ? rawArgs : {};
 	const signal = opts.signal;
-	if (isRsiMcpToolName(name)) return dispatchRsiMcpTool(name, args, cfg, signal);
 	const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
 	const convexSession = await resolveMcpConvexSession(cfg);
 	if (name === "list_conversations") {
@@ -11283,388 +6140,6 @@ var callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
 		if (!res.ok) throw new Error(`revoke_desktop_host failed (${res.status}): ${JSON.stringify(res.body)}`);
 		return res.body;
 	}
-	if (name === "list_projects") {
-		const qs = new URLSearchParams();
-		if (args["team_id"]) qs.set("teamId", String(args["team_id"]));
-		if (args["include_archived"] === true) qs.set("includeArchived", "true");
-		const res = await apiRequest(cfg, "GET", `/api/projects${qs.toString() ? `?${qs.toString()}` : ""}`, void 0, 6e4, signal);
-		if (!res.ok) throw new Error(`list_projects failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return { projects: Array.isArray(res.body["projects"]) ? res.body["projects"] : [] };
-	}
-	if (name === "create_project") {
-		const projectName = reqStr(args["name"], "name");
-		const res = await apiRequest(cfg, "POST", "/api/projects", {
-			...mapProjectPayload(args),
-			name: projectName
-		}, 6e4, signal);
-		if (!res.ok) throw new Error(`create_project failed (${res.status}): ${JSON.stringify(res.body)}`);
-		const project = isRecord(res.body["project"]) ? res.body["project"] : res.body;
-		return {
-			project,
-			url: project["id"] ? `${cfg.origin}/projects/${String(project["id"])}` : cfg.origin
-		};
-	}
-	if (name === "update_project") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const res = await apiRequest(cfg, "PATCH", `/api/projects/${encodeURIComponent(pid)}`, mapProjectPayload(args), 6e4, signal);
-		if (!res.ok) throw new Error(`update_project failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return {
-			project: res.body["project"] ?? res.body,
-			url: `${cfg.origin}/projects/${pid}`
-		};
-	}
-	if (name === "delete_project") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const res = await apiRequest(cfg, "DELETE", `/api/projects/${encodeURIComponent(pid)}`, void 0, 6e4, signal);
-		if (!res.ok && res.status !== 404) throw new Error(`delete_project failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return {
-			ok: Boolean(res.body["ok"]),
-			projectId: pid
-		};
-	}
-	if (name === "get_project_workspace") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const res = await apiRequest(cfg, "GET", `/api/projects/${encodeURIComponent(pid)}/workspace`, void 0, 6e4, signal);
-		if (!res.ok) throw new Error(`get_project_workspace failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return {
-			workspace: res.body["workspace"] ?? res.body,
-			url: `${cfg.origin}/projects/${pid}`
-		};
-	}
-	if (name === "project_coordinator_message") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const text = reqStr(args["text"], "text");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/coordinator/message`, {
-			text,
-			...args["execution_target"] ? { executionTarget: String(args["execution_target"]) } : {},
-			...args["desktop_host_id"] ? { desktopHostId: String(args["desktop_host_id"]) } : {},
-			...args["skip_plan"] !== void 0 ? { skipPlan: Boolean(args["skip_plan"]) } : {}
-		}, 12e4, signal);
-		if (!res.ok) throw new Error(`project_coordinator_message failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "project_launch_plan") {
-		const pid = reqStr(args["project_id"], "project_id");
-		if (!Array.isArray(args["tasks"]) || args["tasks"].length === 0) throw new Error("tasks must be a non-empty array");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/coordinator/launch-plan`, { tasks: args["tasks"] }, 12e4, signal);
-		if (!res.ok) throw new Error(`project_launch_plan failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "list_project_threads") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const ws = await callMcpTool("get_project_workspace", { project_id: pid }, cfg, opts);
-		const wsObj = isRecord(ws["workspace"]) ? ws["workspace"] : {};
-		const threads = Array.isArray(wsObj["threads"]) ? wsObj["threads"] : [];
-		const filtered = args["triage_state"] ? threads.filter((t) => isRecord(t) && t["triageState"] === args["triage_state"]) : threads;
-		return {
-			projectId: pid,
-			coordinatorConversationId: typeof wsObj["coordinatorConversationId"] === "string" ? wsObj["coordinatorConversationId"] : "",
-			threads: filtered
-		};
-	}
-	if (name === "answer_project_thread") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const tid = reqStr(args["thread_id"], "thread_id");
-		const answer = reqStr(args["answer"], "answer");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/threads/${encodeURIComponent(tid)}/answer`, { answer }, 9e4, signal);
-		if (!res.ok) throw new Error(`answer_project_thread failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "update_project_thread") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const tid = reqStr(args["thread_id"], "thread_id");
-		const res = await apiRequest(cfg, "PATCH", `/api/projects/${encodeURIComponent(pid)}/threads/${encodeURIComponent(tid)}`, {
-			...args["title"] !== void 0 ? { title: String(args["title"]) } : {},
-			...args["branch_name"] !== void 0 ? { branchName: String(args["branch_name"]) } : {},
-			...args["triage_state"] !== void 0 ? { triageState: String(args["triage_state"]) } : {},
-			...args["triage_summary"] !== void 0 ? { triageSummary: String(args["triage_summary"]) } : {},
-			...args["blocked_question"] !== void 0 ? { blockedQuestion: args["blocked_question"] } : {},
-			...args["progress_done"] !== void 0 ? { progressDone: Number(args["progress_done"]) } : {},
-			...args["progress_total"] !== void 0 ? { progressTotal: Number(args["progress_total"]) } : {},
-			...args["unread"] !== void 0 ? { unread: Boolean(args["unread"]) } : {}
-		}, 6e4, signal);
-		if (!res.ok) throw new Error(`update_project_thread failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "list_project_prs") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const ws = await callMcpTool("get_project_workspace", { project_id: pid }, cfg, opts);
-		const wsObj = isRecord(ws["workspace"]) ? ws["workspace"] : {};
-		const prs = Array.isArray(wsObj["pullRequests"]) ? wsObj["pullRequests"] : [];
-		return {
-			projectId: pid,
-			pullRequests: args["status"] ? prs.filter((p) => isRecord(p) && p["status"] === args["status"]) : prs
-		};
-	}
-	if (name === "sync_project_prs") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/prs/sync`, {}, 12e4, signal);
-		if (!res.ok) throw new Error(`sync_project_prs failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return {
-			projectId: pid,
-			...res.body
-		};
-	}
-	if (name === "merge_project_pr") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const prId = reqStr(args["pr_id"], "pr_id");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/prs/${encodeURIComponent(prId)}/merge`, {
-			...args["merge_method"] ? { mergeMethod: String(args["merge_method"]) } : {},
-			...args["commit_title"] ? { commitTitle: String(args["commit_title"]) } : {}
-		}, 9e4, signal);
-		if (!res.ok) throw new Error(`merge_project_pr failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "list_project_library") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const ws = await callMcpTool("get_project_workspace", { project_id: pid }, cfg, opts);
-		const wsObj = isRecord(ws["workspace"]) ? ws["workspace"] : {};
-		const all = Array.isArray(wsObj["libraryItems"]) ? wsObj["libraryItems"] : [];
-		const folderLower = args["folder"] ? String(args["folder"]).trim().toLowerCase() : "";
-		return {
-			projectId: pid,
-			items: all.filter((it) => {
-				if (!isRecord(it)) return false;
-				if (args["kind"] && it["kind"] !== args["kind"]) return false;
-				if (folderLower && String(it["folder"] ?? "").toLowerCase() !== folderLower) return false;
-				return true;
-			})
-		};
-	}
-	if (name === "add_project_library_item") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const title = reqStr(args["title"], "title");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/library`, {
-			...args["id"] ? { id: String(args["id"]) } : {},
-			kind: args["kind"] || "artifact",
-			...args["folder"] ? { folder: String(args["folder"]) } : {},
-			title,
-			...args["mime_type"] ? { mimeType: String(args["mime_type"]) } : {},
-			content: String(args["content"] ?? ""),
-			...args["summary"] ? { summary: String(args["summary"]) } : {},
-			...args["source_conversation_id"] !== void 0 ? { sourceConversationId: args["source_conversation_id"] } : {},
-			...args["pinned"] !== void 0 ? { pinned: Boolean(args["pinned"]) } : {}
-		}, 6e4, signal);
-		if (!res.ok) throw new Error(`add_project_library_item failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "comment_project_library_item") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const itemId = reqStr(args["item_id"], "item_id");
-		const text = reqStr(args["text"], "text");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/library/${encodeURIComponent(itemId)}/comments`, { text }, 6e4, signal);
-		if (!res.ok) throw new Error(`comment_project_library_item failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "delete_project_library_item") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const itemId = reqStr(args["item_id"], "item_id");
-		const res = await apiRequest(cfg, "DELETE", `/api/projects/${encodeURIComponent(pid)}/library/${encodeURIComponent(itemId)}`, void 0, 6e4, signal);
-		if (!res.ok && res.status !== 404) throw new Error(`delete_project_library_item failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return {
-			ok: Boolean(res.body["ok"]),
-			itemId
-		};
-	}
-	if (name === "list_project_routines") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const ws = await callMcpTool("get_project_workspace", { project_id: pid }, cfg, opts);
-		const wsObj = isRecord(ws["workspace"]) ? ws["workspace"] : {};
-		return {
-			projectId: pid,
-			routines: Array.isArray(wsObj["routines"]) ? wsObj["routines"] : []
-		};
-	}
-	if (name === "create_project_routine") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const rName = reqStr(args["name"], "name");
-		const prompt = reqStr(args["prompt"], "prompt");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/routines`, {
-			name: rName,
-			prompt,
-			...args["schedule_label"] ? { scheduleLabel: String(args["schedule_label"]) } : {},
-			...args["cron_expression"] ? { cronExpression: String(args["cron_expression"]) } : {},
-			...args["timezone"] ? { timezone: String(args["timezone"]) } : {},
-			...args["enabled"] !== void 0 ? { enabled: Boolean(args["enabled"]) } : {},
-			...args["misfire_window_ms"] !== void 0 ? { misfireWindowMs: Number(args["misfire_window_ms"]) } : {},
-			...args["overlap_policy"] ? { overlapPolicy: String(args["overlap_policy"]) } : {},
-			...args["max_retries"] !== void 0 ? { maxRetries: Number(args["max_retries"]) } : {}
-		}, 6e4, signal);
-		if (!res.ok) throw new Error(`create_project_routine failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "update_project_routine") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const rid = reqStr(args["routine_id"], "routine_id");
-		if (!(args["name"] !== void 0 || args["prompt"] !== void 0 || args["schedule_label"] !== void 0 || args["cron_expression"] !== void 0 || args["timezone"] !== void 0 || args["misfire_window_ms"] !== void 0 || args["overlap_policy"] !== void 0 || args["max_retries"] !== void 0) && args["enabled"] !== void 0) {
-			const res = await apiRequest(cfg, "PATCH", `/api/projects/${encodeURIComponent(pid)}/routines/${encodeURIComponent(rid)}`, { enabled: Boolean(args["enabled"]) }, 6e4, signal);
-			if (!res.ok) throw new Error(`update_project_routine failed (${res.status}): ${JSON.stringify(res.body)}`);
-			return res.body;
-		}
-		const ws = await callMcpTool("get_project_workspace", { project_id: pid }, cfg, opts);
-		const wsObj = isRecord(ws["workspace"]) ? ws["workspace"] : {};
-		const existing = (Array.isArray(wsObj["routines"]) ? wsObj["routines"] : []).find((r) => isRecord(r) && r["id"] === rid);
-		if (!existing || !isRecord(existing)) throw new Error(`Routine '${rid}' not found`);
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/routines`, {
-			id: rid,
-			name: args["name"] !== void 0 ? String(args["name"]) : existing["name"],
-			prompt: args["prompt"] !== void 0 ? String(args["prompt"]) : existing["prompt"],
-			scheduleLabel: args["schedule_label"] !== void 0 ? String(args["schedule_label"]) : existing["scheduleLabel"],
-			cronExpression: args["cron_expression"] !== void 0 ? String(args["cron_expression"]) : existing["cronExpression"],
-			timezone: args["timezone"] !== void 0 ? String(args["timezone"]) : existing["timezone"],
-			enabled: args["enabled"] !== void 0 ? Boolean(args["enabled"]) : existing["enabled"],
-			...args["misfire_window_ms"] !== void 0 ? { misfireWindowMs: Number(args["misfire_window_ms"]) } : {},
-			...args["overlap_policy"] ? { overlapPolicy: String(args["overlap_policy"]) } : {},
-			...args["max_retries"] !== void 0 ? { maxRetries: Number(args["max_retries"]) } : {}
-		}, 6e4, signal);
-		if (!res.ok) throw new Error(`update_project_routine failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "run_project_routine") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const rid = reqStr(args["routine_id"], "routine_id");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/routines/${encodeURIComponent(rid)}/run`, {}, 9e4, signal);
-		if (!res.ok) throw new Error(`run_project_routine failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "delete_project_routine") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const rid = reqStr(args["routine_id"], "routine_id");
-		const res = await apiRequest(cfg, "DELETE", `/api/projects/${encodeURIComponent(pid)}/routines/${encodeURIComponent(rid)}`, void 0, 6e4, signal);
-		if (!res.ok && res.status !== 404) throw new Error(`delete_project_routine failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return {
-			ok: Boolean(res.body["ok"]),
-			routineId: rid
-		};
-	}
-	if (name === "get_project_memory") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const res = await apiRequest(cfg, "GET", `/api/projects/${encodeURIComponent(pid)}`, void 0, 6e4, signal);
-		if (!res.ok) throw new Error(`get_project_memory failed (${res.status}): ${JSON.stringify(res.body)}`);
-		const project = isRecord(res.body["project"]) ? res.body["project"] : res.body;
-		return {
-			projectId: pid,
-			memoryDoc: project["memoryDoc"] ?? "",
-			memoryUpdatedAtMs: project["memoryUpdatedAtMs"] ?? null
-		};
-	}
-	if (name === "update_project_memory") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const res = await apiRequest(cfg, "PUT", `/api/projects/${encodeURIComponent(pid)}/memory`, {
-			mode: args["mode"] || "replace",
-			text: String(args["text"] ?? "")
-		}, 6e4, signal);
-		if (!res.ok) throw new Error(`update_project_memory failed (${res.status}): ${JSON.stringify(res.body)}`);
-		const project = isRecord(res.body["project"]) ? res.body["project"] : res.body;
-		return {
-			projectId: pid,
-			memoryDoc: project["memoryDoc"] ?? "",
-			memoryUpdatedAtMs: project["memoryUpdatedAtMs"] ?? null
-		};
-	}
-	if (name === "list_memory_facts") {
-		const qs = new URLSearchParams();
-		const scope = args["scope"] || (args["project_id"] ? "project" : void 0);
-		const ownerKey = resolveOwnerKey(scope, args["owner_key"], args["project_id"]);
-		if (scope) qs.set("scope", String(scope));
-		if (ownerKey) qs.set("ownerKey", ownerKey);
-		if (args["query"]) qs.set("q", String(args["query"]));
-		if (args["limit"] !== void 0) qs.set("limit", String(Number(args["limit"])));
-		const res = await apiRequest(cfg, "GET", `/api/memory/facts${qs.toString() ? `?${qs.toString()}` : ""}`, void 0, 6e4, signal);
-		if (!res.ok) throw new Error(`list_memory_facts failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return {
-			facts: res.body["facts"] ?? [],
-			conflicts: res.body["conflicts"] ?? [],
-			conflictKeys: res.body["conflictKeys"] ?? [],
-			totalActive: res.body["totalActive"] ?? 0
-		};
-	}
-	if (name === "upsert_memory_fact") {
-		const scope = reqStr(args["scope"], "scope");
-		const key = reqStr(args["key"], "key");
-		const text = reqStr(args["text"], "text");
-		const ownerKey = resolveOwnerKey(scope, args["owner_key"], args["project_id"]);
-		const payload = {
-			scope,
-			...ownerKey ? { ownerKey } : {},
-			key,
-			text,
-			...args["reason"] ? { reason: String(args["reason"]) } : {},
-			...args["source_kind"] ? { sourceKind: String(args["source_kind"]) } : {},
-			...args["source_ref"] ? { sourceRef: String(args["source_ref"]) } : {},
-			...args["source_conversation_id"] ? { sourceConversationId: String(args["source_conversation_id"]) } : {},
-			...args["source_turn_id"] ? { sourceTurnId: String(args["source_turn_id"]) } : {},
-			...args["citation_ref"] ? { citationRef: String(args["citation_ref"]) } : {},
-			...args["valid_from_ms"] !== void 0 ? { validFromMs: Number(args["valid_from_ms"]) } : {},
-			...args["valid_until_ms"] !== void 0 ? { validUntilMs: Number(args["valid_until_ms"]) } : {},
-			...args["ttl_ms"] !== void 0 ? { ttlMs: Number(args["ttl_ms"]) } : {}
-		};
-		const res = await apiRequest(cfg, args["reason"] ? "PATCH" : "POST", "/api/memory/facts", payload, 6e4, signal);
-		if (!res.ok) throw new Error(`upsert_memory_fact failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "delete_memory_fact") {
-		const scope = reqStr(args["scope"], "scope");
-		const key = reqStr(args["key"], "key");
-		const ownerKey = resolveOwnerKey(scope, args["owner_key"], args["project_id"]);
-		const res = await apiRequest(cfg, "DELETE", "/api/memory/facts", {
-			scope,
-			...ownerKey ? { ownerKey } : {},
-			key,
-			...args["source_ref"] ? { sourceRef: String(args["source_ref"]) } : {},
-			...args["source_conversation_id"] ? { sourceConversationId: String(args["source_conversation_id"]) } : {},
-			...args["source_turn_id"] ? { sourceTurnId: String(args["source_turn_id"]) } : {}
-		}, 6e4, signal);
-		if (!res.ok) throw new Error(`delete_memory_fact failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "verify_memory_ledger") {
-		const scope = reqStr(args["scope"], "scope");
-		const ownerKey = resolveOwnerKey(scope, args["owner_key"], args["project_id"]);
-		const qs = new URLSearchParams({ scope });
-		if (ownerKey) qs.set("ownerKey", ownerKey);
-		const res = await apiRequest(cfg, "GET", `/api/memory/verify?${qs.toString()}`, void 0, 6e4, signal);
-		if (!res.ok) throw new Error(`verify_memory_ledger failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
-	if (name === "list_project_connectors") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const [connRes, wsRes] = await Promise.all([apiRequest(cfg, "GET", `/api/projects/${encodeURIComponent(pid)}/mcp/connectors`, void 0, 6e4, signal), apiRequest(cfg, "GET", `/api/projects/${encodeURIComponent(pid)}/workspace`, void 0, 6e4, signal)]);
-		if (!connRes.ok) throw new Error(`list_project_connectors failed (${connRes.status}): ${JSON.stringify(connRes.body)}`);
-		const wsObj = isRecord(wsRes.body["workspace"]) ? wsRes.body["workspace"] : {};
-		return {
-			projectId: pid,
-			connectors: Array.isArray(connRes.body["connectors"]) ? connRes.body["connectors"] : [],
-			catalogConnectors: wsRes.ok && Array.isArray(wsObj["connectors"]) ? wsObj["connectors"] : []
-		};
-	}
-	if (name === "list_project_connector_tools") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const qs = new URLSearchParams();
-		if (args["connector_id"]) qs.set("connectorId", String(args["connector_id"]));
-		if (args["query"]) qs.set("q", String(args["query"]));
-		if (args["refresh"] === true) qs.set("refresh", "1");
-		const suffix = qs.toString() ? `?${qs.toString()}` : "";
-		const res = await apiRequest(cfg, "GET", `/api/projects/${encodeURIComponent(pid)}/mcp/tools${suffix}`, void 0, 6e4, signal);
-		if (!res.ok) throw new Error(`list_project_connector_tools failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return {
-			projectId: pid,
-			...res.body
-		};
-	}
-	if (name === "call_project_connector_tool") {
-		const pid = reqStr(args["project_id"], "project_id");
-		const res = await apiRequest(cfg, "POST", `/api/projects/${encodeURIComponent(pid)}/mcp/call`, {
-			...args["connector_id"] ? { connectorId: String(args["connector_id"]) } : {},
-			...args["tool_name"] ? { toolName: String(args["tool_name"]) } : {},
-			...args["qualified_name"] ? { qualifiedName: String(args["qualified_name"]) } : {},
-			...isRecord(args["arguments"]) ? { arguments: args["arguments"] } : {},
-			...args["timeout_ms"] !== void 0 ? { timeoutMs: Number(args["timeout_ms"]) } : {},
-			...args["idempotency_key"] ? { idempotencyKey: String(args["idempotency_key"]) } : {}
-		}, 12e4, signal);
-		if (!res.ok && res.status !== 202 && res.status !== 401) throw new Error(`call_project_connector_tool failed (${res.status}): ${JSON.stringify(res.body)}`);
-		return res.body;
-	}
 	throw new Error(`Unknown tool: ${name}`);
 };
 var makeRpcError = (message, code) => Object.assign(new Error(message), { code });
@@ -11693,18 +6168,6 @@ var readResourceByUri = async (uri, cfg, signal) => {
 			cacheScope: "private"
 		};
 	}
-	if (uri === "openagents://projects") {
-		const data = await callMcpTool("list_projects", {}, cfg, { signal });
-		return {
-			contents: [{
-				uri,
-				mimeType: "application/json",
-				text: JSON.stringify(data, null, 2)
-			}],
-			ttlMs: 0,
-			cacheScope: "private"
-		};
-	}
 	if (uri.startsWith("openagents://conversations/")) {
 		const cid = decodeURIComponent(uri.slice(27)).trim();
 		if (!cid) throw new Error("conversationId is required");
@@ -11712,43 +6175,6 @@ var readResourceByUri = async (uri, cfg, signal) => {
 			conversation_id: cid,
 			limit: 200
 		}, cfg, { signal });
-		return {
-			contents: [{
-				uri,
-				mimeType: "application/json",
-				text: JSON.stringify(data, null, 2)
-			}],
-			ttlMs: 0,
-			cacheScope: "private"
-		};
-	}
-	const projMatch = /^openagents:\/\/projects\/([^/]+)\/(workspace|memory|prs|library|routines)$/.exec(uri);
-	if (projMatch) {
-		const pid = decodeURIComponent(projMatch[1] ?? "").trim();
-		const section = projMatch[2];
-		let data;
-		if (section === "workspace") data = await callMcpTool("get_project_workspace", { project_id: pid }, cfg, { signal });
-		else if (section === "memory") {
-			const [mem, ledger, verification] = await Promise.all([
-				callMcpTool("get_project_memory", { project_id: pid }, cfg, { signal }),
-				callMcpTool("list_memory_facts", {
-					scope: "project",
-					project_id: pid,
-					limit: 100
-				}, cfg, { signal }).catch(() => null),
-				callMcpTool("verify_memory_ledger", {
-					scope: "project",
-					project_id: pid
-				}, cfg, { signal }).catch(() => null)
-			]);
-			data = {
-				...mem,
-				ledger,
-				verification
-			};
-		} else if (section === "prs") data = await callMcpTool("list_project_prs", { project_id: pid }, cfg, { signal });
-		else if (section === "library") data = await callMcpTool("list_project_library", { project_id: pid }, cfg, { signal });
-		else data = await callMcpTool("list_project_routines", { project_id: pid }, cfg, { signal });
 		return {
 			contents: [{
 				uri,
@@ -11798,27 +6224,6 @@ var getPromptByName = (name, argsRaw = {}) => {
 						"1. Call list_desktop_hosts to verify online status, active NIP-HOST grants, and admitted workspace roots.",
 						"2. Run read-only diagnostic commands via desktop_exec strictly inside an admitted workspace root.",
 						"3. Summarize findings and propose a fix before modifying files."
-					].join("\n")
-				}
-			}]
-		};
-	}
-	if (name === "project_triage") {
-		const projectId = String(args["projectId"] ?? "").trim();
-		if (!projectId) throw makeRpcError("projectId argument is required", -32602);
-		return {
-			description: "Triage an OpenAgents Project workspace",
-			messages: [{
-				role: "user",
-				content: {
-					type: "text",
-					text: [
-						`Triage OpenAgents Project '${projectId}' via OpenAgents MCP:`,
-						...args["focus"] ? [`Focus area: ${String(args["focus"])}`] : [],
-						`1. Read openagents://projects/${projectId}/workspace (or call get_project_workspace) to inspect active, waiting_on_user, and ready_for_review threads.`,
-						"2. Review open PRs and CI status via list_project_prs (and sync_project_prs if GitHub is connected).",
-						`3. Check openagents://projects/${projectId}/memory and verify_memory_ledger for key project facts and conflicts.`,
-						"4. Summarize blockers, answer waiting threads with answer_project_thread, or dispatch follow-up work via project_coordinator_message."
 					].join("\n")
 				}
 			}]

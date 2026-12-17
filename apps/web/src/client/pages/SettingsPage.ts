@@ -21,17 +21,26 @@ import {
   WorkspaceSettingsShell,
   type SettingsNavId
 } from "@openagentsinc/ui"
-import { ConnectGitHubOAuthCmd } from "../commands/settingsConnectorsCommands.ts"
-import { SettingsConnectorsPanel } from "../components/SettingsConnectorsPanel.ts"
 import { SettingsConsolePanel } from "../components/SettingsConsolePanels.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
   HealthQuery,
-  ProjectsQuery,
   TeamsQuery,
   UsageSummaryQuery
 } from "../queries/WorkspaceQueries.ts"
+
+const ConnectGitHubOAuthCmd = Command.make(
+  "settings/connect-github-oauth",
+  { args: { returnTo: Schema.String }, mode: "switch" },
+  ({ returnTo }) =>
+    Effect.sync(() => {
+      if (typeof window !== "undefined") {
+        window.location.assign(`/api/auth/github/start?returnTo=${encodeURIComponent(returnTo)}`)
+      }
+      return Component.noop
+    })
+)
 
 const SettingsNavSchema = Schema.Literals([
   "console",
@@ -45,7 +54,6 @@ const SettingsNavSchema = Schema.Literals([
   "workspaces",
   "privacy",
   "accounts",
-  "connectors",
   "notifications",
   "keybindings",
   "diagnostics"
@@ -71,8 +79,6 @@ export const settingsNavFromRoute = (route: AppRoute): SettingsNavId => {
       return "privacy"
     case "SettingsAccounts":
       return "accounts"
-    case "SettingsConnectors":
-      return "connectors"
     case "SettingsUsage":
       return "usage"
     case "SettingsNotifications":
@@ -106,8 +112,6 @@ export const routeForSettingsNav = (nav: SettingsNavId): AppRoute => {
       return AppRoute.SettingsPrivacy()
     case "accounts":
       return AppRoute.SettingsAccounts()
-    case "connectors":
-      return AppRoute.SettingsConnectors()
     case "usage":
       return AppRoute.SettingsUsage()
     case "notifications":
@@ -133,7 +137,6 @@ const PAGE_TITLES: Record<SettingsNavId, string> = {
   workspaces: "Workspaces",
   privacy: "Data & privacy",
   accounts: "Accounts",
-  connectors: "Connectors",
   notifications: "Notifications",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
@@ -260,13 +263,6 @@ export const SettingsPage = Html.component({
       query: TeamsQuery,
       args: ({ model }) => ({ refresh: model.balanceRefresh })
     },
-    projects: {
-      query: ProjectsQuery,
-      args: ({ props }) =>
-        props.activeNav === "connectors"
-          ? { refresh: 0, teamId: props.activeTeamId ?? null }
-          : undefined
-    },
     health: {
       query: HealthQuery,
       args: ({ props }) => (props.activeNav === "diagnostics" ? { refresh: 0 } : undefined)
@@ -383,7 +379,6 @@ export const SettingsPage = Html.component({
       ? h.queries.personalBalance.value.balance
       : null
     const teams = AsyncResult.isSuccess(h.queries.teams) ? h.queries.teams.value.teams : []
-    const projects = AsyncResult.isSuccess(h.queries.projects) ? h.queries.projects.value.projects : []
     const health = AsyncResult.isSuccess(h.queries.health) ? h.queries.health.value : null
     const teamOrActiveUsage = AsyncResult.isSuccess(h.queries.usage) ? h.queries.usage.value : null
     const personalUsage = AsyncResult.isSuccess(h.queries.personalUsage)
@@ -499,23 +494,7 @@ export const SettingsPage = Html.component({
             RequestedSignOut: () => SettingsPageMessage.ClickedLogOut()
           }
         })
-      : props.activeNav === "connectors"
-        ? SettingsConnectorsPanel(h, {
-            key: "settings-connectors-panel",
-            props: {
-              accountId: auth?.accountId ?? props.accountId ?? null,
-              activeTeamId: props.activeTeamId ?? null,
-              teams: teams.map((t) => ({ id: t.id, name: t.name })),
-              projects: projects.map((p) => ({
-                id: p.id,
-                name: p.name,
-                teamId: p.teamId ?? null
-              })),
-              githubConnected,
-              githubLogin
-            }
-          })
-        : props.activeNav === "accounts"
+      : props.activeNav === "accounts"
           ? h.div.class("oa-settings-stack").children(
               SettingsSection(h, {
                 key: "connected-accounts",

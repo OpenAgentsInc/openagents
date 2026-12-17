@@ -39,7 +39,7 @@ export function storedItemsToHookContextMessages(
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = []
   for (const item of items) {
-    if (item.type === "user") {
+    if (item.type === "user" || item.type === "synthetic") {
       const parts: Array<Record<string, unknown>> = []
       const text = item.text ?? ""
       if (text.length > 0 || !item.files?.length) {
@@ -73,7 +73,8 @@ export function storedItemsToHookContextMessages(
             type: "tool-call",
             toolCallId: p.id,
             toolName: p.name,
-            input: p.state.input
+            input: p.state.input,
+            ...(p.extraContent ? { extra_content: p.extraContent } : {})
           })
           toolResults.push({
             type: "tool-result",
@@ -88,8 +89,14 @@ export function storedItemsToHookContextMessages(
           })
         }
       }
-      if (assistantContent.length > 0) {
-        out.push({ id: item.id, role: "assistant", content: assistantContent })
+      if (assistantContent.length > 0 || item.extraContent || item.reasoningDetails) {
+        out.push({
+          id: item.id,
+          role: "assistant",
+          content: assistantContent,
+          ...(item.extraContent ? { extra_content: item.extraContent } : {}),
+          ...(item.reasoningDetails ? { reasoning_details: item.reasoningDetails } : {})
+        })
       }
       if (toolResults.length > 0) {
         out.push({ role: "tool", content: toolResults })
@@ -172,22 +179,36 @@ export function hookContextToOpenAiPayload(input: {
           const callId = String(pr["toolCallId"] ?? pr["id"] ?? `call_${toolCalls.length + 1}`)
           const toolName = String(pr["toolName"] ?? pr["name"] ?? "tool")
           const rawArgs = pr["input"] ?? pr["args"] ?? {}
+          const tcExtra =
+            typeof pr["extra_content"] === "object" && pr["extra_content"] !== null && !Array.isArray(pr["extra_content"])
+              ? (pr["extra_content"] as Record<string, unknown>)
+              : undefined
           toolCalls.push({
             id: callId,
             type: "function",
             function: {
               name: toolName,
               arguments: typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs)
-            }
+            },
+            ...(tcExtra ? { extra_content: tcExtra } : {})
           })
         }
       }
       const joinedText = textChunks.join("")
       const joinedReasoning = reasoningChunks.join("")
+      const msgExtra =
+        typeof msg["extra_content"] === "object" && msg["extra_content"] !== null && !Array.isArray(msg["extra_content"])
+          ? (msg["extra_content"] as Record<string, unknown>)
+          : undefined
+      const msgReasoningDetails = Array.isArray(msg["reasoning_details"])
+        ? msg["reasoning_details"]
+        : undefined
       openAiMessages.push({
         role: "assistant",
         content: joinedText.length > 0 ? joinedText : toolCalls.length > 0 ? null : "",
         ...(joinedReasoning.length > 0 ? { reasoning_content: joinedReasoning } : {}),
+        ...(msgReasoningDetails && msgReasoningDetails.length > 0 ? { reasoning_details: msgReasoningDetails } : {}),
+        ...(msgExtra ? { extra_content: msgExtra } : {}),
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
       })
       continue
@@ -232,10 +253,13 @@ export function hookContextToOpenAiPayload(input: {
 export interface ParsedChatStreamResult {
   readonly text: string
   readonly reasoning: string
+  readonly extraContent?: Record<string, unknown> | undefined
+  readonly reasoningDetails?: ReadonlyArray<unknown> | undefined
   readonly toolCalls: ReadonlyArray<{
     readonly id: string
     readonly name: string
     readonly rawArguments: string
+    readonly extraContent?: Record<string, unknown> | undefined
   }>
   readonly usage: {
     readonly inputTokens: number
@@ -256,11 +280,16 @@ export async function consumeOpenAiChatResponse(
   const ctype = (response.headers.get("content-type") ?? "").toLowerCase()
   let text = ""
   let reasoning = ""
+  let assistantExtraContent: Record<string, unknown> | undefined
+  let assistantReasoningDetails: Array<unknown> | undefined
   let inputTokens = 0
   let outputTokens = 0
   let reasoningTokens = 0
   let cacheReadTokens = 0
-  const toolAcc = new Map<number, { id: string; name: string; args: string; announced: boolean }>()
+  const toolAcc = new Map<
+    number,
+    { id: string; name: string; args: string; announced: boolean; extraContent?: Record<string, unknown> | undefined }
+  >()
 
   const applyPayload = (payload: Record<string, unknown>, isNonStreaming: boolean) => {
     if (payload["error"]) {
@@ -294,6 +323,15 @@ export async function consumeOpenAiChatResponse(
       text += delta["content"]
       callbacks.onTextDelta(delta["content"])
     }
+    if (typeof delta["extra_content"] === "object" && delta["extra_content"] !== null && !Array.isArray(delta["extra_content"])) {
+      assistantExtraContent = {
+        ...(assistantExtraContent ?? {}),
+        ...(delta["extra_content"] as Record<string, unknown>)
+      }
+    }
+    if (Array.isArray(delta["reasoning_details"]) && delta["reasoning_details"].length > 0) {
+      assistantReasoningDetails = [...(assistantReasoningDetails ?? []), ...delta["reasoning_details"]]
+    }
     const tcArr = Array.isArray(delta["tool_calls"]) ? delta["tool_calls"] : []
     for (let idx = 0; idx < tcArr.length; idx += 1) {
       const tc = asRec(tcArr[idx])
@@ -312,6 +350,12 @@ export async function consumeOpenAiChatResponse(
       }
       if (typeof fn["arguments"] === "string" && fn["arguments"].length > 0) {
         slot.args += fn["arguments"]
+      }
+      if (typeof tc["extra_content"] === "object" && tc["extra_content"] !== null && !Array.isArray(tc["extra_content"])) {
+        slot.extraContent = {
+          ...(slot.extraContent ?? {}),
+          ...(tc["extra_content"] as Record<string, unknown>)
+        }
       }
       if (!slot.announced && slot.id.length > 0 && slot.name.length > 0) {
         slot.announced = true
@@ -371,13 +415,16 @@ export async function consumeOpenAiChatResponse(
       return {
         id,
         name: s.name.trim(),
-        rawArguments: s.args.trim() || "{}"
+        rawArguments: s.args.trim() || "{}",
+        ...(s.extraContent ? { extraContent: s.extraContent } : {})
       }
     })
 
   return {
     text,
     reasoning,
+    ...(assistantExtraContent ? { extraContent: assistantExtraContent } : {}),
+    ...(assistantReasoningDetails && assistantReasoningDetails.length > 0 ? { reasoningDetails: assistantReasoningDetails } : {}),
     toolCalls: orderedCalls,
     usage: {
       inputTokens,

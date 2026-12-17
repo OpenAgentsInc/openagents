@@ -2,23 +2,19 @@
  * Model Mesh Control-Plane Service (`#14625`, upgraded for 4-Plane `oa-fleet-router` v2 `OO-01` / `#14647`):
  *
  * Bridges Convex (`confect/mesh.{spec,impl}.ts`) with graceful in-memory fallback
- * and composes live `SwarmXpRewardsService`, `CreditLedgerService`, `DesktopHostHub`,
- * `BehavioralSurgeryMarketplaceService`, and dynamic `PLANE_0_OWNED` + `PLANE_3_PYLON_SWARM`
- * (`SignedCacheAffinity`) routing snapshots for `/api/mesh/*`, `/api/v1/inference`, and
- * `oa_live_...` OpenAI-compatible bearer API key authentication.
+ * and composes live `CreditLedgerService`, `DesktopHostHub`, and dynamic
+ * `PLANE_0_OWNED` + `PLANE_3_PYLON_SWARM` (`SignedCacheAffinity`) routing snapshots
+ * for `/api/mesh/*`, `/api/v1/inference`, and `oa_live_...` OpenAI-compatible
+ * bearer API key authentication.
  *
  * Strict USD-only v1 contract (zero sats/Bitcoin/Lightning/Wallet fields in responses).
  * Strict Effect v4.2.0 (zero `console.*`, zero `Date.now()`, zero `*Unsafe`, zero `new Promise`).
  */
 import { Clock, Context, Effect, Layer, Ref, Semaphore } from "effect"
-import { HttpRouter, type HttpServerRequest } from "effect/http"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import type { DesktopHostPresence } from "@openagentsinc/shared/desktop-host.ts"
 import type {
   MeshAccountOverviewSummary,
-  MeshActivityItem,
-  MeshEarnClassSummary,
-  MeshEarnPreferences,
   MeshFleetSummary,
   MeshHostedPylon,
   MeshSwarmCategory,
@@ -26,10 +22,6 @@ import type {
   MeshTopologyEdge,
   MeshTopologyNode
 } from "@openagentsinc/shared/mesh.ts"
-import { Auth } from "./Auth.ts"
-import { decodeJsonBody, jsonResponse, mapAnyError } from "./http/apiRouteHelpers.ts"
-import { declareRoute, type DeclaredRouteSpec } from "./routes/routeAuth.ts"
-import { BehavioralSurgeryMarketplaceService } from "./BehavioralSurgeryMarketplaceService.ts"
 import { ConvexAdminClient, resolveConvexAdminEnv } from "./ConvexAdminClient.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
@@ -55,26 +47,9 @@ import {
   type SwarmTurnSettlementInput,
   type SwarmTurnSettlementResult
 } from "./lib/swarmDualLedgerSettlement.ts"
-import {
-  makeTassadarTraceFactory,
-  TassadarRolloutBudgetGrantRequestSchema,
-  TassadarRolloutBundleSubmissionSchema,
-  TassadarRolloutLeaseRequestSchema,
-  TassadarRolloutValidationRequestSchema,
-  type TassadarPeerStrikeRecord,
-  type TassadarRolloutBudgetGrant,
-  type TassadarRolloutBudgetGrantRequest,
-  type TassadarRolloutBundleSubmission,
-  type TassadarRolloutLease,
-  type TassadarRolloutLeaseRequest,
-  type TassadarRolloutSubmitResult,
-  type TassadarShardManifest,
-  type TassadarTraceFactoryError
-} from "./lib/tassadarTraceFactory.ts"
 import { createMeshApiKeysAndForgeHandlers } from "./mesh/meshApiKeysAndForgeHandlers.ts"
 import { createMeshPirateFaceAndControlHandlers } from "./mesh/meshPirateFaceHandlers.ts"
 import {
-  defaultPreferences,
   formatByteSize,
   MESH_SUPPORTED_MODELS,
   MeshServiceError,
@@ -94,11 +69,9 @@ import {
   type MeshServiceDependencies,
   type MeshServiceErrorCode,
   type PirateFaceCatalogEntry,
-  type StoredMeshEarnPreferencesDoc,
   type StoredSwarmPylonEntry
 } from "./mesh/meshTypesAndCatalog.ts"
 import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
-import { SwarmXpRewardsService } from "./SwarmXpRewardsService.ts"
 
 export {
   MESH_SUPPORTED_MODELS,
@@ -117,15 +90,7 @@ export type {
   SignedCacheAffinityHint,
   SwarmAccountEarningsSummary,
   SwarmTurnSettlementInput,
-  SwarmTurnSettlementResult,
-  TassadarPeerStrikeRecord,
-  TassadarRolloutBudgetGrant,
-  TassadarRolloutBudgetGrantRequest,
-  TassadarRolloutBundleSubmission,
-  TassadarRolloutLease,
-  TassadarRolloutLeaseRequest,
-  TassadarRolloutSubmitResult,
-  TassadarShardManifest
+  SwarmTurnSettlementResult
 }
 
 export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
@@ -158,13 +123,10 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const cloudFleetBackends = resolve4PlaneCloudBackends(effectiveFleetEnv)
 
       const stateRef = yield* Ref.make<MemoryMeshState>({
-        preferencesByAccount: new Map(),
         apiKeysById: new Map(),
         apiKeyIdByHash: new Map(),
-        forgeJobsById: new Map(),
         swarmPylonsById: new Map(),
         cacheAffinityByPeerId: new Map(),
-        publishedAdaptersByJobId: new Map(),
         pfPyramidCache: null,
         pfSearchCache: new Map(),
         pfBySha256Cache: new Map(),
@@ -180,111 +142,6 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
       const settleSwarmTurn: MeshServiceApi["settleSwarmTurn"] = (input) =>
         swarmSettler.settleTurn(input).pipe(Effect.mapError(mapSettlementErr))
-
-      const rolloutStorageDir =
-        deps.rolloutStorageDir ?? effectiveFleetEnv["OPENAGENTS_ROLLOUT_SHARD_DIR"]
-      const rolloutFactory = yield* makeTassadarTraceFactory({
-        ...(rolloutStorageDir ? { storageDir: rolloutStorageDir } : {}),
-        ...(deps.rolloutDecontamLedger !== undefined
-          ? { decontamLedger: deps.rolloutDecontamLedger }
-          : {}),
-        ...(deps.rolloutShardStager !== undefined ? { stager: deps.rolloutShardStager } : {}),
-        requireSecondPartyValidator: true,
-        isRegisteredValidatorPeer: ({ validatorAccountId, validatorDeviceId, validatorPubkey }) =>
-          Effect.gen(function*() {
-            const s = yield* Ref.get(stateRef)
-            const entry = s.swarmPylonsById.get(validatorDeviceId)
-            if (
-              entry !== undefined &&
-              entry.ownerAccountId === validatorAccountId &&
-              entry.candidate.healthy &&
-              entry.candidate.pylonPubkey?.toLowerCase() === validatorPubkey
-            ) {
-              return true
-            }
-            if (!convexAdmin) return false
-            const nowMs = yield* Clock.currentTimeMillis
-            const convexRows = yield* listActiveSwarmPylonsFromConvex(convexAdmin, nowMs)
-            return convexRows.some(
-              (r) =>
-                r.candidate.pylonId === validatorDeviceId &&
-                r.ownerAccountId === validatorAccountId &&
-                r.candidate.healthy &&
-                r.candidate.pylonPubkey?.toLowerCase() === validatorPubkey
-            )
-          }),
-        ...(convexAdmin ? { convexAdmin } : {}),
-        ...(convexAdmin
-          ? {
-              recordPeerStrikeInConvex: ({ providerPubkey, nowMs, reason, verdictId }) =>
-                convexAdmin
-                  .mutation("swarmXp:recordPeerStrikeInternal", {
-                    providerPubkey,
-                    nowMs,
-                    cooldownMs: 86_400_000,
-                    reason,
-                    verdictId
-                  })
-                  .pipe(Effect.ignore),
-              getPeerStrikesFromConvex: (pubkey) =>
-                deps.swarmXp.getActivePeerStrikeCooldown(pubkey).pipe(
-                  Effect.map((c) =>
-                    c !== null
-                      ? {
-                          pubkey: c.providerPubkey,
-                          strikeCount: c.strikes,
-                          lastReason: c.lastReason,
-                          lastStrikeAtMs: c.lastStrikeAtMs
-                        }
-                      : null
-                  )
-                )
-            }
-          : {}),
-        settleSwarmTurn
-      })
-
-      const mapRolloutErr = (err: TassadarTraceFactoryError): MeshServiceError =>
-        new MeshServiceError(
-          err.message,
-          err.status,
-          err.code === "lease_not_found"
-            ? "not_found"
-            : err.code === "forbidden" || err.code === "unauthorized_buyer_debit"
-              ? "forbidden"
-              : err.code === "storage_error"
-                ? "storage_error"
-                : "invalid_input"
-        )
-
-      const authorizeRolloutBudget: MeshServiceApi["authorizeRolloutBudget"] = (
-        buyerAccountId,
-        input
-      ) =>
-        rolloutFactory.authorizeBuyerBudget(buyerAccountId, input).pipe(Effect.mapError(mapRolloutErr))
-
-      const leaseRolloutBatch: MeshServiceApi["leaseRolloutBatch"] = (workerAccountId, input) =>
-        rolloutFactory.leaseRolloutBatch(workerAccountId, input).pipe(Effect.mapError(mapRolloutErr))
-
-      const validateRolloutBundle: MeshServiceApi["validateRolloutBundle"] = (
-        validatorAccountId,
-        input
-      ) =>
-        rolloutFactory
-          .validateRolloutBundle(validatorAccountId, input)
-          .pipe(Effect.mapError(mapRolloutErr))
-
-      const submitRolloutBundle: MeshServiceApi["submitRolloutBundle"] = (input) =>
-        rolloutFactory.submitRolloutBundle(input).pipe(Effect.mapError(mapRolloutErr))
-
-      const getRolloutShardManifest: MeshServiceApi["getRolloutShardManifest"] = (shardId) =>
-        rolloutFactory.getShardManifest(shardId)
-
-      const listRolloutShardManifests: MeshServiceApi["listRolloutShardManifests"] = () =>
-        rolloutFactory.listShardManifests()
-
-      const getRolloutPeerStrikes: MeshServiceApi["getRolloutPeerStrikes"] = (pubkey) =>
-        rolloutFactory.getPeerStrikes(pubkey)
 
       const getSwarmEarningsSummary: MeshServiceApi["getSwarmEarningsSummary"] = (accountId) =>
         Effect.gen(function*() {
@@ -469,32 +326,6 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
           const swarmPylons: Array<FleetPylonSwarmCandidate> = []
           for (const entry of mergedEntries.values()) {
-            let xpLevel = entry.candidate.pylonXpLevel
-            let strikes = entry.candidate.strikes
-            const repKey = (
-              entry.candidate.pylonPubkey ??
-              (/^[0-9a-f]{64}$/i.test(entry.candidate.pylonId) ? entry.candidate.pylonId : "")
-            )
-              .trim()
-              .toLowerCase()
-            if (repKey.length === 64) {
-              const rep = yield* deps.swarmXp
-                .getPylonRouterReputation(repKey, nowMs)
-                .pipe(Effect.orElseSucceed(() => null))
-              if (rep !== null) {
-                strikes = Math.max(strikes, rep.strikes)
-                xpLevel = Math.max(xpLevel, rep.pylonXpLevel)
-              }
-            }
-            if (entry.ownerAccountId && entry.ownerAccountId.trim().length > 0) {
-              const xpStatus = yield* deps.swarmXp
-                .getAccountStatus(entry.ownerAccountId)
-                .pipe(Effect.orElseSucceed(() => null))
-              if (xpStatus !== null) {
-                const derivedLevel = Math.max(1, Math.floor((xpStatus.pylonXp ?? 0) / 250) + 1)
-                if (derivedLevel > xpLevel) xpLevel = derivedLevel
-              }
-            }
             const rawHint =
               state.cacheAffinityByPeerId.get(entry.candidate.pylonId) ??
               entry.candidate.signedCacheAffinity
@@ -505,8 +336,6 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             const { signedCacheAffinity: _dropped, ...restCandidate } = entry.candidate
             swarmPylons.push({
               ...restCandidate,
-              pylonXpLevel: xpLevel,
-              strikes,
               ...(validHint !== undefined ? { signedCacheAffinity: validHint } : {})
             })
           }
@@ -537,263 +366,23 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             )
             if (matched?.ownerAccountId) operatorAccountId = matched.ownerAccountId
           }
-          if (operatorAccountId === null && cleanPubkey.length === 64 && deps.swarmXp.resolveAccountIdByPubkey) {
-            operatorAccountId = yield* deps.swarmXp
-              .resolveAccountIdByPubkey(cleanPubkey)
-              .pipe(Effect.orElseSucceed(() => null))
-          }
 
-          let loraAuthorAccountId: string | null = null
-          let loraRoyaltyBps = 0
-          const cleanLoraSha = (input.loraSha256 ?? "").trim().toLowerCase()
-          const cleanLoraId = (input.loraId ?? "").trim()
-          if (cleanLoraSha.length > 0 || cleanLoraId.length > 0) {
-            for (const job of state.forgeJobsById.values()) {
-              if (
-                (cleanLoraSha.length > 0 && job.adapterSha256?.toLowerCase() === cleanLoraSha) ||
-                (cleanLoraId.length > 0 && (job.jobId === cleanLoraId || `ckpt:${job.jobId}` === cleanLoraId))
-              ) {
-                loraAuthorAccountId = job.accountId
-                loraRoyaltyBps = 1_000
-                break
-              }
-            }
-            if (loraAuthorAccountId === null && convexAdmin && cleanLoraId.length > 0) {
-              const rawJobId = cleanLoraId.startsWith("ckpt:") ? cleanLoraId.slice(5) : cleanLoraId
-              const jobDoc = yield* convexAdmin
-                .query<{ readonly accountId: string } | null>("mesh:getForgeJobByIdInternal", { jobId: rawJobId })
-                .pipe(Effect.orElseSucceed(() => null))
-              if (jobDoc?.accountId) {
-                loraAuthorAccountId = jobDoc.accountId
-                loraRoyaltyBps = 1_000
-              }
-            }
-            if (loraAuthorAccountId === null && deps.surgeryMarketplace) {
-              const catalog = yield* deps.surgeryMarketplace.listCatalog().pipe(Effect.orElseSucceed(() => []))
-              const foundPkg = catalog.find(
-                (pkg) =>
-                  (cleanLoraSha.length > 0 && pkg.manifest.adapter_sha256.toLowerCase() === cleanLoraSha) ||
-                  (cleanLoraId.length > 0 && pkg.packageId === cleanLoraId)
-              )
-              if (foundPkg?.ownerAccountId) {
-                loraAuthorAccountId = foundPkg.ownerAccountId
-                loraRoyaltyBps = 1_000
-              }
-            }
-          }
-
-          return { operatorAccountId, loraAuthorAccountId, loraRoyaltyBps }
-        })
-
-      const getEarnPreferences: MeshServiceApi["getEarnPreferences"] = (accountId) =>
-        Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
-          if (convexAdmin) {
-            const doc = yield* convexAdmin
-              .query<StoredMeshEarnPreferencesDoc | null>("mesh:getEarnPreferencesInternal", {
-                accountId
-              })
-              .pipe(Effect.mapError(mapStorageErr("getEarnPreferences")))
-            if (doc !== null) {
-              return {
-                enabled: doc.enabled,
-                mode: doc.mode,
-                classes: { ...doc.classes },
-                updatedAtMs: doc.updatedAtMs
-              }
-            }
-            return defaultPreferences(nowMs)
-          }
-          const state = yield* Ref.get(stateRef)
-          return state.preferencesByAccount.get(accountId) ?? defaultPreferences(nowMs)
-        })
-
-      const updateEarnPreferences: MeshServiceApi["updateEarnPreferences"] = (accountId, patch) =>
-        Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
-          const current = yield* getEarnPreferences(accountId)
-          const nextPrefs: MeshEarnPreferences = {
-            enabled: patch.enabled ?? current.enabled,
-            mode: patch.mode ?? current.mode,
-            classes: {
-              pirate: patch.classes?.pirate ?? current.classes.pirate,
-              pylon: patch.classes?.pylon ?? current.classes.pylon,
-              wizard: patch.classes?.wizard ?? current.classes.wizard,
-              rogue: patch.classes?.rogue ?? current.classes.rogue,
-              builder: patch.classes?.builder ?? current.classes.builder
-            },
-            updatedAtMs: nowMs
-          }
-
-          if (convexAdmin) {
-            yield* convexAdmin
-              .mutation<StoredMeshEarnPreferencesDoc>("mesh:upsertEarnPreferencesInternal", {
-                accountId,
-                enabled: nextPrefs.enabled,
-                mode: nextPrefs.mode,
-                classes: nextPrefs.classes,
-                updatedAtMs: nextPrefs.updatedAtMs
-              })
-              .pipe(Effect.mapError(mapStorageErr("updateEarnPreferences")))
-          } else {
-            yield* writeLock.withPermits(1)(
-              Ref.update(stateRef, (cur) => {
-                const nextMap = new Map(cur.preferencesByAccount)
-                nextMap.set(accountId, nextPrefs)
-                return { ...cur, preferencesByAccount: nextMap }
-              })
-            )
-          }
-
-          const hosts = yield* listAccountHostsSafe(accountId)
-          const onlineHosts = hosts.filter((h) => h.online)
-          const syncedHostIds: Array<string> = []
-          const controlAction =
-            nextPrefs.enabled && nextPrefs.mode !== "only_me" ? "resume" : "drain"
-
-          for (const host of onlineHosts) {
-            const dispatched = yield* deps.desktopHostHub
-              .dispatchControlCommand(accountId, host.id, accountId, {
-                action: controlAction,
-                manifest: { kind: "mesh_earn_preferences", preferences: nextPrefs },
-                reason: "mesh_earn_preferences_sync",
-                waitMs: 0
-              })
-              .pipe(
-                Effect.map(() => true),
-                Effect.orElseSucceed(() => false)
-              )
-            if (dispatched) syncedHostIds.push(host.id)
-          }
-
-          return { ok: true, preferences: nextPrefs, syncedHostIds }
+          return { operatorAccountId, loraAuthorAccountId: null, loraRoyaltyBps: 0 }
         })
 
       const {
         listApiKeys,
-        listForgeJobs,
-        createForgeJob,
-        getForgeJob,
         createApiKey,
         updateApiKey,
         revokeApiKey,
         verifyBearerApiKey,
         asApiKeyVerifier
       } = createMeshApiKeysAndForgeHandlers({
-        deps,
         convexAdmin,
         writeLock,
         stateRef,
         mapStorageErr
       })
-
-      const getEarnStatus: MeshServiceApi["getEarnStatus"] = (accountId) =>
-        Effect.gen(function*() {
-          const nowMs = yield* Clock.currentTimeMillis
-          const [preferences, xpStatus, creditSummary, ledgerPage, hosts, forgeJobs, swarmEarnings] =
-            yield* Effect.all([
-              getEarnPreferences(accountId),
-              deps.swarmXp.getAccountStatus(accountId).pipe(
-                Effect.mapError(
-                  (err) =>
-                    new MeshServiceError(
-                      `Failed to load Swarm XP status: ${err.message}`,
-                      err.status,
-                      "storage_error"
-                    )
-                )
-              ),
-              deps.creditLedger.getAccountSummary(accountId, nowMs),
-              deps.creditLedger.listLedgerEntries(accountId, { limit: 25 }),
-              listAccountHostsSafe(accountId),
-              listForgeJobs(accountId),
-              swarmSettler.getAccountEarningsSummary(accountId)
-            ])
-
-          const hostPostures = hosts.map(toHostPosture)
-          const onlineHostsCount = hostPostures.filter((h) => h.online).length
-          const totalSeededCount = hostPostures.reduce((acc, h) => acc + h.seededCount, 0)
-          const pirateXp = xpStatus.pirateXp ?? xpStatus.totalXp
-          const pylonXp = xpStatus.pylonXp ?? 0
-          const wizardCount = forgeJobs.length
-
-          const pylonMetric =
-            swarmEarnings.workerEarnedMicros > 0
-              ? `${swarmEarnings.workerEarnedFormatted} earned`
-              : onlineHostsCount > 0
-                ? `${onlineHostsCount} online host${onlineHostsCount === 1 ? "" : "s"}`
-                : `${xpStatus.pylonAwardsCount ?? 0} verified receipts`
-          const wizardMetric =
-            swarmEarnings.loraAuthorEarnedMicros > 0
-              ? `${swarmEarnings.loraAuthorEarnedFormatted} royalties`
-              : `${wizardCount} Forge job${wizardCount === 1 ? "" : "s"}`
-          const rogueMetric =
-            swarmEarnings.validatorEarnedMicros > 0
-              ? `${swarmEarnings.validatorEarnedFormatted} audits`
-              : preferences.classes.rogue
-                ? "Sandboxed audit active"
-                : "Opt-in paused"
-
-          const classes: ReadonlyArray<MeshEarnClassSummary> = [
-            { id: "pirate", label: "Pirate", level: Math.max(1, Math.floor(pirateXp / 250) + 1), xp: pirateXp, metric: totalSeededCount > 0 ? `${totalSeededCount} models seeded` : `${xpStatus.quests.length} quests tracked`, enabled: preferences.classes.pirate },
-            { id: "pylon", label: "Pylon", level: Math.max(1, Math.floor(pylonXp / 250) + 1), xp: pylonXp, metric: pylonMetric, enabled: preferences.classes.pylon },
-            { id: "wizard", label: "Wizard", level: Math.max(1, Math.floor(wizardCount / 2) + 1), xp: wizardCount * 100, metric: wizardMetric, enabled: preferences.classes.wizard },
-            { id: "rogue", label: "Rogue", level: 1, xp: 0, metric: rogueMetric, enabled: preferences.classes.rogue },
-            { id: "builder", label: "Builder", level: 1, xp: 0, metric: "Reproducible builds", enabled: preferences.classes.builder }
-          ]
-
-          const activity: Array<MeshActivityItem> = []
-          for (const grant of xpStatus.grants) {
-            activity.push({ id: `grant:${grant.grantId}`, kind: "credit_grant", title: "Swarm XP credit grant", summary: grant.reason, atMs: grant.grantedAtMs, state: grant.revoked ? "failed" : "done", amountCents: microsToCents(grant.amountMicros), xpDelta: null, receipt: grant.grantId })
-          }
-          for (const entry of ledgerPage.entries) {
-            const isCredit = entry.deltaMicros >= 0
-            const title = isCredit
-              ? entry.reason.startsWith("swarm_worker_")
-                ? "Swarm operator payout"
-                : entry.reason.startsWith("swarm_validator_")
-                  ? "Swarm validator payout"
-                  : entry.reason.startsWith("swarm_lora_author_")
-                    ? "LoRA author royalty"
-                    : entry.reason.startsWith("swarm_coordinator_")
-                      ? "Swarm coordinator payout"
-                      : "Credit added"
-              : entry.reason.startsWith("swarm_")
-                ? `Swarm inference (${entry.model ?? "mesh"})`
-                : `Inference metered (${entry.model ?? "mesh"})`
-            activity.push({ id: `ledger:${entry.entryId}`, kind: isCredit ? "credit_grant" : "credit_debit", title, summary: entry.reason, atMs: entry.createdAtMs, state: "done", amountCents: Math.round(entry.deltaMicros / 10_000), xpDelta: null, receipt: entry.entryId })
-          }
-          for (const job of forgeJobs.slice(0, 10)) {
-            const jobState = job.status === "done" ? "done" : job.status === "failed" ? "failed" : job.status === "running" ? "running" : "waiting"
-            activity.push({ id: `forge:${job.jobId}`, kind: "forge_job", title: `Forge ${job.name}`, summary: `${job.baseModel} · ${job.mode}`, atMs: job.updatedAtMs, state: jobState, amountCents: null, xpDelta: null, receipt: job.adapterSha256 ?? job.jobId })
-          }
-          activity.sort((a, b) => b.atMs - a.atMs)
-
-          const earning = preferences.enabled && preferences.mode !== "only_me"
-          return {
-            accountId,
-            preferences,
-            earning,
-            overallLevel: xpStatus.level,
-            totalXp: xpStatus.totalXp,
-            weeklyXp: xpStatus.weeklyXp,
-            progressRatio: xpStatus.progressRatio,
-            balanceUsdMicros: creditSummary.balanceUsdMicros,
-            balanceCents: microsToCents(creditSummary.balanceUsdMicros),
-            balanceFormatted: formatUsdCredits(creditSummary.balanceUsdMicros),
-            claimableRewardMicros: xpStatus.claimableRewardMicros,
-            claimableCents: microsToCents(xpStatus.claimableRewardMicros),
-            monthlyEarnedMicros: xpStatus.monthlyEarnedMicros,
-            monthlyCapMicros: xpStatus.monthlyCapMicros,
-            verifiedAwardsCount: xpStatus.verifiedAwardsCount,
-            linkedSeederCount: xpStatus.linkedSeederPubkeys.length,
-            pairedHostsCount: hostPostures.length,
-            onlineHostsCount,
-            hosts: hostPostures,
-            classes,
-            activity: activity.slice(0, 30)
-          }
-        })
 
       const getOverview: MeshServiceApi["getOverview"] = (accountId) =>
         Effect.gen(function*() {
@@ -808,31 +397,36 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           const globalOnlineDesktopHosts = snapshotHosts.filter((entry) => entry.host.online).length
           const onlineHostedPylons =
             cloudFleetBackends.filter((p) => p.status === "online").length + liveSwarmOnline
-          const seededModels = PIRATEFACE_PINNED_CATALOG.length + state.publishedAdaptersByJobId.size
+          const seededModels = PIRATEFACE_PINNED_CATALOG.length
 
           let accountSummary: MeshAccountOverviewSummary | null = null
           if (accountId !== null && accountId.trim().length > 0) {
-            const [earnStatus, apiKeys, forgeJobs] = yield* Effect.all([
-              getEarnStatus(accountId),
+            const [creditSummary, apiKeys, accountHosts] = yield* Effect.all([
+              deps.creditLedger.getAccountSummary(accountId, nowMs),
               listApiKeys(accountId),
-              listForgeJobs(accountId)
+              deps.desktopHostHub.listAllHostsSnapshot
+                ? Effect.succeed(
+                    snapshotHosts
+                      .filter((entry) => entry.accountId === accountId)
+                      .map((entry) => entry.host)
+                  )
+                : listAccountHostsSafe(accountId)
             ])
+            const hostPostures = accountHosts.map(toHostPosture)
             accountSummary = {
               accountId,
-              balanceUsdMicros: earnStatus.balanceUsdMicros,
-              balanceCents: earnStatus.balanceCents,
-              balanceFormatted: earnStatus.balanceFormatted,
-              claimableRewardMicros: earnStatus.claimableRewardMicros,
-              claimableCents: earnStatus.claimableCents,
-              earning: earnStatus.earning,
-              overallLevel: earnStatus.overallLevel,
-              totalXp: earnStatus.totalXp,
-              pairedHostsCount: earnStatus.pairedHostsCount,
-              onlineHostsCount: earnStatus.onlineHostsCount,
+              balanceUsdMicros: creditSummary.balanceUsdMicros,
+              balanceCents: microsToCents(creditSummary.balanceUsdMicros),
+              balanceFormatted: formatUsdCredits(creditSummary.balanceUsdMicros),
+              claimableRewardMicros: 0,
+              claimableCents: 0,
+              earning: false,
+              overallLevel: 1,
+              totalXp: 0,
+              pairedHostsCount: hostPostures.length,
+              onlineHostsCount: hostPostures.filter((h) => h.online).length,
               activeApiKeysCount: apiKeys.filter((k) => k.revokedAtMs === null).length,
-              activeForgeJobsCount: forgeJobs.filter(
-                (j) => j.status === "queued" || j.status === "running"
-              ).length
+              activeForgeJobsCount: 0
             }
           }
 
@@ -868,10 +462,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             }
           }
 
-          const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = [
-            ...PIRATEFACE_PINNED_CATALOG,
-            ...Array.from(state.publishedAdaptersByJobId.values())
-          ]
+          const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = PIRATEFACE_PINNED_CATALOG
 
           const swarmModels: ReadonlyArray<MeshSwarmModel> = combinedCatalog.map((entry) => {
             const lowerBtmh = entry.btmh.toLowerCase()
@@ -1057,11 +648,9 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         getPirateFacePyramid,
         searchPirateFace,
         lookupPirateFaceBySha256,
-        dispatchRemoteSwarmControl,
-        publishForgeJobToPirateFace
+        dispatchRemoteSwarmControl
       } = createMeshPirateFaceAndControlHandlers({
         deps,
-        writeLock,
         stateRef,
         pfBaseUrl,
         pfFetch,
@@ -1069,20 +658,13 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         pfSwrFreshMs,
         pfSwrStaleMs,
         effectiveFleetEnv,
-        listAccountHostsSafe,
-        getForgeJob
+        listAccountHostsSafe
       })
 
       return MeshService.of({
         persistenceMode,
         getOverview,
-        getEarnPreferences,
-        getEarnStatus,
-        updateEarnPreferences,
         getTopology,
-        listForgeJobs,
-        createForgeJob,
-        getForgeJob,
         listApiKeys,
         createApiKey,
         updateApiKey,
@@ -1099,38 +681,26 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         getPirateFacePyramid,
         searchPirateFace,
         lookupPirateFaceBySha256,
-        dispatchRemoteSwarmControl,
-        publishForgeJobToPirateFace,
-        authorizeRolloutBudget,
-        leaseRolloutBatch,
-        validateRolloutBundle,
-        submitRolloutBundle,
-        getRolloutShardManifest,
-        listRolloutShardManifests,
-        getRolloutPeerStrikes
+        dispatchRemoteSwarmControl
       })
     })
 
   static readonly layerFromEnv: Layer.Layer<
     MeshService,
     never,
-    CreditLedgerService | SwarmXpRewardsService | DesktopHostHub | BehavioralSurgeryMarketplaceService
+    CreditLedgerService | DesktopHostHub
   > = Layer.effect(
     MeshService,
     Effect.gen(function*() {
       const creditLedger = yield* CreditLedgerService
-      const swarmXp = yield* SwarmXpRewardsService
       const desktopHostHub = yield* DesktopHostHub
-      const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
       const convexEnv = resolveConvexAdminEnv()
       const convexAdmin = convexEnv !== null ? ConvexAdminClient.make(convexEnv) : undefined
       const nostrPublisher = yield* makeNostrRelayPublisher()
       const procEnv = buildChildProcessEnv()
       return yield* MeshService.makeEffect({
         creditLedger,
-        swarmXp,
         desktopHostHub,
-        surgeryMarketplace,
         nostrPublisher,
         fleetEnv: procEnv,
         ...(procEnv["OPENAGENTS_PF_API"]
@@ -1141,99 +711,3 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
     })
   )
 }
-
-const ROLLOUT_NO_STORE_HEADERS = { "cache-control": "no-store" } as const
-
-export const MESH_ROLLOUT_ROUTE_SPECS = {
-  fundRollout: {
-    method: "POST",
-    path: "/api/mesh/v1/rollouts/fund",
-    authScope: "authenticated",
-    summary:
-      "Authorize an account-scoped USD-micros budget grant for W4 Tassadar rollout settlement (fail-closed SEC-01)"
-  },
-  leaseRollout: {
-    method: "POST",
-    path: "/api/mesh/v1/rollouts/lease",
-    authScope: "authenticated",
-    summary: "Lease a bounded non-repeating W4 Tassadar rollout batch for an idle Pylon"
-  },
-  validateRollout: {
-    method: "POST",
-    path: "/api/mesh/v1/rollouts/validate",
-    authScope: "authenticated",
-    summary:
-      "Record an authenticated second-party validator principal's BIP-340 Schnorr attestation (kind 31934) for a leased rollout batch (SEC-02)"
-  },
-  submitRollout: {
-    method: "POST",
-    path: "/api/mesh/v1/rollouts/submit",
-    authScope: "authenticated",
-    summary:
-      "Verify a G=4..8 W4 Tassadar rollout bundle with BIP-340 validator attestation, pack BEP 52 shard, and settle NIP-XP + USD credits"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-const mapRolloutRouteError = (err: unknown) => {
-  if (err instanceof MeshServiceError) {
-    return jsonResponse({ error: err.message, code: err.code }, err.status, ROLLOUT_NO_STORE_HEADERS)
-  }
-  return mapAnyError(err)
-}
-
-export const MeshRolloutRoutes = HttpRouter.addAll(
-  Effect.gen(function*() {
-    const auth = yield* Auth
-    const mesh = yield* MeshService
-
-    const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
-      auth.resolveHeaders(
-        req.headers as Readonly<Record<string, string | undefined>>,
-        req.method,
-        req.url
-      )
-
-    return [
-      declareRoute(MESH_ROLLOUT_ROUTE_SPECS.fundRollout, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(TassadarRolloutBudgetGrantRequestSchema, req)
-          const grant = yield* mesh.authorizeRolloutBudget(principal.accountId, body)
-          return yield* jsonResponse(grant, 201, ROLLOUT_NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
-      ),
-
-      declareRoute(MESH_ROLLOUT_ROUTE_SPECS.leaseRollout, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(TassadarRolloutLeaseRequestSchema, req)
-          const lease = yield* mesh.leaseRolloutBatch(principal.accountId, body)
-          return yield* jsonResponse(lease, 201, ROLLOUT_NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
-      ),
-
-      declareRoute(MESH_ROLLOUT_ROUTE_SPECS.validateRollout, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(TassadarRolloutValidationRequestSchema, req)
-          const receipt = yield* mesh.validateRolloutBundle(principal.accountId, body)
-          return yield* jsonResponse(receipt, 201, ROLLOUT_NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
-      ),
-
-      declareRoute(MESH_ROLLOUT_ROUTE_SPECS.submitRollout, (req) =>
-        Effect.gen(function*() {
-          const principal = yield* authenticate(req)
-          const body = yield* decodeJsonBody(TassadarRolloutBundleSubmissionSchema, req)
-          const result = yield* mesh.submitRolloutBundle({
-            ...body,
-            callerAccountId: principal.accountId,
-            workerAccountId: body.workerAccountId ?? principal.accountId
-          })
-          const httpStatus = result.ok ? 201 : result.strikeRecorded ? 422 : 400
-          return yield* jsonResponse(result, httpStatus, ROLLOUT_NO_STORE_HEADERS)
-        }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
-      )
-    ]
-  })
-)

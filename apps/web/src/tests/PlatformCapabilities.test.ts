@@ -11,16 +11,12 @@ import { LogoutCommand } from "../client/commands/SessionCommands.ts"
 import {
   AccountBalancesQuery,
   DesktopHostsQuery,
-  ProjectMcpStateQuery,
-  ProjectsQuery,
-  ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import { ConvexBrowserClient } from "../client/services/ConvexClientLayer.ts"
 import { setDesktopBridgeTestAdapter } from "../client/services/DesktopBridge.ts"
 import { LocalCache } from "../client/services/LocalCache.ts"
-import { setMobileBridgeTestAdapter } from "../client/services/MobileBridge.ts"
 import {
   ALL_CLOUD_CAPABILITIES,
   detectPlatformCapabilities,
@@ -44,7 +40,6 @@ const origFetch = globalThis.fetch
 afterEach(() => {
   globalThis.fetch = origFetch
   setDesktopBridgeTestAdapter(null)
-  setMobileBridgeTestAdapter(null)
 })
 
 const makeMockConvexWs = (): WebSocketClient.WebSocketClient =>
@@ -230,19 +225,8 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
     expect(android.cloud).toEqual(ALL_CLOUD_CAPABILITIES)
   })
 
-  it("auto-detects active surface from DesktopBridge and MobileBridge adapters", () => {
+  it("auto-detects active surface from DesktopBridge adapter", () => {
     expect(detectPlatformCapabilities().surface).toBe("web")
-
-    setMobileBridgeTestAdapter({
-      initMeta: { os: "ios", appVersion: "1.4.0" },
-      invoke: async () => ({}),
-      subscribe: () => () => {}
-    })
-    const detectedMobile = detectPlatformCapabilities()
-    expect(detectedMobile.surface).toBe("mobile")
-    expect(detectedMobile.os).toBe("ios")
-    expect(detectedMobile.local.haptics).toBe(true)
-    setMobileBridgeTestAdapter(null)
 
     setDesktopBridgeTestAdapter({
       initMeta: { os: "linux", appVersion: "1.5.0" },
@@ -436,35 +420,24 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
         Effect.gen(function*() {
           const caps = yield* PlatformCapabilities
           const capsQuery = yield* PlatformCapabilitiesQuery
-          const projectsQuery = yield* ProjectsQuery
-          const workspaceQuery = yield* ProjectWorkspaceQuery
           const teamsQuery = yield* TeamsQuery
           const teamDetailsQuery = yield* TeamDetailsQuery
           const hostsQuery = yield* DesktopHostsQuery
-          const mcpQuery = yield* ProjectMcpStateQuery
           const balanceQuery = yield* AccountBalancesQuery
 
           const queriedCaps = yield* capsQuery({})
           assert.strictEqual(caps.surface, expectedSurface)
           assert.strictEqual(queriedCaps.surface, expectedSurface)
 
-          const projects = yield* Stream.runCollect(Stream.take(projectsQuery({ refresh: 1 }), 1))
-          const workspace = yield* Stream.runCollect(
-            Stream.take(workspaceQuery({ projectId: "prj_shared_1", refresh: 1 }), 1)
-          )
           const teams = yield* teamsQuery({ refresh: 1 })
           const teamDetails = yield* teamDetailsQuery({ teamId: "team_shared_1", refresh: 1 })
           const hosts = yield* hostsQuery({ refresh: 1 })
-          const mcp = yield* mcpQuery({ projectId: "prj_shared_1", refresh: 1 })
           const balance = yield* Stream.runCollect(Stream.take(balanceQuery({ refresh: 1 }), 1))
 
           return {
-            projectName: projects[0]?.projects[0]?.name,
-            coordinatorId: workspace[0]?.workspace?.coordinatorConversationId,
             teamName: teams.teams[0]?.name,
             teamDetailName: teamDetails?.team.name,
             hostLabel: hosts.hosts[0]?.label,
-            mcpTool: mcp.tools[0]?.name,
             paidMsat: balance[0]?.balance?.paidMsat
           }
         }).pipe(Effect.provide(Layer.mergeAll(Query.layer(), surfaceLayer)))
@@ -483,12 +456,9 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
       )
 
       const expected = {
-        projectName: "OpenAgents Control Plane",
-        coordinatorId: "coord_prj_shared_1",
         teamName: "Core Engineering",
         teamDetailName: "Core Engineering",
         hostLabel: "Mac Studio",
-        mcpTool: "list_issues",
         paidMsat: 125_000
       }
 

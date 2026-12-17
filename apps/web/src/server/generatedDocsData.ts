@@ -1,4 +1,3 @@
-import actionBusData from "../generated/docs/action-bus.json" with { type: "json" }
 import cliReferenceData from "../generated/docs/cli-reference.json" with { type: "json" }
 import mcpToolsData from "../generated/docs/mcp-tools.json" with { type: "json" }
 import modelsData from "../generated/docs/models.json" with { type: "json" }
@@ -54,14 +53,6 @@ export interface GeneratedModelEntry {
   readonly contextWindow: number
 }
 
-export interface GeneratedActionBusEntry {
-  readonly name: string
-  readonly namespace: string
-  readonly version: number
-  readonly effect: string
-  readonly description: string
-}
-
 export const GENERATED_CLI_REFERENCE = cliReferenceData as {
   readonly clis: ReadonlyArray<GeneratedCliEntry>
 }
@@ -82,13 +73,6 @@ export const GENERATED_MODELS = modelsData as {
   readonly modelCount: number
   readonly models: ReadonlyArray<GeneratedModelEntry>
   readonly psionicQwen4Flags: ReadonlyArray<string>
-}
-
-export const GENERATED_ACTION_BUS = actionBusData as {
-  readonly actionCount: number
-  readonly namespaceCount: number
-  readonly namespaces: ReadonlyArray<{ readonly name: string; readonly count: number }>
-  readonly actions: ReadonlyArray<GeneratedActionBusEntry>
 }
 
 const escapePipe = (s: string): string => s.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim()
@@ -230,97 +214,16 @@ Download any zero-dependency standalone CLI directly from \`${o}\`:
 
 \`\`\`sh
 mkdir -p ~/.openagents/bin
-curl -fsSL ${o}/oa-desktop.cjs -o ~/.openagents/bin/oa-desktop && chmod +x ~/.openagents/bin/oa-desktop
-curl -fsSL ${o}/oa-pro.cjs     -o ~/.openagents/bin/oa-pro     && chmod +x ~/.openagents/bin/oa-pro
-curl -fsSL ${o}/oa-mcp.cjs     -o ~/.openagents/bin/oa-mcp     && chmod +x ~/.openagents/bin/oa-mcp
-curl -fsSL ${o}/oa-chats.cjs   -o ~/.openagents/bin/oa-chats   && chmod +x ~/.openagents/bin/oa-chats
+curl -fsSL ${o}/oa-mcp.cjs   -o ~/.openagents/bin/oa-mcp   && chmod +x ~/.openagents/bin/oa-mcp
+curl -fsSL ${o}/oa-chats.cjs -o ~/.openagents/bin/oa-chats && chmod +x ~/.openagents/bin/oa-chats
 export PATH="$HOME/.openagents/bin:$PATH"
 \`\`\`
 
 ## Quick verification
 
 \`\`\`sh
-oa-desktop doctor --json
+psionic-code doctor
 oa-mcp search --limit 10 --json
-oa-pro rsi status --json
-\`\`\``
-}
-
-export const renderOaDesktopCliMarkdown = (o: string): string => {
-  const cli = GENERATED_CLI_REFERENCE.clis.find((c) => c.id === "oa-desktop")
-  const subs = (cli?.subcommands ?? []).map((s) => `\`${s}\``).join(", ")
-  const aq = (cli?.agentQActions ?? []).map((s) => `\`${s}\``).join(", ")
-  const usageLines = (cli?.usage ?? []).join("\n")
-
-  return `# oa-desktop CLI
-
-Standalone zero-dependency CLI for OpenAgents Desktop diagnostics, workstation pairing, remote \`exec\`, chat history, isolated per-thread git worktrees, local Agent Q steering, split GPU routing, and external delegation.
-
-## Install
-
-\`\`\`sh
-mkdir -p ~/.openagents/bin
-curl -fsSL ${o}/oa-desktop.cjs -o ~/.openagents/bin/oa-desktop && chmod +x ~/.openagents/bin/oa-desktop
-export PATH="$HOME/.openagents/bin:$PATH"
-\`\`\`
-
-## Subcommands
-
-- **Top-level**: ${subs}
-- **\`oa-desktop agent-q\` actions**: ${aq}
-
-## Generated usage reference
-
-\`\`\`text
-${usageLines}
-\`\`\`
-
-## Common examples
-
-\`\`\`sh
-oa-desktop doctor --json
-oa-desktop hosts --json
-oa-desktop chats list --source all --limit 10 --json
-oa-desktop agent-q status --json
-oa-desktop agent-q run "Inspect git status and run unit tests" --cwd "$PWD" --json
-\`\`\``
-}
-
-export const renderOaProCliMarkdown = (o: string): string => {
-  const cli = GENERATED_CLI_REFERENCE.clis.find((c) => c.id === "oa-pro")
-  const subs = (cli?.subcommands ?? []).map((s) => `\`${s}\``).join(", ")
-  const rsi = (cli?.rsiVerbs ?? []).map((s) => `\`${s}\``).join(", ")
-  const usageLines = (cli?.usage ?? []).join("\n")
-
-  return `# oa-pro CLI
-
-Standalone CLI for OpenAgents Pro workflows, deterministic Workspace SDK codegen, Recursive Self-Improvement (RSI) loops, architecture schematics, three-way skill sync, and Action Bus RPC.
-
-## Install
-
-\`\`\`sh
-mkdir -p ~/.openagents/bin
-curl -fsSL ${o}/oa-pro.cjs -o ~/.openagents/bin/oa-pro && chmod +x ~/.openagents/bin/oa-pro
-export PATH="$HOME/.openagents/bin:$PATH"
-\`\`\`
-
-## Subcommands
-
-- **Top-level**: ${subs}
-- **\`oa-pro rsi\` verbs**: ${rsi}
-
-## Generated usage reference
-
-\`\`\`text
-${usageLines}
-\`\`\`
-
-## Common examples
-
-\`\`\`sh
-oa-pro rsi status --json
-oa-pro sdk generate --lang ts --origin ${o} --out ./sdk/ts
-oa-pro docs --query "rsi"
 \`\`\``
 }
 
@@ -373,62 +276,6 @@ Every non-internal route declared across \`apps/web/src/server/routes/\` is auto
 | Domain tag | Endpoints |
 | --- | --- |
 ${rows}`
-}
-
-export const renderActionBusCatalogMarkdown = (o: string): string => {
-  const nsRows = GENERATED_ACTION_BUS.namespaces
-    .map((ns) => `| \`${ns.name}\` | ${ns.count} |`)
-    .join("\n")
-
-  const byNs = new Map<string, Array<GeneratedActionBusEntry>>()
-  for (const a of GENERATED_ACTION_BUS.actions) {
-    const list = byNs.get(a.namespace) ?? []
-    list.push(a)
-    byNs.set(a.namespace, list)
-  }
-
-  const sections = [...byNs.entries()]
-    .map(([ns, items]) => {
-      const rows = items
-        .map(
-          (a) =>
-            `| \`${a.name}\` | \`v${a.version}\` | \`${a.effect}\` | ${escapePipe(a.description)} |`
-        )
-        .join("\n")
-      return `### \`${ns}\` (${items.length})\n\n| Action | Version | Effect | Description |\n| --- | --- | --- | --- |\n${rows}`
-    })
-    .join("\n\n")
-
-  return `# Workspace Action Bus
-
-OpenAgents exposes **${GENERATED_ACTION_BUS.actionCount}** typed, versioned workspace actions across **${GENERATED_ACTION_BUS.namespaceCount}** namespaces via \`POST ${o}/api/v1/invoke\` and \`GET ${o}/api/v1/catalog/export\`.
-
-## Invoke any action
-
-\`\`\`sh
-curl -sS -X POST ${o}/api/v1/invoke \\
-  -H "Authorization: Bearer $OPENAGENTS_TOKEN" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "action": "openagents.memory.list_facts",
-    "version": 1,
-    "scope": "project",
-    "scope_id": "<PROJECT_ID>",
-    "input": {}
-  }'
-\`\`\`
-
-Or invoke from the terminal via \`oa-pro rpc <action>\` or typed clients in [\`@openagentsinc/workspace-sdk\`](${o}/docs/sdk).
-
-## Namespaces (${GENERATED_ACTION_BUS.namespaceCount})
-
-| Namespace | Actions |
-| --- | --- |
-${nsRows}
-
-## Complete action reference (${GENERATED_ACTION_BUS.actionCount} actions)
-
-${sections}`
 }
 
 export const renderMcpToolCatalogMarkdown = (): string => {

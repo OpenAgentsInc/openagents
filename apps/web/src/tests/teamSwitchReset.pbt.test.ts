@@ -15,11 +15,11 @@ describe("computeTeamSwitchReset Tear PBT invariants", () => {
         modelActiveTeamId: gen.constantFrom(null, "team_arena", "team_beta"),
         snapshotTeamId: gen.constantFrom(null, "team_arena", "team_beta"),
         nextTeamId: gen.constantFrom(null, "team_arena", "team_beta"),
-        onDocsRoute: gen.bool()
+        onTeamsRoute: gen.bool()
       }),
       (s) => {
-        const route = s.onDocsRoute
-          ? AppRoute.TeamDocs({ params: { teamId: s.snapshotTeamId ?? "team_arena" } })
+        const route = s.onTeamsRoute
+          ? AppRoute.Teams()
           : AppRoute.Conversation({ params: { id: "sess_existing" } })
         const model = {
           route,
@@ -49,7 +49,7 @@ describe("computeTeamSwitchReset Tear PBT invariants", () => {
         modelActiveTeamId: "team_arena",
         snapshotTeamId: null,
         nextTeamId: "team_arena",
-        onDocsRoute: false
+        onTeamsRoute: false
       }
     ])
   )

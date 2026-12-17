@@ -21,12 +21,9 @@ import {
   seedLocalDevFixture
 } from "../server/devSeedFixtureHelpers.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
-import { InteractionService } from "../server/InteractionService.ts"
 import { NostrIdentityService } from "../server/NostrIdentityService.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { TeamDocStore } from "../server/TeamDocStore.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { UrlReaderService } from "../server/UrlReaderService.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
@@ -89,7 +86,7 @@ describe("DevSeedFixture production guard, NIP-98 auth & visitor exclusion", () 
     assert.strictEqual(summary.calls, 0)
   })
 
-  it.effect("seeds realistic team, 5 mixed-state project threads, long transcript, doc, $48.72 credits, and connector in memory", () => {
+  it.effect("seeds realistic team, 5 mixed-state project threads, long transcript, and $48.72 credits in memory", () => {
     const BaseStores = Layer.mergeAll(
       EnvironmentStore.layerMemory,
       GitHubConnectionStore.layerMemory,
@@ -98,9 +95,7 @@ describe("DevSeedFixture production guard, NIP-98 auth & visitor exclusion", () 
       WorkerBackend.layerUnattached(),
       WorkspaceService.layerAt("/tmp"),
       SessionEventStore.layerMemory,
-      Layer.mergeAll(ProjectWorkspaceStore.layerMemory, TeamDocStore.layerMemory).pipe(
-        Layer.provideMerge(TeamProjectStore.layerMemory)
-      )
+      TeamProjectStore.layerMemory
     )
 
     const WithGitHub = GitHubPrService.layer.pipe(
@@ -109,20 +104,18 @@ describe("DevSeedFixture production guard, NIP-98 auth & visitor exclusion", () 
 
     const RuntimeLayer = AgentRuntimeStore.layerMemory().pipe(Layer.provideMerge(WithGitHub))
     const IdentityLayer = NostrIdentityService.layerLive.pipe(Layer.provideMerge(RuntimeLayer))
-    const HubLayer = SessionHub.layer.pipe(Layer.provideMerge(IdentityLayer))
-    const FullLayer = InteractionService.layerMemory().pipe(Layer.provideMerge(HubLayer))
+    const FullLayer = SessionHub.layer.pipe(Layer.provideMerge(IdentityLayer))
 
     return Effect.gen(function*() {
       const seeded = yield* seedLocalDevFixture
       assert.strictEqual(seeded.accountId, DEV_SEED_ACCOUNT_ID)
       assert.strictEqual(seeded.projectId, DEV_SEED_PROJECT_ID)
 
-      const workspaceStore = yield* ProjectWorkspaceStore
-      const bundle = yield* workspaceStore.getWorkspace(DEV_SEED_ACCOUNT_ID, DEV_SEED_PROJECT_ID)
-      assert.isNotNull(bundle)
-      assert.strictEqual(bundle!.threads.length, 5)
-
-      const ids = bundle!.threads.map((t) => t.conversationId)
+      const eventStore = yield* SessionEventStore
+      const conversations = yield* eventStore.listConversations(DEV_SEED_ACCOUNT_ID, {
+        projectId: DEV_SEED_PROJECT_ID
+      })
+      const ids = conversations.map((c) => c.id)
       assert.includeMembers(ids, [
         DEV_SEED_WORKING_THREAD_ID,
         DEV_SEED_LONG_THREAD_ID,
@@ -131,23 +124,9 @@ describe("DevSeedFixture production guard, NIP-98 auth & visitor exclusion", () 
         DEV_SEED_DONE_THREAD_2_ID
       ])
 
-      const states = new Set(bundle!.threads.map((t) => t.triageState))
-      assert.isTrue(states.has("working"))
-      assert.isTrue(states.has("waiting_on_user"))
-      assert.isTrue(states.has("ready_for_review"))
-      assert.isTrue(states.has("resolved"))
-
-      const enabledConnectors = bundle!.connectors.filter((c) => c.enabled)
-      assert.strictEqual(enabledConnectors.length, 1)
-
       const creditLedger = yield* CreditLedgerService
       const credits = yield* creditLedger.getAccountSummary(DEV_SEED_ACCOUNT_ID)
       assert.strictEqual(credits.balanceUsdMicros, 48_720_000)
-
-      const docStore = yield* TeamDocStore
-      const doc = yield* docStore.get(DEV_SEED_ACCOUNT_ID, seeded.docId)
-      assert.isNotNull(doc)
-      assert.strictEqual(doc!.title, "Harbor Release Checklist")
 
       const hub = yield* SessionHub
       const snap = yield* hub.getSnapshot(DEV_SEED_LONG_THREAD_ID, {

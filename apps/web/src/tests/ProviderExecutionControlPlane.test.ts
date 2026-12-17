@@ -9,11 +9,6 @@ import { Effect, Layer, Redacted } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { Auth, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
-import {
-  handleProjectWorkerEvent,
-  isRateLimitOrCapacityEnding
-} from "../server/ProjectLifecycle.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { ProviderAccountService } from "../server/ProviderAccountService.ts"
 import {
   PROVIDER_EXECUTION_ROUTE_SPECS,
@@ -427,10 +422,9 @@ describe("Control-Plane Provider Execution Routes, SessionHub, ProjectLifecycle,
     }
   })
 
-  it("wires SessionHub + ProjectLifecycle: rejects local_only before cloud boot, persists zero secrets in DurableTurnRequest, propagates usage_limit resetAtMs & auto-continue delay", async () => {
+  it("wires SessionHub: rejects local_only before cloud boot, persists zero secrets in DurableTurnRequest, and propagates usage_limit resetAtMs", async () => {
     const providerService = ProviderAccountService.makeMemory()
     const teamStore = TeamProjectStore.makeMemory()
-    const wsStore = ProjectWorkspaceStore.makeMemory(teamStore)
 
     const claudeKeyAcc = await Effect.runPromise(
       providerService.saveCredential("acct_hub", {
@@ -498,8 +492,7 @@ describe("Control-Plane Provider Execution Routes, SessionHub, ProjectLifecycle,
       SessionEventStore.layerMemory,
       Layer.succeed(WorkerBackend, mockBackend),
       Layer.succeed(ProviderAccountService, providerService),
-      Layer.succeed(TeamProjectStore, teamStore),
-      Layer.succeed(ProjectWorkspaceStore, wsStore)
+      Layer.succeed(TeamProjectStore, teamStore)
     )
     const hubLayer = SessionHub.layer.pipe(Layer.provideMerge(baseLayer))
 
@@ -573,43 +566,6 @@ describe("Control-Plane Provider Execution Routes, SessionHub, ProjectLifecycle,
       yield* Effect.promise(() => new Promise((r) => setTimeout(r, 40)))
       const stillHealthy = yield* providerService.getAccount("acct_hub", claudeKeyAcc.providerAccountId)
       expect(stillHealthy?.status).toBe("connected")
-
-      // 5. Verify ProjectLifecycle treats `ending: "usage_limit"` as rate-limited and uses exact `resetAtMs`!
-      expect(isRateLimitOrCapacityEnding("usage_limit", "")).toBe(true)
-      const proj = yield* teamStore.upsertProject("acct_hub", {
-        name: "Multi-Provider Project",
-        autoContinueOnLimitReset: true
-      })
-      let scheduledDelayMs = 0
-      const fixedNow = Date.UTC(2026, 10, 29, 10, 0, 0)
-      const exactResetAtMs = fixedNow + 185_000
-      const lifecycleRes = yield* handleProjectWorkerEvent(
-        {
-          workspaceStore: wsStore,
-          eventStore,
-          onScheduleAutoContinue: (req) => {
-            scheduledDelayMs = req.delayMs
-          }
-        },
-        {
-          accountId: "acct_hub",
-          projectId: proj.id,
-          conversationId: "33333333-3333-4333-8333-333333333333",
-          event: {
-            kind: "ended",
-            ending: "usage_limit",
-            text: "Anthropic usage limit exceeded",
-            resetAtMs: exactResetAtMs
-          },
-          snapshot: {
-            title: "Task A",
-            messages: []
-          },
-          nowMs: fixedNow
-        }
-      )
-      expect(lifecycleRes.autoContinueScheduled).toBe(true)
-      expect(scheduledDelayMs).toBe(185_000)
     })
 
     await Effect.runPromise(program.pipe(Effect.provide(hubLayer)))
@@ -1584,10 +1540,16 @@ rl.on("line", async (line) => {
     const copiesSharedPkg =
       dockerfileSrc.includes("COPY packages/shared/ ./packages/shared/") &&
       dockerfileSrc.includes("ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagentsinc/shared")
+    const copiesSandboxDir = dockerfileSrc.includes("COPY src/sandbox/ ./src/sandbox/")
+    const copiesAcpDir = dockerfileSrc.includes("COPY src/acp/ ./src/acp/")
     for (const relPath of importedPaths) {
       if (relPath.startsWith("@openagentsinc/shared/") && copiesSharedPkg) {
         const pkgFile = relPath.slice("@openagentsinc/shared/".length)
         expect(fs.existsSync(path.resolve("../../packages/shared/src", pkgFile))).toBe(true)
+      } else if (relPath.startsWith("src/sandbox/") && copiesSandboxDir) {
+        expect(fs.existsSync(path.resolve(relPath))).toBe(true)
+      } else if (relPath.startsWith("src/acp/") && copiesAcpDir) {
+        expect(fs.existsSync(path.resolve(relPath))).toBe(true)
       } else {
         expect(dockerfileSrc).toContain(`COPY ${relPath} ./${relPath}`)
       }

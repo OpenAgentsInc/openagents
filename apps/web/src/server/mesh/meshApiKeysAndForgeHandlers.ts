@@ -4,36 +4,22 @@
 import crypto from "node:crypto"
 import { Clock, Effect, Ref, type Semaphore } from "effect"
 import {
-  normalizeSha256Hex,
-  SURGERY_DEFAULT_MAX_REL_DELTA,
-  SURGERY_DEFAULT_OBJECTIVE_PROFILE,
-  SURGERY_DEFAULT_TARGET_ALLOWLIST,
-  SURGERY_GATE3_DEFAULT_MAX_KL_NATS,
-  type SurgeryJobSpec
-} from "@openagentsinc/shared/behavioral-surgery.ts"
-import {
   DEFAULT_MESH_API_KEY_SCOPES,
   MESH_API_KEY_PREFIX,
-  type MeshForgeJob,
-  type MeshForgeJobEvent,
   type MeshPrivacyTier
 } from "@openagentsinc/shared/mesh.ts"
 import type { MeshApiKeyVerifier } from "../Auth.ts"
 import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import {
-  estimateJsonlTokens,
   MeshServiceError,
   sha256Hex,
   toApiKeySummary,
-  toForgeJob,
   type MemoryMeshState,
   type MeshServiceApi,
-  type MeshServiceDependencies,
   type StoredMeshApiKey
 } from "./meshTypesAndCatalog.ts"
 
 export const createMeshApiKeysAndForgeHandlers = (ctx: {
-  readonly deps: MeshServiceDependencies
   readonly convexAdmin: ConvexAdminClientApi | undefined
   readonly writeLock: Semaphore.Semaphore
   readonly stateRef: Ref.Ref<MemoryMeshState>
@@ -41,16 +27,13 @@ export const createMeshApiKeysAndForgeHandlers = (ctx: {
 }): Pick<
   MeshServiceApi,
   | "listApiKeys"
-  | "listForgeJobs"
-  | "createForgeJob"
-  | "getForgeJob"
   | "createApiKey"
   | "updateApiKey"
   | "revokeApiKey"
   | "verifyBearerApiKey"
   | "asApiKeyVerifier"
 > => {
-  const { deps, convexAdmin, writeLock, stateRef, mapStorageErr } = ctx
+  const { convexAdmin, writeLock, stateRef, mapStorageErr } = ctx
 
   const listApiKeys: MeshServiceApi["listApiKeys"] = (accountId) =>
     Effect.gen(function* () {
@@ -67,243 +50,6 @@ export const createMeshApiKeysAndForgeHandlers = (ctx: {
         .filter((k) => k.accountId === accountId)
         .sort((a, b) => b.createdAtMs - a.createdAtMs)
         .map(toApiKeySummary)
-    })
-
-  const listForgeJobs: MeshServiceApi["listForgeJobs"] = (accountId, opts) =>
-    Effect.gen(function* () {
-      if (convexAdmin) {
-        const rows = yield* convexAdmin
-          .query<ReadonlyArray<MeshForgeJob>>("mesh:listForgeJobsByAccountInternal", {
-            accountId,
-            ...(opts?.status !== undefined ? { status: opts.status } : {})
-          })
-          .pipe(Effect.mapError(mapStorageErr("listForgeJobs")))
-        return rows.map(toForgeJob)
-      }
-      const state = yield* Ref.get(stateRef)
-      const all = Array.from(state.forgeJobsById.values()).filter(
-        (job) => job.accountId === accountId
-      )
-      const filtered =
-        opts?.status !== undefined ? all.filter((j) => j.status === opts.status) : all
-      return filtered.sort((a, b) => b.createdAtMs - a.createdAtMs).map(toForgeJob)
-    })
-
-  const createForgeJob: MeshServiceApi["createForgeJob"] = (accountId, input) =>
-    Effect.gen(function* () {
-      const nowMs = yield* Clock.currentTimeMillis
-      const name = input.name.trim()
-      const baseModel = input.baseModel.trim()
-      if (name.length === 0 || name.length > 96) {
-        return yield* Effect.fail(
-          new MeshServiceError("Job name must be 1–96 characters.", 400, "invalid_input")
-        )
-      }
-      if (baseModel.length === 0 || baseModel.length > 128) {
-        return yield* Effect.fail(
-          new MeshServiceError("baseModel must be 1–128 characters.", 400, "invalid_input")
-        )
-      }
-      const rawEpochs = input.epochs ?? 3
-      if (!Number.isFinite(rawEpochs) || rawEpochs < 1 || rawEpochs > 20) {
-        return yield* Effect.fail(
-          new MeshServiceError("epochs must be between 1 and 20.", 400, "invalid_input")
-        )
-      }
-      const epochs = Math.trunc(rawEpochs)
-      const jobId = `forge_${crypto.randomBytes(8).toString("hex")}`
-      const manifestName =
-        input.manifestName && input.manifestName.trim().length > 0
-          ? input.manifestName.trim().slice(0, 128)
-          : input.mode === "surgical_lora"
-            ? `${name}.surgery.json`
-            : `${name}.dataset.jsonl`
-
-      let trainedTokens = 0
-      let surgeryJobId: string | null = null
-      const events: Array<MeshForgeJobEvent> = [
-        {
-          atMs: nowMs,
-          stage: "validate",
-          summary: `Validated ${input.mode} specification for ${baseModel}`,
-          state: "done"
-        }
-      ]
-
-      if (input.mode === "jsonl_finetune") {
-        const rawDataset = (input.datasetJsonl ?? "").trim()
-        if (rawDataset.length > 0) {
-          const lines = rawDataset
-            .split("\n")
-            .map((l) => l.trim())
-            .filter((l) => l.length > 0)
-          for (let i = 0; i < Math.min(lines.length, 500); i++) {
-            const parsed = yield* Effect.try({
-              try: () => JSON.parse(lines[i]!) as unknown,
-              catch: () =>
-                new MeshServiceError(
-                  `datasetJsonl line ${i + 1} is not valid JSON.`,
-                  400,
-                  "invalid_input"
-                )
-            })
-            if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-              return yield* Effect.fail(
-                new MeshServiceError(
-                  `datasetJsonl line ${i + 1} must be a JSON object.`,
-                  400,
-                  "invalid_input"
-                )
-              )
-            }
-          }
-          const est = estimateJsonlTokens(rawDataset)
-          trainedTokens = est.tokens
-          events.push({
-            atMs: nowMs,
-            stage: "dataset_ingest",
-            summary: `Validated ${est.lines} JSONL training record${est.lines === 1 ? "" : "s"} (~${est.tokens} tokens)`,
-            state: "done"
-          })
-        }
-        events.push({
-          atMs: nowMs,
-          stage: "queue_worker",
-          summary: "Queued JSONL fine-tune job on Mesh Forge workers",
-          state: "running"
-        })
-      } else {
-        if (deps.surgeryMarketplace) {
-          const rolePubkeys = deps.surgeryMarketplace.getDefaultRolePubkeys()
-          const normalizedBaseSha =
-            normalizeSha256Hex(input.baseModelSha256) ??
-            sha256Hex(`openagents:base_model:${baseModel}`)
-          const rubricSha = sha256Hex(
-            `openagents:surgery_rubric:${name}:${input.targetBehavior ?? "default"}`
-          )
-          const evalSuiteSha = sha256Hex(`openagents:surgery_eval:${baseModel}:${name}`)
-          const spec: SurgeryJobSpec = {
-            job_id: jobId,
-            base_model_sha256: normalizedBaseSha,
-            model_family: baseModel,
-            objective_profile: SURGERY_DEFAULT_OBJECTIVE_PROFILE,
-            target_allowlist: SURGERY_DEFAULT_TARGET_ALLOWLIST,
-            var_keep: 0.85,
-            max_rank: 32,
-            max_rel_delta: SURGERY_DEFAULT_MAX_REL_DELTA,
-            max_kl_nats: SURGERY_GATE3_DEFAULT_MAX_KL_NATS,
-            rubric_sha256: rubricSha,
-            eval_suite_sha256s: [evalSuiteSha],
-            reviewer_pubkeys: [rolePubkeys.checkerPubkey],
-            price_msat: 0,
-            deadline_unix_s: Math.floor(nowMs / 1_000) + 86_400,
-            quorum_threshold: 1
-          }
-          const order = yield* deps.surgeryMarketplace
-            .postOrder({ spec, ownerAccountId: accountId })
-            .pipe(
-              Effect.mapError(
-                (err) =>
-                  new MeshServiceError(
-                    `Behavioral surgery order rejected: ${err.message}`,
-                    err.status,
-                    "invalid_input"
-                  )
-              )
-            )
-          surgeryJobId = order.jobId
-          events.push({
-            atMs: nowMs,
-            stage: "surgery_order",
-            summary: `Published Behavioral Surgery order ${order.jobId} (NIP-MKT 3192)`,
-            state: "done"
-          })
-        }
-        events.push({
-          atMs: nowMs,
-          stage: "attention_lora_train",
-          summary: "Awaiting Wizard pylon claim & Gate 1–6 verification",
-          state: "running"
-        })
-      }
-
-      const record: MeshForgeJob = {
-        jobId,
-        accountId,
-        name,
-        baseModel,
-        mode: input.mode,
-        status: "running",
-        trainedTokens,
-        epochs,
-        manifestName,
-        adapterSha256: null,
-        surgeryJobId,
-        events,
-        createdAtMs: nowMs,
-        updatedAtMs: nowMs
-      }
-
-      if (convexAdmin) {
-        const saved = yield* convexAdmin
-          .mutation<MeshForgeJob>("mesh:createForgeJobInternal", {
-            jobId: record.jobId,
-            accountId: record.accountId,
-            name: record.name,
-            baseModel: record.baseModel,
-            mode: record.mode,
-            status: record.status,
-            trainedTokens: record.trainedTokens,
-            epochs: record.epochs,
-            manifestName: record.manifestName,
-            adapterSha256: record.adapterSha256,
-            surgeryJobId: record.surgeryJobId,
-            events: record.events,
-            createdAtMs: record.createdAtMs,
-            updatedAtMs: record.updatedAtMs
-          })
-          .pipe(Effect.mapError(mapStorageErr("createForgeJob")))
-        return toForgeJob(saved)
-      }
-
-      yield* writeLock.withPermits(1)(
-        Ref.update(stateRef, (cur) => {
-          const nextMap = new Map(cur.forgeJobsById)
-          nextMap.set(record.jobId, record)
-          return { ...cur, forgeJobsById: nextMap }
-        })
-      )
-      return record
-    })
-
-  const getForgeJob: MeshServiceApi["getForgeJob"] = (accountId, jobId) =>
-    Effect.gen(function* () {
-      const cleanId = jobId.trim()
-      if (cleanId.length === 0) {
-        return yield* Effect.fail(
-          new MeshServiceError("Forge job ID is required.", 400, "invalid_input")
-        )
-      }
-      let found: MeshForgeJob | null = null
-      if (convexAdmin) {
-        found = yield* convexAdmin
-          .query<MeshForgeJob | null>("mesh:getForgeJobByIdInternal", { jobId: cleanId })
-          .pipe(Effect.mapError(mapStorageErr("getForgeJob")))
-      } else {
-        const state = yield* Ref.get(stateRef)
-        found = state.forgeJobsById.get(cleanId) ?? null
-      }
-      if (found === null) {
-        return yield* Effect.fail(
-          new MeshServiceError(`Forge job "${cleanId}" not found.`, 404, "not_found")
-        )
-      }
-      if (found.accountId !== accountId) {
-        return yield* Effect.fail(
-          new MeshServiceError("Forbidden: Forge job belongs to another account.", 403, "forbidden")
-        )
-      }
-      return toForgeJob(found)
     })
 
   const createApiKey: MeshServiceApi["createApiKey"] = (accountId, input, meta) =>
@@ -736,9 +482,6 @@ export const createMeshApiKeysAndForgeHandlers = (ctx: {
 
   return {
     listApiKeys,
-    listForgeJobs,
-    createForgeJob,
-    getForgeJob,
     createApiKey,
     updateApiKey,
     revokeApiKey,

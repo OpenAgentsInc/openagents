@@ -10,15 +10,11 @@ import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
-import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
-import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
-import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
-import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
@@ -27,10 +23,6 @@ import {
   EnvironmentsQuery,
   HealthQuery,
   IntrospectQuery,
-  ProjectMcpStateQuery,
-  ProjectWorkflowsQuery,
-  ProjectsQuery,
-  ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
   NetworkUsageQuery,
@@ -352,10 +344,6 @@ const makeAppPlayLayer = (url = "/chat/thread_alpha") =>
     ),
     TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
     TeamDetailsQuery.layerSsr,
-    ProjectsQuery.toLayer(() => Stream.succeed({ projects: [], confirmed: true })),
-    ProjectWorkspaceQuery.layerSsr,
-    ProjectMcpStateQuery.layerSsr,
-    ProjectWorkflowsQuery.layerSsr,
     AccountBalancesQuery.layerSsr,
     UsageSummaryQuery.layerSsr,
     NetworkUsageQuery.layerSsr,
@@ -392,10 +380,6 @@ const makeAppPlayLayer = (url = "/chat/thread_alpha") =>
     ProviderAccountQueriesSsr,
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
-    ConsumerAppsQueriesSsr,
-    MobilePushQueriesSsr,
-    SourceControlQueriesSsr,
-    PublicProjectQueriesSsr,
     PlatformCapabilitiesQuery.layerWeb
   )
 

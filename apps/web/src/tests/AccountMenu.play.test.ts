@@ -99,7 +99,7 @@ describe("Sidebar Account Escape-Hatch Popover & /settings* Chat Redirect (@effe
           yield* play.expect(Locator.testId("dashboard-search-trigger")).toExist()
           yield* play.expect(Locator.testId("dashboard-team-switcher")).toExist()
           yield* play.expect(Locator.testId("dashboard-settings-link")).toExist()
-          yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$12.50")
+          yield* play.expect(Locator.testId("dashboard-credits-link")).toHaveText("$12.50")
           yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveAttribute(
             "aria-expanded",
             "false"

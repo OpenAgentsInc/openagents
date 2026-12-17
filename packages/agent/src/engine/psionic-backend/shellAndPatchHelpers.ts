@@ -17,6 +17,16 @@ export interface ShellExecutionEnv {
   readonly sessionsDir?: string | undefined
   readonly runBeforeShellHooks: (inv: ShellBeforeCreateEvent) => Effect.Effect<void>
   readonly emitEvent: (ev: BackendBusEvent) => void
+  readonly onBackgroundShellExited?:
+    | ((info: {
+        readonly sessionID: string
+        readonly shellID: string
+        readonly command: string
+        readonly exit: number | null
+        readonly signal: NodeJS.Signals | null
+        readonly output: string
+      }) => void)
+    | undefined
   readonly shells: Map<string, TrackedShellProcess>
   readonly jobs: Map<string, TrackedJobEntry>
   readonly signal?: AbortSignal | undefined
@@ -178,6 +188,16 @@ export function executeBuiltInShellCommand(
           type: "experimental.job.updated",
           data: { info: job }
         })
+        if (!sig) {
+          env.onBackgroundShellExited?.({
+            sessionID: env.sessionID,
+            shellID: shellId,
+            command,
+            exit: code,
+            signal: sig,
+            output: tracked.output
+          })
+        }
       })
 
       return {

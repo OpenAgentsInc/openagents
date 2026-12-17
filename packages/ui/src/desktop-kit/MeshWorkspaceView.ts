@@ -75,8 +75,16 @@ export const MeshWorkspaceView = <Msg>(
   options: MeshWorkspaceViewOptions<Msg> & MeshWorkspaceViewExtensions<Msg>
 ) => {
   const hasWalletSlot = options.walletSlot !== undefined && options.walletSlot !== null
+  const hasForge = options.forge !== undefined
+  const hasEarn = options.earn !== undefined
   const activeTab: MeshWorkspaceTab =
-    options.tab === "wallet" && !hasWalletSlot ? "credits" : options.tab
+    options.tab === "wallet" && !hasWalletSlot
+      ? "credits"
+      : options.tab === "forge" && !hasForge
+        ? "network"
+        : options.tab === "earn" && !hasEarn
+          ? "network"
+          : options.tab
   const notice = normalizeNotice(options.notice)
 
   const noticeBanner =
@@ -160,15 +168,19 @@ export const MeshWorkspaceView = <Msg>(
       active: activeTab === "playground",
       testId: "mesh-workspace-nav-playground"
     },
-    {
-      key: "forge",
-      label: "Forge",
-      icon: "sparkles",
-      active: activeTab === "forge",
-      onClick: options.onTabChange ? () => options.onTabChange!("forge") : undefined,
-      href: options.onTabChange ? undefined : "/mesh/forge",
-      testId: "mesh-workspace-nav-forge"
-    },
+    ...(hasForge
+      ? [
+          {
+            key: "forge",
+            label: "Forge",
+            icon: "sparkles" as const,
+            active: activeTab === "forge",
+            onClick: options.onTabChange ? () => options.onTabChange!("forge") : undefined,
+            href: options.onTabChange ? undefined : "/mesh/forge",
+            testId: "mesh-workspace-nav-forge"
+          }
+        ]
+      : []),
     {
       key: "api",
       label: "API Keys",
@@ -219,16 +231,20 @@ export const MeshWorkspaceView = <Msg>(
           href: options.onTabChange ? undefined : "/mesh/network",
           testId: "mesh-workspace-nav-network"
         },
-        {
-          key: "earn",
-          label: "Earn",
-          icon: "activity",
-          active: activeTab === "earn",
-          indicator: options.earning ? "working" : undefined,
-          onClick: options.onTabChange ? () => options.onTabChange!("earn") : undefined,
-          href: options.onTabChange ? undefined : "/mesh/earn",
-          testId: "mesh-workspace-nav-earn"
-        }
+        ...(hasEarn
+          ? [
+              {
+                key: "earn",
+                label: "Earn",
+                icon: "activity" as const,
+                active: activeTab === "earn",
+                indicator: options.earning ? ("working" as const) : undefined,
+                onClick: options.onTabChange ? () => options.onTabChange!("earn") : undefined,
+                href: options.onTabChange ? undefined : "/mesh/earn",
+                testId: "mesh-workspace-nav-earn"
+              }
+            ]
+          : [])
       ]
     }
   ]
@@ -318,11 +334,13 @@ export const MeshWorkspaceView = <Msg>(
         .class("oa-mc-balance")
         .attrs({ "data-testid": "mesh-header-balance" })
         .children(formatMeshUsd(options.balanceCents)),
-      RingGlyph(h, {
-        state: options.earning ? "working" : "idle",
-        size: 12,
-        label: options.earning ? "Earning active" : "Earning paused"
-      })
+      hasEarn
+        ? RingGlyph(h, {
+            state: options.earning ? "working" : "idle",
+            size: 12,
+            label: options.earning ? "Earning active" : "Earning paused"
+          })
+        : null
     ),
     banner: noticeBanner,
     main: h.main.class("oa-mc-main").children(activeContent)

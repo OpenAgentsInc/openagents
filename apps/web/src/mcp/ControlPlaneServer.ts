@@ -1,6 +1,5 @@
 import { Duration, Effect, Layer, Schema } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
-import { ActionInvokeService } from "../server/ActionInvokeService.ts"
 import { Auth } from "../server/Auth.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
@@ -19,23 +18,11 @@ import {
   McpCurrentAccount,
   type McpAccountContext
 } from "./OAuthServer.ts"
-import { makeBriefingsControlPlaneRegistrations } from "./BriefingsControlPlane.ts"
-import { makeDocsControlPlaneRegistrations } from "./DocsControlPlane.ts"
-import { makeInteractionsControlPlaneRegistrations } from "./InteractionsControlPlane.ts"
-import { makeProPrimitivesControlPlaneRegistrations } from "./ProPrimitivesControlPlane.ts"
 import { makeBrowserControlPlaneRegistrations } from "./BrowserControlPlane.ts"
-import { makeCapabilitiesControlPlaneRegistrations } from "./CapabilitiesControlPlane.ts"
-import { makePersonalConnectorsControlPlaneRegistrations } from "./PersonalConnectorsControlPlane.ts"
-import { makeScopedConnectorsControlPlaneRegistrations } from "./ScopedConnectorsControlPlane.ts"
 import { makePreviewControlPlaneRegistrations } from "./PreviewControlPlane.ts"
-import { makeProjectsControlPlaneRegistrations } from "./ProjectsControlPlane.ts"
 import { makeRuntimesControlPlaneRegistrations } from "./RuntimesControlPlane.ts"
 import { makeTracesControlPlaneRegistrations } from "./TracesControlPlane.ts"
 import { makeWebControlPlaneRegistrations } from "./WebControlPlane.ts"
-import {
-  callerToMcpAccount,
-  makeActionBusControlPlaneRegistrations
-} from "./ActionBusControlPlane.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 
 /**
@@ -303,41 +290,28 @@ export const OPENAGENTS_CONTROL_PLANE_SKILL_URI =
 export const OPENAGENTS_CONTROL_PLANE_SKILL_FILES = {
   "SKILL.md": `---
 name: control-plane
-description: Control OpenAgents Cloud conversations, Projects v2 workspaces, hash-chained memory ledger, durable tasks, and connected desktop hosts over MCP 2026-07-28.
+description: Control OpenAgents Cloud conversations, historical ATIF traces, durable tasks, and connected desktop hosts over MCP 2026-07-28.
 ---
 
 # OpenAgents Control Plane
 
-Use this skill when delegating engineering work to OpenAgents Cloud agents, orchestrating Projects v2 workspaces, or inspecting connected Mac/Linux desktops.
+Use this skill when delegating engineering work to OpenAgents Cloud agents or inspecting connected Mac/Linux desktops.
 
 ## Recommended Workflow
-1. Read \`openagents://conversations\` or call \`list_conversations\` to locate existing chats; read \`openagents://projects\` or call \`list_projects\` to locate Projects v2 workspaces.
-2. For single-thread tasks, call \`send_message\` to launch a durable cloud turn (\`conversationId\` + \`taskId\`), then poll \`tasks/get\` / \`get_conversation\`, steer with \`tasks/update\` / \`steer_or_stop\`, or cancel with \`tasks/cancel\`.
-3. For multi-thread engineering work, inspect \`get_project_workspace\` (or \`openagents://projects/{projectId}/workspace\`), dispatch goals through \`project_coordinator_message\` / \`project_launch_plan\`, answer blocked threads via \`answer_project_thread\`, and sync/merge PRs via \`sync_project_prs\` / \`merge_project_pr\`.
-4. Persist project knowledge in \`update_project_memory\` (Markdown) or the verifiable hash-chained Memory Ledger (\`list_memory_facts\`, \`upsert_memory_fact\`, \`delete_memory_fact\`, \`verify_memory_ledger\`), manage Library artifacts and Routines, or invoke mounted third-party MCP tools via \`list_project_connector_tools\` / \`call_project_connector_tool\`.
-5. Read \`openagents://hosts\` or call \`list_desktop_hosts\` before invoking \`desktop_exec\` inside an admitted workspace root.
-6. For conversational agent runtime setup (Grok Build, Hermes, OpenClaw, Muse Code, Devin, OpenCode, or remote ACP/A2A agents) and Day-0 OpenAI-compatible model endpoints (OpenRouter, xAI, Fireworks, Together, Ollama, custom HTTPS), use \`openagents.runtimes.*\` (\`runtimes_search_registry\`, \`runtimes_registry_whats_new\`, \`runtimes_list\`, \`runtimes_probe_host\`, \`runtimes_register\`, \`runtimes_install\`, \`runtimes_attach_model_endpoint\`, \`runtimes_authenticate\`, \`runtimes_health_check\`, \`runtimes_disconnect\`, \`runtimes_import_sessions\`). Always confirm installs/registrations (\`confirmed: true\`) and NEVER accept raw secrets in chat — always use \`runtimes_authenticate\` or the returned \`SecretRequestCard\`.
-7. For authenticated external browser sessions (Human-Supremacy vault), use \`openagents.browser.*\` (\`browser_open_signin\`, \`browser_sessions_list\`, \`browser_revoke_session\`, \`browser_navigate\`, \`browser_act\`). Users log in via Take Control (zero password capture), and state-changing actions pause for explicit ApprovalCard confirmation.
-8. For 1-click consumer OAuth personal connectors (Google Workspace Gmail/Calendar, Slack, Notion), use \`openagents.mail.*\`, \`openagents.calendar.*\`, and \`openagents.notes.*\`. Agents may read, triage, and create pending drafts autonomously, but NEVER send emails or mutate external calendars/notes without an explicit single-use user confirmation token from \`DraftApprovalCard\`.
-9. For signal-over-slop daily briefings & reader subscriptions, use \`openagents.briefings.*\` (\`briefings_subscribe\`, \`briefings_list_sources\`, \`briefings_mute\`, \`briefings_run_now\`, \`briefings_mark_read\`). Feeds are strictly validated against SSRF, scored against watched & muted topics, and deduplicated via the provenance-backed Memory Ledger.
+1. Read \`openagents://conversations\` or call \`list_conversations\` to locate existing chats.
+2. Call \`send_message\` to launch a durable cloud turn (\`conversationId\` + \`taskId\`), then poll \`tasks/get\` / \`get_conversation\`, steer with \`tasks/update\` / \`steer_or_stop\`, or cancel with \`tasks/cancel\`.
+3. Read \`openagents://hosts\` or call \`list_desktop_hosts\` before invoking \`desktop_exec\` inside an admitted workspace root.
+4. For conversational agent runtime setup and Day-0 OpenAI-compatible model endpoints, use \`openagents.runtimes.*\`. Always confirm installs/registrations (\`confirmed: true\`) and NEVER accept raw secrets in chat.
+5. For authenticated external browser sessions (Human-Supremacy vault), use \`openagents.browser.*\` (\`browser_open_signin\`, \`browser_sessions_list\`, \`browser_revoke_session\`, \`browser_navigate\`, \`browser_act\`).
 
-See \`references/workflows.md\` for full task lifecycle, Projects v2 orchestration, and security details.
+See \`references/workflows.md\` for full task lifecycle and security details.
 `,
   "references/workflows.md": `# OpenAgents MCP 2026-07-28 Workflows
 
 ## Progressive Gateway & Code-Mode (\`POST /mcp/gateway\` / \`oa-mcp\`)
-- Use \`search({ query, namespace })\` to find exact dotted tool paths (e.g. \`openagents.projects.list\`, \`openagents.memory.upsert_fact\`, \`sentry.search_issues\`).
+- Use \`search({ query, namespace })\` to find exact dotted tool paths (e.g. \`openagents.conversations.list\`, \`openagents.desktop.list_hosts\`).
 - Use \`describe({ paths })\` to load full TypeScript signatures and JSON schemas on demand.
 - Use \`call({ calls })\` for 1 or an array of independent tool calls, or \`execute({ code })\` to chain/filter across multiple tools in one turn via \`tools.<namespace>.<tool>(input)\`.
-
-## Projects v2 Orchestration
-- **Projects & Workspace**: \`list_projects\`, \`create_project\`, \`update_project\`, \`delete_project\`, \`get_project_workspace\`, plus resources \`openagents://projects\` and \`openagents://projects/{projectId}/{workspace,memory,prs,library,routines}\`.
-- **Coordinator & Threads**: Send goals to \`project_coordinator_message\`. If \`planBeforeStart\` is enabled, inspect \`proposedPlan.tasks\` and approve via \`project_launch_plan\`. Unblock waiting threads with \`answer_project_thread\` or adjust triage state with \`update_project_thread\`.
-- **Pull Requests & CI**: Inspect via \`list_project_prs\`, refresh GitHub CI/review state via \`sync_project_prs\`, and merge via \`merge_project_pr\`.
-- **Library & Routines**: Manage artifacts/comments (\`list_project_library\`, \`add_project_library_item\`, \`comment_project_library_item\`, \`delete_project_library_item\`) and scheduled routines (\`list_project_routines\`, \`create_project_routine\`, \`update_project_routine\`, \`run_project_routine\`, \`delete_project_routine\`).
-- **Memory & Hash-Chained Ledger (#14172)**: Read/update project \`memoryDoc\` (\`get_project_memory\`, \`update_project_memory\`) and manage verifiable facts (\`list_memory_facts\`, \`upsert_memory_fact\`, \`delete_memory_fact\`, \`verify_memory_ledger\`). Secret-like values are rejected fail-closed.
-- **Project MCP Connectors**: Inspect mounted connectors (\`list_project_connectors\`), discover deferred tools (\`list_project_connector_tools\`), and call them safely through the encrypted Gateway (\`call_project_connector_tool\`).
-- **Team Docs (#14466)**: Collaboratively read, create, and edit living team documents without locking human co-editors (\`docs_list\` / \`openagents.docs.list\`, \`docs_get\` / \`openagents.docs.get\`, \`docs_create\` / \`openagents.docs.create\`, \`docs_edit\` / \`openagents.docs.edit\`, \`docs_update\` / \`openagents.docs.update\`). Always read with \`docs_get\` before \`docs_edit\`.
 
 ## Durable Tasks (SEP-2663)
 - Every \`send_message\` call returns a \`taskId\` (\`turn:<conversationId>:<turnId>\`).
@@ -359,10 +333,10 @@ export const OpenAgentsControlPlaneSkill = McpServer.skill({
 export const OPENAGENTS_MCP_SERVER_META = {
   name: "openagents-mcp",
   version: "2.0.0",
-  description: "OpenAgents Cloud Control Plane, Projects v2 & Connected Desktop MCP Server (2026-07-28)",
+  description: "OpenAgents Cloud Control Plane & Connected Desktop MCP Server (2026-07-28)",
   websiteUrl: "https://openagents.com",
   instructions:
-    "Manage OpenAgents Cloud conversations, Projects v2 workspaces (coordinator, threads, PRs, library, routines, hash-chained memory ledger, project MCP connectors), durable tasks, and connected desktop hosts.",
+    "Manage OpenAgents Cloud conversations, historical ATIF traces, durable tasks, and connected desktop hosts.",
   extensions: {
     [MCP_TASKS_EXTENSION_ID]: {
       list: false,
@@ -733,19 +707,7 @@ export const makeControlPlaneRegistrations = (
       const hub = yield* SessionHub
       const store = yield* SessionEventStore
       const desktopHub = yield* DesktopHostHub
-      const actionInvokeOpt = yield* Effect.serviceOption(ActionInvokeService)
-      const resolveCollaboratorToken =
-        actionInvokeOpt._tag === "Some"
-          ? (raw: string, origin: string) =>
-              actionInvokeOpt.value
-                .resolveBearerCaller(raw, origin)
-                .pipe(Effect.map((c) => (c ? callerToMcpAccount(c) : null)))
-          : undefined
-
-      const authMiddleware = makeMcpAuthMiddleware(auth, {
-        ...options,
-        resolveCollaboratorToken
-      })
+      const authMiddleware = makeMcpAuthMiddleware(auth, options)
 
       const toolkitHandlers = makeOpenAgentsToolkitHandlers({ hub, store, desktopHub })
 
@@ -865,20 +827,11 @@ export const makeControlPlaneRegistrations = (
 
       return Layer.mergeAll(
         McpServer.toolkit(OpenAgentsMcpToolkit).pipe(Layer.provide(toolkitHandlers)),
-        makeProjectsControlPlaneRegistrations(),
         makeTracesControlPlaneRegistrations(),
         makePreviewControlPlaneRegistrations(),
         makeRuntimesControlPlaneRegistrations(),
-        makeCapabilitiesControlPlaneRegistrations(),
         makeBrowserControlPlaneRegistrations(),
         makeWebControlPlaneRegistrations(),
-        makePersonalConnectorsControlPlaneRegistrations(),
-        makeScopedConnectorsControlPlaneRegistrations(),
-        makeBriefingsControlPlaneRegistrations(),
-        makeDocsControlPlaneRegistrations(),
-        makeInteractionsControlPlaneRegistrations(),
-        makeProPrimitivesControlPlaneRegistrations(),
-        makeActionBusControlPlaneRegistrations(),
         ConversationsListResource,
         DesktopHostsResource,
         ConversationDetailResource,

@@ -145,19 +145,7 @@ export async function auditProductReliabilityGuards(webRoot, monorepoRoot) {
     }
   }
 
-  // 6. Team Docs routes must remain real first-class routes (never retired to blank chat redirects)
-  const appTypesPath = path.join(webRoot, "src/client/slices/AppTypes.ts")
-  const appTypesSrc = await readTextIfExists(appTypesPath)
-  if (appTypesSrc) {
-    const retiredMatch = /export const isLegacyRetiredWorkspaceRoute[\s\S]{0,400}/.exec(appTypesSrc)
-    if (retiredMatch && (/"TeamDocs"/.test(retiredMatch[0]) || /"TeamDoc"/.test(retiredMatch[0]))) {
-      violations.push(
-        "apps/web/src/client/slices/AppTypes.ts: TeamDocs/TeamDoc must never be placed in isLegacyRetiredWorkspaceRoute (breaks /teams/:teamId/docs/:docId links into blank pages)"
-      )
-    }
-  }
-
-  // 7. call_dynamic_tool must strip undeclared `output` from inner MCP tool results
+  // 6. call_dynamic_tool must strip undeclared `output` from inner MCP tool results
   const toolRegPath = path.join(monorepoRoot, "packages/agent/src/plugin/toolRegistration.ts")
   const toolRegSrc = await readTextIfExists(toolRegPath)
   if (toolRegSrc) {

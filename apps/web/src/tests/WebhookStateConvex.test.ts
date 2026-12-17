@@ -1,8 +1,7 @@
 import { Spec } from "@confect/core"
 import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
-import { Effect, Layer, Logger, Result, Schema } from "effect"
-import { HttpRouter, HttpServer } from "effect/http"
+import { Effect, Result, Schema } from "effect"
 import { vi } from "vitest"
 import * as webhookStateConvex from "../../convex/webhookState"
 import convexSchema from "../../confect/_generated/convexSchema"
@@ -11,15 +10,12 @@ import confectSchema from "../../confect/_generated/schema"
 import { DatabaseReader } from "../../confect/_generated/services"
 import confectSpec from "../../confect/_generated/spec"
 import crons from "../../confect/crons"
-import { ApiRoutes } from "../server/apiRoutes.ts"
-import { Auth } from "../server/Auth.ts"
 import {
   ConvexAdminClient,
   ConvexAdminError,
   type ConvexAdminClientApi
 } from "../server/ConvexAdminClient.ts"
 import {
-  computeGitHubWebhookSignature,
   DEFAULT_WEBHOOK_DELIVERY_TTL_MS,
   GitHubWebhookStateError,
   GitHubWebhookStateStore,
@@ -30,12 +26,6 @@ import {
   type GitHubWebhookDeps,
   type GitHubWebhookStateStoreApi
 } from "../server/GitHubWebhookService.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
-import { WorkerBackend } from "../server/SandboxBridge.ts"
-import { SessionEventStore } from "../server/SessionEventStore.ts"
-import { SessionHub } from "../server/SessionHub.ts"
-import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { WorkspaceService } from "../server/WorkspaceService.ts"
 import type { ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
@@ -428,199 +418,55 @@ describe("Issue #23 (WP-0.1) Part 2: Convex webhookState, GitHubWebhookStateStor
   )
 
   it.live(
-    "end-to-end HTTP POST /api/webhooks/github survives fresh ApiRoutes handler cold start and returns HTTP 503 when Convex state store is unavailable",
+    "fails closed with GitHubWebhookStateError(503) when Convex state store is unavailable and ignores non-critical reset failures",
     () =>
       Effect.gen(function*() {
-            const c = yield* TestConfect
-            const client = makeConvexClientFromTestConfect(c)
-            const prevWhSecret = process.env["OA_GITHUB_WEBHOOK_SECRET"]
-            const whSecret = "test-convex-webhook-hmac-secret"
-            process.env["OA_GITHUB_WEBHOOK_SECRET"] = whSecret
+        const failPayload = makeFailingCheckRunPayload("OpenAgentsInc/HttpColdStart", 77)
+        const syncPayload = makeSynchronizePrPayload("OpenAgentsInc/HttpColdStart", 77)
+        const failingClient: ConvexAdminClientApi = {
+          url: "http://offline.local",
+          query: () => Effect.fail(new ConvexAdminError("Convex unreachable", 502)),
+          mutation: () => Effect.fail(new ConvexAdminError("Convex unreachable", 502)),
+          action: () => Effect.fail(new ConvexAdminError("Convex unreachable", 502)),
+          watchDesktopExec: () => Effect.succeed(null)
+        }
 
-            // Shared backing stores for projects/PRs/events across simulated cold-start HTTP handlers
-            const teamStore = TeamProjectStore.makeMemory()
-            const workspaceStore = ProjectWorkspaceStore.makeMemory(teamStore)
-            const eventStore = yield* SessionEventStore.pipe(
-              Effect.provide(SessionEventStore.layerMemory)
-            )
+        const directOutage = yield* processGitHubWebhookEvent(
+          {
+            findTrackedPullRequests: () => Effect.succeed([]),
+            updatePullRequest: () => Effect.succeed(null),
+            dispatchThreadTurn: () => Effect.void,
+            tryAutoMergePr: () => Effect.succeed({ merged: false }),
+            stateStore: GitHubWebhookStateStore.makeConvex({ client: failingClient })
+          },
+          parseGitHubWebhookPayload("check_run", failPayload),
+          { deliveryId: "direct_offline_1" }
+        ).pipe(Effect.result)
+        expect(Result.isFailure(directOutage)).toBe(true)
+        if (Result.isFailure(directOutage)) {
+          expect(directOutage.failure).toBeInstanceOf(GitHubWebhookStateError)
+          expect(directOutage.failure.status).toBe(503)
+        }
 
-            const proj = yield* teamStore.upsertProject("acct_dev", {
-              name: "Webhook Cold Start Project"
-            })
-            const conv = yield* eventStore.createConversation("acct_dev", {
-              title: "Fix CI thread"
-            })
-            yield* workspaceStore.upsertPullRequest("acct_dev", proj.id, {
-              conversationId: conv.id,
-              repoSlug: "OpenAgentsInc/HttpColdStart",
-              prNumber: 77,
-              title: "HTTP cold-start breaker test",
-              branchName: "oa/issue-23",
-              autoFixCi: true
-            })
-
-            const makeHandler = (webhookStateStore: GitHubWebhookStateStoreApi) => {
-              const testLayer = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(
-                Layer.provide(
-                  Layer.mergeAll(
-                    SessionHub.layer.pipe(
-                      Layer.provideMerge(
-                        Layer.mergeAll(
-                          Layer.succeed(
-                            Auth,
-                            Auth.make({
-                              mode: "dev",
-                              sessionSecret: "webhook-http-test-session-secret",
-                              apiTokens: new Map(),
-                              defaultDevAccount: "acct_dev"
-                            })
-                          ),
-                          Layer.succeed(SessionEventStore, eventStore),
-                          Layer.succeed(TeamProjectStore, teamStore),
-                          Layer.succeed(ProjectWorkspaceStore, workspaceStore),
-                          Layer.succeed(GitHubWebhookStateStore, webhookStateStore),
-                          WorkerBackend.layerUnattached(),
-                          WorkspaceService.layerFromEnv
-                        )
-                      )
-                    )
-                  )
-                )
-              )
-              return HttpRouter.toWebHandler(testLayer)
-            }
-
-            const sendWebhook = async (
-              handler: (req: Request) => Promise<Response>,
-              eventName: string,
-              deliveryId: string,
-              payload: unknown
-            ) => {
-              const rawBody = JSON.stringify(payload)
-              const res = await handler(
-                new Request("http://localhost/api/webhooks/github", {
-                  method: "POST",
-                  headers: {
-                    "content-type": "application/json",
-                    "x-github-event": eventName,
-                    "x-github-delivery": deliveryId,
-                    "x-hub-signature-256": computeGitHubWebhookSignature(rawBody, whSecret)
-                  },
-                  body: rawBody
-                })
-              )
-              return { status: res.status, data: (await res.json()) as Record<string, any> }
-            }
-
-            const h1 = makeHandler(GitHubWebhookStateStore.makeConvex({ client }))
-            const h2 = makeHandler(GitHubWebhookStateStore.makeConvex({ client }))
-            const failingClient: ConvexAdminClientApi = {
-              url: "http://offline.local",
-              query: () => Effect.fail(new ConvexAdminError("Convex unreachable", 502)),
-              mutation: () => Effect.fail(new ConvexAdminError("Convex unreachable", 502)),
-              action: () => Effect.fail(new ConvexAdminError("Convex unreachable", 502)),
-              watchDesktopExec: () => Effect.succeed(null)
-            }
-            const hOffline = makeHandler(
-              GitHubWebhookStateStore.makeConvex({ client: failingClient })
-            )
-
-            try {
-              const failPayload = makeFailingCheckRunPayload("OpenAgentsInc/HttpColdStart", 77)
-              const syncPayload = makeSynchronizePrPayload("OpenAgentsInc/HttpColdStart", 77)
-
-              // Handler 1 handles deliveries 1..3
-              for (const dlv of ["http_dlv_1", "http_dlv_2", "http_dlv_3"]) {
-                const res = yield* Effect.promise(() =>
-                  sendWebhook(h1.handler, "check_run", dlv, failPayload)
-                )
-                expect(res.status).toBe(200)
-                expect(res.data.duplicate).toBe(false)
-                expect(res.data.actions.some((a: any) => a.kind === "turn_dispatched")).toBe(true)
-              }
-
-              // Handler 2 (fresh ApiRoutes instance — simulated cold start):
-              // Replayed http_dlv_1 is deduplicated!
-              const dupRes = yield* Effect.promise(() =>
-                sendWebhook(h2.handler, "check_run", "http_dlv_1", failPayload)
-              )
-              expect(dupRes.status).toBe(200)
-              expect(dupRes.data.duplicate).toBe(true)
-
-              // Delivery 4 trips the 3-round circuit breaker across cold start!
-              const tripRes = yield* Effect.promise(() =>
-                sendWebhook(h2.handler, "check_run", "http_dlv_4", failPayload)
-              )
-              expect(tripRes.status).toBe(200)
-              expect(
-                tripRes.data.actions.some((a: any) => a.kind === "circuit_breaker_escalated")
-              ).toBe(true)
-
-              // Delivery 5 (synchronize) resets counter; delivery 6 dispatches again
-              const syncRes = yield* Effect.promise(() =>
-                sendWebhook(h2.handler, "pull_request", "http_dlv_5", syncPayload)
-              )
-              expect(syncRes.status).toBe(200)
-
-              const resumeRes = yield* Effect.promise(() =>
-                sendWebhook(h2.handler, "check_run", "http_dlv_6", failPayload)
-              )
-              expect(resumeRes.status).toBe(200)
-              expect(resumeRes.data.actions.some((a: any) => a.kind === "turn_dispatched")).toBe(
-                true
-              )
-
-              // Fail-closed outage: Convex outage returns HTTP 503 (never silently falls back to RAM)
-              const offlineRes = yield* Effect.promise(() =>
-                sendWebhook(hOffline.handler, "check_run", "http_dlv_offline", failPayload)
-              )
-              expect(offlineRes.status).toBe(503)
-
-              // Direct processGitHubWebhookEvent also fails closed with GitHubWebhookStateError(503)
-              const directOutage = yield* processGitHubWebhookEvent(
-                {
-                  findTrackedPullRequests: () => Effect.succeed([]),
-                  updatePullRequest: () => Effect.succeed(null),
-                  dispatchThreadTurn: () => Effect.void,
-                  tryAutoMergePr: () => Effect.succeed({ merged: false }),
-                  stateStore: GitHubWebhookStateStore.makeConvex({ client: failingClient })
-                },
-                parseGitHubWebhookPayload("check_run", failPayload),
-                { deliveryId: "direct_offline_1" }
-              ).pipe(Effect.result)
-              expect(Result.isFailure(directOutage)).toBe(true)
-              if (Result.isFailure(directOutage)) {
-                expect(directOutage.failure).toBeInstanceOf(GitHubWebhookStateError)
-                expect(directOutage.failure.status).toBe(503)
-              }
-
-              // Non-critical reset failure on synchronize is logged and ignored (does NOT fail with 503)
-              const partialFailStore: GitHubWebhookStateStoreApi = {
-                ...GitHubWebhookStateStore.makeMemory(),
-                resetPrFixIteration: () =>
-                  Effect.fail(new GitHubWebhookStateError("Transient reset error", 503))
-              }
-              const resetSoft = yield* processGitHubWebhookEvent(
-                {
-                  findTrackedPullRequests: () =>
-                    Effect.succeed([{ pr: makeTrackedPr(), ownerAccountId: "acct_alice" }]),
-                  updatePullRequest: () => Effect.succeed(makeTrackedPr()),
-                  dispatchThreadTurn: () => Effect.void,
-                  tryAutoMergePr: () => Effect.succeed({ merged: false }),
-                  stateStore: partialFailStore
-                },
-                parseGitHubWebhookPayload("pull_request", syncPayload),
-                { deliveryId: "soft_reset_dlv" }
-              )
-              expect(resetSoft.ok).toBe(true)
-            } finally {
-              if (prevWhSecret === undefined) delete process.env["OA_GITHUB_WEBHOOK_SECRET"]
-              else process.env["OA_GITHUB_WEBHOOK_SECRET"] = prevWhSecret
-              yield* Effect.promise(() =>
-                Promise.all([h1.dispose(), h2.dispose(), hOffline.dispose()])
-              )
-            }
-          }).pipe(Effect.provide(makeConfectTestLayer()))
+        const partialFailStore: GitHubWebhookStateStoreApi = {
+          ...GitHubWebhookStateStore.makeMemory(),
+          resetPrFixIteration: () =>
+            Effect.fail(new GitHubWebhookStateError("Transient reset error", 503))
+        }
+        const resetSoft = yield* processGitHubWebhookEvent(
+          {
+            findTrackedPullRequests: () =>
+              Effect.succeed([{ pr: makeTrackedPr(), ownerAccountId: "acct_alice" }]),
+            updatePullRequest: () => Effect.succeed(makeTrackedPr()),
+            dispatchThreadTurn: () => Effect.void,
+            tryAutoMergePr: () => Effect.succeed({ merged: false }),
+            stateStore: partialFailStore
+          },
+          parseGitHubWebhookPayload("pull_request", syncPayload),
+          { deliveryId: "soft_reset_dlv" }
+        )
+        expect(resetSoft.ok).toBe(true)
+      })
   )
 
   it.effect("GitHubWebhookStateStore.layerFromEnv auto-selects Convex vs memory", () =>
@@ -885,89 +731,6 @@ describe("Issue #23 (WP-0.1) Part 2: Convex webhookState, GitHubWebhookStateStor
             expect(res.failure.status).toBe(503)
             expect(res.failure.message).toContain(`(${upstreamStatus})`)
           }
-        }
-
-        // 2. End-to-end HTTP POST /api/webhooks/github returns 503 (never 401) and invokes Effect.logError
-        const prevWhSecret = process.env["OA_GITHUB_WEBHOOK_SECRET"]
-        const whSecret = "test-401-fail-closed-webhook-secret"
-        process.env["OA_GITHUB_WEBHOOK_SECRET"] = whSecret
-
-        const capturedErrorLogs: Array<string> = []
-        const captureLogger = Logger.make(({ logLevel, message }) => {
-          if (String(logLevel) === "Error" || String(logLevel) === "Fatal") {
-            capturedErrorLogs.push(String(message))
-          }
-        })
-
-        const teamStore = TeamProjectStore.makeMemory()
-        const workspaceStore = ProjectWorkspaceStore.makeMemory(teamStore)
-        const eventStore = yield* SessionEventStore.pipe(
-          Effect.provide(SessionEventStore.layerMemory)
-        )
-        const authFailClient: ConvexAdminClientApi = {
-          url: "http://convex-401.local",
-          query: () => Effect.fail(new ConvexAdminError("Unauthorized deploy key", 401)),
-          mutation: () => Effect.fail(new ConvexAdminError("Unauthorized deploy key", 401)),
-          action: () => Effect.fail(new ConvexAdminError("Unauthorized deploy key", 401)),
-          watchDesktopExec: () => Effect.succeed(null)
-        }
-        const routeLayer = Layer.mergeAll(
-          ApiRoutes,
-          HttpServer.layerServices,
-          Logger.layer([captureLogger])
-        ).pipe(
-          Layer.provide(
-            SessionHub.layer.pipe(
-              Layer.provideMerge(
-                Layer.mergeAll(
-                  Layer.succeed(
-                    Auth,
-                    Auth.make({
-                      mode: "dev",
-                      sessionSecret: "webhook-401-session-secret",
-                      apiTokens: new Map(),
-                      defaultDevAccount: "acct_dev"
-                    })
-                  ),
-                  Layer.succeed(SessionEventStore, eventStore),
-                  Layer.succeed(TeamProjectStore, teamStore),
-                  Layer.succeed(ProjectWorkspaceStore, workspaceStore),
-                  Layer.succeed(
-                    GitHubWebhookStateStore,
-                    GitHubWebhookStateStore.makeConvex({ client: authFailClient })
-                  ),
-                  WorkerBackend.layerUnattached(),
-                  WorkspaceService.layerFromEnv
-                )
-              )
-            )
-          )
-        )
-        const { handler, dispose } = HttpRouter.toWebHandler(routeLayer)
-        try {
-          const rawBody = JSON.stringify(makeFailingCheckRunPayload("OpenAgentsInc/DemoRepo", 42))
-          const res = yield* Effect.promise(() =>
-            handler(
-              new Request("http://localhost/api/webhooks/github", {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  "x-github-event": "check_run",
-                  "x-github-delivery": "dlv_convex_401",
-                  "x-hub-signature-256": computeGitHubWebhookSignature(rawBody, whSecret)
-                },
-                body: rawBody
-              })
-            )
-          )
-          expect(res.status).toBe(503)
-          expect(
-            capturedErrorLogs.some((m) => m.includes("api.github_webhook_state_error status=503"))
-          ).toBe(true)
-        } finally {
-          if (prevWhSecret === undefined) delete process.env["OA_GITHUB_WEBHOOK_SECRET"]
-          else process.env["OA_GITHUB_WEBHOOK_SECRET"] = prevWhSecret
-          yield* Effect.promise(() => dispose())
         }
       })
   )

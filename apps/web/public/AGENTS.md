@@ -1,6 +1,6 @@
 ---
 title: OpenAgents AGENTS.md — Canonical Agent Setup, Self-Registration & Control Manual
-description: Machine-executable Detect -> Act -> Verify router for headless AI agent self-registration ($5 GitHub credit + /api/v1 inference), OpenAgents Desktop, local Agent Q, Split/Cloud E2EE GPUs, delegation, MCP, and Slack.
+description: Machine-executable Detect -> Act -> Verify router for headless AI agent self-registration ($5 GitHub credit + /api/v1 inference), Psionic Code, OpenAgents Desktop, local Agent Q, Split/Cloud E2EE GPUs, delegation, and MCP.
 canonical: https://openagents.com/AGENTS.md
 last-updated: 2026-12-14
 ---
@@ -47,46 +47,43 @@ curl -sS https://openagents.com/api/v1/chat/completions \
 ```
 Also supports `POST https://openagents.com/api/v1/messages` (Anthropic Messages), `POST https://openagents.com/api/v1/responses` (OpenAI Responses), and any OpenAI SDK pointed at `base_url="https://openagents.com/api/v1"`.
 
-## 2. Local Desktop & Agent Q (`$0.00`, Zero Auth)
+## 2. Local Psionic Code, Desktop & Agent Q (`$0.00`, Zero Auth)
 
-Install the standalone zero-dependency `oa-desktop` helper if not already on `PATH`, then run the read-only health probe:
+Install `psionic-code` and standalone MCP/chats helpers if not already on `PATH`, then run the read-only health probe:
 ```sh
-mkdir -p ~/.openagents/bin && curl -fsSL https://openagents.com/oa-desktop.cjs -o ~/.openagents/bin/oa-desktop && chmod +x ~/.openagents/bin/oa-desktop
+npm install -g psionic-code
+mkdir -p ~/.openagents/bin
+curl -fsSL https://openagents.com/oa-mcp.cjs   -o ~/.openagents/bin/oa-mcp   && chmod +x ~/.openagents/bin/oa-mcp
+curl -fsSL https://openagents.com/oa-chats.cjs -o ~/.openagents/bin/oa-chats && chmod +x ~/.openagents/bin/oa-chats
 export PATH="$HOME/.openagents/bin:$PATH"
-oa-desktop doctor --json
+psionic-code doctor
 ```
 
 | Goal | Command |
 |---|---|
-| Check local Agent Q + sidecar | `oa-desktop agent-q status --json` |
-| Run a local `$0.00` turn | `oa-desktop agent-q run "<prompt>" --cwd "$PWD" --json` |
-| List Tailscale GPU hosts | `oa-desktop agent-q hosts --infer --refresh --json` |
-| Connect Tailscale GPU Brain + local Hands | `oa-desktop agent-q ui set-routing --inference-host <HOST> --exec-host local --cwd "$PWD" --json` |
-| Connect zero-Tailscale Cloud GPU (`oat1_`) | `printf '%s\n' "$OA_INFER_INVITE" \| oa-desktop agent-q infer connect --infer-invite-stdin --json` |
-| Check active inference route | `oa-desktop agent-q infer status --json` |
-| List Antigravity & Claude delegates | `oa-desktop agent-q delegates --json` |
-| Delegate isolated worktree patch | `oa-desktop agent-q delegate antigravity "<prompt>" --mode worktree_patch --cwd "$PWD" --json` |
-| Validate Slack agent workspace | `pnpm --dir apps/web oa:slack check` |
-| Calibrate & run an RSI loop | `oa-pro rpc openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'` |
+| Run local runtime & MCP diagnostics | `psionic-code doctor` |
+| List or install local PQ4A models | `psionic-code models` |
+| Check logged-in Cloud account & credits | `psionic-code whoami` |
+| List managed daemon sessions | `psionic-code ps` |
+| Search Progressive MCP Gateway tools | `oa-mcp search --limit 10 --json` |
+| List synced cloud conversations | `oa-chats list --limit 10 --json` |
 
 ## 3. Focused Playbooks (Fetch Only What You Need)
 
 | Playbook | Area | Read When... |
 |---|---|---|
 | [`/agents/register.md`](https://openagents.com/agents/register.md) | Headless Agent Self-Registration, GitHub $5 Credit & API Inference | Register your own agent account with zero UI, send your owner a 1-click GitHub link to unlock $5.00 in prepaid credits + an `oa_live_...` API key, and run OpenAI/Anthropic-compatible inference on `/api/v1`. |
-| [`/agents/local-q.md`](https://openagents.com/agents/local-q.md) | Local Agent Q & Desktop Control Plane | Detect/launch OpenAgents Desktop, local Qwen4 (`$0.00`, zero auth), `desktop-control.json`, `oa-desktop agent-q`, and `/v1/*` HTTP. |
+| [`/agents/local-q.md`](https://openagents.com/agents/local-q.md) | Local Agent Q, Psionic Code & Desktop Control Plane | Detect/launch Psionic Code & OpenAgents Desktop, local PQ4A (`$0.00`, zero auth), `desktop-control.json`, and loopback HTTP/MCP. |
 | [`/agents/gpu-tunnels.md`](https://openagents.com/agents/gpu-tunnels.md) | Split Inference & Cloud GPU E2EE Tunnels | Decouple Brain (inference GPU) from Hands (tool repo) over Tailscale (`:47110`/`:47109`) or zero-Tailscale E2EE Cloud GPUs (`oat1_`). |
 | [`/agents/delegation.md`](https://openagents.com/agents/delegation.md) | Sovereign External Delegation (Antigravity & Claude SDK) | Discover and delegate isolated worktree patches to Google Antigravity (`agy acp` warm pool) and Anthropic Claude Agent SDK. |
-| [`/agents/mcp-and-handoff.md`](https://openagents.com/agents/mcp-and-handoff.md) | Zero-Secret MCP Gateway, Local Import & Workspace Handoff | Last-hop `/mcp/up/<serverId>` credential injection, local MCP discovery, `handoff.v1` git bundles, and `Edit from here` rewind. |
-| [`/agents/slack.md`](https://openagents.com/agents/slack.md) | Team Slack Coding Agent Setup & Operations | Generate Slack App manifests, validate skills/personas, bind channels to split GPUs, and run `oa:slack` locally or in prod. |
-| [`/agents/cloud.md`](https://openagents.com/agents/cloud.md) | Optional Cloud Sandboxes, Projects v2 & REST API v1 | Authenticate via OAuth 2.1 (`/auth.md`), run cloud Linux sandboxes, coordinate multi-repo Projects v2, and use `/api/v1/*`. |
-| [`/agents/rsi.md`](https://openagents.com/agents/rsi.md) | Recursive Self-Improvement as a Service (OpenAgents RSI) | Turnkey `/rsi`, `oa-pro rsi`, MCP `rsi_*`, and `@openagentsinc/workspace-sdk` (`sdk.rsi.*` & `sdk.surgery.*`) over sealed `Dev / Confirm / Vault` benchmarks in Cloud credits. |
+| [`/agents/mcp-and-handoff.md`](https://openagents.com/agents/mcp-and-handoff.md) | Zero-Secret MCP Gateway, Local Import & Workspace Handoff | Last-hop `/mcp/up/<serverId>` credential injection, local MCP discovery, `oa-mcp`, and `handoff.v1` git bundles. |
+| [`/agents/cloud.md`](https://openagents.com/agents/cloud.md) | Optional Cloud Sandboxes & REST API v1 | Authenticate via OAuth 2.1 (`/auth.md`), run cloud Linux sandboxes, sync conversations across devices, and use `/api/v1/*`. |
 
 ## 4. Loopback Control Plane (`~/.openagents/psionic-code/service.json`)
 
 Read `baseUrl` + `bearerToken` in code (`Authorization: Bearer <token>`) for direct local Psionic Code & Desktop control:
-- `GET /v1/models` · `POST /v1/chat/completions` (OpenAI SSE)
-- `POST /mcp/openagents` (local MCP) · `psionic-code acp` (bidirectional ACP stdio)
+- `http://127.0.0.1:<port>/v1/models` · `http://127.0.0.1:<port>/v1/chat/completions` (OpenAI SSE)
+- `http://127.0.0.1:<port>/mcp/openagents` (local MCP) · `psionic-code acp` (bidirectional ACP stdio)
 
 ## 5. Additional Machine Discovery
 

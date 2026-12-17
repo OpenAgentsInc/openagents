@@ -92,7 +92,7 @@ const makeDesktopAppTestLayer = (
 
 describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (HtmlPlay)", () => {
   it.effect(
-    "renders OAComposer with ProseMirror shell, submits prompts, handles Stop, and opens /model picker",
+    "renders OAComposer with textarea shell, submits prompts, handles Stop, and opens /model picker",
     () =>
       Effect.gen(function* () {
         resetAppNativeBridgeForTests()
@@ -117,13 +117,13 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           yield* play.expect(Locator.testId("app-composer-bar")).toExist()
           yield* play
             .expect(Locator.testId("app-composer-bar"))
-            .toHaveAttribute("data-composer-engine", "prosemirror")
+            .toHaveAttribute("data-composer-engine", "textarea")
           yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
           yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
           yield* play.expect(Locator.testId("app-input")).toExist()
           yield* play
             .expect(Locator.testId("app-input"))
-            .toHaveAttribute("data-oa-editor", "prosemirror")
+            .toHaveAttribute("data-oa-editor", "textarea")
           yield* play.expect(Locator.testId("app-submit")).toExist()
           yield* play.expect(Locator.testId("app-context-strip")).toExist()
           yield* play.expect(Locator.testId("app-model-trigger")).toExist()

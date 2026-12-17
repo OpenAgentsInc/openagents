@@ -44,11 +44,6 @@ import {
   deriveBrowserApprovalSecret,
   encryptBrowserSessionSnapshot
 } from "../server/BrowserSessionVault.ts"
-import {
-  parseServerHelloRecord,
-  probePublicDomainPqTls,
-  TLS13_HELLO_RETRY_REQUEST_RANDOM_HEX
-} from "../server/SarahTlsProbe.ts"
 import { SyncTokenError, SyncTokenService } from "../server/SyncTokenService.ts"
 import {
   decryptGitHubToken,
@@ -62,13 +57,6 @@ import {
   makeProviderVaultKeyRing,
   ProviderVaultCryptoError
 } from "../server/ProviderVaultCrypto.ts"
-import {
-  decryptOAuthBundle,
-  decryptOAuthStateEnvelope,
-  encryptOAuthBundle,
-  encryptOAuthStateEnvelope,
-  type StoredTokenBundle
-} from "../server/connectors/ScopedConnectorStore.ts"
 import { SecretRoutes } from "../server/routes/secretRoutes.ts"
 import { makeOnePasswordCliDriver } from "../server/secrets/OnePasswordSecretProvider.ts"
 import {
@@ -338,123 +326,7 @@ describe("P0-2: GitHubConnectionStore strict GCM validation, AAD binding, prod g
   )
 })
 
-describe("P0-3: ScopedConnectorStore strict GCM tag/IV validation, keyVersion AAD binding, and ProviderVaultCrypto prod guard", () => {
-  const ring = makeProviderVaultKeyRing({
-    activeVersion: "k2",
-    keys: {
-      k1: "vault-secret-k1",
-      k2: "vault-secret-k2"
-    }
-  })
-
-  const aadMeta = {
-    ownerScope: "account" as const,
-    ownerId: "acct_alice",
-    provider: "google_drive",
-    connectionId: "conn_1"
-  }
-
-  const sampleBundle: StoredTokenBundle = {
-    version: 1,
-    authKind: "oauth2_pkce",
-    accessToken: "ya29.secret-access-token",
-    refreshToken: "1//secret-refresh-token",
-    tokenType: "Bearer",
-    scope: "https://www.googleapis.com/auth/drive.readonly",
-    obtainedAtMs: Date.now(),
-    expiresAtMs: Date.now() + 3600_000
-  }
-
-  it.effect("binds keyVersion in AAD, rejects truncated tags and cross-version/cross-tenant tampering, and supports legacy v1 reads", () =>
-    Effect.gen(function*() {
-      const enc = yield* encryptOAuthBundle(ring, sampleBundle, aadMeta)
-      assert.isTrue(enc.tokenEnc.startsWith("v2:k2:"))
-
-      const dec = yield* decryptOAuthBundle(ring, enc.tokenEnc, aadMeta)
-      assert.strictEqual(dec.accessToken, sampleBundle.accessToken)
-
-      // 1. Truncated GCM tag MUST fail
-      const parts = enc.tokenEnc.split(":")
-      const truncTag = Buffer.from(parts[3]!, "base64url").subarray(0, 4).toString("base64url")
-      const truncErr = yield* Effect.flip(
-        decryptOAuthBundle(ring, `${parts[0]}:${parts[1]}:${parts[2]}:${truncTag}:${parts[4]}`, aadMeta)
-      )
-      assert.strictEqual(truncErr.code, "decrypt_failed")
-
-      // 2. Cross-tenant AAD tampering MUST fail
-      const crossTenantErr = yield* Effect.flip(
-        decryptOAuthBundle(ring, enc.tokenEnc, { ...aadMeta, ownerId: "acct_mallory" })
-      )
-      assert.strictEqual(crossTenantErr.code, "decrypt_failed")
-
-      // 3. Cross-keyVersion tampering (even if another ring aliases the same raw key bytes under k1!) MUST fail
-      const sameKeyBytesRing = {
-        activeVersion: "k1",
-        keys: new Map<string, Buffer>([
-          ["k1", ring.keys.get("k2")!],
-          ["k2", ring.keys.get("k2")!]
-        ]),
-        ephemeral: false
-      }
-      const forgedVersionEnc = `v2:k1:${parts[2]}:${parts[3]}:${parts[4]}`
-      const crossVersionErr = yield* Effect.flip(
-        decryptOAuthBundle(sameKeyBytesRing, forgedVersionEnc, aadMeta)
-      )
-      assert.strictEqual(crossVersionErr.code, "decrypt_failed")
-
-      // 4. Legacy v1 envelope still decrypts when valid, but rejects truncated GCM tag!
-      const iv = randomBytes(12)
-      const cipher = createCipheriv("aes-256-gcm", ring.keys.get("k1")!, iv, { authTagLength: 16 })
-      cipher.setAAD(
-        Buffer.from(
-          `oa-oauth:v1:${aadMeta.ownerScope}:${aadMeta.ownerId}:${aadMeta.provider}:${aadMeta.connectionId}`,
-          "utf8"
-        )
-      )
-      const ct = Buffer.concat([cipher.update(JSON.stringify(sampleBundle), "utf8"), cipher.final()])
-      const tag = cipher.getAuthTag()
-      const legacyV1 = `v1:k1:${iv.toString("base64url")}:${tag.toString("base64url")}:${ct.toString("base64url")}`
-      const decLegacy = yield* decryptOAuthBundle(ring, legacyV1, aadMeta)
-      assert.strictEqual(decLegacy.accessToken, sampleBundle.accessToken)
-
-      const legacyTrunc = `v1:k1:${iv.toString("base64url")}:${tag.subarray(0, 8).toString("base64url")}:${ct.toString("base64url")}`
-      const legacyTruncErr = yield* Effect.flip(decryptOAuthBundle(ring, legacyTrunc, aadMeta))
-      assert.strictEqual(legacyTruncErr.code, "decrypt_failed")
-    })
-  )
-
-  it("enforces strict GCM tag/IV lengths and keyVersion AAD on OAuth state envelopes", () => {
-    const state = encryptOAuthStateEnvelope(ring, { nonce: "n1", ownerId: "acct_alice" })
-    assert.isNotNull(state)
-    assert.isTrue(state!.startsWith("oa_sc_v2.k2."))
-
-    const parsed = decryptOAuthStateEnvelope<{ nonce: string; ownerId: string }>(ring, state!)
-    assert.deepStrictEqual(parsed, { nonce: "n1", ownerId: "acct_alice" })
-
-    // Truncated tag rejected
-    const parts = state!.split(".")
-    const truncTag = Buffer.from(parts[3]!, "base64url").subarray(0, 4).toString("base64url")
-    assert.isNull(
-      decryptOAuthStateEnvelope(ring, `${parts[0]}.${parts[1]}.${parts[2]}.${truncTag}.${parts[4]}`)
-    )
-
-    // Cross-version tampering rejected even if raw key bytes match
-    const sameKeyBytesRing = {
-      activeVersion: "k1",
-      keys: new Map<string, Buffer>([
-        ["k1", ring.keys.get("k2")!],
-        ["k2", ring.keys.get("k2")!]
-      ]),
-      ephemeral: false
-    }
-    assert.isNull(
-      decryptOAuthStateEnvelope(
-        sameKeyBytesRing,
-        `oa_sc_v2.k1.${parts[2]}.${parts[3]}.${parts[4]}`
-      )
-    )
-  })
-
+describe("P0-3: ProviderVaultCrypto prod guard", () => {
   it("fails closed in ProviderVaultCrypto for NODE_ENV=production and Cloud Run K_SERVICE", () => {
     for (const prodEnv of [
       { NODE_ENV: "production" },
@@ -1121,79 +993,7 @@ describe("Track A P1/P2 Hardening: Vaults, SyncTokenService, BrowserSessionVault
     })
   )
 
-  it("P1-5: SarahTlsProbe rejects deprecated 0x6399 draft PQ, detects TLS 1.3 HelloRetryRequest, and Auth drops unverified parseNip98AuthHeader", async () => {
-    // 1. Deprecated draft group 0x6399 (X25519Kyber768Draft00) MUST NOT count as pqReady
-    const draftRes = await probePublicDomainPqTls("draft-kyber.example.com", {
-      lookupFn: async () => [{ address: "1.1.1.1", family: 4 }],
-      rawHandshakeFn: async () => ({
-        tlsVersion: "TLSv1.3",
-        cipherSuite: "TLS_AES_128_GCM_SHA256",
-        groupCode: 0x6399
-      })
-    })
-    assert.isTrue(draftRes.reachable)
-    assert.isFalse(draftRes.pqReady)
-    assert.strictEqual(draftRes.negotiatedGroup, "X25519Kyber768Draft00")
-    assert.include(draftRes.summary, "deprecated draft")
-
-    // 2. Build a real RFC 8446 TLS 1.3 HelloRetryRequest wire buffer and verify detection
-    const buildServerHelloWire = (randomBytes32: Buffer, selectedGroup: number): Buffer => {
-      const extSupportedVersions = Buffer.from([0x00, 0x2b, 0x00, 0x02, 0x03, 0x04])
-      const extKeyShare = Buffer.from([
-        0x00,
-        0x33,
-        0x00,
-        0x02,
-        (selectedGroup >> 8) & 0xff,
-        selectedGroup & 0xff
-      ])
-      const exts = Buffer.concat([extSupportedVersions, extKeyShare])
-      const body = Buffer.concat([
-        Buffer.from([0x03, 0x03]), // legacy_version TLS 1.2
-        randomBytes32,
-        Buffer.from([0x00]), // legacy_session_id_echo length 0
-        Buffer.from([0x13, 0x01]), // TLS_AES_128_GCM_SHA256
-        Buffer.from([0x00]), // legacy_compression_method
-        Buffer.from([(exts.length >> 8) & 0xff, exts.length & 0xff]),
-        exts
-      ])
-      const hs = Buffer.concat([
-        Buffer.from([0x02, (body.length >> 16) & 0xff, (body.length >> 8) & 0xff, body.length & 0xff]),
-        body
-      ])
-      return Buffer.concat([
-        Buffer.from([0x16, 0x03, 0x03, (hs.length >> 8) & 0xff, hs.length & 0xff]),
-        hs
-      ])
-    }
-
-    const hrrWire = buildServerHelloWire(
-      Buffer.from(TLS13_HELLO_RETRY_REQUEST_RANDOM_HEX, "hex"),
-      0x11eb
-    )
-    const parsedHrr = parseServerHelloRecord(hrrWire)
-    assert.isNotNull(parsedHrr)
-    assert.isTrue(parsedHrr?.isHelloRetryRequest)
-    assert.strictEqual(parsedHrr?.tlsVersion, "TLSv1.3")
-    assert.strictEqual(parsedHrr?.groupCode, 0x11eb)
-
-    const hrrProbe = await probePublicDomainPqTls("hrr.example.com", {
-      lookupFn: async () => [{ address: "1.1.1.1", family: 4 }],
-      rawHandshakeFn: async () => parsedHrr!
-    })
-    assert.isTrue(hrrProbe.reachable)
-    assert.isFalse(hrrProbe.pqReady)
-    assert.isNull(hrrProbe.negotiatedGroup)
-    assert.include(hrrProbe.error ?? "", "HelloRetryRequest")
-
-    // Normal final ServerHello with 0x11ec parses with isHelloRetryRequest: false
-    const normalWire = buildServerHelloWire(randomBytes(32), 0x11ec)
-    const parsedNormal = parseServerHelloRecord(normalWire)
-    assert.isNotNull(parsedNormal)
-    assert.isFalse(parsedNormal?.isHelloRetryRequest)
-    assert.strictEqual(parsedNormal?.groupCode, 0x11ec)
-
-    // 3. Unverified parseNip98AuthHeader has been removed from Auth.ts
+  it("P1-5: Auth drops unverified parseNip98AuthHeader", () => {
     assert.isUndefined((AuthModule as Record<string, unknown>)["parseNip98AuthHeader"])
   })
 

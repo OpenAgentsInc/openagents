@@ -9,7 +9,6 @@ import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GatewayV1Service } from "../server/GatewayV1Service.ts"
 import { MeshService } from "../server/MeshService.ts"
-import { SwarmXpRewardsService } from "../server/SwarmXpRewardsService.ts"
 import { GatewayV1Routes } from "../server/routes/gatewayV1Routes.ts"
 import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 
@@ -142,9 +141,8 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
     }
 
     const desktopHostHub = DesktopHostHub.makeMemory()
-    const swarmXp = SwarmXpRewardsService.make(creditLedger)
     const meshService = await Effect.runPromise(
-      MeshService.makeEffect({ creditLedger, desktopHostHub, swarmXp })
+      MeshService.makeEffect({ creditLedger, desktopHostHub })
     )
     const kFull = await Effect.runPromise(
       meshService.createApiKey("acct_gw_test", {

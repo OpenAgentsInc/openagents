@@ -30,7 +30,7 @@ import {
 } from "@openagentsinc/shared/wire.ts"
 import { getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 import { sessionControlService } from "../services/SessionControlService.ts"
-import { dispatchComposerDraft } from "@openagentsinc/ui/composer/prosemirror"
+import { dispatchComposerDraft, OAComposer } from "@openagentsinc/ui/composer"
 import {
   buildComposerModelOptions,
   OAComposerRuntimeOptionSchema,
@@ -41,7 +41,6 @@ import {
   OASelectedModelTarget,
   OAVoiceState
 } from "@openagentsinc/ui/composer"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { ErrorBanner } from "@openagentsinc/ui/ai"
 import {
   CommandAck,

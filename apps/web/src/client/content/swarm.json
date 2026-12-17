@@ -1,7 +1,7 @@
 {
   "title": "Global open model swarm",
   "subtitle": "Four compute planes and BitTorrent v2 open weights, metered in credits.",
-  "primaryCta": { "label": "Start earning", "href": "/mesh/earn" },
+  "primaryCta": { "label": "Explore network", "href": "/mesh/network" },
   "secondaryCta": { "label": "Open Playground", "href": "/playground" },
   "downloadCta": { "label": "Download Desktop", "href": "/download" },
   "stage": {
@@ -102,8 +102,8 @@
           "Credit payouts"
         ],
         "summary": "Community GPUs with local priority.",
-        "actionLabel": "Start earning",
-        "actionHref": "/mesh/earn"
+        "actionLabel": "Explore network",
+        "actionHref": "/mesh/network"
       }
     }
   ],
@@ -141,8 +141,8 @@
         "metricValue": "< 5 ms",
         "metricDelta": "preemption",
         "summary": "Your local work always wins. Earn NIP-XP across five classes and credit payouts.",
-        "actionLabel": "Start earning",
-        "actionHref": "/mesh/earn"
+        "actionLabel": "Explore network",
+        "actionHref": "/mesh/network"
       },
       "forge": {
         "eyebrow": "Adapters",

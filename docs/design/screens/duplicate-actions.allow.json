@@ -117,7 +117,7 @@
   {
     "screen": "mesh-logged-out",
     "pair": ["swarm-cta-earn", "swarm-bento-earn-cta"],
-    "reason": "Hero CTA and Owner-first Earn Mode bento card both navigate to /mesh/earn from different page sections."
+    "reason": "Hero CTA and Owner-first Earn Mode bento card both navigate to /mesh/network from different page sections."
   },
   {
     "screen": "mesh-logged-out",

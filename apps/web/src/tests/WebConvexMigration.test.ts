@@ -21,8 +21,7 @@ import {
   ConversationsQuery,
   ConversationsStreamQuery,
   DesktopHostsQuery,
-  EnvironmentsQuery,
-  ProjectsQuery
+  EnvironmentsQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import { ConvexBrowserClient } from "../client/services/ConvexClientLayer.ts"
 import { LocalCache } from "../client/services/LocalCache.ts"
@@ -1525,17 +1524,15 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
         const convStreamSvc = yield* ConversationsStreamQuery
         const envSvc = yield* EnvironmentsQuery
         const deskSvc = yield* DesktopHostsQuery
-        const projSvc = yield* ProjectsQuery
         const balSvc = yield* AccountBalancesQuery
 
         const convs = yield* convSvc({ refresh: 1 })
         const convStreamFirst = yield* Stream.runCollect(Stream.take(convStreamSvc({}), 1))
         const envs = yield* envSvc({ refresh: 1 })
         const desks = yield* deskSvc({ refresh: 1 })
-        const projs = yield* Stream.runCollect(Stream.take(projSvc({ refresh: 1 }), 1))
         const bals = yield* Stream.runCollect(Stream.take(balSvc({ refresh: 1 }), 1))
 
-        return { convs, convStreamFirst, envs, desks, projs, bals }
+        return { convs, convStreamFirst, envs, desks, bals }
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -1545,7 +1542,6 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
             ConversationsStreamQuery.layerConvex.pipe(Layer.provide(deps)),
             EnvironmentsQuery.layerConvex.pipe(Layer.provide(deps)),
             DesktopHostsQuery.layerConvex.pipe(Layer.provide(deps)),
-            ProjectsQuery.layerConvex.pipe(Layer.provide(deps)),
             AccountBalancesQuery.layerConvex.pipe(Layer.provide(deps))
           )
         )
@@ -1555,7 +1551,6 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
       assert.strictEqual(results.convStreamFirst[0]?.conversations[0]?.id, "cnv_ws_1")
       assert.strictEqual(results.envs.environments[0]?.name, "Convex Env")
       assert.strictEqual(results.desks.hosts[0]?.label, "Studio Mac")
-      assert.strictEqual(results.projs[0]?.projects[0]?.githubRepo, "OpenAgentsInc/openagents")
       assert.strictEqual(results.bals[0]?.balance?.paidMsat, 250_000)
     })
   )

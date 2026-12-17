@@ -58,8 +58,6 @@ import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { GoalVerifier } from "../server/GoalVerifier.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -768,7 +766,7 @@ rl.on("line", (line) => {
         WorkerBackend.layerUnattached(),
         DesktopHostHub.layerMemory,
         WorkspaceService.layerFromEnv,
-        ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory)),
+        TeamProjectStore.layerMemory,
         McpGateway.layer.pipe(
           Layer.provideMerge(McpOAuthClient.layer),
           Layer.provideMerge(
@@ -781,8 +779,7 @@ rl.on("line", (line) => {
         )
       )
       const withGitHub = GitHubPrService.layer.pipe(Layer.provideMerge(baseStores))
-      const withHub = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
-      const fullControlPlane = ProjectCoordinator.layer.pipe(Layer.provideMerge(withHub))
+      const fullControlPlane = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
 
       const routesLayer = Layer.mergeAll(makeMcpHttpRoutes(), HttpServer.layerServices).pipe(
         Layer.provide(fullControlPlane),
@@ -838,7 +835,7 @@ rl.on("line", (line) => {
                 name: "openagents-gateway",
                 handler: makeProgressiveGatewayMcpBridge({
                   mode: "web_handler",
-                  handler: inProcessGatewayWeb.handler,
+                  handler: (req: Request) => inProcessGatewayWeb.handler(req),
                   endpointUrl: "https://openagents.com/mcp/gateway",
                   resolveHeaders: (caller) => ({
                     authorization: `Bearer ${signSessionToken(
@@ -915,7 +912,7 @@ rl.on("line", (line) => {
                 method: "tools/call",
                 params: {
                   name: "search",
-                  arguments: { namespace: "openagents.projects", limit: 5 },
+                  arguments: { namespace: "openagents.conversations", limit: 5 },
                   _meta: {
                     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
                     "io.modelcontextprotocol/clientCapabilities": {},
@@ -932,7 +929,7 @@ rl.on("line", (line) => {
               expect(searchRes.result.isError).not.toBe(true)
               expect(
                 searchRes.result.structuredContent?.items.some((i) =>
-                  i.path.startsWith("openagents.projects.")
+                  i.path.startsWith("openagents.conversations.")
                 )
               ).toBe(true)
 
@@ -946,8 +943,8 @@ rl.on("line", (line) => {
                   name: "call",
                   arguments: {
                     calls: {
-                      path: "openagents.projects.create",
-                      input: { name: "Alice Private ACP Project" }
+                      path: "openagents.conversations.create",
+                      input: { title: "Alice Private ACP Thread" }
                     }
                   },
                   _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
@@ -962,18 +959,18 @@ rl.on("line", (line) => {
                 params: {
                   name: "call",
                   arguments: {
-                    calls: { path: "openagents.projects.list", input: {} }
+                    calls: { path: "openagents.conversations.list", input: {} }
                   },
                   _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" }
                 }
               })) as {
                 readonly result: {
                   readonly structuredContent: {
-                    readonly results: ReadonlyArray<{ readonly value?: { readonly projects?: ReadonlyArray<unknown> } }>
+                    readonly results: ReadonlyArray<{ readonly value?: { readonly conversations?: ReadonlyArray<unknown> } }>
                   }
                 }
               }
-              expect(bobProjectsRes.result.structuredContent.results[0]?.value?.projects ?? []).toEqual([])
+              expect(bobProjectsRes.result.structuredContent.results[0]?.value?.conversations ?? []).toEqual([])
 
               // 4. Unsupported inner MCP protocol version -> outer success with inner MCP -32022 error!
               const badProtoRes = (yield* agentRpc.request(CLIENT_METHODS.mcp_message, {

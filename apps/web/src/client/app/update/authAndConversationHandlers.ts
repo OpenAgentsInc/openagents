@@ -80,7 +80,6 @@ import {
 import { reconcileAutonomousWakeups } from "../workerEventReducer.ts"
 import { bareMessagesEquivalent } from "../views/subagentsAndJobsViews.ts"
 import { fetchAppEnvironmentsCmd } from "../environmentCommands.ts"
-import { tryHandleVizOrSurgerySlash } from "./surgeryStudioHandlers.ts"
 import { defineAppUpdateHandlers } from "./types.ts"
 import { formatRichAttachmentsAndChips } from "./promptFormat.ts"
 import { type AppMsg } from "../msg.ts"
@@ -1381,8 +1380,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         bareVoiceRuntime.sendText(trimmedPrompt)
         return $.evolve({ draft: "" })
       }
-      const slashRes = tryHandleVizOrSurgerySlash($, prompt)
-      if (slashRes !== null) return slashRes
       if (
         attachments.length > 0 &&
         isAppModelTextOnly($.model.selectedModel, $.model.localModel)

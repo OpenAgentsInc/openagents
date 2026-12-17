@@ -398,26 +398,18 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
       0
     )
     const teams = AsyncResult.isSuccess($.queries.teams) ? $.queries.teams.value.teams : []
-    const projects = AsyncResult.isSuccess($.queries.projects)
-      ? $.queries.projects.value.projects
-      : []
+    const projects: ReadonlyArray<never> = []
     const activeTeam = $.model.activeTeamId
       ? (teams.find((t) => t.id === $.model.activeTeamId) ?? null)
       : null
-    const activeProject = $.model.activeProjectId
-      ? (projects.find((p) => p.id === $.model.activeProjectId) ?? null)
-      : null
-    const sessionProject = snapshot?.projectId
-      ? (projects.find((p) => p.id === snapshot.projectId) ?? null)
-      : null
-    const effectiveProject = activeProject ?? (messageCount > 0 ? sessionProject : null)
+    const effectiveProject = null
     const authStatus = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
     const acctKey = authStatus?.accountId ?? authStatus?.email ?? null
     const preferredEnvId =
       $.model.activeEnvId ??
       (snapshot?.environmentId?.trim() || null) ??
       readSessionEnvHint($.model.sessionId, acctKey) ??
-      (effectiveProject === null && activeTeam === null
+      (activeTeam === null
         ? (readWorkspaceContextHint(acctKey).activeEnvId ?? null)
         : null)
     const activeEnv = resolveActiveEnvironment({
@@ -429,10 +421,7 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
       projects
     })
     const envId = activeEnv.id
-    const repos =
-      activeProject && activeProject.repos.length > 0
-        ? [...activeProject.repos]
-        : [...activeEnv.repos]
+    const repos = [...activeEnv.repos]
     const setupCommand = activeEnv.setupCommand
     if (running) {
       return $.evolve({

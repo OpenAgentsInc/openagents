@@ -15,7 +15,6 @@ import {
   TURN_STATE_RUNNING
 } from "@openagentsinc/shared/turn-recovery.ts"
 import { captureGitCheckpointAtRoot } from "../../sandbox/workspace.ts"
-import { notifyRuntimeSupervisionEvent } from "../MobilePushService.ts"
 import type { AttachedWorkerSession, SandboxBridgeError } from "../SandboxBridge.ts"
 import { applyWorkerEvent } from "./sessionEventReducer.ts"
 import {
@@ -38,7 +37,6 @@ export const createSessionWorkerSupervisor = (
     store,
     backend,
     providerAccountServiceOpt,
-    mobilePushOpt,
     creditLedgerOpt,
     sessions,
     pendingAttach
@@ -206,75 +204,6 @@ export const createSessionWorkerSupervisor = (
                 )
               } else {
                 forkInSession(managed, turnCtx.syncProjectThreadEventEffect(managed, ev))
-              }
-              if (mobilePushOpt._tag === "Some") {
-                const pushBase = {
-                  accountId: managed.accountId,
-                  conversationId: managed.sessionId,
-                  ...(managed.snapshot.projectId ? { projectId: managed.snapshot.projectId } : {}),
-                  ...(prevTurnId.length > 0 ? { turnId: prevTurnId } : {}),
-                  threadTitle: managed.snapshot.title || managed.sessionId,
-                  ...(managed.activeRuntimeId ? { runtimeId: managed.activeRuntimeId } : {}),
-                  ...(managed.activeRuntimeLabel
-                    ? { runtimeLabel: managed.activeRuntimeLabel }
-                    : {}),
-                  ...(managed.activeRuntimeKind
-                    ? { runtimeKind: managed.activeRuntimeKind }
-                    : {})
-                }
-                if (ev.kind === "permit") {
-                  forkInSession(
-                    managed,
-                    notifyRuntimeSupervisionEvent(
-                      mobilePushOpt.value,
-                      ev.question
-                        ? {
-                            ...pushBase,
-                            kind: "question",
-                            ticket: ev.ticket,
-                            question: ev.title || ev.command || "Input requested"
-                          }
-                        : {
-                            ...pushBase,
-                            kind: "approval",
-                            ticket: ev.ticket,
-                            title: ev.title || "Approval required",
-                            ...(ev.command ? { command: ev.command } : {})
-                          }
-                    )
-                  )
-                } else if (ev.kind === "ended") {
-                  const endedFailed =
-                    ev.ending === "failed" ||
-                    ev.ending === "bad_replies" ||
-                    ev.ending === "no_capacity" ||
-                    ev.ending === "usage_limit"
-                  const endedCancelled =
-                    ev.ending === "cancelled" || ev.ending === "stopped"
-                  forkInSession(
-                    managed,
-                    notifyRuntimeSupervisionEvent(
-                      mobilePushOpt.value,
-                      endedFailed
-                        ? {
-                            ...pushBase,
-                            kind: "failed",
-                            error: ev.text || ev.ending
-                          }
-                        : endedCancelled
-                          ? {
-                              ...pushBase,
-                              kind: "cancelled",
-                              reason: ev.text || ev.ending
-                            }
-                          : {
-                              ...pushBase,
-                              kind: "completed",
-                              summary: ev.text || "Turn completed"
-                            }
-                    )
-                  )
-                }
               }
               const shouldDeductInHub =
                 ev.kind === "ended" &&

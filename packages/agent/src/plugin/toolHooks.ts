@@ -334,7 +334,12 @@ export const registerHarnessToolHooks = (
                   activeWt.parentCwd,
                   activeWt.worktreeCwd
                 )
-                event.input = { ...inpRec, path: translated }
+                event.input = {
+                  ...inpRec,
+                  path: translated,
+                  ...(typeof inpRec["filePath"] === "string" ? { filePath: translated } : {}),
+                  ...(typeof inpRec["file_path"] === "string" ? { file_path: translated } : {})
+                }
               }
             } else if (event.tool === "glob" || event.tool === "grep") {
               const rawP = strField(inpRec, "path", "filePath", "file_path")

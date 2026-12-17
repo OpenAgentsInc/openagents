@@ -3,10 +3,9 @@ import {
   isToolAllowedForMemberRole,
   parseToolPatternList
 } from "@openagentsinc/shared/scoped-connectors.ts"
-import { parseStoredResourceFilter } from "../server/connectors/ScopedConnectorStore.ts"
 
 describe("Role-scoped custom MCP tool allowlists (#14493)", () => {
-  it("enforces per-role tool allowlist patterns, negations, and admin/owner defaults, and round-trips filter JSON", () => {
+  it("enforces per-role tool allowlist patterns, negations, and admin/owner defaults", () => {
     const patterns = parseToolPatternList("sales_*, lookup_account, !sales_delete_*\nread_metrics")
     expect(patterns).toEqual(["sales_*", "lookup_account", "!sales_delete_*", "read_metrics"])
 
@@ -27,18 +26,5 @@ describe("Role-scoped custom MCP tool allowlists (#14493)", () => {
     const strictAllowlist = { ...allowlist, admin: ["!db_drop_*"] }
     expect(isToolAllowedForMemberRole(strictAllowlist, "admin", "db_drop_table").allowed).toBe(false)
     expect(isToolAllowedForMemberRole(strictAllowlist, "admin", "sales_delete_deal").allowed).toBe(true)
-
-    // Round-trip through ScopedConnectorStore.parseStoredResourceFilter
-    const rawJson = JSON.stringify({
-      kind: "generic",
-      resourceId: "https://sales-mcp.internal",
-      resourceName: "Sales CRM MCP",
-      roleToolAllowlist: allowlist
-    })
-    const parsed = parseStoredResourceFilter(rawJson)
-    expect(parsed.kind).toBe("generic")
-    if (parsed.kind === "generic") {
-      expect(parsed.roleToolAllowlist).toEqual(allowlist)
-    }
   })
 })

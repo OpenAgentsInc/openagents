@@ -22,7 +22,7 @@ import type { AddressInfo } from "node:net"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { afterEach, describe, expect, it } from "vitest"
-import { createNewSeederIdentity, createSignedSeederLinkEvent } from "@openagentsinc/agent"
+import { createNewSeederIdentity } from "@openagentsinc/agent"
 import { computeAttBindingV2, type AttBindingV2Input } from "@openagentsinc/shared/att-verifier.ts"
 import {
   OA3E_SUITE_ORTHOGONAL_XCP,
@@ -46,14 +46,13 @@ import {
   verifyNostrEvent,
   type SignedNostrEvent
 } from "@openagentsinc/shared/nip-schnorr.ts"
-import { buildPylonVerdictEvent } from "@openagentsinc/shared/pylon-xp.ts"
 import {
   Sha256,
   bytesToHex,
   sha256Hex,
   utf8Encode
 } from "@openagentsinc/shared/sha256.ts"
-import { generateNostrKeypair, SWARM_XP_KINDS } from "@openagentsinc/shared/swarm-xp.ts"
+import { generateNostrKeypair } from "@openagentsinc/shared/swarm-xp.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
@@ -80,8 +79,6 @@ import { makeSwarmDualLedgerSettler } from "../server/lib/swarmDualLedgerSettlem
 import { MeshService } from "../server/MeshService.ts"
 import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 import { MeshRoutes } from "../server/routes/meshRoutes.ts"
-import { SwarmXpRoutes } from "../server/routes/swarmXpRoutes.ts"
-import { SwarmXpRewardsService } from "../server/SwarmXpRewardsService.ts"
 
 const TEST_SECRET = "lane3-test-session-secret-0123456789abcdef"
 const INTERNAL_SECRET = "lane3-internal-tco-admin-secret"
@@ -675,12 +672,10 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
     expect(discovered[0]?.region).toBe("eu-central")
 
     const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: false })
-    const swarmXp = SwarmXpRewardsService.make(creditLedger, { nostrPublisher })
     const desktopHostHub = DesktopHostHub.makeMemory()
     const meshService = await Effect.runPromise(
       MeshService.makeEffect({
         creditLedger,
-        swarmXp,
         desktopHostHub,
         nostrPublisher
       })
@@ -698,20 +693,20 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
     )
     const appLayer = Layer.mergeAll(
       MeshRoutes,
-      SwarmXpRoutes,
       HttpServer.layerServices
     ).pipe(
       Layer.provide(
         Layer.mergeAll(
           authLayer,
           Layer.succeed(MeshService, meshService),
-          Layer.succeed(SwarmXpRewardsService, swarmXp),
           Layer.succeed(CreditLedgerService, creditLedger),
           Layer.succeed(DesktopHostHub, desktopHostHub)
         )
       )
     )
-    const { handler, dispose } = HttpRouter.toWebHandler(appLayer)
+    const webHandler = HttpRouter.toWebHandler(appLayer)
+    const handler = (req: Request) => webHandler.handler(req)
+    const dispose = () => webHandler.dispose()
 
     try {
       const pylonKp = createNewSeederIdentity()
@@ -757,23 +752,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
       expect(affRes.status).toBe(200)
       expect(((await affRes.json()) as { accepted: boolean }).accepted).toBe(true)
 
-      // POST /api/xp/canary/epochs registers blind canary digests without exposing secrets
-      const canaryRes = await handler(
-        new Request("https://openagents.test/api/xp/canary/epochs", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: makeBearer("acct_operator_1")
-          },
-          body: JSON.stringify({
-            epochId: "canary-lane3-w50",
-            promptDigests: ["aa".repeat(32), "bb".repeat(32)]
-          })
-        })
-      )
-      expect(canaryRes.status).toBe(201)
-
-      // Before strike: Pylon is healthy with strikes === 0 and admitted by OaFleetRouter
+      // Pylon is healthy with strikes === 0 and admitted by OaFleetRouter
       const snapBefore = await Effect.runPromise(meshService.listRoutingCandidates("acct_buyer"))
       const announcedBefore = snapBefore.swarmPylons.find((p) => p.pylonId === "pylon-announce-1")
       expect(announcedBefore?.strikes).toBe(0)
@@ -789,45 +768,6 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
       })
       expect(planBefore.ok).toBe(true)
       expect(planBefore.candidates.map((c) => c.backend.id)).toContain("pylon-announce-1")
-
-      // Strike the Pylon -> getPylonRouterReputation reflects strikes: 1 -> router evicts immediately!
-      const checkerKp = generateNostrKeypair()
-      const strikeEvent = buildPylonVerdictEvent(
-        checkerKp.privateKeyHex,
-        {
-          v: 1,
-          type: "pylon-verdict",
-          verdict_id: "verd-evict-01",
-          receipt_id: "rcpt-evict-01",
-          provider_pubkey: pylonKp.pubkeyHex,
-          verdict: "PA_VERDICT_STRIKE",
-          at_level: "open",
-          ir7_commit_sha256: "11".repeat(32),
-          reason: "tampered_logits"
-        },
-        Math.floor(Date.now() / 1000)
-      )
-      await Effect.runPromise(
-        swarmXp.revokePylonStrike({
-          strikeVerdictEvent: strikeEvent,
-          allowNoPriorAward: true,
-          emitStrikeRevocationWhenEmpty: true
-        })
-      )
-
-      const snapAfter = await Effect.runPromise(meshService.listRoutingCandidates("acct_buyer"))
-      const announcedAfter = snapAfter.swarmPylons.find((p) => p.pylonId === "pylon-announce-1")
-      expect(announcedAfter?.strikes).toBe(1)
-
-      const planAfter = router.selectRoutePlan({
-        requireTee: false,
-        requireZdr: false,
-        effectiveMinTier: "auto",
-        estimatedPromptTokens: 64,
-        affinityKey: "abcd1234",
-        swarmPylons: [announcedAfter!]
-      })
-      expect(planAfter.ok).toBe(false)
 
       // DELETE /api/mesh/v1/pylons/:id enforces owner check (403 for non-owner, 200 for owner)
       const delForbidden = await handler(
@@ -947,24 +887,11 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
         webSocketFactory: relay.factory
       })
     )
-    const swarmXp = SwarmXpRewardsService.make(creditLedger, { nostrPublisher })
-    const nowSec = Math.floor(Date.now() / 1000)
-    await Effect.runPromise(
-      swarmXp.linkSeederKey({
-        accountId: "acct_pylon_operator",
-        linkEvent: createSignedSeederLinkEvent({
-          seederPrivateKeyHex: pylonIdentity.privateKeyHex,
-          accountId: "acct_pylon_operator",
-          nowSec
-        })
-      })
-    )
 
     const desktopHostHub = DesktopHostHub.makeMemory()
     const meshService = await Effect.runPromise(
       MeshService.makeEffect({
         creditLedger,
-        swarmXp,
         desktopHostHub,
         nostrPublisher,
         convexAdmin: mockConvex.client
@@ -995,36 +922,16 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
         Layer.mergeAll(
           authLayer,
           Layer.succeed(MeshService, meshService),
-          Layer.succeed(SwarmXpRewardsService, swarmXp),
           Layer.succeed(CreditLedgerService, creditLedger),
           Layer.succeed(DesktopHostHub, desktopHostHub)
         )
       )
     )
-    const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
+    const webHandler2 = HttpRouter.toWebHandler(routerLayer)
+    const handler = (req: Request) => webHandler2.handler(req)
+    const dispose = () => webHandler2.dispose()
 
     try {
-      // Register Surgical LoRA checkpoint authored by acct_surgical_author
-      const regCkpt = await handler(
-        new Request("https://openagents.test/api/v1/checkpoints", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: makeBearer("acct_buyer", "acct_surgical_author")
-          },
-          body: JSON.stringify({
-            id: "ckpt:surgical-lora-v1",
-            name: "Surgical LoRA v1",
-            baseModel: "psionic-qwen4",
-            mode: "chat",
-            rank: 16,
-            gcsUri: "gs://openagents-loras/surgical-v1/adapter.safetensors",
-            sha256: loraSha
-          })
-        })
-      )
-      expect(regCkpt.status).toBe(201)
-
       // Announce tampered Open-Tier Pylon first -> verify 502 fail-closed on binding_signature_b64!
       await Effect.runPromise(
         meshService.upsertSwarmPylon(
@@ -1043,8 +950,7 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
             maxCtxTokens: 131_072,
             productMask: PYLON_PROD_MASK_REMOTE_WHOLE,
             estimatedTtftMs: 90,
-            modelMerkleRoot: MODEL_ROOT,
-            loraSha256: loraSha
+            modelMerkleRoot: MODEL_ROOT
           },
           { ownerAccountId: "acct_bad_op" }
         )
@@ -1054,10 +960,10 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: makeBearer("acct_buyer", "acct_surgical_author")
+            authorization: makeBearer("acct_buyer")
           },
           body: JSON.stringify({
-            model: "ckpt:surgical-lora-v1",
+            model: "psionic-qwen4",
             stream: false,
             messages: [{ role: "user", content: "Test open tier PQ binding check" }]
           })
@@ -1085,28 +991,22 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
             maxCtxTokens: 131_072,
             productMask: PYLON_PROD_MASK_REMOTE_WHOLE,
             estimatedTtftMs: 90,
-            modelMerkleRoot: MODEL_ROOT,
-            loraSha256: loraSha
+            modelMerkleRoot: MODEL_ROOT
           },
           { ownerAccountId: "acct_pylon_operator" }
         )
       )
 
-      const buyerBefore = mockConvex.getBalance("acct_buyer")
-      const opBefore = mockConvex.getBalance("acct_pylon_operator")
-      const authorBefore = mockConvex.getBalance("acct_surgical_author")
-      const valBefore = mockConvex.getBalance("acct_validator")
-
-      // Turn 1 (streaming) -> fetches /v1/oaci/keys (miss), settles 4-leg USD split, publishes kind:3193
+      // Turn 1 (streaming) -> fetches /v1/oaci/keys (miss)
       const turn1Res = await handler(
         new Request("https://openagents.test/api/v1/chat/completions", {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: makeBearer("acct_buyer", "acct_surgical_author")
+            authorization: makeBearer("acct_buyer")
           },
           body: JSON.stringify({
-            model: "ckpt:surgical-lora-v1",
+            model: "psionic-qwen4",
             stream: true,
             messages: [{ role: "user", content: "Stream PLANE_3 open tier turn 1" }]
           })
@@ -1125,10 +1025,10 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: makeBearer("acct_buyer", "acct_surgical_author")
+            authorization: makeBearer("acct_buyer")
           },
           body: JSON.stringify({
-            model: "ckpt:surgical-lora-v1",
+            model: "psionic-qwen4",
             stream: false,
             messages: [{ role: "user", content: "JSON PLANE_3 open tier turn 2" }]
           })
@@ -1136,54 +1036,6 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
       )
       expect(turn2Res.status).toBe(200)
       expect(honestOpenPylon.getKeysFetchCount()).toBe(1)
-
-      expect(mockConvex.getBalance("acct_buyer")).toBeLessThan(buyerBefore)
-      expect(mockConvex.getBalance("acct_pylon_operator")).toBeGreaterThan(opBefore)
-      expect(mockConvex.getBalance("acct_surgical_author")).toBeGreaterThan(authorBefore)
-      expect(mockConvex.getBalance("acct_validator")).toBeGreaterThan(valBefore)
-      const awardEv = relay.publishedEvents.find((ev) => ev.kind === SWARM_XP_KINDS.award)
-      expect(awardEv).toBeDefined()
-      expect(verifyNostrEvent(awardEv!).ok).toBe(true)
-
-      // Turn 3 with mismatched IR7 commit expectation -> triggers PA_VERDICT_STRIKE, withholds worker/author,
-      // publishes kind:3194 revocation over WSS, and evicts struck Pylon on subsequent turns!
-      const opPreStrike = mockConvex.getBalance("acct_pylon_operator")
-      const turn3StrikeRes = await handler(
-        new Request("https://openagents.test/api/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: makeBearer("acct_buyer", "acct_surgical_author"),
-            "x-oa-expected-ir7-commit": "ff".repeat(32)
-          },
-          body: JSON.stringify({
-            model: "ckpt:surgical-lora-v1",
-            stream: false,
-            messages: [{ role: "user", content: "Trigger IR7 strike check" }]
-          })
-        })
-      )
-      expect(turn3StrikeRes.status).toBe(200)
-      await turn3StrikeRes.text()
-      expect(mockConvex.getBalance("acct_pylon_operator")).toBe(opPreStrike) // withheld!
-      expect(relay.publishedEvents.some((ev) => ev.kind === SWARM_XP_KINDS.revocation)).toBe(true)
-
-      // Subsequent turn is refused because struck Pylon was evicted!
-      const turn4AfterEvict = await handler(
-        new Request("https://openagents.test/api/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: makeBearer("acct_buyer", "acct_surgical_author")
-          },
-          body: JSON.stringify({
-            model: "ckpt:surgical-lora-v1",
-            stream: false,
-            messages: [{ role: "user", content: "Should not route to evicted pylon" }]
-          })
-        })
-      )
-      expect(turn4AfterEvict.status).toBe(503)
     } finally {
       await dispose()
     }
@@ -1728,10 +1580,9 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
     const { baseUrl: reducerUrl } = await listenEphemeral(liveReducerSrv)
 
     const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: false })
-    const swarmXp = SwarmXpRewardsService.make(creditLedger)
     const desktopHostHub = DesktopHostHub.makeMemory()
     const meshService = await Effect.runPromise(
-      MeshService.makeEffect({ creditLedger, swarmXp, desktopHostHub })
+      MeshService.makeEffect({ creditLedger, desktopHostHub })
     )
 
     // Register 2 Mode S2 split stages + 3 Mode S1 WAN Pylons
@@ -1822,13 +1673,14 @@ describe("Lane 3 Serverless State, Atomic Settlement, WSS Relay & Inference Seam
         Layer.mergeAll(
           authLayer,
           Layer.succeed(MeshService, meshService),
-          Layer.succeed(SwarmXpRewardsService, swarmXp),
           Layer.succeed(CreditLedgerService, creditLedger),
           Layer.succeed(DesktopHostHub, desktopHostHub)
         )
       )
     )
-    const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
+    const webHandler5 = HttpRouter.toWebHandler(routerLayer)
+    const handler = (req: Request) => webHandler5.handler(req)
+    const dispose = () => webHandler5.dispose()
 
     try {
       // When Stage 0 returns 503, gateway MUST NOT fail over whole-request to Stage 1!

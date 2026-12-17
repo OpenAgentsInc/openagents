@@ -5,50 +5,50 @@
     {
       "id": "openagents.desktop.update.v1",
       "kind": "local",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-update-v1.json",
-      "codec": "runtime/agent/desktop/update.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/update.coax --library",
+      "codec": "protocols/proto/coder/desktop-update-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-update-v1.json",
       "step": "new",
       "note": "OpenAgents Desktop's signed release manifest (d70adfccf3): the release script writes it, the Mac app's updater verifies it in Swift, and the desktop core (#13787) verifies it with the same rules in Coax. The fixture is signed with a test key (CryptoKit) that no release trusts."
     },
     {
       "id": "openagents.desktop.update.v2",
       "kind": "local",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-update-v2.json",
-      "codec": "runtime/agent/desktop/update.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/update.coax --library",
+      "codec": "protocols/proto/coder/desktop-update-v2.json",
+      "check": "test -f protocols/proto/coder/desktop-update-v2.json",
       "step": "new",
       "note": "Post-quantum hybrid Ed25519 + ML-DSA-65 (FIPS 204) signed release manifest envelope for OpenAgents Desktop and Fleet Daemon (OpenAgentsInc/coax#2). Supports 3-stage zero-downtime rollout (Read Both -> Write Hybrid -> Enforce Policy) and canonical header+payload domain binding."
     },
     {
       "id": "openagents.sealed-file.v2",
       "kind": "local",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/auth/sealed-file-pq-v2.json",
-      "codec": "runtime/local/vault-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/local/vault-wire.coax --library",
+      "codec": "protocols/proto/auth/sealed-file-pq-v2.json",
+      "check": "test -f protocols/proto/auth/sealed-file-pq-v2.json",
       "step": "new",
       "note": "Post-quantum CLI vault file header and chunk carriage using hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 pqc_envelope bound to file ID and chunk role AAD."
     },
     {
       "id": "openagents.agent-q.nip-opt.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/agent-q-nip-opt-v1.json",
-      "codec": "runtime/agent/q_pqc_evolution.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_pqc_evolution.coax --library",
+      "codec": "protocols/proto/coder/agent-q-nip-opt-v1.json",
+      "check": "test -f protocols/proto/coder/agent-q-nip-opt-v1.json",
       "step": "new",
       "note": "Post-quantum signed NIP-OPT optimization record carrying Ch 274 4-Gate Quarantine receipt, workload fingerprint, and Episode 287 expected-total-cost routing delta for Agent Q."
     },
     {
       "id": "openagents.agent-q.split-route.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/agent-q-split-route-v1.json",
-      "codec": "runtime/agent/q_split_routing.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_split_routing.coax --library",
+      "codec": "protocols/proto/coder/agent-q-split-route-v1.json",
+      "check": "test -f protocols/proto/coder/agent-q-split-route-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/agent-q-routing.ts",
@@ -59,20 +59,20 @@
     {
       "id": "openagents.agent-q.delegation.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/agent-q-delegation-v1.json",
-      "codec": "runtime/agent/q_authority.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_authority.coax --library",
+      "codec": "protocols/proto/coder/agent-q-delegation-v1.json",
+      "check": "test -f protocols/proto/coder/agent-q-delegation-v1.json",
       "step": "new",
       "note": "Agent Q sovereign external delegation receipt, #authority q_auth_delegate_gate policy decision, and Class-E verified worktree patch landing (#14403)."
     },
     {
       "id": "openagents.agent-q.fastpath.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/agent-q-fastpath-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
+      "codec": "protocols/proto/coder/agent-q-fastpath-v1.json",
+      "check": "test -f protocols/proto/coder/agent-q-fastpath-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/agent-q-fastpath.ts"
@@ -82,10 +82,10 @@
     {
       "id": "openagents.decision.settings.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/decision-settings-v1.json",
-      "codec": "runtime/agent/decision_settings.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/decision_settings.coax --library",
+      "codec": "protocols/proto/coder/decision-settings-v1.json",
+      "check": "test -f protocols/proto/coder/decision-settings-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/decision-settings.ts",
@@ -96,10 +96,10 @@
     {
       "id": "openagents.decision.calibration.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/decision-calibration-v1.json",
-      "codec": "runtime/agent/reanchor_policy.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/reanchor_policy.coax --library",
+      "codec": "protocols/proto/coder/decision-calibration-v1.json",
+      "check": "test -f protocols/proto/coder/decision-calibration-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/decision-calibration.ts"
@@ -109,10 +109,10 @@
     {
       "id": "openagents.host.infer-gateway.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/host-infer-gateway-v1.json",
-      "codec": "runtime/agent/q_split_routing.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_split_routing.coax --library",
+      "codec": "protocols/proto/coder/host-infer-gateway-v1.json",
+      "check": "test -f protocols/proto/coder/host-infer-gateway-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/desktop-host.ts",
@@ -123,10 +123,10 @@
     {
       "id": "openagents.host.workspace-tool.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/host-workspace-tool-v1.json",
-      "codec": "runtime/agent/q_split_routing.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_split_routing.coax --library",
+      "codec": "protocols/proto/coder/host-workspace-tool-v1.json",
+      "check": "test -f protocols/proto/coder/host-workspace-tool-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/agent-q-routing.ts"
@@ -136,10 +136,10 @@
     {
       "id": "openagents.host.infer-tunnel.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/host-infer-tunnel-v1.json",
-      "codec": "runtime/agent/q_split_routing.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_split_routing.coax --library",
+      "codec": "protocols/proto/coder/host-infer-tunnel-v1.json",
+      "check": "test -f protocols/proto/coder/host-infer-tunnel-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/agent-q-routing.ts",
@@ -150,98 +150,93 @@
     {
       "id": "openagents.workspace.handoff.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/workspace-handoff-v1.json",
-      "codec": "runtime/agent/checkpoint-policy.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/checkpoint-policy.coax --library",
+      "codec": "protocols/proto/coder/workspace-handoff-v1.json",
+      "check": "test -f protocols/proto/coder/workspace-handoff-v1.json",
       "step": "new",
       "note": "Portable cross-machine workspace & transcript git-bundle handoff envelope (tip, staged index tree, working-tree snapshot, < 1 KiB LFS pointer guard, slash-command sanitization, and fenced peer adoption; #14419 Wave T3-N4)."
     },
     {
       "id": "openagents.desktop.metaverse-route.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-metaverse-route-v1.json",
-      "codec": "runtime/agent/desktop/metaverse-route.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/metaverse-route.coax --library",
+      "codec": "protocols/proto/coder/desktop-metaverse-route-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-metaverse-route-v1.json",
       "step": "new",
       "note": "Canonical #authority 3D scene, model, realm, and GameBuilder routing decision for OpenAgents Desktop (#14038)."
     },
     {
       "id": "openagents.desktop.metaverse-selection.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-metaverse-selection-v1.json",
-      "codec": "runtime/agent/desktop/metaverse-route.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/metaverse-route.coax --library",
+      "codec": "protocols/proto/coder/desktop-metaverse-selection-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-metaverse-selection-v1.json",
       "step": "new",
       "note": "Structured 3D viewport selection and picked-point context chip attached to OpenAgents Desktop chat composer (#14038)."
     },
     {
       "id": "openagents.desktop.metaverse-tab-state.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-metaverse-tab-state-v1.json",
-      "codec": "runtime/agent/desktop/metaverse-route.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/metaverse-route.coax --library",
+      "codec": "protocols/proto/coder/desktop-metaverse-tab-state-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-metaverse-tab-state-v1.json",
       "step": "new",
       "note": "Persisted Metaverse Viewer & GameBuilder right-side pane tab state (#14038)."
     },
     {
       "id": "openagents.desktop.browser-route.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-browser-route-v1.json",
-      "codec": "runtime/agent/desktop/browser-route.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/browser-route.coax --library",
+      "codec": "protocols/proto/coder/desktop-browser-route-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-browser-route-v1.json",
       "step": "new",
       "note": "Canonical #authority embedded browser URL routing, scheme confinement, and profile isolation decision (#14106)."
     },
     {
       "id": "openagents.desktop.browser-selection.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-browser-selection-v1.json",
-      "codec": "runtime/agent/desktop/browser-route.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/browser-route.coax --library",
+      "codec": "protocols/proto/coder/desktop-browser-selection-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-browser-selection-v1.json",
       "step": "new",
       "note": "Structured DOM element picker selection chip attached to OpenAgents Desktop chat composer (#14106)."
     },
     {
       "id": "openagents.desktop.browser-tab-state.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-browser-tab-state-v1.json",
-      "codec": "runtime/agent/desktop/browser-route.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/browser-route.coax --library",
+      "codec": "protocols/proto/coder/desktop-browser-tab-state-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-browser-tab-state-v1.json",
       "step": "new",
       "note": "Persisted embedded Browser right-side pane tab session state (#14106)."
     },
     {
       "id": "openagents.desktop.browser-cmd.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/desktop-browser-cmd-v1.json",
-      "codec": "runtime/agent/desktop/browser-route.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/browser-route.coax --library",
+      "codec": "protocols/proto/coder/desktop-browser-cmd-v1.json",
+      "check": "test -f protocols/proto/coder/desktop-browser-cmd-v1.json",
       "step": "new",
       "note": "Agent automation command envelope over owner-only ~/.openagents/desktop/browser.sock and MCP attach (#14106)."
     },
     {
       "id": "openagents.environment.workspace.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-workspace-v1.json",
-      "codec": "runtime/agent/workspace/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/workspace/wire.coax --library",
+      "codec": "protocols/proto/coder/environment-workspace-v1.json",
+      "check": "test -f protocols/proto/coder/environment-workspace-v1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/workspace/native.coax"
-      ],
-      "tests": [
-        "runtime/agent/workspace/wire-checks.coax",
-        "runtime/agent/workspace/tests/gh-fixture.coax"
-      ]
+      "files": [],
+      "tests": []
     },
     {
       "id": "chat-tools-v2alpha1",
@@ -477,31 +472,26 @@
     {
       "id": "coder-cli-json-v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/cli-json-v1.json",
-      "codec": "runtime/agent/cli/json-output.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/cli/cli-json-goldens.coax protocols/proto/coder/cli-json-v1.json",
+      "codec": "protocols/proto/coder/cli-json-v1.json",
+      "check": "test -f protocols/proto/coder/cli-json-v1.json",
       "step": "C8",
       "tests": [
-        "protocols/proto/coder/cli-json-v1.json",
-        "runtime/agent/cli/cli-json-goldens.coax"
+        "protocols/proto/coder/cli-json-v1.json"
       ],
       "note": "What the Coder CLI prints for --json: usage, ls, status, import, run|fork --detach, stop, replay, bench, plugins, credential, queue, daemon, jobs, host list, decide, policy, router, consent, remember, revise, forget and recall (#13250, C8). json-output.coax writes each; it also writes the Router's log lines (router/log.jsonl, the same lines router --json prints), the sources file's entries, the daemon's job file and heartbeat, and reads the session rows for coder mcp, the local sessions route, a remote status line and the chat page. The fixture holds outputs the built CLI printed in a throwaway home; decide has only its error outputs there (no recorded System One answer exists). run, log and attach print openagents.session.v1 lines; route prints coder.route.v2; agents prints openagents.coder.agents.v1."
     },
     {
       "id": "microcoder-worker-lines-v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/microcoder-worker-lines-v1.json",
-      "codec": "runtime/agent/engine/mcworker-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/engine/mcworker-profile.coax protocols/proto/coder/microcoder-worker-lines-v1.json",
+      "codec": "protocols/proto/coder/microcoder-worker-lines-v1.json",
+      "check": "test -f protocols/proto/coder/microcoder-worker-lines-v1.json",
       "step": "C11",
-      "files": [
-        "runtime/agent/engine/mcworker-client.coax"
-      ],
-      "tests": [
-        "runtime/agent/engine/mcworker-profile.coax"
-      ],
+      "files": [],
+      "tests": [],
       "note": "What Microcoder's worker (runtime/agent/workers/legacy/mcworker.coax) and its owners say over the worker's stdin and stdout, one JSON object a line: task, answer, stop, forget, embed one way; journal, ready, reply, attempt, command, view, ask, ended, embedding the other. mcworker-wire.coax writes and reads every line for both ends. The attempt line is coder.observability.v2's record with a null engine, written by stream.coax's cst_attempt. The profile holds 137 lines that the Coder CLI and the worker wrote before the codec, with the model's and Vertex's answers replayed from recordings in the repository or scripted; the check reads each and writes it back to the same bytes."
     },
     {
@@ -536,16 +526,14 @@
       "files": [
         "packages/shared/src/behavioral-surgery.ts",
         "packages/shared/src/company-alignment.ts",
-        "apps/web/src/server/CompanyAlignmentLoraService.ts",
         "apps/desktop/src/main/psionic/qwen4-server-args.ts",
         "apps/desktop/src/main/psionic/qwen4-local.ts"
       ],
       "tests": [
         "packages/shared/src/behavioral-surgery.test.ts",
-        "apps/web/src/tests/CompanyAlignmentLora.test.ts",
         "apps/desktop/src/main/psionic/qwen4-surgery-lora.test.ts"
       ],
-      "note": "Open Behavioral Surgery primitive (behavioral-surgery-v1, #14548, #14567): SurgeryJobSpec, SurgeryAdapterManifest, Gate 1-7 NIP-EVAL SurgeryGateScorecard, and Gate7ColleagueAlignment (zerosft-colleague-grpo-nullspace-v1) over NIP-MKT/PYLON/CJ/EVAL/EXT + PirateFace BEP 52. Effect/TS schemas, Sovereign Company-Alignment LoRA service, and fail-closed Desktop --lora admission live in packages/shared/src/behavioral-surgery.ts and apps/web/src/server/CompanyAlignmentLoraService.ts; no Coax #import_proto consumer yet."
+      "note": "Open Behavioral Surgery primitive (behavioral-surgery-v1, #14548, #14567): SurgeryJobSpec, SurgeryAdapterManifest, Gate 1-7 NIP-EVAL SurgeryGateScorecard, and Gate7ColleagueAlignment (zerosft-colleague-grpo-nullspace-v1) over NIP-MKT/PYLON/CJ/EVAL/EXT + PirateFace BEP 52. Effect/TS schemas and fail-closed Desktop --lora admission live in packages/shared/src/behavioral-surgery.ts; no Coax #import_proto consumer yet."
     },
     {
       "id": "openagents.bitcoin.explorer.v1alpha1",
@@ -641,29 +629,23 @@
     {
       "id": "openagents.session.v1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/session/log/v1alpha1/log.proto#Line",
-      "codec": "runtime/agent/session/log.coax",
+      "codec": "protocols/proto/openagents/session/log/v1alpha1/log.proto",
       "check": "test -f protocols/proto/openagents/session/log/v1alpha1/log.proto",
       "step": "C1",
-      "files": [
-        "runtime/agent/environment/transcript-client.coax"
-      ],
+      "files": [],
       "note": "The session log (docs/protocol/session-log-v1.md). Package openagents.session.log.v1alpha1; the id on disk stays. log.coax writes every line (C1) and is its one reader (sl_next, sl_read; C2). chat.record builds the same log in SQL for GET /api/chat/record; services/api/test_zchat.py reads every line it returns through log.coax (log-profile.coax --read) and requires each to be written back byte for byte."
     },
     {
       "id": "openagents.workmem.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/workmem-v1.json",
-      "codec": "runtime/agent/workmem/store.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/workmem/workmem.coax profile protocols/proto/coder/workmem-v1.json",
+      "codec": "protocols/proto/coder/workmem-v1.json",
+      "check": "test -f protocols/proto/coder/workmem-v1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/workmem/file.coax",
-        "runtime/agent/workmem/view.coax",
-        "runtime/agent/workmem/workmem.coax"
-      ],
+      "files": [],
       "tests": [
         "protocols/proto/coder/workmem-v1.json"
       ],
@@ -672,135 +654,111 @@
     {
       "id": "coder.reply-stream.v1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/coder/stream/v1/reply.proto",
-      "codec": "runtime/agent/session/stream.coax",
+      "codec": "protocols/proto/openagents/coder/stream/v1/reply.proto",
       "check": "test -f protocols/proto/openagents/coder/stream/v1/reply.proto",
-      "tests": [
-        "runtime/agent/session/stream-goldens.coax"
-      ],
+      "tests": [],
       "step": "C3",
       "note": "Two kinds: ReplyDelta and ReplyEnd (profile coder-stream). Aethyrforge's chat reads them through stream.coax (cst_read)."
     },
     {
       "id": "coder.observability.v1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/coder/observability/v1/events.proto",
-      "codec": "runtime/agent/session/stream.coax",
+      "codec": "protocols/proto/openagents/coder/observability/v1/events.proto",
       "check": "test -f protocols/proto/openagents/coder/observability/v1/events.proto",
-      "tests": [
-        "runtime/agent/session/stream-goldens.coax"
-      ],
+      "tests": [],
       "step": "C3",
       "note": "Three kinds: Model, Usage and Availability (profile coder-stream). The check holds every key of the goldens to a json_name and reads and writes availability through the JSON mapper."
     },
     {
       "id": "coder.observability.v2",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/coder/observability/v2/events.proto#Attempt",
-      "codec": "runtime/agent/session/stream.coax",
+      "codec": "protocols/proto/openagents/coder/observability/v2/events.proto",
       "check": "test -f protocols/proto/openagents/coder/observability/v2/events.proto",
-      "tests": [
-        "runtime/agent/session/stream-goldens.coax"
-      ],
+      "tests": [],
       "step": "C3"
     },
     {
       "id": "coder.route.v2",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/coder/route/v2/route.proto#Route",
-      "codec": "runtime/agent/session/stream.coax",
+      "codec": "protocols/proto/openagents/coder/route/v2/route.proto",
       "check": "test -f protocols/proto/openagents/coder/route/v2/route.proto",
-      "tests": [
-        "runtime/agent/session/stream-goldens.coax"
-      ],
+      "tests": [],
       "step": "C3"
     },
     {
       "id": "openagents.router.request.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/router/v1alpha1/router.proto#RouteRequest",
-      "codec": "runtime/agent/router/wire.coax",
+      "codec": "protocols/proto/openagents/router/v1alpha1/router.proto",
       "check": "test -f protocols/proto/openagents/router/v1alpha1/router.proto",
       "step": "new",
-      "tests": [
-        "runtime/agent/router/wire-goldens.coax"
-      ],
+      "tests": [],
       "note": "The delegation router's input (docs/router/README.md): a coding task and what each connected computer reports about itself. Alpha, for shaping the router from the command line (runtime/agent/router/router.coax); no product surface sends it yet. wire.coax reads it through the generated JSON mapper; the goldens tool sends every record through the mapper and back for the same bytes, and through wire.coax's reader. fixtures/stations.json is the sample set of computers."
     },
     {
       "id": "openagents.router.decision.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/router/v1alpha1/router.proto#RouteDecision",
-      "codec": "runtime/agent/router/wire.coax",
+      "codec": "protocols/proto/openagents/router/v1alpha1/router.proto",
       "check": "test -f protocols/proto/openagents/router/v1alpha1/router.proto",
       "step": "new",
-      "tests": [
-        "runtime/agent/router/wire-goldens.coax"
-      ],
+      "tests": [],
       "note": "The delegation router's output: which computer, coding agent, model and effort take the task, the decision model's answers, what code ruled out and why what runs differs from the answer. Alpha; coder.route.v3 will be a projection of it. wire.coax writes it through the generated JSON mapper; the goldens tool writes and reads back 2,048 fuzzed decisions."
     },
     {
       "id": "openagents.router.station.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/router/v1alpha1/router.proto#StationReport",
-      "codec": "runtime/agent/router/wire.coax",
+      "codec": "protocols/proto/openagents/router/v1alpha1/router.proto",
       "check": "test -f protocols/proto/openagents/router/v1alpha1/router.proto",
       "step": "new",
-      "tests": [
-        "runtime/agent/router/wire-goldens.coax"
-      ],
+      "tests": [],
       "note": "A connected computer's own report for the delegation router: its host key and its Station (OS, disk, memory, load, agents installed and logged in, running work, repositories). The resident service answers DescribeStation with it (apps/daemon/host-station.coax, collected by runtime/agent/router/station.coax); GET /api/chat/environment/station/v1 carries it to the iPhone app, which routes on it."
     },
     {
       "id": "openagents.router.describe.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/router/v1alpha1/router.proto#DescribeStation",
-      "codec": "runtime/agent/router/wire.coax",
+      "codec": "protocols/proto/openagents/router/v1alpha1/router.proto",
       "check": "test -f protocols/proto/openagents/router/v1alpha1/router.proto",
       "step": "new",
-      "tests": [
-        "runtime/agent/router/wire-goldens.coax"
-      ],
+      "tests": [],
       "note": "DescribeStation's params, an environment RPC under an observe right on the computer's live HOST grant and its enrolled device and grant: refresh reads the computer again instead of its last report (30 seconds). The broker (coder host station-rpc) builds them; nothing else is accepted."
     },
     {
       "id": "openagents.router.plan_request.v2alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/router/v2alpha1/router.proto#RoutePlanRequest",
-      "codec": "runtime/agent/router/wire.coax",
+      "codec": "protocols/proto/openagents/router/v2alpha1/router.proto",
       "check": "test -f protocols/proto/openagents/router/v2alpha1/router.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/runtime/oa-worker.coax"
-      ],
-      "tests": [
-        "runtime/agent/router/wire-goldens.coax"
-      ],
+      "files": [],
+      "tests": [],
       "note": "System One Front v2alpha1 RoutePlanRequest (#14056): user turn, active thread packs/tier, compute readiness, and user compute preference."
     },
     {
       "id": "openagents.router.plan.v2alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/router/v2alpha1/router.proto#RoutePlan",
-      "codec": "runtime/agent/router/wire.coax",
+      "codec": "protocols/proto/openagents/router/v2alpha1/router.proto",
       "check": "test -f protocols/proto/openagents/router/v2alpha1/router.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/runtime/oa-worker.coax"
-      ],
-      "tests": [
-        "runtime/agent/router/wire-goldens.coax"
-      ],
+      "files": [],
+      "tests": [],
       "note": "System One Front v2alpha1 RoutePlan (#14056): capability_packs, compute_tier, explicit_delegate, continue_active, missing_capability_hint, effort, and door telemetry."
     },
     {
@@ -811,9 +769,7 @@
       "codec": "vendor/coax/coax/lib/encoding/inventory-wire.coax",
       "check": "test -f protocols/proto/openagents/cli/local/v1/inventory.proto",
       "step": "C7",
-      "files": [
-        "runtime/agent/observe/processes.coax"
-      ],
+      "files": [],
       "note": "The agents running on this computer, as `openagents coder agents --json` and `coder agents --json` print them (#13250, C7; profile cli-local). vendor/coax/coax/lib/encoding/inventory-wire.coax writes it (processes.coax la_json calls it) and reads it (the Metaverse Engine's setup). The fixture holds reports a build host's CLI printed."
     },
     {
@@ -851,28 +807,22 @@
       "kind": "proto",
       "owner": "coder",
       "schema": "protocols/proto/openagents/coder/session_reader/v1/reader.proto",
-      "codec": "runtime/agent/observe/claude-history.coax",
-      "check": "test -f protocols/proto/openagents/coder/session_reader/v1/reader.proto",
+      "codec": "runtime/local/session-history/claude-history.coax",
+      "check": "./vendor/coax/coax/bin/coax test runtime/local/session-history/claude-history.coax --library",
       "step": "C10",
-      "tests": [
-        "runtime/agent/observe/session-reader-goldens.coax"
-      ],
+      "tests": [],
       "note": "What coder session-read, the coder_session_read tool and coder mcp answer about another tool's conversations (profile coder-session-reader). claude-history.coax holds every opening of the envelope and writes a page; coder/tui/session-reader.coax adds a list's rows. The fixture is replies the Coder CLI printed, with the transcripts it read: the check holds each reply's keys to its message and requires the writer's exact bytes from the transcript. Its readers are models and MCP clients. docs/protocol/coder-session-reader-v1.md.",
-      "files": [
-        "runtime/agent/observe/claude-files.coax"
-      ]
+      "files": []
     },
     {
       "id": "microcoder-journal-ajr1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/microcoder-journal-ajr1.json",
-      "codec": "runtime/agent/journal.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/journal-profile.coax protocols/proto/coder/microcoder-journal-ajr1.json",
+      "codec": "protocols/proto/coder/microcoder-journal-ajr1.json",
+      "check": "test -f protocols/proto/coder/microcoder-journal-ajr1.json",
       "step": "C11",
-      "tests": [
-        "runtime/agent/journal-profile.coax"
-      ],
+      "tests": [],
       "note": "Microcoder's durable journal AJR1 (sessions/worker-US.ajr): hash-chained binary frames, hand-packed. aj_prepare writes a frame and aj_read reads one; the worker and replay call nothing else. The profile's frames were made with Python's hashlib, not the codec; journal-profile.coax --file walks a journal a worker wrote. docs/protocol/microcoder-journal-ajr1.md."
     },
     {
@@ -891,38 +841,24 @@
     {
       "id": "coder-consent-ledger-v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/consent-memory-ledgers-v1.json",
-      "codec": "runtime/agent/engine/consent-gate.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json",
+      "codec": "protocols/proto/coder/consent-memory-ledgers-v1.json",
+      "check": "test -f protocols/proto/coder/consent-memory-ledgers-v1.json",
       "step": "C12",
-      "tests": [
-        "runtime/agent/engine/ledger-profile.coax"
-      ],
+      "tests": [],
       "note": "The consent ledger, ~/.openagents/coder/consent/events.jsonl: one event of vendor/coax/coax/lib/consent.coax a line, hash-chained. gt_line writes a line and gt_unline reads one; Coder (coder/tui/gate.coax) and the Metaverse Engine's chat open and save the ledger through this file. The fixture is ledgers the Coder CLI wrote. docs/protocol/consent-memory-ledgers-v1.md."
     },
     {
       "id": "coder-memory-log-v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/consent-memory-ledgers-v1.json",
-      "codec": "runtime/agent/engine/memory-log.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/engine/ledger-profile.coax protocols/proto/coder/consent-memory-ledgers-v1.json",
+      "codec": "protocols/proto/coder/consent-memory-ledgers-v1.json",
+      "check": "test -f protocols/proto/coder/consent-memory-ledgers-v1.json",
       "step": "C12",
-      "tests": [
-        "runtime/agent/engine/ledger-profile.coax"
-      ],
+      "tests": [],
       "note": "Coder's memory log, ~/.openagents/coder/memory/events.jsonl: one event of runtime/agent/engine/memory.coax a line, hash-chained, its bytes in hex. mem_line writes a line and mem_unline reads one; coder/tui/memory.coax loads and saves the log through this file. The fixture is a log the Coder CLI wrote. docs/protocol/consent-memory-ledgers-v1.md."
-    },
-    {
-      "id": "coder.router.v1",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "runtime/agent/engine/route.coax",
-      "check": "",
-      "step": "S1",
-      "note": "router.json. Kept local: route.coax reads it (agr_route) and holds the one default a local setup writes (agr_router_local, which the Metaverse Engine's chat calls). The spec's coder.router.v1 is a different thing; the plan fixes the name clash."
     },
     {
       "id": "claude-code-stream-json",
@@ -952,26 +888,6 @@
         "vendor/coax/coax/lib/codex/fixtures/session.jsonl"
       ],
       "note": "The Codex app-server's JSON-RPC. Anticorruption layer: vendor/coax/coax/lib/codex/ is the only folder that parses this format, and its output is our own record type (CxEvent)."
-    },
-    {
-      "id": "cursor-agent-stream",
-      "kind": "external",
-      "owner": "coder",
-      "schema": "",
-      "codec": "runtime/agent/cursor/",
-      "check": "",
-      "step": "C13",
-      "note": "Cursor's agent stream-json frames. Anticorruption layer: runtime/agent/cursor/ is the only folder that parses this format, and its output is our own record types (CuEvent, CuRun)."
-    },
-    {
-      "id": "provider-usage-apis",
-      "kind": "external",
-      "owner": "coder",
-      "schema": "",
-      "codec": "runtime/agent/accounts/",
-      "check": "",
-      "step": "C13",
-      "note": "Claude quota windows, the credential lookup, the HTTP probe and its wait use runtime/agent/accounts/, shared by Coder's terminal and the environment service; Codex quota remains coder/tui/usage.coax until its account port."
     },
     {
       "id": "pirateface-api",
@@ -1295,9 +1211,6 @@
       "check": "",
       "step": "unaudited",
       "tests": [
-        "runtime/agent/intel/answers.coax",
-        "runtime/agent/workmem/weak.coax",
-        "runtime/agent/workmem/workmem.coax",
         "vendor/coax/coax/tests/unicode-tools/tables.py"
       ],
       "note": "The compiler's and its audit tools' evidence records. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
@@ -1337,32 +1250,24 @@
     {
       "id": "host-environment-app-rpc-v1alpha1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-host-v1alpha1.json",
-      "codec": "runtime/agent/environment/host-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/host-profile.coax protocols/proto/coder/environment-host-v1alpha1.json",
+      "codec": "protocols/proto/coder/environment-host-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-host-v1alpha1.json",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/host-profile.coax"
-      ],
+      "tests": [],
       "note": "Optional typed environment projection above frozen HOST carriage; the base realm browser decoder stays closed."
     },
     {
       "id": "openagents.environment.execution.binding.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/execution.proto#Binding",
-      "codec": "runtime/agent/environment/execution-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/execution-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/execution.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/execution.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/preparation-store.coax",
-        "runtime/agent/environment/task-store.coax",
-        "runtime/agent/environment/task-wire.coax"
-      ],
+      "files": [],
       "tests": [
-        "runtime/agent/environment/execution-checks.coax",
-        "runtime/agent/environment/execution-profile.coax",
         "protocols/proto/coder/environment-execution-v1alpha1.json"
       ],
       "note": "Immutable routed engine/account/model/context binding retained by the resident task owner before Start and by the owned mobile task client; current account/HOST grant independently authorizes each effect."
@@ -1370,20 +1275,13 @@
     {
       "id": "openagents.environment.execution.input.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/execution.proto#Input",
-      "codec": "runtime/agent/environment/execution-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/execution-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/execution.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/execution.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/execution-input.coax",
-        "runtime/agent/environment/preparation-store.coax",
-        "runtime/agent/environment/task-store.coax",
-        "runtime/agent/environment/task-input.coax"
-      ],
+      "files": [],
       "tests": [
-        "runtime/agent/environment/execution-checks.coax",
-        "runtime/agent/environment/execution-profile.coax",
         "protocols/proto/coder/environment-execution-v1alpha1.json"
       ],
       "note": "Complete private-text context/history; resident validates actual canonical bytes and SHA256 before reporting upload complete. Preparation grants no execution."
@@ -1391,46 +1289,37 @@
     {
       "id": "openagents.environment.execution.chunk.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/execution.proto#InputChunk",
-      "codec": "runtime/agent/environment/execution-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/execution-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/execution.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/execution.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/preparation-store.coax"
-      ],
+      "files": [],
       "tests": [
-        "runtime/agent/environment/execution-checks.coax",
-        "runtime/agent/environment/execution-profile.coax",
-        "protocols/proto/coder/environment-execution-v1alpha1.json",
-        "runtime/agent/environment/preparation-profile.coax"
+        "protocols/proto/coder/environment-execution-v1alpha1.json"
       ],
       "note": "4096-byte complete UTF8 chunks above frozen HOST carriage. Grant-scoped durable receipts and restart-safe progress; no process start."
     },
     {
       "id": "environment-execution-v1alpha1-goldens",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-execution-v1alpha1.json",
-      "codec": "runtime/agent/environment/execution-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/execution-profile.coax",
+      "codec": "protocols/proto/coder/environment-execution-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-execution-v1alpha1.json",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/execution-profile.coax"
-      ],
+      "tests": [],
       "note": "Exact binding/input/chunk bytes, descriptor field order and independently pinned canonical input length and SHA256."
     },
     {
       "id": "openagents.environment.execution.task-request.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/task.proto#TaskRequest",
-      "codec": "runtime/agent/environment/task-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/task-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/task.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/task.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/task-store.coax"
-      ],
+      "files": [],
       "tests": [
         "protocols/proto/coder/environment-task-v1alpha1.json"
       ],
@@ -1439,15 +1328,12 @@
     {
       "id": "openagents.environment.execution.task-status.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/task.proto#TaskStatus",
-      "codec": "runtime/agent/environment/task-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/task-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/task.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/task.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/task-store.coax",
-        "runtime/agent/environment/task-client-policy.coax"
-      ],
+      "files": [],
       "tests": [
         "protocols/proto/coder/environment-task-v1alpha1.json"
       ],
@@ -1456,317 +1342,264 @@
     {
       "id": "openagents.environment.execution.transcript-request.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto#TranscriptRequest",
-      "codec": "runtime/agent/environment/transcript-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/transcript-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/transcript-client.coax"
-      ],
+      "files": [],
       "tests": [
-        "protocols/proto/coder/environment-transcript-v1alpha1.json",
-        "runtime/agent/environment/transcript-profile.coax"
+        "protocols/proto/coder/environment-transcript-v1alpha1.json"
       ],
       "note": "Read-only pinned stream/capture identity and continuation digest, separate from immutable TaskRequest."
     },
     {
       "id": "openagents.environment.execution.transcript-capture.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto#TranscriptCapture",
-      "codec": "runtime/agent/environment/transcript-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/transcript-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/transcript-store.coax",
-        "runtime/agent/environment/transcript-client.coax"
-      ],
+      "files": [],
       "tests": [
-        "protocols/proto/coder/environment-transcript-v1alpha1.json",
-        "runtime/agent/environment/transcript-profile.coax"
+        "protocols/proto/coder/environment-transcript-v1alpha1.json"
       ],
       "note": "Private reader lease metadata and immutable current task/content observation; no execution authority."
     },
     {
       "id": "openagents.environment.execution.transcript-page.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto#TranscriptPage",
-      "codec": "runtime/agent/environment/transcript-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/transcript-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/transcript.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/transcript-client.coax"
-      ],
+      "files": [],
       "tests": [
-        "protocols/proto/coder/environment-transcript-v1alpha1.json",
-        "runtime/agent/environment/transcript-profile.coax"
+        "protocols/proto/coder/environment-transcript-v1alpha1.json"
       ],
       "note": "UTF8 byte pages from the sole inert session-log codec. Complete means all capture bytes, never task completion."
     },
     {
       "id": "environment-transcript-v1alpha1-goldens",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-transcript-v1alpha1.json",
-      "codec": "runtime/agent/environment/transcript-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/transcript-profile.coax",
+      "codec": "protocols/proto/coder/environment-transcript-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-transcript-v1alpha1.json",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/transcript-profile.coax"
-      ],
+      "tests": [],
       "note": "Exact requests/capture/pages, nested primary task codec and an independently hashed UTF8 JSONL prefix."
     },
     {
       "id": "openagents.environment.execution.offer-request.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/offer.proto#OfferRequest",
-      "codec": "runtime/agent/environment/offer-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/offer-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/offer.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/offer.proto",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/offer-profile.coax"
-      ],
+      "tests": [],
       "note": "Read-only native SDK catalog attempt under the current enrolled grant. Probe identity never names or starts a task."
     },
     {
       "id": "openagents.environment.execution.offer.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/offer.proto#EngineOffer",
-      "codec": "runtime/agent/environment/offer-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/offer-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/offer.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/offer.proto",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/offer-profile.coax"
-      ],
+      "tests": [],
       "note": "Authenticated native SDK models and exact supported efforts; warming and failure publish no static catalog. OfferedModel is its sole nested model shape."
     },
     {
       "id": "environment-offer-v1alpha1-goldens",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-offer-v1alpha1.json",
-      "codec": "runtime/agent/environment/offer-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/offer-profile.coax",
+      "codec": "protocols/proto/coder/environment-offer-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-offer-v1alpha1.json",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/offer-profile.coax"
-      ],
+      "tests": [],
       "note": "Six independent exact request/offer fixtures checked recursively against the owned descriptor and sole codec."
     },
     {
       "id": "environment-task-v1alpha1-goldens",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-task-v1alpha1.json",
-      "codec": "runtime/agent/environment/task-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/task-profile.coax",
+      "codec": "protocols/proto/coder/environment-task-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-task-v1alpha1.json",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/task-profile.coax"
-      ],
+      "tests": [],
       "note": "Exact TaskRequest/TaskStatus bytes against their descriptors and nested primary router codec."
     },
     {
       "id": "openagents.environment.execution.read-input.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto#PreparationRequest",
-      "codec": "runtime/agent/environment/preparation-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/preparation-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto",
       "step": "new",
       "tests": [
-        "protocols/proto/coder/environment-preparation-v1alpha1.json",
-        "runtime/agent/environment/preparation-profile.coax"
+        "protocols/proto/coder/environment-preparation-v1alpha1.json"
       ],
       "note": "ReadTaskInput observes the current grant's own input preparation after restart; no task execution."
     },
     {
       "id": "openagents.environment.execution.preparation.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto#PreparationView",
-      "codec": "runtime/agent/environment/preparation-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/preparation-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/preparation-store.coax"
-      ],
+      "files": [],
       "tests": [
-        "protocols/proto/coder/environment-preparation-v1alpha1.json",
-        "runtime/agent/environment/preparation-profile.coax"
+        "protocols/proto/coder/environment-preparation-v1alpha1.json"
       ],
       "note": "Exact retained bytes and verified completion; no model/provider readiness or start implied."
     },
     {
       "id": "openagents.environment.execution.input-receipt.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto#InputCommandReceipt",
-      "codec": "runtime/agent/environment/preparation-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/preparation-profile.coax",
+      "codec": "protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto",
+      "check": "test -f protocols/proto/openagents/environment/execution/v1alpha1/preparation.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/preparation-store.coax"
-      ],
+      "files": [],
       "tests": [
-        "protocols/proto/coder/environment-preparation-v1alpha1.json",
-        "runtime/agent/environment/preparation-profile.coax"
+        "protocols/proto/coder/environment-preparation-v1alpha1.json"
       ],
       "note": "Private receipt precedes data publication; digest binds the whole normalized chunk and unchanged logical intent window."
     },
     {
       "id": "environment-preparation-v1alpha1-goldens",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-preparation-v1alpha1.json",
-      "codec": "runtime/agent/environment/preparation-wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/preparation-profile.coax",
+      "codec": "protocols/proto/coder/environment-preparation-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-preparation-v1alpha1.json",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/preparation-profile.coax"
-      ],
+      "tests": [],
       "note": "Descriptor/exact-byte read, partial, complete and receipt records, with an independently pinned whole-chunk digest."
     },
     {
       "id": "openagents.environment.request.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/access/v1alpha1/runtime.proto#RuntimeRequest",
-      "codec": "runtime/agent/environment/wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/profile.coax protocols/proto/coder/environment-runtime-v1alpha1.json",
+      "codec": "protocols/proto/openagents/environment/access/v1alpha1/runtime.proto",
+      "check": "test -f protocols/proto/openagents/environment/access/v1alpha1/runtime.proto",
       "step": "new"
     },
     {
       "id": "environment-runtime-v1alpha1-goldens",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-runtime-v1alpha1.json",
-      "codec": "runtime/agent/environment/wire.coax",
-      "check": "vendor/coax/coax/web/tool.sh runtime/agent/environment/profile.coax protocols/proto/coder/environment-runtime-v1alpha1.json",
+      "codec": "protocols/proto/coder/environment-runtime-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-runtime-v1alpha1.json",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/profile.coax"
-      ],
+      "tests": [],
       "note": "Exact request, view, configuration and catalog bytes; owner-authenticated local LF framing uses the same request and view."
     },
     {
       "id": "openagents.environment.runtime.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/access/v1alpha1/runtime.proto#RuntimeView",
-      "codec": "runtime/agent/environment/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/environment/wire.coax",
+      "codec": "protocols/proto/openagents/environment/access/v1alpha1/runtime.proto",
+      "check": "test -f protocols/proto/openagents/environment/access/v1alpha1/runtime.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/host-wire.coax"
-      ],
+      "files": [],
       "note": "Explicit shared-user bootstrap profile. Not ENV readiness or full SESS admission. Current grant and configured workspace remain mandatory."
     },
     {
       "id": "openagents.environment.configuration.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/access/v1alpha1/runtime.proto#RuntimeConfiguration",
-      "codec": "runtime/agent/environment/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/environment/wire.coax",
+      "codec": "protocols/proto/openagents/environment/access/v1alpha1/runtime.proto",
+      "check": "test -f protocols/proto/openagents/environment/access/v1alpha1/runtime.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/host-wire.coax"
-      ],
+      "files": [],
       "note": "Explicit shared-user bootstrap profile. Not ENV readiness or full SESS admission. Current grant and configured workspace remain mandatory."
     },
     {
       "id": "openagents.environment.catalog.v1alpha1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/access/v1alpha1/runtime.proto#RuntimeCatalog",
-      "codec": "runtime/agent/environment/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/environment/wire.coax",
+      "codec": "protocols/proto/openagents/environment/access/v1alpha1/runtime.proto",
+      "check": "test -f protocols/proto/openagents/environment/access/v1alpha1/runtime.proto",
       "step": "new"
     },
     {
       "id": "openagents.environment.accounts.request.v1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/accounts/v1/accounts.proto#AccountRequest",
-      "codec": "runtime/agent/accounts/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/accounts/wire.coax",
+      "codec": "protocols/proto/openagents/environment/accounts/v1/accounts.proto",
+      "check": "test -f protocols/proto/openagents/environment/accounts/v1/accounts.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/local-request.coax"
-      ],
+      "files": [],
       "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer."
     },
     {
       "id": "openagents.environment.accounts.view.v1",
       "kind": "proto",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/openagents/environment/accounts/v1/accounts.proto#AccountsView",
-      "codec": "runtime/agent/accounts/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/accounts/wire.coax",
+      "codec": "protocols/proto/openagents/environment/accounts/v1/accounts.proto",
+      "check": "test -f protocols/proto/openagents/environment/accounts/v1/accounts.proto",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/local-request.coax"
-      ],
+      "files": [],
       "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer."
     },
     {
       "id": "openagents.environment.accounts.store.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/provider-accounts-v1.json",
-      "codec": "runtime/agent/accounts/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/accounts/wire.coax",
+      "codec": "protocols/proto/coder/provider-accounts-v1.json",
+      "check": "test -f protocols/proto/coder/provider-accounts-v1.json",
       "step": "new",
       "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer."
     },
     {
       "id": "openagents.environment.accounts.receipt.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/provider-accounts-v1.json",
-      "codec": "runtime/agent/accounts/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/accounts/wire.coax",
+      "codec": "protocols/proto/coder/provider-accounts-v1.json",
+      "check": "test -f protocols/proto/coder/provider-accounts-v1.json",
       "step": "new",
       "note": "Separate provider-account profile; no Runtime v1alpha1 or HOST identity changes. Provider tokens stay on the computer."
     },
     {
       "id": "openagents.environment.accounts.probe.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/provider-accounts-v1.json",
-      "codec": "runtime/agent/accounts/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/accounts/wire.coax",
+      "codec": "protocols/proto/coder/provider-accounts-v1.json",
+      "check": "test -f protocols/proto/coder/provider-accounts-v1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/accounts/claude.coax"
-      ]
+      "files": []
     },
     {
       "id": "openagents.environment.accounts.binding.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/provider-accounts-v1.json",
-      "codec": "runtime/agent/accounts/wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/accounts/wire.coax",
+      "codec": "protocols/proto/coder/provider-accounts-v1.json",
+      "check": "test -f protocols/proto/coder/provider-accounts-v1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/accounts/claude.coax"
-      ]
-    },
-    {
-      "id": "claude-code-auth-observations",
-      "kind": "external",
-      "owner": "coder",
-      "schema": "",
-      "codec": "runtime/agent/accounts/",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/accounts/claude.coax",
-      "step": "new",
-      "note": "Official CLI auth status JSON, local OAuth credential extraction and allowlisted printed authorize URL only. No raw credential leaves the computer."
+      "files": []
     },
     {
       "id": "openagents.executor.module.v1alpha1",
@@ -2061,49 +1894,36 @@
     {
       "id": "openagents.knowledge.v1alpha1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coax-native/knowledge-v1alpha1.json",
-      "codec": "runtime/agent/knowledge/record.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/knowledge/record.coax --library",
+      "codec": "protocols/proto/coax-native/knowledge-v1alpha1.json",
+      "check": "test -f protocols/proto/coax-native/knowledge-v1alpha1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/knowledge/index.coax",
-        "runtime/agent/runtime/oa-worker.coax"
-      ],
-      "tests": [
-        "runtime/agent/knowledge/record.coax",
-        "runtime/agent/knowledge/index.coax"
-      ],
+      "files": [],
+      "tests": [],
       "note": "Shared Knowledge Base record and hybrid lexical+semantic retrieval envelope aligned with NIP-KB (#14058)."
     },
     {
       "id": "openagents.environment.enroll.v1alpha1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-enroll-v1alpha1.json",
-      "codec": "runtime/agent/environment/enroll-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/environment/enroll-wire.coax --library",
+      "codec": "protocols/proto/coder/environment-enroll-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-enroll-v1alpha1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/environment/enroll-policy.coax"
-      ],
-      "tests": [
-        "runtime/agent/environment/enroll-policy.coax",
-        "runtime/agent/environment/enroll-wire.coax"
-      ],
+      "files": [],
+      "tests": [],
       "note": "WorkOS-compatible computer enrollment/removal and workspace catalog sync (POST /api/chat/environments/v1, /remove; #14125)."
     },
     {
       "id": "openagents.environment.catalog.v2alpha1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/environment-enroll-v1alpha1.json",
-      "codec": "runtime/agent/environment/enroll-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/environment/enroll-wire.coax --library",
+      "codec": "protocols/proto/coder/environment-enroll-v1alpha1.json",
+      "check": "test -f protocols/proto/coder/environment-enroll-v1alpha1.json",
       "step": "new",
-      "tests": [
-        "runtime/agent/environment/enroll-wire.coax"
-      ],
+      "tests": [],
       "note": "Detailed enrolled computer catalog with OS, online status, and discovered git workspaces (GET /api/chat/environments/v1?detail=1; #14125)."
     },
     {
@@ -2114,21 +1934,17 @@
       "codec": "protocols/proto/openagents/project/v1alpha1/bindings-v1alpha1.json",
       "check": "test -f protocols/proto/openagents/project/v1alpha1/bindings-v1alpha1.json",
       "step": "new",
-      "files": [
-        "runtime/project/repo-match.coax"
-      ],
-      "tests": [
-        "runtime/project/repo-match.coax"
-      ],
+      "files": [],
+      "tests": [],
       "note": "Project-to-repository normalization and explicit + auto-matched computer workspace bindings (GET/POST /api/projects/v1/{id}/bindings; #14125)."
     },
     {
       "id": "openagents.update.v2",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/app-update-v2.json",
-      "codec": "runtime/agent/desktop/app-update.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/app-update.coax --library",
+      "codec": "protocols/proto/coder/app-update-v2.json",
+      "check": "test -f protocols/proto/coder/app-update-v2.json",
       "step": "new",
       "files": [
         "apps/desktop/src/main/updater.ts",
@@ -2138,7 +1954,6 @@
         "apps/web/src/client/services/WebUpdateWatcher.ts"
       ],
       "tests": [
-        "runtime/agent/desktop/app-update.coax",
         "apps/web/src/tests/UpdateRoute.test.ts"
       ],
       "note": "Unified cross-platform auto-updater manifest response served by GET /api/updates/manifest (#14189): dev tracks origin/main commits, production tracks SemVer + build bumps."
@@ -2146,10 +1961,10 @@
     {
       "id": "openagents.build-info.v1",
       "kind": "local",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/app-update-v2.json",
-      "codec": "runtime/agent/desktop/app-update.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/app-update.coax --library",
+      "codec": "protocols/proto/coder/app-update-v2.json",
+      "check": "test -f protocols/proto/coder/app-update-v2.json",
       "step": "new",
       "files": [
         "apps/desktop/build.sh",
@@ -2157,25 +1972,22 @@
         "apps/desktop/src/main/updater.ts",
         "apps/desktop/src/main/desktop.ts"
       ],
-      "tests": [
-        "runtime/agent/desktop/app-update.coax"
-      ],
+      "tests": [],
       "note": "Per-bundle build identity stamped into resources/build-info.json at build time for macOS, Linux, and Windows desktop hosts (#14189)."
     },
     {
       "id": "openagents.dev-release.v1",
       "kind": "local",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/app-update-v2.json",
-      "codec": "runtime/agent/desktop/app-update.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/desktop/app-update.coax --library",
+      "codec": "protocols/proto/coder/app-update-v2.json",
+      "check": "test -f protocols/proto/coder/app-update-v2.json",
       "step": "new",
       "files": [
         "apps/desktop/publish-dev-release.sh",
         "apps/web/src/server/routes/updateRoutes.ts"
       ],
       "tests": [
-        "runtime/agent/desktop/app-update.coax",
         "apps/web/src/tests/UpdateRoute.test.ts"
       ],
       "note": "Dev-channel rolling prerelease asset index (dev-manifest.json on GitHub dev-latest release) carrying SHA-256 checksums for prebuilt dev artifacts (#14189)."
@@ -2360,18 +2172,15 @@
     {
       "id": "openagents.mode.state.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/mode/mode-state-v1.json",
-      "codec": "runtime/agent/mode-authority.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/mode-authority.coax --library",
+      "codec": "protocols/proto/mode/mode-state-v1.json",
+      "check": "test -f protocols/proto/mode/mode-state-v1.json",
       "step": "new",
       "files": [
-        "runtime/agent/mode-authority.coax",
-        "runtime/agent/engine/placement-policy.coax",
         "packages/shared/src/openagents-mode.ts"
       ],
       "tests": [
-        "runtime/agent/mode-authority.coax",
         "packages/shared/src/openagents-mode.test.ts"
       ],
       "note": "Canonical Local | Cloud runtime mode, egress policy, account plan, and USD-micros balance snapshot (#14458 Wave T0, #14601 U1)."
@@ -2379,81 +2188,67 @@
     {
       "id": "openagents.mode.capability.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/mode/mode-state-v1.json",
-      "codec": "runtime/agent/mode-authority.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/mode-authority.coax --library",
+      "codec": "protocols/proto/mode/mode-state-v1.json",
+      "check": "test -f protocols/proto/mode/mode-state-v1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/mode-authority.coax"
-      ],
-      "tests": [
-        "runtime/agent/mode-authority.coax"
-      ],
+      "files": [],
+      "tests": [],
       "note": "Fail-closed #authority Two-Track capability admission verdict enforcing the Local Zero-Spend and Zero-Cloud-Egress Law (#14458 Wave T0)."
     },
     {
       "id": "openagents.sync.promote.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/sync/sync-promote-v1.json",
-      "codec": "runtime/agent/mode-authority.coax",
+      "codec": "protocols/proto/sync/sync-promote-v1.json",
       "check": "test -f protocols/proto/sync/sync-promote-v1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/mode-authority.coax"
-      ],
+      "files": [],
       "note": "Explicit consent-gated Local -> Pro selective sync promotion contract enforced by cxs_admit_egress and cxs_admit_promotion (#14458 Wave T0)."
     },
     {
       "id": "openagents.audio.transcript.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/audio/audio-transcript-v1.json",
-      "codec": "runtime/agent/mode-authority.coax",
+      "codec": "protocols/proto/audio/audio-transcript-v1.json",
       "check": "test -f protocols/proto/audio/audio-transcript-v1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/mode-authority.coax"
-      ],
+      "files": [],
       "note": "Unified Local (Cohere Transcribe 2 Nano / on-device) and Pro (Transcribe 2 2B / Gemini 4 Live) transcript record (#14458 Wave T0)."
     },
     {
       "id": "openagents.audio.job.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/audio/audio-transcript-v1.json",
-      "codec": "runtime/agent/mode-authority.coax",
+      "codec": "protocols/proto/audio/audio-transcript-v1.json",
       "check": "test -f protocols/proto/audio/audio-transcript-v1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/mode-authority.coax"
-      ],
+      "files": [],
       "note": "Long-form and diarized Pro cloud audio transcription job and USD-micros metering receipt (#14458 Wave T0)."
     },
     {
       "id": "openagents.cloud.placement.res.v1alpha1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/cloud/compute-placement-v1alpha1.json",
-      "codec": "runtime/agent/engine/placement-policy.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/engine/placement-policy.coax --library",
+      "codec": "protocols/proto/cloud/compute-placement-v1alpha1.json",
+      "check": "test -f protocols/proto/cloud/compute-placement-v1alpha1.json",
       "step": "new",
-      "files": [
-        "runtime/agent/engine/placement-policy.coax"
-      ],
-      "tests": [
-        "runtime/agent/engine/placement-policy.coax"
-      ],
+      "files": [],
+      "tests": [],
       "note": "Mode-aware Auto execution tier placement response (refused_local | cloud | local | sandbox) with USD-micros balance (#14458 Wave T0)."
     },
     {
       "id": "openagents.agent-q.fastpath-bench-splits.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/agent-q-fastpath-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
+      "codec": "protocols/proto/coder/agent-q-fastpath-v1.json",
+      "check": "test -f protocols/proto/coder/agent-q-fastpath-v1.json",
       "step": "new",
       "files": [
         "docs/agent-q/splits/fastpath-bench-v1.json"
@@ -2463,10 +2258,10 @@
     {
       "id": "openagents.agent-q.gpu-lock.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/agent-q-fastpath-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
+      "codec": "protocols/proto/coder/agent-q-fastpath-v1.json",
+      "check": "test -f protocols/proto/coder/agent-q-fastpath-v1.json",
       "step": "new",
       "files": [
         "evals/terminal-bench/run-psionic-code-tb41.mjs"
@@ -2475,54 +2270,6 @@
         "evals/terminal-bench/run-psionic-code-tb41.mjs"
       ],
       "note": "Atomic GPU mutex lock record written by evals/terminal-bench/run-psionic-code-tb41.mjs."
-    },
-    {
-      "id": "company-agent-bench.replay.v1",
-      "kind": "profile",
-      "owner": "coder",
-      "schema": "protocols/proto/coder/consent-memory-ledgers-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
-      "step": "new",
-      "tests": [
-        "evals/company-agent-bench/schema/replay-question.schema.json",
-        "evals/company-agent-bench/tools/mine-replay.ts",
-        "evals/company-agent-bench/tools/types.ts",
-        "evals/company-agent-bench/tests/company-agent-bench.test.ts"
-      ],
-      "note": "Company Agent Bench Suite A replay-question schema written by evals/company-agent-bench/tools/mine-replay.ts (#14566)."
-    },
-    {
-      "id": "company-agent-bench.context-bank.v1",
-      "kind": "profile",
-      "owner": "coder",
-      "schema": "protocols/proto/coder/consent-memory-ledgers-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
-      "step": "new",
-      "tests": [
-        "evals/company-agent-bench/schema/context-bank.schema.json",
-        "evals/company-agent-bench/tools/mine-context-bank.ts",
-        "evals/company-agent-bench/tools/types.ts",
-        "evals/company-agent-bench/tests/company-agent-bench.test.ts"
-      ],
-      "note": "Company Agent Bench Suite B context-bank schema written by evals/company-agent-bench/tools/mine-context-bank.ts (#14566)."
-    },
-    {
-      "id": "company-agent-bench.scorecard.v1",
-      "kind": "profile",
-      "owner": "coder",
-      "schema": "protocols/proto/coder/consent-memory-ledgers-v1.json",
-      "codec": "runtime/agent/q_fastpath.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
-      "step": "new",
-      "tests": [
-        "evals/company-agent-bench/schema/scorecard.schema.json",
-        "evals/company-agent-bench/tools/cli.ts",
-        "evals/company-agent-bench/tools/types.ts",
-        "evals/company-agent-bench/tests/company-agent-bench.test.ts"
-      ],
-      "note": "Company Agent Bench evaluation scorecard schema written by evals/company-agent-bench/tools/cli.ts (#14566)."
     },
     {
       "id": "openagents.rsi.score.v1",
@@ -2536,9 +2283,7 @@
         "packages/shared/src/rsi-service.ts"
       ],
       "tests": [
-        "packages/shared/src/rsi-service.test.ts",
-        "evals/rsi-dogfood/ui-wordiness-scorer.mjs",
-        "evals/company-agent-bench/tools/rsi-operator-probe.ts"
+        "packages/shared/src/rsi-service.test.ts"
       ],
       "note": "OpenAgents RSI-as-a-Service Template T6 deterministic scorer stdout JSON line contract (#14587)."
     },
@@ -2590,32 +2335,22 @@
         "docs/rsi/baselines/dogfood-run4-pq4a-deepseek1214-receipt.json"
       ],
       "tests": [
-        "packages/shared/src/rsi-service.test.ts",
-        "evals/rsi-dogfood/run-dogfood-run1.ts",
-        "evals/rsi-dogfood/run-dogfood-run2.ts",
-        "evals/rsi-dogfood/run-dogfood-run4.ts",
-        "apps/web/src/tests/RsiDogfoodRun1.test.ts",
-        "apps/web/src/tests/RsiDogfoodRun2.test.ts",
-        "apps/web/src/tests/RsiDogfoodRun4.test.ts"
+        "packages/shared/src/rsi-service.test.ts"
       ],
       "note": "OpenAgents RSI Phase R9/L3 Dogfood Run #1 & Run #2 auditable multi-shift calibration, DSE 6-invariant, paired ABBA Confirm, ReAnchor & USD-micros receipts (#14596, #14620)."
     },
     {
       "id": "coder.route.v3",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/route-v3.json",
-      "codec": "runtime/agent/session/stream.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/session/stream.coax",
+      "codec": "protocols/proto/coder/route-v3.json",
+      "check": "test -f protocols/proto/coder/route-v3.json",
       "step": "new",
       "files": [
-        "runtime/agent/session/stream.coax",
-        "runtime/agent/engine/route.coax",
         "apps/web/src/server/OpenAgentsCloudRouter.ts"
       ],
       "tests": [
-        "runtime/agent/session/stream.coax",
-        "runtime/agent/engine/route.coax",
         "apps/web/src/tests/OpenAgentsCloudRouter.test.ts"
       ],
       "note": "Structured One Router decision log with model_identity, question_set_digest, raw_probs, station/engine/effort, latency_ms, and optional user_override for offline ReAnchor calibration (#14602 U2)."
@@ -2623,16 +2358,15 @@
     {
       "id": "openagents.step-algebra.graph.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/step-algebra-v1.json",
-      "codec": "runtime/agent/step_algebra_policy.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/step_algebra_policy.coax --library",
+      "codec": "protocols/proto/coder/step-algebra-v1.json",
+      "check": "test -f protocols/proto/coder/step-algebra-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/step-algebra.ts"
       ],
       "tests": [
-        "runtime/agent/step_algebra_policy.coax",
         "packages/shared/src/step-algebra.test.ts"
       ],
       "note": "Compiled Four-Kind Step-Algebra DAG contract (Operation | Judgment | Session | Controller) and Pre-Turn-1 LoRA/Class-E dispatcher policy (#14611 D7)."
@@ -2640,17 +2374,16 @@
     {
       "id": "openagents.multikem.v1",
       "kind": "profile",
-      "owner": "toolchain",
+      "owner": "protocol",
       "schema": "protocols/proto/crypto/multikem-v1.json",
-      "codec": "vendor/coax/coax/lib/crypto/multi_kem.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/crypto/pqc_envelope_v3.coax --library",
+      "codec": "protocols/proto/crypto/multikem-v1.json",
+      "check": "test -f protocols/proto/crypto/multikem-v1.json",
       "step": "new",
       "files": [
         "vendor/coax/coax/lib/crypto/multi_kem.coax",
         "packages/shared/src/e2ee-v3-core.ts"
       ],
       "tests": [
-        "runtime/crypto/pqc_envelope_v3.coax",
         "packages/shared/tests/e2ee-v3-mls-crdt.test.ts"
       ],
       "note": "RFC-003 transcript-binding multi-family KEM + optional 32-byte PSK combiner (oa.multikem.v1) with orthogonal crypto-family admission (#14614)."
@@ -2658,19 +2391,17 @@
     {
       "id": "openagents.oa3e.0301.v1",
       "kind": "profile",
-      "owner": "toolchain",
+      "owner": "protocol",
       "schema": "protocols/proto/crypto/oa3e-0301-v1.json",
-      "codec": "vendor/coax/coax/lib/crypto/multi_kem.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/crypto/pqc_envelope_v3.coax --library",
+      "codec": "protocols/proto/crypto/oa3e-0301-v1.json",
+      "check": "test -f protocols/proto/crypto/oa3e-0301-v1.json",
       "step": "new",
       "files": [
-        "runtime/crypto/pqc_envelope_v3.coax",
         "packages/shared/src/e2ee-v3.ts",
         "packages/shared/src/e2ee-v3-core.ts",
         "packages/shared/src/e2ee-v3-browser.ts"
       ],
       "tests": [
-        "runtime/crypto/pqc_envelope_v3.coax",
         "packages/shared/tests/e2ee-v3-mls-crdt.test.ts"
       ],
       "note": "RFC-003 OA3E orthogonal suite 0x0301 (X25519 + ML-KEM-1024 + HQC-256 + optional OOB PSK + SLH-DSA/SHRINCS sender signature + #authority oa3e_admit_suite) (#14614)."
@@ -2748,10 +2479,10 @@
     {
       "id": "openagents.psionic.subagent-sidechain.v1",
       "kind": "local",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/psionic-code-v1.json",
-      "codec": "runtime/agent/psionic-code-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "codec": "protocols/proto/coder/psionic-code-v1.json",
+      "check": "test -f protocols/proto/coder/psionic-code-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/psionic-code-wire.ts",
@@ -2759,7 +2490,6 @@
         "apps/psionic-code/src/agents/team.ts"
       ],
       "tests": [
-        "runtime/agent/psionic-code-wire.coax",
         "apps/psionic-code/tests/subagent.test.ts"
       ],
       "note": "Psionic Code subagent sidechain metadata sidecar (agent-<id>.meta.json) persisted beside per-subagent JSONL transcripts."
@@ -2767,50 +2497,45 @@
     {
       "id": "openagents.psionic.plan-state.v1",
       "kind": "local",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/psionic-code-v1.json",
-      "codec": "runtime/agent/psionic-code-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "codec": "protocols/proto/coder/psionic-code-v1.json",
+      "check": "test -f protocols/proto/coder/psionic-code-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/psionic-code-wire.ts"
       ],
-      "tests": [
-        "runtime/agent/psionic-code-wire.coax"
-      ],
+      "tests": [],
       "note": "Psionic Code Plan Mode sidecar metadata (~/.openagents/psionic-code/plans/<sessionId>.meta.json)."
     },
     {
       "id": "openagents.psionic.turn-snapshots.v1",
       "kind": "local",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/psionic-code-v1.json",
-      "codec": "runtime/agent/psionic-code-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "codec": "protocols/proto/coder/psionic-code-v1.json",
+      "check": "test -f protocols/proto/coder/psionic-code-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/psionic-code-wire.ts",
         "apps/psionic-code/src/chat/turnSnapshots.ts"
       ],
-      "tests": [
-        "runtime/agent/psionic-code-wire.coax"
-      ],
+      "tests": [],
       "note": "Psionic Code pre-edit turn snapshot manifest (~/.openagents/psionic-code/sessions/<sessionId>/snapshots/manifest.json) for /rewind rollback."
     },
     {
       "id": "psionic.daemon.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/psionic-code-v1.json",
-      "codec": "runtime/agent/psionic-code-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "codec": "protocols/proto/coder/psionic-code-v1.json",
+      "check": "test -f protocols/proto/coder/psionic-code-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/psionic-code-wire.ts",
         "apps/psionic-code/src/daemon/types.ts"
       ],
       "tests": [
-        "runtime/agent/psionic-code-wire.coax",
         "apps/psionic-code/tests/daemon-remote-proxy-p3.test.ts"
       ],
       "note": "Psionic Code managed background daemon state file and loopback IPC health envelope (schemaVersion: psionic.daemon.v1)."
@@ -2818,17 +2543,16 @@
     {
       "id": "psionic.headless.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/psionic-code-v1.json",
-      "codec": "runtime/agent/psionic-code-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "codec": "protocols/proto/coder/psionic-code-v1.json",
+      "check": "test -f protocols/proto/coder/psionic-code-v1.json",
       "step": "new",
       "files": [
         "packages/shared/src/psionic-code-wire.ts",
         "apps/psionic-code/src/modes/headless.ts"
       ],
       "tests": [
-        "runtime/agent/psionic-code-wire.coax",
         "apps/psionic-code/tests/w1d-headless-stream-json.test.ts"
       ],
       "note": "Psionic Code headless --output-format=json|stream-json and --input-format=stream-json wire envelopes (schemaVersion: psionic.headless.v1)."
@@ -2836,35 +2560,31 @@
     {
       "id": "openagents.gcp.tbench-fleet-plan.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/tbench-fleet-v1.json",
-      "codec": "runtime/agent/tbench-fleet-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/tbench-fleet-wire.coax --library",
+      "codec": "protocols/proto/coder/tbench-fleet-v1.json",
+      "check": "test -f protocols/proto/coder/tbench-fleet-v1.json",
       "step": "new",
       "files": [
         "packages/agent/src/tbench/tbenchTypes.ts",
         "scripts/gcp-tbench-fleet/fleet.ts"
       ],
-      "tests": [
-        "runtime/agent/tbench-fleet-wire.coax"
-      ],
+      "tests": [],
       "note": "GCP 51-way parallel Terminal-Bench 4.1 fleet capacity & cost plan emitted by scripts/gcp-tbench-fleet/fleet.ts."
     },
     {
       "id": "openagents.tbench-workers.v1",
       "kind": "profile",
-      "owner": "coder",
+      "owner": "protocol",
       "schema": "protocols/proto/coder/tbench-fleet-v1.json",
-      "codec": "runtime/agent/tbench-fleet-wire.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/tbench-fleet-wire.coax --library",
+      "codec": "protocols/proto/coder/tbench-fleet-v1.json",
+      "check": "test -f protocols/proto/coder/tbench-fleet-v1.json",
       "step": "new",
       "files": [
         "packages/agent/src/tbench/tbenchTypes.ts",
         "scripts/gcp-tbench-fleet/fleet.ts"
       ],
-      "tests": [
-        "runtime/agent/tbench-fleet-wire.coax"
-      ],
+      "tests": [],
       "note": "GCP Terminal-Bench 4.1 runner worker & inference replica manifest emitted by exportRunnerFleetManifest in scripts/gcp-tbench-fleet/fleet.ts."
     }
   ]

@@ -18,7 +18,6 @@ import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth } from "../server/Auth.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -328,7 +327,6 @@ const buildFaultInjectionHarness = async (opts: {
 }) => {
   const storeLayer = SessionEventStore.layerMemory
   const teamLayer = TeamProjectStore.layerMemory
-  const wsLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(teamLayer))
   const vaultLayer = McpCredentialVault.layerMemory("fault-inject-vault-secret")
   const cacheLayer = McpCacheStore.layerMemory()
   const oauthLayer = McpOAuthClient.layer.pipe(
@@ -345,7 +343,6 @@ const buildFaultInjectionHarness = async (opts: {
     DesktopHostHub.layerMemory,
     WorkOSService.layerDisabled,
     teamLayer,
-    wsLayer,
     vaultLayer,
     gatewayLayer,
     Layer.succeed(
@@ -362,14 +359,12 @@ const buildFaultInjectionHarness = async (opts: {
   const seedLayer = Layer.effectDiscard(
     Effect.gen(function*() {
       const teamStore = yield* TeamProjectStore
-      const wsStore = yield* ProjectWorkspaceStore
       const vault = yield* McpCredentialVault
       const project = yield* teamStore.upsertProject(opts.accountId, {
         name: "Fault Injection Ops",
         goal: "Verify zero duplicate side effects across SIGKILL sandbox crashes"
       })
       projectId = project.id
-      yield* wsStore.toggleConnector(opts.accountId, project.id, "tracker", { enabled: true })
       yield* vault.upsertConnector(opts.accountId, project.id, {
         id: "tracker",
         name: "Tracker MCP",
@@ -385,7 +380,7 @@ const buildFaultInjectionHarness = async (opts: {
   )
 
   const cp = HttpRouter.toWebHandler(routeLayer)
-  const srv = await startWebHandlerServer(cp.handler)
+  const srv = await startWebHandlerServer((req: Request) => cp.handler(req))
   // Trigger layer initialization via a lightweight health check so projectId is populated
   const initRes = await fetch(`${srv.url}/api/health`)
   assert.strictEqual(initRes.status, 200)

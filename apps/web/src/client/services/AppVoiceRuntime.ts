@@ -24,7 +24,6 @@ import {
   type VoiceToolHostDeps
 } from "./AppVoiceTools.ts"
 import { PsionicDesktopVoiceSession } from "./PsionicDesktopVoiceSession.ts"
-import { IosPsionicVoiceSession } from "./IosPsionicVoiceSession.ts"
 
 export const AppVoiceState = Schema.Struct({
   status: VoiceConnectionStatus,
@@ -194,7 +193,7 @@ function toSnapshotPatch(
 }
 
 class AppVoiceRuntime {
-  private session: GeminiLiveVoiceSession | PsionicDesktopVoiceSession | IosPsionicVoiceSession | null = null
+  private session: GeminiLiveVoiceSession | PsionicDesktopVoiceSession | null = null
   private sessionUnsub: (() => void) | null = null
   private hostHooks: AppVoiceHostHooks | null = null
   private readonly listeners = new Set<(snapshot: AppVoiceSnapshotPatch) => void>()
@@ -215,10 +214,7 @@ class AppVoiceRuntime {
   }
 
   isPsionicSession(): boolean {
-    return (
-      this.session instanceof PsionicDesktopVoiceSession ||
-      this.session instanceof IosPsionicVoiceSession
-    )
+    return this.session instanceof PsionicDesktopVoiceSession
   }
 
   private recordDispatchedConversation(entry: VoiceAccountConversationSummary): void {
@@ -361,9 +357,6 @@ class AppVoiceRuntime {
     let authToken: string | undefined
     let apiKey: string | undefined
     let isPsionicLocal = false
-    let isPsionicIosNative = false
-    let iosInitialMicActive: boolean | undefined
-    let iosInitialMicNotice: string | null = null
     let config: AppVoiceConfigResult = {
       configured: false,
       source: "none",
@@ -378,14 +371,7 @@ class AppVoiceRuntime {
         preserveConversation: options.preserveConversation === true
       })
       isPsionicLocal = minted?.["mode"] === "psionic_local"
-      isPsionicIosNative = minted?.["mode"] === "psionic_ios_native"
-      const isPsionicAny = isPsionicLocal || isPsionicIosNative
-      if (isPsionicIosNative) {
-        iosInitialMicActive =
-          typeof minted?.["micActive"] === "boolean" ? minted["micActive"] : true
-        iosInitialMicNotice =
-          typeof minted?.["micNotice"] === "string" ? minted["micNotice"] : null
-      }
+      const isPsionicAny = isPsionicLocal
       config = {
         configured: minted?.["ok"] === true || Boolean(minted?.["configured"]),
         source: parseKeySource(minted?.["source"]),
@@ -433,7 +419,7 @@ class AppVoiceRuntime {
       return { ok: true, config }
     }
 
-    if ((isPsionicLocal || isPsionicIosNative) && bridge?.invokeIde) {
+    if (isPsionicLocal && bridge?.invokeIde) {
       const hooks = this.hostHooks
       const handleTurnCompleted = hooks
         ? (turn: CompletedVoiceTurn) => {
@@ -461,23 +447,13 @@ class AppVoiceRuntime {
               .catch((err) => recordNonFatalError("psionic-voice-save-turn", err))
           }
         : undefined
-      const psionicSession = isPsionicIosNative
-        ? new IosPsionicVoiceSession({
-            bridge: { invokeIde: bridge.invokeIde },
-            model: config.model,
-            voiceName: config.voiceName,
-            thinkingLevel: options.thinkingLevel,
-            initialMicActive: iosInitialMicActive,
-            initialMicNotice: iosInitialMicNotice,
-            ...(handleTurnCompleted ? { onTurnCompleted: handleTurnCompleted } : {})
-          })
-        : new PsionicDesktopVoiceSession({
-            bridge: { invokeIde: bridge.invokeIde },
-            model: config.model,
-            voiceName: config.voiceName,
-            thinkingLevel: options.thinkingLevel,
-            ...(handleTurnCompleted ? { onTurnCompleted: handleTurnCompleted } : {})
-          })
+      const psionicSession = new PsionicDesktopVoiceSession({
+        bridge: { invokeIde: bridge.invokeIde },
+        model: config.model,
+        voiceName: config.voiceName,
+        thinkingLevel: options.thinkingLevel,
+        ...(handleTurnCompleted ? { onTurnCompleted: handleTurnCompleted } : {})
+      })
       this.session = psionicSession
       let awaitingConnecting = true
       this.sessionUnsub = psionicSession.subscribe((snap) => {

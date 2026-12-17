@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest"
-import { createDocEditor, openImageLightbox } from "../src/docs/index.ts"
+import { openImageLightbox } from "../src/index.ts"
 
-describe("ImageViewer lightbox & DocEditor image zoom/pan", () => {
+describe("ImageViewer lightbox image zoom/pan", () => {
   afterEach(() => {
     document.body.innerHTML = ""
     document.body.style.overflow = ""
@@ -59,52 +59,6 @@ describe("ImageViewer lightbox & DocEditor image zoom/pan", () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
     expect(document.querySelector('[data-testid="image-viewer"]')).toBeNull()
     expect(document.body.style.overflow).toBe("")
-  })
-
-  it("opens the full-screen viewer with all doc images when clicking an image inside DocEditor (and not on caption)", () => {
-    const host = document.createElement("div")
-    document.body.append(host)
-    const docJson = JSON.stringify({
-      type: "doc",
-      content: [
-        { type: "image", attrs: { imageId: "img_1", alt: "One", caption: "Screen 1" } },
-        { type: "image", attrs: { imageId: "img_2", alt: "Two", caption: "Screen 2" } }
-      ]
-    })
-    const editor = createDocEditor(host, {
-      docJson,
-      version: 0,
-      clientId: "c1",
-      canWrite: true,
-      images: [
-        { imageId: "img_1", url: "data:image/png;base64,AA==", mimeType: "image/png" },
-        { imageId: "img_2", url: "data:image/png;base64,BB==", mimeType: "image/png" }
-      ],
-      ariaLabel: "Doc",
-      onSendable: () => {},
-      onReload: () => {},
-      onImageFile: async () => ({ imageId: "img_x" })
-    })
-
-    // Clicking caption does NOT open the lightbox
-    const captions = host.querySelectorAll<HTMLElement>("figcaption.oa-doc-caption")
-    expect(captions.length).toBe(2)
-    captions[0]!.click()
-    expect(document.querySelector('[data-testid="image-viewer"]')).toBeNull()
-
-    // Clicking the second image opens the viewer at "2 / 2"
-    const imgs = host.querySelectorAll<HTMLImageElement>("img.oa-doc-image")
-    expect(imgs.length).toBe(2)
-    imgs[1]!.click()
-    const viewer = document.querySelector<HTMLElement>('[data-testid="image-viewer"]')
-    expect(viewer).not.toBeNull()
-    expect(viewer?.querySelector('[data-testid="image-viewer-count"]')?.textContent).toBe("2 / 2")
-    expect(viewer?.querySelector('[data-testid="image-viewer-caption"]')?.textContent).toBe("Screen 2")
-
-    // Clean up
-    viewer?.querySelector<HTMLButtonElement>('[data-testid="image-viewer-close"]')?.click()
-    expect(document.querySelector('[data-testid="image-viewer"]')).toBeNull()
-    editor.destroy()
   })
 
   it("sizes zoomed HD images via layout width/height instead of CSS transform scale() to avoid compositor blur", () => {

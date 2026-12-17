@@ -2,12 +2,12 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import {
+  OAComposer,
   OAControlSize,
   OAEditorEngine,
   OAEffortLevel,
   OARuntimeMode
 } from "../composer/index.ts"
-import { OAComposer } from "../composer/prosemirror/index.ts"
 import { UiThemeMode } from "../contracts/index.ts"
 import { Icon } from "../icons/index.ts"
 import {
@@ -75,7 +75,7 @@ export const UiComposerPage = Html.component({
 }).make({
   init: () => ({
     controlSize: "sm" as const,
-    editorEngine: "prosemirror" as const,
+    editorEngine: "textarea" as const,
     compactNotch: false,
     showContextStrip: true,
     running: false,
@@ -86,7 +86,7 @@ export const UiComposerPage = Html.component({
       $.evolve({ controlSize: $.model.controlSize === "sm" ? "xs" : "sm" }),
     ToggledEditorEngine: ($) =>
       $.evolve({
-        editorEngine: $.model.editorEngine === "prosemirror" ? "textarea" : "prosemirror"
+        editorEngine: "textarea"
       }),
     ToggledCompactNotch: ($, { checked }) => $.evolve({ compactNotch: checked }),
     ToggledContextStrip: ($, { checked }) => $.evolve({ showContextStrip: checked }),

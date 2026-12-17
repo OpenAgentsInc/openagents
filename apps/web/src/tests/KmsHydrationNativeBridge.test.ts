@@ -256,11 +256,6 @@ describe("kmsHydrationBridge native cloudApi & oa_v2 sanitization", () => {
 
       const msgs = await syncClient.loadConversation("conv_sync_1")
       assert.strictEqual(msgs?.[0]?.text, "User prompt")
-
-      const ws = (await syncClient.getProjectWorkspace("proj_1")) as {
-        readonly threads?: ReadonlyArray<{ readonly title?: string }>
-      }
-      assert.strictEqual(ws?.threads?.[0]?.title, "Decrypted via Desktop RPC")
     } finally {
       await syncClient.dispose()
     }

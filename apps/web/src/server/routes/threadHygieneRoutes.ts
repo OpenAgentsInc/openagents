@@ -28,7 +28,6 @@ import {
   type GlobalSearchResponse
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import { Auth, AuthError, resolvePrincipalSessionId, type AuthPrincipal } from "../Auth.ts"
-import { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"
 import { EventStoreError, SessionEventStore } from "../SessionEventStore.ts"
 import { SyncTokenService } from "../SyncTokenService.ts"
 import { TeamProjectStore } from "../TeamProjectStore.ts"
@@ -230,7 +229,6 @@ export const ThreadHygieneRoutes = HttpRouter.addAll(
     const syncTokens = yield* SyncTokenService
     const store = yield* SessionEventStore
     const teamProjectStore = yield* TeamProjectStore
-    const projectWorkspaceStore = yield* ProjectWorkspaceStore
 
     const authenticate = (
       req: HttpServerRequest.HttpServerRequest
@@ -623,37 +621,6 @@ export const ThreadHygieneRoutes = HttpRouter.addAll(
                 updatedAtMs: proj.updatedAtMs,
                 score: parsed.isEmpty ? 20 : 85
               })
-            }
-
-            const ws = yield* projectWorkspaceStore
-              .getWorkspace(principal.accountId, proj.id)
-              .pipe(Effect.catch(() => Effect.succeed(null)))
-            if (ws) {
-              for (const pr of ws.pullRequests) {
-                const prHay = `${pr.title} #${pr.prNumber} ${pr.repoSlug} ${pr.branchName} ${pr.status}`
-                if (!parsed.isEmpty && matchesParsedSearchQuery(prHay, parsed)) {
-                  prCount += 1
-                  const snip = buildSearchSnippet(
-                    `${pr.repoSlug}#${pr.prNumber} (${pr.status}) — ${pr.title}`,
-                    parsed,
-                    120
-                  )
-                  hits.push({
-                    id: `pr:${pr.id}`,
-                    kind: "pull_request",
-                    title: `#${pr.prNumber} ${pr.title}`,
-                    subtitle: `${pr.repoSlug} · ${pr.status}`,
-                    ...(snip.snippet ? { snippet: snip.snippet } : {}),
-                    ...(snip.matchTerm ? { matchTerm: snip.matchTerm } : {}),
-                    projectId: pr.projectId,
-                    ...(pr.conversationId ? { conversationId: pr.conversationId } : {}),
-                    prNumber: pr.prNumber,
-                    repoSlug: pr.repoSlug,
-                    updatedAtMs: pr.updatedAtMs,
-                    score: 80
-                  })
-                }
-              }
             }
           }
 

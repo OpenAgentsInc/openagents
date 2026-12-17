@@ -98,7 +98,7 @@ Psionic Code registers four built-in tools on depth-0 sessions:
 | `rsi_loop_state` | Read active loop status, Baseline → Champion trajectory, lever, USD cap, and scorecard |
 | `rsi_record_experiment` | Record a Baseline or Challenger trial, run the statistical Confirm gate, update Champion/plateau, and persist the receipt |
 | `rsi_update_loop` | Transition status (`active`, `paused`, `blocked`, `complete`), update `benchmark_cmd`, `active_lever`, `champion_ref`, or `cloud_loop_id` |
-| `rsi_cloud` | Dispatch authenticated OpenAgents Cloud RSI actions (`onboard`, `start`, `run_shift`, `status`, `pause`, `resume`, `set_cap`, `scorecard`, `mine_benchmark`) via `POST /api/v1/invoke` |
+| `rsi_cloud` | Synchronize local experiment receipts and loop state with authenticated OpenAgents Cloud workspaces |
 
 ## Combining `/rsi` with `/export` ATIF traces
 

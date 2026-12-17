@@ -12,10 +12,6 @@ import { InlinePair } from "../InlinePair.ts"
 import { control, defineStories } from "../library/story.ts"
 import { RingGlyph } from "../RingGlyph.ts"
 import { SegmentedControl } from "../SegmentedControl.ts"
-import {
-  projectProjectRoutinesToDataflowGraph,
-  projectWorkflowRunToDataflowGraph
-} from "../workflowDataflowProjection.ts"
 
 const STATUS_SPEC: DataflowGraphSpec = {
   schemaVersion: DATAFLOW_GRAPH_SCHEMA_VERSION,
@@ -50,36 +46,9 @@ const SWARM_SPEC = projectSwarmPlanesToDataflowGraph({
   seededModels: 6
 })
 
-const WORKFLOW_SPEC = projectWorkflowRunToDataflowGraph({
-  workflow: {
-    workflowId: "wf-ship",
-    projectId: "p1",
-    name: "Ship",
-    version: 1,
-    description: "Ship",
-    enabled: true,
-    concurrency: 1,
-    triggers: [{ id: "pr", kind: "github_pr", label: "PR" }],
-    asks: {},
-    createdAtMs: 1,
-    updatedAtMs: 2
-  },
-  steps: [
-    { kind: "agent", name: "Test", model: "Qwen4" },
-    { kind: "ask", name: "Gate", title: "Ship?" }
-  ]
-})
-
-const ROUTINES_SPEC = projectProjectRoutinesToDataflowGraph([
-  { id: "r1", name: "Eval", scheduleLabel: "Daily", cronExpression: "0 9 * * *", enabled: true, lastStatus: "completed" },
-  { id: "r2", name: "Triage", scheduleLabel: "Hourly", cronExpression: "0 * * * *", enabled: true, lastStatus: "running" }
-])
-
 const SPECS = {
   status: { title: "Status", kpiPrimary: "14.8k", kpiMuted: "Live", spec: STATUS_SPEC },
-  swarm: { title: "Swarm", kpiPrimary: "12 online", kpiMuted: "BEP 52", spec: SWARM_SPEC },
-  workflow: { title: "Workflow", kpiPrimary: "2 steps", kpiMuted: "Gate", spec: WORKFLOW_SPEC },
-  routines: { title: "Routines", kpiPrimary: "2 active", kpiMuted: "Cron", spec: ROUTINES_SPEC }
+  swarm: { title: "Swarm", kpiPrimary: "12 online", kpiMuted: "BEP 52", spec: SWARM_SPEC }
 } as const
 
 type SurfaceKey = keyof typeof SPECS
@@ -92,7 +61,7 @@ export default defineStories({
   status: "stable",
   tokens: ["--oa-void", "--oa-surface-0", "--oa-hairline", "--oa-ink-primary", "--oa-ink-muted"],
   args: {
-    surface: control.select(["status", "swarm", "workflow", "routines"] as ReadonlyArray<SurfaceKey>, "status"),
+    surface: control.select(["status", "swarm"] as ReadonlyArray<SurfaceKey>, "status"),
     selected: control.text("")
   },
   render: (h, args, ctx) => {
@@ -124,12 +93,10 @@ export default defineStories({
               testId: "screen-dataflow-switch",
               options: [
                 { value: "status", label: "Status" },
-                { value: "swarm", label: "Swarm" },
-                { value: "workflow", label: "Workflow" },
-                { value: "routines", label: "Routines" }
+                { value: "swarm", label: "Swarm" }
               ],
               onChange: (value) =>
-                value === "status" || value === "swarm" || value === "workflow" || value === "routines"
+                value === "status" || value === "swarm"
                   ? ctx.set("surface", value)
                   : undefined
             })
@@ -166,8 +133,6 @@ export default defineStories({
           yield* play.expect(Locator.testId("screen-dataflow-graph-swarm-svg")).toExist()
         })
     },
-    Swarm: { args: { surface: "swarm", selected: "plane-1" } },
-    Workflow: { args: { surface: "workflow", selected: "" } },
-    Routines: { args: { surface: "routines", selected: "r1" } }
+    Swarm: { args: { surface: "swarm", selected: "plane-1" } }
   }
 })

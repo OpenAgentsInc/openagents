@@ -1,7 +1,6 @@
 import { Command, Component, Router } from "effect/ui"
 import { HtmlSubscription } from "effect/ui/html"
 import { AsyncResult } from "effect/reactivity"
-import { UpdateTeamDocCommand } from "./queries/TeamDocsQueries.ts"
 import {
   buildPromptHistoryEntries,
   readLocalDispatchMode,
@@ -101,9 +100,7 @@ import {
 } from "./slices/KeybindingAndMruSlice.ts"
 import { renderActiveSessionChatMain } from "./slices/SessionChatViewSlice.ts"
 import {
-  CopyTeamDocLinkCmd,
   offlineOutboxSubscription,
-  renderTeamDocsWorkspaceParts,
   renderWorkspaceHeader,
   sessionViewUpdateHandlers,
   type WorkspaceHeaderViewContext
@@ -121,8 +118,7 @@ import {
 import { meshUpdateHandlers } from "./slices/MeshSlice.ts"
 import {
   desktopBridgeEventsSubscription,
-  hydrateBrowserQueriesSubscription,
-  mobileBridgeEventsSubscription
+  hydrateBrowserQueriesSubscription
 } from "./slices/AppBridgeSubscriptionsSlice.ts"
 
 export {
@@ -177,8 +173,6 @@ const legacyRoutePrefillHint = (route: AppRoute): string | null =>
 
 const legacyRouteAnnouncement = (route: AppRoute): string | null => {
   switch (route._tag) {
-    case "Projects":
-      return "Projects live in the sidebar and chat."
     case "Teams":
       return "Teams live in the account menu and chat."
     case "Environments":
@@ -196,7 +190,6 @@ export const App = AppSpec.make({
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
     hydrateBrowserQueriesSubscription,
     desktopBridgeEventsSubscription,
-    mobileBridgeEventsSubscription,
     offlineOutboxSubscription,
     voiceEventsSubscription,
     HtmlSubscription.onDocument(
@@ -225,37 +218,14 @@ export const App = AppSpec.make({
       if (isLegacyRetiredWorkspaceRoute(route)) {
         const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
         const acctKey = auth?.accountId ?? auth?.email ?? null
-        const projects = AsyncResult.isSuccess($.queries.projects)
-          ? $.queries.projects.value.projects
-          : []
-        const conversations =
-          AsyncResult.isSuccess($.queries.mentionConversations) &&
-          Array.isArray($.queries.mentionConversations.value?.conversations)
-            ? $.queries.mentionConversations.value.conversations
-            : []
-        const projectId = route._tag === "ProjectWorkspace" ? route.params.id : null
         const routeTeamId = routeTeamIdOf(route)
         const teamChanged = routeTeamId !== undefined && routeTeamId !== $.model.activeTeamId
-        let targetSessionId: string
-        let minted: boolean
-        if (projectId !== null) {
-          const resolved = resolveProjectChatSessionId(
-            projects,
-            conversations,
-            projectId,
-            $.model.pendingDeepLinkThreadId
-          )
-          targetSessionId = resolved.sessionId
-          minted = resolved.minted
-        } else {
-          minted = !($.model.sessionId && $.model.sessionId !== "demo")
-          targetSessionId = minted ? mintFreshSessionId() : $.model.sessionId
-        }
+        const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+        const targetSessionId = minted ? mintFreshSessionId() : $.model.sessionId
         const chatTarget = AppRoute.Conversation({ params: { id: targetSessionId } })
         const prefill = legacyRoutePrefillHint(route)
         const announcement = legacyRouteAnnouncement(route)
         const nextTeamId = teamChanged ? routeTeamId : $.model.activeTeamId
-        const nextProjectId = teamChanged ? null : (projectId ?? $.model.activeProjectId)
         return $.evolve({
           route: chatTarget,
           sessionId: targetSessionId,
@@ -263,14 +233,13 @@ export const App = AppSpec.make({
           mruThreadIds: recordMruThread($.model.mruThreadIds, targetSessionId),
           activeTeamId: nextTeamId,
           ...(teamChanged ? { activeTeamVerified: true } : {}),
-          activeProjectId: nextProjectId,
-          ...(projectId !== null || teamChanged ? { activeEnvId: null } : {}),
-          ...(teamChanged || projectId !== null
+          activeProjectId: null,
+          ...(teamChanged ? { activeEnvId: null } : {}),
+          ...(teamChanged
             ? {
                 invalidations: invalidateQueryDomains($.model.invalidations, [
-                  "projects",
                   "sidebar",
-                  ...(teamChanged ? (["balance"] as const) : [])
+                  "balance"
                 ])
               }
             : {}),
@@ -281,11 +250,11 @@ export const App = AppSpec.make({
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(
           Command.map(Router.replace(AppRoute, chatTarget), () => Component.noop),
-          ...(projectId !== null || teamChanged
+          ...(teamChanged
             ? [
                 PersistWorkspaceContextCommand.make({
                   activeTeamId: nextTeamId,
-                  activeProjectId: nextProjectId,
+                  activeProjectId: null,
                   activeEnvId: null,
                   accountId: acctKey
                 })
@@ -326,8 +295,7 @@ export const App = AppSpec.make({
         return $.evolve({ isMobile, isUltrawide: ultrawide, isWide: Boolean(isWide), nowMs })
       }
       const savedCtx = readWorkspaceContextHint()
-      const routeProjectId =
-        $.model.route._tag === "ProjectWorkspace" ? $.model.route.params.id : null
+      const routeProjectId: string | null = null
       const routeTeamId = routeTeamIdOf($.model.route)
       const redirectedFromRetired = isLegacyRetiredWorkspaceRoute($.model.route)
       const redirectedFromDisabledWallet =
@@ -568,30 +536,14 @@ export const App = AppSpec.make({
         PrefillComposerCommand.make({ text: "Show my teams" })
       )
     },
-    OpenedTeamDocs: ($, { teamId, docId }) => {
-      const target = docId !== null ? AppRoute.TeamDoc({ params: { teamId, docId } }) : AppRoute.TeamDocs({ params: { teamId } })
-      return $.evolve({
-        route: target, activeTeamId: teamId, activeTeamVerified: true, teamDocTitle: "", teamDocSync: "idle", teamDocShareOpen: false,
-        activeExternalSession: null, ...($.model.isMobile ? { sidebarOpen: false } : {})
-      }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
-    },
-    ChangedTeamDocHeader: ($, { title, sync }) =>
-      title === $.model.teamDocTitle && sync === $.model.teamDocSync ? $.model : $.evolve({ teamDocTitle: title, teamDocSync: sync }),
-    SetTeamDocShare: ($, { open }) => $.evolve({ teamDocShareOpen: open }),
-    RequestedCopyTeamDocLink: ($, { teamId, docId }) => $.run(CopyTeamDocLinkCmd.make({ teamId, docId })),
-    RequestedArchiveTeamDoc: ($, { teamId, docId }) => {
-      const target = AppRoute.TeamDocs({ params: { teamId } })
-      return $.evolve({ route: target, teamDocTitle: "", teamDocSync: "idle", teamDocShareOpen: false }).run(
-        Command.map(UpdateTeamDocCommand.make({ teamId, docId, archived: true }), () => Component.noop),
-        Command.map(Router.push(AppRoute, target), () => Component.noop)
-      )
-    },
     OpenedProjects: ($) => {
-      const target = AppRoute.Projects()
+      const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+      const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
+      const target = AppRoute.Conversation({ params: { id: nextSessionId } })
       return $.evolve({
-        route: target,
+        sessionId: nextSessionId,
+        ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
         projectSettingsOpen: false,
-        invalidations: invalidateQueryDomains($.model.invalidations, ["projects"]),
         activeExternalSession: null,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
@@ -706,26 +658,18 @@ export const App = AppSpec.make({
       }
     },
     OpenedProjectWorkspace: ($, { projectId }) => {
-      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
-      const acctKey = auth?.accountId ?? auth?.email ?? null
-      const target = AppRoute.ProjectWorkspace({ params: { id: projectId } })
+      const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+      const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
+      const target = AppRoute.Conversation({ params: { id: nextSessionId } })
       return $.evolve({
         route: target,
+        sessionId: nextSessionId,
+        ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
         activeProjectId: projectId,
-        activeEnvId: null,
         projectSettingsOpen: false,
         pendingDeepLinkThreadId: null,
-        ...($.model.isMobile ? { sidebarOpen: false } : {}),
-        invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar"])
-      }).run(
-        PersistWorkspaceContextCommand.make({
-          activeTeamId: $.model.activeTeamId,
-          activeProjectId: projectId,
-          activeEnvId: null,
-          accountId: acctKey
-        }),
-        Command.map(Router.push(AppRoute, target), () => Component.noop)
-      )
+        ...($.model.isMobile ? { sidebarOpen: false } : {})
+      }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
     },
     OpenedDeepLink: ($, { url }) => {
       const parsed = parseOpenAgentsDeepLink(url)
@@ -759,16 +703,13 @@ export const App = AppSpec.make({
         }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
       }
       if (parsed.kind === "project") {
-        const projects = AsyncResult.isSuccess($.queries.projects)
-          ? $.queries.projects.value.projects
-          : []
         const conversations =
           AsyncResult.isSuccess($.queries.mentionConversations) &&
           Array.isArray($.queries.mentionConversations.value?.conversations)
             ? $.queries.mentionConversations.value.conversations
             : []
         const { sessionId: targetSessionId, minted } = resolveProjectChatSessionId(
-          projects,
+          [],
           conversations,
           parsed.projectId
         )
@@ -892,17 +833,15 @@ export const App = AppSpec.make({
     },
     SelectedDashboardNav: ($, { nav }) => {
       const target =
-        nav === "home"
-          ? AppRoute.Home()
-          : nav === "playground"
-            ? AppRoute.Playground()
-            : nav === "api-keys"
-              ? AppRoute.SettingsApiKeys()
-              : nav === "usage"
-                ? AppRoute.SettingsUsage()
-                : nav === "billing"
-                  ? AppRoute.SettingsBilling()
-                  : AppRoute.Projects()
+        nav === "playground"
+          ? AppRoute.Playground()
+          : nav === "api-keys"
+            ? AppRoute.SettingsApiKeys()
+            : nav === "usage"
+              ? AppRoute.SettingsUsage()
+              : nav === "billing"
+                ? AppRoute.SettingsBilling()
+                : AppRoute.Home()
       return $.run(Command.map(Router.push(AppRoute, target), () => Component.noop))
     },
     SelectedTeam: ($, { teamId }) => {
@@ -973,9 +912,6 @@ export const App = AppSpec.make({
     SelectedProject: ($, { projectId, defaultEnvironmentId, defaultModel }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const acctKey = auth?.accountId ?? auth?.email ?? null
-      const projects = AsyncResult.isSuccess($.queries.projects)
-        ? $.queries.projects.value.projects
-        : []
       const conversations =
         AsyncResult.isSuccess($.queries.mentionConversations) &&
         Array.isArray($.queries.mentionConversations.value?.conversations)
@@ -984,7 +920,7 @@ export const App = AppSpec.make({
       let nextSessionId = $.model.sessionId
       let minted = false
       if (projectId !== null) {
-        const resolved = resolveProjectChatSessionId(projects, conversations, projectId)
+        const resolved = resolveProjectChatSessionId([], conversations, projectId)
         nextSessionId = resolved.sessionId
         minted = resolved.minted
       } else if (!isChatRoute($.model.route) && (!$.model.sessionId || $.model.sessionId === "demo")) {
@@ -1197,22 +1133,10 @@ export const App = AppSpec.make({
           ? null
           : verifiedTeamId
 
-    const projectsResult = h.queries.projects
-    const projects = AsyncResult.isSuccess(projectsResult) ? projectsResult.value.projects : []
+    const projects: ReadonlyArray<never> = []
     const authChecked = authStatus?.checked === true
     const authSignedIn = authStatus?.signedIn === true
-    const activeProject =
-      model.activeProjectId !== null
-        ? (projects.find((p) => p.id === model.activeProjectId) ?? null)
-        : null
-    const sessionProject = snapshot?.projectId
-      ? (projects.find((p) => p.id === snapshot.projectId) ?? null)
-      : null
-    const sessionHasMessages =
-      (snapshot?.messages.length ?? 0) > 0 ||
-      (model.pendingPrompt !== null && model.pendingPrompt.sessionId === model.sessionId)
-    const effectiveProject =
-      activeProject ?? (sessionHasMessages && sessionProject !== null ? sessionProject : null)
+    const effectiveProject = null
 
     const authAcctKey = authStatus?.accountId ?? authStatus?.email ?? null
     const sessionEnvHint = readSessionEnvHint(model.sessionId, authAcctKey)
@@ -1248,19 +1172,9 @@ export const App = AppSpec.make({
       preferredEnvId !== null &&
       !isBuiltInEnvironmentId(preferredEnvId) &&
       activeEnv.id !== preferredEnvId
-    const effectiveEnvRepos =
-      effectiveProject && effectiveProject.repos.length > 0
-        ? [...effectiveProject.repos]
-        : [...activeEnv.repos]
+    const effectiveEnvRepos = [...activeEnv.repos]
     const effectiveEnvName =
-      isDesktop && desktopHost
-        ? desktopHost.folderLabel
-        : effectiveProject &&
-            !effectiveProject.defaultEnvironmentId &&
-            effectiveProject.repos.length > 0 &&
-            activeEnv.builtIn
-          ? effectiveProject.name
-          : activeEnv.name
+      isDesktop && desktopHost ? desktopHost.folderLabel : activeEnv.name
 
     const balanceResult = h.queries.balance
     const accountBalance = AsyncResult.isSuccess(balanceResult) ? balanceResult.value.balance : null
@@ -1440,21 +1354,7 @@ export const App = AppSpec.make({
         kind: "file" as const,
         ...(e.size !== undefined ? { size: e.size } : {})
       }))
-    const mentionProjRes = h.queries.mentionProjectWorkspace
-    const mentionPrs: ReadonlyArray<ComposerMentionPr> =
-      AsyncResult.isSuccess(mentionProjRes) &&
-      mentionProjRes.value?.workspace !== null &&
-      Array.isArray(mentionProjRes.value?.workspace?.pullRequests)
-        ? mentionProjRes.value.workspace.pullRequests.map((pr) => ({
-            id: pr.id,
-            prNumber: pr.prNumber,
-            title: pr.title,
-            repoSlug: pr.repoSlug,
-            ...(pr.branchName ? { branchName: pr.branchName } : {}),
-            status: pr.status,
-            ...(pr.url ? { url: pr.url } : {})
-          }))
-        : []
+    const mentionPrs: ReadonlyArray<ComposerMentionPr> = []
     const mentionConvsRes = h.queries.mentionConversations
     const mentionThreadItems: Array<ComposerMentionThread> = []
     if (
@@ -1493,8 +1393,7 @@ export const App = AppSpec.make({
     const isLoadingConversation =
       AsyncResult.isInitial(queryResult) && !showOptimistic && !isUnsavedDraft
     const isEmptyChat = !isLoadingConversation && displayMessages.length === 0
-    const headerProject =
-      !isEmptyChat && sessionProject !== null ? sessionProject : (activeProject ?? sessionProject)
+    const headerProject = null
     const rawSessionTitle = (snapshot?.title ?? "").trim()
     const firstUserMessageTitle = (() => {
       if (isEmptyChat) return ""
@@ -1560,25 +1459,15 @@ export const App = AppSpec.make({
       accountId: authStatus?.accountId ?? null
     }
 
-    const teamDocs =
-      model.route._tag === "TeamDoc"
-        ? { teamId: model.route.params.teamId, docId: model.route.params.docId }
-        : model.route._tag === "TeamDocs"
-          ? { teamId: model.route.params.teamId, docId: null }
-          : null
     const headerCtx: WorkspaceHeaderViewContext = {
       teamContextReady:
         isBrowserHydrated(model.invalidations) &&
         ((AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed !== false) || AsyncResult.isFailure(teamsResult)) &&
         !AsyncResult.isWaiting(teamsResult) &&
-        ((AsyncResult.isSuccess(projectsResult) && projectsResult.value.confirmed !== false) || AsyncResult.isFailure(projectsResult)) &&
-        (teamDocs !== null || model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
-      teamDocs, teamDocTitle: model.teamDocTitle, headerProject, sessionTitle, isEmptyChat, isLoadingConversation, isDesktop, authStatus, fullChatCopyText
+        (model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
+      headerProject, sessionTitle, isEmptyChat, isLoadingConversation, isDesktop, authStatus, fullChatCopyText
     }
-    const docsParts =
-      teamDocs !== null ? renderTeamDocsWorkspaceParts(h, model, teamDocs) : null
-    const chatParts =
-      teamDocs === null ? renderActiveSessionChatMain(h, model, chatCtx) : null
+    const chatParts = renderActiveSessionChatMain(h, model, chatCtx)
 
     const teamSwitcher = SidebarTeamSwitcher(h, {
       key: "chat-team-switcher",
@@ -1610,7 +1499,7 @@ export const App = AppSpec.make({
         "data-chat-shell": "unified",
         "data-platform": "web",
         "data-sidebar-open": model.sidebarOpen ? "true" : "false",
-        "data-right-pane-mode": docsParts ? docsParts.rightPaneMode : chatParts!.rightPaneMode,
+        "data-right-pane-mode": chatParts.rightPaneMode,
         "data-hydrated": isBrowserHydrated(model.invalidations) ? "true" : undefined
       })
       .children(
@@ -1621,9 +1510,8 @@ export const App = AppSpec.make({
         h.div
           .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
           .children(
-            docsParts ? docsParts.center : null,
-            chatParts ? chatParts.center : null,
-            docsParts ? docsParts.rightPanel : chatParts!.rightPanel
+            chatParts.center,
+            chatParts.rightPanel
           )
       )
 

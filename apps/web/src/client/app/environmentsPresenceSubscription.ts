@@ -1,7 +1,5 @@
 import { Subscription } from "effect/ui"
 import { Effect, Queue, Stream } from "effect"
-import { parseOpenAgentsDeepLink } from "@openagentsinc/shared/mobile-notifications.ts"
-import { isMobileHost, subscribeMobileEvents } from "../services/MobileBridge.ts"
 import { AppMsg } from "./msg.ts"
 
 /**
@@ -41,30 +39,9 @@ export const makeAppEnvironmentsPresenceSubscription = (
               window.addEventListener("focus", onFocus)
               window.addEventListener("online", onOnline)
             }
-            const unsubscribeMobile = isMobileHost()
-              ? subscribeMobileEvents((ev) => {
-                  const payload =
-                    typeof ev.payload === "object" && ev.payload !== null
-                      ? (ev.payload as Record<string, unknown>)
-                      : null
-                  if (ev.topic === "mobile.openEnvironments") {
-                    Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
-                    return
-                  }
-                  if (ev.topic === "mobile.openDeepLink") {
-                    const url = typeof payload?.["url"] === "string" ? payload["url"].trim() : ""
-                    if (!url) return
-                    const parsed = parseOpenAgentsDeepLink(url)
-                    if (parsed.kind === "environments" || parsed.kind === "machine" || parsed.kind === "pair") {
-                      Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
-                    }
-                  }
-                })
-              : undefined
             const timer = shouldPoll ? setInterval(emitIfVisible, 20_000) : null
             return () => {
               if (timer !== null) clearInterval(timer)
-              unsubscribeMobile?.()
               if (typeof document !== "undefined") {
                 document.removeEventListener("visibilitychange", onVisibility)
               }

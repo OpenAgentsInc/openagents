@@ -5,41 +5,6 @@
  * Tokens only. The type steps carry their literal value as a fallback.
  * ========================================================================== */
 
-/* The one fixed container. The page never scrolls or bounces. */
-.oa-pp-shell {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: none;
-  background: var(--oa-void);
-  color: var(--oa-ink-body);
-  font-family: var(--font-sans);
-  font-size: var(--text-ui, 0.8125rem);
-  line-height: 18px;
-  -webkit-font-smoothing: antialiased;
-}
-
-.oa-pp-main {
-  box-sizing: border-box;
-  display: flex;
-  flex: 1 0 auto;
-  flex-direction: column;
-  gap: 32px;
-  width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 48px 24px 64px;
-}
-
-.oa-pp-head {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .oa-pp-title {
   margin: 0;
   color: var(--oa-ink-primary);
@@ -49,113 +14,10 @@
   letter-spacing: -0.03em;
 }
 
-.oa-pp-back,
-.oa-pp-links a {
-  color: var(--oa-ink-muted);
-  text-decoration: none;
-  transition: color var(--oa-dur-fast) var(--oa-ease);
-}
-
-.oa-pp-back:hover,
-.oa-pp-back:focus-visible,
-.oa-pp-links a:hover,
-.oa-pp-links a:focus-visible {
-  color: var(--oa-ink-primary);
-}
-
-.oa-pp-links {
-  display: flex;
-  gap: 16px;
-  margin: -16px 0 0;
-}
-
-.oa-pp-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.oa-pp-heading {
-  margin: 0;
-  color: var(--oa-ink-muted);
-  font-size: var(--text-ui, 0.8125rem);
-  font-weight: 400;
-  line-height: 18px;
-}
-
-.oa-pp-heading:empty {
-  display: none;
-}
-
-.oa-pp-rows {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--oa-hairline-subtle);
-}
-
-.oa-pp-rows > * {
-  border-bottom: 1px solid var(--oa-hairline-subtle);
-}
-
-/* A row that opens another site. It matches the kit row at the settings size. */
-.oa-pp-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 44px;
-}
-
-.oa-pp-row-main {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 8px;
-  color: var(--oa-ink-body);
-  text-decoration: none;
-  transition: color var(--oa-dur-fast) var(--oa-ease);
-}
-
-.oa-pp-row-main:hover,
-.oa-pp-row-main:focus-visible {
-  color: var(--oa-ink-primary);
-}
-
 .oa-pp-row-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.oa-pp-meta {
-  flex: none;
-  padding-right: 8px;
-  color: var(--oa-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.oa-pp-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  color: var(--oa-ink-muted);
-}
-
-@media (max-width: 720px) {
-  .oa-pp-main {
-    padding: 24px 24px 48px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .oa-pp-back,
-  .oa-pp-links a,
-  .oa-pp-row-main {
-    transition: none;
-  }
-}
 }

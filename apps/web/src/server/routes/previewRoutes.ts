@@ -23,7 +23,6 @@ import { isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.
 import { Auth, AuthError, resolvePrincipalSessionId } from "../Auth.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { PreviewService, type PreviewRoutingContext } from "../PreviewService.ts"
-import { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../SandboxBridge.ts"
 import { EventStoreError, SessionEventStore } from "../SessionEventStore.ts"
 import { SessionHub } from "../SessionHub.ts"
@@ -192,9 +191,6 @@ export const PreviewRoutes = HttpRouter.addAll(
     const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
     const teamProjectStore =
       teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
-    const projectWorkspaceStoreOpt = yield* Effect.serviceOption(ProjectWorkspaceStore)
-    const projectWorkspaceStore =
-      projectWorkspaceStoreOpt._tag === "Some" ? projectWorkspaceStoreOpt.value : null
     const sessionHubOpt = yield* Effect.serviceOption(SessionHub)
     const sessionHub = sessionHubOpt._tag === "Some" ? sessionHubOpt.value : null
     const backendOpt = yield* Effect.serviceOption(WorkerBackend)
@@ -297,21 +293,6 @@ export const PreviewRoutes = HttpRouter.addAll(
 
         let executionTarget = conv.executionTarget
         let desktopHostId = conv.desktopHostId
-        if (
-          executionTarget === undefined &&
-          desktopHostId === undefined &&
-          conv.projectId &&
-          projectWorkspaceStore !== null
-        ) {
-          const bundle = yield* projectWorkspaceStore
-            .getWorkspace(principal.accountId, conv.projectId)
-            .pipe(Effect.catch(() => Effect.succeed(null)))
-          const thread = bundle?.threads.find((t) => t.conversationId === conv.id)
-          if (thread) {
-            executionTarget = thread.executionTarget
-            desktopHostId = thread.desktopHostId ?? undefined
-          }
-        }
         if (
           executionTarget === undefined &&
           desktopHostId === undefined &&

@@ -1,9 +1,6 @@
-import { Effect, Layer } from "effect"
-import { HttpRouter, HttpServer } from "effect/http"
+import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Auth } from "../server/Auth.ts"
-import { CapabilityGrantService } from "../server/CapabilityGrantService.ts"
-import { CreditLedgerService } from "../server/CreditLedgerService.ts"
+import type { SynthesizedPluginManifestV1 } from "@openagentsinc/shared/test-time-capabilities.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import {
   CODER_ROUTE_V3_SCHEMA,
@@ -11,7 +8,6 @@ import {
   DEFAULT_HEAVY_RAM_FLOOR_MB,
   DEFAULT_MAX_CPU_LOAD_PCT,
   DEFAULT_RAM_FLOOR_MB,
-  OPENAGENTS_CLOUD_MODEL_ID,
   OpenAgentsCloudRouter,
   STATION_FRESH_MS,
   buildCloudRouteQuestionSet,
@@ -22,12 +18,7 @@ import {
   type DescribeStationFacts,
   type SystemOneLiveDoor
 } from "../server/OpenAgentsCloudRouter.ts"
-import { PlatformV1CoreService } from "../server/PlatformV1CoreService.ts"
-import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { TestTimeCapabilityService } from "../server/TestTimeCapabilityService.ts"
 import { normalizeInferenceRequestBody } from "../server/routes/inferenceRoutes.ts"
-import { PlatformV1CoreRoutes, PLATFORM_V1_CORE_ROUTE_SPECS } from "../server/routes/platformV1CoreRoutes.ts"
-import { validateDeclaredRouteSpecs } from "../server/routes/routeAuth.ts"
 
 const NOW_MS = 1_750_000_000_000
 
@@ -47,30 +38,6 @@ const makeStation = (overrides: Partial<DescribeStationFacts> = {}): DescribeSta
   agent_q_ready: true,
   ...overrides
 })
-
-const buildV1HttpHandler = (cloudRouter: ReturnType<typeof makeOpenAgentsCloudRouter>) => {
-  const authLayer = Layer.succeed(
-    Auth,
-    Auth.make({
-      mode: "dev",
-      sessionSecret: "test-openagents-router-secret-0123456789",
-      apiTokens: new Map(),
-      defaultDevAccount: "acct_u2_test"
-    })
-  )
-  const stores = Layer.mergeAll(
-    TeamProjectStore.layerMemory,
-    CreditLedgerService.layerMemory(),
-    Layer.succeed(OpenAgentsCloudRouter, cloudRouter)
-  )
-  const coreLayer = PlatformV1CoreService.layerMemory({ cloudRouter }).pipe(
-    Layer.provideMerge(stores)
-  )
-  const routerLayer = Layer.mergeAll(PlatformV1CoreRoutes, HttpServer.layerServices).pipe(
-    Layer.provide(Layer.mergeAll(authLayer, coreLayer))
-  )
-  return HttpRouter.toWebHandler(routerLayer)
-}
 
 describe("OpenAgentsCloudRouter — DescribeStation eligibility & #authority parity (#14602)", () => {
   it("enforces freshness, keep_clear, account capacity, disk/RAM floors, CPU load, active agents, macOS and GPU needs", () => {
@@ -446,157 +413,29 @@ describe("OpenAgentsCloudRouter — System One cascade, enrolled Agent Q dispatc
   })
 })
 
-describe("/v1 API integration for model: \"openagents\" front-door router", () => {
-  it("validates PLATFORM_V1_CORE_ROUTE_SPECS and serves /v1/models, /v1/chat/completions, /v1/messages, and /v1/responses", async () => {
-    expect(validateDeclaredRouteSpecs(PLATFORM_V1_CORE_ROUTE_SPECS)).toEqual([])
-
-    const cloudRouter = makeOpenAgentsCloudRouter({
-      doorAdapter: () =>
-        Effect.succeed({
-          modelIdentity: "gemini-decision-1",
-          rawProbs: {
-            station: { cloud_frontier: 0.93 },
-            engine: { "openagents-cloud": 0.93 },
-            effort: { medium: 0.85 }
-          },
-          station: "cloud_frontier",
-          stationProb: 0.93,
-          engine: "openagents-cloud",
-          engineProb: 0.93,
-          effort: "medium",
-          difficulty: 2,
-          latencyMs: 88
-        })
+describe("Hosted /api/v1/inference gateway integration for model: \"openagents\"", () => {
+  it("normalizes model: \"openagents\" and instantiates OpenAgentsCloudRouter.layerMemory", async () => {
+    const normalized = normalizeInferenceRequestBody({
+      model: "openagents",
+      messages: [{ role: "user", content: "hello cloud" }]
     })
-
-    const { handler, dispose } = buildV1HttpHandler(cloudRouter)
-    try {
-      // 1. Model catalog exposes "openagents"
-      const modelsRes = await handler(new Request("http://localhost/v1/models"))
-      expect(modelsRes.status).toBe(200)
-      const modelsJson = (await modelsRes.json()) as {
-        data: Array<{ id: string; routed?: boolean }>
-      }
-      expect(modelsJson.data.some((m) => m.id === OPENAGENTS_CLOUD_MODEL_ID && m.routed === true)).toBe(
-        true
-      )
-
-      const singleModelRes = await handler(new Request("http://localhost/v1/models/openagents"))
-      expect(singleModelRes.status).toBe(200)
-      const singleModel = (await singleModelRes.json()) as { id: string; display_name: string }
-      expect(singleModel.id).toBe("openagents")
-      expect(singleModel.display_name).toBe("OpenAgents")
-
-      // 2. POST /v1/chat/completions with model: "openagents" (JSON)
-      const chatRes = await handler(
-        new Request("http://localhost/v1/chat/completions", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            model: "openagents",
-            messages: [{ role: "user", content: "Summarize the System One router architecture" }]
-          })
-        })
-      )
-      expect(chatRes.status).toBe(200)
-      expect(chatRes.headers.get("x-openagents-route")).toBe("Cloud · Routed -> Gemini 4 Neon")
-      const chatJson = (await chatRes.json()) as {
-        object: string
-        model: string
-        choices: Array<{ message: { content: string } }>
-        openagents_route: {
-          schema: string
-          receipt: string
-          model_identity: string
-          question_set_digest: string
-        }
-      }
-      expect(chatJson.object).toBe("chat.completion")
-      expect(chatJson.model).toBe("openagents")
-      expect(chatJson.openagents_route.schema).toBe("coder.route.v3")
-      expect(chatJson.openagents_route.receipt).toBe("Cloud · Routed -> Gemini 4 Neon")
-      expect(chatJson.openagents_route.model_identity).toBe("gemini-decision-1")
-      expect(chatJson.openagents_route.question_set_digest).toMatch(/^[0-9a-f]{64}$/)
-
-      // 3. POST /v1/chat/completions streaming SSE
-      const chatSseRes = await handler(
-        new Request("http://localhost/v1/chat/completions", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            model: "openagents",
-            stream: true,
-            messages: [{ role: "user", content: "Stream a routed answer" }]
-          })
-        })
-      )
-      expect(chatSseRes.status).toBe(200)
-      expect(chatSseRes.headers.get("x-openagents-route")).toBe("Cloud · Routed -> Gemini 4 Neon")
-      const chatSseText = await chatSseRes.text()
-      expect(chatSseText).toContain("chat.completion.chunk")
-      expect(chatSseText).toContain("data: [DONE]")
-
-      // 4. POST /v1/messages with model: "openagents" + user_override
-      const msgRes = await handler(
-        new Request("http://localhost/v1/messages", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            model: "openagents",
-            user_override: "google/gemini-3.8-flash",
-            messages: [{ role: "user", content: "Quick check" }]
-          })
-        })
-      )
-      expect(msgRes.status).toBe(200)
-      expect(msgRes.headers.get("x-openagents-route")).toBe("Cloud · Routed -> Gemini 3.8 Flash")
-      const msgJson = (await msgRes.json()) as {
-        type: string
-        openagents_route: { receipt: string; user_override: string }
-      }
-      expect(msgJson.type).toBe("message")
-      expect(msgJson.openagents_route.receipt).toBe("Cloud · Routed -> Gemini 3.8 Flash")
-      expect(msgJson.openagents_route.user_override).toBe("google/gemini-3.8-flash")
-
-      // 5. POST /v1/responses with omitted model defaults to "openagents" routed Cloud turn
-      const respRes = await handler(
-        new Request("http://localhost/v1/responses", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            input: "Check default routed response"
-          })
-        })
-      )
-      expect(respRes.status).toBe(200)
-      expect(respRes.headers.get("x-openagents-route")).toContain("Cloud · Routed -> ")
-
-      // 6. All 4 routed calls were persisted as coder.route.v3 records
-      const logs = await Effect.runPromise(cloudRouter.listRouteRecords("acct_u2_test", 10))
-      expect(logs.length).toBe(4)
-      expect(logs.every((r) => r.schema === "coder.route.v3")).toBe(true)
-
-      // 7. Hosted /api/v1/inference gateway also accepts model: "openagents"
-      const normalized = normalizeInferenceRequestBody({
-        model: "openagents",
-        messages: [{ role: "user", content: "hello cloud" }]
-      })
-      expect(normalized.ok).toBe(true)
-      if (normalized.ok) {
-        expect(normalized.value.model).toBe("google/gemini-4-neon")
-      }
-    } finally {
-      await dispose()
+    expect(normalized.ok).toBe(true)
+    if (normalized.ok) {
+      expect(normalized.value.model).toBe("google/gemini-4-neon")
     }
+    const records = await Effect.runPromise(
+      Effect.gen(function*() {
+        const router = yield* OpenAgentsCloudRouter
+        return yield* router.listRouteRecords("acct_u2_test", 10)
+      }).pipe(Effect.provide(OpenAgentsCloudRouter.layerMemory()))
+    )
+    expect(records).toEqual([])
   })
 })
 
 describe("OpenAgentsCloudRouter — Full Episode 289 Capability Routes & Live Plugin Dispatch (#14604)", () => {
-  it("routes across all 7 Episode 289 capability routes and dynamically dispatches newly registered verified plugins", async () => {
-    const grantService = CapabilityGrantService.makeMemory()
-    const capabilityService = TestTimeCapabilityService.make({ grantService })
+  it("routes across all 7 Episode 289 capability routes and dynamically dispatches verified plugins", async () => {
     const router = makeOpenAgentsCloudRouter({
-      capabilityService,
       doorAdapter: () => Effect.fail({ reason: "offline_289_route_test" })
     })
 
@@ -666,7 +505,6 @@ describe("OpenAgentsCloudRouter — Full Episode 289 Capability Routes & Live Pl
     expect(rsiTurn.receipt.onboardingDocPath).toBe("/agents/rsi.md")
     expect(rsiTurn.receipt.toolHints).toContain("openagents.rsi_chat.onboard")
 
-    // Missing capability triggers Test-Time Synthesis until a verified plugin is registered
     const missing = await Effect.runPromise(
       router.routeTurn("acct_289", {
         prompt: "Turn my meeting notes into Linear tickets",
@@ -677,22 +515,27 @@ describe("OpenAgentsCloudRouter — Full Episode 289 Capability Routes & Live Pl
     expect(missing.dispatchSubstrate).toBe("test_time_synthesis")
     expect(missing.missingCapability?.missing).toBe(true)
 
-    // Synthesize, quarantine, and register plugin -> router immediately discovers it
-    const draft = await Effect.runPromise(
-      capabilityService.draftPluginAndEvals({
-        prompt: "Turn my meeting notes into Linear tickets",
-        accountId: "acct_289"
-      })
-    )
-    const quarantined = await Effect.runPromise(
-      capabilityService.runPluginEvalsAndQuarantine(draft)
-    )
-    expect(quarantined.quarantineReceipt?.passed).toBe(true)
-    const registered = await Effect.runPromise(
-      capabilityService.registerVerifiedPlugin(quarantined, { accountId: "acct_289" })
-    )
+    const registered = {
+      schemaVersion: "synthesized_plugin_manifest_v1",
+      pluginId: "meeting-notes-to-linear",
+      name: "Meeting Notes to Linear Tickets",
+      description: "Convert meeting notes into Linear tickets",
+      triggerIntent: "meeting notes into linear tickets",
+      keywords: ["meeting", "notes", "linear", "tickets"],
+      createdAtMs: NOW_MS,
+      updatedAtMs: NOW_MS,
+      tools: [],
+      evalCases: [],
+      quarantineReceipt: {
+        passed: true,
+        totalCases: 2,
+        passedCases: 2,
+        holdoutPassed: true,
+        evaluatedAtMs: NOW_MS,
+        summary: "2/2 passed"
+      }
+    } as unknown as SynthesizedPluginManifestV1
 
-    // Question set now advertises the registered verified plugin to System One doors
     const qSet = buildCloudRouteQuestionSet(
       { prompt: "Turn my meeting notes into Linear tickets" },
       [mac],
@@ -704,6 +547,7 @@ describe("OpenAgentsCloudRouter — Full Episode 289 Capability Routes & Live Pl
     const afterPlugin = await Effect.runPromise(
       router.routeTurn("acct_289", {
         prompt: "Turn my meeting notes into Linear tickets",
+        registeredPlugins: [registered],
         nowMs: NOW_MS + 1_000
       })
     )

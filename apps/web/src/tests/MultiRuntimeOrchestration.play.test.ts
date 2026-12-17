@@ -8,36 +8,18 @@ import { Effect, Layer, Redacted, Schema } from "effect"
 import { McpProtocol, McpTest } from "effect/ai"
 import { HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
-import {
-  attachAcpClientCapabilities,
-  CLIENT_METHODS,
-  makeAcpClient,
-  makeAcpRpcConnection,
-  makeMemoryAcpTransportPair
-} from "../acp/index.ts"
 import { ALL_MCP_SCOPES, makeMcpAuthMiddleware } from "../mcp/OAuthServer.ts"
 import { makeRuntimesControlPlaneRegistrations } from "../mcp/RuntimesControlPlane.ts"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth, signSessionToken } from "../server/Auth.ts"
 import { GitHubWebhookStateStore } from "../server/GitHubWebhookService.ts"
-import {
-  createAcpSupervisionPushObserver,
-  MobilePushService,
-  notifyRuntimeSupervisionEvent
-} from "../server/MobilePushService.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { ProviderAccountService } from "../server/ProviderAccountService.ts"
 import { makeHandoffRoutes } from "../server/routes/handoffRoutes.ts"
 import { RemoteRuntimeAdapter } from "../server/runtimes/RemoteRuntimeAdapter.ts"
 import { WorkerBackend, type AttachedWorkerSession } from "../server/SandboxBridge.ts"
 import { SessionEventStore, type SessionEventStoreApi } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { WorkflowAgentRunner } from "../server/workflows/WorkflowAgentBridge.ts"
-import { WorkflowService } from "../server/workflows/WorkflowService.ts"
-import { WorkflowPersistence } from "../server/workflows/WorkflowStore.ts"
 import {
   defaultCapabilitiesForRuntimeKind,
   type AgentRuntimeRecord
@@ -64,7 +46,7 @@ import {
   agentRuntimeToComposerOption,
   OASelectedModelTarget
 } from "@openagentsinc/ui/composer"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { OAComposer } from "@openagentsinc/ui/composer"
 
 const TEST_ACCOUNT_ID = "acct_acp6_test"
 
@@ -248,217 +230,6 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
             "remote_api",
             "acp_registry"
           ])
-
-          // End-to-end ProjectCoordinator integration backed by AgentRuntimeStore
-          const recordedDispatches: Array<{
-            sessionId: string
-            task: string
-            model?: string
-            harness?: string
-          }> = []
-          const registry = AcpRegistryService.make({ offlineOnly: true })
-          const runtimeStore = AgentRuntimeStore.makeMemory({ registry })
-          for (const rt of runtimes) {
-            yield* runtimeStore.registerRuntime(TEST_ACCOUNT_ID, {
-              runtimeId: rt.runtimeId,
-              displayName: rt.displayName,
-              kind: rt.kind,
-              ...(rt.registryAgentId ? { registryAgentId: rt.registryAgentId } : {}),
-              transportConfig: rt.transportConfig,
-              hostScope: rt.hostScope,
-              ...(rt.desktopHostId ? { desktopHostId: rt.desktopHostId } : {}),
-              capabilities: rt.capabilities,
-              status: rt.status
-            })
-          }
-
-          const teamProjectStore = TeamProjectStore.makeMemory()
-          const workspaceStore = ProjectWorkspaceStore.makeMemory(teamProjectStore)
-          const eventStore = yield* makeMemoryEventStore()
-          const project = yield* teamProjectStore.upsertProject(TEST_ACCOUNT_ID, {
-            name: "ACP-6 Orchestration",
-            goal: "Multi-runtime engineering pipeline",
-            githubRepo: "OpenAgentsInc/openagents.com"
-          })
-
-          const hubLayer = SessionHub.layer.pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(SessionEventStore, eventStore),
-                Layer.succeed(WorkerBackend, makeMockWorkerBackend(recordedDispatches)),
-                Layer.succeed(AgentRuntimeStore, runtimeStore),
-                Layer.succeed(TeamProjectStore, teamProjectStore),
-                Layer.succeed(ProjectWorkspaceStore, workspaceStore)
-              )
-            )
-          )
-          const hubCtx = yield* Layer.build(hubLayer)
-          const hub = hubCtx.mapUnsafe.get(SessionHub.key) as SessionHub["Service"]
-
-          const coordinator = ProjectCoordinator.make({
-            workspaceStore,
-            teamProjectStore,
-            eventStore,
-            hub,
-            agentRuntimeStore: runtimeStore
-          })
-
-          // Coordinator message dispatches directly to Agent Q without silently hijacking into sub-threads;
-          // explicit launchProposedPlan spawns threads targeting the specified connected runtimes.
-          const directRes = yield* coordinator.handleMessage(TEST_ACCOUNT_ID, project.id, {
-            text: prompt,
-            skipPlan: true
-          })
-          expect(directRes.action).toBe("replied_coordinator")
-          expect(directRes.spawnedThreadIds).toEqual([])
-
-          const res = yield* coordinator.launchProposedPlan(TEST_ACCOUNT_ID, project.id, [
-            {
-              id: "t-hermes",
-              title: "Research the RFC",
-              prompt: "Research the RFC",
-              branchName: "oa/research-rfc",
-              executionTarget: "desktop",
-              runtimeId: "hermes"
-            },
-            {
-              id: "t-devin",
-              title: "Open the PR",
-              prompt: "Open the PR",
-              branchName: "oa/open-pr",
-              executionTarget: "cloud",
-              runtimeId: "devin"
-            },
-            {
-              id: "t-grok",
-              title: "Audit the tests",
-              prompt: "Audit the tests",
-              branchName: "oa/audit-tests",
-              executionTarget: "cloud",
-              runtimeId: "grok-build"
-            }
-          ])
-
-          expect(res.action).toBe("spawned_threads")
-          expect(res.spawnedThreadIds).toHaveLength(3)
-
-          const ws = yield* workspaceStore.getWorkspace(TEST_ACCOUNT_ID, project.id)
-          expect(ws).not.toBeNull()
-          const spawnedThreads = res.spawnedThreadIds.map(
-            (id) => ws!.threads.find((t) => t.conversationId === id)!
-          )
-          expect(spawnedThreads.map((t) => t.runtimeId)).toEqual(["hermes", "devin", "grok-build"])
-          expect(spawnedThreads.map((t) => t.runtimeLabel)).toEqual([
-            "Hermes Research",
-            "Devin Cloud",
-            "Grok Build"
-          ])
-          expect(spawnedThreads.map((t) => t.runtimeKind)).toEqual([
-            "acp_local",
-            "remote_api",
-            "acp_registry"
-          ])
-        })
-      )
-  )
-
-  it.effect(
-    "chains heterogeneous runtimes (hermes -> devin -> grok-build) across durable effect/workflow steps with runtimeId per step",
-    () =>
-      Effect.scoped(
-        Effect.gen(function*() {
-          const executedSteps: Array<{
-            readonly stepName: string
-            readonly runtimeId?: string | undefined
-            readonly runtimeKind?: string | undefined
-          }> = []
-
-          const persistence = WorkflowPersistence.makeMemory()
-          const agentRunner = WorkflowAgentRunner.makeStub((input) =>
-            Effect.sync(() => {
-              executedSteps.push({
-                stepName: input.stepName,
-                runtimeId: input.runtimeId,
-                runtimeKind: input.runtimeKind
-              })
-              return {
-                threadId: `wf_${input.runtimeId ?? "default"}_${input.stepName}`,
-                turnId: `trn_${input.stepName}`,
-                provider: "openagents" as const,
-                ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}),
-                ...(input.runtimeKind ? { runtimeKind: input.runtimeKind } : {}),
-                ...(input.runtimeLabel ? { runtimeLabel: input.runtimeLabel } : {}),
-                model: input.model ?? input.runtimeId ?? "default",
-                executionTarget: input.executionTarget ?? "cloud",
-                reply: `[${input.runtimeId}] finished ${input.stepName}`,
-                ending: "completed" as const
-              }
-            })
-          )
-
-          const wfCtx = yield* Layer.build(
-            WorkflowService.layerScoped({ persistence, agentRunner })
-          )
-          const wfService = wfCtx.mapUnsafe.get(WorkflowService.key) as WorkflowService["Service"]
-
-          const def = yield* wfService.upsertDeclarativeWorkflow(TEST_ACCOUNT_ID, "proj_acp6", {
-            name: "rfc-to-pr-audit",
-            description: "Chain Hermes research -> Devin PR -> Grok Build audit",
-            steps: [
-              {
-                kind: "agent",
-                name: "research_rfc",
-                brief: "Research the ACP RFC and summarize requirements.",
-                runtimeId: "hermes",
-                runtimeKind: "acp_local",
-                runtimeLabel: "Hermes Research"
-              },
-              {
-                kind: "agent",
-                name: "open_pr",
-                brief: "Implement the changes and open a GitHub PR.",
-                runtimeId: "devin",
-                runtimeKind: "remote_api",
-                runtimeLabel: "Devin Cloud"
-              },
-              {
-                kind: "agent",
-                name: "audit_tests",
-                brief: "Audit the test suite and verify regressions.",
-                runtimeId: "grok-build",
-                runtimeKind: "acp_registry",
-                runtimeLabel: "Grok Build"
-              }
-            ]
-          })
-
-          const started = yield* wfService.startRun({
-            projectId: "proj_acp6",
-            accountId: TEST_ACCOUNT_ID,
-            workflowId: def.workflowId,
-            payload: { input: "RFC-47" }
-          })
-          const finished = yield* wfService.awaitRun(started.runId)
-
-          expect(finished.status).toBe("completed")
-          expect(executedSteps).toEqual([
-            { stepName: "research_rfc", runtimeId: "hermes", runtimeKind: "acp_local" },
-            { stepName: "open_pr", runtimeId: "devin", runtimeKind: "remote_api" },
-            { stepName: "audit_tests", runtimeId: "grok-build", runtimeKind: "acp_registry" }
-          ])
-          expect(finished.steps.map((s) => s.runtimeId)).toEqual([
-            "hermes",
-            "devin",
-            "grok-build"
-          ])
-          expect(finished.steps.map((s) => s.runtimeLabel)).toEqual([
-            "Hermes Research",
-            "Devin Cloud",
-            "Grok Build"
-          ])
-          expect(finished.resultJson).toContain("[hermes] finished research_rfc")
-          expect(finished.resultJson).toContain("[devin] finished open_pr")
-          expect(finished.resultJson).toContain("[grok-build] finished audit_tests")
         })
       )
   )
@@ -944,148 +715,6 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
   )
 
   it.effect(
-    "dispatches coalesced Mobile Push + iOS Live Activity supervision transitions for ACP approvals, form/url elicitations (without secret leaks), questions, failures, and completions",
-    () =>
-      Effect.scoped(
-        Effect.gen(function*() {
-          const mobilePush = MobilePushService.makeMemory()
-          yield* mobilePush.registerDevice(TEST_ACCOUNT_ID, {
-            deviceId: "iphone_16_pro_acp6",
-            platform: "ios",
-            pushToken: "apns_token_acp6_1234567890",
-            liveActivityPushToStartToken: "la_start_acp6_abcdef"
-          })
-
-          let clockMs = 1_750_000_000_000
-          const pair = yield* makeMemoryAcpTransportPair()
-          const client = yield* makeAcpClient(pair.client)
-          const agentRpc = yield* makeAcpRpcConnection(pair.server)
-
-          yield* attachAcpClientCapabilities(client, {
-            onSupervisionEvent: createAcpSupervisionPushObserver({
-              mobilePush,
-              accountId: TEST_ACCOUNT_ID,
-              conversationId: "conv_acp_supervision",
-              threadTitle: "Hermes Research",
-              runtimeId: "hermes",
-              runtimeLabel: "Hermes Research",
-              runtimeKind: "acp_local",
-              coalesceWindowMs: 5_000,
-              now: () => clockMs
-            }),
-            requestPermission: () =>
-              Effect.succeed({
-                outcome: { outcome: "selected", optionId: "allow_once" }
-              }),
-            elicitation: {
-              form: true,
-              url: true,
-              onElicitation: () =>
-                Effect.succeed({
-                  action: "accept" as const,
-                  content: { api_key: "sk-super-secret-value-999999" }
-                })
-            }
-          })
-
-          // 1. Trigger two rapid ACP permission requests -> second coalesces within 5s window
-          yield* agentRpc.request(CLIENT_METHODS.session_request_permission, {
-            sessionId: "conv_acp_supervision",
-            toolCall: {
-              toolCallId: "tc_1",
-              title: "Run git push",
-              rawInput: { command: "git push origin feat/acp-6" }
-            },
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }]
-          })
-          clockMs += 500
-          yield* agentRpc.request(CLIENT_METHODS.session_request_permission, {
-            sessionId: "conv_acp_supervision",
-            toolCall: {
-              toolCallId: "tc_2",
-              title: "Run pnpm test",
-              rawInput: { command: "pnpm test" }
-            },
-            options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" }]
-          })
-
-          // 2. Trigger ACP form elicitation with sensitive field (must NEVER leak secret value!)
-          clockMs += 10_000
-          yield* agentRpc.request(CLIENT_METHODS.elicitation_create, {
-            sessionId: "conv_acp_supervision",
-            mode: "form",
-            message: "Provide your Hermes API key",
-            requestedSchema: {
-              type: "object",
-              properties: {
-                api_key: { type: "string", format: "password", title: "API Key" }
-              },
-              required: ["api_key"]
-            }
-          })
-
-          // 3. Trigger ACP URL elicitation
-          clockMs += 10_000
-          yield* agentRpc.request(CLIENT_METHODS.elicitation_create, {
-            sessionId: "conv_acp_supervision",
-            mode: "url",
-            elicitationId: "elicit_url_47",
-            url: "https://auth.example.com/device",
-            message: "Authorize Hermes CLI"
-          })
-
-          // 4. Trigger failure & completion notifications from remote runtime
-          const failRes = yield* notifyRuntimeSupervisionEvent(mobilePush, {
-            kind: "failed",
-            accountId: TEST_ACCOUNT_ID,
-            conversationId: "conv_acp_supervision",
-            threadTitle: "Devin Cloud",
-            runtimeId: "devin",
-            runtimeLabel: "Devin Cloud",
-            runtimeKind: "remote_api",
-            error: "CI build failed on lint check",
-            nowMs: (clockMs += 10_000)
-          })
-          expect(failRes.action).toBe("queued")
-
-          const doneRes = yield* notifyRuntimeSupervisionEvent(mobilePush, {
-            kind: "completed",
-            accountId: TEST_ACCOUNT_ID,
-            conversationId: "conv_acp_supervision",
-            threadTitle: "Devin Cloud",
-            runtimeId: "devin",
-            runtimeLabel: "Devin Cloud",
-            runtimeKind: "remote_api",
-            summary: "PR #472 ready for review",
-            nowMs: (clockMs += 10_000)
-          })
-          expect(doneRes.action).toBe("queued")
-
-          // Verify recorded transitions:
-          // - 2 rapid approvals coalesced into 1 approval_pending dispatch
-          // - form elicitation -> waiting_on_user with "Secure input required" (zero secret leakage!)
-          // - url elicitation -> waiting_on_user mentioning auth.example.com
-          // - failure -> turn_failed
-          // - completion -> turn_completed
-          const recorded = yield* mobilePush.listRecordedTransitions(TEST_ACCOUNT_ID, {
-            conversationId: "conv_acp_supervision"
-          })
-          const triggerKinds = recorded.map((r) => r.triggerKind)
-          expect(triggerKinds.filter((k) => k === "approval_pending")).toHaveLength(1)
-          expect(triggerKinds.filter((k) => k === "waiting_on_user")).toHaveLength(2)
-          expect(triggerKinds).toContain("turn_failed")
-          expect(triggerKinds).toContain("turn_completed")
-
-          const serialized = JSON.stringify(recorded)
-          expect(serialized).not.toContain("sk-super-secret-value-999999")
-          expect(serialized).toContain("Secure input required")
-          expect(serialized).toContain("auth.example.com")
-          expect(serialized).toContain("Devin Cloud")
-        })
-      )
-  )
-
-  it.effect(
     "wires MCP runtimes_import_sessions directly to RemoteRuntimeAdapter.syncExternalSessions",
     () =>
       Effect.scoped(
@@ -1093,7 +722,6 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
           const registry = AcpRegistryService.make({ offlineOnly: true })
           const runtimeStore = AgentRuntimeStore.makeMemory({ registry })
           const eventStore = yield* makeMemoryEventStore()
-          const mobilePush = MobilePushService.makeMemory()
           const webhookStateStore = GitHubWebhookStateStore.makeMemory()
 
           yield* runtimeStore.registerRuntime(TEST_ACCOUNT_ID, {
@@ -1169,7 +797,6 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
           const remoteAdapter = RemoteRuntimeAdapter.make({
             runtimeStore,
             eventStore,
-            mobilePush,
             webhookStateStore,
             fetchImpl: mockFetch,
             credentialResolver: () =>

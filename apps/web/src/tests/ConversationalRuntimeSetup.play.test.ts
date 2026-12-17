@@ -44,8 +44,6 @@ import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { loadManagedPolicyFromEnv } from "../server/ManagedPolicy.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { RuntimeRoutes } from "../server/routes/runtimeRoutes.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { makeSecretProviderRegistry, SecretProviderRegistry } from "../server/secrets/SecretProvider.ts"
@@ -748,27 +746,25 @@ describe("ACP-4 End-to-End Conversational Runtime Setup, Coordinator Routing & H
           EnvironmentStore.layerMemory,
           mockWorker,
           DesktopHostHub.layerMemory,
-          ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory))
+          TeamProjectStore.layerMemory
         )
-        const coordLayer = ProjectCoordinator.layer.pipe(
-          Layer.provideMerge(SessionHub.layer.pipe(Layer.provideMerge(baseStores)))
-        )
+        const hubLayer = SessionHub.layer.pipe(Layer.provideMerge(baseStores))
 
         yield* Effect.gen(function*() {
           const teamStore = yield* TeamProjectStore
-          const coordinator = yield* ProjectCoordinator
+          const hub = yield* SessionHub
           const project = yield* teamStore.upsertProject("acct_e2e", {
             name: "ACP Conversational Setup"
           })
-          const coordResp = yield* coordinator.handleMessage("acct_e2e", project.id, {
-            text: prompt
-          })
-          expect(coordResp.action).toBe("replied_coordinator")
-          expect(coordResp.spawnedThreadIds).toEqual([])
+          yield* hub.startTurn(
+            `ses_${project.id}`,
+            { task: prompt },
+            { accountId: "acct_e2e" }
+          )
           expect(dispatched).toHaveLength(1)
           expect(dispatched[0]!.prompt).toBe(prompt)
           expect(dispatched[0]!.prompt).not.toContain("[OpenAgents Project Coordinator")
-        }).pipe(Effect.provide(coordLayer))
+        }).pipe(Effect.provide(hubLayer))
 
         // 2. Full MCP conversational setup sequence for Grok Build + Hermes
         const auth = makeTestAuth()

@@ -21,12 +21,15 @@ import {
   MANAGED_PROVIDER_ACCOUNT_ID
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { isProviderHarness, type ProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
-import type { EffortLevel } from "@openagentsinc/shared/teams-projects.ts"
 import { AgentRuntimeStore } from "../AgentRuntimeStore.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
-import { ProjectCoordinator, ProjectCoordinatorError } from "../ProjectCoordinator.ts"
-import { slugifyBranch } from "../ProjectWorkspaceStore.ts"
 import { ProviderAccountService } from "../ProviderAccountService.ts"
+
+const slugifyBranch = (input: string, fallback: string): string =>
+  input
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || fallback
 import { RemoteRuntimeAdapter } from "../runtimes/RemoteRuntimeAdapter.ts"
 import { EventStoreError, SessionEventStore } from "../SessionEventStore.ts"
 import {
@@ -99,9 +102,6 @@ const mapError = (err: unknown): Effect.Effect<HttpServerResponse.HttpServerResp
   if (err instanceof SessionHubError) {
     return Effect.succeed(jsonResponse({ error: err.message }, err.status))
   }
-  if (err instanceof ProjectCoordinatorError) {
-    return Effect.succeed(jsonResponse({ error: err.message }, err.status))
-  }
   if (err instanceof EventStoreError) {
     return Effect.succeed(jsonResponse({ error: err.message }, err.status))
   }
@@ -142,11 +142,6 @@ const decodeBody = <A>(
     )
   )
 
-const toEffortLevel = (raw: string | undefined): EffortLevel | undefined =>
-  raw === "low" || raw === "medium" || raw === "high" || raw === "max"
-    ? raw
-    : undefined
-
 const buildIsolatedBranchName = (
   baseBranch: string,
   modelId: string,
@@ -179,7 +174,6 @@ export const makeHandoffRoutes = (opts?: {
       const auth = yield* Auth
       const hub = yield* SessionHub
       const store = yield* SessionEventStore
-      const coordinatorOpt = yield* Effect.serviceOption(ProjectCoordinator)
       const providerAccountsOpt = yield* Effect.serviceOption(ProviderAccountService)
       const runtimeStoreOpt = yield* Effect.serviceOption(AgentRuntimeStore)
       const remoteRuntimeAdapterOpt = yield* Effect.serviceOption(RemoteRuntimeAdapter)
@@ -400,50 +394,6 @@ export const makeHandoffRoutes = (opts?: {
                     : makePromptTitle(prompt, shortLabel)
                   const effort = target.effort ?? body.effort
 
-                  if (projectId !== undefined && coordinatorOpt._tag === "Some") {
-                    const spawned = yield* coordinatorOpt.value.spawnAndStartThread(
-                      principal.accountId,
-                      projectId,
-                      {
-                        title,
-                        prompt: prompt || "Analyze the attached files and context.",
-                        branchName,
-                        executionTarget,
-                        ...(desktopHostId ? { desktopHostId } : {}),
-                        model,
-                        ...(toEffortLevel(effort) !== undefined ? { effort: toEffortLevel(effort) } : {}),
-                        providerAccountId,
-                        ...(requestedRuntimeId !== undefined ? { runtimeId: requestedRuntimeId } : {}),
-                        ...(runtimeKind !== undefined ? { runtimeKind } : {}),
-                        ...(runtimeLabel !== undefined ? { runtimeLabel } : {}),
-                        harness
-                      },
-                      ctx
-                    )
-                    return {
-                      ok: true as const,
-                      index,
-                      sessionId: spawned.conversationId,
-                      title: spawned.title,
-                      branchName: spawned.branchName,
-                      model: spawned.model,
-                      providerAccountId: spawned.providerAccountId ?? providerAccountId,
-                      ...(requestedRuntimeId !== undefined
-                        ? { runtimeId: spawned.runtimeId ?? requestedRuntimeId }
-                        : {}),
-                      ...(runtimeKind !== undefined
-                        ? { runtimeKind: spawned.runtimeKind ?? runtimeKind }
-                        : {}),
-                      ...(runtimeLabel !== undefined
-                        ? { runtimeLabel: spawned.runtimeLabel ?? runtimeLabel }
-                        : {}),
-                      harness: spawned.harness ?? harness,
-                      executionTarget: spawned.executionTarget,
-                      ...(spawned.desktopHostId ? { desktopHostId: spawned.desktopHostId } : {}),
-                      projectId
-                    }
-                  }
-
                   const sessionId = makeConversationId()
                   yield* store.createConversation(principal.accountId, {
                     id: sessionId,
@@ -543,7 +493,6 @@ export const makeHandoffRoutes = (opts?: {
                       model: target.model ?? target.runtimeId ?? "",
                       error:
                         err instanceof SessionHubError ||
-                        err instanceof ProjectCoordinatorError ||
                         err instanceof EventStoreError
                           ? err.message
                           : String(err)

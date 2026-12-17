@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
-import { HttpRouter, HttpServer } from "effect/http"
+import { Effect, Schema } from "effect"
 import {
   indexDiffFilesForReviewGuide,
   normalizeReviewGuide,
@@ -8,33 +7,12 @@ import {
   ReviewGuideGeneratedPayload,
   type PullRequestDetail
 } from "@openagentsinc/shared/source-control.ts"
-import { Auth, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
-import { GitHubPrService } from "../server/GitHubPrService.ts"
-import {
-  IssueThreadLinkStore,
-  IssueTrackerRegistry,
-  makeGitHubIssueTracker,
-  makeGitLabIssueTracker,
-  makeJiraIssueTracker,
-  makeLinearIssueTracker
-} from "../server/issueTrackers/index.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { ProviderAccountService } from "../server/ProviderAccountService.ts"
-import { isValidRouteAuthScope } from "../server/routes/routeAuth.ts"
-import {
-  SOURCE_CONTROL_ROUTE_SPECS,
-  SourceControlRoutes
-} from "../server/routes/sourceControlRoutes.ts"
 import {
   buildHeuristicReviewGuide,
   extractJsonPayload,
-  makeGitHubSourceControlDriver,
-  makeGitLabSourceControlDriver,
-  makePullRequestReviewGuideService,
-  PullRequestReviewGuideService,
-  SourceControlRegistry
+  makePullRequestReviewGuideService
 } from "../server/sourceControl/index.ts"
-import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 
 const samplePrDetail = (overrides?: Partial<PullRequestDetail>): PullRequestDetail => ({
   provider: "github",
@@ -282,143 +260,4 @@ describe("AI PR Review Guide Service & SourceControlRoutes Contract (#37)", () =
         expect(staleCheck.guide?.headSha).toBe("sha_head_001")
       })
   )
-
-  it("declares valid static RouteAuthScope policies for all SourceControlRoutes and handles HTTP PR review guide & Work on issue + bidirectional thread linking", async () => {
-    expect(SOURCE_CONTROL_ROUTE_SPECS).toHaveLength(20)
-    for (const spec of SOURCE_CONTROL_ROUTE_SPECS) {
-      expect(isValidRouteAuthScope(spec.authScope)).toBe(true)
-      expect(spec.summary.length).toBeGreaterThan(10)
-    }
-    const glWebhookSpec = SOURCE_CONTROL_ROUTE_SPECS.find((s) => s.path === "/api/webhooks/gitlab")
-    expect(glWebhookSpec?.authScope).toBe("public")
-    const authSpecs = SOURCE_CONTROL_ROUTE_SPECS.filter((s) => s.path !== "/api/webhooks/gitlab")
-    expect(authSpecs.every((s) => s.authScope === "authenticated")).toBe(true)
-
-    const TEST_SECRET = "test-secret-source-control-routes-37"
-    const authLayer = Layer.succeed(
-      Auth,
-      Auth.make({
-        mode: "required",
-        sessionSecret: TEST_SECRET,
-        apiTokens: new Map(),
-        defaultDevAccount: "acct_dev"
-      })
-    )
-    const teamStore = TeamProjectStore.makeMemory()
-    const workspaceStore = ProjectWorkspaceStore.makeMemory(teamStore)
-    const linkStore = IssueThreadLinkStore.makeMemory()
-
-    const project = await Effect.runPromise(
-      teamStore.upsertProject("acct_alice", {
-        name: "Multi-Forge Project",
-        githubRepo: "OpenAgentsInc/openagents.com"
-      })
-    )
-    const pr = await Effect.runPromise(
-      workspaceStore.upsertPullRequest("acct_alice", project.id, {
-        conversationId: project.coordinatorConversationId ?? "coord_1",
-        repoSlug: "OpenAgentsInc/openagents.com",
-        prNumber: 37,
-        title: "Multi-forge PR review",
-        url: "https://github.com/OpenAgentsInc/openagents.com/pull/37",
-        branchName: "feat/wp-4-3",
-        status: "open"
-      })
-    )
-
-    const appLayer = SourceControlRoutes.pipe(
-      Layer.provide([
-        authLayer,
-        Layer.succeed(TeamProjectStore, teamStore),
-        Layer.succeed(ProjectWorkspaceStore, workspaceStore),
-        SourceControlRegistry.layerFromDrivers({
-          github: makeGitHubSourceControlDriver({ githubPrService: GitHubPrService.make() }),
-          gitlab: makeGitLabSourceControlDriver()
-        }),
-        IssueTrackerRegistry.layerFromTrackers({
-          github: makeGitHubIssueTracker(),
-          gitlab: makeGitLabIssueTracker(),
-          linear: makeLinearIssueTracker(),
-          jira: makeJiraIssueTracker()
-        }),
-        Layer.succeed(IssueThreadLinkStore, linkStore),
-        PullRequestReviewGuideService.layerStandalone({ env: {} }),
-        HttpServer.layerServices
-      ])
-    )
-
-    const { handler, dispose } = HttpRouter.toWebHandler(appLayer)
-    try {
-      const aliceCookie = `${SESSION_COOKIE_NAME}=${signSessionToken(
-        { accountId: "acct_alice", kind: "person", label: "Alice", email: "alice@openagents.com" },
-        TEST_SECRET
-      )}`
-
-      // Unauthenticated request rejected with 401
-      const unauth = await handler(
-        new Request(`http://localhost/api/projects/${project.id}/prs/${pr.id}/detail`)
-      )
-      expect(unauth.status).toBe(401)
-
-      // Authenticated PR detail falls back cleanly to cached metadata when no forge token connected
-      const detailRes = await handler(
-        new Request(`http://localhost/api/projects/${project.id}/prs/${pr.id}/detail`, {
-          headers: { cookie: aliceCookie }
-        })
-      )
-      expect(detailRes.status).toBe(200)
-      const detailJson = (await detailRes.json()) as { detail: PullRequestDetail; source: string }
-      expect(detailJson.detail.prNumber).toBe(37)
-
-      // Generate heuristic review guide via POST /review-guide
-      const guideRes = await handler(
-        new Request(`http://localhost/api/projects/${project.id}/prs/${pr.id}/review-guide`, {
-          method: "POST",
-          headers: { cookie: aliceCookie, "content-type": "application/json" },
-          body: JSON.stringify({ provider: "heuristic" })
-        })
-      )
-      expect(guideRes.status).toBe(200)
-      const guideJson = (await guideRes.json()) as { guide: PullRequestReviewGuide | null; stale: boolean }
-      expect(guideJson.guide).not.toBeNull()
-      expect(guideJson.stale).toBe(false)
-
-      // One-click "Work on issue" spawns a project thread and records bidirectional link
-      const workRes = await handler(
-        new Request(`http://localhost/api/projects/${project.id}/issues/linear/ENG-104/work`, {
-          method: "POST",
-          headers: { cookie: aliceCookie, "content-type": "application/json" },
-          body: JSON.stringify({
-            scope: "ENG",
-            displayKey: "ENG-104",
-            title: "Ship multi-forge review pane",
-            url: "https://linear.app/acme/issue/ENG-104",
-            body: "Add Summary, Timeline, Code, Guide tabs."
-          })
-        })
-      )
-      expect(workRes.status).toBe(201)
-      const workJson = (await workRes.json()) as {
-        thread: { conversationId: string; title: string; branchName: string }
-        link: { key: string; conversationId: string }
-      }
-      expect(workJson.thread.title).toContain("ENG-104")
-      expect(workJson.thread.branchName).toContain("eng-104")
-      expect(workJson.link.conversationId).toBe(workJson.thread.conversationId)
-
-      // Bidirectional lookup returns the spawned thread for the issue AND the issue for the thread
-      const linkedThreads = await Effect.runPromise(
-        linkStore.listThreadsForIssue({
-          projectId: project.id,
-          tracker: "linear",
-          scope: "ENG",
-          key: "ENG-104"
-        })
-      )
-      expect(linkedThreads).toHaveLength(1)
-      expect(linkedThreads[0]?.conversationId).toBe(workJson.thread.conversationId)
-    } finally {
-      await dispose()
-    }
-  })
 })

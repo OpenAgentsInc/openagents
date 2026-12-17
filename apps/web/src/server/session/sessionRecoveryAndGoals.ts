@@ -59,7 +59,6 @@ export const createSessionRecoveryAndGoals = (
     store,
     backend,
     teamProjectStore,
-    projectWorkspaceStore,
     goalVerifier,
     sessions,
     callbacks
@@ -144,16 +143,10 @@ export const createSessionRecoveryAndGoals = (
       })
       let resumePinned = ""
       if (resumeProject !== null) {
-        const wsBundle =
-          projectWorkspaceStore._tag === "Some"
-            ? yield* projectWorkspaceStore.value
-                .getWorkspace(claimedTurn.account, resumeProject.id)
-                .pipe(Effect.orElseSucceed(() => null))
-            : null
         const liveMcp = yield* turnCtx.resolveLiveProjectMcpContext(
           claimedTurn.account,
           resumeProject.id,
-          wsBundle?.connectors ?? []
+          []
         )
         resumePinned = formatPinnedProjectContext({
           projectName: resumeProject.name,
@@ -161,7 +154,6 @@ export const createSessionRecoveryAndGoals = (
           instructions: resumeProject.instructions,
           memoryDoc: resumeProject.memoryDoc,
           ...(resumeMemory !== undefined ? { memory: resumeMemory } : {}),
-          libraryItems: wsBundle?.libraryItems,
           liveConnectors: liveMcp.liveConnectors,
           mcpProxyAvailable: liveMcp.mcpProxyAvailable,
           ...(claimedTurn.request.extraPinnedContext !== undefined

@@ -4,7 +4,6 @@ import { Context, Data, Effect, Layer, Schema } from "effect"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { fetchIdeWorkspaceDiff } from "../services/IdeWorkspace.ts"
 import { isDesktopHost } from "../services/DesktopBridge.ts"
-import { isMobileHost } from "../services/MobileBridge.ts"
 import {
   generateAndUploadRecoveryKit,
   getLastExportedRecoveryKey,
@@ -17,7 +16,6 @@ import { voiceService } from "../services/VoiceService.ts"
 import {
   defaultConvexSync,
   ensureNativeDispatchers,
-  invokeNativeRpc,
   postNativeMessage
 } from "../app/bridge.ts"
 import type { AppConvexSyncClient } from "../services/AppConvexSync.ts"
@@ -699,9 +697,6 @@ export const makeMobileChatTransport = (
     Effect.tryPromise({
       try: async (): Promise<ChatSidebarSnapshot> => {
         const loaded = await syncClient.loadLatestConversation().catch(() => null)
-        if (!loaded && isMobileHost()) {
-          await invokeNativeRpc("authSyncToken", { forceRefresh: false }, 5_000).catch(() => null)
-        }
         return {
           conversations: (loaded?.conversations ?? []).map((conv) => ({
             id: conv.id,
@@ -720,7 +715,6 @@ export const makeMobileChatTransport = (
 })
 
 export const detectChatTransportPlatform = (): ChatTransportPlatform => {
-  if (isMobileHost()) return "mobile"
   if (isDesktopHost()) return "desktop"
   return "web"
 }

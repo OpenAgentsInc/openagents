@@ -1,6 +1,0 @@
-export * from "./IssueTracker.ts"
-export * from "./GitHubIssueTracker.ts"
-export * from "./GitLabIssueTracker.ts"
-export * from "./LinearIssueTracker.ts"
-export * from "./JiraAdf.ts"
-export * from "./JiraIssueTracker.ts"

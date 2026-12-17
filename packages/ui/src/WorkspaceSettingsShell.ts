@@ -24,7 +24,6 @@ export type SettingsNavId =
   | "workspaces"
   | "privacy"
   | "accounts"
-  | "connectors"
   | "notifications"
   | "keybindings"
   | "diagnostics"
@@ -58,8 +57,7 @@ export const DEFAULT_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroupSpec> = 
       { id: "members", label: "Members", icon: "users", href: "/settings/members" },
       { id: "workspaces", label: "Workspaces", icon: "layers", href: "/settings/workspaces" },
       { id: "privacy", label: "Data & privacy", icon: "shield", href: "/settings/privacy" },
-      { id: "accounts", label: "Accounts", icon: "git-branch", href: "/settings/accounts" },
-      { id: "connectors", label: "Connectors", icon: "plug", href: "/settings/connectors" }
+      { id: "accounts", label: "Accounts", icon: "git-branch", href: "/settings/accounts" }
     ]
   },
   {

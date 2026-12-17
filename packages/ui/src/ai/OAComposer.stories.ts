@@ -42,7 +42,7 @@ export default defineStories({
     showModeSwitcher: control.boolean(false),
     showToolsPicker: control.boolean(false),
     openagentsMode: control.select(["local", "cloud"], "local"),
-    engine: control.select(["prosemirror", "textarea"], "prosemirror")
+    engine: control.select(["textarea"], "textarea")
   },
   render: (h, args, ctx) =>
     h.div.attrs({ style: "width: 100%; max-width: 520px" }).children(

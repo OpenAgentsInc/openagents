@@ -253,6 +253,7 @@ export const registerHarnessToolsAndAgents = (
 
         const searchConversationsTool: Tool.Info<any, any> = {
           name: SEARCH_CONVERSATIONS_TOOL_NAME,
+          options: { codemode: false },
           description:
             "Search past local OpenCode and cloud-synced OpenAgents conversations via SQLite FTS5. Issue focused 1-3 keyword queries (boolean AND semantics) and use `read` (with offset/limit) or `grep` on returned `.jsonl` transcript paths to inspect detailed turns.",
           input: Schema.Struct({

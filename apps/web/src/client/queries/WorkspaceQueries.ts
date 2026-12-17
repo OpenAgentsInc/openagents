@@ -28,8 +28,6 @@ import {
   ConversationsEnvelopeSchema,
   EnvironmentsEnvelopeSchema,
   HealthWireSchema,
-  ProjectsEnvelopeSchema,
-  ProjectWorkspaceEnvelopeSchema,
   TeamsEnvelopeSchema
 } from "../services/clientWireSchemas.ts"
 import { LocalCache } from "../services/LocalCache.ts"
@@ -39,8 +37,7 @@ import {
   mapConvexEnvironments
 } from "../services/SharedSyncNormalizer.ts"
 import {
-  conversationsListHasVaultV2Ciphertext,
-  projectWorkspaceDocHasVaultV2Ciphertext
+  conversationsListHasVaultV2Ciphertext
 } from "../services/kmsHydrationBridge.ts"
 
 export { mapConvexConversations, mapConvexEnvironments }
@@ -49,12 +46,6 @@ import {
   DiagnosticsQueriesBrowser,
   DiagnosticsQueriesSsr
 } from "./DiagnosticsQueries.ts"
-import {
-  MobilePushQueriesBrowser,
-  MobilePushQueriesConvexBrowser,
-  MobilePushQueriesSsr
-} from "./MobilePushQueries.ts"
-import { PublicProjectQueriesSsr } from "./PublicProjectQueries.ts"
 import {
   ProviderAccountQueriesBrowser,
   ProviderAccountQueriesConvexBrowser,
@@ -65,49 +56,20 @@ import {
   BrowserSessionQueriesSsr
 } from "./BrowserSessionQueries.ts"
 import {
-  ConsumerAppsQueriesBrowser,
-  ConsumerAppsQueriesSsr
-} from "./ConsumerAppQueries.ts"
-import {
   RuntimeQueriesBrowser,
   RuntimeQueriesSsr
 } from "./RuntimeQueries.ts"
 import {
-  SourceControlQueriesBrowser,
-  SourceControlQueriesSsr
-} from "./SourceControlQueries.ts"
-import {
-  type EffortLevel,
-  type LibraryItemKind,
-  type ProjectActivityEntry,
-  type ProjectConnector,
-  type ProjectDefaultExecutionTarget,
-  type ProjectHarnessSetting,
-  type ProjectLibraryComment,
-  type ProjectLibraryItem,
-  type ProjectPullRequest,
   ProjectRecord,
-  type ProjectRoutine,
   ProjectsListResponse,
-  type ProjectThreadSummary,
-  ProjectWorkspaceBundle,
-  type PullRequestStatus,
   TeamDetails,
-  TeamsListResponse,
-  type ThreadExecutionTarget,
-  type ThreadTriageState
+  TeamsListResponse
 } from "@openagentsinc/shared/teams-projects.ts"
 import {
   emptyIntrospectList,
   IntrospectListResponse,
   normalizeIntrospectList
 } from "@openagentsinc/shared/introspect.ts"
-import {
-  ProjectMcpStateQuery,
-  ProjectMcpStateResult,
-  ProjectWorkflowsQuery
-} from "./ProjectMcpAndWorkflowQueries.ts"
-import { TeamDocsLayersConvex, TeamDocsLayersRest, TeamDocsQueriesSsr } from "./TeamDocsQueries.ts"
 import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "./WorkspaceFileQueries.ts"
 import { fetchJson, queryError, WorkspaceQueryError } from "./WorkspaceQueryError.ts"
 
@@ -926,128 +888,6 @@ const fetchTeamDetailsRest = (
     Effect.catch((err) => (err.status === 404 ? Effect.succeed(null) : Effect.fail(err)))
   )
 
-const fetchProjectsRest = (opts?: {
-  readonly teamId?: string | null | undefined
-  readonly includeArchived?: boolean | undefined
-}): Effect.Effect<ProjectsListResponse, WorkspaceQueryError> => {
-  const qs = new URLSearchParams()
-  if (opts?.teamId && opts.teamId.trim().length > 0) qs.set("teamId", opts.teamId.trim())
-  if (opts?.includeArchived) qs.set("includeArchived", "true")
-  const suffix = qs.toString()
-  const url = suffix.length > 0 ? `/api/projects?${suffix}` : "/api/projects"
-  return fetchJson(url, ProjectsEnvelopeSchema).pipe(
-    Effect.map((data) => ({ projects: [...(data.projects ?? [])] }))
-  )
-}
-
-interface ConvexProjectDoc {
-  readonly projectId: string
-  readonly accountId?: string | undefined
-  readonly teamId?: string | undefined
-  readonly name: string
-  readonly slug?: string | undefined
-  readonly icon?: string | undefined
-  readonly description?: string | undefined
-  readonly goal?: string | undefined
-  readonly githubRepo: string
-  readonly repos?: ReadonlyArray<{
-    readonly slug: string
-    readonly ref?: string | undefined
-    readonly dir?: string | undefined
-  }> | undefined
-  readonly instructions: string
-  readonly coordinatorConversationId?: string | undefined
-  readonly defaultEnvironmentId?: string | undefined
-  readonly defaultModel?: string | undefined
-  readonly coordinatorProviderAccountId?: string | undefined
-  readonly coordinatorModel?: string | undefined
-  readonly coordinatorEffort?: EffortLevel | undefined
-  readonly coordinatorHarness?: ProjectHarnessSetting | undefined
-  readonly threadProviderAccountId?: string | undefined
-  readonly threadModel?: string | undefined
-  readonly threadEffort?: EffortLevel | undefined
-  readonly threadHarness?: ProjectHarnessSetting | undefined
-  readonly defaultExecutionTarget?: ProjectDefaultExecutionTarget | undefined
-  readonly maxConcurrentThreads?: number | undefined
-  readonly allowedPathGlobs?: ReadonlyArray<string> | undefined
-  readonly forbiddenPathGlobs?: ReadonlyArray<string> | undefined
-  readonly maxFixIterationsPerPr?: number | undefined
-  readonly maxThreadWallClockMs?: number | undefined
-  readonly maxThreadCostUsd?: number | undefined
-  readonly dailyBudgetUsd?: number | undefined
-  readonly planBeforeStart?: boolean | undefined
-  readonly autoContinueOnLimitReset?: boolean | undefined
-  readonly paused?: boolean | undefined
-  readonly memoryDoc?: string | undefined
-  readonly memoryUpdatedMs?: number | undefined
-  readonly defaultTools?: ReadonlyArray<string> | undefined
-  readonly visibility?: "private" | "team" | "public" | undefined
-  readonly pinned?: boolean | undefined
-  readonly archived?: boolean | undefined
-  readonly createdByAccountId?: string | undefined
-  readonly createdMs: number
-  readonly updatedMs: number
-}
-
-const mapOneConvexProject = (doc: ConvexProjectDoc): ProjectRecord => ({
-  id: doc.projectId,
-  accountId: doc.accountId ?? "",
-  teamId: doc.teamId ?? null,
-  name: doc.name,
-  slug:
-    doc.slug ??
-    (doc.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project"),
-  ...(doc.icon !== undefined ? { icon: doc.icon } : {}),
-  description: doc.description ?? "",
-  ...(doc.goal !== undefined ? { goal: doc.goal } : {}),
-  githubRepo: doc.githubRepo,
-  repos: doc.repos
-    ? doc.repos.map((r) => ({
-      slug: r.slug,
-      ...(r.ref !== undefined ? { ref: r.ref } : {}),
-      ...(r.dir !== undefined ? { dir: r.dir } : {})
-    }))
-    : doc.githubRepo.length > 0
-      ? [{ slug: doc.githubRepo }]
-      : [],
-  instructions: doc.instructions,
-  coordinatorConversationId: doc.coordinatorConversationId ?? null,
-  defaultEnvironmentId: doc.defaultEnvironmentId ?? null,
-  defaultModel: doc.defaultModel ?? null,
-  coordinatorProviderAccountId: doc.coordinatorProviderAccountId ?? null,
-  coordinatorModel: doc.coordinatorModel ?? null,
-  coordinatorEffort: doc.coordinatorEffort ?? "low",
-  coordinatorHarness: doc.coordinatorHarness ?? "auto",
-  threadProviderAccountId: doc.threadProviderAccountId ?? null,
-  threadModel: doc.threadModel ?? null,
-  threadEffort: doc.threadEffort ?? "medium",
-  threadHarness: doc.threadHarness ?? "auto",
-  defaultExecutionTarget: doc.defaultExecutionTarget ?? "auto",
-  maxConcurrentThreads: doc.maxConcurrentThreads ?? 5,
-  ...(doc.allowedPathGlobs !== undefined ? { allowedPathGlobs: [...doc.allowedPathGlobs] } : {}),
-  ...(doc.forbiddenPathGlobs !== undefined ? { forbiddenPathGlobs: [...doc.forbiddenPathGlobs] } : {}),
-  ...(doc.maxFixIterationsPerPr !== undefined ? { maxFixIterationsPerPr: doc.maxFixIterationsPerPr } : {}),
-  ...(doc.maxThreadWallClockMs !== undefined ? { maxThreadWallClockMs: doc.maxThreadWallClockMs } : {}),
-  ...(doc.maxThreadCostUsd !== undefined ? { maxThreadCostUsd: doc.maxThreadCostUsd } : {}),
-  ...(doc.dailyBudgetUsd !== undefined ? { dailyBudgetUsd: doc.dailyBudgetUsd } : {}),
-  planBeforeStart: doc.planBeforeStart ?? false,
-  autoContinueOnLimitReset: doc.autoContinueOnLimitReset ?? true,
-  paused: doc.paused ?? false,
-  memoryDoc: doc.memoryDoc ?? "",
-  memoryUpdatedAtMs: doc.memoryUpdatedMs ?? null,
-  defaultTools: doc.defaultTools ? [...doc.defaultTools] : [],
-  visibility: doc.visibility ?? (doc.teamId ? "team" : "private"),
-  pinned: doc.pinned ?? false,
-  archived: doc.archived ?? false,
-  createdByAccountId: doc.createdByAccountId ?? doc.accountId ?? "",
-  createdAtMs: doc.createdMs,
-  updatedAtMs: doc.updatedMs
-})
-
-const mapConvexProjects = (docs: ReadonlyArray<ConvexProjectDoc>): ProjectsListResponse => ({
-  projects: docs.map(mapOneConvexProject)
-})
-
 export class TeamsQuery extends Query.Service<TeamsQuery>()(
   "openagents/TeamsQuery",
   {
@@ -1168,95 +1008,6 @@ export class TeamDetailsQuery extends Query.Service<TeamDetailsQuery>()(
     TeamDetailsQuery.makeLayerConvex()
 
   static readonly layerSsr = this.toLayer(() => Effect.succeed(null))
-}
-
-export class ProjectsQuery extends Query.StreamService<ProjectsQuery>()(
-  "openagents/ProjectsQuery",
-  {
-    args: {
-      refresh: Schema.Number,
-      teamId: Schema.optional(Schema.NullOr(Schema.String)),
-      includeArchived: Schema.optional(Schema.Boolean)
-    },
-    success: ProjectsListResponse,
-    error: WorkspaceQueryError,
-    idleTimeToLive: "0 millis"
-  }
-) {
-  static readonly makeLayerConvex = (opts?: {
-    readonly isSignedOut?: (() => Effect.Effect<boolean>) | undefined
-  }): Layer.Layer<ProjectsQuery, never, ConvexBrowserClient> =>
-    this.toLayer(
-      Effect.gen(function*() {
-        const convex = yield* ConvexBrowserClient
-        return ({ teamId, includeArchived }) =>
-          Stream.unwrap(
-            Effect.gen(function*() {
-              const cleanTeam = teamId?.trim() || undefined
-              const conn = yield* convex.getClient()
-              if (conn === null) {
-                if (opts?.isSignedOut !== undefined && (yield* opts.isSignedOut())) {
-                  return Stream.fail(
-                    queryError(
-                      "Log in to your OpenAgents account to sync cloud workspaces.",
-                      401,
-                      "unauthenticated"
-                    )
-                  )
-                }
-                return Stream.fromEffect(
-                  fetchProjectsRest({ teamId: cleanTeam ?? null, includeArchived })
-                )
-              }
-              let convexEmitted = false
-              let restSucceeded = false
-              const liveConvex = conn.client
-                .reactiveQuery(refs.public.projects.list, {
-                  ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
-                  ...(includeArchived !== undefined ? { includeArchived } : {})
-                })
-                .pipe(
-                  Stream.map(mapConvexProjects),
-                  Stream.tap(() =>
-                    Effect.sync(() => {
-                      convexEmitted = true
-                    })
-                  ),
-                  Stream.catch(() =>
-                    restSucceeded
-                      ? Stream.empty
-                      : Stream.fromEffect(
-                          fetchProjectsRest({ teamId: cleanTeam ?? null, includeArchived })
-                        )
-                  )
-                )
-              const restBootstrap = Stream.fromEffect(
-                fetchProjectsRest({ teamId: cleanTeam ?? null, includeArchived })
-              ).pipe(
-                Stream.tap(() =>
-                  Effect.sync(() => {
-                    restSucceeded = true
-                  })
-                ),
-                Stream.filter(() => !convexEmitted),
-                Stream.catch(() => Stream.empty)
-              )
-              return Stream.merge(restBootstrap, liveConvex)
-            })
-          )
-      })
-    )
-
-  static readonly layerConvex: Layer.Layer<ProjectsQuery, never, ConvexBrowserClient> =
-    ProjectsQuery.makeLayerConvex()
-
-  static readonly layerBrowser = this.toLayer(({ teamId, includeArchived }) =>
-    Stream.fromEffect(fetchProjectsRest({ teamId, includeArchived }))
-  )
-
-  static readonly layerSsr = this.toLayer(() =>
-    Stream.succeed({ projects: [], confirmed: false })
-  )
 }
 
 export const AccountBalanceSummary = Schema.Struct({
@@ -1556,426 +1307,7 @@ export class IntrospectQuery extends Query.Service<IntrospectQuery>()(
   )
 }
 
-export const ProjectWorkspaceResult = Schema.Struct({
-  workspace: Schema.NullOr(ProjectWorkspaceBundle),
-  confirmed: Schema.optional(Schema.Boolean)
-})
-export type ProjectWorkspaceResult = typeof ProjectWorkspaceResult.Type
-
-const fetchProjectWorkspaceRest = (
-  projectId: string
-): Effect.Effect<ProjectWorkspaceResult, WorkspaceQueryError> =>
-  fetchJson(
-    `/api/projects/${encodeURIComponent(projectId)}/workspace`,
-    ProjectWorkspaceEnvelopeSchema
-  ).pipe(
-    Effect.map((data) => ({ workspace: data.workspace ?? null, confirmed: true })),
-    Effect.catch((err) =>
-      err.status === 404
-        ? Effect.succeed({ workspace: null, confirmed: true })
-        : Effect.fail(err)
-    )
-  )
-
-const mapConvexWorkspace = (raw: {
-  readonly project: ConvexProjectDoc
-  readonly coordinatorConversationId: string
-  readonly threads: ReadonlyArray<{
-    readonly externalId: string
-    readonly projectId?: string | undefined
-    readonly teamId?: string | undefined
-    readonly threadRole?: "standalone" | "project_coordinator" | "project_thread" | undefined
-    readonly lastEventSeq?: number | undefined
-    readonly title: string
-    readonly branchName?: string | undefined
-    readonly executionTarget?: ThreadExecutionTarget | undefined
-    readonly desktopHostId?: string | undefined
-    readonly triageState?: ThreadTriageState | undefined
-    readonly triageSummary?: string | undefined
-    readonly blockedQuestion?: string | undefined
-    readonly progressDone?: number | undefined
-    readonly progressTotal?: number | undefined
-    readonly threadModel?: string | undefined
-    readonly threadEffort?: EffortLevel | undefined
-    readonly providerAccountId?: string | undefined
-    readonly harness?: ProjectThreadSummary["harness"] | undefined
-    readonly providerCapabilities?: ProjectThreadSummary["providerCapabilities"] | undefined
-    readonly unread?: boolean | undefined
-    readonly createdMs: number
-    readonly updatedMs: number
-  }>
-  readonly pullRequests: ReadonlyArray<{
-    readonly prId: string
-    readonly projectId: string
-    readonly conversationId: string
-    readonly repoSlug: string
-    readonly prNumber: number
-    readonly title: string
-    readonly url: string
-    readonly branchName: string
-    readonly status: PullRequestStatus
-    readonly additions: number
-    readonly deletions: number
-    readonly ciPassed: number
-    readonly ciInProgress: number
-    readonly ciFailed: number
-    readonly autoFixCi: boolean
-    readonly autoMerge: boolean
-    readonly createdMs: number
-    readonly updatedMs: number
-  }>
-  readonly libraryItems: ReadonlyArray<{
-    readonly itemId: string
-    readonly projectId: string
-    readonly kind: LibraryItemKind
-    readonly folder: string
-    readonly title: string
-    readonly mimeType: string
-    readonly content: string
-    readonly summary: string
-    readonly sourceConversationId?: string | undefined
-    readonly storageId?: string | undefined
-    readonly byteLength?: number | undefined
-    readonly fileName?: string | undefined
-    readonly pinned: boolean
-    readonly comments: ReadonlyArray<ProjectLibraryComment>
-    readonly createdByAccountId: string
-    readonly createdMs: number
-    readonly updatedMs: number
-  }>
-  readonly routines: ReadonlyArray<{
-    readonly routineId: string
-    readonly projectId: string
-    readonly name: string
-    readonly scheduleLabel: string
-    readonly cronExpression: string
-    readonly timezone: string
-    readonly prompt: string
-    readonly enabled: boolean
-    readonly lastRunMs?: number | undefined
-    readonly nextRunMs?: number | undefined
-    readonly lastStatus: string
-    readonly lastSpawnedConversationId?: string | undefined
-    readonly misfireWindowMs?: number | undefined
-    readonly overlapPolicy?: ProjectRoutine["overlapPolicy"]
-    readonly maxRetries?: number | undefined
-    readonly createdMs: number
-    readonly updatedMs: number
-  }>
-  readonly connectors: ReadonlyArray<{
-    readonly connectorId: string
-    readonly projectId: string
-    readonly connectorSlug: string
-    readonly name: string
-    readonly category: string
-    readonly description: string
-    readonly enabled: boolean
-    readonly configJson: string
-    readonly connectedMs: number
-    readonly updatedMs: number
-  }>
-  readonly activity: ReadonlyArray<{
-    readonly projectId: string
-    readonly teamId?: string | undefined
-    readonly actorAccountId: string
-    readonly action: ProjectActivityEntry["action"]
-    readonly summary: string
-    readonly createdMs: number
-  }>
-  readonly totalTurns: number
-}): ProjectWorkspaceBundle => {
-  const project = mapOneConvexProject(raw.project)
-  const pullRequests: Array<ProjectPullRequest> = (raw.pullRequests ?? []).map((p) => ({
-    id: p.prId,
-    projectId: p.projectId,
-    conversationId: p.conversationId,
-    repoSlug: p.repoSlug,
-    prNumber: p.prNumber,
-    title: p.title,
-    url: p.url,
-    branchName: p.branchName,
-    status: p.status,
-    additions: p.additions,
-    deletions: p.deletions,
-    ciPassed: p.ciPassed,
-    ciInProgress: p.ciInProgress,
-    ciFailed: p.ciFailed,
-    autoFixCi: p.autoFixCi,
-    autoMerge: p.autoMerge,
-    createdAtMs: p.createdMs,
-    updatedAtMs: p.updatedMs
-  }))
-  const libraryItems: Array<ProjectLibraryItem> = (raw.libraryItems ?? []).map((i) => ({
-    id: i.itemId,
-    projectId: i.projectId,
-    kind: i.kind,
-    folder: i.folder,
-    title: i.title,
-    mimeType: i.mimeType,
-    content: i.content,
-    summary: i.summary,
-    sourceConversationId: i.sourceConversationId ?? null,
-    ...(i.storageId !== undefined ? { storageId: i.storageId } : {}),
-    ...(i.byteLength !== undefined ? { byteLength: i.byteLength } : {}),
-    ...(i.fileName !== undefined ? { fileName: i.fileName } : {}),
-    pinned: i.pinned,
-    comments: i.comments.map((c) => ({ ...c })),
-    createdByAccountId: i.createdByAccountId,
-    createdAtMs: i.createdMs,
-    updatedAtMs: i.updatedMs
-  }))
-  const routines: Array<ProjectRoutine> = (raw.routines ?? []).map((r) => ({
-    id: r.routineId,
-    projectId: r.projectId,
-    name: r.name,
-    scheduleLabel: r.scheduleLabel,
-    cronExpression: r.cronExpression,
-    timezone: r.timezone,
-    prompt: r.prompt,
-    enabled: r.enabled,
-    lastRunAtMs: r.lastRunMs ?? null,
-    nextRunAtMs: r.nextRunMs ?? null,
-    lastStatus: r.lastStatus,
-    lastSpawnedConversationId: r.lastSpawnedConversationId ?? null,
-    ...(r.misfireWindowMs !== undefined ? { misfireWindowMs: r.misfireWindowMs } : {}),
-    ...(r.overlapPolicy !== undefined ? { overlapPolicy: r.overlapPolicy } : {}),
-    ...(r.maxRetries !== undefined ? { maxRetries: r.maxRetries } : {}),
-    createdAtMs: r.createdMs,
-    updatedAtMs: r.updatedMs
-  }))
-  const connectors: Array<ProjectConnector> = (raw.connectors ?? []).map((c) => ({
-    id: c.connectorId,
-    projectId: c.projectId,
-    connectorSlug: c.connectorSlug,
-    name: c.name,
-    category: c.category,
-    description: c.description,
-    enabled: c.enabled,
-    configJson: c.configJson,
-    connectedAtMs: c.connectedMs,
-    updatedAtMs: c.updatedMs
-  }))
-  const prsByConv = new Map<string, Array<ProjectPullRequest>>()
-  for (const pr of pullRequests) {
-    const list = prsByConv.get(pr.conversationId) ?? []
-    list.push(pr)
-    prsByConv.set(pr.conversationId, list)
-  }
-  const artsByConv = new Map<string, number>()
-  for (const item of libraryItems) {
-    if (item.sourceConversationId) {
-      artsByConv.set(item.sourceConversationId, (artsByConv.get(item.sourceConversationId) ?? 0) + 1)
-    }
-  }
-  const threads: Array<ProjectThreadSummary> = (raw.threads ?? [])
-    .filter(
-      (t) =>
-        t.externalId !== raw.coordinatorConversationId &&
-        t.threadRole !== "project_coordinator" &&
-        ((t.lastEventSeq !== undefined
-          ? t.lastEventSeq > 0
-          : t.title.trim().length > 0) ||
-          (t.threadRole === "project_thread" && t.title.trim().length > 0))
-    )
-    .map((t) => ({
-      conversationId: t.externalId,
-      projectId: t.projectId ?? project.id,
-      teamId: t.teamId ?? project.teamId,
-      title: t.title.trim() || (t.branchName ? t.branchName.replace(/^oa\//, "") : "Project thread"),
-      branchName: t.branchName ?? `oa/${t.externalId.slice(-8)}`,
-      executionTarget: t.executionTarget ?? "cloud",
-      desktopHostId: t.desktopHostId ?? null,
-      triageState: t.triageState ?? "idle",
-      triageSummary: t.triageSummary ?? "",
-      blockedQuestion: t.blockedQuestion ?? null,
-      progressDone: t.progressDone ?? 0,
-      progressTotal: t.progressTotal ?? 0,
-      model: t.threadModel ?? project.threadModel ?? project.defaultModel ?? "",
-      effort: t.threadEffort ?? project.threadEffort ?? "medium",
-      providerAccountId: t.providerAccountId ?? project.threadProviderAccountId ?? null,
-      ...(t.harness !== undefined ? { harness: t.harness } : {}),
-      ...(t.providerCapabilities !== undefined
-        ? { providerCapabilities: t.providerCapabilities }
-        : {}),
-      artifactCount: artsByConv.get(t.externalId) ?? 0,
-      unread: t.unread ?? false,
-      prs: [...(prsByConv.get(t.externalId) ?? [])],
-      createdAtMs: t.createdMs,
-      updatedAtMs: t.updatedMs
-    }))
-  const activity: Array<ProjectActivityEntry> = (raw.activity ?? []).map((a) => ({
-    projectId: a.projectId,
-    teamId: a.teamId ?? null,
-    actorAccountId: a.actorAccountId,
-    action: a.action,
-    summary: a.summary,
-    createdAtMs: a.createdMs
-  }))
-  return {
-    project,
-    coordinatorConversationId: raw.coordinatorConversationId,
-    threads,
-    pullRequests,
-    libraryItems,
-    routines,
-    connectors,
-    activity,
-    usage: {
-      totalThreads: threads.length,
-      workingThreads: threads.filter((t) => t.triageState === "working").length,
-      waitingThreads: threads.filter((t) => t.triageState === "waiting_on_user").length,
-      reviewThreads: threads.filter((t) => t.triageState === "ready_for_review").length,
-      resolvedThreads: threads.filter((t) => t.triageState === "resolved").length,
-      openPrs: pullRequests.filter(
-        (p) => p.status === "draft" || p.status === "open" || p.status === "approved"
-      ).length,
-      mergedPrs: pullRequests.filter((p) => p.status === "merged").length,
-      artifactCount: libraryItems.filter((i) => i.kind === "artifact").length,
-      activeRoutines: routines.filter((r) => r.enabled).length,
-      connectedServices: connectors.filter((c) => c.enabled).length,
-      totalTurns: raw.totalTurns
-    }
-  }
-}
-
-export class ProjectWorkspaceQuery extends Query.StreamService<ProjectWorkspaceQuery>()(
-  "openagents/ProjectWorkspaceQuery",
-  {
-    args: {
-      projectId: Schema.String,
-      refresh: Schema.Number
-    },
-    success: ProjectWorkspaceResult,
-    error: WorkspaceQueryError,
-    idleTimeToLive: "0 millis"
-  }
-) {
-  static readonly makeLayerConvex = (
-    onWorkspaceLoaded?: ((bundle: ProjectWorkspaceBundle) => void) | undefined,
-    opts?: {
-      readonly isSignedOut?: (() => Effect.Effect<boolean>) | undefined
-    }
-  ): Layer.Layer<ProjectWorkspaceQuery, never, ConvexBrowserClient> =>
-    this.toLayer(
-      Effect.gen(function*() {
-        const convex = yield* ConvexBrowserClient
-        const notify = (res: ProjectWorkspaceResult): ProjectWorkspaceResult => {
-          if (res.workspace !== null && onWorkspaceLoaded !== undefined) {
-            onWorkspaceLoaded(res.workspace)
-          }
-          return res
-        }
-        return ({ projectId }) => {
-          const clean = projectId.trim()
-          if (clean.length === 0) return Stream.succeed({ workspace: null })
-          return Stream.unwrap(
-            Effect.gen(function*() {
-              const conn = yield* convex.getClient()
-              if (conn === null) {
-                if (opts?.isSignedOut !== undefined && (yield* opts.isSignedOut())) {
-                  return Stream.fail(
-                    queryError(
-                      "Log in to your OpenAgents account to sync cloud workspaces.",
-                      401,
-                      "unauthenticated"
-                    )
-                  )
-                }
-                return Stream.fromEffect(
-                  fetchProjectWorkspaceRest(clean).pipe(Effect.map(notify))
-                )
-              }
-              let convexEmitted = false
-              let restSucceeded = false
-              const liveConvex = conn.client
-                .reactiveQuery(refs.public.projectWorkspace.getWorkspace, { projectId: clean })
-                .pipe(
-                  Stream.mapEffect((doc) => {
-                    if (projectWorkspaceDocHasVaultV2Ciphertext(doc)) {
-                      return fetchProjectWorkspaceRest(clean).pipe(
-                        Effect.map(notify),
-                        Effect.catch(() =>
-                          Effect.succeed(
-                            notify({
-                              workspace:
-                                doc !== null && typeof doc === "object" && doc.project != null
-                                  ? mapConvexWorkspace(doc)
-                                  : null,
-                              confirmed: true
-                            })
-                          )
-                        )
-                      )
-                    }
-                    if (doc !== null && typeof doc === "object" && doc.project != null) {
-                      return Effect.succeed(
-                        notify({
-                          workspace: mapConvexWorkspace(doc),
-                          confirmed: true
-                        })
-                      )
-                    }
-                    // Convex returned null (e.g. auth handshake in flight or REST-backed project):
-                    // verify via REST before confirming not-found so we never flash "Project not found".
-                    return fetchProjectWorkspaceRest(clean).pipe(
-                      Effect.map(notify),
-                      Effect.catch((err) =>
-                        err.status === 401 || err.code === "unauthenticated"
-                          ? Effect.fail(err)
-                          : Effect.succeed(notify({ workspace: null, confirmed: true }))
-                      )
-                    )
-                  }),
-                  Stream.tap(() =>
-                    Effect.sync(() => {
-                      convexEmitted = true
-                    })
-                  ),
-                  Stream.catch(() =>
-                    restSucceeded
-                      ? Stream.empty
-                      : Stream.fromEffect(fetchProjectWorkspaceRest(clean).pipe(Effect.map(notify)))
-                  )
-                )
-              const restBootstrap = Stream.fromEffect(
-                fetchProjectWorkspaceRest(clean).pipe(Effect.map(notify))
-              ).pipe(
-                Stream.tap(() =>
-                  Effect.sync(() => {
-                    restSucceeded = true
-                  })
-                ),
-                Stream.filter(() => !convexEmitted),
-                Stream.catch(() => Stream.empty)
-              )
-              return Stream.merge(restBootstrap, liveConvex)
-            })
-          )
-        }
-      })
-    )
-
-  static readonly layerConvex: Layer.Layer<
-    ProjectWorkspaceQuery,
-    never,
-    ConvexBrowserClient
-  > = ProjectWorkspaceQuery.makeLayerConvex()
-
-  static readonly layerBrowser = this.toLayer(({ projectId }) => {
-    const clean = projectId.trim()
-    if (clean.length === 0) return Stream.succeed({ workspace: null })
-    return Stream.fromEffect(fetchProjectWorkspaceRest(clean))
-  })
-
-  static readonly layerSsr = this.toLayer(() =>
-    Stream.succeed({ workspace: null, confirmed: false })
-  )
-}
-
-export { ProjectMcpStateQuery, ProjectMcpStateResult, ProjectWorkflowsQuery }
-
 export const WorkspaceQueriesBrowser = Layer.mergeAll(
-  TeamDocsLayersRest,
   AuthStatusQuery.layerBrowser,
   ConversationsQuery.layerBrowser,
   ConversationsStreamQuery.layerBrowser,
@@ -1987,24 +1319,17 @@ export const WorkspaceQueriesBrowser = Layer.mergeAll(
   WorkspaceDiffQuery.layerBrowser,
   TeamsQuery.layerBrowser,
   TeamDetailsQuery.layerBrowser,
-  ProjectsQuery.layerBrowser,
-  ProjectWorkspaceQuery.layerBrowser,
-  ProjectMcpStateQuery.layerBrowser,
-  ProjectWorkflowsQuery.layerBrowser,
   AccountBalancesQuery.layerBrowser,
   UsageSummaryQuery.layerBrowser,
   NetworkUsageQuery.layerBrowser,
   IntrospectQuery.layerBrowser,
   DesktopQueriesWeb,
   DiagnosticsQueriesBrowser,
-  MobilePushQueriesBrowser,
   ProviderAccountQueriesBrowser,
-  SourceControlQueriesBrowser,
   PlatformCapabilitiesQuery.layerAuto
 )
 
 export const WorkspaceQueriesConvexBrowser = Layer.mergeAll(
-  TeamDocsLayersConvex,
   AuthStatusQuery.layerBrowser,
   ConversationsQuery.layerConvex,
   ConversationsStreamQuery.layerConvex,
@@ -2016,27 +1341,19 @@ export const WorkspaceQueriesConvexBrowser = Layer.mergeAll(
   WorkspaceDiffQuery.layerBrowser,
   TeamsQuery.layerConvex,
   TeamDetailsQuery.layerConvex,
-  ProjectsQuery.layerConvex,
-  ProjectWorkspaceQuery.layerConvex,
-  ProjectMcpStateQuery.layerBrowser,
-  ProjectWorkflowsQuery.layerBrowser,
   AccountBalancesQuery.layerConvex,
   UsageSummaryQuery.layerConvex,
   NetworkUsageQuery.layerConvex,
   IntrospectQuery.layerBrowser,
   DesktopQueriesWeb,
   DiagnosticsQueriesBrowser,
-  MobilePushQueriesConvexBrowser,
   ProviderAccountQueriesConvexBrowser,
   RuntimeQueriesBrowser,
   BrowserSessionQueriesBrowser,
-  ConsumerAppsQueriesBrowser,
-  SourceControlQueriesBrowser,
   PlatformCapabilitiesQuery.layerAuto
 )
 
 export const WorkspaceQueriesSsr = Layer.mergeAll(
-  TeamDocsQueriesSsr,
   AuthStatusQuery.layerSsr,
   ConversationsQuery.layerSsr,
   ConversationsStreamQuery.layerSsr,
@@ -2048,22 +1365,14 @@ export const WorkspaceQueriesSsr = Layer.mergeAll(
   WorkspaceDiffQuery.layerSsr,
   TeamsQuery.layerSsr,
   TeamDetailsQuery.layerSsr,
-  ProjectsQuery.layerSsr,
-  ProjectWorkspaceQuery.layerSsr,
-  ProjectMcpStateQuery.layerSsr,
-  ProjectWorkflowsQuery.layerSsr,
   AccountBalancesQuery.layerSsr,
   UsageSummaryQuery.layerSsr,
   NetworkUsageQuery.layerSsr,
   IntrospectQuery.layerSsr,
   DesktopQueriesWeb,
   DiagnosticsQueriesSsr,
-  MobilePushQueriesSsr,
   ProviderAccountQueriesSsr,
   RuntimeQueriesSsr,
   BrowserSessionQueriesSsr,
-  ConsumerAppsQueriesSsr,
-  SourceControlQueriesSsr,
-  PublicProjectQueriesSsr,
   PlatformCapabilitiesQuery.layerAuto
 )

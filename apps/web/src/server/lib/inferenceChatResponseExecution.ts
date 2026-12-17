@@ -20,7 +20,6 @@ import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
 import type { GatewayV1ServiceApi } from "../GatewayV1Service.ts"
 import { effectFetchText } from "../http/effectHttp.ts"
 import type { MeshServiceApi } from "../MeshService.ts"
-import type { SwarmXpRewardsServiceApi } from "../SwarmXpRewardsService.ts"
 import {
   buildGatewayReceiptHeaders,
   enrichBufferedChatJsonWithReceipt,
@@ -28,6 +27,7 @@ import {
   sanitizeBodyForUpstream
 } from "./gatewayWireBridge.ts"
 import {
+  buildModeS2SplitDispatchOverlay,
   InferenceGatewayError,
   jsonResponse,
   STREAM_INTERRUPTED_ERROR_CODE,
@@ -66,10 +66,6 @@ import {
   formatWebSearchSseComment,
   type PlaygroundWebSearchOutcome
 } from "./playgroundCheckpoints.ts"
-import {
-  buildModeS2SplitDispatchOverlay,
-  executePlane3PostTurnSettlementEffect
-} from "./swarmTurnSettlementHook.ts"
 import {
   computePercentileMs,
   formatOaTimingHeader,
@@ -249,7 +245,6 @@ export const executeModeS3MoaResponseEffect = (input: {
   readonly requireZdr: boolean
   readonly oaciDispatcher: OaciSwarmDispatcher
   readonly meshService: MeshServiceApi | null
-  readonly swarmXp: SwarmXpRewardsServiceApi | null
   readonly nostrPublisher: NostrRelayPublisherApi
   readonly gatewayCheckerPrivkey: string
   readonly checkerAuditUrl: string | undefined
@@ -266,7 +261,7 @@ export const executeModeS3MoaResponseEffect = (input: {
 }): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
   Effect.gen(function*() {
     const {
-      req,
+      req: _req,
       fleetRouter,
       fleetSelectInput,
       fleetPlan,
@@ -279,19 +274,12 @@ export const executeModeS3MoaResponseEffect = (input: {
       isPlaygroundZdr,
       requireZdr,
       oaciDispatcher,
-      meshService,
-      swarmXp,
-      nostrPublisher,
-      gatewayCheckerPrivkey,
-      checkerAuditUrl,
-      validatorAccountId,
       billingAccountId,
       billingTeamId,
       meterCredits,
       isFreeTier,
       creditLedger,
       principal,
-      conversationHint,
       gatewayMs,
       vlmRewriteResult
     } = input
@@ -314,7 +302,7 @@ export const executeModeS3MoaResponseEffect = (input: {
       return true
     })
 
-    let capturedMoaEnvelope: SwarmAuditEnvelope | null = null
+    let _capturedMoaEnvelope: SwarmAuditEnvelope | null = null
     const defaultMoaSwarmDispatch: DispatchSwarmCandidateFn = async (cand, reqInit) => {
       const candKeysUrl = cand.backend.oaciKeysUrl ?? cand.backend.pylonMeta?.oaciKeysUrl
       const oaciActive =
@@ -349,7 +337,8 @@ export const executeModeS3MoaResponseEffect = (input: {
         requestedMinTier: meshTierToOaciAtLevel(normalized.effectiveMinTier),
         zdrRequired: requireZdr,
         onSwarmTurnCompleted: (env) => {
-          capturedMoaEnvelope = env
+          _capturedMoaEnvelope = env
+          void _capturedMoaEnvelope
         },
         signal: reqInit.signal,
         fetchImpl: reqInit.fetchImpl
@@ -394,38 +383,9 @@ export const executeModeS3MoaResponseEffect = (input: {
       )
     }
 
-    const winnerCand = fleetPlan.candidates.find((c) => c.backend.id === moaRes.winnerBackendId)
-    const expectedIr7HeaderRaw = req.headers["x-oa-expected-ir7-commit"]
-    const expectedIr7Header =
-      typeof expectedIr7HeaderRaw === "string" ? expectedIr7HeaderRaw.trim() : undefined
-
     const settleMoaUsageEffect = (finalUsage: ParsedInferenceUsage | null): Effect.Effect<void> =>
       Effect.gen(function*() {
-        const settled = yield* executePlane3PostTurnSettlementEffect({
-          meshService,
-          swarmXp,
-          nostrPublisher,
-          checkerPrivateKeyHex: gatewayCheckerPrivkey,
-          checkerAuditUrl,
-          ir7Checker: options?.ir7Checker,
-          validatorAccountId,
-          fetchImpl,
-          envelope: capturedMoaEnvelope,
-          chosenBackendId: moaRes.winnerBackendId,
-          chosenPylonPubkey: winnerCand?.backend.pylonMeta?.pylonPubkey,
-          chosenEndpointUrl: winnerCand?.backend.chatCompletionsUrl,
-          billingAccountId,
-          billingTeamId,
-          meterCredits,
-          isFreeTier,
-          model: normalized.model,
-          requestedLoraId: normalized.requestedLoraId,
-          resolvedCheckpoint: normalized.resolvedCheckpoint,
-          usage: finalUsage,
-          conversationId: conversationHint,
-          expectedIr7CommitSha256: expectedIr7Header
-        })
-        if (!settled.settledBuyerDebit && meterCredits && !isFreeTier && creditLedger && finalUsage) {
+        if (meterCredits && !isFreeTier && creditLedger && finalUsage) {
           const costMicros = computeInferenceCostMicros({
             model: normalized.model,
             inputTokens: finalUsage.inputTokens,
@@ -548,7 +508,6 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
   readonly meterCredits: boolean
   readonly creditLedger: CreditLedgerServiceApi | null
   readonly meshService: MeshServiceApi | null
-  readonly swarmXp: SwarmXpRewardsServiceApi | null
   readonly nostrPublisher: NostrRelayPublisherApi
   readonly gatewayCheckerPrivkey: string
   readonly checkerAuditUrl: string | undefined
@@ -578,7 +537,7 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
 }): Effect.Effect<HttpServerResponse.HttpServerResponse, InferenceGatewayError> =>
   Effect.gen(function*() {
     const {
-      req,
+      req: _req,
       upstream,
       activeLease,
       controller,
@@ -590,10 +549,10 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
       teeHeaderValue,
       chosenBackendId,
       chosenPlane,
-      chosenPylonPubkey,
-      chosenEndpointUrl,
-      capturedSwarmEnvelope,
-      splitPlan,
+      chosenPylonPubkey: _chosenPylonPubkey,
+      chosenEndpointUrl: _chosenEndpointUrl,
+      capturedSwarmEnvelope: _capturedSwarmEnvelope,
+      splitPlan: _splitPlan,
       splitOverlay,
       webSearchOutcome,
       vlmRewriteResult,
@@ -601,18 +560,10 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
       isFreeTier,
       meterCredits,
       creditLedger,
-      meshService,
-      swarmXp,
-      nostrPublisher,
-      gatewayCheckerPrivkey,
-      checkerAuditUrl,
-      validatorAccountId,
-      fetchImpl,
       options,
       billingAccountId,
       billingTeamId,
       principal,
-      conversationHint,
       gatewayStartMs,
       dispatchStartMs,
       gatewayMs,
@@ -633,40 +584,9 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
 
     const shouldBillTurn = meterCredits && chosenPlane !== 0 && !isFreeTier
     const shouldRecordUsage = meterCredits && chosenPlane !== 0
-    const expectedIr7HeaderRaw = req.headers["x-oa-expected-ir7-commit"]
-    const expectedIr7Header =
-      typeof expectedIr7HeaderRaw === "string" ? expectedIr7HeaderRaw.trim() : undefined
 
     const recordUsageDeductionEffect = (usage: ParsedInferenceUsage | null): Effect.Effect<void> =>
       Effect.gen(function*() {
-        if (chosenPlane === 3) {
-          const plane3Res = yield* executePlane3PostTurnSettlementEffect({
-            meshService,
-            swarmXp,
-            nostrPublisher,
-            checkerPrivateKeyHex: gatewayCheckerPrivkey,
-            checkerAuditUrl,
-            ir7Checker: options?.ir7Checker,
-            validatorAccountId,
-            fetchImpl,
-            envelope: capturedSwarmEnvelope,
-            chosenBackendId,
-            chosenPylonPubkey,
-            chosenEndpointUrl,
-            splitPlan,
-            billingAccountId,
-            billingTeamId,
-            meterCredits: shouldBillTurn,
-            isFreeTier,
-            model: normalized.model,
-            requestedLoraId: normalized.requestedLoraId,
-            resolvedCheckpoint: normalized.resolvedCheckpoint,
-            usage,
-            conversationId: conversationHint,
-            expectedIr7CommitSha256: expectedIr7Header
-          })
-          if (plane3Res.settledBuyerDebit) return
-        }
         if (!shouldRecordUsage || !creditLedger || !usage) return
         const hasTokens = usage.inputTokens > 0 || usage.outputTokens > 0
         const costMicros = !shouldBillTurn

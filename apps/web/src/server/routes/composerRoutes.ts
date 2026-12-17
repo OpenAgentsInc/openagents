@@ -14,13 +14,11 @@ import {
   type ComposerMentionPr
 } from "@openagentsinc/shared/composer.ts"
 import { Auth, AuthError, resolvePrincipalSessionId, type AuthPrincipal } from "../Auth.ts"
-import { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../SandboxBridge.ts"
-import { EventStoreError, SessionEventStore } from "../SessionEventStore.ts"
+import { EventStoreError } from "../SessionEventStore.ts"
 import { SessionHub, SessionHubError, type SessionContext } from "../SessionHub.ts"
 import { SessionUploadError, SessionUploadStore } from "../SessionUploadStore.ts"
 import { SyncTokenService } from "../SyncTokenService.ts"
-import { TeamProjectStore } from "../TeamProjectStore.ts"
 import { WorkspaceService } from "../WorkspaceService.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
@@ -336,7 +334,6 @@ export const ComposerRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const auth = yield* Auth
     const hub = yield* SessionHub
-    const store = yield* SessionEventStore
     const uploadStoreOpt = yield* Effect.serviceOption(SessionUploadStore)
     const uploadStore =
       uploadStoreOpt._tag === "Some" ? uploadStoreOpt.value : SessionUploadStore.make()
@@ -347,11 +344,6 @@ export const ComposerRoutes = HttpRouter.addAll(
     const workspace = workspaceOpt._tag === "Some" ? workspaceOpt.value : null
     const backendOpt = yield* Effect.serviceOption(WorkerBackend)
     const backend = backendOpt._tag === "Some" ? backendOpt.value : null
-    const projectWorkspaceOpt = yield* Effect.serviceOption(ProjectWorkspaceStore)
-    const projectWorkspace =
-      projectWorkspaceOpt._tag === "Some" ? projectWorkspaceOpt.value : null
-    const teamProjectOpt = yield* Effect.serviceOption(TeamProjectStore)
-    const teamProject = teamProjectOpt._tag === "Some" ? teamProjectOpt.value : null
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
       auth.resolveHeaders(toLowercaseHeaders(req.headers), req.method).pipe(
@@ -623,67 +615,9 @@ export const ComposerRoutes = HttpRouter.addAll(
         Effect.gen(function*() {
           const principal = yield* authenticate(req)
           const sessionId = yield* readSessionIdParam
-          const url = new URL(req.url, "http://localhost")
-          const query = (url.searchParams.get("q") ?? "").trim()
-          let projectId = (url.searchParams.get("projectId") ?? "").trim()
-
-          if (projectId.length === 0) {
-            const conv = yield* store
-              .getConversation(principal.accountId, sessionId)
-              .pipe(Effect.orElseSucceed(() => null))
-            projectId = (conv?.projectId ?? "").trim()
-          }
-
-          const collected: Array<ComposerMentionPr> = []
-          if (projectWorkspace !== null) {
-            if (projectId.length > 0) {
-              const bundle = yield* projectWorkspace
-                .getWorkspace(principal.accountId, projectId)
-                .pipe(Effect.orElseSucceed(() => null))
-              for (const pr of bundle?.pullRequests ?? []) {
-                collected.push({
-                  id: pr.id,
-                  prNumber: pr.prNumber,
-                  title: pr.title,
-                  repoSlug: pr.repoSlug,
-                  ...(pr.branchName ? { branchName: pr.branchName } : {}),
-                  status: pr.status,
-                  ...(pr.url ? { url: pr.url } : {})
-                })
-              }
-            } else if (teamProject !== null) {
-              const projects = yield* teamProject
-                .listProjects(principal.accountId)
-                .pipe(Effect.orElseSucceed(() => []))
-              for (const proj of projects.slice(0, 8)) {
-                const bundle = yield* projectWorkspace
-                  .getWorkspace(principal.accountId, proj.id)
-                  .pipe(Effect.orElseSucceed(() => null))
-                for (const pr of bundle?.pullRequests ?? []) {
-                  collected.push({
-                    id: pr.id,
-                    prNumber: pr.prNumber,
-                    title: pr.title,
-                    repoSlug: pr.repoSlug,
-                    ...(pr.branchName ? { branchName: pr.branchName } : {}),
-                    status: pr.status,
-                    ...(pr.url ? { url: pr.url } : {})
-                  })
-                }
-              }
-            }
-          }
-
-          const prs =
-            query.length > 0
-              ? collected.filter(
-                  (pr) =>
-                    fuzzyMatchScore(String(pr.prNumber), query) !== null ||
-                    fuzzyMatchScore(pr.title, query) !== null ||
-                    fuzzyMatchScore(pr.repoSlug, query) !== null
-                )
-              : collected
-
+          void principal
+          void sessionId
+          const prs: ReadonlyArray<ComposerMentionPr> = []
           return jsonResponse({ prs })
         }).pipe(Effect.catch(mapError))
       )

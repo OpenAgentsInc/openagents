@@ -23,7 +23,6 @@ import {
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { ActionCard } from "./ActionCard.ts"
 import { ActivityGroup } from "./ActivityGroup.ts"
-import { ConnectorActionCard } from "./ConnectorActionCard.ts"
 import { SettingConfirmCard } from "./SettingConfirmCard.ts"
 import { UserMessageContextChips } from "./ContextChip.ts"
 import { HtmlRenderFrame } from "./HtmlRenderFrame.ts"
@@ -833,10 +832,8 @@ export const renderMessageRow = <Msg>(
   const extractedConnectorActions = extractMessageConnectorActions(msg, {
     projectId: options?.projectId
   })
-  const connectorActions = extractedConnectorActions.actions
   const hasMcpApps = mcpApps.length > 0
   const hasMcpElicitations = mcpElicitations.length > 0
-  const hasConnectorActions = connectorActions.length > 0
   const extractedControlCards = extractChatControlCards(extractedConnectorActions.textWithoutBlocks)
   const settingChanges = extractedControlCards.settingChanges
   const actionCards = extractedControlCards.actionCards
@@ -862,7 +859,6 @@ export const renderMessageRow = <Msg>(
     msg.thinking.length > 0 ||
     hasMcpApps ||
     hasMcpElicitations ||
-    hasConnectorActions ||
     hasSettingChanges ||
     hasActionCards ||
     hasRsiCalibrations ||
@@ -909,7 +905,6 @@ export const renderMessageRow = <Msg>(
       hasActivity ||
       hasMcpApps ||
       hasMcpElicitations ||
-      hasConnectorActions ||
       hasSettingChanges ||
       hasActionCards ||
       hasRsiCalibrations ||
@@ -1115,23 +1110,6 @@ export const renderMessageRow = <Msg>(
           }
         })
       ),
-
-      hasConnectorActions
-        ? h.div
-            .attrs({ "data-testid": `message-connector-actions-${msg.id}` })
-            .class("mt-2.5 flex flex-col gap-2.5")
-            .children(
-              ...connectorActions.map((action, idx) =>
-                ConnectorActionCard(h, {
-                  key: `conn-act-${msg.id}-${action.key}`,
-                  props: {
-                    action,
-                    testId: `message-connector-action-${msg.id}-${idx}`
-                  }
-                })
-              )
-            )
-        : null,
 
       hasSettingChanges
         ? h.div

@@ -28,8 +28,6 @@ import { Auth } from "../server/Auth.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -92,16 +90,20 @@ const makeMemoryApiHarness = async (accountId = "acct_local_dev") => {
     GitHubConnectionStore.layerMemory,
     WorkOSService.layerDisabled,
     WorkerBackend.layerUnattached(),
-    ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory))
+    TeamProjectStore.layerMemory
   )
   const coreHub = SessionHub.layer.pipe(Layer.provideMerge(baseStores))
   const serverLayer = Layer.mergeAll(
-    ProjectCoordinator.layer.pipe(Layer.provideMerge(coreHub)),
+    coreHub,
     DesktopHostHub.layerMemory.pipe(Layer.provideMerge(syncLayer)),
     WorkspaceService.layerFromEnv,
     HttpServer.layerServices
   )
-  const webHandler = HttpRouter.toWebHandler(ApiRoutes.pipe(Layer.provide(serverLayer)))
+  const rawWeb = HttpRouter.toWebHandler(ApiRoutes.pipe(Layer.provide(serverLayer)))
+  const webHandler = {
+    handler: (req: Request) => rawWeb.handler(req),
+    dispose: () => rawWeb.dispose()
+  }
   return { store, webHandler }
 }
 

@@ -23,10 +23,6 @@ import {
   setDesktopBridgeTestAdapter,
   type DesktopBridgeEvent
 } from "../client/services/DesktopBridge.ts"
-import {
-  setMobileBridgeTestAdapter,
-  type MobileBridgeEvent
-} from "../client/services/MobileBridge.ts"
 import { setVoiceTestAdapter, voiceService } from "../client/services/VoiceService.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
@@ -76,7 +72,6 @@ const sampleSnapshot: SessionSnapshot = {
 afterEach(() => {
   setVoiceTestAdapter(null)
   setDesktopBridgeTestAdapter(null)
-  setMobileBridgeTestAdapter(null)
   window.localStorage?.clear()
 })
 
@@ -224,7 +219,7 @@ describe("Voice & Bi-Directional Duplex UI + Bridge flows", () => {
       })
   )
 
-  it("routes native DesktopBridge and MobileBridge voice.* RPCs and push events identically", async () => {
+  it("routes native DesktopBridge voice.* RPCs and push events", async () => {
     const desktopMethods: Array<string> = []
     const desktopListeners = new Set<(ev: DesktopBridgeEvent) => void>()
     setDesktopBridgeTestAdapter({
@@ -265,39 +260,6 @@ describe("Voice & Bi-Directional Duplex UI + Bridge flows", () => {
     expect(received).toEqual(["auto:Hello from Mac native bridge", "bargeIn"])
     unsub()
     setDesktopBridgeTestAdapter(null)
-
-    // Verify MobileBridge iOS parity
-    const mobileMethods: Array<string> = []
-    const mobileListeners = new Set<(ev: MobileBridgeEvent) => void>()
-    setMobileBridgeTestAdapter({
-      invoke: async (method) => {
-        mobileMethods.push(method)
-        return { state: "dictating", duplexActive: false }
-      },
-      subscribe: (listener) => {
-        mobileListeners.add(listener)
-        return () => {
-          mobileListeners.delete(listener)
-        }
-      }
-    })
-
-    const mobileFinals: Array<string> = []
-    const unsubMob = voiceService.subscribe((ev) => {
-      if (ev.kind === "final") mobileFinals.push(ev.text)
-    })
-
-    await voiceService.startDictation()
-    expect(mobileMethods).toContain("voice.startDictation")
-    for (const fn of mobileListeners) {
-      fn({
-        topic: "voice.finalTranscript",
-        seq: 1,
-        payload: { text: "Ship iOS voice parity" }
-      })
-    }
-    expect(mobileFinals).toEqual(["Ship iOS voice parity"])
-    unsubMob()
   })
 
   it.effect(
@@ -478,14 +440,14 @@ describe("Voice & Bi-Directional Duplex UI + Bridge flows", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$0.00")
+          yield* play.expect(Locator.testId("dashboard-credits-link")).toHaveText("$0.00")
         }).pipe(Effect.provide(makeBalanceLayer(Date.now() - 60_000)))
 
         // Unexpired promo (expiry > hydrated model.nowMs) evaluates to $15.00
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$15.00")
+          yield* play.expect(Locator.testId("dashboard-credits-link")).toHaveText("$15.00")
         }).pipe(Effect.provide(makeBalanceLayer(Date.now() + 86_400_000)))
       })
   )

@@ -9,14 +9,10 @@ import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
-import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
-import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
-import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
-import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
@@ -25,10 +21,6 @@ import {
   EnvironmentsQuery,
   HealthQuery,
   IntrospectQuery,
-  ProjectMcpStateQuery,
-  ProjectWorkflowsQuery,
-  ProjectsQuery,
-  ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
   NetworkUsageQuery,
@@ -128,10 +120,6 @@ const makeAppLayer = (url = "/chat/sess_ergo_34") =>
     EnvironmentsQuery.layerSsr,
     TeamsQuery.layerSsr,
     TeamDetailsQuery.layerSsr,
-    ProjectsQuery.layerSsr,
-    ProjectWorkspaceQuery.layerSsr,
-    ProjectMcpStateQuery.layerSsr,
-    ProjectWorkflowsQuery.layerSsr,
     AccountBalancesQuery.layerSsr,
     UsageSummaryQuery.layerSsr,
     NetworkUsageQuery.layerSsr,
@@ -164,10 +152,6 @@ const makeAppLayer = (url = "/chat/sess_ergo_34") =>
     ProviderAccountQueriesSsr,
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
-    ConsumerAppsQueriesSsr,
-    MobilePushQueriesSsr,
-    SourceControlQueriesSsr,
-    PublicProjectQueriesSsr,
     PlatformCapabilitiesQuery.layerWeb
   )
 

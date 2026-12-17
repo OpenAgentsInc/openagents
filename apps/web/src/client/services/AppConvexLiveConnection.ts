@@ -25,10 +25,8 @@ import {
 import {
   conversationsListHasVaultV2Ciphertext,
   hydrateConvexConversationsIfEncrypted,
-  hydrateConvexProjectWorkspaceIfEncrypted,
   hydrateConvexSnapshotIfEncrypted,
   isVaultV2CiphertextString,
-  projectWorkspaceDocHasVaultV2Ciphertext,
   snapshotPayloadHasVaultV2Ciphertext,
   type KmsCloudJsonGetter
 } from "./kmsHydrationBridge.ts"
@@ -67,9 +65,7 @@ export interface AppConvexSyncClientLike {
   getCreditStatus(): Promise<AppLiveCreditStatus | null>
   listTeams(): Promise<AppLiveTeamsBundle | null>
   getTeamDetails(teamId: string): Promise<AppLiveTeamDetails | null>
-  listProjects(teamId: string | null): Promise<ReadonlyArray<unknown> | null>
   listEnvironmentRepos(): Promise<ReadonlyArray<string> | null>
-  getProjectWorkspace(projectId: string): Promise<unknown>
   getGitHubStatus(): Promise<AppLiveGitHubStatus | null>
   getAccountProfile(): Promise<AppLiveAccountProfile | null>
   listDesktopHosts(): Promise<ReadonlyArray<unknown> | null>
@@ -105,23 +101,11 @@ const TEAM_GET_QUERY = makeFunctionReference<
   unknown
 >("teams:get")
 
-const PROJECTS_LIST_QUERY = makeFunctionReference<
-  "query",
-  { readonly teamId?: string; readonly includeArchived?: boolean },
-  ReadonlyArray<unknown>
->("projects:list")
-
 const ENVIRONMENTS_LIST_QUERY = makeFunctionReference<
   "query",
   Record<string, never>,
   ReadonlyArray<unknown>
 >("environments:list")
-
-const PROJECT_WORKSPACE_QUERY = makeFunctionReference<
-  "query",
-  { readonly projectId: string },
-  unknown
->("projectWorkspace:getWorkspace")
 
 const GITHUB_STATUS_QUERY = makeFunctionReference<
   "query",
@@ -140,12 +124,6 @@ const DESKTOP_LIST_HOSTS_QUERY = makeFunctionReference<
   Record<string, never>,
   ReadonlyArray<unknown>
 >("desktop:listHosts")
-
-const RSI_LIST_LOOPS_BY_ACCOUNT_QUERY = makeFunctionReference<
-  "query",
-  { readonly promotionLimit?: number },
-  unknown
->("rsi:listRsiLoopsByAccount")
 
 export interface AppConvexLiveConnectionOptions {
   readonly syncClient: AppConvexSyncClientLike
@@ -184,9 +162,6 @@ export interface AppConvexLiveConnectionOptions {
   readonly onDesktopHosts?:
     | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
     | undefined
-  readonly onRsiLoops?:
-    | ((accountId: string, rawPayload: unknown) => void)
-    | undefined
 }
 
 export class AppConvexLiveConnection {
@@ -209,14 +184,8 @@ export class AppConvexLiveConnection {
   private readonly onTeamDetails:
     | ((accountId: string, details: AppLiveTeamDetails) => void)
     | undefined
-  private readonly onProjects:
-    | ((accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void)
-    | undefined
   private readonly onCachedRepos:
     | ((accountId: string, repos: ReadonlyArray<string>) => void)
-    | undefined
-  private readonly onProjectWorkspace:
-    | ((accountId: string, projectId: string, rawWorkspace: unknown) => void)
     | undefined
   private readonly onGitHubStatus:
     | ((accountId: string, status: AppLiveGitHubStatus) => void)
@@ -227,33 +196,25 @@ export class AppConvexLiveConnection {
   private readonly onDesktopHosts:
     | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
     | undefined
-  private readonly onRsiLoops:
-    | ((accountId: string, rawPayload: unknown) => void)
-    | undefined
   private accountId = ""
   private watchedConversationId = ""
   private watchedProjectsTeamId: string | null = null
   private watchedTeamDetailsId = ""
-  private watchedProjectWorkspaceId = ""
   private client: ConvexClient | null = null
   private unsubConversations: (() => void) | null = null
   private unsubSnapshot: (() => void) | null = null
   private unsubCredits: (() => void) | null = null
   private unsubTeams: (() => void) | null = null
   private unsubTeamDetails: (() => void) | null = null
-  private unsubProjects: (() => void) | null = null
   private unsubEnvironments: (() => void) | null = null
-  private unsubProjectWorkspace: (() => void) | null = null
   private unsubGitHubStatus: (() => void) | null = null
   private unsubAccountProfile: (() => void) | null = null
   private unsubDesktopHosts: (() => void) | null = null
-  private unsubRsiLoops: (() => void) | null = null
   private unsubWriteSettled: (() => void) | null = null
   private pollFiber: Fiber.Fiber<unknown, never> | null = null
   private startGen = 0
   private snapshotFetchGen = 0
   private conversationsHydrateGen = 0
-  private projectWorkspaceHydrateGen = 0
   private lastDeliveredSeqByConv = new Map<string, number>()
   private pendingResyncAfterWrite = new Set<string>()
   private wsConnected = false
@@ -265,13 +226,10 @@ export class AppConvexLiveConnection {
     this.onCreditsStatus = opts.onCreditsStatus
     this.onTeams = opts.onTeams
     this.onTeamDetails = opts.onTeamDetails
-    this.onProjects = opts.onProjects
     this.onCachedRepos = opts.onCachedRepos
-    this.onProjectWorkspace = opts.onProjectWorkspace
     this.onGitHubStatus = opts.onGitHubStatus
     this.onAccountProfile = opts.onAccountProfile
     this.onDesktopHosts = opts.onDesktopHosts
-    this.onRsiLoops = opts.onRsiLoops
   }
 
   start(accountId: string): void {
@@ -366,15 +324,6 @@ export class AppConvexLiveConnection {
     const next = teamId && teamId.trim().length > 0 ? teamId.trim() : null
     if (next === this.watchedProjectsTeamId) return
     this.watchedProjectsTeamId = next
-    if (this.unsubProjects !== null) {
-      try {
-        this.unsubProjects()
-      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-projects") }
-      this.unsubProjects = null
-    }
-    if (this.client !== null && this.accountId.length > 0 && this.onProjects) {
-      this.subscribeToProjects(this.client, this.accountId, next)
-    }
     if (this.client !== null && this.accountId.length > 0 && this.onCreditsStatus) {
       this.subscribeToCredits(this.client, this.accountId, next)
     }
@@ -401,32 +350,6 @@ export class AppConvexLiveConnection {
     }
   }
 
-  watchProjectWorkspace(projectId: string | null): void {
-    const next = projectId ? projectId.trim() : ""
-    if (next === this.watchedProjectWorkspaceId) return
-    this.watchedProjectWorkspaceId = next
-    if (this.unsubProjectWorkspace !== null) {
-      try {
-        this.unsubProjectWorkspace()
-      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-project-workspace") }
-      this.unsubProjectWorkspace = null
-    }
-    if (
-      this.client !== null &&
-      this.accountId.length > 0 &&
-      next.length > 0 &&
-      this.onProjectWorkspace
-    ) {
-      this.subscribeToProjectWorkspace(this.client, this.accountId, next)
-    }
-  }
-
-  unwatchProjectWorkspace(projectId: string): void {
-    if (this.watchedProjectWorkspaceId === projectId.trim()) {
-      this.watchProjectWorkspace(null)
-    }
-  }
-
   refreshNowEffect(): Effect.Effect<void> {
     return Effect.promise(() => this.refreshNow())
   }
@@ -437,17 +360,13 @@ export class AppConvexLiveConnection {
     if (this.client === null && typeof WebSocket !== "undefined") {
       void this.connectWebSocket(accountId, ++this.startGen)
     }
-    const projectsTeamId = this.watchedProjectsTeamId
     const teamDetailsId = this.watchedTeamDetailsId
-    const projectWorkspaceId = this.watchedProjectWorkspaceId
     const [
       conversations,
       credits,
       teams,
       teamDetails,
-      projects,
       cachedRepos,
-      projectWorkspace,
       githubStatus,
       accountProfile,
       desktopHosts
@@ -458,11 +377,7 @@ export class AppConvexLiveConnection {
       this.onTeamDetails && teamDetailsId.length > 0
         ? this.syncClient.getTeamDetails(teamDetailsId)
         : Promise.resolve(null),
-      this.onProjects ? this.syncClient.listProjects(projectsTeamId) : Promise.resolve(null),
       this.onCachedRepos ? this.syncClient.listEnvironmentRepos() : Promise.resolve(null),
-      this.onProjectWorkspace && projectWorkspaceId.length > 0
-        ? this.syncClient.getProjectWorkspace(projectWorkspaceId)
-        : Promise.resolve(null),
       this.onGitHubStatus ? this.syncClient.getGitHubStatus() : Promise.resolve(null),
       this.onAccountProfile ? this.syncClient.getAccountProfile() : Promise.resolve(null),
       this.onDesktopHosts ? this.syncClient.listDesktopHosts() : Promise.resolve(null)
@@ -480,18 +395,8 @@ export class AppConvexLiveConnection {
     if (teamDetails !== null && this.onTeamDetails && this.watchedTeamDetailsId === teamDetailsId) {
       this.onTeamDetails(accountId, teamDetails)
     }
-    if (projects !== null && this.onProjects && this.watchedProjectsTeamId === projectsTeamId) {
-      this.onProjects(accountId, projectsTeamId, projects)
-    }
     if (cachedRepos !== null && this.onCachedRepos) {
       this.onCachedRepos(accountId, cachedRepos)
-    }
-    if (
-      projectWorkspace !== null &&
-      this.onProjectWorkspace &&
-      this.watchedProjectWorkspaceId === projectWorkspaceId
-    ) {
-      this.onProjectWorkspace(accountId, projectWorkspaceId, projectWorkspace)
     }
     if (githubStatus !== null && this.onGitHubStatus) {
       this.onGitHubStatus(accountId, githubStatus)
@@ -512,12 +417,10 @@ export class AppConvexLiveConnection {
     this.startGen += 1
     this.snapshotFetchGen += 1
     this.conversationsHydrateGen += 1
-    this.projectWorkspaceHydrateGen += 1
     this.accountId = ""
     this.watchedConversationId = ""
     this.watchedProjectsTeamId = null
     this.watchedTeamDetailsId = ""
-    this.watchedProjectWorkspaceId = ""
     this.wsConnected = false
     this.lastDeliveredSeqByConv.clear()
     this.pendingResyncAfterWrite.clear()
@@ -533,26 +436,20 @@ export class AppConvexLiveConnection {
       this.unsubCredits,
       this.unsubTeams,
       this.unsubTeamDetails,
-      this.unsubProjects,
       this.unsubEnvironments,
-      this.unsubProjectWorkspace,
       this.unsubGitHubStatus,
       this.unsubAccountProfile,
-      this.unsubDesktopHosts,
-      this.unsubRsiLoops
+      this.unsubDesktopHosts
     ]
     this.unsubSnapshot = null
     this.unsubConversations = null
     this.unsubCredits = null
     this.unsubTeams = null
     this.unsubTeamDetails = null
-    this.unsubProjects = null
     this.unsubEnvironments = null
-    this.unsubProjectWorkspace = null
     this.unsubGitHubStatus = null
     this.unsubAccountProfile = null
     this.unsubDesktopHosts = null
-    this.unsubRsiLoops = null
     for (const unsub of unsubs) {
       if (unsub !== null) {
         try {
@@ -686,10 +583,6 @@ export class AppConvexLiveConnection {
       )
     }
 
-    if (this.onProjects) {
-      this.subscribeToProjects(client, accountId, this.watchedProjectsTeamId)
-    }
-
     if (this.onCachedRepos) {
       this.unsubEnvironments = client.onUpdate(
         ENVIRONMENTS_LIST_QUERY,
@@ -752,59 +645,13 @@ export class AppConvexLiveConnection {
       )
     }
 
-    if (this.onRsiLoops) {
-      this.unsubRsiLoops = client.onUpdate(
-        RSI_LIST_LOOPS_BY_ACCOUNT_QUERY,
-        { promotionLimit: 30 },
-        (rawPayload) => {
-          if (this.accountId !== accountId) return
-          this.wsConnected = true
-          this.onRsiLoops?.(accountId, rawPayload)
-        },
-        () => {
-          // Safe fallback when Convex RSI functions are not yet deployed or token refreshes.
-        }
-      )
-    }
-
     if (this.watchedTeamDetailsId.length > 0 && this.onTeamDetails) {
       this.subscribeToTeamDetails(client, accountId, this.watchedTeamDetailsId)
-    }
-
-    if (this.watchedProjectWorkspaceId.length > 0 && this.onProjectWorkspace) {
-      this.subscribeToProjectWorkspace(client, accountId, this.watchedProjectWorkspaceId)
     }
 
     if (this.watchedConversationId.length > 0) {
       this.subscribeToSnapshot(client, accountId, this.watchedConversationId)
     }
-  }
-
-  private subscribeToProjects(
-    client: ConvexClient,
-    accountId: string,
-    teamId: string | null
-  ): void {
-    const args: { readonly teamId?: string; readonly includeArchived: boolean } =
-      teamId !== null ? { teamId, includeArchived: true } : { includeArchived: true }
-    this.unsubProjects = client.onUpdate(
-      PROJECTS_LIST_QUERY,
-      args,
-      (rawProjects) => {
-        if (
-          this.accountId !== accountId ||
-          this.watchedProjectsTeamId !== teamId ||
-          !Array.isArray(rawProjects)
-        ) {
-          return
-        }
-        this.wsConnected = true
-        this.onProjects?.(accountId, teamId, rawProjects)
-      },
-      () => {
-        // Recovered by ConvexClient + focus refresh.
-      }
-    )
   }
 
   private subscribeToTeamDetails(
@@ -821,65 +668,6 @@ export class AppConvexLiveConnection {
         if (!normalized) return
         this.wsConnected = true
         this.onTeamDetails?.(accountId, normalized)
-      },
-      () => {
-        // Recovered by ConvexClient + focus refresh.
-      }
-    )
-  }
-
-  private subscribeToProjectWorkspace(
-    client: ConvexClient,
-    accountId: string,
-    projectId: string
-  ): void {
-    this.unsubProjectWorkspace = client.onUpdate(
-      PROJECT_WORKSPACE_QUERY,
-      { projectId },
-      (rawWorkspace) => {
-        if (
-          this.accountId !== accountId ||
-          this.watchedProjectWorkspaceId !== projectId ||
-          !rawWorkspace
-        ) {
-          return
-        }
-        this.wsConnected = true
-        const wsGen = ++this.projectWorkspaceHydrateGen
-        if (
-          typeof rawWorkspace === "object" &&
-          rawWorkspace !== null &&
-          !Array.isArray(rawWorkspace) &&
-          projectWorkspaceDocHasVaultV2Ciphertext(
-            rawWorkspace as { readonly threads?: ReadonlyArray<{ readonly title?: unknown; readonly triageSummary?: unknown; readonly blockedQuestion?: unknown }> | undefined }
-          )
-        ) {
-          void hydrateConvexProjectWorkspaceIfEncrypted(
-            rawWorkspace as {
-              readonly threads?: ReadonlyArray<{
-                readonly externalId?: string | undefined
-                readonly id?: string | undefined
-                readonly teamId?: string | undefined
-                readonly title?: string | undefined
-                readonly triageSummary?: string | undefined
-                readonly blockedQuestion?: string | undefined
-              }> | undefined
-            },
-            100,
-            this.syncClient.cloudApiGetJson
-          ).then((hydrated) => {
-            if (
-              wsGen !== this.projectWorkspaceHydrateGen ||
-              this.accountId !== accountId ||
-              this.watchedProjectWorkspaceId !== projectId
-            ) {
-              return
-            }
-            this.onProjectWorkspace?.(accountId, projectId, hydrated)
-          })
-          return
-        }
-        this.onProjectWorkspace?.(accountId, projectId, rawWorkspace)
       },
       () => {
         // Recovered by ConvexClient + focus refresh.

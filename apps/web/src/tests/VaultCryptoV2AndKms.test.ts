@@ -32,9 +32,8 @@ import {
   type VaultV2Aad,
   verifyVaultV2Hmac
 } from "../server/crypto/VaultCryptoV2.ts"
-import { PlatformV1CoreService } from "../server/PlatformV1CoreService.ts"
 import { EncryptionRoutes } from "../server/routes/encryptionRoutes.ts"
-import { PlatformV1CoreRoutes } from "../server/routes/platformV1CoreRoutes.ts"
+import { EventStoreError, SessionEventStore } from "../server/SessionEventStore.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 
 const EXAMPLE_KEK = "projects/example-project/locations/us-central1/keyRings/oa-ring/cryptoKeys/oa-kek"
@@ -472,15 +471,13 @@ describe("Wave E0: CloudKmsProvider & TenantDekManager lifecycle", () => {
 })
 
 describe("Wave E0: Enterprise CMEK Kill-Switch E2E Drill & Encryption HTTP Routes", () => {
-  it("encrypts workspaceFiles under team CMEK, returns 423 Locked when disabled + evicted, and recovers cleanly on re-enable", async () => {
+  it("encrypts team conversations under team CMEK, returns 423 Locked when disabled + evicted, and recovers cleanly on re-enable", async () => {
     const localKms = new LocalDevKmsAdapter({ seed: "cmek-e2e-drill-seed" })
     const encryptionApi = makeEncryptionKeyService({
       kmsProvider: localKms,
       defaultKeyResource: EXAMPLE_KEK
     })
 
-    // Instantiate shared TeamProjectStore and PlatformV1CoreService instances so
-    // HTTP routes and direct raw-storage assertions observe the exact same state.
     const teamStore = await Effect.runPromise(
       Effect.gen(function*() {
         return yield* TeamProjectStore
@@ -491,21 +488,15 @@ describe("Wave E0: Enterprise CMEK Kill-Switch E2E Drill & Encryption HTTP Route
         return yield* CreditLedgerService
       }).pipe(Effect.provide(CreditLedgerService.layerFromEnv))
     )
-    const coreService = await Effect.runPromise(
-      Effect.gen(function*() {
-        return yield* PlatformV1CoreService
-      }).pipe(
-        Effect.provide(
-          PlatformV1CoreService.layerMemory({ encryptionService: encryptionApi }).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(TeamProjectStore, teamStore),
-                Layer.succeed(CreditLedgerService, creditLedger)
-              )
-            )
-          )
+    const resolveTeamRole = (accountId: string, tId: string) =>
+      Effect.runSync(
+        teamStore.getTeam(accountId, tId).pipe(
+          Effect.map((t) => t?.currentUserRole ?? null),
+          Effect.orElseSucceed(() => null)
         )
       )
+    const sessionStore = await Effect.runPromise(
+      SessionEventStore.makeMemoryEffect({ encryptionService: encryptionApi, resolveTeamRole })
     )
 
     const sharedLayer = Layer.mergeAll(
@@ -513,13 +504,10 @@ describe("Wave E0: Enterprise CMEK Kill-Switch E2E Drill & Encryption HTTP Route
       Layer.succeed(TeamProjectStore, teamStore),
       Layer.succeed(CreditLedgerService, creditLedger),
       Layer.succeed(EncryptionKeyService, encryptionApi),
-      Layer.succeed(PlatformV1CoreService, coreService),
       HttpServer.layerServices
     )
 
-    const routerLayer = Layer.mergeAll(EncryptionRoutes, PlatformV1CoreRoutes).pipe(
-      Layer.provide(sharedLayer)
-    )
+    const routerLayer = EncryptionRoutes.pipe(Layer.provide(sharedLayer))
     const webApp = HttpRouter.toWebHandler(routerLayer)
 
     try {
@@ -566,43 +554,24 @@ describe("Wave E0: Enterprise CMEK Kill-Switch E2E Drill & Encryption HTTP Route
       assert.strictEqual(statusAfter["teamCmkKeyId"], regJson.cmkKeyId)
       assert.strictEqual(statusAfter["activeKeyEpoch"], 1)
 
-      // 4. Upload a team workspaceFile via POST /v1/files (through PlatformV1CoreRoutes!)
-      const secretBody = "CONFIDENTIAL_BOARD_DECK_SENTINEL_948271"
-      const createFileResp = await webApp.handler(
-        new Request("http://localhost/v1/files", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            filename: "board-deck.txt",
-            mime_type: "text/plain",
-            content: secretBody,
-            team_id: teamId
-          })
+      // 4. Create a team conversation encrypted under team CMEK
+      const secretTitle = "CONFIDENTIAL_BOARD_DECK_SENTINEL_948271"
+      const createdConv = await Effect.runPromise(
+        sessionStore.createConversation("acct_owner", {
+          title: secretTitle,
+          teamId,
+          access: "team"
         })
       )
-      assert.strictEqual(createFileResp.status, 201)
-      const createdFile = (await createFileResp.json()) as Record<string, unknown>
-      const fileId = String(createdFile["id"])
-      assert.strictEqual(createdFile["cmk_key_id"], regJson.cmkKeyId)
-      assert.strictEqual(createdFile["encrypted"], true)
+      assert.strictEqual(createdConv.title, secretTitle)
 
-      // 5. Inspect raw stored doc -> verify extractedText is oa_v2: ciphertext and 0 plaintext bytes stored!
-      const rawDoc = await Effect.runPromise(coreService.getRawStoredFileForInspection!(fileId))
-      assert.isNotNull(rawDoc)
-      assert.strictEqual(rawDoc!.cmkKeyId, regJson.cmkKeyId)
-      assert.strictEqual(rawDoc!.plaintextBytesLength, 0)
-      assert.isTrue(isVaultCryptoV2Envelope(rawDoc!.extractedText))
-      assert.isTrue(isVaultCryptoV2Envelope(rawDoc!.encryptedBytesEnvelope))
-      assert.isFalse(String(rawDoc!.extractedText).includes(secretBody))
-
-      // 6. Normal read works while CMEK is active
-      const readOkResp = await webApp.handler(
-        new Request(`http://localhost/v1/files/${fileId}/content`, { method: "GET" })
+      // 5. Normal read works while CMEK is active
+      const readOk = await Effect.runPromise(
+        sessionStore.getConversation("acct_owner", createdConv.id)
       )
-      assert.strictEqual(readOkResp.status, 200)
-      assert.strictEqual(await readOkResp.text(), secretBody)
+      assert.strictEqual(readOk?.title, secretTitle)
 
-      // 7. KILL-SWITCH DRILL: Customer disables CMEK + triggers instant eviction endpoint
+      // 6. KILL-SWITCH DRILL: Customer disables CMEK + triggers instant eviction endpoint
       localKms.disableKey(EXAMPLE_CMEK)
       const evictResp = await webApp.handler(
         new Request(`http://localhost/api/teams/${teamId}/cmk/evict`, { method: "POST" })
@@ -612,30 +581,26 @@ describe("Wave E0: Enterprise CMEK Kill-Switch E2E Drill & Encryption HTTP Route
       assert.isTrue(evictJson.ok)
       assert.isAbove(evictJson.evictedCount, 0)
 
-      // 8. Reads now fail closed with 423 Locked (cmk_unavailable)!
-      const lockedContentResp = await webApp.handler(
-        new Request(`http://localhost/v1/files/${fileId}/content`, { method: "GET" })
+      // 7. Reads now fail closed with 423 Locked (cmk_unavailable)!
+      const lockedRes = await Effect.runPromise(
+        sessionStore.getConversation("acct_owner", createdConv.id).pipe(Effect.result)
       )
-      assert.strictEqual(lockedContentResp.status, 423)
-      const lockedBody = (await lockedContentResp.json()) as { error: { code: string } }
-      assert.strictEqual(lockedBody.error.code, "cmk_unavailable")
-
-      const lockedMetaResp = await webApp.handler(
-        new Request(`http://localhost/v1/files/${fileId}`, { method: "GET" })
-      )
-      assert.strictEqual(lockedMetaResp.status, 423)
+      assert.strictEqual(lockedRes._tag, "Failure")
+      if (lockedRes._tag === "Failure") {
+        assert.instanceOf(lockedRes.failure, EventStoreError)
+        assert.strictEqual(lockedRes.failure.status, 423)
+      }
 
       // Verify cmkConfigurations status transitioned to key_unavailable
       const cmkState = await encryptionApi.manager.store.getTeamCmk(teamId)
       assert.strictEqual(cmkState?.status, "key_unavailable")
 
-      // 9. Customer re-enables CMEK -> reads recover and decrypt cleanly!
+      // 8. Customer re-enables CMEK -> reads recover and decrypt cleanly!
       localKms.enableKey(EXAMPLE_CMEK)
-      const recoveredResp = await webApp.handler(
-        new Request(`http://localhost/v1/files/${fileId}/content`, { method: "GET" })
+      const recoveredConv = await Effect.runPromise(
+        sessionStore.getConversation("acct_owner", createdConv.id)
       )
-      assert.strictEqual(recoveredResp.status, 200)
-      assert.strictEqual(await recoveredResp.text(), secretBody)
+      assert.strictEqual(recoveredConv?.title, secretTitle)
 
       const recoveredCmkState = await encryptionApi.manager.store.getTeamCmk(teamId)
       assert.strictEqual(recoveredCmkState?.status, "active")

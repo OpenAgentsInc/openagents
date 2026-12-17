@@ -9,10 +9,7 @@ import { AppMessage } from "../client/slices/AppTypes.ts"
 import { Auth } from "../server/Auth.ts"
 import { ChatAuthGuard, isProtectedChatPagePath } from "../server/chatAuthGuard.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
-import {
-  makeScreenTestLayer,
-  SCREEN_TEST_PROJECT
-} from "./helpers/screenTestLayer.ts"
+import { makeScreenTestLayer } from "./helpers/screenTestLayer.ts"
 
 const mountHydrated = (route: AppRoute) =>
   Effect.gen(function* () {
@@ -27,7 +24,7 @@ const mountHydrated = (route: AppRoute) =>
   })
 
 describe("Legacy standalone page redirects into chat (#14576)", () => {
-  it("redirects retired standalone index routes (/teams, /environments, /inbox) to /chat and serves /projects in ChatAuthGuard", async () => {
+  it("redirects retired standalone routes (/teams, /projects, /teams/:id/docs, /environments, /inbox) to /chat in ChatAuthGuard", async () => {
     const secret = "legacy-redirect-guard-secret-32bytes!"
     const store = await Effect.runPromise(
       Effect.gen(function* () {
@@ -96,76 +93,32 @@ describe("Legacy standalone page redirects into chat (#14576)", () => {
 
       const headers = { authorization: `Bearer ${apiToken}` }
 
-      for (const path of ["/teams", "/environments", "/inbox"]) {
+      for (const path of [
+        "/teams",
+        "/environments",
+        "/inbox",
+        "/projects",
+        "/projects/prj_1",
+        "/teams/team_1/docs",
+        "/teams/team_1/docs/doc_1"
+      ]) {
         const res = await handler(new Request(`https://openagents.test${path}`, { headers }))
         expect(res.status, `${path} should 302`).toBe(302)
         expect(res.headers.get("location")).toMatch(
           /^\/chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
         )
       }
-
-      // Projects & doc deep links pass through to SSR
-      const projectsIndexRes = await handler(
-        new Request("https://openagents.test/projects", { headers })
-      )
-      expect(projectsIndexRes.status).toBe(200)
-      const projRes = await handler(
-        new Request("https://openagents.test/projects/prj_1", { headers })
-      )
-      expect(projRes.status).toBe(200)
-      const docsRes = await handler(
-        new Request("https://openagents.test/teams/team_1/docs/doc_1", { headers })
-      )
-      expect(docsRes.status).toBe(200)
     } finally {
       await dispose()
     }
   })
 
   it.effect(
-    "renders the Projects index on /projects and Project Workspace on /projects/:id inside the dashboard shell",
-    () =>
-      Effect.gen(function* () {
-        yield* Effect.gen(function* () {
-          const indexRoot = yield* mountHydrated(AppRoute.Projects())
-          expect(indexRoot.query(Locator.testId("not-found"))).toBeUndefined()
-          expect(indexRoot.query(Locator.testId("projects-page"))).toBeDefined()
-          expect(
-            indexRoot.query(Locator.testId(`project-card-${SCREEN_TEST_PROJECT.id}`))
-          ).toBeDefined()
-        }).pipe(Effect.provide(makeScreenTestLayer({ url: "/projects" })))
-
-        yield* Effect.gen(function* () {
-          const wsRoot = yield* mountHydrated(
-            AppRoute.ProjectWorkspace({ params: { id: SCREEN_TEST_PROJECT.id } })
-          )
-          expect(wsRoot.query(Locator.testId("not-found"))).toBeUndefined()
-          expect(wsRoot.query(Locator.testId("project-workspace-page"))).toBeDefined()
-          expect(wsRoot.query(Locator.testId("project-tab-overview"))).toBeDefined()
-          expect(wsRoot.query(Locator.testId("project-tab-threads"))).toBeDefined()
-          expect(wsRoot.query(Locator.testId("project-tab-routines"))).toBeDefined()
-          expect(wsRoot.query(Locator.testId("project-tab-connectors"))).toBeDefined()
-          expect(wsRoot.query(Locator.testId("project-tab-settings"))).toBeDefined()
-        }).pipe(
-          Effect.provide(makeScreenTestLayer({ url: `/projects/${SCREEN_TEST_PROJECT.id}` }))
-        )
-      })
-  )
-
-  it.effect(
-    "routes legacy /teams, /teams/:teamId/docs, /teams/:teamId/docs/:docId, /environments, and /inbox cleanly into chat",
+    "routes legacy /teams, /environments, and /inbox cleanly into chat",
     () =>
       Effect.gen(function* () {
         const legacyRoutes: ReadonlyArray<{ readonly url: string; readonly route: AppRoute }> = [
           { url: "/teams", route: AppRoute.Teams() },
-          {
-            url: "/teams/team_northstar/docs",
-            route: AppRoute.TeamDocs({ params: { teamId: "team_northstar" } })
-          },
-          {
-            url: "/teams/team_northstar/docs/doc_42",
-            route: AppRoute.TeamDoc({ params: { teamId: "team_northstar", docId: "doc_42" } })
-          },
           { url: "/environments", route: AppRoute.Environments() },
           { url: "/inbox", route: AppRoute.Inbox() }
         ]

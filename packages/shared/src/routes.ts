@@ -10,7 +10,6 @@ export const AppRoute = Route.union({
   Dashboard: Route.make("/dashboard"),
   Console: Route.make("/console"),
   Models: Route.make("/models"),
-  Markets: Route.make("/markets"),
   ModelDetail: Route.make("/models/:slug", { params: { slug: Schema.String } }),
   Playground: Route.make("/playground"),
   Swarm: Route.make("/swarm"),
@@ -21,24 +20,6 @@ export const AppRoute = Route.union({
   ChangelogPsionicCode: Route.make("/changelog/psionic-code"),
   BlogIndex: Route.make("/blog"),
   BlogPost: Route.make("/blog/:slug", { params: { slug: Schema.String } }),
-  PublicProjectsIndex: Route.make("/p"),
-  PublicTeam: Route.make("/p/:teamSlug", { params: { teamSlug: Schema.String } }),
-  PublicProject: Route.make("/p/:teamSlug/:projectSlug", {
-    params: { teamSlug: Schema.String, projectSlug: Schema.String }
-  }),
-  OpenAgentsPublicTeam: Route.make("/openagents"),
-  OpenAgentsPublicProject: Route.make("/openagents/:projectSlug", {
-    params: { projectSlug: Schema.String }
-  }),
-  Sarah: Route.make("/sarah"),
-  SarahPrivate: Route.make("/sarah-private"),
-  SarahSession: Route.make("/sarah/:sessionToken", {
-    params: { sessionToken: Schema.String }
-  }),
-  Quantum: Route.make("/quantum"),
-  QuantumSession: Route.make("/quantum/:sessionToken", {
-    params: { sessionToken: Schema.String }
-  }),
   Login: Route.make("/login", {
     search: {
       next: Schema.optional(Schema.String),
@@ -56,14 +37,8 @@ export const AppRoute = Route.union({
   ChatIndex: Route.make("/chat"),
   Conversation: Route.make("/chat/:id", { params: { id: Schema.String } }),
   LegacyConversation: Route.make("/c/:id", { params: { id: Schema.String } }),
-  Projects: Route.make("/projects"),
-  ProjectWorkspace: Route.make("/projects/:id", { params: { id: Schema.String } }),
   Inbox: Route.make("/inbox"),
   Teams: Route.make("/teams"),
-  TeamDocs: Route.make("/teams/:teamId/docs", { params: { teamId: Schema.String } }),
-  TeamDoc: Route.make("/teams/:teamId/docs/:docId", {
-    params: { teamId: Schema.String, docId: Schema.String }
-  }),
   Environments: Route.make("/environments"),
   Mesh: Route.make("/mesh"),
   MeshTab: Route.make("/mesh/:tab", { params: { tab: Schema.String } }),
@@ -76,7 +51,6 @@ export const AppRoute = Route.union({
   SettingsWorkspaces: Route.make("/settings/workspaces"),
   SettingsRateLimits: Route.make("/settings/rate-limits"),
   SettingsPrivacy: Route.make("/settings/privacy"),
-  SettingsConnectors: Route.make("/settings/connectors"),
   SettingsNotifications: Route.make("/settings/notifications"),
   SettingsVoice: Route.make("/settings/voice"),
   SettingsUsage: Route.make("/settings/usage"),

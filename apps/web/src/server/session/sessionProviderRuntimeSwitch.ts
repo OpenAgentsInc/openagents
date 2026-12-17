@@ -24,7 +24,6 @@ import {
   providerDisplayName
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { isProviderHarness, type ProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
-import type { EffortLevel } from "@openagentsinc/shared/teams-projects.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { loadAllConversationEvents } from "../SessionEventStore.ts"
 import {
@@ -48,7 +47,6 @@ export const createSessionProviderRuntimeSwitch = (
   const {
     store,
     backend,
-    projectWorkspaceStore,
     providerAccountServiceOpt,
     agentRuntimeStoreOpt,
     workspaceServiceOpt,
@@ -258,24 +256,6 @@ export const createSessionProviderRuntimeSwitch = (
         }
       }
       stateMgr.publish(managed, nextSnap)
-
-      if (managed.snapshot.projectId && projectWorkspaceStore._tag === "Some") {
-        const validEffort: EffortLevel | undefined =
-          req.effort === "low" ||
-          req.effort === "medium" ||
-          req.effort === "high" ||
-          req.effort === "max"
-            ? req.effort
-            : undefined
-        yield* projectWorkspaceStore.value
-          .updateThreadState(managed.accountId, managed.snapshot.projectId, sessionId, {
-            threadModel: targetModel,
-            providerAccountId: targetProviderAccountId,
-            harness: targetHarness,
-            ...(validEffort !== undefined ? { threadEffort: validEffort } : {})
-          })
-          .pipe(Effect.ignore)
-      }
 
       let finalSnapshot = managed.snapshot
       if (req.continuePrompt && req.continuePrompt.trim().length > 0 && callbacks.startTurn) {
@@ -673,22 +653,6 @@ export const createSessionProviderRuntimeSwitch = (
         }
       }
       stateMgr.publish(managed, nextSnap)
-
-      if (managed.snapshot.projectId && projectWorkspaceStore._tag === "Some") {
-        yield* projectWorkspaceStore.value
-          .updateThreadState(managed.accountId, managed.snapshot.projectId, sessionId, {
-            threadModel: targetModel,
-            providerAccountId: targetProviderAccountId,
-            runtimeId: targetRuntimeId,
-            runtimeKind: targetRuntimeKind,
-            runtimeLabel: targetRuntimeLabel,
-            harness: targetHarness,
-            executionTarget: targetExecutionTarget,
-            ...(targetDesktopHostId !== null ? { desktopHostId: targetDesktopHostId } : {}),
-            ...(branchToCheckout ? { branchName: branchToCheckout } : {})
-          })
-          .pipe(Effect.ignore)
-      }
 
       let finalSnapshot = managed.snapshot
       if (req.continuePrompt && req.continuePrompt.trim().length > 0 && callbacks.startTurn) {

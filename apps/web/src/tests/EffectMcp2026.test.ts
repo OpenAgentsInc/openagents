@@ -316,12 +316,12 @@ describe("Phase 1: Effect MCP 2026-07-28 Server (McpTest + Live HTTP + McpClient
 
       assert.strictEqual(client.protocolVersion, "2026-07-28")
 
-      // 1. tools/list emits all 105 tools with outputSchema & MCP annotations
+      // 1. tools/list emits all 47 tools with outputSchema & MCP annotations
       const toolsRes = yield* client.listTools()
       const byName = new Map(toolsRes.tools.map((t) => [t.name, t]))
-      assert.strictEqual(byName.size, 122)
-      assert.isDefined(byName.get("docs_create"))
-      assert.isDefined(byName.get("docs_edit"))
+      assert.strictEqual(byName.size, 47)
+      assert.isDefined(byName.get("list_teams"))
+      assert.isDefined(byName.get("runtimes_list"))
       assert.isDefined(byName.get("list_conversations")?.outputSchema)
       assert.strictEqual(byName.get("list_conversations")?.annotations?.readOnlyHint, true)
       assert.strictEqual(byName.get("desktop_exec")?.annotations?.destructiveHint, true)
@@ -539,7 +539,7 @@ describe("Phase 1: Effect MCP 2026-07-28 Server (McpTest + Live HTTP + McpClient
 
           // listToolsWithCacheHint returns tools + 2026-07-28 CacheableResult hint
           const { tools, cacheHint } = yield* client.listToolsWithCacheHint()
-          assert.strictEqual(tools.length, 122)
+          assert.strictEqual(tools.length, 47)
           assert.isDefined(cacheHint)
           assert.strictEqual(cacheHint!.ttlMs, 30_000)
           assert.strictEqual(cacheHint!.cacheScope, "private")

@@ -38,7 +38,6 @@ import {
   HttpJsonError,
   parseErrorDetailFromText
 } from "../services/fetchSchemaJson.ts"
-import { isMobileHost } from "../services/MobileBridge.ts"
 import {
   getAppIdeBridge,
   invokeNativeRpc,
@@ -92,10 +91,8 @@ export {
 }
 
 const CORE_MESH_TABS: ReadonlySet<MeshWorkspaceCoreTab> = new Set([
-  "earn",
   "network",
   "playground",
-  "forge",
   "api",
   "credits"
 ])
@@ -110,7 +107,7 @@ export const normalizeMeshTab = (
   if (CORE_MESH_TABS.has(clean as MeshWorkspaceCoreTab)) {
     return { tab: clean as MeshWorkspaceCoreTab, redirectedFromWallet: false }
   }
-  return { tab: "earn", redirectedFromWallet: false }
+  return { tab: "network", redirectedFromWallet: false }
 }
 
 export const meshTabFromRoute = (
@@ -119,7 +116,7 @@ export const meshTabFromRoute = (
   if (route._tag === "MeshTab") {
     return normalizeMeshTab(route.params.tab)
   }
-  return { tab: "earn", redirectedFromWallet: false }
+  return { tab: "network", redirectedFromWallet: false }
 }
 
 export const isMeshPlaygroundAlias = (rawTab: string | null | undefined): boolean =>
@@ -141,7 +138,7 @@ export const buildPlaygroundDeepLink = (opts?: {
 }
 
 export const meshRouteForTab = (tab: MeshWorkspaceTab): AppRoute =>
-  tab === "earn" ? AppRoute.Mesh() : AppRoute.MeshTab({ params: { tab } })
+  tab === "network" ? AppRoute.Mesh() : AppRoute.MeshTab({ params: { tab } })
 
 export const meshUpdateHandlers = defineAppUpdateHandlers({
   OpenedMesh: ($, { tab }) => {
@@ -226,7 +223,6 @@ export const shouldUseNativeCloudApi = (): boolean => {
   return (
     window.location?.protocol === "openagents:" ||
     window.location?.protocol === "file:" ||
-    isMobileHost() ||
     isElectronLocalModelHost()
   )
 }

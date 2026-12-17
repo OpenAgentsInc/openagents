@@ -769,7 +769,7 @@ export function runAudit(root = DEFAULT_ROOT) {
     }
   }
   // Sheets that no stylesheet imports and no source file loads (excluding standalone package.json exports).
-  const STANDALONE_EXPORTS = new Set(["packages/ui/styles/tokens-standalone.css"])
+  const STANDALONE_EXPORTS = new Set(["packages/ui/styles/tokens-standalone.css", "packages/ui/styles/mobile.css"])
   const orphans = Object.keys(sheets).filter((file) => !STANDALONE_EXPORTS.has(file) && !index.cssRefs.has(path.basename(file)))
   const shadowed = findShadowed(root, sheets)
   return { index, sheets, overlap, tokenResets, orphans, shadowed, importOrder: checkImportOrder(root) }

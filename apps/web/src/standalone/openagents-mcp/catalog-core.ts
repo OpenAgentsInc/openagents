@@ -1,12 +1,19 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript source for standalone openagents-mcp core catalog, #14322).
-import {
-  MCP_PROJECT_TOOLS,
-  type McpToolAnnotations,
-  type McpToolDescriptor
-} from "./catalog-projects.ts"
-import { MCP_RSI_TOOLS } from "./catalog-rsi.ts"
+export interface McpToolAnnotations {
+  readonly title: string
+  readonly readOnlyHint: boolean
+  readonly destructiveHint: boolean
+  readonly idempotentHint: boolean
+  readonly openWorldHint: boolean
+}
 
-export type { McpToolAnnotations, McpToolDescriptor }
+export interface McpToolDescriptor {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: Readonly<Record<string, unknown>>
+  readonly outputSchema?: Readonly<Record<string, unknown>> | undefined
+  readonly annotations: McpToolAnnotations
+}
 
 export const LATEST_PROTOCOL_VERSION = "2026-07-28"
 export const SUPPORTED_PROTOCOL_VERSIONS: ReadonlyArray<string> = [
@@ -47,12 +54,12 @@ export interface McpPromptDescriptor {
 export const SERVER_INFO = {
   name: "openagents-mcp",
   version: "2.0.0",
-  description: "OpenAgents Cloud Control Plane, Projects v2 & Connected Desktop MCP Server",
+  description: "OpenAgents Cloud Control Plane & Connected Desktop MCP Server",
   websiteUrl: "https://openagents.com"
 } as const
 
 export const SERVER_INSTRUCTIONS =
-  "Manage OpenAgents Cloud conversations, Projects v2 workspaces (coordinator, threads, PRs, library, routines, hash-chained memory ledger, project MCP connectors), OpenAgents RSI recursive self-improvement loops (rsi_onboard, rsi_start, rsi_run_shift, rsi_status, rsi_pause, rsi_resume, rsi_set_cap), durable tasks, and connected desktop hosts."
+  "Manage OpenAgents Cloud conversations, durable tasks, and connected desktop hosts."
 
 export const SERVER_CAPABILITIES = {
   tools: { listChanged: false },
@@ -343,11 +350,7 @@ const MCP_CORE_TOOLS: ReadonlyArray<McpToolDescriptor> = [
   }
 ]
 
-export const MCP_TOOLS: ReadonlyArray<McpToolDescriptor> = [
-  ...MCP_CORE_TOOLS,
-  ...MCP_PROJECT_TOOLS,
-  ...MCP_RSI_TOOLS
-]
+export const MCP_TOOLS: ReadonlyArray<McpToolDescriptor> = MCP_CORE_TOOLS
 
 export const MCP_RESOURCES: ReadonlyArray<McpResourceDescriptor> = [
   {
@@ -362,12 +365,6 @@ export const MCP_RESOURCES: ReadonlyArray<McpResourceDescriptor> = [
     description:
       "Connected desktop hosts, online status, active grants, and admitted workspace roots.",
     mimeType: "application/json"
-  },
-  {
-    uri: "openagents://projects",
-    name: "projects",
-    description: "OpenAgents Projects accessible to the authenticated account.",
-    mimeType: "application/json"
   }
 ]
 
@@ -376,39 +373,6 @@ export const MCP_RESOURCE_TEMPLATES: ReadonlyArray<McpResourceTemplateDescriptor
     uriTemplate: "openagents://conversations/{conversationId}",
     name: "conversation_detail",
     description: "Read a specific OpenAgents conversation metadata and recent event log.",
-    mimeType: "application/json"
-  },
-  {
-    uriTemplate: "openagents://projects/{projectId}/workspace",
-    name: "project_workspace",
-    description:
-      "Complete Projects v2 workspace bundle (project, threads, PRs, library, routines, connectors, activity, usage).",
-    mimeType: "application/json"
-  },
-  {
-    uriTemplate: "openagents://projects/{projectId}/memory",
-    name: "project_memory",
-    description:
-      "Project Markdown memoryDoc plus active hash-chained Memory Ledger facts and chain verification.",
-    mimeType: "application/json"
-  },
-  {
-    uriTemplate: "openagents://projects/{projectId}/prs",
-    name: "project_prs",
-    description:
-      "Pull requests tracked in an OpenAgents Project, including CI check counts and automation flags.",
-    mimeType: "application/json"
-  },
-  {
-    uriTemplate: "openagents://projects/{projectId}/library",
-    name: "project_library",
-    description: "Project Library uploads, agent artifacts, and comments.",
-    mimeType: "application/json"
-  },
-  {
-    uriTemplate: "openagents://projects/{projectId}/routines",
-    name: "project_routines",
-    description: "Scheduled Routines configured on an OpenAgents Project.",
     mimeType: "application/json"
   }
 ]
@@ -433,16 +397,6 @@ export const MCP_PROMPTS: ReadonlyArray<McpPromptDescriptor> = [
     arguments: [
       { name: "host", description: "Connected desktop host label or ID", required: true },
       { name: "symptom", description: "Optional observed symptom", required: false }
-    ]
-  },
-  {
-    name: "project_triage",
-    title: "Triage OpenAgents Project Workspace",
-    description:
-      "Inspect an OpenAgents Project's blocked threads, open PRs/CI checks, routines, and memory ledger to produce an actionable triage plan.",
-    arguments: [
-      { name: "projectId", description: "Project ID to triage", required: true },
-      { name: "focus", description: "Optional triage focus area", required: false }
     ]
   }
 ]

@@ -16,8 +16,6 @@ import {
   resolveConnectorRuntimeState
 } from "@openagentsinc/shared/project-connectors.ts"
 import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
-import { buildCoordinatorContextPreamble } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -304,66 +302,6 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
       "live_connected"
     )
     assert.deepStrictEqual(filterLiveMountedConnectors(metadataOnly), [])
-
-    const preamble = buildCoordinatorContextPreamble({
-      project: {
-        id: "proj_1",
-        accountId: "acct_1",
-        teamId: null,
-        name: "Core",
-        slug: "core",
-        icon: "bolt",
-        description: "",
-        goal: "Ship reliably",
-        githubRepo: "OpenAgentsInc/openagents.com",
-        repos: [{ slug: "OpenAgentsInc/openagents.com", ref: "main" }],
-        instructions: "",
-        coordinatorConversationId: "conv_coord",
-        defaultEnvironmentId: null,
-        defaultModel: null,
-        coordinatorModel: null,
-        coordinatorEffort: "low",
-        threadModel: null,
-        threadEffort: "medium",
-        maxConcurrentThreads: 5,
-        planBeforeStart: false,
-        autoContinueOnLimitReset: false,
-        paused: false,
-        memoryDoc: "",
-        memoryUpdatedAtMs: null,
-        defaultTools: [],
-        visibility: "private",
-        pinned: false,
-        archived: false,
-        createdByAccountId: "acct_1",
-        createdAtMs: 1,
-        updatedAtMs: 1
-      },
-      coordinatorConversationId: "conv_coord",
-      threads: [],
-      pullRequests: [],
-      libraryItems: [],
-      routines: [],
-      connectors: metadataOnly,
-      activity: [],
-      usage: {
-        totalThreads: 0,
-        workingThreads: 0,
-        waitingThreads: 0,
-        reviewThreads: 0,
-        resolvedThreads: 0,
-        totalTurns: 0,
-        openPrs: 0,
-        mergedPrs: 0,
-        artifactCount: 0,
-        activeRoutines: 0,
-        connectedServices: 2
-      }
-    })
-    assert.notInclude(preamble, "Enabled Connectors")
-    assert.notInclude(preamble, "Sentry")
-    assert.notInclude(preamble, "Linear")
-    assert.include(preamble, "Live MCP Connectors: none (no external connector tools mounted)")
   })
 
   it.effect("SessionHub dispatches Project Goal/Memory/Instructions via non-evictable pinned context instead of MWW_RECALL and excludes inert connectors (#9, #10)", () =>
@@ -406,15 +344,13 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
 
       const eventLayer = SessionEventStore.layerMemory
       const teamLayer = TeamProjectStore.layerMemory
-      const wsLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(teamLayer))
       const hubLayer = SessionHub.layer.pipe(
-        Layer.provide(Layer.mergeAll(mockBackend, eventLayer, teamLayer, wsLayer))
+        Layer.provide(Layer.mergeAll(mockBackend, eventLayer, teamLayer))
       )
-      const fullLayer = Layer.mergeAll(hubLayer, teamLayer, wsLayer, eventLayer)
+      const fullLayer = Layer.mergeAll(hubLayer, teamLayer, eventLayer)
 
       yield* Effect.gen(function*() {
         const teamStore = yield* TeamProjectStore
-        const wsStore = yield* ProjectWorkspaceStore
         const hub = yield* SessionHub
 
         const acct = "acct_pinned_test"
@@ -422,19 +358,9 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
           name: "Agent Reliability",
           goal: "Keep scheduled tasks and memory zero-loss",
           instructions: "Always run pnpm verify before pushing",
+          memoryDoc: "# Project Memory\n- Staging port is 3220",
           githubRepo: "OpenAgentsInc/openagents.com"
         })
-        yield* wsStore.updateMemory(acct, project.id, "# Project Memory\n- Staging port is 3220")
-        yield* wsStore.upsertLibraryItem(acct, project.id, {
-          kind: "upload",
-          folder: "Audits",
-          title: "Readiness",
-          content: "Full audit body",
-          summary: "Six production pillars"
-        })
-        // Enable metadata-only connectors (no live MCP runtime)
-        yield* wsStore.toggleConnector(acct, project.id, "sentry", { enabled: true })
-        yield* wsStore.toggleConnector(acct, project.id, "linear", { enabled: true })
 
         yield* hub.startTurn(
           "sess_pinned_1",
@@ -452,7 +378,6 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
         assert.include(first.pinned!, "## Project Goal\nKeep scheduled tasks and memory zero-loss")
         assert.include(first.pinned!, "## Project Memory (MEMORY.md)\n# Project Memory\n- Staging port is 3220")
         assert.include(first.pinned!, "## Project Instructions\nAlways run pnpm verify before pushing")
-        assert.include(first.pinned!, "## Shared Project Library\n- [Audits] Readiness: Six production pillars")
         // #9: inert metadata connectors must NEVER be injected into pinned or recall
         assert.notInclude(first.pinned!, "Sentry")
         assert.notInclude(first.pinned!, "Linear")

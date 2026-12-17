@@ -52,8 +52,7 @@ import {
 } from "./composer/controlsBar.ts"
 import {
   getComposerHandle,
-  type ComposerEditorEvent,
-  type ComposerInlineChipSpec
+  type ComposerEditorEvent
 } from "./composer/editorPort.ts"
 import {
   popoverItemToContextChip,
@@ -64,7 +63,6 @@ import {
   extractSupportedFilesFromDataTransfer,
   stripHiddenCharacters
 } from "./composer/pasteSanitizer.ts"
-import { renderProseMirrorEditor } from "./composer/prosemirror/mount.ts"
 import { renderTextareaEditor } from "./composer/textareaAdapter.ts"
 import {
   HistoryPositionSchema,
@@ -246,52 +244,13 @@ const FocusComposerInputCommand = Command.make(
           return
         }
         if (typeof document !== "undefined") {
-          const el = document.querySelector<HTMLElement>(
-            `[data-testid="${handleKey}"] .ProseMirror, [data-testid="${handleKey}"]`
-          )
+          const el = document.querySelector<HTMLElement>(`[data-testid="${handleKey}"]`)
           el?.focus()
         }
       }
       focusNow()
       if (typeof requestAnimationFrame === "function") {
         requestAnimationFrame(focusNow)
-      }
-      return OAComposerMessage.Noop()
-    })
-)
-
-const InsertInlineChipCommand = Command.make(
-  "oa-composer/InsertInlineChip",
-  {
-    args: {
-      handleKey: Schema.String,
-      nodeKind: Schema.Literals(["mentionChip", "skillChip", "toolChip", "contextChip"]),
-      id: Schema.String,
-      label: Schema.String,
-      refId: Schema.optional(Schema.String),
-      detail: Schema.optional(Schema.String),
-      chipKind: Schema.optional(Schema.String),
-      renderedText: Schema.optional(Schema.String),
-      rangeFrom: Schema.Number,
-      rangeTo: Schema.Number
-    },
-    mode: "queue"
-  },
-  (args) =>
-    Effect.sync(() => {
-      const handle = getComposerHandle(args.handleKey)
-      if (handle && handle.engine === "prosemirror") {
-        const spec: ComposerInlineChipSpec = {
-          nodeKind: args.nodeKind,
-          id: args.id,
-          label: args.label,
-          ...(args.refId !== undefined ? { refId: args.refId } : {}),
-          ...(args.detail !== undefined ? { detail: args.detail } : {}),
-          ...(args.chipKind !== undefined ? { chipKind: args.chipKind } : {}),
-          ...(args.renderedText !== undefined ? { renderedText: args.renderedText } : {})
-        }
-        // ProseMirror text positions are 1-based inside the first paragraph
-        handle.insertChip(spec, { from: args.rangeFrom + 1, to: args.rangeTo + 1 })
       }
       return OAComposerMessage.Noop()
     })
@@ -1273,33 +1232,6 @@ export const OAComposer = Html.component({
 
       const exists = $.model.chips.some((c) => c.id === newChip.id)
       const nextChips = exists ? $.model.chips : [...$.model.chips, newChip]
-      const handleKey = $.props.textareaTestId ?? "oa-composer-textarea"
-      const activeHandle = getComposerHandle(handleKey)
-      const useInlinePmChip =
-        ($.props.editorEngine ?? "prosemirror") === "prosemirror" &&
-        activeHandle?.engine === "prosemirror"
-
-      if (useInlinePmChip) {
-        return $.evolve({
-          chips: nextChips,
-          mentionIndex: 0,
-          mentionDismissedForPrompt: null,
-          dismissedTriggerFrom: null
-        }).run(
-          InsertInlineChipCommand.make({
-            handleKey,
-            nodeKind: "mentionChip",
-            id: newChip.id,
-            label: newChip.label,
-            chipKind: newChip.kind,
-            ...(newChip.refId !== undefined ? { refId: newChip.refId } : {}),
-            ...(newChip.detail !== undefined ? { detail: newChip.detail } : {}),
-            ...(picked.kind === "session" ? { renderedText: `@session:${picked.refId}` } : {}),
-            rangeFrom: trigger.rangeStart,
-            rangeTo: trigger.rangeEnd
-          })
-        )
-      }
 
       return $.evolve({
         prompt: replaced.nextText,
@@ -1710,7 +1642,6 @@ export const OAComposer = Html.component({
   },
   view: (h, model) => {
     const props = h.props
-    const editorEngine = props.editorEngine ?? "prosemirror"
     const handleKey = props.textareaTestId ?? "oa-composer-textarea"
     const size = props.controlSize ?? "sm"
     const running = Boolean(props.running)
@@ -1738,7 +1669,6 @@ export const OAComposer = Html.component({
     const voicePartial = (props.voicePartial ?? "").trim()
     const voiceError = props.voiceError ?? null
     const showVoiceBar = voiceState !== "off" || voiceError !== null
-    const isDictating = voiceState === "dictating"
     const voiceBarHeights = [0.45, 0.9, 0.65, 1.0].map((w) => {
       const activeAmp =
         voiceState === "dictating" || voiceState === "listening" || voiceState === "speaking"
@@ -2050,7 +1980,7 @@ export const OAComposer = Html.component({
       .class("oa-composer-shell")
       .attrs({
         "data-slot": "composer-shell",
-        "data-composer-engine": editorEngine,
+        "data-composer-engine": "textarea",
         "data-text-notch": props.compactNotch ? "true" : undefined,
         "data-running": running ? "true" : undefined,
         "data-testid": props.testId ?? "oa-composer"
@@ -2176,42 +2106,18 @@ export const OAComposer = Html.component({
                               })
                               .children(activeSuggestion)
                           : null,
-                        editorEngine === "textarea"
-                          ? renderTextareaEditor(h, {
-                              prompt: model.prompt,
-                              computedRows,
-                              placeholder,
-                              ariaLabel: props.ariaLabel ?? "Prompt input",
-                              testId: handleKey,
-                              autoFocus: Boolean(props.autoFocus),
-                              readOnly: submitting,
-                              onInput: (value) => OAComposerMessage.UpdatedPrompt({ value }),
-                              onKeyDown: handleSharedKeyDown,
-                              onPortEvent: handlePortEvent
-                            })
-                          : renderProseMirrorEditor(h, {
-                              prompt: model.prompt,
-                              promptSyncVersion: model.promptSyncVersion,
-                              placeholder,
-                              ariaLabel: props.ariaLabel ?? "Prompt input",
-                              testId: handleKey,
-                              autoFocus: Boolean(props.autoFocus),
-                              readOnly: submitting,
-                              running,
-                              dispatchMode,
-                              isEditingQueued,
-                              mentionPopoverOpen: showMentionPopover,
-                              hasPromptHistory: (props.promptHistory?.length ?? 0) > 0,
-                              historyActive: model.historyPosition !== null,
-                              activeGhostSuggestion: activeSuggestion,
-                              ghostSuggestionCount: rawSuggestions.length,
-                              isDictating,
-                              voicePartial,
-                              onFallbackInput: (value) =>
-                                OAComposerMessage.UpdatedPrompt({ value }),
-                              onFallbackKeyDown: handleSharedKeyDown,
-                              onPortEvent: handlePortEvent
-                            })
+                        renderTextareaEditor(h, {
+                          prompt: model.prompt,
+                          computedRows,
+                          placeholder,
+                          ariaLabel: props.ariaLabel ?? "Prompt input",
+                          testId: handleKey,
+                          autoFocus: Boolean(props.autoFocus),
+                          readOnly: submitting,
+                          onInput: (value) => OAComposerMessage.UpdatedPrompt({ value }),
+                          onKeyDown: handleSharedKeyDown,
+                          onPortEvent: handlePortEvent
+                        })
                       )
                   ),
                 h.div

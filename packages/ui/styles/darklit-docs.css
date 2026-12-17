@@ -22,18 +22,6 @@
     background: var(--oa-void);
     font-family: var(--font-sans);
   }
-  .oa-doc-column {
-    box-sizing: border-box;
-    width: 100%;
-    max-width: 720px;
-    margin: 0 auto;
-    padding: 32px 24px 96px;
-  }
-  @media (max-width: 640px) {
-    .oa-doc-column {
-      padding: 20px 16px 96px;
-    }
-  }
 
   /* The title: 28px, the same in the field and as a heading. */
   .oa-doc-title {
@@ -356,13 +344,7 @@
   /* =============================================
     The document
   ============================================= */
-  .oa-doc-editor {
-    position: relative;
-    min-width: 0;
-  }
-  .oa-doc-editor-host[data-pm-mounted="true"] + .oa-doc-static {
-    display: none;
-  }
+
   .oa-doc-content {
     position: relative;
     min-height: 240px;
@@ -535,31 +517,7 @@
   .oa-doc-figure[data-state="waiting"] > .oa-doc-image {
     display: none;
   }
-  .oa-doc-figure[data-state="ready"] > .oa-doc-image-wait {
-    display: none;
-  }
-  .oa-doc-image-wait {
-    display: flex;
-    box-sizing: border-box;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    margin: 0;
-    border: 1px solid var(--oa-hairline);
-    border-radius: var(--oa-radius-card);
-    background: var(--oa-surface-1);
-    color: var(--oa-ink-muted);
-    font-family: var(--font-sans);
-    font-size: var(--text-micro);
-    line-height: 16px;
-    letter-spacing: 0;
-    white-space: normal;
-    user-select: none;
-  }
-  .oa-doc-image-wait[data-state="failed"] {
-    color: var(--oa-sem-alert);
-  }
+
   .oa-doc-caption {
     min-height: 16px;
     margin: 8px 0 0;
@@ -611,29 +569,7 @@
   /* =============================================
     The selection menu: bold, italic, code, link
   ============================================= */
-  .oa-doc-bubble {
-    position: absolute;
-    z-index: 5;
-    display: flex;
-    align-items: center;
-    box-sizing: border-box;
-    height: 32px;
-    padding: 2px;
-    border: 1px solid var(--oa-hairline-strong);
-    border-radius: var(--oa-radius-control);
-    background: var(--oa-surface-2);
-    font-family: var(--font-sans);
-    white-space: nowrap;
-  }
-  .oa-doc-bubble[hidden],
-  .oa-doc-bubble [hidden] {
-    display: none;
-  }
-  .oa-doc-bubble-marks {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-  }
+
   .oa-doc-bubble-btn {
     display: inline-flex;
     align-items: center;
@@ -667,34 +603,14 @@
   .oa-doc-bubble-btn:focus-visible {
     outline: 1px solid var(--oa-hairline-strong);
   }
-  .oa-doc-bubble-link {
-    box-sizing: border-box;
-    width: 220px;
-    height: 26px;
-    margin: 0;
-    padding: 0 8px;
-    border: 0;
-    outline: none;
-    background: transparent;
-    color: var(--oa-ink-primary);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 18px;
-  }
-  .oa-doc-bubble-link::placeholder {
-    color: var(--oa-ink-faint);
-  }
+
   @media (pointer: coarse) {
-    .oa-doc-bubble {
-      height: 44px;
-    }
+
     .oa-doc-bubble-btn {
       width: 40px;
       height: 38px;
     }
-    .oa-doc-bubble-link {
-      height: 38px;
-    }
+
   }
   @media (prefers-reduced-motion: reduce) {
     .oa-doc-bubble-btn {
@@ -723,39 +639,13 @@
     margin-right: auto;
     margin-left: auto;
   }
-  .oa-docs-list-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 44px;
-    /* The + is a 28px button around a 16px icon: 2px puts the icon's edge on the rows' right edge. */
-    padding: 0 2px 0 8px;
-  }
+
   .oa-docs-list-empty {
     color: var(--oa-ink-muted);
     font-size: var(--text-ui);
     line-height: 18px;
   }
-  .oa-docs-row-meta {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: 12px;
-    color: var(--oa-ink-muted);
-    font-size: var(--text-ui);
-    line-height: 18px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .oa-docs-row-editor {
-    max-width: 160px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .oa-docs-row-time {
-    min-width: 44px;
-    text-align: right;
-  }
+
   .oa-docs-list .oa-row-label {
     color: var(--oa-ink-primary);
   }
@@ -763,9 +653,7 @@
     .oa-docs-list {
       padding: 4px 8px 48px;
     }
-    .oa-docs-row-editor {
-      max-width: 96px;
-    }
+
   }
 
   /* =============================================
@@ -783,53 +671,12 @@
     background: var(--oa-void);
     font-family: var(--font-sans);
   }
-  .oa-docs-screen > .oa-doc-column {
-    flex: 0 0 auto;
-  }
+
   /* One quiet line when edits are not reaching the server, or a change failed. */
-  .oa-docs-note {
-    position: absolute;
-    top: 8px;
-    right: 16px;
-    z-index: 1;
-    margin: 0;
-    color: var(--oa-ink-muted);
-    font-size: 12px;
-    line-height: 16px;
-    pointer-events: none;
-  }
-  .oa-docs-note[data-tone="alert"] {
-    color: var(--oa-sem-alert);
-  }
 
   /* =============================================
     The share sheet
   ============================================= */
-  .oa-doc-share {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 4px 16px 16px;
-    font-family: var(--font-sans);
-  }
-  .oa-doc-share-people {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    max-height: 320px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    border-top: 1px solid var(--oa-hairline);
-    padding-top: 8px;
-  }
-  .oa-doc-share-people > * {
-    min-height: 32px;
-  }
-  @media (pointer: coarse) {
-    .oa-doc-share-people > * {
-      min-height: 44px;
-    }
-  }
 
   /* =============================================
     Full-screen image viewer lightbox

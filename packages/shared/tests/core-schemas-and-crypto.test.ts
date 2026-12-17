@@ -170,10 +170,8 @@ describe("@openagentsinc/shared routes, composer delegates, workspace & node sub
       "/chat/sess_123"
     )
     expect(
-      AppRoute.print(
-        AppRoute.PublicProject({ params: { teamSlug: "openagents", projectSlug: "desktop" } })
-      )
-    ).toBe("/p/openagents/desktop")
+      AppRoute.print(AppRoute.ModelDetail({ params: { slug: "qwen-4" } }))
+    ).toBe("/models/qwen-4")
     expect(AppRoute.print(AppRoute.SettingsKeybindings())).toBe("/settings/keybindings")
   })
 

@@ -11,11 +11,9 @@ const STORY_PROPS = {
   defaultSystemPrompt: "You are a concise, technically accurate AI assistant on OpenAgents.",
   navItems: [
     { label: "Playground", href: "/playground", icon: "terminal", active: true, section: "Consume" },
-    { label: "Forge", href: "/mesh/forge", icon: "sparkles", section: "Consume" },
     { label: "API Keys", href: "/mesh/api", icon: "key", section: "Consume" },
     { label: "Credits", href: "/mesh/credits", icon: "credit-card", section: "Consume" },
-    { label: "Swarm", href: "/mesh/network", icon: "rings", section: "Supply" },
-    { label: "Earn", href: "/mesh/earn", icon: "activity", section: "Supply" }
+    { label: "Swarm", href: "/mesh/network", icon: "rings", section: "Supply" }
   ],
   bottomLinks: [
     { label: "Chat", href: "/chat", icon: "message-square" },

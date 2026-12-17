@@ -406,10 +406,17 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
       const adminRoot = await handler(new Request("http://localhost/", { headers: { cookie: adminCookie } }))
       expect(adminRoot.status).toBe(200)
       expect(await adminRoot.text()).toBe("OK:GET:/")
+      const adminChat = await handler(
+        new Request("http://localhost/chat/00000000-0000-4000-8000-000000000001", {
+          headers: { cookie: adminCookie }
+        })
+      )
+      expect(adminChat.status).toBe(200)
       const adminProjects = await handler(
         new Request("http://localhost/projects", { headers: { cookie: adminCookie } })
       )
-      expect(adminProjects.status).toBe(200)
+      expect(adminProjects.status).toBe(302)
+      expect(adminProjects.headers.get("location")).toMatch(/^\/chat\//)
       const adminConsole = await handler(
         new Request("http://localhost/console", { headers: { cookie: adminCookie } })
       )

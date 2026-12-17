@@ -7,7 +7,7 @@
 | Back to chat | `mesh-back-chat` | Returns to Chat workspace (optional) | Top-left of Mesh header |
 | Toggle sidebar | `pg-toggle-left` | Collapses or expands PlatformConsoleShell left rail (optional) | Console top bar |
 | Close panel backdrop | `console-drawer-backdrop` | Closes mobile left rail drawer overlay (optional) | Mobile drawer overlay |
-| Mesh navigation tabs | `mesh-workspace-nav*` | Switches between Earn, Network, Playground, Forge, API, and Credits (optional) | Mesh header bar |
+| Mesh navigation tabs | `mesh-workspace-nav*` | Switches between Network, Playground, API, and Credits (optional) | Mesh header bar |
 | Dismiss notice | `mesh-notice-dismiss` | Dismisses status alert banner (optional) | Above active Mesh tab |
 
 ### Logged-out overview
@@ -18,10 +18,10 @@
 | Brand home | `landing-brand` | Returns to OpenAgents home (optional) | Public top navigation |
 | Public top nav links | `landing-nav-*` | Navigates to Docs, Pricing, Download (optional) | Public top navigation |
 | Public showcase Log in | `landing-login` | Opens `/login` from unauthenticated `/mesh` `SwarmShowcasePage` (optional) | Public top navigation |
-| Hero CTAs | `swarm-cta-*` | Opens Earn, Playground, or Desktop Download (optional) | Swarm showcase hero |
+| Hero CTAs | `swarm-cta-*` | Opens Network, Playground, or Desktop Download (optional) | Swarm showcase hero |
 | Graph mode toggle | `swarm-graph-toggle-*` | Switches between Compute planes and PirateFace weights (optional) | Swarm graph stage |
 | Compute plane nodes | `swarm-planes-graph-node-*` | Selects Plane 0..3 or hub node inspector (optional) | Compute planes graph |
-| Bento card actions | `swarm-bento-*-cta` | Opens Playground, weights section, Earn, or Models (optional) | Bento mosaic |
+| Bento card actions | `swarm-bento-*-cta` | Opens Playground, weights section, Network, or Models (optional) | Bento mosaic |
 | Catalog category filter | `swarm-catalog-category-*` | Filters BEP 52 catalog by category (optional) | Catalog toolbar |
 | Catalog search | `swarm-catalog-search` | Filters BEP 52 catalog by name or btmh (optional) | Catalog toolbar |
 | Catalog model link | `swarm-catalog-model-*` | Opens model detail page (optional) | Catalog row |
@@ -29,15 +29,6 @@
 | Try in Playground | `swarm-try-playground-*` | Opens model in `/playground` (optional) | Catalog row |
 | Seed in Desktop | `swarm-seed-desktop-*` | Launches Desktop BEP 52 seeder deep-link (optional) | Catalog row |
 | Public footer links | `landing-footer-*` | Opens Models, Playground (log in required), Swarm, docs, resources, or legal links (optional) | Public footer |
-
-### Earn tab
-
-| Control | data-testid | What it does | Where it sits |
-|---|---|---|---|
-| Claim rewards | `mesh-earn-claim` | Claims accrued Pro USD credits (optional) | Earn status header |
-| Pause / Start earning | `mesh-earn-toggle` | Toggles account Earn Mode preference (optional) | Earn status header |
-| Workload switch | `mesh-earn-class-*` | Enables or disables an individual Earn workload class (optional) | Workloads section |
-| Activity item | `mesh-earn-activity-rail*` | Expands or collapses payout/award receipt details (optional) | Activity section |
 
 ### Network tab
 
@@ -72,21 +63,6 @@
 | Temperature slider | `mesh-playground-temperature*` | Adjusts sampling temperature (optional) | Playground right panel |
 | Max tokens slider | `mesh-playground-max-tokens*` | Adjusts max completion tokens (optional) | Playground right panel |
 
-### Forge tab
-
-| Control | data-testid | What it does | Where it sits |
-|---|---|---|---|
-| Job status filter | `mesh-forge-filter*` | Filters jobs by All, Running, Done, or Failed (optional) | Forge header |
-| New job toggle | `mesh-forge-new-toggle` | Opens or closes new Forge job form (optional) | Forge header |
-| Adapter name | `mesh-forge-new-name` | Enters adapter name (optional) | New job form |
-| Base model | `mesh-forge-new-base-model*` | Picks base model for fine-tuning (optional) | New job form |
-| Training mode | `mesh-forge-new-mode*` | Picks Surgical LoRA or JSONL Fine-Tune (optional) | New job form |
-| Queue job | `mesh-forge-queue` | Submits new Forge job (optional) | New job form |
-| Select job | `mesh-forge-job-*` | Opens job inspector and stage rail (optional) | Forge job list |
-| Test in Playground | `mesh-forge-test` | Deep-links into `/playground?model=ckpt:<id>` for completed jobs (optional) | Forge job inspector |
-| Publish to PirateFace | `mesh-forge-publish` | Publishes completed LoRA BEP 52 `btmh` + `#1216` `.psig` manifest (optional) | Forge job inspector |
-| Copy published magnet | `mesh-forge-copy-magnet` | Copies published adapter BEP 52 magnet URI (optional) | Forge published receipt |
-
 ### API tab
 
 | Control | data-testid | What it does | Where it sits |
@@ -109,4 +85,4 @@
 
 ## Findings
 
-- Mounted in `#14628`: Darklit `/mesh` workspace covering unauthenticated overview and all 6 v1.0 USD-credits / NIP-XP tabs (`Earn`, `Network`, `Playground`, `Forge`, `API`, `Credits`). Optional 7th Wallet tab stays strictly hidden behind `isDevWalletUiEnabled()`.
+- Mounted in `#14628`: Darklit `/mesh` workspace covering unauthenticated overview and v1.0 USD-credits tabs (`Network`, `Playground`, `API`, `Credits`).

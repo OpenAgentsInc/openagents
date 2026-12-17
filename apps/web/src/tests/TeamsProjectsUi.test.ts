@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
-import { AppMessage } from "../client/slices/AppTypes.ts"
 import {
   CommandAck,
   CreateConversationAck,
@@ -21,7 +20,6 @@ import {
   AuthStatusQuery,
   ConversationsStreamQuery,
   EnvironmentsQuery,
-  ProjectsQuery,
   TeamDetailsQuery,
   TeamsQuery,
   WorkspaceQueriesSsr
@@ -36,7 +34,7 @@ import {
   type SandboxEnvironment
 } from "@openagentsinc/shared/environments.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import type { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
+import type { TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const sampleSnapshot = (
@@ -86,38 +84,6 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           createdAtMs: 1000,
           updatedAtMs: 2000
         }
-        const personalProj: ProjectRecord = {
-          id: "prj_personal_1",
-          accountId: "acct_alice",
-          teamId: null,
-          name: "Personal Research",
-          slug: "personal-research",
-          description: "Private notes",
-          githubRepo: "OpenAgentsInc/openagents.com",
-          repos: [{ slug: "OpenAgentsInc/openagents.com", ref: "main" }],
-          instructions: "Keep output concise.",
-          defaultEnvironmentId: null,
-          defaultModel: null,
-          defaultTools: [],
-          visibility: "private",
-          pinned: true,
-          archived: false,
-          createdByAccountId: "acct_alice",
-          createdAtMs: 1000,
-          updatedAtMs: 2000
-        }
-        const teamProj: ProjectRecord = {
-          ...personalProj,
-          id: "prj_team_1",
-          teamId: "team_alpha",
-          name: "Shared Platform",
-          slug: "shared-platform",
-          githubRepo: "",
-          repos: [],
-          defaultEnvironmentId: "env_team_custom",
-          visibility: "team"
-        }
-
         const createdConvContexts: Array<{
           readonly teamId: string | undefined
           readonly projectId: string | undefined
@@ -234,11 +200,6 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
                 : null
             )
           ),
-          ProjectsQuery.toLayer(({ teamId }) =>
-            Stream.succeed({
-              projects: teamId === "team_alpha" ? [teamProj] : [personalProj]
-            })
-          ),
           ConversationsStreamQuery.toLayer(({ teamId, projectId }) =>
             Stream.succeed({
               conversations: [
@@ -275,19 +236,12 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.expect(Locator.testId("workspace-header-project")).toBeAbsent()
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Workspace Session")
           yield* play.expect(Locator.testId("sidebar-projects-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("dashboard-nav-projects")).toExist()
           yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText(/Personal/)
-
-          // Selecting a project scopes workspace header and turns, and clears on team switch
-          play.root.send(AppMessage.SelectedProject({ projectId: "prj_personal_1" }))
-          yield* TestClock.adjust("30 millis")
-          yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Personal Research")
 
           yield* play.type(Locator.testId("composer-input"), "Summarize personal notes")
           yield* play.click(Locator.testId("composer-send"))
           yield* TestClock.adjust("40 millis")
           expect(startedTurns).toHaveLength(1)
-          expect(startedTurns[0]?.projectId).toBe("prj_personal_1")
           expect(startedTurns[0]?.teamId).toBeUndefined()
           expect(createdConvContexts).toHaveLength(0)
 
@@ -330,20 +284,6 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
         )
         expect(teamsSsr.html).toContain("dashboard-new-chat")
         expect(teamsSsr.html).not.toContain("teams-page")
-
-        const projectsSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Router.memory({ routes: AppRoute, url: "/projects" }),
-              TestHost.layer(),
-              SessionCommandsNoop,
-              SessionStream.layerSsr,
-              WorkspaceQueriesSsr
-            )
-          )
-        )
-        expect(projectsSsr.html).toContain("projects-page")
-        expect(projectsSsr.html).not.toContain('data-testid="not-found"')
 
         const envsSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
@@ -456,35 +396,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
         })
         expect(teamResolved.id).toBe("env_graphene_grotto")
 
-        // Play UI end-to-end check: Personal -> /environments -> Team -> Project -> Personal
-        const projA: ProjectRecord = {
-          id: "prj_graphene_a",
-          accountId: "acct_chris",
-          teamId: "team_graphene",
-          name: "Graphene Core",
-          slug: "graphene-core",
-          description: "Main team project",
-          githubRepo: "",
-          repos: [],
-          instructions: "",
-          defaultEnvironmentId: "env_graphene_grotto",
-          defaultModel: null,
-          defaultTools: [],
-          visibility: "team",
-          pinned: true,
-          archived: false,
-          createdByAccountId: "acct_chris",
-          createdAtMs: 1000,
-          updatedAtMs: 2000
-        }
-        const projB: ProjectRecord = {
-          ...projA,
-          id: "prj_graphene_b",
-          name: "Graphene API",
-          slug: "graphene-api",
-          defaultEnvironmentId: "env_graphene_api"
-        }
-
+        // Play UI end-to-end check: Personal -> /environments -> Team -> Personal
         const savedEnvs: Array<{ name: string; teamId: string | null | undefined }> = []
         const testLayer = Layer.mergeAll(
           Router.memory({ routes: AppRoute, url: "/chat" }),
@@ -527,11 +439,6 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
             })
           ),
           TeamDetailsQuery.toLayer(() => Effect.succeed(null)),
-          ProjectsQuery.toLayer(({ teamId }) =>
-            Stream.succeed({
-              projects: teamId === "team_graphene" ? [projA, projB] : []
-            })
-          ),
           ConversationsStreamQuery.toLayer(() => Stream.succeed({ conversations: [] }))
         )
 

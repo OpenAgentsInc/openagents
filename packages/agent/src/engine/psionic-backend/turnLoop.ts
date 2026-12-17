@@ -35,6 +35,7 @@ export interface TurnExecutionDeps {
   readonly emitEvent: (ev: BackendBusEvent) => void
   readonly jobs: Map<string, TrackedJobEntry>
   readonly onSlotAcquired?: (() => Effect.Effect<void>) | undefined
+  readonly onScheduleFollowupTurn?: ((session: ManagedBackendSession) => Effect.Effect<void>) | undefined
 }
 
 export function executeSessionTurnEffect(
@@ -293,7 +294,7 @@ export function executeSessionTurnEffect(
             data: {
               sessionID: sid,
               tokens: {
-                input: parsedStream.usage.inputTokens,
+                input: Math.max(0, parsedStream.usage.inputTokens - parsedStream.usage.cacheReadTokens),
                 output: parsedStream.usage.outputTokens,
                 reasoning: parsedStream.usage.reasoningTokens,
                 cache: { read: parsedStream.usage.cacheReadTokens, write: 0 }
@@ -342,6 +343,9 @@ export function executeSessionTurnEffect(
                 turnId,
                 signal
               })
+              if (call.extraContent) {
+                outcome.extraContent = call.extraContent
+              }
               assistantParts.push(outcome)
             }
           }
@@ -353,6 +357,8 @@ export function executeSessionTurnEffect(
             role: "assistant",
             content: assistantParts,
             parts: assistantParts,
+            ...(parsedStream.extraContent ? { extraContent: parsedStream.extraContent } : {}),
+            ...(parsedStream.reasoningDetails ? { reasoningDetails: parsedStream.reasoningDetails } : {}),
             time: { created: assistantNow, completed: assistantNow }
           })
           deps.catalogBridge.appendRecord(session, {
@@ -371,8 +377,8 @@ export function executeSessionTurnEffect(
             continue
           }
 
-          // 5. No tool calls -> run `title` (if default title) & `experimental.idle`
-          if (session.info.title === "OpenAgents" || session.info.title.startsWith("OpenAgents ")) {
+          // 5. No tool calls -> run `title` (if default untitled primary session) & `experimental.idle`
+          if (!session.info.parentID && session.info.title === "New Session") {
             const titleEv: Record<string, unknown> = {
               sessionID: sid,
               messages: storedItemsToHookContextMessages(session.items),
@@ -383,6 +389,82 @@ export function executeSessionTurnEffect(
             )
             if (typeof titleEv["result"] === "string" && titleEv["result"].trim().length > 0) {
               session.info.title = titleEv["result"].trim()
+            } else {
+              const titleResolveEv: Record<string, unknown> = {
+                sessionID: sid,
+                agent: session.info.agent,
+                model: initialRef,
+                kind: "title"
+              }
+              yield* runSessionHooksEffect(
+                deps.registries,
+                "experimental.model.resolve",
+                titleResolveEv,
+                session.info.model.providerID
+              ).pipe(Effect.orElseSucceed(() => undefined))
+              const tModelRef = titleResolveEv["model"] as { providerID: unknown; id: unknown }
+              const tProviderID = String(tModelRef?.providerID ?? providerID)
+              const tModelID = String(tModelRef?.id ?? modelID)
+              const tProvEntry = deps.registries.providers.get(tProviderID)
+              const tSettings = (tProvEntry?.info?.settings ?? {}) as Record<string, unknown>
+              const tBaseUrl = String(tSettings["baseURL"] ?? baseUrl).replace(/\/+$/, "")
+              const tApiKey = typeof tSettings["apiKey"] === "string" ? tSettings["apiKey"] : ""
+              const tEndpoint = tBaseUrl.endsWith("/chat/completions") ? tBaseUrl : `${tBaseUrl}/chat/completions`
+              const firstUserPrompt = session.items.find((i) => i.type === "user")?.text ?? ""
+              if (firstUserPrompt.trim().length > 0) {
+                const tHeaders: Record<string, string> = { "content-type": "application/json" }
+                if (tApiKey.trim().length > 0) tHeaders["authorization"] = `Bearer ${tApiKey.trim()}`
+                const tReqEv: Record<string, unknown> = {
+                  sessionID: sid,
+                  providerID: tProviderID,
+                  model: Model.Ref.make({ providerID: Provider.ID.make(tProviderID), id: Model.ID.make(tModelID) }),
+                  kind: "title",
+                  request: new Request(tEndpoint, {
+                    method: "POST",
+                    headers: tHeaders,
+                    body: JSON.stringify({
+                      model: tModelID,
+                      messages: [
+                        { role: "system", content: "Generate a concise 3-6 word title for this conversation." },
+                        { role: "user", content: firstUserPrompt.slice(0, 500) }
+                      ],
+                      stream: true
+                    }),
+                    signal
+                  })
+                }
+                const generatedTitle = yield* Effect.gen(function* () {
+                  yield* runSessionHooksEffect(deps.registries, "http.request", tReqEv, tProviderID)
+                  const rawResp = yield* Effect.tryPromise({
+                    try: () => deps.fetchImpl(tReqEv["request"] as Request),
+                    catch: (e) => e
+                  })
+                  const tRespEv: Record<string, unknown> = {
+                    sessionID: sid,
+                    providerID: tProviderID,
+                    model: tReqEv["model"],
+                    kind: "title",
+                    request: tReqEv["request"],
+                    response: rawResp
+                  }
+                  yield* runSessionHooksEffect(deps.registries, "http.response", tRespEv, tProviderID)
+                  const finalTResp = tRespEv["response"] as Response
+                  if (!finalTResp.ok) return ""
+                  const parsedT = yield* Effect.tryPromise({
+                    try: () =>
+                      consumeOpenAiChatResponse(finalTResp, {
+                        onReasoningDelta: () => {},
+                        onTextDelta: () => {},
+                        onToolInputStarted: () => {}
+                      }),
+                    catch: () => ({ text: "" })
+                  })
+                  return parsedT.text.trim()
+                }).pipe(Effect.orElseSucceed(() => ""))
+                if (generatedTitle.length > 0) {
+                  session.info.title = generatedTitle.slice(0, 120)
+                }
+              }
             }
           }
 
@@ -399,10 +481,26 @@ export function executeSessionTurnEffect(
 
           if (session.pendingResumeSynthetics.length > 0) {
             const nextText = session.pendingResumeSynthetics.shift()!
+            if (nextText.includes("<background-result") && deps.onScheduleFollowupTurn) {
+              yield* finishTurn("succeeded")
+              const synNow = Date.now()
+              session.items.push({
+                id: String(SessionMessage.ID.create()),
+                type: "synthetic",
+                role: "user",
+                text: nextText,
+                content: [{ type: "text", text: nextText }],
+                parts: [{ type: "text", text: nextText }],
+                time: { created: synNow }
+              })
+              yield* acquired.release
+              yield* deps.onScheduleFollowupTurn(session)
+              return
+            }
             const synNow = Date.now()
             session.items.push({
               id: String(SessionMessage.ID.create()),
-              type: "user",
+              type: "synthetic",
               role: "user",
               text: nextText,
               content: [{ type: "text", text: nextText }],
@@ -507,6 +605,84 @@ function executeSingleToolWithHooksEffect(input: {
       }),
     execute: (auth) =>
       Effect.gen(function* () {
+        let nestedSeq = 0
+        const invokeNestedWithHooks = (
+          parentName: string,
+          nestedId: string,
+          nestedArgs: unknown
+        ): Effect.Effect<Tool.Result<any>, Tool.Error> =>
+          Effect.gen(function* () {
+            const nestedCallId = `${input.callId}:sub_${++nestedSeq}`
+            const isCodeMode = parentName === "execute_batch"
+            const nestedBeforeEv: Record<string, unknown> = {
+              id: nestedCallId,
+              sessionID: sid,
+              messageID: input.assistantMsgId,
+              agent: session.info.agent,
+              tool: nestedId,
+              input:
+                typeof nestedArgs === "object" && nestedArgs !== null && !Array.isArray(nestedArgs)
+                  ? { ...(nestedArgs as Record<string, unknown>) }
+                  : {},
+              ...(isCodeMode ? { codemode: true } : {})
+            }
+            for (const hook of deps.registries.toolHooksBefore) {
+              const hRes = yield* hook(nestedBeforeEv as any).pipe(Effect.result)
+              if (hRes._tag === "Failure") {
+                const msg = String((hRes.failure as { message?: unknown })?.message ?? hRes.failure)
+                return yield* Effect.fail(new Tool.Error({ message: msg }))
+              }
+            }
+            const effName = String(nestedBeforeEv["tool"] ?? nestedId)
+            const effArgs = nestedBeforeEv["input"]
+            const nestedExec = yield* invokeToolById(effName, effArgs).pipe(Effect.result)
+            const nestedOk = nestedExec._tag === "Success"
+            const nestedErrMsg = !nestedOk
+              ? String((nestedExec.failure as { message?: unknown })?.message ?? nestedExec.failure)
+              : ""
+            const nestedContent: ReadonlyArray<Record<string, unknown>> = nestedOk
+              ? ((nestedExec.success.content as ReadonlyArray<Record<string, unknown>>) ?? [])
+              : [{ type: "text", text: nestedErrMsg }]
+            const nestedMeta =
+              nestedOk && typeof nestedExec.success.metadata === "object" && nestedExec.success.metadata !== null
+                ? (nestedExec.success.metadata as Record<string, unknown>)
+                : undefined
+            const nestedAfterEv: Record<string, unknown> = {
+              id: nestedCallId,
+              sessionID: sid,
+              messageID: input.assistantMsgId,
+              agent: session.info.agent,
+              tool: effName,
+              input: effArgs,
+              status: nestedOk ? "completed" : "error",
+              result: {
+                content: nestedContent,
+                ...(nestedMeta ? { metadata: nestedMeta } : {})
+              },
+              ...(nestedOk ? {} : { error: { message: nestedErrMsg } }),
+              ...(isCodeMode ? { codemode: true } : {})
+            }
+            for (const hook of deps.registries.toolHooksAfter) {
+              yield* hook(nestedAfterEv as any).pipe(Effect.orElseSucceed(() => undefined))
+            }
+            if (!nestedOk) {
+              return yield* Effect.fail(new Tool.Error({ message: nestedErrMsg }))
+            }
+            const finalNestedRes = (nestedAfterEv["result"] as {
+              content?: ReadonlyArray<Record<string, unknown>>
+              metadata?: Record<string, unknown>
+            }) ?? { content: nestedContent }
+            return {
+              ...nestedExec.success,
+              content: (finalNestedRes.content ?? nestedContent) as any,
+              ...(finalNestedRes.metadata
+                ? { metadata: finalNestedRes.metadata }
+                : nestedMeta
+                  ? { metadata: nestedMeta }
+                  : {})
+            }
+          })
+
         const invokeToolById = (targetId: string, args: unknown): Effect.Effect<Tool.Result<any>, Tool.Error> => {
           const found =
             deps.registries.tools.get(targetId) ??
@@ -529,7 +705,8 @@ function executeSingleToolWithHooksEffect(input: {
                 })
               }),
             tool: {
-              call: (nestedId: string, nestedArgs: unknown) => invokeToolById(nestedId, nestedArgs)
+              call: (nestedId: string, nestedArgs: unknown) =>
+                invokeNestedWithHooks(found.name, nestedId, nestedArgs)
             }
           } as unknown as Tool.Context
           let decodedArgs: unknown = args

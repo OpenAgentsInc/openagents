@@ -13,9 +13,7 @@
     { "label": "Usage", "href": "/settings/usage", "icon": "gauge", "section": "Console", "testId": "pg-nav-usage" },
     { "label": "Billing", "href": "/settings/billing", "icon": "credit-card", "section": "Console", "testId": "pg-nav-credits" },
     { "label": "Settings", "href": "/settings", "icon": "settings", "section": "Console", "testId": "pg-nav-settings" },
-    { "label": "Forge", "href": "/mesh/forge", "icon": "sparkles", "section": "Supply", "testId": "pg-nav-forge" },
-    { "label": "Swarm", "href": "/mesh/network", "icon": "rings", "section": "Supply", "testId": "pg-nav-swarm" },
-    { "label": "Earn", "href": "/mesh/earn", "icon": "activity", "section": "Supply", "testId": "pg-nav-earn" }
+    { "label": "Swarm", "href": "/mesh/network", "icon": "rings", "section": "Supply", "testId": "pg-nav-swarm" }
   ],
   "bottomLinks": [
     { "label": "Chat", "href": "/chat", "icon": "message-square" },

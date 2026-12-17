@@ -44,7 +44,7 @@ import {
 import { IconName } from "../../Icon.ts"
 import { contextChipIconName } from "../ContextChip.ts"
 
-export const OAEditorEngine = Schema.Literals(["prosemirror", "textarea"])
+export const OAEditorEngine = Schema.Literal("textarea")
 export type OAEditorEngine = typeof OAEditorEngine.Type
 
 export const OAVoiceState = Schema.Literals([

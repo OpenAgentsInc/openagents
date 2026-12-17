@@ -17,10 +17,6 @@ import {
   SESSION_COOKIE_NAME
 } from "../Auth.ts"
 import {
-  AutonomousOrchestrator,
-  AutonomousOrchestratorError
-} from "../AutonomousOrchestrator.ts"
-import {
   buildPublicCreditStatus,
   CreditLedgerService
 } from "../CreditLedgerService.ts"
@@ -33,14 +29,6 @@ import {
   GitHubWebhookStateStore
 } from "../GitHubWebhookService.ts"
 import { MemoryLedgerStore, MemoryLedgerStoreError } from "../MemoryLedgerStore.ts"
-import {
-  ProjectCoordinator,
-  ProjectCoordinatorError
-} from "../ProjectCoordinator.ts"
-import {
-  ProjectWorkspaceStore,
-  ProjectWorkspaceStoreError
-} from "../ProjectWorkspaceStore.ts"
 import { ProviderAccountService } from "../ProviderAccountService.ts"
 import { AuthRateLimitStore } from "../RateLimitService.ts"
 import {
@@ -256,27 +244,6 @@ export const mapAnyError = (err: unknown) => {
   if (err instanceof TeamProjectStoreError) {
     return err.status >= 500
       ? Effect.logError(`api.team_project_store_error status=${err.status} msg=${err.message}`).pipe(
-          Effect.andThen(jsonError(err.status, err.message))
-        )
-      : jsonError(err.status, err.message)
-  }
-  if (err instanceof ProjectWorkspaceStoreError) {
-    return err.status >= 500
-      ? Effect.logError(`api.project_workspace_store_error status=${err.status} msg=${err.message}`).pipe(
-          Effect.andThen(jsonError(err.status, err.message))
-        )
-      : jsonError(err.status, err.message)
-  }
-  if (err instanceof ProjectCoordinatorError) {
-    return err.status >= 500
-      ? Effect.logError(`api.project_coordinator_error status=${err.status} msg=${err.message}`).pipe(
-          Effect.andThen(jsonError(err.status, err.message))
-        )
-      : jsonError(err.status, err.message)
-  }
-  if (err instanceof AutonomousOrchestratorError) {
-    return err.status >= 500
-      ? Effect.logError(`api.autonomous_orchestrator_error status=${err.status} msg=${err.message}`).pipe(
           Effect.andThen(jsonError(err.status, err.message))
         )
       : jsonError(err.status, err.message)
@@ -735,13 +702,10 @@ export interface ApiRouteSharedContextShape {
   readonly envStore: Context.Service.Shape<typeof EnvironmentStore>
   readonly teamProjectStore: Context.Service.Shape<typeof TeamProjectStore>
   readonly teamEmail: Context.Service.Shape<typeof TeamEmailService>
-  readonly projectWorkspaceStore: Context.Service.Shape<typeof ProjectWorkspaceStore>
   readonly ghStore: Context.Service.Shape<typeof GitHubConnectionStore>
   readonly creditLedger: Context.Service.Shape<typeof CreditLedgerService>
   readonly workos: Context.Service.Shape<typeof WorkOSService>
   readonly ghPrService: Context.Service.Shape<typeof GitHubPrService>
-  readonly autonomousOrchestrator: Context.Service.Shape<typeof AutonomousOrchestrator>
-  readonly projectCoordinator: Context.Service.Shape<typeof ProjectCoordinator>
   readonly sourceControlRegistryOpt: Option.Option<Context.Service.Shape<typeof SourceControlRegistry>>
   readonly syncTokens: Context.Service.Shape<typeof SyncTokenService>
   readonly desktopHub: Context.Service.Shape<typeof DesktopHostHub>
@@ -795,11 +759,6 @@ export const ApiRouteSharedContextLive = Layer.effect(
     const teamEmailOpt = yield* Effect.serviceOption(TeamEmailService)
     const teamEmail =
       teamEmailOpt._tag === "Some" ? teamEmailOpt.value : TeamEmailService.makeFromEnv()
-    const projectWorkspaceStoreOpt = yield* Effect.serviceOption(ProjectWorkspaceStore)
-    const projectWorkspaceStore =
-      projectWorkspaceStoreOpt._tag === "Some"
-        ? projectWorkspaceStoreOpt.value
-        : ProjectWorkspaceStore.makeMemory(teamProjectStore)
     const ghStoreOpt = yield* Effect.serviceOption(GitHubConnectionStore)
     const ghStore =
       ghStoreOpt._tag === "Some" ? ghStoreOpt.value : GitHubConnectionStore.makeMemory()
@@ -815,30 +774,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
       ghPrServiceOpt._tag === "Some"
         ? ghPrServiceOpt.value
         : GitHubPrService.make({ workos, githubConnectionStore: ghStore })
-    const autonomousOrchestratorOpt = yield* Effect.serviceOption(AutonomousOrchestrator)
-    const autonomousOrchestrator =
-      autonomousOrchestratorOpt._tag === "Some"
-        ? autonomousOrchestratorOpt.value
-        : AutonomousOrchestrator.makeLive({
-            workspaceStore: projectWorkspaceStore,
-            teamProjectStore,
-            eventStore: store,
-            hub,
-            gitHubPrService: ghPrService
-          })
-    const projectCoordinatorOpt = yield* Effect.serviceOption(ProjectCoordinator)
     const sourceControlRegistryOpt = yield* Effect.serviceOption(SourceControlRegistry)
-    const projectCoordinator =
-      projectCoordinatorOpt._tag === "Some"
-        ? projectCoordinatorOpt.value
-        : ProjectCoordinator.make({
-            workspaceStore: projectWorkspaceStore,
-            teamProjectStore,
-            eventStore: store,
-            hub,
-            gitHubPrService: ghPrService,
-            autonomousOrchestrator
-          })
     const syncTokensOpt = yield* Effect.serviceOption(SyncTokenService)
     const syncTokens =
       syncTokensOpt._tag === "Some" ? syncTokensOpt.value : SyncTokenService.makeEphemeral()
@@ -1067,13 +1003,10 @@ export const ApiRouteSharedContextLive = Layer.effect(
       envStore,
       teamProjectStore,
       teamEmail,
-      projectWorkspaceStore,
       ghStore,
       creditLedger,
       workos,
       ghPrService,
-      autonomousOrchestrator,
-      projectCoordinator,
       sourceControlRegistryOpt,
       syncTokens,
       desktopHub,

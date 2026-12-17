@@ -21,8 +21,6 @@ import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { GoalVerifier } from "../server/GoalVerifier.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
@@ -117,7 +115,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       WorkerBackend.layerUnattached(),
       DesktopHostHub.layerMemory,
       WorkspaceService.layerFromEnv,
-      ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory)),
+      TeamProjectStore.layerMemory,
       McpGateway.layer.pipe(
         Layer.provideMerge(McpOAuthClient.layer),
         Layer.provideMerge(
@@ -130,8 +128,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       )
     )
     const withGitHub = GitHubPrService.layer.pipe(Layer.provideMerge(baseStores))
-    const withHub = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
-    const fullControlPlane = ProjectCoordinator.layer.pipe(Layer.provideMerge(withHub))
+    const fullControlPlane = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
 
     const routesLayer = Layer.mergeAll(makeMcpHttpRoutes(), HttpServer.layerServices).pipe(
       Layer.provide(fullControlPlane),
@@ -243,7 +240,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
           // 2. search (pagination + namespace filtering)
           const page1 = yield* client.callTool({
             tool: tool("search"),
-            arguments: { namespace: "openagents.projects", limit: 3 }
+            arguments: { namespace: "openagents.conversations", limit: 3 }
           })
           assert.isNotTrue(page1.isError)
           const p1 = page1.structuredContent as {
@@ -259,7 +256,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
 
           const page2 = yield* client.callTool({
             tool: tool("search"),
-            arguments: { namespace: "openagents.projects", limit: 3, offset: p1.next!.offset }
+            arguments: { namespace: "openagents.conversations", limit: 3, offset: p1.next!.offset }
           })
           const p2 = page2.structuredContent as { items: Array<{ path: string }>; remaining: number; next: unknown }
           assert.strictEqual(p2.items.length, 2)
@@ -269,7 +266,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
           // 3. describe (full signature + fuzzy suggestions for missing path)
           const desc = yield* client.callTool({
             tool: tool("describe"),
-            arguments: { paths: ["openagents.projects.create", "openagents.projects.creat"] }
+            arguments: { paths: ["openagents.conversations.create", "openagents.conversations.creat"] }
           })
           assert.isNotTrue(desc.isError)
           const descData = desc.structuredContent as {
@@ -277,26 +274,28 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
             missing: Array<{ path: string; matches: Array<string> }>
           }
           assert.strictEqual(descData.items.length, 1)
-          assert.include(descData.items[0]!.signature, "tools.openagents.projects.create")
+          assert.include(descData.items[0]!.signature, "tools.openagents.conversations.create")
           assert.strictEqual(descData.missing.length, 1)
-          assert.include(descData.missing[0]!.matches, "openagents.projects.create")
+          assert.include(descData.missing[0]!.matches, "openagents.conversations.create")
 
-          // 4. call (create project, mount remote connector, batch call built-in + remote connector!)
+          const pid = "proj_prog_gw_1"
+
+          // 4. call (create conversation, mount remote connector, batch call built-in + remote connector!)
           const createdCall = yield* client.callTool({
             tool: tool("call"),
             arguments: {
+              project_id: pid,
               calls: {
-                path: "openagents.projects.create",
-                input: { name: "Progressive Gateway Project", goal: "Keep prompts tiny" }
+                path: "openagents.conversations.create",
+                input: { title: "Progressive Gateway Conversation", project_id: pid }
               }
             }
           })
           assert.isNotTrue(createdCall.isError)
           const createdRes = (
-            createdCall.structuredContent as { results: Array<{ ok: boolean; value: { project: { id: string } } }> }
+            createdCall.structuredContent as { results: Array<{ ok: boolean; value: { conversation: { id: string } } }> }
           ).results[0]!
           assert.isTrue(createdRes.ok)
-          const pid = createdRes.value.project.id
 
           yield* vault.upsertConnector("acct_prog_alice", pid, {
             id: "remote-ops",
@@ -322,8 +321,8 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
               project_id: pid,
               calls: [
                 {
-                  path: "openagents.memory.upsert_fact",
-                  input: { scope: "project", project_id: pid, key: "arch.mode", text: "Progressive 5-tool gateway" }
+                  path: "openagents.conversations.list",
+                  input: {}
                 },
                 {
                   path: "remote-ops.ping_service",
@@ -345,13 +344,12 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
             arguments: {
               project_id: pid,
               code: `
-                const list = await tools.openagents.projects.list({});
-                const verify = await tools.openagents.memory.verify_ledger({ scope: "project" });
+                const list = await tools.openagents.conversations.list({});
+                const hosts = await tools.openagents.desktop.list_hosts({});
                 const ping = await tools["remote-ops"].ping_service({ target: "code-mode" });
                 return {
-                  projectNames: list.projects.map((p) => p.name),
-                  ledgerOk: verify.ok,
-                  checkedCount: verify.checkedCount,
+                  titles: list.conversations.map((c) => c.title),
+                  hostCount: hosts.hosts.length,
                   pingRegion: ping.region
                 };
               `
@@ -360,13 +358,12 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
           assert.isNotTrue(execRes.isError)
           const execData = execRes.structuredContent as {
             ok: boolean
-            value: { projectNames: Array<string>; ledgerOk: boolean; checkedCount: number; pingRegion: string }
+            value: { titles: Array<string>; hostCount: number; pingRegion: string }
             callLog: Array<{ path: string; ok: boolean }>
           }
           assert.isTrue(execData.ok)
-          assert.include(execData.value.projectNames, "Progressive Gateway Project")
-          assert.isTrue(execData.value.ledgerOk)
-          assert.strictEqual(execData.value.checkedCount, 1)
+          assert.include(execData.value.titles, "Progressive Gateway Conversation")
+          assert.strictEqual(execData.value.hostCount, 0)
           assert.strictEqual(execData.value.pingRegion, "us-central1")
           assert.strictEqual(execData.callLog.length, 3)
 
@@ -389,8 +386,8 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
             arguments: {
               max_tool_calls: 1,
               code: `
-                await tools.openagents.projects.list({});
-                await tools.openagents.projects.list({});
+                await tools.openagents.conversations.list({});
+                await tools.openagents.conversations.list({});
                 return true;
               `
             }
@@ -447,13 +444,13 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
 
           const readOk = yield* client.callTool({
             tool: callTool,
-            arguments: { calls: { path: "openagents.projects.list", input: {} } }
+            arguments: { calls: { path: "openagents.conversations.list", input: {} } }
           })
           assert.isTrue((readOk.structuredContent as { results: Array<{ ok: boolean }> }).results[0]!.ok)
 
           const writeBlocked = yield* client.callTool({
             tool: callTool,
-            arguments: { calls: { path: "openagents.projects.create", input: { name: "Blocked" } } }
+            arguments: { calls: { path: "openagents.conversations.create", input: { title: "Blocked" } } }
           })
           const first = (
             writeBlocked.structuredContent as { results: Array<{ ok: boolean; error?: { code: string } }> }
@@ -495,23 +492,23 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
         return { code, out, err }
       }
 
-      const cliSearch = await runOaMcp(["search", "memory", "--json"])
+      const cliSearch = await runOaMcp(["search", "runtimes", "--json"])
       assert.strictEqual(cliSearch.code, 0, cliSearch.err)
       const cliSearchJson = JSON.parse(cliSearch.out) as { items: Array<{ path: string }> }
-      assert.isTrue(cliSearchJson.items.some((i) => i.path === "openagents.memory.verify_ledger"))
+      assert.isTrue(cliSearchJson.items.some((i) => i.path === "openagents.runtimes.list"))
 
-      const cliDescribe = await runOaMcp(["describe", "openagents.projects.list", "--json"])
+      const cliDescribe = await runOaMcp(["describe", "openagents.conversations.list", "--json"])
       assert.strictEqual(cliDescribe.code, 0, cliDescribe.err)
-      assert.include(cliDescribe.out, "tools.openagents.projects.list")
+      assert.include(cliDescribe.out, "tools.openagents.conversations.list")
 
-      const cliCall = await runOaMcp(["call", "openagents.projects.list", "{}"])
+      const cliCall = await runOaMcp(["call", "openagents.conversations.list", "{}"])
       assert.strictEqual(cliCall.code, 0, cliCall.err)
-      assert.include(cliCall.out, "Progressive Gateway Project")
+      assert.include(cliCall.out, "Progressive Gateway Conversation")
 
       // Remote AST Code-Mode via oa-mcp execute (ZERO node:vm; routes directly to /local/gateway/execute)
       const cliExec = await runOaMcp([
         "execute",
-        `const ps = await tools.openagents.projects.list({}); const ping = await tools["remote-ops"].ping_service({ target: "oa-mcp-cli" }); return { count: ps.projects.length, target: ping.target };`
+        `const cs = await tools.openagents.conversations.list({}); const ping = await tools["remote-ops"].ping_service({ target: "oa-mcp-cli" }); return { count: cs.conversations.length, target: ping.target };`
       ])
       assert.strictEqual(cliExec.code, 0, cliExec.err)
       const cliExecJson = JSON.parse(cliExec.out) as {
@@ -528,7 +525,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       const cliPaused = await runOaMcp([
         "execute",
         "--require-approval-for-writes",
-        `const created = await tools.openagents.projects.create({ name: "CLI Resumed Project" }); return { name: created.project.name };`
+        `const created = await tools.openagents.conversations.create({ title: "CLI Resumed Conversation" }); return { title: created.conversation.title };`
       ])
       assert.strictEqual(cliPaused.code, 0, cliPaused.err)
       const cliPausedJson = JSON.parse(cliPaused.out) as {
@@ -545,17 +542,17 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       const cliResumedJson = JSON.parse(cliResumed.out) as {
         ok: boolean
         status: string
-        value: { name: string }
+        value: { title: string }
       }
       assert.isTrue(cliResumedJson.ok)
       assert.strictEqual(cliResumedJson.status, "completed")
-      assert.strictEqual(cliResumedJson.value.name, "CLI Resumed Project")
+      assert.strictEqual(cliResumedJson.value.title, "CLI Resumed Conversation")
 
       // Deny path via oa-mcp resume --deny --reason
       const cliPausedDeny = await runOaMcp([
         "execute",
         "--require-approval-for-writes",
-        `return await tools.openagents.projects.create({ name: "Should Not Exist" });`
+        `return await tools.openagents.conversations.create({ title: "Should Not Exist" });`
       ])
       assert.strictEqual(cliPausedDeny.code, 0, cliPausedDeny.err)
       const cliPausedDenyJson = JSON.parse(cliPausedDeny.out) as { requestId: string }
@@ -573,9 +570,9 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       const bundledOaMcp = fs.readFileSync(path.resolve("public/oa-mcp.cjs"), "utf8")
       assert.isFalse(bundledOaMcp.includes("node:vm"))
 
-      const cliResource = await runOaMcp(["resource", `openagents://projects/${createdProjectId}/memory`])
+      const cliResource = await runOaMcp(["resource", "openagents://conversations"])
       assert.strictEqual(cliResource.code, 0, cliResource.err)
-      assert.include(cliResource.out, "Progressive 5-tool gateway")
+      assert.include(cliResource.out, "Progressive Gateway Conversation")
 
       const cliSkills = await runOaMcp(["skills", "openagents", "control-plane"])
       assert.strictEqual(cliSkills.code, 0, cliSkills.err)
@@ -610,7 +607,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       const allSearchJson = JSON.parse(cliAllSearch.out) as {
         items: Array<{ path: string; input: string }>
       }
-      assert.isAtLeast(allSearchJson.items.length, 39)
+      assert.isAtLeast(allSearchJson.items.length, 38)
       for (const item of allSearchJson.items) {
         assert.notInclude(item.input, "\"Infinity\"", `Infinity noise in search ${item.path}`)
         assert.notInclude(item.input, "\"-Infinity\"", `-Infinity noise in search ${item.path}`)
@@ -619,10 +616,10 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       }
       const cliDescribePolish = await runOaMcp([
         "describe",
-        "openagents.projects.list",
-        "openagents.threads.launch_plan",
         "openagents.conversations.list",
-        "openagents.connectors.call_tool",
+        "openagents.conversations.create",
+        "openagents.runtimes.list",
+        "openagents.desktop.list_hosts",
         "--json"
       ])
       assert.strictEqual(cliDescribePolish.code, 0, cliDescribePolish.err)
@@ -637,14 +634,10 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
         const serializedSchema = JSON.stringify({ in: item.inputSchema, out: item.outputSchema })
         assert.notInclude(serializedSchema, "\"Infinity\"", `Infinity noise in JSON schema ${item.path}`)
       }
-      const projectsListDesc = describePolishJson.items.find(
-        (i) => i.path === "openagents.projects.list"
+      const convListDesc = describePolishJson.items.find(
+        (i) => i.path === "openagents.conversations.list"
       )!
-      assert.include(projectsListDesc.signature, "repos: Array<{ slug: string")
-      const callToolDesc = describePolishJson.items.find(
-        (i) => i.path === "openagents.connectors.call_tool"
-      )!
-      assert.include(callToolDesc.signature, "arguments?: Record<string, unknown> | null")
+      assert.include(convListDesc.signature, "conversations: Array<{ id: string")
 
       // Verify src/sandbox/oa-mcp.cjs is a thin forwarding shim to canonical public/oa-mcp.cjs
       const oaMcpShim = fs.readFileSync(path.resolve("src/sandbox/oa-mcp.cjs"), "utf8")
@@ -657,10 +650,10 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       const cliListJson = JSON.parse(cliList.out) as { items: Array<{ path: string }> }
       assert.isAtLeast(cliListJson.items.length, 1)
 
-      const cliLs = await runOaMcp(["ls", "memory", "--json"])
+      const cliLs = await runOaMcp(["ls", "runtimes", "--json"])
       assert.strictEqual(cliLs.code, 0, cliLs.err)
       const cliLsJson = JSON.parse(cliLs.out) as { items: Array<{ path: string }> }
-      assert.isTrue(cliLsJson.items.some((i) => i.path === "openagents.memory.verify_ledger"))
+      assert.isTrue(cliLsJson.items.some((i) => i.path === "openagents.runtimes.list"))
     } finally {
       if (prevBridge === undefined) delete process.env["OA_SANDBOX_BRIDGE_TOKEN"]
       else process.env["OA_SANDBOX_BRIDGE_TOKEN"] = prevBridge

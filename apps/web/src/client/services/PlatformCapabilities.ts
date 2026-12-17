@@ -15,7 +15,6 @@ import {
   type PlatformCapabilitiesOverrides
 } from "@openagentsinc/shared/platform-capabilities.ts"
 import { getInitialDesktopMeta, isDesktopHost } from "./DesktopBridge.ts"
-import { getInitialMobileMeta, isMobileHost } from "./MobileBridge.ts"
 
 export {
   ALL_CLOUD_CAPABILITIES,
@@ -35,9 +34,6 @@ export {
 export const detectPlatformCapabilities = (): PlatformCapabilitiesInfo => {
   if (isDesktopHost()) {
     return makeDesktopCapabilities(getInitialDesktopMeta())
-  }
-  if (isMobileHost()) {
-    return makeMobileCapabilities(getInitialMobileMeta())
   }
   return makeWebCapabilities()
 }
@@ -69,7 +65,7 @@ export class PlatformCapabilities extends Context.Service<
 
   static readonly layerMobile: Layer.Layer<PlatformCapabilities> = Layer.sync(
     PlatformCapabilities,
-    () => PlatformCapabilities.of(makeMobileCapabilities(getInitialMobileMeta()))
+    () => PlatformCapabilities.of(makeMobileCapabilities())
   )
 
   static readonly layerSsr: Layer.Layer<PlatformCapabilities> = Layer.succeed(

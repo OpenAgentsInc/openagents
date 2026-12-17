@@ -188,7 +188,7 @@ export default defineStories({
     const composer = OAComposer(h, {
       key: `${ctx.key}/${args.variant}/composer`,
       props: {
-        editorEngine: "prosemirror",
+        editorEngine: "textarea",
         models: STORY_MODELS,
         model: "psionic/qwen-4",
         showModeSwitcher: false,

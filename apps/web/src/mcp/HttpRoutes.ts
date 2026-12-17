@@ -3,34 +3,21 @@ import { Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpServer } from "effect/ai"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
-import { ActionInvokeService } from "../server/ActionInvokeService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth } from "../server/Auth.ts"
-import { BriefingService } from "../server/BriefingService.ts"
 import { BrowserSessionVault } from "../server/BrowserSessionVault.ts"
-import { CapabilityGrantService } from "../server/CapabilityGrantService.ts"
-import { ConsumerOAuthService } from "../server/ConsumerOAuthService.ts"
-import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
-import { InteractionService } from "../server/InteractionService.ts"
 import { ManagedPolicy } from "../server/ManagedPolicy.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
-import { ProContextService } from "../server/ProContextService.ts"
-import { ProGovernanceService } from "../server/ProGovernanceService.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
-import { ProWorkAndSurfaceService } from "../server/ProWorkAndSurfaceService.ts"
 import { RemoteRuntimeAdapter } from "../server/runtimes/RemoteRuntimeAdapter.ts"
 import { SecretProviderRegistry } from "../server/secrets/SecretProvider.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { TestTimeCapabilityService } from "../server/TestTimeCapabilityService.ts"
 import { TraceArchiveStore } from "../server/TraceArchiveStore.ts"
 import { UrlReaderService } from "../server/UrlReaderService.ts"
-import { callerToMcpAccount } from "./ActionBusControlPlane.ts"
 import {
   makeControlPlaneRegistrations,
   OPENAGENTS_MCP_SERVER_META
@@ -223,8 +210,6 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       const store = yield* SessionEventStore
       const desktopHub = yield* DesktopHostHub
       const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
-      const projectWorkspaceStoreOpt = yield* Effect.serviceOption(ProjectWorkspaceStore)
-      const projectCoordinatorOpt = yield* Effect.serviceOption(ProjectCoordinator)
       const memoryLedgerStoreOpt = yield* Effect.serviceOption(MemoryLedgerStore)
       const traceArchiveStoreOpt = yield* Effect.serviceOption(TraceArchiveStore)
       const gitHubPrServiceOpt = yield* Effect.serviceOption(GitHubPrService)
@@ -235,30 +220,14 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       const managedPolicyOpt = yield* Effect.serviceOption(ManagedPolicy)
       const secretProviderRegistryOpt = yield* Effect.serviceOption(SecretProviderRegistry)
       const remoteRuntimeAdapterOpt = yield* Effect.serviceOption(RemoteRuntimeAdapter)
-      const capabilityGrantServiceOpt = yield* Effect.serviceOption(CapabilityGrantService)
-      const testTimeCapabilityServiceOpt = yield* Effect.serviceOption(TestTimeCapabilityService)
       const browserSessionVaultOpt = yield* Effect.serviceOption(BrowserSessionVault)
       const urlReaderOpt = yield* Effect.serviceOption(UrlReaderService)
-      const consumerOAuthServiceOpt = yield* Effect.serviceOption(ConsumerOAuthService)
-      const scopedConnectorServiceOpt = yield* Effect.serviceOption(ScopedConnectorService)
-      const briefingServiceOpt = yield* Effect.serviceOption(BriefingService)
-      const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
-      const proContextServiceOpt = yield* Effect.serviceOption(ProContextService)
-      const proGovernanceServiceOpt = yield* Effect.serviceOption(ProGovernanceService)
-      const proWorkAndSurfaceServiceOpt = yield* Effect.serviceOption(ProWorkAndSurfaceService)
-      const actionInvokeServiceOpt = yield* Effect.serviceOption(ActionInvokeService)
       const syncTokensOpt = yield* Effect.serviceOption(SyncTokenService)
       const isSessionRevoked =
         syncTokensOpt._tag === "Some"
           ? (sid: string) => syncTokensOpt.value.isSessionRevoked(sid)
           : undefined
-      const resolveCollaboratorToken =
-        actionInvokeServiceOpt._tag === "Some"
-          ? (raw: string, origin: string) =>
-              actionInvokeServiceOpt.value
-                .resolveBearerCaller(raw, origin)
-                .pipe(Effect.map((c) => (c ? callerToMcpAccount(c) : null)))
-          : undefined
+      const resolveCollaboratorToken = undefined
       const eventsOpt = yield* Effect.serviceOption(McpEvents)
       const eventsService =
         eventsOpt._tag === "Some"
@@ -286,12 +255,6 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       ]
       if (teamProjectStoreOpt._tag === "Some") {
         optionalServiceLayers.push(Layer.succeed(TeamProjectStore, teamProjectStoreOpt.value))
-      }
-      if (projectWorkspaceStoreOpt._tag === "Some") {
-        optionalServiceLayers.push(Layer.succeed(ProjectWorkspaceStore, projectWorkspaceStoreOpt.value))
-      }
-      if (projectCoordinatorOpt._tag === "Some") {
-        optionalServiceLayers.push(Layer.succeed(ProjectCoordinator, projectCoordinatorOpt.value))
       }
       if (memoryLedgerStoreOpt._tag === "Some") {
         optionalServiceLayers.push(Layer.succeed(MemoryLedgerStore, memoryLedgerStoreOpt.value))
@@ -327,16 +290,6 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
           Layer.succeed(RemoteRuntimeAdapter, remoteRuntimeAdapterOpt.value)
         )
       }
-      if (capabilityGrantServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(
-          Layer.succeed(CapabilityGrantService, capabilityGrantServiceOpt.value)
-        )
-      }
-      if (testTimeCapabilityServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(
-          Layer.succeed(TestTimeCapabilityService, testTimeCapabilityServiceOpt.value)
-        )
-      }
       if (browserSessionVaultOpt._tag === "Some") {
         optionalServiceLayers.push(
           Layer.succeed(BrowserSessionVault, browserSessionVaultOpt.value)
@@ -344,38 +297,6 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       }
       if (urlReaderOpt._tag === "Some") {
         optionalServiceLayers.push(Layer.succeed(UrlReaderService, urlReaderOpt.value))
-      }
-      if (consumerOAuthServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(
-          Layer.succeed(ConsumerOAuthService, consumerOAuthServiceOpt.value)
-        )
-      }
-      if (scopedConnectorServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(
-          Layer.succeed(ScopedConnectorService, scopedConnectorServiceOpt.value)
-        )
-      }
-      if (briefingServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(Layer.succeed(BriefingService, briefingServiceOpt.value))
-      }
-      if (interactionServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(Layer.succeed(InteractionService, interactionServiceOpt.value))
-      }
-      if (proContextServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(Layer.succeed(ProContextService, proContextServiceOpt.value))
-      }
-      if (proGovernanceServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(Layer.succeed(ProGovernanceService, proGovernanceServiceOpt.value))
-      }
-      if (proWorkAndSurfaceServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(
-          Layer.succeed(ProWorkAndSurfaceService, proWorkAndSurfaceServiceOpt.value)
-        )
-      }
-      if (actionInvokeServiceOpt._tag === "Some") {
-        optionalServiceLayers.push(
-          Layer.succeed(ActionInvokeService, actionInvokeServiceOpt.value)
-        )
       }
 
       const mergedOptionalLayer = mergeOptionalLayers(optionalServiceLayers)

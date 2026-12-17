@@ -1,6 +1,5 @@
 import fs from "node:fs"
 import fsp from "node:fs/promises"
-import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { assert, describe, it } from "@effect/vitest"
@@ -17,8 +16,6 @@ import {
   parseOpenAgentsAjrBuffer,
   scrubChatSecrets
 } from "@openagentsinc/shared/node/desktop-chat-history.ts"
-
-const require = createRequire(import.meta.url)
 
 /**
  * Builds a syntactically faithful binary AJR1 journal record matching
@@ -398,13 +395,10 @@ describe("Opt-In Read-Only Desktop Chat History (oa-desktop chats)", () => {
   })
 
   it("enforces --allow-chat-history / OA_ALLOW_CHAT_HISTORY=1 opt-in in desktop-host-bridge.mjs and never invokes shell", async () => {
-    // Verify scripts/desktop-host-bridge.mjs and src/sandbox/oa-desktop.cjs are thin forwarding shims to public/
+    // Verify scripts/desktop-host-bridge.mjs is a thin forwarding shim to public/
     const bridgeShim = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
     assert.isTrue(bridgeShim.includes("../public/desktop-host-bridge.mjs"))
     assert.isAtMost(bridgeShim.split("\n").length, 50)
-    const oaDesktopShim = fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
-    assert.isTrue(oaDesktopShim.includes("../../public/oa-desktop.cjs"))
-    assert.isAtMost(oaDesktopShim.split("\n").length, 50)
 
     // @ts-expect-error ESM script module outside src/
     const bridgeMod = await import("../../public/desktop-host-bridge.mjs")
@@ -607,103 +601,5 @@ describe("Opt-In Read-Only Desktop Chat History (oa-desktop chats)", () => {
     } finally {
       await fsp.rm(tmpRoot, { recursive: true, force: true })
     }
-  })
-
-  it("oa-desktop.cjs chats subcommand prefers chats_read hosts, reports actionable errors when disabled, and dispatches __oa_chats__", async () => {
-    const oaDesktop = require("../sandbox/oa-desktop.cjs") as {
-      parseChatsArgs: (args: Array<string>) => Record<string, unknown>
-      selectChatsHost: (hosts: Array<Record<string, unknown>>, selector?: string) => Record<string, unknown>
-      runChatsCommand: (
-        transport: Record<string, unknown>,
-        parsedArgs: Record<string, unknown>,
-        deps: Record<string, unknown>
-      ) => Promise<{ ok: boolean; status: number; body: Record<string, unknown> }>
-    }
-
-    // 1. CLI arg parsing
-    const parsedList = oaDesktop.parseChatsArgs(["list", "--source", "antigravity", "--limit", "5", "--json"])
-    assert.isTrue(Boolean(parsedList["ok"]))
-    assert.deepStrictEqual(parsedList["request"], { action: "list", source: "antigravity", limit: 5 })
-
-    const parsedSearch = oaDesktop.parseChatsArgs(["search", "psionic", "uop", "--limit", "8"])
-    assert.isTrue(Boolean(parsedSearch["ok"]))
-    assert.deepStrictEqual(parsedSearch["request"], { action: "search", query: "psionic uop", limit: 8 })
-
-    const parsedRead = oaDesktop.parseChatsArgs(["read", "chat-abc-123", "--source", "openagents", "--tail", "10", "--max-chars", "4000"])
-    assert.isTrue(Boolean(parsedRead["ok"]))
-    assert.deepStrictEqual(parsedRead["request"], {
-      action: "read",
-      chatId: "chat-abc-123",
-      source: "openagents",
-      tail: 10,
-      maxChars: 4000
-    })
-
-    // 2. Host auto-selection prefers an online host advertising chats_read
-    const hostWithoutChats = {
-      id: "host_linux",
-      label: "coderos-4080",
-      hostname: "coderos-4080",
-      online: true,
-      capabilities: ["terminal", "tool:cuda"],
-      activeGrants: [{ id: "gr_1", rights: ["terminal"] }]
-    }
-    const hostWithChats = {
-      id: "host_mac",
-      label: "ChrisMBP",
-      hostname: "chrismbp.lan",
-      online: true,
-      capabilities: ["terminal", DESKTOP_CHATS_CAPABILITY],
-      activeGrants: [{ id: "gr_2", rights: ["terminal"] }]
-    }
-
-    const pickedAuto = oaDesktop.selectChatsHost([hostWithoutChats, hostWithChats], undefined)
-    assert.isTrue(Boolean(pickedAuto["ok"]))
-    assert.strictEqual((pickedAuto["host"] as Record<string, unknown>)["id"], "host_mac")
-
-    // When no online host has chats_read, returns actionable error mentioning --allow-chat-history
-    const pickedNone = oaDesktop.selectChatsHost([hostWithoutChats], undefined)
-    assert.isFalse(Boolean(pickedNone["ok"]))
-    assert.strictEqual(pickedNone["code"], "chats_read_disabled")
-    assert.include(String(pickedNone["error"]), "--allow-chat-history")
-    assert.include(String(pickedNone["error"]), "coderos-4080")
-
-    // 3. runChatsCommand sends __oa_chats__ payload through sandbox/HTTP transport and decodes JSON stdout
-    const sentBodies: Array<Record<string, unknown>> = []
-    const transport = {
-      mode: "sandbox",
-      baseUrl: "http://127.0.0.1:9999",
-      headers: { "x-oa-session-secret": "sec" },
-      hostsPath: "/local/desktop/hosts",
-      execPath: "/local/desktop/exec"
-    }
-    const res = await oaDesktop.runChatsCommand(transport, parsedList, {
-      fetchImpl: async (url: string, init?: RequestInit) => {
-        if (url.endsWith("/local/desktop/hosts")) {
-          return new Response(JSON.stringify({ hosts: [hostWithoutChats, hostWithChats] }), { status: 200 })
-        }
-        if (url.endsWith("/local/desktop/exec")) {
-          sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
-          return new Response(
-            JSON.stringify({
-              ok: true,
-              status: "completed",
-              exitCode: 0,
-              stdout: `${JSON.stringify({ ok: true, action: "list", source: "antigravity", chats: [] })}\n`,
-              stderr: ""
-            }),
-            { status: 200 }
-          )
-        }
-        return new Response("not found", { status: 404 })
-      }
-    })
-    assert.isTrue(res.ok)
-    assert.strictEqual(sentBodies.length, 1)
-    assert.strictEqual(sentBodies[0]!["hostId"], "host_mac")
-    assert.strictEqual(
-      sentBodies[0]!["command"],
-      `${DESKTOP_CHATS_COMMAND_PREFIX}${JSON.stringify({ action: "list", source: "antigravity", limit: 5 })}`
-    )
   })
 })

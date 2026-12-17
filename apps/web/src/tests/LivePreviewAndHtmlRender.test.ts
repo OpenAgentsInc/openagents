@@ -29,8 +29,6 @@ import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { GoalVerifier } from "../server/GoalVerifier.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
 import { PreviewService } from "../server/PreviewService.ts"
-import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { PREVIEW_ROUTE_SPECS } from "../server/routes/previewRoutes.ts"
 import { validateDeclaredRouteSpecs } from "../server/routes/routeAuth.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
@@ -872,7 +870,7 @@ describe("WP-4.1 Live App Previews, Loopback SSRF Guard, Local Preview Tunnel & 
       WorkerBackend.layerUnattached(),
       DesktopHostHub.layerMemory,
       WorkspaceService.layerFromEnv,
-      ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory)),
+      TeamProjectStore.layerMemory,
       McpGateway.layer.pipe(
         Layer.provideMerge(McpOAuthClient.layer),
         Layer.provideMerge(
@@ -886,8 +884,7 @@ describe("WP-4.1 Live App Previews, Loopback SSRF Guard, Local Preview Tunnel & 
     )
     const withGitHub = GitHubPrService.layer.pipe(Layer.provideMerge(baseStores))
     const withHub = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
-    const withCoord = ProjectCoordinator.layer.pipe(Layer.provideMerge(withHub))
-    const fullControlPlane = PreviewService.layerFromEnv.pipe(Layer.provideMerge(withCoord))
+    const fullControlPlane = PreviewService.layerFromEnv.pipe(Layer.provideMerge(withHub))
 
     const mcpRoutes = Layer.mergeAll(makeMcpHttpRoutes(), HttpServer.layerServices).pipe(
       Layer.provide(fullControlPlane),

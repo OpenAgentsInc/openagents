@@ -1,4 +1,4 @@
-import { Duration, Effect, Redacted } from "effect"
+import { Effect, Redacted } from "effect"
 import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import {
   resolveActiveEnvironment,
@@ -21,7 +21,6 @@ import type {
   WorkerEvent
 } from "@openagentsinc/shared/wire.ts"
 import type { GatewayToolDescriptor } from "../../mcp/Gateway.ts"
-import { handleProjectWorkerEvent } from "../ProjectLifecycle.ts"
 import type { ProviderAccountError } from "../ProviderAccountService.ts"
 import { serializeResolvedCredentialsForExecution } from "../routes/providerExecutionRoutes.ts"
 import type { SandboxGitAuth, SandboxProviderExecution } from "../SandboxBridge.ts"
@@ -69,20 +68,14 @@ export const resolveControlPlanePublicOrigin = (): string => {
 
 export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
   const {
-    store,
     envStore,
     teamProjectStore,
-    projectWorkspaceStore,
     ghStoreOpt,
     workosOpt,
-    ghPrServiceOpt,
     mcpVaultOpt,
     mcpGatewayOpt,
-    scopedConnectorsOpt,
     memoryLedgerStoreOpt,
-    providerAccountServiceOpt,
-    goalVerifier,
-    callbacks
+    providerAccountServiceOpt
   } = deps
 
   const resolveProviderExecutionForTurn = (params: {
@@ -222,84 +215,15 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
     }>
   ) =>
     Effect.gen(function*() {
-      const resolveScopedLiveConnectors = () =>
-        Effect.gen(function*() {
-          if (!scopedConnectorsOpt || scopedConnectorsOpt._tag !== "Some") {
-            return [] as Array<{
-              readonly id: string
-              readonly name: string
-              readonly category: string
-              readonly tools: ReadonlyArray<{
-                readonly qualifiedName: string
-                readonly description?: string | undefined
-              }>
-            }>
-          }
-          let teamId: string | null = null
-          let teamName: string | undefined = undefined
-          if (teamProjectStore._tag === "Some") {
-            const proj = yield* teamProjectStore.value
-              .getProject(accountId, projectId)
-              .pipe(Effect.orElseSucceed(() => null))
-            if (proj?.teamId) {
-              teamId = proj.teamId
-              const details = yield* teamProjectStore.value
-                .getTeam(accountId, proj.teamId)
-                .pipe(Effect.orElseSucceed(() => null))
-              if (details) teamName = details.team.name
-            }
-          }
-          const resolved = yield* scopedConnectorsOpt.value
-            .resolveEffectiveProjectConnectors({
-              callerAccountId: accountId,
-              projectId,
-              teamId,
-              ...(teamName ? { teamName } : {}),
-              isTeamMember: true
-            })
-            .pipe(Effect.orElseSucceed(() => null))
-          if (!resolved) return []
-          return resolved.effectiveMounts.map((m) => {
-            const folderLabel =
-              m.resourceFilter.kind === "google_drive" || m.resourceFilter.kind === "dropbox"
-                ? m.resourceFilter.rootFolderName
-                : m.resourceFilter.resourceName ?? m.alias
-            const inh = m.inheritedFromTeamName ? `, inherited from ${m.inheritedFromTeamName}` : ""
-            const tools =
-              m.provider === "google_drive" || m.provider === "google_workspace"
-                ? [
-                    {
-                      qualifiedName: "openagents.drive.list_files",
-                      description: `List files in Google Drive mount_id="${m.mountId}" (${folderLabel})`
-                    },
-                    {
-                      qualifiedName: "openagents.drive.search_files",
-                      description: `Search files in Google Drive mount_id="${m.mountId}" (${folderLabel})`
-                    },
-                    {
-                      qualifiedName: "openagents.drive.read_file",
-                      description: `Read or export a file from Google Drive mount_id="${m.mountId}"`
-                    },
-                    {
-                      qualifiedName: "openagents.drive.create_or_update_file",
-                      description: `Create or update a file in Google Drive mount_id="${m.mountId}" (${m.accessMode})`
-                    },
-                    {
-                      qualifiedName: "openagents.drive.sync_now",
-                      description: `Sync Google Drive mount_id="${m.mountId}"`
-                    }
-                  ]
-                : []
-            return {
-              id: m.mountId,
-              name: `${m.displayName} [mount_id=${m.mountId}, folder="${folderLabel}", ${m.accessMode}${inh}]`,
-              category: m.provider === "google_drive" || m.provider === "google_workspace" ? "Google Drive" : "OAuth",
-              tools
-            }
-          })
-        })
-
-      const scopedLive = yield* resolveScopedLiveConnectors()
+      const scopedLive: Array<{
+        readonly id: string
+        readonly name: string
+        readonly category: string
+        readonly tools: ReadonlyArray<{
+          readonly qualifiedName: string
+          readonly description?: string | undefined
+        }>
+      }> = []
 
       if (mcpVaultOpt._tag !== "Some" || mcpGatewayOpt._tag !== "Some") {
         const baseLive = filterLiveMountedConnectors(wsConnectors).map((c) => ({
@@ -446,168 +370,13 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
     })
 
   const syncProjectThreadEventEffect = (
-    managed: ManagedSession,
-    ev: WorkerEvent,
-    extra?: {
+    _managed: ManagedSession,
+    _ev: WorkerEvent,
+    _extra?: {
       readonly verificationReport?: GoalVerificationReport | undefined
       readonly goalSpec?: GoalSpec | undefined
     }
-  ): Effect.Effect<void> => {
-    if (projectWorkspaceStore._tag !== "Some") return Effect.void
-    const projId = managed.snapshot.projectId
-    if (!projId || projId.trim().length === 0) return Effect.void
-    if (managed.sessionId.startsWith("coord_")) return Effect.void
-    const ws = projectWorkspaceStore.value
-
-    return handleProjectWorkerEvent(
-        {
-          workspaceStore: ws,
-          eventStore: store,
-          goalVerifier,
-          onGoalReopen: (reopen) =>
-            Effect.gen(function*() {
-              if (callbacks.startTurn === null) return
-              yield* callbacks
-                .startTurn(
-                  reopen.conversationId,
-                  {
-                    task: reopen.reopenPrompt,
-                    projectId: reopen.projectId,
-                    ...(reopen.branchName.trim().length > 0
-                      ? { branchName: reopen.branchName }
-                      : {}),
-                    goalSpec: reopen.spec
-                  },
-                  {
-                    accountId: reopen.accountId,
-                    accountKind: managed.accountKind
-                  }
-                )
-                .pipe(Effect.ignore)
-            }),
-          onPrUrlDetected: (prEvent) =>
-            Effect.gen(function*() {
-              if (ghPrServiceOpt._tag !== "Some") return
-              const gh = ghPrServiceOpt.value
-              const token = yield* gh.resolveToken(prEvent.accountId)
-              if (!token) return
-              const synced = yield* gh
-                .syncPullRequest(token, {
-                  repoSlug: prEvent.repoSlug,
-                  prNumber: prEvent.prNumber
-                })
-                .pipe(Effect.orElseSucceed(() => null))
-              if (!synced) return
-              yield* ws
-                .upsertPullRequest(prEvent.accountId, prEvent.projectId, {
-                  conversationId: prEvent.conversationId,
-                  repoSlug: synced.repoSlug,
-                  prNumber: synced.prNumber,
-                  title: synced.title,
-                  url: synced.url,
-                  branchName: synced.branchName,
-                  status: synced.status,
-                  additions: synced.additions,
-                  deletions: synced.deletions,
-                  ciPassed: synced.ciPassed,
-                  ciInProgress: synced.ciInProgress,
-                  ciFailed: synced.ciFailed
-                })
-                .pipe(Effect.ignore)
-            }),
-          onScheduleAutoContinue: (autoEvent) =>
-            Effect.gen(function*() {
-              yield* Effect.sleep(Duration.millis(Math.max(0, autoEvent.delayMs)))
-              if (callbacks.startTurn === null) return
-              const runTurn = callbacks.startTurn
-              const latestWs = yield* ws
-                .getWorkspace(autoEvent.accountId, autoEvent.projectId)
-                .pipe(Effect.orElseSucceed(() => null))
-              if (
-                !latestWs ||
-                latestWs.project.paused === true ||
-                latestWs.project.autoContinueOnLimitReset === false
-              ) {
-                return
-              }
-              yield* ws
-                .updateThreadState(
-                  autoEvent.accountId,
-                  autoEvent.projectId,
-                  autoEvent.conversationId,
-                  {
-                    triageState: "working",
-                    triageSummary: "Resumed automatically after usage limit reset",
-                    unread: false
-                  }
-                )
-                .pipe(Effect.ignore)
-              yield* runTurn(
-                autoEvent.conversationId,
-                {
-                  task: "Usage limits have reset — please continue cleanly from where you left off.",
-                  projectId: autoEvent.projectId,
-                  ...(autoEvent.branchName.trim().length > 0
-                    ? { branchName: autoEvent.branchName }
-                    : {})
-                },
-                {
-                  accountId: autoEvent.accountId,
-                  accountKind: managed.accountKind
-                }
-              ).pipe(Effect.ignore)
-            }).pipe(Effect.ignore, Effect.forkIn(managed.scope), Effect.asVoid),
-          onDrainThread: (thread) =>
-            Effect.gen(function*() {
-              if (callbacks.startTurn === null) return
-              const events = yield* store
-                .listEvents(managed.accountId, thread.conversationId, undefined, 20)
-                .pipe(Effect.orElseSucceed(() => []))
-              const firstUser = events.find(
-                (e) => e.kind === "user_message" && e.text.trim().length > 0
-              )
-              const queuedPrompt = firstUser?.text.trim() || thread.title
-              if (queuedPrompt.length === 0) return
-              yield* ws
-                .updateThreadState(managed.accountId, thread.projectId, thread.conversationId, {
-                  triageState: "working",
-                  triageSummary: "Dequeued and started automatically",
-                  unread: false
-                })
-                .pipe(Effect.ignore)
-              yield* callbacks
-                .startTurn(
-                  thread.conversationId,
-                  {
-                    task: queuedPrompt,
-                    projectId: thread.projectId,
-                    branchName: thread.branchName,
-                    ...(thread.model.trim().length > 0 ? { model: thread.model } : {}),
-                    effort: thread.effort
-                  },
-                  {
-                    accountId: managed.accountId,
-                    accountKind: managed.accountKind
-                  }
-                )
-                .pipe(Effect.ignore)
-            })
-        },
-        {
-          accountId: managed.accountId,
-          projectId: projId,
-          conversationId: managed.sessionId,
-          event: ev,
-          snapshot: managed.snapshot,
-          cwd: managed.snapshot.cwd || undefined,
-          turnId: managed.currentTurnId || undefined,
-          ...(extra?.verificationReport !== undefined
-            ? { verificationReport: extra.verificationReport }
-            : {}),
-          ...(extra?.goalSpec !== undefined ? { goalSpec: extra.goalSpec } : {})
-        }
-      ).pipe(Effect.ignore)
-  }
+  ): Effect.Effect<void> => Effect.void
 
   const syncProjectThreadEvent = (
     managed: ManagedSession,

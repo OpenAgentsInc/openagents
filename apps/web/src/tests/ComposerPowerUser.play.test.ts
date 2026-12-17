@@ -43,7 +43,7 @@ import {
   OAComposerEvents,
   type OAComposerProps
 } from "@openagentsinc/ui/composer"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { OAComposer } from "@openagentsinc/ui/composer"
 
 const makeSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
   sessionId: "composer-power-demo",

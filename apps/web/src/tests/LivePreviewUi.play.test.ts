@@ -17,7 +17,7 @@ import {
 import { buildTaskWithComposerContext } from "@openagentsinc/shared/composer.ts"
 import type { ChatMessage, ContextChipRecord, ImageAttachment } from "@openagentsinc/shared/wire.ts"
 import { HtmlRenderFrame } from "@openagentsinc/ui/ai"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { OAComposer } from "@openagentsinc/ui/composer"
 import {
   PreviewMiniPlayer,
   PreviewPane

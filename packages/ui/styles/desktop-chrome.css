@@ -45,7 +45,6 @@ html[data-desktop-host="electron"] [popover],
 html[data-desktop-host="electron"] [popover] *,
 html[data-desktop-host="electron"] .oa-positioner,
 html[data-desktop-host="electron"] .oa-positioner *,
-html[data-desktop-host="electron"] .oa-backdrop,
 html[data-desktop-host="electron"] .oa-dialog-portal,
 html[data-desktop-host="electron"] .oa-dialog-portal *,
 html[data-desktop-host="electron"] .oa-select-popup,
@@ -56,11 +55,8 @@ html[data-desktop-host="electron"] [data-dialog-blocker],
 html[data-desktop-host="electron"] [data-combobox-blocker],
 html[data-desktop-host="electron"] [data-slot="sidebar-icon-btn"],
 html[data-desktop-host="electron"] [data-slot="sidebar-menu"],
-html[data-desktop-host="electron"] .oa-ide-topbar,
 html[data-desktop-host="electron"] .oa-ide-dock-header button,
-html[data-desktop-host="electron"] .oa-ide-resize-handle,
-html[data-desktop-host="electron"] .oa-right-pane,
-html[data-desktop-host="electron"] .oa-right-pane-splitter {
+html[data-desktop-host="electron"] .oa-right-pane {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }

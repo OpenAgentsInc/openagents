@@ -15,7 +15,6 @@ const TITLES: Record<SettingsNavId, string> = {
   workspaces: "Workspaces",
   privacy: "Data & privacy",
   accounts: "Accounts",
-  connectors: "Connectors",
   notifications: "Notifications",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
@@ -49,7 +48,6 @@ export default defineStories({
         "workspaces",
         "privacy",
         "accounts",
-        "connectors",
         "notifications",
         "keybindings",
         "diagnostics"
@@ -61,37 +59,7 @@ export default defineStories({
   render: (h, args, ctx) => {
     const section = args.section as SettingsNavId
     const content =
-      section === "connectors"
-        ? SettingsSection(h, {
-            title: "Connectors",
-            rows: [
-              SettingsRow(h, {
-                key: "github",
-                icon: "git-branch",
-                pair: { primary: "GitHub", muted: "Not connected" },
-                control: ButtonLink(h, {
-                  href: "/api/auth/github/connect",
-                  variant: "outline",
-                  color: "secondary",
-                  size: "xs",
-                  children: "Connect"
-                })
-              }),
-              SettingsRow(h, {
-                key: "slack",
-                icon: "message-square",
-                pair: { primary: "Slack", muted: "Communication" },
-                control: ButtonLink(h, {
-                  href: "/projects",
-                  variant: "outline",
-                  color: "secondary",
-                  size: "xs",
-                  children: "Configure"
-                })
-              })
-            ]
-          })
-        : section === "accounts"
+      section === "accounts"
         ? SettingsSection(h, {
             title: "GitHub",
             rows: [
@@ -172,11 +140,6 @@ export default defineStories({
       args: { section: "accounts", sidebarOpen: true },
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("settings-nav-accounts")).toHaveAttribute("aria-current", "page")
-    },
-    Connectors: {
-      args: { section: "connectors", sidebarOpen: true },
-      play: ({ play, Locator }) =>
-        play.expect(Locator.testId("settings-nav-connectors")).toHaveAttribute("aria-current", "page")
     },
     Credits: {
       args: { section: "usage", sidebarOpen: true },

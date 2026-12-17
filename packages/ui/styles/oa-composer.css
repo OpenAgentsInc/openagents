@@ -938,8 +938,7 @@
 }
 
 /* [data-text-notch] CSS shape-outside wrapping for compact single-line composers */
-[data-text-notch] [data-oa-editor]::before,
-[data-text-notch] .oa-pm-editor::before {
+[data-text-notch] [data-oa-editor]::before {
   content: "";
   float: right;
   width: var(--oa-trail-w, 5.5rem);
@@ -947,148 +946,13 @@
   shape-outside: inset(calc(100% - var(--oa-row-h, 1.5rem)) 0 0 0);
 }
 
-[data-text-notch]:dir(rtl) [data-oa-editor]::before,
-[data-text-notch]:dir(rtl) .oa-pm-editor::before {
+[data-text-notch]:dir(rtl) [data-oa-editor]::before {
   float: left;
 }
 
-/* Direct Headless ProseMirror Editor Host & Surface */
-.oa-composer-pm-wrap {
-  position: relative;
-  width: 100%;
-}
-
-.oa-composer-pm-host:not([data-pm-mounted="true"]) {
-  display: none;
-}
-
-.oa-composer-pm-wrap:has([data-pm-mounted="true"]) .oa-composer-pm-fallback {
-  display: none;
-}
-
-.oa-pm-editor:focus,
-.oa-pm-editor.ProseMirror:focus {
-  outline: none;
-}
-
-.oa-pm-editor[data-read-only="true"],
 .oa-composer-textarea[data-read-only="true"] {
   opacity: 0.72;
   cursor: default;
-}
-
-.oa-pm-editor p {
-  margin: 0;
-}
-
-.oa-pm-editor p + p {
-  margin-top: 0.125rem;
-}
-
-.oa-pm-editor [contenteditable="false"] {
-  white-space: normal;
-}
-
-.oa-pm-editor [contenteditable="false"] [contenteditable="true"],
-.oa-pm-editor pre {
-  white-space: pre-wrap;
-}
-
-.oa-pm-editor img.ProseMirror-separator {
-  display: inline;
-  width: 0;
-  height: 0;
-  margin: 0;
-  border: none;
-}
-
-.oa-pm-editor.ProseMirror-hideselection ::selection {
-  background: transparent;
-}
-
-.oa-pm-editor.ProseMirror-hideselection * {
-  caret-color: transparent;
-}
-
-/* Dynamic Placeholder with accessible alt-text suppression */
-.oa-pm-editor p.is-editor-empty:first-child {
-  position: relative;
-}
-
-/* Inline Rich Typography inside Composer */
-.oa-pm-editor h1 {
-  margin: 0.1rem 0 0.25rem;
-  font-size: 1.35rem;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.oa-pm-editor h2 {
-  margin: 0.1rem 0 0.25rem;
-  font-size: 1.15rem;
-  font-weight: 600;
-  line-height: 1.35;
-}
-
-.oa-pm-editor h3 {
-  margin: 0.1rem 0 0.25rem;
-  font-size: 1rem;
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-.oa-pm-editor ul {
-  margin: 0.15rem 0;
-  padding-inline-start: 1.5rem;
-  list-style-type: disc;
-}
-
-.oa-pm-editor ol {
-  margin: 0.15rem 0;
-  padding-inline-start: 1.5rem;
-  list-style-type: decimal;
-}
-
-.oa-pm-editor li > p {
-  direction: inherit;
-}
-
-.oa-pm-editor a {
-  cursor: pointer;
-  color: var(--color-text-primary);
-  text-decoration: underline;
-  text-decoration-color: var(--color-border-strong);
-  text-underline-offset: 2px;
-  font-weight: 500;
-}
-
-.oa-pm-editor :not(pre) > code {
-  font-family: var(--font-mono, "Psionic Mono", monospace);
-  font-size: 0.85em;
-  background-color: var(--oa-composer-accent);
-  border-radius: var(--oa-radius-control);
-  padding: 0.0625rem 0.25rem;
-}
-
-.oa-pm-editor pre.oa-pm-codeblock {
-  margin: 0.375rem 0;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--oa-composer-outline);
-  background-color: var(--oa-composer-input-bg);
-  font-family: var(--font-mono, "Psionic Mono", monospace);
-  font-size: 0.8125rem;
-  line-height: 1.45;
-  overflow-x: auto;
-}
-
-/* Non-destructive typedEmphasis: hide literal markers outside caret, reveal muted when inside */
-.oa-typed-emphasis-bold {
-  font-weight: 600;
-}
-
-.oa-typed-emphasis-italic {
-  font-style: italic;
 }
 
 .oa-typed-emphasis-code {
@@ -1099,84 +963,10 @@
   padding: 0 3px;
 }
 
-.oa-typed-emphasis-delim {
-  font-family: var(--font-mono, "Psionic Mono", monospace);
-  letter-spacing: -1ch;
-  line-height: 0;
-  -webkit-text-fill-color: transparent;
-  forced-color-adjust: none;
-}
-
-.oa-typed-emphasis-delim--active {
-  letter-spacing: normal;
-  line-height: inherit;
-  -webkit-text-fill-color: unset;
-  color: var(--color-text-tertiary);
-}
-
-/* Pure-DOM Atomic Inline Chips (@file, /skill, @tool, context) + Two-Stage Backspace Highlight */
-.oa-inline-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  vertical-align: baseline;
-  max-width: 16rem;
-  padding: 0.0625rem 0.375rem 0.0625rem 0.3125rem;
-  margin: 0 0.0625rem;
-  border-radius: var(--oa-radius-control);
-  border: 1px solid var(--oa-composer-outline);
-  background-color: var(--oa-composer-accent);
-  color: var(--color-text-primary);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.35;
-  user-select: none;
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
-}
-
-.oa-inline-chip--skill {
-  font-size: 0.78125rem;
-}
-
-.oa-inline-chip-glyph {
-  opacity: 0.6;
-  font-size: 0.75rem;
-}
-
 .oa-inline-chip-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.oa-inline-chip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 0.875rem;
-  height: 0.875rem;
-  margin-inline-start: 0.0625rem;
-  border: 0;
-  border-radius: 9999px;
-  background: transparent;
-  color: var(--color-text-tertiary);
-  font-size: 0.75rem;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0;
-}
-
-.oa-inline-chip-remove:hover {
-  background-color: var(--oa-composer-accent-strong);
-  color: var(--color-text-primary);
-}
-
-/* Two-stage Backspace NodeSelection ring */
-.oa-inline-chip.ProseMirror-selectednode,
-.oa-inline-chip[data-selected="true"] {
-  border-color: var(--color-text-primary);
-  background-color: var(--oa-composer-accent-strong);
-  box-shadow: 0 0 0 1.5px var(--oa-composer-outline-focus);
 }
 
 .oa-skill-chip-hint {
@@ -1184,14 +974,6 @@
   font-size: 0.8125rem;
   pointer-events: none;
   user-select: none;
-}
-
-/* Inline ACP Prompt-Suggestion Ghost Text */
-.oa-pm-ghost-text {
-  color: var(--color-text-tertiary);
-  pointer-events: none;
-  user-select: none;
-  white-space: pre-wrap;
 }
 
 /* Live `!` Bash-Mode Darklit Syntax Highlighting */
@@ -1218,30 +1000,6 @@
   color: var(--oa-syn-operator);
 }
 
-.oa-pm-ultrathink {
-  font-weight: 600;
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  text-underline-offset: 2px;
-}
-
-/* Streaming Voice Dictation Decoration */
-.oa-pm-dictation-stream {
-  display: inline;
-  color: var(--color-text-secondary);
-  font-style: italic;
-}
-
-.oa-pm-dictation-cursor {
-  display: inline-block;
-  width: 2px;
-  height: 1em;
-  margin-inline-start: 2px;
-  vertical-align: text-bottom;
-  background-color: var(--color-text-primary);
-  animation: oa-dictation-blink 900ms steps(2, start) infinite;
-}
-
 @keyframes oa-dictation-blink {
   0%, 49% {
     opacity: 1;
@@ -1249,11 +1007,6 @@
   50%, 100% {
     opacity: 0.15;
   }
-}
-
-.oa-pm-list-standin {
-  font-size: 0;
-  user-select: none;
 }
 
 /* Ensure ProseMirror editor fits mobile iOS/browser font-size rules without auto-zoom */

@@ -13,20 +13,11 @@ import type {
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { SessionCommandsNoop } from "../../client/commands/SessionCommands.ts"
 import { BrowserSessionQueriesSsr } from "../../client/queries/BrowserSessionQueries.ts"
-import { ConsumerAppsQueriesSsr } from "../../client/queries/ConsumerAppQueries.ts"
 import { DesktopQueriesWeb } from "../../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../../client/queries/DiagnosticsQueries.ts"
-import { MobilePushQueriesSsr } from "../../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../../client/queries/ProviderAccountQueries.ts"
-import { PublicProjectQueriesSsr } from "../../client/queries/PublicProjectQueries.ts"
 import { RuntimeQueriesSsr } from "../../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../../client/queries/SessionStream.ts"
-import { SourceControlQueriesSsr } from "../../client/queries/SourceControlQueries.ts"
-import {
-  TeamDocQuery,
-  TeamDocsListQuery,
-  TeamDocsNoop
-} from "../../client/queries/TeamDocsQueries.ts"
 import {
   WorkspaceDiffQuery,
   WorkspaceFileQuery,
@@ -42,10 +33,6 @@ import {
   HealthQuery,
   IntrospectQuery,
   NetworkUsageQuery,
-  ProjectMcpStateQuery,
-  ProjectsQuery,
-  ProjectWorkflowsQuery,
-  ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
   UsageSummaryQuery
@@ -456,14 +443,6 @@ export const makeScreenTestLayer = (opts: {
       })
     ),
     TeamDetailsQuery.toLayer(() => Effect.succeed(signedIn ? SCREEN_TEST_TEAM_DETAILS : null)),
-    ProjectsQuery.toLayer(() =>
-      Stream.succeed({ projects: signedIn ? [SCREEN_TEST_PROJECT] : [], confirmed: true })
-    ),
-    ProjectWorkspaceQuery.toLayer(() =>
-      Stream.succeed({ workspace: SCREEN_TEST_WORKSPACE_BUNDLE, confirmed: true })
-    ),
-    ProjectMcpStateQuery.layerSsr,
-    ProjectWorkflowsQuery.layerSsr,
     AccountBalancesQuery.toLayer(() =>
       Stream.succeed({
         balance: signedIn
@@ -497,52 +476,11 @@ export const makeScreenTestLayer = (opts: {
     WorkspaceFileQuery.toLayer(({ path }) =>
       Effect.succeed({ path, language: "ts", bytes: 0, truncated: false, content: "" })
     ),
-    TeamDocsNoop,
-    TeamDocsListQuery.toLayer(() =>
-      Stream.succeed({
-        docs: [
-          {
-            docId: "doc_harbor_1",
-            teamId: "team_northstar",
-            title: "Harbor Release Checklist",
-            access: "team" as const,
-            updatedMs: NOW_MS - 600_000,
-            updatedByName: "Elena Vance"
-          }
-        ]
-      })
-    ),
-    TeamDocQuery.toLayer(() =>
-      Effect.succeed({
-        doc: {
-          docId: "doc_harbor_1",
-          teamId: "team_northstar",
-          title: "Harbor Release Checklist",
-          access: "team" as const,
-          updatedMs: NOW_MS - 600_000,
-          updatedByName: "Elena Vance",
-          memberAccountIds: ["npub_277f24739bc9acea"],
-          docJson: JSON.stringify({
-            type: "doc",
-            content: [{ type: "paragraph", content: [{ type: "text", text: "Release checks." }] }]
-          }),
-          version: 1,
-          canWrite: true,
-          archived: false,
-          createdByAccountId: "npub_277f24739bc9acea",
-          images: []
-        }
-      })
-    ),
     DesktopQueriesWeb,
     DiagnosticsQueriesSsr,
     ProviderAccountQueriesSsr,
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
-    ConsumerAppsQueriesSsr,
-    MobilePushQueriesSsr,
-    SourceControlQueriesSsr,
-    PublicProjectQueriesSsr,
     PlatformCapabilitiesQuery.layerWeb
   )
 }

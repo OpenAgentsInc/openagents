@@ -1,4 +1,4 @@
-import { Deferred, Duration, Effect, Fiber, Layer } from "effect"
+import { Duration, Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import { makeNip98ReplayCacheLayer, Nip98ReplayCacheService } from "../server/Auth.ts"
@@ -12,69 +12,15 @@ import {
   PrFixIterationTrackerService,
   WebhookDeliveryDeduplicatorService
 } from "../server/GitHubWebhookService.ts"
-import {
-  makeSarahArchiveAndSyncLayer,
-  SarahArchiveAndSyncService
-} from "../server/SarahRepoAndArchive.ts"
-import { ConcurrencyPoolService } from "../server/workflows/WorkflowPrimitives.ts"
 
-describe("Server Concurrency Pools, Deduplicators & Replay Caches (#14510)", () => {
-  it("releases ConcurrencyPoolManager permits on fiber interruption and defect with zero leaks", async () => {
-    await Effect.runPromise(
-      Effect.gen(function*() {
-        const pool = yield* ConcurrencyPoolService
-        const entered = yield* Deferred.make<void>()
-
-        // Fiber 1 acquires sole permit (limit: 1) via withPermit and blocks forever
-        const f1 = yield* pool
-          .withPermit(
-            { pool: "gpu-slot", limit: 1, runId: "run-1", stepName: "step-1" },
-            () =>
-              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
-          )
-          .pipe(Effect.forkChild)
-
-        yield* Deferred.await(entered)
-        expect(pool.snapshotPool("gpu-slot")).toEqual({ active: 1, queued: 0 })
-
-        // Fiber 2 queues behind Fiber 1
-        const f2 = yield* pool
-          .withPermit(
-            { pool: "gpu-slot", limit: 1, runId: "run-2", stepName: "step-2" },
-            () => Effect.succeed("f2-ran")
-          )
-          .pipe(Effect.forkChild)
-
-        yield* Effect.yieldNow
-        expect(pool.snapshotPool("gpu-slot").queued).toBe(1)
-
-        // Interrupt Fiber 1 -> permit MUST be released immediately so Fiber 2 runs!
-        yield* Fiber.interrupt(f1)
-        const f2Result = yield* Fiber.join(f2)
-        expect(f2Result).toBe("f2-ran")
-        expect(pool.snapshotPool("gpu-slot")).toEqual({ active: 0, queued: 0 })
-
-        // Also verify defect inside withPermit releases permit
-        const defectExit = yield* pool
-          .withPermit(
-            { pool: "gpu-slot", limit: 1, runId: "run-3", stepName: "step-3" },
-            () => Effect.die("boom")
-          )
-          .pipe(Effect.exit)
-        expect(defectExit._tag).toBe("Failure")
-        expect(pool.snapshotPool("gpu-slot")).toEqual({ active: 0, queued: 0 })
-      }).pipe(Effect.provide(ConcurrencyPoolService.layer))
-    )
-  })
-
+describe("Server Deduplicators & Replay Caches (#14510)", () => {
   it("evicts WebhookDeliveryDeduplicatorService and Nip98ReplayCacheService entries deterministically under TestClock", async () => {
     const layer = Layer.mergeAll(
       TestClock.layer(),
       makeWebhookDeliveryDeduplicatorLayer({ capacity: 64, ttlMs: 5_000 }),
       makePrFixIterationTrackerLayer({ maxEntries: 2 }),
       makeNip98ReplayCacheLayer({ maxEntries: 64, ttlMs: 10_000 }),
-      DesktopPairingStoreService.layer,
-      makeSarahArchiveAndSyncLayer()
+      DesktopPairingStoreService.layer
     )
 
     await Effect.runPromise(
@@ -83,8 +29,6 @@ describe("Server Concurrency Pools, Deduplicators & Replay Caches (#14510)", () 
         const tracker = yield* PrFixIterationTrackerService
         const replay = yield* Nip98ReplayCacheService
         const pairing = yield* DesktopPairingStoreService
-        const sarah = yield* SarahArchiveAndSyncService
-        expect(sarah).toBeDefined()
 
         // Webhook delivery deduplication with TestClock TTL
         expect(yield* dedupe.recordIfNew("deliv-1")).toBe(true)

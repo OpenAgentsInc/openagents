@@ -13,12 +13,6 @@ import {
 } from "@openagentsinc/shared/voice.ts"
 import { BrowserStorage } from "./BrowserStorage.ts"
 import { invokeDesktopRpc, isDesktopHost, subscribeDesktopEvents } from "./DesktopBridge.ts"
-import {
-  invokeMobileRpc,
-  isMobileHost,
-  subscribeMobileEvents,
-  triggerMobileHaptic
-} from "./MobileBridge.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export type VoiceEvent =
@@ -204,7 +198,6 @@ class VoiceController {
   detectHost(): VoiceHostKind {
     if (this.testAdapter?.host) return this.testAdapter.host
     if (isDesktopHost()) return "desktop"
-    if (isMobileHost()) return "mobile"
     return "web"
   }
 
@@ -323,8 +316,7 @@ class VoiceController {
         this.emitSnapshot()
       }
     }
-    this.bridgeUnsub =
-      host === "desktop" ? subscribeDesktopEvents(handler) : subscribeMobileEvents(handler)
+    this.bridgeUnsub = host === "desktop" ? subscribeDesktopEvents(handler) : null
   }
 
   subscribe(listener: (ev: VoiceEvent) => void): () => void {
@@ -339,11 +331,7 @@ class VoiceController {
     method: string,
     params: Record<string, unknown> = {}
   ): Promise<T> {
-    const host = this.detectHost()
-    if (host === "desktop") {
-      return invokeDesktopRpc<T>(method, params, 15_000)
-    }
-    return invokeMobileRpc<T>(method, params, 15_000)
+    return invokeDesktopRpc<T>(method, params, 15_000)
   }
 
   async syncFromHost(): Promise<VoiceSnapshot> {
@@ -395,7 +383,6 @@ class VoiceController {
     }
     const host = this.detectHost()
     if (host === "desktop" || host === "mobile") {
-      if (host === "mobile") triggerMobileHaptic("light")
       try {
         await this.invokeHostRpc("voice.startDictation", {})
         this.state = "dictating"
@@ -457,7 +444,6 @@ class VoiceController {
     }
     const host = this.detectHost()
     if (host === "desktop" || host === "mobile") {
-      if (host === "mobile") triggerMobileHaptic("medium")
       try {
         await this.invokeHostRpc("voice.startDuplex", {
           speechRate: this.settings.speechRate,

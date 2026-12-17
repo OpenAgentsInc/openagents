@@ -348,7 +348,7 @@ rl.on("line", (line) => {
     } finally {
       streamController.abort()
       if (bridge.exitCode === null) bridge.kill("SIGKILL")
-      await fs.rm(tmpDir, { recursive: true, force: true })
+      await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   }, 20_000)
 
@@ -554,7 +554,7 @@ rl.on("line", (line) => {
       if (bridge2 && bridge2.exitCode === null) bridge2.kill("SIGKILL")
       await srv.close()
       await cp.dispose()
-      await fs.rm(tmpDir, { recursive: true, force: true })
+      await fs.rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
   }, 25_000)
 })

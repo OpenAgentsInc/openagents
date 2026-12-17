@@ -423,14 +423,12 @@ export const loadGoalVerifierEnvConfig = (
 
 export interface WorkerBackendEnvConfig {
   readonly controlPlaneOrigin: Option.Option<string>
-  readonly legacyOaWorker: boolean
   readonly sandboxBridgeUrl: Option.Option<string>
   readonly sandboxBridgeToken: Option.Option<Redacted.Redacted<string>>
 }
 
 export const workerBackendEnvConfig: Config.Config<WorkerBackendEnvConfig> = Config.all({
   controlPlaneOrigin: optString("OA_CONTROL_PLANE_ORIGIN"),
-  legacyOaWorker: flagEqualsOne("OA_LEGACY_OA_WORKER"),
   sandboxBridgeUrl: optString("OA_SANDBOX_BRIDGE_URL"),
   sandboxBridgeToken: optRedacted("OA_SANDBOX_BRIDGE_TOKEN")
 })

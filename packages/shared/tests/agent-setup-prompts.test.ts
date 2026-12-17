@@ -24,7 +24,7 @@ describe("agent-setup-prompts (@openagentsinc/shared, #14424)", () => {
 
     const boot = buildAgentSetupPrompt("bootstrap", { cwd: "/tmp/my-app" })
     expect(boot).toContain("https://openagents.com/AGENTS.md")
-    expect(boot).toContain("oa-desktop doctor --json")
+    expect(boot).toContain("psionic-code doctor")
     expect(boot).toContain("`/tmp/my-app`")
 
     const gpu = buildAgentSetupPrompt("tailscale-gpu", { origin: "http://127.0.0.1:4173/" })

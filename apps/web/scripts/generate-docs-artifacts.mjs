@@ -3,12 +3,11 @@
  * Deterministic public `/docs` reference artifact generator & fail-closed drift checker (#14702).
  *
  * Extracts canonical machine-readable specs directly from live codebase sources:
- *   - `src/generated/docs/cli-reference.json` — All 8 CLIs/daemons (`psionic-code`, `oa-desktop`,
- *     `oa-pro`, `oa-mcp`, `oa-chats`, `openagents-mcp`, `desktop-host-bridge`, `oa:slack`)
+ *   - `src/generated/docs/cli-reference.json` — All 5 CLIs/daemons (`psionic-code`,
+ *     `oa-mcp`, `oa-chats`, `openagents-mcp`, `desktop-host-bridge`)
  *   - `src/generated/docs/openapi-routes.json` — Public/developer HTTP routes from `src/server/routes/*.ts` & `routeAuth.ts`
  *   - `src/generated/docs/mcp-tools.json` — All `Tool.make(...)` definitions from `src/mcp/*.ts`
  *   - `src/generated/docs/models.json` — Canonical `MESH_SUPPORTED_MODELS` + `psionic-qwen4-serve` flags
- *   - `src/generated/docs/action-bus.json` — All `openagents.*` Workspace Action Bus actions from `packages/workspace-sdk/Generated/catalog.json`
  *
  * Usage:
  *   node scripts/generate-docs-artifacts.mjs          # Regenerate all artifacts
@@ -78,64 +77,16 @@ const buildCliReference = () => {
     throw new Error(`Unexpected psionic-code command count: ${psionicCodeCommands.length}`)
   }
 
-  // 1b. `oa-desktop`
-  const oaDesktopSrc = readUtf8("apps/web/src/standalone/oa-desktop.ts")
-  const oaDesktopDoctorSrc = readUtf8("apps/web/src/standalone/oa-desktop/doctor.ts")
-  const oaDesktopPairSrc = readUtf8("apps/web/src/standalone/oa-desktop/pair.ts")
-  const oaDesktopAgentQSrc = readUtf8("apps/web/src/standalone/oa-desktop/agent-q.ts")
-  const oaDesktopSubs = [...new Set([...oaDesktopSrc.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]))].sort()
-  const oaDesktopAgentQActions = [
-    ...new Set(
-      [...oaDesktopAgentQSrc.matchAll(/(?:action|sub|cmd) === "([a-z-]+)"|case "([a-z-]+)":/g)]
-        .map((m) => m[1] ?? m[2])
-        .filter(Boolean)
-    )
-  ].sort()
-  const oaDesktopUsage = [
-    ...extractUsageLines(oaDesktopDoctorSrc, "oa-desktop"),
-    ...extractUsageLines(oaDesktopPairSrc, "oa-desktop"),
-    ...extractUsageLines(oaDesktopSrc, "oa-desktop"),
-    ...extractUsageLines(oaDesktopAgentQSrc, "oa-desktop")
-  ]
-
-  // 1c. `oa-pro`
-  const oaProSrc = readUtf8("apps/web/src/standalone/oa-pro.ts")
-  const oaProRsiSrc = readUtf8("apps/web/src/standalone/oa-pro-rsi.ts")
-  const oaProSubs = [
-    ...new Set(
-      [...oaProSrc.matchAll(/subcommand === "([a-z-]+)"|case "([a-z-]+)":/g)]
-        .map((m) => m[1] ?? m[2])
-        .filter(Boolean)
-    )
-  ].sort()
-  const oaProRsiVerbs = [
-    ...new Set(
-      [...oaProRsiSrc.matchAll(/(?:action|verb|cmd|sub) === "([a-z-]+)"/g)]
-        .map((m) => m[1])
-        .filter(Boolean)
-    )
-  ].sort()
-  const oaProUsage = [
-    ...extractUsageLines(oaProSrc, "oa-pro"),
-    ...extractUsageLines(oaProRsiSrc, "oa-pro")
-  ].slice(0, 40)
-
-  // 1d. `oa-mcp`
+  // 1b. `oa-mcp`
   const oaMcpSrc = readUtf8("apps/web/src/standalone/oa-mcp.ts")
   const oaMcpSubs = [...new Set([...oaMcpSrc.matchAll(/cmd === "([a-z-]+)"/g)].map((m) => m[1]))].sort()
   const oaMcpFlags = [...new Set([...oaMcpSrc.matchAll(/tok === "(--[a-z-]+)"/g)].map((m) => m[1]))].sort()
   const oaMcpUsage = extractUsageLines(oaMcpSrc, "oa-mcp")
 
-  // 1e. `oa-chats`
+  // 1c. `oa-chats`
   const oaChatsSrc = readUtf8("apps/web/src/standalone/oa-chats.ts")
   const oaChatsSubs = [...new Set([...oaChatsSrc.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]))].sort()
   const oaChatsUsage = extractUsageLines(oaChatsSrc, "oa-chats")
-
-  // 1f. `oa:slack`
-  const oaSlackSrc = readUtf8("apps/web/scripts/oa-slack.mjs")
-  const oaSlackSubs = [
-    ...new Set([...oaSlackSrc.matchAll(/(?:cmd|subcommand) === "([a-z-]+)"|case "([a-z-]+)":/g)].map((m) => m[1] ?? m[2]).filter(Boolean))
-  ].sort()
 
   return {
     clis: [
@@ -149,30 +100,6 @@ const buildCliReference = () => {
         summary: "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
         commandCount: psionicCodeCommands.length,
         commands: psionicCodeCommands
-      },
-      {
-        id: "oa-desktop",
-        name: "oa-desktop",
-        kind: "standalone-cjs",
-        source: "apps/web/src/standalone/oa-desktop.ts",
-        downloadPath: "/oa-desktop.cjs",
-        docsPath: "/docs/cli/oa-desktop",
-        summary: "Standalone Desktop & Agent Q control CLI: diagnostics, pairing, workstation exec, chat history, isolated worktrees, GPU routing, and external delegation.",
-        subcommands: oaDesktopSubs,
-        agentQActions: oaDesktopAgentQActions,
-        usage: oaDesktopUsage
-      },
-      {
-        id: "oa-pro",
-        name: "oa-pro",
-        kind: "standalone-cjs",
-        source: "apps/web/src/standalone/oa-pro.ts",
-        downloadPath: "/oa-pro.cjs",
-        docsPath: "/docs/cli/oa-pro",
-        summary: "Standalone Pro & Workspace Action Bus CLI: SDK codegen, RSI hillclimbing loops, architecture schematics, skill sync, RPC invocation, and company-aligned primitives.",
-        subcommands: oaProSubs,
-        rsiVerbs: oaProRsiVerbs,
-        usage: oaProUsage
       },
       {
         id: "oa-mcp",
@@ -214,16 +141,6 @@ const buildCliReference = () => {
         downloadPath: "/desktop-host-bridge.mjs",
         docsPath: "/docs/cli",
         summary: "Standalone workstation relay daemon bridging local macOS/Linux hosts to OpenAgents cloud workspaces."
-      },
-      {
-        id: "oa-slack",
-        name: "oa:slack",
-        kind: "workspace-script",
-        source: "apps/web/scripts/oa-slack.mjs",
-        install: "pnpm --dir apps/web oa:slack <command>",
-        docsPath: "/docs/cli",
-        summary: "Team Slack coding agent CLI for validating persona/skills, generating Slack App manifests, local smoke chat, and workspace snapshots.",
-        subcommands: oaSlackSubs
       }
     ]
   }
@@ -441,42 +358,7 @@ const buildModelsManifest = () => {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Action Bus Summary (from `packages/workspace-sdk/Generated/catalog.json`)
-// ---------------------------------------------------------------------------
-const buildActionBusManifest = () => {
-  const raw = JSON.parse(readUtf8("packages/workspace-sdk/Generated/catalog.json"))
-  const rawActions = Array.isArray(raw.actions) ? raw.actions : []
-  if (rawActions.length < 200) {
-    throw new Error(`Unexpectedly small Action Bus catalog (${rawActions.length} actions)`)
-  }
-  const actions = rawActions
-    .map((a) => ({
-      name: String(a.name ?? ""),
-      namespace: String(a.name ?? "").split(".").slice(0, 2).join("."),
-      version: Number(a.version ?? 1),
-      effect: String(a.effect ?? "read"),
-      description: String(a.description ?? "").replace(/\s+/g, " ").trim()
-    }))
-    .sort((a, b) => (a.name === b.name ? a.version - b.version : a.name.localeCompare(b.name)))
-
-  const nsMap = new Map()
-  for (const a of actions) {
-    nsMap.set(a.namespace, (nsMap.get(a.namespace) ?? 0) + 1)
-  }
-  const namespaces = [...nsMap.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([name, count]) => ({ name, count }))
-
-  return {
-    actionCount: actions.length,
-    namespaceCount: namespaces.length,
-    namespaces,
-    actions
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 6. Per-page git `lastUpdated` dates for `apps/web/content/docs/**/*.md`
+// 5. Per-page git `lastUpdated` dates for `apps/web/content/docs/**/*.md`
 // ---------------------------------------------------------------------------
 const buildDocsDatesManifest = () => {
   const contentDir = path.join(webRoot, "content/docs")
@@ -533,7 +415,6 @@ const outputs = new Map([
   ["openapi-routes.json", JSON.stringify(buildOpenApiRoutes(), null, 2) + "\n"],
   ["mcp-tools.json", JSON.stringify(buildMcpTools(), null, 2) + "\n"],
   ["models.json", JSON.stringify(buildModelsManifest(), null, 2) + "\n"],
-  ["action-bus.json", JSON.stringify(buildActionBusManifest(), null, 2) + "\n"],
   ["docs-dates.json", JSON.stringify(buildDocsDatesManifest(), null, 2) + "\n"],
   ["surface-map.json", readUtf8("docs/documentation/surface-map.json")]
 ])
@@ -570,13 +451,11 @@ if (checkOnly) {
   const api = JSON.parse(outputs.get("openapi-routes.json"))
   const mcp = JSON.parse(outputs.get("mcp-tools.json"))
   const mod = JSON.parse(outputs.get("models.json"))
-  const bus = JSON.parse(outputs.get("action-bus.json"))
   process.stdout.write(
     `[generate:docs] Generated ${outputs.size} artifacts in apps/web/src/generated/docs/:\n` +
       `  - cli-reference.json (${cli.clis.length} CLIs/daemons, ${cli.clis[0].commandCount} openagents commands)\n` +
       `  - openapi-routes.json (${api.routeCount} developer HTTP routes across ${api.tags.length} tags)\n` +
       `  - mcp-tools.json (${mcp.toolCount} MCP tools across ${mcp.groups.length} control planes)\n` +
-      `  - models.json (${mod.modelCount} models, ${mod.psionicQwen4Flags.length} psionic-qwen4-serve flags)\n` +
-      `  - action-bus.json (${bus.actionCount} actions across ${bus.namespaceCount} namespaces)\n`
+      `  - models.json (${mod.modelCount} models, ${mod.psionicQwen4Flags.length} psionic-qwen4-serve flags)\n`
   )
 }

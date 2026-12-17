@@ -2,17 +2,25 @@ import { Data, Effect } from "effect"
 import { type HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
 import { applyVertexThinkingConfig } from "@openagentsinc/shared/vertex-thoughts.ts"
+import type { SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
 import type { AuthPrincipal } from "../Auth.ts"
-import type { CompanyAlignmentLoraServiceApi } from "../CompanyAlignmentLoraService.ts"
 import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import { buildChildProcessEnv } from "../ServerEnvConfig.ts"
-import type { FleetTcoWakeupControllerApi } from "./fleetTcoWakeupController.ts"
+import {
+  FleetTcoWakeupError,
+  type FleetTcoWakeupControllerApi,
+  type PrometheusEndpointConfig,
+  type TcoPlaneName
+} from "./fleetTcoWakeupController.ts"
 import {
   FLEET_GPU_MAX_CTX_TOKENS,
   FLEET_INKLING_BASE_MAX_CTX_TOKENS,
   type DispatchSwarmCandidateFn,
-  type FleetModelFamily
+  type FleetBackendConfig,
+  type FleetModelFamily,
+  type SelectedFleetCandidate,
+  type SwarmAuditEnvelope
 } from "./inferenceUpstreamDispatch.ts"
 import type { MoaExecVerifierFn } from "./meshMoaCoordinator.ts"
 import type { NostrRelayPublisherApi } from "./nostrRelayPublisher.ts"
@@ -22,6 +30,7 @@ import {
   type FleetAtLevel,
   type FleetRequestPriority,
   type FleetSwarmMode,
+  type ModeS2SplitPlan,
   type OaFleetRouter
 } from "./oaFleetRouter.ts"
 import {
@@ -37,8 +46,107 @@ import {
   resolveBaseModelFamily,
   type PlaygroundCheckpointRecord
 } from "./playgroundCheckpoints.ts"
-import type { SwarmIr7CheckerFn } from "./swarmTurnSettlementHook.ts"
 import type { InferenceSplitTiming, PooledUpstreamClient } from "./upstreamPool.ts"
+
+export interface SwarmIr7CheckVerdict {
+  readonly verdict: "PA_VERDICT_PASS" | "PA_VERDICT_STRIKE"
+  readonly verdictEvent?: SignedNostrEvent | undefined
+  readonly reason?: string | undefined
+}
+
+export type SwarmIr7CheckerFn = (
+  envelope: SwarmAuditEnvelope
+) => Effect.Effect<SwarmIr7CheckVerdict> | Promise<SwarmIr7CheckVerdict>
+
+export interface ModeS2SplitHeaderOverlay {
+  readonly dispatchCandidates: ReadonlyArray<SelectedFleetCandidate>
+  readonly requestHeaders: Readonly<Record<string, string>>
+  readonly responseHeaders: Readonly<Record<string, string>>
+}
+
+export const buildModeS2SplitDispatchOverlay = (
+  candidates: ReadonlyArray<SelectedFleetCandidate>,
+  splitPlan: ModeS2SplitPlan | undefined
+): ModeS2SplitHeaderOverlay => {
+  if (!splitPlan || !splitPlan.ok || splitPlan.stages.length === 0) {
+    return {
+      dispatchCandidates: candidates,
+      requestHeaders: {},
+      responseHeaders: {}
+    }
+  }
+  const topologyGenStr = String(splitPlan.topologyGen)
+  const upstreamStagesJson = JSON.stringify(splitPlan.stages)
+  const publicStagesJson = JSON.stringify(
+    splitPlan.stages.map((s) => ({
+      stageIndex: s.stageIndex,
+      pylonId: s.pylonId,
+      layerStart: s.layerStart,
+      layerEnd: s.layerEnd,
+      atLevel: s.atLevel,
+      rttMs: s.rttMs
+    }))
+  )
+  return {
+    dispatchCandidates: candidates.length > 0 ? [candidates[0]!] : [],
+    requestHeaders: {
+      "x-psionic-topology-gen": topologyGenStr,
+      "x-psionic-split-stages": upstreamStagesJson
+    },
+    responseHeaders: {
+      "x-oa-topology-gen": topologyGenStr,
+      "x-oa-split-stages": publicStagesJson
+    }
+  }
+}
+
+export const buildPrometheusEndpointsFromFleetBackends = (
+  backends: ReadonlyArray<FleetBackendConfig>
+): ReadonlyArray<PrometheusEndpointConfig> =>
+  backends
+    .filter((b) => b.metricsUrl.trim().length > 0)
+    .map((b): PrometheusEndpointConfig => {
+      const plane: TcoPlaneName =
+        b.tier === "owned"
+          ? "PLANE_0_OWNED"
+          : b.tier === "tee_gpu"
+            ? "PLANE_1_CLOUD_TEE"
+            : b.tier === "tpu_us" || b.tier === "tpu_asia"
+              ? "PLANE_2_CLOUD_TPU"
+              : "PLANE_3_PYLON_SWARM"
+      return {
+        nodeId: b.id,
+        plane,
+        metricsUrl: b.metricsUrl,
+        maxSlots: b.maxSlots
+      }
+    })
+
+export const makeWakeupBeaconPublisher = (
+  nostrPublisher: NostrRelayPublisherApi
+): ((event: SignedNostrEvent) => Effect.Effect<void, FleetTcoWakeupError>) => {
+  return (event) =>
+    nostrPublisher.publishSignedEvent(event).pipe(
+      Effect.flatMap((res) =>
+        res.relaysAcked > 0 || res.relaysAttempted === 0
+          ? Effect.void
+          : Effect.fail(
+              new FleetTcoWakeupError({
+                code: "BEACON_PUBLISH_FAILED",
+                message: `No Nostr relay accepted kind ${event.kind} wakeup beacon (${res.eventId}).`
+              })
+            )
+      ),
+      Effect.mapError((err) =>
+        err instanceof FleetTcoWakeupError
+          ? err
+          : new FleetTcoWakeupError({
+              code: "BEACON_PUBLISH_FAILED",
+              message: err instanceof Error ? err.message : String(err)
+            })
+      )
+    )
+}
 
 export class InferenceGatewayError extends Data.TaggedError("InferenceGatewayError")<{
   readonly message: string
@@ -1141,40 +1249,6 @@ export const resolveCheckpointOrgId = (
     return principal.organizationId.trim()
   }
   return principal.accountId.trim()
-}
-
-export const loadCompanyAlignmentCheckpoints = (
-  companyAlignment: CompanyAlignmentLoraServiceApi | null,
-  orgId: string
-): Effect.Effect<ReadonlyArray<PlaygroundCheckpointRecord>> => {
-  if (!companyAlignment || orgId.trim().length === 0) return Effect.succeed([])
-  return companyAlignment.listRuns(orgId).pipe(
-    Effect.map(({ activePins }) =>
-      activePins.map((pin): PlaygroundCheckpointRecord => {
-        const baseSpec = resolveBaseModelFamily(pin.baseModel)
-        const cleanId = pin.adapterId.toLowerCase().startsWith("ckpt:")
-          ? pin.adapterId
-          : `ckpt:${pin.adapterId}`
-        return {
-          id: cleanId,
-          orgId: pin.teamId,
-          name: `${pin.operatorId} (${pin.objectiveProfile})`,
-          baseModel: baseSpec?.canonicalBaseModel ?? "pq4a",
-          modelFamily: baseSpec?.modelFamily ?? "qwen4",
-          mode: baseSpec?.defaultMode ?? "chat",
-          rank: 32,
-          gcsUri: pin.cmekEnvelopePath.startsWith("gs://")
-            ? pin.cmekEnvelopePath
-            : `gs://openagentsgemini-psionic-ergo-us/company-alignment/${pin.teamId}/${pin.adapterId}`,
-          sha256: pin.adapterSha256,
-          quarantineStatus: "verified",
-          source: "company_alignment",
-          createdAt: pin.activatedAtMs
-        }
-      })
-    ),
-    Effect.orElseSucceed(() => [] as ReadonlyArray<PlaygroundCheckpointRecord>)
-  )
 }
 
 export const extractClientRateLimitKey = (

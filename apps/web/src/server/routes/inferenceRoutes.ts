@@ -36,7 +36,6 @@ import {
   sanitizeMultimodalMessages
 } from "@openagentsinc/shared/vertex-media.ts"
 import { Auth, AuthError } from "../Auth.ts"
-import { CompanyAlignmentLoraService } from "../CompanyAlignmentLoraService.ts"
 import { ConvexAdminClient } from "../ConvexAdminClient.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
@@ -59,6 +58,8 @@ import {
 } from "../lib/inferenceChatResponseExecution.ts"
 import {
   buildExpectedRequestUrl,
+  buildModeS2SplitDispatchOverlay,
+  buildPrometheusEndpointsFromFleetBackends,
   CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
   CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL,
   DEFAULT_INFERENCE_SSE_KEEPALIVE_MS,
@@ -72,7 +73,7 @@ import {
   isPsionicDeepseekModel,
   isPsionicFleetModel,
   jsonResponse,
-  loadCompanyAlignmentCheckpoints,
+  makeWakeupBeaconPublisher,
   normalizeCompletionsRequestBody,
   normalizeInferenceRequestBody,
   PSIONIC_DEEPSEEK_V41_MODEL_ID,
@@ -122,11 +123,6 @@ import {
   type PlaygroundWebSearchOutcome
 } from "../lib/playgroundCheckpoints.ts"
 import {
-  buildModeS2SplitDispatchOverlay,
-  buildPrometheusEndpointsFromFleetBackends,
-  makeWakeupBeaconPublisher
-} from "../lib/swarmTurnSettlementHook.ts"
-import {
   getSharedUpstreamClient,
   getUpstreamTransportTelemetry,
   parseUpstreamQueueWaitHeaderMs
@@ -140,7 +136,6 @@ import {
 import { MeshService } from "../MeshService.ts"
 import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
 import { buildChildProcessEnv } from "../ServerEnvConfig.ts"
-import { SwarmXpRewardsService } from "../SwarmXpRewardsService.ts"
 import { TeamProjectStore } from "../TeamProjectStore.ts"
 import {
   declareRoute,
@@ -331,8 +326,6 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
       const meshServiceOpt = yield* Effect.serviceOption(MeshService)
       const meshService = meshServiceOpt._tag === "Some" ? meshServiceOpt.value : null
-      const swarmXpOpt = yield* Effect.serviceOption(SwarmXpRewardsService)
-      const swarmXp = swarmXpOpt._tag === "Some" ? swarmXpOpt.value : null
       const convexAdminOpt = yield* Effect.serviceOption(ConvexAdminClient)
       const convexAdmin =
         options?.convexAdmin !== undefined
@@ -342,9 +335,6 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             : null
       const desktopHostHubOpt = yield* Effect.serviceOption(DesktopHostHub)
       const desktopHostHub = desktopHostHubOpt._tag === "Some" ? desktopHostHubOpt.value : null
-      const companyAlignmentOpt = yield* Effect.serviceOption(CompanyAlignmentLoraService)
-      const companyAlignment =
-        companyAlignmentOpt._tag === "Some" ? companyAlignmentOpt.value : null
       const tcoWakeupOpt = yield* Effect.serviceOption(FleetTcoWakeupController)
       const gatewayV1Opt = yield* Effect.serviceOption(GatewayV1Service)
       const gatewayV1 = gatewayV1Opt._tag === "Some" ? gatewayV1Opt.value : null
@@ -723,17 +713,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
 
           const checkpointOrgId = resolveCheckpointOrgId(principal, billingTeamId ?? requestedTeamId)
           yield* checkpointRegistry.hydrateForOrgEffect(checkpointOrgId)
-          const extraCheckpoints = yield* loadCompanyAlignmentCheckpoints(
-            companyAlignment,
-            checkpointOrgId
-          )
 
           const normalized = normalizeInferenceRequestBody(parsedJson, {
             headerMinTier,
             keyMinTier: principal.meshApiKeyMinTier,
             checkpointRegistry,
-            orgId: checkpointOrgId,
-            extraCheckpoints
+            orgId: checkpointOrgId
           })
           if (!normalized.ok) {
             return yield* jsonResponse(
@@ -1072,7 +1057,6 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               requireZdr,
               oaciDispatcher,
               meshService,
-              swarmXp,
               nostrPublisher,
               gatewayCheckerPrivkey,
               checkerAuditUrl,
@@ -1291,7 +1275,6 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             meterCredits,
             creditLedger,
             meshService,
-            swarmXp,
             nostrPublisher,
             gatewayCheckerPrivkey,
             checkerAuditUrl,
@@ -1351,8 +1334,6 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
         teamProjectStore,
         meshService,
         desktopHostHub,
-        swarmXp,
-        companyAlignment,
         convexAdmin,
         checkpointRegistry,
         fleetRouter,

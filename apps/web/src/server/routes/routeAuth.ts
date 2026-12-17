@@ -23,53 +23,6 @@ export {
 }
 
 /**
- * Registered static authorization policy for mobile push & Live Activity routes
- * (`src/server/routes/mobilePushRoutes.ts`).
- */
-export const MOBILE_PUSH_ROUTE_AUTH_SPECS = {
-  listDevices: {
-    method: "GET",
-    path: "/api/mobile/push/devices",
-    authScope: "authenticated",
-    summary: "List registered mobile push devices and effective notification preferences"
-  },
-  registerDevice: {
-    method: "POST",
-    path: "/api/mobile/push/devices",
-    authScope: "authenticated",
-    summary: "Register or update APNs/FCM push and iOS Live Activity tokens for a device"
-  },
-  rotateTokens: {
-    method: "PATCH",
-    path: "/api/mobile/push/devices/:deviceId/tokens",
-    authScope: "authenticated",
-    summary: "Rotate push or Live Activity push-to-start/update tokens for a device"
-  },
-  unregisterDevice: {
-    method: "DELETE",
-    path: "/api/mobile/push/devices/:deviceId",
-    authScope: "authenticated",
-    summary: "Unregister a mobile push device and revoke its tokens"
-  },
-  getPreferences: {
-    method: "GET",
-    path: "/api/mobile/push/preferences",
-    authScope: "authenticated",
-    summary: "Read effective mobile notification preferences and quiet hours"
-  },
-  updatePreferences: {
-    method: "PUT",
-    path: "/api/mobile/push/preferences",
-    authScope: "authenticated",
-    summary: "Update account-wide or per-device mobile notification preferences"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const MOBILE_PUSH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  MOBILE_PUSH_ROUTE_AUTH_SPECS
-)
-
-/**
  * Registered static authorization policy for 1Password secret providers and
  * ephemeral in-thread Secret Request routes (`src/server/routes/secretRoutes.ts`).
  */
@@ -140,89 +93,6 @@ export const DIAGNOSTICS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.
 )
 
 /**
- * Registered static authorization policy for Test-Time Capabilities & NIP-CAP
- * Separated Authority Grant routes (`src/server/routes/capabilityRoutes.ts`).
- */
-export const CAPABILITY_ROUTE_AUTH_SPECS = {
-  listCapabilities: {
-    method: "GET",
-    path: "/api/capabilities",
-    authScope: "authenticated",
-    summary: "List drafted, evaluated, admitted, and revoked test-time capabilities and active NIP-CAP grants"
-  },
-  draftCapability: {
-    method: "POST",
-    path: "/api/capabilities/draft",
-    authScope: "authenticated",
-    summary: "Draft a new test-time capability definition and eval cases (non-executable until evaluated and admitted)"
-  },
-  evalCapability: {
-    method: "POST",
-    path: "/api/capabilities/:id/eval",
-    authScope: "authenticated",
-    summary: "Run capability eval suite under a fresh bounded NIP-CAP evaluation grant (zero operational writes)"
-  },
-  admitCapability: {
-    method: "POST",
-    path: "/api/capabilities/:id/admit",
-    authScope: "authenticated",
-    summary: "Request, approve, or reject explicit operational admission for an evaluated capability"
-  },
-  executeCapability: {
-    method: "POST",
-    path: "/api/capabilities/:id/execute",
-    authScope: "authenticated",
-    summary: "Execute an admitted capability under its active operational NIP-CAP grant with per-effect enforcement"
-  },
-  revokeCapability: {
-    method: "DELETE",
-    path: "/api/capabilities/:id",
-    authScope: "authenticated",
-    summary: "Revoke operational NIP-CAP grants for a capability"
-  },
-  exportCapabilityManifest: {
-    method: "GET",
-    path: "/api/capabilities/:id/manifest",
-    authScope: "authenticated",
-    summary: "Export a SHA-256-digested, secret-scrubbed signed NIP-EXT capability manifest"
-  },
-  listVerifiedPlugins: {
-    method: "GET",
-    path: "/api/capabilities/plugins",
-    authScope: "authenticated",
-    summary: "List Ch 274 verified synthesized test-time plugins registered for Episode 289 routing"
-  },
-  detectMissingCapability: {
-    method: "POST",
-    path: "/api/capabilities/plugins/detect",
-    authScope: "authenticated",
-    summary: "Detect whether a user prompt matches a built-in Episode 289 route, a registered plugin, or triggers test-time synthesis"
-  },
-  draftSynthesizedPlugin: {
-    method: "POST",
-    path: "/api/capabilities/plugins/draft",
-    authScope: "authenticated",
-    summary: "Draft a typed SynthesizedPluginManifestV1 (openagents.skill.v1) and executable positive/negative/boundary eval cases"
-  },
-  quarantineSynthesizedPlugin: {
-    method: "POST",
-    path: "/api/capabilities/plugins/quarantine",
-    authScope: "authenticated",
-    summary: "Run drafted plugin eval cases live and compute a fail-closed Ch 274 / DSE-6 quarantine receipt"
-  },
-  registerVerifiedPlugin: {
-    method: "POST",
-    path: "/api/capabilities/plugins/register",
-    authScope: "authenticated",
-    summary: "Register a Ch 274 verified plugin manifest into the live capability registry for automatic OpenAgentsCloudRouter dispatch"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const CAPABILITY_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  CAPABILITY_ROUTE_AUTH_SPECS
-)
-
-/**
  * Registered static authorization policy for Metered Web Search & URL/PDF Reader routes
  * (`src/server/routes/webReaderRoutes.ts`).
  */
@@ -243,54 +113,6 @@ export const WEB_READER_ROUTE_AUTH_SPECS = {
 
 export const WEB_READER_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
   WEB_READER_ROUTE_AUTH_SPECS
-)
-
-/**
- * Registered static authorization policy for public read-only follow-along
- * project graph, team/project JSON API, and agent-readable Markdown mirror routes
- * (`src/server/routes/publicProjectRoutes.ts`).
- */
-export const PUBLIC_PROJECT_ROUTE_AUTH_SPECS = {
-  getGraph: {
-    method: "GET",
-    path: "/api/public/graph",
-    authScope: "public",
-    summary: "Fetch the allowlist-projected public teams, projects, and 3D topology graph"
-  },
-  getTeam: {
-    method: "GET",
-    path: "/api/public/teams/:teamSlug",
-    authScope: "public",
-    summary: "Fetch a public team profile, its public projects, and scoped topology graph"
-  },
-  getProject: {
-    method: "GET",
-    path: "/api/public/teams/:teamSlug/projects/:projectSlug",
-    authScope: "public",
-    summary: "Fetch a public follow-along project detail bundle with live GitHub issues, commits, milestones, and plan"
-  },
-  getDirectoryMarkdown: {
-    method: "GET",
-    path: "/p/index.md",
-    authScope: "public",
-    summary: "Serve agent-readable Markdown directory of public OpenAgents teams and projects"
-  },
-  getProjectMarkdown: {
-    method: "GET",
-    path: "/p/:teamSlug/:projectSlug/index.md",
-    authScope: "public",
-    summary: "Serve agent-readable Markdown mirror of a public follow-along project"
-  },
-  getOpenAgentsProjectMarkdown: {
-    method: "GET",
-    path: "/openagents/:projectSlug/index.md",
-    authScope: "public",
-    summary: "Serve agent-readable Markdown mirror for a flagship OpenAgents public project"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const PUBLIC_PROJECT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  PUBLIC_PROJECT_ROUTE_AUTH_SPECS
 )
 
 /**
@@ -448,8 +270,6 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "POST /api/webhooks/stripe-credits": "public",
   "POST /api/voice/token": "authenticated",
   "POST /api/audio/transcriptions": "authenticated",
-  "GET /api/audio/transcripts": "authenticated",
-  "POST /api/audio/transcripts": "authenticated",
   "POST /api/sync/promote": "authenticated",
   "GET /api/sync/promoted": "authenticated",
   "GET /api/auth/logout": "public",
@@ -497,47 +317,6 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "DELETE /api/teams/:id/members/:memberId": "team_member",
   "POST /api/teams/invitations/:inviteId/accept": "authenticated",
   "DELETE /api/teams/invitations/:inviteId": "team_member",
-  "GET /api/teams/:id/docs": "team_member",
-  "POST /api/teams/:id/docs": "team_member",
-  "GET /api/teams/:id/docs/:docId": "team_member",
-  "PATCH /api/teams/:id/docs/:docId": "team_member",
-  "PUT /api/teams/:id/docs/:docId/content": "team_member",
-  "POST /api/teams/:id/docs/:docId/images": "team_member",
-  "GET /api/teams/:id/docs/:docId/steps": "team_member",
-  "POST /api/teams/:id/docs/:docId/steps": "team_member",
-  "POST /api/teams/:id/docs/:docId/edit": "team_member",
-  "GET /api/projects": "authenticated",
-  "POST /api/projects": "authenticated",
-  "GET /api/projects/:id": "team_member",
-  "PATCH /api/projects/:id": "team_member",
-  "DELETE /api/projects/:id": "team_member",
-  "GET /api/projects/:id/workspace": "team_member",
-  "POST /api/projects/:id/coordinator/message": "team_member",
-  "POST /api/projects/:id/coordinator/launch-plan": "team_member",
-  "POST /api/projects/:id/threads/:threadId/answer": "team_member",
-  "POST /api/projects/:id/threads": "team_member",
-  "PATCH /api/projects/:id/threads/:threadId": "team_member",
-  "POST /api/projects/:id/prs": "team_member",
-  "POST /api/projects/:id/prs/sync": "team_member",
-  "POST /api/projects/:id/prs/:prId/merge": "team_member",
-  "PATCH /api/projects/:id/prs/:prId": "team_member",
-  "POST /api/projects/:id/library": "team_member",
-  "POST /api/projects/:id/library/:itemId/comments": "team_member",
-  "POST /api/projects/:id/library/upload": "team_member",
-  "GET /api/projects/:id/library/:itemId/blob": "team_member",
-  "DELETE /api/projects/:id/library/:itemId": "team_member",
-  "POST /api/projects/:id/routines": "team_member",
-  "PATCH /api/projects/:id/routines/:routineId": "team_member",
-  "POST /api/projects/:id/routines/:routineId/run": "team_member",
-  "DELETE /api/projects/:id/routines/:routineId": "team_member",
-  "PUT /api/projects/:id/connectors/:slug": "team_member",
-  "PUT /api/projects/:id/memory": "team_member",
-  "POST /api/internal/projects/routines/tick": "internal_secret",
-  "POST /api/projects/:id/prs/:prId/verify": "team_member",
-  "POST /api/projects/:id/merge-queue/process": "team_member",
-  "POST /api/projects/:id/health/verify": "team_member",
-  "POST /api/internal/projects/merge-queue/tick": "internal_secret",
-  "POST /api/webhooks/github": "public",
   "GET /api/desktop/hosts": "authenticated",
   "GET /api/chat/environments/v1": "authenticated",
   "POST /api/desktop/token": "authenticated",
@@ -680,287 +459,6 @@ export const MCP_HTTP_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>
 }
 
 /**
- * Registered static authorization policy for public Sarah Quantum Risk
- * Assessment & Lead-Generation Funnel routes (`src/server/routes/sarahRoutes.ts`).
- */
-export const SARAH_PUBLIC_ROUTE_AUTH_SPECS = {
-  initSession: {
-    method: "POST",
-    path: "/api/public/sarah/session",
-    authScope: "public",
-    summary: "Initialize or resume an isolated public Sarah Quantum Risk Assessment session"
-  },
-  mintVoiceToken: {
-    method: "POST",
-    path: "/api/public/sarah/voice-token",
-    authScope: "public",
-    summary: "Mint a single-use, origin- and rate-gated Vercel AI Gateway Realtime client secret for /sarah"
-  },
-  probeTls: {
-    method: "POST",
-    path: "/api/public/sarah/tls-probe",
-    authScope: "public",
-    summary: "Probe a public port-443 domain for hybrid Post-Quantum TLS 1.3 (SSRF-hardened)"
-  },
-  executeTool: {
-    method: "POST",
-    path: "/api/public/sarah/tool-call",
-    authScope: "public",
-    summary: "Execute deterministic deal rules, exposure profile updates, lead capture, or checkout"
-  },
-  textTurn: {
-    method: "POST",
-    path: "/api/public/sarah/turn",
-    authScope: "public",
-    summary: "Run a text-mode advisor turn on /sarah with automatic stack extraction & scorecard update"
-  },
-  recordVoiceTurn: {
-    method: "POST",
-    path: "/api/public/sarah/voice-turn",
-    authScope: "public",
-    summary: "Persist completed realtime voice turn text transcripts and playable RIFF WAV audio blobs"
-  },
-  listRecordings: {
-    method: "GET",
-    path: "/api/public/sarah/recordings/:sessionToken",
-    authScope: "public",
-    summary: "List persisted text transcript turns and RIFF WAV audio recording metadata for a signed Sarah session"
-  },
-  downloadAudio: {
-    method: "GET",
-    path: "/api/public/sarah/audio/:sessionToken/:audioId",
-    authScope: "public",
-    summary: "Stream a persisted RIFF WAV voice turn audio recording for a signed Sarah session"
-  },
-  downloadBrief: {
-    method: "GET",
-    path: "/api/public/sarah/brief/:sessionToken",
-    authScope: "public",
-    summary: "Download the signed session's tailored Quantum Exposure & Hardening Brief (.md)"
-  },
-  listGitHubRepos: {
-    method: "GET",
-    path: "/api/public/sarah/github/repos",
-    authScope: "authenticated",
-    summary: "List connected GitHub repositories for a logged-in OpenAgents account on /sarah"
-  },
-  analyzeRepo: {
-    method: "POST",
-    path: "/api/public/sarah/repo-analyze",
-    authScope: "authenticated",
-    summary: "Run Sarah's PQC repository scanner for a logged-in account and sync findings into OpenAgents Web UI (/chat/:id)"
-  },
-  repoWorkspaceChat: {
-    method: "POST",
-    path: "/api/public/sarah/repo-chat",
-    authScope: "authenticated",
-    summary: "Send an authenticated repo-grounded chat message synced directly with the user's OpenAgents Web UI conversation"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const SARAH_PUBLIC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  SARAH_PUBLIC_ROUTE_AUTH_SPECS
-)
-
-/**
- * Registered static authorization policy for Owner-Only Cloud Psionic Sarah
- * routes at `/sarah-private` (`src/server/routes/sarahPrivateRoutes.ts`).
- */
-export const SARAH_PRIVATE_ROUTE_AUTH_SPECS = {
-  health: {
-    method: "GET",
-    path: "/api/sarah-private/health",
-    authScope: "authenticated",
-    summary: "Check live GCP Cloud Psionic Sarah GPU health (owner-only)"
-  },
-  turn: {
-    method: "POST",
-    path: "/api/sarah-private/turn",
-    authScope: "authenticated",
-    summary: "Run an audio or text voice turn against the private Cloud Psionic Sarah GPU (owner-only)"
-  },
-  reset: {
-    method: "POST",
-    path: "/api/sarah-private/reset",
-    authScope: "authenticated",
-    summary: "Reset conversation history on the private Cloud Psionic Sarah GPU (owner-only)"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-/**
- * Registered static authorization policy for Episode 289 Composable General Agent
- * Sarah routes at `/sarah` (`src/server/routes/sarahEp289Routes.ts`).
- */
-export const SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS = {
-  initSession: {
-    method: "POST",
-    path: "/api/public/sarah-agent/session",
-    authScope: "public",
-    summary: "Initialize or resume an isolated Episode 289 Composable General Agent Sarah session"
-  },
-  mintVoiceToken: {
-    method: "POST",
-    path: "/api/public/sarah-agent/voice-token",
-    authScope: "public",
-    summary: "Mint a single-use, origin- and rate-gated Gemini Live Realtime voice token for /sarah"
-  },
-  textTurn: {
-    method: "POST",
-    path: "/api/public/sarah-agent/turn",
-    authScope: "public",
-    summary: "Run an Episode 289 Composable General Agent turn through One Router + Sarah"
-  },
-  executeTool: {
-    method: "POST",
-    path: "/api/public/sarah-agent/tool-call",
-    authScope: "public",
-    summary: "Execute Sarah Episode 289 tools (One Router, Test-Time Plugins, RSI loops, mode switch, KB)"
-  },
-  recordVoiceTurn: {
-    method: "POST",
-    path: "/api/public/sarah-agent/voice-turn",
-    authScope: "public",
-    summary: "Persist completed realtime voice turn text transcripts and playable RIFF WAV audio blobs"
-  },
-  listRecordings: {
-    method: "GET",
-    path: "/api/public/sarah-agent/recordings/:sessionToken",
-    authScope: "public",
-    summary: "List persisted text transcript turns and RIFF WAV audio recording metadata for a Sarah session"
-  },
-  downloadAudio: {
-    method: "GET",
-    path: "/api/public/sarah-agent/audio/:sessionToken/:audioId",
-    authScope: "public",
-    summary: "Stream a persisted RIFF WAV voice turn audio recording for a signed Sarah session"
-  },
-  downloadBrief: {
-    method: "GET",
-    path: "/api/public/sarah-agent/brief/:sessionToken",
-    authScope: "public",
-    summary: "Download the signed session's Episode 289 Route, Plugin & RSI Brief (.md)"
-  },
-  listGitHubRepos: {
-    method: "GET",
-    path: "/api/public/sarah-agent/github/repos",
-    authScope: "authenticated",
-    summary: "List connected GitHub repositories for a logged-in OpenAgents account on /sarah"
-  },
-  analyzeRepo: {
-    method: "POST",
-    path: "/api/public/sarah-agent/repo-analyze",
-    authScope: "authenticated",
-    summary: "Attach and inspect a GitHub repository from /sarah and sync into OpenAgents Web UI (/chat/:id)"
-  },
-  repoWorkspaceChat: {
-    method: "POST",
-    path: "/api/public/sarah-agent/repo-chat",
-    authScope: "authenticated",
-    summary: "Send an authenticated repo-grounded chat message synced directly with /chat/:id"
-  },
-  getMemory: {
-    method: "GET",
-    path: "/api/public/sarah-agent/memory",
-    authScope: "public",
-    summary: "Load Sarah pinned SOUL/USER/LORE/PROJECT memories and Morning Pickup from MemoryLedgerStore"
-  },
-  runDream: {
-    method: "POST",
-    path: "/api/public/sarah-agent/dream",
-    authScope: "public",
-    summary: "Run off-hot-path Auto Dream consolidation and Morning Pickup synthesis into MemoryLedgerStore"
-  },
-  recordFeedback: {
-    method: "POST",
-    path: "/api/public/sarah-agent/feedback",
-    authScope: "public",
-    summary: "Record Sarah voice barge-in/frustration/check-in signals into ImplicitFeedbackHarvesterService and query backoff/briefings"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const SARAH_EP289_PUBLIC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS
-)
-
-/**
- * Registered static authorization policy for Uniform Action Bus & Catalog Export routes
- * (`src/server/routes/actionInvokeRoutes.ts`, #14467).
- */
-export const ACTION_INVOKE_ROUTE_AUTH_SPECS = {
-  invokePost: {
-    method: "POST",
-    path: "/api/v1/invoke",
-    authScope: "authenticated",
-    summary:
-      "Invoke any versioned openagents.<domain>.<verb> workspace action with CAS, idempotency_key, and structured outcome envelopes"
-  },
-  invokeGet: {
-    method: "GET",
-    path: "/api/v1/invoke/:scope/:scopeId/v:version/:action",
-    authScope: "authenticated",
-    summary:
-      "Invoke a side-effect-free openagents.<domain>.<verb> action via cacheable GET (<= 8 KiB) with private ETag / 304 Not Modified"
-  },
-  exportCatalog: {
-    method: "GET",
-    path: "/api/v1/catalog/export",
-    authScope: "authenticated",
-    summary:
-      "Export versioned JSON Schema action contracts, SHA-256 digests, effect levels, and idempotency metadata (?catalog=scoped|all)"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const ACTION_INVOKE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  ACTION_INVOKE_ROUTE_AUTH_SPECS
-)
-
-/**
- * Registered static authorization policy for Autonomous Substrate Outbound Credential Proxy
- * routes (`src/server/routes/autonomousSubstrateRoutes.ts`, #14469).
- */
-export const AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS = {
-  egressProxy: {
-    method: "POST",
-    path: "/api/v1/egress-proxy",
-    authScope: "authenticated",
-    summary:
-      "Execute an outbound HTTPS request injecting AES-256-GCM sealed headers outside the caller sandbox under outbound_network_policies"
-  },
-  internalSandboxEgressProxy: {
-    method: "POST",
-    path: "/api/internal/sandbox/egress-proxy",
-    authScope: "internal_secret",
-    summary:
-      "Internal sandbox bridge endpoint resolving session-bound outbound_network_policies header injection with zero secret exposure to guest processes"
-  },
-  serveWorkspaceWebsiteRoot: {
-    method: "GET",
-    path: "/sites/:siteSlug",
-    authScope: "public",
-    summary:
-      "Serve root route of a multi-route workspace website enforcing #authority authenticated/access_code/public split access and public leak gating"
-  },
-  serveWorkspaceWebsiteSubpath: {
-    method: "GET",
-    path: "/sites/:siteSlug/*",
-    authScope: "public",
-    summary:
-      "Serve longest-prefix subpath route of a multi-route workspace website enforcing #authority authenticated/access_code/public split access and public leak gating"
-  },
-  projectSubstrateOverview: {
-    method: "GET",
-    path: "/api/projects/:projectId/substrate-overview",
-    authScope: "authenticated",
-    summary:
-      "Aggregate project-scoped programmable substrate state (schedules, functions, workflows, SQL DBs, machines, websites, tags, USD spend, and 24-bin telemetry)"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const AUTONOMOUS_SUBSTRATE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS
-)
-
-/**
  * Registered static authorization policy for Cloud KMS & Enterprise BYOK/CMEK
  * encryption routes (`src/server/routes/encryptionRoutes.ts`, Wave E0).
  */
@@ -990,79 +488,6 @@ export const ENCRYPTION_ROUTE_AUTH_SPECS = {
 
 export const ENCRYPTION_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRouteSpec> = Object.values(
   ENCRYPTION_ROUTE_AUTH_SPECS
-)
-
-/**
- * Registered static authorization policy for Torrent Seeding XP (`NIP-XP` `swarm-seed`)
- * and OpenAgents Pro USD credit reward routes (`src/server/routes/swarmXpRoutes.ts`, #14534, #14536).
- */
-export const SWARM_XP_ROUTE_AUTH_SPECS = {
-  status: {
-    method: "GET",
-    path: "/api/xp/swarm/status",
-    authScope: "authenticated",
-    summary:
-      "Return authenticated user's verified NIP-XP swarm-seed XP, trainer-curve-v1 level, quest progress, and Pro USD credit grants"
-  },
-  link: {
-    method: "POST",
-    path: "/api/xp/swarm/link",
-    authScope: "authenticated",
-    summary:
-      "Verify a BIP-340 Schnorr kind 13195 key-link event and bind a Seeder Nostr pubkey to the authenticated OpenAgents account"
-  },
-  challenge: {
-    method: "POST",
-    path: "/api/xp/swarm/challenge",
-    authScope: "authenticated",
-    summary:
-      "Issue a CSPRNG K=8 random 16 KiB BEP 52 Merkle block Proof-of-Seeding challenge for a pinned swarm model"
-  },
-  submitChallenge: {
-    method: "POST",
-    path: "/api/xp/swarm/challenge/submit",
-    authScope: "authenticated",
-    summary:
-      "Verify signed BEP 52 Merkle block proofs within burst deadline, emit signed kind 1985 openagents.swarm verdict, and mint kind 3193 XP award when qualified"
-  },
-  claim: {
-    method: "POST",
-    path: "/api/xp/swarm/claim",
-    authScope: "authenticated",
-    summary:
-      "Settle unclaimed verified swarm-seed XP milestones and weekly stipends into expiring Pro USD credit grants via CreditLedgerService"
-  },
-  revoke: {
-    method: "POST",
-    path: "/api/xp/swarm/revoke",
-    authScope: "authenticated",
-    summary:
-      "Admin-gated referee route: publish an irreversible kind 3194 NIP-XP revocation for a swarm-seed award and claw back unspent Pro USD credits"
-  },
-  pylonAward: {
-    method: "POST",
-    path: "/api/xp/pylon/award",
-    authScope: "authenticated",
-    summary:
-      "Verify buyer-signed kind 3201 receipts and independent kind 30211 IR7 audit verdicts to mint idempotent Pylon XP (pylon-serve, pylon-split-stage, pylon-check) and optional buyer-funded USD settlements"
-  },
-  pylonRevoke: {
-    method: "POST",
-    path: "/api/xp/pylon/revoke",
-    authScope: "authenticated",
-    summary:
-      "Verify a signed PA_VERDICT_STRIKE kind 30211 audit verdict and publish an atomic kind 3194 NIP-XP revocation deducting revoked XP and halting promo claims"
-  },
-  canaryEpochs: {
-    method: "POST",
-    path: "/api/xp/canary/epochs",
-    authScope: "authenticated",
-    summary: "Register a committed HMAC-SHA256 blind canary prompt digest epoch for Pylon spot-check verification"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const SWARM_XP_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  SWARM_XP_ROUTE_AUTH_SPECS
 )
 
 /**
@@ -1189,88 +614,12 @@ export const AGENT_SELF_REGISTRATION_ROUTE_SPECS_REGISTRY: ReadonlyArray<Declare
   Object.values(AGENT_SELF_REGISTRATION_ROUTE_AUTH_SPECS)
 
 /**
- * Registered static authorization policy for Sovereign Company-Alignment LoRA
- * (`zerosft-colleague-grpo-nullspace-v1`) routes (`src/server/routes/companyAlignmentLoraRoutes.ts`, #14567).
- */
-export const COMPANY_ALIGNMENT_LORA_ROUTE_AUTH_SPECS = {
-  listRuns: {
-    method: "GET",
-    path: "/api/teams/:teamId/alignment/runs",
-    authScope: "team_member",
-    summary: "List Sovereign Company-Alignment LoRA runs and active Operator adapter pins for a team"
-  },
-  createRun: {
-    method: "POST",
-    path: "/api/teams/:teamId/alignment/runs",
-    authScope: "team_member",
-    summary: "Create a Sovereign Company-Alignment run and generate randomized double-blind voting pairs"
-  },
-  getRun: {
-    method: "GET",
-    path: "/api/teams/:teamId/alignment/runs/:runId",
-    authScope: "team_member",
-    summary: "Read alignment run status, Bradley-Terry baseline Elo, judge calibration, and Gate 1-7 UI summary"
-  },
-  getBallots: {
-    method: "GET",
-    path: "/api/teams/:teamId/alignment/runs/:runId/ballots",
-    authScope: "team_member",
-    summary: "Fetch anonymized double-blind A/B comparison ballots for the current voter"
-  },
-  submitVote: {
-    method: "POST",
-    path: "/api/teams/:teamId/alignment/runs/:runId/votes",
-    authScope: "team_member",
-    summary: "Submit a double-blind pairwise team vote (prefer_a, prefer_b, tie, or skip)"
-  },
-  calibrateJudge: {
-    method: "POST",
-    path: "/api/teams/:teamId/alignment/runs/:runId/calibrate-judge",
-    authScope: "team_member",
-    summary: "Calibrate bidirectional ColleagueJudge against held-out blind human votes (enforces >= 70%)"
-  },
-  startTraining: {
-    method: "POST",
-    path: "/api/teams/:teamId/alignment/runs/:runId/train",
-    authScope: "team_member",
-    summary: "Stage zerosft-colleague-grpo-nullspace-v1 Psionic job manifest and launch supervised training"
-  },
-  evaluateAdapter: {
-    method: "POST",
-    path: "/api/teams/:teamId/alignment/runs/:runId/evaluate",
-    authScope: "team_member",
-    summary: "Evaluate candidate LoRA manifest fail-closed against Gates 1-7 and CMEK-wrap metadata"
-  },
-  activateAdapter: {
-    method: "POST",
-    path: "/api/teams/:teamId/alignment/runs/:runId/activate",
-    authScope: "team_member",
-    summary: "Activate a Gate 1-7 admitted, CMEK-wrapped LoRA pin on the target Operator"
-  },
-  rollbackOperator: {
-    method: "POST",
-    path: "/api/teams/:teamId/alignment/operators/:operatorId/rollback",
-    authScope: "team_member",
-    summary: "Roll back an Operator's active LoRA pin to its previous pin or untouched base checkpoint"
-  }
-} as const satisfies Record<string, DeclaredRouteSpec>
-
-export const COMPANY_ALIGNMENT_LORA_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
-  COMPANY_ALIGNMENT_LORA_ROUTE_AUTH_SPECS
-)
-
-/**
  * Registered static authorization policy for Model Mesh MVP routes
  * (`src/server/routes/meshRoutes.ts`, #14625).
  */
 export const MESH_ROUTE_AUTH_SPECS = {
   overview: { method: "GET", path: "/api/mesh/overview", authScope: "public", summary: "Public Model Mesh aggregate network summary enriched with authenticated account state when signed in" },
-  earnStatus: { method: "GET", path: "/api/mesh/earn/status", authScope: "authenticated", summary: "Fetch Model Mesh Earn preferences, NIP-XP status, paired Desktop host posture, and unified activity feed" },
-  updateEarnPreferences: { method: "POST", path: "/api/mesh/earn/preferences", authScope: "authenticated", summary: "Persist Model Mesh Earn Mode toggle and 5 workload class flags and dispatch non-blocking sync to online paired hosts" },
   topology: { method: "GET", path: "/api/mesh/topology", authScope: "authenticated", summary: "Project live paired Desktop hosts, hosted OpenAgents Pylons, and PirateFace swarm telemetry into SplineGraph topology" },
-  listForgeJobs: { method: "GET", path: "/api/mesh/forge/jobs", authScope: "authenticated", summary: "List account-owned Model Mesh Forge jobs with optional status filter" },
-  createForgeJob: { method: "POST", path: "/api/mesh/forge/jobs", authScope: "authenticated", summary: "Validate and persist a Surgical LoRA or JSONL fine-tune Forge job wired to BehavioralSurgeryMarketplaceService" },
-  getForgeJob: { method: "GET", path: "/api/mesh/forge/jobs/:id", authScope: "authenticated", summary: "Inspect a single account-owned Model Mesh Forge job and its stage event rail" },
   listApiKeys: { method: "GET", path: "/api/mesh/api-keys", authScope: "authenticated", summary: "List non-secret metadata for account-owned oa_live_ Model Mesh API keys" },
   createApiKey: { method: "POST", path: "/api/mesh/api-keys", authScope: "authenticated", summary: "Mint a new oa_live_ Model Mesh API key (returning plaintext secret once; supports atomic rotateKeyId)" },
   updateApiKey: { method: "PATCH", path: "/api/mesh/api-keys/:id", authScope: "authenticated", summary: "Update label or minTier privacy floor on an active Model Mesh API key" },
@@ -1280,11 +629,6 @@ export const MESH_ROUTE_AUTH_SPECS = {
   piratefaceBySha256: { method: "POST", path: "/api/mesh/pirateface/by-sha256", authScope: "public", summary: "Passkey-free bounded (<= 32 hashes) SHA-256 to BEP 52 piecesRoot and seeder count lookup for /models/:slug and Forge" },
   piratefaceBySha256Query: { method: "GET", path: "/api/mesh/pirateface/by-sha256", authScope: "public", summary: "Passkey-free 60s SWR-cached single-hash GET alias (?sha256=...) returning BEP 52 btmh and live seeder count for /swarm and /models/:slug" },
   remoteSwarmControl: { method: "POST", path: "/api/mesh/swarm/control", authScope: "authenticated", summary: "Dispatch authenticated remote Seed, Pause, or Resume commands to an owned paired Desktop host over DesktopHostHub" },
-  publishForgeJob: { method: "POST", path: "/api/mesh/forge/jobs/:id/publish", authScope: "authenticated", summary: "Publish a completed account-owned Forge LoRA adapter to PirateFace BEP 52 with deterministic btmh and #1216 .psig manifest" },
-  fundRollout: { method: "POST", path: "/api/mesh/v1/rollouts/fund", authScope: "authenticated", summary: "Authorize an account-scoped USD-micros budget grant for W4 Tassadar rollout settlement (fail-closed SEC-01)" },
-  leaseRollout: { method: "POST", path: "/api/mesh/v1/rollouts/lease", authScope: "authenticated", summary: "Lease a bounded non-repeating W4 Tassadar rollout batch for an idle Pylon" },
-  validateRollout: { method: "POST", path: "/api/mesh/v1/rollouts/validate", authScope: "authenticated", summary: "Record an authenticated second-party validator principal's BIP-340 Schnorr attestation (kind 31934) for a leased rollout batch (SEC-02)" },
-  submitRollout: { method: "POST", path: "/api/mesh/v1/rollouts/submit", authScope: "authenticated", summary: "Verify a G=4..8 W4 Tassadar rollout bundle with BIP-340 validator attestation, pack BEP 52 shard, and settle NIP-XP + USD credits" },
   announcePylon: { method: "POST", path: "/api/mesh/v1/pylons/announce", authScope: "authenticated", summary: "Register or refresh an authenticated PLANE_3 Pylon candidate or signed kind 30200 NIP-PYLON beacon" },
   removePylon: { method: "DELETE", path: "/api/mesh/v1/pylons/:id", authScope: "authenticated", summary: "Remove an owner-authenticated PLANE_3 Pylon candidate and its cached prefix affinity hints" },
   recordCacheAffinity: { method: "POST", path: "/api/mesh/v1/pylons/cache-affinity", authScope: "authenticated", summary: "Admit a signed monotonic KV prefix cache-affinity hint for sticky PLANE_3 Pylon routing" }
@@ -1387,27 +731,40 @@ export const GATEWAY_V1_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.v
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
-  "authWorkosRoutes", "githubAuthRoutes", "conversationSyncRoutes",
-  "sessionControlRoutes", "teamsRoutes", "teamDocsRoutes",
-  "projectsRoutes", "interactionsRoutes", "proContextRoutes",
-  "proGovernanceRoutes", "proWorkAndSurfaceRoutes", "platformV1CoreRoutes",
-  "platformV1ManagedRoutes", "slackAgentRoutes", "slackAgentWavesRoutes",
-  "projectAutomationRoutes", "desktopHostRoutes", "memoryChatInternalRoutes",
-  "traceRoutes", "providerAccountRoutes", "providerExecutionRoutes",
-  "workspaceProxyRoutes", "previewRoutes", "workbenchRoutes",
-  "mobilePushRoutes", "composerRoutes", "workflowRoutes",
-  "sourceControlRoutes", "handoffRoutes", "threadHygieneRoutes",
-  "secretRoutes", "diagnosticsRoutes", "runtimeRoutes",
-  "remoteRuntimeRoutes", "capabilityRoutes", "browserSessionRoutes",
-  "webReaderRoutes", "consumerOAuthRoutes", "scopedConnectorsRoutes",
-  "openApiConnectorRoutes", "briefingRoutes", "nostrIdentityRoutes",
-  "inferenceRoutes", "updateRoutes", "publicProjectRoutes",
-  "sarahRoutes", "stripeCreditsRoutes", "proAudioRoutes",
-  "syncPromoteRoutes", "actionInvokeRoutes", "autonomousSubstrateRoutes",
-  "encryptionRoutes", "swarmXpRoutes", "agentDeviceAuthRoutes",
+  "agentDeviceAuthRoutes",
   "agentSelfRegistrationRoutes",
-  "operatorRolesRoutes", "operatorInboxRoutes", "companyAlignmentLoraRoutes",
-  "openagentsHandoffRoutes", "meshRoutes", "statusRoutes",
-  "sarahEp289Routes", "sarahPrivateRoutes", "voiceClusterRoutes",
-  "embeddingsRoutes", "gatewayV1Routes"
+  "authWorkosRoutes",
+  "browserSessionRoutes",
+  "composerRoutes",
+  "conversationSyncRoutes",
+  "desktopHostRoutes",
+  "diagnosticsRoutes",
+  "embeddingsRoutes",
+  "encryptionRoutes",
+  "gatewayV1Routes",
+  "githubAuthRoutes",
+  "handoffRoutes",
+  "inferenceRoutes",
+  "memoryChatInternalRoutes",
+  "meshRoutes",
+  "nostrIdentityRoutes",
+  "openagentsHandoffRoutes",
+  "previewRoutes",
+  "providerAccountRoutes",
+  "providerExecutionRoutes",
+  "remoteRuntimeRoutes",
+  "runtimeRoutes",
+  "secretRoutes",
+  "sessionControlRoutes",
+  "statusRoutes",
+  "stripeCreditsRoutes",
+  "syncPromoteRoutes",
+  "teamsRoutes",
+  "threadHygieneRoutes",
+  "traceRoutes",
+  "updateRoutes",
+  "voiceClusterRoutes",
+  "webReaderRoutes",
+  "workbenchRoutes",
+  "workspaceProxyRoutes"
 ]

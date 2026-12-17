@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import fsp from "node:fs/promises"
-import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { assert, describe, it } from "@effect/vitest"
@@ -21,8 +20,6 @@ import {
   parseWorktreeRepoSlug
 } from "@openagentsinc/shared/node/desktop-worktree.ts"
 import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
-
-const require = createRequire(import.meta.url)
 
 const gitSync = (cwd: string, args: ReadonlyArray<string>): string =>
   execFileSync("git", [...args], {
@@ -235,9 +232,6 @@ describe("WP-B: Isolated Per-Thread Git Worktrees on Connected Desktop Hosts", (
     const bridgeShim = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
     assert.isTrue(bridgeShim.includes("../public/desktop-host-bridge.mjs"))
     assert.isAtMost(bridgeShim.split("\n").length, 50)
-    const oaDesktopShim = fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
-    assert.isTrue(oaDesktopShim.includes("../../public/oa-desktop.cjs"))
-    assert.isAtMost(oaDesktopShim.split("\n").length, 50)
 
     // @ts-expect-error ESM script module outside src/
     const bridgeMod = await import("../../public/desktop-host-bridge.mjs")
@@ -669,208 +663,6 @@ describe("WP-B: Isolated Per-Thread Git Worktrees on Connected Desktop Hosts", (
     } finally {
       await fsp.rm(tmpRoot, { recursive: true, force: true })
     }
-  })
-
-  it("oa-desktop.cjs worktree subcommand parses flags, selects worktree_iso hosts, dispatches __oa_worktree__, and formats output", async () => {
-    const oaDesktop = require("../sandbox/oa-desktop.cjs") as {
-      DESKTOP_WORKTREE_COMMAND_PREFIX: string
-      DESKTOP_WORKTREE_CAPABILITY: string
-      parseWorktreeArgs: (args: Array<string>) => Record<string, unknown>
-      selectWorktreeHost: (hosts: Array<Record<string, unknown>>, selector?: string) => Record<string, unknown>
-      runWorktreeCommand: (
-        transport: Record<string, unknown>,
-        parsedArgs: Record<string, unknown>,
-        deps: Record<string, unknown>
-      ) => Promise<{ ok: boolean; status: number; host?: { label: string }; body: Record<string, unknown> }>
-      formatWorktreeOutput: (data: Record<string, unknown>, hostLabel: string) => string
-    }
-
-    assert.strictEqual(oaDesktop.DESKTOP_WORKTREE_COMMAND_PREFIX, DESKTOP_WORKTREE_COMMAND_PREFIX)
-    assert.strictEqual(oaDesktop.DESKTOP_WORKTREE_CAPABILITY, DESKTOP_WORKTREE_CAPABILITY)
-
-    // 1. CLI arg parsing
-    const parsedEnsure = oaDesktop.parseWorktreeArgs([
-      "ensure",
-      "--host",
-      "coderos-4080",
-      "--repo",
-      "OpenAgentsInc/openagents",
-      "--branch",
-      "oa/psionic-14155",
-      "--thread",
-      "thr_1234",
-      "--base-ref",
-      "main",
-      "--json",
-      "--http-only"
-    ])
-    assert.isTrue(Boolean(parsedEnsure["ok"]))
-    assert.strictEqual(parsedEnsure["hostId"], "coderos-4080")
-    assert.isTrue(Boolean(parsedEnsure["asJson"]))
-    assert.deepStrictEqual(parsedEnsure["request"], {
-      action: "ensure",
-      repo: "OpenAgentsInc/openagents",
-      branch: "oa/psionic-14155",
-      threadId: "thr_1234",
-      baseRef: "main"
-    })
-
-    const parsedList = oaDesktop.parseWorktreeArgs(["list", "--thread", "thr_1234"])
-    assert.isTrue(Boolean(parsedList["ok"]))
-    assert.deepStrictEqual(parsedList["request"], { action: "list", threadId: "thr_1234" })
-
-    const parsedStatus = oaDesktop.parseWorktreeArgs(["status", "--thread", "thr_1234", "--repo", "OpenAgentsInc/openagents"])
-    assert.isTrue(Boolean(parsedStatus["ok"]))
-    assert.deepStrictEqual(parsedStatus["request"], {
-      action: "status",
-      threadId: "thr_1234",
-      repo: "OpenAgentsInc/openagents"
-    })
-
-    const parsedRemove = oaDesktop.parseWorktreeArgs(["remove", "--thread", "thr_1234"])
-    assert.isTrue(Boolean(parsedRemove["ok"]))
-    assert.deepStrictEqual(parsedRemove["request"], { action: "remove", threadId: "thr_1234" })
-
-    // Missing required flags fail cleanly
-    assert.isFalse(Boolean(oaDesktop.parseWorktreeArgs(["ensure", "--repo", "OpenAgentsInc/openagents"])["ok"]))
-    assert.isFalse(Boolean(oaDesktop.parseWorktreeArgs(["status"])["ok"]))
-    assert.isFalse(Boolean(oaDesktop.parseWorktreeArgs(["bogus"])["ok"]))
-
-    // 2. Host selection prefers online host with worktree_iso
-    const legacyHost = {
-      id: "host_legacy",
-      label: "legacy-box",
-      hostname: "legacy-box",
-      online: true,
-      capabilities: ["terminal"],
-      activeGrants: [{ id: "gr_1", rights: ["terminal"] }]
-    }
-    const modernHost = {
-      id: "host_gpu",
-      label: "coderos-4080",
-      hostname: "coderos-4080",
-      online: true,
-      capabilities: ["terminal", DESKTOP_WORKTREE_CAPABILITY],
-      activeGrants: [{ id: "gr_2", rights: ["terminal"] }]
-    }
-    const autoPicked = oaDesktop.selectWorktreeHost([legacyHost, modernHost], undefined)
-    assert.isTrue(Boolean(autoPicked["ok"]))
-    assert.strictEqual((autoPicked["host"] as Record<string, unknown>)["id"], "host_gpu")
-
-    const noCapPicked = oaDesktop.selectWorktreeHost([legacyHost], undefined)
-    assert.isFalse(Boolean(noCapPicked["ok"]))
-    assert.strictEqual(noCapPicked["code"], "worktree_iso_unavailable")
-
-    // 3. Dispatch over sandbox transport + formatting
-    const sentBodies: Array<Record<string, unknown>> = []
-    const transport = {
-      mode: "sandbox",
-      baseUrl: "http://127.0.0.1:9999",
-      headers: { "x-oa-session-secret": "sec" },
-      hostsPath: "/local/desktop/hosts",
-      execPath: "/local/desktop/exec"
-    }
-    const ensurePayload = {
-      ok: true,
-      action: "ensure",
-      threadId: "thr_1234",
-      repo: "openagentsinc/openagents",
-      repoDir: "openagents",
-      baseRepo: "/home/chris/openagents",
-      worktreePath: "/home/chris/.openagents/worktrees/thr_1234/openagents",
-      branch: "oa/psionic-14155",
-      baseRef: "main",
-      startPoint: "origin/main",
-      head: "abcdef1234567890",
-      created: true,
-      reused: false,
-      fetched: true,
-      coaxBinLinked: true
-    }
-
-    const runRes = await oaDesktop.runWorktreeCommand(transport, parsedEnsure, {
-      fetchImpl: async (url: string, init?: RequestInit) => {
-        if (url.endsWith("/local/desktop/hosts")) {
-          return new Response(JSON.stringify({ hosts: [legacyHost, modernHost] }), { status: 200 })
-        }
-        if (url.endsWith("/local/desktop/exec")) {
-          sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
-          return new Response(
-            JSON.stringify({
-              ok: true,
-              status: "completed",
-              exitCode: 0,
-              stdout: `${JSON.stringify(ensurePayload)}\n`,
-              stderr: ""
-            }),
-            { status: 200 }
-          )
-        }
-        return new Response("not found", { status: 404 })
-      }
-    })
-    assert.isTrue(runRes.ok)
-    assert.strictEqual(sentBodies.length, 1)
-    assert.strictEqual(sentBodies[0]!["hostId"], "host_gpu")
-    assert.strictEqual(
-      sentBodies[0]!["command"],
-      `${DESKTOP_WORKTREE_COMMAND_PREFIX}${JSON.stringify(parsedEnsure["request"])}`
-    )
-
-    // Output formatting checks for all 4 actions
-    const fmtEnsure = oaDesktop.formatWorktreeOutput(ensurePayload, "coderos-4080")
-    assert.include(fmtEnsure, "Worktree created on coderos-4080")
-    assert.include(fmtEnsure, "/home/chris/.openagents/worktrees/thr_1234/openagents")
-    assert.include(fmtEnsure, "coax/bin: linked")
-
-    const fmtList = oaDesktop.formatWorktreeOutput(
-      {
-        ok: true,
-        action: "list",
-        worktrees: [
-          {
-            threadId: "thr_1234",
-            repoDir: "openagents",
-            branch: "oa/psionic-14155",
-            head: "abcdef123456",
-            dirty: true,
-            worktreePath: "/home/chris/.openagents/worktrees/thr_1234/openagents"
-          }
-        ]
-      },
-      "coderos-4080"
-    )
-    assert.include(fmtList, "thr_1234/openagents")
-    assert.include(fmtList, "[dirty]")
-
-    const fmtStatus = oaDesktop.formatWorktreeOutput(
-      {
-        ok: true,
-        action: "status",
-        threadId: "thr_1234",
-        repo: "openagentsinc/openagents",
-        branch: "oa/psionic-14155",
-        head: "abcdef123456",
-        worktreePath: "/home/chris/.openagents/worktrees/thr_1234/openagents",
-        dirty: true,
-        status: " M psionic/lib/ir.coax"
-      },
-      "coderos-4080"
-    )
-    assert.include(fmtStatus, "M psionic/lib/ir.coax")
-
-    const fmtRemove = oaDesktop.formatWorktreeOutput(
-      {
-        ok: true,
-        action: "remove",
-        threadId: "thr_1234",
-        removed: [{ worktreePath: "/home/chris/.openagents/worktrees/thr_1234/openagents" }],
-        removedThreadDir: true
-      },
-      "coderos-4080"
-    )
-    assert.include(fmtRemove, "Removed 1 worktree(s)")
-    assert.include(fmtRemove, "cleaned empty thread directory")
   })
 
   it("advertises oa-desktop worktree in workspace-manifest.ts ONLY when an online host advertises worktree_iso", () => {

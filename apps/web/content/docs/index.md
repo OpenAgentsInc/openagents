@@ -21,7 +21,7 @@ Build with open-weight frontier models, hardware-attested Confidential Cloud inf
 - **[Confidential Cloud]({{origin}}/docs/models/confidential-cloud)** — Intel TDX + NVIDIA H100 CC hardware isolation and VRAM zeroing.
 - **[REST API v1]({{origin}}/docs/api)** — Versioned HTTP endpoints, rate limits, streaming SSE, and RFC 9457 errors.
 - **[MCP Reference]({{origin}}/docs/mcp)** — Streamable HTTP `/mcp`, Progressive Gateway `/mcp/gateway`, and OAuth 2.1 discovery.
-- **[CLI Overview]({{origin}}/docs/cli)** — Native `openagents` CLI and standalone `oa-desktop`, `oa-pro`, `oa-mcp`, and `oa-chats` tools.
+- **[CLI Overview]({{origin}}/docs/cli)** — `psionic-code` terminal coding agent and standalone `oa-mcp`, `oa-chats`, and `openagents-mcp` tools.
 
 ## Quickstart
 
@@ -58,17 +58,15 @@ Use OAuth 2.1 with RFC 9728, RFC 8414, and PKCE `S256`:
 }
 ```
 
-### Install CLIs & Workspace SDK
+### Install CLIs
 
 ```sh
+npm install -g psionic-code
 mkdir -p ~/.openagents/bin
-curl -fsSL {{origin}}/oa-desktop.cjs -o ~/.openagents/bin/oa-desktop && chmod +x ~/.openagents/bin/oa-desktop
-curl -fsSL {{origin}}/oa-pro.cjs     -o ~/.openagents/bin/oa-pro     && chmod +x ~/.openagents/bin/oa-pro
-curl -fsSL {{origin}}/oa-mcp.cjs     -o ~/.openagents/bin/oa-mcp     && chmod +x ~/.openagents/bin/oa-mcp
+curl -fsSL {{origin}}/oa-mcp.cjs   -o ~/.openagents/bin/oa-mcp   && chmod +x ~/.openagents/bin/oa-mcp
+curl -fsSL {{origin}}/oa-chats.cjs -o ~/.openagents/bin/oa-chats && chmod +x ~/.openagents/bin/oa-chats
 export PATH="$HOME/.openagents/bin:$PATH"
 ```
-
-For typed TypeScript and Python 3.11+ clients over the Workspace Action Bus, generate or import `@openagentsinc/workspace-sdk` via `oa-pro sdk generate`.
 
 ### Machine-readable discovery
 

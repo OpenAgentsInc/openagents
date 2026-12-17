@@ -37,7 +37,6 @@ export const createSessionTargetHandoff = (
     store,
     backend,
     desktopHostHubOpt,
-    projectWorkspaceStore,
     uploadStoreOpt,
     callbacks
   } = deps
@@ -405,16 +404,6 @@ export const createSessionTargetHandoff = (
           branchName: effectiveBranchName
         })
         .pipe(Effect.ignore)
-
-      if (managed.snapshot.projectId && projectWorkspaceStore._tag === "Some") {
-        yield* projectWorkspaceStore.value
-          .updateThreadState(managed.accountId, managed.snapshot.projectId, sessionId, {
-            executionTarget: toTarget,
-            desktopHostId: toTarget === "desktop" ? toDesktopHostId : null,
-            branchName: effectiveBranchName
-          })
-          .pipe(Effect.ignore)
-      }
 
       managed.activeExecutionTarget = toTarget
       managed.activeDesktopHostId = toTarget === "desktop" ? toDesktopHostId : null

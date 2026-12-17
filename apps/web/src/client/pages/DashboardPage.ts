@@ -16,14 +16,13 @@ import {
   WorkspaceDashboard
 } from "@openagentsinc/ui"
 import { renderSidebarThreadList } from "@openagentsinc/ui/workbench"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { OAComposer } from "@openagentsinc/ui/composer"
 import { buildWorkspaceSidebarThreads } from "../app/sidebarHelpers.ts"
 import { UpdateConversationMetaCommand } from "../commands/SessionCommands.ts"
 import { streamLivePlaygroundCompletion } from "../lib/playgroundStream.ts"
 import {
   AccountBalancesQuery,
   ConversationsStreamQuery,
-  ProjectsQuery,
   TeamsQuery,
   UsageSummaryQuery
 } from "../queries/WorkspaceQueries.ts"
@@ -320,16 +319,6 @@ export const DashboardPage = Html.component({
     teams: {
       query: TeamsQuery,
       args: ({ props }) => (props.signedIn === true ? { refresh: 0 } : undefined)
-    },
-    projects: {
-      query: ProjectsQuery,
-      args: ({ model, props }) =>
-        props.signedIn === true
-          ? {
-              refresh: model.sidebarRefresh,
-              teamId: model.localTeamTouched ? model.localTeamId : (props.activeTeamId ?? null)
-            }
-          : undefined
     },
     conversations: {
       query: ConversationsStreamQuery,
@@ -691,22 +680,20 @@ export const DashboardPage = Html.component({
       ),
     RefreshedSidebar: ($) => $.evolve({ sidebarRefresh: $.model.sidebarRefresh + 1 }),
     SelectedNav: ($, { nav }) =>
-      nav === "home"
-        ? $.evolve({
-            activeNav: nav,
-            conversationId: null,
-            conversationTitle: "",
-            loadedConversationId: null,
-            messages: [],
-            streaming: false,
-            activeAssistantId: null
-          }).run(
-            FocusDashboardComposerCommand.make({}),
-            ...($.props.simpleDec14Launch === true
-              ? [Command.map(Router.push(AppRoute, AppRoute.ChatIndex()), () => Component.noop)]
-              : [])
-          )
-        : $.run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)),
+      $.evolve({
+        activeNav: nav === "home" ? nav : "home",
+        conversationId: null,
+        conversationTitle: "",
+        loadedConversationId: null,
+        messages: [],
+        streaming: false,
+        activeAssistantId: null
+      }).run(
+        FocusDashboardComposerCommand.make({}),
+        ...($.props.simpleDec14Launch === true
+          ? [Command.map(Router.push(AppRoute, AppRoute.ChatIndex()), () => Component.noop)]
+          : [])
+      ),
     PickedTeam: ($, { teamId }) =>
       $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
         DashboardEmit.SelectedTeam({ teamId })
@@ -1258,9 +1245,9 @@ export const DashboardPage = Html.component({
     const emptyPromptPlaceholder = "What are you trying to accomplish?"
     const simpleDec14 = props.simpleDec14Launch === true
     const composer = OAComposer(h, {
-      key: "dashboard-prosemirror-composer",
+      key: "dashboard-textarea-composer",
       props: {
-        editorEngine: "prosemirror",
+        editorEngine: "textarea",
         models: availableModels,
         model: activeModelOption.id,
         showModelPicker: availableModels.length > 0,
@@ -1315,9 +1302,6 @@ export const DashboardPage = Html.component({
       }
     })
 
-    const projects = AsyncResult.isSuccess(h.queries.projects)
-      ? h.queries.projects.value.projects
-      : []
     const rawConversations =
       AsyncResult.isSuccess(h.queries.conversations) &&
       Array.isArray(h.queries.conversations.value?.conversations)
@@ -1325,7 +1309,7 @@ export const DashboardPage = Html.component({
         : []
     const sidebarThreads = buildWorkspaceSidebarThreads<typeof DashboardMessage.Type>({
       conversations: rawConversations,
-      projects,
+      projects: [],
       nowMs: Date.now(),
       ...(model.conversationId !== null ? { activeSessionId: model.conversationId } : {}),
       activeSessionRunning: model.streaming,

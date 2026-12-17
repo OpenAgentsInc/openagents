@@ -17,7 +17,6 @@ import { resolveTheme } from "@openagentsinc/ui/tokens"
 import { generateFallbackPromptSuggestions } from "../../acp/normalizer.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { Composer } from "../components/Composer.ts"
-import { sanitizeRsiActionHref } from "@openagentsinc/ui/rsi"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
 import { AppMessage, type AppModel, type AppViewH, type DesktopHostSelectSummary } from "./AppTypes.ts"
 
@@ -367,37 +366,7 @@ export const renderActiveSessionChatMain = (
                   messageCount: baseMessages.length
                 })
               },
-              onMcpAppOpenLink: ({ url }) => AppMessage.RequestedMcpAppOpenLink({ url }),
-              selectedRsiCapMicrosByLoopId: Object.fromEntries(
-                Object.entries(model.rsiLoopOverrides ?? {})
-                  .filter(([, v]) => v.monthlyCapUsdMicros !== undefined)
-                  .map(([k, v]) => [k, v.monthlyCapUsdMicros!])
-              ),
-              selectingRsiCapMicrosByLoopId: Object.fromEntries(
-                Object.entries(model.rsiLoopOverrides ?? {})
-                  .filter(([, v]) => v.selectingCapMicros !== undefined)
-                  .map(([k, v]) => [k, v.selectingCapMicros ?? null])
-              ),
-              startingRsiLoopIds: Object.entries(model.rsiLoopOverrides ?? {})
-                .filter(([, v]) => v.busyAction === "start")
-                .map(([k]) => k),
-              busyRsiLoopIds: Object.entries(model.rsiLoopOverrides ?? {})
-                .filter(([, v]) => v.busyAction === "raise_cap" || v.busyAction === "resume")
-                .map(([k]) => k),
-              onSelectRsiCapMicros: ({ loopId, capMicros }) =>
-                AppMessage.SelectedRsiPresetCap({ loopId, capMicros }),
-              onStartRsiLoop: ({ loopId, selectedCapMicros }) =>
-                AppMessage.StartedRsiLoopFromCard({ loopId, selectedCapMicros }),
-              onAdjustRsiInChat: ({ loopId }) =>
-                AppMessage.EditedPrompt({ text: `/rsi cap ${loopId} $50` }),
-              onOpenRsiArtifact: ({ artifact }) => {
-                const safeHref = sanitizeRsiActionHref(artifact.href)
-                return safeHref !== undefined
-                  ? AppMessage.RequestedMcpAppOpenLink({ url: safeHref })
-                  : AppMessage.EditedPrompt({ text: `/rsi status` })
-              },
-              onRaiseRsiCap: ({ loopId }) => AppMessage.RaisedRsiCapFromCard({ loopId }),
-              onResumeRsiLoop: ({ loopId }) => AppMessage.ResumedRsiLoopFromCard({ loopId })
+              onMcpAppOpenLink: ({ url }) => AppMessage.RequestedMcpAppOpenLink({ url })
             }),
 
       model.activeConversationArchived

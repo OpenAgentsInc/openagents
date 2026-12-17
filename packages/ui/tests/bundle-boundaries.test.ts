@@ -77,8 +77,8 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  it("isolates prosemirror-* strictly to @openagentsinc/ui/composer/prosemirror (0 prosemirror in root, ai, primitives & core composer)", () => {
-    const nonProseMirrorEntries = [
+  it("enforces zero prosemirror-* imports across all @openagentsinc/ui entrypoints", () => {
+    const entries = [
       "src/index.ts",
       "src/contracts/index.ts",
       "src/tokens/index.ts",
@@ -92,7 +92,7 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       "src/voice/index.ts",
       "src/RsiLoopPrimitives.ts"
     ]
-    for (const rel of nonProseMirrorEntries) {
+    for (const rel of entries) {
       const graph = collectTransitiveGraph(path.join(pkgRoot, rel))
       const pmHits = [...graph].filter((node) => node.includes("prosemirror"))
       expect(pmHits, `${rel} must not transitively import prosemirror-*`).toEqual([])

@@ -22,7 +22,6 @@ import {
 import { Auth, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
-import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { isValidRouteAuthScope } from "../server/routes/routeAuth.ts"
 import { WORKBENCH_ROUTE_SPECS, WorkbenchRoutes } from "../server/routes/workbenchRoutes.ts"
 import { WORKSPACE_PROXY_ROUTE_SPECS, WorkspaceProxyRoutes } from "../server/routes/workspaceProxyRoutes.ts"
@@ -97,7 +96,6 @@ const makeWorkbenchServer = async (opts: {
     }).pipe(Effect.provide(SessionEventStore.layerMemory))
   )
   const teamStore = opts.teamStore ?? TeamProjectStore.makeMemory()
-  const projectWorkspaceStore = ProjectWorkspaceStore.makeMemory(teamStore)
   const desktopHub = opts.desktopHub ?? DesktopHostHub.makeMemory()
   const syncTokens = SyncTokenService.makeEphemeral()
   const authLayer = Layer.succeed(
@@ -118,7 +116,6 @@ const makeWorkbenchServer = async (opts: {
     ghPrLayer,
     Layer.succeed(SessionEventStore, store),
     Layer.succeed(TeamProjectStore, teamStore),
-    Layer.succeed(ProjectWorkspaceStore, projectWorkspaceStore),
     Layer.succeed(DesktopHostHub, desktopHub),
     Layer.succeed(SyncTokenService, syncTokens),
     opts.backendLayer ?? WorkerBackend.layerUnattached(),
@@ -134,8 +131,8 @@ const makeWorkbenchServer = async (opts: {
     store,
     teamStore,
     desktopHub,
-    handler: web.handler,
-    dispose: web.dispose
+    handler: (req: Request) => web.handler(req),
+    dispose: () => web.dispose()
   }
 }
 

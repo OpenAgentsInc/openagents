@@ -20,10 +20,6 @@ import {
   ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
 import {
-  SurgeryModelFamilySchema,
-  SurgeryVizModeSchema
-} from "@openagentsinc/shared/behavioral-surgery-viz.ts"
-import {
   AppProjectItem,
   AppProjectWorkspaceData,
   AppTeamDetails,
@@ -179,16 +175,6 @@ export const AppMsg = UiSchema.TaggedEnum({
     content: Schema.NullOr(Schema.String),
     truncated: Schema.Boolean,
     error: Schema.NullOr(Schema.String)
-  },
-  ChatInfoToggledRsiPause: {
-    action: Schema.Literals(["pause", "resume"]),
-    loopId: Schema.String
-  },
-  ChatInfoRaisedRsiCap: {
-    loopId: Schema.String
-  },
-  ChatInfoRsiActionSettled: {
-    loopId: Schema.String
   },
   ToggledRecentGroup: {},
   ClickedLoadMoreConversations: {},
@@ -573,7 +559,6 @@ export const AppMsg = UiSchema.TaggedEnum({
   OpenedJob: { id: Schema.String },
   ClosedJobPane: {},
   ToggledJobPane: {},
-  ToggledApprovalsDrawer: {},
   RequestedForkFromTurn: {
     sessionId: Schema.String,
     replySeq: Schema.Number,
@@ -646,72 +631,12 @@ export const AppMsg = UiSchema.TaggedEnum({
   LocalModelToggledBootstrap: { enabled: Schema.Boolean },
   LocalModelDismissedError: {},
 
-  // Unified right split pane & Qwen4-35B-A3B Effect 3D Inference Visualizer
+  // Unified right split pane
   SwitchedRightPaneMode: {
-    mode: Schema.Literals(["subagent", "jobs", "surgery_studio"])
+    mode: Schema.Literals(["subagent", "jobs"])
   },
   ToggledRightPaneExpanded: {},
   RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean },
-
-  // Behavioral Surgery 3D Studio (@openagentsinc/effect-3d)
-  ToggledSurgeryStudio: {},
-  OpenedSurgeryStudio: {
-    mode: Schema.optional(SurgeryVizModeSchema),
-    armId: Schema.optional(Schema.Literals(["arm1_base", "arm2_spellbreaker", "arm3_psionic"]))
-  },
-  ClosedSurgeryStudio: {},
-  SurgeryStudioSelectedMode: {
-    mode: SurgeryVizModeSchema,
-    layerIndex: Schema.optional(Schema.Number)
-  },
-  SurgeryStudioSelectedFamily: { modelFamily: SurgeryModelFamilySchema },
-  SurgeryStudioSelectedArm: {
-    armId: Schema.Literals(["arm1_base", "arm2_spellbreaker", "arm3_psionic"])
-  },
-  SurgeryStudioSelectedLayer: { layerIndex: Schema.Number },
-  SurgeryStudioToggledProtectEdited: {},
-  SurgeryStudioToggledAccent: {},
-  SurgeryStudioToggledFreeze: {},
-  SurgeryStudioToggledLabels: {},
-  SurgeryStudioToggledDetails: { open: Schema.Boolean },
-  SurgeryStudioSwitchedSubpanel: {
-    subpanel: Schema.Literals(["inspector", "marketplace", "commission"])
-  },
-  SurgeryStudioRequestedPopout: { poppedOut: Schema.Boolean },
-  SurgeryStudioPopoutSettled: { poppedOut: Schema.Boolean },
-  SurgeryStudioSnapshotSynced: {
-    snapshot: Schema.Unknown,
-    poppedOut: Schema.Boolean
-  },
-  SurgeryStudioRequestedHotSwap: {
-    armId: Schema.Literals(["arm1_base", "arm2_spellbreaker", "arm3_psionic"])
-  },
-  SurgeryStudioHotSwapSettled: {
-    ok: Schema.Boolean,
-    note: Schema.String
-  },
-  SurgeryStudioSubmittedCommission: {
-    objectiveProfile: Schema.String,
-    varKeep: Schema.Number,
-    maxRank: Schema.Number,
-    maxKlNats: Schema.Number,
-    usdCapCents: Schema.Number
-  },
-  SurgeryStudioJobCommissioned: {
-    ok: Schema.Boolean,
-    note: Schema.String,
-    job: Schema.Struct({
-      jobId: Schema.String,
-      modelFamily: SurgeryModelFamilySchema,
-      objectiveProfile: Schema.String,
-      usdCapCents: Schema.Number,
-      varKeep: Schema.Number,
-      maxRank: Schema.Number,
-      maxKlNats: Schema.Number,
-      status: Schema.Literals(["queued", "running", "completed"]),
-      createdAtMs: Schema.Number
-    })
-  },
 
   // Interactive question_asked forms (`forms.ask` / `question` tool / MCP elicitations / delegates)
   QuestionAskedReceived: { question: AppPendingQuestion },
