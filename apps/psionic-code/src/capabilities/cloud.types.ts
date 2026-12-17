@@ -5,7 +5,18 @@
  * and `cloud.live.ts` under `--conditions=psionic-cloud` (v0.3+ / `test:cloud`).
  */
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
-import type { AvailableModelOption } from "../chat/provider.ts"
+import type { ReasoningEffortProfile } from "../chat/preferences.ts"
+import type {
+  AvailableModelOption,
+  ChatEndpoint,
+  ChatMessage,
+  ChatWireProtocol,
+  ExecutionMode,
+  NonStreamingChatTurnResult,
+  ParsedSseChunk,
+  ResolvedChatSelection,
+  SerializeMultimodalOptions
+} from "../chat/provider.ts"
 import type {
   InvokeOpenAgentsRsiActionOptions,
   InvokeOpenAgentsRsiActionResult
@@ -21,7 +32,7 @@ import type {
   OtelSpanInput,
   OtlpFlushResult
 } from "../telemetry/otel.ts"
-import type { WorkspaceTool } from "../tools/workspaceTools.ts"
+import type { ToolWireDefinition, WorkspaceTool } from "../tools/workspaceTools.ts"
 
 export interface ProbedModelSummary {
   readonly id: string
@@ -62,6 +73,32 @@ export interface CloudDiscoveryResult {
   readonly cloudAuth?: OpenAgentsStoredAuth | undefined
 }
 
+export interface AnthropicSystemBlockLike {
+  readonly type: "text"
+  readonly text: string
+  readonly cache_control?: { readonly type: "ephemeral" } | undefined
+}
+
+export interface BuildAnthropicRequestInput {
+  readonly endpoint: ChatEndpoint
+  readonly normalizedBaseUrl: string
+  readonly headers: Headers
+  readonly messages: ReadonlyArray<ChatMessage>
+  readonly systemMessages: string
+  readonly tools: ReadonlyArray<ToolWireDefinition>
+  readonly toolChoice: "auto" | "none" | undefined
+  readonly reasoningEffort: ReasoningEffortProfile | undefined
+  readonly stream: boolean
+}
+
+export interface BuiltAnthropicRequestSpec {
+  readonly isAnthropic: true
+  readonly url: string
+  readonly headers: Headers
+  readonly body: string
+  readonly systemMessages: string
+}
+
 export interface CloudCapabilities {
   readonly cloudEnabled: boolean
   readonly remoteEnabled: boolean
@@ -78,6 +115,60 @@ export interface CloudCapabilities {
     fetchImpl: typeof fetch
   ) => Promise<string | undefined>
   readonly isOpenCodeInferenceUrl: (normalizedBaseUrl: string) => boolean
+  readonly buildOpenAgentsCloudEndpoint: (
+    cloudAuth: OpenAgentsStoredAuth,
+    modelId: string,
+    env?: Readonly<Record<string, string | undefined>>
+  ) => ChatEndpoint
+  readonly selectDefaultCloudCatalogEndpoint: (
+    catalog: ReadonlyArray<AvailableModelOption>,
+    mode: ExecutionMode
+  ) => ChatEndpoint | undefined
+  readonly resolveExplicitCloudSelection: (input: {
+    readonly explicitModel: string
+    readonly mode: ExecutionMode
+    readonly cloudAuth: OpenAgentsStoredAuth | undefined
+    readonly catalog: ReadonlyArray<AvailableModelOption>
+    readonly env: Readonly<Record<string, string | undefined>>
+  }) => ResolvedChatSelection | undefined
+  readonly isVisionCapableEndpoint: (
+    endpoint: Pick<ChatEndpoint, "model"> & {
+      readonly provider?: string | undefined
+      readonly protocol?: ChatWireProtocol | undefined
+      readonly baseUrl?: string | undefined
+    }
+  ) => boolean
+  readonly serializeVisionOpenAiMessages: (
+    messages: ReadonlyArray<ChatMessage>,
+    preserveReasoning: boolean,
+    targetEndpoint?: Pick<ChatEndpoint, "model" | "baseUrl"> & {
+      readonly provider?: string | undefined
+      readonly protocol?: ChatWireProtocol | undefined
+    },
+    multimodalOptions?: SerializeMultimodalOptions
+  ) => ReadonlyArray<object>
+  readonly resolveCloudOpenAiReasoningEffort: (
+    normalizedBaseUrl: string,
+    isDeepSeek: boolean,
+    effort: ReasoningEffortProfile | undefined
+  ) => ReasoningEffortProfile | "max" | undefined
+  readonly parseAnthropicSsePayload: (rawJson: unknown) => ParsedSseChunk | undefined
+  readonly serializeAnthropicSystemBlocks: (
+    systemPrompt: string
+  ) => ReadonlyArray<AnthropicSystemBlockLike>
+  readonly serializeAnthropicMessages: (
+    messages: ReadonlyArray<ChatMessage>,
+    targetModel?: string | undefined,
+    multimodalOptions?: SerializeMultimodalOptions
+  ) => ReadonlyArray<object>
+  readonly buildAnthropicRequestSpec: (
+    input: BuildAnthropicRequestInput
+  ) => BuiltAnthropicRequestSpec
+  readonly parseAnthropicNonStreamingResponse: (
+    rec: Record<string, unknown>,
+    endpointModel: string,
+    elapsedMs: number
+  ) => NonStreamingChatTurnResult
   readonly executeCustomProviderSlashCommand: (
     args: ReadonlyArray<string>,
     homeDir?: string

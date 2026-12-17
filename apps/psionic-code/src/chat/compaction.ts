@@ -43,7 +43,24 @@ export interface CompactionResult {
   readonly beforeTokens: number
   readonly afterTokens: number
   readonly usedModel: boolean
+  readonly shrinkAttempts?: number | undefined
 }
+
+export const SHRINK_STEPS = [0.85, 0.7, 0.5, 0.35] as const
+export const TRANSCRIPT_LEVEL_FULL = 0 as const
+export const TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED = 1 as const
+export const TRANSCRIPT_LEVEL_OUTPUTS_REMOVED = 2 as const
+export const TRANSCRIPT_LEVEL_USER_ONLY = 3 as const
+export const TRANSCRIPT_LEVEL_OMITTED = 4 as const
+export const TRANSCRIPT_LEVELS = [
+  TRANSCRIPT_LEVEL_FULL,
+  TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED,
+  TRANSCRIPT_LEVEL_OUTPUTS_REMOVED,
+  TRANSCRIPT_LEVEL_USER_ONLY,
+  TRANSCRIPT_LEVEL_OMITTED
+] as const
+export type CompactionTranscriptLevel = (typeof TRANSCRIPT_LEVELS)[number]
+export const TRANSCRIPT_CLIP_CHARS = 2_000
 
 export function estimateMessageTokens(message: ChatMessage): number {
   let chars = message.content.length + 16
@@ -144,6 +161,153 @@ function serializeHistoryForCompaction(history: ReadonlyArray<ChatMessage>): str
   return `${joined.slice(0, 6_000)}\n\n…[earlier middle omitted]…\n\n${joined.slice(-16_000)}`
 }
 
+function clipCodepoints(text: string, maxCodepoints: number): string {
+  if (text.length <= maxCodepoints) return text
+  const cps = Array.from(text)
+  if (cps.length <= maxCodepoints) return text
+  return `${cps.slice(0, maxCodepoints).join("")}\n…[clipped]`
+}
+
+function groupIntoCompactionExchanges(
+  history: ReadonlyArray<ChatMessage>
+): ReadonlyArray<ReadonlyArray<ChatMessage>> {
+  const exchanges: Array<Array<ChatMessage>> = []
+  let current: Array<ChatMessage> = []
+  for (const msg of history) {
+    if (msg.role === "system") continue
+    if (msg.role === "user" && current.length > 0) {
+      exchanges.push(current)
+      current = [msg]
+    } else {
+      current.push(msg)
+    }
+  }
+  if (current.length > 0) exchanges.push(current)
+  return exchanges
+}
+
+function renderExchangeAtLevel(
+  exchange: ReadonlyArray<ChatMessage>,
+  level: CompactionTranscriptLevel
+): string {
+  if (level === TRANSCRIPT_LEVEL_OMITTED) return ""
+  const parts: Array<string> = []
+  for (const msg of exchange) {
+    const imageNote =
+      msg.images && msg.images.length > 0
+        ? `\n${summarizeStrippedImageAttachments(msg.images, "compacted")}`
+        : ""
+    if (msg.role === "user") {
+      const body =
+        level >= TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED
+          ? clipCodepoints(msg.content, TRANSCRIPT_CLIP_CHARS)
+          : msg.content
+      parts.push(`[USER]\n${body}${imageNote}`)
+      continue
+    }
+    if (level === TRANSCRIPT_LEVEL_USER_ONLY) continue
+    if (msg.role === "assistant") {
+      const body =
+        level >= TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED
+          ? clipCodepoints(msg.content, TRANSCRIPT_CLIP_CHARS)
+          : msg.content
+      const calls =
+        msg.toolCalls && msg.toolCalls.length > 0
+          ? level >= TRANSCRIPT_LEVEL_OUTPUTS_REMOVED
+            ? `\nTools: ${msg.toolCalls.map((c) => c.name).join(", ")}`
+            : `\nTools: ${msg.toolCalls
+                .map((c) => `${c.name}(${clipCodepoints(c.arguments, 160)})`)
+                .join(", ")}`
+          : ""
+      parts.push(`[ASSISTANT]\n${body}${calls}`)
+      continue
+    }
+    if (msg.role === "tool") {
+      const toolLabel = msg.toolName ?? "tool"
+      if (level >= TRANSCRIPT_LEVEL_OUTPUTS_REMOVED) {
+        parts.push(`[TOOL:${toolLabel}]\n[tool output omitted during compaction]`)
+      } else if (level === TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED) {
+        parts.push(
+          `[TOOL:${toolLabel}]\n${clipCodepoints(msg.content, TRANSCRIPT_CLIP_CHARS)}${imageNote}`
+        )
+      } else {
+        parts.push(`[TOOL:${toolLabel}]\n${msg.content}${imageNote}`)
+      }
+    }
+  }
+  if (level === TRANSCRIPT_LEVEL_USER_ONLY && parts.length > 0) {
+    parts.push("[assistant and tool output omitted]")
+  }
+  return parts.join("\n\n")
+}
+
+export interface ProgressiveCompactionTranscript {
+  readonly text: string
+  readonly levels: ReadonlyArray<CompactionTranscriptLevel>
+  readonly omittedExchanges: number
+}
+
+/**
+ * Progressively degrades conversation exchanges oldest-first across 5 `TRANSCRIPT_LEVELS`
+ * (`FULL -> OUTPUTS_CLIPPED -> OUTPUTS_REMOVED -> USER_ONLY -> OMITTED`) until the rendered
+ * compaction transcript fits within `targetTokens`, never omitting the newest exchange.
+ */
+export function buildProgressiveCompactionTranscript(
+  history: ReadonlyArray<ChatMessage>,
+  targetTokens: number
+): ProgressiveCompactionTranscript | undefined {
+  if (targetTokens <= 0) return undefined
+  const exchanges = groupIntoCompactionExchanges(history)
+  if (exchanges.length === 0) return undefined
+
+  const levels: Array<CompactionTranscriptLevel> = exchanges.map(() => TRANSCRIPT_LEVEL_FULL)
+  const renderCurrent = (): { readonly text: string; readonly omittedExchanges: number } => {
+    let omittedExchanges = 0
+    const renderedBlocks: Array<string> = []
+    for (let i = 0; i < exchanges.length; i += 1) {
+      const lvl = levels[i]!
+      if (lvl === TRANSCRIPT_LEVEL_OMITTED) {
+        omittedExchanges += 1
+        continue
+      }
+      const block = renderExchangeAtLevel(exchanges[i]!, lvl)
+      if (block.length > 0) renderedBlocks.push(block)
+    }
+    const prefix =
+      omittedExchanges > 0 ? `[${omittedExchanges} earlier exchange(s) omitted]\n\n` : ""
+    return { text: `${prefix}${renderedBlocks.join("\n\n")}`, omittedExchanges }
+  }
+
+  let current = renderCurrent()
+  if (estimateConservativeTokensFromChars(current.text.length) <= targetTokens) {
+    return { text: current.text, levels: [...levels], omittedExchanges: current.omittedExchanges }
+  }
+
+  const degradableLevels: ReadonlyArray<CompactionTranscriptLevel> = [
+    TRANSCRIPT_LEVEL_OUTPUTS_CLIPPED,
+    TRANSCRIPT_LEVEL_OUTPUTS_REMOVED,
+    TRANSCRIPT_LEVEL_USER_ONLY,
+    TRANSCRIPT_LEVEL_OMITTED
+  ]
+  for (const nextLevel of degradableLevels) {
+    const limitIdx =
+      nextLevel === TRANSCRIPT_LEVEL_OMITTED ? exchanges.length - 1 : exchanges.length
+    for (let i = 0; i < limitIdx; i += 1) {
+      if (levels[i]! >= nextLevel) continue
+      levels[i] = nextLevel
+      current = renderCurrent()
+      if (estimateConservativeTokensFromChars(current.text.length) <= targetTokens) {
+        return { text: current.text, levels: [...levels], omittedExchanges: current.omittedExchanges }
+      }
+    }
+  }
+
+  const maxChars = Math.max(64, Math.floor(targetTokens * CONSERVATIVE_CHARS_PER_TOKEN))
+  const finalText =
+    current.text.length > maxChars ? clipCodepoints(current.text, maxChars) : current.text
+  return { text: finalText, levels: [...levels], omittedExchanges: current.omittedExchanges }
+}
+
 export function compactConversationHistory(
   endpoint: ChatEndpoint,
   history: ReadonlyArray<ChatMessage>,
@@ -174,39 +338,94 @@ export function compactConversationHistory(
       options.focus && options.focus.trim().length > 0
         ? `\nPay special attention to: ${options.focus.trim()}`
         : ""
-
-    const compactionMessages: ReadonlyArray<ChatMessage> = [
-      {
-        role: "system",
-        content:
-          "You condense coding-agent conversation transcripts into crisp, high-signal continuation summaries. Preserve exact file paths, symbol names, edits made, commands run, test results, user preferences, and remaining open tasks. Never invent facts."
-      },
-      {
-        role: "user",
-        content:
-          `Summarize the following conversation for seamless continuation in under 350 words using concise bullet sections (Goal, Files & Changes, Decisions & Facts, Open Next Steps).${focusLine}\n\n` +
-          serializeHistoryForCompaction(history)
-      }
-    ]
-
-    let modelSummary = ""
-    const modelAttempt = yield* streamChatTurn(endpoint, compactionMessages, {
-      toolChoice: "none",
-      signal: options.signal,
-      fetchImpl: options.fetchImpl,
-      retry: options.retry ?? BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS
-    }).pipe(
-      Stream.runForEach((event) =>
-        Effect.sync(() => {
-          if (ChatTurnEvent.guards.Done(event)) {
-            modelSummary = event.text.trim()
-          }
-        })
-      ),
-      Effect.isSuccess
+    const systemPrompt =
+      "You condense coding-agent conversation transcripts into crisp, high-signal continuation summaries. Preserve exact file paths, symbol names, edits made, commands run, test results, user preferences, and remaining open tasks. Never invent facts."
+    const userInstructionPrefix =
+      `Summarize the following conversation for seamless continuation in under 350 words using concise bullet sections (Goal, Files & Changes, Decisions & Facts, Open Next Steps).${focusLine}\n\n`
+    const promptOverheadTokens = estimateConservativeTokensFromChars(
+      systemPrompt.length + userInstructionPrefix.length + 64
     )
 
-    const usedModel = modelAttempt && modelSummary.length > 0
+    // Background side-inference strictly caps non-overflow retries (0 by default via ModelRetry)
+    const effectiveRetry: ProviderRetryOptions = options.retry
+      ? {
+          ...options.retry,
+          maxRetries: Math.min(1, Math.max(0, Math.floor(options.retry.maxRetries ?? 0))),
+          fallbackEndpoints: [],
+          nonStreamingFallbackOnOverload: false
+        }
+      : BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS
+
+    const runSummaryStream = (transcriptText: string) =>
+      Effect.gen(function* () {
+        let outText = ""
+        const messages: ReadonlyArray<ChatMessage> = [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `${userInstructionPrefix}${transcriptText}` }
+        ]
+        yield* streamChatTurn(endpoint, messages, {
+          toolChoice: "none",
+          signal: options.signal,
+          fetchImpl: options.fetchImpl,
+          retry: effectiveRetry
+        }).pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              if (ChatTurnEvent.guards.Done(event)) {
+                outText = event.text.trim()
+              }
+            })
+          )
+        )
+        return outText
+      }).pipe(Effect.result)
+
+    const initialTranscript = serializeHistoryForCompaction(history)
+    let lastTranscriptLen = initialTranscript.length
+    let modelSummary = ""
+    let shrinkAttempts = 0
+
+    const firstAttempt = yield* runSummaryStream(initialTranscript)
+    if (firstAttempt._tag === "Success") {
+      modelSummary = firstAttempt.success
+    } else if (!options.signal?.aborted && isContextOverflowError(firstAttempt.failure)) {
+      const initialPromptTokens =
+        promptOverheadTokens + estimateConservativeTokensFromChars(initialTranscript.length)
+      let baselineTokens = initialPromptTokens
+      const parsedLimit = parseExplicitContextLimitFromError(firstAttempt.failure.message)
+      if (parsedLimit !== undefined) {
+        baselineTokens = Math.min(baselineTokens, parsedLimit)
+      }
+
+      for (const factor of SHRINK_STEPS) {
+        if (options.signal?.aborted) break
+        const targetTranscriptTokens = Math.max(
+          48,
+          Math.floor(baselineTokens * factor) - promptOverheadTokens
+        )
+        const shrunk = buildProgressiveCompactionTranscript(history, targetTranscriptTokens)
+        if (!shrunk || shrunk.text.length === 0) continue
+        if (shrunk.text.length >= lastTranscriptLen && factor !== SHRINK_STEPS[SHRINK_STEPS.length - 1]) {
+          continue
+        }
+        lastTranscriptLen = shrunk.text.length
+        shrinkAttempts += 1
+        const retryOutcome = yield* runSummaryStream(shrunk.text)
+        if (retryOutcome._tag === "Success") {
+          modelSummary = retryOutcome.success
+          break
+        }
+        if (!isContextOverflowError(retryOutcome.failure)) {
+          break
+        }
+        const retryLimit = parseExplicitContextLimitFromError(retryOutcome.failure.message)
+        if (retryLimit !== undefined) {
+          baselineTokens = Math.min(baselineTokens, retryLimit)
+        }
+      }
+    }
+
+    const usedModel = modelSummary.length > 0
     const summary = usedModel
       ? modelSummary
       : buildExtractiveFallbackSummary(history, options.focus)
@@ -235,7 +454,8 @@ export function compactConversationHistory(
       afterMessages: compactedMessages.length,
       beforeTokens,
       afterTokens,
-      usedModel
+      usedModel,
+      ...(shrinkAttempts > 0 ? { shrinkAttempts } : {})
     }
   })
 }
@@ -1695,6 +1915,30 @@ export interface PostCompactionMcpInstruction {
   readonly instructions: string
 }
 
+export const MAX_RESTORED_SUBAGENTS = 20
+export const MAX_RESTORED_IDLE_SUBAGENTS = 10
+export const MAX_RESTORED_BACKGROUND_TASKS = 16
+
+export interface PostCompactionSubagentEntry {
+  readonly id: string
+  readonly subagentType?: string | undefined
+  readonly description?: string | undefined
+  readonly status: "running" | "idle" | "completed" | "failed" | "error" | "stopped"
+  readonly taskId?: string | undefined
+  readonly model?: string | undefined
+  readonly startTime?: number | undefined
+}
+
+export interface PostCompactionBackgroundTaskEntry {
+  readonly id: string
+  readonly kind: string
+  readonly label: string
+  readonly status: "running"
+  readonly command?: string | undefined
+  readonly outputFile?: string | undefined
+  readonly subagentId?: string | undefined
+}
+
 export interface PostCompactionRestorationInput {
   readonly mode: PostCompactionMode
   /** Reactive overflow attempt number (attempt >= 2 skips heavy file re-reads). */
@@ -1703,6 +1947,8 @@ export interface PostCompactionRestorationInput {
   readonly existingMessages?: ReadonlyArray<ChatMessage> | undefined
   readonly recentFiles?: ReadonlyArray<PostCompactionFileEntry> | undefined
   readonly todos?: ReadonlyArray<PostCompactionTodoItem> | undefined
+  readonly subagents?: ReadonlyArray<PostCompactionSubagentEntry> | undefined
+  readonly backgroundTasks?: ReadonlyArray<PostCompactionBackgroundTaskEntry> | undefined
   readonly plan?: PostCompactionPlanState | undefined
   readonly invokedSkills?: ReadonlyArray<PostCompactionInvokedSkill> | undefined
   /** Optional pre-formatted `<invoked_skills>...</invoked_skills>` block. */
@@ -1718,6 +1964,8 @@ export interface PostCompactionRestorationOutput {
   readonly messages: ReadonlyArray<ChatMessage>
   readonly restoredFiles: ReadonlyArray<string>
   readonly restoredTodoCount: number
+  readonly restoredSubagentCount: number
+  readonly restoredTaskCount: number
   readonly restoredPlan: boolean
   readonly restoredSkillCount: number
   readonly restoredMcpServerCount: number
@@ -1758,6 +2006,81 @@ function formatRestoredTodosXml(todos: ReadonlyArray<PostCompactionTodoItem>): {
   }
   lines.push("</restored_todos>")
   return { xml: lines.join("\n"), count: todos.length }
+}
+
+/**
+ * Selects active subagents first, followed by up to `MAX_RESTORED_IDLE_SUBAGENTS` most recent
+ * idle/completed subagents (capped at `MAX_RESTORED_SUBAGENTS`), matching OpenCode's
+ * `compaction-subagents.ts` child-preservation policy.
+ */
+export function selectSubagentsForRestoration(
+  entries: ReadonlyArray<PostCompactionSubagentEntry>,
+  runningSubagentIds?: ReadonlySet<string>
+): ReadonlyArray<PostCompactionSubagentEntry> {
+  if (entries.length === 0) return []
+  const seen = new Set<string>()
+  const active: Array<PostCompactionSubagentEntry> = []
+  const idle: Array<PostCompactionSubagentEntry> = []
+
+  for (const item of entries) {
+    const id = item.id.trim()
+    if (id.length === 0 || seen.has(id)) continue
+    seen.add(id)
+    const isRunning = item.status === "running" || (runningSubagentIds?.has(id) ?? false)
+    if (isRunning) {
+      active.push({ ...item, id, status: "running" })
+    } else {
+      idle.push({ ...item, id })
+    }
+  }
+
+  idle.sort((a, b) => (b.startTime ?? 0) - (a.startTime ?? 0))
+  return [...active, ...idle.slice(0, MAX_RESTORED_IDLE_SUBAGENTS)].slice(0, MAX_RESTORED_SUBAGENTS)
+}
+
+function formatRestoredSubagentsXml(
+  entries: ReadonlyArray<PostCompactionSubagentEntry>,
+  runningSubagentIds?: ReadonlySet<string>
+): { readonly xml: string; readonly count: number } {
+  const selected = selectSubagentsForRestoration(entries, runningSubagentIds)
+  if (selected.length === 0) return { xml: "", count: 0 }
+  const activeCount = selected.filter((s) => s.status === "running").length
+  const idleCount = selected.length - activeCount
+  const lines: Array<string> = [
+    `<restored_subagents active="${activeCount}" idle="${idleCount}" total="${selected.length}">`,
+    "Existing subagents survive compaction — resume or inspect them by id instead of spawning duplicates:"
+  ]
+  for (const sub of selected) {
+    const typeTag = sub.subagentType ? ` [${sub.subagentType}]` : ""
+    const desc = (sub.description ?? "").replace(/\s+/g, " ").trim().slice(0, 120)
+    const taskTag = sub.taskId ? ` task_id=${sub.taskId}` : ""
+    lines.push(
+      `- (${sub.status}) id=${sub.id}${typeTag}${taskTag}${desc.length > 0 ? ` — ${desc}` : ""}`
+    )
+  }
+  lines.push("</restored_subagents>")
+  return { xml: lines.join("\n"), count: selected.length }
+}
+
+function formatRestoredBackgroundTasksXml(
+  tasks: ReadonlyArray<PostCompactionBackgroundTaskEntry>
+): { readonly xml: string; readonly count: number } {
+  const running = tasks
+    .filter((t) => t.status === "running" && t.id.trim().length > 0)
+    .slice(0, MAX_RESTORED_BACKGROUND_TASKS)
+  if (running.length === 0) return { xml: "", count: 0 }
+  const lines: Array<string> = [
+    `<restored_background_tasks running="${running.length}">`,
+    "Running background tasks survive compaction — check progress with task_output or stop with task_stop:"
+  ]
+  for (const task of running) {
+    const cmdOrLabel = (task.command ?? task.label).replace(/\s+/g, " ").trim().slice(0, 120)
+    const outAttr = task.outputFile ? ` output_file=${task.outputFile}` : ""
+    const subAttr = task.subagentId ? ` subagent_id=${task.subagentId}` : ""
+    lines.push(`- (${task.kind}) id=${task.id}${subAttr}${outAttr} — ${cmdOrLabel}`)
+  }
+  lines.push("</restored_background_tasks>")
+  return { xml: lines.join("\n"), count: running.length }
 }
 
 function formatRestoredPlanXml(
@@ -1932,6 +2255,8 @@ export function buildPostCompactionRestoration(
   const sections: Array<string> = []
   const restoredFiles: Array<string> = []
   let restoredTodoCount = 0
+  let restoredSubagentCount = 0
+  let restoredTaskCount = 0
   let restoredPlan = false
   let restoredMcpServerCount = 0
 
@@ -1946,6 +2271,37 @@ export function buildPostCompactionRestoration(
       sections.push(boundedTodo)
       remainingChars = Math.max(0, remainingChars - boundedTodo.length - 2)
       restoredTodoCount = todoFormatted.count
+    }
+  }
+
+  // 1b. Active & recent subagents + running background tasks (`compaction-subagents` parity)
+  const runningSubagentIdsFromTasks = new Set<string>(
+    (input.backgroundTasks ?? [])
+      .filter((t) => t.status === "running" && t.subagentId)
+      .map((t) => t.subagentId!)
+  )
+  if (input.subagents && input.subagents.length > 0 && remainingChars >= 140) {
+    const subFormatted = formatRestoredSubagentsXml(input.subagents, runningSubagentIdsFromTasks)
+    if (subFormatted.xml.length > 0) {
+      const boundedSub =
+        subFormatted.xml.length > remainingChars
+          ? truncateHeadTail(subFormatted.xml, remainingChars)
+          : subFormatted.xml
+      sections.push(boundedSub)
+      remainingChars = Math.max(0, remainingChars - boundedSub.length - 2)
+      restoredSubagentCount = subFormatted.count
+    }
+  }
+  if (input.backgroundTasks && input.backgroundTasks.length > 0 && remainingChars >= 140) {
+    const taskFormatted = formatRestoredBackgroundTasksXml(input.backgroundTasks)
+    if (taskFormatted.xml.length > 0) {
+      const boundedTasks =
+        taskFormatted.xml.length > remainingChars
+          ? truncateHeadTail(taskFormatted.xml, remainingChars)
+          : taskFormatted.xml
+      sections.push(boundedTasks)
+      remainingChars = Math.max(0, remainingChars - boundedTasks.length - 2)
+      restoredTaskCount = taskFormatted.count
     }
   }
 
@@ -2063,6 +2419,8 @@ export function buildPostCompactionRestoration(
     messages,
     restoredFiles,
     restoredTodoCount,
+    restoredSubagentCount,
+    restoredTaskCount,
     restoredPlan,
     restoredSkillCount: skillsFormatted.count,
     restoredMcpServerCount,

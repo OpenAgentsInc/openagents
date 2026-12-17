@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
 import { makeToolCallId } from "../src/contracts/ids.ts"
+import { isCloudFeatureEnabled } from "../src/features.ts"
 import {
   ChatTurnEvent,
   streamChatTurn,
@@ -107,7 +108,9 @@ function makeFakeWorkspaceTool(options: {
 
 describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
   describe("1. Mid-stream ToolCallReady emission in provider SSE parsers", () => {
-    it("emits ToolCallReady on Anthropic content_block_stop BEFORE subsequent chunks & Done arrive, keeping Done.toolCalls intact", async () => {
+    it.skipIf(!isCloudFeatureEnabled())(
+      "emits ToolCallReady on Anthropic content_block_stop BEFORE subsequent chunks & Done arrive, keeping Done.toolCalls intact",
+      async () => {
       const endpoint: ChatEndpoint = {
         provider: "anthropic",
         protocol: "anthropic",
@@ -297,11 +300,10 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-p2-overlap-"))
       try {
         const endpoint: ChatEndpoint = {
-          provider: "anthropic",
-          protocol: "anthropic",
-          baseUrl: "http://127.0.0.1:8093",
-          model: "claude-sonnet-4-5",
-          apiKey: "test-key"
+          provider: "psionic-pq4a",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: "local/pq4a"
         }
 
         let tool1StartedAt = 0
@@ -334,10 +336,8 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
             return createChunkedSseResponse([
               {
                 lines: [
-                  `data: ${JSON.stringify({ type: "message_start", message: { id: "m1", model: endpoint.model, usage: { input_tokens: 15, output_tokens: 0 } } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_overlap_1", name: "read" } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"tag":"t1"}' } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_stop", index: 0 })}`
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "toolu_overlap_1", type: "function", function: { name: "read", arguments: '{"tag":"t1"}' } }] } }] })}`,
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 1, id: "toolu_overlap_2", type: "function", function: { name: "read", arguments: '{"tag":' } }] } }] })}`
                 ]
               },
               {
@@ -346,19 +346,16 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
                   chunk2EmittedAt = performance.now()
                 },
                 lines: [
-                  `data: ${JSON.stringify({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_overlap_2", name: "read" } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"tag":"t2"}' } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_stop", index: 1 })}`,
-                  `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 30 } })}`,
-                  `data: ${JSON.stringify({ type: "message_stop" })}`
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 1, function: { arguments: '"t2"}' } }] } }] })}`,
+                  `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 15, completion_tokens: 30 } })}`,
+                  "data: [DONE]"
                 ]
               }
             ])
           }
           return createMockSseResponse([
-            `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Both reads overlapped!" } })}`,
-            `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 10 } })}`,
-            `data: ${JSON.stringify({ type: "message_stop" })}`
+            `data: ${JSON.stringify({ choices: [{ delta: { content: "Both reads overlapped!" }, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 10 } })}`,
+            "data: [DONE]"
           ])
         }
 
@@ -366,7 +363,7 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
           endpoint,
           undefined,
           [],
-          "cloud",
+          "local",
           undefined,
           [readTool],
           tmpDir,
@@ -612,11 +609,10 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
           })
 
         const endpoint: ChatEndpoint = {
-          provider: "anthropic",
-          protocol: "anthropic",
-          baseUrl: "http://127.0.0.1:8093",
-          model: "claude-sonnet-4-5",
-          apiKey: "test-key"
+          provider: "psionic-pq4a",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: "local/pq4a"
         }
 
         let step = 0
@@ -626,16 +622,10 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
             return createChunkedSseResponse([
               {
                 lines: [
-                  `data: ${JSON.stringify({ type: "message_start", message: { id: "m1", model: endpoint.model, usage: { input_tokens: 10, output_tokens: 0 } } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "c1", name: "read" } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"tag":"1","delayMs":35}' } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_stop", index: 0 })}`,
-                  `data: ${JSON.stringify({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "c2", name: "read" } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"tag":"2","delayMs":10}' } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_stop", index: 1 })}`,
-                  `data: ${JSON.stringify({ type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "c3", name: "write" } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: '{"tag":"3","delayMs":20}' } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_stop", index: 2 })}`
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "read", arguments: '{"tag":"1","delayMs":35}' } }] } }] })}`,
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 1, id: "c2", type: "function", function: { name: "read", arguments: '{"tag":"2","delayMs":10}' } }] } }] })}`,
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 2, id: "c3", type: "function", function: { name: "write", arguments: '{"tag":"3","delayMs":20}' } }] } }] })}`,
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 3, id: "c4", type: "function", function: { name: "read", arguments: '{"tag":' } }] } }] })}`
                 ]
               },
               {
@@ -644,22 +634,17 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
                   chunk2EmittedAt = performance.now()
                 },
                 lines: [
-                  `data: ${JSON.stringify({ type: "content_block_start", index: 3, content_block: { type: "tool_use", id: "c4", name: "read" } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_delta", index: 3, delta: { type: "input_json_delta", partial_json: '{"tag":"4","delayMs":30}' } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_stop", index: 3 })}`,
-                  `data: ${JSON.stringify({ type: "content_block_start", index: 4, content_block: { type: "tool_use", id: "c5", name: "read" } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_delta", index: 4, delta: { type: "input_json_delta", partial_json: '{"tag":"5","delayMs":10}' } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_stop", index: 4 })}`,
-                  `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 40 } })}`,
-                  `data: ${JSON.stringify({ type: "message_stop" })}`
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 3, function: { arguments: '"4","delayMs":30}' } }] } }] })}`,
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 4, id: "c5", type: "function", function: { name: "read", arguments: '{"tag":"5","delayMs":10}' } }] } }] })}`,
+                  `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 40 } })}`,
+                  "data: [DONE]"
                 ]
               }
             ])
           }
           return createMockSseResponse([
-            `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Barrier verified." } })}`,
-            `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 8 } })}`,
-            `data: ${JSON.stringify({ type: "message_stop" })}`
+            `data: ${JSON.stringify({ choices: [{ delta: { content: "Barrier verified." }, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 8 } })}`,
+            "data: [DONE]"
           ])
         }
 
@@ -667,7 +652,7 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
           endpoint,
           undefined,
           [],
-          "cloud",
+          "local",
           undefined,
           [makeTracked("read", true, true), makeTracked("write", false, false)],
           tmpDir,
@@ -857,11 +842,10 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-p2-discard-"))
       try {
         const endpoint: ChatEndpoint = {
-          provider: "anthropic",
-          protocol: "anthropic",
-          baseUrl: "http://127.0.0.1:8093",
-          model: "claude-sonnet-4-5",
-          apiKey: "test-key"
+          provider: "psionic-pq4a",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: "local/pq4a"
         }
 
         let slowToolStarted = false
@@ -910,10 +894,8 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
             return createChunkedSseResponse([
               {
                 lines: [
-                  `data: ${JSON.stringify({ type: "message_start", message: { id: "m_fail", model: endpoint.model, usage: { input_tokens: 10, output_tokens: 0 } } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_doomed_1", name: "read" } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"tag":"aborted_attempt_1"}' } })}`,
-                  `data: ${JSON.stringify({ type: "content_block_stop", index: 0 })}`
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "toolu_doomed_1", type: "function", function: { name: "read", arguments: '{"tag":"aborted_attempt_1"}' } }] } }] })}`,
+                  `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 1, id: "toolu_doomed_2", type: "function", function: { name: "read", arguments: '{"tag":' } }] } }] })}`
                 ]
               },
               {
@@ -926,18 +908,13 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
           if (fetchAttempt === 2) {
             retryFetchStartedAt = performance.now()
             return createMockSseResponse([
-              `data: ${JSON.stringify({ type: "message_start", message: { id: "m_ok", model: endpoint.model, usage: { input_tokens: 10, output_tokens: 0 } } })}`,
-              `data: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_retry_1", name: "read" } })}`,
-              `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: '{"tag":"clean_attempt_2"}' } })}`,
-              `data: ${JSON.stringify({ type: "content_block_stop", index: 0 })}`,
-              `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 15 } })}`,
-              `data: ${JSON.stringify({ type: "message_stop" })}`
+              `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "toolu_retry_1", type: "function", function: { name: "read", arguments: '{"tag":"clean_attempt_2"}' } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 15 } })}`,
+              "data: [DONE]"
             ])
           }
           return createMockSseResponse([
-            `data: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Recovered cleanly." } })}`,
-            `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 8 } })}`,
-            `data: ${JSON.stringify({ type: "message_stop" })}`
+            `data: ${JSON.stringify({ choices: [{ delta: { content: "Recovered cleanly." }, finish_reason: "stop" }], usage: { prompt_tokens: 15, completion_tokens: 8 } })}`,
+            "data: [DONE]"
           ])
         }
 
@@ -945,7 +922,7 @@ describe("Issue #14759 — Mid-Stream StreamingToolExecutor", () => {
           endpoint,
           undefined,
           [],
-          "cloud",
+          "local",
           undefined,
           [readTool],
           tmpDir,

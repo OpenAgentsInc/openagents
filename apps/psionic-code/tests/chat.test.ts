@@ -9,6 +9,10 @@ import {
   MID_TURN_COMPACT_COOLDOWN_ROUNDS,
   MID_TURN_COMPACT_HIGH_WATER_RATIO,
   MID_TURN_COMPACT_KEEP_RECENT_ROUNDS,
+  SHRINK_STEPS,
+  TRANSCRIPT_LEVELS,
+  buildPostCompactionRestoration,
+  buildProgressiveCompactionTranscript,
   compactConversationHistory,
   compactConversationWithDecision,
   compactForOverflowRecovery,
@@ -17,8 +21,10 @@ import {
   estimateMessageTokens,
   estimateTurnPromptTokensConservative,
   formatMidTurnCompactionNoticeSummary,
-  resolveMidTurnContextBudgetTokens
+  resolveMidTurnContextBudgetTokens,
+  selectSubagentsForRestoration
 } from "../src/chat/compaction.ts"
+import { PsionicSpeculativeCompactionController } from "../src/chat/speculativeCompaction.ts"
 import { probePsionicServerProps } from "../src/chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import {
@@ -95,12 +101,21 @@ describe("Layer 2 — SSE Parser & Provider Resolution", () => {
 
     expect(parseSseDataPayload("openai", "[DONE]")).toEqual({ done: true })
 
-    expect(
-      parseSseDataPayload(
-        "anthropic",
-        '{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}'
-      )
-    ).toEqual({ delta: "hi" })
+    if (isCloudFeatureEnabled()) {
+      expect(
+        parseSseDataPayload(
+          "anthropic",
+          '{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}'
+        )
+      ).toEqual({ delta: "hi" })
+    } else {
+      expect(() =>
+        parseSseDataPayload(
+          "anthropic",
+          '{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}'
+        )
+      ).toThrow(/not included in Psionic Code v0\.2/)
+    }
   })
 
   it("extracts inline <think>...</think> spans split across arbitrary SSE chunks", () => {
@@ -1778,7 +1793,9 @@ describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {
     label
   })
 
-  it("classifies vision-capable vs text-only endpoints accurately", () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "classifies vision-capable vs text-only endpoints accurately",
+    () => {
     expect(
       isVisionCapableEndpoint({
         model: "google/gemini-4-neon",
@@ -1867,7 +1884,9 @@ describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {
     ).toBe(false)
   })
 
-  it("serializes OpenAI tool-result images as image_url parts while preserving thought_signature and contiguous tool results", () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "serializes OpenAI tool-result images as image_url parts while preserving thought_signature and contiguous tool results",
+    () => {
     const drawing = sampleImage("/app/drawing.png", 3072)
     const diffImg = sampleImage("/app/diff.png", 2048)
     const geminiEndpoint = {
@@ -1989,7 +2008,9 @@ describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {
     expect(JSON.stringify(textOnlyWire)).not.toContain("image_url")
   })
 
-  it("serializes Anthropic tool_result image blocks and enforces active-window image limits", () => {
+  it.skipIf(!isCloudFeatureEnabled())(
+    "serializes Anthropic tool_result image blocks and enforces active-window image limits",
+    () => {
     const img1 = sampleImage("old.png", 1024)
     const img2 = sampleImage("recent.png", 2048)
 
@@ -2335,5 +2356,239 @@ describe("Issue #14741 — Multimodal Image Serialization & Compaction", () => {
     expect(midTurn.ledger).toContain("vnc_action(click)")
     expect(JSON.stringify(midTurn.compactedMessages)).not.toContain(img1.dataBase64)
     expect(JSON.stringify(midTurn.compactedMessages)).not.toContain(img2.dataBase64)
+  })
+})
+
+describe("Issue #14801 — Effect Sse, partialJson ToolCallDraft, SHRINK_STEPS & Subagent Compaction", () => {
+  it("frames : oa-status heartbeats + multi-line SSE via Effect Sse and populates ToolCallDraft.partialArgs", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+    const rawSse = [
+      ': oa-status {"phase":"prefill","avg_accept":3.42,"decode_tps":148.6,"ttft_ms":92}',
+      "",
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_p1","type":"function","function":{"name":"edit","arguments":"{\\"filePath\\":\\"src/app.ts\\",\\"oldString\\":\\"const x = "}}]}}]}',
+      "",
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1\\",\\"newString\\":\\"const x = 2\\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":18}}',
+      "",
+      "data: [DONE]",
+      ""
+    ].join("\n")
+
+    const events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          streamChatTurn(endpoint, [{ role: "user", content: "edit src/app.ts" }], {
+            fetchImpl: async () =>
+              new Response(rawSse, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" }
+              })
+          })
+        )
+      )
+    )
+
+    const drafts = events.filter(
+      (e): e is Extract<ChatTurnEvent, { readonly _tag: "ToolCallDraft" }> =>
+        e._tag === "ToolCallDraft"
+    )
+    expect(drafts.length).toBeGreaterThanOrEqual(1)
+    expect(drafts[0]?.partialArgs).toEqual({
+      filePath: "src/app.ts",
+      oldString: "const x = "
+    })
+
+    const done = events.find(
+      (e): e is Extract<ChatTurnEvent, { readonly _tag: "Done" }> => e._tag === "Done"
+    )
+    expect(done?.metrics?.avgAccept).toBe(3.42)
+    expect(done?.metrics?.tokensPerSecond).toBe(148.6)
+    expect(done?.metrics?.ttftMs).toBe(92)
+    expect(done?.toolCalls?.[0]?.arguments).toBe(
+      '{"filePath":"src/app.ts","oldString":"const x = 1","newString":"const x = 2"}'
+    )
+
+    if (!isCloudFeatureEnabled()) {
+      const anthropicLocal: ChatEndpoint = {
+        provider: "anthropic",
+        protocol: "anthropic",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      }
+      await expect(
+        Effect.runPromise(
+          Stream.runCollect(
+            streamChatTurn(anthropicLocal, [{ role: "user", content: "hi" }], {
+              fetchImpl: async () => createMockSseResponse(["data: [DONE]"]),
+              retry: { maxRetries: 0 }
+            })
+          )
+        )
+      ).rejects.toThrow(/not included in Psionic Code v0\.2/)
+    }
+  })
+
+  it("steps through SHRINK_STEPS + 5 TRANSCRIPT_LEVELS on ContextOverflow while keeping 0-retry cap on HTTP 529", async () => {
+    expect(SHRINK_STEPS).toEqual([0.85, 0.7, 0.5, 0.35])
+    expect(TRANSCRIPT_LEVELS).toEqual([0, 1, 2, 3, 4])
+
+    const richHistory: Array<ChatMessage> = []
+    for (let i = 1; i <= 5; i += 1) {
+      richHistory.push(
+        { role: "user", content: `Exchange ${i}: update module_${i}.ts with ${"detail ".repeat(80)}` },
+        {
+          role: "assistant",
+          content: `Inspecting module_${i}.ts`,
+          toolCalls: [{ id: `tc_${i}`, name: "read", arguments: `{"filePath":"module_${i}.ts"}` }]
+        },
+        {
+          role: "tool",
+          toolCallId: `tc_${i}`,
+          toolName: "read",
+          content: `// file_${i}\n${"export const line = 1;\n".repeat(160)}`
+        }
+      )
+    }
+
+    const full = buildProgressiveCompactionTranscript(richHistory, 100_000)
+    const clipped = buildProgressiveCompactionTranscript(richHistory, 3_500)
+    const tight = buildProgressiveCompactionTranscript(richHistory, 450)
+    expect(full?.levels.every((l) => l === 0)).toBe(true)
+    expect(clipped && clipped.text.length < (full?.text.length ?? 0)).toBe(true)
+    expect(tight && tight.omittedExchanges > 0).toBe(true)
+    // Newest exchange is never omitted even at tightest budget
+    expect(tight?.text).toContain("Exchange 5")
+
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+
+    const promptLengths: Array<number> = []
+    let calls = 0
+    const overflowThenSuccessFetch: typeof fetch = async (_url, init) => {
+      calls += 1
+      const bodyStr = String(init?.body ?? "")
+      promptLengths.push(bodyStr.length)
+      if (calls <= 2) {
+        return new Response("prompt exceeds max_seq=2048 tokens", { status: 400 })
+      }
+      return createMockSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "- Goal: modules 1..5 updated cleanly" }, finish_reason: "stop" }], usage: { prompt_tokens: 300, completion_tokens: 12 } })}`,
+        "data: [DONE]"
+      ])
+    }
+
+    const recovered = await Effect.runPromise(
+      compactConversationHistory(endpoint, richHistory, { fetchImpl: overflowThenSuccessFetch })
+    )
+    expect(recovered.usedModel).toBe(true)
+    expect(recovered.shrinkAttempts).toBe(2)
+    expect(calls).toBe(3)
+    expect(promptLengths[1]!).toBeLessThan(promptLengths[0]!)
+    expect(promptLengths[2]!).toBeLessThan(promptLengths[1]!)
+    expect(recovered.summary).toContain("modules 1..5 updated cleanly")
+
+    // Non-overflow HTTP 529 strictly obeys 0-retry cap on background compaction
+    let overloadCalls = 0
+    const overloadRes = await Effect.runPromise(
+      compactConversationHistory(endpoint, richHistory, {
+        fetchImpl: async () => {
+          overloadCalls += 1
+          return new Response("Server busy", { status: 529 })
+        }
+      })
+    )
+    expect(overloadCalls).toBe(1)
+    expect(overloadRes.usedModel).toBe(false)
+  })
+
+  it("restores active subagents + running background tasks across compaction and suppresses single-slot Metal speculative LLM calls mid-turn", async () => {
+    const selectedSubs = selectSubagentsForRestoration(
+      [
+        { id: "sub_idle_old", status: "completed", startTime: 10, description: "old" },
+        { id: "sub_running_1", status: "running", subagentType: "explore", startTime: 5, description: "scan repo" },
+        { id: "sub_task_backed", status: "completed", startTime: 1, description: "promoted agent" }
+      ],
+      new Set(["sub_task_backed"])
+    )
+    expect(selectedSubs.slice(0, 2).map((s) => `${s.id}:${s.status}`)).toEqual([
+      "sub_running_1:running",
+      "sub_task_backed:running"
+    ])
+
+    const restored = buildPostCompactionRestoration({
+      mode: "auto",
+      subagents: selectedSubs,
+      backgroundTasks: [
+        {
+          id: "bash_1",
+          kind: "local_bash",
+          label: "pnpm test",
+          status: "running",
+          command: "pnpm test --watch",
+          outputFile: "/tmp/task-bash-1.log"
+        }
+      ]
+    })
+    expect(restored.restoredSubagentCount).toBe(3)
+    expect(restored.restoredTaskCount).toBe(1)
+    const restoredText = restored.messages.map((m) => m.content).join("\n")
+    expect(restoredText).toContain('<restored_subagents active="2" idle="1" total="3">')
+    expect(restoredText).toContain("id=sub_running_1 [explore]")
+    expect(restoredText).toContain('<restored_background_tasks running="1">')
+    expect(restoredText).toContain("id=bash_1")
+    expect(restoredText).toContain("output_file=/tmp/task-bash-1.log")
+
+    // Single-slot Metal guard: mid-turn speculative compaction uses zero-LLM extractive summary
+    let llmSummaryCalls = 0
+    const controller = new PsionicSpeculativeCompactionController({
+      startRatio: 0.7,
+      persistRatio: 0.9,
+      summarizeAsync: async () => {
+        llmSummaryCalls += 1
+        return "LLM async summary"
+      }
+    })
+    const history: ReadonlyArray<ChatMessage> = [
+      { role: "user", content: "Task 1 " + "a".repeat(400) },
+      { role: "assistant", content: "Done 1 " + "b".repeat(400) },
+      { role: "user", content: "Task 2 " + "c".repeat(400) },
+      { role: "assistant", content: "Done 2 " + "d".repeat(400) }
+    ]
+    const midTurnStart = controller.evaluateStep({
+      sessionId: "ses_single_slot",
+      historyMessages: history,
+      estimatedPromptTokens: 800,
+      contextWindowTokens: 1_000,
+      cwd: "/tmp",
+      singleSlotLocal: true,
+      foregroundTurnActive: true
+    })
+    expect(midTurnStart.action).toBe("started_background")
+    await controller.waitForInFlight("ses_single_slot")
+    expect(llmSummaryCalls).toBe(0)
+    expect(controller.getSuppressedSingleSlotLlmCount()).toBe(1)
+
+    // When slot is idle (foregroundTurnActive: false), async LLM summarizer is permitted
+    controller.clearSession("ses_single_slot")
+    controller.evaluateStep({
+      sessionId: "ses_single_slot",
+      historyMessages: history,
+      estimatedPromptTokens: 800,
+      contextWindowTokens: 1_000,
+      cwd: "/tmp",
+      singleSlotLocal: true,
+      foregroundTurnActive: false
+    })
+    const snap = await controller.waitForInFlight("ses_single_slot")
+    expect(llmSummaryCalls).toBe(1)
+    expect(snap?.baseSummary).toContain("LLM async summary")
   })
 })

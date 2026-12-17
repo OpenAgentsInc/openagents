@@ -297,27 +297,33 @@ describe("Wave 1A — Local Psionic Failover, SSE 529 Fallback, 0-Retry Cap & Ab
   })
 
   it("supports direct requestNonStreamingChatTurn and terminal HTTP 529 non-streaming fallback", async () => {
-    const parsedAnthropic = parseNonStreamingCompletionResponse(
-      "anthropic",
-      {
-        content: [
-          { type: "thinking", thinking: "plan", signature: "sig_1" },
-          { type: "text", text: "Answer" },
-          { type: "tool_use", id: "tu_1", name: "glob", input: { pattern: "*.ts" } }
-        ],
-        stop_reason: "tool_use",
-        usage: { input_tokens: 50, output_tokens: 15, cache_read_input_tokens: 20 }
-      },
-      "claude-sonnet"
-    )
-    expect(parsedAnthropic?.text).toBe("Answer")
-    expect(parsedAnthropic?.reasoning).toBe("plan")
-    expect(parsedAnthropic?.toolCalls).toHaveLength(1)
-    expect(parsedAnthropic?.usage).toEqual({
-      inputTokens: 70,
-      outputTokens: 15,
-      cachedInputTokens: 20
-    })
+    if (isCloudFeatureEnabled()) {
+      const parsedAnthropic = parseNonStreamingCompletionResponse(
+        "anthropic",
+        {
+          content: [
+            { type: "thinking", thinking: "plan", signature: "sig_1" },
+            { type: "text", text: "Answer" },
+            { type: "tool_use", id: "tu_1", name: "glob", input: { pattern: "*.ts" } }
+          ],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 50, output_tokens: 15, cache_read_input_tokens: 20 }
+        },
+        "claude-sonnet"
+      )
+      expect(parsedAnthropic?.text).toBe("Answer")
+      expect(parsedAnthropic?.reasoning).toBe("plan")
+      expect(parsedAnthropic?.toolCalls).toHaveLength(1)
+      expect(parsedAnthropic?.usage).toEqual({
+        inputTokens: 70,
+        outputTokens: 15,
+        cachedInputTokens: 20
+      })
+    } else {
+      expect(() =>
+        parseNonStreamingCompletionResponse("anthropic", { content: [] }, "claude-sonnet")
+      ).toThrow(/not included in Psionic Code v0\.2/)
+    }
 
     const streamFlags: Array<boolean> = []
     const http529Fetch: typeof fetch = async (_input, init) => {

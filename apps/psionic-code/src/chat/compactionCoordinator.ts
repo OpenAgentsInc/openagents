@@ -38,8 +38,10 @@ import {
   type CompactionResult,
   type DecisionCompactionResult,
   type MidTurnCompactionOptions,
+  type PostCompactionBackgroundTaskEntry,
   type PostCompactionMcpInstruction,
-  type PostCompactionMode
+  type PostCompactionMode,
+  type PostCompactionSubagentEntry
 } from "./compaction.ts"
 import {
   resolveActiveDecisionEndpoint,
@@ -49,11 +51,48 @@ import {
 import type { GoalStore } from "./goalMode.ts"
 import type { MicroCompactState } from "./microCompact.ts"
 import type { PlanStore } from "./planStore.ts"
-import { ChatTurnEvent, type ChatEndpoint, type ChatMessage } from "./provider.ts"
+import {
+  ChatTurnEvent,
+  isSingleSlotLocalEndpoint,
+  type ChatEndpoint,
+  type ChatMessage
+} from "./provider.ts"
 import type { HookDispatchOverrides, SessionHooksBridge } from "./sessionHooksBridge.ts"
 import type { PsionicSpeculativeCompactionController } from "./speculativeCompaction.ts"
 import type { CompactionTrigger, LoadedSession, SessionTranscriptWriter } from "./transcript.ts"
 import type { RewindMode, RewindSelector, TurnRewindResult, TurnSnapshotStore } from "./turnSnapshots.ts"
+
+export interface CompactionSubagentRecordLike {
+  readonly id: string
+  readonly subagentType?: string | undefined
+  readonly description?: string | undefined
+  readonly purposeSummary?: string | undefined
+  readonly status: string
+  readonly taskId?: string | undefined
+  readonly model?: string | undefined
+  readonly startTime?: number | undefined
+  readonly dismissed?: boolean | undefined
+}
+
+export interface CompactionSubagentRegistryLike {
+  listVisible(): ReadonlyArray<CompactionSubagentRecordLike>
+  hasRunning?(): boolean
+}
+
+export interface CompactionTaskStateLike {
+  readonly id: string
+  readonly kind: string
+  readonly status: string
+  readonly label: string
+  readonly command?: string | undefined
+  readonly outputFile?: string | undefined
+  readonly subagentId?: string | undefined
+}
+
+export interface CompactionTaskRuntimeLike {
+  listTasks(): ReadonlyArray<CompactionTaskStateLike>
+  hasRunningTasks?(): boolean
+}
 
 export interface CompactionHostState {
   readonly workspaceSessionId: SessionId
@@ -66,6 +105,8 @@ export interface CompactionHostState {
   readonly getTurns: () => number
   readonly getTranscript: () => SessionTranscriptWriter | undefined
   readonly getMcpManager: () => McpManager | undefined
+  readonly getSubagentRegistry?: (() => CompactionSubagentRegistryLike | undefined) | undefined
+  readonly getTaskRuntime?: (() => CompactionTaskRuntimeLike | undefined) | undefined
   readonly fileStateCache: FileStateCache
   readonly todoStore: TodoStore
   readonly planStore: PlanStore
@@ -145,6 +186,47 @@ export function buildPostCompactionMessages(
     status: item.status,
     priority: item.priority
   }))
+  const subagents: Array<PostCompactionSubagentEntry> = []
+  const subagentRegistry = host.getSubagentRegistry?.()
+  if (subagentRegistry) {
+    for (const rec of subagentRegistry.listVisible()) {
+      if (rec.dismissed) continue
+      const normalizedStatus: PostCompactionSubagentEntry["status"] =
+        rec.status === "running"
+          ? "running"
+          : rec.status === "completed" ||
+              rec.status === "failed" ||
+              rec.status === "error" ||
+              rec.status === "stopped"
+            ? rec.status
+            : "idle"
+      subagents.push({
+        id: String(rec.id),
+        subagentType: rec.subagentType,
+        description: rec.purposeSummary ?? rec.description,
+        status: normalizedStatus,
+        ...(rec.taskId !== undefined ? { taskId: String(rec.taskId) } : {}),
+        ...(rec.model !== undefined ? { model: rec.model } : {}),
+        ...(rec.startTime !== undefined ? { startTime: rec.startTime } : {})
+      })
+    }
+  }
+  const backgroundTasks: Array<PostCompactionBackgroundTaskEntry> = []
+  const taskRuntime = host.getTaskRuntime?.()
+  if (taskRuntime) {
+    for (const task of taskRuntime.listTasks()) {
+      if (task.status !== "running") continue
+      backgroundTasks.push({
+        id: String(task.id),
+        kind: task.kind,
+        label: task.label,
+        status: "running",
+        ...(task.command !== undefined ? { command: task.command } : {}),
+        ...(task.outputFile !== undefined ? { outputFile: task.outputFile } : {}),
+        ...(task.subagentId !== undefined ? { subagentId: String(task.subagentId) } : {})
+      })
+    }
+  }
   const planState = host.planStore.getState()
   const plan =
     planState.active && planState.content.trim().length > 0
@@ -177,6 +259,8 @@ export function buildPostCompactionMessages(
     existingMessages,
     recentFiles,
     todos,
+    ...(subagents.length > 0 ? { subagents } : {}),
+    ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
     ...(plan !== undefined ? { plan } : {}),
     ...(invokedSkillsBlock && invokedSkillsBlock.length > 0 ? { invokedSkillsBlock } : {}),
     ...(mcpInstructions.length > 0 ? { mcpInstructions } : {})
@@ -680,6 +764,11 @@ export function runSpeculativeCutover(
       clearSpeculative: false,
       updateLastCompactedTurn: true
     })
+    host.speculativeCompaction.recordCompactionCommitted(
+      host.workspaceSessionId,
+      nextSpecMessages.length,
+      afterSpecTokens
+    )
 
     const notice = ChatTurnEvent.cases.SystemOneNotice.make({
       component: "auto_compact",
@@ -774,7 +863,9 @@ export function evaluateRoundCompactionPlan(
       estimatedPromptTokens: proactivePromptTokens,
       contextWindowTokens: contextWindow,
       cwd: host.getCwd(),
-      pinnedUserGoal: host.goalStore.getGoal()?.objective
+      pinnedUserGoal: host.goalStore.getGoal()?.objective,
+      singleSlotLocal: isSingleSlotLocalEndpoint(input.activeTurnEndpoint),
+      foregroundTurnActive: true
     })
     if (
       specOutcome.action === "committed_cutover" &&
@@ -816,13 +907,16 @@ export function updatePostTurnSpeculativeCompaction(
     postTurnRatio >= host.speculativeCompaction.startRatio &&
     postTurnRatio < host.speculativeCompaction.persistRatio
   ) {
+    const slotBusy = host.getSubagentRegistry?.()?.hasRunning?.() === true
     host.speculativeCompaction.evaluateStep({
       sessionId: host.workspaceSessionId,
       historyMessages: history,
       estimatedPromptTokens: postTurnTokens,
       contextWindowTokens: postTurnWindow,
       cwd: host.getCwd(),
-      pinnedUserGoal: host.goalStore.getGoal()?.objective
+      pinnedUserGoal: host.goalStore.getGoal()?.objective,
+      singleSlotLocal: isSingleSlotLocalEndpoint(activeTurnEndpoint),
+      foregroundTurnActive: slotBusy
     })
   } else {
     host.speculativeCompaction.validatePrefixOrDiscard(host.workspaceSessionId, history)
@@ -958,6 +1052,8 @@ export interface SessionCompactionTarget {
   getMicroCompactState(): MicroCompactState
   getSpeculativeCompactionController(): PsionicSpeculativeCompactionController
   getDecisionSettings(): DecisionGateSettings
+  getSubagentRegistry?(): CompactionSubagentRegistryLike | undefined
+  getTaskRuntime?(): CompactionTaskRuntimeLike | undefined
 }
 
 type PublicCompactionHostKeys =
@@ -972,6 +1068,8 @@ type PublicCompactionHostKeys =
   | "microCompactState"
   | "speculativeCompaction"
   | "decisionSettings"
+  | "getSubagentRegistry"
+  | "getTaskRuntime"
 
 export function buildSessionCompactionHost(
   session: SessionCompactionTarget,
@@ -989,6 +1087,10 @@ export function buildSessionCompactionHost(
     goalStore: session.getGoalStore(),
     microCompactState: session.getMicroCompactState(),
     speculativeCompaction: session.getSpeculativeCompactionController(),
-    decisionSettings: session.getDecisionSettings()
+    decisionSettings: session.getDecisionSettings(),
+    ...(session.getSubagentRegistry
+      ? { getSubagentRegistry: () => session.getSubagentRegistry!() }
+      : {}),
+    ...(session.getTaskRuntime ? { getTaskRuntime: () => session.getTaskRuntime!() } : {})
   }
 }

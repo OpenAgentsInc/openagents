@@ -11,6 +11,7 @@
  * - If the prefix diverged (rewound/edited), invalidates cleanly and falls back to normal compaction.
  */
 import {
+  buildCompactBenchSummary,
   createEmptyHarnessDiagnostics,
   type CompactableMessage,
   type OaHarnessDiagnostics
@@ -89,6 +90,10 @@ export interface PsionicSpeculativeEvaluateInput {
   readonly contextWindowTokens: number
   readonly cwd: string
   readonly pinnedUserGoal?: string | undefined
+  /** True when the active endpoint is a `--max-slots 1` local Metal server (`:8093`). */
+  readonly singleSlotLocal?: boolean | undefined
+  /** True when a foreground turn or active child subagent already holds the inference slot. */
+  readonly foregroundTurnActive?: boolean | undefined
 }
 
 export type PsionicSpeculativeOutcome =
@@ -129,6 +134,8 @@ export class PsionicSpeculativeCompactionController {
   readonly persistRatio: number
   readonly orchestrator: SpeculativeCompactionOrchestrator
   readonly diagnostics: OaHarnessDiagnostics
+  private readonly suppressedSessions = new Set<string>()
+  private suppressedSingleSlotLlmCount = 0
 
   constructor(options: PsionicSpeculativeCompactionOptions = {}) {
     this.enabled = options.enabled !== false
@@ -137,13 +144,39 @@ export class PsionicSpeculativeCompactionController {
       this.startRatio + 1e-6,
       options.persistRatio ?? DEFAULT_SPECULATIVE_PERSIST_RATIO
     )
+    const rawSummarizeAsync = options.summarizeAsync
+    const guardedSummarizeAsync: SpeculativeCompactionConfig["summarizeAsync"] = rawSummarizeAsync
+      ? async (summaryInput) => {
+          if (this.suppressedSessions.delete(summaryInput.sessionId)) {
+            this.suppressedSingleSlotLlmCount += 1
+            return buildCompactBenchSummary({
+              messages: summaryInput.compactableMessages,
+              cwd: summaryInput.cwd,
+              trackedFiles: [],
+              trackedCmds: [],
+              editEpoch: 0,
+              includeMemTrace: false,
+              includeWorkingSet: false,
+              contextWindowTokens: summaryInput.contextWindowTokens,
+              pinnedUserGoal: summaryInput.pinnedUserGoal,
+              pinnedUserConstraints: summaryInput.pinnedUserConstraints,
+              initialDirtyPaths: summaryInput.initialDirtyPaths
+            }).summary
+          }
+          return rawSummarizeAsync(summaryInput)
+        }
+      : undefined
     this.orchestrator = new SpeculativeCompactionOrchestrator({
       startRatio: this.startRatio,
       persistRatio: this.persistRatio,
       minGrowthTokensAfterCompaction: options.minGrowthTokensAfterCompaction,
-      summarizeAsync: options.summarizeAsync
+      summarizeAsync: guardedSummarizeAsync
     })
     this.diagnostics = createEmptyHarnessDiagnostics()
+  }
+
+  getSuppressedSingleSlotLlmCount(): number {
+    return this.suppressedSingleSlotLlmCount
   }
 
   evaluateStep(input: PsionicSpeculativeEvaluateInput): PsionicSpeculativeOutcome {
@@ -153,6 +186,15 @@ export class PsionicSpeculativeCompactionController {
     const beforeMessages = input.historyMessages.length
     const beforeTokens = estimateHistoryTokens(input.historyMessages)
 
+    const shouldSuppressSingleSlotLlm =
+      input.singleSlotLocal === true && input.foregroundTurnActive === true
+    if (!this.hasInFlight(input.sessionId)) {
+      if (shouldSuppressSingleSlotLlm) {
+        this.suppressedSessions.add(input.sessionId)
+      } else {
+        this.suppressedSessions.delete(input.sessionId)
+      }
+    }
     const outcome = this.orchestrator.evaluateContextStep<ChatMessage>({
       sessionId: input.sessionId,
       messages: input.historyMessages,
@@ -170,6 +212,9 @@ export class PsionicSpeculativeCompactionController {
       pinnedUserGoal: input.pinnedUserGoal,
       diagnostics: this.diagnostics
     })
+    if (outcome.action !== "started_background" && !this.hasInFlight(input.sessionId)) {
+      this.suppressedSessions.delete(input.sessionId)
+    }
 
     if (outcome.action === "committed_cutover") {
       const repaired = repairToolPairInvariants(outcome.messages)
@@ -229,6 +274,7 @@ export class PsionicSpeculativeCompactionController {
   }
 
   clearSession(sessionId: string): void {
+    this.suppressedSessions.delete(sessionId)
     this.orchestrator.clearSession(sessionId)
   }
 }

@@ -11,7 +11,21 @@ import {
   readCustomProviders,
   resolveCustomProviderApiKey
 } from "../chat/customProviders.ts"
-import { OPENAGENTS_CLOUD_CORE_MODELS, type AvailableModelOption } from "../chat/provider.ts"
+import type { AvailableModelOption } from "../chat/provider.ts"
+import {
+  OPENAGENTS_CLOUD_CORE_MODELS,
+  buildAnthropicRequestSpecImpl,
+  buildOpenAgentsCloudEndpointImpl,
+  isVisionCapableEndpointImpl,
+  parseAnthropicNonStreamingResponseImpl,
+  parseAnthropicSsePayloadImpl,
+  resolveCloudOpenAiReasoningEffort,
+  resolveExplicitCloudSelectionImpl,
+  selectDefaultCloudCatalogEndpoint,
+  serializeAnthropicMessagesImpl,
+  serializeAnthropicSystemBlocksImpl,
+  serializeVisionOpenAiMessagesImpl
+} from "../chat/providerCloud.ts"
 import { createRsiCloudTool, invokeOpenAgentsRsiAction } from "../chat/rsiCloud.ts"
 import { RemoteControlBridge } from "../remote/remoteControl.ts"
 import { LazyOtlpExporter } from "../telemetry/otel.ts"
@@ -291,6 +305,55 @@ export const cloudCapabilities: CloudCapabilities = {
 
   isOpenCodeInferenceUrl(normalizedBaseUrl) {
     return normalizedBaseUrl.toLowerCase().includes("opencode.ai/inference")
+  },
+
+  buildOpenAgentsCloudEndpoint(cloudAuth, modelId, env) {
+    return buildOpenAgentsCloudEndpointImpl(cloudAuth, modelId, env)
+  },
+
+  selectDefaultCloudCatalogEndpoint(catalog, mode) {
+    return selectDefaultCloudCatalogEndpoint(catalog, mode)
+  },
+
+  resolveExplicitCloudSelection(input) {
+    return resolveExplicitCloudSelectionImpl(input)
+  },
+
+  isVisionCapableEndpoint(endpoint) {
+    return isVisionCapableEndpointImpl(endpoint)
+  },
+
+  serializeVisionOpenAiMessages(messages, preserveReasoning, targetEndpoint, multimodalOptions) {
+    return serializeVisionOpenAiMessagesImpl(
+      messages,
+      preserveReasoning,
+      targetEndpoint,
+      multimodalOptions
+    )
+  },
+
+  resolveCloudOpenAiReasoningEffort(normalizedBaseUrl, isDeepSeek, effort) {
+    return resolveCloudOpenAiReasoningEffort(normalizedBaseUrl, isDeepSeek, effort)
+  },
+
+  parseAnthropicSsePayload(rawJson) {
+    return parseAnthropicSsePayloadImpl(rawJson)
+  },
+
+  serializeAnthropicSystemBlocks(systemPrompt) {
+    return serializeAnthropicSystemBlocksImpl(systemPrompt)
+  },
+
+  serializeAnthropicMessages(messages, targetModel, multimodalOptions) {
+    return serializeAnthropicMessagesImpl(messages, targetModel, multimodalOptions)
+  },
+
+  buildAnthropicRequestSpec(input) {
+    return buildAnthropicRequestSpecImpl(input)
+  },
+
+  parseAnthropicNonStreamingResponse(rec, endpointModel, elapsedMs) {
+    return parseAnthropicNonStreamingResponseImpl(rec, endpointModel, elapsedMs)
   },
 
   executeCustomProviderSlashCommand(args, homeDir) {

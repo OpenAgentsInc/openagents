@@ -1,28 +1,22 @@
 /**
- * Layer 2 — Effect v4 streaming chat provider & multi-model catalog for Psionic Code.
- *
- * Discovers and resolves real chat-capable models in priority order:
- * 1. Explicit `--base-url` or Psionic env vars (`PSIONIC_BASE_URL`, `OA_PSIONIC_QWEN4_URL`,
- *    `OA_PSIONIC_ERGO_LOCAL_URL`, `OA_PSIONIC_ERGO_URL`)
- * 2. Running local flagship Psionic Metal servers (`8093` Qwen4, `18794` Inkling, `8091`/`8090`/`8081`)
- * 3. OpenAgents Gateway (`https://openagents.com/api/v1` via `~/.openagents/credentials.json`
- *    or `OPENAGENTS_TOKEN` / `OPENAGENTS_API_KEY`) — defaults to `openagents/pq4a`
- * 4. Cloud BYOK env keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `FIREWORKS_API_KEY`)
- * 5. Running local Pylon Psionic server (`18197`, e.g. `Qwen3.5-0.8B-Q8_0.gguf`)
- * 6. Chat-capable local OpenAI-compatible servers (`11434`, `1234`), strictly excluding non-chat
- *    audio/music/embedding/ASR models (e.g. `clef*`, `bge*`, `nomic*`, `whisper*`, `parakeet*`)
- * 7. Installed local Psionic Metal models in `~/.openagents/models/` (`local/psionic-qwen4-35b-a3b`,
- *    `local/psionic-inkling-2-mini`), auto-bootable on demand via `--model` or `/model`.
+ * Layer 2 — Effect v4 streaming chat provider & model catalog for Psionic Code.
+ * Local PQ4A (`:8093`) runs natively in `v0.2`; cloud/Anthropic wire lives behind `#capabilities/cloud`.
  */
 import os from "node:os"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
-import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
+import * as Sse from "effect/encoding/Sse"
+import * as ModelRetry from "@openagentsinc/agent/providers/modelRetry.ts"
+import {
+  repairPartialJson,
+  repairPartialJsonObject
+} from "@openagentsinc/agent/providers/partialJson.ts"
 import { normalizeThoughtSignatureModelId } from "@openagentsinc/shared/vertex-thoughts.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
+import type { AnthropicSystemBlockLike } from "../capabilities/cloud.types.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
@@ -74,7 +68,10 @@ export {
   parsePsionicQwen4SseStatusLine,
   parsePsionicQwen4XmlToolCalls,
   ReasoningEffortProfile,
+  repairPartialJson,
+  repairPartialJsonObject,
   wrapPsionicQwen4ResponseForToolCalls,
+  ModelRetry,
   type ParsedQwen4XmlToolCall,
   type ParseQwen4XmlToolCallsResult,
   type PsionicQwen4SseStatus,
@@ -88,30 +85,18 @@ export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: strin
   return endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4"
 }
 
-/**
- * Returns the concurrent inference slot cap for a local Psionic Qwen4/PQ4A endpoint
- * (defaulting to `1` for `--max-slots 1` local Metal servers unless server `/props`
- * explicitly reports `maxSlots > 1`), or `undefined` for non-local/non-Qwen4 endpoints.
- */
+/** Returns concurrent slot cap for local Psionic Qwen4/PQ4A (`1` default unless `/props` > 1). */
 export function resolveLocalEndpointSlotLimit(endpoint: {
   readonly provider: string
   readonly maxSlots?: number | undefined
 }): number | undefined {
   if (!isLocalPsionicQwen4Endpoint(endpoint)) return undefined
-  if (
-    endpoint.maxSlots !== undefined &&
-    Number.isFinite(endpoint.maxSlots) &&
-    endpoint.maxSlots >= 1
-  ) {
-    return Math.floor(endpoint.maxSlots)
-  }
-  return 1
+  return endpoint.maxSlots !== undefined && Number.isFinite(endpoint.maxSlots) && endpoint.maxSlots >= 1
+    ? Math.floor(endpoint.maxSlots)
+    : 1
 }
 
-/**
- * True when an endpoint is a single-slot local Psionic Qwen4/PQ4A server (`--max-slots 1`)
- * where concurrent LLM requests contend on the single Metal inference slot and thrash KV cache.
- */
+/** True when an endpoint is a `--max-slots 1` local Metal server. */
 export function isSingleSlotLocalEndpoint(endpoint: {
   readonly provider: string
   readonly maxSlots?: number | undefined
@@ -270,7 +255,8 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     index: Schema.Number,
     name: Schema.String,
     argChars: Schema.Number,
-    deltaChars: Schema.Number
+    deltaChars: Schema.Number,
+    partialArgs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
   },
   ToolCallReady: {
     index: Schema.Number,
@@ -423,30 +409,19 @@ export interface OpenAgentsCoreCloudModel {
   readonly aliases: ReadonlyArray<string>
 }
 
-export const OPENAGENTS_CLOUD_CORE_MODELS: ReadonlyArray<OpenAgentsCoreCloudModel> = [
-  {
-    id: OPENAGENTS_NEON_MODEL_ID,
-    label: "Gemini 4 Neon",
-    aliases: ["neon", "gemini-4-neon", "gemini-neon", "openagents/neon"]
-  },
-  {
-    id: OPENAGENTS_CARBON_MODEL_ID,
-    label: "Gemini 4 Carbon",
-    aliases: ["carbon", "gemini-4-carbon", "gemini-carbon", "openagents/carbon"]
-  },
-  {
-    id: "openagents/pq4a",
-    label: "PQ4A (TPU & Swarm)",
-    aliases: ["openagents/psionic-qwen4", "psionic-qwen4"]
-  }
+const KNOWN_CLOUD_MODEL_LOOKUP: ReadonlyArray<OpenAgentsCoreCloudModel> = [
+  { id: OPENAGENTS_NEON_MODEL_ID, label: "Gemini 4 Neon", aliases: ["neon", "gemini-4-neon", "gemini-neon", "openagents/neon"] },
+  { id: OPENAGENTS_CARBON_MODEL_ID, label: "Gemini 4 Carbon", aliases: ["carbon", "gemini-4-carbon", "gemini-carbon", "openagents/carbon"] },
+  { id: "openagents/pq4a", label: "PQ4A (TPU & Swarm)", aliases: ["openagents/psionic-qwen4", "psionic-qwen4"] }
 ]
 
 export function resolveKnownCloudModel(query: string): OpenAgentsCoreCloudModel | undefined {
   const lower = query.trim().toLowerCase()
-  if (lower.length === 0) return undefined
-  return OPENAGENTS_CLOUD_CORE_MODELS.find(
-    (m) => m.id.toLowerCase() === lower || m.aliases.some((a) => a.toLowerCase() === lower)
-  )
+  return lower.length === 0
+    ? undefined
+    : KNOWN_CLOUD_MODEL_LOOKUP.find(
+        (m) => m.id.toLowerCase() === lower || m.aliases.some((a) => a.toLowerCase() === lower)
+      )
 }
 
 export function buildOpenAgentsCloudEndpoint(
@@ -454,39 +429,15 @@ export function buildOpenAgentsCloudEndpoint(
   modelId: string,
   env: Readonly<Record<string, string | undefined>> = process.env
 ): ChatEndpoint {
-  const baseUrl = normalizeBaseUrl(
-    readEnv(env, "OPENAGENTS_BASE_URL") ?? `${cloudAuth.origin}/api/v1`
-  )
-  return {
-    provider: "openagents",
-    protocol: "openai",
-    baseUrl,
-    model: modelId,
-    apiKey: cloudAuth.accessToken
-  }
+  return cloudCapabilities.buildOpenAgentsCloudEndpoint(cloudAuth, modelId, env)
 }
 
-const OPENAGENTS_PREFERRED_MODELS: ReadonlyArray<string> = [
-  "openagents/pq4a",
-  "openagents/pq4a-confidential",
-  "openagents/psionic-deepseek-v41-1214",
-  OPENAGENTS_NEON_MODEL_ID,
-  OPENAGENTS_CARBON_MODEL_ID,
-  "openagents/inkling-2-mini-64k",
-  "openagents"
-]
-
 const normalizeBaseUrl = (raw: string): string => raw.trim().replace(/\/+$/, "")
-
 const ensureV1BaseUrl = (raw: string): string => {
   const clean = normalizeBaseUrl(raw)
   return clean.endsWith("/v1") ? clean : `${clean}/v1`
 }
-
-const readEnv = (
-  env: Readonly<Record<string, string | undefined>>,
-  name: string
-): string | undefined => {
+const readEnv = (env: Readonly<Record<string, string | undefined>>, name: string): string | undefined => {
   const value = env[name]?.trim()
   return value && value.length > 0 ? value : undefined
 }
@@ -509,11 +460,7 @@ const OpenAiModelItemSchema = Schema.Struct({
   n_ctx: Schema.optionalKey(Schema.Number),
   max_seq: Schema.optionalKey(Schema.Number)
 })
-
-const OpenAiModelsPayload = Schema.Struct({
-  data: Schema.optionalKey(Schema.Array(OpenAiModelItemSchema))
-})
-
+const OpenAiModelsPayload = Schema.Struct({ data: Schema.optionalKey(Schema.Array(OpenAiModelItemSchema)) })
 const OpenAiGoogleExtraSchema = Schema.Struct({
   thought: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   thought_signature: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -521,11 +468,9 @@ const OpenAiGoogleExtraSchema = Schema.Struct({
   thoughtSignatureModelId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   thought_signature_model_id: Schema.optionalKey(Schema.NullOr(Schema.String))
 })
-
 const OpenAiExtraContentSchema = Schema.Struct({
   google: Schema.optionalKey(Schema.NullOr(OpenAiGoogleExtraSchema))
 })
-
 const OpenAiToolCallDeltaSchema = Schema.Struct({
   index: Schema.optionalKey(Schema.Number),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -540,7 +485,6 @@ const OpenAiToolCallDeltaSchema = Schema.Struct({
     })
   )
 })
-
 const OpenAiPsionicHarnessSchema = Schema.Struct({
   profile: Schema.optionalKey(Schema.String),
   steps: Schema.optionalKey(Schema.Number),
@@ -554,7 +498,6 @@ const OpenAiPsionicHarnessSchema = Schema.Struct({
   gdn_min_rank: Schema.optionalKey(Schema.Number),
   gdn_osc_max: Schema.optionalKey(Schema.Number)
 })
-
 const OpenAiSsePayload = Schema.Struct({
   choices: Schema.optionalKey(
     Schema.Array(
@@ -580,11 +523,7 @@ const OpenAiSsePayload = Schema.Struct({
         prompt_tokens: Schema.optionalKey(Schema.Number),
         completion_tokens: Schema.optionalKey(Schema.Number),
         prompt_tokens_details: Schema.optionalKey(
-          Schema.NullOr(
-            Schema.Struct({
-              cached_tokens: Schema.optionalKey(Schema.Number)
-            })
-          )
+          Schema.NullOr(Schema.Struct({ cached_tokens: Schema.optionalKey(Schema.Number) }))
         )
       })
     )
@@ -601,50 +540,14 @@ const OpenAiSsePayload = Schema.Struct({
   ),
   psionic_harness: Schema.optionalKey(Schema.NullOr(OpenAiPsionicHarnessSchema)),
   timings: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Struct({
-        predicted_per_second: Schema.optionalKey(Schema.Number)
-      })
-    )
+    Schema.NullOr(Schema.Struct({ predicted_per_second: Schema.optionalKey(Schema.Number) }))
   )
 })
 
-const AnthropicUsageSchema = Schema.Struct({
-  input_tokens: Schema.optionalKey(Schema.Number),
-  output_tokens: Schema.optionalKey(Schema.Number),
-  cache_read_input_tokens: Schema.optionalKey(Schema.Number),
-  cache_creation_input_tokens: Schema.optionalKey(Schema.Number)
-})
-
-const AnthropicSsePayload = Schema.Struct({
-  type: Schema.optionalKey(Schema.String),
-  index: Schema.optionalKey(Schema.Number),
-  message: Schema.optionalKey(
-    Schema.Struct({
-      id: Schema.optionalKey(Schema.String),
-      model: Schema.optionalKey(Schema.String),
-      usage: Schema.optionalKey(AnthropicUsageSchema)
-    })
-  ),
-  content_block: Schema.optionalKey(
-    Schema.Struct({
-      type: Schema.optionalKey(Schema.String),
-      id: Schema.optionalKey(Schema.String),
-      name: Schema.optionalKey(Schema.String)
-    })
-  ),
-  delta: Schema.optionalKey(
-    Schema.Struct({
-      type: Schema.optionalKey(Schema.String),
-      text: Schema.optionalKey(Schema.String),
-      thinking: Schema.optionalKey(Schema.String),
-      signature: Schema.optionalKey(Schema.String),
-      partial_json: Schema.optionalKey(Schema.String),
-      stop_reason: Schema.optionalKey(Schema.NullOr(Schema.String))
-    })
-  ),
-  usage: Schema.optionalKey(AnthropicUsageSchema)
-})
+const UnknownJsonFromString = Schema.fromJsonString(Schema.Unknown)
+const decodeUnknownJsonString = Schema.decodeUnknownOption(UnknownJsonFromString)
+const JsonRecordFromString = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeJsonRecordString = Schema.decodeUnknownOption(JsonRecordFromString)
 
 /**
  * Filter out audio, music (e.g. `clef:latest`), embedding, ASR, and completions-only models
@@ -789,19 +692,11 @@ export function optionToEndpoint(
   }
 }
 
-/**
- * Discover all chat-capable models across local Psionic servers, OpenAgents Cloud Gateway,
- * installed local Psionic Metal models, BYOK env keys, and other local chat servers.
- */
 export interface DiscoveredCatalog {
   readonly models: ReadonlyArray<AvailableModelOption>
   readonly cloudAuth?: OpenAgentsStoredAuth | undefined
 }
 
-/**
- * Discover chat-capable models across local Psionic servers, OpenAgents Cloud Gateway,
- * installed local Psionic Metal models, BYOK env keys, and other local chat servers.
- */
 export async function discoverAvailableModelsDetailed(
   options: ResolveEndpointOptions = {}
 ): Promise<DiscoveredCatalog> {
@@ -813,13 +708,11 @@ export async function discoverAvailableModelsDetailed(
   const includeCloud = cloudCapabilities.cloudEnabled && mode !== "local"
   const catalog: Array<AvailableModelOption> = []
 
-  // 1. Already-running local PQ4A server (127.0.0.1:8093 psionic-qwen4-serve)
   if (includeLocal) {
     const flagshipResults = await Promise.all(
       FLAGSHIP_PSIONIC_PROBES.map(async (probe) => {
         const models = await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
-        const props =
-          models.length > 0 ? await probePsionicServerProps(8093, fetchImpl, 500) : undefined
+        const props = models.length > 0 ? await probePsionicServerProps(8093, fetchImpl, 500) : undefined
         return { probe, models, props }
       })
     )
@@ -841,9 +734,7 @@ export async function discoverAvailableModelsDetailed(
           protocol: "openai",
           baseUrl: probe.baseUrl,
           status: "live",
-          ...(resolvedContextLimit !== undefined
-            ? { contextLimit: resolvedContextLimit }
-            : {}),
+          ...(resolvedContextLimit !== undefined ? { contextLimit: resolvedContextLimit } : {}),
           ...(props?.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {}),
           aliases: Array.from(new Set(mergedAliases))
         })
@@ -851,7 +742,6 @@ export async function discoverAvailableModelsDetailed(
     }
   }
 
-  // 2. Cloud Gateway, BYOK env keys & persisted custom providers (gated via #capabilities/cloud)
   let cloudAuth: OpenAgentsStoredAuth | undefined
   if (cloudCapabilities.cloudEnabled) {
     const cloudDiscovered = await cloudCapabilities.discoverCloudAndCustomModels({
@@ -863,27 +753,13 @@ export async function discoverAvailableModelsDetailed(
       probeOpenAiModels
     })
     cloudAuth = cloudDiscovered.cloudAuth
-    for (const item of cloudDiscovered.models) {
-      catalog.push(item)
-    }
+    catalog.push(...cloudDiscovered.models)
   }
 
-  // 3. Installed local PQ4A model ready to boot on demand (~/.openagents/bin + models)
   if (includeLocal) {
-    const installedLocal = discoverInstalledLocalPsionicModels(homeDir)
-    for (const spec of installedLocal) {
+    for (const spec of discoverInstalledLocalPsionicModels(homeDir)) {
       const targetUrl = `http://127.0.0.1:${spec.port}/v1`
-      const alreadyLive = catalog.some(
-        (c) => c.baseUrl === targetUrl && c.provider === "psionic-pq4a"
-      )
-      if (alreadyLive) continue
-      const specAliases = [
-        "pq4a-local",
-        "local/psionic-pq4a",
-        "local/psionic-qwen4-abliterated",
-        "pq4a",
-        "qwen4-35b-a3b"
-      ]
+      if (catalog.some((c) => c.baseUrl === targetUrl && c.provider === "psionic-pq4a")) continue
       catalog.push({
         id: spec.id,
         label: spec.label,
@@ -891,20 +767,12 @@ export async function discoverAvailableModelsDetailed(
         protocol: "openai",
         baseUrl: targetUrl,
         status: "local-installed",
-        aliases: specAliases,
+        aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"],
         localPsionic: spec
       })
     }
-
-    // 4. Third-party local servers (Ollama/LM Studio — gated out of Psionic-only v0.2)
     if (cloudCapabilities.cloudEnabled) {
-      const otherModels = await cloudCapabilities.probeThirdPartyLocalServers(
-        fetchImpl,
-        probeOpenAiModels
-      )
-      for (const item of otherModels) {
-        catalog.push(item)
-      }
+      catalog.push(...(await cloudCapabilities.probeThirdPartyLocalServers(fetchImpl, probeOpenAiModels)))
     }
   }
 
@@ -914,13 +782,9 @@ export async function discoverAvailableModelsDetailed(
 export async function discoverAvailableModels(
   options: ResolveEndpointOptions = {}
 ): Promise<ReadonlyArray<AvailableModelOption>> {
-  const discovered = await discoverAvailableModelsDetailed(options)
-  return discovered.models
+  return (await discoverAvailableModelsDetailed(options)).models
 }
 
-/**
- * Resolve both the default live endpoint and the full available model catalog for `/model`.
- */
 export const resolveChatSelection = (
   options: ResolveEndpointOptions = {}
 ): Effect.Effect<ResolvedChatSelection, ChatProviderError> =>
@@ -933,7 +797,6 @@ export const resolveChatSelection = (
       const mode: ExecutionMode = cloudCapabilities.cloudEnabled
         ? (options.mode ?? savedPrefs?.mode ?? "auto")
         : "local"
-
       const explicitUrl =
         options.baseUrl ??
         readEnv(env, "PSIONIC_BASE_URL") ??
@@ -945,16 +808,17 @@ export const resolveChatSelection = (
         const baseUrl = ensureV1BaseUrl(explicitUrl)
         assertLocalPsionicEndpointUrl(baseUrl, { context: "Explicit inference URL" })
         const apiKey = cloudCapabilities.cloudEnabled
-          ? (options.apiKey ??
-              readEnv(env, "PSIONIC_API_KEY") ??
-              readEnv(env, "OA_PSIONIC_ERGO_API_KEY"))
+          ? (options.apiKey ?? readEnv(env, "PSIONIC_API_KEY") ?? readEnv(env, "OA_PSIONIC_ERGO_API_KEY"))
           : undefined
         const probed = await probeOpenAiModels(baseUrl, apiKey, fetchImpl, 2000)
-        const model =
-          options.model ?? readEnv(env, "PSIONIC_MODEL") ?? probed[0]?.id ?? "psionic-default"
-        const endpoint: ChatEndpoint = apiKey
-          ? { provider: "psionic", protocol: "openai", baseUrl, model, apiKey }
-          : { provider: "psionic", protocol: "openai", baseUrl, model }
+        const model = options.model ?? readEnv(env, "PSIONIC_MODEL") ?? probed[0]?.id ?? "psionic-default"
+        const endpoint: ChatEndpoint = {
+          provider: "psionic",
+          protocol: "openai",
+          baseUrl,
+          model,
+          ...(apiKey ? { apiKey } : {})
+        }
         const catalog: ReadonlyArray<AvailableModelOption> =
           probed.length > 0
             ? probed.map((m) => ({
@@ -967,31 +831,15 @@ export const resolveChatSelection = (
                 status: "live",
                 aliases: m.aliases
               }))
-            : [
-                {
-                  id: model,
-                  label: model,
-                  provider: "psionic",
-                  protocol: "openai",
-                  baseUrl,
-                  apiKey,
-                  status: "live"
-                }
-              ]
+            : [{ id: model, label: model, provider: "psionic", protocol: "openai", baseUrl, apiKey, status: "live" }]
         return { mode, endpoint, catalog }
       }
 
-      const { models: catalog, cloudAuth } = await discoverAvailableModelsDetailed({
-        ...options,
-        mode,
-        homeDir
-      })
+      const { models: catalog, cloudAuth } = await discoverAvailableModelsDetailed({ ...options, mode, homeDir })
       const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
       const preferredModel = explicitModel ?? savedPrefs?.model
 
-      const bootAndReturn = async (
-        matched: AvailableModelOption
-      ): Promise<ResolvedChatSelection> => {
+      const bootAndReturn = async (matched: AvailableModelOption): Promise<ResolvedChatSelection> => {
         if (matched.localPsionic && matched.status === "local-installed") {
           const baseUrl = await ensureLocalPsionicServer(matched.localPsionic, {
             onProgress: options.onProgress,
@@ -999,29 +847,17 @@ export const resolveChatSelection = (
             homeDir
           })
           const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
-          const liveId =
-            matched.localPsionic.kind === "pq4a" ? "local/pq4a" : (liveModels[0]?.id ?? matched.id)
+          const liveId = matched.localPsionic.kind === "pq4a" ? "local/pq4a" : (liveModels[0]?.id ?? matched.id)
           const provider = localPsionicProviderName(matched.localPsionic.kind)
           const updatedCatalog = catalog.map((item) =>
             item.id === matched.id
-              ? {
-                  ...item,
-                  id: liveId,
-                  provider,
-                  status: "live" as const,
-                  aliases: [...(item.aliases ?? []), matched.id]
-                }
+              ? { ...item, id: liveId, provider, status: "live" as const, aliases: [...(item.aliases ?? []), matched.id] }
               : item
           )
           return {
             mode,
             cloudAuth,
-            endpoint: {
-              provider,
-              protocol: "openai",
-              baseUrl,
-              model: liveId
-            },
+            endpoint: { provider, protocol: "openai", baseUrl, model: liveId },
             catalog: updatedCatalog
           }
         }
@@ -1035,93 +871,36 @@ export const resolveChatSelection = (
           })
         }
         const matched = matchCatalogModel(catalog, preferredModel)
-        if (matched) {
-          return bootAndReturn(matched)
-        }
+        if (matched) return bootAndReturn(matched)
         if (explicitModel) {
-          const knownCloud = resolveKnownCloudModel(explicitModel)
-          if (knownCloud) {
-            if (!cloudCapabilities.cloudEnabled) {
-              throw new ChatProviderError({
-                message: `Model '${knownCloud.id}' is not supported in Psionic Code v0.2. Only local PQ4A ('local/pq4a') is supported; PQ4A is required in this version.`
-              })
-            }
-            if (cloudAuth && mode !== "local") {
-              return {
-                mode,
-                cloudAuth,
-                endpoint: buildOpenAgentsCloudEndpoint(cloudAuth, knownCloud.id, env),
-                catalog
-              }
-            }
-            throw new ChatProviderError({
-              message:
-                mode === "local"
-                  ? `Model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in --local mode. Re-run with --cloud or --mode auto.`
-                  : `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run \`psi login\` (or \`/login\` in chat) or set OPENAGENTS_TOKEN.`
-            })
-          }
+          const explicitCloud = cloudCapabilities.resolveExplicitCloudSelection({
+            explicitModel,
+            mode,
+            cloudAuth,
+            catalog,
+            env
+          })
+          if (explicitCloud) return explicitCloud
           const firstLive = catalog.find((c) => c.status !== "local-installed")
           if (firstLive) {
-            return {
-              mode,
-              cloudAuth,
-              endpoint: { ...optionToEndpoint(firstLive), model: explicitModel },
-              catalog
-            }
+            return { mode, cloudAuth, endpoint: { ...optionToEndpoint(firstLive), model: explicitModel }, catalog }
           }
         }
       }
 
-      // Default selection priority:
-      // 1. Already-running flagship local Psionic Metal server (8093 Qwen4, 18794 Inkling, 8091/8090/8081)
       if (mode !== "cloud") {
         const runningFlagship = catalog.find(
-          (m) =>
-            m.status === "live" &&
-            m.provider.startsWith("psionic-") &&
-            m.provider !== "psionic-pylon"
+          (m) => m.status === "live" && m.provider.startsWith("psionic-") && m.provider !== "psionic-pylon"
         )
-        if (runningFlagship) {
-          return { mode, cloudAuth, endpoint: optionToEndpoint(runningFlagship), catalog }
-        }
+        if (runningFlagship) return { mode, cloudAuth, endpoint: optionToEndpoint(runningFlagship), catalog }
       }
-
-      // 2. Authenticated OpenAgents Cloud Gateway (prefer openagents/pq4a, then Gemini 4 Neon, etc.)
-      if (mode !== "local") {
-        for (const preferredId of OPENAGENTS_PREFERRED_MODELS) {
-          const hit = catalog.find((m) => m.provider === "openagents" && m.id === preferredId)
-          if (hit) return { mode, cloudAuth, endpoint: optionToEndpoint(hit), catalog }
-        }
-        const anyOpenAgents = catalog.find((m) => m.provider === "openagents")
-        if (anyOpenAgents) {
-          return { mode, cloudAuth, endpoint: optionToEndpoint(anyOpenAgents), catalog }
-        }
-
-        // 3. Any BYOK cloud provider
-        const anyCloud = catalog.find((m) => m.status === "cloud")
-        if (anyCloud) return { mode, cloudAuth, endpoint: optionToEndpoint(anyCloud), catalog }
-
-        if (mode === "cloud") {
-          throw new ChatProviderError({
-            message:
-              "Not logged in to OpenAgents Cloud (and no cloud API key set). " +
-              "Run `psi login` (or `/login` in chat) to unlock OpenAgents Cloud models."
-          })
-        }
+      if (cloudCapabilities.cloudEnabled && mode !== "local") {
+        const cloudDefault = cloudCapabilities.selectDefaultCloudCatalogEndpoint(catalog, mode)
+        if (cloudDefault) return { mode, cloudAuth, endpoint: cloudDefault, catalog }
       }
-
-      // 4. Installed flagship local Psionic Metal models (Qwen4 35B-A3B > Inkling 2 Mini)
-      //    auto-booted on demand — preferred over tiny fallback Pylon models (e.g. 0.8B Qwen3.5).
       const firstInstalled = catalog.find((m) => m.localPsionic !== undefined)
-      if (firstInstalled) {
-        return bootAndReturn(firstInstalled)
-      }
-
-      // 5. Fallback to running local Pylon server (18197) or any other chat-capable local server
-      const runningPylon = catalog.find(
-        (m) => m.status === "live" && m.provider === "psionic-pylon"
-      )
+      if (firstInstalled) return bootAndReturn(firstInstalled)
+      const runningPylon = catalog.find((m) => m.status === "live" && m.provider === "psionic-pylon")
       if (runningPylon) {
         return { mode, cloudAuth, endpoint: optionToEndpoint(runningPylon), catalog }
       }
@@ -1145,10 +924,6 @@ export const resolveChatSelection = (
           })
   })
 
-/**
- * Resolve a single live chat endpoint (fast-paths directly to local 127.0.0.1:8093 when
- * local PQ4A/Qwen4 is requested and already warm, skipping unrelated port/cloud probes).
- */
 export const resolveChatEndpoint = (
   options: ResolveEndpointOptions = {}
 ): Effect.Effect<ChatEndpoint, ChatProviderError> =>
@@ -1161,33 +936,30 @@ export const resolveChatEndpoint = (
       readEnv(env, "OA_PSIONIC_ERGO_LOCAL_URL") ??
       readEnv(env, "OA_PSIONIC_ERGO_URL")
     const requestedModel = (options.model ?? readEnv(env, "PSIONIC_MODEL"))?.trim().toLowerCase()
-    const wantsPq4a =
-      requestedModel === undefined || isSupportedLocalPq4aModel(requestedModel)
-    const canFastPath = !explicitUrl && (options.mode === "local" || wantsPq4a) && wantsPq4a
-
-    if (!canFastPath) {
+    const wantsPq4a = requestedModel === undefined || isSupportedLocalPq4aModel(requestedModel)
+    if (explicitUrl || !wantsPq4a) {
       return resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
     }
-
     const fetchImpl = options.fetchImpl ?? fetch
     return Effect.tryPromise({
       try: async (): Promise<ChatEndpoint | undefined> => {
         const props = await probePsionicServerProps(8093, fetchImpl, 250)
-        if (!props) return undefined
-        return {
-          provider: "psionic-pq4a",
-          protocol: "openai",
-          baseUrl: "http://127.0.0.1:8093/v1",
-          model: "local/pq4a",
-          ...(props.contextWindowTokens !== undefined
-            ? { contextLimit: props.contextWindowTokens }
-            : {}),
-          ...(props.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {})
-        }
+        return props
+          ? {
+              provider: "psionic-pq4a",
+              protocol: "openai",
+              baseUrl: "http://127.0.0.1:8093/v1",
+              model: "local/pq4a",
+              ...(props.contextWindowTokens !== undefined
+                ? { contextLimit: props.contextWindowTokens }
+                : {}),
+              ...(props.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {})
+            }
+          : undefined
       },
       catch: () => undefined
     }).pipe(
-      Effect.catch(() => Effect.succeed(undefined)),
+      Effect.orElseSucceed(() => undefined),
       Effect.flatMap((fastHit) =>
         fastHit !== undefined
           ? Effect.succeed(fastHit)
@@ -1230,24 +1002,20 @@ export interface ParsedSseChunk {
 }
 
 function nonEmptyString(value: string | null | undefined): string | undefined {
-  if (typeof value !== "string") return undefined
-  return value.length > 0 ? value : undefined
+  return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
 export function isGeminiThoughtSignatureEndpoint(
   endpoint: Pick<ChatEndpoint, "model" | "baseUrl">
 ): boolean {
   const normalizedModel = normalizeThoughtSignatureModelId(endpoint.model)
-  if (normalizedModel.startsWith("google/gemini-") || normalizedModel.includes("gemini")) {
-    return true
-  }
-  const lowerUrl = endpoint.baseUrl.toLowerCase()
-  return lowerUrl.includes("googleapis.com")
+  return (
+    normalizedModel.startsWith("google/gemini-") ||
+    normalizedModel.includes("gemini") ||
+    endpoint.baseUrl.toLowerCase().includes("googleapis.com")
+  )
 }
 
-/**
- * Parse a single SSE `data:` payload line for OpenAI-compatible or Anthropic streams.
- */
 export function parseSseDataPayload(
   protocol: ChatWireProtocol,
   rawData: string
@@ -1255,15 +1023,10 @@ export function parseSseDataPayload(
   const trimmed = rawData.trim()
   if (trimmed.length === 0) return undefined
   if (trimmed === "[DONE]") return { done: true }
+  const decodedRawJson = decodeUnknownJsonString(trimmed)
+  if (Option.isNone(decodedRawJson)) return undefined
+  const rawJson = decodedRawJson.value
 
-  let rawJson: unknown
-  try {
-    rawJson = JSON.parse(trimmed)
-  } catch {
-    return undefined
-  }
-
-  // Detect mid-stream SSE error frames (e.g. Anthropic `overloaded_error` / HTTP 529 or OpenAI/Psionic error JSON)
   if (typeof rawJson === "object" && rawJson !== null && !Array.isArray(rawJson)) {
     const rec = rawJson as Record<string, unknown>
     const errObj =
@@ -1287,11 +1050,10 @@ export function parseSseDataPayload(
               ? 529
               : undefined
       const errMessage =
-        typeof errObj?.message === "string" && errObj.message.trim().length > 0
-          ? errObj.message.trim()
-          : typeof rec.message === "string" && rec.message.trim().length > 0
-            ? rec.message.trim()
-            : errType ?? "Stream error"
+        (typeof errObj?.message === "string" && errObj.message.trim()) ||
+        (typeof rec.message === "string" && rec.message.trim()) ||
+        errType ||
+        "Stream error"
       const overloaded =
         numericStatus === 529 ||
         numericStatus === 503 ||
@@ -1309,101 +1071,7 @@ export function parseSseDataPayload(
     }
   }
 
-  if (protocol === "anthropic") {
-    const decoded = Schema.decodeUnknownOption(AnthropicSsePayload)(rawJson)
-    if (Option.isNone(decoded)) return undefined
-    const payload = decoded.value
-    if (payload.type === "message_start" && payload.message?.usage) {
-      const u = payload.message.usage
-      const cached = u.cache_read_input_tokens ?? 0
-      const created = u.cache_creation_input_tokens ?? 0
-      const totalInput = (u.input_tokens ?? 0) + cached + created
-      const outUsage: ChatUsage =
-        cached > 0
-          ? {
-              inputTokens: totalInput,
-              outputTokens: u.output_tokens ?? 0,
-              cachedInputTokens: cached
-            }
-          : {
-              inputTokens: totalInput,
-              outputTokens: u.output_tokens ?? 0
-            }
-      return { usage: outUsage }
-    }
-    if (
-      payload.type === "content_block_start" &&
-      payload.content_block?.type === "tool_use" &&
-      payload.content_block.id &&
-      payload.content_block.name
-    ) {
-      return {
-        toolCallDeltas: [
-          {
-            index: payload.index ?? 0,
-            id: payload.content_block.id,
-            name: payload.content_block.name
-          }
-        ]
-      }
-    }
-    if (payload.type === "content_block_delta") {
-      if (payload.delta?.type === "text_delta" && payload.delta.text !== undefined) {
-        return { delta: payload.delta.text }
-      }
-      if (payload.delta?.type === "thinking_delta" && payload.delta.thinking !== undefined) {
-        return { reasoningDelta: payload.delta.thinking }
-      }
-      if (payload.delta?.type === "signature_delta" && payload.delta.signature !== undefined) {
-        return { thoughtSignature: payload.delta.signature }
-      }
-      if (payload.delta?.type === "input_json_delta" && payload.delta.partial_json !== undefined) {
-        return {
-          toolCallDeltas: [
-            {
-              index: payload.index ?? 0,
-              argumentsDelta: payload.delta.partial_json
-            }
-          ]
-        }
-      }
-    }
-    if (payload.type === "content_block_stop") {
-      return {
-        toolCallBlockStoppedIndex: payload.index ?? 0
-      }
-    }
-    if (payload.type === "message_delta") {
-      const finishReason = nonEmptyString(payload.delta?.stop_reason)
-      const u = payload.usage
-      const out: {
-        usage?: ChatUsage
-        finishReason?: string
-      } = {}
-      if (u && (u.output_tokens !== undefined || u.input_tokens !== undefined)) {
-        const cached = u.cache_read_input_tokens ?? 0
-        const created = u.cache_creation_input_tokens ?? 0
-        const totalInput = (u.input_tokens ?? 0) + cached + created
-        out.usage =
-          cached > 0
-            ? {
-                inputTokens: totalInput,
-                outputTokens: u.output_tokens ?? 0,
-                cachedInputTokens: cached
-              }
-            : {
-                inputTokens: totalInput,
-                outputTokens: u.output_tokens ?? 0
-              }
-      }
-      if (finishReason !== undefined) {
-        out.finishReason = finishReason
-      }
-      return out.usage !== undefined || out.finishReason !== undefined ? out : undefined
-    }
-    if (payload.type === "message_stop") return { done: true }
-    return undefined
-  }
+  if (protocol === "anthropic") return cloudCapabilities.parseAnthropicSsePayload(rawJson)
 
   const decoded = Schema.decodeUnknownOption(OpenAiSsePayload)(rawJson)
   if (Option.isNone(decoded)) return undefined
@@ -1450,11 +1118,8 @@ export function parseSseDataPayload(
             ) ?? deltaThoughtSignatureModelId
           return {
             index: tc.index ?? idx,
-            id: typeof tc.id === "string" && tc.id.length > 0 ? tc.id : undefined,
-            name:
-              typeof tc.function?.name === "string" && tc.function.name.length > 0
-                ? tc.function.name
-                : undefined,
+            id: nonEmptyString(tc.id),
+            name: nonEmptyString(tc.function?.name),
             argumentsDelta:
               typeof tc.function?.arguments === "string" ? tc.function.arguments : undefined,
             thoughtSignature: tcSignature,
@@ -1463,63 +1128,39 @@ export function parseSseDataPayload(
         })
       : undefined
   const rawUsage = payload.usage
-  let usage: ChatUsage | undefined
-  if (
-    rawUsage &&
-    rawUsage.prompt_tokens !== undefined &&
-    rawUsage.completion_tokens !== undefined
-  ) {
-    const cachedTokens = rawUsage.prompt_tokens_details?.cached_tokens
-    usage =
-      cachedTokens !== undefined
-        ? {
-            inputTokens: rawUsage.prompt_tokens,
-            outputTokens: rawUsage.completion_tokens,
-            cachedInputTokens: cachedTokens
-          }
-        : {
-            inputTokens: rawUsage.prompt_tokens,
-            outputTokens: rawUsage.completion_tokens
-          }
-  }
+  const cachedTokens = rawUsage?.prompt_tokens_details?.cached_tokens
+  const usage: ChatUsage | undefined =
+    rawUsage && rawUsage.prompt_tokens !== undefined && rawUsage.completion_tokens !== undefined
+      ? {
+          inputTokens: rawUsage.prompt_tokens,
+          outputTokens: rawUsage.completion_tokens,
+          ...(cachedTokens !== undefined ? { cachedInputTokens: cachedTokens } : {})
+        }
+      : undefined
 
   const serverTokPerSec =
     payload.psionic_metrics?.decodeTokPerSec ?? payload.timings?.predicted_per_second
   const serverTtftMs = payload.psionic_metrics?.ttftMs
   const serverAvgAccept = payload.psionic_metrics?.avgAccept
   const rawHarness = payload.psionic_harness
-  let harness: ChatHarnessMetrics | undefined
-  if (rawHarness && typeof rawHarness.profile === "string" && rawHarness.profile.length > 0) {
-    interface MutableHarnessMetrics {
-      profile: string
-      steps?: number
-      loopsCaught: number
-      rewinds: number
-      indentMasks: number
-      closeNudges: number
-      minPActive?: boolean
-      closePeakProb?: number
-      marginEma?: number
-      gdnMinRank?: number
-      gdnOscMax?: number
-    }
-    const parsedHarness: MutableHarnessMetrics = {
-      profile: rawHarness.profile,
-      loopsCaught: rawHarness.loops_caught ?? 0,
-      rewinds: rawHarness.rewinds ?? 0,
-      indentMasks: rawHarness.indent_masks ?? 0,
-      closeNudges: rawHarness.close_nudges ?? 0
-    }
-    if (rawHarness.steps !== undefined) parsedHarness.steps = rawHarness.steps
-    if (rawHarness.min_p_active !== undefined) parsedHarness.minPActive = rawHarness.min_p_active
-    if (rawHarness.close_peak_prob !== undefined) {
-      parsedHarness.closePeakProb = rawHarness.close_peak_prob
-    }
-    if (rawHarness.margin_ema !== undefined) parsedHarness.marginEma = rawHarness.margin_ema
-    if (rawHarness.gdn_min_rank !== undefined) parsedHarness.gdnMinRank = rawHarness.gdn_min_rank
-    if (rawHarness.gdn_osc_max !== undefined) parsedHarness.gdnOscMax = rawHarness.gdn_osc_max
-    harness = parsedHarness
-  }
+  const harness: ChatHarnessMetrics | undefined =
+    rawHarness && typeof rawHarness.profile === "string" && rawHarness.profile.length > 0
+      ? {
+          profile: rawHarness.profile,
+          loopsCaught: rawHarness.loops_caught ?? 0,
+          rewinds: rawHarness.rewinds ?? 0,
+          indentMasks: rawHarness.indent_masks ?? 0,
+          closeNudges: rawHarness.close_nudges ?? 0,
+          ...(rawHarness.steps !== undefined ? { steps: rawHarness.steps } : {}),
+          ...(rawHarness.min_p_active !== undefined ? { minPActive: rawHarness.min_p_active } : {}),
+          ...(rawHarness.close_peak_prob !== undefined
+            ? { closePeakProb: rawHarness.close_peak_prob }
+            : {}),
+          ...(rawHarness.margin_ema !== undefined ? { marginEma: rawHarness.margin_ema } : {}),
+          ...(rawHarness.gdn_min_rank !== undefined ? { gdnMinRank: rawHarness.gdn_min_rank } : {}),
+          ...(rawHarness.gdn_osc_max !== undefined ? { gdnOscMax: rawHarness.gdn_osc_max } : {})
+        }
+      : undefined
 
   if (
     text === undefined &&
@@ -1664,11 +1305,10 @@ function shouldReplayThoughtSignature(
   isGeminiTarget: boolean,
   targetModelId: string
 ): signature is string {
-  if (!isGeminiTarget || !signature || signature.length === 0) return false
-  if (!signatureModelId || signatureModelId.length === 0) return true
+  if (!isGeminiTarget || !signature) return false
+  if (!signatureModelId) return true
   const normalizedSigModel = normalizeThoughtSignatureModelId(signatureModelId)
-  if (!normalizedSigModel || !targetModelId) return true
-  return normalizedSigModel === targetModelId
+  return !normalizedSigModel || !targetModelId || normalizedSigModel === targetModelId
 }
 
 export function splitSystemPromptAtDynamicBoundary(systemPrompt: string): {
@@ -1676,9 +1316,7 @@ export function splitSystemPromptAtDynamicBoundary(systemPrompt: string): {
   readonly dynamicPart: string
 } {
   const idx = systemPrompt.indexOf(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-  if (idx === -1) {
-    return { staticPart: systemPrompt.trim(), dynamicPart: "" }
-  }
+  if (idx === -1) return { staticPart: systemPrompt.trim(), dynamicPart: "" }
   const staticPart = systemPrompt.slice(0, idx).trim()
   const dynamicPart = systemPrompt
     .slice(idx + PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY.length)
@@ -1691,52 +1329,13 @@ export function splitSystemPromptAtDynamicBoundary(systemPrompt: string): {
 
 export function stripSystemPromptDynamicBoundary(systemPrompt: string): string {
   const { staticPart, dynamicPart } = splitSystemPromptAtDynamicBoundary(systemPrompt)
-  if (staticPart.length === 0) return dynamicPart
-  if (dynamicPart.length === 0) return staticPart
-  return `${staticPart}\n\n${dynamicPart}`
+  return !staticPart ? dynamicPart : !dynamicPart ? staticPart : `${staticPart}\n\n${dynamicPart}`
 }
 
 export const DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES = 8
 export const DEFAULT_MAX_ACTIVE_IMAGES = 4
-
-/**
- * Returns `true` when the target endpoint/model supports native multimodal image input
- * (`image_url` on OpenAI-compatible gateways or `image` blocks on Anthropic).
- */
-export function isVisionCapableEndpoint(
-  endpoint: Pick<ChatEndpoint, "model"> & {
-    readonly provider?: string | undefined
-    readonly protocol?: ChatWireProtocol | undefined
-    readonly baseUrl?: string | undefined
-  }
-): boolean {
-  if (endpoint.protocol === "anthropic") return true
-  const modelLow = endpoint.model.trim().toLowerCase()
-  const providerLow = (endpoint.provider ?? "").trim().toLowerCase()
-  if (modelLow.length === 0) return false
-  const hasExplicitVisionTag = /(?:^|[-_/:])(?:vl|vision|multimodal)(?:$|[-_/:])/.test(modelLow)
-  if (hasExplicitVisionTag) return true
-  if (
-    modelLow.includes("pq4a") ||
-    modelLow.includes("psionic-qwen") ||
-    modelLow.includes("inkling") ||
-    modelLow.includes("nemotron") ||
-    modelLow.includes("deepseek")
-  ) {
-    return false
-  }
-  if (
-    modelLow.includes("gemini") ||
-    modelLow.includes("neon") ||
-    modelLow.includes("carbon") ||
-    modelLow.includes("claude") ||
-    providerLow === "anthropic" ||
-    /(?:^|\/)(?:gpt-4o|gpt-4\.1|gpt-5|o3|o4)/.test(modelLow)
-  ) {
-    return true
-  }
-  return false
-}
+export const isVisionCapableEndpoint: typeof cloudCapabilities.isVisionCapableEndpoint = (ep) =>
+  cloudCapabilities.isVisionCapableEndpoint(ep)
 
 export function summarizeStrippedImageAttachments(
   images: ReadonlyArray<ChatImageAttachment>,
@@ -1835,229 +1434,82 @@ export function serializeOpenAiMessages(
   },
   multimodalOptions?: SerializeMultimodalOptions
 ): ReadonlyArray<object> {
+  const targetSupportsVision =
+    cloudCapabilities.cloudEnabled &&
+    (targetEndpoint === undefined || isVisionCapableEndpoint(targetEndpoint))
+  if (targetSupportsVision) {
+    return cloudCapabilities.serializeVisionOpenAiMessages(
+      messages,
+      preserveReasoning,
+      targetEndpoint,
+      multimodalOptions
+    )
+  }
+
   const isGeminiTarget =
     targetEndpoint !== undefined && isGeminiThoughtSignatureEndpoint(targetEndpoint)
-  const targetModelId = targetEndpoint
-    ? normalizeThoughtSignatureModelId(targetEndpoint.model)
-    : ""
-  const targetSupportsVision =
-    targetEndpoint === undefined ? true : isVisionCapableEndpoint(targetEndpoint)
+  const targetModelId = targetEndpoint ? normalizeThoughtSignatureModelId(targetEndpoint.model) : ""
+  const preparedMessages = stripImagesOutsideActiveWindow(messages, {
+    maxRecentMessages: 0,
+    maxActiveImages: 0,
+    reason: "text_only_model"
+  })
 
-  const preparedMessages = !targetSupportsVision
-    ? stripImagesOutsideActiveWindow(messages, {
-        maxRecentMessages: 0,
-        maxActiveImages: 0,
-        reason: "text_only_model"
-      })
-    : stripImagesOutsideActiveWindow(messages, {
-        maxRecentMessages:
-          multimodalOptions?.maxActiveImageMessages ?? DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
-        maxActiveImages: multimodalOptions?.maxActiveImages ?? DEFAULT_MAX_ACTIVE_IMAGES,
-        reason: "stale_window"
-      })
-
-  const out: Array<object> = []
-  let pendingToolImages: Array<{
-    readonly toolName: string
-    readonly image: ChatImageAttachment
-  }> = []
-
-  const buildPendingToolImageParts = (): Array<object> => {
-    const parts: Array<object> = []
-    for (const entry of pendingToolImages) {
-      const label = entry.image.label?.trim() || entry.toolName
-      parts.push({
-        type: "text",
-        text: `[Attached image from ${entry.toolName}: ${label}]`
-      })
-      parts.push({
-        type: "image_url",
-        image_url: {
-          url: `data:${entry.image.mediaType};base64,${entry.image.dataBase64}`
-        }
-      })
-    }
-    return parts
-  }
-
-  const flushPendingToolImages = (): void => {
-    if (pendingToolImages.length === 0) return
-    out.push({
-      role: "user",
-      content: buildPendingToolImageParts()
-    })
-    pendingToolImages = []
-  }
-
-  for (const m of preparedMessages) {
-    if (m.role !== "tool" && m.role !== "user" && pendingToolImages.length > 0) {
-      flushPendingToolImages()
-    }
+  return preparedMessages.map((m): object => {
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
-      const wireToolCalls: ReadonlyArray<OpenAiWireToolCall> = m.toolCalls.map((tc) => {
-        const wireCall: OpenAiWireToolCall = {
-          id: tc.id,
-          type: "function",
-          function: { name: tc.name, arguments: tc.arguments }
-        }
-        if (
-          shouldReplayThoughtSignature(
-            tc.thoughtSignature,
-            tc.thoughtSignatureModelId,
-            isGeminiTarget,
-            targetModelId
-          )
-        ) {
-          wireCall.extra_content = {
-            google: {
-              thought_signature: tc.thoughtSignature
-            }
-          }
-        }
-        return wireCall
-      })
-      const base: OpenAiAssistantToolCallMessage = {
+      const wireToolCalls: ReadonlyArray<OpenAiWireToolCall> = m.toolCalls.map((tc) => ({
+        id: tc.id,
+        type: "function",
+        function: { name: tc.name, arguments: tc.arguments },
+        ...(shouldReplayThoughtSignature(
+          tc.thoughtSignature,
+          tc.thoughtSignatureModelId,
+          isGeminiTarget,
+          targetModelId
+        )
+          ? { extra_content: { google: { thought_signature: tc.thoughtSignature } } }
+          : {})
+      }))
+      return {
         role: "assistant",
         content: m.content.length > 0 ? m.content : null,
-        tool_calls: wireToolCalls
-      }
-      if (preserveReasoning && m.reasoningContent && m.reasoningContent.length > 0) {
-        base.reasoning_content = m.reasoningContent
-      }
-      if (
-        shouldReplayThoughtSignature(
+        ...(preserveReasoning && m.reasoningContent
+          ? { reasoning_content: m.reasoningContent }
+          : {}),
+        ...(shouldReplayThoughtSignature(
           m.thoughtSignature,
           m.thoughtSignatureModelId,
           isGeminiTarget,
           targetModelId
         )
-      ) {
-        base.extra_content = {
-          google: {
-            thought_signature: m.thoughtSignature
-          }
-        }
-      }
-      out.push(base)
-      continue
+          ? { extra_content: { google: { thought_signature: m.thoughtSignature } } }
+          : {}),
+        tool_calls: wireToolCalls
+      } satisfies OpenAiAssistantToolCallMessage
     }
     if (m.role === "assistant") {
-      const hasReasoning =
-        preserveReasoning && m.reasoningContent !== undefined && m.reasoningContent.length > 0
+      const hasReasoning = preserveReasoning && Boolean(m.reasoningContent)
       const hasSig = shouldReplayThoughtSignature(
         m.thoughtSignature,
         m.thoughtSignatureModelId,
         isGeminiTarget,
         targetModelId
       )
-      if (hasReasoning || hasSig) {
-        const msg: {
-          readonly role: "assistant"
-          readonly content: string
-          reasoning_content?: string
-          extra_content?: { readonly google: { readonly thought_signature: string } }
-        } = {
-          role: "assistant",
-          content: m.content
-        }
-        if (hasReasoning && m.reasoningContent) {
-          msg.reasoning_content = m.reasoningContent
-        }
-        if (hasSig) {
-          msg.extra_content = {
-            google: {
-              thought_signature: m.thoughtSignature
-            }
-          }
-        }
-        out.push(msg)
-        continue
+      return {
+        role: "assistant",
+        content: m.content,
+        ...(hasReasoning && m.reasoningContent ? { reasoning_content: m.reasoningContent } : {}),
+        ...(hasSig ? { extra_content: { google: { thought_signature: m.thoughtSignature } } } : {})
       }
     }
     if (m.role === "tool") {
-      out.push({
-        role: "tool",
-        tool_call_id: m.toolCallId ?? "call_0",
-        content: m.content
-      })
-      if (m.images && m.images.length > 0) {
-        for (const image of m.images) {
-          pendingToolImages.push({
-            toolName: m.toolName ?? "read_image",
-            image
-          })
-        }
-      }
-      continue
+      return { role: "tool", tool_call_id: m.toolCallId ?? "call_0", content: m.content }
     }
     if (m.role === "system") {
-      out.push({ role: "system", content: stripSystemPromptDynamicBoundary(m.content) })
-      continue
+      return { role: "system", content: stripSystemPromptDynamicBoundary(m.content) }
     }
-    if (m.role === "user") {
-      const hasToolImgs = pendingToolImages.length > 0
-      const hasUserImgs = Boolean(m.images && m.images.length > 0)
-      if (hasToolImgs || hasUserImgs) {
-        const parts: Array<object> = []
-        if (hasToolImgs) {
-          parts.push(...buildPendingToolImageParts())
-          pendingToolImages = []
-        }
-        if (m.content.length > 0 || !hasToolImgs) {
-          parts.push({ type: "text", text: m.content })
-        }
-        if (m.images && m.images.length > 0) {
-          for (const img of m.images) {
-            parts.push({
-              type: "image_url",
-              image_url: { url: `data:${img.mediaType};base64,${img.dataBase64}` }
-            })
-          }
-        }
-        out.push({ role: "user", content: parts })
-        continue
-      }
-    }
-    out.push({ role: m.role, content: m.content })
-  }
-
-  flushPendingToolImages()
-  return out
-}
-
-const ToolInputRecordJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
-
-function parseToolInputRecord(raw: string): Readonly<Record<string, Schema.Json>> {
-  const decoded = Schema.decodeOption(ToolInputRecordJson)(raw)
-  return Option.isSome(decoded) ? decoded.value : {}
-}
-
-interface AnthropicCacheControl {
-  readonly type: "ephemeral"
-}
-
-interface AnthropicSystemBlock {
-  readonly type: "text"
-  readonly text: string
-  readonly cache_control?: AnthropicCacheControl | undefined
-}
-
-interface AnthropicWireTool {
-  readonly name: string
-  readonly description: string
-  readonly input_schema: ToolWireDefinition["parameters"]
-  readonly cache_control?: AnthropicCacheControl | undefined
-}
-
-interface AnthropicRequestBody {
-  readonly model: string
-  readonly max_tokens: number
-  readonly stream: boolean
-  readonly messages: ReadonlyArray<object>
-  system?: ReadonlyArray<AnthropicSystemBlock>
-  tools?: ReadonlyArray<AnthropicWireTool>
-  tool_choice?: { readonly type: "none" | "auto" }
-  thinking?: { readonly type: "enabled"; readonly budget_tokens: number }
+    return { role: m.role, content: m.content }
+  })
 }
 
 interface OpenAiWireTool {
@@ -2094,33 +1546,8 @@ interface OpenAiRequestBody {
 
 export function serializeAnthropicSystemBlocks(
   systemPrompt: string
-): ReadonlyArray<AnthropicSystemBlock> {
-  const { staticPart, dynamicPart } = splitSystemPromptAtDynamicBoundary(systemPrompt)
-  const blocks: Array<AnthropicSystemBlock> = []
-  if (staticPart.length > 0) {
-    blocks.push({
-      type: "text",
-      text: staticPart,
-      cache_control: { type: "ephemeral" }
-    })
-  }
-  if (dynamicPart.length > 0) {
-    blocks.push({
-      type: "text",
-      text: dynamicPart
-    })
-  }
-  return blocks
-}
-
-interface AnthropicContentBlock {
-  readonly type: string
-  [key: string]: unknown
-}
-
-interface AnthropicWireMessage {
-  readonly role: "user" | "assistant"
-  readonly content: Array<AnthropicContentBlock>
+): ReadonlyArray<AnthropicSystemBlockLike> {
+  return cloudCapabilities.serializeAnthropicSystemBlocks(systemPrompt)
 }
 
 export function serializeAnthropicMessages(
@@ -2128,150 +1555,7 @@ export function serializeAnthropicMessages(
   targetModel?: string | undefined,
   multimodalOptions?: SerializeMultimodalOptions
 ): ReadonlyArray<object> {
-  const normalizedTargetModel = targetModel ? normalizeThoughtSignatureModelId(targetModel) : ""
-  const preparedMessages = stripImagesOutsideActiveWindow(messages, {
-    maxRecentMessages:
-      multimodalOptions?.maxActiveImageMessages ?? DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
-    maxActiveImages: multimodalOptions?.maxActiveImages ?? DEFAULT_MAX_ACTIVE_IMAGES,
-    reason: "stale_window"
-  })
-  const out: Array<AnthropicWireMessage> = []
-
-  const pushUserBlocks = (blocks: ReadonlyArray<AnthropicContentBlock>): void => {
-    if (blocks.length === 0) return
-    const prev = out[out.length - 1]
-    if (prev && prev.role === "user") {
-      // Keep tool_result blocks ahead of trailing text blocks when merging adjacent user turns
-      const isToolResult = (b: AnthropicContentBlock): boolean => b.type === "tool_result"
-      const merged = [...prev.content, ...blocks]
-      const toolResults = merged.filter(isToolResult)
-      const nonToolResults = merged.filter((b) => !isToolResult(b))
-      prev.content.length = 0
-      prev.content.push(...toolResults, ...nonToolResults)
-      return
-    }
-    out.push({ role: "user", content: [...blocks] })
-  }
-
-  for (const m of preparedMessages) {
-    if (m.role === "system") continue
-    if (m.role === "assistant") {
-      const blocks: Array<AnthropicContentBlock> = []
-      const sigMatchesModel =
-        m.thoughtSignature !== undefined &&
-        m.thoughtSignature.length > 0 &&
-        normalizedTargetModel.length > 0 &&
-        normalizeThoughtSignatureModelId(m.thoughtSignatureModelId ?? "") === normalizedTargetModel
-      if (sigMatchesModel && m.reasoningContent && m.reasoningContent.length > 0) {
-        blocks.push({
-          type: "thinking",
-          thinking: m.reasoningContent,
-          signature: m.thoughtSignature
-        })
-      }
-      if (m.content.length > 0) {
-        blocks.push({ type: "text", text: m.content })
-      }
-      if (m.toolCalls && m.toolCalls.length > 0) {
-        for (const tc of m.toolCalls) {
-          blocks.push({
-            type: "tool_use",
-            id: tc.id,
-            name: tc.name,
-            input: parseToolInputRecord(tc.arguments)
-          })
-        }
-      }
-      if (blocks.length === 0) {
-        blocks.push({ type: "text", text: " " })
-      }
-      const prev = out[out.length - 1]
-      if (prev && prev.role === "assistant") {
-        prev.content.push(...blocks)
-      } else {
-        out.push({ role: "assistant", content: blocks })
-      }
-      continue
-    }
-    if (m.role === "tool") {
-      if (m.images && m.images.length > 0) {
-        const resultBlocks: Array<AnthropicContentBlock> = [
-          { type: "text", text: m.content.length > 0 ? m.content : " " },
-          ...m.images.map((img) => ({
-            type: "image",
-            source: {
-              type: "base64",
-              media_type: img.mediaType,
-              data: img.dataBase64
-            }
-          }))
-        ]
-        pushUserBlocks([
-          {
-            type: "tool_result",
-            tool_use_id: m.toolCallId ?? "call_0",
-            content: resultBlocks
-          }
-        ])
-      } else {
-        pushUserBlocks([
-          {
-            type: "tool_result",
-            tool_use_id: m.toolCallId ?? "call_0",
-            content: m.content
-          }
-        ])
-      }
-      continue
-    }
-    const userBlocks: Array<AnthropicContentBlock> = []
-    if (m.images && m.images.length > 0) {
-      for (const img of m.images) {
-        userBlocks.push({
-          type: "image",
-          source: {
-            type: "base64",
-            media_type: img.mediaType,
-            data: img.dataBase64
-          }
-        })
-      }
-    }
-    userBlocks.push({ type: "text", text: m.content.length > 0 ? m.content : " " })
-    pushUserBlocks(userBlocks)
-  }
-
-  // Attach an ephemeral prompt-cache breakpoint on the final user message block
-  for (let i = out.length - 1; i >= 0; i -= 1) {
-    const msg = out[i]
-    if (msg && msg.role === "user" && msg.content.length > 0) {
-      const lastBlock = msg.content[msg.content.length - 1]!
-      msg.content[msg.content.length - 1] = {
-        ...lastBlock,
-        cache_control: { type: "ephemeral" }
-      }
-      break
-    }
-  }
-
-  return out
-}
-
-function resolveAnthropicThinkingBudget(
-  effort: ReasoningEffortProfile | undefined
-): number | undefined {
-  switch (effort) {
-    case "low":
-      return 4096
-    case "medium":
-      return 10000
-    case "high":
-      return 16000
-    case "xhigh":
-      return 24000
-    default:
-      return undefined
-  }
+  return cloudCapabilities.serializeAnthropicMessages(messages, targetModel, multimodalOptions)
 }
 
 interface MutableToolCallAccumulator {
@@ -2282,13 +1566,10 @@ interface MutableToolCallAccumulator {
   thoughtSignatureModelId?: string | undefined
 }
 
-const RETRYABLE_HTTP_STATUSES = new Set([408, 409, 429, 500, 502, 503, 504, 529])
-const OVERLOAD_HTTP_STATUSES = new Set([429, 503, 529])
 const DEFAULT_PROVIDER_MAX_RETRIES = 5
 const HARD_PROVIDER_MAX_RETRIES = 10
 const DEFAULT_PROVIDER_BASE_DELAY_MS = 500
 const DEFAULT_PROVIDER_MAX_DELAY_MS = 32_000
-const MAX_RETRY_AFTER_MS = 60_000
 
 export interface ProviderRetryNotice {
   readonly attempt: number
@@ -2305,21 +1586,11 @@ export interface ProviderRetryOptions {
   readonly baseDelayMs?: number | undefined
   readonly maxDelayMs?: number | undefined
   readonly fallbackEndpoints?: ReadonlyArray<ChatEndpoint> | undefined
-  /**
-   * When enabled (`true` by default for mid-stream SSE 529/overload frames; opt-in `true` for
-   * terminal HTTP 529), falls back to a single non-streaming (`stream: false`) JSON completion
-   * request when streaming hits an overload / 529 error before emitting output.
-   */
   readonly nonStreamingFallbackOnOverload?: boolean | undefined
   readonly refreshAuth?: (() => Promise<string | undefined>) | undefined
   readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
 }
 
-/**
- * Zero-retry preset for background side-inference calls (compaction summaries, subagent
- * summaries, prompt hooks, memory extraction, ghost suggestions) to prevent 529 retry
- * amplification against local Psionic servers.
- */
 export const BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS: ProviderRetryOptions = Object.freeze({
   maxRetries: 0,
   baseDelayMs: 0,
@@ -2328,10 +1599,6 @@ export const BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS: ProviderRetryOptions = Obj
   nonStreamingFallbackOnOverload: false
 })
 
-/**
- * Construct capped retry options for background side-inference calls (`maxRetries: 0` by
- * default, or at most `1` when `allowSingleRetry: true` is explicitly opted in).
- */
 export function createBackgroundRetryOptions(
   options: {
     readonly allowSingleRetry?: boolean | undefined
@@ -2350,22 +1617,14 @@ export function createBackgroundRetryOptions(
   }
 }
 
-/**
- * Returns `true` for native local Psionic provider names (strictly excluding cloud, BYOK,
- * Ollama, and LM Studio providers).
- */
 export function isLocalPsionicProviderName(provider: string): boolean {
   const low = provider.trim().toLowerCase()
   return low === "local" || low.startsWith("psionic-")
 }
 
-/**
- * Resolve validated secondary local Psionic fallback endpoints (e.g. `:8093` PQ4A -> `:18794`
- * Inkling -> `:8091` Ergo -> `:18197` Pylon) from a discovered model catalog.
- *
- * Enforces strict loopback URL validation (`isStrictLoopbackUrl`) and Psionic-only provider
- * checks so local failover can never accidentally route to cloud, BYOK, Ollama, or LM Studio.
- */
+const endpointDedupeKey = (baseUrl: string, model: string): string =>
+  `${normalizeBaseUrl(baseUrl).toLowerCase()}|${model.toLowerCase()}`
+
 export function resolveLocalPsionicFallbackEndpoints(
   primary: ChatEndpoint,
   catalog: ReadonlyArray<AvailableModelOption>,
@@ -2377,42 +1636,33 @@ export function resolveLocalPsionicFallbackEndpoints(
 ): ReadonlyArray<ChatEndpoint> {
   const maxFallbacks = Math.max(0, Math.floor(options.maxFallbacks ?? 3))
   if (maxFallbacks === 0) return []
-
-  const primaryKey = `${normalizeBaseUrl(primary.baseUrl).toLowerCase()}|${primary.model.toLowerCase()}`
-  const seen = new Set<string>([primaryKey])
+  const seen = new Set<string>([endpointDedupeKey(primary.baseUrl, primary.model)])
   const result: Array<ChatEndpoint> = []
 
   const tryAddOption = (opt: AvailableModelOption | undefined, requireLive: boolean): void => {
     if (!opt || result.length >= maxFallbacks) return
     if (requireLive && opt.status !== "live") return
-    if (!isLocalPsionicProviderName(opt.provider)) return
-    if (!isStrictLoopbackUrl(opt.baseUrl)) return
-    const key = `${normalizeBaseUrl(opt.baseUrl).toLowerCase()}|${opt.id.toLowerCase()}`
+    if (!isLocalPsionicProviderName(opt.provider) || !isStrictLoopbackUrl(opt.baseUrl)) return
+    const key = endpointDedupeKey(opt.baseUrl, opt.id)
     if (seen.has(key)) return
     seen.add(key)
     result.push(optionToEndpoint(opt))
   }
 
-  if (options.explicitFallbackModel && options.explicitFallbackModel.trim().length > 0) {
+  if (options.explicitFallbackModel?.trim()) {
     const matched = matchCatalogModel(catalog, options.explicitFallbackModel)
     if (matched) {
       assertLocalPsionicEndpointUrl(matched.baseUrl, { context: "fallback model endpoint" })
       tryAddOption(matched, false)
     }
   }
-
   for (const opt of catalog) {
     if (result.length >= maxFallbacks) break
     tryAddOption(opt, !options.includeInstalled)
   }
-
   return result
 }
 
-/**
- * Build foreground `ProviderRetryOptions` for `ChatSession`, automatically wiring validated
- * local Psionic `fallbackEndpoints` and non-streaming overload fallback.
- */
 export function buildSessionRetryOptions(input: {
   readonly primaryEndpoint: ChatEndpoint
   readonly catalog?: ReadonlyArray<AvailableModelOption> | undefined
@@ -2425,32 +1675,25 @@ export function buildSessionRetryOptions(input: {
   readonly onRetry?: ((info: ProviderRetryNotice) => void) | undefined
 }): ProviderRetryOptions {
   const fallbacks: Array<ChatEndpoint> = []
-  const seen = new Set<string>([
-    `${normalizeBaseUrl(input.primaryEndpoint.baseUrl).toLowerCase()}|${input.primaryEndpoint.model.toLowerCase()}`
-  ])
-
-  for (const ep of input.explicitFallbackEndpoints ?? []) {
-    assertLocalPsionicEndpointUrl(ep.baseUrl, { context: "explicit fallback endpoint" })
-    const key = `${normalizeBaseUrl(ep.baseUrl).toLowerCase()}|${ep.model.toLowerCase()}`
+  const seen = new Set<string>([endpointDedupeKey(input.primaryEndpoint.baseUrl, input.primaryEndpoint.model)])
+  const pushUnique = (ep: ChatEndpoint): void => {
+    const key = endpointDedupeKey(ep.baseUrl, ep.model)
     if (!seen.has(key)) {
       seen.add(key)
       fallbacks.push(ep)
     }
   }
-
+  for (const ep of input.explicitFallbackEndpoints ?? []) {
+    assertLocalPsionicEndpointUrl(ep.baseUrl, { context: "explicit fallback endpoint" })
+    pushUnique(ep)
+  }
   if (input.catalog && input.catalog.length > 0) {
-    const discovered = resolveLocalPsionicFallbackEndpoints(input.primaryEndpoint, input.catalog, {
+    for (const ep of resolveLocalPsionicFallbackEndpoints(input.primaryEndpoint, input.catalog, {
       explicitFallbackModel: input.explicitFallbackModel
-    })
-    for (const ep of discovered) {
-      const key = `${normalizeBaseUrl(ep.baseUrl).toLowerCase()}|${ep.model.toLowerCase()}`
-      if (!seen.has(key)) {
-        seen.add(key)
-        fallbacks.push(ep)
-      }
+    })) {
+      pushUnique(ep)
     }
   }
-
   return {
     ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
     ...(input.baseDelayMs !== undefined ? { baseDelayMs: input.baseDelayMs } : {}),
@@ -2472,10 +1715,6 @@ export interface NonStreamingChatTurnResult {
   readonly thoughtSignatureModelId?: string | undefined
 }
 
-/**
- * Parse a non-streaming (`stream: false`) OpenAI-compatible or Anthropic JSON completion
- * response into normalized text, reasoning, tool calls, usage, and finish metadata.
- */
 export function parseNonStreamingCompletionResponse(
   protocol: ChatWireProtocol,
   rawJson: unknown,
@@ -2483,85 +1722,12 @@ export function parseNonStreamingCompletionResponse(
   elapsedMs: number = 1,
   tools?: ReadonlyArray<ToolWireDefinition> | undefined
 ): NonStreamingChatTurnResult | undefined {
-  if (typeof rawJson !== "object" || rawJson === null || Array.isArray(rawJson)) {
-    return undefined
-  }
+  if (typeof rawJson !== "object" || rawJson === null || Array.isArray(rawJson)) return undefined
   const rec = rawJson as Record<string, unknown>
-  const normalizedModel = normalizeThoughtSignatureModelId(endpointModel) || endpointModel
-
   if (protocol === "anthropic") {
-    const contentBlocks = Array.isArray(rec.content) ? rec.content : []
-    const textParts: Array<string> = []
-    const reasoningParts: Array<string> = []
-    const toolCalls: Array<ChatToolCall> = []
-    let thoughtSignature: string | undefined
-
-    for (const rawBlock of contentBlocks) {
-      if (typeof rawBlock !== "object" || rawBlock === null) continue
-      const block = rawBlock as Record<string, unknown>
-      if (block.type === "text" && typeof block.text === "string") {
-        textParts.push(block.text)
-      } else if (block.type === "thinking" && typeof block.thinking === "string") {
-        reasoningParts.push(block.thinking)
-        if (typeof block.signature === "string" && block.signature.length > 0) {
-          thoughtSignature = block.signature
-        }
-      } else if (block.type === "tool_use" && typeof block.name === "string" && block.name.length > 0) {
-        const id = typeof block.id === "string" && block.id.length > 0 ? block.id : `call_${toolCalls.length}`
-        const argsStr =
-          typeof block.input === "string"
-            ? block.input
-            : JSON.stringify(block.input ?? {})
-        toolCalls.push({ id, name: block.name, arguments: argsStr })
-      }
-    }
-
-    const rawUsage =
-      typeof rec.usage === "object" && rec.usage !== null
-        ? (rec.usage as Record<string, unknown>)
-        : undefined
-    let usage: ChatUsage | undefined
-    if (rawUsage) {
-      const inTok = typeof rawUsage.input_tokens === "number" ? rawUsage.input_tokens : 0
-      const outTok = typeof rawUsage.output_tokens === "number" ? rawUsage.output_tokens : 0
-      const cached =
-        typeof rawUsage.cache_read_input_tokens === "number" ? rawUsage.cache_read_input_tokens : 0
-      const created =
-        typeof rawUsage.cache_creation_input_tokens === "number"
-          ? rawUsage.cache_creation_input_tokens
-          : 0
-      const totalInput = inTok + cached + created
-      usage =
-        cached > 0
-          ? { inputTokens: totalInput, outputTokens: outTok, cachedInputTokens: cached }
-          : { inputTokens: totalInput, outputTokens: outTok }
-    }
-
-    const finishReason = typeof rec.stop_reason === "string" ? rec.stop_reason : undefined
-    const text = textParts.join("")
-    const reasoning = reasoningParts.join("")
-    const safeElapsed = Math.max(1, Math.round(elapsedMs))
-    const outTok = usage?.outputTokens ?? Math.max(1, Math.round((text.length + reasoning.length) / 4))
-    const metrics: ChatTurnMetrics = {
-      tokensPerSecond: Math.round((outTok / Math.max(0.01, safeElapsed / 1000)) * 10) / 10,
-      outputTokens: outTok,
-      elapsedMs: safeElapsed,
-      estimated: usage === undefined
-    }
-    return {
-      text,
-      reasoning,
-      toolCalls,
-      ...(usage !== undefined ? { usage } : {}),
-      metrics,
-      ...(finishReason !== undefined ? { finishReason } : {}),
-      ...(thoughtSignature !== undefined
-        ? { thoughtSignature, thoughtSignatureModelId: normalizedModel }
-        : {})
-    }
+    return cloudCapabilities.parseAnthropicNonStreamingResponse(rec, endpointModel, elapsedMs)
   }
 
-  // OpenAI-compatible / Local Psionic response
   const choices = Array.isArray(rec.choices) ? rec.choices : []
   const choice0 =
     choices.length > 0 && typeof choices[0] === "object" && choices[0] !== null
@@ -2580,7 +1746,6 @@ export function parseNonStreamingCompletionResponse(
       : typeof message.reasoning === "string"
         ? message.reasoning
         : ""
-
   if (rawText.includes("<think>")) {
     const splitter = createThinkTagSplitter()
     let splitText = ""
@@ -2606,58 +1771,39 @@ export function parseNonStreamingCompletionResponse(
           ? (tc.function as Record<string, unknown>)
           : undefined
       const name = typeof fn?.name === "string" ? fn.name.trim() : ""
-      if (name.length === 0) continue
+      if (!name) continue
       const id = typeof tc.id === "string" && tc.id.length > 0 ? tc.id : `call_${i}`
-      const args =
-        typeof fn?.arguments === "string" && fn.arguments.trim().length > 0
-          ? fn.arguments
-          : "{}"
+      const args = typeof fn?.arguments === "string" && fn.arguments.trim().length > 0 ? fn.arguments : "{}"
       toolCalls.push({ id, name, arguments: args })
     }
   }
 
   const rawUsage =
-    typeof rec.usage === "object" && rec.usage !== null
-      ? (rec.usage as Record<string, unknown>)
+    typeof rec.usage === "object" && rec.usage !== null ? (rec.usage as Record<string, unknown>) : undefined
+  const details =
+    rawUsage && typeof rawUsage.prompt_tokens_details === "object" && rawUsage.prompt_tokens_details !== null
+      ? (rawUsage.prompt_tokens_details as Record<string, unknown>)
       : undefined
-  let usage: ChatUsage | undefined
-  if (
-    rawUsage &&
-    typeof rawUsage.prompt_tokens === "number" &&
-    typeof rawUsage.completion_tokens === "number"
-  ) {
-    const details =
-      typeof rawUsage.prompt_tokens_details === "object" && rawUsage.prompt_tokens_details !== null
-        ? (rawUsage.prompt_tokens_details as Record<string, unknown>)
-        : undefined
-    const cached =
-      typeof details?.cached_tokens === "number" ? details.cached_tokens : undefined
-    usage =
-      cached !== undefined
-        ? {
-            inputTokens: rawUsage.prompt_tokens,
-            outputTokens: rawUsage.completion_tokens,
-            cachedInputTokens: cached
-          }
-        : {
-            inputTokens: rawUsage.prompt_tokens,
-            outputTokens: rawUsage.completion_tokens
-          }
-  }
+  const cached = typeof details?.cached_tokens === "number" ? details.cached_tokens : undefined
+  const usage: ChatUsage | undefined =
+    rawUsage && typeof rawUsage.prompt_tokens === "number" && typeof rawUsage.completion_tokens === "number"
+      ? {
+          inputTokens: rawUsage.prompt_tokens,
+          outputTokens: rawUsage.completion_tokens,
+          ...(cached !== undefined ? { cachedInputTokens: cached } : {})
+        }
+      : undefined
 
   let finishReason = typeof choice0?.finish_reason === "string" ? choice0.finish_reason : undefined
   if (toolCalls.length === 0 && rawText.includes("<tool_call>")) {
-    const toolParamTypes =
+    const parsedXml = parsePsionicQwen4XmlToolCalls(
+      rawText,
       tools && tools.length > 0 ? extractQwen4ToolParamTypes(tools) : undefined
-    const parsedXml = parsePsionicQwen4XmlToolCalls(rawText, toolParamTypes)
+    )
     if (parsedXml.mutated) {
       rawText = parsedXml.cleanedContent
       for (const tc of parsedXml.toolCalls) {
-        toolCalls.push({
-          id: tc.id,
-          name: tc.name,
-          arguments: tc.argumentsJson
-        })
+        toolCalls.push({ id: tc.id, name: tc.name, arguments: tc.argumentsJson })
       }
       if (finishReason === "stop" || finishReason === "eos" || finishReason === undefined) {
         finishReason = "tool_calls"
@@ -2665,29 +1811,22 @@ export function parseNonStreamingCompletionResponse(
     }
   }
   const safeElapsed = Math.max(1, Math.round(elapsedMs))
-  const outTok =
-    usage?.outputTokens ?? Math.max(1, Math.round((rawText.length + reasoning.length) / 4))
-  const metrics: ChatTurnMetrics = {
-    tokensPerSecond: Math.round((outTok / Math.max(0.01, safeElapsed / 1000)) * 10) / 10,
-    outputTokens: outTok,
-    elapsedMs: safeElapsed,
-    estimated: usage === undefined
-  }
-
+  const outTok = usage?.outputTokens ?? Math.max(1, Math.round((rawText.length + reasoning.length) / 4))
   return {
     text: rawText,
     reasoning,
     toolCalls,
     ...(usage !== undefined ? { usage } : {}),
-    metrics,
+    metrics: {
+      tokensPerSecond: Math.round((outTok / Math.max(0.01, safeElapsed / 1000)) * 10) / 10,
+      outputTokens: outTok,
+      elapsedMs: safeElapsed,
+      estimated: usage === undefined
+    },
     ...(finishReason !== undefined ? { finishReason } : {})
   }
 }
 
-/**
- * Execute a non-streaming (`stream: false`) completion request as a direct helper or as a
- * fallback when SSE streaming fails with HTTP 529 / mid-stream overload.
- */
 export function requestNonStreamingChatTurn(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
@@ -2730,10 +1869,9 @@ export function requestNonStreamingChatTurn(
           message: `${endpoint.provider} returned HTTP ${res.status}${errorText ? `: ${errorText.slice(0, 240)}` : ""}`
         })
       }
-      const json: unknown = await res.json()
       const parsed = parseNonStreamingCompletionResponse(
         endpoint.protocol,
-        json,
+        await res.json(),
         endpoint.model,
         performance.now() - startedAt,
         options.tools
@@ -2760,45 +1898,22 @@ export const INTERRUPTED_TOOL_RESULT_CONTENT = "[Request interrupted by user for
 export const USER_INTERRUPTED_TURN_NOTE = "[Request interrupted by user]"
 
 export interface AbortedTurnCommitInput {
-  /**
-   * Non-system messages collected during the aborted turn so far (typically starting with the
-   * user's prompt message, followed by any completed assistant/tool rounds and optional partial
-   * assistant message).
-   */
   readonly turnEntries: ReadonlyArray<ChatMessage>
-  /** Partial assistant text streamed before abort (if not already present at tail of `turnEntries`). */
   readonly partialAssistantText?: string | undefined
-  /** Partial reasoning streamed before abort. */
   readonly partialAssistantReasoning?: string | undefined
-  /** Dangling assistant tool calls emitted before abort (if not already present at tail of `turnEntries`). */
   readonly partialToolCalls?: ReadonlyArray<ChatToolCall> | undefined
-  /** Optional custom interrupted tool result content (defaults to `INTERRUPTED_TOOL_RESULT_CONTENT`). */
   readonly interruptedResultText?: string | undefined
-  /** Append a short `[Request interrupted by user]` assistant notice if no assistant output existed yet. */
   readonly includeUserInterruptNote?: boolean | undefined
 }
 
 export interface AbortedTurnCommitResult {
-  /** Structurally valid non-system messages ready to commit to `session.history`. */
   readonly committedMessages: ReadonlyArray<ChatMessage>
-  /** Tool call IDs for which synthetic interrupted `role: "tool"` results were generated. */
   readonly synthesizedToolCallIds: ReadonlyArray<string>
-  /** Count of tool calls that already had completed `role: "tool"` results. */
   readonly preservedToolResultCount: number
-  /** Whether partial assistant content (text, reasoning, or tool calls) was preserved. */
   readonly preservedPartialAssistant: boolean
 }
 
-/**
- * Build a structurally valid partial history commit after a mid-turn user abort (`Esc`/`Ctrl+C`)
- * (`R2-01` / `S6-36`).
- *
- * Guarantees strict OpenAI & Anthropic `tool_use` / `tool_result` pairing invariants:
- * - Preserves completed tool rounds and partial streamed assistant output.
- * - Synthesizes `[Request interrupted by user for tool use]` `role: "tool"` blocks for EVERY
- *   dangling `tool_use` call lacking a real tool result.
- * - Strips accidental `system` entries and orphaned `role: "tool"` messages.
- */
+/** Build a structurally valid partial history commit after mid-turn abort (`Esc`/`Ctrl+C`). */
 export function buildAbortedTurnHistoryCommit(
   input: AbortedTurnCommitInput
 ): AbortedTurnCommitResult {
@@ -2806,12 +1921,10 @@ export function buildAbortedTurnHistoryCommit(
   const working: Array<ChatMessage> = input.turnEntries
     .filter((m) => m.role !== "system")
     .map((m) => ({ ...m }))
-
   const partialText = input.partialAssistantText ?? ""
   const partialReasoning = input.partialAssistantReasoning ?? ""
   const partialCalls = input.partialToolCalls ?? []
-  const hasPartial =
-    partialText.length > 0 || partialReasoning.length > 0 || partialCalls.length > 0
+  const hasPartial = partialText.length > 0 || partialReasoning.length > 0 || partialCalls.length > 0
 
   let preservedPartialAssistant = false
   if (hasPartial) {
@@ -2827,22 +1940,12 @@ export function buildAbortedTurnHistoryCommit(
       partialText.length > 0 &&
       tail.content === partialText
     if (!alreadyHasSameCalls && !alreadyHasSameText) {
-      const partialMsg: {
-        role: "assistant"
-        content: string
-        reasoningContent?: string
-        toolCalls?: ReadonlyArray<ChatToolCall>
-      } = {
+      working.push({
         role: "assistant",
-        content: partialText
-      }
-      if (partialReasoning.length > 0) {
-        partialMsg.reasoningContent = partialReasoning
-      }
-      if (partialCalls.length > 0) {
-        partialMsg.toolCalls = [...partialCalls]
-      }
-      working.push(partialMsg)
+        content: partialText,
+        ...(partialReasoning.length > 0 ? { reasoningContent: partialReasoning } : {}),
+        ...(partialCalls.length > 0 ? { toolCalls: [...partialCalls] } : {})
+      })
     }
     preservedPartialAssistant = true
   } else {
@@ -2852,22 +1955,17 @@ export function buildAbortedTurnHistoryCommit(
   const committed: Array<ChatMessage> = []
   const synthesizedToolCallIds: Array<string> = []
   let preservedToolResultCount = 0
-
-  let i = 0
-  while (i < working.length) {
+  for (let i = 0; i < working.length; ) {
     const msg = working[i]!
     if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
-      const followingTools: Array<ChatMessage> = []
       let j = i + 1
-      while (j < working.length && working[j]!.role === "tool") {
-        followingTools.push(working[j]!)
-        j += 1
-      }
       const realResultsById = new Map<string, ChatMessage>()
-      for (const toolMsg of followingTools) {
+      while (j < working.length && working[j]!.role === "tool") {
+        const toolMsg = working[j]!
         if (toolMsg.toolCallId && !realResultsById.has(toolMsg.toolCallId)) {
           realResultsById.set(toolMsg.toolCallId, toolMsg)
         }
+        j += 1
       }
       committed.push(msg)
       for (const call of msg.toolCalls) {
@@ -2888,12 +1986,7 @@ export function buildAbortedTurnHistoryCommit(
       i = j
       continue
     }
-    if (msg.role === "tool") {
-      // Orphaned tool result without preceding matching assistant tool_use — drop
-      i += 1
-      continue
-    }
-    committed.push(msg)
+    if (msg.role !== "tool") committed.push(msg)
     i += 1
   }
 
@@ -2902,10 +1995,7 @@ export function buildAbortedTurnHistoryCommit(
     committed.length > 0 &&
     committed[committed.length - 1]!.role === "user"
   ) {
-    committed.push({
-      role: "assistant",
-      content: USER_INTERRUPTED_TURN_NOTE
-    })
+    committed.push({ role: "assistant", content: USER_INTERRUPTED_TURN_NOTE })
   }
 
   return {
@@ -2916,92 +2006,27 @@ export function buildAbortedTurnHistoryCommit(
   }
 }
 
-export function isRetryableHttpStatus(status: number | undefined): boolean {
-  return status !== undefined && RETRYABLE_HTTP_STATUSES.has(status)
-}
+export const isRetryableHttpStatus = ModelRetry.isRetryableHttpStatus
+export const isRetryableNetworkError = ModelRetry.isRetryableNetworkError
+export const parseRetryAfterMs = ModelRetry.parseRetryAfterMs
+export const computeRetryDelayMs = ModelRetry.computeRetryDelayMs
+export const makeProviderRetrySchedule = ModelRetry.makeProviderRetrySchedule
 
-export function isRetryableNetworkError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false
-  if (err.name === "AbortError") return false
-  const text = `${err.name} ${err.message} ${String((err as { code?: unknown }).code ?? "")}`
-  return /ECONNRESET|ETIMEDOUT|EPIPE|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|UND_ERR_SOCKET|fetch failed|network|socket hang up/i.test(
-    text
-  )
-}
+type AmbientEffectRunner = <A, E>(
+  effect: Effect.Effect<A, E>,
+  options?: { readonly signal?: AbortSignal | undefined }
+) => Promise<A>
 
-export function parseRetryAfterMs(
-  headerValue: string | null | undefined,
-  nowMs: number = Date.now()
-): number | undefined {
-  if (!headerValue) return undefined
-  const trimmed = headerValue.trim()
-  if (trimmed.length === 0) return undefined
-  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-    const secs = Number.parseFloat(trimmed)
-    if (Number.isFinite(secs) && secs >= 0) {
-      return Math.min(MAX_RETRY_AFTER_MS, Math.round(secs * 1000))
-    }
-    return undefined
-  }
-  const dateMs = Date.parse(trimmed)
-  if (Number.isFinite(dateMs)) {
-    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, dateMs - nowMs))
-  }
-  return undefined
-}
-
-export function computeRetryDelayMs(
-  attempt: number,
-  options: {
-    readonly retryAfterMs?: number | undefined
-    readonly baseDelayMs?: number | undefined
-    readonly maxDelayMs?: number | undefined
-    readonly jitterFactor?: number | undefined
-  } = {}
-): number {
-  const base = Math.max(0, options.baseDelayMs ?? DEFAULT_PROVIDER_BASE_DELAY_MS)
-  const cap = Math.max(base, options.maxDelayMs ?? DEFAULT_PROVIDER_MAX_DELAY_MS)
-  const exp = Math.min(cap, base * 2 ** Math.max(0, attempt))
-  const jitter = options.jitterFactor ?? 0.75 + Math.random() * 0.5
-  const jittered = Math.min(cap, Math.round(exp * jitter))
-  if (options.retryAfterMs !== undefined && Number.isFinite(options.retryAfterMs)) {
-    return Math.min(MAX_RETRY_AFTER_MS, Math.max(jittered, Math.round(options.retryAfterMs)))
-  }
-  return jittered
-}
-
-export function makeProviderRetrySchedule(
-  maxRetries: number = DEFAULT_PROVIDER_MAX_RETRIES,
-  baseDelayMs: number = DEFAULT_PROVIDER_BASE_DELAY_MS,
-  maxDelayMs: number = DEFAULT_PROVIDER_MAX_DELAY_MS
-) {
-  const bounded = Math.max(0, Math.min(HARD_PROVIDER_MAX_RETRIES, Math.floor(maxRetries)))
-  const base = Math.max(1, baseDelayMs)
-  const cap = Math.max(base, maxDelayMs)
-  return Schedule.recurs(bounded).pipe(
-    Schedule.modifyDelay(({ attempt }) =>
-      Effect.succeed(Duration.millis(Math.min(cap, base * 2 ** Math.max(0, attempt - 1))))
-    ),
-    Schedule.jittered
-  )
-}
-
-function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+function sleepAbortable(
+  ms: number,
+  signal: AbortSignal,
+  runEffect: AmbientEffectRunner
+): Promise<void> {
   if (signal.aborted) {
     return Promise.reject(new DOMException("Aborted", "AbortError"))
   }
   if (ms <= 0) return Promise.resolve()
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      reject(new DOMException("Aborted", "AbortError"))
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort)
-      resolve()
-    }, ms)
-    signal.addEventListener("abort", onAbort, { once: true })
-  })
+  return runEffect(Effect.sleep(Duration.millis(ms)), { signal })
 }
 
 const DEFAULT_OPENCODE_SESSION_ID = `ses_psi_${process.pid}`
@@ -3045,134 +2070,166 @@ function buildProviderRequestSpec(
   if (sessionHeaderName) {
     headers.set(sessionHeaderName, sessionId?.trim() || DEFAULT_OPENCODE_SESSION_ID)
   }
+  const systemMessages = messages
+    .filter((m) => m.role === "system")
+    .map((m) => m.content)
+    .join("\n\n")
   if (isAnthropic) {
-    if (endpoint.apiKey) headers.set("x-api-key", endpoint.apiKey)
-    headers.set("anthropic-version", "2023-06-01")
-  } else if (endpoint.apiKey) {
+    return cloudCapabilities.buildAnthropicRequestSpec({
+      endpoint,
+      normalizedBaseUrl,
+      headers,
+      messages,
+      systemMessages,
+      tools,
+      toolChoice,
+      reasoningEffort,
+      stream
+    })
+  }
+  if (endpoint.apiKey) {
     headers.set("authorization", `Bearer ${endpoint.apiKey}`)
   }
 
-  const systemParts: Array<string> = []
-  for (const m of messages) {
-    if (m.role === "system") {
-      systemParts.push(m.content)
+  const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
+  const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
+  const openAiPayload: OpenAiRequestBody = {
+    model: endpoint.model,
+    max_tokens: isLocalQwen4 ? 8192 : 16384,
+    stream,
+    ...(stream ? { stream_options: { include_usage: true } } : {}),
+    messages: serializeOpenAiMessages(messages, isLocalQwen4 || isDeepSeek, endpoint)
+  }
+  if (tools.length > 0) {
+    openAiPayload.tools = tools.map((t) => ({
+      type: "function",
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters
+      }
+    }))
+    if (toolChoice !== undefined) {
+      openAiPayload.tool_choice = toolChoice
     }
   }
-  const systemMessages = systemParts.join("\n\n")
-
-  let body: string
-  if (isAnthropic) {
-    const anthropicMessages = serializeAnthropicMessages(messages, endpoint.model)
-    const anthropicSystemBlocks = serializeAnthropicSystemBlocks(systemMessages)
-    const anthropicTools: ReadonlyArray<AnthropicWireTool> = tools.map((t, idx) =>
-      idx === tools.length - 1
-        ? {
-            name: t.name,
-            description: t.description,
-            input_schema: t.parameters,
-            cache_control: { type: "ephemeral" }
-          }
-        : {
-            name: t.name,
-            description: t.description,
-            input_schema: t.parameters
-          }
-    )
-    const thinkingBudget = resolveAnthropicThinkingBudget(reasoningEffort)
-    const maxTokens =
-      thinkingBudget !== undefined ? Math.max(16384, thinkingBudget + 4096) : 16384
-    const payload: AnthropicRequestBody = {
-      model: endpoint.model,
-      max_tokens: maxTokens,
-      stream,
-      messages: anthropicMessages
+  if (isLocalQwen4) {
+    if (tools.length > 0 && toolChoice !== "none") {
+      // Explicit defense-in-depth for local `psionic-qwen4-serve` (#14785): older server
+      // builds defaulted `parallel_tool_calls` to false, causing XML scaffold skip to
+      // force-inject `<|im_end|>` mid-batch and drop 2nd/3rd/4th parallel tool calls.
+      openAiPayload.parallel_tool_calls = true
     }
-    if (anthropicSystemBlocks.length > 0) payload.system = anthropicSystemBlocks
-    if (thinkingBudget !== undefined) {
-      payload.thinking = { type: "enabled", budget_tokens: thinkingBudget }
+    openAiPayload.cache_prompt = true
+    openAiPayload.preserve_thinking = true
+    openAiPayload.temperature = 0
+    openAiPayload.top_k = 40
+    openAiPayload.top_p = 0.95
+    openAiPayload.repeat_penalty = 1.0
+    openAiPayload.presence_penalty = 0
+    openAiPayload.frequency_penalty = 0
+    const wireEffort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
+    openAiPayload.reasoning_effort = wireEffort === "auto" ? "low" : wireEffort
+    openAiPayload.in_place_effort = true
+    openAiPayload.anchor_effort = "medium"
+    if (workspaceSnippets && workspaceSnippets.length > 0) {
+      const coaxSymbols = buildPsionicCoaxSymbols(workspaceSnippets)
+      if (coaxSymbols !== undefined) {
+        openAiPayload.coax_symbols = coaxSymbols
+      }
     }
-    if (anthropicTools.length > 0) {
-      payload.tools = anthropicTools
-      if (toolChoice === "none") payload.tool_choice = { type: "none" }
-    }
-    body = JSON.stringify(payload)
   } else {
-    const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
-    const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
-    const openAiPayload: OpenAiRequestBody = {
-      model: endpoint.model,
-      max_tokens: isLocalQwen4 ? 8192 : 16384,
-      stream,
-      ...(stream ? { stream_options: { include_usage: true } } : {}),
-      messages: serializeOpenAiMessages(messages, isLocalQwen4 || isDeepSeek, endpoint)
+    const cloudEffort = cloudCapabilities.resolveCloudOpenAiReasoningEffort(
+      normalizedBaseUrl,
+      isDeepSeek,
+      reasoningEffort
+    )
+    if (cloudEffort !== undefined) {
+      openAiPayload.reasoning_effort = cloudEffort
     }
-    if (tools.length > 0) {
-      openAiPayload.tools = tools.map((t) => ({
-        type: "function",
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters
-        }
-      }))
-      if (toolChoice !== undefined) {
-        openAiPayload.tool_choice = toolChoice
-      }
-    }
-    if (isLocalQwen4) {
-      if (tools.length > 0 && toolChoice !== "none") {
-        // Explicit defense-in-depth for local `psionic-qwen4-serve` (#14785): older server
-        // builds defaulted `parallel_tool_calls` to false, causing XML scaffold skip to
-        // force-inject `<|im_end|>` mid-batch and drop 2nd/3rd/4th parallel tool calls.
-        openAiPayload.parallel_tool_calls = true
-      }
-      openAiPayload.cache_prompt = true
-      openAiPayload.preserve_thinking = true
-      openAiPayload.temperature = 0
-      openAiPayload.top_k = 40
-      openAiPayload.top_p = 0.95
-      openAiPayload.repeat_penalty = 1.0
-      openAiPayload.presence_penalty = 0
-      openAiPayload.frequency_penalty = 0
-      const wireEffort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
-      openAiPayload.reasoning_effort = wireEffort === "auto" ? "low" : wireEffort
-      openAiPayload.in_place_effort = true
-      openAiPayload.anchor_effort = "medium"
-      if (workspaceSnippets && workspaceSnippets.length > 0) {
-        const coaxSymbols = buildPsionicCoaxSymbols(workspaceSnippets)
-        if (coaxSymbols !== undefined) {
-          openAiPayload.coax_symbols = coaxSymbols
-        }
-      }
-    } else if (reasoningEffort !== undefined && reasoningEffort !== "auto") {
-      const isOpenCodeDeepSeek =
-        isDeepSeek && cloudCapabilities.isOpenCodeInferenceUrl(normalizedBaseUrl)
-      if (isOpenCodeDeepSeek) {
-        if (reasoningEffort === "xhigh") {
-          openAiPayload.reasoning_effort = "max"
-        } else if (reasoningEffort === "low" || reasoningEffort === "high") {
-          openAiPayload.reasoning_effort = reasoningEffort
-        } else if (reasoningEffort === "medium") {
-          openAiPayload.reasoning_effort = "high"
-        }
-      } else {
-        openAiPayload.reasoning_effort = reasoningEffort
-      }
-    }
-    body = JSON.stringify(openAiPayload)
   }
 
-  return { isAnthropic, url, headers, body, systemMessages }
+  return { isAnthropic, url, headers, body: JSON.stringify(openAiPayload), systemMessages }
 }
 
 function isCompleteJsonObjectArgs(raw: string): boolean {
   const trimmed = raw.trim()
-  if (trimmed.length === 0) return false
-  try {
-    const parsed: unknown = JSON.parse(trimmed)
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-  } catch {
-    return false
+  return trimmed.length > 0 && Option.isSome(decodeJsonRecordString(trimmed))
+}
+
+function createPsionicSseFramer(options: {
+  readonly provider: string
+  readonly isAnthropic: boolean
+  readonly onOaStatus: (
+    status: PsionicQwen4SseStatus,
+    rawFields?: Readonly<Record<string, unknown>>
+  ) => void
+}) {
+  const dispatched: Array<string> = []
+  let lineBuffer = ""
+  const parser = Sse.makeParser((event) => {
+    if (
+      event._tag === "Event" &&
+      event.data.length > 0 &&
+      event.data !== "null" &&
+      event.data !== ": keepalive"
+    ) {
+      dispatched.push(event.data)
+    }
+  })
+
+  const feedRaw = (text: string): void => {
+    const sseError = parser.feed(text)
+    if (sseError !== undefined) {
+      throw new ChatProviderError({ provider: options.provider, message: sseError.message })
+    }
+  }
+
+  const processCompleteLine = (line: string): void => {
+    if (!options.isAnthropic && line.startsWith(": oa-status ")) {
+      const status = parsePsionicQwen4SseStatusLine(line)
+      if (status !== null) {
+        const jsonBody = line.slice(": oa-status ".length).trim()
+        const rawRec = Option.getOrUndefined(decodeJsonRecordString(jsonBody))
+        options.onOaStatus(status, rawRec)
+      }
+      return
+    }
+    if (line.length === 0) {
+      feedRaw("\n")
+      return
+    }
+    if (line.startsWith("data:")) {
+      const payload = line.slice(5).trim()
+      const completeSingleLine =
+        payload === "[DONE]" || (payload.startsWith("{") && payload.endsWith("}"))
+      feedRaw(completeSingleLine ? `${line}\n\n` : `${line}\n`)
+      return
+    }
+    feedRaw(`${line}\n`)
+  }
+
+  return {
+    push(chunkText: string): ReadonlyArray<string> {
+      lineBuffer += chunkText
+      let nl = lineBuffer.indexOf("\n")
+      while (nl !== -1) {
+        const line = lineBuffer.slice(0, nl).replace(/\r$/, "")
+        lineBuffer = lineBuffer.slice(nl + 1)
+        nl = lineBuffer.indexOf("\n")
+        processCompleteLine(line)
+      }
+      return dispatched.splice(0)
+    },
+    flush(): ReadonlyArray<string> {
+      if (lineBuffer.length > 0) {
+        const tail = lineBuffer.replace(/\r$/, "")
+        lineBuffer = ""
+        processCompleteLine(tail)
+      }
+      feedRaw("\n")
+      return dispatched.splice(0)
+    }
   }
 }
 
@@ -3180,38 +2237,24 @@ function finalizeToolCallAccumulator(
   acc: MutableToolCallAccumulator,
   endpointNormalizedModel: string
 ): ChatToolCall {
-  const baseCall: {
-    id: string
-    name: string
-    arguments: string
-    thoughtSignature?: string
-    thoughtSignatureModelId?: string
-  } = {
+  return {
     id: acc.id,
     name: acc.name,
-    arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}"
+    arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}",
+    ...(acc.thoughtSignature
+      ? {
+          thoughtSignature: acc.thoughtSignature,
+          thoughtSignatureModelId: acc.thoughtSignatureModelId ?? endpointNormalizedModel
+        }
+      : {})
   }
-  if (acc.thoughtSignature) {
-    baseCall.thoughtSignature = acc.thoughtSignature
-    baseCall.thoughtSignatureModelId = acc.thoughtSignatureModelId ?? endpointNormalizedModel
-  }
-  return baseCall
 }
 
-function* yieldNonStreamingTurnEvents(
-  result: NonStreamingChatTurnResult
-): Generator<ChatTurnEvent> {
-  if (result.reasoning.length > 0) {
-    yield ChatTurnEvent.cases.ReasoningDelta.make({ text: result.reasoning })
-  }
-  if (result.text.length > 0) {
-    yield ChatTurnEvent.cases.Delta.make({ text: result.text })
-  }
+function* yieldNonStreamingTurnEvents(result: NonStreamingChatTurnResult): Generator<ChatTurnEvent> {
+  if (result.reasoning.length > 0) yield ChatTurnEvent.cases.ReasoningDelta.make({ text: result.reasoning })
+  if (result.text.length > 0) yield ChatTurnEvent.cases.Delta.make({ text: result.text })
   for (let i = 0; i < result.toolCalls.length; i += 1) {
-    yield ChatTurnEvent.cases.ToolCallReady.make({
-      index: i,
-      call: result.toolCalls[i]!
-    })
+    yield ChatTurnEvent.cases.ToolCallReady.make({ index: i, call: result.toolCalls[i]! })
   }
   yield ChatTurnEvent.cases.Done.make({
     text: result.text,
@@ -3237,7 +2280,8 @@ async function* iterateSseEvents(
   signal: AbortSignal,
   fetchImpl: typeof fetch,
   retryOptions?: ProviderRetryOptions | undefined,
-  sessionId?: string | undefined
+  sessionId?: string | undefined,
+  runEffect: AmbientEffectRunner = Effect.runPromise
 ): AsyncGenerator<ChatTurnEvent> {
   const maxRetries = Math.max(
     0,
@@ -3245,11 +2289,7 @@ async function* iterateSseEvents(
   )
   const baseDelayMs = retryOptions?.baseDelayMs ?? DEFAULT_PROVIDER_BASE_DELAY_MS
   const maxDelayMs = retryOptions?.maxDelayMs ?? DEFAULT_PROVIDER_MAX_DELAY_MS
-  const endpointChain: Array<ChatEndpoint> = [
-    initialEndpoint,
-    ...(retryOptions?.fallbackEndpoints ?? [])
-  ]
-  // Enforce strict local-Psionic loopback on primary AND all fallback endpoints upfront in v0.2
+  const endpointChain: Array<ChatEndpoint> = [initialEndpoint, ...(retryOptions?.fallbackEndpoints ?? [])]
   for (let idx = 0; idx < endpointChain.length; idx += 1) {
     assertLocalPsionicEndpointUrl(endpointChain[idx]!.baseUrl, {
       context: idx === 0 ? "inference stream" : "inference stream fallback"
@@ -3261,21 +2301,11 @@ async function* iterateSseEvents(
   let refreshedAuthForEndpoint = false
   let consecutiveOverloads = 0
   let consecutiveNetworkErrors = 0
-
-  // Synchronously cancel any pending/in-flight prefix prewarm so the real turn
-  // never competes with it for the single-slot Metal server.
   abortInFlightPsionicPrewarm(endpoint.baseUrl)
 
-  let spec = buildProviderRequestSpec(
-    endpoint,
-    messages,
-    tools,
-    toolChoice,
-    reasoningEffort,
-    workspaceSnippets,
-    true,
-    sessionId
-  )
+  const rebuildSpec = () =>
+    buildProviderRequestSpec(endpoint, messages, tools, toolChoice, reasoningEffort, workspaceSnippets, true, sessionId)
+  let spec = rebuildSpec()
   let isAnthropic = spec.isAnthropic
   let systemMessages = spec.systemMessages
 
@@ -3290,14 +2320,9 @@ async function* iterateSseEvents(
       requestAbort.abort()
     }, idleTimeoutMs)
   }
-  const onParentAbort = (): void => {
-    requestAbort.abort()
-  }
-  if (signal.aborted) {
-    requestAbort.abort()
-  } else {
-    signal.addEventListener("abort", onParentAbort, { once: true })
-  }
+  const onParentAbort = (): void => requestAbort.abort()
+  if (signal.aborted) requestAbort.abort()
+  else signal.addEventListener("abort", onParentAbort, { once: true })
 
   const switchToNextFallbackEndpoint = (
     reasonSummary: string,
@@ -3311,16 +2336,7 @@ async function* iterateSseEvents(
     consecutiveOverloads = 0
     consecutiveNetworkErrors = 0
     abortInFlightPsionicPrewarm(endpoint.baseUrl)
-    spec = buildProviderRequestSpec(
-      endpoint,
-      messages,
-      tools,
-      toolChoice,
-      reasoningEffort,
-      workspaceSnippets,
-      true,
-      sessionId
-    )
+    spec = rebuildSpec()
     isAnthropic = spec.isAnthropic
     systemMessages = spec.systemMessages
     return {
@@ -3339,7 +2355,7 @@ async function* iterateSseEvents(
   ): Promise<{ readonly endpoint: ChatEndpoint; readonly result: NonStreamingChatTurnResult } | undefined> => {
     for (const candidate of targetEndpoints) {
       if (signal.aborted) return undefined
-      const outcome = await Effect.runPromise(
+      const outcome = await runEffect(
         Effect.option(
           requestNonStreamingChatTurn(candidate, messages, {
             tools,
@@ -3359,8 +2375,73 @@ async function* iterateSseEvents(
     return undefined
   }
 
+  const makeEndpointDecider = () =>
+    runEffect(
+      ModelRetry.makePolicy({
+        maxRetries,
+        baseDelayMs,
+        maxDelayMs,
+        maxRetryAfterMs: ModelRetry.RETRY_AFTER_MAX_MS,
+        enableUnreachableWindow: false
+      })
+    )
+
   let response: Response | undefined
   let endpointAttempt = 0
+  let decideRetry = await makeEndpointDecider()
+
+  const tryRetryOrFailover = async (input: {
+    readonly cause: ReturnType<typeof ModelRetry.classifyHttpRetryCause>
+    readonly failoverPrefix: string
+    readonly retryPrefix: string
+    readonly reasonLabel: string
+    readonly consecutiveStreak: number
+    readonly totalAttempt: number
+    readonly status?: number | undefined
+  }): Promise<ChatTurnEvent | undefined> => {
+    if (signal.aborted || !input.cause.isRetryable) return undefined
+    if (
+      endpointIdx + 1 < endpointChain.length &&
+      (input.consecutiveStreak >= 2 || endpointAttempt >= maxRetries)
+    ) {
+      const notice = switchToNextFallbackEndpoint(
+        input.failoverPrefix,
+        input.totalAttempt + 1,
+        input.status
+      )
+      endpointAttempt = 0
+      decideRetry = await makeEndpointDecider()
+      retryOptions?.onRetry?.(notice)
+      return ChatTurnEvent.cases.SystemOneNotice.make({
+        component: "provider_retry",
+        summary: `${input.failoverPrefix}; failing over to fallback model ${endpoint.model}`,
+        latencyMs: 0,
+        fallback: true
+      })
+    }
+    const decision = await runEffect(decideRetry({ cause: input.cause, retry: true }))
+    if (!decision?.retry) return undefined
+    endpointAttempt += 1
+    const delayMs = decision.delay
+    retryOptions?.onRetry?.({
+      attempt: endpointAttempt,
+      maxRetries,
+      delayMs,
+      ...(input.status !== undefined ? { status: input.status } : {}),
+      reason: input.reasonLabel,
+      model: endpoint.model
+    })
+    if (idleTimer !== undefined) clearTimeout(idleTimer)
+    const event = ChatTurnEvent.cases.SystemOneNotice.make({
+      component: "provider_retry",
+      summary: `${input.retryPrefix}; retrying ${endpointAttempt}/${maxRetries} in ${delayMs}ms`,
+      latencyMs: delayMs,
+      fallback: false
+    })
+    await sleepAbortable(delayMs, signal, runEffect)
+    return event
+  }
+
   for (let totalAttempt = 0; ; totalAttempt += 1) {
     resetIdleTimer()
     try {
@@ -3374,69 +2455,37 @@ async function* iterateSseEvents(
       if (idleTimer !== undefined) clearTimeout(idleTimer)
       if (idleTimedOut && !signal.aborted) {
         signal.removeEventListener("abort", onParentAbort)
-        yield ChatTurnEvent.cases.Done.make({
-          text: "",
-          reasoning: "",
-          truncated: true
-        })
+        yield ChatTurnEvent.cases.Done.make({ text: "", reasoning: "", truncated: true })
         return
       }
-      if (!signal.aborted && isRetryableNetworkError(err)) {
-        consecutiveNetworkErrors += 1
-        const reason = err instanceof Error ? err.message : String(err)
-        if (
-          endpointIdx + 1 < endpointChain.length &&
-          (consecutiveNetworkErrors >= 2 || endpointAttempt >= maxRetries)
-        ) {
-          const notice = switchToNextFallbackEndpoint(`Network error (${reason.slice(0, 60)})`, totalAttempt + 1)
-          endpointAttempt = 0
-          retryOptions?.onRetry?.(notice)
-          yield ChatTurnEvent.cases.SystemOneNotice.make({
-            component: "provider_retry",
-            summary: `Network error (${reason.slice(0, 60)}); failing over to fallback model ${endpoint.model}`,
-            latencyMs: 0,
-            fallback: true
-          })
-          continue
-        }
-        if (endpointAttempt < maxRetries) {
-          const delayMs = computeRetryDelayMs(endpointAttempt, { baseDelayMs, maxDelayMs })
-          endpointAttempt += 1
-          const notice: ProviderRetryNotice = {
-            attempt: endpointAttempt,
-            maxRetries,
-            delayMs,
-            reason,
-            model: endpoint.model
-          }
-          retryOptions?.onRetry?.(notice)
-          yield ChatTurnEvent.cases.SystemOneNotice.make({
-            component: "provider_retry",
-            summary: `Network error (${reason.slice(0, 60)}); retrying ${endpointAttempt}/${maxRetries} in ${delayMs}ms`,
-            latencyMs: delayMs,
-            fallback: false
-          })
-          await sleepAbortable(delayMs, signal)
-          continue
-        }
+      const netCause = ModelRetry.classifyNetworkRetryCause(err)
+      if (netCause.isRetryable) consecutiveNetworkErrors += 1
+      const reason = netCause.reason.message
+      const prefix = `Network error (${reason.slice(0, 60)})`
+      const retryEvent = await tryRetryOrFailover({
+        cause: netCause,
+        failoverPrefix: prefix,
+        retryPrefix: prefix,
+        reasonLabel: reason,
+        consecutiveStreak: consecutiveNetworkErrors,
+        totalAttempt
+      })
+      if (retryEvent) {
+        yield retryEvent
+        continue
       }
       signal.removeEventListener("abort", onParentAbort)
-      const reason = err instanceof Error ? err.message : String(err)
       throw new ChatProviderError({
-        message: `${reason} (${endpoint.model} @ ${spec.url})`,
+        message: `${err instanceof Error ? err.message : String(err)} (${endpoint.model} @ ${spec.url})`,
         provider: endpoint.provider
       })
     }
 
-    if (response.ok) {
-      break
-    }
+    if (response.ok) break
 
     const status = response.status
-    const retryAfterHeader = response.headers.get("retry-after")
     const errorText = await response.text().catch(() => "")
 
-    // Single-shot 401 token refresh for OpenAgents Cloud endpoints or custom refresh hooks
     if (
       status === 401 &&
       !refreshedAuthForEndpoint &&
@@ -3450,16 +2499,7 @@ async function* iterateSseEvents(
         : await cloudCapabilities.refreshOpenAgentsAccessToken(fetchImpl)
       if (nextToken && nextToken !== endpoint.apiKey) {
         endpoint = { ...endpoint, apiKey: nextToken }
-        spec = buildProviderRequestSpec(
-          endpoint,
-          messages,
-          tools,
-          toolChoice,
-          reasoningEffort,
-          workspaceSnippets,
-          true,
-          sessionId
-        )
+        spec = rebuildSpec()
         isAnthropic = spec.isAnthropic
         systemMessages = spec.systemMessages
         continue
@@ -3467,52 +2507,23 @@ async function* iterateSseEvents(
     }
 
     consecutiveNetworkErrors = 0
-    if (OVERLOAD_HTTP_STATUSES.has(status)) {
-      consecutiveOverloads += 1
-    } else {
-      consecutiveOverloads = 0
-    }
-
-    // Fail over to next configured fallback endpoint after repeated overload or exhausted retries
-    if (
-      isRetryableHttpStatus(status) &&
-      !signal.aborted &&
-      endpointIdx + 1 < endpointChain.length &&
-      (consecutiveOverloads >= 2 || endpointAttempt >= maxRetries)
-    ) {
-      const notice = switchToNextFallbackEndpoint(`HTTP ${status}`, totalAttempt + 1, status)
-      endpointAttempt = 0
-      retryOptions?.onRetry?.(notice)
-      yield ChatTurnEvent.cases.SystemOneNotice.make({
-        component: "provider_retry",
-        summary: `HTTP ${status}; failing over to fallback model ${endpoint.model}`,
-        latencyMs: 0,
-        fallback: true
-      })
-      continue
-    }
-
-    if (isRetryableHttpStatus(status) && !signal.aborted && endpointAttempt < maxRetries) {
-      const retryAfterMs = parseRetryAfterMs(retryAfterHeader)
-      const delayMs = computeRetryDelayMs(endpointAttempt, { retryAfterMs, baseDelayMs, maxDelayMs })
-      endpointAttempt += 1
-      const notice: ProviderRetryNotice = {
-        attempt: endpointAttempt,
-        maxRetries,
-        delayMs,
-        status,
-        reason: `HTTP ${status}`,
-        model: endpoint.model
-      }
-      retryOptions?.onRetry?.(notice)
-      yield ChatTurnEvent.cases.SystemOneNotice.make({
-        component: "provider_retry",
-        summary: `HTTP ${status} from ${endpoint.provider}; retrying ${endpointAttempt}/${maxRetries} in ${delayMs}ms`,
-        latencyMs: delayMs,
-        fallback: false
-      })
-      if (idleTimer !== undefined) clearTimeout(idleTimer)
-      await sleepAbortable(delayMs, signal)
+    consecutiveOverloads = ModelRetry.isOverloadHttpStatus(status) ? consecutiveOverloads + 1 : 0
+    const httpCause = ModelRetry.classifyHttpRetryCause({
+      status,
+      message: `HTTP ${status}`,
+      headers: response.headers
+    })
+    const httpRetryEvent = await tryRetryOrFailover({
+      cause: httpCause,
+      failoverPrefix: `HTTP ${status}`,
+      retryPrefix: `HTTP ${status} from ${endpoint.provider}`,
+      reasonLabel: `HTTP ${status}`,
+      consecutiveStreak: consecutiveOverloads,
+      totalAttempt,
+      status
+    })
+    if (httpRetryEvent) {
+      yield httpRetryEvent
       continue
     }
 
@@ -3578,7 +2589,6 @@ async function* iterateSseEvents(
   const pendingToolDraftDeltaChars = new Map<number, number>()
   const startedAt = performance.now()
   let firstTokenAt: number | undefined
-  let buffer = ""
   let fullText = ""
   let fullReasoning = ""
   let turnThoughtSignature: string | undefined
@@ -3590,21 +2600,35 @@ async function* iterateSseEvents(
   let latestHarness: ChatHarnessMetrics | undefined
   let latestFinishReason: string | undefined
   let sawTerminalSignal = false
+  const sseFramer = createPsionicSseFramer({
+    provider: endpoint.provider,
+    isAnthropic,
+    onOaStatus: (_status, rawFields) => {
+      resetIdleTimer()
+      if (!rawFields) return
+      const rawAvg = rawFields["avg_accept"] ?? rawFields["avgAccept"]
+      if (typeof rawAvg === "number" && Number.isFinite(rawAvg) && rawAvg > 0) {
+        serverAvgAccept = rawAvg
+      }
+      const rawTps =
+        rawFields["decode_tps"] ?? rawFields["tok_per_sec"] ?? rawFields["decodeTokPerSec"]
+      if (typeof rawTps === "number" && Number.isFinite(rawTps) && rawTps > 0) {
+        serverTokPerSec = rawTps
+      }
+      const rawTtft = rawFields["ttft_ms"] ?? rawFields["ttftMs"]
+      if (typeof rawTtft === "number" && Number.isFinite(rawTtft) && rawTtft >= 0) {
+        serverTtftMs = rawTtft
+      }
+    }
+  })
 
   const markFirstToken = (): void => {
-    if (firstTokenAt === undefined) {
-      firstTokenAt = performance.now()
-    }
+    if (firstTokenAt === undefined) firstTokenAt = performance.now()
   }
+  const nextRecoveredXmlToolIndex = (): number =>
+    toolCallAccumulators.size === 0 ? 0 : Math.max(...toolCallAccumulators.keys()) + 1
 
-  const nextRecoveredXmlToolIndex = (): number => {
-    if (toolCallAccumulators.size === 0) return 0
-    return Math.max(...toolCallAccumulators.keys()) + 1
-  }
-
-  function* emitDrainedXmlNormalizerOutput(
-    drained: Qwen4XmlToolCallStreamDrainResult
-  ): Generator<ChatTurnEvent> {
+  function* emitDrainedXmlNormalizerOutput(drained: Qwen4XmlToolCallStreamDrainResult): Generator<ChatTurnEvent> {
     const safeOut =
       drained.extractedCalls.length > 0
         ? drained.safeText.trim().length === 0
@@ -3619,18 +2643,16 @@ async function* iterateSseEvents(
     for (const tc of drained.extractedCalls) {
       markFirstToken()
       const idx = nextRecoveredXmlToolIndex()
-      const acc: MutableToolCallAccumulator = {
-        id: tc.id,
-        name: tc.name,
-        arguments: tc.argumentsJson
-      }
+      const acc: MutableToolCallAccumulator = { id: tc.id, name: tc.name, arguments: tc.argumentsJson }
       toolCallAccumulators.set(idx, acc)
       emittedReadyIndices.add(idx)
+      const xmlPartialArgs = repairPartialJsonObject(tc.argumentsJson)
       yield ChatTurnEvent.cases.ToolCallDraft.make({
         index: idx,
         name: tc.name,
         argChars: tc.argumentsJson.length,
-        deltaChars: tc.argumentsJson.length
+        deltaChars: tc.argumentsJson.length,
+        ...(xmlPartialArgs !== undefined ? { partialArgs: xmlPartialArgs } : {})
       })
       yield ChatTurnEvent.cases.ToolCallReady.make({
         index: idx,
@@ -3650,6 +2672,32 @@ async function* iterateSseEvents(
     yield* emitDrainedXmlNormalizerOutput(xmlToolNormalizer.push(text, false))
   }
 
+  function* emitThinkParts(parts: ReadonlyArray<ThinkSplitPart>): Generator<ChatTurnEvent> {
+    for (const part of parts) {
+      if (part.kind === "reasoning") {
+        markFirstToken()
+        fullReasoning += part.text
+        yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
+      } else {
+        yield* emitVisibleTextPart(part.text)
+      }
+    }
+  }
+
+  function* flushXmlToolNormalizerAtEnd(flushThinkFirst: boolean): Generator<ChatTurnEvent> {
+    if (!xmlToolNormalizer || xmlToolNormalizer.sawNativeToolCalls()) return
+    if (xmlToolNormalizer.hasPendingContent()) {
+      if (flushThinkFirst) yield* emitThinkParts(thinkSplitter.flush())
+      yield* emitDrainedXmlNormalizerOutput(xmlToolNormalizer.flush())
+    }
+    if (
+      xmlToolNormalizer.emittedXmlToolCallsCount() > 0 &&
+      (latestFinishReason === "stop" || latestFinishReason === "eos" || latestFinishReason === undefined)
+    ) {
+      latestFinishReason = "tool_calls"
+    }
+  }
+
   let streamFinishedCleanly = false
   try {
     while (true) {
@@ -3658,40 +2706,23 @@ async function* iterateSseEvents(
       try {
         readRes = await reader.read()
       } catch (err) {
-        if (idleTimedOut && !signal.aborted) {
-          break
-        }
+        if (idleTimedOut && !signal.aborted) break
         throw err
       }
       const { value, done } = readRes
-      if (done) {
-        streamFinishedCleanly = true
-        break
-      }
-      if (!value) continue
-      buffer += decoder.decode(value, { stream: true })
+      const dataPayloads = done
+        ? sseFramer.flush()
+        : value
+          ? sseFramer.push(decoder.decode(value, { stream: true }))
+          : []
 
-      let newlineIndex = buffer.indexOf("\n")
-      while (newlineIndex !== -1) {
-        const line = buffer.slice(0, newlineIndex).replace(/\r$/, "")
-        buffer = buffer.slice(newlineIndex + 1)
-        newlineIndex = buffer.indexOf("\n")
-
-        if (!isAnthropic && line.startsWith(": oa-status ")) {
-          if (parsePsionicQwen4SseStatusLine(line) !== null) {
-            resetIdleTimer()
-          }
-          continue
-        }
-        if (!line.startsWith("data:")) continue
-        const chunk = parseSseDataPayload(endpoint.protocol, line.slice(5))
+      for (const rawPayload of dataPayloads) {
+        const chunk = parseSseDataPayload(endpoint.protocol, rawPayload)
         if (!chunk) continue
 
         if (chunk.streamError) {
           const noOutputYet =
-            fullText.length === 0 &&
-            fullReasoning.length === 0 &&
-            toolCallAccumulators.size === 0
+            fullText.length === 0 && fullReasoning.length === 0 && toolCallAccumulators.size === 0
           if (
             chunk.streamError.overloaded &&
             noOutputYet &&
@@ -3757,17 +2788,7 @@ async function* iterateSseEvents(
         if (chunk.serverAvgAccept !== undefined) serverAvgAccept = chunk.serverAvgAccept
         if (chunk.harness !== undefined) latestHarness = chunk.harness
         if (chunk.toolCallDeltas) {
-          // Immediately flush any trailing text held by the `<think>` suffix guard before
-          // tool-call JSON begins streaming, so the last few words never stall behind tool args.
-          for (const part of thinkSplitter.flush()) {
-            if (part.kind === "reasoning") {
-              markFirstToken()
-              fullReasoning += part.text
-              yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
-            } else {
-              yield* emitVisibleTextPart(part.text)
-            }
-          }
+          yield* emitThinkParts(thinkSplitter.flush())
           if (xmlToolNormalizer) {
             const heldPrefix = xmlToolNormalizer.markNativeToolCalls()
             if (heldPrefix.length > 0) {
@@ -3827,11 +2848,13 @@ async function* iterateSseEvents(
             ) {
               lastToolDraftEmitAt.set(tc.index, nowMs)
               pendingToolDraftDeltaChars.set(tc.index, 0)
+              const draftPartialArgs = repairPartialJsonObject(existing.arguments)
               yield ChatTurnEvent.cases.ToolCallDraft.make({
                 index: tc.index,
                 name: existing.name,
                 argChars: existing.arguments.length,
-                deltaChars: accumulatedDelta
+                deltaChars: accumulatedDelta,
+                ...(draftPartialArgs !== undefined ? { partialArgs: draftPartialArgs } : {})
               })
             } else {
               pendingToolDraftDeltaChars.set(tc.index, accumulatedDelta)
@@ -3873,70 +2896,23 @@ async function* iterateSseEvents(
           yield ChatTurnEvent.cases.ReasoningDelta.make({ text: chunk.reasoningDelta })
         }
         if (chunk.delta && chunk.delta.length > 0) {
-          for (const part of thinkSplitter.push(chunk.delta)) {
-            if (part.kind === "reasoning") {
-              markFirstToken()
-              fullReasoning += part.text
-              yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
-            } else {
-              yield* emitVisibleTextPart(part.text)
-            }
-          }
+          yield* emitThinkParts(thinkSplitter.push(chunk.delta))
         }
-        if (
-          (chunk.finishReason !== undefined || chunk.done) &&
-          xmlToolNormalizer &&
-          !xmlToolNormalizer.sawNativeToolCalls()
-        ) {
-          if (xmlToolNormalizer.hasPendingContent()) {
-            for (const part of thinkSplitter.flush()) {
-              if (part.kind === "reasoning") {
-                markFirstToken()
-                fullReasoning += part.text
-                yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
-              } else {
-                yield* emitVisibleTextPart(part.text)
-              }
-            }
-            yield* emitDrainedXmlNormalizerOutput(xmlToolNormalizer.flush())
-          }
-          if (
-            xmlToolNormalizer.emittedXmlToolCallsCount() > 0 &&
-            (latestFinishReason === "stop" ||
-              latestFinishReason === "eos" ||
-              latestFinishReason === undefined)
-          ) {
-            latestFinishReason = "tool_calls"
-          }
+        if (chunk.finishReason !== undefined || chunk.done) {
+          yield* flushXmlToolNormalizerAtEnd(true)
         }
         if (chunk.done) {
           streamFinishedCleanly = true
           break
         }
       }
-    }
-    for (const part of thinkSplitter.flush()) {
-      if (part.kind === "reasoning") {
-        markFirstToken()
-        fullReasoning += part.text
-        yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
-      } else {
-        yield* emitVisibleTextPart(part.text)
+      if (done || streamFinishedCleanly) {
+        streamFinishedCleanly = true
+        break
       }
     }
-    if (xmlToolNormalizer && !xmlToolNormalizer.sawNativeToolCalls()) {
-      if (xmlToolNormalizer.hasPendingContent()) {
-        yield* emitDrainedXmlNormalizerOutput(xmlToolNormalizer.flush())
-      }
-      if (
-        xmlToolNormalizer.emittedXmlToolCallsCount() > 0 &&
-        (latestFinishReason === "stop" ||
-          latestFinishReason === "eos" ||
-          latestFinishReason === undefined)
-      ) {
-        latestFinishReason = "tool_calls"
-      }
-    }
+    yield* emitThinkParts(thinkSplitter.flush())
+    yield* flushXmlToolNormalizerAtEnd(false)
   } finally {
     if (idleTimer !== undefined) clearTimeout(idleTimer)
     signal.removeEventListener("abort", onParentAbort)
@@ -3972,77 +2948,49 @@ async function* iterateSseEvents(
       : outputTokens / Math.max(0.01, decodeMs / 1000)
   const ttftMs = serverTtftMs ?? (firstTokenAt !== undefined ? firstTokenAt - startedAt : undefined)
 
-  let metrics: ChatTurnMetrics | undefined
-  if (hasOutput || latestHarness !== undefined) {
-    interface MutableTurnMetrics {
-      tokensPerSecond: number
-      outputTokens: number
-      elapsedMs: number
-      ttftMs?: number
-      avgAccept?: number
-      estimated: boolean
-      harness?: ChatHarnessMetrics
-    }
-    const baseMetrics: MutableTurnMetrics = {
-      tokensPerSecond: Math.round(computedTps * 10) / 10,
-      outputTokens,
-      elapsedMs: Math.round(elapsedMs),
-      estimated
-    }
-    if (ttftMs !== undefined) baseMetrics.ttftMs = Math.round(ttftMs)
-    if (serverAvgAccept !== undefined) {
-      baseMetrics.avgAccept = Math.round(serverAvgAccept * 100) / 100
-    }
-    if (latestHarness !== undefined) baseMetrics.harness = latestHarness
-    metrics = baseMetrics
-  }
+  const metrics: ChatTurnMetrics | undefined =
+    hasOutput || latestHarness !== undefined
+      ? {
+          tokensPerSecond: Math.round(computedTps * 10) / 10,
+          outputTokens,
+          elapsedMs: Math.round(elapsedMs),
+          estimated,
+          ...(ttftMs !== undefined ? { ttftMs: Math.round(ttftMs) } : {}),
+          ...(serverAvgAccept !== undefined
+            ? { avgAccept: Math.round(serverAvgAccept * 100) / 100 }
+            : {}),
+          ...(latestHarness !== undefined ? { harness: latestHarness } : {})
+        }
+      : undefined
 
-  interface MutableDoneFields {
-    text: string
-    reasoning: string
-    usage?: ChatUsage
-    metrics?: ChatTurnMetrics
-    toolCalls?: ReadonlyArray<ChatToolCall>
-    thoughtSignature?: string
-    thoughtSignatureModelId?: string
-    finishReason?: string
-    truncated?: boolean
-  }
   const finalVisibleText =
     xmlToolNormalizer && xmlToolNormalizer.emittedXmlToolCallsCount() > 0
       ? fullText.replace(/\s+$/, "")
       : fullText
-  const doneFields: MutableDoneFields = {
-    text: finalVisibleText,
-    reasoning: fullReasoning
-  }
-  if (latestUsage) doneFields.usage = latestUsage
-  if (metrics) doneFields.metrics = metrics
-  if (collectedToolCalls.length > 0) doneFields.toolCalls = collectedToolCalls
-  if (turnThoughtSignature) {
-    doneFields.thoughtSignature = turnThoughtSignature
-    doneFields.thoughtSignatureModelId =
-      turnThoughtSignatureModelId ?? endpointNormalizedModel
-  }
-  if (latestFinishReason) {
-    doneFields.finishReason = latestFinishReason
-  }
-  if (
+  const truncated =
     (!sawTerminalSignal ||
       idleTimedOut ||
       (latestFinishReason === "length" &&
         fullText.trim().length === 0 &&
         collectedToolCalls.length === 0)) &&
     !signal.aborted
-  ) {
-    doneFields.truncated = true
-  }
-  yield ChatTurnEvent.cases.Done.make(doneFields)
+  yield ChatTurnEvent.cases.Done.make({
+    text: finalVisibleText,
+    reasoning: fullReasoning,
+    ...(latestUsage ? { usage: latestUsage } : {}),
+    ...(metrics ? { metrics } : {}),
+    ...(collectedToolCalls.length > 0 ? { toolCalls: collectedToolCalls } : {}),
+    ...(turnThoughtSignature
+      ? {
+          thoughtSignature: turnThoughtSignature,
+          thoughtSignatureModelId: turnThoughtSignatureModelId ?? endpointNormalizedModel
+        }
+      : {}),
+    ...(latestFinishReason ? { finishReason: latestFinishReason } : {}),
+    ...(truncated ? { truncated: true } : {})
+  })
 }
 
-/**
- * Stream a single chat turn as an Effect `Stream<ChatTurnEvent, ChatProviderError>`.
- */
 export function streamChatTurn(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
@@ -4059,62 +3007,51 @@ export function streamChatTurn(
 ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
   const fetchImpl = options.fetchImpl ?? fetch
   const tools = options.tools ?? []
-  const controller = new AbortController()
-
-  if (options.signal) {
-    if (options.signal.aborted) {
-      controller.abort()
-    } else {
-      options.signal.addEventListener("abort", () => controller.abort(), { once: true })
-    }
-  }
-
-  return Stream.fromAsyncIterable(
-    iterateSseEvents(
-      endpoint,
-      messages,
-      tools,
-      options.toolChoice,
-      options.reasoningEffort,
-      options.workspaceSnippets,
-      controller.signal,
-      fetchImpl,
-      options.retry,
-      options.sessionId
-    ),
-    (error) =>
-      error instanceof ChatProviderError
-        ? error
-        : new ChatProviderError({
-            provider: endpoint.provider,
-            message: error instanceof Error ? error.message : String(error)
+  return Stream.unwrap(
+    Effect.map(Effect.context<never>(), (context) => {
+      const runWithContext = Effect.runPromiseWith(context)
+      const runEffect: AmbientEffectRunner = (eff, opts) => runWithContext(eff, opts)
+      const controller = new AbortController()
+      if (options.signal) {
+        if (options.signal.aborted) controller.abort()
+        else options.signal.addEventListener("abort", () => controller.abort(), { once: true })
+      }
+      return Stream.fromAsyncIterable(
+        iterateSseEvents(
+          endpoint,
+          messages,
+          tools,
+          options.toolChoice,
+          options.reasoningEffort,
+          options.workspaceSnippets,
+          controller.signal,
+          fetchImpl,
+          options.retry,
+          options.sessionId,
+          runEffect
+        ),
+        (error) =>
+          error instanceof ChatProviderError
+            ? error
+            : new ChatProviderError({
+                provider: endpoint.provider,
+                message: error instanceof Error ? error.message : String(error)
+              })
+      ).pipe(
+        Stream.ensuring(
+          Effect.sync(() => {
+            if (!controller.signal.aborted) controller.abort()
           })
-  ).pipe(
-    Stream.ensuring(
-      Effect.sync(() => {
-        if (!controller.signal.aborted) controller.abort()
-      })
-    )
+        )
+      )
+    })
   )
 }
 
-/**
- * Per-baseUrl debounce state for PQ4A prefix prewarm.
- *
- * - `prewarmTimers`: pending 350ms debounce timers (cancelled when a real turn
- *   starts via `abortInFlightPsionicPrewarm`, so single-slot Metal never stalls
- *   2-4.5s on fast Turn 1).
- * - `prewarmControllers`: in-flight prewarm AbortControllers (aborted synchronously
- *   at the top of `iterateSseEvents` so the real request owns the server slot).
- * - `completedPrewarmTtl`: 60s-TTL dedupe of completed prewarms keyed by
- *   `baseUrl|model|systemPrompt|JSON.stringify(wireTools)` so repeated
- *   `prewarmPrefix()` calls within 60s skip the redundant HTTP round-trip.
- */
 interface PendingPrewarmDebounce {
   readonly timer: ReturnType<typeof setTimeout>
   readonly cancel: () => void
 }
-
 const prewarmTimers = new Map<string, PendingPrewarmDebounce>()
 const prewarmControllers = new Map<string, AbortController>()
 const completedPrewarmTtl = new Map<string, number>()
@@ -4127,15 +3064,9 @@ function buildPsionicPrewarmKey(
   systemPrompt: string,
   tools: ReadonlyArray<ToolWireDefinition>
 ): string {
-  const normalizedSystemPrompt = stripSystemPromptDynamicBoundary(systemPrompt)
-  return `${normalizeBaseUrl(baseUrl)}|${model}|${normalizedSystemPrompt}|${JSON.stringify(tools)}`
+  return `${normalizeBaseUrl(baseUrl)}|${model}|${stripSystemPromptDynamicBoundary(systemPrompt)}|${JSON.stringify(tools)}`
 }
 
-/**
- * Synchronously abort any in-flight (or pending-debounce) PQ4A prefix prewarm for
- * `baseUrl`. Called at the top of `iterateSseEvents()` so a real turn never
- * competes with a prewarm for the single-slot Metal server.
- */
 export function abortInFlightPsionicPrewarm(baseUrl: string): void {
   const key = normalizeBaseUrl(baseUrl)
   const pending = prewarmTimers.get(key)
@@ -4150,30 +3081,18 @@ export function abortInFlightPsionicPrewarm(baseUrl: string): void {
   }
 }
 
-/**
- * Record that a prefix (system + tools) for `baseUrl` is now warm in the server's
- * KV cache, suppressing redundant prewarm HTTP calls for `PREWARM_COMPLETED_TTL_MS`.
- * Called both on prewarm completion AND in the `iterateSseEvents()` finally block
- * for local Qwen4 turns (the real turn itself warms the cache).
- */
 export function markPsionicPrefixWarmed(
   baseUrl: string,
   model: string,
   systemPrompt: string,
   wireTools: ReadonlyArray<ToolWireDefinition>
 ): void {
-  const key = buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools)
-  completedPrewarmTtl.set(key, Date.now() + PREWARM_COMPLETED_TTL_MS)
+  completedPrewarmTtl.set(
+    buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools),
+    Date.now() + PREWARM_COMPLETED_TTL_MS
+  )
 }
 
-/**
- * Best-effort non-blocking Snapshot A prewarm (`POST /v1/prefix-prewarm`) for local
- * Psionic Qwen4/PQ4A servers so Turn-1 TTFT drops from ~1-2s to <150ms.
- *
- * Debounced 350ms per baseUrl: on fast Turn 1 the timer is cancelled before HTTP
- * send (via `abortInFlightPsionicPrewarm`), while interactive users who pause get
- * a full-prefix cache (`system_only: false` caches 99.8% of the prompt incl. tools).
- */
 export async function prewarmPsionicQwen4Prefix(
   endpoint: ChatEndpoint,
   systemPrompt: string,
@@ -4194,14 +3113,13 @@ export async function prewarmPsionicQwen4Prefix(
   const now = Date.now()
   const expiresAt = completedPrewarmTtl.get(key)
   if (expiresAt !== undefined) {
-    if (now < expiresAt) return // Dedupe: prefix already warm within 60s TTL.
+    if (now < expiresAt) return
     completedPrewarmTtl.delete(key)
   }
   for (const [k, exp] of completedPrewarmTtl) {
     if (now >= exp) completedPrewarmTtl.delete(k)
   }
 
-  // Debounce: cancel any pending timer for this baseUrl, then schedule a new one.
   const existing = prewarmTimers.get(baseKey)
   if (existing !== undefined) {
     prewarmTimers.delete(baseKey)
@@ -4213,9 +3131,7 @@ export async function prewarmPsionicQwen4Prefix(
       const timer = setTimeout(() => {
         if (settled) return
         settled = true
-        if (prewarmTimers.get(baseKey)?.timer === timer) {
-          prewarmTimers.delete(baseKey)
-        }
+        if (prewarmTimers.get(baseKey)?.timer === timer) prewarmTimers.delete(baseKey)
         resolve(false)
       }, debounceMs)
       prewarmTimers.set(baseKey, {
@@ -4233,11 +3149,7 @@ export async function prewarmPsionicQwen4Prefix(
 
   const wireTools = tools.map((t) => ({
     type: "function",
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters
-    }
+    function: { name: t.name, description: t.description, parameters: t.parameters }
   }))
   const controller = new AbortController()
   prewarmControllers.set(baseKey, controller)
@@ -4255,15 +3167,11 @@ export async function prewarmPsionicQwen4Prefix(
       }),
       signal: controller.signal
     })
-    if (res.ok) {
-      markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystemPrompt, tools)
-    }
+    if (res.ok) markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystemPrompt, tools)
   } catch {
-    // Best-effort prewarm only; never surface startup noise.
+    // Best-effort prewarm only.
   } finally {
     clearTimeout(timer)
-    if (prewarmControllers.get(baseKey) === controller) {
-      prewarmControllers.delete(baseKey)
-    }
+    if (prewarmControllers.get(baseKey) === controller) prewarmControllers.delete(baseKey)
   }
 }

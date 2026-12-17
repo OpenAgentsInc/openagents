@@ -2,12 +2,13 @@
  * Full v0.3+ cloud + dev-tbench barrel export (`@openagentsinc/psionic-code/cloud`).
  *
  * Re-exports all local v0.2 APIs from `src/index.ts` plus all preserved in-tree
- * OpenAgents Cloud, BYOK custom providers, remote control, egress proxy, OTLP
- * telemetry, self-updater, and dev-only Terminal-Bench modules.
+ * OpenAgents Cloud, BYOK custom providers, Anthropic wire serializers, remote control,
+ * egress proxy, OTLP telemetry, self-updater, and dev-only Terminal-Bench modules.
  */
 export * from "./index.ts"
 export * from "./auth/openagentsAuth.ts"
 export * from "./chat/customProviders.ts"
+export * from "./chat/providerCloud.ts"
 export {
   createRsiCloudTool,
   type InvokeOpenAgentsRsiActionOptions,

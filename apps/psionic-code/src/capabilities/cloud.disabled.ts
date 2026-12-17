@@ -2,7 +2,7 @@
  * Disabled `#capabilities/cloud` adapter shipped in Psionic Code v0.2 (`local-psionic`).
  *
  * CRITICAL: Uses `import type` ONLY — zero runtime imports of auth, customProviders,
- * remote, proxy, otel, updater, or rsiCloud modules, enabling 0-byte Bun DCE.
+ * providerCloud, remote, proxy, otel, updater, or rsiCloud modules, enabling 0-byte Bun DCE.
  */
 import type { CloudCapabilities, CloudOtelExporterLike } from "./cloud.types.ts"
 
@@ -22,6 +22,12 @@ const NOOP_OTEL_EXPORTER: CloudOtelExporterLike = {
   async flush() {
     return { ok: true, skipped: true, tracesSent: 0, metricsSent: 0, errors: [] }
   }
+}
+
+const failClosedNonLocalProtocol = (): never => {
+  throw new Error(
+    "Non-OpenAI wire protocol 'anthropic' is not included in Psionic Code v0.2 (local Psionic build)."
+  )
 }
 
 export const cloudCapabilities: CloudCapabilities = {
@@ -45,6 +51,36 @@ export const cloudCapabilities: CloudCapabilities = {
   isOpenCodeInferenceUrl() {
     return false
   },
+
+  buildOpenAgentsCloudEndpoint() {
+    throw new Error(
+      "Cloud endpoints are not included in Psionic Code v0.2 (local Psionic build)."
+    )
+  },
+
+  selectDefaultCloudCatalogEndpoint() {
+    return undefined
+  },
+
+  resolveExplicitCloudSelection() {
+    return undefined
+  },
+
+  isVisionCapableEndpoint() {
+    return false
+  },
+
+  serializeVisionOpenAiMessages: failClosedNonLocalProtocol,
+
+  resolveCloudOpenAiReasoningEffort(_normalizedBaseUrl, _isDeepSeek, effort) {
+    return effort !== undefined && effort !== "auto" ? effort : undefined
+  },
+
+  parseAnthropicSsePayload: failClosedNonLocalProtocol,
+  serializeAnthropicSystemBlocks: failClosedNonLocalProtocol,
+  serializeAnthropicMessages: failClosedNonLocalProtocol,
+  buildAnthropicRequestSpec: failClosedNonLocalProtocol,
+  parseAnthropicNonStreamingResponse: failClosedNonLocalProtocol,
 
   executeCustomProviderSlashCommand() {
     return {

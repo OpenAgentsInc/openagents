@@ -322,21 +322,30 @@ describe("Pillar 3 — Async @file Indexing & Composer Ergonomics", () => {
     const msgs: ReadonlyArray<ChatMessage> = [
       { role: "user", content: "Explain this screenshot [Image #1]", images: [...extracted] }
     ]
-    const openaiWire = serializeOpenAiMessages(msgs, false) as Array<{
-      role: string
-      content: Array<{ type: string; image_url?: { url: string } }>
-    }>
-    expect(Array.isArray(openaiWire[0]?.content)).toBe(true)
-    expect(openaiWire[0]?.content[1]?.type).toBe("image_url")
-    expect(openaiWire[0]?.content[1]?.image_url?.url).toContain("data:image/png;base64,")
+    if (isCloudFeatureEnabled()) {
+      const openaiWire = serializeOpenAiMessages(msgs, false) as Array<{
+        role: string
+        content: Array<{ type: string; image_url?: { url: string } }>
+      }>
+      expect(Array.isArray(openaiWire[0]?.content)).toBe(true)
+      expect(openaiWire[0]?.content[1]?.type).toBe("image_url")
+      expect(openaiWire[0]?.content[1]?.image_url?.url).toContain("data:image/png;base64,")
 
-    const anthropicWire = serializeAnthropicMessages(msgs) as Array<{
-      role: string
-      content: Array<{ type: string; source?: { type: string; media_type: string; data: string } }>
-    }>
-    expect(anthropicWire[0]?.content[0]?.type).toBe("image")
-    expect(anthropicWire[0]?.content[0]?.source?.media_type).toBe("image/png")
-    expect(anthropicWire[0]?.content[0]?.source?.data).toBe(extracted[0]?.dataBase64)
+      const anthropicWire = serializeAnthropicMessages(msgs) as Array<{
+        role: string
+        content: Array<{ type: string; source?: { type: string; media_type: string; data: string } }>
+      }>
+      expect(anthropicWire[0]?.content[0]?.type).toBe("image")
+      expect(anthropicWire[0]?.content[0]?.source?.media_type).toBe("image/png")
+      expect(anthropicWire[0]?.content[0]?.source?.data).toBe(extracted[0]?.dataBase64)
+    } else {
+      const localWire = serializeOpenAiMessages(msgs, false) as Array<{
+        role: string
+        content: string
+      }>
+      expect(localWire[0]?.content).toContain("[image omitted for text-only model:")
+      expect(() => serializeAnthropicMessages(msgs)).toThrow(/not included in Psionic Code v0\.2/)
+    }
   })
 
   it("supports $EDITOR handoff, Ctrl+S PromptStash, ComposerUndoStack, and Ctrl+R ReverseHistorySearch", () => {
