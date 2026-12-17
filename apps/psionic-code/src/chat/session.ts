@@ -828,7 +828,7 @@ function extractBashCommandFromRawArgs(rawArgs: string): string {
   return typeof cmd === "string" ? cmd : ""
 }
 
-function mergeHarnessMetrics(
+export function mergeHarnessMetrics(
   prev: ChatHarnessMetrics | undefined,
   next: ChatHarnessMetrics
 ): ChatHarnessMetrics {
@@ -867,8 +867,16 @@ function mergeHarnessMetrics(
   }
   const marginEma = next.marginEma ?? prev.marginEma
   if (marginEma !== undefined) merged.marginEma = marginEma
-  if (prev.gdnMinRank !== undefined && next.gdnMinRank !== undefined) {
-    merged.gdnMinRank = Math.min(prev.gdnMinRank, next.gdnMinRank)
+  // `gdn_min_rank == 0` is the decoder harness's uninitialized sentinel when a short round
+  // (< 32 `<think>` tokens) never sampled GDN anatomy; do not let it clobber a real rank (#14785).
+  const prevRank = prev.gdnMinRank !== undefined && prev.gdnMinRank > 0 ? prev.gdnMinRank : undefined
+  const nextRank = next.gdnMinRank !== undefined && next.gdnMinRank > 0 ? next.gdnMinRank : undefined
+  if (prevRank !== undefined && nextRank !== undefined) {
+    merged.gdnMinRank = Math.min(prevRank, nextRank)
+  } else if (nextRank !== undefined) {
+    merged.gdnMinRank = nextRank
+  } else if (prevRank !== undefined) {
+    merged.gdnMinRank = prevRank
   } else if (next.gdnMinRank !== undefined) {
     merged.gdnMinRank = next.gdnMinRank
   } else if (prev.gdnMinRank !== undefined) {

@@ -2089,6 +2089,7 @@ interface OpenAiRequestBody {
   readonly messages: ReadonlyArray<object>
   tools?: ReadonlyArray<OpenAiWireTool>
   tool_choice?: "auto" | "none"
+  parallel_tool_calls?: boolean
   temperature?: number
   top_k?: number
   top_p?: number
@@ -3135,6 +3136,12 @@ function buildProviderRequestSpec(
       }
     }
     if (isLocalQwen4) {
+      if (tools.length > 0 && toolChoice !== "none") {
+        // Explicit defense-in-depth for local `psionic-qwen4-serve` (#14785): older server
+        // builds defaulted `parallel_tool_calls` to false, causing XML scaffold skip to
+        // force-inject `<|im_end|>` mid-batch and drop 2nd/3rd/4th parallel tool calls.
+        openAiPayload.parallel_tool_calls = true
+      }
       openAiPayload.cache_prompt = true
       openAiPayload.preserve_thinking = true
       openAiPayload.temperature = 0
