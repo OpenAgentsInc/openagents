@@ -1,16 +1,9 @@
 /**
- * Layer 7 — Interactive `/diff` File List & Per-Turn Myers Syntax-Tinted Diff Viewer Modal.
+ * Layer 7 — Interactive `/diff` File List & Per-Turn Native `DiffRenderable` Viewer Modal.
  *
- * Built cleanly on `src/tui/modalPrimitives.ts` (`TabbedModalFrame`, `ModalOverlayDescriptor`)
- * and `src/tui/diff.ts` (Myers unified hunks, paired-line word-level highlights, language-aware
- * syntax tinting, and right-aligned `selectable: false` line-number gutters).
- *
- * Features:
- * - Source tabs (`Uncommitted | Staged | Turn 1..N`) switched via `Tab` / `Shift+Tab` / `1`–`9`
- * - Per-file list with `+N -M` counts & language badges
- * - Keyboard file switching (`←`/`→`, `[`/`]`, `n`/`p`, or `↑`/`↓` in file-list focus)
- * - Smooth diff scrolling (`↑`/`↓`/`j`/`k` in diff focus, `PgUp`/`PgDn`/`Ctrl+U`/`Ctrl+D`/`Home`/`End`)
- * - `f` toggles focus between File List and Diff Viewport; `l` toggles line numbers
+ * Built on `src/tui/modalPrimitives.ts` and `src/tui/diff.ts` (`@opentui/core@0.9.18`
+ * `DiffRenderable` with `unified` / `width > 120` `split` mode, `s` split/unified toggle,
+ * and 128-line chunked `VirtualPatchDiff` for 3,000+ line patches).
  */
 import {
   BoxRenderable,
@@ -23,15 +16,18 @@ import {
 } from "@opentui/core"
 import type { PersistedToolDiffMetadata, RestoredSessionTurn } from "../chat/transcript.ts"
 import {
+  VIRTUAL_DIFF_MIN_LINES,
   buildDiffRenderRows,
   buildUnifiedDiffHunks,
   createDiffBlockRenderable,
   detectDiffLanguage,
   formatDiffSummary,
   parseUnifiedGitDiffLines,
+  resolveDiffViewMode,
   type ClassifiedDiffLine,
   type DiffLanguage,
-  type DiffRenderPlan
+  type DiffRenderPlan,
+  type DiffViewMode
 } from "./diff.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import {
@@ -78,6 +74,8 @@ export interface DiffModalState {
   readonly diffScrollOffset: number
   readonly diffViewportLines: number
   readonly showLineNumbers: boolean
+  readonly viewMode: "auto" | DiffViewMode
+  readonly viewportWidth: number
   readonly notice?: string | undefined
 }
 
@@ -94,13 +92,12 @@ export interface CreateDiffModalOptions {
   readonly maxVisibleFiles?: number | undefined
   readonly diffViewportLines?: number | undefined
   readonly showLineNumbers?: boolean | undefined
+  readonly initialViewMode?: "auto" | DiffViewMode | undefined
+  readonly viewportWidth?: number | undefined
   readonly onChange?: (() => void) | undefined
   readonly onResolve?: ((result: DiffModalResult) => void) | undefined
 }
 
-/**
- * Build a syntax-tinted Myers diff `DiffModalFileEntry` directly from old and new text.
- */
 export function buildDiffFileEntryFromTexts(
   filePath: string,
   oldText: string,
@@ -164,9 +161,6 @@ export function buildDiffFileEntryFromTexts(
   }
 }
 
-/**
- * Split multi-file unified `git diff` output into per-file Myers/word-highlighted entries.
- */
 export function parseGitDiffIntoFileEntries(
   rawDiff: string | ReadonlyArray<string>
 ): ReadonlyArray<DiffModalFileEntry> {
@@ -186,7 +180,7 @@ export function parseGitDiffIntoFileEntries(
     if (line.filePath) return line.filePath
     const text = line.text
     const diffGitMatch = /^diff --git a\/(.+?) b\/(.+)$/.exec(text)
-    if (diffGitMatch && diffGitMatch[2]) return diffGitMatch[2]
+    if (diffGitMatch?.[2]) return diffGitMatch[2]
     if (text.startsWith("+++ b/")) return text.slice(6).trim()
     if (text.startsWith("+++ ")) {
       const p = text.slice(4).trim()
@@ -197,21 +191,17 @@ export function parseGitDiffIntoFileEntries(
 
   for (const line of parsed) {
     if (line.kind === "file" && line.text.startsWith("diff --git ")) {
-      const p = extractPathFromHeader(line) ?? "(unknown)"
-      current = { filePath: p, lines: [] }
+      current = { filePath: extractPathFromHeader(line) ?? "(unknown)", lines: [] }
       grouped.push(current)
       continue
     }
     if (!current) {
-      const p = extractPathFromHeader(line) ?? "(diff)"
-      current = { filePath: p, lines: [] }
+      current = { filePath: extractPathFromHeader(line) ?? "(diff)", lines: [] }
       grouped.push(current)
     }
     if (line.kind === "file") {
       const maybePath = extractPathFromHeader(line)
-      if (maybePath && current.filePath === "(diff)") {
-        current.filePath = maybePath
-      }
+      if (maybePath && current.filePath === "(diff)") current.filePath = maybePath
       continue
     }
     current.lines.push(line)
@@ -236,9 +226,6 @@ export function parseGitDiffIntoFileEntries(
   })
 }
 
-/**
- * Convert a persisted `PersistedToolDiffMetadata` record into a syntax-tinted `DiffModalFileEntry`.
- */
 export function persistedToolDiffToFileEntry(
   diff: PersistedToolDiffMetadata
 ): DiffModalFileEntry {
@@ -262,9 +249,6 @@ export function persistedToolDiffToFileEntry(
   }
 }
 
-/**
- * Build per-turn `DiffModalSource` tabs from restored session turns containing persisted diffs.
- */
 export function buildTurnDiffSourcesFromRestoredTurns(
   turns: ReadonlyArray<RestoredSessionTurn>
 ): ReadonlyArray<DiffModalSource> {
@@ -272,9 +256,7 @@ export function buildTurnDiffSourcesFromRestoredTurns(
   for (const turn of turns) {
     const fileEntries: Array<DiffModalFileEntry> = []
     for (const tool of turn.tools) {
-      if (tool.diff) {
-        fileEntries.push(persistedToolDiffToFileEntry(tool.diff))
-      }
+      if (tool.diff) fileEntries.push(persistedToolDiffToFileEntry(tool.diff))
     }
     if (fileEntries.length > 0) {
       sources.push({
@@ -290,9 +272,7 @@ export function buildTurnDiffSourcesFromRestoredTurns(
   return sources
 }
 
-function buildDiffTabs(
-  sources: ReadonlyArray<DiffModalSource>
-): ReadonlyArray<ModalTabSpec<string>> {
+function buildDiffTabs(sources: ReadonlyArray<DiffModalSource>): ReadonlyArray<ModalTabSpec<string>> {
   return sources.map((src) => ({
     id: src.id,
     label: src.label,
@@ -304,14 +284,7 @@ export function createDiffModalState(options: CreateDiffModalOptions): DiffModal
   const sources =
     options.sources.length > 0
       ? options.sources
-      : [
-          {
-            id: "uncommitted",
-            label: "Uncommitted",
-            kind: "uncommitted" as const,
-            files: []
-          }
-        ]
+      : [{ id: "uncommitted", label: "Uncommitted", kind: "uncommitted" as const, files: [] }]
   const activeSourceId =
     options.initialSourceId && sources.some((s) => s.id === options.initialSourceId)
       ? options.initialSourceId
@@ -327,6 +300,8 @@ export function createDiffModalState(options: CreateDiffModalOptions): DiffModal
     diffScrollOffset: 0,
     diffViewportLines: Math.max(4, options.diffViewportLines ?? 16),
     showLineNumbers: options.showLineNumbers ?? true,
+    viewMode: options.initialViewMode ?? "auto",
+    viewportWidth: options.viewportWidth ?? 100,
     notice: undefined
   }
 }
@@ -335,6 +310,7 @@ const DIFF_MODAL_HINTS: ReadonlyArray<ModalActionHint> = [
   { key: "Tab", label: "source" },
   { key: "←/→", label: "switch file" },
   { key: "↑/↓/PgUp/PgDn", label: "scroll" },
+  { key: "s", label: "split/unified" },
   { key: "f", label: "focus pane" },
   { key: "l", label: "line nums" },
   { key: "Esc", label: "close" }
@@ -355,15 +331,16 @@ export class DiffModalController {
     return this.state
   }
 
+  getEffectiveViewMode(viewportWidth?: number): DiffViewMode {
+    return resolveDiffViewMode(this.state.viewMode, viewportWidth ?? this.state.viewportWidth)
+  }
+
   getActiveSource(): DiffModalSource {
-    return (
-      this.state.sources.find((s) => s.id === this.state.activeSourceId) ?? this.state.sources[0]!
-    )
+    return this.state.sources.find((s) => s.id === this.state.activeSourceId) ?? this.state.sources[0]!
   }
 
   getSelectedFile(): DiffModalFileEntry | undefined {
-    const source = this.getActiveSource()
-    return source.files[this.state.selectedFileIndex]
+    return this.getActiveSource().files[this.state.selectedFileIndex]
   }
 
   buildSelectedFileRenderPlan(theme: PsionicThemeTokens): DiffRenderPlan | undefined {
@@ -397,11 +374,12 @@ export class DiffModalController {
     }
   }
 
-  setViewportSizes(maxVisibleFiles: number, diffViewportLines: number): void {
+  setViewportSizes(maxVisibleFiles: number, diffViewportLines: number, viewportWidth?: number): void {
     this.state = {
       ...this.state,
       maxVisibleFiles: Math.max(3, maxVisibleFiles),
-      diffViewportLines: Math.max(4, diffViewportLines)
+      diffViewportLines: Math.max(4, diffViewportLines),
+      ...(viewportWidth !== undefined ? { viewportWidth } : {})
     }
   }
 
@@ -421,11 +399,7 @@ export class DiffModalController {
     const source = this.getActiveSource()
     if (source.files.length === 0) return
     const wrapped =
-      targetIndex < 0
-        ? source.files.length - 1
-        : targetIndex >= source.files.length
-          ? 0
-          : targetIndex
+      targetIndex < 0 ? source.files.length - 1 : targetIndex >= source.files.length ? 0 : targetIndex
     const win = computeResumeWindow(
       source.files.length,
       wrapped,
@@ -463,30 +437,33 @@ export class DiffModalController {
 
   handleKey(key: ModalKeyInput): ModalKeyResult<DiffModalResult> {
     const name = key.name ?? ""
+    if (key.ctrl && name === "c") return this.close("ctrl-c")
+    if (name === "escape") return this.close("escape")
 
-    if (key.ctrl && name === "c") {
-      return this.close("ctrl-c")
-    }
-    if (name === "escape") {
-      return this.close("escape")
-    }
-
-    // Source tab switching (`Tab` / `Shift+Tab` / `1`..`9`)
     if (name === "tab") {
-      const nextId = cycleModalTab(this.state.tabs, this.state.activeSourceId, key.shift ? -1 : 1)
-      this.switchSource(nextId)
+      this.switchSource(cycleModalTab(this.state.tabs, this.state.activeSourceId, key.shift ? -1 : 1))
       return { handled: true, redraw: true }
     }
     if (!key.ctrl && !key.meta && key.sequence && /^[1-9]$/.test(key.sequence)) {
-      const idx = Number.parseInt(key.sequence, 10) - 1
-      const targetSource = this.state.sources[idx]
+      const targetSource = this.state.sources[Number.parseInt(key.sequence, 10) - 1]
       if (targetSource) {
         this.switchSource(targetSource.id)
         return { handled: true, redraw: true }
       }
     }
 
-    // Focus toggle (`f`) & line-numbers toggle (`l`)
+    if (!key.ctrl && !key.meta && key.sequence === "s") {
+      const current = this.getEffectiveViewMode()
+      const nextView: DiffViewMode = current === "split" ? "unified" : "split"
+      this.state = {
+        ...this.state,
+        viewMode: nextView,
+        notice: nextView === "split" ? "View: split side-by-side" : "View: unified"
+      }
+      this.onChange?.()
+      return { handled: true, redraw: true }
+    }
+
     if (!key.ctrl && !key.meta && key.sequence === "f") {
       const nextFocus: DiffModalFocusPane = this.state.focusPane === "files" ? "diff" : "files"
       this.state = {
@@ -507,23 +484,15 @@ export class DiffModalController {
       return { handled: true, redraw: true }
     }
 
-    // Direct keyboard file switching (`←`/`→`, `[`/`]`, `n`/`p`)
-    if (
-      name === "right" ||
-      (!key.ctrl && !key.meta && (key.sequence === "]" || key.sequence === "n"))
-    ) {
+    if (name === "right" || (!key.ctrl && !key.meta && (key.sequence === "]" || key.sequence === "n"))) {
       this.selectFile(this.state.selectedFileIndex + 1)
       return { handled: true, redraw: true }
     }
-    if (
-      name === "left" ||
-      (!key.ctrl && !key.meta && (key.sequence === "[" || key.sequence === "p"))
-    ) {
+    if (name === "left" || (!key.ctrl && !key.meta && (key.sequence === "[" || key.sequence === "p"))) {
       this.selectFile(this.state.selectedFileIndex - 1)
       return { handled: true, redraw: true }
     }
 
-    // Page scrolling of diff works from any focus
     const pageStep = Math.max(1, this.state.diffViewportLines - 2)
     if (name === "pagedown" || (key.ctrl && name === "d")) {
       this.scrollDiffBy(pageStep)
@@ -551,7 +520,6 @@ export class DiffModalController {
       return { handled: true, redraw: false }
     }
 
-    // Diff viewport focus scrolling
     if (name === "down" || (key.ctrl && name === "n") || (!key.ctrl && !key.meta && key.sequence === "j")) {
       this.scrollDiffBy(1)
       return { handled: true, redraw: true }
@@ -568,7 +536,6 @@ export class DiffModalController {
       this.scrollDiffBy(100_000)
       return { handled: true, redraw: true }
     }
-
     return { handled: true, redraw: false }
   }
 }
@@ -588,10 +555,10 @@ export function createDiffModalDescriptor(
     dismissible: true,
     getState: () => controller.getState(),
     handleKey: (key) => controller.handleKey(key),
-    onResize: (_cols, rows) => {
+    onResize: (cols, rows) => {
       const filesRows = Math.max(3, Math.min(7, Math.floor((rows - 9) * 0.3)))
       const diffRows = Math.max(4, rows - 9 - filesRows)
-      controller.setViewportSizes(filesRows, diffRows)
+      controller.setViewportSizes(filesRows, diffRows, cols)
     }
   }
   return { controller, descriptor }
@@ -600,6 +567,9 @@ export function createDiffModalDescriptor(
 function clearBox(box: BoxRenderable): void {
   for (const child of [...box.getChildren()]) {
     box.remove(child)
+    if (!child.isDestroyed) {
+      child.destroyRecursively()
+    }
   }
 }
 
@@ -620,6 +590,7 @@ export function renderDiffModal(
   const frame = options.controller.getTabbedFrame()
   const source = options.controller.getActiveSource()
   const selectedFile = options.controller.getSelectedFile()
+  const effectiveView = options.controller.getEffectiveViewMode(options.viewportWidth)
 
   container.add(
     new BoxRenderable(renderer, {
@@ -640,7 +611,11 @@ export function renderDiffModal(
   })
   container.add(
     new TextRenderable(renderer, {
-      content: new StyledText([bold(fg(theme.text.primary)("Diff  ")), ...tabPieces]),
+      content: new StyledText([
+        bold(fg(theme.text.primary)("Diff  ")),
+        ...tabPieces,
+        fg(theme.text.subtle)(`  [${effectiveView}]`)
+      ]),
       width: "100%",
       height: 1,
       flexShrink: 0,
@@ -648,7 +623,6 @@ export function renderDiffModal(
     })
   )
 
-  // File List Pane
   const fileListBox = new BoxRenderable(renderer, {
     width: "100%",
     flexShrink: 0,
@@ -692,7 +666,6 @@ export function renderDiffModal(
   }
   container.add(fileListBox)
 
-  // Myers Syntax-Tinted Diff Viewport
   const diffBox = new BoxRenderable(renderer, {
     width: "100%",
     flexGrow: 1,
@@ -705,12 +678,15 @@ export function renderDiffModal(
   })
 
   if (selectedFile) {
-    const slice = selectedFile.lines.slice(
-      state.diffScrollOffset,
-      state.diffScrollOffset + state.diffViewportLines
-    )
+    const useChunkVirtualization = selectedFile.lines.length > VIRTUAL_DIFF_MIN_LINES
+    const visibleLines = useChunkVirtualization
+      ? selectedFile.lines
+      : selectedFile.lines.slice(
+          state.diffScrollOffset,
+          state.diffScrollOffset + state.diffViewportLines
+        )
     diffBox.add(
-      createDiffBlockRenderable(renderer, theme, slice, {
+      createDiffBlockRenderable(renderer, theme, visibleLines, {
         indentLeft: 1,
         showLineNumbers: state.showLineNumbers,
         showSummary: state.diffScrollOffset === 0,
@@ -718,13 +694,17 @@ export function renderDiffModal(
         addedLines: selectedFile.addedLines,
         removedLines: selectedFile.removedLines,
         language: selectedFile.language,
-        filePath: selectedFile.filePath
+        filePath: selectedFile.filePath,
+        view: effectiveView,
+        viewportWidth: options.viewportWidth,
+        scrollOffset: state.diffScrollOffset,
+        viewportLines: state.diffViewportLines
       })
     )
   } else {
     diffBox.add(
       new TextRenderable(renderer, {
-        content: "  Select a file to inspect its Myers syntax-tinted diff.",
+        content: "  Select a file to inspect its diff.",
         fg: theme.text.muted,
         width: "100%",
         height: 1

@@ -363,17 +363,19 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
     expect(writeLines[0]).toMatchObject({ kind: "add", newLineNumber: 1, language: "python" })
   })
 
-  it("renders selectable:false right-aligned gutters and summary header in real OpenTUI createTestRenderer (Bun)", () => {
+  it("renders native @opentui/core@0.9.18 DiffRenderable hunks, split view > 120 cols, and 3,000+ line VirtualPatchDiff in createTestRenderer (Bun)", () => {
     const pkgDir = path.resolve(import.meta.dirname, "..")
     const smokeScript = `
+      import { CodeRenderable, DiffRenderable, LineNumberRenderable, destroyTreeSitterClient } from "@opentui/core"
       import { createTestRenderer } from "@opentui/core/testing"
       import {
         PSIONIC_DARK_THEME,
         buildStructuredInlineDiffFromToolArgs,
-        createDiffBlockRenderable
+        createDiffBlockRenderable,
+        createPatchDiffRenderable
       } from "./src/index.ts"
 
-      const setup = await createTestRenderer({ width: 90, height: 24 })
+      const setup = await createTestRenderer({ width: 90, height: 28 })
       try {
         const { renderer } = setup
         const oldLines = Array.from({ length: 16 }, (_, i) => "const v" + (i + 1) + " = " + (i + 1))
@@ -383,6 +385,7 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
 
         const diff = buildStructuredInlineDiffFromToolArgs("edit", JSON.stringify({
           filePath: "src/sample.ts",
+          startLine: 40,
           oldString: oldLines.join("\\n"),
           newString: newLines.join("\\n")
         }))
@@ -398,23 +401,20 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
         renderer.root.add(block)
         await setup.renderOnce()
 
-        const children = block.getChildren()
-        // Child 0 is the summary header TextRenderable
-        if (children.length < 4) throw new Error("expected summary + diff rows")
-        const rowBoxes = children.slice(1)
-        let checkedGutters = 0
-        let checkedCodeCells = 0
-        for (const rowBox of rowBoxes) {
-          const cells = rowBox.getChildren()
-          if (cells.length >= 2) {
-            const gutter = cells[0]
-            const marker = cells[1]
-            const content = cells[cells.length - 1]
-            if (gutter.selectable !== false) throw new Error("line-number gutter must have selectable: false")
-            if (gutter.textAlign !== "right") throw new Error("line-number gutter must be right-aligned")
-            if (marker.selectable !== false) throw new Error("diff marker must have selectable: false")
-            checkedGutters += 1
-            if (content.selectable === true) checkedCodeCells += 1
+        const mountedDiffs = block.virtualDiff?.getMountedDiffNodes() ?? []
+        if (mountedDiffs.length !== 2) throw new Error("expected 2 native DiffRenderable hunks, got " + mountedDiffs.length)
+        let checkedSides = 0
+        let checkedCodes = 0
+        for (const diffNode of mountedDiffs) {
+          if (!(diffNode instanceof DiffRenderable)) throw new Error("expected DiffRenderable")
+          if (diffNode.view !== "unified") throw new Error("expected unified view at width 90")
+          for (const side of diffNode.getChildren()) {
+            if (side instanceof LineNumberRenderable) {
+              checkedSides += 1
+              for (const sub of side.getChildren()) {
+                if (sub instanceof CodeRenderable) checkedCodes += 1
+              }
+            }
           }
         }
         const frame = setup.captureCharFrame()
@@ -424,9 +424,40 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
         if (!frame.includes("...")) {
           throw new Error("missing hunk separator in rendered frame")
         }
-        console.log(JSON.stringify({ ok: true, checkedGutters, checkedCodeCells }))
+        if (!frame.includes("41") || !frame.includes("222")) {
+          throw new Error("missing startLine-shifted line number or diff content: " + frame)
+        }
+
+        // Wide (> 120 cols) automatically selects split mode with 2 LineNumberRenderable sides
+        const splitBlock = createDiffBlockRenderable(renderer, PSIONIC_DARK_THEME, diff.lines, {
+          viewportWidth: 140,
+          filePath: diff.filePath
+        })
+        const firstSplit = splitBlock.virtualDiff?.getMountedDiffNodes()[0]
+        if (!firstSplit || firstSplit.view !== "split" || firstSplit.getChildren().length !== 2) {
+          throw new Error("expected split DiffRenderable with 2 sides when width > 120")
+        }
+
+        // 3,200-line patch engages 128-line VirtualPatchDiff chunking (only visible window mounted)
+        const hugeAdded = Array.from({ length: 3200 }, (_, i) => "+export const item_" + i + " = " + i).join("\\n")
+        const hugePatch = "--- a/src/huge.ts\\n+++ b/src/huge.ts\\n@@ -0,0 +1,3200 @@\\n" + hugeAdded
+        const virtualBlock = createPatchDiffRenderable(renderer, PSIONIC_DARK_THEME, hugePatch, {
+          filePath: "src/huge.ts",
+          scrollOffset: 0,
+          viewportLines: 24
+        })
+        const mountedCount = virtualBlock.virtualDiff?.getMountedDiffNodes().length ?? 0
+        if (!virtualBlock.virtualDiff?.isVirtualized || virtualBlock.virtualDiff.chunkCount !== 25 || mountedCount > 4) {
+          throw new Error("expected virtualized 25 chunks with <= 4 mounted, got " + mountedCount)
+        }
+        virtualBlock.virtualDiff.dispose()
+        splitBlock.virtualDiff?.dispose()
+        block.virtualDiff?.dispose()
+
+        console.log(JSON.stringify({ ok: true, checkedSides, checkedCodes, mountedCount }))
       } finally {
         setup.renderer.destroy()
+        await destroyTreeSitterClient().catch(() => {})
       }
     `
     const out = execFileSync("bun", ["-e", smokeScript], {
@@ -436,11 +467,13 @@ describe("Wave 1C — Myers unified hunk diffing, word-level highlight & syntax 
     }).trim()
     const parsed = JSON.parse(out.split("\n").pop() ?? "{}") as {
       ok?: boolean
-      checkedGutters?: number
-      checkedCodeCells?: number
+      checkedSides?: number
+      checkedCodes?: number
+      mountedCount?: number
     }
     expect(parsed.ok).toBe(true)
-    expect(parsed.checkedGutters).toBeGreaterThanOrEqual(8)
-    expect(parsed.checkedCodeCells).toBeGreaterThanOrEqual(7)
+    expect(parsed.checkedSides).toBe(2)
+    expect(parsed.checkedCodes).toBe(2)
+    expect(parsed.mountedCount).toBeLessThanOrEqual(4)
   })
 })

@@ -1,13 +1,15 @@
 /**
  * File & Notebook renderers: `Read`, `Edit`, `Write`, `NotebookRead`/`NotebookEdit`
- * with Myers inline diff and syntax-tinted previews.
+ * with Myers inline diff (`DiffRenderable`), real 1-based `Edit` `startLine` lookup,
+ * `Write` overwrite diffs, and single-footer truncation hygiene.
  */
 import { StyledText, bold, dim, fg } from "@opentui/core"
 import {
   buildDiffRenderRows,
   buildInlineDiffFromPersistedDiff,
   buildStructuredInlineDiffFromToolArgs,
-  detectDiffLanguage
+  detectDiffLanguage,
+  resolveEditStartLineInFile
 } from "../diff.ts"
 import { PSIONIC_GLYPHS } from "../layout.ts"
 import {
@@ -216,7 +218,7 @@ export function renderReadTool(input: ToolRenderInput, ctx: ToolRenderContext): 
   })
 }
 
-/** `Edit` / `edit_file` renderer with Myers diff integration (`S3-18`, `S3-22`). */
+/** `Edit` / `edit_file` renderer with Myers diff integration & real 1-based `startLine` lookup. */
 export function renderEditTool(input: ToolRenderInput, ctx: ToolRenderContext): ToolRenderPlan {
   const args = parseToolArgsObject(input)
   const filePath =
@@ -238,19 +240,31 @@ export function renderEditTool(input: ToolRenderInput, ctx: ToolRenderContext): 
   }
 
   const maxDiffLines = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_EDIT_COLLAPSED_DIFF_LINES
-  const argStartLine =
+  const explicitStartLine =
     readNumberArg(args, ["startLine", "start_line"]) ?? input.readInfo?.startLine
+  const oldStrArg = readStringArg(args, ["oldString", "old_string"])
+  const newStrArg = readStringArg(args, ["newString", "new_string"])
+  const inferredStartLine =
+    explicitStartLine === undefined &&
+    input.persistedDiff?.startLine === undefined &&
+    filePath.length > 0 &&
+    (oldStrArg !== undefined || newStrArg !== undefined)
+      ? resolveEditStartLineInFile(filePath, oldStrArg ?? "", newStrArg, ctx.cwd)
+      : undefined
+  const resolvedStartLine = explicitStartLine ?? inferredStartLine
+
   const rawArgs = input.rawArgs ?? (input.args ? JSON.stringify(input.args) : undefined)
   const inlineDiff = input.persistedDiff
     ? buildInlineDiffFromPersistedDiff(input.persistedDiff, {
         maxLines: maxDiffLines,
-        ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
+        ...(resolvedStartLine !== undefined ? { startLine: resolvedStartLine } : {}),
         omitTruncationLine: true
       })
     : rawArgs
       ? buildStructuredInlineDiffFromToolArgs("edit", rawArgs, {
           maxLines: maxDiffLines,
-          ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
+          ...(resolvedStartLine !== undefined ? { startLine: resolvedStartLine } : {}),
+          cwd: ctx.cwd,
           omitTruncationLine: true
         })
       : undefined
@@ -286,7 +300,8 @@ export function renderEditTool(input: ToolRenderInput, ctx: ToolRenderContext): 
       filePath: inlineDiff.filePath || filePath,
       language: inlineDiff.language,
       showLineNumbers: true,
-      showSummary: false
+      showSummary: false,
+      omitTruncationFooter: true
     })
     const totalFlattenedLines =
       inlineDiff.hunks.reduce((sum, h) => sum + h.lines.length, 0) +
@@ -333,7 +348,7 @@ export function renderEditTool(input: ToolRenderInput, ctx: ToolRenderContext): 
   })
 }
 
-/** `Write` / `write_file` renderer: syntax preview for new files, Myers diff for overwrites (`S3-23`). */
+/** `Write` / `write_file` renderer: syntax preview for new files, Myers diff for overwrites. */
 export function renderWriteTool(input: ToolRenderInput, ctx: ToolRenderContext): ToolRenderPlan {
   const args = parseToolArgsObject(input)
   const filePath =
@@ -354,87 +369,10 @@ export function renderWriteTool(input: ToolRenderInput, ctx: ToolRenderContext):
     })
   }
 
-  const rawArgs = input.rawArgs ?? (input.args ? JSON.stringify(input.args) : undefined)
-  const hasOverwrite =
-    (input.persistedDiff !== undefined && input.persistedDiff.removedLines > 0) ||
-    readStringArg(args, ["oldString", "old_string"]) !== undefined
-
   const timing =
     input.durationMs !== undefined ? ` · ${formatCompactDuration(input.durationMs)}` : ""
-  const lines: Array<ToolRenderLine> = []
-
-  // Overwrite path: use real Myers diff via `diff.ts`
-  if (hasOverwrite) {
-    const maxDiffLines = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_EDIT_COLLAPSED_DIFF_LINES
-    const argStartLine =
-      readNumberArg(args, ["startLine", "start_line"]) ?? input.readInfo?.startLine
-    const inlineDiff = input.persistedDiff
-      ? buildInlineDiffFromPersistedDiff(input.persistedDiff, {
-          maxLines: maxDiffLines,
-          ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
-          omitTruncationLine: true
-        })
-      : rawArgs
-        ? buildStructuredInlineDiffFromToolArgs("write", rawArgs, {
-            maxLines: maxDiffLines,
-            ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
-            omitTruncationLine: true
-          })
-        : undefined
-    if (inlineDiff) {
-      lines.push(
-        makeLine(
-          PSIONIC_GLYPHS.resultConnector,
-          `${inlineDiff.summary}${timing}`,
-          "secondary",
-          {
-            styled: new StyledText([
-              bold(fg(ctx.theme.text.primary)(inlineDiff.summary)),
-              ...(timing ? [fg(ctx.theme.text.muted)(timing)] : [])
-            ])
-          }
-        )
-      )
-      appendFeedbackLine(lines, input.feedback)
-      const diffRenderPlan = buildDiffRenderRows(inlineDiff.lines, ctx.theme, {
-        filePath: inlineDiff.filePath || filePath,
-        language: inlineDiff.language,
-        showLineNumbers: true,
-        showSummary: false
-      })
-      const totalFlattenedLines =
-        inlineDiff.hunks.reduce((sum, h) => sum + h.lines.length, 0) +
-        Math.max(0, inlineDiff.hunks.length - 1)
-      const truncated = inlineDiff.truncated
-        ? Math.max(1, totalFlattenedLines - Math.min(totalFlattenedLines, maxDiffLines))
-        : 0
-      if (truncated > 0 && !ctx.verbose) {
-        lines.push(
-          makeLine("     ", formatTruncationHint(truncated), "muted", { isTruncationHint: true })
-        )
-      }
-      return finalizePlan(input, ctx, {
-        displayName: "Write",
-        argSummary: filePath || inlineDiff.filePath,
-        headerLinkUrl,
-        lines,
-        inlineDiff,
-        diffRenderPlan,
-        truncatedLineCount: truncated
-      })
-    }
-  }
-
-  // New-file syntax-tinted preview path (10-line cap collapsed, full in verbose)
-  const contentRaw =
-    (typeof args.content === "string" ? args.content : undefined) ?? input.fullOutput
-  const writtenLines =
-    contentRaw !== undefined
-      ? contentRaw.length > 0
-        ? contentRaw.replace(/\r\n/g, "\n").split("\n")
-        : []
-      : []
   const effectiveState = resolveEffectiveVisualState(input.state, input.outcome)
+  const lines: Array<ToolRenderLine> = []
 
   if (effectiveState === "error") {
     const errText = (input.stderr ?? input.preview ?? "Write failed").trim()
@@ -447,6 +385,98 @@ export function renderWriteTool(input: ToolRenderInput, ctx: ToolRenderContext):
       lines
     })
   }
+
+  const rawArgs = input.rawArgs ?? (input.args ? JSON.stringify(input.args) : undefined)
+  const maxDiffLines = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_EDIT_COLLAPSED_DIFF_LINES
+  const argStartLine =
+    readNumberArg(args, ["startLine", "start_line"]) ?? input.readInfo?.startLine
+  const persistedIsOverwrite =
+    input.persistedDiff !== undefined &&
+    (input.persistedDiff.removedLines > 0 ||
+      input.persistedDiff.hunks.some((h) => h.oldCount > 0))
+  const explicitOldContent = readStringArg(args, [
+    "oldContent",
+    "old_content",
+    "oldString",
+    "old_string"
+  ])
+
+  const overwriteCandidate = persistedIsOverwrite
+    ? buildInlineDiffFromPersistedDiff(input.persistedDiff!, {
+        maxLines: maxDiffLines,
+        ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
+        omitTruncationLine: true
+      })
+    : rawArgs
+      ? buildStructuredInlineDiffFromToolArgs("write", rawArgs, {
+          maxLines: maxDiffLines,
+          ...(argStartLine !== undefined ? { startLine: argStartLine } : {}),
+          ...(explicitOldContent !== undefined ? { oldContent: explicitOldContent } : {}),
+          cwd: ctx.cwd,
+          omitTruncationLine: true
+        })
+      : undefined
+
+  const isOverwriteDiff =
+    overwriteCandidate !== undefined &&
+    (persistedIsOverwrite ||
+      explicitOldContent !== undefined ||
+      overwriteCandidate.removedLines > 0 ||
+      overwriteCandidate.hunks.some((h) => h.oldCount > 0))
+
+  if (isOverwriteDiff && overwriteCandidate) {
+    lines.push(
+      makeLine(
+        PSIONIC_GLYPHS.resultConnector,
+        `${overwriteCandidate.summary}${timing}`,
+        "secondary",
+        {
+          styled: new StyledText([
+            bold(fg(ctx.theme.text.primary)(overwriteCandidate.summary)),
+            ...(timing ? [fg(ctx.theme.text.muted)(timing)] : [])
+          ])
+        }
+      )
+    )
+    appendFeedbackLine(lines, input.feedback)
+    const diffRenderPlan = buildDiffRenderRows(overwriteCandidate.lines, ctx.theme, {
+      filePath: overwriteCandidate.filePath || filePath,
+      language: overwriteCandidate.language,
+      showLineNumbers: true,
+      showSummary: false,
+      omitTruncationFooter: true
+    })
+    const totalFlattenedLines =
+      overwriteCandidate.hunks.reduce((sum, h) => sum + h.lines.length, 0) +
+      Math.max(0, overwriteCandidate.hunks.length - 1)
+    const truncated = overwriteCandidate.truncated
+      ? Math.max(1, totalFlattenedLines - Math.min(totalFlattenedLines, maxDiffLines))
+      : 0
+    if (truncated > 0 && !ctx.verbose) {
+      lines.push(
+        makeLine("     ", formatTruncationHint(truncated), "muted", { isTruncationHint: true })
+      )
+    }
+    return finalizePlan(input, ctx, {
+      displayName: "Write",
+      argSummary: filePath || overwriteCandidate.filePath,
+      headerLinkUrl,
+      lines,
+      inlineDiff: overwriteCandidate,
+      diffRenderPlan,
+      truncatedLineCount: truncated
+    })
+  }
+
+  // New-file syntax-tinted preview path (10-line cap collapsed, full in verbose)
+  const contentRaw =
+    (typeof args.content === "string" ? args.content : undefined) ?? input.fullOutput
+  const writtenLines =
+    contentRaw !== undefined
+      ? contentRaw.length > 0
+        ? contentRaw.replace(/\r\n/g, "\n").split("\n")
+        : []
+      : []
 
   const totalCount = writtenLines.length || input.totalLines || 0
   const noun = totalCount === 1 ? "line" : "lines"
