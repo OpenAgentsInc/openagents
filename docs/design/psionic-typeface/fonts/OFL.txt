@@ -1,11 +1,13 @@
 Copyright 2026 OpenAgents, Inc. (https://openagents.com),
 with Reserved Font Names "Psionic Sans" and "Psionic Mono".
-Portions Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font).
+
+Portions of Psionic Sans are Copyright (c) 2020 The Plus Jakarta Sans Project Authors
+(https://github.com/tokotype/PlusJakartaSans).
+Portions of Psionic Mono are Copyright (c) 2023 GitHub (https://github.com/githubnext/monaspace).
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 https://openfontlicense.org
-
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

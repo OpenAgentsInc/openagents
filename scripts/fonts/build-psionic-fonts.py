@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
 """
-Build Psionic Sans & Psionic Mono variable fonts (.ttf + .woff2) from SIL OFL 1.1
-Geist / GeistMono .glyphspackage vector masters with deterministic geometric
-modifications ("The Psionic Cut", spec: docs/design/PSIONIC-TYPEFACE.md):
+Build Psionic Sans & Psionic Mono (v2 — "Orbital Photonic") variable fonts
+(.ttf + .woff2 + OFL.txt) from SIL OFL 1.1 upstream masters:
 
-1. Asymmetric 45-degree exterior chamfers ("Octagon Shoulders") on vertical stem
-   crowns (P, D, E, B, F, H, K, L, R, N), horizontal bar terminals (E, F, L, T, Z),
-   asymmetric blade I, octagon-chamfered period/colon/dots (., :, !, ?, i, j),
-   and HUD square brackets ([ ]).
-2. Vertical-sided superellipse ("Conduit") flanks on oval/round contours
-   (O, C, D, P, S, G, Q, B, R, U, 0, 6, 8, 9, o, c, e, b, d, p, q, g) with
-   level 0-degree horizontal jaw cuts on C, G, S, c, e, s.
-3. Promote sleek neo-grotesque alternates from upstream masters:
-   straight-leg R (R.ss04), spurless G (G.ss06), clean-stem a (a.ss01),
-   and chamfered-foot l (l.ss03 in Mono).
-4. Detached internal 45-degree plasma-slash zero (0) + cv01 diamond-core zero,
-   and Kranox 45-degree cusp curly braces ({ }).
-5. Native 3-master Greek Psi/psi (U+03A8 / U+03C8) derived from PSIONIC_MARK
-   plus 1-column TUI geometric & block glyphs (U+2571..U+276F) in Psionic Mono.
-6. Full SIL OFL 1.1 naming & copyright compliance (zero upstream family name
-   collisions; upstream Geist copyright preserved alongside OpenAgents, Inc.).
+- Psionic Sans base: Plus Jakarta Sans (.designspace + .ufo masters, SIL OFL 1.1)
+- Psionic Mono base: Monaspace Argon (upright variable wght 200-800 masters, SIL OFL 1.1)
+
+Implements the cohesive "Orbital Photonic" geometric language across all masters:
+1. Pure continuous-curvature orbital bowls (O, C, D, G, Q, S) with a semi-expanded
+   (+6.5%) cinematic uppercase horizon on Psionic Sans and zero flat/blocky walls.
+2. Signature "Orbital Air-Gap" joins echoing OpenAgents' circular ring gap on P
+   (lower bowl air-gap) and E / F (floating photonic center beam with sheared
+   light-cut terminals) in both Psionic Sans and Psionic Mono.
+3. Fluid sculpted alternates promoted by default on Psionic Sans: liquid S-curve
+   leg R (`R.ss03`), spurless continuous circular G (`G.ss03`), and detached
+   photonic chevron K (`K.ss01`).
+4. Pure cubic-Bezier circular dots on `.`, `:`, `;`, `!`, `?`, `i`, `j` (plus
+   `ss12` hollow orbital ring period `○`), and suspended circular nucleus zero
+   (`0` and tabular `zero.tf`) matching Psionic Mono's orbital nucleus `0`.
+5. Mark-matched smooth semicircular Greek `Ψ` / `ψ` (`U+03A8` / `U+03C8`) with
+   round caps and symmetric flanking air-gaps.
+6. Full SIL OFL 1.1 naming & copyright compliance (`Psionic Sans`, `Psionic Mono`).
 """
 
 from __future__ import annotations
@@ -27,354 +28,72 @@ from __future__ import annotations
 import copy
 import math
 import pathlib
+import re
 import shutil
 import sys
-from typing import Iterable
 
 import glyphsLib
-from glyphsLib.classes import GSComponent, GSFeature, GSGlyph, GSLayer, GSNode, GSPath
+from fontTools.designspaceLib import DesignSpaceDocument
+from fontTools.pens.pointPen import ReverseContourPointPen
+from fontTools.subset import Options as SubsetOptions, Subsetter
 from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables._f_v_a_r import NamedInstance
+from fontTools.varLib import instancer
 import ufo2ft
-import fontmake.font_project
+import ufoLib2
+from ufoLib2.objects import Contour, Glyph, Point
+
+KAPPA = 0.5522847498
+
+OFL_COMBINED_HEADER = """Copyright 2026 OpenAgents, Inc. (https://openagents.com),
+with Reserved Font Names "Psionic Sans" and "Psionic Mono".
+
+Portions of Psionic Sans are Copyright (c) 2020 The Plus Jakarta Sans Project Authors
+(https://github.com/tokotype/PlusJakartaSans).
+Portions of Psionic Mono are Copyright (c) 2023 GitHub (https://github.com/githubnext/monaspace).
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://openfontlicense.org
+"""
 
 
-def dist(ax: float, ay: float, bx: float, by: float) -> float:
-    return math.hypot(bx - ax, by - ay)
-
-
-def find_regular_master_idx(font: glyphsLib.GSFont) -> int:
-    for idx, m in enumerate(font.masters):
-        if m.axes and m.axes[0] == 400:
-            return idx
-    return 0
-
-
-def master_scale(weight_axis: float, thin_v: float, reg_v: float, black_v: float) -> float:
-    if weight_axis <= 400:
-        t = max(0.0, min(1.0, (weight_axis - 100.0) / 300.0))
-        return thin_v + t * (reg_v - thin_v)
-    t = max(0.0, min(1.0, (weight_axis - 400.0) / 500.0))
-    return reg_v + t * (black_v - reg_v)
-
-
-def clone_path(p: GSPath) -> GSPath:
-    np = GSPath()
-    np.closed = p.closed
-    np.nodes = [GSNode((n.position.x, n.position.y), type=n.type, smooth=n.smooth) for n in p.nodes]
-    return np
-
-
-def clone_paths(paths) -> list[GSPath]:
-    return [clone_path(p) for p in paths]
-
-
-def promote_glyph_alternate(font: glyphsLib.GSFont, base_name: str, alt_name: str) -> None:
-    """Copy master outlines from `alt_name` into `base_name` while preserving `base_name` unicode."""
-    if base_name not in font.glyphs or alt_name not in font.glyphs:
-        return
-    base_g = font.glyphs[base_name]
-    alt_g = font.glyphs[alt_name]
-    for m in font.masters:
-        b_layer = base_g.layers[m.id]
-        a_layer = alt_g.layers[m.id]
-        b_layer.paths = clone_paths(a_layer.paths)
-        b_layer.components = [
-            GSComponent(c.componentName, offset=(0, 0), scale=(1, 1)) if False else copy.copy(c)
-            for c in a_layer.components
+def ufo_circle_contour(cx: float, cy: float, rx: float, ry: float, ccw: bool = True) -> Contour:
+    """Smooth 4-segment cubic Bezier ellipse/circle in UFO format (`None` = off-curve)."""
+    if ccw:
+        pts = [
+            (cx, cy - ry, "curve"),
+            (cx + KAPPA * rx, cy - ry, None),
+            (cx + rx, cy - KAPPA * ry, None),
+            (cx + rx, cy, "curve"),
+            (cx + rx, cy + KAPPA * ry, None),
+            (cx + KAPPA * rx, cy + ry, None),
+            (cx, cy + ry, "curve"),
+            (cx - KAPPA * rx, cy + ry, None),
+            (cx - rx, cy + KAPPA * ry, None),
+            (cx - rx, cy, "curve"),
+            (cx - rx, cy - KAPPA * ry, None),
+            (cx - KAPPA * rx, cy - ry, None),
         ]
-        b_layer.width = a_layer.width
-
-
-def decompose_layer_if_needed(font: glyphsLib.GSFont, glyph_name: str) -> None:
-    """Decompose simple component-backed glyphs so contour transforms apply cleanly across masters."""
-    if glyph_name not in font.glyphs:
-        return
-    g = font.glyphs[glyph_name]
-    for m in font.masters:
-        layer = g.layers[m.id]
-        if not layer.components:
-            continue
-        new_paths: list[GSPath] = []
-        for comp in list(layer.components):
-            ref = font.glyphs[comp.componentName]
-            if ref is None:
-                continue
-            ref_layer = ref.layers[m.id]
-            t = comp.transform  # (xx, xy, yx, yy, dx, dy)
-            for p in ref_layer.paths:
-                np = clone_path(p)
-                for n in np.nodes:
-                    x, y = n.position.x, n.position.y
-                    nx = t[0] * x + t[2] * y + t[4]
-                    ny = t[1] * x + t[3] * y + t[5]
-                    n.position = (round(nx, 2), round(ny, 2))
-                # If mirror transform (det < 0), reverse node direction while keeping cubic structure!
-                det = t[0] * t[3] - t[1] * t[2]
-                if det < 0 and all(n.type == "line" for n in np.nodes):
-                    np.nodes = list(reversed(np.nodes))
-                new_paths.append(np)
-        layer.paths.extend(new_paths)
-        layer.components = []
-
-
-def apply_conduit_vertical_flanks(
-    font: glyphsLib.GSFont,
-    glyph_names: Iterable[str],
-    alpha: float = 0.44,
-    alpha_horiz: float = 0.22,
-    handle_pull: float = 0.32,
-    horiz_tension: float = 0.26,
-    min_span: float = 80.0,
-) -> None:
-    """
-    Transform smooth elliptical cubic contours into precision superellipse ("conduit")
-    forms across all masters with 100% node-count parity:
-    - Splits vertical-tangent extrema into straight vertical conduit flanks (`alpha`)
-    - Optionally splits horizontal-tangent extrema into sleek flat crown/base plateaus (`alpha_horiz`)
-    - Tightens corner cubic handles (`handle_pull`, `horiz_tension`) for crisp squircle shoulders
-    """
-    reg_idx = find_regular_master_idx(font)
-    reg_id = font.masters[reg_idx].id
-
-    for gname in glyph_names:
-        if gname not in font.glyphs:
-            continue
-        g = font.glyphs[gname]
-        reg_layer = g.layers[reg_id]
-        if reg_layer.components:
-            continue
-        sig = [tuple(len(p.nodes) for p in g.layers[m.id].paths) for m in font.masters]
-        if len(set(sig)) != 1:
-            continue
-
-        for p_idx, reg_path in enumerate(reg_layer.paths):
-            n_count = len(reg_path.nodes)
-            if n_count < 6:
-                continue
-
-            vert_splits: set[int] = set()
-            horiz_splits: set[int] = set()
-            for i in range(n_count):
-                cur = reg_path.nodes[i]
-                prev_n = reg_path.nodes[(i - 1) % n_count]
-                next_n = reg_path.nodes[(i + 1) % n_count]
-                if cur.type == "curve" and prev_n.type == "offcurve" and next_n.type == "offcurve":
-                    if (
-                        abs(prev_n.position.x - cur.position.x) <= 3.0
-                        and abs(next_n.position.x - cur.position.x) <= 3.0
-                    ):
-                        dy1 = abs(cur.position.y - prev_n.position.y)
-                        dy2 = abs(next_n.position.y - cur.position.y)
-                        if min(dy1, dy2) >= min_span and (prev_n.position.y - cur.position.y) * (
-                            next_n.position.y - cur.position.y
-                        ) < 0:
-                            vert_splits.add(i)
-                    elif (
-                        abs(prev_n.position.y - cur.position.y) <= 3.0
-                        and abs(next_n.position.y - cur.position.y) <= 3.0
-                    ):
-                        dx1 = abs(cur.position.x - prev_n.position.x)
-                        dx2 = abs(next_n.position.x - cur.position.x)
-                        if (
-                            alpha_horiz > 0.0
-                            and min(dx1, dx2) >= min_span * 0.72
-                            and (prev_n.position.x - cur.position.x) * (next_n.position.x - cur.position.x) < 0
-                        ):
-                            horiz_splits.add(i)
-
-            if not vert_splits and not horiz_splits:
-                continue
-
-            for m in font.masters:
-                m_path = g.layers[m.id].paths[p_idx]
-                old_nodes = list(m_path.nodes)
-
-                # First adjust offcurve handle positions before building the expanded node list
-                split_meta: dict[int, tuple[tuple[float, float], tuple[float, float]]] = {}
-                for i in range(n_count):
-                    node = old_nodes[i]
-                    if i in vert_splits:
-                        prev_h = old_nodes[(i - 1) % n_count]
-                        next_h = old_nodes[(i + 1) % n_count]
-                        x_e, y_e = node.position.x, node.position.y
-                        dy_in = y_e - prev_h.position.y
-                        dy_out = next_h.position.y - y_e
-                        direction = 1.0 if (dy_in + dy_out) >= 0 else -1.0
-                        s = round(alpha * min(abs(dy_in), abs(dy_out)), 2)
-                        y1 = round(y_e - direction * s, 2)
-                        y2 = round(y_e + direction * s, 2)
-                        prev_h.position = (
-                            x_e,
-                            round(prev_h.position.y + handle_pull * (y1 - prev_h.position.y), 2),
-                        )
-                        next_h.position = (
-                            x_e,
-                            round(next_h.position.y + handle_pull * (y2 - next_h.position.y), 2),
-                        )
-                        split_meta[i] = ((x_e, y1), (x_e, y2))
-                    elif i in horiz_splits:
-                        prev_h = old_nodes[(i - 1) % n_count]
-                        next_h = old_nodes[(i + 1) % n_count]
-                        x_e, y_e = node.position.x, node.position.y
-                        dx_in = x_e - prev_h.position.x
-                        dx_out = next_h.position.x - x_e
-                        direction = 1.0 if (dx_in + dx_out) >= 0 else -1.0
-                        s = round(alpha_horiz * min(abs(dx_in), abs(dx_out)), 2)
-                        x1 = round(x_e - direction * s, 2)
-                        x2 = round(x_e + direction * s, 2)
-                        prev_h.position = (
-                            round(prev_h.position.x + horiz_tension * (x1 - prev_h.position.x), 2),
-                            y_e,
-                        )
-                        next_h.position = (
-                            round(next_h.position.x + horiz_tension * (x2 - next_h.position.x), 2),
-                            y_e,
-                        )
-                        split_meta[i] = ((x1, y_e), (x2, y_e))
-
-                new_nodes: list[GSNode] = []
-                for i, node in enumerate(old_nodes):
-                    if i in split_meta:
-                        p1, p2 = split_meta[i]
-                        new_nodes.append(GSNode(p1, type="curve", smooth=True))
-                        new_nodes.append(GSNode(p2, type="line", smooth=True))
-                    else:
-                        new_nodes.append(node)
-
-                m_path.nodes = new_nodes
-
-
-def level_horizontal_jaws(font: glyphsLib.GSFont, glyph_names: Iterable[str]) -> None:
-    """Level slightly tilted jaw cuts on C, S, G, c, s to crisp 0-degree horizontal cuts."""
-    reg_id = font.masters[find_regular_master_idx(font)].id
-    for gname in glyph_names:
-        if gname not in font.glyphs:
-            continue
-        g = font.glyphs[gname]
-        reg_layer = g.layers[reg_id]
-        for p_idx, rpath in enumerate(reg_layer.paths):
-            nc = len(rpath.nodes)
-            jaw_pairs: list[tuple[int, int]] = []
-            for i in range(nc):
-                n_cur = rpath.nodes[i]
-                n_nxt = rpath.nodes[(i + 1) % nc]
-                # Jaw cut: curve -> line (or line -> curve) almost horizontal (4 <= |dy| <= 18, |dx| >= 45)
-                if n_cur.type == "curve" and n_nxt.type == "line":
-                    dx = abs(n_nxt.position.x - n_cur.position.x)
-                    dy = abs(n_nxt.position.y - n_cur.position.y)
-                    if dx >= 45 and 1 <= dy <= 20:
-                        jaw_pairs.append((i, (i + 1) % nc))
-            for i_a, i_b in jaw_pairs:
-                for m in font.masters:
-                    mp = g.layers[m.id].paths[p_idx]
-                    na = mp.nodes[i_a]
-                    nb = mp.nodes[i_b]
-                    y_avg = round(0.5 * (na.position.y + nb.position.y), 2)
-                    na.position = (na.position.x, y_avg)
-                    nb.position = (nb.position.x, y_avg)
-
-
-def chamfer_matching_corners(
-    font: glyphsLib.GSFont,
-    glyph_name: str,
-    predicate,
-    chamfer_sizes: tuple[float, float, float] = (26.0, 44.0, 64.0),
-    max_edge_ratio: float = 0.42,
-) -> None:
-    """
-    Chamfer convex straight-line corners selected by `predicate(node, prev_node, next_node, bbox)`
-    on the Regular master, applying identical index splits across all 3 masters.
-    """
-    if glyph_name not in font.glyphs:
-        return
-    g = font.glyphs[glyph_name]
-    reg_id = font.masters[find_regular_master_idx(font)].id
-    reg_layer = g.layers[reg_id]
-    if reg_layer.components:
-        return
-    sig = [tuple(len(p.nodes) for p in g.layers[m.id].paths) for m in font.masters]
-    if len(set(sig)) != 1:
-        return
-
-    all_xs = [n.position.x for p in reg_layer.paths for n in p.nodes]
-    all_ys = [n.position.y for p in reg_layer.paths for n in p.nodes]
-    if not all_xs:
-        return
-    bbox = (min(all_xs), min(all_ys), max(all_xs), max(all_ys))
-
-    for p_idx, rpath in enumerate(reg_layer.paths):
-        nc = len(rpath.nodes)
-        if nc < 3:
-            continue
-        targets: list[int] = []
-        for i in range(nc):
-            cur = rpath.nodes[i]
-            prv = rpath.nodes[(i - 1) % nc]
-            nxt = rpath.nodes[(i + 1) % nc]
-            # Incoming segment is straight if cur.type == 'line'; outgoing is straight if nxt.type == 'line'
-            if cur.type == "line" and nxt.type == "line":
-                if predicate(cur, prv, nxt, bbox):
-                    targets.append(i)
-        if not targets:
-            continue
-
-        tset = set(targets)
-        for m in font.masters:
-            w_val = m.axes[0] if m.axes else 400.0
-            c_target = master_scale(w_val, *chamfer_sizes)
-            mpath = g.layers[m.id].paths[p_idx]
-            old_nodes = list(mpath.nodes)
-            new_nodes: list[GSNode] = []
-            for i, cur in enumerate(old_nodes):
-                if i not in tset:
-                    new_nodes.append(cur)
-                    continue
-                prv = old_nodes[(i - 1) % nc]
-                nxt = old_nodes[(i + 1) % nc]
-                px, py = cur.position.x, cur.position.y
-                len_in = dist(px, py, prv.position.x, prv.position.y)
-                len_out = dist(px, py, nxt.position.x, nxt.position.y)
-                c = min(c_target, max_edge_ratio * len_in, max_edge_ratio * len_out)
-                if c < 2.0 or len_in < 1e-3 or len_out < 1e-3:
-                    new_nodes.append(cur)
-                    continue
-                ux_in = (prv.position.x - px) / len_in
-                uy_in = (prv.position.y - py) / len_in
-                ux_out = (nxt.position.x - px) / len_out
-                uy_out = (nxt.position.y - py) / len_out
-                p1 = GSNode((round(px + c * ux_in, 2), round(py + c * uy_in, 2)), type="line")
-                p2 = GSNode((round(px + c * ux_out, 2), round(py + c * uy_out, 2)), type="line")
-                new_nodes.append(p1)
-                new_nodes.append(p2)
-            mpath.nodes = new_nodes
-
-
-def make_rect_octagon_path(
-    x0: float, y0: float, x1: float, y1: float, c_tl: float = 0.0, c_br: float = 0.0
-) -> GSPath:
-    """CCW outer contour for an octagon-clipped rectangle (top-left & bottom-right 45-deg chamfers)."""
-    pts: list[tuple[float, float]] = []
-    # Bottom-left -> bottom-right -> top-right -> top-left (CCW!)
-    pts.append((x0, y0))
-    if c_br > 0:
-        pts.append((x1 - c_br, y0))
-        pts.append((x1, y0 + c_br))
     else:
-        pts.append((x1, y0))
-    pts.append((x1, y1))
-    if c_tl > 0:
-        pts.append((x0 + c_tl, y1))
-        pts.append((x0, y1 - c_tl))
-    else:
-        pts.append((x0, y1))
-    path = GSPath()
-    path.closed = True
-    path.nodes = [GSNode((round(px, 2), round(py, 2)), type="line") for px, py in pts]
-    return path
+        pts = [
+            (cx, cy - ry, "curve"),
+            (cx - KAPPA * rx, cy - ry, None),
+            (cx - rx, cy - KAPPA * ry, None),
+            (cx - rx, cy, "curve"),
+            (cx - rx, cy + KAPPA * ry, None),
+            (cx - KAPPA * rx, cy + ry, None),
+            (cx, cy + ry, "curve"),
+            (cx + KAPPA * rx, cy + ry, None),
+            (cx + rx, cy + KAPPA * ry, None),
+            (cx + rx, cy, "curve"),
+            (cx + rx, cy - KAPPA * ry, None),
+            (cx + KAPPA * rx, cy - ry, None),
+        ]
+    return Contour([Point(round(x, 2), round(y, 2), type=t) for x, y, t in pts])
 
 
-def make_poly_path(pts: list[tuple[float, float]], ccw: bool = True) -> GSPath:
-    # Signed area check so outer contours are always CCW (>0) and inner counters CW (<0)
+def ufo_poly_contour(pts: list[tuple[float, float]], ccw: bool = True) -> Contour:
     area = 0.0
     n = len(pts)
     for i in range(n):
@@ -383,539 +102,298 @@ def make_poly_path(pts: list[tuple[float, float]], ccw: bool = True) -> GSPath:
         area += x1 * y2 - x2 * y1
     if (ccw and area < 0) or ((not ccw) and area > 0):
         pts = list(reversed(pts))
-    p = GSPath()
-    p.closed = True
-    p.nodes = [GSNode((round(x, 2), round(y, 2)), type="line") for x, y in pts]
-    return p
+    return Contour([Point(round(x, 2), round(y, 2), type="line") for x, y in pts])
 
 
-def build_detached_slash_zero(font: glyphsLib.GSFont, is_mono: bool) -> None:
-    """
-    Replace overlapping slash on `zero` with:
-    - Vertical-sided conduit superellipse outer/inner bowl
-    - Detached internal 45-degree faceted plasma slash inside the counter
-    - Plus `zero.cv01` with a centered hollow 45-degree diamond core (`◇`)
-    """
-    if is_mono and "zero.ss09" in font.glyphs:
-        # Copy clean unslashed bowl from zero.ss09 into zero first, then apply conduit flanks
-        promote_glyph_alternate(font, "zero", "zero.ss09")
-    elif not is_mono:
-        # Geist Sans `zero` is unslashed bowl; keep clean copy in zero.ss09 if present
-        pass
+def ufo_round_pill_v(cx: float, y0: float, y1: float, half_w: float) -> Contour:
+    r = half_w
+    ya = y0 + r
+    yb = y1 - r
+    pts = [
+        (cx - r, ya, "line"),
+        (cx - r, ya - KAPPA * r, None),
+        (cx - KAPPA * r, y0, None),
+        (cx, y0, "curve"),
+        (cx + KAPPA * r, y0, None),
+        (cx + r, ya - KAPPA * r, None),
+        (cx + r, ya, "curve"),
+        (cx + r, yb, "line"),
+        (cx + r, yb + KAPPA * r, None),
+        (cx + KAPPA * r, y1, None),
+        (cx, y1, "curve"),
+        (cx - KAPPA * r, y1, None),
+        (cx - r, yb + KAPPA * r, None),
+        (cx - r, yb, "curve"),
+    ]
+    return Contour([Point(round(x, 2), round(y, 2), type=t) for x, y, t in pts])
 
-    apply_conduit_vertical_flanks(font, ["zero"], alpha=0.42, handle_pull=0.25, horiz_tension=0.12)
 
-    zero_g = font.glyphs["zero"]
-    # Also build zero.cv01 (diamond core)
-    cv01_g = GSGlyph("zero.cv01")
-    cv01_g.export = True
+def reverse_ufo_contour(c: Contour) -> Contour:
+    dst = Glyph("tmp")
+    pen = ReverseContourPointPen(dst.getPointPen())
+    c.drawPoints(pen)
+    return dst.contours[0]
 
-    for m in font.masters:
-        w_val = m.axes[0] if m.axes else 400.0
-        layer = zero_g.layers[m.id]
-        # Compute counter bounds from inner contour (path[1])
-        inner = layer.paths[1]
-        ixs = [n.position.x for n in inner.nodes]
-        iys = [n.position.y for n in inner.nodes]
-        cx = 0.5 * (min(ixs) + max(ixs))
-        cy = 0.5 * (min(iys) + max(iys))
-        inner_w = max(ixs) - min(ixs)
-        inner_h = max(iys) - min(iys)
 
-        # Detached internal plasma slash (CCW solid shape inside CW counter across all 3 masters)
-        slash_thick = min(inner_w * 0.28, master_scale(w_val, 26.0, 56.0, 74.0))
-        dx = min(inner_w * 0.25, 86.0)
-        dy = min(inner_h * 0.26, 136.0)
-        hx = slash_thick * 0.50
-        slash_pts = [
-            (cx - dx - hx, cy - dy + hx * 0.35),
-            (cx - dx + hx, cy - dy - hx * 0.35),
-            (cx + dx + hx, cy + dy - hx * 0.35),
-            (cx + dx - hx, cy + dy + hx * 0.35),
+def sculpt_sans_ufo(ufo: ufoLib2.Font, w_tag: str) -> None:
+    gap_p = {"ExtraLight": 38.0, "Regular": 46.0, "ExtraBold": 58.0}[w_tag]
+    gap_e = {"ExtraLight": 36.0, "Regular": 44.0, "ExtraBold": 54.0}[w_tag]
+    shear_dx = {"ExtraLight": 12.0, "Regular": 18.0, "ExtraBold": 26.0}[w_tag]
+    dot_r = {"ExtraLight": 44.0, "Regular": 58.0, "ExtraBold": 78.0}[w_tag]
+    zero_r = {"ExtraLight": 40.0, "Regular": 56.0, "ExtraBold": 70.0}[w_tag]
+    psi_stem = {"ExtraLight": 44.0, "Regular": 78.0, "ExtraBold": 134.0}[w_tag]
+    psi_prong = {"ExtraLight": 40.0, "Regular": 72.0, "ExtraBold": 120.0}[w_tag]
+
+    # 1. Promote fluid circular, S-curved & photonic-gap alternates
+    for base, alt in [("R", "R.ss03"), ("G", "G.ss03"), ("K", "K.ss01")]:
+        if base in ufo and alt in ufo:
+            src_g = ufo[alt]
+            dst_g = ufo[base]
+            dst_g.contours = [copy.deepcopy(c) for c in src_g.contours]
+            dst_g.components = [copy.deepcopy(c) for c in src_g.components]
+            dst_g.width = src_g.width
+
+    # 2. Orbital Air-Gap `P` (19-point continuous smooth ribbon across all 3 masters)
+    if "P" in ufo and len(ufo["P"].contours) == 2:
+        pg = ufo["P"]
+        outer = pg.contours[0].points
+        inner = pg.contours[1].points
+        x_stem_r = outer[0].x
+        x_stem_l = outer[9].x
+        y_cap = outer[9].y
+        y_low_out = outer[1].y
+        y_low_in = inner[8].y
+        x_gap_in = x_stem_r + gap_p
+        x_gap_out = x_gap_in + shear_dx * 0.65
+
+        new_pts: list[Point] = [
+            Point(x_stem_l, 0, type="line"),
+            Point(x_stem_r, 0, type="line"),
+            Point(inner[0].x, inner[0].y, type="line"),
         ]
-        layer.paths.append(make_poly_path(slash_pts, ccw=True))
+        for pt in inner[1:8]:
+            new_pts.append(Point(pt.x, pt.y, type=pt.type))
+        new_pts.append(Point(round(x_gap_in, 2), y_low_in, type="line"))
+        new_pts.append(Point(round(x_gap_out, 2), y_low_out, type="line"))
+        for pt in outer[2:9]:
+            new_pts.append(Point(pt.x, pt.y, type=pt.type))
+        new_pts.append(Point(x_stem_l, y_cap, type="line"))
+        pg.contours = [Contour(new_pts)]
 
-        # Clone into zero.cv01 with a faceted hollow diamond (`◇`) core across all 3 masters
-        cv_layer = GSLayer()
-        cv_layer.layerId = m.id
-        cv_layer.associatedMasterId = m.id
-        cv_layer.width = layer.width
-        cv_layer.paths = clone_paths(layer.paths[:2])
-        r_outer = min(inner_w * 0.32, 86.0)
-        r_inner = max(8.0, r_outer - min(r_outer * 0.72, master_scale(w_val, 22.0, 42.0, 52.0)))
-        cv_layer.paths.append(
-            make_poly_path(
-                [(cx, cy - r_outer), (cx + r_outer, cy), (cx, cy + r_outer), (cx - r_outer, cy)],
-                ccw=True,
-            )
+    # 3. Floating Photonic Center-Beam `E` and `F` with sheared light-cut terminals
+    if "E" in ufo and len(ufo["E"].contours) == 1 and len(ufo["E"].contours[0].points) == 12:
+        eg = ufo["E"]
+        pts = eg.contours[0].points
+        x_l = pts[10].x
+        x_sr = pts[2].x
+        y_bot_in = pts[1].y
+        y_mid_b = pts[3].y
+        y_mid_t = pts[5].y
+        y_top_in = pts[7].y
+        y_cap = pts[9].y
+        x_bar_r = pts[0].x
+        x_mid_r = pts[4].x
+
+        c_frame = ufo_poly_contour(
+            [
+                (x_l, 0),
+                (x_bar_r, 0),
+                (x_bar_r - shear_dx, y_bot_in),
+                (x_sr, y_bot_in),
+                (x_sr, y_top_in),
+                (x_bar_r - shear_dx, y_top_in),
+                (x_bar_r, y_cap),
+                (x_l, y_cap),
+            ],
+            ccw=True,
         )
-        cv_layer.paths.append(
-            make_poly_path(
-                [(cx, cy - r_inner), (cx + r_inner, cy), (cx, cy + r_inner), (cx - r_inner, cy)],
-                ccw=False,
-            )
+        c_beam = ufo_poly_contour(
+            [
+                (x_sr + gap_e, y_mid_b),
+                (x_mid_r - shear_dx * 0.5, y_mid_b),
+                (x_mid_r + shear_dx * 0.5, y_mid_t),
+                (x_sr + gap_e, y_mid_t),
+            ],
+            ccw=True,
         )
-        cv01_g.layers.append(cv_layer)
+        eg.contours = [c_frame, c_beam]
 
-    if "zero.cv01" in font.glyphs:
-        del font.glyphs["zero.cv01"]
-    font.glyphs.append(cv01_g)
-
-
-def build_kranox_braces(font: glyphsLib.GSFont, is_mono: bool) -> None:
-    """Build crisp 45-degree Kranox curly braces `{` and `}` across all 3 masters."""
-    for name, mirror in [("braceleft", False), ("braceright", True)]:
-        if name not in font.glyphs:
-            continue
-        g = font.glyphs[name]
-        for m in font.masters:
-            w_val = m.axes[0] if m.axes else 400.0
-            layer = g.layers[m.id]
-            width = layer.width
-            stroke = master_scale(w_val, 30.0, 78.0, 146.0)
-            bar_h = master_scale(w_val, 28.0, 74.0, 134.0)
-            y_top = 750.0
-            y_bot = -120.0
-            y_mid = 315.0
-
-            if is_mono:
-                x_tip = 486.0
-                x_stem_l = 246.0
-                x_cusp = 112.0
-            else:
-                x_tip = width - 42.0
-                x_stem_l = max(118.0, width * 0.42)
-                x_cusp = max(28.0, x_stem_l - 108.0)
-
-            x_stem_r = x_stem_l + stroke
-            chamf = min(76.0, (x_tip - x_stem_l) * 0.52)
-            cusp_d = x_stem_l - x_cusp
-            cusp_half = bar_h * 0.52
-
-            # Outer left-to-right polygon for `{` (CCW)
-            pts = [
-                # Top arm outer -> down to center cusp -> down to bottom arm outer -> inner return
-                (x_tip, y_top),
-                (x_stem_l + chamf, y_top),
-                (x_stem_l, y_top - chamf),
-                (x_stem_l, y_mid + cusp_d + cusp_half * 0.35),
-                (x_cusp, y_mid + cusp_half * 0.45),
-                (x_cusp, y_mid - cusp_half * 0.45),
-                (x_stem_l, y_mid - cusp_d - cusp_half * 0.35),
-                (x_stem_l, y_bot + chamf),
-                (x_stem_l + chamf, y_bot),
-                (x_tip, y_bot),
-                (x_tip, y_bot + bar_h),
-                (x_stem_r + chamf * 0.42, y_bot + bar_h),
-                (x_stem_r, y_bot + bar_h + chamf * 0.42),
-                (x_stem_r, y_mid - cusp_d * 0.72 - cusp_half * 0.3),
-                (x_cusp + stroke * 0.92, y_mid),
-                (x_stem_r, y_mid + cusp_d * 0.72 + cusp_half * 0.3),
-                (x_stem_r, y_top - bar_h - chamf * 0.42),
-                (x_stem_r + chamf * 0.42, y_top - bar_h),
-                (x_tip, y_top - bar_h),
-            ]
-            if mirror:
-                pts = [(width - x, y) for x, y in pts]
-            layer.components = []
-            layer.paths = [make_poly_path(pts, ccw=True)]
-
-
-def add_psi_and_tui_glyphs(font: glyphsLib.GSFont, is_mono: bool) -> None:
-    """
-    Author flagship brand-matched Greek `Psi` (U+03A8) and `psi` (U+03C8) from PSIONIC_MARK
-    in both Psionic Sans and Psionic Mono, plus missing 1-column TUI glyphs in Psionic Mono.
-    """
-
-    def upsert_glyph(gname: str, uni_hex: str, builder_fn) -> None:
-        # Remove any existing glyph with the same name OR same unicode hex!
-        target_int = int(uni_hex, 16)
-        to_remove = [
-            eg.name
-            for eg in font.glyphs
-            if eg.name == gname or (eg.unicode and int(eg.unicode, 16) == target_int)
-        ]
-        for rname in to_remove:
-            del font.glyphs[rname]
-        g = GSGlyph(gname)
-        g.unicode = uni_hex
-        g.export = True
-        for m in font.masters:
-            w_val = m.axes[0] if m.axes else 400.0
-            layer = GSLayer()
-            layer.layerId = m.id
-            layer.associatedMasterId = m.id
-            width, paths = builder_fn(w_val)
-            layer.width = width
-            layer.paths = paths
-            g.layers.append(layer)
-        font.glyphs.append(g)
-
-    def build_psi_glyph(is_upper: bool):
-        def _fn(w_val: float) -> tuple[int, list[GSPath]]:
-            width = 600 if is_mono else (740 if is_upper else 660)
-            cx = width * 0.5
-            stem = master_scale(w_val, 32.0, 84.0, 138.0)
-            prong = master_scale(w_val, 30.0, 76.0, 122.0)
-            bowl_h = master_scale(w_val, 28.0, 74.0, 122.0)
-            y_top = 710.0 if is_upper else 540.0
-            y_bot = 0.0 if is_upper else -150.0
-            y_prong_top = 676.0 if is_upper else 530.0
-            y_bowl_bot = 212.0 if is_upper else 120.0
-            span = (254.0 if is_mono else 306.0) if is_upper else (232.0 if is_mono else 268.0)
-            chamf = min(prong * 0.45, master_scale(w_val, 16.0, 32.0, 44.0))
-            b_chamf = span * 0.34
-
-            # Single closed non-overlapping 24-node CCW contour across all 3 masters!
-            sx0, sx1 = cx - stem * 0.5, cx + stem * 0.5
-            lx0, lx1 = cx - span, cx - span + prong
-            rx0, rx1 = cx + span - prong, cx + span
-            y_bowl_top = y_bowl_bot + bowl_h
-            inner_chamf = max(18.0, min(b_chamf - prong * 0.58, (sx0 - lx1) * 0.48))
-
-            psi_pts = [
-                (sx0, y_bot),
-                (sx1 - chamf, y_bot),
-                (sx1, y_bot + chamf),
-                (sx1, y_bowl_bot),
-                (rx1 - b_chamf, y_bowl_bot),
-                (rx1, y_bowl_bot + b_chamf),
-                (rx1, y_prong_top - chamf),
-                (rx1 - chamf, y_prong_top),
-                (rx0, y_prong_top),
-                (rx0, y_bowl_top + inner_chamf),
-                (rx0 - inner_chamf, y_bowl_top),
-                (sx1, y_bowl_top),
-                (sx1, y_top),
-                (sx0 + chamf, y_top),
-                (sx0, y_top - chamf),
-                (sx0, y_bowl_top),
-                (lx1 + inner_chamf, y_bowl_top),
-                (lx1, y_bowl_top + inner_chamf),
-                (lx1, y_prong_top),
-                (lx0 + chamf, y_prong_top),
-                (lx0, y_prong_top - chamf),
-                (lx0, y_bowl_bot + b_chamf),
-                (lx0 + b_chamf, y_bowl_bot),
-                (sx0, y_bowl_bot),
-            ]
-            return int(width), [make_poly_path(psi_pts, ccw=True)]
-
-        return _fn
-
-    upsert_glyph("Psi", "03A8", build_psi_glyph(True))
-    upsert_glyph("psi", "03C8", build_psi_glyph(False))
-
-    if not is_mono:
-        return
-
-    # Key Psionic TUI / Pylon / Emblem single-column (600 UPM) glyphs
-    def build_lozenge(with_core: bool):
-        def _fn(w_val: float):
-            cx, cy = 300.0, 315.0
-            ro = 235.0
-            thick = master_scale(w_val, 28.0, 62.0, 108.0)
-            ri = max(30.0, ro - thick * 1.35)
-            paths = [
-                make_poly_path([(cx, cy - ro), (cx + ro, cy), (cx, cy + ro), (cx - ro, cy)], ccw=True),
-                make_poly_path([(cx, cy - ri), (cx + ri, cy), (cx, cy + ri), (cx - ri, cy)], ccw=False),
-            ]
-            if with_core:
-                rc = min(78.0, ri * 0.54)
-                paths.append(
-                    make_poly_path([(cx, cy - rc), (cx + rc, cy), (cx, cy + rc), (cx - rc, cy)], ccw=True)
+    if "F" in ufo and len(ufo["F"].contours) == 1 and len(ufo["F"].contours[0].points) == 10:
+        fg = ufo["F"]
+        pts = fg.contours[0].points
+        ys = sorted({p.y for p in pts})
+        if len(ys) >= 5:
+            x_l = min(p.x for p in pts)
+            x_sr = sorted([p.x for p in pts if p.y == 0])[-1]
+            y_cap = max(p.y for p in pts)
+            top_in_candidates = [p.y for p in pts if y_cap * 0.72 < p.y < y_cap]
+            mid_ys = sorted({p.y for p in pts if y_cap * 0.28 < p.y < y_cap * 0.70})
+            if top_in_candidates and len(mid_ys) == 2:
+                y_top_in = top_in_candidates[0]
+                x_top_r = max(p.x for p in pts if p.y == y_cap)
+                x_mid_r = max(p.x for p in pts if p.y in mid_ys)
+                c_frame = ufo_poly_contour(
+                    [
+                        (x_l, 0),
+                        (x_sr, 0),
+                        (x_sr, y_top_in),
+                        (x_top_r - shear_dx, y_top_in),
+                        (x_top_r, y_cap),
+                        (x_l, y_cap),
+                    ],
+                    ccw=True,
                 )
-            return 600, paths
-
-        return _fn
-
-    def build_chevron_pointer(w_val: float):
-        thick = master_scale(w_val, 34.0, 78.0, 136.0)
-        y_mid = 315.0
-        dy = 220.0
-        x_l = 140.0
-        x_tip = 468.0
-        pts = [
-            (x_l, y_mid + dy),
-            (x_l + thick, y_mid + dy),
-            (x_tip, y_mid),
-            (x_l + thick, y_mid - dy),
-            (x_l, y_mid - dy),
-            (x_tip - thick, y_mid),
-        ]
-        return 600, [make_poly_path(pts, ccw=True)]
-
-    def build_diag_slash(forward: bool):
-        def _fn(w_val: float):
-            h = master_scale(w_val, 18.0, 42.0, 74.0)
-            if forward:
-                pts = [(0.0, -150.0), (h, -150.0), (600.0, 800.0), (600.0 - h, 800.0)]
-            else:
-                pts = [(600.0 - h, -150.0), (600.0, -150.0), (h, 800.0), (0.0, 800.0)]
-            return 600, [make_poly_path(pts, ccw=True)]
-
-        return _fn
-
-    upsert_glyph("whiteDiamond", "25C7", build_lozenge(False))
-    upsert_glyph("whiteDiamondContainingBlackSmallDiamond", "25C8", build_lozenge(True))
-    upsert_glyph("heavyRightPointingAngleQuotationMarkOrnament", "276F", build_chevron_pointer)
-    upsert_glyph("boxDrawingsLightDiagonalUpperRightToLowerLeft", "2571", build_diag_slash(True))
-    upsert_glyph("boxDrawingsLightDiagonalUpperLeftToLowerRight", "2572", build_diag_slash(False))
-
-
-def apply_psionic_cut(font: glyphsLib.GSFont, family_name: str, is_mono: bool) -> None:
-    """Apply the cohesive Psionic geometric cut across the font's masters."""
-    if is_mono:
-        # Monospace fonts never use pair kerning; clear vestigial upstream kerning table
-        font.kerning = {}
-
-    # 1. Promote sleek geometric upstream alternates before applying cuts
-    promote_glyph_alternate(font, "R", "R.ss04")
-    promote_glyph_alternate(font, "G", "G.ss06")
-    promote_glyph_alternate(font, "a", "a.ss01")
-    if is_mono:
-        promote_glyph_alternate(font, "l", "l.ss03")
-
-    # Decompose bracketright FIRST if needed, then bracketleft (since bracketleft references bracketright!)
-    for bname in ["bracketright", "bracketleft", "colon", "semicolon", "exclam", "question"]:
-        decompose_layer_if_needed(font, bname)
-
-    # 2. Conduit superellipse flanks + subtle flat crown/base plateaus on oval/round bowls
-    upper_bowls = ["O", "C", "D", "P", "G", "Q", "B", "R", "U"]
-    lower_bowls = ["o", "c", "e", "b", "d", "p", "q", "g"]
-    digit_bowls = ["six", "eight", "nine"]
-    apply_conduit_vertical_flanks(
-        font,
-        upper_bowls + digit_bowls,
-        alpha=0.45,
-        alpha_horiz=0.24,
-        handle_pull=0.34,
-        horiz_tension=0.28,
-        min_span=75.0,
-    )
-    apply_conduit_vertical_flanks(
-        font,
-        lower_bowls,
-        alpha=0.38,
-        alpha_horiz=0.18,
-        handle_pull=0.26,
-        horiz_tension=0.22,
-        min_span=62.0,
-    )
-    apply_conduit_vertical_flanks(
-        font,
-        ["S"],
-        alpha=0.34,
-        alpha_horiz=0.26,
-        handle_pull=0.28,
-        horiz_tension=0.26,
-        min_span=50.0,
-    )
-
-    # Level jaw apertures to crisp 0-degree horizontal cuts
-    level_horizontal_jaws(font, ["C", "S", "G", "c", "s", "e"])
-
-    # 3. Signature 45-degree asymmetric exterior chamfers ("Octagon Shoulders")
-    # 3a. Top-left vertical stem crown `(x_min, 710)` on P, D, E, B, F, H, K, L, R (bold architectural bevel)
-    for gname in ["P", "D", "E", "B", "F", "H", "K", "L", "R"]:
-        chamfer_matching_corners(
-            font,
-            gname,
-            lambda cur, prv, nxt, bb: abs(cur.position.x - bb[0]) <= 8 and abs(cur.position.y - 710) <= 6,
-            chamfer_sizes=(28.0, 56.0, 86.0),
-            max_edge_ratio=0.48,
-        )
-
-    # A & V: subtle asymmetric crown/apex 45-degree bevel
-    chamfer_matching_corners(
-        font,
-        "A",
-        lambda cur, prv, nxt, bb: abs(cur.position.y - 710) <= 6 and cur.position.x < 0.5 * (bb[0] + bb[2]),
-        chamfer_sizes=(18.0, 36.0, 52.0),
-        max_edge_ratio=0.42,
-    )
-    chamfer_matching_corners(
-        font,
-        "V",
-        lambda cur, prv, nxt, bb: abs(cur.position.y - 0) <= 6 and cur.position.x > 0.5 * (bb[0] + bb[2]),
-        chamfer_sizes=(18.0, 36.0, 52.0),
-        max_edge_ratio=0.42,
-    )
-
-    # 3b. N & M: asymmetric Octagon pair (top-left crown + bottom-right heel!)
-    for gname in ["N", "M"]:
-        chamfer_matching_corners(
-            font,
-            gname,
-            lambda cur, prv, nxt, bb: (
-                (abs(cur.position.x - bb[0]) <= 8 and abs(cur.position.y - 710) <= 6)
-                or (abs(cur.position.x - bb[2]) <= 8 and abs(cur.position.y - 0) <= 6)
-            ),
-            chamfer_sizes=(24.0, 46.0, 70.0),
-        )
-
-    # 3c. Horizontal bar right-end terminals on E, F, L, T, Z
-    # E & F: top-right of top bar `(x_max, 710)` + bottom-right of middle bar + bottom-right of E bottom bar
-    for gname in ["E", "F"]:
-        chamfer_matching_corners(
-            font,
-            gname,
-            lambda cur, prv, nxt, bb: (
-                (cur.position.x >= bb[2] - 35 and abs(cur.position.y - 710) <= 6)
-                or (cur.position.x >= bb[2] - 35 and abs(cur.position.y - 0) <= 6)
-                or (cur.position.x >= bb[2] - 45 and 290 <= cur.position.y <= 340)
-            ),
-            chamfer_sizes=(16.0, 34.0, 52.0),
-            max_edge_ratio=0.46,
-        )
-
-    # L: bottom-right bar terminal (pairs with top-left stem crown -> true Octagon L!)
-    chamfer_matching_corners(
-        font,
-        "L",
-        lambda cur, prv, nxt, bb: abs(cur.position.x - bb[2]) <= 8 and abs(cur.position.y - 0) <= 6,
-        chamfer_sizes=(16.0, 34.0, 52.0),
-        max_edge_ratio=0.46,
-    )
-
-    # T: top-left of left arm + bottom-right of right arm on top bar
-    chamfer_matching_corners(
-        font,
-        "T",
-        lambda cur, prv, nxt, bb: (
-            (abs(cur.position.x - bb[0]) <= 8 and abs(cur.position.y - 710) <= 6)
-            or (abs(cur.position.x - bb[2]) <= 8 and 560 <= cur.position.y <= 665)
-        ),
-        chamfer_sizes=(16.0, 34.0, 52.0),
-        max_edge_ratio=0.46,
-    )
-
-    # Z: top-left bar + bottom-right bar
-    chamfer_matching_corners(
-        font,
-        "Z",
-        lambda cur, prv, nxt, bb: (
-            (cur.position.x <= bb[0] + 30 and abs(cur.position.y - 710) <= 6)
-            or (cur.position.x >= bb[2] - 30 and abs(cur.position.y - 0) <= 6)
-        ),
-        chamfer_sizes=(16.0, 34.0, 52.0),
-        max_edge_ratio=0.46,
-    )
-
-    # 3d. Uppercase I (and I.ss05 crossbar variant): asymmetric plasma-blade bevels (`leftTop` + `rightBottom`)
-    for i_name in ["I", "I.ss05"]:
-        chamfer_matching_corners(
-            font,
-            i_name,
-            lambda cur, prv, nxt, bb: (
-                (abs(cur.position.x - bb[0]) <= 8 and abs(cur.position.y - 710) <= 6)
-                or (abs(cur.position.x - bb[2]) <= 8 and abs(cur.position.y - 0) <= 6)
-            ),
-            chamfer_sizes=(15.0, 34.0, 54.0),
-            max_edge_ratio=0.46,
-        )
-
-    # 3e. Digits `1`, `4`, `7` and lowercase `l`, `r`, `t`
-    chamfer_matching_corners(
-        font,
-        "one",
-        lambda cur, prv, nxt, bb: abs(cur.position.y - 710) <= 6 and cur.position.x >= bb[0] + 40,
-        chamfer_sizes=(18.0, 36.0, 54.0),
-    )
-    chamfer_matching_corners(
-        font,
-        "seven",
-        lambda cur, prv, nxt, bb: abs(cur.position.x - bb[0]) <= 8 and abs(cur.position.y - 710) <= 6,
-        chamfer_sizes=(16.0, 34.0, 50.0),
-        max_edge_ratio=0.46,
-    )
-    chamfer_matching_corners(
-        font,
-        "four",
-        lambda cur, prv, nxt, bb: abs(cur.position.y - 710) <= 6 and cur.position.x <= bb[2] - 20,
-        chamfer_sizes=(18.0, 36.0, 54.0),
-    )
-    for gname in ["r", "l"]:
-        chamfer_matching_corners(
-            font,
-            gname,
-            lambda cur, prv, nxt, bb: (
-                (abs(cur.position.x - bb[0]) <= 12 and cur.position.y >= 520)
-                or (abs(cur.position.x - bb[2]) <= 12 and abs(cur.position.y - 0) <= 8)
-            ),
-            chamfer_sizes=(14.0, 28.0, 44.0),
-            max_edge_ratio=0.45,
-        )
-
-    # 3f. Signature Octagon Period `.` (`leftTop` + `rightBottom` 45-degree facets!), `:`, `!`, `?`, `[ ]`
-    for dot_glyph in ["period", "dotaccentcomb", "colon", "exclam", "question"]:
-        chamfer_matching_corners(
-            font,
-            dot_glyph,
-            lambda cur, prv, nxt, bb: (
-                # Any square dot box (`height <= 170`): chamfer its top-left and bottom-right corners!
-                (cur.position.y <= 175 and prv.position.y <= 175 and nxt.position.y <= 175)
-                and (
-                    (cur.position.x < prv.position.x and nxt.position.y < cur.position.y)
-                    or (cur.position.x > prv.position.x and nxt.position.y > cur.position.y)
+                c_beam = ufo_poly_contour(
+                    [
+                        (x_sr + gap_e, mid_ys[0]),
+                        (x_mid_r - shear_dx * 0.5, mid_ys[0]),
+                        (x_mid_r + shear_dx * 0.5, mid_ys[1]),
+                        (x_sr + gap_e, mid_ys[1]),
+                    ],
+                    ccw=True,
                 )
-            ),
-            chamfer_sizes=(14.0, 36.0, 58.0),
-            max_edge_ratio=0.38,
-        )
+                fg.contours = [c_frame, c_beam]
 
-    # HUD square brackets `[` and `]`: chamfer the two outer spine 90-degree corners prominently
-    chamfer_matching_corners(
-        font,
-        "bracketleft",
-        lambda cur, prv, nxt, bb: abs(cur.position.x - bb[0]) <= 10
-        and (abs(cur.position.y - bb[3]) <= 10 or abs(cur.position.y - bb[1]) <= 10),
-        chamfer_sizes=(36.0, 72.0, 108.0),
-    )
-    chamfer_matching_corners(
-        font,
-        "bracketright",
-        lambda cur, prv, nxt, bb: abs(cur.position.x - bb[2]) <= 10
-        and (abs(cur.position.y - bb[3]) <= 10 or abs(cur.position.y - bb[1]) <= 10),
-        chamfer_sizes=(36.0, 72.0, 108.0),
-    )
+    # 4. Pure Circular Orbital Dots across punctuation & diacritics + ss12 Ring Dot
+    if "period" in ufo:
+        pg = ufo["period"]
+        cx = pg.width * 0.5
+        cy = dot_r - 4.0
+        pg.contours = [ufo_circle_contour(cx, cy, dot_r, dot_r, ccw=True)]
 
-    # 4. Detached internal 45-degree plasma-slash zero + cv01 diamond-core zero + Kranox `{ }` braces
-    build_detached_slash_zero(font, is_mono=is_mono)
-    build_kranox_braces(font, is_mono=is_mono)
+        ring_g = Glyph("period.ss01")
+        ring_g.width = pg.width + int(dot_r * 0.55)
+        rcx = ring_g.width * 0.5
+        ro = dot_r * 1.28
+        ri = max(14.0, ro - {"ExtraLight": 20.0, "Regular": 32.0, "ExtraBold": 46.0}[w_tag])
+        ring_g.contours = [
+            ufo_circle_contour(rcx, ro - 6.0, ro, ro, ccw=True),
+            ufo_circle_contour(rcx, ro - 6.0, ri, ri, ccw=False),
+        ]
+        ufo["period.ss01"] = ring_g
 
-    # 5. Native Psi/psi + TUI glyphs
-    add_psi_and_tui_glyphs(font, is_mono=is_mono)
+    if "colon" in ufo and len(ufo["colon"].contours) == 2:
+        cg = ufo["colon"]
+        cx = cg.width * 0.5
+        cg.contours = [
+            ufo_circle_contour(cx, dot_r - 4.0, dot_r, dot_r, ccw=True),
+            ufo_circle_contour(cx, 430.0, dot_r, dot_r, ccw=True),
+        ]
 
-    # Add cv01 OpenType feature (`zero -> zero.cv01`)
-    cv01_feat = GSFeature("cv01", "sub zero by zero.cv01;\n")
-    font.features.append(cv01_feat)
+    for dname in ["dotaccent", "dotaccentcomb"]:
+        if dname in ufo and ufo[dname].contours:
+            dg = ufo[dname]
+            pts = [p for c in dg.contours for p in c.points]
+            cx = 0.5 * (min(p.x for p in pts) + max(p.x for p in pts))
+            cy = 0.5 * (min(p.y for p in pts) + max(p.y for p in pts))
+            r = dot_r * 0.94
+            dg.contours = [ufo_circle_contour(cx, cy, r, r, ccw=True)]
 
-    # 6. SIL OFL 1.1 renaming & copyright preservation
-    font.familyName = family_name
-    font.copyright = (
-        "Copyright 2026 OpenAgents, Inc. (https://openagents.com), "
-        "with portions Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font). "
-        "Licensed under the SIL Open Font License, Version 1.1."
-    )
-    font.designer = "OpenAgents Design & Geist Project Authors"
-    font.designerURL = "https://openagents.com"
-    font.manufacturer = "OpenAgents, Inc."
-    font.manufacturerURL = "https://openagents.com"
-    for inst in font.instances:
-        if hasattr(inst, "properties"):
-            for prop in list(inst.properties):
-                if "Geist" in str(getattr(prop, "value", "")):
-                    prop.value = str(prop.value).replace("Geist Mono", family_name).replace("Geist", family_name)
+    for iname in ["i", "j", "exclam", "question", "exclamdown", "questiondown"]:
+        if iname in ufo and len(ufo[iname].contours) >= 2:
+            ig = ufo[iname]
+            new_cs = []
+            for c in ig.contours:
+                ys = [p.y for p in c.points]
+                xs = [p.x for p in c.points]
+                h_box = max(ys) - min(ys)
+                w_box = max(xs) - min(xs)
+                if len(c.points) == 4 and h_box < 165 and w_box < 185:
+                    cx = 0.5 * (min(xs) + max(xs))
+                    cy = 0.5 * (min(ys) + max(ys))
+                    r = dot_r * 0.96
+                    new_cs.append(ufo_circle_contour(cx, cy, r, r, ccw=True))
+                else:
+                    new_cs.append(c)
+            ig.contours = new_cs
+
+    # 5. Orbital Nucleus Zero on BOTH proportional `zero` and tabular `zero.tf`!
+    for zname, rx_scale in [("zero", 0.88), ("zero.tf", 0.78)]:
+        if zname in ufo and len(ufo[zname].contours) == 2:
+            zg = ufo[zname]
+            pts = [p for p in zg.contours[0].points]
+            cx = 0.5 * (min(p.x for p in pts) + max(p.x for p in pts))
+            cy = 0.5 * (min(p.y for p in pts) + max(p.y for p in pts))
+            zg.contours.append(ufo_circle_contour(cx, cy, zero_r * rx_scale, zero_r * 1.02, ccw=True))
+
+    # 6. Semi-Expanded Cinematic Uppercase Horizon (+6.5% horizontal aspect + airy sidebearings)
+    scale_x = 1.065
+    pad_sb = 10.0
+    for ch_code in range(ord("A"), ord("Z") + 1):
+        ch = chr(ch_code)
+        if ch in ufo and not ufo[ch].components:
+            ug = ufo[ch]
+            for c in ug.contours:
+                for p in c.points:
+                    p.x = round(p.x * scale_x + pad_sb, 2)
+            ug.width = int(round(ug.width * scale_x + 2 * pad_sb))
+    if "space" in ufo:
+        ufo["space"].width = int(round(ufo["space"].width * 1.28))
+
+    # 7. Mark-Matched Semicircular `Psi` (U+03A8) and `psi` (U+03C8) with Orbital Air-Gaps
+    for gname, uni, is_up in [("Psi", 0x03A8, True), ("psi", 0x03C8, False)]:
+        width = 800 if is_up else 700
+        cx = width * 0.5
+        y_top = 745.0 if is_up else 560.0
+        y_bot = 0.0 if is_up else -160.0
+        y_p_top = 700.0 if is_up else 536.0
+        y_bend = 420.0 if is_up else 310.0
+        span = 290.0 if is_up else 248.0
+        hw_s = psi_stem * 0.5
+        hw_p = psi_prong * 0.5
+        r_out = span + hw_p
+        r_in = span - hw_p
+
+        c_bar = ufo_round_pill_v(cx, y_bot, y_top, hw_s)
+
+        def make_psi_wing(sign: float) -> Contour:
+            x_mid = cx + sign * span
+            x_out = cx + sign * r_out
+            x_in = cx + sign * r_in
+            x_stop = cx + sign * (hw_s + gap_p * 0.72)
+            dx_stop = abs(x_stop - cx)
+            y_out_stop = y_bend - math.sqrt(max(0.0, r_out * r_out - dx_stop * dx_stop))
+            y_in_stop = y_bend - math.sqrt(max(0.0, r_in * r_in - dx_stop * dx_stop))
+            k_arc = 0.44
+            pts_w = [
+                (x_in, y_p_top - hw_p, "line"),
+                (x_in, y_p_top - hw_p + KAPPA * hw_p, None),
+                (x_mid - sign * KAPPA * hw_p, y_p_top, None),
+                (x_mid, y_p_top, "curve"),
+                (x_mid + sign * KAPPA * hw_p, y_p_top, None),
+                (x_out, y_p_top - hw_p + KAPPA * hw_p, None),
+                (x_out, y_p_top - hw_p, "curve"),
+                (x_out, y_bend, "line"),
+                (x_out, y_bend - k_arc * r_out, None),
+                (x_stop + sign * k_arc * (r_out - dx_stop), y_out_stop, None),
+                (x_stop, round(y_out_stop, 2), "curve"),
+                (x_stop, round(y_in_stop, 2), "line"),
+                (x_stop + sign * k_arc * (r_in - dx_stop), y_in_stop, None),
+                (x_in, y_bend - k_arc * r_in, None),
+                (x_in, y_bend, "curve"),
+            ]
+            return Contour([Point(round(px, 2), round(py, 2), type=pt) for px, py, pt in pts_w])
+
+        left_w = make_psi_wing(-1.0)
+        right_w = reverse_ufo_contour(make_psi_wing(+1.0))
+
+        pg_psi = Glyph(gname)
+        pg_psi.unicodes = [uni]
+        pg_psi.width = width
+        pg_psi.contours = [c_bar, left_w, right_w]
+        ufo[gname] = pg_psi
+
+    if "period.ss01" in ufo:
+        fea = ufo.features.text or ""
+        if "period.ss01" not in fea:
+            ufo.features.text = fea + "\nfeature ss12 {\n  sub period by period.ss01;\n} ss12;\n"
 
 
-def scrub_name_table(ttf_path: pathlib.Path, family_name: str, is_mono: bool) -> None:
-    """Ensure every OpenType `name`, `OS/2`, and `post` record reflects Psionic naming & OFL 1.1."""
-    tt = TTFont(str(ttf_path))
+def scrub_metadata(tt: TTFont, family_name: str, upstream_credit: str, is_mono: bool) -> None:
     ps_base = family_name.replace(" ", "")
     copyright_str = (
-        "Copyright 2026 OpenAgents, Inc. (https://openagents.com), "
-        "with portions Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font)."
+        f"Copyright 2026 OpenAgents, Inc. (https://openagents.com), "
+        f"with portions {upstream_credit}. Licensed under the SIL Open Font License, Version 1.1."
     )
     for rec in tt["name"].names:
         val = rec.toUnicode()
@@ -923,84 +401,222 @@ def scrub_name_table(ttf_path: pathlib.Path, family_name: str, is_mono: bool) ->
             rec.string = copyright_str.encode(rec.getEncoding())
         elif rec.nameID in (1, 16):
             rec.string = family_name.encode(rec.getEncoding())
+        elif rec.nameID in (2, 17):
+            rec.string = "Regular".encode(rec.getEncoding())
         elif rec.nameID == 4:
             rec.string = f"{family_name} Regular".encode(rec.getEncoding())
         elif rec.nameID == 6:
             rec.string = f"{ps_base}-Regular".encode(rec.getEncoding())
-        elif "Geist" in val:
-            updated = val.replace("Geist Mono", family_name).replace("GeistMono", ps_base).replace("Geist", family_name)
-            rec.string = updated.encode(rec.getEncoding())
+        elif any(tok in val for tok in ("Plus Jakarta", "PlusJakarta", "Monaspace", "Argon")):
+            cleaned = (
+                val.replace("Plus Jakarta Sans", family_name)
+                .replace("PlusJakartaSans", ps_base)
+                .replace("Monaspace Argon", family_name)
+                .replace("MonaspaceArgon", ps_base)
+                .replace("Monaspace", family_name)
+            )
+            rec.string = cleaned.encode(rec.getEncoding())
 
     tt["OS/2"].achVendID = "OAGN"
+    tt["OS/2"].usWeightClass = 400
     if is_mono:
         tt["post"].isFixedPitch = 1
         tt["OS/2"].panose.bProportion = 9
-        # Enforce strict 600 UPM advance width on all non-zero-width glyphs
-        hmtx = tt["hmtx"].metrics
-        for gname, (adv, lsb) in list(hmtx.items()):
-            if adv != 0 and adv != 600 and gname not in (".null", "CR"):
-                hmtx[gname] = (600, lsb)
-
-    tt.save(str(ttf_path))
-    # Also save WOFF2 right alongside TTF
-    woff2_path = ttf_path.with_suffix(".woff2")
-    tt.flavor = "woff2"
-    tt.save(str(woff2_path))
 
 
-def compile_family(
-    src_pkg: pathlib.Path,
-    family_name: str,
-    out_stem: str,
-    is_mono: bool,
-    work_dir: pathlib.Path,
-    out_dir: pathlib.Path,
-) -> tuple[pathlib.Path, pathlib.Path]:
-    print(f"[build] Loading {src_pkg.name} -> {family_name}...")
-    font = glyphsLib.GSFont(str(src_pkg))
-    apply_psionic_cut(font, family_name=family_name, is_mono=is_mono)
+def build_psionic_sans(pjs_designspace_dir: pathlib.Path, out_dir: pathlib.Path) -> None:
+    work = out_dir / ".work_sans"
+    if work.exists():
+        shutil.rmtree(work)
+    shutil.copytree(pjs_designspace_dir, work)
 
-    # Convert to DesignSpace + UFO and compile variable TTF via ufo2ft
-    ds = glyphsLib.to_designspace(font, minimal=True)
-    print(f"[build] Compiling variable TTF for {family_name} via ufo2ft.compileVariableTTF...")
+    for tag in ["ExtraLight", "Regular", "ExtraBold"]:
+        ufo_path = work / "masters" / f"PlusJakartaSans-{tag}.ufo"
+        u = ufoLib2.Font.open(ufo_path)
+        sculpt_sans_ufo(u, tag)
+        u.info.familyName = "Psionic Sans"
+        u.save(ufo_path, overwrite=True)
+
+    ds = DesignSpaceDocument.fromfile(str(work / "PlusJakartaSans.designspace"))
+    ds.loadSourceFonts(ufoLib2.Font.open)
     var_tt = ufo2ft.compileVariableTTF(ds, inplace=True)
+
     out_dir.mkdir(parents=True, exist_ok=True)
-    ttf_out = out_dir / f"{out_stem}-Variable.ttf"
+    ttf_out = out_dir / "PsionicSans-Variable.ttf"
     var_tt.save(str(ttf_out))
-    scrub_name_table(ttf_out, family_name=family_name, is_mono=is_mono)
+
+    tt = TTFont(str(ttf_out))
+    scrub_metadata(
+        tt,
+        family_name="Psionic Sans",
+        upstream_credit="Copyright (c) 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)",
+        is_mono=False,
+    )
+    tt.save(str(ttf_out))
     woff2_out = ttf_out.with_suffix(".woff2")
+    tt.flavor = "woff2"
+    tt.save(str(woff2_out))
+    shutil.rmtree(work, ignore_errors=True)
     print(f"[build] Wrote {ttf_out.name} ({ttf_out.stat().st_size // 1024} KB) & {woff2_out.name} ({woff2_out.stat().st_size // 1024} KB)")
-    return ttf_out, woff2_out
+
+
+def build_psionic_mono(argon_glyphs_path: pathlib.Path, out_dir: pathlib.Path) -> None:
+    font = glyphsLib.GSFont(str(argon_glyphs_path))
+    keep_masters = [m for m in font.masters if m.axes[1] == 100 and m.axes[2] == 0]
+    keep_ids = {m.id for m in keep_masters}
+    font.masters = keep_masters
+    font.axes = [font.axes[0]]  # `wght` 200..800
+    for m in font.masters:
+        m.axes = [m.axes[0]]
+    font.instances = []
+    for feat in list(font.features):
+        if any(k in (feat.code or "") for k in ("slnt", "wdth", "#ifdef VARIABLE")):
+            feat.code = re.sub(r"#ifdef VARIABLE[\s\S]*?#endif", "", feat.code)
+            feat.code = "\n".join(ln for ln in feat.code.splitlines() if "slnt" not in ln and "wdth" not in ln)
+    for g in list(font.glyphs):
+        for lid in [l.layerId for l in list(g.layers) if l.layerId not in keep_ids]:
+            del g.layers[lid]
+        sigs = {
+            (
+                tuple(tuple(n.type for n in p.nodes) for p in g.layers[m.id].paths),
+                tuple(c.componentName for c in g.layers[m.id].components),
+            )
+            for m in font.masters
+        }
+        if len(sigs) > 1 or g.name == "softsign-cy.both":
+            del font.glyphs[g.name]
+    for feat in list(font.features):
+        if feat.code and "softsign-cy.both" in feat.code:
+            feat.code = "\n".join(ln for ln in feat.code.splitlines() if "softsign-cy.both" not in ln)
+
+    # Apply Orbital Photonic Air-Gap to `P`, `E`, `F` across Light (200) and Black (800) masters
+    for m in font.masters:
+        w_val = m.axes[0]
+        t = (w_val - 200.0) / 600.0
+        gap_p = 76.0 + t * 28.0
+        gap_e = 74.0 + t * 26.0
+
+        if "P" in font.glyphs:
+            pl = font.glyphs["P"].layers[m.id]
+            if len(pl.paths) == 2 and len(pl.paths[0].nodes) == 4:
+                stem_r = max(n.position.x for n in pl.paths[0].nodes)
+                bowl = pl.paths[1]
+                x_gap = round(stem_r + gap_p, 1)
+                bowl.nodes[0].position = (x_gap + 18.0, bowl.nodes[0].position.y)
+                bowl.nodes[-1].position = (x_gap, bowl.nodes[-1].position.y)
+
+        if "E" in font.glyphs:
+            el = font.glyphs["E"].layers[m.id]
+            if len(el.paths) == 4:
+                stem_r = max(n.position.x for n in el.paths[0].nodes)
+                mid_bar = el.paths[2]
+                x_gap = round(stem_r + gap_e, 1)
+                for n in mid_bar.nodes:
+                    if n.position.x < 500:
+                        n.position = (x_gap, n.position.y)
+                    elif n.position.y > 740:
+                        n.position = (n.position.x + 22.0, n.position.y)
+
+        if "F" in font.glyphs:
+            fl = font.glyphs["F"].layers[m.id]
+            if len(fl.paths) == 3:
+                stem_r = max(n.position.x for n in fl.paths[0].nodes)
+                for bp in fl.paths[1:]:
+                    ys = [n.position.y for n in bp.nodes]
+                    if max(ys) < 1100:
+                        x_gap = round(stem_r + gap_e, 1)
+                        for n in bp.nodes:
+                            if n.position.x < 500:
+                                n.position = (x_gap, n.position.y)
+
+    font.familyName = "Psionic Mono"
+    ds = glyphsLib.to_designspace(font, minimal=True)
+    var_tt = ufo2ft.compileVariableTTF(ds, inplace=True)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ttf_out = out_dir / "PsionicMono-Variable.ttf"
+    var_tt.save(str(ttf_out))
+
+    tt = TTFont(str(ttf_out))
+    instancer.instantiateVariableFont(tt, {"wght": (200, 400, 800)}, inplace=True)
+    if "fvar" in tt and not tt["fvar"].instances:
+        for style_name, w_val in [
+            ("ExtraLight", 200.0),
+            ("Light", 300.0),
+            ("Regular", 400.0),
+            ("Medium", 500.0),
+            ("SemiBold", 600.0),
+            ("Bold", 700.0),
+            ("ExtraBold", 800.0),
+        ]:
+            inst = NamedInstance()
+            inst.coordinates = {"wght": w_val}
+            inst.subfamilyNameID = tt["name"].addName(style_name)
+            inst.postscriptNameID = tt["name"].addName(f"PsionicMono-{style_name}")
+            tt["fvar"].instances.append(inst)
+    scrub_metadata(
+        tt,
+        family_name="Psionic Mono",
+        upstream_credit="Copyright (c) 2023 GitHub (https://github.com/githubnext/monaspace)",
+        is_mono=True,
+    )
+    tt.save(str(ttf_out))
+
+    # Subset unmapped/PUA bloat for fast web WOFF2 while keeping 100% of Latin, Greek, Cyrillic,
+    # Arrows, Math, Box Drawing, Block Elements, Geometric Shapes, Braille, Dingbats, Powerline,
+    # and all OpenType features (Texture Healing `calt`, ligatures, `tnum`, `zero`, `cv*`, `ss*`)!
+    web_tt = TTFont(str(ttf_out))
+    opts = SubsetOptions()
+    opts.layout_features = ["*"]
+    opts.name_IDs = ["*"]
+    opts.name_legacy = True
+    opts.name_languages = ["*"]
+    opts.notdef_outline = True
+    opts.recalc_bounds = True
+    subsetter = Subsetter(options=opts)
+    keep_unicodes = (
+        list(range(0x0020, 0x0250))  # Basic + Extended Latin
+        + list(range(0x02B0, 0x0370))  # Spacing modifiers & combining marks
+        + list(range(0x0370, 0x0400))  # Full Greek & Coptic (including Psi/psi)
+        + list(range(0x1E00, 0x1F00))  # Latin Extended Additional
+        + list(range(0x2000, 0x2900))  # Punctuation, Currency, Arrows, Math, Technical, Box, Block, Geometric, Dingbats, Braille
+        + list(range(0xE0A0, 0xE0E0))  # Powerline
+        + [0xFEFF, 0xFFFD]
+    )
+    subsetter.populate(unicodes=keep_unicodes)
+    subsetter.subset(web_tt)
+    scrub_metadata(
+        web_tt,
+        family_name="Psionic Mono",
+        upstream_credit="Copyright (c) 2023 GitHub (https://github.com/githubnext/monaspace)",
+        is_mono=True,
+    )
+    woff2_out = ttf_out.with_suffix(".woff2")
+    web_tt.flavor = "woff2"
+    web_tt.save(str(woff2_out))
+    print(f"[build] Wrote {ttf_out.name} ({ttf_out.stat().st_size // 1024} KB) & {woff2_out.name} ({woff2_out.stat().st_size // 1024} KB)")
+
+
+def write_ofl_license(ofl_body_source: pathlib.Path, out_dir: pathlib.Path) -> None:
+    raw = ofl_body_source.read_text(encoding="utf-8")
+    idx = raw.find("-----------------------------------------------------------")
+    body = raw[idx:] if idx >= 0 else raw
+    (out_dir / "OFL.txt").write_text(OFL_COMBINED_HEADER + "\n" + body, encoding="utf-8")
 
 
 def main() -> None:
-    if len(sys.argv) < 3:
-        print("Usage: build-psionic-fonts.py <upstream_sources_dir> <output_dir>")
+    if len(sys.argv) < 4:
+        print("Usage: build-psionic-fonts.py <pjs_designspace_dir> <monaspace_argon_glyphs> <output_dir> [ofl_txt_path]")
         sys.exit(1)
-    upstream = pathlib.Path(sys.argv[1]).resolve()
-    out_dir = pathlib.Path(sys.argv[2]).resolve()
-    work_dir = out_dir / ".work"
-    if work_dir.exists():
-        shutil.rmtree(work_dir)
-    work_dir.mkdir(parents=True, exist_ok=True)
+    pjs_dir = pathlib.Path(sys.argv[1]).resolve()
+    argon_path = pathlib.Path(sys.argv[2]).resolve()
+    out_dir = pathlib.Path(sys.argv[3]).resolve()
+    ofl_src = pathlib.Path(sys.argv[4]).resolve() if len(sys.argv) >= 5 else pjs_dir.parent.parent / "OFL.txt"
 
-    compile_family(
-        upstream / "Geist.glyphspackage",
-        family_name="Psionic Sans",
-        out_stem="PsionicSans",
-        is_mono=False,
-        work_dir=work_dir,
-        out_dir=out_dir,
-    )
-    compile_family(
-        upstream / "GeistMono.glyphspackage",
-        family_name="Psionic Mono",
-        out_stem="PsionicMono",
-        is_mono=True,
-        work_dir=work_dir,
-        out_dir=out_dir,
-    )
-    shutil.rmtree(work_dir, ignore_errors=True)
+    build_psionic_sans(pjs_dir, out_dir)
+    build_psionic_mono(argon_path, out_dir)
+    if ofl_src.exists():
+        write_ofl_license(ofl_src, out_dir)
 
 
 if __name__ == "__main__":

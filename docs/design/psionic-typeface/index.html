@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Psionic Sans &amp; Psionic Mono — Banner &amp; Specimen Studio</title>
+  <title>Psionic Sans &amp; Psionic Mono (v2 — Orbital Photonic) — Specimen Studio</title>
   <style>
     @font-face {
       font-family: "Psionic Sans";
@@ -23,53 +23,38 @@
 
     :root {
       --void: #000000;
-      --panel: #030710;
-      --panel-elev: #060d1c;
+      --panel: #040812;
       --ink: #ffffff;
-      --ink-sub: #94b3d6;
-      --ink-dim: #526f94;
-      --psi-void: #1d4ed8;
-      --psi-sapphire: #2563eb;
-      --psi-electric: #3b82f6;
+      --ink-sub: #9ab8da;
+      --ink-dim: #587599;
       --psi-cyan: #38bdf8;
       --psi-plasma: #7dd3fc;
       --psi-core: #e0f2fe;
-      --wght-banner-sans: 620;
-      --wght-banner-mono: 580;
-      --track-sans: -0.02em;
-      --track-mono: 0em;
-      --feat-settings: "kern" 1;
+      --active-sans: "Psionic Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --active-mono: "Psionic Mono", ui-monospace, monospace;
+      --wght-sans: 520;
+      --wght-mono: 480;
+      --feat: "kern" 1;
     }
 
-    * {
-      box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
     html, body {
       margin: 0;
       padding: 0;
       background: var(--void);
       color: var(--ink);
-      font-family: "Psionic Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: var(--active-sans);
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
-    }
-
-    body {
-      background-image:
-        linear-gradient(to right, rgba(37, 99, 235, 0.07) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(37, 99, 235, 0.07) 1px, transparent 1px);
-      background-size: 64px 64px;
-      min-height: 100vh;
     }
 
     .wrap {
       max-width: 1280px;
       margin: 0 auto;
-      padding: 28px 32px 72px;
+      padding: 26px 32px 72px;
     }
 
-    /* Sticky Interactive Control Strip */
     .toolbar {
       position: sticky;
       top: 12px;
@@ -78,20 +63,20 @@
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      padding: 12px 20px;
-      margin-bottom: 28px;
-      background: rgba(3, 7, 16, 0.92);
-      backdrop-filter: blur(12px);
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+      gap: 14px;
+      padding: 12px 22px;
+      margin-bottom: 26px;
+      background: rgba(4, 8, 18, 0.92);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(125, 211, 252, 0.24);
+      border-radius: 9999px;
     }
 
     .toolbar-left {
       display: flex;
       align-items: center;
-      gap: 12px;
-      font-family: "Psionic Mono", monospace;
+      gap: 10px;
+      font-family: var(--active-mono);
       font-size: 13px;
       color: var(--psi-plasma);
     }
@@ -100,8 +85,8 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 18px;
-      font-family: "Psionic Mono", monospace;
+      gap: 14px;
+      font-family: var(--active-mono);
       font-size: 12px;
       color: var(--ink-sub);
     }
@@ -114,37 +99,34 @@
 
     .ctrl input[type="text"] {
       background: #02050c;
-      border: 1px solid rgba(59, 130, 246, 0.45);
+      border: 1px solid rgba(56, 189, 248, 0.36);
+      border-radius: 9999px;
       color: var(--ink);
-      font-family: "Psionic Mono", monospace;
+      font-family: var(--active-mono);
       font-size: 13px;
-      padding: 5px 10px;
+      padding: 5px 14px;
       width: 196px;
       outline: none;
     }
 
-    .ctrl input[type="text"]:focus {
-      border-color: var(--psi-plasma);
-    }
-
     .ctrl input[type="range"] {
-      accent-color: var(--psi-cyan);
-      width: 108px;
+      accent-color: var(--psi-plasma);
+      width: 104px;
     }
 
     .pill-btn {
-      background: rgba(29, 78, 216, 0.18);
-      border: 1px solid rgba(56, 189, 248, 0.4);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(125, 211, 252, 0.34);
+      border-radius: 9999px;
       color: var(--psi-core);
-      font-family: "Psionic Mono", monospace;
+      font-family: var(--active-mono);
       font-size: 12px;
-      padding: 5px 11px;
+      padding: 5px 13px;
       cursor: pointer;
-      clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
     }
 
     .pill-btn[aria-pressed="true"] {
-      background: var(--psi-cyan);
+      background: var(--psi-plasma);
       color: #000000;
       border-color: var(--psi-core);
       font-weight: 600;
@@ -154,48 +136,22 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-family: "Psionic Mono", monospace;
+      font-family: var(--active-mono);
       font-size: 12px;
       color: var(--psi-plasma);
-      margin: 28px 0 10px;
-      letter-spacing: 0.04em;
+      margin: 26px 0 10px;
+      letter-spacing: 0.03em;
     }
 
-    .section-tag span.dim {
-      color: var(--ink-dim);
-    }
+    .section-tag .dim { color: var(--ink-dim); }
 
-    /* Kranox / Octagon Banner Cards */
     .banner-card {
       position: relative;
-      background: linear-gradient(180deg, rgba(4, 10, 22, 0.96) 0%, rgba(2, 5, 12, 0.98) 100%);
-      padding: 52px 56px;
-      border: 1px solid rgba(37, 99, 235, 0.48);
-      clip-path: polygon(26px 0, 100% 0, 100% calc(100% - 26px), calc(100% - 26px) 100%, 0 100%, 0 26px);
+      background: radial-gradient(120% 140% at 12% 0%, rgba(56, 189, 248, 0.07) 0%, rgba(4, 8, 18, 0.98) 52%, #02050b 100%);
+      padding: 50px 56px;
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      border-radius: 28px;
       overflow: hidden;
-    }
-
-    .banner-card::before,
-    .banner-card::after {
-      content: "";
-      position: absolute;
-      pointer-events: none;
-    }
-
-    .banner-card::before {
-      top: 0;
-      left: 26px;
-      width: 96px;
-      height: 2px;
-      background: var(--psi-plasma);
-    }
-
-    .banner-card::after {
-      bottom: 0;
-      right: 26px;
-      width: 96px;
-      height: 2px;
-      background: var(--psi-plasma);
     }
 
     .banner-lockup {
@@ -206,8 +162,8 @@
 
     .psi-emblem {
       flex: none;
-      width: 84px;
-      height: 84px;
+      width: 82px;
+      height: 82px;
     }
 
     .banner-copy {
@@ -215,181 +171,129 @@
       flex: 1;
     }
 
-    .hero-phrase-sans {
+    .hero-sans {
       margin: 0;
-      font-family: "Psionic Sans", sans-serif;
-      font-size: clamp(44px, 7.6vw, 108px);
-      line-height: 1.02;
-      font-weight: var(--wght-banner-sans);
-      letter-spacing: var(--track-sans);
-      font-feature-settings: var(--feat-settings);
+      font-family: var(--active-sans);
+      font-size: clamp(44px, 7.2vw, 102px);
+      line-height: 1.04;
+      font-weight: var(--wght-sans);
+      letter-spacing: -0.015em;
+      font-feature-settings: var(--feat);
       color: var(--ink);
-      word-break: break-word;
     }
 
-    .hero-phrase-mono {
+    .hero-mono {
       margin: 0;
-      font-family: "Psionic Mono", monospace;
-      font-size: clamp(40px, 6.8vw, 96px);
-      line-height: 1.05;
-      font-weight: var(--wght-banner-mono);
-      letter-spacing: var(--track-mono);
-      font-feature-settings: var(--feat-settings);
+      font-family: var(--active-mono);
+      font-size: clamp(40px, 6.5vw, 92px);
+      line-height: 1.06;
+      font-weight: var(--wght-mono);
+      font-feature-settings: var(--feat);
       color: var(--ink);
-      word-break: break-word;
-    }
-
-    .cell-ruler {
-      display: flex;
-      font-family: "Psionic Mono", monospace;
-      font-size: clamp(40px, 6.8vw, 96px);
-      line-height: 12px;
-      height: 14px;
-      margin-bottom: 6px;
-      user-select: none;
-    }
-
-    .cell-ruler i {
-      display: inline-block;
-      width: 1ch;
-      border-left: 1px solid rgba(56, 189, 248, 0.34);
-      height: 10px;
     }
 
     .banner-sub-sans {
       margin: 16px 0 6px;
-      font-family: "Psionic Sans", sans-serif;
+      font-family: var(--active-sans);
       font-size: 18px;
-      font-weight: 430;
+      font-weight: 400;
       color: var(--ink-sub);
     }
 
     .banner-sub-mono {
       margin: 16px 0 6px;
-      font-family: "Psionic Mono", monospace;
+      font-family: var(--active-mono);
       font-size: 15px;
-      font-weight: 420;
+      font-weight: 400;
       color: var(--ink-sub);
     }
 
     .banner-spec {
       margin: 0;
-      font-family: "Psionic Mono", monospace;
+      font-family: var(--active-mono);
       font-size: 12px;
       color: var(--psi-cyan);
       letter-spacing: 0.03em;
     }
 
-    /* Anatomy & Specimen Grid */
-    .grid-2 {
+    .grid-3 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-      gap: 18px;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
       margin-top: 12px;
     }
 
-    .grid-3 {
+    .grid-2 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 14px;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 18px;
       margin-top: 12px;
     }
 
     .card {
       background: var(--panel);
-      border: 1px solid rgba(37, 99, 235, 0.36);
-      padding: 22px 24px;
-      clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-radius: 20px;
+      padding: 22px 26px;
     }
 
     .card-kicker {
-      font-family: "Psionic Mono", monospace;
+      font-family: var(--active-mono);
       font-size: 12px;
       color: var(--psi-plasma);
       margin-bottom: 8px;
     }
 
     .glyph-zoom {
-      font-size: 64px;
-      line-height: 1.12;
-      font-weight: 600;
+      font-size: 62px;
+      line-height: 1.14;
+      font-weight: 520;
       color: var(--ink);
       margin: 4px 0 10px;
+      font-feature-settings: var(--feat);
     }
 
-    .glyph-zoom.mono {
-      font-family: "Psionic Mono", monospace;
-    }
+    .glyph-zoom.mono { font-family: var(--active-mono); font-weight: 480; }
 
     .card-note {
       margin: 0;
-      font-size: 13px;
-      line-height: 1.5;
+      font-size: 13.5px;
+      line-height: 1.52;
       color: var(--ink-sub);
     }
 
     .alphabet-line {
-      font-size: 28px;
-      line-height: 1.42;
+      font-size: 26px;
+      line-height: 1.46;
       color: var(--ink);
       margin: 4px 0;
-      letter-spacing: 0.01em;
     }
 
     .alphabet-line.mono {
-      font-family: "Psionic Mono", monospace;
-      font-size: 25px;
+      font-family: var(--active-mono);
+      font-size: 24px;
     }
 
     .code-pane {
       background: #02050b;
-      border: 1px solid rgba(56, 189, 248, 0.34);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      border-radius: 20px;
       padding: 22px 26px;
-      font-family: "Psionic Mono", monospace;
+      font-family: var(--active-mono);
       font-size: 14px;
       line-height: 1.65;
-      color: #e2eeff;
+      color: #e4f0ff;
       overflow-x: auto;
-      clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
     }
 
     .tok-kw { color: #7dd3fc; }
-    .tok-fn { color: #ffffff; font-weight: 560; }
+    .tok-fn { color: #ffffff; font-weight: 540; }
     .tok-str { color: #38bdf8; }
     .tok-dim { color: #5b7ba3; }
-    .tok-num { color: #93c5fd; }
-
-    .waterfall-row {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 8px 0;
-      border-bottom: 1px solid rgba(37, 99, 235, 0.16);
-    }
-
-    .waterfall-row:last-child {
-      border-bottom: none;
-    }
-
-    .wf-label {
-      font-family: "Psionic Mono", monospace;
-      font-size: 12px;
-      color: var(--ink-dim);
-      width: 84px;
-      flex: none;
-    }
-
-    @media (max-width: 720px) {
-      .wrap { padding: 16px 16px 48px; }
-      .banner-card { padding: 28px 22px; }
-      .banner-lockup { flex-direction: column; align-items: flex-start; gap: 18px; }
-      .psi-emblem { width: 56px; height: 56px; }
-    }
+    .tok-num { color: #bae6fd; }
   </style>
 </head>
 <body>
-  <!-- Reusable PsionicCodeMark SVG Symbol (exact 64-unit geometry from packages/ui/src/icons/psionic-code-mark.ts) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="psionic-code-mark" viewBox="0 0 64 64">
       <path d="M15.654 25.5a18 18 0 1 0 32.692 0" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" />
@@ -402,7 +306,7 @@
     <header class="toolbar">
       <div class="toolbar-left">
         <svg width="22" height="22" aria-hidden="true"><use href="#psionic-code-mark" /></svg>
-        <span>Psionic Sans &amp; Psionic Mono v0.1</span>
+        <span id="studioTitle">Psionic Sans &amp; Psionic Mono v2 — Orbital Photonic</span>
       </div>
       <div class="toolbar-controls">
         <label class="ctrl">
@@ -410,113 +314,88 @@
           <input id="phraseInput" type="text" value="PSIONIC CODE." aria-label="Banner text" />
         </label>
         <label class="ctrl">
-          <span>Weight <strong id="wghtVal">600</strong></span>
-          <input id="wghtInput" type="range" min="150" max="850" step="10" value="600" />
+          <span>Weight <strong id="wghtVal">520</strong></span>
+          <input id="wghtInput" type="range" min="220" max="780" step="10" value="520" />
         </label>
-        <button id="cv01Btn" type="button" class="pill-btn" aria-pressed="false">cv01 ◇ Zero</button>
-        <button id="ss05Btn" type="button" class="pill-btn" aria-pressed="false">ss05 Crossbar I</button>
+        <button id="ringDotBtn" type="button" class="pill-btn" aria-pressed="false">ss12 ○ Ring Dot</button>
       </div>
     </header>
 
-    <!-- BANNER 1: PSIONIC SANS -->
     <div class="section-tag">
-      <span>01 / HERO BANNER GRAPHIC — PSIONIC SANS</span>
-      <span class="dim">PsionicSans-Variable.woff2 (70 KB · SIL OFL 1.1)</span>
+      <span>01 / HERO BANNER — PSIONIC SANS (ORBITAL PHOTONIC)</span>
+      <span class="dim">Pure Circular Bowls · Photonic Air-Gaps · SIL OFL 1.1</span>
     </div>
     <section class="banner-card" aria-label="Psionic Sans Banner">
       <div class="banner-lockup">
         <svg class="psi-emblem" aria-hidden="true"><use href="#psionic-code-mark" /></svg>
         <div class="banner-copy">
-          <h1 id="heroSans" class="hero-phrase-sans">PSIONIC CODE.</h1>
-          <p class="banner-sub-sans">Autonomous terminal and local Apple Silicon coding agent.</p>
-          <p class="banner-spec">‹ ‹─Ψ─› › &nbsp; 45° OCTAGON CHAMFERS · CONDUIT SUPERELLIPSES · TABULAR=600 UPM</p>
+          <h1 id="heroSans" class="hero-sans">PSIONIC CODE.</h1>
+          <p class="banner-sub-sans">Autonomous terminal and local Apple Silicon intelligence.</p>
+          <p class="banner-spec">ORBITAL RINGS (O / C / D) · PHOTONIC AIR-GAPS (P / E / K / Ψ) · PURE CIRCULAR DOTS</p>
         </div>
       </div>
     </section>
 
-    <!-- BANNER 2: PSIONIC MONO -->
     <div class="section-tag">
-      <span>02 / HERO BANNER GRAPHIC — PSIONIC MONO</span>
-      <span class="dim">PsionicMono-Variable.woff2 (67 KB · Fixed 0.60em Cell)</span>
+      <span>02 / HERO BANNER — PSIONIC MONO (FLUID CIRCULAR MONO)</span>
+      <span class="dim">Continuous Arcs · Orbital Nucleus Zero · Texture Healing</span>
     </div>
     <section class="banner-card" aria-label="Psionic Mono Banner">
       <div class="banner-lockup">
         <svg class="psi-emblem" aria-hidden="true"><use href="#psionic-code-mark" /></svg>
         <div class="banner-copy">
-          <div id="monoRuler" class="cell-ruler" aria-hidden="true"></div>
-          <h2 id="heroMono" class="hero-phrase-mono">PSIONIC CODE.</h2>
-          <p class="banner-sub-mono">psi --local -m pq4a --effort high &nbsp;&nbsp; { zero-tofu TUI · 128.4 tok/s }</p>
-          <p class="banner-spec">CELL=600/1000 UPM · DETACHED PLASMA ZERO (0) · KRANOX BRACES {} · NATIVE Ψ</p>
+          <h2 id="heroMono" class="hero-mono">PSIONIC CODE.</h2>
+          <p class="banner-sub-mono">psi --local -m pq4a --effort high &nbsp;&nbsp; { fluid curves · 128.4 tok/s }</p>
+          <p class="banner-spec">MONASPACE ARGON BASE · MATCHING P &amp; E PHOTONIC GAPS · CALLIGRAPHIC BRACES {}</p>
         </div>
       </div>
     </section>
 
-    <!-- GLYPH ANATOMY -->
     <div class="section-tag">
-      <span>03 / THE PSIONIC CUT — SIGNATURE GLYPH GEOMETRY</span>
-      <span class="dim">Derived from PSIONIC_MARK &amp; 45° Octagon Clips</span>
+      <span>03 / ORBITAL PHOTONIC SIGNATURE DETAILS</span>
+      <span class="dim">Aligned to OpenAgents' Circular Ring Mark</span>
     </div>
     <div class="grid-3">
       <div class="card">
-        <div class="card-kicker">45° OCTAGON CROWNS &amp; BARS</div>
-        <div class="glyph-zoom">P D E N I.</div>
-        <p class="card-note">Asymmetric 45° top-left stem crowns, beveled bar ends on E/F/L/T/Z, plasma-blade I, and octagon-clipped period.</p>
+        <div class="card-kicker">ORBITAL AIR-GAP JOINS</div>
+        <div class="glyph-zoom">P E F K Ψ</div>
+        <p class="card-note">Sweeping circular bowls and floating horizontal beams pause with an intentional negative-space light gap before the stem.</p>
       </div>
       <div class="card">
-        <div class="card-kicker">CONDUIT SUPERELLIPSE BOWLS</div>
-        <div class="glyph-zoom">O C S G 0</div>
-        <p class="card-note">Straight vertical flanks paired with subtle horizontal crown plateaus and level 0° jaw apertures.</p>
+        <div class="card-kicker">PURE ECLIPSE RINGS &amp; FLOW</div>
+        <div class="glyph-zoom">O C S R G</div>
+        <p class="card-note">Unbroken continuous-curvature circular bowls, pointed modernist vertices, and liquid S-inflection legs.</p>
       </div>
       <div class="card">
-        <div class="card-kicker">CODE &amp; MARK PRIMITIVES</div>
-        <div class="glyph-zoom mono">Ψ 0 { } [ ]</div>
-        <p class="card-note">Mark-derived Greek Ψ/ψ, detached internal 45° slash zero (+ cv01 ◇ core), Kranox braces, and HUD brackets.</p>
+        <div class="card-kicker">CIRCULAR DOTS &amp; NUCLEUS 0</div>
+        <div class="glyph-zoom mono">0 . : { }</div>
+        <p class="card-note">Pure circular punctuation dots (plus ss12 ○ orbital ring period), suspended nucleus zero, and flowing Bezier braces.</p>
       </div>
     </div>
 
-    <!-- SIDE-BY-SIDE ALPHABET & WEIGHT SPECIMENS -->
     <div class="section-tag">
-      <span>04 / FULL ALPHABET, DISAMBIGUATION &amp; WEIGHT AXIS (100–900)</span>
-      <span class="dim">Matched 710 Cap / 530 x-Height</span>
+      <span>04 / FULL ALPHABET &amp; RETINA CODE SPECIMEN</span>
+      <span class="dim">200–800 Variable Weight</span>
     </div>
     <div class="grid-2">
       <div class="card">
-        <div class="card-kicker">PSIONIC SANS — CHARACTER SET</div>
-        <div class="alphabet-line" style="font-weight: 600">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
-        <div class="alphabet-line" style="font-weight: 450">abcdefghijklmnopqrstuvwxyz</div>
-        <div class="alphabet-line" style="font-weight: 500">0123456789 &nbsp; Ψ ψ &nbsp; {KRANOX} [HUD] !?:;.</div>
-        <div style="margin-top: 16px">
-          <div class="waterfall-row"><span class="wf-label">wght 200</span><span style="font-size:24px;font-weight:200">PSIONIC CODE. Ψ 0123</span></div>
-          <div class="waterfall-row"><span class="wf-label">wght 400</span><span style="font-size:24px;font-weight:400">PSIONIC CODE. Ψ 0123</span></div>
-          <div class="waterfall-row"><span class="wf-label">wght 600</span><span style="font-size:24px;font-weight:600">PSIONIC CODE. Ψ 0123</span></div>
-          <div class="waterfall-row"><span class="wf-label">wght 800</span><span style="font-size:24px;font-weight:800">PSIONIC CODE. Ψ 0123</span></div>
-        </div>
+        <div class="card-kicker">PSIONIC SANS</div>
+        <div class="alphabet-line" style="font-weight:520">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
+        <div class="alphabet-line" style="font-weight:420">abcdefghijklmnopqrstuvwxyz</div>
+        <div class="alphabet-line" style="font-weight:480">0123456789 &nbsp; Ψ ψ &nbsp; !?:;.</div>
       </div>
-
       <div class="card">
-        <div class="card-kicker">PSIONIC MONO — CHARACTER SET &amp; HOMOGLYPHS</div>
-        <div class="alphabet-line mono" style="font-weight: 580">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
-        <div class="alphabet-line mono" style="font-weight: 420">abcdefghijklmnopqrstuvwxyz</div>
-        <div class="alphabet-line mono" style="font-weight: 500">0O 1lI| &nbsp; {Effect} [PQ4A] &nbsp; ‹─Ψ─› ◈ ◇ ❯</div>
-        <div style="margin-top: 16px; font-family: 'Psionic Mono', monospace">
-          <div class="waterfall-row"><span class="wf-label">wght 200</span><span style="font-size:22px;font-weight:200">PSIONIC CODE. 0Ψ {}</span></div>
-          <div class="waterfall-row"><span class="wf-label">wght 400</span><span style="font-size:22px;font-weight:400">PSIONIC CODE. 0Ψ {}</span></div>
-          <div class="waterfall-row"><span class="wf-label">wght 600</span><span style="font-size:22px;font-weight:600">PSIONIC CODE. 0Ψ {}</span></div>
-          <div class="waterfall-row"><span class="wf-label">wght 800</span><span style="font-size:22px;font-weight:800">PSIONIC CODE. 0Ψ {}</span></div>
-        </div>
+        <div class="card-kicker">PSIONIC MONO</div>
+        <div class="alphabet-line mono" style="font-weight:480">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
+        <div class="alphabet-line mono" style="font-weight:400">abcdefghijklmnopqrstuvwxyz</div>
+        <div class="alphabet-line mono" style="font-weight:450">0O 1lI| &nbsp; {Effect} [PQ4A] &nbsp; ‹─Ψ─›</div>
       </div>
     </div>
 
-    <!-- LIVE TERMINAL & CODE SAMPLE -->
-    <div class="section-tag">
-      <span>05 / PSIONIC MONO AT 14PX — TERMINAL &amp; EFFECT CODE</span>
-      <span class="dim">@opentui/core + Effect v4</span>
-    </div>
-    <pre class="code-pane"><code><span class="tok-kw">❯</span> <span class="tok-fn">psi</span> --local -m pq4a --effort high                   <span class="tok-str">‹ ‹─Ψ─› ›</span>  <span class="tok-kw">◈</span> <span class="tok-num">128.4 tok/s</span>  <span class="tok-dim">▐▌ █ ▐▌</span>
-<span class="tok-dim">// 1 / l / I / | and 0 / O stay unmistakable at 12–14px</span>
-<span class="tok-kw">export const</span> <span class="tok-fn">dispatchConduit</span> = Effect.fn(<span class="tok-str">"Psionic.PQ4A"</span>)((batch: Tensor[<span class="tok-num">0</span>]) =&gt; {
-  <span class="tok-kw">const</span> laneIds = (batch.id !== <span class="tok-num">0x00F4</span>) ? [<span class="tok-num">1</span>, l, I, <span class="tok-num">0</span>, O] : [<span class="tok-num">7</span>, <span class="tok-num">4</span>, <span class="tok-num">8</span>, <span class="tok-num">9</span>];
-  <span class="tok-kw">return</span> Conduit.execute({ model: <span class="tok-str">"PQ4A-32B"</span>, lanes: laneIds, zdr: <span class="tok-num">true</span> });
+    <pre class="code-pane" style="margin-top:18px"><code><span class="tok-kw">❯</span> <span class="tok-fn">psi</span> --local -m pq4a --effort high                   <span class="tok-str">‹ ‹─Ψ─› ›</span>  <span class="tok-num">128.4 tok/s</span>
+<span class="tok-kw">export const</span> <span class="tok-fn">dispatchOrbital</span> = Effect.fn(<span class="tok-str">"Psionic.PQ4A"</span>)((batch: Tensor[<span class="tok-num">0</span>]) =&gt; {
+  <span class="tok-kw">const</span> lanes = (batch.id !== <span class="tok-num">0x00F4</span>) ? [<span class="tok-num">1</span>, l, I, <span class="tok-num">0</span>, O] : [<span class="tok-num">7</span>, <span class="tok-num">4</span>, <span class="tok-num">8</span>, <span class="tok-num">9</span>];
+  <span class="tok-kw">return</span> Conduit.execute({ model: <span class="tok-str">"PQ4A-32B"</span>, lanes, zdr: <span class="tok-num">true</span> });
 });</code></pre>
   </div>
 
@@ -526,56 +405,28 @@
     const wghtVal = document.getElementById("wghtVal");
     const heroSans = document.getElementById("heroSans");
     const heroMono = document.getElementById("heroMono");
-    const monoRuler = document.getElementById("monoRuler");
-    const cv01Btn = document.getElementById("cv01Btn");
-    const ss05Btn = document.getElementById("ss05Btn");
+    const ringDotBtn = document.getElementById("ringDotBtn");
 
-    let cv01 = false;
-    let ss05 = false;
-
-    function syncRuler(text) {
-      const n = Math.max(1, [...text].length + 1);
-      monoRuler.innerHTML = "<i></i>".repeat(Math.min(n, 32));
-    }
-
-    function syncFeatures() {
-      const feats = ['"kern" 1'];
-      if (cv01) feats.push('"cv01" 1');
-      if (ss05) feats.push('"ss05" 1');
-      document.documentElement.style.setProperty("--feat-settings", feats.join(", "));
-    }
+    let ringDot = false;
 
     phraseInput.addEventListener("input", () => {
-      const text = phraseInput.value || "PSIONIC CODE.";
-      heroSans.textContent = text;
-      heroMono.textContent = text;
-      syncRuler(text);
+      const t = phraseInput.value || "PSIONIC CODE.";
+      heroSans.textContent = t;
+      heroMono.textContent = t;
     });
 
     wghtInput.addEventListener("input", () => {
       const w = Number(wghtInput.value);
       wghtVal.textContent = String(w);
-      document.documentElement.style.setProperty("--wght-banner-sans", String(w));
-      document.documentElement.style.setProperty("--wght-banner-mono", String(Math.max(100, w - 20)));
+      document.documentElement.style.setProperty("--wght-sans", String(w));
+      document.documentElement.style.setProperty("--wght-mono", String(Math.max(200, w - 40)));
     });
 
-    cv01Btn.addEventListener("click", () => {
-      cv01 = !cv01;
-      cv01Btn.setAttribute("aria-pressed", String(cv01));
-      if (cv01 && !phraseInput.value.includes("0")) {
-        phraseInput.value = "PSIONIC C0DE. 01";
-        phraseInput.dispatchEvent(new Event("input"));
-      }
-      syncFeatures();
+    ringDotBtn.addEventListener("click", () => {
+      ringDot = !ringDot;
+      ringDotBtn.setAttribute("aria-pressed", String(ringDot));
+      document.documentElement.style.setProperty("--feat", ringDot ? '"kern" 1, "ss12" 1' : '"kern" 1');
     });
-
-    ss05Btn.addEventListener("click", () => {
-      ss05 = !ss05;
-      ss05Btn.setAttribute("aria-pressed", String(ss05));
-      syncFeatures();
-    });
-
-    syncRuler(phraseInput.value);
   </script>
 </body>
 </html>
