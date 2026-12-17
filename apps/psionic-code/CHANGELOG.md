@@ -2,6 +2,16 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.0-rc.6] - 2026-12-17
+
+### Added
+- **Effect v4 `PsionicEngine` & Client/Server Spine (`#14797`, `#14798`, `#14800`, `#14803`, `#14808`):** Declarative `effect/cli` `Spec.make` + lazy `Runtime.handlers` (`<5ms` `--version` cold boot) + `ShutdownDeadline`; `PsionicEngine` (`SessionRunner`, `TurnStepExecutor`, `ToolPipeline`, `SessionEventBus`) + `FiberMap` `TaskRuntime`; dual-projected `#sqlite` (`@effect/sql-sqlite-bun` / `@effect/sql-sqlite-node`) WAL `SessionCatalogService` with secret-scrubbed `FTS5` search (`0.11ms` over 1,050 sessions) and durable `session_claims`; Effect `HttpApi` + `StreamSse` (`/api/event` + `/api/session/:id/log?after=<seq>&follow=true` durable sequence replay + `409` idempotent approval settlement), zero-TCP `ServerFetch.make`, and `0o600` `service.json` daemon (`--standalone` `stdin` EOF lease) shared across TUI, `-p`, `acp`, and OpenAgents Desktop.
+- **OpenTUI `0.9.18` Architecture, Native `split-footer`, LaTeX & Mermaid (`#14796`, `#14804`, `#14805`, `#14806`, `#14807`, `#14809`):** Upgraded `@opentui/core` and `@opentui/keymap` to `0.9.18` across all 5 targets; context-bound `UiEffectRunner` (`0` bare `Effect.runPromise` in `src/tui/**`), `SubscriptionRef` `TurnPart[]` store, `RenderSlot` / `KeyedListSlot`, and `<30ms` Frame #1 cold boot via lazy modal `import()`s; native `split-footer` (`classic`) mode with `ScrollbackSurface`, `commitRows()`, dynamic sticky footer, and zero-duplication `250ms` resize replay; `DiffRenderable` + `VirtualPatchDiff`, `TreeSitterClient` syntax highlighting, zero-subprocess OKLCH/WCAG + `RGBA.fromIndex` on Darklit `#000000`, `createClipboard`, focus-aware `@opentui/keymap` `mode` stack (removing the 450ms approval focus race), `zIndex: 2600/3000` `Toast`/`Dialog` overlays, and pure `@opentui/core` 2D Unicode math (`latex`) + terminal Mermaid (`flowchart`, `sequence`, `state`, `gitGraph`, `gantt`, `timeline`) renderers (`0` new npm deps).
+- **Deterministic `@anomaly/tear` Simulation Suites (`#14799`, `#14800`, `#14807`, `#14808`):** Added `SimulationNetwork` + `SimulatedPsionicSse` and 5 Psionic Code Tear model/system suites (`prompt-cache-stability`, `turn-lifecycle-races`, `subagent-and-task-scopes`, `tui-split-and-remount`, `server-attach-and-handoff`).
+
+### Changed & Fixed
+- **Slimmer Local Provider, Tool Hardening & `SHRINK_STEPS` Compaction (`#14801`, `#14802`):** Split cloud wire code out of `src/chat/provider.ts` (`-1,109 LOC` / `-35.1 KB` input bytes, `0` cloud bytes in `v0.2`), switched SSE framing to `effect/encoding/Sse` while preserving `: oa-status` Metal prefill resets and DFlash2 metrics, added `ModelRetry` `Schedule` + `partialJson` streaming repair, `SHRINK_STEPS` + 5 `TRANSCRIPT_LEVELS` overflow degradation with `<restored_subagents>` / `<restored_background_tasks>` and single-slot local Metal speculative compaction guard, plus `ToolInputRepair`, `EditTool` `isUtf8`/3-tier/CRLF/`missHint`, `KeyedMutex`, grapheme `byteBoundary`, `ripgrep` `around()`, and `Deferred` `task_output`/`sleep`.
+
 ## [0.2.0-rc.5] - 2026-12-16
 
 ### Fixed
