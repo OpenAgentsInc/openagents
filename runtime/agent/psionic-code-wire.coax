@@ -1,0 +1,93 @@
+// Canonical wire-shape codec & validator for Psionic Code v0.2 sidecar records
+// and daemon/headless JSON envelopes (`protocols/proto/coder/psionic-code-v1.json`).
+//
+// Pinned fixture: protocols/proto/coder/psionic-code-v1.json
+// Checks: ./vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library
+#load "@coax/json/json.coax";
+
+PSICODE_SCHEMA_SUBAGENT_SIDECHAIN :: "openagents.psionic.subagent-sidechain.v1";
+PSICODE_SCHEMA_PLAN_STATE         :: "openagents.psionic.plan-state.v1";
+PSICODE_SCHEMA_TURN_SNAPSHOTS     :: "openagents.psionic.turn-snapshots.v1";
+PSICODE_SCHEMA_DAEMON             :: "psionic.daemon.v1";
+PSICODE_SCHEMA_HEADLESS           :: "psionic.headless.v1";
+
+psicode_wire_obj_has_str :: (d: Jv, obj: int, key: string, expected: string) -> bool {
+  if jv_kind(d, obj) != JV_OBJECT { return false; }
+  buf: [128] u8;
+  n := jv_str(d, jv_get(d, obj, key), buf[..]);
+  if n <= 0 { return false; }
+  return cast(string) buf[0..<n] == expected;
+}
+
+psicode_wire_obj_nonempty_str :: (d: Jv, obj: int, key: string) -> bool {
+  if jv_kind(d, obj) != JV_OBJECT { return false; }
+  buf: [256] u8;
+  return jv_str(d, jv_get(d, obj, key), buf[..]) > 0;
+}
+
+psicode_wire_valid_sidechain_json :: (json_text: string) -> bool {
+  nodes: [512] JvNode;
+  doc: [1] Jv;
+  if !jv_parse(doc[..], json_text, nodes[..]) { return false; }
+  d := doc[0];
+  return psicode_wire_obj_has_str(d, 0, "schema", PSICODE_SCHEMA_SUBAGENT_SIDECHAIN)
+    && psicode_wire_obj_nonempty_str(d, 0, "parentSessionId")
+    && psicode_wire_obj_nonempty_str(d, 0, "subagentId")
+    && psicode_wire_obj_nonempty_str(d, 0, "status");
+}
+
+psicode_wire_valid_plan_state_json :: (json_text: string) -> bool {
+  nodes: [512] JvNode;
+  doc: [1] Jv;
+  if !jv_parse(doc[..], json_text, nodes[..]) { return false; }
+  d := doc[0];
+  return psicode_wire_obj_has_str(d, 0, "schema", PSICODE_SCHEMA_PLAN_STATE)
+    && psicode_wire_obj_nonempty_str(d, 0, "sessionId")
+    && psicode_wire_obj_nonempty_str(d, 0, "status")
+    && jv_kind(d, jv_get(d, 0, "allowedPrompts")) == JV_ARRAY;
+}
+
+psicode_wire_valid_turn_snapshots_json :: (json_text: string) -> bool {
+  nodes: [512] JvNode;
+  doc: [1] Jv;
+  if !jv_parse(doc[..], json_text, nodes[..]) { return false; }
+  d := doc[0];
+  return psicode_wire_obj_has_str(d, 0, "schema", PSICODE_SCHEMA_TURN_SNAPSHOTS)
+    && psicode_wire_obj_nonempty_str(d, 0, "sessionId")
+    && psicode_wire_obj_nonempty_str(d, 0, "updatedAt")
+    && jv_kind(d, jv_get(d, 0, "turns")) == JV_ARRAY;
+}
+
+psicode_wire_valid_daemon_json :: (json_text: string) -> bool {
+  nodes: [512] JvNode;
+  doc: [1] Jv;
+  if !jv_parse(doc[..], json_text, nodes[..]) { return false; }
+  d := doc[0];
+  return psicode_wire_obj_has_str(d, 0, "schemaVersion", PSICODE_SCHEMA_DAEMON)
+    && jv_int(d, jv_get(d, 0, "pid"), -1) > 0
+    && psicode_wire_obj_nonempty_str(d, 0, "version");
+}
+
+psicode_wire_valid_headless_json :: (json_text: string) -> bool {
+  nodes: [512] JvNode;
+  doc: [1] Jv;
+  if !jv_parse(doc[..], json_text, nodes[..]) { return false; }
+  d := doc[0];
+  return psicode_wire_obj_has_str(d, 0, "schemaVersion", PSICODE_SCHEMA_HEADLESS)
+    && psicode_wire_obj_nonempty_str(d, 0, "sessionId")
+    && psicode_wire_obj_nonempty_str(d, 0, "model");
+}
+
+#test "psionic-code-v1 wire schemas validate all 5 envelopes and reject malformed payloads" {
+  #assert psicode_wire_valid_sidechain_json("{\"schema\":\"openagents.psionic.subagent-sidechain.v1\",\"parentSessionId\":\"sess_1\",\"subagentId\":\"agent_1\",\"status\":\"completed\"}");
+  #assert psicode_wire_valid_plan_state_json("{\"schema\":\"openagents.psionic.plan-state.v1\",\"sessionId\":\"sess_1\",\"active\":true,\"status\":\"awaiting_approval\",\"allowedPrompts\":[]}");
+  #assert psicode_wire_valid_turn_snapshots_json("{\"schema\":\"openagents.psionic.turn-snapshots.v1\",\"sessionId\":\"sess_1\",\"updatedAt\":\"2026-12-17T00:00:00Z\",\"turns\":[]}");
+  #assert psicode_wire_valid_daemon_json("{\"schemaVersion\":\"psionic.daemon.v1\",\"pid\":42420,\"version\":\"0.2.0\"}");
+  #assert psicode_wire_valid_headless_json("{\"schemaVersion\":\"psionic.headless.v1\",\"sessionId\":\"sess_1\",\"model\":\"local/pq4a\"}");
+
+  #assert !psicode_wire_valid_sidechain_json("{\"schema\":\"other.v1\",\"parentSessionId\":\"sess_1\",\"subagentId\":\"agent_1\",\"status\":\"completed\"}");
+  #assert !psicode_wire_valid_plan_state_json("{\"schema\":\"openagents.psionic.plan-state.v1\",\"sessionId\":\"sess_1\",\"status\":\"drafting\"}");
+  #assert !psicode_wire_valid_turn_snapshots_json("{\"schema\":\"openagents.psionic.turn-snapshots.v1\",\"sessionId\":\"sess_1\"}");
+  #assert !psicode_wire_valid_daemon_json("{\"schemaVersion\":\"psionic.daemon.v0\",\"pid\":42420,\"version\":\"0.2.0\"}");
+  #assert !psicode_wire_valid_headless_json("not-json");
+}

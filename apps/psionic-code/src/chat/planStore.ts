@@ -13,6 +13,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { PSIONIC_PLAN_STATE_SCHEMA } from "@openagentsinc/shared/psionic-code-wire.ts"
 import type { AgentPermissionMode } from "./permissions.ts"
 
 export const PlanStatusSchema = Schema.Literals([
@@ -217,7 +218,7 @@ export class PlanStore {
   private persistMeta(): void {
     const metaPath = resolvePlanMetaPath(this.state.planPath)
     const payload = {
-      schema: "openagents.psionic.plan-state.v1",
+      schema: PSIONIC_PLAN_STATE_SCHEMA,
       sessionId: this.state.sessionId,
       active: this.state.active,
       status: this.state.status,

@@ -1,0 +1,104 @@
+{
+  "note": "Psionic Code v0.2 local sidecar state and IPC/NDJSON wire envelopes: subagent sidechain metadata (openagents.psionic.subagent-sidechain.v1), Plan Mode sidecar metadata (openagents.psionic.plan-state.v1), turn snapshot manifest (openagents.psionic.turn-snapshots.v1), managed background daemon state & health IPC (psionic.daemon.v1), and headless print/NDJSON envelopes (psionic.headless.v1).",
+  "subagent_sidechain": {
+    "schema": "openagents.psionic.subagent-sidechain.v1",
+    "parentSessionId": "sess_example_01",
+    "parentTranscriptPath": "/tmp/sessions/20261217-sess_example_01.jsonl",
+    "subagentId": "agent_explore_01",
+    "subagentType": "explore",
+    "description": "Inspect local PQ4A session state",
+    "cwd": "/workspace/repo",
+    "provider": "psionic-pq4a",
+    "model": "local/pq4a",
+    "baseUrl": "http://127.0.0.1:8093/v1",
+    "status": "completed",
+    "startedAt": "2026-12-17T00:00:00.000Z",
+    "endedAt": "2026-12-17T00:00:04.250Z",
+    "durationMs": 4250,
+    "toolCount": 3,
+    "tokenCount": 1420
+  },
+  "plan_state": {
+    "schema": "openagents.psionic.plan-state.v1",
+    "sessionId": "sess_example_01",
+    "active": true,
+    "status": "awaiting_approval",
+    "title": "Wire schema compliance",
+    "allowedPrompts": [
+      {
+        "tool": "bash",
+        "prompt": "run local unit tests"
+      }
+    ],
+    "previousPermissionMode": "default",
+    "enteredAt": "2026-12-17T00:00:00.000Z",
+    "updatedAt": "2026-12-17T00:01:00.000Z",
+    "revisionCount": 1
+  },
+  "turn_snapshots": {
+    "schema": "openagents.psionic.turn-snapshots.v1",
+    "sessionId": "sess_example_01",
+    "updatedAt": "2026-12-17T00:02:00.000Z",
+    "turns": [
+      {
+        "turnIndex": 1,
+        "promptPreview": "Update configuration",
+        "capturedAt": "2026-12-17T00:01:30.000Z",
+        "historyLengthBefore": 0,
+        "transcriptHeadUuid": null,
+        "filesCount": 1,
+        "files": [
+          {
+            "filePath": "/workspace/repo/config.json",
+            "displayPath": "config.json",
+            "existedBefore": true
+          }
+        ]
+      }
+    ]
+  },
+  "daemon_state": {
+    "schemaVersion": "psionic.daemon.v1",
+    "pid": 42420,
+    "host": "127.0.0.1",
+    "port": 18890,
+    "url": "http://127.0.0.1:18890",
+    "token": "psi_daemon_example_token",
+    "version": "0.2.0",
+    "startedAt": "2026-12-17T00:00:00.000Z"
+  },
+  "daemon_health": {
+    "ok": true,
+    "schemaVersion": "psionic.daemon.v1",
+    "pid": 42420,
+    "version": "0.2.0",
+    "startedAt": "2026-12-17T00:00:00.000Z",
+    "uptimeMs": 12500,
+    "sessionCount": 1,
+    "runningSessionCount": 0
+  },
+  "headless_result": {
+    "schemaVersion": "psionic.headless.v1",
+    "ok": true,
+    "exitCode": 0,
+    "sessionId": "sess_example_01",
+    "provider": "psionic-pq4a",
+    "model": "local/pq4a",
+    "text": "Verified.",
+    "turns": 1,
+    "usage": {
+      "inputTokens": 512,
+      "outputTokens": 24,
+      "totalTokens": 536
+    },
+    "estimatedCostUsd": 0
+  },
+  "headless_event": {
+    "schemaVersion": "psionic.headless.v1",
+    "type": "session_init",
+    "sessionId": "sess_example_01",
+    "provider": "psionic-pq4a",
+    "model": "local/pq4a",
+    "cwd": "/workspace/repo"
+  }
+}

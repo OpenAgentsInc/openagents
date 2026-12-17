@@ -3646,6 +3646,129 @@
         "apps/desktop/src/main/psionic/nostrfaceInterop.test.ts"
       ],
       "note": "Simultaneous PirateFace (PACKING_SPEC.md v1) and NostrFace (NIP-35 kind:2003 + kind:2005) BitTorrent BEP 52 hybrid swarm interop (#14704)."
+    },
+    {
+      "id": "openagents.psionic.subagent-sidechain.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/psionic-code-v1.json",
+      "codec": "runtime/agent/psionic-code-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/psionic-code-wire.ts",
+        "apps/psionic-code/src/chat/transcript.ts",
+        "apps/psionic-code/src/agents/team.ts"
+      ],
+      "tests": [
+        "runtime/agent/psionic-code-wire.coax",
+        "apps/psionic-code/tests/subagent.test.ts"
+      ],
+      "note": "Psionic Code subagent sidechain metadata sidecar (agent-<id>.meta.json) persisted beside per-subagent JSONL transcripts."
+    },
+    {
+      "id": "openagents.psionic.plan-state.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/psionic-code-v1.json",
+      "codec": "runtime/agent/psionic-code-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/psionic-code-wire.ts",
+        "apps/psionic-code/src/chat/planStore.ts"
+      ],
+      "tests": [
+        "runtime/agent/psionic-code-wire.coax"
+      ],
+      "note": "Psionic Code Plan Mode sidecar metadata (~/.openagents/psionic-code/plans/<sessionId>.meta.json)."
+    },
+    {
+      "id": "openagents.psionic.turn-snapshots.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/psionic-code-v1.json",
+      "codec": "runtime/agent/psionic-code-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/psionic-code-wire.ts",
+        "apps/psionic-code/src/chat/turnSnapshots.ts"
+      ],
+      "tests": [
+        "runtime/agent/psionic-code-wire.coax"
+      ],
+      "note": "Psionic Code pre-edit turn snapshot manifest (~/.openagents/psionic-code/sessions/<sessionId>/snapshots/manifest.json) for /rewind rollback."
+    },
+    {
+      "id": "psionic.daemon.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/psionic-code-v1.json",
+      "codec": "runtime/agent/psionic-code-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/psionic-code-wire.ts",
+        "apps/psionic-code/src/daemon/types.ts"
+      ],
+      "tests": [
+        "runtime/agent/psionic-code-wire.coax",
+        "apps/psionic-code/tests/daemon-remote-proxy-p3.test.ts"
+      ],
+      "note": "Psionic Code managed background daemon state file and loopback IPC health envelope (schemaVersion: psionic.daemon.v1)."
+    },
+    {
+      "id": "psionic.headless.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/psionic-code-v1.json",
+      "codec": "runtime/agent/psionic-code-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/psionic-code-wire.ts",
+        "apps/psionic-code/src/modes/headless.ts"
+      ],
+      "tests": [
+        "runtime/agent/psionic-code-wire.coax",
+        "apps/psionic-code/tests/w1d-headless-stream-json.test.ts"
+      ],
+      "note": "Psionic Code headless --output-format=json|stream-json and --input-format=stream-json wire envelopes (schemaVersion: psionic.headless.v1)."
+    },
+    {
+      "id": "openagents.gcp.tbench-fleet-plan.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/tbench-fleet-v1.json",
+      "codec": "runtime/agent/tbench-fleet-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/tbench-fleet-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/q/tbench/tbenchTypes.ts",
+        "scripts/gcp-tbench-fleet/fleet.ts"
+      ],
+      "tests": [
+        "runtime/agent/tbench-fleet-wire.coax"
+      ],
+      "note": "GCP 51-way parallel Terminal-Bench 4.1 fleet capacity & cost plan emitted by scripts/gcp-tbench-fleet/fleet.ts."
+    },
+    {
+      "id": "openagents.tbench-workers.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/tbench-fleet-v1.json",
+      "codec": "runtime/agent/tbench-fleet-wire.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/tbench-fleet-wire.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/q/tbench/tbenchTypes.ts",
+        "scripts/gcp-tbench-fleet/fleet.ts"
+      ],
+      "tests": [
+        "runtime/agent/tbench-fleet-wire.coax"
+      ],
+      "note": "GCP Terminal-Bench 4.1 runner worker & inference replica manifest emitted by exportRunnerFleetManifest in scripts/gcp-tbench-fleet/fleet.ts."
     }
   ]
 }

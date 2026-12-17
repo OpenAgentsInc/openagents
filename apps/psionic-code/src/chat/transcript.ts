@@ -14,6 +14,10 @@ import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
+  PSIONIC_SUBAGENT_SIDECHAIN_SCHEMA,
+  type PsionicSubagentSidechainSchema
+} from "@openagentsinc/shared/psionic-code-wire.ts"
+import {
   makeAgentId,
   makeSessionId,
   makeToolCallId,
@@ -976,7 +980,7 @@ export function openExistingSessionTranscript(
 }
 
 export interface SubagentSidechainMeta {
-  readonly schema: "openagents.psionic.subagent-sidechain.v1"
+  readonly schema: PsionicSubagentSidechainSchema
   readonly parentSessionId: SessionId
   readonly parentTranscriptPath: string
   readonly subagentId: AgentId
@@ -1065,7 +1069,7 @@ export function createSubagentSidechainTranscript(options: {
   }
 
   let currentMeta: SubagentSidechainMeta = {
-    schema: "openagents.psionic.subagent-sidechain.v1",
+    schema: PSIONIC_SUBAGENT_SIDECHAIN_SCHEMA,
     parentSessionId: brandedParentSessionId,
     parentTranscriptPath: options.parentTranscriptFilePath,
     subagentId: brandedSubagentId,
@@ -1114,7 +1118,7 @@ export function createSubagentSidechainTranscript(options: {
       currentMeta = {
         ...currentMeta,
         ...patch,
-        schema: "openagents.psionic.subagent-sidechain.v1"
+        schema: PSIONIC_SUBAGENT_SIDECHAIN_SCHEMA
       }
       flushMeta()
     }

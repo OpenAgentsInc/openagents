@@ -71,6 +71,7 @@ import {
   type ContainerVerificationEvidence,
   type VerifyJudgeDedupState
 } from "../src/index.cloud.ts"
+import { DEFAULT_DECISION_GATE_SETTINGS } from "../src/chat/decisionGate.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 
@@ -1391,7 +1392,7 @@ const isCloudDecisionEnabled = (): boolean =>
           roundsSinceLastAppEdit: 3,
           elapsedFraction: 0.62
         },
-        undefined,
+        { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true },
         store
       )
     )
@@ -1451,6 +1452,8 @@ const isCloudDecisionEnabled = (): boolean =>
       maxAuditPasses: 2
     }
 
+    const enabledDecisionSettings = { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true }
+
     // Pass 1: persistent multi-requirement failure (2 failed reqs, roundsSinceLastAppEdit=3) -> escalateP 0.48 >= 0.35 triggers escalation!
     const pass1 = await Effect.runPromise(
       judgeContainerRequirementsWithDedup(
@@ -1464,7 +1467,8 @@ const isCloudDecisionEnabled = (): boolean =>
           roundsSinceLastAppEdit: 3,
           suppressSelftestProliferation: true
         },
-        dedupState
+        dedupState,
+        enabledDecisionSettings
       )
     )
     expect(pass1.skippedDuplicate).toBe(false)
@@ -1490,7 +1494,8 @@ const isCloudDecisionEnabled = (): boolean =>
           maxRepairPasses: 2,
           roundsSinceLastAppEdit: 4
         },
-        dedupState
+        dedupState,
+        enabledDecisionSettings
       )
     )
     expect(backToBack.skippedDuplicate).toBe(true)
@@ -1513,7 +1518,8 @@ const isCloudDecisionEnabled = (): boolean =>
           maxRepairPasses: 2,
           roundsSinceLastAppEdit: 0
         },
-        dedupState
+        dedupState,
+        enabledDecisionSettings
       )
     )
     expect(pass2.skippedDuplicate).toBe(false)

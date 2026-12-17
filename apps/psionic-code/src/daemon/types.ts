@@ -1,6 +1,7 @@
 /**
  * Layer 2/8 — Wire contracts and state types for the Psionic Code Managed Background Daemon.
  */
+import { PSIONIC_DAEMON_SCHEMA_VERSION } from "@openagentsinc/shared/psionic-code-wire.ts"
 import type { AgentPermissionMode, ToolApprovalDecision, ToolApprovalRequest } from "../chat/permissions.ts"
 import type {
   ChatEndpoint,
@@ -9,7 +10,7 @@ import type {
   ExecutionMode
 } from "../chat/provider.ts"
 
-export const DAEMON_SCHEMA_VERSION = "psionic.daemon.v1" as const
+export const DAEMON_SCHEMA_VERSION = PSIONIC_DAEMON_SCHEMA_VERSION
 
 export type ManagedSessionStatus =
   | "idle"

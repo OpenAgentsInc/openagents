@@ -1031,7 +1031,8 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     }
 
     const session = new ChatSession(endpoint, undefined, [], "local", undefined, undefined, process.cwd(), undefined, {
-      persistGoal: false
+      persistGoal: false,
+      decisionSettings: { enabled: true }
     })
 
     // Turn 1 references a real workspace file so Turn-1 briefing generates host evidence.

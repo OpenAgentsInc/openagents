@@ -10,6 +10,7 @@ import {
   buildCoordinatorSystemPrompt,
   isToolAllowedForSpecialistRole
 } from "@openagentsinc/agent/harness/subagentArchetypes.ts"
+import { PSIONIC_SUBAGENT_SIDECHAIN_SCHEMA } from "@openagentsinc/shared/psionic-code-wire.ts"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
@@ -440,7 +441,7 @@ function readSidechainMetaFile(metaPath: string | undefined): SubagentSidechainM
   if (!metaPath || !fs.existsSync(metaPath)) return undefined
   try {
     const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8")) as Partial<SubagentSidechainMeta>
-    if (parsed && parsed.schema === "openagents.psionic.subagent-sidechain.v1") {
+    if (parsed && parsed.schema === PSIONIC_SUBAGENT_SIDECHAIN_SCHEMA) {
       return parsed as SubagentSidechainMeta
     }
   } catch {

@@ -16,12 +16,16 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import {
+  GCP_TBENCH_FLEET_PLAN_SCHEMA,
+  TBENCH_WORKERS_MANIFEST_SCHEMA,
   buildParallelExecutionPlan,
   loadTBenchSplitsManifest,
   resolveSplitTaskSlugs,
+  type GcpTBenchFleetPlanSchema,
   type TBenchBatchSplitSelector,
   type TBenchInferenceReplicaSpec,
-  type TBenchWorkerNodeSpec
+  type TBenchWorkerNodeSpec,
+  type TBenchWorkersManifestSchema
 } from "../../packages/agent/src/q/tbench/index.ts"
 
 export type GcpTBenchFleetTier = "tier-a" | "tier-b" | "tier-c"
@@ -42,7 +46,7 @@ export interface GcpTBenchWorkerBlueprint {
 }
 
 export interface GcpTBenchFleetPlan {
-  readonly schema: "openagents.gcp.tbench-fleet-plan.v1"
+  readonly schema: GcpTBenchFleetPlanSchema
   readonly project: string
   readonly runTag: string
   readonly tier: GcpTBenchFleetTier
@@ -307,7 +311,7 @@ export const buildGcpTBenchFleetPlan = (options: {
   const estSweepCostUsd = Number((((estSweepMinutesLow + estSweepMinutesHigh) / 2 / 60) * totalHourlyUsd).toFixed(2))
 
   return {
-    schema: "openagents.gcp.tbench-fleet-plan.v1",
+    schema: GCP_TBENCH_FLEET_PLAN_SCHEMA,
     project,
     runTag,
     tier: options.tier,
@@ -422,7 +426,7 @@ export const exportRunnerFleetManifest = (
     readonly transport?: "gcloud-ssh" | "ssh" | undefined
   }
 ): {
-  readonly schema: "openagents.tbench-workers.v1"
+  readonly schema: TBenchWorkersManifestSchema
   readonly project: string
   readonly runTag: string
   readonly inferenceReplicas: ReadonlyArray<TBenchInferenceReplicaSpec>
@@ -431,7 +435,7 @@ export const exportRunnerFleetManifest = (
   const transport = options?.transport ?? "gcloud-ssh"
   const ipMap = options?.resolvedIpByWorkerId ?? {}
   return {
-    schema: "openagents.tbench-workers.v1",
+    schema: TBENCH_WORKERS_MANIFEST_SCHEMA,
     project: plan.project,
     runTag: plan.runTag,
     inferenceReplicas: plan.inferenceReplicas,

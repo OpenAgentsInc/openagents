@@ -18,6 +18,7 @@ import {
   normalizeFileStatePath,
   type FileStateCache
 } from "@openagentsinc/agent/tools/fileStateCache.ts"
+import { PSIONIC_TURN_SNAPSHOTS_SCHEMA } from "@openagentsinc/shared/psionic-code-wire.ts"
 import type { ChatMessage } from "./provider.ts"
 import { resolveSessionsDir } from "./transcript.ts"
 import { computeMyersDiff } from "../tui/diff.ts"
@@ -1206,7 +1207,7 @@ export class TurnSnapshotStore {
       const manifestPath = path.join(this.snapshotDir, "manifest.json")
       const tmpPath = `${manifestPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
       const payload = {
-        schema: "openagents.psionic.turn-snapshots.v1",
+        schema: PSIONIC_TURN_SNAPSHOTS_SCHEMA,
         sessionId: this.sessionId,
         updatedAt: new Date().toISOString(),
         turns: this.listTurns()

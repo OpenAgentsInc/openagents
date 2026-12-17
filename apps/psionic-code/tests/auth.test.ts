@@ -129,8 +129,14 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
           headers: { "content-type": "application/json" }
         })
       }
-      if (url === "http://127.0.0.1:18197/v1/models") {
-        return new Response(JSON.stringify({ data: [{ id: "Qwen3.5-0.8B-Q8_0.gguf" }] }), {
+      if (url === "http://127.0.0.1:8093/v1/models") {
+        return new Response(JSON.stringify({ data: [{ id: "local/pq4a" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+      if (url === "http://127.0.0.1:8093/props") {
+        return new Response(JSON.stringify({ model: "local/pq4a", n_ctx: 262144 }), {
           status: 200,
           headers: { "content-type": "application/json" }
         })
@@ -157,7 +163,8 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
         fetchImpl: mockFetch
       })
     )
-    expect(localOnly.endpoint.provider).toBe("psionic-pylon")
+    expect(localOnly.endpoint.provider).toBe("psionic-pq4a")
+    expect(localOnly.endpoint.model).toBe("local/pq4a")
     expect(localOnly.catalog.every((m) => m.status !== "cloud")).toBe(true)
   })
 })

@@ -1,6 +1,12 @@
 // Firm reason: 6 (Approved packages/agent TypeScript Effect v4 module — Terminal-Bench practice container & verifier contracts for Agent Q).
 import type { TBenchSuiteFilter } from "@openagentsinc/shared/composer.ts"
 
+export const GCP_TBENCH_FLEET_PLAN_SCHEMA = "openagents.gcp.tbench-fleet-plan.v1" as const
+export type GcpTBenchFleetPlanSchema = typeof GCP_TBENCH_FLEET_PLAN_SCHEMA
+
+export const TBENCH_WORKERS_MANIFEST_SCHEMA = "openagents.tbench-workers.v1" as const
+export type TBenchWorkersManifestSchema = typeof TBENCH_WORKERS_MANIFEST_SCHEMA
+
 export type TBenchSuiteId = "tb4" | "tb2" | "custom"
 
 export type TBenchCh247SplitId =

@@ -12,7 +12,7 @@ import {
   trimSystemPromptForOverflow
 } from "../src/chat/compaction.ts"
 import { probePsionicServerProps } from "../src/chat/localPsionic.ts"
-import { DecisionAuditStore } from "../src/chat/decisionGate.ts"
+import { DEFAULT_DECISION_GATE_SETTINGS, DecisionAuditStore } from "../src/chat/decisionGate.ts"
 import {
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   resolveChatEndpoint,
@@ -180,6 +180,7 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
       model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
       source: "explicit" as const
     }
+    const enabledDecisionSettings = { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true }
     const store = new DecisionAuditStore()
 
     // 1. Model-classified PII reroutes cloud -> local!
@@ -192,7 +193,7 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
           currentEndpoint: cloudEp,
           catalog: [localOpt, cloudStdOpt]
         },
-        undefined,
+        enabledDecisionSettings,
         store
       )
     )
@@ -210,7 +211,7 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
           currentEndpoint: cloudEp,
           catalog: [localOpt, cloudStdOpt]
         },
-        undefined,
+        enabledDecisionSettings,
         store
       )
     )
@@ -226,7 +227,7 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
           currentEndpoint: cloudEp,
           catalog: [localOpt, cloudStdOpt]
         },
-        undefined,
+        enabledDecisionSettings,
         store
       )
     )
@@ -274,7 +275,12 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
         ep,
         { baseUrl: decisionUrl, model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16", source: "explicit" },
         history,
-        { focus: "authToken validation", keepRecentCount: 2, store }
+        {
+          focus: "authToken validation",
+          keepRecentCount: 2,
+          decisionSettings: { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true },
+          store
+        }
       )
     )
 
@@ -361,7 +367,11 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
         ep,
         { baseUrl: decisionUrl, model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16", source: "explicit" },
         pairHistory,
-        { focus: "important", keepRecentCount: 2 }
+        {
+          focus: "important",
+          keepRecentCount: 2,
+          decisionSettings: { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true }
+        }
       )
     )
     const toolIdx = compacted.compactedMessages.findIndex((m) => m.role === "tool")

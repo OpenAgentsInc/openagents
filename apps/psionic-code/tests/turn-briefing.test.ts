@@ -6,7 +6,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { afterEach, describe, expect, it } from "vitest"
-import { DecisionAuditStore } from "../src/chat/decisionGate.ts"
+import { DEFAULT_DECISION_GATE_SETTINGS, DecisionAuditStore } from "../src/chat/decisionGate.ts"
 import {
   ChatTurnEvent,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
@@ -175,7 +175,7 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
             }
           ]
         },
-        undefined,
+        { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true },
         store
       )
     )
@@ -265,11 +265,15 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
   it("degrades gracefully with heuristic fallback when no decision endpoint is available", async () => {
     const repo = makeTempRepo()
     const res = await Effect.runPromise(
-      buildTurnBriefing(undefined, {
-        cwd: repo,
-        userPrompt: "Check src/authToken.ts",
-        skills: []
-      })
+      buildTurnBriefing(
+        undefined,
+        {
+          cwd: repo,
+          userPrompt: "Check src/authToken.ts",
+          skills: []
+        },
+        { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true }
+      )
     )
     expect(res.fallback).toBe(true)
     expect(res.selectedFiles).toContain("src/authToken.ts")
@@ -304,7 +308,7 @@ describe("SO-02 Turn-1 Zero-LLM Host Probes & Packed Nemotron Briefing", () => {
           userPrompt: "summarize the open issues",
           skills: []
         },
-        undefined,
+        { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true },
         store
       )
     )

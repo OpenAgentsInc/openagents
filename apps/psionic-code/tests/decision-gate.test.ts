@@ -285,6 +285,8 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       resolveDecisionEndpoint({ explicitBaseUrl: baseUrl })
     )
     expect(endpoint?.backend).toBe("metal")
+    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(false)
+    const enabledSettings = { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true }
     const store = new DecisionAuditStore()
 
     const safety = await Effect.runPromise(
@@ -297,7 +299,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
           summary: "rm -rf /",
           rawArgs: '{"command":"rm -rf /"}'
         },
-        DEFAULT_DECISION_GATE_SETTINGS,
+        enabledSettings,
         store
       )
     )
@@ -346,7 +348,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
           summary: "ls /tmp/repo | head -50",
           rawArgs: JSON.stringify({ command: "ls /tmp/repo | head -50; echo done" })
         },
-        DEFAULT_DECISION_GATE_SETTINGS,
+        enabledSettings,
         readonlyStore
       )
     )
@@ -385,7 +387,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
           recentToolError: "error[E0406]: assertion failed",
           userPrompt: "fix the coax test"
         },
-        DEFAULT_DECISION_GATE_SETTINGS,
+        enabledSettings,
         store
       )
     )
@@ -412,7 +414,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
             sourceDir: ".agents/skills"
           }
         ],
-        { store }
+        { store, settings: enabledSettings }
       )
     )
     expect(skills.map((s) => s.name)).toEqual(["coax-pitfalls"])
@@ -425,7 +427,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
           finalReply: "All 37 tests passed.",
           recentToolSummary: "vitest: 37 passed"
         },
-        DEFAULT_DECISION_GATE_SETTINGS,
+        enabledSettings,
         store
       )
     )
@@ -436,7 +438,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       classifyRsiFailureDecision(
         endpoint,
         "Claimed done without running check.sh",
-        DEFAULT_DECISION_GATE_SETTINGS,
+        enabledSettings,
         store
       )
     )

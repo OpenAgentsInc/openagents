@@ -1,0 +1,55 @@
+// Canonical wire-shape codec & validator for GCP Terminal-Bench 4.1 fleet plans
+// and runner worker manifests (`protocols/proto/coder/tbench-fleet-v1.json`).
+//
+// Pinned fixture: protocols/proto/coder/tbench-fleet-v1.json
+// Checks: ./vendor/coax/coax/bin/coax test runtime/agent/tbench-fleet-wire.coax --library
+#load "@coax/json/json.coax";
+
+TBENCH_FLEET_PLAN_SCHEMA :: "openagents.gcp.tbench-fleet-plan.v1";
+TBENCH_WORKERS_SCHEMA    :: "openagents.tbench-workers.v1";
+
+tbfleet_wire_obj_has_str :: (d: Jv, obj: int, key: string, expected: string) -> bool {
+  if jv_kind(d, obj) != JV_OBJECT { return false; }
+  buf: [128] u8;
+  n := jv_str(d, jv_get(d, obj, key), buf[..]);
+  if n <= 0 { return false; }
+  return cast(string) buf[0..<n] == expected;
+}
+
+tbfleet_wire_obj_nonempty_str :: (d: Jv, obj: int, key: string) -> bool {
+  if jv_kind(d, obj) != JV_OBJECT { return false; }
+  buf: [256] u8;
+  return jv_str(d, jv_get(d, obj, key), buf[..]) > 0;
+}
+
+tbfleet_wire_valid_plan_json :: (json_text: string) -> bool {
+  nodes: [512] JvNode;
+  doc: [1] Jv;
+  if !jv_parse(doc[..], json_text, nodes[..]) { return false; }
+  d := doc[0];
+  return tbfleet_wire_obj_has_str(d, 0, "schema", TBENCH_FLEET_PLAN_SCHEMA)
+    && tbfleet_wire_obj_nonempty_str(d, 0, "project")
+    && tbfleet_wire_obj_nonempty_str(d, 0, "runTag")
+    && jv_kind(d, jv_get(d, 0, "workers")) == JV_ARRAY
+    && jv_kind(d, jv_get(d, 0, "inferenceReplicas")) == JV_ARRAY;
+}
+
+tbfleet_wire_valid_workers_json :: (json_text: string) -> bool {
+  nodes: [512] JvNode;
+  doc: [1] Jv;
+  if !jv_parse(doc[..], json_text, nodes[..]) { return false; }
+  d := doc[0];
+  return tbfleet_wire_obj_has_str(d, 0, "schema", TBENCH_WORKERS_SCHEMA)
+    && tbfleet_wire_obj_nonempty_str(d, 0, "project")
+    && tbfleet_wire_obj_nonempty_str(d, 0, "runTag")
+    && jv_kind(d, jv_get(d, 0, "workers")) == JV_ARRAY
+    && jv_kind(d, jv_get(d, 0, "inferenceReplicas")) == JV_ARRAY;
+}
+
+#test "tbench-fleet-v1 wire schemas validate fleet plan and worker manifest shapes" {
+  #assert tbfleet_wire_valid_plan_json("{\"schema\":\"openagents.gcp.tbench-fleet-plan.v1\",\"project\":\"openagentsgemini\",\"runTag\":\"tb41-run\",\"workers\":[],\"inferenceReplicas\":[]}");
+  #assert tbfleet_wire_valid_workers_json("{\"schema\":\"openagents.tbench-workers.v1\",\"project\":\"openagentsgemini\",\"runTag\":\"tb41-run\",\"workers\":[],\"inferenceReplicas\":[]}");
+  #assert !tbfleet_wire_valid_plan_json("{\"schema\":\"openagents.tbench-workers.v1\",\"project\":\"openagentsgemini\",\"runTag\":\"tb41-run\",\"workers\":[],\"inferenceReplicas\":[]}");
+  #assert !tbfleet_wire_valid_workers_json("{\"schema\":\"openagents.gcp.tbench-fleet-plan.v1\",\"project\":\"openagentsgemini\",\"runTag\":\"tb41-run\",\"workers\":[],\"inferenceReplicas\":[]}");
+  #assert !tbfleet_wire_valid_plan_json("not-json");
+}

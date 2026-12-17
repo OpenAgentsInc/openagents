@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { afterEach, describe, expect, it } from "vitest"
 import { buildAtifDocument } from "../src/chat/atif.ts"
-import { DecisionAuditStore } from "../src/chat/decisionGate.ts"
+import { DEFAULT_DECISION_GATE_SETTINGS, DecisionAuditStore } from "../src/chat/decisionGate.ts"
 import { ChatTurnEvent } from "../src/chat/provider.ts"
 import { makeToolCallId } from "../src/contracts/ids.ts"
 import { main as runCliMain, parseCliArgs } from "../src/cli.ts"
@@ -150,6 +150,7 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
       }
     })
     const ep = { baseUrl: url, model: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16", source: "explicit" as const }
+    const enabledSettings = { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true }
     const store = new DecisionAuditStore()
 
     const review = await Effect.runPromise(
@@ -159,7 +160,7 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
           changedFiles: ["src/authToken.ts"],
           diffText: "- if (!token.startsWith('oa_')) throw new Error()\n+ return token"
         },
-        undefined,
+        enabledSettings,
         store
       )
     )
@@ -181,7 +182,7 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
           objective: "Improve parser throughput",
           benchmarkOutput: "FAIL: missed regression test on empty input"
         },
-        undefined,
+        enabledSettings,
         store
       )
     )

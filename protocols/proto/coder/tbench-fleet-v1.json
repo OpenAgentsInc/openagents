@@ -1,0 +1,83 @@
+{
+  "note": "GCP Terminal-Bench 4.1 parallel fleet plan (openagents.gcp.tbench-fleet-plan.v1) and runner worker manifest (openagents.tbench-workers.v1) emitted by scripts/gcp-tbench-fleet/fleet.ts.",
+  "fleet_plan": {
+    "schema": "openagents.gcp.tbench-fleet-plan.v1",
+    "project": "openagentsgemini",
+    "runTag": "tb41-example-run",
+    "tier": "tier-a",
+    "zone": "us-central1-a",
+    "split": "tb41_dev",
+    "kTrials": 1,
+    "maxRunSeconds": 14400,
+    "dockerSnapshotName": "tb41-docker-cache-v1",
+    "artifactRegistryPrefix": "us-central1-docker.pkg.dev/openagentsgemini/tbench",
+    "gcsArtifactsPrefix": "gs://openagents-tbench-runs/tb41-example-run",
+    "workers": [
+      {
+        "id": "oa-tb41-cpu-1",
+        "role": "cpu-sandbox",
+        "zone": "us-central1-a",
+        "machineType": "c3d-highcpu-60",
+        "provisioningModel": "SPOT",
+        "vcpus": 60,
+        "memoryGb": 120,
+        "gpus": 0,
+        "localSsdCount": 1,
+        "estHourlyUsd": 0.72
+      }
+    ],
+    "inferenceReplicas": [
+      {
+        "id": "qwen4-us-1",
+        "baseUrl": "http://10.128.0.10:8093/v1",
+        "model": "local/pq4a",
+        "maxConcurrency": 16
+      }
+    ],
+    "totalCapacityVcpus": 60,
+    "totalCapacityGpus": 0,
+    "requiredVcpus": 32,
+    "requiredGpus": 0,
+    "estSweepMinutesLow": 18,
+    "estSweepMinutesHigh": 28,
+    "estSweepCostUsd": 1.44,
+    "workerLoadSummary": [
+      {
+        "workerId": "oa-tb41-cpu-1",
+        "assignedTasks": 8,
+        "assignedTrials": 8,
+        "peakVcpus": 32,
+        "peakGpus": 0
+      }
+    ],
+    "provisionCommands": [],
+    "teardownCommands": []
+  },
+  "workers_manifest": {
+    "schema": "openagents.tbench-workers.v1",
+    "project": "openagentsgemini",
+    "runTag": "tb41-example-run",
+    "inferenceReplicas": [
+      {
+        "id": "qwen4-us-1",
+        "baseUrl": "http://10.128.0.10:8093/v1",
+        "model": "local/pq4a",
+        "maxConcurrency": 16
+      }
+    ],
+    "workers": [
+      {
+        "id": "oa-tb41-cpu-1",
+        "host": "oa-tb41-cpu-1",
+        "transport": "gcloud-ssh",
+        "project": "openagentsgemini",
+        "zone": "us-central1-a",
+        "machineType": "c3d-highcpu-60",
+        "vcpus": 60,
+        "memoryGb": 120,
+        "gpus": 0,
+        "workdir": "/opt/openagents"
+      }
+    ]
+  }
+}

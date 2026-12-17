@@ -71,8 +71,9 @@ import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
 import { WORKFLOW_TOOL_NAME } from "../tools/workflowTool.ts"
 import { parseWorkflowPhaseProgressDetail } from "../workflows/runner.ts"
+import { PSIONIC_HEADLESS_SCHEMA_VERSION } from "@openagentsinc/shared/psionic-code-wire.ts"
 
-export const HEADLESS_SCHEMA_VERSION = "psionic.headless.v1" as const
+export const HEADLESS_SCHEMA_VERSION = PSIONIC_HEADLESS_SCHEMA_VERSION
 
 export const HeadlessOutputFormatSchema = Schema.Literals(["text", "json", "stream-json"])
 export type HeadlessOutputFormat = typeof HeadlessOutputFormatSchema.Type
