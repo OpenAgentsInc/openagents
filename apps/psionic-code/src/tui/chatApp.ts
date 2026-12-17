@@ -3612,12 +3612,18 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
 
       case "export": {
         const ep = session?.getEndpoint()
+        const stats = session?.getExportStats()
         const { descriptor } = createExportModalDescriptor({
           sessionId: session?.getSessionId() ?? "session",
           cwd,
+          homeDir,
           model: ep?.model ?? "local/pq4a",
           provider: ep?.provider,
           history: session?.getExportHistory() ?? [],
+          startedAt: session?.getStartedAt(),
+          totalInputTokens: stats?.totalInputTokens,
+          totalOutputTokens: stats?.totalOutputTokens,
+          subagents: session?.getSubagentRegistry().listAll(),
           onExport: (res) => {
             if (res.destination === "clipboard" && res.content) {
               copyToClipboardUnified(res.content)

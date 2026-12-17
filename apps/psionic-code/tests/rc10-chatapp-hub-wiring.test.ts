@@ -699,6 +699,7 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
 
     it("writes exported conversation to disk when ExportModal resolves with destination='file' and bare /export sets openModal='export'", async () => {
       const cwd = makeTempDir("psionic-rc10-export-")
+      const homeDir = makeTempDir("psionic-rc10-export-home-")
       const coordinator = createChatAppModalCoordinator()
       const session = new ChatSession(
         LOCAL_ENDPOINT,
@@ -726,8 +727,9 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
         modalCoordinator: coordinator,
         getSession: () => session,
         getMcpManager: () => new McpManager({ cwd, trustedWorkspace: true }),
-        getKeymapDispatcher: () => new KeymapDispatcher({ homeDir: cwd }),
+        getKeymapDispatcher: () => new KeymapDispatcher({ homeDir }),
         getCwd: () => cwd,
+        getHomeDir: () => homeDir,
         getThemeName: () => "dark",
         getEditorMode: () => "normal",
         getScreenMode: () => "fullscreen",
@@ -740,9 +742,12 @@ describe("RC-10 + RC-11 + RC-12: chatApp & keymap Interactive TUI Hub Wiring", (
       expect(dispatcher.openModal("export")).toBe(true)
       const exportState = coordinator.stack.top()?.descriptor.getState() as { filePath: string }
       const expectedFile = path.resolve(cwd, exportState.filePath)
+      expect(expectedFile.startsWith(path.join(homeDir, ".openagents", "psionic-code", "exports"))).toBe(true)
+      expect(expectedFile.startsWith(cwd)).toBe(false)
       // Default destination is 'file' -> Enter writes file to disk
       coordinator.dispatchKey(mkKey("return", { sequence: "\r" }))
       expect(fs.existsSync(expectedFile)).toBe(true)
+      expect(fs.readdirSync(cwd)).toEqual([])
       expect(notices.some((n) => n.includes(expectedFile))).toBe(true)
 
       await session.getTaskRuntime().dispose()

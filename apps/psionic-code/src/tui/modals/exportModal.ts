@@ -6,6 +6,7 @@
  * format (`markdown` | `jsonl` | `text`), redaction & tool-call inclusion toggles,
  * and inspect a live scrollable preview before exporting.
  */
+import os from "node:os"
 import path from "node:path"
 import {
   BoxRenderable,
@@ -17,6 +18,12 @@ import {
 } from "@opentui/core"
 import { redactAtifContent } from "@openagentsinc/shared/atif-traces.ts"
 import type { ChatMessage } from "../../chat/provider.ts"
+import {
+  formatConversationMarkdown,
+  formatMarkdownToolArguments,
+  resolveMarkdownExportsDir,
+  type MarkdownSubagentSummary
+} from "../../chat/transcript.ts"
 import { PSIONIC_GLYPHS } from "../layout.ts"
 import {
   cycleModalTab,
@@ -55,6 +62,10 @@ export interface ExportConversationInput {
   readonly redactSecrets: boolean
   readonly includeToolCalls: boolean
   readonly exportedAt?: string | undefined
+  readonly startedAt?: string | undefined
+  readonly totalInputTokens?: number | undefined
+  readonly totalOutputTokens?: number | undefined
+  readonly subagents?: ReadonlyArray<MarkdownSubagentSummary> | undefined
 }
 
 export interface ExportModalState {
@@ -62,9 +73,14 @@ export interface ExportModalState {
   readonly tabs: ReadonlyArray<ModalTabSpec<ExportModalTabId>>
   readonly sessionId: string
   readonly cwd: string
+  readonly homeDir?: string | undefined
   readonly model: string
   readonly provider: string
   readonly history: ReadonlyArray<ChatMessage>
+  readonly startedAt?: string | undefined
+  readonly totalInputTokens?: number | undefined
+  readonly totalOutputTokens?: number | undefined
+  readonly subagents?: ReadonlyArray<MarkdownSubagentSummary> | undefined
   readonly destination: ExportDestination
   readonly format: ExportFormat
   readonly filePath: string
@@ -92,9 +108,14 @@ export interface ExportModalResult {
 export interface CreateExportModalOptions {
   readonly sessionId: string
   readonly cwd: string
+  readonly homeDir?: string | undefined
   readonly model: string
   readonly provider?: string | undefined
   readonly history: ReadonlyArray<ChatMessage>
+  readonly startedAt?: string | undefined
+  readonly totalInputTokens?: number | undefined
+  readonly totalOutputTokens?: number | undefined
+  readonly subagents?: ReadonlyArray<MarkdownSubagentSummary> | undefined
   readonly initialDestination?: ExportDestination | undefined
   readonly initialFormat?: ExportFormat | undefined
   readonly initialFilePath?: string | undefined
@@ -117,12 +138,16 @@ export function getExtensionForExportFormat(format: ExportFormat): string {
 }
 
 export function defaultExportFilePath(
-  cwd: string,
+  _cwd: string,
   sessionId: string,
-  format: ExportFormat
+  format: ExportFormat,
+  homeDir: string = os.homedir()
 ): string {
   const safeId = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "session"
-  return path.join(cwd, `psionic-session-${safeId}${getExtensionForExportFormat(format)}`)
+  return path.join(
+    resolveMarkdownExportsDir(homeDir),
+    `psionic-session-${safeId}${getExtensionForExportFormat(format)}`
+  )
 }
 
 export function formatExportContent(input: ExportConversationInput): string {
@@ -184,7 +209,7 @@ export function formatExportContent(input: ExportConversationInput): string {
         }
         if (input.includeToolCalls && msg.toolCalls && msg.toolCalls.length > 0) {
           for (const call of msg.toolCalls) {
-            lines.push(`  Tool: ${call.name}(${sanitize(call.arguments).slice(0, 160)})`)
+            lines.push(`  Tool: ${call.name}(${formatMarkdownToolArguments(sanitize(call.arguments))})`)
           }
         }
         lines.push("")
@@ -194,36 +219,44 @@ export function formatExportContent(input: ExportConversationInput): string {
   }
 
   // Markdown
-  const lines: Array<string> = [
-    `# Psionic Code Session — ${input.sessionId}`,
-    "",
-    `- **Workspace:** \`${input.cwd}\``,
-    `- **Model:** \`${input.model}\` (${input.provider})`,
-    `- **Exported:** ${exportedAt}`,
-    "",
-    "---",
-    ""
-  ]
-  let turn = 0
-  for (const msg of input.history) {
-    if (msg.role === "user") {
-      turn += 1
-      lines.push(`## Turn ${turn} — User`, "", sanitize(msg.content), "")
-    } else if (msg.role === "assistant") {
-      lines.push("### Assistant", "")
-      if (msg.content.trim().length > 0) {
-        lines.push(sanitize(msg.content), "")
-      }
-      if (input.includeToolCalls && msg.toolCalls && msg.toolCalls.length > 0) {
-        lines.push("**Tool calls:**", "")
-        for (const call of msg.toolCalls) {
-          lines.push(`- \`${call.name}(${sanitize(call.arguments).slice(0, 160)})\``)
-        }
-        lines.push("")
-      }
-    }
-  }
-  return `${lines.join("\n")}\n`
+  const mdHistory = input.redactSecrets
+    ? input.history.map((msg) => ({
+        ...msg,
+        content: sanitize(msg.content),
+        ...(msg.reasoningContent !== undefined
+          ? { reasoningContent: sanitize(msg.reasoningContent) }
+          : {}),
+        ...(msg.toolCalls !== undefined
+          ? {
+              toolCalls: msg.toolCalls.map((call) => ({
+                ...call,
+                arguments: sanitize(call.arguments)
+              }))
+            }
+          : {})
+      }))
+    : input.history
+  const mdSubagents =
+    input.subagents && input.redactSecrets
+      ? input.subagents.map((sub) => ({
+          ...sub,
+          description: sanitize(sub.description)
+        }))
+      : input.subagents
+
+  return formatConversationMarkdown({
+    sessionId: input.sessionId,
+    cwd: input.cwd,
+    model: input.model,
+    provider: input.provider,
+    history: mdHistory,
+    exportedAt,
+    startedAt: input.startedAt,
+    totalInputTokens: input.totalInputTokens,
+    totalOutputTokens: input.totalOutputTokens,
+    includeToolCalls: input.includeToolCalls,
+    subagents: mdSubagents
+  })
 }
 
 const EXPORT_FIELDS_ALL: ReadonlyArray<ExportFieldId> = [
@@ -294,7 +327,8 @@ export class ExportModalController {
     const redactSecrets = options.redactSecrets ?? true
     const includeToolCalls = options.includeToolCalls ?? true
     const filePath =
-      options.initialFilePath ?? defaultExportFilePath(options.cwd, options.sessionId, format)
+      options.initialFilePath ??
+      defaultExportFilePath(options.cwd, options.sessionId, format, options.homeDir)
     const previewContent = formatExportContent({
       sessionId: options.sessionId,
       cwd: options.cwd,
@@ -303,7 +337,11 @@ export class ExportModalController {
       history: options.history,
       format,
       redactSecrets,
-      includeToolCalls
+      includeToolCalls,
+      startedAt: options.startedAt,
+      totalInputTokens: options.totalInputTokens,
+      totalOutputTokens: options.totalOutputTokens,
+      subagents: options.subagents
     })
     const previewLines = previewContent.split("\n").length
 
@@ -312,9 +350,14 @@ export class ExportModalController {
       tabs: buildExportModalTabs(format, previewLines),
       sessionId: options.sessionId,
       cwd: options.cwd,
+      homeDir: options.homeDir,
       model: options.model,
       provider,
       history: options.history,
+      startedAt: options.startedAt,
+      totalInputTokens: options.totalInputTokens,
+      totalOutputTokens: options.totalOutputTokens,
+      subagents: options.subagents,
       destination,
       format,
       filePath,
@@ -353,7 +396,11 @@ export class ExportModalController {
       history: this.state.history,
       format: this.state.format,
       redactSecrets: this.state.redactSecrets,
-      includeToolCalls: this.state.includeToolCalls
+      includeToolCalls: this.state.includeToolCalls,
+      startedAt: this.state.startedAt,
+      totalInputTokens: this.state.totalInputTokens,
+      totalOutputTokens: this.state.totalOutputTokens,
+      subagents: this.state.subagents
     })
     const previewLines = previewContent.split("\n").length
     this.state = {
@@ -506,7 +553,12 @@ export class ExportModalController {
           EXPORT_FORMATS[(idx + dir + EXPORT_FORMATS.length) % EXPORT_FORMATS.length]!
         const nextPath = this.state.customPathEdited
           ? this.state.filePath
-          : defaultExportFilePath(this.state.cwd, this.state.sessionId, nextFmt)
+          : defaultExportFilePath(
+              this.state.cwd,
+              this.state.sessionId,
+              nextFmt,
+              this.state.homeDir
+            )
         this.state = { ...this.state, format: nextFmt, filePath: nextPath }
         this.recomputePreview()
         return { handled: true, redraw: true }

@@ -17,6 +17,7 @@ import {
   loadPromptHistory,
   loadSavedSession,
   openExistingSessionTranscript,
+  resolveMarkdownExportsDir,
   type ChatEndpoint
 } from "../src/index.ts"
 
@@ -105,11 +106,14 @@ describe("Round 1 parity — sessions, resume, history, compaction, /find, and d
       const exported = exportConversationMarkdown({
         sessionId: session.getSessionId(),
         cwd: tmpCwd,
+        homeDir: tmpHome,
         model: mockEndpoint.model,
         provider: mockEndpoint.provider,
         history: session.getHistory()
       })
       expect(fs.existsSync(exported.filePath)).toBe(true)
+      expect(exported.filePath.startsWith(resolveMarkdownExportsDir(tmpHome))).toBe(true)
+      expect(exported.filePath.startsWith(tmpCwd)).toBe(false)
       const md = fs.readFileSync(exported.filePath, "utf8")
       expect(md).toContain("Inspect the auth token refresh logic")
       expect(md).toContain("refreshToken()")

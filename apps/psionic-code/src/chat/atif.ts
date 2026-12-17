@@ -1041,6 +1041,14 @@ export function exportSession(options: ExportSessionOptions): ExportedSessionRes
         }))
       : options.history
 
+    const mdSubagents =
+      options.subagents && redact
+        ? options.subagents.map((sub) => ({
+            ...sub,
+            description: redactAtifContent(sub.description)
+          }))
+        : options.subagents
+
     if (!force && explicitTarget && fs.existsSync(filePath)) {
       throw new Error(
         `Export file already exists: ${filePath}. Existing files are preserved (pass --force to overwrite).`
@@ -1052,7 +1060,14 @@ export function exportSession(options: ExportSessionOptions): ExportedSessionRes
       model: options.model,
       provider: options.provider,
       history: mdHistory,
-      outputPath: filePath
+      outputPath: filePath,
+      homeDir,
+      exportedAt,
+      startedAt: options.startedAt,
+      state: options.state,
+      totalInputTokens: options.totalInputTokens,
+      totalOutputTokens: options.totalOutputTokens,
+      subagents: mdSubagents
     })
     return {
       filePath: md.filePath,
