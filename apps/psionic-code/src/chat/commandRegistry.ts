@@ -2554,6 +2554,11 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       .filter((p) => p.length > 0)
     const sub = parts[0]?.toLowerCase() ?? ""
     const homeDir = ctx.getHomeDir?.()
+    const teamsRootDir = ctx.getTeamManager?.()?.mailbox.teamsDir
+    const teamPathOptions = {
+      homeDir,
+      ...(teamsRootDir ? { teamsRootDir } : {})
+    }
     if (sub === "create" && parts[1]) {
       try {
         const created = createLocalTeamConfig(
@@ -2561,7 +2566,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
             name: parts[1],
             description: parts.slice(2).join(" ") || undefined
           },
-          { homeDir }
+          teamPathOptions
         )
         return {
           kind: "output",
@@ -2575,7 +2580,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         }
       }
     }
-    const teams = listLocalTeams({ homeDir })
+    const teams = listLocalTeams(teamPathOptions)
     const dagTasks = ctx.getTaskDagStore?.().list() ?? []
     const lines: Array<string> = [
       `Teams (${teams.length} local team${teams.length === 1 ? "" : "s"}, ${dagTasks.length} DAG task${dagTasks.length === 1 ? "" : "s"}):`

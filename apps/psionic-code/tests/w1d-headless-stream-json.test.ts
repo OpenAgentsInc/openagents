@@ -303,7 +303,8 @@ describe("Wave 1D (R2-06) — Bidirectional --input-format=stream-json NDJSON re
       }
     }
 
-    const mockMcp = new McpManager({ cwd: tmpDir, trustedWorkspace: true })
+    const tmpHome = makeTempDir("psionic-w1d-bidir-home-")
+    const mockMcp = new McpManager({ cwd: tmpDir, homeDir: tmpHome, trustedWorkspace: true })
     let lineBuf = ""
 
     const runPromise = runHeadlessPrompt({
@@ -311,6 +312,7 @@ describe("Wave 1D (R2-06) — Bidirectional --input-format=stream-json NDJSON re
       outputFormat: "stream-json",
       stdinStream: stdin,
       cwd: tmpDir,
+      homeDir: tmpHome,
       baseUrl: "http://127.0.0.1:9999/v1",
       model: "local/pq4a",
       permissionMode: "ask",
@@ -739,12 +741,14 @@ describe("Wave 1D (R2-06) — Extended NDJSON events, --include-partial-messages
 
   it("gates partial streaming events via includePartialMessages and emits real hook_*, api_retry, rate_limit, and task_* events in runHeadlessPrompt", async () => {
     const tmpDir = makeTempDir("psionic-w1d-events-")
+    const tmpHome = makeTempDir("psionic-w1d-events-home-")
 
     // 1. includePartialMessages: false suppresses delta/reasoning_delta/tool_call_draft while keeping done & result
     const noPartialOut: Array<string> = []
     const codeNoPartial = await runHeadlessPrompt({
       prompt: "hello",
       cwd: tmpDir,
+      homeDir: tmpHome,
       outputFormat: "stream-json",
       includePartialMessages: false,
       baseUrl: "http://127.0.0.1:9999/v1",
@@ -785,6 +789,7 @@ describe("Wave 1D (R2-06) — Extended NDJSON events, --include-partial-messages
     const codeHookOn = await runHeadlessPrompt({
       prompt: "run with hook",
       cwd: tmpDir,
+      homeDir: tmpHome,
       outputFormat: "stream-json",
       includeHookEvents: true,
       trustWorkspace: true,
@@ -814,6 +819,7 @@ describe("Wave 1D (R2-06) — Extended NDJSON events, --include-partial-messages
     const codeHookOff = await runHeadlessPrompt({
       prompt: "run without hook events",
       cwd: tmpDir,
+      homeDir: tmpHome,
       outputFormat: "stream-json",
       includeHookEvents: false,
       trustWorkspace: true,
@@ -844,6 +850,7 @@ describe("Wave 1D (R2-06) — Extended NDJSON events, --include-partial-messages
     const codeRetry = await runHeadlessPrompt({
       prompt: "hit rate limit",
       cwd: tmpDir,
+      homeDir: tmpHome,
       outputFormat: "stream-json",
       baseUrl: "http://127.0.0.1:9999/v1",
       model: "local/pq4a",
@@ -879,6 +886,7 @@ describe("Wave 1D (R2-06) — Extended NDJSON events, --include-partial-messages
     const codeTask = await runHeadlessPrompt({
       prompt: "run background bash",
       cwd: tmpDir,
+      homeDir: tmpHome,
       outputFormat: "stream-json",
       permissionMode: "auto",
       trustWorkspace: true,
@@ -1022,6 +1030,7 @@ describe("Wave 1D (R2-06) — Non-TTY piped stdin auto-print (3000ms peek helper
 describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command & skill dispatch", () => {
   it("dispatches built-in non-interactive slash commands (/help, /tools, /compact, /diff, /mode) and ignores file paths", async () => {
     const tmpDir = makeTempDir("psionic-w1d-slash-")
+    const tmpHome = makeTempDir("psionic-w1d-slash-home-")
 
     // Init tiny git repo so /diff works end-to-end
     execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" })
@@ -1044,6 +1053,7 @@ describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command &
       tmpDir,
       undefined,
       {
+        homeDir: tmpHome,
         decisionSettings: { enabled: false },
         trustedWorkspace: true,
         headless: true
@@ -1089,6 +1099,7 @@ describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command &
     const codeHelp = await runHeadlessPrompt({
       prompt: "/help",
       cwd: tmpDir,
+      homeDir: tmpHome,
       outputFormat: "json",
       baseUrl: "http://127.0.0.1:9999/v1",
       model: "local/pq4a",
@@ -1118,6 +1129,7 @@ describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command &
     const codeUnknown = await runHeadlessPrompt({
       prompt: "/definitely_unknown_slash_cmd",
       cwd: tmpDir,
+      homeDir: tmpHome,
       outputFormat: "text",
       baseUrl: "http://127.0.0.1:9999/v1",
       model: "local/pq4a",
@@ -1140,6 +1152,7 @@ describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command &
 
   it("expands and runs workspace custom .md commands and SKILL.md skills in headless -p '/...'", async () => {
     const tmpDir = makeTempDir("psionic-w1d-skills-")
+    const tmpHome = makeTempDir("psionic-w1d-skills-home-")
 
     // Create workspace custom command: .openagents/commands/audit-diff.md
     const cmdDir = path.join(tmpDir, ".openagents", "commands")
@@ -1166,6 +1179,7 @@ describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command &
     const codeCmd = await runHeadlessPrompt({
       prompt: "/audit-diff src/auth.ts",
       cwd: tmpDir,
+      homeDir: tmpHome,
       trustWorkspace: true,
       outputFormat: "stream-json",
       baseUrl: "http://127.0.0.1:9999/v1",
@@ -1199,6 +1213,7 @@ describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command &
     const codeSkill = await runHeadlessPrompt({
       prompt: "/quick-check packages/ui",
       cwd: tmpDir,
+      homeDir: tmpHome,
       trustWorkspace: true,
       outputFormat: "text",
       baseUrl: "http://127.0.0.1:9999/v1",
@@ -1240,6 +1255,7 @@ describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command &
     const codeForkSkill = await runHeadlessPrompt({
       prompt: "/fork-check src/index.ts",
       cwd: tmpDir,
+      homeDir: tmpHome,
       trustWorkspace: true,
       outputFormat: "json",
       baseUrl: "http://127.0.0.1:9999/v1",
@@ -1273,6 +1289,7 @@ describe("Wave 1D (R2-06) — Headless -p '/...' non-interactive slash command &
       outputFormat: "stream-json",
       stdinStream: bidirIn,
       cwd: tmpDir,
+      homeDir: tmpHome,
       trustWorkspace: true,
       baseUrl: "http://127.0.0.1:9999/v1",
       model: "local/pq4a",

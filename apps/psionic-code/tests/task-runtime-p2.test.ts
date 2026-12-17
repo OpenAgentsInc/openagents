@@ -48,6 +48,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
   it("runs bash with run_in_background=true, creates 0o600 disk log, tails safely by byte offset, and drains <task-notification> once via CAS", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-bg-bash-"))
     const tasksDir = path.join(tmpDir, ".tasks")
+    const homeDir = path.join(tmpDir, ".home")
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -59,6 +60,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
       undefined,
       {
         toolSurfaceMode: "all",
+        homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
         loadSettingsPermissions: false,
@@ -185,6 +187,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
   it("runs agent with run_in_background=true, returns immediately with taskId + outputFile, and emits <task-notification> on completion", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-bg-agent-"))
     const tasksDir = path.join(tmpDir, ".tasks")
+    const homeDir = path.join(tmpDir, ".home")
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -196,6 +199,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
       undefined,
       {
         toolSurfaceMode: "all",
+        homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
         loadSettingsPermissions: false,
@@ -287,6 +291,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
   it("promotes an in-flight foreground bash command via promoteForegroundTask() (Ctrl+B seam) without aborting the turn", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-fg-promote-"))
     const tasksDir = path.join(tmpDir, ".tasks")
+    const homeDir = path.join(tmpDir, ".home")
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -298,6 +303,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
       undefined,
       {
         toolSurfaceMode: "all",
+        homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
         loadSettingsPermissions: false,
@@ -528,6 +534,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
   it("task_stop terminates a running background bash subprocess group (sleep 30) cleanly with zero orphan processes", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-task-stop-"))
     const tasksDir = path.join(tmpDir, ".tasks")
+    const homeDir = path.join(tmpDir, ".home")
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -539,6 +546,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
       undefined,
       {
         toolSurfaceMode: "all",
+        homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
         loadSettingsPermissions: false,
@@ -640,6 +648,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
   it("schedules non-blocking System One systemone_review (diff risk review + gotcha harvest) after qualifying mutating turns", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-s1-review-"))
     const tasksDir = path.join(tmpDir, ".tasks")
+    const homeDir = path.join(tmpDir, ".home")
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -651,6 +660,7 @@ describe("Issue #14758 — Effect-scoped Background Task Runtime (P2)", () => {
       undefined,
       {
         toolSurfaceMode: "all",
+        homeDir,
         tasksDir,
         decisionSettings: { enabled: false },
         enableBackgroundReviews: true,

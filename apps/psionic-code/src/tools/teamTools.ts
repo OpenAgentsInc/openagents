@@ -8,6 +8,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import { assertTeamsWriteAllowed } from "../agents/mailbox.ts"
 import {
   LIST_AGENTS_TOOL_NAME,
   SEND_MESSAGE_TOOL_NAME,
@@ -354,8 +355,9 @@ export function resolveLocalTeamDir(
 }
 
 function writeLocalTeamConfigAtomic(teamDir: string, config: LocalTeamConfig): string {
-  fs.mkdirSync(path.join(teamDir, "inboxes"), { recursive: true })
   const configPath = path.join(teamDir, "config.json")
+  assertTeamsWriteAllowed(configPath, "writeLocalTeamConfigAtomic")
+  fs.mkdirSync(path.join(teamDir, "inboxes"), { recursive: true })
   const tmpPath = `${configPath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`
   fs.writeFileSync(tmpPath, `${JSON.stringify(config, null, 2)}\n`, "utf8")
   fs.renameSync(tmpPath, configPath)
@@ -562,6 +564,7 @@ export async function deleteLocalTeamConfig(
     }
   }
 
+  assertTeamsWriteAllowed(teamDir, "deleteLocalTeamConfig")
   fs.rmSync(teamDir, { recursive: true, force: true })
   return {
     ok: true,
@@ -843,6 +846,10 @@ export function createAllTeamTools(
 ): ReadonlyArray<WorkspaceTool> {
   return [
     ...createTeamTools(team),
-    ...createTeamLifecycleTools({ ...options, teamManager: options.teamManager ?? team })
+    ...createTeamLifecycleTools({
+      ...options,
+      teamsRootDir: options.teamsRootDir ?? team.mailbox.teamsDir,
+      teamManager: options.teamManager ?? team
+    })
   ]
 }

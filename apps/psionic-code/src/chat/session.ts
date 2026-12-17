@@ -2412,6 +2412,7 @@ export class ChatSession {
           initialHistory: input.initialHistory,
           worktreeRoot: input.worktreeRoot,
           homeDir: this.homeDir,
+          teamsDir: sessionOptions?.teamsDir,
           sandbox: this.getSandboxOptionsForChild(),
           trustedWorkspace: this.workspaceTrusted,
           scrubEnv: this.scrubEnvEnabled,

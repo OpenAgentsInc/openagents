@@ -8,6 +8,7 @@ export default defineConfig({
   root: here,
   test: {
     maxWorkers: 1,
+    setupFiles: ["./tests/setup-registry-guard.ts"],
     include: ["tests/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node"

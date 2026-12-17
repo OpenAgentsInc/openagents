@@ -416,8 +416,10 @@ export interface ImplicitTeamManagerDeps {
     options: { readonly preserveMode: true }
   ) => void
   readonly getParentTranscript?: (() => SessionTranscriptWriter | undefined) | undefined
+  readonly homeDir?: string | undefined
   readonly getHomeDir?: (() => string | undefined) | undefined
   readonly teamsDir?: string | undefined
+  readonly aliveCheck?: ((pid: number) => boolean) | undefined
   readonly subagentRegistry: SubagentRegistry
   readonly taskRuntime?: TaskRuntime | undefined
   readonly createChildSession: (input: SubagentSessionFactoryInput) => SubagentSessionLike
@@ -475,6 +477,7 @@ export class ImplicitTeamManager {
 
   private readonly deps: ImplicitTeamManagerDeps
   private readonly teammates = new Map<AgentId, TeammateRecord>()
+  private readonly recordedSubagentIds = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private teammateSeq = 0
   private leaderRegistered = false
@@ -486,8 +489,9 @@ export class ImplicitTeamManager {
     this.teamId = deps.teamId?.trim() || deps.sessionId
     this.leaderId = deps.leaderId
     this.mailbox = new TeamMailboxStore({
-      homeDir: deps.getHomeDir?.(),
-      teamsDir: deps.teamsDir
+      homeDir: deps.homeDir ?? deps.getHomeDir?.(),
+      teamsDir: deps.teamsDir,
+      aliveCheck: deps.aliveCheck
     })
     if (deps.autoRegisterLeader === true) {
       this.ensureLeaderRegisteredSync()
@@ -559,6 +563,7 @@ export class ImplicitTeamManager {
   }): void {
     if (this.disposed) return
     this.ensureLeaderRegisteredSync()
+    this.recordedSubagentIds.add(String(input.agentId))
     try {
       this.mailbox.registerAgentSync({
         agentId: input.agentId,
@@ -573,6 +578,26 @@ export class ImplicitTeamManager {
       })
     } catch {
       // Non-fatal
+    }
+  }
+
+  /**
+   * Prune dead-PID entries (`ESRCH` via `process.kill(pid, 0)`) from `registry.json`
+   * so `list_agents` and cross-session lookups never surface dead ghosts.
+   */
+  pruneDeadRegistryEntriesSync(aliveCheck?: (pid: number) => boolean): number {
+    try {
+      return this.mailbox.pruneDeadAgentsSync(aliveCheck)
+    } catch {
+      return 0
+    }
+  }
+
+  async pruneDeadRegistryEntries(aliveCheck?: (pid: number) => boolean): Promise<number> {
+    try {
+      return await this.mailbox.pruneDeadAgents(aliveCheck)
+    } catch {
+      return 0
     }
   }
 
@@ -1721,22 +1746,16 @@ export class ImplicitTeamManager {
         teammate.worktreeHandle = undefined
       }
       teammate.sidechain?.writer.flushSync()
-    teammate.transcriptWriter?.flushSync()
-      if (this.leaderRegistered) {
-        try {
-          this.mailbox.unregisterAgentSync(teammate.id, this.sessionId)
-        } catch {
-          // Ignore shutdown registry errors
-        }
-      }
+      teammate.transcriptWriter?.flushSync()
     }
-    if (this.leaderRegistered) {
+    if (this.leaderRegistered || this.recordedSubagentIds.size > 0 || this.teammates.size > 0) {
       try {
-        this.mailbox.unregisterAgentSync(this.leaderId, this.sessionId)
+        this.mailbox.unregisterSessionSync(this.sessionId)
       } catch {
         // Ignore shutdown registry errors
       }
     }
+    this.recordedSubagentIds.clear()
     this.notify()
   }
 }

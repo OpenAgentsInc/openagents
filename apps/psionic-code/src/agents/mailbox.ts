@@ -111,6 +111,36 @@ export const DEFAULT_MAILBOX_LOCK_OPTIONS: FileLockOptions = {
   retryDelayMs: 4
 }
 
+export type TeamsWriteGuard = (targetPath: string, operation: string) => void
+
+let activeTeamsWriteGuard: TeamsWriteGuard | undefined
+
+/**
+ * @internal Test-only hook used by Vitest setup to block and report unisolated
+ * writes targeting the user's real `~/.openagents/psionic-code/teams` directory.
+ */
+export function setTeamsWriteGuardForTests(guard: TeamsWriteGuard | undefined): void {
+  activeTeamsWriteGuard = guard
+}
+
+export function getTeamsWriteGuardForTests(): TeamsWriteGuard | undefined {
+  return activeTeamsWriteGuard
+}
+
+export function assertTeamsWriteAllowed(targetPath: string, operation: string): void {
+  activeTeamsWriteGuard?.(targetPath, operation)
+}
+
+/**
+ * Check whether a registered agent's PID is still alive via `process.kill(pid, 0)`.
+ * Returns `false` for non-integer / invalid PIDs (`<= 1`) or `ESRCH` (no such process);
+ * returns `true` when the process exists (including `EPERM`).
+ */
+export function isRegistryEntryPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false
+  return isProcessAlive(pid)
+}
+
 export function resolveTeamsDir(options?: {
   readonly homeDir?: string | undefined
   readonly teamsDir?: string | undefined
@@ -156,6 +186,7 @@ export interface TeamMailboxStoreOptions {
   readonly homeDir?: string | undefined
   readonly teamsDir?: string | undefined
   readonly lockOptions?: FileLockOptions | undefined
+  readonly aliveCheck?: ((pid: number) => boolean) | undefined
 }
 
 export interface RegisterAgentInput {
@@ -238,6 +269,7 @@ export interface ProcessedPermissionItem {
 export class TeamMailboxStore {
   readonly teamsDir: string
   private readonly lockOptions: FileLockOptions
+  private readonly aliveCheck: (pid: number) => boolean
 
   constructor(options: TeamMailboxStoreOptions = {}) {
     this.teamsDir = resolveTeamsDir(options)
@@ -245,6 +277,7 @@ export class TeamMailboxStore {
       ...DEFAULT_MAILBOX_LOCK_OPTIONS,
       ...options.lockOptions
     }
+    this.aliveCheck = options.aliveCheck ?? isRegistryEntryPidAlive
   }
 
   getRegistryFilePath(): string {
@@ -272,8 +305,28 @@ export class TeamMailboxStore {
 
   private writeRegistryUnlocked(agents: ReadonlyArray<RegisteredAgentEntry>): void {
     const filePath = this.getRegistryFilePath()
+    assertTeamsWriteAllowed(filePath, "writeRegistry")
     const payload = `${JSON.stringify({ schemaVersion: 1, agents }, null, 2)}\n`
     atomicWriteFileWithBackup(filePath, payload, { mode: 0o600, preserveBackup: false })
+  }
+
+  private partitionLiveEntries(
+    entries: ReadonlyArray<RegisteredAgentEntry>,
+    alive: (pid: number) => boolean = this.aliveCheck
+  ): {
+    readonly live: Array<RegisteredAgentEntry>
+    readonly prunedCount: number
+  } {
+    const live: Array<RegisteredAgentEntry> = []
+    let prunedCount = 0
+    for (const entry of entries) {
+      if (alive(entry.pid)) {
+        live.push(entry)
+      } else {
+        prunedCount += 1
+      }
+    }
+    return { live, prunedCount }
   }
 
   private readInboxUnlocked(filePath: string): Array<MailboxMessage> {
@@ -294,6 +347,7 @@ export class TeamMailboxStore {
     agentId: string,
     messages: ReadonlyArray<MailboxMessage>
   ): void {
+    assertTeamsWriteAllowed(filePath, "writeInbox")
     const payload = `${JSON.stringify(
       {
         schemaVersion: 1,
@@ -325,7 +379,8 @@ export class TeamMailboxStore {
       pid: input.pid ?? process.pid,
       updatedAt: input.updatedAt ?? new Date().toISOString()
     }
-    const filtered = entries.filter(
+    const { live } = this.partitionLiveEntries(entries)
+    const filtered = live.filter(
       (e) => !(e.agentId === next.agentId && e.sessionId === next.sessionId)
     )
     filtered.push(next)
@@ -336,6 +391,7 @@ export class TeamMailboxStore {
 
   registerAgentSync(input: RegisterAgentInput): RegisteredAgentEntry {
     const filePath = this.getRegistryFilePath()
+    assertTeamsWriteAllowed(filePath, "registerAgentSync")
     return withFileLockSync(
       filePath,
       () => this.upsertRegistryEntry(this.readRegistryUnlocked(), input),
@@ -345,6 +401,7 @@ export class TeamMailboxStore {
 
   async registerAgent(input: RegisterAgentInput): Promise<RegisteredAgentEntry> {
     const filePath = this.getRegistryFilePath()
+    assertTeamsWriteAllowed(filePath, "registerAgent")
     return withFileLock(
       filePath,
       () => this.upsertRegistryEntry(this.readRegistryUnlocked(), input),
@@ -364,12 +421,13 @@ export class TeamMailboxStore {
   ): RegisteredAgentEntry | undefined {
     const filePath = this.getRegistryFilePath()
     if (!fs.existsSync(filePath)) return undefined
+    assertTeamsWriteAllowed(filePath, "updateAgentStatusSync")
     return withFileLockSync(
       filePath,
       () => {
-        const entries = this.readRegistryUnlocked()
+        const { live, prunedCount } = this.partitionLiveEntries(this.readRegistryUnlocked())
         let updated: RegisteredAgentEntry | undefined
-        const next = entries.map((e) => {
+        const next = live.map((e) => {
           if (e.agentId !== agentId || e.sessionId !== sessionId) return e
           updated = {
             ...e,
@@ -381,7 +439,7 @@ export class TeamMailboxStore {
           }
           return updated
         })
-        if (updated) {
+        if (updated || prunedCount > 0) {
           this.writeRegistryUnlocked(next)
         }
         return updated
@@ -402,12 +460,13 @@ export class TeamMailboxStore {
   ): Promise<RegisteredAgentEntry | undefined> {
     const filePath = this.getRegistryFilePath()
     if (!fs.existsSync(filePath)) return undefined
+    assertTeamsWriteAllowed(filePath, "updateAgentStatus")
     return withFileLock(
       filePath,
       () => {
-        const entries = this.readRegistryUnlocked()
+        const { live, prunedCount } = this.partitionLiveEntries(this.readRegistryUnlocked())
         let updated: RegisteredAgentEntry | undefined
-        const next = entries.map((e) => {
+        const next = live.map((e) => {
           if (e.agentId !== agentId || e.sessionId !== sessionId) return e
           updated = {
             ...e,
@@ -419,7 +478,7 @@ export class TeamMailboxStore {
           }
           return updated
         })
-        if (updated) {
+        if (updated || prunedCount > 0) {
           this.writeRegistryUnlocked(next)
         }
         return updated
@@ -431,18 +490,22 @@ export class TeamMailboxStore {
   unregisterAgentSync(agentId: string, sessionId?: string): boolean {
     const filePath = this.getRegistryFilePath()
     if (!fs.existsSync(filePath)) return false
+    assertTeamsWriteAllowed(filePath, "unregisterAgentSync")
     return withFileLockSync(
       filePath,
       () => {
         const entries = this.readRegistryUnlocked()
-        const remaining = entries.filter((e) =>
+        const { live, prunedCount } = this.partitionLiveEntries(entries)
+        const remaining = live.filter((e) =>
           sessionId !== undefined
             ? !(e.agentId === agentId && e.sessionId === sessionId)
             : e.agentId !== agentId
         )
-        if (remaining.length === entries.length) return false
-        this.writeRegistryUnlocked(remaining)
-        return true
+        const removedTarget = remaining.length !== live.length
+        if (removedTarget || prunedCount > 0) {
+          this.writeRegistryUnlocked(remaining)
+        }
+        return removedTarget
       },
       this.lockOptions
     )
@@ -451,18 +514,80 @@ export class TeamMailboxStore {
   async unregisterAgent(agentId: string, sessionId?: string): Promise<boolean> {
     const filePath = this.getRegistryFilePath()
     if (!fs.existsSync(filePath)) return false
+    assertTeamsWriteAllowed(filePath, "unregisterAgent")
     return withFileLock(
       filePath,
       () => {
         const entries = this.readRegistryUnlocked()
-        const remaining = entries.filter((e) =>
+        const { live, prunedCount } = this.partitionLiveEntries(entries)
+        const remaining = live.filter((e) =>
           sessionId !== undefined
             ? !(e.agentId === agentId && e.sessionId === sessionId)
             : e.agentId !== agentId
         )
-        if (remaining.length === entries.length) return false
-        this.writeRegistryUnlocked(remaining)
-        return true
+        const removedTarget = remaining.length !== live.length
+        if (removedTarget || prunedCount > 0) {
+          this.writeRegistryUnlocked(remaining)
+        }
+        return removedTarget
+      },
+      this.lockOptions
+    )
+  }
+
+  unregisterSessionSync(sessionId: string): number {
+    const filePath = this.getRegistryFilePath()
+    if (!fs.existsSync(filePath)) return 0
+    assertTeamsWriteAllowed(filePath, "unregisterSessionSync")
+    return withFileLockSync(
+      filePath,
+      () => {
+        const entries = this.readRegistryUnlocked()
+        const { live, prunedCount } = this.partitionLiveEntries(entries)
+        const remaining = live.filter((e) => e.sessionId !== sessionId)
+        const removedCount = live.length - remaining.length
+        if (removedCount > 0 || prunedCount > 0) {
+          this.writeRegistryUnlocked(remaining)
+        }
+        return removedCount
+      },
+      this.lockOptions
+    )
+  }
+
+  pruneDeadAgentsSync(aliveCheck?: (pid: number) => boolean): number {
+    const filePath = this.getRegistryFilePath()
+    if (!fs.existsSync(filePath)) return 0
+    assertTeamsWriteAllowed(filePath, "pruneDeadAgentsSync")
+    const alive = aliveCheck ?? this.aliveCheck
+    return withFileLockSync(
+      filePath,
+      () => {
+        const entries = this.readRegistryUnlocked()
+        const { live, prunedCount } = this.partitionLiveEntries(entries, alive)
+        if (prunedCount > 0) {
+          this.writeRegistryUnlocked(live)
+        }
+        return prunedCount
+      },
+      this.lockOptions
+    )
+  }
+
+  async pruneDeadAgents(aliveCheck?: (pid: number) => boolean): Promise<number> {
+    const filePath = this.getRegistryFilePath()
+    if (!fs.existsSync(filePath)) return 0
+    assertTeamsWriteAllowed(filePath, "pruneDeadAgents")
+    const alive = aliveCheck ?? this.aliveCheck
+    return withFileLock(
+      filePath,
+      () => {
+        const entries = this.readRegistryUnlocked()
+        const { live, prunedCount } = this.partitionLiveEntries(entries, alive)
+        if (prunedCount > 0) {
+          this.writeRegistryUnlocked(live)
+        }
+        return prunedCount
       },
       this.lockOptions
     )
@@ -472,11 +597,26 @@ export class TeamMailboxStore {
     options: ListRegisteredAgentsOptions = {}
   ): ReadonlyArray<RegisteredAgentEntry> {
     const filePath = this.getRegistryFilePath()
+    assertTeamsWriteAllowed(filePath, "listRegisteredAgentsSync")
     if (!fs.existsSync(filePath)) return []
-    const alive = options.aliveCheck ?? isProcessAlive
+    const alive = options.aliveCheck ?? this.aliveCheck
     return withFileLockSync(
       filePath,
-      () => this.filterRegisteredAgents(this.readRegistryUnlocked(), options, alive),
+      () => {
+        const entries = this.readRegistryUnlocked()
+        if (options.includeStale !== true) {
+          const { live, prunedCount } = this.partitionLiveEntries(entries, alive)
+          if (prunedCount > 0) {
+            try {
+              this.writeRegistryUnlocked(live)
+            } catch {
+              // Best-effort pruning if registry file is read-only
+            }
+          }
+          return this.filterRegisteredAgents(live, options, alive)
+        }
+        return this.filterRegisteredAgents(entries, options, alive)
+      },
       this.lockOptions
     )
   }
@@ -485,11 +625,26 @@ export class TeamMailboxStore {
     options: ListRegisteredAgentsOptions = {}
   ): Promise<ReadonlyArray<RegisteredAgentEntry>> {
     const filePath = this.getRegistryFilePath()
+    assertTeamsWriteAllowed(filePath, "listRegisteredAgents")
     if (!fs.existsSync(filePath)) return []
-    const alive = options.aliveCheck ?? isProcessAlive
+    const alive = options.aliveCheck ?? this.aliveCheck
     return withFileLock(
       filePath,
-      () => this.filterRegisteredAgents(this.readRegistryUnlocked(), options, alive),
+      () => {
+        const entries = this.readRegistryUnlocked()
+        if (options.includeStale !== true) {
+          const { live, prunedCount } = this.partitionLiveEntries(entries, alive)
+          if (prunedCount > 0) {
+            try {
+              this.writeRegistryUnlocked(live)
+            } catch {
+              // Best-effort pruning if registry file is read-only
+            }
+          }
+          return this.filterRegisteredAgents(live, options, alive)
+        }
+        return this.filterRegisteredAgents(entries, options, alive)
+      },
       this.lockOptions
     )
   }
@@ -637,6 +792,7 @@ export class TeamMailboxStore {
     message: MailboxMessage
   ): Promise<MailboxMessage> {
     const filePath = this.getInboxFilePath(teamId, agentId)
+    assertTeamsWriteAllowed(filePath, "appendMessageToInbox")
     return withFileLock(
       filePath,
       () => {
@@ -654,6 +810,9 @@ export class TeamMailboxStore {
     options: ReadInboxOptions
   ): Promise<ReadonlyArray<MailboxMessage>> {
     const filePath = this.getInboxFilePath(options.teamId, agentId)
+    if (options.markRead === true) {
+      assertTeamsWriteAllowed(filePath, "readInbox(markRead)")
+    }
     if (!fs.existsSync(filePath)) return []
     return withFileLock(
       filePath,
@@ -713,6 +872,7 @@ export class TeamMailboxStore {
   ): Promise<number> {
     if (messageIds.length === 0) return 0
     const filePath = this.getInboxFilePath(options.teamId, agentId)
+    assertTeamsWriteAllowed(filePath, "ackMessages")
     if (!fs.existsSync(filePath)) return 0
     const idSet = new Set(messageIds)
     return withFileLock(

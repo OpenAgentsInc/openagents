@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import { isCloudFeatureEnabled } from "../src/features.ts"
 import { parseCliArgs } from "../src/cli.ts"
 import { makeAgentId } from "../src/contracts/ids.ts"
@@ -81,9 +81,29 @@ function makeSseResponse(chunks: ReadonlyArray<string>): Response {
   })
 }
 
+const tempHomes: Array<string> = []
+
+function makeTempHome(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempHomes.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempHomes.length > 0) {
+    const dir = tempHomes.pop()
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
 describe("Psionic Code subagent delegation", () => {
   it("exposes `agent` on root ChatSession and enforces least-privilege + depth-1 guard on child pools", () => {
-    const session = new ChatSession(mockEndpoint)
+    const session = new ChatSession(mockEndpoint, undefined, [], "local", undefined, undefined, process.cwd(), undefined, {
+      homeDir: makeTempHome("psionic-subagent-root-home-")
+    })
+    try {
     const names = session.getTools().map((t) => t.name)
     expect(names).toContain(AGENT_TOOL_NAME)
     expect(names).toContain("read")
@@ -113,6 +133,9 @@ describe("Psionic Code subagent delegation", () => {
     expect(generalTools).toContain("edit")
     expect(generalTools).toContain("bash")
     expect(generalTools).not.toContain(AGENT_TOOL_NAME)
+    } finally {
+      session.disposeLsp()
+    }
   })
 
   it("blocks nested delegation when invoked at depth >= 1", async () => {
@@ -287,16 +310,19 @@ describe("Psionic Code subagent delegation", () => {
       ])
     }
 
+    const tmpHome = makeTempHome("psionic-subagent-test-home-")
+    const session = new ChatSession(
+      mockEndpoint,
+      undefined,
+      [],
+      "auto",
+      undefined,
+      createDefaultWorkspaceTools(),
+      tmpDir,
+      undefined,
+      { homeDir: tmpHome }
+    )
     try {
-      const session = new ChatSession(
-        mockEndpoint,
-        undefined,
-        [],
-        "auto",
-        undefined,
-        createDefaultWorkspaceTools(),
-        tmpDir
-      )
 
       const events: ReadonlyArray<ChatTurnEvent> = await Effect.runPromise(
         Stream.runCollect(session.streamTurn("Delegate both tasks in parallel.", { fetchImpl }))
@@ -340,6 +366,7 @@ describe("Psionic Code subagent delegation", () => {
       expect(session.getSubagentRegistry().stopOrDismiss(visible[0]!.id)).toBe("dismissed")
       expect(session.getSubagentRegistry().listVisible()).toHaveLength(1)
     } finally {
+      session.disposeLsp()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
@@ -635,24 +662,39 @@ describe("Psionic Code subagent delegation", () => {
       ])
     }
 
-    const session = new ChatSession(mockEndpoint, undefined, cloudCatalog, "auto", cloudAuth)
-    const setSub = session.handleInput("/agents model carbon")
-    expect(setSub.kind).toBe("output")
-    if (setSub.kind === "output") {
-      expect(setSub.switchedSubagentModel).toBe(OPENAGENTS_CARBON_MODEL_ID)
-    }
-
-    await Effect.runPromise(
-      session
-        .streamTurn("Delegate to Carbon and Neon", { fetchImpl: hybridFetch })
-        .pipe(Stream.runDrain)
+    const sessionHome = makeTempHome("psionic-subagent-cloud-home-")
+    const session = new ChatSession(
+      mockEndpoint,
+      undefined,
+      cloudCatalog,
+      "auto",
+      cloudAuth,
+      undefined,
+      process.cwd(),
+      undefined,
+      { homeDir: sessionHome }
     )
+    try {
+      const setSub = session.handleInput("/agents model carbon")
+      expect(setSub.kind).toBe("output")
+      if (setSub.kind === "output") {
+        expect(setSub.switchedSubagentModel).toBe(OPENAGENTS_CARBON_MODEL_ID)
+      }
 
-    expect(observedSubagentRequests).toHaveLength(2)
-    expect(observedSubagentRequests.map((r) => r.model).sort()).toEqual([
-      OPENAGENTS_CARBON_MODEL_ID,
-      OPENAGENTS_NEON_MODEL_ID
-    ])
+      await Effect.runPromise(
+        session
+          .streamTurn("Delegate to Carbon and Neon", { fetchImpl: hybridFetch })
+          .pipe(Stream.runDrain)
+      )
+
+      expect(observedSubagentRequests).toHaveLength(2)
+      expect(observedSubagentRequests.map((r) => r.model).sort()).toEqual([
+        OPENAGENTS_CARBON_MODEL_ID,
+        OPENAGENTS_NEON_MODEL_ID
+      ])
+    } finally {
+      session.disposeLsp()
+    }
     for (const req of observedSubagentRequests) {
       expect(req.url).toBe("https://openagents.com/api/v1/chat/completions")
       expect(req.auth).toBe("Bearer oa_live_cloud_token")
@@ -873,8 +915,11 @@ describe("Psionic Code subagent delegation", () => {
       ])
     }
 
+    const delegateHome = makeTempHome("psionic-reasoning-delegate-home-")
+    let session: ChatSession | undefined
+    let autoSession: ChatSession | undefined
     try {
-      const session = new ChatSession(
+      session = new ChatSession(
         neonEndpoint,
         undefined,
         cloudCatalog,
@@ -883,7 +928,7 @@ describe("Psionic Code subagent delegation", () => {
         createDefaultWorkspaceTools(),
         tmpDir,
         undefined,
-        { reasoningEffort: "high" }
+        { reasoningEffort: "high", homeDir: delegateHome }
       )
 
       const setSubModel = session.handleInput("/agents model neon")
@@ -929,7 +974,17 @@ describe("Psionic Code subagent delegation", () => {
 
       // Verify `auto` effort on Cloud omits `reasoning_effort` (server default)
       const autoCalls: Array<string | undefined> = []
-      const autoSession = new ChatSession(neonEndpoint, undefined, cloudCatalog, "cloud", cloudAuth)
+      autoSession = new ChatSession(
+        neonEndpoint,
+        undefined,
+        cloudCatalog,
+        "cloud",
+        cloudAuth,
+        undefined,
+        tmpDir,
+        undefined,
+        { homeDir: delegateHome }
+      )
       await Effect.runPromise(
         autoSession
           .streamTurn("ping", {
@@ -972,6 +1027,8 @@ describe("Psionic Code subagent delegation", () => {
         fs.rmSync(tmpHome, { recursive: true, force: true })
       }
     } finally {
+      session?.disposeLsp()
+      autoSession?.disposeLsp()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
@@ -1858,6 +1915,7 @@ describe("Psionic Code subagent delegation", () => {
       ])
     }
 
+    const forkHome = makeTempHome("psionic-subagent-fork-home-")
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -1867,45 +1925,49 @@ describe("Psionic Code subagent delegation", () => {
       createDefaultWorkspaceTools(),
       process.cwd(),
       undefined,
-      { decisionSettings: { enabled: false } }
+      { homeDir: forkHome, decisionSettings: { enabled: false } }
     )
-    const agentsCmd = session.handleInput("/agents")
-    expect(agentsCmd.kind).toBe("output")
-    if (agentsCmd.kind === "output") {
-      expect(agentsCmd.text).toContain("fork")
-      expect(agentsCmd.text).toContain("verify")
-      expect(agentsCmd.text).toContain("past_chat")
+    try {
+      const agentsCmd = session.handleInput("/agents")
+      expect(agentsCmd.kind).toBe("output")
+      if (agentsCmd.kind === "output") {
+        expect(agentsCmd.text).toContain("fork")
+        expect(agentsCmd.text).toContain("verify")
+        expect(agentsCmd.text).toContain("past_chat")
+      }
+
+      await Effect.runPromise(
+        session
+          .streamTurn("Fork a child with exact parent context.", { fetchImpl: forkFetch })
+          .pipe(Stream.runDrain)
+      )
+
+      const parentReq = observedPayloads.find((p) => !p.isChild)
+      const childReq = observedPayloads.find((p) => p.isChild)
+      expect(parentReq).toBeDefined()
+      expect(childReq).toBeDefined()
+      // Byte-identical system prompt prefix for KV-cache reuse!
+      expect(childReq!.systemPrompt).toBe(parentReq!.systemPrompt)
+      // Child inherited parent user turn + placeholder tool result for pending agent call + lineage tag
+      expect(
+        childReq!.messages.some(
+          (m) => m.role === "user" && m.content.includes("Fork a child with exact parent context.")
+        )
+      ).toBe(true)
+      expect(
+        childReq!.messages.some(
+          (m) =>
+            m.role === "tool" &&
+            m.tool_call_id === "parent-fork-call-1" &&
+            m.content === FORK_PLACEHOLDER_TOOL_RESULT
+        )
+      ).toBe(true)
+      const childDirective = [...childReq!.messages].reverse().find((m) => m.role === "user")
+      expect(childDirective?.content).toContain(FORK_CHILD_LINEAGE_TAG)
+      expect(childDirective?.content).toContain("<fork_directive>")
+    } finally {
+      session.disposeLsp()
     }
-
-    await Effect.runPromise(
-      session
-        .streamTurn("Fork a child with exact parent context.", { fetchImpl: forkFetch })
-        .pipe(Stream.runDrain)
-    )
-
-    const parentReq = observedPayloads.find((p) => !p.isChild)
-    const childReq = observedPayloads.find((p) => p.isChild)
-    expect(parentReq).toBeDefined()
-    expect(childReq).toBeDefined()
-    // Byte-identical system prompt prefix for KV-cache reuse!
-    expect(childReq!.systemPrompt).toBe(parentReq!.systemPrompt)
-    // Child inherited parent user turn + placeholder tool result for pending agent call + lineage tag
-    expect(
-      childReq!.messages.some(
-        (m) => m.role === "user" && m.content.includes("Fork a child with exact parent context.")
-      )
-    ).toBe(true)
-    expect(
-      childReq!.messages.some(
-        (m) =>
-          m.role === "tool" &&
-          m.tool_call_id === "parent-fork-call-1" &&
-          m.content === FORK_PLACEHOLDER_TOOL_RESULT
-      )
-    ).toBe(true)
-    const childDirective = [...childReq!.messages].reverse().find((m) => m.role === "user")
-    expect(childDirective?.content).toContain(FORK_CHILD_LINEAGE_TAG)
-    expect(childDirective?.content).toContain("<fork_directive>")
   })
 
   it("isolates edits in temporary Git worktrees (keeping modified worktrees, auto-cleaning empty ones, and enforcing confinement)", async () => {
@@ -2086,6 +2148,7 @@ describe("Psionic Code subagent delegation", () => {
         ])
       }
 
+      const wtHome = makeTempHome("psionic-subagent-wt-home-")
       const session = new ChatSession(
         mockEndpoint,
         undefined,
@@ -2095,8 +2158,9 @@ describe("Psionic Code subagent delegation", () => {
         createDefaultWorkspaceTools(),
         tmpRepo,
         undefined,
-        { decisionSettings: { enabled: false } }
+        { homeDir: wtHome, decisionSettings: { enabled: false } }
       )
+      try {
 
       await Effect.runPromise(
         session
@@ -2138,6 +2202,9 @@ describe("Psionic Code subagent delegation", () => {
       })
       const worktreeLines = wtList.split("\n").filter((l) => l.startsWith("worktree "))
       expect(worktreeLines).toHaveLength(2)
+      } finally {
+        session.disposeLsp()
+      }
     } finally {
       for (const wt of keptWorktrees) {
         try {

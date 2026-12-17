@@ -622,6 +622,7 @@ describe("Issue #14766 — Leader Permission Bubbling & Out-of-Process Mailbox I
   it("bubbles worker mutating tool requests with worker attribution, writes back allow-session with preserveMode=true, and falls back to mailbox IPC for out-of-process workers", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-perm-bubble-"))
     const teamsDir = path.join(tmpDir, "teams")
+    const homeDir = path.join(tmpDir, "home")
     const leader = new ChatSession(
       mockEndpoint,
       undefined,
@@ -634,6 +635,7 @@ describe("Issue #14766 — Leader Permission Bubbling & Out-of-Process Mailbox I
       {
         toolSurfaceMode: "all",
         permissionMode: "ask",
+        homeDir,
         teamsDir,
         agentId: "leader-perm",
         agentName: "team-leader",
@@ -758,6 +760,7 @@ describe("Issue #14766 — Leader Permission Bubbling & Out-of-Process Mailbox I
         {
           toolSurfaceMode: "all",
           permissionMode: "ask",
+          homeDir,
           teamsDir,
           teamId: team.teamId,
           leaderAgentId: leader.getAgentId(),
@@ -853,6 +856,7 @@ describe("Issue #14766 — Coordinator Mode (--coordinator / /coordinator & 4-Ph
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-coord-guard-"))
     const teamsDir = path.join(tmpDir, "teams")
+    const homeDir = path.join(tmpDir, "home")
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -863,6 +867,7 @@ describe("Issue #14766 — Coordinator Mode (--coordinator / /coordinator & 4-Ph
       tmpDir,
       undefined,
       {
+        homeDir,
         teamsDir,
         decisionSettings: { enabled: false },
         loadSettingsPermissions: false
@@ -961,6 +966,7 @@ describe("Issue #14766 — Coordinator Mode (--coordinator / /coordinator & 4-Ph
   it("completes a full 4-phase Research -> Spec Synthesis -> Worktree Worker -> Verify orchestration loop in Coordinator Mode", async () => {
     const repoDir = initTempGitRepo("psionic-coord-loop-")
     const teamsDir = path.join(repoDir, ".teams-test")
+    const homeDir = path.join(repoDir, ".home-test")
     const session = new ChatSession(
       mockEndpoint,
       undefined,
@@ -972,6 +978,7 @@ describe("Issue #14766 — Coordinator Mode (--coordinator / /coordinator & 4-Ph
       undefined,
       {
         coordinatorMode: true,
+        homeDir,
         teamsDir,
         decisionSettings: { enabled: false },
         loadSettingsPermissions: false,
