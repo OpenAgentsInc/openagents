@@ -122,7 +122,7 @@ import {
 import {
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
-  isSupportedLocalPq4aModel,
+  isSupportedLocalModel,
   matchCatalogModel,
   optionToEndpoint,
   resolveKnownCloudModel,
@@ -732,10 +732,10 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     if (args.length === 0) {
       return { kind: "output", text: ctx.formatModelList(), openPicker: "model" }
     }
-    if (!cloudCapabilities.cloudEnabled && !isSupportedLocalPq4aModel(args)) {
+    if (!cloudCapabilities.cloudEnabled && !isSupportedLocalModel(args)) {
       return {
         kind: "output",
-        text: `Model '${args}' is not supported in Psionic Code v0.2. Only local PQ4A ('local/pq4a') is supported; PQ4A is required in this version.`
+        text: `Model '${args}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano'.`
       }
     }
     const matched = matchCatalogModel(ctx.getCatalog(), args)

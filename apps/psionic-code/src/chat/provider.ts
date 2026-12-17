@@ -85,12 +85,16 @@ export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: strin
   return endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4"
 }
 
-/** Returns concurrent slot cap for local Psionic Qwen4/PQ4A (`1` default unless `/props` > 1). */
+export function isLocalPsionicMetalEndpoint(endpoint: { readonly provider: string }): boolean {
+  return isLocalPsionicQwen4Endpoint(endpoint) || endpoint.provider === "psionic-nemochonk"
+}
+
+/** Returns concurrent slot cap for local Psionic Metal servers (`1` default unless `/props` > 1). */
 export function resolveLocalEndpointSlotLimit(endpoint: {
   readonly provider: string
   readonly maxSlots?: number | undefined
 }): number | undefined {
-  if (!isLocalPsionicQwen4Endpoint(endpoint)) return undefined
+  if (!isLocalPsionicMetalEndpoint(endpoint)) return undefined
   return endpoint.maxSlots !== undefined && Number.isFinite(endpoint.maxSlots) && endpoint.maxSlots >= 1
     ? Math.floor(endpoint.maxSlots)
     : 1
@@ -367,24 +371,70 @@ const PQ4A_ALLOWED_LOCAL_MODEL_IDS = new Set([
   "qwen4-35b-a3b"
 ])
 
+const MISTRAL_5_NANO_ALLOWED_LOCAL_MODEL_IDS = new Set([
+  "local/mistral-5-nano",
+  "mistral-5-nano",
+  "mistral-5-0-nano",
+  "nemochonk",
+  "nemochonk-nano",
+  "local/nemochonk-nano",
+  "local/psionic-nemochonk"
+])
+
 /**
- * Returns `true` when `modelId` identifies local PQ4A (Qwen4-35B-A3B + PQ4A surgical LoRA + DFlash2),
- * the sole model supported in Psionic Code v0.2.
+ * Returns `true` when `modelId` identifies local PQ4A (Qwen4-35B-A3B + PQ4A surgical LoRA + DFlash2).
  */
 export function isSupportedLocalPq4aModel(modelId: string): boolean {
   const normalized = modelId.trim().toLowerCase()
   return PQ4A_ALLOWED_LOCAL_MODEL_IDS.has(normalized)
 }
 
+/**
+ * Returns `true` when `modelId` identifies local Mistral 5 Nano (NemoChonk 95B-A7B on Apple Metal).
+ */
+export function isSupportedLocalMistral5NanoModel(modelId: string): boolean {
+  const normalized = modelId.trim().toLowerCase()
+  return MISTRAL_5_NANO_ALLOWED_LOCAL_MODEL_IDS.has(normalized)
+}
+
+/**
+ * Returns `true` when `modelId` identifies a supported local Psionic model (`local/pq4a` or `local/mistral-5-nano`).
+ */
+export function isSupportedLocalModel(modelId: string): boolean {
+  return isSupportedLocalPq4aModel(modelId) || isSupportedLocalMistral5NanoModel(modelId)
+}
+
 const FLAGSHIP_PSIONIC_PROBES: ReadonlyArray<{
+  readonly id: string
+  readonly label: string
   readonly provider: string
+  readonly port: number
   readonly baseUrl: string
   readonly aliases?: ReadonlyArray<string> | undefined
 }> = [
   {
+    id: "local/pq4a",
+    label: "PQ4A — Psionic Qwen 4 Abliterated (Local)",
     provider: "psionic-pq4a",
+    port: 8093,
     baseUrl: "http://127.0.0.1:8093/v1",
     aliases: ["local/pq4a", "pq4a", "pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "qwen4-35b-a3b"]
+  },
+  {
+    id: "local/mistral-5-nano",
+    label: "Mistral 5 Nano — NemoChonk 95B-A7B (Local Metal)",
+    provider: "psionic-nemochonk",
+    port: 8095,
+    baseUrl: "http://127.0.0.1:8095/v1",
+    aliases: [
+      "local/mistral-5-nano",
+      "mistral-5-nano",
+      "mistral-5-0-nano",
+      "nemochonk",
+      "nemochonk-nano",
+      "local/nemochonk-nano",
+      "local/psionic-nemochonk"
+    ]
   }
 ]
 
@@ -715,25 +765,25 @@ export async function discoverAvailableModelsDetailed(
     const flagshipResults = await Promise.all(
       FLAGSHIP_PSIONIC_PROBES.map(async (probe) => {
         const models = await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
-        const props = models.length > 0 ? await probePsionicServerProps(8093, fetchImpl, 500) : undefined
+        const props = models.length > 0 ? await probePsionicServerProps(probe.port, fetchImpl, 500) : undefined
         return { probe, models, props }
       })
     )
     for (const { probe, models, props } of flagshipResults) {
       for (const m of models) {
         const resolvedContextLimit = props?.contextWindowTokens ?? m.contextLimit
-        const pq4aActive = isPq4aLoraPath(props?.activeLoraPath)
+        const pq4aActive = probe.provider === "psionic-pq4a" && isPq4aLoraPath(props?.activeLoraPath)
         const mergedAliases = [
           ...(m.aliases ?? []),
           ...(probe.aliases ?? []),
-          ...(m.id && m.id !== "local/pq4a" ? [m.id] : [])
+          ...(m.id && m.id !== probe.id ? [m.id] : [])
         ]
         catalog.push({
-          id: "local/pq4a",
+          id: probe.id,
           label: pq4aActive
             ? "PQ4A — Psionic Qwen 4 Abliterated (Local · v24_L11_24)"
-            : "PQ4A — Psionic Qwen 4 Abliterated (Local)",
-          provider: "psionic-pq4a",
+            : probe.label,
+          provider: probe.provider,
           protocol: "openai",
           baseUrl: probe.baseUrl,
           status: "live",
@@ -762,15 +812,27 @@ export async function discoverAvailableModelsDetailed(
   if (includeLocal) {
     for (const spec of discoverInstalledLocalPsionicModels(homeDir)) {
       const targetUrl = `http://127.0.0.1:${spec.port}/v1`
-      if (catalog.some((c) => c.baseUrl === targetUrl && c.provider === "psionic-pq4a")) continue
+      const providerName = localPsionicProviderName(spec.kind)
+      if (catalog.some((c) => c.baseUrl === targetUrl && c.provider === providerName)) continue
+      const specAliases =
+        spec.kind === "nemochonk"
+          ? [
+              "mistral-5-nano",
+              "mistral-5-0-nano",
+              "nemochonk",
+              "nemochonk-nano",
+              "local/nemochonk-nano",
+              "local/psionic-nemochonk"
+            ]
+          : ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"]
       catalog.push({
         id: spec.id,
         label: spec.label,
-        provider: "psionic-pq4a",
+        provider: providerName,
         protocol: "openai",
         baseUrl: targetUrl,
         status: "local-installed",
-        aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"],
+        aliases: specAliases,
         localPsionic: spec
       })
     }
@@ -850,7 +912,12 @@ export const resolveChatSelection = (
             homeDir
           })
           const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
-          const liveId = matched.localPsionic.kind === "pq4a" ? "local/pq4a" : (liveModels[0]?.id ?? matched.id)
+          const liveId =
+            matched.localPsionic.kind === "pq4a"
+              ? "local/pq4a"
+              : matched.localPsionic.kind === "nemochonk"
+                ? "local/mistral-5-nano"
+                : (liveModels[0]?.id ?? matched.id)
           const provider = localPsionicProviderName(matched.localPsionic.kind)
           const updatedCatalog = catalog.map((item) =>
             item.id === matched.id
@@ -868,9 +935,9 @@ export const resolveChatSelection = (
       }
 
       if (preferredModel) {
-        if (!cloudCapabilities.cloudEnabled && explicitModel && !isSupportedLocalPq4aModel(explicitModel)) {
+        if (!cloudCapabilities.cloudEnabled && explicitModel && !isSupportedLocalModel(explicitModel)) {
           throw new ChatProviderError({
-            message: `Model '${explicitModel}' is not supported in Psionic Code v0.2. Only local PQ4A ('local/pq4a') is supported; PQ4A is required in this version.`
+            message: `Model '${explicitModel}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano'.`
           })
         }
         const matched = matchCatalogModel(catalog, preferredModel)
@@ -939,20 +1006,24 @@ export const resolveChatEndpoint = (
       readEnv(env, "OA_PSIONIC_ERGO_LOCAL_URL") ??
       readEnv(env, "OA_PSIONIC_ERGO_URL")
     const requestedModel = (options.model ?? readEnv(env, "PSIONIC_MODEL"))?.trim().toLowerCase()
+    const wantsMistral5Nano = requestedModel !== undefined && isSupportedLocalMistral5NanoModel(requestedModel)
     const wantsPq4a = requestedModel === undefined || isSupportedLocalPq4aModel(requestedModel)
-    if (explicitUrl || !wantsPq4a) {
+    if (explicitUrl || (!wantsPq4a && !wantsMistral5Nano)) {
       return resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
     }
+    const fastPort = wantsMistral5Nano ? 8095 : 8093
+    const fastProvider = wantsMistral5Nano ? "psionic-nemochonk" : "psionic-pq4a"
+    const fastModel = wantsMistral5Nano ? "local/mistral-5-nano" : "local/pq4a"
     const fetchImpl = options.fetchImpl ?? fetch
     return Effect.tryPromise({
       try: async (): Promise<ChatEndpoint | undefined> => {
-        const props = await probePsionicServerProps(8093, fetchImpl, 250)
+        const props = await probePsionicServerProps(fastPort, fetchImpl, 250)
         return props
           ? {
-              provider: "psionic-pq4a",
+              provider: fastProvider,
               protocol: "openai",
-              baseUrl: "http://127.0.0.1:8093/v1",
-              model: "local/pq4a",
+              baseUrl: `http://127.0.0.1:${fastPort}/v1`,
+              model: fastModel,
               ...(props.contextWindowTokens !== undefined
                 ? { contextLimit: props.contextWindowTokens }
                 : {}),

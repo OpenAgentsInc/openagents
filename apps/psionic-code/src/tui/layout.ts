@@ -144,6 +144,9 @@ export function formatModelDisplayName(
   if (lower === "local/pq4a" || lower === "openagents/pq4a" || lower === "pq4a") {
     return "PQ4A"
   }
+  if (lower === "local/mistral-5-nano" || lower === "mistral-5-nano" || lower === "nemochonk-nano") {
+    return "Mistral 5 Nano"
+  }
   if (lower === "openagents/pq4a-confidential" || lower === "pq4a-confidential") {
     return "PQ4A Confidential"
   }
@@ -204,6 +207,7 @@ export function formatEndpointBackend(
   const provider = endpoint.provider.trim().toLowerCase()
   if (
     provider === "psionic-pq4a" ||
+    provider === "psionic-nemochonk" ||
     provider === "psionic-qwen4" ||
     provider === "psionic-local"
   ) {

@@ -282,7 +282,7 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
       const rejected = session.handleInput("/model clef-flash:latest")
       expect(rejected.kind).toBe("output")
       if (rejected.kind === "output") {
-        expect(rejected.text).toContain("PQ4A is required")
+        expect(rejected.text).toContain("Supported local models: 'local/pq4a', 'local/mistral-5-nano'")
       }
       expect(session.handleInput("/model local/pq4a")).toMatchObject({
         kind: "output",
@@ -340,9 +340,9 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
       expect(session.getEndpoint().baseUrl).toBe("http://127.0.0.1:18197/v1")
       expect(session.getEndpoint().model).toBe("Qwen3.5-0.8B-Q8_0.gguf")
     } else {
-      // Non-PQ4A models are rejected in v0.2 local-only build
+      // Unsupported models are rejected in v0.2 local-only build
       if (switchRes.kind === "output") {
-        expect(switchRes.text).toContain("PQ4A is required")
+        expect(switchRes.text).toContain("Supported local models: 'local/pq4a', 'local/mistral-5-nano'")
       }
     }
   })

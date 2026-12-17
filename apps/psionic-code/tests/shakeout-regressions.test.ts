@@ -203,7 +203,7 @@ describe("programmatic shakeout regressions", () => {
             fetchImpl: async () => new Response("not found", { status: 404 })
           })
         )
-      ).rejects.toThrow(/PQ4A is required/)
+      ).rejects.toThrow(/Supported local models: 'local\/pq4a', 'local\/mistral-5-nano'/)
     }
   })
 })

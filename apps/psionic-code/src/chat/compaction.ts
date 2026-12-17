@@ -1334,6 +1334,8 @@ export function resolveMidTurnContextBudgetTokens(
   const isLocal =
     low.includes("pq4a") ||
     low.includes("psionic-pq4a") ||
+    low.includes("psionic-nemochonk") ||
+    low.includes("mistral-5-nano") ||
     low.includes("psionic-qwen") ||
     low.includes("psionic-inkling") ||
     endpoint.provider === "local"

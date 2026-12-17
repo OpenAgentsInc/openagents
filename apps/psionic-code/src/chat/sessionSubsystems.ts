@@ -249,6 +249,9 @@ export function resolveActiveModelLabel(
   if (endpoint.provider === "psionic-pq4a" || endpoint.model === "local/pq4a") {
     return "PQ4A — Psionic Qwen 4 Abliterated (35B-A3B MoE + v24_L11_24 surgical LoRA on local Apple Silicon Metal)"
   }
+  if (endpoint.provider === "psionic-nemochonk" || endpoint.model === "local/mistral-5-nano") {
+    return "Mistral 5 Nano — NemoChonk 95B-A7B MoE on local Apple Silicon Metal"
+  }
   return undefined
 }
 

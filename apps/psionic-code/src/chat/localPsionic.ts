@@ -52,7 +52,7 @@ export interface InstalledLocalPsionicModel {
   readonly loraDownloadUrl?: string | undefined
   readonly loraSha256?: string | undefined
   readonly port: number
-  readonly kind: "pq4a"
+  readonly kind: "pq4a" | "nemochonk"
 }
 
 const PsionicServerPropsSchema = Schema.Struct({
@@ -114,6 +114,7 @@ function existingFile(filePath: string): string | undefined {
 export function localPsionicProviderName(kind: InstalledLocalPsionicModel["kind"]): string {
   return Match.value(kind).pipe(
     Match.when("pq4a", () => "psionic-pq4a"),
+    Match.when("nemochonk", () => "psionic-nemochonk"),
     Match.exhaustive
   )
 }
@@ -165,6 +166,34 @@ export function discoverInstalledLocalPsionicModels(
       loraSha256: PQ4A_LORA_SHA256,
       port: 8093,
       kind: "pq4a"
+    })
+  }
+
+  const nemoDir = path.join(modelsDir, "mistral-5-nano")
+  const nemoParams = existingFile(path.join(nemoDir, "params.json"))
+  const nemoTekken = existingFile(path.join(nemoDir, "tekken.json"))
+  const nemoBinName = process.platform === "win32" ? "psionic-nemochonk-serve.exe" : "psionic-nemochonk-serve"
+  const nemoSearchDirs = [
+    ...bundledBinDirs,
+    path.join(homeDir, ".openagents", "bin")
+  ]
+  const nemoBin = resolveExecutableInDirs(nemoBinName, nemoSearchDirs)
+  if (nemoBin && isExecutableFile(nemoBin) && nemoParams && nemoTekken) {
+    const nemoKernels =
+      existingFile(path.join(path.dirname(nemoBin), "nemochonk-kernels.metal")) ??
+      existingFile(path.join(homeDir, ".openagents", "bin", "nemochonk-kernels.metal"))
+    found.push({
+      id: "local/mistral-5-nano",
+      label: "Mistral 5 Nano — NemoChonk 95B-A7B (Local Metal)",
+      binaryPath: nemoBin,
+      kernelsPath: nemoKernels,
+      modelPath: nemoDir,
+      mtpPath: undefined,
+      mmprojPath: undefined,
+      loraPath: undefined,
+      loraInstalled: true,
+      port: 8095,
+      kind: "nemochonk"
     })
   }
 
@@ -820,7 +849,11 @@ async function stopExistingPsionicOnPort(
           timeout: 2000
         })
         const cmdline = commRes.stdout.trim()
-        if (cmdline.includes("psionic-qwen4-serve") || cmdline.includes("psionic-inkling-serve")) {
+        if (
+          cmdline.includes("psionic-qwen4-serve") ||
+          cmdline.includes("psionic-nemochonk-serve") ||
+          cmdline.includes("psionic-inkling-serve")
+        ) {
           pids.add(pid)
         }
       } catch {
@@ -910,6 +943,12 @@ export function buildLocalPsionicLaunchPlans(
   ]
   if (spec.kernelsPath) {
     baseArgs.push("--kernels", spec.kernelsPath)
+  }
+
+  if (spec.kind === "nemochonk") {
+    const args = [...baseArgs]
+    if (supports("--model-id")) args.push("--model-id", spec.id)
+    return [{ label: "optimal", args }]
   }
 
   const candidates: Array<LocalPsionicLaunchPlan> = []
@@ -1061,6 +1100,14 @@ export async function ensureLocalPsionicServer(
     }
   }
 
+  // Only one >=4 GiB local Metal model may hold `/tmp/psionic-metal-heavy.lock` at once (#14688).
+  // Stop any sibling local Psionic server on the other port before booting `spec`.
+  const siblingPort = spec.port === 8093 ? 8095 : spec.port === 8095 ? 8093 : undefined
+  if (siblingPort !== undefined && (await isServerHealthy(siblingPort, fetchImpl))) {
+    options.onProgress?.(`Stopping sibling local Psionic server on port ${siblingPort} to free Metal slot…`)
+    await stopExisting(siblingPort, homeDir, fetchImpl)
+  }
+
   const resolvedLoraPath = spec.loraPath
     ? await ensureLoraFileOnDisk(spec, {
         onProgress: options.onProgress,
@@ -1083,6 +1130,7 @@ export async function ensureLocalPsionicServer(
   const userBinDir = path.resolve(homeDir, ".openagents", "bin")
   const resolvedBinDir = path.resolve(path.dirname(spec.binaryPath))
   if (
+    spec.kind === "pq4a" &&
     options.fetchImpl === undefined &&
     resolvedBinDir === userBinDir &&
     helpText !== undefined &&
