@@ -7,81 +7,35 @@ import os from "node:os";
 import path from "node:path";
 import { EffectPubSubEmitter } from "./effectEventBus.ts";
 import { Effect, PubSub, Stream } from "effect";
+import { preflightHuggingFaceGguf, type HfGgufPreflightOptions, type HfGgufPreflightResult } from "./ggufInspector.ts";
+import { validateHFToken, writeAtomicFile } from "./storeHelpers.ts";
 import {
-  preflightHuggingFaceGguf,
-  type HfGgufPreflightOptions,
-  type HfGgufPreflightResult,
-} from "./ggufInspector.ts";
-import {
-  validateHFToken,
-  writeAtomicFile,
-} from "./storeHelpers.ts";
-import {
-  DSPARK_MTP_COMPANION,
-  INKLING_2_MINI_CUSTOM,
-  INKLING_DEFAULT_LOOPS,
-  PSIONIC_COMPANION_CATALOG,
-  PSIONIC_MODEL_CATALOG,
-  QWEN4_35B_A3B_CUSTOM,
-  QWEN4_MMPROJ_BF16_COMPANION,
-  QWEN4_MTP_Q4KM_COMPANION,
-  getBaseVariant,
-  getCompanionById,
-  getVariantById,
-  isOverlayVariant,
-  resolveVariantModelFamily,
-  type PsionicCompanionFile,
-  type PsionicModelShard,
-  type PsionicModelVariant,
-  type SwarmLocator,
+  DSPARK_MTP_COMPANION, INKLING_2_MINI_CUSTOM, INKLING_DEFAULT_LOOPS,
+  PSIONIC_COMPANION_CATALOG, PSIONIC_MODEL_CATALOG, QWEN4_35B_A3B_CUSTOM,
+  QWEN4_MMPROJ_BF16_COMPANION, QWEN4_MTP_Q4KM_COMPANION,
+  getBaseVariant, getCompanionById, getVariantById, isOverlayVariant, resolveVariantModelFamily,
+  type PsionicCompanionFile, type PsionicModelShard, type PsionicModelVariant, type SwarmLocator,
 } from "./catalog.ts";
 import { getFreeDiskBytes } from "./hardware.ts";
 import { runSwarmFetch } from "./swarmSeedManager.ts";
 import {
-  downloadUrlToPartFileWithSwarm,
-  expectedArchitectureForVariant,
-  findQwen4RepackCacheFilesOnDisk,
-  inspectManifestGgufMetaOnDisk,
-  readVerifiedCompanionManifestFromDisk,
-  readVerifiedVariantManifestFromDisk,
-  resolveCustomModelVariantTarget,
-  validateGGUFHeader,
-  verifyAndPromoteShardsOnDisk,
-  verifyExistingShardsOnDisk,
-  verifyFileSha256OnDisk,
-  type DeleteVariantOptions,
-  type ExpectedGgufArchitecture,
-  type PsionicCompanionStatus,
-  type PsionicDownloadProgress,
-  type PsionicManifest,
-  type PsionicManifestGgufMeta,
-  type PsionicManifestShard,
-  type PsionicSecretStorage,
-  type PsionicStoreOptions,
-  type PsionicVariantInstallState,
-  type PsionicVariantStatus,
-  type VerifyFileResult,
+  downloadUrlToPartFileWithSwarm, expectedArchitectureForVariant, findQwen4RepackCacheFilesOnDisk,
+  inspectManifestGgufMetaOnDisk, readVerifiedCompanionManifestFromDisk, readVerifiedVariantManifestFromDisk,
+  resolveCustomModelVariantTarget, validateGGUFHeader, verifyAndPromoteShardsOnDisk,
+  verifyExistingShardsOnDisk, verifyFileSha256OnDisk,
+  type DeleteVariantOptions, type ExpectedGgufArchitecture, type PsionicCompanionStatus,
+  type PsionicDownloadProgress, type PsionicManifest, type PsionicManifestGgufMeta,
+  type PsionicManifestShard, type PsionicSecretStorage, type PsionicStoreOptions,
+  type PsionicVariantInstallState, type PsionicVariantStatus, type VerifyFileResult,
 } from "./storeIo.ts";
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export {
-  expectedArchitectureForVariant,
-  validateGGUFHeader,
-  validateHFToken,
-  type DeleteVariantOptions,
-  type ExpectedGgufArchitecture,
-  type HfGgufPreflightOptions,
-  type HfGgufPreflightResult,
-  type PsionicCompanionStatus,
-  type PsionicDownloadProgress,
-  type PsionicManifest,
-  type PsionicManifestGgufMeta,
-  type PsionicManifestShard,
-  type PsionicSecretStorage,
-  type PsionicStoreOptions,
-  type PsionicVariantInstallState,
-  type PsionicVariantStatus,
-  type VerifyFileResult,
+  expectedArchitectureForVariant, validateGGUFHeader, validateHFToken,
+  type DeleteVariantOptions, type ExpectedGgufArchitecture, type HfGgufPreflightOptions, type HfGgufPreflightResult,
+  type PsionicCompanionStatus, type PsionicDownloadProgress, type PsionicManifest, type PsionicManifestGgufMeta,
+  type PsionicManifestShard, type PsionicSecretStorage, type PsionicStoreOptions,
+  type PsionicVariantInstallState, type PsionicVariantStatus, type VerifyFileResult,
 };
 
 const DEFAULT_PROGRESS_INTERVAL_MS = 250;
