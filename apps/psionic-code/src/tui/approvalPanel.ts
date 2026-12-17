@@ -45,8 +45,8 @@ import {
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
-export const DEFAULT_TYPING_GUARD_WINDOW_MS = 450
-export const TYPING_GUARD_HINT_TEXT = "[typing guard active — press 1-4 or Enter]"
+export const DEFAULT_TYPING_GUARD_WINDOW_MS = 0
+export const TYPING_GUARD_HINT_TEXT = "[composer focused — Tab/Alt+A to review approval · Esc deny]"
 
 export type ApprovalChoiceAction =
   | "allow-once"
@@ -178,15 +178,19 @@ export interface ApprovalKeyResult {
 export interface ApprovalKeyOptions {
   readonly nowMs?: number | undefined
   readonly composerText?: string | undefined
+  readonly composerFocused?: boolean | undefined
   readonly passthroughComposerOnTypingGuard?: boolean | undefined
 }
 
 export interface ApprovalQueueControllerOptions {
+  /** Deprecated wall-clock guard (ignored: focus routing is deterministic with zero wall-clock timers). */
   readonly typingGuardWindowMs?: number | undefined
+  /** Live focus predicate for the composer editor (`() => renderer.currentFocusedEditor === input`). */
+  readonly isComposerFocused?: (() => boolean) | undefined
   /**
-   * When `true`, `handleKey` returns `{ handled: false, blockedByTypingGuard: true }`
-   * whenever `isTypingGuardActive()` is `true` (outside internal rule-edit/feedback sub-modes),
-   * allowing `chatApp.ts` to route `1`-`4`, `Enter`, and typing keys smoothly to the composer.
+   * When `true` (default), `handleKey` returns `{ handled: false, blockedByTypingGuard: true }`
+   * whenever the composer holds focus or has unsent draft text, routing `1`-`4`, `Enter`, and typing
+   * keys cleanly to the composer until explicit focus handoff (`Tab` / `Alt+A` / `focusApprovalPanel()`).
    */
   readonly passthroughComposerOnTypingGuard?: boolean | undefined
   /**
@@ -988,8 +992,8 @@ export function formatApprovalPreview(
  */
 export class ApprovalQueueController {
   private readonly queue: Array<QueuedApprovalEntry> = []
-  private readonly typingGuardWindowMs: number
   private passthroughComposerOnTypingGuard: boolean
+  private isComposerFocusedFn?: (() => boolean) | undefined
   private readonly persistRulesInternally: boolean
   private readonly now: () => number
   private readonly cwd?: string | undefined
@@ -1020,6 +1024,7 @@ export class ApprovalQueueController {
 
   private nextSeq = 0
   private lastComposerKeystrokeMs = 0
+  private composerFocused = false
   private composerHasUnsentText = false
   private panelFocusedOverride = false
   private selectedChoiceIndex = 0
@@ -1035,11 +1040,8 @@ export class ApprovalQueueController {
   private lastResolution: ApprovalDecisionResolution | undefined
 
   constructor(options?: ApprovalQueueControllerOptions) {
-    this.typingGuardWindowMs = Math.max(
-      0,
-      options?.typingGuardWindowMs ?? DEFAULT_TYPING_GUARD_WINDOW_MS
-    )
-    this.passthroughComposerOnTypingGuard = options?.passthroughComposerOnTypingGuard ?? false
+    this.isComposerFocusedFn = options?.isComposerFocused
+    this.passthroughComposerOnTypingGuard = options?.passthroughComposerOnTypingGuard ?? true
     this.persistRulesInternally = options?.persistRulesInternally ?? true
     this.now = options?.now ?? Date.now
     this.cwd = options?.cwd
@@ -1117,8 +1119,24 @@ export class ApprovalQueueController {
     return this.lastComposerKeystrokeMs
   }
 
+  setComposerFocusProbe(probe: (() => boolean) | undefined): void {
+    this.isComposerFocusedFn = probe
+  }
+
+  setComposerFocused(focused: boolean): void {
+    this.composerFocused = focused
+    if (focused) {
+      this.panelFocusedOverride = false
+    }
+  }
+
+  isPanelFocused(): boolean {
+    return this.panelFocusedOverride || (this.hasPending() && !this.isComposerFocusActive())
+  }
+
   recordComposerKeystroke(nowMs?: number): void {
     this.lastComposerKeystrokeMs = nowMs ?? this.now()
+    this.composerFocused = true
     this.panelFocusedOverride = false
   }
 
@@ -1126,6 +1144,9 @@ export class ApprovalQueueController {
     const nextHasUnsent = text.trim().length > 0
     if (nextHasUnsent && !this.composerHasUnsentText) {
       this.panelFocusedOverride = false
+    }
+    if (!nextHasUnsent && this.composerHasUnsentText && !this.isComposerFocusedFn) {
+      this.composerFocused = false
     }
     this.composerHasUnsentText = nextHasUnsent
   }
@@ -1139,34 +1160,57 @@ export class ApprovalQueueController {
   }
 
   /**
-   * Explicitly focuses the approval panel, clearing any active composer typing guard
-   * until the user types in the composer again.
+   * Explicitly hands focus from the composer to the approval panel until the user
+   * focuses/edits the composer again or all pending approvals resolve.
    */
   focusApprovalPanel(): void {
     this.lastComposerKeystrokeMs = 0
+    this.composerFocused = false
     this.panelFocusedOverride = true
     this.lastNotice = undefined
     this.onChange?.()
   }
 
-  getTypingGuardRemainingMs(nowMs?: number): number {
-    if (this.panelFocusedOverride) return 0
-    if (this.lastComposerKeystrokeMs <= 0 || this.typingGuardWindowMs <= 0) return 0
-    const elapsed = (nowMs ?? this.now()) - this.lastComposerKeystrokeMs
-    if (elapsed < 0) return this.typingGuardWindowMs
-    return Math.max(0, this.typingGuardWindowMs - elapsed)
+  /**
+   * Explicitly returns focus from the approval panel back to the composer.
+   */
+  blurApprovalPanel(): void {
+    this.panelFocusedOverride = false
+    this.composerFocused = true
+    this.lastNotice = undefined
+    this.onChange?.()
+  }
+
+  getTypingGuardRemainingMs(_nowMs?: number): number {
+    return 0
   }
 
   /**
-   * Returns `true` when composer typing guard is active to prevent accidental approval
-   * while the user is typing or holding unsent draft text in the composer.
+   * Deterministic focus check (zero wall-clock timers): returns `true` when the composer
+   * editor holds active focus or contains an unsent draft and the user has not explicitly
+   * handed focus to the approval panel.
    */
-  isTypingGuardActive(nowMs?: number, composerText?: string): boolean {
+  isComposerFocusActive(options?: {
+    readonly composerFocused?: boolean | undefined
+    readonly composerText?: string | undefined
+  }): boolean {
     if (this.panelFocusedOverride) return false
+    const liveFocused =
+      options?.composerFocused !== undefined
+        ? options.composerFocused
+        : this.isComposerFocusedFn
+          ? this.isComposerFocusedFn()
+          : this.composerFocused
+    if (liveFocused) return true
     const hasUnsent =
-      composerText !== undefined ? composerText.trim().length > 0 : this.composerHasUnsentText
-    if (hasUnsent) return true
-    return this.getTypingGuardRemainingMs(nowMs) > 0
+      options?.composerText !== undefined
+        ? options.composerText.trim().length > 0
+        : this.composerHasUnsentText
+    return hasUnsent
+  }
+
+  isTypingGuardActive(_nowMs?: number, composerText?: string): boolean {
+    return this.isComposerFocusActive({ composerText })
   }
 
   private resolveActiveRules(): ReadonlyArray<PermissionRule> {
@@ -1586,8 +1630,28 @@ export class ApprovalQueueController {
       return { handled: true, blockedByTypingGuard: false, resolved }
     }
 
-    // `Tab`: Amend inline feedback on BOTH Yes (`allow-*`) and No (`deny`)
+    const composerOwnsFocus = this.isComposerFocusActive({
+      composerFocused: options?.composerFocused,
+      composerText: options?.composerText
+    })
+
+    // `Alt+A`: Explicit focus toggle between composer and approval panel
+    if (key.meta && !key.ctrl && name.toLowerCase() === "a") {
+      if (composerOwnsFocus) {
+        this.focusApprovalPanel()
+      } else {
+        this.blurApprovalPanel()
+      }
+      return { handled: true, blockedByTypingGuard: false }
+    }
+
+    // `Tab`: When composer holds focus, `Tab` hands focus deterministically to the approval panel;
+    // once the approval panel holds focus, `Tab` amends inline feedback on Yes (`allow-*`) or No (`deny`).
     if (name === "tab" && !key.shift && !key.ctrl && !key.meta) {
+      if (composerOwnsFocus) {
+        this.focusApprovalPanel()
+        return { handled: true, blockedByTypingGuard: false }
+      }
       const highlighted = choices[this.selectedChoiceIndex] ?? choices[0]
       if (highlighted?.disabled) {
         this.lastNotice = "Selected option is unavailable for this request."
@@ -1603,30 +1667,23 @@ export class ApprovalQueueController {
       return { handled: true, blockedByTypingGuard: false }
     }
 
-    // Explicit `Esc` denies immediately even while typing guard is active
+    // Explicit `Esc` denies immediately
     if (name === "escape") {
       const resolved = this.decideCurrent("deny")
       return { handled: true, blockedByTypingGuard: false, resolved }
     }
 
-    // Composer typing-guard arbitration:
-    // - When `passthroughComposerOnTypingGuard` is enabled (or the user is actively mid-sentence
-    //   within the typing-guard window with non-empty composer text), yield `handled: false`
-    //   without executing `1`-`4` or `Enter` so `chatApp.ts` routes keystrokes safely to the composer.
-    const withinGuardWindow = this.getTypingGuardRemainingMs(options?.nowMs) > 0
-    const hasUnsentComposerText =
-      options?.composerText !== undefined
-        ? options.composerText.trim().length > 0
-        : this.composerHasUnsentText
-    const guardActive = this.isTypingGuardActive(options?.nowMs, options?.composerText)
+    // Deterministic focus arbitration (zero wall-clock timers):
+    // While the composer editor holds focus or contains unsent draft text, bare digits `1`-`4`,
+    // `Enter`, `Up`/`Down`, and single-letter shortcuts NEVER fire `allow`/`deny` regardless of pause duration.
     const passthrough =
       options?.passthroughComposerOnTypingGuard ?? this.passthroughComposerOnTypingGuard
 
-    if (guardActive && (passthrough || (withinGuardWindow && hasUnsentComposerText))) {
+    if (composerOwnsFocus) {
       this.lastNotice = TYPING_GUARD_HINT_TEXT
       this.onChange?.()
       return {
-        handled: false,
+        handled: !passthrough,
         blockedByTypingGuard: true,
         notice: TYPING_GUARD_HINT_TEXT
       }
@@ -1687,7 +1744,7 @@ export class ApprovalQueueController {
       return { handled: true, blockedByTypingGuard: false, resolved }
     }
 
-    // Single-letter shortcuts (`y`, `a`, `n`, `f`, `e`) are protected by the composer typing guard
+    // Single-letter shortcuts (`y`, `a`, `n`, `f`, `e`) when approval panel holds focus
     const lowerChar = !key.ctrl && !key.meta ? (name.length === 1 ? name : seq).toLowerCase() : ""
     if (
       lowerChar === "y" ||
@@ -1696,15 +1753,6 @@ export class ApprovalQueueController {
       lowerChar === "f" ||
       lowerChar === "e"
     ) {
-      if (this.isTypingGuardActive(options?.nowMs, options?.composerText)) {
-        this.lastNotice = TYPING_GUARD_HINT_TEXT
-        this.onChange?.()
-        return {
-          handled: true,
-          blockedByTypingGuard: true,
-          notice: TYPING_GUARD_HINT_TEXT
-        }
-      }
       if (lowerChar === "y") {
         const resolved = this.decideCurrent("allow-once")
         return { handled: true, blockedByTypingGuard: false, resolved }

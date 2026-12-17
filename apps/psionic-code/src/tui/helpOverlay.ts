@@ -18,16 +18,20 @@ import {
   t,
   type CliRenderer
 } from "@opentui/core"
+import { formatCommandBindings } from "@opentui/keymap/extras"
 import { BUILTIN_COMMANDS, type CommandDescriptor } from "../contracts/command.ts"
 import type { DiscoveredCustomCommand, DiscoveredSkillEntry } from "../skills/discovery.ts"
 import {
   DEFAULT_KEYBINDINGS,
   KEYMAP_CONTEXTS,
+  buildKeymapFormatOptions,
   resolveKeybindingsFilePath,
   type KeybindingSpec,
   type KeybindingWarning,
   type KeymapContext,
-  type KeymapDispatcher
+  type KeymapDispatcher,
+  type PsionicAnyKeyCommand,
+  type ShortcutCatalogEntry
 } from "./keymap.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import {
@@ -46,10 +50,14 @@ import type { PsionicThemeTokens } from "./theme.ts"
 // 1. `?` Instant Shortcut Overlay
 // ---------------------------------------------------------------------------
 
+export interface ShortcutOverlayBinding extends KeybindingSpec {
+  readonly formattedKey?: string | undefined
+}
+
 export interface ShortcutGroup {
   readonly context: KeymapContext
   readonly label: string
-  readonly bindings: ReadonlyArray<KeybindingSpec>
+  readonly bindings: ReadonlyArray<ShortcutOverlayBinding>
 }
 
 export type ShortcutOverlayAction = "close" | "open-help"
@@ -106,14 +114,20 @@ const SHORTCUT_OVERLAY_HINTS: ReadonlyArray<ModalActionHint> = [
 
 /**
  * Group live keybindings by `KeymapContext` in canonical order (putting
- * `global` and `composer` first for immediate scanability).
+ * `global` and `composer` first for immediate scanability) and enrich display
+ * labels via `@opentui/keymap/extras` `formatCommandBindings`.
  */
 export function groupKeybindingsForOverlay(
   bindings: ReadonlyArray<KeybindingSpec>,
-  contexts?: ReadonlyArray<KeymapContext>
+  contexts?: ReadonlyArray<KeymapContext>,
+  dispatcher?: KeymapDispatcher
 ): ReadonlyArray<ShortcutGroup> {
   const allowed = contexts ? new Set(contexts) : undefined
-  const byContext = new Map<KeymapContext, Array<KeybindingSpec>>()
+  const fmtOptions = buildKeymapFormatOptions()
+  const keymap = dispatcher?.getKeymap()
+  const catalog: ReadonlyMap<PsionicAnyKeyCommand, ShortcutCatalogEntry> | undefined =
+    dispatcher?.getShortcutCatalog(fmtOptions)
+  const byContext = new Map<KeymapContext, Array<ShortcutOverlayBinding>>()
   for (const b of bindings) {
     if (allowed && !allowed.has(b.context)) continue
     let list = byContext.get(b.context)
@@ -121,7 +135,13 @@ export function groupKeybindingsForOverlay(
       list = []
       byContext.set(b.context, list)
     }
-    list.push(b)
+    const parsedSeq = keymap ? keymap.parseKeySequence(b.key) : undefined
+    const formattedSingle =
+      parsedSeq && parsedSeq.length > 0
+        ? formatCommandBindings([{ sequence: parsedSeq }], fmtOptions)
+        : undefined
+    const formattedKey = catalog?.get(b.command)?.all ?? formattedSingle ?? b.key
+    list.push({ ...b, formattedKey })
   }
 
   const groups: Array<ShortcutGroup> = []
@@ -175,7 +195,7 @@ export function createShortcutOverlayState(
     options.bindings ?? options.dispatcher?.getBindings() ?? getFallbackDefaultBindings()
   const liveWarnings = options.warnings ?? options.dispatcher?.getWarnings() ?? []
   const activeContext = options.activeContext ?? options.dispatcher?.getActiveContext() ?? "composer"
-  const groups = groupKeybindingsForOverlay(liveBindings, options.contexts)
+  const groups = groupKeybindingsForOverlay(liveBindings, options.contexts, options.dispatcher)
   return {
     groups,
     warnings: liveWarnings,
@@ -213,7 +233,7 @@ export class ShortcutOverlayController {
     if (!this.dispatcher) return
     this.state = {
       ...this.state,
-      groups: groupKeybindingsForOverlay(this.dispatcher.getBindings(), this.contexts),
+      groups: groupKeybindingsForOverlay(this.dispatcher.getBindings(), this.contexts, this.dispatcher),
       warnings: this.dispatcher.getWarnings(),
       activeContext: this.dispatcher.getActiveContext()
     }
@@ -365,7 +385,7 @@ export function renderShortcutOverlay(
           continue
         }
         if (rowsRendered >= state.maxVisibleRows) break
-        const keyCol = b.key.padEnd(16)
+        const keyCol = (b.formattedKey ?? b.key).padEnd(18)
         const userTag = b.source === "user" ? " [user]" : ""
         colBox.add(
           new TextRenderable(renderer, {
@@ -486,16 +506,27 @@ const HELP_MODAL_HINTS: ReadonlyArray<ModalActionHint> = [
 ]
 
 function buildGeneralItems(
-  bindings: ReadonlyArray<KeybindingSpec>
+  bindings: ReadonlyArray<KeybindingSpec>,
+  dispatcher?: KeymapDispatcher
 ): ReadonlyArray<HelpGeneralItem> {
-  const bindingItems: Array<HelpGeneralItem> = bindings.map((b) => ({
-    kind: "keybinding",
-    key: b.key,
-    label: b.description,
-    detail: `${b.context} · ${b.command}`,
-    context: b.context,
-    source: b.source
-  }))
+  const fmtOptions = buildKeymapFormatOptions()
+  const catalog = dispatcher?.getShortcutCatalog(fmtOptions)
+  const seen = new Set<string>()
+  const bindingItems: Array<HelpGeneralItem> = []
+  for (const b of bindings) {
+    const dedupeKey = `${b.context}:${b.command}`
+    if (catalog && seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    const formatted = catalog?.get(b.command)?.all ?? b.key
+    bindingItems.push({
+      kind: "keybinding",
+      key: formatted,
+      label: b.description,
+      detail: `${b.context} · ${b.command}`,
+      context: b.context,
+      source: b.source
+    })
+  }
   return [...GENERAL_QUICK_TIPS, ...bindingItems]
 }
 
@@ -591,7 +622,7 @@ export function createHelpModalState(options: CreateHelpModalOptions = {}): Help
   const liveBindings =
     options.bindings ?? options.dispatcher?.getBindings() ?? getFallbackDefaultBindings()
   const warnings = options.warnings ?? options.dispatcher?.getWarnings() ?? []
-  const generalItems = buildGeneralItems(liveBindings)
+  const generalItems = buildGeneralItems(liveBindings, options.dispatcher)
   const commands = options.commands ?? BUILTIN_COMMANDS
   const customEntries = buildCustomEntries(options)
   const searchQuery = options.initialQuery ?? ""

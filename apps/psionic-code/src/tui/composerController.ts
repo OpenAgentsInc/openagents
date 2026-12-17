@@ -6,8 +6,8 @@
  */
 import { spawn } from "node:child_process"
 import {
-  TextRenderable, fg, t,
-  type BoxRenderable, type CliRenderer, type KeyEvent, type PasteEvent,
+  BoxRenderable, TextRenderable, fg, t,
+  type CliRenderer, type PasteEvent, type Renderable,
   type ScrollBoxRenderable, type TextareaRenderable
 } from "@opentui/core"
 import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
@@ -37,12 +37,13 @@ import {
 import { KeymapDispatcher } from "./keymap.ts"
 import { PSIONIC_GLYPHS, detectComposerMode, getComposerChromeStyle, type ComposerMode } from "./layout.ts"
 import type { ChatAppModalCoordinator, Wave3ModalDispatcher } from "./modalDispatcher.ts"
+import { configureModalOverlayContainer } from "./modalPrimitives.ts"
 import type { PromptQueue } from "./promptQueue.ts"
 import { keyEventToResumeInput, type ResumePickerState } from "./resumePicker.ts"
 import { DoubleEscDetector } from "./rewindModal.ts"
 import { copyToClipboardUnified, type UnifiedClipboardResult } from "./terminalProtocol.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
-import type { ToastInput } from "./toastQueue.ts"
+import { configureToastOverlayContainer, type ToastInput } from "./toastQueue.ts"
 import { BashTailBuffer } from "./toolRenderers.ts"
 
 const CTRL_C_EXIT_WINDOW_MS = 1800
@@ -320,6 +321,11 @@ export interface ComposerControllerDeps {
   readonly finishAndExit: () => Promise<void>
   readonly executeBashEscapePrompt: (rawCommand: string) => Promise<void>
   readonly runPrompt: (raw: string, opts?: { readonly displayUserText?: string | false | undefined; readonly images?: ReadonlyArray<ChatImageAttachment> | undefined }) => Promise<void>
+  readonly cwd?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly warmWorkspaceIndex?: boolean | undefined
+  readonly watchKeybindings?: boolean | undefined
+  readonly now?: (() => number) | undefined
 }
 
 export interface ComposerController {
@@ -341,19 +347,76 @@ export interface ComposerController {
   readonly dispose: () => void
 }
 
+function findRenderableById(root: Renderable, id: string): Renderable | undefined {
+  if (root.id === id) return root
+  for (const child of root.getChildren()) {
+    if ("getChildren" in child) {
+      const found = findRenderableById(child, id)
+      if (found) return found
+    }
+  }
+  return undefined
+}
+
 export function createComposerController(deps: ComposerControllerDeps): ComposerController {
   const { renderer, input, inputBox, promptGlyph, autocompleteBox } = deps
+  const effectiveCwd = deps.cwd ?? process.cwd()
+  const nowFn = deps.now ?? Date.now
   const pasteRegistry = new PasteRegistry()
   const imageRegistry = new ImageAttachmentRegistry()
   const promptStash = new PromptStash()
   const killRing = new ComposerKillRing()
   const undoStack = new ComposerUndoStack({ debounceMs: DEFAULT_UNDO_DEBOUNCE_MS })
   const reverseSearch = new ReverseHistorySearch()
-  const keymapDispatcher = new KeymapDispatcher()
-  const doubleEscDetector = new DoubleEscDetector()
-  const promptHistory = new PromptHistoryController({ project: process.cwd() })
-  const workspaceFileIndex = new WorkspaceFileIndex(process.cwd())
-  void workspaceFileIndex.warmAsync()
+  const keymapDispatcher = new KeymapDispatcher({
+    renderer,
+    homeDir: deps.homeDir,
+    onLeaderArm: () => {
+      if (!deps.isClosing()) deps.stopSpinner("Chord: ctrl+x …", deps.getTheme().text.accent)
+    },
+    onLeaderDisarm: () => {
+      if (!deps.isClosing() && !deps.isTurnActive()) deps.stopSpinner()
+    }
+  })
+  const doubleEscDetector = new DoubleEscDetector({ now: nowFn })
+  const promptHistory = new PromptHistoryController({
+    project: effectiveCwd,
+    ...(deps.homeDir ? { homeDir: deps.homeDir } : {})
+  })
+  const workspaceFileIndex = new WorkspaceFileIndex(effectiveCwd)
+  if (deps.warmWorkspaceIndex !== false) {
+    void workspaceFileIndex.warmAsync()
+  }
+
+  deps.modalCoordinator.stack.attachRenderer(renderer)
+  deps.getApprovalQueue().setComposerFocusProbe(() => renderer.currentFocusedEditor === input)
+
+  const toastSlotNode = findRenderableById(renderer.root, "psionic-toast-slot")
+  if (toastSlotNode instanceof BoxRenderable) {
+    configureToastOverlayContainer(renderer, toastSlotNode, deps.getTheme())
+  }
+  const modalSlotNode = findRenderableById(renderer.root, "psionic-modal-overlay")
+  if (modalSlotNode instanceof BoxRenderable) {
+    configureModalOverlayContainer(renderer, modalSlotNode, deps.getTheme(), { absolute: false })
+  }
+
+  const modeCleanups = [
+    keymapDispatcher.mode.push("subagent", () => deps.getPanelSelectedIndex() !== undefined),
+    keymapDispatcher.mode.push("approval", () => {
+      const aq = deps.getApprovalQueue()
+      return (
+        aq.hasPending() &&
+        !aq.isComposerFocusActive({
+          composerFocused: renderer.currentFocusedEditor === input,
+          composerText: input.plainText
+        })
+      )
+    }),
+    keymapDispatcher.mode.push("picker", () => Boolean(deps.getResumePickerState() || deps.getActivePickerState())),
+    keymapDispatcher.mode.push("search", () => deps.transcriptSearch.isActive()),
+    keymapDispatcher.mode.push("historySearch", () => reverseSearch.isActive()),
+    keymapDispatcher.mode.push("modal", () => deps.modalCoordinator.isOpen())
+  ]
 
   let activeComposerMode: ComposerMode = "prompt"
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
@@ -504,7 +567,15 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     if (deps.modalCoordinator.isOpen() || deps.getResumePickerState() || deps.getActivePickerState() || deps.transcriptSearch.isActive()) return
     if (deps.getPanelSelectedIndex() !== undefined) return
     const approvalQueue = deps.getApprovalQueue()
-    if (approvalQueue.hasPending() && !approvalQueue.isTypingGuardActive(undefined, input.plainText)) return
+    if (
+      approvalQueue.hasPending() &&
+      !approvalQueue.isComposerFocusActive({
+        composerFocused: renderer.currentFocusedEditor === input,
+        composerText: input.plainText
+      })
+    ) {
+      return
+    }
 
     if (autocompleteItems.length > 0) {
       const selected = autocompleteItems[autocompleteIndex]
@@ -601,6 +672,13 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   inputBox.onMouseDown = () => {
     if (deps.modalCoordinator.isOpen() || deps.getResumePickerState() || deps.getActivePickerState() || deps.transcriptSearch.isActive()) {
       input.blur(); return
+    }
+    const approvalQueue = deps.getApprovalQueue()
+    if (approvalQueue.hasPending() && approvalQueue.isPanelFocused()) {
+      approvalQueue.blurApprovalPanel()
+      input.focus()
+      renderer.requestRender()
+      return
     }
     if (deps.getPanelSelectedIndex() !== undefined) {
       deps.setPanelSelectedIndex(undefined); deps.refreshAgentPanel(); input.focus()
@@ -832,83 +910,168 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     return false
   })
 
-  keymapDispatcher.startWatching((r) => {
-    if (deps.isClosing()) return
-    deps.pushToast(
-      r.warnings.length > 0
-        ? { key: "keymap-reload", tier: "warning", message: `Reloaded keybindings with ${r.warnings.length} warning(s): ${r.warnings[0]?.message ?? ""}` }
-        : { key: "keymap-reload", tier: "info", message: `Reloaded keybindings (${r.bindingCount} bindings).` }
-    )
-  })
+  if (deps.watchKeybindings !== false) {
+    keymapDispatcher.startWatching((r) => {
+      if (deps.isClosing()) return
+      deps.pushToast(
+        r.warnings.length > 0
+          ? { key: "keymap-reload", tier: "warning", message: `Reloaded keybindings with ${r.warnings.length} warning(s): ${r.warnings[0]?.message ?? ""}` }
+          : { key: "keymap-reload", tier: "info", message: `Reloaded keybindings (${r.bindingCount} bindings).` }
+      )
+    })
+  }
 
-  renderer.keyInput.on("keypress", (key: KeyEvent) => {
+  const offKeyBefore = keymapDispatcher.intercept("key", (ctx) => {
+    const key = ctx.event
     const theme = deps.getTheme()
     const approvalQueue = deps.getApprovalQueue()
 
     if (deps.modalCoordinator.isOpen()) {
-      key.preventDefault()
-      deps.modalCoordinator.dispatchKey({ name: key.name, sequence: key.sequence, ctrl: key.ctrl, meta: key.meta, shift: key.shift, raw: key.raw })
-      if (!deps.modalCoordinator.isOpen()) { deps.syncActiveViewport(); input.focus() }
-      renderer.requestRender(); return
+      deps.modalCoordinator.dispatchKey({
+        name: key.name, sequence: key.sequence, ctrl: key.ctrl, meta: key.meta, shift: key.shift, raw: key.raw
+      })
+      if (!deps.modalCoordinator.isOpen()) {
+        deps.syncActiveViewport()
+        if (!renderer.currentFocusedRenderable || renderer.currentFocusedRenderable.isDestroyed) {
+          input.focus()
+        }
+      }
+      renderer.requestRender()
+      ctx.consume()
+      return
     }
 
+    if (keymapDispatcher.hasPendingSequence()) return
+
     if (reverseSearch.isActive()) {
-      key.preventDefault()
       if (key.name === "escape" || (key.ctrl && key.name === "c")) {
-        setComposerText(reverseSearch.cancel()); deps.stopSpinner("Reverse search cancelled.", theme.text.muted); return
+        setComposerText(reverseSearch.cancel())
+        deps.stopSpinner("Reverse search cancelled.", theme.text.muted)
+      } else if (key.ctrl && key.name === "r") {
+        reverseSearch.nextMatch()
+        deps.stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
+      } else if (key.ctrl && key.name === "s") {
+        reverseSearch.prevMatch()
+        deps.stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
+      } else if (key.name === "return" || key.name === "kpenter") {
+        setComposerText(reverseSearch.accept())
+        deps.stopSpinner()
+        renderer.requestRender()
+      } else if (key.name === "backspace" || key.name === "delete") {
+        reverseSearch.backspace()
+        deps.stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
+      } else if (!key.ctrl && !key.meta && key.sequence && key.sequence.length === 1 && key.sequence >= " ") {
+        reverseSearch.appendChar(key.sequence)
+        deps.stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
       }
-      if (key.ctrl && key.name === "r") { reverseSearch.nextMatch(); deps.stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent); return }
-      if (key.ctrl && key.name === "s") { reverseSearch.prevMatch(); deps.stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent); return }
-      if (key.name === "return" || key.name === "kpenter") {
-        setComposerText(reverseSearch.accept()); deps.stopSpinner(); renderer.requestRender(); return
-      }
-      if (key.name === "backspace" || key.name === "delete") { reverseSearch.backspace(); deps.stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent); return }
-      if (!key.ctrl && !key.meta && key.sequence && key.sequence.length === 1 && key.sequence >= " ") {
-        reverseSearch.appendChar(key.sequence); deps.stopSpinner(reverseSearch.formatPromptBar(), theme.text.accent)
-      }
+      ctx.consume()
       return
     }
 
     if (deps.transcriptSearch.isActive()) {
-      key.preventDefault()
-      if (deps.transcriptSearch.handleKey(keyEventToPickerInput(key)).action === "close") { deps.closeInteractiveOverlay(); return }
-      deps.refreshInteractiveOverlay(); return
-    }
-
-    if (approvalQueue.hasPending()) {
-      const handled = approvalQueue.handleKey(key, { composerText: input.plainText, passthroughComposerOnTypingGuard: true })
-      if (handled.handled) { key.preventDefault(); return }
+      if (deps.transcriptSearch.handleKey(keyEventToPickerInput(key)).action === "close") {
+        deps.closeInteractiveOverlay()
+      } else {
+        deps.refreshInteractiveOverlay()
+      }
+      ctx.consume()
+      return
     }
 
     const resumePickerState = deps.getResumePickerState()
     const activePickerState = deps.getActivePickerState()
 
+    if (approvalQueue.hasPending() && !resumePickerState && !activePickerState) {
+      const composerOwnsFocus = approvalQueue.isComposerFocusActive({
+        composerFocused: renderer.currentFocusedEditor === input,
+        composerText: input.plainText
+      })
+
+      // Explicit `Alt+A` focus toggle between composer and approval panel
+      if (key.meta && !key.ctrl && !key.shift && key.name.toLowerCase() === "a") {
+        if (composerOwnsFocus) {
+          input.blur()
+          approvalQueue.focusApprovalPanel()
+        } else {
+          approvalQueue.blurApprovalPanel()
+          input.focus()
+        }
+        renderer.requestRender()
+        ctx.consume()
+        return
+      }
+
+      if (!composerOwnsFocus) {
+        const res = approvalQueue.handleKey(key, {
+          composerFocused: false,
+          composerText: input.plainText
+        })
+        if (
+          !approvalQueue.hasPending() &&
+          !deps.modalCoordinator.isOpen() &&
+          deps.getPanelSelectedIndex() === undefined
+        ) {
+          input.focus()
+        }
+        if (res.handled) {
+          renderer.requestRender()
+          ctx.consume()
+          return
+        }
+      } else if (
+        key.name === "escape" &&
+        !key.ctrl &&
+        !key.meta &&
+        input.plainText.trim().length === 0 &&
+        autocompleteItems.length === 0
+      ) {
+        approvalQueue.decideCurrent("deny")
+        if (!approvalQueue.hasPending()) input.focus()
+        renderer.requestRender()
+        ctx.consume()
+        return
+      }
+    }
+
     if (!resumePickerState && !activePickerState && !deps.modalCoordinator.isOpen()) {
       if (key.ctrl && !key.meta && !key.shift && key.name === "d" && input.plainText.length === 0 && !deps.isTurnActive() && !approvalQueue.hasPending()) {
-        key.preventDefault(); void deps.finishAndExit(); return
+        ctx.consume(); void deps.finishAndExit(); return
       }
       if (key.ctrl && key.shift && !key.meta && key.name === "p") {
-        key.preventDefault(); deps.getWave3Modals().openModal("search", { args: input.plainText }); return
+        ctx.consume(); deps.getWave3Modals().openModal("search", { args: input.plainText }); return
       }
       if (!key.ctrl && !key.meta && key.sequence === "?" && input.plainText.length === 0 && autocompleteItems.length === 0) {
-        key.preventDefault(); deps.getWave3Modals().openModal("shortcuts"); return
+        ctx.consume(); deps.getWave3Modals().openModal("shortcuts"); return
       }
       if (autocompleteItems.length === 0 && !key.ctrl && !key.meta && (key.name === "tab" || key.name === "right") && input.cursorOffset === input.plainText.length) {
         const accepted = ghostController.accept(key.name === "tab" ? "tab" : "right", input.plainText, input.cursorOffset)
         if (accepted && accepted.accepted) {
-          key.preventDefault(); setComposerText(accepted.nextText, accepted.cursorOffset); parkImeCursor(); renderer.requestRender(); return
+          ctx.consume(); setComposerText(accepted.nextText, accepted.cursorOffset); parkImeCursor(); renderer.requestRender(); return
         }
+      }
+      // Explicit `Tab` handoff from focused composer to pending approval panel (when no autocomplete or ghost consumed Tab)
+      if (
+        approvalQueue.hasPending() &&
+        autocompleteItems.length === 0 &&
+        !key.ctrl &&
+        !key.meta &&
+        !key.shift &&
+        key.name === "tab"
+      ) {
+        input.blur()
+        approvalQueue.focusApprovalPanel()
+        renderer.requestRender()
+        ctx.consume()
+        return
       }
     }
 
-    const approvalCapturesFocus = approvalQueue.hasPending() && !approvalQueue.isTypingGuardActive(undefined, input.plainText)
+    const currentMode = keymapDispatcher.mode.current()
     const panelSelectedIndex = deps.getPanelSelectedIndex()
-    const currentContext = approvalCapturesFocus ? "approval" : resumePickerState || activePickerState ? "picker" : panelSelectedIndex !== undefined ? "subagent" : "composer"
-    keymapDispatcher.setActiveContext(currentContext)
 
-    if (currentContext === "composer" && autocompleteItems.length > 0 && panelSelectedIndex === undefined) {
+    if (currentMode === "composer" && autocompleteItems.length > 0 && panelSelectedIndex === undefined) {
       if (key.name === "down" || key.name === "up") {
-        key.preventDefault()
+        ctx.consume()
         autocompleteIndex = key.name === "down"
           ? (autocompleteIndex + 1) % autocompleteItems.length
           : (autocompleteIndex - 1 + autocompleteItems.length) % autocompleteItems.length
@@ -916,7 +1079,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
         renderer.requestRender(); return
       }
       if (key.name === "tab") {
-        key.preventDefault()
+        ctx.consume()
         const lcp = applyAutocompleteTabLcp(input.plainText, autocompleteItems, autocompleteIndex)
         if (lcp.applied) {
           recordUndoForce()
@@ -926,103 +1089,134 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
         }
         return
       }
-      if (key.name === "escape") { key.preventDefault(); closeAutocomplete(); return }
+      if (key.name === "escape") { ctx.consume(); closeAutocomplete(); return }
     }
 
-    if (currentContext === "composer" && (key.name === "return" || key.name === "kpenter") && !key.shift && !key.ctrl && !key.meta) {
+    if (currentMode === "composer" && (key.name === "return" || key.name === "kpenter") && !key.shift && !key.ctrl && !key.meta) {
       const cont = applyBackslashEnterContinuation(input.plainText, input.cursorOffset)
-      if (cont.applied) { key.preventDefault(); recordUndoForce(); setComposerText(cont.text, cont.cursor); renderer.requestRender(); return }
+      if (cont.applied) { ctx.consume(); recordUndoForce(); setComposerText(cont.text, cont.cursor); renderer.requestRender(); return }
     }
 
-    if (currentContext === "composer" && !key.ctrl && !key.meta) {
+    if (currentMode === "composer" && !key.ctrl && !key.meta) {
       if (key.name === "backspace") {
         const res = deletePillBackward(input.plainText, input.cursorOffset)
-        if (res.deletedPill) { key.preventDefault(); recordUndoForce(); setComposerText(res.text, res.cursor); renderer.requestRender(); return }
+        if (res.deletedPill) { ctx.consume(); recordUndoForce(); setComposerText(res.text, res.cursor); renderer.requestRender(); return }
       } else if (key.name === "delete") {
         const res = deletePillForward(input.plainText, input.cursorOffset)
-        if (res.deletedPill) { key.preventDefault(); recordUndoForce(); setComposerText(res.text, res.cursor); renderer.requestRender(); return }
+        if (res.deletedPill) { ctx.consume(); recordUndoForce(); setComposerText(res.text, res.cursor); renderer.requestRender(); return }
       } else if (key.name === "left" || key.name === "right") {
         const dir = key.name === "left" ? "left" : "right"
         const targetOffset = dir === "left" ? input.cursorOffset - 1 : input.cursorOffset + 1
         if (findPillAtOffset(input.plainText, targetOffset)) {
-          key.preventDefault()
+          ctx.consume()
           input.cursorOffset = snapCursorOutOfPills(input.plainText, targetOffset, dir)
           renderer.requestRender(); return
         }
       }
     }
 
-    if (currentContext === "composer" && key.name === "escape" && !key.ctrl && !key.meta && !deps.isTurnActive() && input.plainText.trim().length === 0 && autocompleteItems.length === 0 && deps.getViewingSubagentId() === undefined) {
-      if (doubleEscDetector.recordEscape()) { key.preventDefault(); deps.openRewindModal(); return }
+    if (
+      currentMode === "composer" &&
+      key.name === "escape" &&
+      !key.ctrl &&
+      !key.meta &&
+      !deps.isTurnActive() &&
+      !approvalQueue.hasPending() &&
+      input.plainText.trim().length === 0 &&
+      autocompleteItems.length === 0 &&
+      deps.getViewingSubagentId() === undefined
+    ) {
+      if (doubleEscDetector.recordEscape(nowFn())) { ctx.consume(); deps.openRewindModal(); return }
     } else if (key.name !== "escape") {
       doubleEscDetector.reset()
     }
 
-    if (currentContext === "composer" && !keymapDispatcher.hasPendingSequence()) {
-      const kr = dispatchComposerKillRingKey(killRing, input.plainText, input.cursorOffset, { name: key.name, ctrl: key.ctrl, meta: key.meta, shift: key.shift })
+    if (currentMode === "composer") {
+      const kr = dispatchComposerKillRingKey(killRing, input.plainText, input.cursorOffset, {
+        name: key.name, ctrl: key.ctrl, meta: key.meta, shift: key.shift
+      })
       if (kr.handled && kr.action !== "yank" && kr.action !== "yankPop") {
-        key.preventDefault()
-        if (kr.text !== input.plainText || kr.cursor !== input.cursorOffset) { recordUndoForce(); setComposerText(kr.text, kr.cursor); renderer.requestRender() }
+        ctx.consume()
+        if (kr.text !== input.plainText || kr.cursor !== input.cursorOffset) {
+          recordUndoForce(); setComposerText(kr.text, kr.cursor); renderer.requestRender()
+        }
         return
       }
     }
 
-    const isKillOrYank = (key.ctrl && (key.name === "k" || key.name === "u" || key.name === "w" || key.name === "y")) || (key.meta && (key.name === "y" || key.name === "d" || key.name === "backspace"))
+    const isKillOrYank =
+      (key.ctrl && (key.name === "k" || key.name === "u" || key.name === "w" || key.name === "y")) ||
+      (key.meta && (key.name === "y" || key.name === "d" || key.name === "backspace"))
     if (!isKillOrYank) killRing.breakAccumulation()
 
-    const outcome = keymapDispatcher.dispatch(key)
-    if (outcome.handled) {
-      if (outcome.pending && outcome.pendingSequence.length > 0) deps.stopSpinner(`Chord: ${outcome.pendingSequence.join(" ")} …`, theme.text.accent)
-      return
-    }
+    // Readline history & queued-prompt browsing on Up / Ctrl+P (first row) & Down / Ctrl+N (last row)
+    if (currentMode === "composer" && panelSelectedIndex === undefined) {
+      const isHistoryUp =
+        (key.name === "up" && !key.shift && !key.ctrl && !key.meta) ||
+        (key.name === "p" && key.ctrl && !key.shift && !key.meta)
+      const isHistoryDown =
+        (key.name === "down" && !key.shift && !key.ctrl && !key.meta) ||
+        (key.name === "n" && key.ctrl && !key.shift && !key.meta)
 
-    if (approvalQueue.hasPending() && !approvalQueue.isTypingGuardActive(undefined, input.plainText)) { key.preventDefault(); return }
-    if (resumePickerState) { key.preventDefault(); deps.dispatchResumePickerKey(keyEventToResumeInput(key)); return }
-    if (activePickerState) { key.preventDefault(); deps.dispatchActivePickerKey(keyEventToPickerInput(key)); return }
-    if (panelSelectedIndex !== undefined) {
-      if (!key.ctrl && !key.meta && key.sequence && key.sequence.length === 1 && key.sequence >= " ") {
-        deps.setPanelSelectedIndex(undefined); deps.refreshAgentPanel(); input.focus()
-      }
-      return
-    }
-
-    const visibleSubagents = deps.getVisibleSubagents()
-    if (key.name === "up" && !key.shift && !key.ctrl && !key.meta && isComposerAtFirstVisualRow(input)) {
-      if (input.plainText.trim().length === 0 && deps.promptQueue.size > 0) {
-        const popped = deps.promptQueue.popLatestForEdit()
-        if (popped) {
-          key.preventDefault()
-          const restoredText = popped.displayUserText ?? popped.text
-          if (popped.images && popped.images.length > 0) {
-            imageRegistry.restoreSnapshot(popped.images.map((img, i) => {
-              const idMatch = /\[Image #(\d+)\]/.exec(img.label ?? "")
-              const id = idMatch && idMatch[1] ? Number.parseInt(idMatch[1], 10) : i + 1
-              return { id, token: img.label ?? `[Image #${id}]`, mediaType: img.mediaType, dataBase64: img.dataBase64, byteLength: Math.floor((img.dataBase64.length * 3) / 4), source: "queue" }
-            }))
+      if (isHistoryUp && isComposerAtFirstVisualRow(input)) {
+        if (input.plainText.trim().length === 0 && deps.promptQueue.size > 0) {
+          const popped = deps.promptQueue.popLatestForEdit()
+          if (popped) {
+            ctx.consume()
+            const restoredText = popped.displayUserText ?? popped.text
+            if (popped.images && popped.images.length > 0) {
+              imageRegistry.restoreSnapshot(popped.images.map((img, i) => {
+                const idMatch = /\[Image #(\d+)\]/.exec(img.label ?? "")
+                const id = idMatch && idMatch[1] ? Number.parseInt(idMatch[1], 10) : i + 1
+                return { id, token: img.label ?? `[Image #${id}]`, mediaType: img.mediaType, dataBase64: img.dataBase64, byteLength: Math.floor((img.dataBase64.length * 3) / 4), source: "queue" }
+              }))
+            }
+            pendingHistoryText = restoredText; setComposerText(restoredText); approvalQueue.setComposerText(restoredText)
+            closeAutocomplete(); deps.refreshPromptQueueBar(); renderer.requestRender(); return
           }
-          pendingHistoryText = restoredText; setComposerText(restoredText); approvalQueue.setComposerText(restoredText)
-          closeAutocomplete(); deps.refreshPromptQueueBar(); renderer.requestRender(); return
         }
-      }
-      const previous = promptHistory.previous(input.plainText)
-      if (previous !== undefined) {
-        key.preventDefault(); pendingHistoryText = previous; setComposerText(previous); closeAutocomplete(); renderer.requestRender(); return
-      }
-    } else if (key.name === "down" && !key.shift && !key.ctrl && !key.meta && isComposerAtLastVisualRow(input)) {
-      if (promptHistory.isBrowsing()) {
-        const nextEntry = promptHistory.next()
-        if (nextEntry !== undefined) {
-          key.preventDefault(); pendingHistoryText = nextEntry; setComposerText(nextEntry); closeAutocomplete(); renderer.requestRender(); return
+        const previous = promptHistory.previous(input.plainText)
+        if (previous !== undefined) {
+          ctx.consume(); pendingHistoryText = previous; setComposerText(previous); closeAutocomplete(); renderer.requestRender(); return
         }
-      }
-      if (visibleSubagents.length > 0) {
-        key.preventDefault(); input.blur(); deps.setPanelSelectedIndex(deps.getViewingSubagentId() === undefined ? 1 : 0); deps.refreshAgentPanel(); return
+      } else if (isHistoryDown && isComposerAtLastVisualRow(input)) {
+        if (promptHistory.isBrowsing()) {
+          const nextEntry = promptHistory.next()
+          if (nextEntry !== undefined) {
+            ctx.consume(); pendingHistoryText = nextEntry; setComposerText(nextEntry); closeAutocomplete(); renderer.requestRender(); return
+          }
+        }
+        const visibleSubagents = deps.getVisibleSubagents()
+        if (key.name === "down" && visibleSubagents.length > 0) {
+          ctx.consume(); input.blur(); deps.setPanelSelectedIndex(deps.getViewingSubagentId() === undefined ? 1 : 0); deps.refreshAgentPanel(); return
+        }
       }
     }
+  })
 
-    if (!resumePickerState && !activePickerState && panelSelectedIndex === undefined && !key.ctrl && !key.meta &&
-      ((key.sequence && key.sequence.length === 1 && key.sequence >= " ") || key.name === "backspace" || key.name === "delete")) {
-      approvalQueue.setComposerText(input.plainText); approvalQueue.recordComposerKeystroke()
+  const offKeyAfter = keymapDispatcher.intercept("key:after", (ctx) => {
+    if (ctx.handled || ctx.reason === "intercept-consumed" || ctx.reason === "sequence-pending") return
+    const key = ctx.event
+    const resumePickerState = deps.getResumePickerState()
+    const activePickerState = deps.getActivePickerState()
+    if (resumePickerState) {
+      ctx.consume()
+      deps.dispatchResumePickerKey(keyEventToResumeInput(key))
+      return
+    }
+    if (activePickerState) {
+      ctx.consume()
+      deps.dispatchActivePickerKey(keyEventToPickerInput(key))
+      return
+    }
+    if (deps.getPanelSelectedIndex() !== undefined) {
+      if (!key.ctrl && !key.meta && key.sequence && key.sequence.length === 1 && key.sequence >= " ") {
+        deps.setPanelSelectedIndex(undefined)
+        deps.refreshAgentPanel()
+        input.focus()
+      } else {
+        ctx.consume()
+      }
     }
   })
 
@@ -1041,6 +1235,11 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       return true
     },
     setComposerText, syncComposerVisualState, closeAutocomplete, refreshAutocomplete, parkImeCursor,
-    dispose: () => keymapDispatcher.dispose()
+    dispose: () => {
+      offKeyAfter()
+      offKeyBefore()
+      for (const cleanup of modeCleanups.reverse()) cleanup()
+      keymapDispatcher.dispose()
+    }
   }
 }

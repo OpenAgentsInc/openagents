@@ -583,32 +583,200 @@ export function buildToastStyledText(
   return new StyledText(chunks)
 }
 
+export const TOAST_OVERLAY_Z_INDEX = 2600
+
 /**
- * Create a 1-row non-blocking OpenTUI toast notification bar (`selectable: false`).
+ * Suppress hardware terminal cursor bleed when a floating overlay covers the physical cursor cell
+ * (`packages/tui/src/ui/toast.tsx:60-67`).
+ */
+export function suppressHardwareCursorUnderRenderable(
+  renderer: CliRenderer,
+  box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+): void {
+  const cursor = renderer.getCursorState()
+  const x = cursor.x - 1
+  const y = cursor.y - 1
+  if (
+    !cursor.visible ||
+    x < box.x ||
+    x >= box.x + box.width ||
+    y < box.y ||
+    y >= box.y + box.height
+  ) {
+    return
+  }
+  renderer.setCursorPosition(cursor.x, cursor.y, false)
+}
+
+export interface CreateToastRenderableOptions {
+  readonly overlay?: boolean | undefined
+}
+
+/**
+ * Create a 1-row non-blocking OpenTUI toast notification bar (`selectable: false`)
+ * with `renderAfter` hardware-cursor bleed suppression.
  */
 export function createToastRenderable(
   renderer: CliRenderer,
   theme: PsionicThemeTokens,
   toast: ActiveToast,
-  pendingCount: number = 0
+  pendingCount: number = 0,
+  options?: CreateToastRenderableOptions
 ): BoxRenderable {
+  const isOverlay = options?.overlay === true
+  const cols = typeof renderer.width === "number" && renderer.width > 16 ? renderer.width : 80
   const box = new BoxRenderable(renderer, {
     id: `psionic-toast-${toast.id}`,
-    width: "100%",
+    ...(isOverlay
+      ? {
+          position: "absolute" as const,
+          zIndex: TOAST_OVERLAY_Z_INDEX,
+          top: 1,
+          right: 2,
+          maxWidth: Math.max(20, Math.min(60, cols - 6)),
+          backgroundColor: theme.surface.userMessage,
+          border: ["left", "right"] as const,
+          borderStyle: "single" as const,
+          borderColor: getToastTierColor(toast.tier, theme)
+        }
+      : {
+          width: "100%" as const
+        }),
     height: 1,
     paddingLeft: 1,
     paddingRight: 1,
     flexDirection: "row",
-    alignItems: "center"
+    alignItems: "center",
+    renderAfter() {
+      suppressHardwareCursorUnderRenderable(renderer, this)
+    }
   })
   box.add(
     new TextRenderable(renderer, {
       content: buildToastStyledText(toast, theme, pendingCount),
-      width: "100%",
+      ...(isOverlay ? {} : { width: "100%" as const }),
       height: 1,
       truncate: true,
       selectable: false
     })
   )
   return box
+}
+
+/**
+ * Configure a toast slot container as a floating `position: "absolute"` `zIndex: 2600`
+ * overlay (`top: 1`, `right: 2`) with `renderAfter` cursor-bleed suppression so showing/hiding
+ * toasts causes zero transcript `scrollBox` layout reflows.
+ */
+export function configureToastOverlayContainer(
+  renderer: CliRenderer,
+  container: BoxRenderable,
+  theme?: PsionicThemeTokens,
+  options?: { readonly host?: BoxRenderable | undefined }
+): BoxRenderable {
+  const targetHost =
+    options?.host ??
+    (container.parent?.id === "psionic-dock" && container.parent.parent instanceof BoxRenderable
+      ? container.parent.parent
+      : undefined)
+  if (targetHost && container.parent && container.parent !== targetHost) {
+    container.parent.remove(container)
+    targetHost.add(container)
+  }
+  const cols = typeof renderer.width === "number" && renderer.width > 16 ? renderer.width : 80
+  container.position = "absolute"
+  container.zIndex = TOAST_OVERLAY_Z_INDEX
+  container.top = 1
+  container.right = 2
+  container.width = Math.max(24, Math.min(60, cols - 6))
+  if (theme) {
+    container.backgroundColor = theme.surface.userMessage
+  }
+  container.renderAfter = function renderAfterToastOverlay() {
+    suppressHardwareCursorUnderRenderable(renderer, this)
+  }
+  return container
+}
+
+/**
+ * Mount a reactive `position: "absolute"` `zIndex: 2600` toast overlay layer onto `host`
+ * (defaults to `renderer.root`), automatically subscribing to `toastQueue` snapshots.
+ */
+export function mountToastOverlayLayer(
+  renderer: CliRenderer,
+  toastQueue: ToastQueueController,
+  getTheme: () => PsionicThemeTokens,
+  options?: { readonly host?: BoxRenderable | undefined; readonly id?: string | undefined }
+): { readonly container: BoxRenderable; readonly sync: () => void; readonly dispose: () => void } {
+  const container = new BoxRenderable(renderer, {
+    id: options?.id ?? "psionic-toast-overlay",
+    position: "absolute",
+    zIndex: TOAST_OVERLAY_Z_INDEX,
+    top: 1,
+    right: 2,
+    height: 0,
+    visible: false,
+    flexDirection: "column",
+    renderAfter() {
+      suppressHardwareCursorUnderRenderable(renderer, this)
+    }
+  })
+  const host = options?.host ?? renderer.root
+  host.add(container)
+
+  const renderSnapshot = (snapshot: ToastQueueSnapshot): void => {
+    if (renderer.isDestroyed || container.isDestroyed) return
+    for (const child of [...container.getChildren()]) {
+      container.remove(child)
+      child.destroyRecursively()
+    }
+    if (!snapshot.active) {
+      container.visible = false
+      container.height = 0
+    } else {
+      const theme = getTheme()
+      const cols = typeof renderer.width === "number" && renderer.width > 16 ? renderer.width : 80
+      container.maxWidth = Math.max(20, Math.min(60, cols - 6))
+      container.backgroundColor = theme.surface.userMessage
+      container.border = ["left", "right"]
+      container.borderStyle = "single"
+      container.borderColor = getToastTierColor(snapshot.active.tier, theme)
+      container.paddingLeft = 1
+      container.paddingRight = 1
+      container.visible = true
+      container.height = 1
+      container.add(
+        new TextRenderable(renderer, {
+          content: buildToastStyledText(snapshot.active, theme, snapshot.queued.length),
+          height: 1,
+          truncate: true,
+          selectable: false
+        })
+      )
+    }
+    renderer.requestRender()
+  }
+
+  const unsubscribe = toastQueue.subscribe(renderSnapshot)
+  renderSnapshot(toastQueue.getSnapshot())
+
+  const onResize = (): void => {
+    if (!renderer.isDestroyed && !container.isDestroyed && container.visible) {
+      renderSnapshot(toastQueue.getSnapshot())
+    }
+  }
+  renderer.on("resize", onResize)
+
+  return {
+    container,
+    sync: () => renderSnapshot(toastQueue.getSnapshot()),
+    dispose: () => {
+      unsubscribe()
+      renderer.off("resize", onResize)
+      if (!container.isDestroyed) {
+        container.parent?.remove(container)
+        container.destroyRecursively()
+      }
+    }
+  }
 }

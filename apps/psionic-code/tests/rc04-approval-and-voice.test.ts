@@ -96,7 +96,18 @@ describe("RC-04 — Approval Panel Typing-Guard Arbitration & 3x Rule Persistenc
     expect(controller.hasPending()).toBe(true)
     expect(settled).toBe(false)
 
-    // Also verify default (non-passthrough) controller blocks 1-4 and Enter when actively mid-sentence
+    // Even after a 60,000ms pause (zero wall-clock timers!), digits 1-4 and Enter still pass through to composer
+    clock += 60_000
+    const digitAfterLongPause = controller.handleKey(
+      { name: "2", sequence: "2" },
+      { nowMs: clock, composerText: composer }
+    )
+    expect(digitAfterLongPause.handled).toBe(false)
+    expect(digitAfterLongPause.blockedByTypingGuard).toBe(true)
+    expect(controller.hasPending()).toBe(true)
+    expect(settled).toBe(false)
+
+    // Also verify default controller never fires 1-4 or Enter while composer holds focus
     const defaultCtrl = new ApprovalQueueController({ now: () => clock })
     defaultCtrl.recordComposerKeystroke(clock)
     void defaultCtrl.enqueue({
@@ -112,8 +123,13 @@ describe("RC-04 — Approval Panel Typing-Guard Arbitration & 3x Rule Persistenc
     ).toBe(false)
     expect(defaultCtrl.hasPending()).toBe(true)
 
-    // Pressing `Tab` focuses the approval panel's internal feedback sub-input even while guard is active
-    const tabRes = controller.handleKey({ name: "tab" }, { nowMs: clock + 120, composerText: composer })
+    // First `Tab` transfers focus deterministically to the approval panel; second `Tab` opens inline feedback
+    const focusTabRes = controller.handleKey({ name: "tab" }, { nowMs: clock + 120, composerText: composer })
+    expect(focusTabRes.handled).toBe(true)
+    expect(controller.isPanelFocused()).toBe(true)
+    expect(controller.isFeedbackMode()).toBe(false)
+
+    const tabRes = controller.handleKey({ name: "tab" }, { nowMs: clock + 125, composerText: composer })
     expect(tabRes.handled).toBe(true)
     expect(controller.isFeedbackMode()).toBe(true)
     for (const ch of "ok 1") {

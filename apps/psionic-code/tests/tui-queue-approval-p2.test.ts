@@ -645,17 +645,17 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
     expect(rmEval.behavior).toBe("ask")
   })
 
-  it("blocks accidental y/a/n keypresses during composer typing guard while allowing 1-4 / Enter / Esc and post-window y", async () => {
+  it("blocks accidental 1-4 / Enter / y / a / n while composer holds focus (zero wall-clock race) and routes cleanly on Tab / Alt+A handoff", async () => {
     let clock = 10_000
     const controller = new ApprovalQueueController({
       typingGuardWindowMs: DEFAULT_TYPING_GUARD_WINDOW_MS,
       now: () => clock
     })
 
-    // User was actively typing in the composer at t = 10_000
+    // User has active composer focus
     controller.recordComposerKeystroke(clock)
 
-    // Approval arrives 100ms later (within 450ms grace window)
+    // Approval arrives while user is in composer
     clock = 10_100
     let resolved1: ToolApprovalDecision | undefined
     const p1 = controller
@@ -669,13 +669,14 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
         return d
       })
 
-    // At t = 10_200 (200ms after last composer keystroke), stray y / a / n MUST be blocked
-    clock = 10_200
+    // Even after a 5,000ms pause (no 450ms wall-clock expiry!), composer focus prevents accidental approval
+    clock = 15_100
     expect(controller.isTypingGuardActive(clock)).toBe(true)
+    expect(controller.getTypingGuardRemainingMs(clock)).toBe(0)
 
-    for (const keyName of ["y", "a", "n"]) {
-      const res = controller.handleKey({ name: keyName, sequence: keyName }, { nowMs: clock })
-      expect(res.handled).toBe(true)
+    for (const keyName of ["y", "a", "n", "1", "2", "3", "4", "return"]) {
+      const res = controller.handleKey({ name: keyName, sequence: keyName === "return" ? "\r" : keyName }, { nowMs: clock })
+      expect(res.handled).toBe(false)
       expect(res.blockedByTypingGuard).toBe(true)
       expect(res.notice).toBe(TYPING_GUARD_HINT_TEXT)
       expect(res.resolved).toBeUndefined()
@@ -683,14 +684,18 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
     expect(controller.hasPending()).toBe(true)
     expect(resolved1).toBeUndefined()
 
-    // Explicit Enter STILL confirms cleanly even during typing guard!
+    // Explicit `Tab` transfers focus to the approval panel, where `Enter` confirms cleanly!
+    const handoff = controller.handleKey({ name: "tab" }, { nowMs: clock })
+    expect(handoff.handled).toBe(true)
+    expect(controller.isTypingGuardActive(clock)).toBe(false)
+
     const enterRes = controller.handleKey({ name: "return" }, { nowMs: clock })
     expect(enterRes.blockedByTypingGuard).toBe(false)
     expect(enterRes.resolved?.decision).toBe("allow")
     expect(await p1).toBe("allow")
 
-    // Second approval: after grace window clears (t = 10_500 >= 10_000 + 450) with empty composer, `y` works!
-    clock = 10_500
+    // Second approval: when composer is blurred & empty, `y` works immediately!
+    controller.setComposerFocused(false)
     const p2 = controller.enqueue({
       toolName: "bash",
       summary: "git diff",
@@ -701,20 +706,22 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
     expect(yRes.blockedByTypingGuard).toBe(false)
     expect(await p2).toBe("allow")
 
-    // Third approval: non-empty unsent composer text keeps typing guard active even after grace window
-    clock = 20_000
-    controller.setComposerText("yes please also run tests")
+    // Third approval: non-empty unsent composer draft keeps composer focus until explicit `Alt+A` handoff
+    clock = 30_000
+    controller.setComposerText("yes please also check item 4")
     const p3 = controller.enqueue({
       toolName: "bash",
       summary: "pnpm build",
       rawArgs: JSON.stringify({ command: "pnpm build" })
     })
     expect(controller.isTypingGuardActive(clock)).toBe(true)
-    const blockedN = controller.handleKey({ name: "n", sequence: "n" }, { nowMs: clock })
-    expect(blockedN.blockedByTypingGuard).toBe(true)
+    const blockedDigit4 = controller.handleKey({ name: "4", sequence: "4" }, { nowMs: clock })
+    expect(blockedDigit4.handled).toBe(false)
+    expect(blockedDigit4.blockedByTypingGuard).toBe(true)
     expect(controller.hasPending()).toBe(true)
 
-    // Explicit `4` denies cleanly even with unsent composer text
+    // Explicit `Alt+A` hands focus to approval panel, where `4` denies cleanly
+    controller.handleKey({ name: "a", sequence: "a", meta: true }, { nowMs: clock })
     const digit4 = controller.handleKey({ name: "4", sequence: "4" }, { nowMs: clock })
     expect(digit4.blockedByTypingGuard).toBe(false)
     expect(await p3).toBe("deny")
@@ -1034,17 +1041,21 @@ describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Gu
         if (!frame1.includes("- const a = 1") || !frame1.includes("+ const a = 2")) throw new Error("Missing diff preview")
         if (!frame1.includes(TYPING_GUARD_HINT_TEXT)) throw new Error("Missing typing guard hint")
 
-        // Stray y during typing guard must NOT approve or leak into composer
-        mockInput.pressKey("y")
+        // Typing in focused composer (including digits!) goes to composer, NEVER triggering approval
+        await mockInput.typeText("fix 1")
         await setup.renderOnce()
-        if (approval.size !== 2) throw new Error("Typing guard failed to block y")
-        if (composer.plainText !== "") throw new Error("Key leaked into composer")
+        if (approval.size !== 2) throw new Error("Composer typing accidentally resolved approval")
+        if (composer.plainText !== "fix 1") throw new Error("Expected composer to receive 'fix 1'")
 
-        // Enter confirms edit without submitting composer, surfacing bash preview
+        // Explicit Tab transfers focus to approval panel; Enter confirms edit without submitting composer
+        mockInput.pressTab()
+        composer.blur()
+        await setup.renderOnce()
         mockInput.pressEnter()
         if ((await pEdit) !== "allow") throw new Error("Expected edit allow")
         if (submittedCount !== 0) throw new Error("Composer submitted during approval")
 
+        // Second queued approval (bash) awaits explicit focus handoff or Esc deny
         await setup.renderOnce()
         const frame2 = setup.captureCharFrame()
         if (!frame2.includes("Permission required · bash (1 of 1)") || !frame2.includes("$ rm -rf /tmp/demo")) {

@@ -7,7 +7,10 @@
  * `diffModal`, `contextModal`, `doctorModal`, `mcpManagerModal`, etc.) compile
  * cleanly against a shared contract without editing `chatApp.ts`.
  */
-import type { KeyEvent } from "@opentui/core"
+import { BoxRenderable, type CliRenderer, type KeyEvent, type Renderable } from "@opentui/core"
+import type { PsionicThemeTokens } from "./theme.ts"
+
+export const MODAL_OVERLAY_Z_INDEX = 3000
 
 export type ModalOverlayPriority = "blocking" | "modal" | "sheet" | "popover"
 
@@ -65,7 +68,13 @@ export interface ModalStackEntry {
   readonly openedAt: number
 }
 
+export interface ModalStackControllerOptions {
+  readonly renderer?: CliRenderer | undefined
+  readonly onOpenStateChange?: ((open: boolean) => void) | undefined
+}
+
 export interface ModalStackController {
+  readonly attachRenderer: (renderer: CliRenderer | undefined) => void
   readonly push: <TState, TResult>(
     descriptor: ModalOverlayDescriptor<TState, TResult>
   ) => void
@@ -87,12 +96,135 @@ const PRIORITY_ORDER: Readonly<Record<ModalOverlayPriority, number>> = {
   blocking: 3
 }
 
+function isRenderableMountedInRoot(root: Renderable, candidate: Renderable): boolean {
+  if (candidate.isDestroyed) return false
+  for (const child of root.getChildren()) {
+    if (child === candidate) return true
+    if ("getChildren" in child && isRenderableMountedInRoot(child, candidate)) return true
+  }
+  return false
+}
+
+/**
+ * Suppress hardware terminal cursor bleed when a modal overlay covers the physical cursor cell.
+ */
+export function suppressModalCursorBleed(
+  renderer: CliRenderer,
+  box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+): void {
+  const cursor = renderer.getCursorState()
+  const x = cursor.x - 1
+  const y = cursor.y - 1
+  if (
+    !cursor.visible ||
+    x < box.x ||
+    x >= box.x + box.width ||
+    y < box.y ||
+    y >= box.y + box.height
+  ) {
+    return
+  }
+  renderer.setCursorPosition(cursor.x, cursor.y, false)
+}
+
+/**
+ * Configure an OpenTUI `BoxRenderable` as a `position: "absolute"` `zIndex: 3000` modal
+ * overlay container with `renderAfter` hardware-cursor bleed suppression.
+ */
+export function configureModalOverlayContainer(
+  renderer: CliRenderer,
+  container: BoxRenderable,
+  theme?: PsionicThemeTokens,
+  options?: {
+    readonly absolute?: boolean | undefined
+    readonly top?: number | undefined
+    readonly left?: number | undefined
+    readonly right?: number | undefined
+  }
+): BoxRenderable {
+  container.zIndex = MODAL_OVERLAY_Z_INDEX
+  if (options?.absolute !== false) {
+    container.position = "absolute"
+    container.top = options?.top ?? 1
+    container.left = options?.left ?? 2
+    container.right = options?.right ?? 2
+  }
+  if (theme) {
+    container.backgroundColor = theme.surface.ground
+  }
+  container.renderAfter = function renderAfterModalOverlay() {
+    suppressModalCursorBleed(renderer, this)
+  }
+  return container
+}
+
+/**
+ * Create a floating `position: "absolute"` `zIndex: 3000` modal overlay container mounted
+ * onto `host` (defaults to `renderer.root`) so opening/closing modals causes zero `scrollBox`
+ * layout reflows and preserves exact transcript scroll offset.
+ */
+export function createModalOverlayContainer(
+  renderer: CliRenderer,
+  theme?: PsionicThemeTokens,
+  options?: {
+    readonly host?: BoxRenderable | undefined
+    readonly id?: string | undefined
+    readonly top?: number | undefined
+    readonly left?: number | undefined
+    readonly right?: number | undefined
+  }
+): BoxRenderable {
+  const box = new BoxRenderable(renderer, {
+    id: options?.id ?? "psionic-modal-z-overlay",
+    position: "absolute",
+    zIndex: MODAL_OVERLAY_Z_INDEX,
+    top: options?.top ?? 1,
+    left: options?.left ?? 2,
+    right: options?.right ?? 2,
+    visible: false,
+    flexDirection: "column",
+    ...(theme ? { backgroundColor: theme.surface.ground } : {}),
+    renderAfter() {
+      suppressModalCursorBleed(renderer, this)
+    }
+  })
+  const host = options?.host ?? renderer.root
+  host.add(box)
+  return box
+}
+
 /**
  * Create a lightweight, deterministic modal stack controller ordered by priority
- * (`blocking` > `modal` > `sheet` > `popover`, LIFO within equal priority).
+ * (`blocking` > `modal` > `sheet` > `popover`, LIFO within equal priority) with
+ * automatic `renderer.currentFocusedRenderable` save/restore on open/close.
  */
-export function createModalStackController(): ModalStackController {
+export function createModalStackController(
+  options?: ModalStackControllerOptions
+): ModalStackController {
   const stack: Array<ModalStackEntry> = []
+  let attachedRenderer: CliRenderer | undefined = options?.renderer
+  let savedFocus: Renderable | null = null
+
+  const captureFocusBeforeFirstOpen = (): void => {
+    if (!attachedRenderer || attachedRenderer.isDestroyed) return
+    const current = attachedRenderer.currentFocusedRenderable
+    if (current && !current.isDestroyed) {
+      savedFocus = current
+      current.blur()
+    } else {
+      savedFocus = null
+    }
+  }
+
+  const restoreFocusWhenStackEmpty = (): void => {
+    if (stack.length > 0) return
+    const target = savedFocus
+    savedFocus = null
+    if (!target || target.isDestroyed) return
+    if (!attachedRenderer || attachedRenderer.isDestroyed) return
+    if (!isRenderableMountedInRoot(attachedRenderer.root, target)) return
+    target.focus()
+  }
 
   const sortStack = (): void => {
     stack.sort(
@@ -105,7 +237,15 @@ export function createModalStackController(): ModalStackController {
   let seq = 0
 
   return {
+    attachRenderer(renderer: CliRenderer | undefined): void {
+      attachedRenderer = renderer
+    },
+
     push<TState, TResult>(descriptor: ModalOverlayDescriptor<TState, TResult>): void {
+      const wasEmpty = stack.length === 0
+      if (wasEmpty) {
+        captureFocusBeforeFirstOpen()
+      }
       const existingIdx = stack.findIndex((entry) => entry.descriptor.id === descriptor.id)
       if (existingIdx !== -1) {
         stack.splice(existingIdx, 1)
@@ -116,12 +256,17 @@ export function createModalStackController(): ModalStackController {
         openedAt: seq
       })
       sortStack()
+      if (wasEmpty) options?.onOpenStateChange?.(true)
     },
 
     pop(result?: unknown): ModalStackEntry | undefined {
       const removed = stack.pop()
       if (removed) {
         removed.descriptor.onClose?.(result)
+        if (stack.length === 0) {
+          restoreFocusWhenStackEmpty()
+          options?.onOpenStateChange?.(false)
+        }
       }
       return removed
     },
@@ -131,13 +276,22 @@ export function createModalStackController(): ModalStackController {
       if (idx === -1) return false
       const [removed] = stack.splice(idx, 1)
       removed?.descriptor.onClose?.(result)
+      if (stack.length === 0) {
+        restoreFocusWhenStackEmpty()
+        options?.onOpenStateChange?.(false)
+      }
       return true
     },
 
     clear(): void {
+      const hadAny = stack.length > 0
       while (stack.length > 0) {
         const removed = stack.pop()
         removed?.descriptor.onClose?.(undefined)
+      }
+      if (hadAny) {
+        restoreFocusWhenStackEmpty()
+        options?.onOpenStateChange?.(false)
       }
     },
 
@@ -167,6 +321,10 @@ export function createModalStackController(): ModalStackController {
           stack.splice(idx, 1)
         }
         current.descriptor.onClose?.(outcome.result)
+        if (stack.length === 0) {
+          restoreFocusWhenStackEmpty()
+          options?.onOpenStateChange?.(false)
+        }
         return outcome
       }
       if (!outcome.handled && key.name === "escape" && current.descriptor.dismissible) {
@@ -175,6 +333,10 @@ export function createModalStackController(): ModalStackController {
           stack.splice(idx, 1)
         }
         current.descriptor.onClose?.(undefined)
+        if (stack.length === 0) {
+          restoreFocusWhenStackEmpty()
+          options?.onOpenStateChange?.(false)
+        }
         return { handled: true, close: true, result: undefined }
       }
       return outcome
