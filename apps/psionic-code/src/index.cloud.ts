@@ -14,11 +14,8 @@ export {
   type InvokeOpenAgentsRsiActionOptions,
   type InvokeOpenAgentsRsiActionResult
 } from "./chat/rsiCloud.ts"
-export * from "./chat/tbench.ts"
 export * from "./modes/authCli.ts"
 export * from "./modes/updateCli.ts"
 export * from "./proxy/index.ts"
 export * from "./remote/index.ts"
-export * from "./systemone/containerTactics.ts"
 export * from "./telemetry/otel.ts"
-export * from "./tools/containerTools.ts"

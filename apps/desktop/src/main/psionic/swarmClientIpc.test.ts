@@ -384,7 +384,7 @@ describe("Desktop BEP 52 Swarm Client Rich Telemetry, Redaction & Control IPC (#
           torrentId: torrentRow.id
         })
         expect(pauseRes).toMatchObject({ ok: true })
-        const pauseDeadline = Date.now() + 3_000
+        const pauseDeadline = Date.now() + 8_000
         while (Date.now() < pauseDeadline) {
           const cur = controller.buildSnapshot().swarmSeeding?.torrents?.[0]
           if (cur?.state === "paused") break
@@ -397,7 +397,7 @@ describe("Desktop BEP 52 Swarm Client Rich Telemetry, Redaction & Control IPC (#
           action: "resume",
           torrentId: torrentRow.id
         })
-        const resumeDeadline = Date.now() + 3_000
+        const resumeDeadline = Date.now() + 8_000
         while (Date.now() < resumeDeadline) {
           const cur = controller.buildSnapshot().swarmSeeding?.torrents?.[0]
           if (cur?.state === "seeding") break

@@ -1096,7 +1096,9 @@ print(json.dumps({
       for (const gated of ["login", "logout", "whoami", "provider", "remote-control"]) {
         expect(cmdNames.has(gated), `expected /${gated} excluded in v0.2`).toBe(false)
       }
-      if (!isDevTbenchFeatureEnabled()) {
+      if (isDevTbenchFeatureEnabled()) {
+        expect(cmdNames.has("bench")).toBe(true)
+      } else {
         expect(cmdNames.has("bench")).toBe(false)
       }
 
@@ -1130,7 +1132,7 @@ print(json.dumps({
     const help = runCli(["--help"])
     expect(help.status).toBe(0)
     if (!isCloudFeatureEnabled() || CLI_SPEC.isCompiledBinary) {
-      for (const forbidden of ["login", "--cloud", "self-hosted-runner", "provider", "tbench"]) {
+      for (const forbidden of ["login", "--cloud", "self-hosted-runner", "provider"]) {
         const re = forbidden.startsWith("--")
           ? new RegExp(forbidden.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
           : new RegExp(`\\b${forbidden}\\b`, "i")
@@ -1141,6 +1143,15 @@ print(json.dumps({
       const remoteBase = runCli(["-p", "hi", "--base-url", "https://api.openai.com/v1"])
       expect(remoteBase.status).toBe(2)
       expect(remoteBase.stderr.toLowerCase()).toMatch(/non-loopback|blocked/)
+      const benchHelp = runCli([
+        "-p",
+        "/bench help",
+        "--standalone",
+        "--bare",
+        "--no-session-persistence"
+      ])
+      expect(benchHelp.status).toBe(0)
+      expect(benchHelp.stdout).toContain("Terminal-Bench")
     }
 
     // Verify 4-layer purity receipt when build:npm artifact is present
@@ -1175,8 +1186,9 @@ print(json.dumps({
         expect(hits).toEqual([])
       }
       expect(receipt.layer4.ok).toBe(true)
-      expect(receipt.layer4.passedCount).toBe(4)
-      expect(receipt.layer4.totalCount).toBe(4)
+      expect(receipt.layer4.passedCount).toBe(receipt.layer4.totalCount)
+      expect(receipt.layer4.passedCount).toBeGreaterThanOrEqual(4)
+      expect(receipt.layer4.totalCount).toBe(5)
     }
   })
 })

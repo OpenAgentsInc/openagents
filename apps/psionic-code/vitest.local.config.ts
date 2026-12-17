@@ -9,7 +9,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "#capabilities/cloud": path.join(here, "src/capabilities/cloud.disabled.ts"),
-      "#capabilities/tbench": path.join(here, "src/capabilities/tbench.disabled.ts")
+      "#capabilities/tbench": path.join(here, "src/capabilities/tbench.live.ts")
     }
   },
   define: {
@@ -18,7 +18,7 @@ export default defineConfig({
     __PSIONIC_FEATURE_REMOTE__: "false",
     __PSIONIC_FEATURE_OTEL__: "false",
     __PSIONIC_FEATURE_UPDATER__: "false",
-    __PSIONIC_FEATURE_DEV_TBENCH__: "false",
+    __PSIONIC_FEATURE_DEV_TBENCH__: "true",
     __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false"
   },
   test: {
@@ -36,7 +36,6 @@ export default defineConfig({
       "tests/policy-manifest.test.ts",
       "tests/security-router-compaction.test.ts",
       "tests/systemone-phase5.test.ts",
-      "tests/tbench.test.ts",
       "tests/tool-surface.test.ts",
       "tests/turn-briefing.test.ts"
     ],

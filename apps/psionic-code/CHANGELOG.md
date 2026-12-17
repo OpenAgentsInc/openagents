@@ -2,6 +2,13 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.0-rc.9] - 2026-12-17
+
+### Added, Changed & Removed
+- **Ship Terminal-Bench (`/bench` & `/tbench`) in `v0.2` (`#capabilities/tbench`):** Enabled live Terminal-Bench container task execution, Docker/Colima workspace tool routing (`read`, `list`, `glob`, `grep`, `write`, `edit`, `bash`, `read_image`, `container_logs`, `vnc_screenshot`, `vnc_action`), Step-0 container briefing, official Harbor verifier, and headless `-p "/bench ..."` directly in the shipped `local-psionic` `v0.2` binary and `@openagentsinc/psionic-code` barrel while preserving 100% zero-cloud / PQ4A-only bundle purity (and verifying `-p "/bench help"` in Layer 4 of `verify-local-bundle.ts`).
+- **Remove Plan Mode (`#14817`, `4b51df17cc`):** Removed `planStore.ts`, `planTools.ts`, `planApprovalModal.ts`, the `plan` permission mode, `/plan`, and plan-mode hooks/renderers across TUI, ACP, headless, and daemon modes.
+- **System Prompt Bash Guidance (`51c370acb8`):** Clarified `DEFAULT_SYSTEM_PROMPT` so Psionic Code uses `bash` directly to fulfill requests rather than claiming a missing tool.
+
 ## [0.2.0-rc.8] - 2026-12-17
 
 ### Fixed

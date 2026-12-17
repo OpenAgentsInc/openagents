@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/psionic-code",
-  "version": "0.2.0-rc.8",
+  "version": "0.2.0-rc.9",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -25,8 +25,9 @@
       "default": "./src/capabilities/cloud.disabled.ts"
     },
     "#capabilities/tbench": {
+      "psionic-dev-tbench-disabled": "./src/capabilities/tbench.disabled.ts",
       "psionic-dev-tbench": "./src/capabilities/tbench.live.ts",
-      "default": "./src/capabilities/tbench.disabled.ts"
+      "default": "./src/capabilities/tbench.live.ts"
     }
   },
   "scripts": {

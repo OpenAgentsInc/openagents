@@ -5,13 +5,13 @@
  * Verifies that the shipped `local-psionic` v0.2 build physically contains 0 bytes
  * of OpenAgents Cloud auth/WorkOS/gateway, BYOK cloud LLM providers, third-party local
  * probes (Ollama/LM Studio), remote-control bridge, self-hosted runner, egress proxy,
- * OTLP telemetry, self-updater, dead GitHub tools, or dev-only Terminal-Bench code.
+ * OTLP telemetry, self-updater, or dead GitHub tools, while shipping Terminal-Bench (`/bench`).
  *
  * Layers:
  *   1. Bun Metafile Graph Audit (`v02-metafile.json`)
  *   2. Plain-JS Bundle Case-Insensitive String Scan (`v02-inspect.js`)
  *   3. Compiled Native Binary Byte Scan (`dist/npm/psionic-code-*\/bin/psionic-code[.exe]`)
- *   4. Compiled Host Binary Live Smoke Tests (4/4)
+ *   4. Compiled Host Binary Live Smoke Tests (5/5, including live `-p "/bench help"`)
  *
  * Writes `dist/npm/purity-receipt.json` and exits non-zero on any failure.
  */
@@ -49,7 +49,7 @@ export const LOCAL_PSIONIC_DEFINE_ARGS: readonly string[] = [
   "--define",
   "__PSIONIC_FEATURE_UPDATER__=false",
   "--define",
-  "__PSIONIC_FEATURE_DEV_TBENCH__=false",
+  "__PSIONIC_FEATURE_DEV_TBENCH__=true",
   "--define",
   "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
 ]
@@ -63,12 +63,7 @@ export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
   "src/telemetry/otel.ts",
   "src/chat/customProviders.ts",
   "src/chat/rsiCloud.ts",
-  "src/chat/tbench.ts",
-  "src/tools/containerTools.ts",
-  "src/systemone/containerTactics.ts",
   "src/capabilities/cloud.live.ts",
-  "src/capabilities/tbench.live.ts",
-  "packages/agent/src/q/tbench/",
   "packages/agent/src/tools/githubTools.ts"
 ]
 
@@ -107,11 +102,7 @@ export const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
   "decision-metal.metal",
   "127.0.0.1:18794",
   "127.0.0.1:8094",
-  "127.0.0.1:18197",
-  // Dev-Only Terminal-Bench
-  "terminal-bench.git",
-  "ensureTBenchCatalogSynced",
-  "vnc_screenshot"
+  "127.0.0.1:18197"
 ]
 
 const FORBIDDEN_HELP_TOKENS: readonly string[] = [
@@ -120,7 +111,6 @@ const FORBIDDEN_HELP_TOKENS: readonly string[] = [
   "update",
   "self-hosted-runner",
   "provider",
-  "tbench",
   "inkling",
   "--trust-workspace"
 ]
@@ -219,7 +209,7 @@ function runSmokeTests(hostBinaryPath: string | null): {
     return {
       ok: false,
       passedCount: 0,
-      totalCount: 4,
+      totalCount: 5,
       checks: [
         {
           name: "host-binary-present",
@@ -293,6 +283,25 @@ function runSmokeTests(hostBinaryPath: string | null): {
     passed: remoteBaseOk,
     exitCode: remoteBaseRes.status,
     detail: `status=${remoteBaseRes.status} stderr=${remoteBaseRes.stderr.trim().slice(0, 120)}`
+  })
+
+  // 5. Shipped Terminal-Bench `-p "/bench help"` executes cleanly (exit 0)
+  const benchHelpRes = runBin([
+    "-p",
+    "/bench help",
+    "--standalone",
+    "--bare",
+    "--no-session-persistence"
+  ])
+  const benchHelpOk =
+    benchHelpRes.status === 0 && benchHelpRes.stdout.includes("Terminal-Bench")
+  checks.push({
+    name: "bench-help-exits-0",
+    passed: benchHelpOk,
+    exitCode: benchHelpRes.status,
+    detail: benchHelpOk
+      ? "shipped /bench help verified"
+      : `status=${benchHelpRes.status} stdout=${benchHelpRes.stdout.trim().slice(0, 80)} stderr=${benchHelpRes.stderr.trim().slice(0, 80)}`
   })
 
   const passedCount = checks.filter((c) => c.passed).length

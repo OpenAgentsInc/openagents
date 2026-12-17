@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect"
 import { HttpEffect, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import * as Layer from "effect/Layer"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
 import {
@@ -331,9 +331,13 @@ export const makePsionicRoutesLayer = (options: ServerFetchOptions = {}) => {
 export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function* (
   options: ServerFetchOptions = {}
 ) {
+  const scope = yield* Scope.Scope
+  const memoMap = yield* Layer.makeMemoMap
   const routesLayer = makePsionicRoutesLayer(options)
-  const context = yield* Layer.build(
-    routesLayer.pipe(Layer.provide(HttpServer.layerServices))
+  const context = yield* Layer.buildWithMemoMap(
+    routesLayer.pipe(Layer.provide(HttpServer.layerServices)),
+    memoMap,
+    scope
   ).pipe(withoutParentSpan)
   const router = Context.get(context, HttpRouter.HttpRouter)
   const host = Context.get(context, SessionHost)

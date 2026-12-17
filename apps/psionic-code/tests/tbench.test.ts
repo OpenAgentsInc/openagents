@@ -70,7 +70,7 @@ import {
   type ContainerExecFn,
   type ContainerVerificationEvidence,
   type VerifyJudgeDedupState
-} from "../src/index.cloud.ts"
+} from "../src/index.ts"
 import { DEFAULT_DECISION_GATE_SETTINGS } from "../src/chat/decisionGate.ts"
 import { dispatchHeadlessSlashCommand } from "../src/modes/headless.ts"
 import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"

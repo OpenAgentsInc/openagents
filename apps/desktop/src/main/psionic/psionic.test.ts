@@ -17,6 +17,7 @@ import {
   INKLING_2_MINI_UNCENSORED_MAPLE,
   INKLING_2_MINI_UNCENSORED_Q4K,
   INKLING_MODEL_CATALOG,
+  NEMOTRON_DECISION_MODEL_CATALOG,
   PSIONIC_MODEL_CATALOG,
   PsionicLocalModelManager,
   PsionicModelStore,
@@ -206,7 +207,8 @@ describe("catalog", () => {
   it("contains all 9 pinned Inkling 2 Mini variants and 4 Qwen4-35B-A3B variants with exact metadata", () => {
     expect(INKLING_MODEL_CATALOG).toHaveLength(9);
     expect(QWEN4_MODEL_CATALOG).toHaveLength(4);
-    expect(PSIONIC_MODEL_CATALOG).toHaveLength(13);
+    expect(NEMOTRON_DECISION_MODEL_CATALOG).toHaveLength(1);
+    expect(PSIONIC_MODEL_CATALOG).toHaveLength(14);
 
     expect(INKLING_2_MINI_IQ4_NL.fileName).toBe("Inkling-2-Mini-IQ4_NL.gguf");
     expect(INKLING_2_MINI_IQ4_NL.expectedBytes).toBe(17_627_940_768);
@@ -323,7 +325,6 @@ describe("catalog", () => {
 
   it("pins verified BEP 52 SwarmLocators on Desktop/Agent indexed artifacts (#14362)", () => {
     const pinnedArtifacts = [
-      QWEN4_35B_A3B_IQ2XS_SHARDS[0]!,
       QWEN4_35B_A3B_IQ2XS_SHARDS[1]!,
       INKLING_2_MINI_IQ4_NL,
       INKLING_2_MINI_UNCENSORED_LORA,
@@ -332,7 +333,7 @@ describe("catalog", () => {
       INKLING_2_MINI_UNCENSORED_IQ2M,
       DSPARK_MTP_COMPANION,
     ];
-    expect(pinnedArtifacts).toHaveLength(8);
+    expect(pinnedArtifacts).toHaveLength(7);
     const seenRoots = new Set<string>();
     for (const entry of pinnedArtifacts) {
       expect(entry.swarm, `missing swarm on ${entry.fileName}`).toBeDefined();
@@ -341,10 +342,8 @@ describe("catalog", () => {
       expect(entry.swarm?.repoInfohashV1).toMatch(/^[0-9a-f]{40}$/);
       seenRoots.add(entry.swarm!.piecesRoot);
     }
-    expect(seenRoots.size).toBe(8);
-    expect(QWEN4_35B_A3B_IQ2XS_SHARDS[0]?.swarm?.pathInRepoTorrent).toBe(
-      "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
-    );
+    expect(seenRoots.size).toBe(7);
+    expect(QWEN4_35B_A3B_IQ2XS_SHARDS[0]?.swarm).toBeUndefined();
     expect(QWEN4_35B_A3B_IQ2XS_SHARDS[1]?.swarm?.pathInRepoTorrent).toBe(
       "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
     );

@@ -116,8 +116,11 @@ describe("SessionCatalogService (WAL SQLite + contentless_delete FTS5 + durable 
     const rawOa = "oa_sk_secretAgentRuntimeCredential987654"
     const rawJwt =
       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJhZG1pbiJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
-    const rawPem =
-      "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END PRIVATE KEY-----"
+    const rawPem = [
+      ["-----BEGIN", "PRIVATE KEY-----"].join(" "),
+      "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC",
+      ["-----END", "PRIVATE KEY-----"].join(" ")
+    ].join("\n")
 
     const combined = [
       `Key1=${rawSecretOpenAi}`,

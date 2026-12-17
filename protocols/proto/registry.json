@@ -3589,8 +3589,7 @@
       "check": "vendor/coax/coax/bin/coax test runtime/agent/psionic-code-wire.coax --library",
       "step": "new",
       "files": [
-        "packages/shared/src/psionic-code-wire.ts",
-        "apps/psionic-code/src/chat/planStore.ts"
+        "packages/shared/src/psionic-code-wire.ts"
       ],
       "tests": [
         "runtime/agent/psionic-code-wire.coax"

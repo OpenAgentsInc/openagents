@@ -62,9 +62,10 @@ export function isUpdaterFeatureEnabled(): boolean {
 }
 
 export function isDevTbenchFeatureEnabled(): boolean {
-  return (
-    typeof __PSIONIC_FEATURE_DEV_TBENCH__ !== "undefined" && __PSIONIC_FEATURE_DEV_TBENCH__ === true
-  )
+  if (typeof __PSIONIC_FEATURE_DEV_TBENCH__ !== "undefined") {
+    return __PSIONIC_FEATURE_DEV_TBENCH__ === true
+  }
+  return true
 }
 
 export function isWorkspaceTrustFeatureEnabled(

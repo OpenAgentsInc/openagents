@@ -423,6 +423,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       postFrameWarmupTimer = setTimeout(() => {
         postFrameWarmupTimer = undefined
         if (closing) return
+        hydrateTBenchAutocompleteTasks()
         warmHighlighter().catch(() => {})
       }, 50)
       postFrameWarmupTimer.unref?.()
@@ -447,12 +448,26 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const viewportSlot = new RenderSlot<Renderable, BoxRenderable>(viewportBox, { destroyOnEvict: false })
 
   let tbenchAutocompleteTasks: ReadonlyArray<ComposerTBenchTaskOption> = []
+  let tbenchAutocompleteHydrated = false
   const tbenchController = tbenchCapabilities.createTBenchController({
     onBindContainer: (binding) => session?.bindContainer(binding),
     onUnbindContainer: () => session?.unbindContainer(),
-    onCatalogUpdated: (tasks) => { tbenchAutocompleteTasks = tasks }
+    onCatalogUpdated: (tasks) => {
+      tbenchAutocompleteTasks = tasks
+      tbenchAutocompleteHydrated = true
+    }
   })
-  try { tbenchAutocompleteTasks = tbenchController.listAutocompleteTasks() } catch { tbenchAutocompleteTasks = [] }
+  const hydrateTBenchAutocompleteTasks = (): ReadonlyArray<ComposerTBenchTaskOption> => {
+    if (!tbenchAutocompleteHydrated) {
+      tbenchAutocompleteHydrated = true
+      try {
+        tbenchAutocompleteTasks = tbenchController.listAutocompleteTasks()
+      } catch {
+        tbenchAutocompleteTasks = []
+      }
+    }
+    return tbenchAutocompleteTasks
+  }
 
   let approvalQueue!: ApprovalQueueController
   let wave3Modals!: Wave3ModalDispatcher
@@ -958,7 +973,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getWave3Modals: () => wave3Modals, getApprovalQueue: () => approvalQueue,
     getSession: () => session, getTheme: () => theme, isClosing: () => closing,
     isTurnActive: () => turnGuard.isActive(), getActiveAbort: () => activeAbort,
-    getTBenchAutocompleteTasks: () => tbenchAutocompleteTasks,
+    getTBenchAutocompleteTasks: () => hydrateTBenchAutocompleteTasks(),
     getResumePickerState: overlayPickers.getResumePickerState, getActivePickerState: overlayPickers.getActivePickerState,
     getViewingSubagentId: () => viewingSubagentId, getPanelSelectedIndex: () => panelSelectedIndex,
     setPanelSelectedIndex: (idx) => { panelSelectedIndex = idx },

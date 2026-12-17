@@ -21,7 +21,8 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
-import { HttpClientResponse } from "effect/http"
+import { HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http"
+import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import {
@@ -922,6 +923,36 @@ describe("WebCloudSandboxLayer & zero-TCP ServerFetch host (#14811)", () => {
         .map((e) => e.text)
         .join("")
       expect(vertexReply).toContain("Recovered with Bearer ya29.sim-2")
+    } finally {
+      await fsp.rm(ws, { recursive: true, force: true })
+    }
+  })
+
+  it("isolates ServerFetch HttpRouter MemoMap when nested inside an outer HttpRouter (/api/health)", async () => {
+    const ws = await fsp.mkdtemp(path.join(os.tmpdir(), "oa-w4c-nested-router-"))
+    try {
+      const outerRouteLayer = HttpRouter.add(
+        "GET",
+        "/api/health",
+        HttpServerResponse.jsonUnsafe({ outer: true })
+      ).pipe(Layer.provideMerge(HttpRouter.layer))
+
+      const res = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const host1 = yield* createWebCloudSandboxHost({ cwd: ws, requireAuth: false })
+            const host2 = yield* createWebCloudSandboxHost({ cwd: ws, requireAuth: false })
+            const r1 = yield* Effect.promise(() =>
+              host1.server.handler(new Request("http://127.0.0.1/api/health"))
+            )
+            const r2 = yield* Effect.promise(() =>
+              host2.server.handler(new Request("http://127.0.0.1/api/health"))
+            )
+            return { s1: r1.status, s2: r2.status }
+          }).pipe(Effect.provide(outerRouteLayer))
+        )
+      )
+      expect(res).toEqual({ s1: 200, s2: 200 })
     } finally {
       await fsp.rm(ws, { recursive: true, force: true })
     }
