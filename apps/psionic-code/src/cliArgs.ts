@@ -30,6 +30,7 @@ import type { Input } from "./cli/runtime.ts"
 import type { Spec } from "./cli/spec.ts"
 import type { HeadlessInputFormat, HeadlessOutputFormat } from "./modes/streamJsonProtocol.ts"
 import type { RunnerExecutionMode } from "./remote/runner.ts"
+import { isStrictLoopbackUrl } from "./runtime/loopback.ts"
 import type { ActiveCliSettingsContext, SettingSourceName } from "./runtime/settingsCascade.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
@@ -92,7 +93,7 @@ export type CliMode =
 export interface ParsedCliArgs {
   readonly mode: CliMode; readonly executionMode: ExecutionMode; readonly explicitMode: boolean
   readonly bare?: boolean | undefined; readonly updateCheckOnly?: boolean | undefined; readonly updateVersion?: string | undefined; readonly updateReleaseUrl?: string | undefined
-  readonly serverMode?: boolean | undefined; readonly standalone?: boolean | undefined; readonly daemonSubcommand?: "start" | "status" | "stop" | undefined
+  readonly serverMode?: boolean | undefined; readonly serverUrl?: string | undefined; readonly standalone?: boolean | undefined; readonly daemonSubcommand?: "start" | "status" | "stop" | undefined; readonly daemonForeground?: boolean | undefined; readonly daemonStdioLease?: boolean | undefined
   readonly daemonSessionId?: string | undefined; readonly daemonDir?: string | undefined; readonly daemonPort?: number | undefined; readonly sinceSeq?: number | undefined; readonly logsLimit?: number | undefined
   readonly runnerCoordinatorUrl?: string | undefined; readonly runnerAuthToken?: string | undefined; readonly runnerMode?: RunnerExecutionMode | undefined; readonly runnerPollIntervalMs?: number | undefined; readonly runnerOnce?: boolean | undefined
   readonly modelsSubcommand?: string | undefined; readonly modelsPackId?: string | undefined; readonly providerArgs?: ReadonlyArray<string> | undefined; readonly mcpCliArgs?: ReadonlyArray<string> | undefined; readonly completionArgs?: ReadonlyArray<string> | undefined
@@ -124,7 +125,8 @@ export type SharedConfigInput = Omit<Input<typeof Commands>, "prompt">
 export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliArgs, "mode"> {
   const explicitModeOption = opt(shared.mode), cloudFlag = Boolean(shared.cloud)
   const executionMode: ExecutionMode = explicitModeOption ?? (cloudFlag ? "cloud" : shared.local ? "local" : typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? "auto" : "local")
-  const hasServer = Option.isSome(shared.server), hasStandalone = Option.isSome(shared.standalone)
+  const rawServer = opt(shared.server), serverUrl = typeof rawServer === "string" ? rawServer.trim() : undefined
+  const hasServer = rawServer !== undefined, hasStandalone = Option.isSome(shared.standalone)
   const dangerSkip = opt(shared.dangerouslySkipPermissions), continueSession = opt(shared.continueSession), rawResume = opt(shared.resume)
   const goal = opt(shared.goal), rsi = opt(shared.rsi), agentsEntry = opt(shared.agents)
   const debugFile = opt(shared.debugFile), debugToStderr = opt(shared.debugToStderr), rawDebug = opt(shared.debug)
@@ -132,7 +134,7 @@ export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliA
 
   return {
     executionMode, explicitMode: explicitModeOption !== undefined || cloudFlag || shared.local, bare: opt(shared.bare),
-    serverMode: hasServer ? true : hasStandalone ? false : undefined, standalone: hasStandalone ? true : hasServer ? false : undefined,
+    serverMode: hasServer ? true : hasStandalone ? false : undefined, serverUrl, standalone: hasStandalone ? true : hasServer ? false : undefined,
     daemonDir: opt(shared.daemonDir), daemonPort: opt(shared.daemonPort), sinceSeq: opt(shared.sinceSeq), logsLimit: opt(shared.limit),
     model: opt(shared.model), fallbackModel: opt(shared.fallbackModel), subagentModel: opt(shared.subagentModel), baseUrl: opt(shared.baseUrl),
     systemPrompt: opt(shared.systemPrompt), appendSystemPrompt: shared.appendSystemPrompt.length > 0 ? shared.appendSystemPrompt.join("\n\n") : undefined,
@@ -168,6 +170,8 @@ export function resolveCapturedInvocation(captured: CapturedInvocation, options:
   const [sub, subChild] = [captured.path[1], captured.path[2]]
   const input = captured.input
   const fail = (error: string): ParsedCliArgs => ({ ...base, mode: "error", error })
+  if (base.serverMode && base.standalone) return fail("--server and --standalone cannot be combined")
+  if (base.serverUrl !== undefined && !isStrictLoopbackUrl(base.serverUrl)) return fail(`Blocked non-loopback --server URL '${base.serverUrl}'.`)
 
   if (!sub || sub === "resume") {
     const resumeTarget = sub === "resume" ? opt(input["target"] as Option.Option<string>) ?? "latest" : base.resume
@@ -195,7 +199,7 @@ export function resolveCapturedInvocation(captured: CapturedInvocation, options:
   if (sub === "replay-policy") return { ...base, mode: "replay-policy", replayTracesPath: opt(input["traces"] as Option.Option<string>), exportLoraPath: opt(input["exportLora"] as Option.Option<string>), exportNipOptPath: opt(input["exportNipOpt"] as Option.Option<string>) }
   if (sub === "mcp") return subChild === "serve" ? { ...base, mode: "mcp-serve" } : { ...base, mode: "mcp-cli", mcpCliArgs: subChild ? [subChild, ...((input["args"] as ReadonlyArray<string> | undefined) ?? [])] : ["--help"] }
   if (sub === "completion" || sub === "completions") return { ...base, mode: "completion", completionArgs: (input["args"] as ReadonlyArray<string> | undefined) ?? [] }
-  if (sub === "daemon") return { ...base, mode: "daemon", daemonSubcommand: (subChild as "start" | "status" | "stop" | undefined) ?? "status" }
+  if (sub === "daemon") return { ...base, mode: "daemon", daemonSubcommand: (subChild as "start" | "status" | "stop" | undefined) ?? "status", daemonForeground: Boolean(input["foreground"]) || undefined, daemonStdioLease: Boolean(input["stdioLease"]) || undefined }
   if (sub === "attach" || sub === "logs" || sub === "stop" || sub === "respawn" || sub === "rm") return { ...base, mode: sub, daemonSessionId: input["sessionId"] as string | undefined }
   return fail(`Unknown command: ${sub}`)
 }

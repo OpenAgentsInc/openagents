@@ -6,6 +6,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./protocol": "./src/protocol/index.ts",
+    "./client": "./src/client/index.ts",
+    "./server": "./src/server/index.ts",
     "./*.ts": "./src/*.ts",
     "./*": "./src/*.ts",
     "./bin/oa-sovereign": "./bin/oa-sovereign.ts"

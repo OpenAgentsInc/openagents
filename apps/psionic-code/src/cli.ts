@@ -140,9 +140,6 @@ async function runChatOrPrint(
   const stdinIsPiped = process.stdin.isTTY !== true, stdoutIsTTY = process.stdout.isTTY === true, printRequested = parsed.mode === "print"
   applyDebugAndRuntimeEnv(parsed)
   writeCliDebugLog("startup", `parsed mode=${parsed.mode} executionMode=${parsed.executionMode} cwd=${parsed.cwd ?? process.cwd()}`, { headless: printRequested })
-  if (!printRequested && parsed.serverMode === true && parsed.standalone !== true) {
-    return (await import("./daemon/client.ts")).runDaemonCliCommand({ action: "start", daemonDir: parsed.daemonDir, port: parsed.daemonPort, json: parsed.json })
-  }
   const ctx = await prepareSessionContext(parsed, printRequested)
   if (!ctx.ok) return ctx.code
 
@@ -185,7 +182,7 @@ async function runChatOrPrint(
       stdinStream: isStreamJsonInput ? process.stdin : undefined, resumeSessionId: parsed.resume, cwd: ctx.effectiveCwd,
       model: ctx.effectiveModel, maxTurns: parsed.maxTurns, maxBudgetUsd: parsed.maxBudgetUsd, jsonSchema: parsed.jsonSchema,
       outputFormat: parsed.outputFormat, policyPath: parsed.policyPath, mcpServers: effectiveMcpServers, mcpManager: customMcpManager,
-      hooks: parsed.bare ? [] : undefined, json: parsed.json
+      hooks: parsed.bare ? [] : undefined, json: parsed.json, server: parsed.serverUrl, standalone: parsed.standalone, daemonDir: parsed.daemonDir
     })
   }
 
@@ -211,6 +208,12 @@ async function runChatOrPrint(
     }
   }
   const promptForWorkspaceTrust = isWorkspaceTrustFeatureEnabled() && !stdinIsPiped && stdoutIsTTY && !parsed.trustWorkspace && !parsed.bare ? createCliWorkspaceTrustPrompter() : undefined
+  const serverBridge = parsed.serverMode === true || parsed.standalone === true
+    ? await (await import("./daemon/tuiConnection.ts")).resolveTuiServerConnection({
+        server: parsed.serverUrl ?? parsed.serverMode, standalone: parsed.standalone, daemonDir: parsed.daemonDir, daemonPort: parsed.daemonPort,
+        directory: ctx.effectiveCwd, mode: effectiveMode, baseUrl: parsed.baseUrl, model: effectiveModel, permissionMode: parsed.permissionMode, reasoningEffort: ctx.effectiveEffort
+      })
+    : undefined
   const { launchChatTui } = await runState.profiler.measureAsync("import-tui", () => import("./tui/chatApp.ts"))
   runState.profiler.writeReport(); runState.markTuiActive()
   writeCliDebugLog("mode", `dispatching interactive tui model=${effectiveModel ?? "default"} verbose=${Boolean(parsed.verbose)}`)
@@ -219,7 +222,7 @@ async function runChatOrPrint(
     dangerouslySkipPermissions: parsed.dangerouslySkipPermissions, allowDangerouslySkipPermissions: parsed.allowDangerouslySkipPermissions,
     tools: parsed.tools, additionalDirectories: parsed.addDirs, agent: parsed.agent, agents: parsed.agents, apiTimeoutMs: ctx.envOverrides.apiTimeoutMs,
     mcpServers: parsed.mcpServers, mcpConfigs: parsed.mcpConfigs, strictMcpConfig: parsed.strictMcpConfig, bare: parsed.bare, verbose: parsed.verbose,
-    resume: parsed.resume, themeName: parsed.themeName, tuiScreenMode: parsed.tuiScreenMode, promptForWorkspaceTrust
+    resume: parsed.resume, themeName: parsed.themeName, tuiScreenMode: parsed.tuiScreenMode, promptForWorkspaceTrust, serverBridge
   })
   return 0
 }
@@ -245,7 +248,7 @@ const routeHandler = (
 
 const mcpSubHandler = (sub: string) => routeHandler(["mcp", sub], async (p) => (await import("./modes/mcpCli.ts")).runMcpCli(p.mcpCliArgs ?? [], { cwd: p.cwd }))
 const daemonActionHandler = (subPath: ReadonlyArray<string>, action: "start" | "status" | "stop" | "ps" | "attach" | "logs" | "stop-session" | "respawn" | "rm") =>
-  routeHandler(subPath, async (p) => (await import("./daemon/client.ts")).runDaemonCliCommand({ action, sessionId: p.daemonSessionId, daemonDir: p.daemonDir, port: p.daemonPort, sinceSeq: p.sinceSeq, limit: p.logsLimit, json: p.json }))
+  routeHandler(subPath, async (p) => (await import("./daemon/client.ts")).runDaemonCliCommand({ action, sessionId: p.daemonSessionId, daemonDir: p.daemonDir, port: p.daemonPort, sinceSeq: p.sinceSeq, limit: p.logsLimit, json: p.json, stdinLease: p.daemonStdioLease }))
 
 type DeadLoader = () => Promise<{ default: (input: any) => Effect.Effect<void> }>
 
@@ -279,7 +282,7 @@ export const Handlers = Runtime.handlers(Commands, {
   acp: routeHandler(["acp"], async (p) => {
     const ctx = await prepareSessionContext(p, true); if (!ctx.ok) return ctx.code
     writeCliDebugLog("mode", "dispatching acp server", { headless: true })
-    return (await import("./modes/acp.ts")).runAcpServer({ cwd: ctx.effectiveCwd, mode: p.explicitMode ? p.executionMode : undefined, baseUrl: p.baseUrl, model: ctx.effectiveModel, systemPrompt: ctx.promptResolution.baseSystemPrompt, reasoningEffort: ctx.effectiveEffort, permissionMode: p.permissionMode, trustWorkspace: p.trustWorkspace })
+    return (await import("./modes/acp.ts")).runAcpServer({ cwd: ctx.effectiveCwd, mode: p.explicitMode ? p.executionMode : undefined, baseUrl: p.baseUrl, model: ctx.effectiveModel, systemPrompt: ctx.promptResolution.baseSystemPrompt, reasoningEffort: ctx.effectiveEffort, permissionMode: p.permissionMode, trustWorkspace: p.trustWorkspace, server: p.serverUrl, standalone: p.standalone })
   }),
   mcp: {
     $: routeHandler(["mcp"], async (p) => (await import("./modes/mcpCli.ts")).runMcpCli(["--help"], { cwd: p.cwd })),

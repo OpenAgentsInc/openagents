@@ -1536,3 +1536,6 @@ export {
 } from "./tools/workspaceTools.ts"
 
 export * from "./sovereign/index.ts"
+export * from "./protocol/index.ts"
+export * from "./server/index.ts"
+export * from "./client/index.ts"

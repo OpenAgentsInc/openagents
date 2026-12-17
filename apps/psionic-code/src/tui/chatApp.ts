@@ -168,6 +168,7 @@ export interface LaunchChatTuiOptions {
   readonly bare?: boolean | undefined; readonly verbose?: boolean | undefined
   readonly prefersReducedMotion?: boolean | undefined
   readonly promptForWorkspaceTrust?: ((request: { readonly cwd: string; readonly canonicalPath: string }) => Promise<boolean>) | undefined
+  readonly serverBridge?: { readonly close: () => Promise<void> } | undefined
 }
 
 interface ChatSessionWave2BSeam {
@@ -2427,5 +2428,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     wave3Modals
   })
 
-  await exitPromise
+  try {
+    await exitPromise
+  } finally {
+    await options.serverBridge?.close()
+  }
 }

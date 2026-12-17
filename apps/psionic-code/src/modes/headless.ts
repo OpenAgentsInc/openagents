@@ -61,6 +61,7 @@ import {
   loadJsonSchemaInput,
   readPipedStdin,
   shouldAutoEnterPrintMode,
+  tryRunAttachedDaemonHeadlessTurn,
   validateJsonAgainstSchema,
   type AutoPrintDetectionResult,
   type AutoPrintReason,
@@ -133,6 +134,7 @@ export {
   parseHeadlessStreamInputLine,
   readPipedStdin,
   shouldAutoEnterPrintMode,
+  tryRunAttachedDaemonHeadlessTurn,
   validateJsonAgainstSchema,
   type AutoPrintDetectionResult,
   type AutoPrintReason,
@@ -461,6 +463,13 @@ export interface HeadlessRunOptions {
   readonly writeStdout?: ((chunk: string) => void) | undefined
   readonly writeStderr?: ((chunk: string) => void) | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  /** Explicit loopback daemon URL (`--server http://127.0.0.1:PORT`). */
+  readonly server?: string | undefined
+  readonly token?: string | undefined
+  /** Force standalone zero-TCP in-process execution (`--standalone`). */
+  readonly standalone?: boolean | undefined
+  readonly serviceFile?: string | undefined
+  readonly daemonDir?: string | undefined
 }
 
 export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<number> {
@@ -554,6 +563,52 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       })
     }
     const combinedPrompt = combinePromptWithStdin(options.prompt, stdinText)
+
+    const canRouteViaDaemon =
+      options.server !== undefined ||
+      (options.standalone !== true &&
+        options.fetchImpl === undefined &&
+        !isBidirectional &&
+        options.jsonSchema === undefined &&
+        options.goal === undefined &&
+        options.rsi === undefined &&
+        options.mcpManager === undefined &&
+        options.mcpServers === undefined &&
+        options.hooks === undefined &&
+        !combinedPrompt.trim().startsWith("/"))
+
+    if (canRouteViaDaemon && combinedPrompt.trim().length > 0) {
+      const daemonOutcome = await tryRunAttachedDaemonHeadlessTurn({
+        prompt: combinedPrompt,
+        cwd: effectiveCwd,
+        server: options.server,
+        token: options.token,
+        standalone: options.standalone,
+        serviceFile: options.serviceFile,
+        daemonDir: options.daemonDir,
+        sessionId: options.sessionId,
+        resumeSessionId: options.resumeSessionId,
+        model: options.model,
+        baseUrl: options.baseUrl,
+        systemPrompt: options.systemPrompt,
+        permissionMode: options.permissionMode,
+        reasoningEffort: options.reasoningEffort,
+        outputFormat,
+        eventEmitter,
+        emitNdjson,
+        emitJsonEnvelope,
+        writeStdout,
+        writeStderr,
+        estimateCost: (inTok, outTok, mdl) =>
+          options.estimateCostUsd
+            ? options.estimateCostUsd({ inputTokens: inTok, outputTokens: outTok, model: mdl })
+            : estimateUsageCostUsd(inTok, outTok, mdl),
+        signal: options.signal
+      })
+      if (daemonOutcome.handled) {
+        return daemonOutcome.exitCode
+      }
+    }
 
     let loadedJsonSchema:
       | { readonly schema: Record<string, unknown>; readonly rawSchemaJson: string }

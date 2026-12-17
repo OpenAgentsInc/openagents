@@ -1,29 +1,44 @@
 /**
- * Layer 8 — Thin-Client RPC & SSE Attacher (`PsionicDaemonClient`) + CLI subcommand helpers.
+ * Layer 8 — Thin-Client RPC & SSE Attacher (`PsionicDaemonClient`) + CLI subcommand helpers,
+ * backed directly by `@openagentsinc/agent/client` (`PsionicClient` + `ServerConnection.resolve`,
+ * `Wave 4A` / `#14808`).
+ *
+ * Zero raw `node:http` client code.
  */
-import http from "node:http"
+import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
+import {
+  PsionicClient,
+  type PsionicClientError,
+  type PsionicClientShape
+} from "@openagentsinc/agent/client/index.ts"
 import type { ToolApprovalDecision } from "../chat/permissions.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import {
   PsionicDaemonServer,
   readDaemonStateFile,
-  resolveDefaultDaemonDir
+  resolveDefaultDaemonDir,
+  toDaemonSessionEvent,
+  toManagedSessionInfo
 } from "./server.ts"
-import type {
-  CreateManagedSessionInput,
-  DaemonHealthResponse,
-  DaemonLogsResponse,
-  DaemonSessionEvent,
-  ManagedSessionInfo,
-  RemoveSessionResponse,
-  RespondApprovalResponse,
-  SendDaemonPromptInput,
-  SendDaemonPromptResponse
+import {
+  DAEMON_SCHEMA_VERSION,
+  type CreateManagedSessionInput,
+  type DaemonHealthResponse,
+  type DaemonLogsResponse,
+  type DaemonSessionEvent,
+  type ManagedSessionInfo,
+  type RemoveSessionResponse,
+  type RespondApprovalResponse,
+  type SendDaemonPromptInput,
+  type SendDaemonPromptResponse
 } from "./types.ts"
 
 export interface PsionicDaemonClientOptions {
   readonly url: string
-  readonly token: string
+  readonly token?: string | undefined
+  readonly directory?: string | undefined
+  readonly fetch?: typeof fetch | undefined
 }
 
 export interface AttachStreamHandle extends AsyncIterable<DaemonSessionEvent> {
@@ -41,314 +56,282 @@ export class DaemonClientError extends Error {
   }
 }
 
+function toDaemonClientError(error: PsionicClientError): DaemonClientError {
+  switch (error._tag) {
+    case "InvalidRequestError":
+      return new DaemonClientError(error.message, 400)
+    case "UnauthorizedServerError":
+      return new DaemonClientError(error.message, 401)
+    case "NonLoopbackForbiddenError":
+      return new DaemonClientError(error.message, 403)
+    case "SessionNotFoundError":
+    case "ApprovalNotFoundError":
+      return new DaemonClientError(error.message, 404)
+    case "SessionBusyError":
+    case "ApprovalAlreadySettledError":
+      return new DaemonClientError(error.message, 409)
+    case "SubscriberOverflowError":
+    case "ServerShuttingDownError":
+      return new DaemonClientError(error.message, 503)
+    case "PsionicTransportError":
+      return new DaemonClientError(error.message, error.status ?? 502)
+  }
+}
+
+async function runClientEffect<A>(effect: Effect.Effect<A, PsionicClientError>): Promise<A> {
+  const outcome = await Effect.runPromise(
+    effect.pipe(
+      Effect.match({
+        onSuccess: (value) => ({ ok: true as const, value }),
+        onFailure: (error) => ({ ok: false as const, error })
+      })
+    )
+  )
+  if (!outcome.ok) {
+    throw toDaemonClientError(outcome.error)
+  }
+  return outcome.value
+}
+
 export class PsionicDaemonClient {
   readonly url: string
-  private readonly baseUrl: URL
-  private readonly token: string
+  readonly inner: PsionicClientShape
 
   constructor(options: PsionicDaemonClientOptions) {
     this.url = assertLocalPsionicEndpointUrl(options.url.replace(/\/+$/, ""), {
       context: "PsionicDaemonClient",
       enforceLocalOnly: true
     })
-    this.baseUrl = new URL(this.url)
-    this.token = options.token
+    this.inner = PsionicClient.make({
+      baseUrl: this.url,
+      token: options.token,
+      directory: options.directory,
+      strictLoopback: true,
+      fetch: options.fetch
+    })
   }
 
-  static fromStateFile(daemonDir: string = resolveDefaultDaemonDir()): PsionicDaemonClient | undefined {
+  static fromStateFile(daemonDir?: string): PsionicDaemonClient | undefined {
     const state = readDaemonStateFile(daemonDir)
     if (!state) return undefined
     return new PsionicDaemonClient({ url: state.url, token: state.token })
   }
 
-  private async requestJson<T>(
-    method: string,
-    pathname: string,
-    body?: unknown
-  ): Promise<T> {
-    const payload = body !== undefined ? JSON.stringify(body) : undefined
-    const port = this.baseUrl.port
-      ? Number.parseInt(this.baseUrl.port, 10)
-      : 80
-
-    return new Promise<T>((resolve, reject) => {
-      const headers: http.OutgoingHttpHeaders = {
-        authorization: `Bearer ${this.token}`,
-        accept: "application/json"
-      }
-      if (payload !== undefined) {
-        headers["content-type"] = "application/json; charset=utf-8"
-        headers["content-length"] = Buffer.byteLength(payload, "utf8")
-      }
-
-      const req = http.request(
-        {
-          hostname: this.baseUrl.hostname,
-          port,
-          method,
-          path: pathname,
-          headers
-        },
-        (res) => {
-          const chunks: Array<Buffer> = []
-          res.on("data", (chunk: Buffer | string) => {
-            chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk)
-          })
-          res.on("end", () => {
-            const rawText = Buffer.concat(chunks).toString("utf8")
-            const status = res.statusCode ?? 500
-            let parsed: unknown
-            try {
-              parsed = rawText.length > 0 ? JSON.parse(rawText) : {}
-            } catch {
-              parsed = { error: rawText }
-            }
-            if (status < 200 || status >= 300) {
-              const errMsg =
-                typeof parsed === "object" &&
-                parsed !== null &&
-                "error" in parsed &&
-                typeof (parsed as { readonly error?: unknown }).error === "string"
-                  ? (parsed as { readonly error: string }).error
-                  : `Daemon RPC ${method} ${pathname} failed with HTTP ${status}`
-              reject(new DaemonClientError(errMsg, status))
-              return
-            }
-            resolve(parsed as T)
-          })
-          res.on("error", reject)
-        }
-      )
-
-      req.on("error", reject)
-      if (payload !== undefined) {
-        req.write(payload)
-      }
-      req.end()
-    })
+  async health(): Promise<DaemonHealthResponse> {
+    const h = await runClientEffect(this.inner.health())
+    return {
+      ok: true,
+      schemaVersion: DAEMON_SCHEMA_VERSION,
+      pid: h.pid,
+      version: h.version,
+      startedAt: h.startedAt,
+      uptimeMs: h.uptimeMs,
+      sessionCount: h.totalSessions,
+      runningSessionCount: h.activeSessions
+    }
   }
 
-  health(): Promise<DaemonHealthResponse> {
-    return this.requestJson<DaemonHealthResponse>("GET", "/health")
-  }
-
-  createSession(input: CreateManagedSessionInput = {}): Promise<ManagedSessionInfo> {
-    return this.requestJson<ManagedSessionInfo>("POST", "/v1/sessions", input)
+  async createSession(input: CreateManagedSessionInput = {}): Promise<ManagedSessionInfo> {
+    const created = await runClientEffect(
+      this.inner.createSession({
+        sessionID: input.sessionId,
+        cwd: input.cwd,
+        model: input.model ?? input.endpoint?.model,
+        baseUrl: input.baseUrl ?? input.endpoint?.baseUrl,
+        systemPrompt: input.systemPrompt,
+        permissionMode: input.permissionMode,
+        maxEventBufferSize: input.maxEventBufferSize
+      })
+    )
+    return toManagedSessionInfo(created)
   }
 
   async listSessions(): Promise<ReadonlyArray<ManagedSessionInfo>> {
-    const res = await this.requestJson<{ readonly sessions: ReadonlyArray<ManagedSessionInfo> }>(
-      "GET",
-      "/v1/sessions"
-    )
-    return res.sessions
+    const list = await runClientEffect(this.inner.listSessions())
+    return list.map(toManagedSessionInfo)
   }
 
-  getSession(sessionId: string): Promise<ManagedSessionInfo> {
-    return this.requestJson<ManagedSessionInfo>(
-      "GET",
-      `/v1/sessions/${encodeURIComponent(sessionId)}`
-    )
+  async getSession(sessionId: string): Promise<ManagedSessionInfo> {
+    const s = await runClientEffect(this.inner.getSession(sessionId))
+    return toManagedSessionInfo(s)
   }
 
-  sendPrompt(
+  async sendPrompt(
     sessionId: string,
     input: SendDaemonPromptInput
   ): Promise<SendDaemonPromptResponse> {
-    return this.requestJson<SendDaemonPromptResponse>(
-      "POST",
-      `/v1/sessions/${encodeURIComponent(sessionId)}/prompt`,
-      input
+    const res = await runClientEffect(
+      this.inner.prompt(sessionId, {
+        prompt: input.prompt,
+        images: input.images,
+        wait: input.wait
+      })
     )
+    return {
+      accepted: true,
+      sessionId: res.sessionID,
+      turnNumber: res.turnNumber,
+      startSeq: res.startSeq,
+      status: res.status
+    }
   }
 
-  respondApproval(
+  async respondApproval(
     sessionId: string,
     approvalId: string,
     decision: ToolApprovalDecision,
     source?: string
   ): Promise<RespondApprovalResponse> {
-    return this.requestJson<RespondApprovalResponse>(
-      "POST",
-      `/v1/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
-      { decision, ...(source ? { source } : {}) }
+    const settled = await Effect.runPromise(
+      this.inner
+        .settleApproval(sessionId, approvalId, {
+          decision,
+          source
+        })
+        .pipe(
+          Effect.match({
+            onSuccess: (okRes) => ({ ok: true as const, value: okRes }),
+            onFailure: (err) => ({ ok: false as const, err })
+          })
+        )
     )
+    if (settled.ok) {
+      return {
+        ok: true,
+        sessionId: settled.value.sessionID,
+        approvalId: settled.value.approvalID,
+        decision: settled.value.decision
+      }
+    }
+    if (settled.err._tag === "ApprovalAlreadySettledError") {
+      return {
+        ok: false,
+        sessionId,
+        approvalId,
+        alreadyResolved: true
+      }
+    }
+    throw toDaemonClientError(settled.err)
   }
 
-  logs(
+  async logs(
     sessionId: string,
     options: { readonly sinceSeq?: number | undefined; readonly limit?: number | undefined } = {}
   ): Promise<DaemonLogsResponse> {
-    const params = new URLSearchParams()
-    if (options.sinceSeq !== undefined) params.set("sinceSeq", String(options.sinceSeq))
-    if (options.limit !== undefined) params.set("limit", String(options.limit))
-    const query = params.toString()
-    return this.requestJson<DaemonLogsResponse>(
-      "GET",
-      `/v1/sessions/${encodeURIComponent(sessionId)}/logs${query ? `?${query}` : ""}`
+    const summary = await runClientEffect(this.inner.getSession(sessionId))
+    const entries = await runClientEffect(
+      this.inner.readSessionLog(sessionId, {
+        afterSeq: options.sinceSeq ?? 0,
+        limit: options.limit
+      })
     )
+    return {
+      sessionId,
+      latestSeq: summary.latestSeq,
+      oldestBufferedSeq: summary.oldestBufferedSeq,
+      events: entries.map(toDaemonSessionEvent)
+    }
   }
 
-  stop(sessionId: string): Promise<ManagedSessionInfo> {
-    return this.requestJson<ManagedSessionInfo>(
-      "POST",
-      `/v1/sessions/${encodeURIComponent(sessionId)}/stop`
+  async stop(sessionId: string): Promise<ManagedSessionInfo> {
+    const res = await runClientEffect(
+      this.inner.abort(sessionId, { reason: "user", stopSession: true })
     )
+    return toManagedSessionInfo(res.session)
   }
 
-  respawn(sessionId: string): Promise<ManagedSessionInfo> {
-    return this.requestJson<ManagedSessionInfo>(
-      "POST",
-      `/v1/sessions/${encodeURIComponent(sessionId)}/respawn`
-    )
+  async respawn(sessionId: string): Promise<ManagedSessionInfo> {
+    const res = await runClientEffect(this.inner.respawn(sessionId))
+    return toManagedSessionInfo(res)
   }
 
-  remove(sessionId: string): Promise<RemoveSessionResponse> {
-    return this.requestJson<RemoveSessionResponse>(
-      "DELETE",
-      `/v1/sessions/${encodeURIComponent(sessionId)}`
-    )
+  async remove(sessionId: string): Promise<RemoveSessionResponse> {
+    const res = await runClientEffect(this.inner.removeSession(sessionId))
+    return {
+      removed: true,
+      sessionId: res.sessionID
+    }
   }
 
-  shutdown(): Promise<{ readonly ok: true; readonly shuttingDown: true }> {
-    return this.requestJson<{ readonly ok: true; readonly shuttingDown: true }>(
-      "POST",
-      "/v1/daemon/shutdown"
-    )
+  async shutdown(): Promise<{ readonly ok: true; readonly shuttingDown: true }> {
+    const res = await runClientEffect(this.inner.shutdown())
+    return { ok: res.ok, shuttingDown: res.shuttingDown }
   }
 
-  /**
-   * Attach to a managed session's live SSE event stream, seamlessly replaying buffered
-   * events with `seq > sinceSeq` before continuing with live events.
-   */
   attach(
     sessionId: string,
     options: { readonly sinceSeq?: number | undefined; readonly signal?: AbortSignal | undefined } = {}
   ): AttachStreamHandle {
-    const sinceSeq = Math.max(0, options.sinceSeq ?? 0)
-    const port = this.baseUrl.port ? Number.parseInt(this.baseUrl.port, 10) : 80
-    const pathName = `/v1/sessions/${encodeURIComponent(sessionId)}/attach?sinceSeq=${sinceSeq}`
-
+    const abortCtrl = new AbortController()
     const queue: Array<DaemonSessionEvent> = []
-    const waiters: Array<(result: IteratorResult<DaemonSessionEvent>) => void> = []
+    const waiters: Array<(res: IteratorResult<DaemonSessionEvent>) => void> = []
     let ended = false
     let streamError: Error | undefined
-    let req: http.ClientRequest | undefined
-    let responseRef: http.IncomingMessage | undefined
     let resolveClosed!: () => void
     const closed = new Promise<void>((resolve) => {
       resolveClosed = resolve
     })
-
-    const pushEvent = (event: DaemonSessionEvent): void => {
-      if (ended) return
-      const waiter = waiters.shift()
-      if (waiter) {
-        waiter({ value: event, done: false })
-      } else {
-        queue.push(event)
-      }
-    }
 
     const finish = (err?: Error): void => {
       if (ended) return
       ended = true
       if (err) streamError = err
       while (waiters.length > 0) {
-        const waiter = waiters.shift()
-        waiter?.({ value: undefined, done: true })
+        waiters.shift()?.({ value: undefined, done: true })
       }
       resolveClosed()
     }
 
     const disconnect = (): void => {
-      if (!ended) {
-        finish()
+      if (!abortCtrl.signal.aborted) {
+        abortCtrl.abort()
       }
-      responseRef?.destroy()
-      req?.destroy()
+      finish()
     }
 
     if (options.signal?.aborted) {
       finish()
     } else {
       options.signal?.addEventListener("abort", disconnect, { once: true })
-
-      req = http.request(
-        {
-          hostname: this.baseUrl.hostname,
-          port,
-          method: "GET",
-          path: pathName,
-          headers: {
-            authorization: `Bearer ${this.token}`,
-            accept: "text/event-stream",
-            "last-event-id": String(sinceSeq)
-          }
-        },
-        (res) => {
-          responseRef = res
-          const status = res.statusCode ?? 500
-          if (status !== 200) {
-            const errChunks: Array<Buffer> = []
-            res.on("data", (c: Buffer | string) => {
-              errChunks.push(typeof c === "string" ? Buffer.from(c, "utf8") : c)
-            })
-            res.on("end", () => {
-              const detail = Buffer.concat(errChunks).toString("utf8")
-              finish(new DaemonClientError(`Attach failed (${status}): ${detail}`, status))
-            })
-            return
-          }
-
-          res.setEncoding("utf8")
-          let buffer = ""
-          res.on("data", (chunk: string) => {
-            if (ended) return
-            buffer += chunk
-            for (;;) {
-              const splitIdx = buffer.indexOf("\n\n")
-              if (splitIdx === -1) break
-              const rawFrame = buffer.slice(0, splitIdx)
-              buffer = buffer.slice(splitIdx + 2)
-
-              const dataLines: Array<string> = []
-              for (const line of rawFrame.split(/\r?\n/)) {
-                if (line.startsWith("data:")) {
-                  dataLines.push(line.slice(5).trimStart())
-                }
-              }
-              if (dataLines.length === 0) continue
-              try {
-                const parsed = JSON.parse(dataLines.join("\n")) as DaemonSessionEvent
-                if (typeof parsed.seq === "number" && typeof parsed.type === "string") {
-                  pushEvent(parsed)
-                }
-              } catch {
-                // ignore malformed SSE data frame
-              }
-            }
+      void Effect.runPromise(
+        this.inner
+          .followSessionLog(sessionId, {
+            afterSeq: options.sinceSeq ?? 0,
+            follow: true,
+            signal: abortCtrl.signal
           })
-
-          res.on("end", () => finish())
-          res.on("close", () => finish())
-          res.on("error", (err) => {
-            if (!ended) finish(err)
-          })
-        }
+          .pipe(
+            Stream.runForEach((entry) =>
+              Effect.sync(() => {
+                if (ended) return
+                const mapped = toDaemonSessionEvent(entry)
+                const waiter = waiters.shift()
+                if (waiter) {
+                  waiter({ value: mapped, done: false })
+                } else {
+                  queue.push(mapped)
+                }
+              })
+            )
+          )
       )
-
-      req.on("error", (err) => {
-        if (!ended) finish(err)
-      })
-      req.end()
+        .then(() => finish())
+        .catch((err) => {
+          if (abortCtrl.signal.aborted) {
+            finish()
+          } else {
+            finish(err instanceof Error ? err : new Error(String(err)))
+          }
+        })
+        .finally(() => {
+          options.signal?.removeEventListener("abort", disconnect)
+        })
     }
 
     const iterator: AsyncIterator<DaemonSessionEvent> = {
-      next: async (): Promise<IteratorResult<DaemonSessionEvent>> => {
+      next: async () => {
         if (queue.length > 0) {
-          const item = queue.shift()!
-          return { value: item, done: false }
+          return { value: queue.shift()!, done: false }
         }
         if (ended) {
           if (streamError) {
@@ -358,11 +341,11 @@ export class PsionicDaemonClient {
           }
           return { value: undefined, done: true }
         }
-        return new Promise<IteratorResult<DaemonSessionEvent>>((resolve) => {
+        return new Promise((resolve) => {
           waiters.push(resolve)
         })
       },
-      return: async (): Promise<IteratorResult<DaemonSessionEvent>> => {
+      return: async () => {
         disconnect()
         return { value: undefined, done: true }
       }
@@ -377,31 +360,45 @@ export class PsionicDaemonClient {
 }
 
 export async function runDaemonCliCommand(options: {
-  readonly action: "start" | "status" | "stop" | "ps" | "attach" | "logs" | "stop-session" | "respawn" | "rm"
+  readonly action:
+    | "start"
+    | "status"
+    | "stop"
+    | "ps"
+    | "attach"
+    | "logs"
+    | "stop-session"
+    | "respawn"
+    | "rm"
   readonly sessionId?: string | undefined
   readonly daemonDir?: string | undefined
   readonly port?: number | undefined
   readonly sinceSeq?: number | undefined
   readonly limit?: number | undefined
   readonly json?: boolean | undefined
+  readonly stdinLease?: boolean | undefined
 }): Promise<number> {
   const daemonDir = options.daemonDir ?? resolveDefaultDaemonDir()
 
   if (options.action === "start") {
-    const existing = PsionicDaemonClient.fromStateFile(daemonDir)
-    if (existing) {
-      try {
-        const health = await existing.health()
-        if (options.json) {
-          process.stdout.write(`${JSON.stringify({ alreadyRunning: true, url: existing.url, health })}\n`)
-        } else {
-          process.stdout.write(
-            `Psionic Code daemon is already running at ${existing.url} (pid ${health.pid}, ${health.sessionCount} session(s)).\n`
-          )
+    if (!options.stdinLease) {
+      const existing = PsionicDaemonClient.fromStateFile(daemonDir)
+      if (existing) {
+        try {
+          const health = await existing.health()
+          if (options.json) {
+            process.stdout.write(
+              `${JSON.stringify({ alreadyRunning: true, url: existing.url, health })}\n`
+            )
+          } else {
+            process.stdout.write(
+              `Psionic Code daemon is already running at ${existing.url} (pid ${health.pid}, ${health.sessionCount} session(s)).\n`
+            )
+          }
+          return 0
+        } catch {
+          // Stale service.json; start fresh
         }
-        return 0
-      } catch {
-        // stale state file; proceed to start fresh daemon
       }
     }
 
@@ -410,8 +407,18 @@ export async function runDaemonCliCommand(options: {
       port: options.port ?? 0
     })
     const state = await server.start()
+    if (options.stdinLease) {
+      process.stdout.write(`${JSON.stringify({ url: state.url, token: state.token })}\n`)
+      const { waitForStdinClose } = await import("@openagentsinc/agent/server/index.ts")
+      await Effect.runPromise(waitForStdinClose())
+      await server.stop()
+      return 0
+    }
+
     if (options.json) {
-      process.stdout.write(`${JSON.stringify({ started: true, url: state.url, pid: state.pid, stateFile: server.statePath })}\n`)
+      process.stdout.write(
+        `${JSON.stringify({ started: true, url: state.url, pid: state.pid, stateFile: server.statePath })}\n`
+      )
     } else {
       process.stdout.write(
         `Psionic Code daemon listening on ${state.url} (pid ${state.pid}, state: ${server.statePath}).\n`
@@ -430,7 +437,9 @@ export async function runDaemonCliCommand(options: {
 
   const client = PsionicDaemonClient.fromStateFile(daemonDir)
   if (!client) {
-    process.stderr.write(`No running Psionic Code daemon found (state dir: ${daemonDir}). Start with: psionic-code daemon start\n`)
+    process.stderr.write(
+      `No running Psionic Code daemon found (state dir: ${daemonDir}). Start with: psionic-code daemon start\n`
+    )
     return 1
   }
 
@@ -488,7 +497,9 @@ export async function runDaemonCliCommand(options: {
         process.stdout.write(`${JSON.stringify(res)}\n`)
       } else {
         for (const ev of res.events) {
-          process.stdout.write(`[#${ev.seq}] ${ev.type} ${JSON.stringify(ev.event ?? ev.prompt ?? ev.error ?? "")}\n`)
+          process.stdout.write(
+            `[#${ev.seq}] ${ev.type} ${JSON.stringify(ev.event ?? ev.prompt ?? ev.error ?? "")}\n`
+          )
         }
       }
       return 0
@@ -519,7 +530,9 @@ export async function runDaemonCliCommand(options: {
     if (options.action === "stop-session") {
       const info = await client.stop(sid)
       process.stdout.write(
-        options.json ? `${JSON.stringify(info)}\n` : `Stopped session ${info.id} (status=${info.status}).\n`
+        options.json
+          ? `${JSON.stringify(info)}\n`
+          : `Stopped session ${info.id} (status=${info.status}).\n`
       )
       return 0
     }

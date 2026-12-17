@@ -76,6 +76,7 @@ export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<str
     if (tok === "-d2e") { out.push("--debug-to-stderr"); continue }
     if (isRunner && (tok === "--mode" || tok.startsWith("--mode="))) { out.push(tok === "--mode" ? "--runner-mode" : `--runner-mode=${tok.slice(7)}`); continue }
     if ((tok === "-r" || tok === "--resume") && next !== undefined && !next.startsWith("-")) { out.push(`--resume=${next}`); i += 1; continue }
+    if (tok === "--server" && next !== undefined && /^https?:\/\//i.test(next)) { out.push(`--server=${next}`); i += 1; continue }
     if ((tok === "-w" || tok === "--worktree") && next !== undefined && !next.startsWith("-") && !/\s/.test(next)) { out.push(`--worktree=${next}`); i += 1; continue }
     if ((tok === "-d" || tok === "--debug") && next !== undefined && !next.startsWith("-") && /^[A-Za-z0-9_,.*:!/-]+$/.test(next)) { out.push(`--debug=${next}`); i += 1; continue }
     if (tok === "--mcp" && next !== undefined && !next.startsWith("-")) { out.push(`--mcp=${next}`); i += 1; continue }
@@ -124,7 +125,7 @@ export const SharedFlags = {
         noBrowser: CliFlag.boolDef("no-browser", "Print the login URL without auto-opening a browser")
       }
     : ({} as CloudOnlyFlagTypes)),
-  server: CliFlag.boolOpt("server", "Run or connect via managed background daemon"),
+  server: CliFlag.optionalValue("server", "url").pipe(Flag.withDescription("Run or connect via managed background daemon")),
   standalone: CliFlag.boolOpt("standalone", "Force standalone single-process mode (bypass daemon)"),
   bare: CliFlag.boolOpt("bare", "Isolated startup (skips user/project settings, instructions, hooks & MCP)"),
   model: CliFlag.trimmedOpt("model", "Select local PQ4A model (default: local/pq4a)", "m"),
@@ -269,7 +270,7 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     ...(typeof __PSIONIC_FEATURE_UPDATER__ !== "undefined" && __PSIONIC_FEATURE_UPDATER__
       ? [Spec.make("update", { description: "Check for or install a verified Psionic Code binary update", params: { check: CliFlag.boolDef("check", "Check for updates without installing"), targetVersion: CliFlag.trimmedOpt("version", "Target release version"), releaseUrl: CliFlag.trimmedOpt("release-url", "Custom release manifest URL") } })]
       : []),
-    Spec.make("daemon", { description: "Manage background session daemon (start|status|stop)", commands: [leafSub("start", "Start background session daemon"), leafSub("status", "Show background session daemon status"), leafSub("stop", "Stop background session daemon")] }),
+    Spec.make("daemon", { description: "Manage background session daemon (start|status|stop)", commands: [Spec.make("start", { description: "Start background session daemon", params: { foreground: CliFlag.boolDef("foreground", "Run daemon in the foreground"), stdioLease: CliFlag.boolDef("stdio", "Run with stdin EOF lease").pipe(Flag.withHidden) } }), leafSub("status", "Show background session daemon status"), leafSub("stop", "Stop background session daemon")] }),
     leafSub("ps", "List sessions running on the managed daemon"),
     daemonSessionSub("attach", "Attach to a managed daemon session stream"), daemonSessionSub("logs", "Inspect buffered event logs for a daemon session"),
     daemonSessionSub("stop", "Stop a managed daemon session"), daemonSessionSub("respawn", "Respawn a managed daemon session"), daemonSessionSub("rm", "Remove a managed daemon session"),

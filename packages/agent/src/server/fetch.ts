@@ -1,0 +1,367 @@
+/**
+ * `ServerFetch` — Zero-TCP-socket Web `Request -> Promise<Response>` handler for
+ * `PsionicApi` (`Wave 4A` / `#14808`).
+ *
+ * Adapted from `anomalyco/opencode` (`packages/server/src/fetch.ts:22-93`, MIT).
+ * Builds the `HttpApiBuilder` + `HttpRouter` graph eagerly inside the caller's `Scope`
+ * (`withoutParentSpan`) so `--standalone`, `-p`, `acp`, cloud workers, and Tear tests
+ * serve the full `PsionicApi` + SSE streams in-memory with `0` bound ports.
+ */
+import * as Clock from "effect/Clock"
+import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import { HttpEffect, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpApiBuilder } from "effect/http-api"
+import * as Layer from "effect/Layer"
+import type * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
+import { withoutParentSpan } from "@openagentsinc/shared/effect"
+import {
+  DirectoryMiddleware,
+  PSIONIC_DIRECTORY_HEADER,
+  PsionicApi,
+  ServerAuthMiddleware,
+  WorkspaceDirectory
+} from "../protocol/api.ts"
+import { InvalidRequestError, UnauthorizedServerError } from "../protocol/errors.ts"
+import type { PsionicServerEvent } from "../protocol/events.ts"
+import {
+  EventFeed,
+  formatServerEventSseFrame,
+  formatSubscriberOverflowSseFrame,
+  makeEventFeedLayer,
+  type EventFeedShape
+} from "./eventFeed.ts"
+import {
+  DEFAULT_SHUTDOWN_DEADLINE_MS,
+  SessionHost,
+  makeSessionHostLayer
+} from "./sessionHost.ts"
+import type { SessionHostOptions, SessionHostShape } from "./sessionTypes.ts"
+
+export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
+
+export interface ServerFetchOptions extends SessionHostOptions {
+  /** Optional bearer secret (`Authorization: Bearer <token>`). Unauthenticated when omitted. */
+  readonly token?: string | undefined
+  /** Tier 1 `EventFeed` dropping queue capacity (default: `4096`). */
+  readonly subscriberCapacity?: number | undefined
+  /** SSE `: heartbeat\n\n` comment interval in ms (default: `15000`). */
+  readonly heartbeatIntervalMs?: number | undefined
+}
+
+export interface ServerFetchHandle {
+  readonly handler: (request: Request) => Promise<Response>
+  readonly context: Context.Context<HttpRouter.HttpRouter | SessionHost | EventFeed>
+  readonly host: SessionHostShape
+  readonly feed: EventFeedShape
+}
+
+const textEncoder = new TextEncoder()
+
+function constantTimeEquals(a: string, b: string): boolean {
+  const bytesA = textEncoder.encode(a)
+  const bytesB = textEncoder.encode(b)
+  if (bytesA.byteLength !== bytesB.byteLength) return false
+  let diff = 0
+  for (let i = 0; i < bytesA.byteLength; i += 1) {
+    diff |= bytesA[i]! ^ bytesB[i]!
+  }
+  return diff === 0
+}
+
+function extractBearerToken(headerValue: string | undefined): string | undefined {
+  if (!headerValue) return undefined
+  const match = /^Bearer\s+(\S+)$/i.exec(headerValue.trim())
+  return match?.[1]
+}
+
+function decodeHeaderComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+export const makeServerAuthMiddlewareLayer = (
+  expectedToken?: string
+): Layer.Layer<ServerAuthMiddleware> =>
+  Layer.succeed(
+    ServerAuthMiddleware,
+    !expectedToken
+      ? ServerAuthMiddleware.of((effect) => effect)
+      : ServerAuthMiddleware.of((effect) =>
+          Effect.gen(function* () {
+            const req = yield* HttpServerRequest.HttpServerRequest
+            const provided = extractBearerToken(req.headers["authorization"])
+            if (!provided || !constantTimeEquals(provided, expectedToken)) {
+              return yield* new UnauthorizedServerError({
+                message: "Valid Authorization bearer token is required"
+              })
+            }
+            return yield* effect
+          })
+        )
+  )
+
+export const makeDirectoryMiddlewareLayer = (
+  defaultDirectory: string
+): Layer.Layer<DirectoryMiddleware> =>
+  Layer.succeed(
+    DirectoryMiddleware,
+    DirectoryMiddleware.of((effect) =>
+      Effect.gen(function* () {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const params = new URL(req.url, "http://127.0.0.1").searchParams
+        const headerDir = req.headers[PSIONIC_DIRECTORY_HEADER]
+        const rawDir =
+          params.get("directory") ??
+          params.get("location[directory]") ??
+          (typeof headerDir === "string" && headerDir.trim().length > 0
+            ? decodeHeaderComponent(headerDir.trim())
+            : defaultDirectory)
+        if (rawDir.includes("\0")) {
+          return yield* new InvalidRequestError({
+            field: "directory",
+            message: "Directory path must not contain null bytes"
+          })
+        }
+        return yield* effect.pipe(
+          Effect.provideService(WorkspaceDirectory, WorkspaceDirectory.of({ directory: rawDir }))
+        )
+      })
+    )
+  )
+
+const SSE_HEADERS = {
+  "Cache-Control": "no-cache, no-transform",
+  "X-Accel-Buffering": "no",
+  "X-Content-Type-Options": "nosniff"
+} as const
+
+export const makePsionicRoutesLayer = (options: ServerFetchOptions = {}) => {
+  const defaultDirectory =
+    options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
+  const deadlineMs = Math.max(50, options.shutdownDeadlineMs ?? DEFAULT_SHUTDOWN_DEADLINE_MS)
+  const heartbeatMs = Math.max(25, options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS)
+
+  const serverGroupLayer = HttpApiBuilder.group(PsionicApi, "server", (handlers) =>
+    Effect.gen(function* () {
+      const host = yield* SessionHost
+      return handlers
+        .handle("health", () => host.health())
+        .handle("shutdown", () =>
+          Effect.gen(function* () {
+            yield* Effect.sleep(Duration.millis(10)).pipe(
+              Effect.andThen(host.beginShutdown(deadlineMs)),
+              withoutParentSpan,
+              Effect.forkDetach
+            )
+            return {
+              ok: true as const,
+              shuttingDown: true as const,
+              deadlineMs
+            }
+          })
+        )
+    })
+  )
+
+  const sessionGroupLayer = HttpApiBuilder.group(PsionicApi, "session", (handlers) =>
+    Effect.gen(function* () {
+      const host = yield* SessionHost
+      return handlers
+        .handle("list", (ctx) =>
+          Effect.gen(function* () {
+            const ws = yield* WorkspaceDirectory
+            const explicitDir = ctx.query.directory?.trim()
+            const includeCatalog =
+              ctx.query.includeCatalog === "true" || ctx.query.includeCatalog === "1"
+            const sessions = yield* host.listSessions({
+              directory: explicitDir || (includeCatalog ? ws.directory : undefined),
+              includeCatalog
+            })
+            return { sessions: [...sessions] }
+          })
+        )
+        .handle("create", (ctx) =>
+          Effect.gen(function* () {
+            const ws = yield* WorkspaceDirectory
+            return yield* host.createSession(ctx.payload, ws.directory)
+          })
+        )
+        .handle("get", (ctx) => host.getSession(ctx.params.sessionID))
+        .handle("remove", (ctx) => host.removeSession(ctx.params.sessionID))
+        .handle("prompt", (ctx) => host.promptSession(ctx.params.sessionID, ctx.payload))
+        .handle("abort", (ctx) => host.abortSession(ctx.params.sessionID, ctx.payload))
+        .handle("respawn", (ctx) => host.respawnSession(ctx.params.sessionID))
+        .handle("rewind", (ctx) => host.rewindSession(ctx.params.sessionID, ctx.payload))
+        .handle("configure", (ctx) => host.configureSession(ctx.params.sessionID, ctx.payload))
+        .handle("settleApproval", (ctx) =>
+          host.settleApproval(ctx.params.sessionID, ctx.params.approvalID, ctx.payload)
+        )
+        .handleRaw("log", (ctx) =>
+          Effect.gen(function* () {
+            yield* host.getSession(ctx.params.sessionID)
+            const follow = ctx.query.follow === "true" || ctx.query.follow === "1"
+            const rawAfter = ctx.query.after
+            if (rawAfter !== undefined && (!Number.isFinite(rawAfter) || rawAfter < 0)) {
+              return yield* new InvalidRequestError({
+                field: "after",
+                message: "Query parameter 'after' must be a non-negative integer"
+              })
+            }
+            const entriesStream = Stream.unwrap(
+              Effect.map(
+                host.followSessionLog(ctx.params.sessionID, {
+                  after: rawAfter,
+                  follow,
+                  limit: ctx.query.limit
+                }),
+                (s) =>
+                  s.pipe(
+                    Stream.map(
+                      (entry) =>
+                        `id: ${entry.seq}\nevent: ${entry.type}\ndata: ${JSON.stringify(entry)}\n\n`
+                    )
+                  )
+              )
+            )
+            const withKeepalive = follow
+              ? entriesStream.pipe(
+                  Stream.merge(
+                    Stream.tick(Duration.millis(heartbeatMs)).pipe(
+                      Stream.map(() => ": heartbeat\n\n")
+                    ),
+                    { haltStrategy: "left" }
+                  )
+                )
+              : entriesStream
+
+            return HttpServerResponse.stream(withKeepalive.pipe(Stream.encodeText), {
+              contentType: "text/event-stream",
+              headers: SSE_HEADERS
+            })
+          })
+        )
+    })
+  )
+
+  const eventGroupLayer = HttpApiBuilder.group(PsionicApi, "event", (handlers) =>
+    Effect.gen(function* () {
+      const feed = yield* EventFeed
+      const host = yield* SessionHost
+      return handlers.handleRaw("subscribe", (ctx) =>
+        Effect.gen(function* () {
+          const types = ctx.query.types
+            ? ctx.query.types
+                .split(",")
+                .map((t) => t.trim())
+                .filter(Boolean)
+            : undefined
+          const nowMs = yield* Clock.currentTimeMillis
+          const eventStream = Stream.unwrap(
+            feed.subscribe(types).pipe(
+              Effect.map((sub) => {
+                const connectedEvent: PsionicServerEvent = {
+                  id: `ev_${nowMs}_connected`,
+                  type: "server.connected",
+                  createdAt: nowMs,
+                  data: {
+                    stream: sub.id,
+                    serverId: host.serverId,
+                    version: host.version
+                  }
+                }
+                const liveFrames = sub.events.pipe(
+                  Stream.map(formatServerEventSseFrame),
+                  Stream.catchTag("SubscriberOverflowError", (err) =>
+                    Stream.make(formatSubscriberOverflowSseFrame(err))
+                  )
+                )
+                return Stream.make(formatServerEventSseFrame(connectedEvent)).pipe(
+                  Stream.concat(liveFrames)
+                )
+              })
+            )
+          )
+          const heartbeat = Stream.tick(Duration.millis(heartbeatMs)).pipe(
+            Stream.map(() => ": heartbeat\n\n")
+          )
+          return HttpServerResponse.stream(
+            eventStream.pipe(
+              Stream.merge(heartbeat, { haltStrategy: "left" }),
+              Stream.encodeText
+            ),
+            {
+              contentType: "text/event-stream",
+              headers: SSE_HEADERS
+            }
+          )
+        })
+      )
+    })
+  )
+
+  const feedLayer = makeEventFeedLayer({ capacity: options.subscriberCapacity })
+  const hostLayer = makeSessionHostLayer(options).pipe(Layer.provideMerge(feedLayer))
+  const handlersLayer = Layer.mergeAll(serverGroupLayer, sessionGroupLayer, eventGroupLayer).pipe(
+    Layer.provide(hostLayer)
+  )
+
+  return HttpApiBuilder.layer(PsionicApi).pipe(
+    Layer.provide(handlersLayer),
+    Layer.provide(makeServerAuthMiddlewareLayer(options.token)),
+    Layer.provide(makeDirectoryMiddlewareLayer(defaultDirectory)),
+    Layer.provideMerge(hostLayer),
+    Layer.provideMerge(
+      HttpRouter.layer.pipe(
+        Layer.provide(Layer.succeed(HttpRouter.RouterConfig, { maxParamLength: 512 }))
+      )
+    )
+  )
+}
+
+export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function* (
+  options: ServerFetchOptions = {}
+) {
+  const routesLayer = makePsionicRoutesLayer(options)
+  const context = yield* Layer.build(
+    routesLayer.pipe(Layer.provide(HttpServer.layerServices))
+  ).pipe(withoutParentSpan)
+  const router = Context.get(context, HttpRouter.HttpRouter)
+  const host = Context.get(context, SessionHost)
+  const feed = Context.get(context, EventFeed)
+  const appEffect = options.token
+    ? Effect.gen(function* () {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const provided = extractBearerToken(req.headers["authorization"])
+        if (!provided || !constantTimeEquals(provided, options.token!)) {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              _tag: "UnauthorizedServerError",
+              message: "Valid Authorization bearer token is required"
+            },
+            { status: 401 }
+          )
+        }
+        return yield* router.asHttpEffect()
+      })
+    : router.asHttpEffect()
+  const handler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
+  return {
+    handler,
+    context,
+    host,
+    feed
+  } satisfies ServerFetchHandle
+})
+
+export const make = (
+  options: ServerFetchOptions = {}
+): Effect.Effect<(request: Request) => Promise<Response>, never, Scope.Scope> =>
+  makeWithContext(options).pipe(Effect.map((built) => built.handler))
+
+export * as ServerFetch from "./fetch.ts"

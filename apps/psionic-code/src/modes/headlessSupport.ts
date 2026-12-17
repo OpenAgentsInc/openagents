@@ -28,6 +28,7 @@ import type { McpManager } from "../mcp/client.ts"
 import type { TaskState } from "../runtime/taskRuntime.ts"
 import {
   DEFAULT_CONTROL_REQUEST_TIMEOUT_MS,
+  HEADLESS_SCHEMA_VERSION,
   parseHeadlessStreamInputLine,
   type HeadlessControlRequestBody,
   type HeadlessControlRequestEnvelope,
@@ -35,8 +36,16 @@ import {
   type HeadlessControlResponseEnvelope,
   type HeadlessEventEmitter,
   type HeadlessInputFormat,
+  type HeadlessJsonResult,
+  type HeadlessNdjsonEvent,
+  type HeadlessOutputFormat,
+  type HeadlessUsage,
   type HeadlessUserInputMessage
 } from "./streamJsonProtocol.ts"
+import { ServerConnection } from "@openagentsinc/agent/client/index.ts"
+import { ChatTurnEvent } from "../chat/provider.ts"
+import { getDaemonStateFilePath, resolveDefaultDaemonDir } from "../daemon/server.ts"
+import { PSIONIC_CODE_VERSION } from "../version.ts"
 
 // --- Piped Stdin & Non-TTY Auto-Print Support ---
 
@@ -1411,4 +1420,308 @@ export function createSessionControlHandlers(options: {
       }
     }
   }
+}
+
+export interface DaemonHeadlessTurnDispatchOptions {
+  readonly prompt: string
+  readonly cwd: string
+  readonly server?: string | undefined
+  readonly token?: string | undefined
+  readonly standalone?: boolean | undefined
+  readonly serviceFile?: string | undefined
+  readonly daemonDir?: string | undefined
+  readonly sessionId?: string | undefined
+  readonly resumeSessionId?: string | undefined
+  readonly model?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly systemPrompt?: string | undefined
+  readonly permissionMode?: string | undefined
+  readonly reasoningEffort?: string | undefined
+  readonly outputFormat: HeadlessOutputFormat
+  readonly eventEmitter: HeadlessEventEmitter
+  readonly emitNdjson: (event: HeadlessNdjsonEvent) => void
+  readonly emitJsonEnvelope: (envelope: HeadlessJsonResult) => void
+  readonly writeStdout: (chunk: string) => void
+  readonly writeStderr: (chunk: string) => void
+  readonly estimateCost: (inputTokens: number, outputTokens: number, model: string) => number
+  readonly signal?: AbortSignal | undefined
+}
+
+/**
+ * Resolves `ServerConnection.resolve({ autostart: false, server, standalone })` for `-p`.
+ * Returns `{ handled: false }` when no external daemon is attached (`inProcess === true`),
+ * allowing the caller to run the full in-process headless spine with zero TCP sockets.
+ */
+export async function tryRunAttachedDaemonHeadlessTurn(
+  opts: DaemonHeadlessTurnDispatchOptions
+): Promise<{ readonly handled: true; readonly exitCode: number } | { readonly handled: false }> {
+  if (opts.standalone === true) {
+    return { handled: false }
+  }
+  const serviceFile =
+    opts.serviceFile ??
+    getDaemonStateFilePath(opts.daemonDir ?? resolveDefaultDaemonDir())
+
+  const outcome = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const resolved = yield* ServerConnection.resolve({
+          autostart: false,
+          server: opts.server,
+          token: opts.token,
+          standalone: false,
+          serviceFile,
+          directory: opts.cwd,
+          version: PSIONIC_CODE_VERSION
+        })
+
+        if (resolved.inProcess) {
+          return { handled: false as const }
+        }
+
+        const client = resolved.client
+        const created = yield* client.createSession({
+          sessionID: opts.sessionId,
+          resumeSessionID: opts.resumeSessionId,
+          cwd: opts.cwd,
+          model: opts.model,
+          baseUrl: opts.baseUrl,
+          systemPrompt: opts.systemPrompt,
+          permissionMode: opts.permissionMode,
+          reasoningEffort: opts.reasoningEffort
+        })
+
+        if (opts.outputFormat === "stream-json") {
+          opts.emitNdjson({
+            schemaVersion: HEADLESS_SCHEMA_VERSION,
+            type: "session",
+            sessionId: created.id,
+            provider: created.provider,
+            model: created.model,
+            subagentModel: "inherit",
+            subagentEffort: "inherit",
+            persistentMode: false,
+            goal: null,
+            rsi: null,
+            baseUrl: created.baseUrl,
+            reasoningEffort: (opts.reasoningEffort as "medium") ?? "medium",
+            policyManifestDigest: "daemon",
+            workspaceTrusted: true
+          })
+        }
+
+        const logAbort = new AbortController()
+        const onExternalAbort = (): void => {
+          logAbort.abort()
+          Effect.runFork(client.abort(created.id, { reason: "user", stopSession: false }).pipe(Effect.ignore))
+        }
+        opts.signal?.addEventListener("abort", onExternalAbort, { once: true })
+
+        let turnText = ""
+        let wroteText = false
+        let turnError: string | undefined
+        let wasAborted = false
+
+        yield* client.prompt(created.id, { prompt: opts.prompt })
+
+        const { Stream } = yield* Effect.promise(() => import("effect"))
+        yield* client
+          .followSessionLog(created.id, {
+            afterSeq: created.latestSeq,
+            follow: true,
+            signal: logAbort.signal
+          })
+          .pipe(
+            Stream.runForEach((entry) =>
+              Effect.gen(function* () {
+                if (entry.type === "approval_required" && entry.approval) {
+                  // Non-interactive -p attached to daemon fails closed on unapproved prompts
+                  yield* client
+                    .settleApproval(created.id, entry.approval.approvalID, {
+                      decision: "deny",
+                      source: "headless-print"
+                    })
+                    .pipe(Effect.ignore)
+                  return
+                }
+                if (entry.type === "turn_event" && entry.event !== undefined) {
+                  const ev = entry.event as ChatTurnEvent
+                  if (ChatTurnEvent.guards.Delta(ev)) {
+                    turnText += ev.text
+                    if (opts.outputFormat === "text") {
+                      wroteText = true
+                      opts.writeStdout(ev.text)
+                    }
+                  } else if (ChatTurnEvent.guards.Done(ev)) {
+                    turnText = ev.text
+                  }
+                  if (opts.outputFormat === "stream-json") {
+                    opts.eventEmitter.emitTurnEvent(ev)
+                  }
+                  return
+                }
+                if (entry.type === "turn_aborted") {
+                  wasAborted = true
+                  logAbort.abort()
+                  return
+                }
+                if (entry.type === "turn_error") {
+                  turnError = entry.error ?? "Daemon turn failed"
+                  logAbort.abort()
+                  return
+                }
+                if (entry.type === "turn_complete") {
+                  logAbort.abort()
+                }
+              })
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                opts.signal?.removeEventListener("abort", onExternalAbort)
+              })
+            )
+          )
+
+        if (opts.outputFormat === "text" && wroteText) {
+          opts.writeStdout("\n")
+        }
+
+        const after = yield* client.getSession(created.id)
+        const usage: HeadlessUsage = {
+          inputTokens: after.totalInputTokens,
+          outputTokens: after.totalOutputTokens,
+          totalTokens: after.totalInputTokens + after.totalOutputTokens
+        }
+        const estimatedCostUsd = opts.estimateCost(
+          usage.inputTokens,
+          usage.outputTokens,
+          after.model
+        )
+
+        if (wasAborted || opts.signal?.aborted) {
+          if (opts.outputFormat === "stream-json") {
+            opts.emitNdjson({
+              schemaVersion: HEADLESS_SCHEMA_VERSION,
+              type: "aborted",
+              signal: "ABORT",
+              exitCode: 130
+            })
+          } else if (opts.outputFormat === "json") {
+            opts.emitJsonEnvelope({
+              schemaVersion: HEADLESS_SCHEMA_VERSION,
+              ok: false,
+              exitCode: 130,
+              sessionId: created.id,
+              provider: after.provider,
+              model: after.model,
+              text: turnText,
+              turns: 1,
+              usage,
+              estimatedCostUsd,
+              stopReason: "aborted",
+              error: "Aborted (ABORT)"
+            })
+          }
+          return { handled: true as const, exitCode: 130 }
+        }
+
+        if (turnError) {
+          if (opts.outputFormat === "stream-json") {
+            opts.emitNdjson({
+              schemaVersion: HEADLESS_SCHEMA_VERSION,
+              type: "error",
+              message: turnError,
+              exitCode: 1
+            })
+          } else if (opts.outputFormat === "json") {
+            opts.emitJsonEnvelope({
+              schemaVersion: HEADLESS_SCHEMA_VERSION,
+              ok: false,
+              exitCode: 1,
+              sessionId: created.id,
+              provider: after.provider,
+              model: after.model,
+              text: turnText,
+              turns: 1,
+              usage,
+              estimatedCostUsd,
+              stopReason: "error",
+              error: turnError
+            })
+          } else {
+            opts.writeStderr(`${turnError}\n`)
+          }
+          return { handled: true as const, exitCode: 1 }
+        }
+
+        if (opts.outputFormat === "json") {
+          opts.emitJsonEnvelope({
+            schemaVersion: HEADLESS_SCHEMA_VERSION,
+            ok: true,
+            exitCode: 0,
+            sessionId: created.id,
+            provider: after.provider,
+            model: after.model,
+            text: turnText,
+            turns: 1,
+            usage,
+            estimatedCostUsd,
+            stopReason: "end_turn"
+          })
+        } else if (opts.outputFormat === "stream-json") {
+          opts.emitNdjson({
+            schemaVersion: HEADLESS_SCHEMA_VERSION,
+            type: "result",
+            ok: true,
+            exitCode: 0,
+            sessionId: created.id,
+            text: turnText,
+            turns: 1,
+            usage,
+            estimatedCostUsd,
+            stopReason: "end_turn"
+          })
+        }
+
+        return { handled: true as const, exitCode: 0 }
+      })
+    ).pipe(
+      Effect.match({
+        onSuccess: (res) => ({ ok: true as const, res }),
+        onFailure: (error) => ({ ok: false as const, error })
+      })
+    )
+  )
+
+  if (!outcome.ok) {
+    const code = outcome.error._tag === "NonLoopbackForbiddenError" ? 2 : 1
+    if (opts.outputFormat === "json") {
+      opts.emitJsonEnvelope({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        ok: false,
+        exitCode: code,
+        sessionId: "",
+        provider: "",
+        model: opts.model ?? "",
+        text: "",
+        turns: 0,
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        estimatedCostUsd: 0,
+        stopReason: "error",
+        error: outcome.error.message
+      })
+    } else if (opts.outputFormat === "stream-json") {
+      opts.emitNdjson({
+        schemaVersion: HEADLESS_SCHEMA_VERSION,
+        type: "error",
+        message: outcome.error.message,
+        exitCode: code
+      })
+    } else {
+      opts.writeStderr(`${outcome.error.message}\n`)
+    }
+    return { handled: true, exitCode: code }
+  }
+
+  return outcome.res
 }
