@@ -266,6 +266,11 @@ export class PsionicDaemonServer {
     }
   }
 
+  async waitForShutdown(): Promise<void> {
+    if (!this.started) return
+    await Effect.runPromise(this.started.awaitShutdown)
+  }
+
   async stop(): Promise<void> {
     const proc = this.started
     const scope = this.scope

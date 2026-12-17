@@ -2357,7 +2357,6 @@ export const verifyTBenchContainerSession = async (
   const stepId = `tbench-verify-${Date.now()}`
   const startedMs = Date.now()
   const verifyTag = `${session.containerName}-verify-${crypto.randomBytes(2).toString("hex")}`
-  const snapshotImage = `oa-tbench-snap/${sanitizeDockerToken(task.slug)}:${crypto.randomBytes(3).toString("hex")}`
   const testsDir = path.join(task.taskDir, "tests")
 
   const hasVerifyFile = await runWithNodeFs(
@@ -2376,7 +2375,8 @@ export const verifyTBenchContainerSession = async (
 
   const env = buildDockerEnv(runtime.dockerHost)
   let stageArtifactsDir: string | null = null
-  let createdSnapshotImage = false
+  let spawnedSeparateVerifier = false
+  let targetVerifyContainer = session.containerName
 
   try {
     let verifierImage = ""
@@ -2392,6 +2392,7 @@ export const verifyTBenchContainerSession = async (
     }
 
     if (task.verifierEnvironmentMode === "separate" && task.hasSeparateVerifierDockerfile) {
+      targetVerifyContainer = verifyTag
       // Run any declared `[[verifier.collect]]` hooks inside their target compose service containers
       // before staging artifacts (e.g. snapshotting Kafka logs in `payments-pipeline-fix`).
       if (session.composeProjectName && task.verifierCollect && task.verifierCollect.length > 0) {
@@ -2497,6 +2498,7 @@ export const verifyTBenchContainerSession = async (
       if (bootVer.exitCode !== 0) {
         throw new Error(`Failed to boot separate verifier container: ${bootVer.combined.trim()}`)
       }
+      spawnedSeparateVerifier = true
 
       // Stage declared artifacts (supporting both plain main paths and compose service-scoped artifacts)
       // from live container(s) into the separate verifier container.
@@ -2552,49 +2554,26 @@ export const verifyTBenchContainerSession = async (
         }
       }
     } else {
-      // `same` mode: commit live container into an ephemeral snapshot image so `/tests` never touches Agent Q's container.
-      const commitRes = await runner({
-        bin: runtime.dockerBin,
-        args: ["commit", session.containerName, snapshotImage],
-        env,
-        timeoutMs: 30_000
-      })
-      if (commitRes.exitCode !== 0) {
-        throw new Error(`Failed to snapshot container ${session.containerName}: ${commitRes.combined.trim()}`)
-      }
-      createdSnapshotImage = true
-
-      const bootVer = await runner({
-        bin: runtime.dockerBin,
-        args: [
-          "run",
-          "-d",
-          "--name",
-          verifyTag,
-          ...(composeNetwork ? ["--network", composeNetwork] : []),
-          ...verifierEnvArgs,
-          "-w",
-          verifierWorkdir,
-          snapshotImage,
-          "sleep",
-          "infinity"
-        ],
-        env,
-        timeoutMs: 25_000
-      })
-      if (bootVer.exitCode !== 0) {
-        throw new Error(`Failed to start snapshot verifier container: ${bootVer.combined.trim()}`)
-      }
-
+      // `same` mode (official Harbor semantics): execute `/tests/test.sh` inside the live
+      // `session.containerName` so in-memory background services started by the agent (`nginx`,
+      // `pypi-server`, `haproxy`, `redis`, `postgres`, etc.) stay alive during verification,
+      // and scrub `/tests` + `/logs/verifier` in `finally` before any follow-up turn.
+      targetVerifyContainer = session.containerName
       await runner({
         bin: runtime.dockerBin,
-        args: ["exec", verifyTag, "mkdir", "-p", "/tests", "/logs/verifier"],
+        args: ["exec", targetVerifyContainer, "rm", "-rf", "/tests", "/logs/verifier"],
+        env,
+        timeoutMs: 8_000
+      }).catch(() => undefined)
+      await runner({
+        bin: runtime.dockerBin,
+        args: ["exec", targetVerifyContainer, "mkdir", "-p", "/tests", "/logs/verifier"],
         env,
         timeoutMs: 8_000
       })
       const cpTests = await runner({
         bin: runtime.dockerBin,
-        args: ["cp", `${testsDir}/.`, `${verifyTag}:/tests/`],
+        args: ["cp", `${testsDir}/.`, `${targetVerifyContainer}:/tests/`],
         env,
         timeoutMs: 15_000
       })
@@ -2603,53 +2582,84 @@ export const verifyTBenchContainerSession = async (
       }
     }
 
-    const timeoutMs = Math.min(Math.max(60, task.verifierTimeoutSec), 3_600) * 1000
-    const execVer = await runner({
-      bin: runtime.dockerBin,
-      args: [
-        "exec",
-        "-w",
-        verifierWorkdir,
-        verifyTag,
-        "/bin/bash",
-        "/tests/test.sh"
-      ],
-      env,
-      timeoutMs,
-      onLine: (line) => {
-        progress?.onStepOutput?.(stepId, line)
-        progress?.onStatus?.(`Verifying ${task.slug}…`, line.slice(0, 110))
-      }
-    })
+    const testShText = await fsp.readFile(path.join(testsDir, "test.sh"), "utf8").catch(() => "")
+    const expectsCtrfReport = testShText.includes("ctrf.json")
 
-    const rewardProbe = await runner({
-      bin: runtime.dockerBin,
-      args: [
-        "exec",
-        verifyTag,
-        "/bin/sh",
-        "-c",
-        "if [ -f /logs/verifier/reward.txt ]; then cat /logs/verifier/reward.txt; elif [ -f /logs/verifier/reward.json ]; then cat /logs/verifier/reward.json; fi"
-      ],
-      env,
-      timeoutMs: 8_000
-    })
-    const ctrfProbe = await runner({
-      bin: runtime.dockerBin,
-      args: [
-        "exec",
-        verifyTag,
-        "/bin/sh",
-        "-c",
-        "if [ -f /logs/verifier/ctrf.json ]; then cat /logs/verifier/ctrf.json; fi"
-      ],
-      env,
-      timeoutMs: 8_000
-    })
+    const timeoutMs = Math.min(Math.max(60, task.verifierTimeoutSec), 3_600) * 1000
+    const execEnvArgs = spawnedSeparateVerifier ? [] : verifierEnvArgs
+    const runVerifierOnce = () =>
+      runner({
+        bin: runtime.dockerBin,
+        args: [
+          "exec",
+          ...execEnvArgs,
+          "-w",
+          verifierWorkdir,
+          targetVerifyContainer,
+          "/bin/bash",
+          "/tests/test.sh"
+        ],
+        env,
+        timeoutMs,
+        onLine: (line) => {
+          progress?.onStepOutput?.(stepId, line)
+          progress?.onStatus?.(`Verifying ${task.slug}…`, line.slice(0, 110))
+        }
+      })
+
+    let execVer = await runVerifierOnce()
+
+    const readRewardAndCtrf = async () => {
+      const rProbe = await runner({
+        bin: runtime.dockerBin,
+        args: [
+          "exec",
+          targetVerifyContainer,
+          "/bin/sh",
+          "-c",
+          "if [ -f /logs/verifier/reward.txt ]; then cat /logs/verifier/reward.txt; elif [ -f /logs/verifier/reward.json ]; then cat /logs/verifier/reward.json; fi"
+        ],
+        env,
+        timeoutMs: 8_000
+      })
+      const cProbe = await runner({
+        bin: runtime.dockerBin,
+        args: [
+          "exec",
+          targetVerifyContainer,
+          "/bin/sh",
+          "-c",
+          "if [ -f /logs/verifier/ctrf.json ]; then cat /logs/verifier/ctrf.json; fi"
+        ],
+        env,
+        timeoutMs: 8_000
+      })
+      return { rProbe, cProbe, parsedCtrf: parseCtrfCriteria(cProbe.stdout.trim()) }
+    }
+
+    let { rProbe: rewardProbe, parsedCtrf: ctrf } = await readRewardAndCtrf()
+
+    // Guard against transient `apt-get` / `astral.sh/uv` / PyPI bootstrap network flakes inside
+    // Harbor `tests/test.sh` scripts where `pytest --ctrf /logs/verifier/ctrf.json` never executed.
+    if (
+      expectsCtrfReport &&
+      !execVer.timedOut &&
+      ctrf.total === 0 &&
+      parseTBenchRewardOutput(rewardProbe.stdout, execVer.exitCode, execVer.timedOut) < 0.999
+    ) {
+      await runner({
+        bin: runtime.dockerBin,
+        args: ["exec", targetVerifyContainer, "rm", "-f", "/logs/verifier/reward.txt", "/logs/verifier/reward.json", "/logs/verifier/ctrf.json"],
+        env,
+        timeoutMs: 5_000
+      }).catch(() => undefined)
+      execVer = await runVerifierOnce()
+      const retried = await readRewardAndCtrf()
+      rewardProbe = retried.rProbe
+      ctrf = retried.parsedCtrf
+    }
 
     const reward = parseTBenchRewardOutput(rewardProbe.stdout, execVer.exitCode, execVer.timedOut)
-
-    const ctrf = parseCtrfCriteria(ctrfProbe.stdout.trim())
     const passed = !execVer.timedOut && reward >= 0.999
     const durationMs = Math.max(1, Date.now() - startedMs)
     const outputTail = [
@@ -2683,22 +2693,23 @@ export const verifyTBenchContainerSession = async (
     session.lastVerification = verification
     return verification
   } finally {
-    await runner({
-      bin: runtime.dockerBin,
-      args: ["rm", "-f", verifyTag],
-      env,
-      timeoutMs: 12_000
-    }).catch((err) => {
-      recordNonFatalError("tbenchRuntime.cleanupVerifyContainer", err, verifyTag)
-    })
-    if (createdSnapshotImage) {
+    if (spawnedSeparateVerifier) {
       await runner({
         bin: runtime.dockerBin,
-        args: ["rmi", "-f", snapshotImage],
+        args: ["rm", "-f", verifyTag],
         env,
         timeoutMs: 12_000
       }).catch((err) => {
-        recordNonFatalError("tbenchRuntime.cleanupSnapshotImage", err, snapshotImage)
+        recordNonFatalError("tbenchRuntime.cleanupVerifyContainer", err, verifyTag)
+      })
+    } else {
+      await runner({
+        bin: runtime.dockerBin,
+        args: ["exec", session.containerName, "rm", "-rf", "/tests", "/logs/verifier"],
+        env,
+        timeoutMs: 8_000
+      }).catch((err) => {
+        recordNonFatalError("tbenchRuntime.cleanupInPlaceVerifyFiles", err, session.containerName)
       })
     }
     if (stageArtifactsDir) {

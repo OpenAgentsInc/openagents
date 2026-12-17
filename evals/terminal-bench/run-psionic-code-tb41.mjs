@@ -23,16 +23,54 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const REPO_ROOT = path.resolve(__dirname, "..", "..")
 
-// Auto-activate `#capabilities/tbench` (`psionic-dev-tbench`) when invoked via bare `node`
-// so `ChatSession.bindContainer` routes workspace & container tools into Docker `/app`.
+const isLoopbackEndpointString = (raw) => {
+  const s = String(raw || "").trim()
+  if (!s || s === "local") return true
+  try {
+    const u = new URL(s.includes("://") ? s : `http://${s}`)
+    const h = u.hostname.toLowerCase()
+    return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]"
+  } catch {
+    return false
+  }
+}
+
+const argvRequestsRemoteEndpoints = (() => {
+  for (let i = 0; i < process.argv.length; i += 1) {
+    if (process.argv[i] === "--inference-endpoints") {
+      const val = process.argv[i + 1] ?? ""
+      if (
+        val
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .some((u) => !isLoopbackEndpointString(u))
+      ) {
+        return true
+      }
+    }
+  }
+  const envUrl = process.env["OA_QWEN4_BASE_URL"] || process.env["OA_PSIONIC_BASE_URL"] || ""
+  return Boolean(envUrl.trim()) && !isLoopbackEndpointString(envUrl)
+})()
+
+// Auto-activate `#capabilities/tbench` (`psionic-dev-tbench`) — and `psionic-cloud` when
+// remote VPC/fleet `--inference-endpoints` are configured — so `ChatSession.bindContainer`
+// routes workspace & container tools into Docker `/app` cleanly on both local Metal and GCP fleets.
+const hasDevTbenchCondition = process.execArgv.some((a) => a.includes("psionic-dev-tbench"))
+const hasCloudCondition = process.execArgv.some((a) => a.includes("psionic-cloud"))
 if (
-  !process.execArgv.some((a) => a.includes("psionic-dev-tbench")) &&
+  (!hasDevTbenchCondition || (argvRequestsRemoteEndpoints && !hasCloudCondition)) &&
   process.env["OA_TBENCH_CONDITIONS_REEXEC"] !== "1"
 ) {
+  const extraConditions = [
+    ...(!hasDevTbenchCondition ? ["--conditions=psionic-dev-tbench"] : []),
+    ...(argvRequestsRemoteEndpoints && !hasCloudCondition ? ["--conditions=psionic-cloud"] : [])
+  ]
   const res = spawnSync(
     process.execPath,
     [
-      "--conditions=psionic-dev-tbench",
+      ...extraConditions,
       ...process.execArgv,
       __filename,
       ...process.argv.slice(2)
@@ -133,6 +171,8 @@ const parseArgs = (argv) => {
     timeoutSec: 420,
     inferenceEndpoints: [],
     model: process.env["OA_PSIONIC_TBENCH_MODEL"]?.trim() || "qwen4-35b-a3b",
+    effort: process.env["OA_PSIONIC_TBENCH_EFFORT"]?.trim() || "low",
+    verbose: false,
     workersFile: "",
     gpuLock: false,
     sprt: true,
@@ -169,6 +209,8 @@ const parseArgs = (argv) => {
         .map((s) => s.trim())
         .filter(Boolean)
     else if (a === "--model") opts.model = next().trim() || opts.model
+    else if (a === "--effort") opts.effort = next().trim() || opts.effort
+    else if (a === "--verbose") opts.verbose = true
     else if (a === "--workers-file") opts.workersFile = next()
     else if (a === "--gpu-lock") opts.gpuLock = true
     else if (a === "--no-sprt") opts.sprt = false
@@ -273,7 +315,7 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       .join(" ")
     const cmdParts = [
       `${authStep}cd ${remoteDir} &&`,
-      `${envPrefix} node --conditions=psionic-dev-tbench --experimental-strip-types evals/terminal-bench/run-psionic-code-tb41.mjs`,
+      `${envPrefix} node --conditions=psionic-dev-tbench --conditions=psionic-cloud --experimental-strip-types evals/terminal-bench/run-psionic-code-tb41.mjs`,
       "--worker-shard",
       `--worker-id ${worker.id}`,
       `--tasks ${shardTasks.join(",")}`,
@@ -443,11 +485,13 @@ const executeSingleLocalTrial = async ({
         assignment.inferenceBaseUrl && assignment.inferenceBaseUrl !== "local"
           ? assignment.inferenceBaseUrl
           : process.env["OA_QWEN4_BASE_URL"]?.trim() || "http://127.0.0.1:8093"
+      const isLoopback = isLoopbackEndpointString(rawBaseUrl)
       const endpoint = {
-        provider: "psionic-local",
+        provider: "psionic-pq4a",
         protocol: "openai",
         baseUrl: normalizeOpenAiEndpointUrl(rawBaseUrl),
         model: opts.model,
+        maxSlots: isLoopback ? 1 : 32,
         ...(process.env["OA_API_KEY"]?.trim() ? { apiKey: process.env["OA_API_KEY"].trim() } : {})
       }
       const agentStart = Date.now()
@@ -507,29 +551,81 @@ const executeSingleLocalTrial = async ({
         {
           homeDir: trialHomeDir,
           permissionMode: "bypassPermissions",
-          bareMode: true
+          reasoningEffort: opts.effort,
+          turnBudgetMs: opts.timeoutSec * 1000,
+          bare: true,
+          loadSettingsPermissions: false,
+          loadSettingsHooks: false,
+          enableMemory: false,
+          watchSkills: false,
+          headless: true
         }
       )
       chatSession.bindContainer(binding)
+      let toolCallCount = 0
       try {
+        if (opts.verbose && !opts.blind) {
+          console.error(`[tbench-trial] START ${task.slug} (${task.category} · ${task.difficulty}) -> ${endpoint.baseUrl}`)
+        }
         const stepZeroBriefing = await collectStepZeroContainerBriefing(binding)
         const prompt = buildPsionicTBenchPrompt(session, "", stepZeroBriefing)
         const signal = AbortSignal.timeout(opts.timeoutSec * 1000)
-        await Effect.runPromise(
-          Stream.runDrain(chatSession.streamTurn(prompt, { signal }))
-        )
-        const st = chatSession.getStats()
-        turns = Math.max(1, Number(st.turns ?? 1))
-        promptTokens = Number(st.promptTokens ?? 0)
-        decodeTokens = Number(st.completionTokens ?? 0)
+        try {
+          await Effect.runPromise(
+            chatSession
+              .streamTurn(prompt, { signal, turnBudgetMs: opts.timeoutSec * 1000 })
+              .pipe(
+              Stream.runForEach((ev) =>
+                Effect.sync(() => {
+                  if (ev._tag === "ToolCallStart") {
+                    toolCallCount += 1
+                    if (opts.verbose && !opts.blind) {
+                      console.error(`  [${task.slug} tool#${toolCallCount}] ${ev.name}: ${String(ev.summary ?? "").slice(0, 110)}`)
+                    }
+                  } else if (ev._tag === "ToolCallResult" && opts.verbose && !opts.blind) {
+                    const label = ev.ok ? "OK" : "ERR"
+                    const detail = String(ev.ok ? ev.summary : ev.preview ?? "").replace(/\s+/g, " ").slice(0, 120)
+                    console.error(`  [${task.slug} ${label} ${ev.durationMs}ms] ${ev.name}: ${detail}`)
+                  }
+                })
+              )
+            )
+          )
+        } catch (turnErr) {
+          // If the trial hit its per-task timeout (`signal.aborted`), still verify the container
+          // rather than misclassifying an agent timeout as `infra_fault`.
+          if (!signal.aborted) {
+            throw turnErr
+          }
+          if (opts.verbose && !opts.blind) {
+            console.error(`  [${task.slug}] turn budget (${opts.timeoutSec}s) reached; proceeding to official verifier`)
+          }
+        }
+        const st = chatSession.getExportStats()
+        const assistantRounds = chatSession
+          .getHistory()
+          .filter((m) => m.role === "assistant").length
+        turns = Math.max(1, assistantRounds || Number(st.turns ?? 1))
+        promptTokens = Number(st.totalInputTokens ?? 0)
+        decodeTokens = Number(st.totalOutputTokens ?? 0)
       } finally {
         tAgentSec = (Date.now() - agentStart) / 1000
         chatSession.unbindContainer()
+        await chatSession.disposeTasks().catch(() => {})
+        chatSession.close()
         transcript?.flushSync()
       }
     }
 
     const ver = await verifyTBenchContainerSession(session)
+    if (opts.verbose && !opts.blind) {
+      console.error(
+        `[tbench-trial] VERIFIER ${task.slug}: passed=${ver.passed} reward=${ver.reward} (${ver.testsPassed}/${ver.testsTotal}) in ${(ver.durationMs / 1000).toFixed(1)}s`
+      )
+      if (!ver.passed && ver.outputTail) {
+        console.error(`  [${task.slug} verifier tail]\n${ver.outputTail.slice(-1000)}`)
+      }
+    }
     return {
       trialId: assignment.trialId,
       taskSlug: task.slug,
@@ -552,6 +648,11 @@ const executeSingleLocalTrial = async ({
     }
   } catch (err) {
     const isGpuSkip = err instanceof TBenchGpuRequiredError || err?.code === "skipped_gpu_required"
+    if (opts.verbose && !opts.blind) {
+      console.error(
+        `[tbench-trial] ${isGpuSkip ? "GPU_SKIP" : "INFRA_FAULT"} ${task.slug}: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
     return {
       trialId: assignment.trialId,
       taskSlug: task.slug,
@@ -599,18 +700,19 @@ async function main() {
     splitMustBeBlind = resolved.mustBeBlind
   }
 
+  const defaultLocalBase = process.env["OA_PSIONIC_BASE_URL"] || "local"
   const inferenceReplicas =
     opts.inferenceEndpoints.length > 0
       ? opts.inferenceEndpoints.map((url, idx) => ({
           id: `replica-${idx + 1}`,
           baseUrl: url,
-          maxConcurrentSlots: 32
+          maxConcurrentSlots: isLoopbackEndpointString(url) ? 1 : 32
         }))
       : [
           {
             id: "local-psionic-0",
-            baseUrl: process.env["OA_PSIONIC_BASE_URL"] || "local",
-            maxConcurrentSlots: 8
+            baseUrl: defaultLocalBase,
+            maxConcurrentSlots: isLoopbackEndpointString(defaultLocalBase) ? 1 : 8
           }
         ]
 
@@ -807,10 +909,21 @@ async function main() {
       }
     } else {
       const runtime = await ensureTBenchContainerRuntime()
+      const totalReplicaSlots = Math.max(
+        1,
+        inferenceReplicas.reduce((sum, r) => sum + Math.max(1, r.maxConcurrentSlots ?? 1), 0)
+      )
       const maxParallel =
         opts.concurrency > 0
           ? opts.concurrency
-          : Math.max(1, Math.min(plan.assignments.length, Math.floor(os.cpus().length / 2)))
+          : Math.max(
+              1,
+              Math.min(
+                plan.assignments.length,
+                totalReplicaSlots,
+                Math.floor(os.cpus().length / 2)
+              )
+            )
 
       let cursor = 0
       const pendingPaired = new Map()

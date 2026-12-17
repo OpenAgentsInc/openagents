@@ -410,7 +410,10 @@ export async function runDaemonCliCommand(options: {
     if (options.stdinLease) {
       process.stdout.write(`${JSON.stringify({ url: state.url, token: state.token })}\n`)
       const { waitForStdinClose } = await import("@openagentsinc/agent/server/index.ts")
-      await Effect.runPromise(waitForStdinClose())
+      await Promise.race([
+        Effect.runPromise(waitForStdinClose()),
+        server.waitForShutdown()
+      ])
       await server.stop()
       return 0
     }
@@ -425,13 +428,25 @@ export async function runDaemonCliCommand(options: {
       )
     }
 
-    await new Promise<void>((resolve) => {
-      const onSig = (): void => {
-        void server.stop().finally(resolve)
+    let onSigRef: (() => void) | undefined
+    try {
+      await Promise.race([
+        server.waitForShutdown(),
+        new Promise<void>((resolve) => {
+          onSigRef = (): void => {
+            resolve()
+          }
+          process.once("SIGINT", onSigRef)
+          process.once("SIGTERM", onSigRef)
+        })
+      ])
+    } finally {
+      if (onSigRef) {
+        process.off("SIGINT", onSigRef)
+        process.off("SIGTERM", onSigRef)
       }
-      process.once("SIGINT", onSig)
-      process.once("SIGTERM", onSig)
-    })
+      await server.stop()
+    }
     return 0
   }
 

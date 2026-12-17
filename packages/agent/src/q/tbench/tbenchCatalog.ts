@@ -4,6 +4,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { ByteSize, Data, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect"
 
 export class TBenchCatalogError extends Data.TaggedError("TBenchCatalogError")<{
@@ -117,6 +118,25 @@ export const classifyTBenchTaskSplit = (
   return "unassigned"
 }
 
+const MODULE_REPO_SPLITS_CANDIDATE = (() => {
+  try {
+    return path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "..",
+      "..",
+      "..",
+      "..",
+      "evals",
+      "terminal-bench",
+      "splits",
+      "tb41-splits.json"
+    )
+  } catch {
+    return ""
+  }
+})()
+
 const resolveDefaultSplitsFilePath = (opts?: TBenchCatalogOptions): string | null => {
   const env = opts?.env ?? process.env
   const candidates = [
@@ -124,6 +144,7 @@ const resolveDefaultSplitsFilePath = (opts?: TBenchCatalogOptions): string | nul
     env["TBENCH_SPLITS_FILE"]?.trim(),
     path.resolve(process.cwd(), "evals", "terminal-bench", "splits", "tb41-splits.json"),
     path.resolve(process.cwd(), "..", "..", "evals", "terminal-bench", "splits", "tb41-splits.json"),
+    MODULE_REPO_SPLITS_CANDIDATE,
     path.join(resolveOpenAgentsHomeDir(opts), "tbench", "tb41-splits.json")
   ].filter((p): p is string => Boolean(p && p.length > 0))
   for (const cand of candidates) {

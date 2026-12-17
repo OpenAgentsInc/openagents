@@ -72,6 +72,7 @@ import {
   type VerifyJudgeDedupState
 } from "../src/index.cloud.ts"
 import { DEFAULT_DECISION_GATE_SETTINGS } from "../src/chat/decisionGate.ts"
+import { dispatchHeadlessSlashCommand } from "../src/modes/headless.ts"
 import { clearActiveCliSettingsContext } from "../src/runtime/settingsCascade.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
@@ -2435,5 +2436,124 @@ describe("Container multimodal read_image & VNC bridge tools (#14741)", () => {
     expect(session.getTools().some((t) => t.name === READ_IMAGE_TOOL_NAME)).toBe(false)
     expect(session.getTools().some((t) => t.name === VNC_SCREENSHOT_TOOL_NAME)).toBe(false)
     expect(session.getTools().some((t) => t.name === VNC_ACTION_TOOL_NAME)).toBe(false)
+  })
+
+  it("supports run_in_background, AbortSignal termination, and headless /bench dispatch", async () => {
+    const binding: SessionContainerBinding = {
+      containerName: "oa-tbench-bg-abort",
+      dockerBin: "docker",
+      dockerHost: null,
+      containerWorkdir: "/app",
+      hostMirrorDir: "/tmp/oa-tbench-bg-mirror",
+      launcherDir: "/tmp/oa-tbench-bg-launcher",
+      taskSlug: "pypi-server"
+    }
+    resetContainerBashSpillCounter(binding.containerName)
+
+    const recordedCalls: Array<ReadonlyArray<string>> = []
+    const mockExec: ContainerExecFn = async ({ args, signal }) => {
+      recordedCalls.push(args)
+      const joined = args.join(" ")
+      if (joined.includes('log_path="$1"; cmd="$2"')) {
+        const logPath = args[args.length - 2] ?? ""
+        const cmd = args[args.length - 1] ?? ""
+        expect(logPath).toMatch(/^\/tmp\/oa-bg-\d+\.log$/)
+        if (cmd.includes("bad-server")) {
+          return {
+            exitCode: 0,
+            timedOut: false,
+            stdout: Buffer.from("exited:442:2\nport already in use\n", "utf8"),
+            stderr: ""
+          }
+        }
+        return {
+          exitCode: 0,
+          timedOut: false,
+          stdout: Buffer.from("running:441\n", "utf8"),
+          stderr: ""
+        }
+      }
+      if (joined.includes('target="OA_EXEC_ID=$1"')) {
+        return { exitCode: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: "" }
+      }
+      if (signal?.aborted) {
+        return { exitCode: 130, timedOut: false, aborted: true, stdout: Buffer.alloc(0), stderr: "Aborted" }
+      }
+      return { exitCode: 0, timedOut: false, stdout: Buffer.from("ok\n", "utf8"), stderr: "" }
+    }
+
+    const bgOk = await runContainerBash(
+      JSON.stringify({ command: "pypi-server -p 8080 /packages", run_in_background: true }),
+      binding,
+      mockExec
+    )
+    expect(bgOk.ok).toBe(true)
+    expect(bgOk.content).toContain('"status":"running"')
+    expect(bgOk.content).toContain('"/tmp/oa-bg-1.log"')
+
+    const bgFail = await runContainerBash(
+      JSON.stringify({ command: "bad-server", run_in_background: true }),
+      binding,
+      mockExec
+    )
+    expect(bgFail.ok).toBe(false)
+    expect(bgFail.content).toContain('"status":"exited"')
+    expect(bgFail.content).toContain("port already in use")
+
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const abortedRes = await runContainerBash(
+      JSON.stringify({ command: "sleep 60" }),
+      binding,
+      mockExec,
+      { signal: preAborted.signal }
+    )
+    expect(abortedRes.ok).toBe(false)
+    expect(abortedRes.preview).toBe("aborted")
+    expect(recordedCalls.some((a) => a.join(" ").includes('target="OA_EXEC_ID=$1"'))).toBe(true)
+
+    const { cwd, homeDir } = makeIsolatedSessionDirs()
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+    const session = new ChatSession(
+      endpoint,
+      undefined,
+      [],
+      "local",
+      undefined,
+      createDefaultWorkspaceTools(),
+      cwd,
+      undefined,
+      { homeDir, bare: true }
+    )
+    try {
+      const slashOut = await dispatchHeadlessSlashCommand(session, "/bench help", {
+        tbenchController: {
+          listAutocompleteTasks: () => [],
+          getFooterBadge: () => undefined,
+          getActiveSession: () => null,
+          stopActiveSession: async () => null,
+          verifyActiveSession: async () => null,
+          executeSlashCommand: async () => ({
+            kind: "markdown",
+            ok: true,
+            subcommand: "help",
+            markdown: "### `/bench` Help OK"
+          })
+        }
+      })
+      expect(slashOut.kind).toBe("output")
+      if (slashOut.kind === "output") {
+        expect(slashOut.ok).toBe(true)
+        expect(slashOut.text).toContain("Help OK")
+      }
+    } finally {
+      await session.disposeTasks()
+      session.close()
+    }
   })
 })

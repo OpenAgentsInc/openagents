@@ -203,7 +203,7 @@ async function isTargetReadyOnNpm(target: PublishTarget): Promise<{
 async function waitForAllPackagesLive(
   targets: ReadonlyArray<PublishTarget>,
   targetTag: string,
-  timeoutMs = 15 * 60_000
+  timeoutMs = 25 * 60_000
 ): Promise<void> {
   const pending = new Map(targets.map((t) => [t.label, t]))
   const deadline = Date.now() + timeoutMs

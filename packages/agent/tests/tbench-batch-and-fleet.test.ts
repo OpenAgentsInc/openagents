@@ -368,4 +368,19 @@ describe("Terminal-Bench Ch 247 firewall, runtime hardening, 51-way batch runner
       targetContainerDir: "/app"
     })
   })
+
+  it("loads Ch 247 splits manifest from external working directories via module-relative fallback", () => {
+    const prevCwd = process.cwd()
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-splits-outside-"))
+    try {
+      process.chdir(outsideDir)
+      const manifest = loadTBenchSplitsManifest({ env: {} })
+      expect(manifest).not.toBeNull()
+      expect(manifest!.splits.tb2_anchor12_dev.length).toBe(12)
+      expect(manifest!.splits.tb2_vault10_holdout.length).toBe(10)
+    } finally {
+      process.chdir(prevCwd)
+      fs.rmSync(outsideDir, { recursive: true, force: true })
+    }
+  })
 })

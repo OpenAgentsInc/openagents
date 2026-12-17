@@ -13,6 +13,8 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
+import { tbenchCapabilities } from "#capabilities/tbench"
+import type { TBenchControllerLike } from "../capabilities/tbench.types.ts"
 import type { SlashActionResult } from "../chat/commandRegistry.ts"
 import type { DecisionGateSettings } from "../chat/decisionGate.ts"
 import type {
@@ -170,6 +172,8 @@ export type HeadlessSlashDispatchResult =
       readonly command: string
       readonly args: string
       readonly prompt: string
+      readonly headerMarkdown?: string | undefined
+      readonly shouldAutoVerifyBench?: boolean | undefined
     }
   | {
       readonly kind: "output"
@@ -191,6 +195,7 @@ export async function dispatchHeadlessSlashCommand(
   options: {
     readonly cwd?: string | undefined
     readonly mcpManager?: McpManager | undefined
+    readonly tbenchController?: TBenchControllerLike | undefined
     readonly fetchImpl?: typeof fetch | undefined
     readonly signal?: AbortSignal | undefined
     readonly onApprovalRequest?:
@@ -354,6 +359,34 @@ export async function dispatchHeadlessSlashCommand(
 
     case "exit":
       return { kind: "exit", command: commandToken, args: rawArgs }
+
+    case "tbench": {
+      if (!tbenchCapabilities.tbenchEnabled || !options.tbenchController) {
+        return out(
+          action.kind,
+          `Command '/${commandToken}' (${action.kind}) is interactive-only and not supported in headless -p mode.`,
+          false,
+          2
+        )
+      }
+      const benchRes = await options.tbenchController.executeSlashCommand(action.rawCommand, {
+        conversationId: session.getTranscriptSessionId()
+      })
+      if (benchRes.kind === "error") {
+        return out(action.kind, benchRes.error, false, 1)
+      }
+      if (benchRes.kind === "markdown") {
+        return out(action.kind, benchRes.markdown, benchRes.ok, benchRes.ok ? 0 : 1)
+      }
+      return {
+        kind: "prompt",
+        command: commandToken,
+        args: rawArgs,
+        prompt: benchRes.agentPrompt,
+        headerMarkdown: benchRes.headerMarkdown,
+        shouldAutoVerifyBench: benchRes.shouldAutoVerify
+      }
+    }
 
     default:
       return out(
@@ -806,6 +839,14 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
     }
 
+    const tbenchController = tbenchCapabilities.tbenchEnabled
+      ? tbenchCapabilities.createTBenchController({
+          onBindContainer: (binding) => session.bindContainer(binding),
+          onUnbindContainer: () => session.unbindContainer()
+        })
+      : undefined
+    let pendingBenchAutoVerify = false
+
     const requestedMcpServers: ReadonlyArray<string> =
       options.mcpServers === true
         ? ["all"]
@@ -1234,6 +1275,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             slashRes = await dispatchHeadlessSlashCommand(session, currentPrompt, {
               cwd: effectiveCwd,
               mcpManager,
+              tbenchController,
               fetchImpl: turnFetch,
               signal: slashController.signal,
               onApprovalRequest: buildBidirectionalApprovalHandler(slashController.signal),
@@ -1250,13 +1292,17 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           }
 
           if (slashRes.kind === "prompt") {
+            pendingBenchAutoVerify = slashRes.shouldAutoVerifyBench === true
             if (isStreamJson) {
               eventEmitter.emitSlashCommand({
                 command: slashRes.command,
                 args: slashRes.args,
                 kind: "prompt",
-                handled: true
+                handled: true,
+                ...(slashRes.headerMarkdown ? { text: slashRes.headerMarkdown } : {})
               })
+            } else if (outputFormat === "text" && slashRes.headerMarkdown) {
+              writeStderr(`${slashRes.headerMarkdown.trimEnd()}\n\n`)
             }
             currentPrompt = loadedJsonSchema
               ? formatPromptWithSchema(slashRes.prompt)
@@ -1623,6 +1669,33 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           }
         }
 
+        if (
+          pendingBenchAutoVerify &&
+          tbenchController &&
+          tbenchController.getActiveSession() !== null &&
+          !processAbort.signal.aborted
+        ) {
+          pendingBenchAutoVerify = false
+          const verified = await tbenchController.verifyActiveSession()
+          if (verified) {
+            lastTurnText =
+              lastTurnText.trim().length > 0
+                ? `${lastTurnText.trimEnd()}\n\n${verified.markdown}`
+                : verified.markdown
+            if (isStreamJson) {
+              eventEmitter.emitSlashCommand({
+                command: "bench",
+                args: "verify",
+                kind: "tbench",
+                handled: verified.verification.passed,
+                text: verified.markdown
+              })
+            } else if (outputFormat === "text") {
+              writeStdout(`\n${verified.markdown.trimEnd()}\n`)
+            }
+          }
+        }
+
         if (isStreamJson && session.getGoalStore().getGoal()) {
           emitNdjson({
             schemaVersion: HEADLESS_SCHEMA_VERSION,
@@ -1677,6 +1750,9 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
 
       return 0
     } finally {
+      if (tbenchController) {
+        await tbenchController.stopActiveSession().catch(() => null)
+      }
       streamReader?.dispose()
       controlChannel?.dispose()
       observers?.detach()

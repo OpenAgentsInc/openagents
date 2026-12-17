@@ -2,6 +2,13 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.0-rc.8] - 2026-12-17
+
+### Fixed
+- **Clean `daemon stop` Process Exit (`ServerProcess.start` & `runDaemonCliCommand`):** Wired `POST /api/shutdown` (`onShutdownRequested`) directly into `ServerProcess`'s `stopEffect` (`service.json` cleanup + socket teardown + `http.Server.close()` + `awaitShutdown` resolution) and raced `server.waitForShutdown()` in `psionic-code daemon start`, so `psionic-code daemon stop` terminates the background daemon process immediately with exit code `0`.
+- **Container `bash` Hardening, `run_in_background`, & `AbortSignal` Cleanup (`containerTools.ts`, `containerToolRouter.ts`):** Aligned default container `bash` timeout to `30s` (matching the advertised tool schema), enforced in-container `timeout -k 2` + `</dev/null` stdin closure, wired `run_in_background: true` to detached `/tmp/oa-bg-N.log` execution with startup crash checks, and propagated `AbortSignal` + `OA_EXEC_ID` in-container process cleanup on turn aborts.
+- **Dev Headless `/bench` & Wave 1 Terminal-Bench Runner (`headless.ts`, `run-psionic-code-tb41.mjs`, `tbenchCatalog.ts`, `tbenchRuntime.ts`):** Enabled dev-conditioned `-p "/bench ..."` execution + auto-verification + container teardown (`0` bytes in `v0.2` `local-psionic`), fixed `run-psionic-code-tb41.mjs` (`"psionic-pq4a"` provider ID, `getExportStats()`, `turnBudgetMs` container deadline telemetry, `bare: true`, `disposeTasks()`/`close()`, post-timeout official verification, single-slot local loopback concurrency cap, and remote fleet condition auto-reexec), added module-relative `tb41-splits.json` fallback, and added a 1-shot verifier retry when transient `apt-get`/`uv` network bootstrap flakes prevent CTRF test execution (`0/0` criteria).
+
 ## [0.2.0-rc.6] - 2026-12-17
 
 ### Added

@@ -143,6 +143,7 @@ export const buildContainerDockerEnv = (dockerHost: string | null): NodeJS.Proce
 export interface ContainerDockerExecResult {
   readonly exitCode: number
   readonly timedOut: boolean
+  readonly aborted?: boolean | undefined
   readonly stdout: Buffer
   readonly stderr: string
 }
@@ -152,11 +153,24 @@ export const execDockerPipe = (options: {
   readonly args: ReadonlyArray<string>
   readonly stdinBuffer?: Buffer | undefined
   readonly timeoutMs?: number | undefined
+  readonly signal?: AbortSignal | undefined
 }): Promise<ContainerDockerExecResult> =>
   new Promise((resolve) => {
+    if (options.signal?.aborted) {
+      resolve({
+        exitCode: 130,
+        timedOut: false,
+        aborted: true,
+        stdout: Buffer.alloc(0),
+        stderr: "Aborted"
+      })
+      return
+    }
+
     const outChunks: Array<Buffer> = []
     let stderr = ""
     let timedOut = false
+    let aborted = false
     let settled = false
     let child: ReturnType<typeof spawn>
     try {
@@ -174,8 +188,7 @@ export const execDockerPipe = (options: {
       return
     }
 
-    const timer = setTimeout(() => {
-      timedOut = true
+    const killChild = (graceMs: number): void => {
       try {
         child.kill("SIGTERM")
       } catch {
@@ -187,7 +200,19 @@ export const execDockerPipe = (options: {
         } catch {
           // ignore
         }
-      }, 1_500).unref?.()
+      }, graceMs).unref?.()
+    }
+
+    const onAbort = (): void => {
+      if (settled) return
+      aborted = true
+      killChild(500)
+    }
+    options.signal?.addEventListener("abort", onAbort, { once: true })
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      killChild(1_500)
     }, Math.max(1_000, options.timeoutMs ?? 30_000))
     timer.unref?.()
 
@@ -206,9 +231,11 @@ export const execDockerPipe = (options: {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      options.signal?.removeEventListener("abort", onAbort)
       resolve({
         exitCode: code,
         timedOut,
+        ...(aborted ? { aborted: true } : {}),
         stdout: Buffer.concat(outChunks),
         stderr
       })
@@ -217,7 +244,9 @@ export const execDockerPipe = (options: {
       stderr += `\n${err.message}`
       done(127)
     })
-    child.on("close", (code) => done(typeof code === "number" ? code : timedOut ? 124 : 1))
+    child.on("close", (code) =>
+      done(typeof code === "number" ? code : aborted ? 130 : timedOut ? 124 : 1)
+    )
   })
 
 /**

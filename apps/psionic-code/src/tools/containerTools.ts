@@ -27,7 +27,7 @@ import type {
 } from "./workspaceTools.ts"
 
 const MAX_OUTPUT_CHARS = 18_000
-const DEFAULT_BASH_TIMEOUT_MS = 90_000
+const DEFAULT_BASH_TIMEOUT_MS = 30_000
 const MAX_BASH_TIMEOUT_MS = 300_000
 
 export const DEFAULT_CONTAINER_READ_MAX_LINES = 250
@@ -47,12 +47,27 @@ const CONTAINER_BASH_SPILL_WRITE_TIMEOUT_MS = 10_000
 export type ContainerExecFn = typeof execDockerPipe
 
 const containerBashSpillSeq = new Map<string, number>()
+const containerBashBgSeq = new Map<string, number>()
 
 export function resetContainerBashSpillCounter(containerName?: string): void {
   if (containerName !== undefined) {
     containerBashSpillSeq.delete(containerName)
+    containerBashBgSeq.delete(containerName)
   } else {
     containerBashSpillSeq.clear()
+    containerBashBgSeq.clear()
+  }
+}
+
+function allocateContainerBashBgTask(containerName: string): {
+  readonly taskId: string
+  readonly logPath: string
+} {
+  const nextSeq = (containerBashBgSeq.get(containerName) ?? 0) + 1
+  containerBashBgSeq.set(containerName, nextSeq)
+  return {
+    taskId: `bg-${nextSeq}`,
+    logPath: `${CONTAINER_BASH_SPILL_DIR}/oa-bg-${nextSeq}.log`
   }
 }
 
@@ -771,10 +786,53 @@ async function runContainerEdit(
   }
 }
 
+const IN_CONTAINER_BASH_WRAPPER = [
+  'if command -v timeout >/dev/null 2>&1; then',
+  '  if [ -x /bin/bash ]; then exec timeout -k 2 "${OA_TIMEOUT_SEC}s" /bin/bash -c "$1" </dev/null; else exec timeout -k 2 "${OA_TIMEOUT_SEC}s" /bin/sh -c "$1" </dev/null; fi',
+  'else',
+  '  if [ -x /bin/bash ]; then exec /bin/bash -c "$1" </dev/null; else exec /bin/sh -c "$1" </dev/null; fi',
+  'fi'
+].join("\n")
+
+const IN_CONTAINER_BG_WRAPPER = [
+  'log_path="$1"; cmd="$2"',
+  'if [ -x /bin/bash ]; then nohup /bin/bash -c "$cmd" >"$log_path" 2>&1 </dev/null & else nohup /bin/sh -c "$cmd" >"$log_path" 2>&1 </dev/null & fi',
+  'pid=$!',
+  'sleep 0.12',
+  'if kill -0 "$pid" 2>/dev/null; then',
+  '  printf "running:%s\\n" "$pid"',
+  'else',
+  '  wait "$pid" 2>/dev/null; code=$?',
+  '  printf "exited:%s:%s\\n" "$pid" "$code"',
+  '  cat "$log_path" 2>/dev/null || true',
+  'fi'
+].join("\n")
+
+const IN_CONTAINER_KILL_BY_EXEC_ID_SCRIPT = [
+  'target="OA_EXEC_ID=$1"',
+  'pids=""',
+  'for env_file in /proc/[0-9]*/environ; do',
+  '  [ -r "$env_file" ] || continue',
+  '  pid=${env_file#/proc/}; pid=${pid%/environ}',
+  '  [ "$pid" = "$$" ] && continue',
+  '  if tr "\\000" "\\n" < "$env_file" 2>/dev/null | grep -Fxq "$target"; then',
+  '    pids="$pids $pid"',
+  '  fi',
+  'done',
+  'if [ -n "$pids" ]; then',
+  '  kill -TERM $pids 2>/dev/null || true',
+  '  sleep 0.2',
+  '  kill -KILL $pids 2>/dev/null || true',
+  'fi'
+].join("\n")
+
 export async function runContainerBash(
   rawArgs: string,
   binding: SessionContainerBinding,
-  execFn: ContainerExecFn = execInContainer
+  execFn: ContainerExecFn = execInContainer,
+  options: {
+    readonly signal?: AbortSignal | undefined
+  } = {}
 ): Promise<WorkspaceToolOutput> {
   const args = parseArgsRecord(rawArgs)
   const command = pickStr(args, "command")
@@ -790,10 +848,84 @@ export async function runContainerBash(
       content: `Refused: ${containerCwd} is hidden during Terminal-Bench evaluation.`
     }
   }
+
+  if (args["run_in_background"] === true) {
+    const bg = allocateContainerBashBgTask(binding.containerName)
+    const bgRes = await execFn({
+      binding,
+      args: [
+        "exec",
+        "-e",
+        "DEBIAN_FRONTEND=noninteractive",
+        "-e",
+        "CI=1",
+        "-e",
+        "GIT_TERMINAL_PROMPT=0",
+        "-e",
+        "TERM=dumb",
+        "-w",
+        containerCwd,
+        binding.containerName,
+        "/bin/sh",
+        "-c",
+        IN_CONTAINER_BG_WRAPPER,
+        "sh",
+        bg.logPath,
+        command
+      ],
+      timeoutMs: 10_000,
+      signal: options.signal
+    })
+    const outLines = bgRes.stdout.toString("utf8").split(/\r?\n/)
+    const firstLine = (outLines[0] ?? "").trim()
+    const restText = outLines.slice(1).join("\n").trim()
+    if (firstLine.startsWith("running:")) {
+      const pid = Number(firstLine.slice("running:".length)) || undefined
+      const payload = JSON.stringify({
+        taskId: bg.taskId,
+        ...(pid !== undefined ? { pid } : {}),
+        outputFile: bg.logPath,
+        status: "running"
+      })
+      return {
+        ok: true,
+        mutated: true,
+        preview: `${bg.taskId} running${pid !== undefined ? ` (pid ${pid})` : ""}`,
+        content: `[container ${binding.containerName} @ ${containerCwd}] background task started\n${payload}`
+      }
+    }
+    const [, pidRaw, codeRaw] = firstLine.split(":")
+    const exitCode = Number(codeRaw ?? bgRes.exitCode)
+    const pid = Number(pidRaw) || undefined
+    const payload = JSON.stringify({
+      taskId: bg.taskId,
+      ...(pid !== undefined ? { pid } : {}),
+      outputFile: bg.logPath,
+      status: "exited",
+      exitCode
+    })
+    return {
+      ok: exitCode === 0 && !bgRes.timedOut && !bgRes.aborted,
+      mutated: true,
+      preview: `${bg.taskId} exited (${exitCode})`,
+      content: [
+        `[container ${binding.containerName} @ ${containerCwd}] background task exited (${exitCode})`,
+        payload,
+        restText
+      ]
+        .filter((s) => s.length > 0)
+        .join("\n")
+    }
+  }
+
+  const rawTimeout = pickNum(args, "timeoutMs") ?? pickNum(args, "timeout_ms")
   const timeoutMs = Math.max(
     1_000,
-    Math.min(MAX_BASH_TIMEOUT_MS, Math.floor(pickNum(args, "timeoutMs") ?? DEFAULT_BASH_TIMEOUT_MS))
+    Math.min(MAX_BASH_TIMEOUT_MS, Math.floor(rawTimeout ?? DEFAULT_BASH_TIMEOUT_MS))
   )
+  const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1_000))
+  const execId = `oa-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  const startedAtMs = Date.now()
 
   const res = await execFn({
     binding,
@@ -807,17 +939,43 @@ export async function runContainerBash(
       "GIT_TERMINAL_PROMPT=0",
       "-e",
       "TERM=dumb",
+      "-e",
+      `OA_TIMEOUT_SEC=${timeoutSec}`,
+      "-e",
+      `OA_EXEC_ID=${execId}`,
       "-w",
       containerCwd,
       binding.containerName,
       "/bin/sh",
       "-c",
-      'if [ -x /bin/bash ]; then exec /bin/bash -c "$1"; else exec /bin/sh -c "$1"; fi',
+      IN_CONTAINER_BASH_WRAPPER,
       "sh",
       command
     ],
-    timeoutMs
+    timeoutMs: timeoutMs + 2_500,
+    signal: options.signal
   })
+  const elapsedMs = Date.now() - startedAtMs
+  const inContainerTimedOut =
+    (res.exitCode === 124 || res.exitCode === 137) && elapsedMs >= Math.max(800, timeoutMs - 500)
+  const effectiveTimedOut = res.timedOut || inContainerTimedOut
+
+  if (res.aborted || res.timedOut) {
+    // Ensure no runaway child process continues burning container CPU after host-side abort/timeout
+    void execFn({
+      binding,
+      args: [
+        "exec",
+        binding.containerName,
+        "/bin/sh",
+        "-c",
+        IN_CONTAINER_KILL_BY_EXEC_ID_SCRIPT,
+        "sh",
+        execId
+      ],
+      timeoutMs: 3_000
+    }).catch(() => undefined)
+  }
 
   const stdoutText = res.stdout.toString("utf8")
   const stderrText = res.stderr
@@ -827,12 +985,16 @@ export async function runContainerBash(
     .trimEnd()
   const lines = combined.length > 0 ? combined.split(/\r?\n/).length : 0
   const rawBytes = Buffer.byteLength(combined, "utf8")
-  const preview = res.timedOut
-    ? `timed out after ${Math.round(timeoutMs / 1000)}s`
-    : `exit ${res.exitCode} · ${lines} ${lines === 1 ? "line" : "lines"}`
-  const header = res.timedOut
-    ? `[container ${binding.containerName} @ ${containerCwd}] command timed out after ${timeoutMs}ms`
-    : `[container ${binding.containerName} @ ${containerCwd}] exit ${res.exitCode}`
+  const preview = res.aborted
+    ? "aborted"
+    : effectiveTimedOut
+      ? `timed out after ${Math.round(timeoutMs / 1000)}s`
+      : `exit ${res.exitCode} · ${lines} ${lines === 1 ? "line" : "lines"}`
+  const header = res.aborted
+    ? `[container ${binding.containerName} @ ${containerCwd}] command aborted`
+    : effectiveTimedOut
+      ? `[container ${binding.containerName} @ ${containerCwd}] command timed out after ${timeoutMs}ms (terminated inside container)`
+      : `[container ${binding.containerName} @ ${containerCwd}] exit ${res.exitCode}`
 
   const shouldSpill =
     rawBytes > CONTAINER_BASH_SPILL_MAX_BYTES || lines > CONTAINER_BASH_SPILL_MAX_LINES
@@ -867,7 +1029,7 @@ export async function runContainerBash(
   }
 
   return {
-    ok: !res.timedOut && res.exitCode === 0,
+    ok: !effectiveTimedOut && !res.aborted && res.exitCode === 0,
     mutated: !isLikelyReadOnlyContainerBash(command),
     preview,
     content: bodyContent.length > 0 ? `${header}\n${bodyContent}` : header
@@ -2473,7 +2635,10 @@ export function wrapWorkspaceToolsForContainer(
         if (tool.name === "env_info") {
           return Effect.sync(() => runContainerEnvInfo(ctx, binding))
         }
-        return Effect.promise(() => {
+        return Effect.promise((fiberSignal) => {
+          const combinedSignal = ctx.signal
+            ? AbortSignal.any([fiberSignal, ctx.signal])
+            : fiberSignal
           switch (tool.name) {
             case "read":
               return runContainerRead(rawArgs, binding, execFn)
@@ -2488,7 +2653,7 @@ export function wrapWorkspaceToolsForContainer(
             case "edit":
               return runContainerEdit(rawArgs, binding)
             case "bash":
-              return runContainerBash(rawArgs, binding, execFn)
+              return runContainerBash(rawArgs, binding, execFn, { signal: combinedSignal })
             default:
               return Effect.runPromise(tool.executeRaw(rawArgs, ctx))
           }

@@ -12,7 +12,7 @@ import type net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { EffectFlock, Teardown } from "@openagentsinc/shared/effect"
+import { EffectFlock, Teardown, withoutParentSpan } from "@openagentsinc/shared/effect"
 import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -313,12 +313,18 @@ export const start = Effect.fn("ServerProcess.start")(function* (
   const token = options.token?.trim() || crypto.randomBytes(32).toString("hex")
   const deadlineMs = Math.max(50, options.shutdownDeadlineMs ?? DEFAULT_SHUTDOWN_DEADLINE_MS)
   const shutdownDone = yield* Deferred.make<void>()
+  let stopEffectRef: Effect.Effect<void> | undefined
 
   const handle = yield* makeWithContext({
     ...options,
     token,
     shutdownDeadlineMs: deadlineMs,
-    onShutdownRequested: () => Deferred.succeed(shutdownDone, undefined).pipe(Effect.asVoid)
+    onShutdownRequested: () =>
+      Effect.suspend(() =>
+        stopEffectRef
+          ? withoutParentSpan(Effect.forkDetach(stopEffectRef)).pipe(Effect.asVoid)
+          : Deferred.succeed(shutdownDone, undefined).pipe(Effect.asVoid)
+      )
   })
 
   const activeSockets = new Set<net.Socket>()
@@ -422,6 +428,7 @@ export const start = Effect.fn("ServerProcess.start")(function* (
       )
     )
   })
+  stopEffectRef = stopEffect
 
   yield* Effect.addFinalizer(() => stopEffect)
 
