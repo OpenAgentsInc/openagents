@@ -37,13 +37,18 @@ const MAX_ANIMATED_LINES = 24
 export const THINKING_CHEVRON_OPEN = "▾"
 export const THINKING_CHEVRON_CLOSED = "▸"
 
+const STRAY_THINKING_PREFIX_RE = /^\s*(?:t?urn:\s*)?<{1,2}(?:think|thinking|thought|antml:thinking)>\s*/i
 const STRAY_THINKING_PROTOCOL_TAG_RE =
-  /<\/?(?:think|thinking|tool_call|function|parameter)\b[^>]*>|<function=[^\s>]+/gi
+  /<{1,2}\/?(?:think|thinking|thought|antml:thinking|tool_call|function|parameter)\b[^>]*>|<function=[^\s>]+/gi
 
 export function sanitizeThinkingDisplayContent(text: string): string {
-  if (!STRAY_THINKING_PROTOCOL_TAG_RE.test(text)) return text
+  let out = text
+  if (STRAY_THINKING_PREFIX_RE.test(out)) {
+    out = out.replace(STRAY_THINKING_PREFIX_RE, "")
+  }
+  if (!STRAY_THINKING_PROTOCOL_TAG_RE.test(out)) return out
   STRAY_THINKING_PROTOCOL_TAG_RE.lastIndex = 0
-  return text.replace(STRAY_THINKING_PROTOCOL_TAG_RE, "").replace(/\n{3,}/g, "\n\n")
+  return out.replace(STRAY_THINKING_PROTOCOL_TAG_RE, "").replace(/\n{3,}/g, "\n\n")
 }
 
 /**

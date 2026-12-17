@@ -237,11 +237,19 @@ export const DEFAULT_TABLE_MIN_COLUMN_WIDTH = 10
 const INTERNAL_XML_TAG_GROUP = [
   "system-reminder", "local-command-caveat", "command-name", "command-message", "command-args",
   "local-command-stdout", "invoked_skills", "ide_opened_file", "ide_selection", "ide_diagnostics",
-  "task-notification", "antml:thinking"
+  "task-notification", "task_notifications", "antml:thinking",
+  "think", "thinking", "thought",
+  "conversation-checkpoint", "compacted_context", "post_compaction_restoration",
+  "mid_turn_compacted_ledger", "restored_files", "restored_file", "restored_todos",
+  "restored_plan", "restored_subagents", "restored_tasks", "restored_mcp_instructions",
+  "thinking_cap_carry_forward", "hook_context", "session_start_hook_context",
+  "verified-user-turns", "untrusted-non-user-turns", "active-user-goal", "verbatim-user-constraints"
 ].map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
 
-const INTERNAL_XML_BLOCK_RE = new RegExp(`<(${INTERNAL_XML_TAG_GROUP})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`, "gi")
-const INTERNAL_XML_ORPHAN_RE = new RegExp(`<\\/?(?:${INTERNAL_XML_TAG_GROUP})(?:\\s[^>]*)?>`, "gi")
+const INTERNAL_XML_BLOCK_RE = new RegExp(`<{1,2}(${INTERNAL_XML_TAG_GROUP})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`, "gi")
+const INTERNAL_XML_ORPHAN_RE = new RegExp(`<{1,2}\\/?(?:${INTERNAL_XML_TAG_GROUP})(?:\\s[^>]*)?>`, "gi")
+const WRAPPER_XML_UNWRAP_RE = /<\/?(?:summary|response|final_answer|answer)(?:\s[^>]*)?>/gi
+const TOOL_XML_ORPHAN_RE = /<\/?(?:tool_call|function|parameter)\b[^>]*>|<function=[^\s>]+>/gi
 
 export function stripPromptXmlTags(markdown: string): string {
   if (markdown.length === 0 || !markdown.includes("<")) return markdown
@@ -280,7 +288,15 @@ export function stripPromptXmlTags(markdown: string): string {
         ? seg.text
         : seg.text
             .split(/(`[^`\n]+`)/g)
-            .map((part, idx) => (idx % 2 === 1 ? part : part.replace(INTERNAL_XML_BLOCK_RE, "").replace(INTERNAL_XML_ORPHAN_RE, "")))
+            .map((part, idx) =>
+              idx % 2 === 1
+                ? part
+                : part
+                    .replace(INTERNAL_XML_BLOCK_RE, "")
+                    .replace(INTERNAL_XML_ORPHAN_RE, "")
+                    .replace(WRAPPER_XML_UNWRAP_RE, "")
+                    .replace(TOOL_XML_ORPHAN_RE, "")
+            )
             .join("")
     )
     .join("\n")

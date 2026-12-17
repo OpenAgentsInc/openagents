@@ -359,6 +359,11 @@ export function executeSingleToolCall(
     }
 
     if (isDuplicateCall) {
+      const priorSnippet = priorRepeat?.lastOutputPreview.trim() ?? ""
+      const snippetSuffix =
+        priorSnippet.length > 0
+          ? `\n\nPrior observed output from this exact call:\n${priorSnippet}`
+          : ""
       return makeFailureOutcome({
         call,
         callId,
@@ -368,7 +373,7 @@ export function executeSingleToolCall(
         deduped: true,
         content:
           `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
-          "Do not repeat identical calls — use the previous result or give your final answer now.",
+          `Do not repeat identical calls — use the previous result or give your final answer now.${snippetSuffix}`,
         started
       })
     }

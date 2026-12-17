@@ -35,16 +35,40 @@ const stripRecallTail = (text: string): string => {
 
 const CONVERSATION_CHECKPOINT_OPEN_RE = /^\s*<conversation-checkpoint\b[^>]*>\s*/i
 const CONVERSATION_CHECKPOINT_CLOSE_RE = /\s*<\/conversation-checkpoint>\s*$/i
+const COMPACTED_CONTEXT_OPEN_RE = /^\s*<compacted_context\b[^>]*>\s*/i
+const COMPACTED_CONTEXT_CLOSE_RE = /\s*<\/compacted_context>\s*$/i
+const CHECKPOINT_PREAMBLE_RE =
+  /^The following is a summary and serialized record of earlier conversation\.[^\n]*\n+/i
+const SUMMARY_TAG_OPEN_RE = /^\s*<summary\b[^>]*>\s*/i
+const SUMMARY_TAG_CLOSE_RE = /\s*<\/summary>\s*$/i
 
 export const unwrapConversationCheckpoint = (text: string): string => {
   let cur = text.trim()
   for (let depth = 0; depth < 6; depth++) {
     let next = cur
+    let hadCheckpointWrapper = false
     if (CONVERSATION_CHECKPOINT_OPEN_RE.test(next)) {
       next = next.replace(CONVERSATION_CHECKPOINT_OPEN_RE, "")
+      hadCheckpointWrapper = true
     }
     if (CONVERSATION_CHECKPOINT_CLOSE_RE.test(next)) {
       next = next.replace(CONVERSATION_CHECKPOINT_CLOSE_RE, "")
+      hadCheckpointWrapper = true
+    }
+    if (COMPACTED_CONTEXT_OPEN_RE.test(next)) {
+      next = next.replace(COMPACTED_CONTEXT_OPEN_RE, "")
+    }
+    if (COMPACTED_CONTEXT_CLOSE_RE.test(next)) {
+      next = next.replace(COMPACTED_CONTEXT_CLOSE_RE, "")
+    }
+    if (hadCheckpointWrapper || CHECKPOINT_PREAMBLE_RE.test(next)) {
+      next = next.replace(CHECKPOINT_PREAMBLE_RE, "").trim()
+      if (SUMMARY_TAG_OPEN_RE.test(next)) {
+        next = next.replace(SUMMARY_TAG_OPEN_RE, "")
+      }
+      if (SUMMARY_TAG_CLOSE_RE.test(next)) {
+        next = next.replace(SUMMARY_TAG_CLOSE_RE, "")
+      }
     }
     next = next.trim()
     if (next === cur) break
@@ -54,13 +78,24 @@ export const unwrapConversationCheckpoint = (text: string): string => {
 }
 
 const isCompactedSummaryText = (text: string): boolean => {
-  const unwrapped = unwrapConversationCheckpoint(text)
+  const trimmed = text.trim()
+  if (
+    trimmed.startsWith("<conversation-checkpoint") ||
+    trimmed.startsWith("<compacted_context") ||
+    trimmed.startsWith("<mid_turn_compacted_ledger")
+  ) {
+    return true
+  }
+  const unwrapped = unwrapConversationCheckpoint(trimmed)
   if (!unwrapped) return false
   return (
     unwrapped.startsWith("[Compacted earlier") ||
     unwrapped.includes("\n[Compacted earlier conversation context") ||
     unwrapped.includes("## Active User Goal (Immutable)\n") ||
-    unwrapped.includes("## User Security & Boundary Constraints (Verbatim)\n")
+    unwrapped.includes("## User Security & Boundary Constraints (Verbatim)\n") ||
+    unwrapped.startsWith("Context compacted after server max_ctx/context limit") ||
+    unwrapped.startsWith("Emergency overflow compaction:") ||
+    unwrapped.startsWith("Compacted session summary:")
   )
 }
 
@@ -71,8 +106,28 @@ const isSyntheticHarnessPromptText = (text: string): boolean => {
     trimmed.startsWith("[Receipt Grounding Check (FaithCheck)]") ||
     trimmed.startsWith("<system-reminder>") ||
     trimmed.startsWith("<background-result") ||
+    trimmed.startsWith("<post_compaction_restoration") ||
+    trimmed.startsWith("<compacted_context") ||
+    trimmed.startsWith("<mid_turn_compacted_ledger") ||
+    trimmed.startsWith("<invoked_skills") ||
+    trimmed.startsWith("<hook_context") ||
+    trimmed.startsWith("<session_start_hook_context") ||
+    trimmed.startsWith("<task_notifications") ||
+    trimmed.startsWith("<task-notification") ||
+    trimmed.startsWith("<thinking_cap_carry_forward") ||
     trimmed.startsWith("[ToolPulse:") ||
-    trimmed.startsWith("[PMCoder")
+    trimmed.startsWith("[PMCoder") ||
+    trimmed.startsWith("[Container Checkpoint]") ||
+    trimmed.startsWith("[Progress Check]") ||
+    trimmed.startsWith("Earlier rounds compacted into the ledger above.") ||
+    trimmed.startsWith("Duplicate tool call loop detected.") ||
+    trimmed.startsWith("Configured round limit reached for this turn.") ||
+    trimmed.startsWith("Tool calls are disabled for this final response.") ||
+    trimmed.startsWith("Your previous response stream was interrupted") ||
+    trimmed.startsWith("Your previous response was empty") ||
+    trimmed.startsWith("Your previous response emitted a malformed") ||
+    trimmed.startsWith("Your previous response hit the output token limit.") ||
+    trimmed.startsWith("No workspace files have been written or edited yet.")
   )
 }
 
@@ -99,7 +154,9 @@ const trimGoalAtSummarySectionBoundary = (text: string): string => {
     "\n\n# Relevant Project Knowledge & Predecessor Handoffs",
     "\nUser: ",
     "\nAssistant: ",
-    "\nToolResult("
+    "\nToolResult(",
+    "\n</summary>",
+    "</summary>"
   ]
   let cut = text.length
   for (const marker of markers) {

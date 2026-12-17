@@ -1190,15 +1190,81 @@ export function parseSseDataPayload(
   } satisfies ParsedSseChunk
 }
 
-const OPEN_THINK_TAG = "<think>"
-const CLOSE_THINK_TAG = "</think>"
+const THINK_OPEN_TAG_RE = /<{1,2}(?:think|thinking|thought|antml:thinking)>/i
+const THINK_CLOSE_TAG_RE = /<\/(?:think|thinking|thought|antml:thinking)>/i
+const THINK_ANY_TAG_RE = /<{1,2}\/?(?:think|thinking|thought|antml:thinking)>/i
+const THINK_TAG_PREFIX_CANDIDATES: ReadonlyArray<string> = [
+  "<think>",
+  "<<think>",
+  "</think>",
+  "<thinking>",
+  "<<thinking>",
+  "</thinking>",
+  "<thought>",
+  "</thought>",
+  "<antml:thinking>",
+  "</antml:thinking>"
+]
 
-function trailingTagPrefixLength(text: string, tag: string): number {
-  const maxCheck = Math.min(text.length, tag.length - 1)
-  for (let len = maxCheck; len > 0; len -= 1) {
-    if (text.endsWith(tag.slice(0, len))) return len
+function trailingThinkTagPrefixLength(text: string): number {
+  const lower = text.toLowerCase()
+  let best = 0
+  for (const tag of THINK_TAG_PREFIX_CANDIDATES) {
+    const maxCheck = Math.min(lower.length, tag.length - 1)
+    for (let len = maxCheck; len > best; len -= 1) {
+      if (lower.endsWith(tag.slice(0, len))) {
+        best = len
+        break
+      }
+    }
   }
-  return 0
+  return best
+}
+
+const STRAY_REASONING_PREFIX_RE = /^\s*(?:t?urn:\s*)?<{1,2}(?:think|thinking|thought|antml:thinking)>\s*/i
+const STRAY_REASONING_TAG_RE = /<{1,2}\/?(?:think|thinking|thought|antml:thinking)>/gi
+
+export function sanitizeStreamedReasoningChunk(chunk: string, isFirstChunk: boolean): string {
+  let out = chunk
+  if (isFirstChunk && STRAY_REASONING_PREFIX_RE.test(out)) {
+    out = out.replace(STRAY_REASONING_PREFIX_RE, "")
+  }
+  if (out.includes("<")) {
+    out = out.replace(STRAY_REASONING_TAG_RE, "")
+  }
+  return out
+}
+
+/**
+ * Detects degenerate repetition loops in streamed reasoning text (e.g. a local model
+ * repeating the same 70–360 char thought 3+ times consecutively or cycling an identical
+ * >= 60-char line/sentence 4+ times).
+ */
+export function detectReasoningRepetitionLoop(reasoning: string): boolean {
+  if (reasoning.length < 900) return false
+  // 1. Consecutive repeating phrase at the trailing edge of reasoning
+  const tailWindow = reasoning.slice(-1_800).replace(/[ \t]+/g, " ")
+  if (/([\s\S]{70,360}?)\1\1/.test(tailWindow)) {
+    return true
+  }
+  // 2. Repeated long paragraph/line/sentence (>= 60 chars appearing >= 4 times)
+  const counts = new Map<string, number>()
+  const parts = reasoning.split(/\n+|(?<=[.!?])\s+/)
+  for (const rawPart of parts) {
+    const norm = rawPart.replace(/\s+/g, " ").trim().toLowerCase()
+    if (norm.length < 60) continue
+    const key = norm.slice(0, 140)
+    const next = (counts.get(key) ?? 0) + 1
+    if (next >= 4) return true
+    counts.set(key, next)
+  }
+  return false
+}
+
+function resolveLocalQwen4MaxReasoningChars(effort: ReasoningEffortProfile | undefined): number {
+  if (effort === "high" || effort === "xhigh") return 24_000
+  if (effort === "medium" || effort === "auto" || effort === undefined) return 14_000
+  return 8_000
 }
 
 export interface ThinkSplitPart {
@@ -1212,8 +1278,10 @@ export interface ThinkTagSplitter {
 }
 
 /**
- * Stateful streaming splitter that extracts inline `<think>...</think>` spans
- * from `delta.content` chunks even when tags are split across SSE boundaries.
+ * Stateful streaming splitter that extracts inline `<think>...</think>` (and variant
+ * `<<think>`, `<thinking>`, `<thought>`, `<antml:thinking>`) spans from `delta.content`
+ * chunks even when tags are split across SSE boundaries, and strips orphan closing think
+ * tags so thinking markup never leaks into visible assistant prose.
  */
 export function createThinkTagSplitter(): ThinkTagSplitter {
   let inThink = false
@@ -1226,16 +1294,29 @@ export function createThinkTagSplitter(): ThinkTagSplitter {
 
       while (pending.length > 0) {
         if (!inThink) {
-          const openIdx = pending.indexOf(OPEN_THINK_TAG)
-          if (openIdx !== -1) {
+          const openMatch = THINK_OPEN_TAG_RE.exec(pending)
+          const closeMatch = THINK_CLOSE_TAG_RE.exec(pending)
+          const openIdx = openMatch?.index ?? -1
+          const closeIdx = closeMatch?.index ?? -1
+
+          // Orphan closing tag outside think block (e.g. reasoning arrived in `reasoning_content`
+          // and `</think>` leaked into `delta.content`): strip the tag cleanly without leaking it.
+          if (closeIdx !== -1 && (openIdx === -1 || closeIdx < openIdx)) {
+            if (closeIdx > 0) {
+              out.push({ kind: "delta", text: pending.slice(0, closeIdx) })
+            }
+            pending = pending.slice(closeIdx + closeMatch![0].length)
+            continue
+          }
+          if (openIdx !== -1 && openMatch) {
             if (openIdx > 0) {
               out.push({ kind: "delta", text: pending.slice(0, openIdx) })
             }
-            pending = pending.slice(openIdx + OPEN_THINK_TAG.length)
+            pending = pending.slice(openIdx + openMatch[0].length)
             inThink = true
             continue
           }
-          const keep = trailingTagPrefixLength(pending, OPEN_THINK_TAG)
+          const keep = trailingThinkTagPrefixLength(pending)
           const safeLen = pending.length - keep
           if (safeLen > 0) {
             out.push({ kind: "delta", text: pending.slice(0, safeLen) })
@@ -1244,16 +1325,28 @@ export function createThinkTagSplitter(): ThinkTagSplitter {
           break
         }
 
-        const closeIdx = pending.indexOf(CLOSE_THINK_TAG)
-        if (closeIdx !== -1) {
+        const closeMatch = THINK_CLOSE_TAG_RE.exec(pending)
+        const dupOpenMatch = THINK_OPEN_TAG_RE.exec(pending)
+        const closeIdx = closeMatch?.index ?? -1
+        const dupOpenIdx = dupOpenMatch?.index ?? -1
+
+        // Strip nested/duplicate open think tags inside reasoning
+        if (dupOpenIdx !== -1 && (closeIdx === -1 || dupOpenIdx < closeIdx)) {
+          if (dupOpenIdx > 0) {
+            out.push({ kind: "reasoning", text: pending.slice(0, dupOpenIdx) })
+          }
+          pending = pending.slice(dupOpenIdx + dupOpenMatch![0].length)
+          continue
+        }
+        if (closeIdx !== -1 && closeMatch) {
           if (closeIdx > 0) {
             out.push({ kind: "reasoning", text: pending.slice(0, closeIdx) })
           }
-          pending = pending.slice(closeIdx + CLOSE_THINK_TAG.length)
+          pending = pending.slice(closeIdx + closeMatch[0].length)
           inThink = false
           continue
         }
-        const keep = trailingTagPrefixLength(pending, CLOSE_THINK_TAG)
+        const keep = trailingThinkTagPrefixLength(pending)
         const safeLen = pending.length - keep
         if (safeLen > 0) {
           out.push({ kind: "reasoning", text: pending.slice(0, safeLen) })
@@ -1747,7 +1840,7 @@ export function parseNonStreamingCompletionResponse(
       : typeof message.reasoning === "string"
         ? message.reasoning
         : ""
-  if (rawText.includes("<think>")) {
+  if (THINK_ANY_TAG_RE.test(rawText)) {
     const splitter = createThinkTagSplitter()
     let splitText = ""
     let splitReasoning = ""
@@ -1759,6 +1852,9 @@ export function parseNonStreamingCompletionResponse(
     if (splitReasoning.length > 0) {
       reasoning = reasoning.length > 0 ? `${reasoning}\n${splitReasoning}` : splitReasoning
     }
+  }
+  if (reasoning.length > 0) {
+    reasoning = sanitizeStreamedReasoningChunk(reasoning, true)
   }
 
   const toolCalls: Array<ChatToolCall> = []
@@ -2618,6 +2714,25 @@ async function* iterateSseEvents(
   let latestHarness: ChatHarnessMetrics | undefined
   let latestFinishReason: string | undefined
   let sawTerminalSignal = false
+  let thinkingLoopBroken = false
+  let lastReasoningLoopCheckLen = 0
+  const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
+  const localReasoningCapChars = isLocalQwen4
+    ? resolveLocalQwen4MaxReasoningChars(reasoningEffort)
+    : undefined
+  const shouldBreakRunawayThinking = (): boolean => {
+    if (fullText.length > 0 || toolCallAccumulators.size > 0) return false
+    if (localReasoningCapChars !== undefined && fullReasoning.length >= localReasoningCapChars) {
+      return true
+    }
+    if (fullReasoning.length >= 900 && fullReasoning.length - lastReasoningLoopCheckLen >= 200) {
+      lastReasoningLoopCheckLen = fullReasoning.length
+      if (detectReasoningRepetitionLoop(fullReasoning)) {
+        return true
+      }
+    }
+    return false
+  }
   const sseFramer = createPsionicSseFramer({
     provider: endpoint.provider,
     isAnthropic,
@@ -2693,9 +2808,11 @@ async function* iterateSseEvents(
   function* emitThinkParts(parts: ReadonlyArray<ThinkSplitPart>): Generator<ChatTurnEvent> {
     for (const part of parts) {
       if (part.kind === "reasoning") {
+        const cleaned = sanitizeStreamedReasoningChunk(part.text, fullReasoning.length === 0)
+        if (cleaned.length === 0) continue
         markFirstToken()
-        fullReasoning += part.text
-        yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
+        fullReasoning += cleaned
+        yield ChatTurnEvent.cases.ReasoningDelta.make({ text: cleaned })
       } else {
         yield* emitVisibleTextPart(part.text)
       }
@@ -2909,12 +3026,28 @@ async function* iterateSseEvents(
           }
         }
         if (chunk.reasoningDelta && chunk.reasoningDelta.length > 0) {
-          markFirstToken()
-          fullReasoning += chunk.reasoningDelta
-          yield ChatTurnEvent.cases.ReasoningDelta.make({ text: chunk.reasoningDelta })
+          const cleanedReasoning = sanitizeStreamedReasoningChunk(
+            chunk.reasoningDelta,
+            fullReasoning.length === 0
+          )
+          if (cleanedReasoning.length > 0) {
+            markFirstToken()
+            fullReasoning += cleanedReasoning
+            yield ChatTurnEvent.cases.ReasoningDelta.make({ text: cleanedReasoning })
+          }
+          if (shouldBreakRunawayThinking()) {
+            thinkingLoopBroken = true
+            latestFinishReason = "thinking_loop"
+            break
+          }
         }
         if (chunk.delta && chunk.delta.length > 0) {
           yield* emitThinkParts(thinkSplitter.push(chunk.delta))
+          if (shouldBreakRunawayThinking()) {
+            thinkingLoopBroken = true
+            latestFinishReason = "thinking_loop"
+            break
+          }
         }
         if (chunk.finishReason !== undefined || chunk.done) {
           yield* flushXmlToolNormalizerAtEnd(true)
@@ -2924,13 +3057,18 @@ async function* iterateSseEvents(
           break
         }
       }
+      if (thinkingLoopBroken) {
+        break
+      }
       if (done || streamFinishedCleanly) {
         streamFinishedCleanly = true
         break
       }
     }
-    yield* emitThinkParts(thinkSplitter.flush())
-    yield* flushXmlToolNormalizerAtEnd(false)
+    if (!thinkingLoopBroken) {
+      yield* emitThinkParts(thinkSplitter.flush())
+      yield* flushXmlToolNormalizerAtEnd(false)
+    }
   } finally {
     if (idleTimer !== undefined) clearTimeout(idleTimer)
     signal.removeEventListener("abort", onParentAbort)
@@ -2988,6 +3126,7 @@ async function* iterateSseEvents(
   const truncated =
     (!sawTerminalSignal ||
       idleTimedOut ||
+      thinkingLoopBroken ||
       (latestFinishReason === "length" &&
         fullText.trim().length === 0 &&
         collectedToolCalls.length === 0)) &&

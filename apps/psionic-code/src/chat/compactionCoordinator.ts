@@ -241,12 +241,28 @@ export function buildPostCompactionMessages(
       }
     }
   }
+  const configuredWindow =
+    host.contextWindowTokensOverride ?? resolveModelContextWindowTokens(host.getEndpoint())
+  const learnedWindow = host.getLearnedContextWindowTokens()
+  const effectiveWindow =
+    learnedWindow !== undefined ? Math.min(configuredWindow, learnedWindow) : configuredWindow
+  const windowBudget: {
+    readonly maxFiles?: number | undefined
+    readonly maxTotalChars?: number | undefined
+    readonly maxPerFileChars?: number | undefined
+  } =
+    effectiveWindow <= 36_000
+      ? { maxFiles: 2, maxTotalChars: 8_000, maxPerFileChars: 3_500 }
+      : effectiveWindow <= 72_000
+        ? { maxFiles: 3, maxTotalChars: 16_000, maxPerFileChars: 6_000 }
+        : {}
   return buildPostCompactionRestorationMessages({
     mode,
     overflowAttempt,
     existingMessages,
     recentFiles,
     todos,
+    ...windowBudget,
     ...(subagents.length > 0 ? { subagents } : {}),
     ...(backgroundTasks.length > 0 ? { backgroundTasks } : {}),
     ...(invokedSkillsBlock && invokedSkillsBlock.length > 0 ? { invokedSkillsBlock } : {}),
@@ -367,6 +383,7 @@ function commitCompactedTurnMessages(
     readonly trackRapidCompaction: boolean
     readonly clearSpeculative: boolean
     readonly updateLastCompactedTurn: boolean
+    readonly preserveInspectionDedupe?: boolean | undefined
   }
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
@@ -377,9 +394,19 @@ function commitCompactedTurnMessages(
     turn.newHistoryEntries.length = 0
     turn.resetUsageCounters()
     host.resetObservedContext()
-    turn.executedCalls.clear()
-    turn.zeroMatchQueries.clear()
-    turn.exhaustiveUnfilteredGreps.clear()
+    if (input.preserveInspectionDedupe) {
+      // Allow re-reading files whose older read outputs were evicted, while preserving
+      // dedupe for identical bash/grep/glob inspection calls so compaction cannot fuel loops.
+      for (const key of [...turn.executedCalls]) {
+        if (key.startsWith("read:") || key.startsWith("read_image:")) {
+          turn.executedCalls.delete(key)
+        }
+      }
+    } else {
+      turn.executedCalls.clear()
+      turn.zeroMatchQueries.clear()
+      turn.exhaustiveUnfilteredGreps.clear()
+    }
     host.setConsecutiveCompactionFailures(0)
     if (input.clearSpeculative) {
       host.speculativeCompaction.clearSession(host.workspaceSessionId)
@@ -691,7 +718,8 @@ export function runMidTurnCompaction(
       transcriptTrigger: "auto",
       trackRapidCompaction: false,
       clearSpeculative: true,
-      updateLastCompactedTurn: false
+      updateLastCompactedTurn: false,
+      preserveInspectionDedupe: true
     })
 
     const notice = ChatTurnEvent.cases.SystemOneNotice.make({
@@ -771,6 +799,7 @@ export function evaluateRoundCompactionPlan(
   host: CompactionHostState,
   input: {
     readonly round: number
+    readonly userPrompt?: string | undefined
     readonly activeTurnEndpoint: ChatEndpoint
     readonly turnMessages: ReadonlyArray<ChatMessage>
     readonly wireToolCount: number
@@ -801,10 +830,6 @@ export function evaluateRoundCompactionPlan(
   const midTurnEnabled = host.midTurnCompactionOptions.enabled !== false
   const midTurnHighWaterRatio =
     host.midTurnCompactionOptions.highWaterRatio ?? MID_TURN_COMPACT_HIGH_WATER_RATIO
-  const midTurnKeepRecentRounds = Math.max(
-    1,
-    Math.floor(host.midTurnCompactionOptions.keepRecentRounds ?? MID_TURN_COMPACT_KEEP_RECENT_ROUNDS)
-  )
   const midTurnCooldownRounds = Math.max(
     1,
     Math.floor(host.midTurnCompactionOptions.cooldownRounds ?? MID_TURN_COMPACT_COOLDOWN_ROUNDS)
@@ -814,6 +839,14 @@ export function evaluateRoundCompactionPlan(
     learnedContextWindow: learnedWindow,
     softBudgetOverride: host.midTurnCompactionOptions.softBudgetTokens
   })
+  const defaultKeepRecent =
+    midTurnContextBudget <= 36_000
+      ? Math.min(MID_TURN_COMPACT_KEEP_RECENT_ROUNDS, 3)
+      : MID_TURN_COMPACT_KEEP_RECENT_ROUNDS
+  const midTurnKeepRecentRounds = Math.max(
+    1,
+    Math.floor(host.midTurnCompactionOptions.keepRecentRounds ?? defaultKeepRecent)
+  )
   const midTurnThreshold = Math.floor(midTurnContextBudget * midTurnHighWaterRatio)
   const midTurnCooldownReady = input.round - input.lastMidTurnCompactRound >= midTurnCooldownRounds
   const shouldAttemptMidTurnCompact =
@@ -837,9 +870,13 @@ export function evaluateRoundCompactionPlan(
   )
   const proactivePromptTokens =
     input.lastReportedPromptTokens !== undefined ? activeMidTurnPromptTokens : estimatedTurnTokens
+  const midTurnRecentlyCompacted =
+    midTurnEnabled && input.midTurnCompactsThisTurn > 0 && !midTurnCooldownReady
+  const emergencyContextRatio = contextWindow > 0 ? proactivePromptTokens / contextWindow : 0
   let pendingSpeculativeCutover: SpeculativeCutoverOutcome | undefined
   if (
     !shouldAttemptMidTurnCompact &&
+    (!midTurnRecentlyCompacted || emergencyContextRatio >= 0.95) &&
     host.speculativeCompaction.enabled &&
     input.turnMessages.length > 2
   ) {
@@ -850,7 +887,7 @@ export function evaluateRoundCompactionPlan(
       estimatedPromptTokens: proactivePromptTokens,
       contextWindowTokens: contextWindow,
       cwd: host.getCwd(),
-      pinnedUserGoal: host.goalStore.getGoal()?.objective,
+      pinnedUserGoal: host.goalStore.getGoal()?.objective ?? input.userPrompt,
       singleSlotLocal: isSingleSlotLocalEndpoint(input.activeTurnEndpoint),
       foregroundTurnActive: true
     })
@@ -866,6 +903,7 @@ export function evaluateRoundCompactionPlan(
   const shouldProactivelyCompact =
     pendingSpeculativeCutover === undefined &&
     canProactivelyCompact &&
+    (!midTurnRecentlyCompacted || emergencyContextRatio >= 0.95) &&
     proactivePromptTokens >= autoCompactThreshold
   return {
     estimatedTurnTokens,

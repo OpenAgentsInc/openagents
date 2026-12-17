@@ -62,6 +62,7 @@ import {
   hasMalformedToolCallLeak,
   mergeHarnessMetrics,
   resolveRoundReasoningEffort,
+  sanitizeAssistantOutputText,
   stripMalformedToolCallTags,
   type StreamTurnOptions,
   type TurnLoopHost
@@ -463,6 +464,7 @@ export function runMultiStepTurn(
 
     const compactionPlan = evaluateRoundCompactionPlan(host.compactionHost, {
       round,
+      userPrompt,
       activeTurnEndpoint,
       turnMessages,
       wireToolCount: wireTools.length,
@@ -809,7 +811,7 @@ export function runMultiStepTurn(
         }
 
         if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
-          // L1 recovery: truncated SSE with zero output/tool calls
+          // L1 recovery: truncated SSE or runaway thinking loop with zero output/tool calls
           if (
             done.truncated === true &&
             done.toolCalls.length === 0 &&
@@ -819,10 +821,13 @@ export function runMultiStepTurn(
             truncatedRetries < 2
           ) {
             truncatedRetries += 1
-            retryEffortOverride = stepDownEffort(effectiveEffort)
+            const wasThinkingLoop = done.finishReason === "thinking_loop"
+            retryEffortOverride = wasThinkingLoop ? "low" : stepDownEffort(effectiveEffort)
             retryRecoveryMode = truncatedRetries === 1 ? "escape-attractor" : "fresh-prefill"
             appendRecoveryNudgeToTurnMessages(
-              "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
+              wasThinkingLoop
+                ? "Your previous response got stuck in a repetitive thinking loop before emitting any output or tool call. Stop re-analyzing known facts, keep thinking to 1-2 sentences, and immediately invoke the next concrete tool call (edit/write/bash) or write your concise plain-prose answer."
+                : "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
             )
             return Stream.concat(
               Stream.make(makeRoundResetNotice("round_discard")),
@@ -989,9 +994,7 @@ export function runMultiStepTurn(
           }
 
           const rawFinalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
-          const finalText = hasMalformedToolCallLeak(rawFinalText)
-            ? stripMalformedToolCallTags(rawFinalText)
-            : rawFinalText
+          const finalText = sanitizeAssistantOutputText(rawFinalText)
           const cleanFinalReasoning = hasMalformedToolCallLeak(done.reasoning)
             ? stripMalformedToolCallTags(done.reasoning)
             : done.reasoning
@@ -1057,7 +1060,7 @@ export function runMultiStepTurn(
         retryEffortOverride = undefined
         if (limitNoticeSent || round >= effectiveMaxRounds) {
           const fallbackReminder =
-            "Tool calls are disabled for this final response. Write your concise final answer now using only the evidence gathered above."
+            "Tool calls are disabled for this final response. Write your concise final answer now in plain prose using only the evidence gathered above — do not wrap your response in <summary> or XML tags."
           const lastMsg = turnMessages[turnMessages.length - 1]
           if (lastMsg && lastMsg.role === "user") {
             turnMessages[turnMessages.length - 1] = {
@@ -1271,6 +1274,31 @@ export function runMultiStepTurn(
                   consecutiveReadOnlyRounds += 1
                 }
 
+                // Host-workspace read-only spin & compaction-thrash guard:
+                // Prevents unbounded 30+ round inspection loops after repeated compactions.
+                if (currentContainerBinding === null && !hadMutationThisTurn) {
+                  const totalCompactionsThisTurn =
+                    midTurnCompactsThisTurn + autoCompactsThisTurn + totalReactiveCompactionsThisTurn
+                  if (consecutiveReadOnlyRounds === 10 || consecutiveReadOnlyRounds === 16) {
+                    appendToLastToolMsg(
+                      `[Progress Check] ${consecutiveReadOnlyRounds} consecutive read-only tool rounds elapsed with 0 file edits/writes. ` +
+                        "Stop re-reading files you already inspected. If the user asked for code changes, apply the edit/write now; if they only asked a question, give your concise final answer in plain prose."
+                    )
+                    if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+                      loopBreakEffortOverride = "low"
+                    }
+                  } else if (
+                    consecutiveReadOnlyRounds >= 20 &&
+                    totalCompactionsThisTurn >= 3 &&
+                    nextSynthesisMode === "normal"
+                  ) {
+                    nextSynthesisMode = "notice"
+                    if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+                      loopBreakEffortOverride = "low"
+                    }
+                  }
+                }
+
                 const tacticsRes = yield* runContainerInLoopTacticsAndAudit(host, {
                   emitEvent: (ev) => {
                     Queue.offerUnsafe(queue, ev)
@@ -1341,8 +1369,8 @@ export function runMultiStepTurn(
                     limitNoticeSent = true
                     userParts.push(
                       allDeduped
-                        ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now without calling more tools."
-                        : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
+                        ? "Duplicate tool call loop detected. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags."
+                        : "Configured round limit reached for this turn. Using only the evidence gathered above, write your concise final answer now in plain prose without calling more tools or wrapping your answer in <summary> or XML tags."
                     )
                   }
                   const injectedMsg: ChatMessage = {

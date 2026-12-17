@@ -2449,7 +2449,22 @@ export function collectRecentFilesForRestoration(
     // Skip binary files (NUL byte in first 8 KiB)
     const probeLen = Math.min(buf.byteLength, 8_192)
     if (buf.subarray(0, probeLen).includes(0)) continue
-    const text = buf.toString("utf8")
+    const rawText = buf.toString("utf8")
+    const text = (() => {
+      if (entry.offset === undefined && entry.limit === undefined) return rawText
+      const allLines = rawText.split("\n")
+      const startIdx =
+        entry.offset !== undefined && Number.isFinite(entry.offset) && entry.offset > 0
+          ? Math.max(0, Math.floor(entry.offset) - 1)
+          : 0
+      const endIdx =
+        entry.limit !== undefined && Number.isFinite(entry.limit) && entry.limit > 0
+          ? startIdx + Math.floor(entry.limit)
+          : allLines.length
+      if (startIdx >= allLines.length) return rawText
+      const sliced = allLines.slice(startIdx, endIdx).join("\n")
+      return sliced.length > 0 ? sliced : rawText
+    })()
     const displayPath =
       cwd && path.isAbsolute(entry.path)
         ? (() => {

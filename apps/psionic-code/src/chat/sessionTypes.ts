@@ -648,6 +648,121 @@ export function stripMalformedToolCallTags(text: string): string {
     .trim()
 }
 
+const ASSISTANT_UNWRAP_TAG_RE =
+  /<\/?(?:summary|response|final_answer|answer)(?:\s[^>]*)?>/gi
+
+const ASSISTANT_STRIP_INTERNAL_TAG_GROUP = [
+  "think",
+  "thinking",
+  "thought",
+  "antml:thinking",
+  "conversation-checkpoint",
+  "compacted_context",
+  "post_compaction_restoration",
+  "mid_turn_compacted_ledger",
+  "restored_files",
+  "restored_file",
+  "restored_todos",
+  "restored_plan",
+  "restored_subagents",
+  "restored_tasks",
+  "restored_mcp_instructions",
+  "thinking_cap_carry_forward",
+  "system-reminder",
+  "local-command-caveat",
+  "command-name",
+  "command-message",
+  "command-args",
+  "local-command-stdout",
+  "invoked_skills",
+  "ide_opened_file",
+  "ide_selection",
+  "ide_diagnostics",
+  "task-notification",
+  "task_notifications",
+  "hook_context",
+  "session_start_hook_context",
+  "verified-user-turns",
+  "untrusted-non-user-turns",
+  "active-user-goal",
+  "verbatim-user-constraints"
+]
+  .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  .join("|")
+
+const ASSISTANT_STRIP_BLOCK_RE = new RegExp(
+  `<{1,2}(${ASSISTANT_STRIP_INTERNAL_TAG_GROUP})(?:\\s[^>]*)?>[\\s\\S]*?<\\/\\1>`,
+  "gi"
+)
+const ASSISTANT_STRIP_ORPHAN_RE = new RegExp(
+  `<{1,2}\\/?(?:${ASSISTANT_STRIP_INTERNAL_TAG_GROUP})(?:\\s[^>]*)?>`,
+  "gi"
+)
+
+function sanitizeAssistantProseSegment(segment: string): string {
+  return segment
+    .split(/(`[^`\n]+`)/g)
+    .map((part, idx) =>
+      idx % 2 === 1
+        ? part
+        : part
+            .replace(ASSISTANT_STRIP_BLOCK_RE, "")
+            .replace(ASSISTANT_STRIP_ORPHAN_RE, "")
+            .replace(ASSISTANT_UNWRAP_TAG_RE, "")
+            .replace(/<\/?(?:tool_call|function|parameter)\b[^>]*>/gi, "")
+            .replace(/<function=[^\s>]+>/gi, "")
+    )
+    .join("")
+}
+
+/**
+ * Sanitizes final user-facing assistant text outside fenced code blocks and inline code:
+ * - Unwraps leaked envelope tags (`<summary>`, `<response>`, `<final_answer>`, `<answer>`)
+ *   while preserving the useful prose inside.
+ * - Removes leaked thinking blocks (`<think>`, `<<think>`, `<thinking>`, `<thought>`),
+ *   compaction/restoration harness blocks (`<conversation-checkpoint>`, `<compacted_context>`,
+ *   `<post_compaction_restoration>`, `<restored_files>`, etc.), and malformed tool-call XML.
+ */
+export function sanitizeAssistantOutputText(text: string): string {
+  if (text.length === 0 || !text.includes("<")) return text
+  const segments: Array<{ readonly code: boolean; readonly text: string }> = []
+  let inFence = false
+  let fenceChar = ""
+  let fenceLen = 0
+  let current: Array<string> = []
+  const flush = (isCode: boolean): void => {
+    if (current.length > 0) {
+      segments.push({ code: isCode, text: current.join("\n") })
+      current = []
+    }
+  }
+  for (const line of text.split("\n")) {
+    const trimmed = line.trimStart()
+    if (!inFence) {
+      const open = /^(`{3,}|~{3,})/.exec(trimmed)
+      if (open?.[1]) {
+        flush(false)
+        inFence = true
+        fenceChar = open[1][0]!
+        fenceLen = open[1].length
+      }
+      current.push(line)
+    } else {
+      current.push(line)
+      if (new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`).test(trimmed)) {
+        flush(true)
+        inFence = false
+      }
+    }
+  }
+  flush(inFence)
+  return segments
+    .map((seg) => (seg.code ? seg.text : sanitizeAssistantProseSegment(seg.text)))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
 export const BUILTIN_LEARNING_OUTPUT_STYLE: OutputStyleDefinition = {
   name: "learning",
   description:

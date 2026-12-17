@@ -1,0 +1,297 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { Effect, Stream } from "effect"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  buildCompactBenchSummary,
+  extractActiveUserGoal,
+  extractUserSecurityConstraints,
+  type CompactableMessage
+} from "@openagentsinc/agent/oaHarnessCore.ts"
+import { FileStateCache, computeFileContentHash } from "@openagentsinc/agent/tools/fileStateCache.ts"
+import { collectRecentFilesForRestoration } from "../src/chat/compaction.ts"
+import {
+  createThinkTagSplitter,
+  detectReasoningRepetitionLoop,
+  sanitizeStreamedReasoningChunk,
+  streamChatTurn,
+  type ChatEndpoint
+} from "../src/chat/provider.ts"
+import {
+  ChatSession,
+  sanitizeAssistantOutputText
+} from "../src/chat/session.ts"
+import { stripPromptXmlTags } from "../src/tui/markdown.ts"
+import { sanitizeThinkingDisplayContent } from "../src/tui/thinkingBlock.ts"
+
+const tempDirs: Array<string> = []
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-loop-fix-"))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function sseResponse(events: ReadonlyArray<Record<string, unknown>>): Response {
+  const body = `${events.map((ev) => `data: ${JSON.stringify(ev)}\n\n`).join("")}data: [DONE]\n\n`
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" }
+  })
+}
+
+const LOCAL_PQ4A: ChatEndpoint = {
+  provider: "psionic-pq4a",
+  protocol: "openai",
+  baseUrl: "http://127.0.0.1:8093/v1",
+  model: "local/pq4a"
+}
+
+describe("thinking-loop, compaction-goal corruption, and leaked XML tag regression suite", () => {
+  it("strips doubled <<think>, variant <thinking>/<thought>, and orphan </think> without leaking into main chat", () => {
+    const splitter = createThinkTagSplitter()
+    const parts = [
+      ...splitter.push("<<th"),
+      ...splitter.push("ink>First thought.<think>Nested.</thi"),
+      ...splitter.push("nk>Hello "),
+      ...splitter.push("</think>"),
+      ...splitter.push("<thinking>Hidden second thought</thinking>"),
+      ...splitter.push("world"),
+      ...splitter.push("<thought>Hidden third</thought>!"),
+      ...splitter.flush()
+    ]
+    const reasoning = parts
+      .filter((p) => p.kind === "reasoning")
+      .map((p) => p.text)
+      .join("")
+    const delta = parts
+      .filter((p) => p.kind === "delta")
+      .map((p) => p.text)
+      .join("")
+
+    expect(reasoning).toBe("First thought.Nested.Hidden second thoughtHidden third")
+    expect(delta).toBe("Hello world!")
+    expect(delta).not.toContain("<")
+    expect(delta).not.toContain("thought")
+  })
+
+  it("strips leaked urn:\\n<<think> prefixes in streamed reasoning and thinking block display", () => {
+    const raw = 'urn:\n<<think>The user is saying "the psi symbol is below the first line".'
+    expect(sanitizeStreamedReasoningChunk(raw, true)).toBe(
+      'The user is saying "the psi symbol is below the first line".'
+    )
+    expect(sanitizeThinkingDisplayContent(raw)).toBe(
+      'The user is saying "the psi symbol is below the first line".'
+    )
+  })
+
+  it("detects runaway repetition loops in reasoning and breaks the stream so ChatSession recovers at low effort", async () => {
+    const loopSentence =
+      "Wait — let me re-read welcomeCard.ts and check git log for the previous emblem layout before making any edits. "
+    const loopingReasoning = loopSentence.repeat(12)
+    expect(detectReasoningRepetitionLoop(loopingReasoning)).toBe(true)
+    expect(detectReasoningRepetitionLoop("Short normal reasoning about welcomeRow.")).toBe(false)
+
+    // 1. Direct streamChatTurn check: aborts early with finishReason=thinking_loop & truncated=true
+    const streamChunks = Array.from({ length: 20 }, () => ({
+      choices: [{ delta: { reasoning_content: loopSentence }, finish_reason: null }]
+    }))
+    let doneEvent:
+      | {
+          readonly truncated?: boolean | undefined
+          readonly finishReason?: string | undefined
+          readonly reasoning: string
+        }
+      | undefined
+    await Effect.runPromise(
+      streamChatTurn(LOCAL_PQ4A, [{ role: "user", content: "fix welcomeRow" }], {
+        fetchImpl: async () => sseResponse(streamChunks)
+      }).pipe(
+        Stream.runForEach((ev) =>
+          Effect.sync(() => {
+            if (ev._tag === "Done") {
+              doneEvent = {
+                truncated: ev.truncated,
+                finishReason: ev.finishReason,
+                reasoning: ev.reasoning
+              }
+            }
+          })
+        )
+      )
+    )
+    expect(doneEvent?.truncated).toBe(true)
+    expect(doneEvent?.finishReason).toBe("thinking_loop")
+    expect(doneEvent!.reasoning.length).toBeLessThan(loopSentence.length * 16)
+
+    // 2. End-to-end ChatSession recovery: retries at low effort and strips leaked <summary> wrapper
+    const seenEfforts: Array<string | undefined> = []
+    let callCount = 0
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      callCount += 1
+      if (typeof init?.body === "string") {
+        const parsed = JSON.parse(init.body) as { reasoning_effort?: string }
+        seenEfforts.push(parsed.reasoning_effort)
+      }
+      if (callCount === 1) {
+        return sseResponse(streamChunks)
+      }
+      return sseResponse([
+        {
+          choices: [
+            {
+              delta: {
+                reasoning_content: "Recovered cleanly.",
+                content:
+                  "<summary>\nRestored the side-by-side welcomeRow layout in welcomeCard.ts.\n</summary>"
+              },
+              finish_reason: "stop"
+            }
+          ]
+        }
+      ])
+    }
+
+    const session = new ChatSession(
+      LOCAL_PQ4A,
+      "You are a concise coding assistant.",
+      [],
+      "local",
+      undefined,
+      undefined,
+      process.cwd(),
+      undefined,
+      { permissionMode: "bypassPermissions", watchSettings: false, reasoningEffort: "high" }
+    )
+
+    let finalText = ""
+    await Effect.runPromise(
+      session.streamTurn("restore welcomeRow", { fetchImpl: fakeFetch }).pipe(
+        Stream.runForEach((ev) =>
+          Effect.sync(() => {
+            if (ev._tag === "Done") finalText = ev.text
+          })
+        )
+      )
+    )
+    expect(callCount).toBe(2)
+    expect(seenEfforts[1]).toBe("low")
+    expect(finalText).toBe("Restored the side-by-side welcomeRow layout in welcomeCard.ts.")
+    expect(finalText).not.toContain("<summary>")
+    expect(finalText).not.toContain("</summary>")
+  })
+
+  it("sanitizes leaked <summary>, <think>, and compaction XML tags while preserving code fences and inline code", () => {
+    const raw = [
+      "<summary>",
+      "## Done",
+      "<think>leaked internal thought</think>",
+      "<conversation-checkpoint><summary>stale</summary></conversation-checkpoint>",
+      "<post_compaction_restoration mode=\"auto\">file dump</post_compaction_restoration>",
+      "Keep `<summary>inline</summary>` and real prose.",
+      "```xml",
+      "<summary>kept inside fence</summary>",
+      "```",
+      "</summary>"
+    ].join("\n")
+
+    for (const cleaned of [sanitizeAssistantOutputText(raw), stripPromptXmlTags(raw)]) {
+      expect(cleaned).toContain("## Done")
+      expect(cleaned).toContain("Keep `<summary>inline</summary>` and real prose.")
+      expect(cleaned).toContain("<summary>kept inside fence</summary>")
+      expect(cleaned).not.toContain("leaked internal thought")
+      expect(cleaned).not.toContain("file dump")
+      expect(cleaned).not.toContain("<conversation-checkpoint>")
+      expect(cleaned).not.toContain("<post_compaction_restoration")
+      expect(cleaned.startsWith("## Done")).toBe(true)
+      expect(cleaned.endsWith("```")).toBe(true)
+      expect(cleaned).not.toMatch(/^<summary>$/m)
+      expect(cleaned).not.toMatch(/^<\/summary>$/m)
+    }
+  })
+
+  it("never overwrites Active User Goal or Security Constraints with synthetic mid-turn ledger or post_compaction_restoration messages", () => {
+    const realGoal =
+      "find the header welcome card where the psi symbol is under the first line and put it back side-by-side"
+    const messages: ReadonlyArray<CompactableMessage> = [
+      { role: "user", text: realGoal },
+      {
+        role: "assistant",
+        text: "<mid_turn_compacted_ledger>\nArchived 1 earlier tool round\n</mid_turn_compacted_ledger>"
+      },
+      {
+        role: "user",
+        text: "Earlier rounds compacted into the ledger above. Continue directly from the preserved state and recent rounds."
+      },
+      {
+        role: "user",
+        text: [
+          '<post_compaction_restoration mode="auto">',
+          "Working state restored after context compaction:",
+          '<restored_files count="1">',
+          '<restored_file path="apps/psionic-code/src/tui/chromeHelpers.ts" op="read" offset="540" limit="120">',
+          "/** Strictly local diagnostics only. */",
+          "export const x = 1",
+          "</restored_file>",
+          "</restored_files>",
+          "</post_compaction_restoration>"
+        ].join("\n")
+      }
+    ]
+
+    expect(extractActiveUserGoal(messages)).toBe(realGoal)
+    expect(extractUserSecurityConstraints(messages)).toEqual([])
+
+    const built = buildCompactBenchSummary({
+      messages,
+      cwd: "/workspace",
+      trackedFiles: [],
+      trackedCmds: [],
+      editEpoch: 0,
+      includeMemTrace: false,
+      includeWorkingSet: false,
+      contextWindowTokens: 32_768
+    })
+    expect(built.summary).toContain(`## Active User Goal (Immutable)\nCurrent user request:\n${realGoal}`)
+    expect(built.summary).not.toContain("Strictly local diagnostics only")
+    expect(built.summary).not.toContain("Current user request:\nEarlier rounds compacted")
+    expect(built.summary).not.toContain("Current user request:\n<post_compaction_restoration")
+  })
+
+  it("collectRecentFilesForRestoration slices file content to the cached offset and limit", () => {
+    const dir = makeTempDir()
+    const filePath = path.join(dir, "chromeHelpers.ts")
+    const fileLines = Array.from({ length: 650 }, (_, idx) => `line-${idx + 1}`)
+    const fullText = fileLines.join("\n")
+    fs.writeFileSync(filePath, fullText, "utf8")
+
+    const cache = new FileStateCache()
+    cache.recordRead({
+      path: filePath,
+      mtimeMs: fs.statSync(filePath).mtimeMs,
+      size: Buffer.byteLength(fullText),
+      byteLength: Buffer.byteLength(fullText),
+      contentHash: computeFileContentHash(fullText),
+      offset: 560,
+      limit: 20,
+      isPartialView: true
+    })
+
+    const restored = collectRecentFilesForRestoration(cache, { cwd: dir })
+    expect(restored).toHaveLength(1)
+    expect(restored[0]!.path).toBe("chromeHelpers.ts")
+    expect(restored[0]!.offset).toBe(560)
+    expect(restored[0]!.limit).toBe(20)
+    expect(restored[0]!.content.startsWith("line-560\n")).toBe(true)
+    expect(restored[0]!.content).toContain("line-579")
+    expect(restored[0]!.content).not.toContain("line-1\n")
+  })
+})

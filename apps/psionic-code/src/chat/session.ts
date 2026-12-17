@@ -275,6 +275,7 @@ export {
   mergeHarnessMetrics,
   parseBashToolResultMetadata,
   resolveRoundReasoningEffort,
+  sanitizeAssistantOutputText,
   stripMalformedToolCallTags,
   type AutonomousContinuationStep,
   type ChatSessionOptions,
