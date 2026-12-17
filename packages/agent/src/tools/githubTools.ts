@@ -1049,11 +1049,11 @@ export const executeGitHubToolCallEffect = (opts: {
   readonly auth: GitHubToolsAuthConfig
   readonly fetchImpl?: typeof fetch | undefined
   readonly timeoutMs?: number | undefined
-}): Effect.Effect<string, Error> =>
+}): Effect.Effect<string, Tool.Error> =>
   Effect.gen(function* () {
     const cleanName = opts.toolName.trim()
     if (!isGitHubToolName(cleanName)) {
-      return yield* Effect.fail(new Error(`Unknown GitHub tool "${cleanName}".`))
+      return yield* Effect.fail(new Tool.Error({ message: `Unknown GitHub tool "${cleanName}".` }))
     }
     const tools = buildGitHubTools({
       getGitHubAuth: () => opts.auth,
@@ -1062,7 +1062,7 @@ export const executeGitHubToolCallEffect = (opts: {
     })
     const target = tools.find((t) => t.name === cleanName)
     if (!target) {
-      return yield* Effect.fail(new Error(`GitHub tool "${cleanName}" is unavailable.`))
+      return yield* Effect.fail(new Tool.Error({ message: `GitHub tool "${cleanName}" is unavailable.` }))
     }
     const decodedArgs = yield* Effect.try({
       try: () =>
@@ -1070,15 +1070,15 @@ export const executeGitHubToolCallEffect = (opts: {
           target.input as Schema.Codec<unknown, unknown, never, never>
         )(opts.args),
       catch: (err) =>
-        new Error(
-          `Invalid arguments for ${cleanName}: ${err instanceof Error ? err.message : String(err)}`
-        )
+        new Tool.Error({
+          message: `Invalid arguments for ${cleanName}: ${err instanceof Error ? err.message : String(err)}`
+        })
     })
     const execEffect = target.execute(
       decodedArgs,
       { sessionID: "web-dashboard" } as never
     ) as Effect.Effect<Tool.Result, Tool.Error, never>
-    const result = yield* execEffect.pipe(Effect.mapError((err) => new Error(err.message)))
+    const result = yield* execEffect
     const rawContent = result.content
     const text =
       typeof rawContent === "string"

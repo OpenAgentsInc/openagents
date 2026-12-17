@@ -102,7 +102,7 @@
 | `NET-37` | `src/chat/provider.ts:3433-3525`; `packages/agent/src/providers/qwen4WorkspaceContext.ts` | Local Qwen4 `/v1/prefix-prewarm` & `/v1/workspace-context` (`allowRemote: false`) | Auto | **KEEP ENABLED** | Already strict loopback |
 | `NET-38` | `src/chat/decisionGate.ts:649-666, 1244`; `packages/agent/src/providers/systemOneDecision.ts` | `/decision url`, `OA_PSIONIC_DECISION_URL`, `PSIONIC_DECISION_URL` | Boot / cmd / env | **Loopback-pin (CRITICAL)** | Enforce `isStrictLoopbackUrl()` before calling `resolveDecisionEndpoint()` |
 | `NET-39` | `src/daemon/{server,client}.ts` | Loopback `127.0.0.1` session daemon with `0o600` bearer token | `daemon`, `ps`, `attach`, `logs`, `stop`, `rm` | **Loopback-pin** | Enforce `isStrictLoopbackUrl()` in `readDaemonStateFile()` & `PsionicDaemonClient`; lock `server.ts:432` default mode to `"local"` |
-| `NET-40..43` | `mcp/client.ts` (stdio), `modes/mcpServer.ts`, `modes/acp.ts`, `tools/lspTools.ts`, `inspector/*` | Local stdio MCP/ACP/LSP and `127.0.0.1:4389` dev inspector | User cmd / tool | **KEEP ENABLED** | Force `mode = "local"` & `cloudAuth = undefined` in `acp.ts` |
+| `NET-40..42` | `mcp/client.ts` (stdio), `modes/mcpServer.ts`, `modes/acp.ts`, `tools/lspTools.ts` | Local stdio MCP/ACP/LSP | User cmd / tool | **KEEP ENABLED** | Force `mode = "local"` & `cloudAuth = undefined` in `acp.ts` |
 
 ---
 

@@ -8092,7 +8092,7 @@ export class ChatSession {
           if (permTarget.effectiveName === "bash" && callToolContext.sandbox?.watchdog) {
             const realWatchdog = callToolContext.sandbox.watchdog
             const streamingWatchdog = new Proxy(realWatchdog, {
-              get(target, prop, receiver) {
+              get(target, prop) {
                 if (prop === "registerOutputFile") {
                   return (
                     filePath: string,
@@ -8108,7 +8108,7 @@ export class ChatSession {
                     return target.registerOutputFile(filePath, pid, onCap)
                   }
                 }
-                const val = Reflect.get(target, prop, receiver)
+                const val = target[prop as keyof typeof target]
                 return typeof val === "function" ? val.bind(target) : val
               }
             })

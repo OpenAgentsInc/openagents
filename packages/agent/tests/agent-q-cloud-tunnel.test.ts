@@ -909,7 +909,7 @@ describe("Agent Q Wave C2: Non-Tailscale Cloud GPU E2EE Tunnel & Pinned Direct H
       // First verify client-side rejection of a frame encrypted with OLD epoch-0 h2cKey (without closing WS yet,
       // test host-side live first, then confirm client-side aead_auth_failed!)
       const staleHostFrame = sealFrameWithKey(epoch0C2hKey, privTransport.txSeq + 1n, 0x06, Buffer.from("OLDKEY01"))
-      privTransport.ws.send(staleHostFrame)
+      privTransport.ws.send(new Uint8Array(staleHostFrame))
 
       // Host MUST reject the stale-key frame and tear down the tunnel connection fail-closed!
       const hostCloseDeadline = Date.now() + 3_000

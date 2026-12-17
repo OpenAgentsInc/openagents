@@ -1870,7 +1870,6 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
         expect(sseText).toContain("get_weather")
         expect(sseText).not.toContain("｜DSML｜")
         expect(sseText).not.toContain("<think>")
-        // eslint-disable-next-line no-console
         console.info(`[live-gateway-e2e] PASS SSE: X-OA-Backend=${xBackend} X-OA-Timing=${xTiming}`)
 
         // 2. Plane 2 non-TEE isolation refusals (--zdr, @tier:tee, @private)
@@ -1924,7 +1923,6 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
         expect(dsDev).toBeDefined()
         expect(dsDev?.online).toBe(true)
         expect(dsDev?.hardwareClass).toContain("TPU")
-        // eslint-disable-next-line no-console
         console.info(
           `[live-gateway-e2e] PASS /status: nodeId=${dsDev?.nodeId} plane=${dsDev?.plane} hw=${dsDev?.hardwareClass} family=${dsDev?.modelFamily} online=${dsDev?.online} slots=${dsDev?.activeSlots}/${dsDev?.maxSlots}`
         )

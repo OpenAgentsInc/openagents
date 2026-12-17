@@ -19,7 +19,7 @@
     "build:desktop": "pnpm build:packages && pnpm --dir apps/desktop build",
     "build:gamebuilder": "pnpm --dir packages/effect-3d build && pnpm --dir apps/gamebuilder build",
     "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check && pnpm --dir packages/worlds check && pnpm --dir packages/voice check && pnpm --dir packages/wallet check",
-    "check:tsrs:packages": "for p in packages/shared packages/ui packages/effect-acp packages/effect-3d packages/worlds packages/voice packages/wallet; do pnpm exec effect-tsgo tsrs --noEmit -p \"$p/tsconfig.json\" || exit 1; done",
+    "check:tsrs:packages": "for p in packages/shared packages/ui packages/agent packages/effect-acp packages/effect-3d packages/worlds packages/voice packages/wallet apps/psionic-code; do pnpm exec effect-tsgo tsrs --noEmit -p \"$p/tsconfig.json\" || exit 1; done",
     "check:gamebuilder": "pnpm --dir apps/gamebuilder check",
     "check:psionic-code": "pnpm --dir apps/psionic-code check",
     "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:gamebuilder && pnpm check:psionic-code && pnpm effect:diagnostics",
@@ -46,7 +46,7 @@
     "design:lint": "node scripts/design-lint.mjs",
     "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check",
     "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs",
-    "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm lint && pnpm check:packages && pnpm effect:diagnostics && pnpm doctest && pnpm test:packages && pnpm test:tear && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
+    "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm lint && pnpm check:packages && pnpm check:tsrs:packages && pnpm effect:diagnostics && pnpm doctest && pnpm test:packages && pnpm test:tear && pnpm --dir apps/psionic-code test:local && pnpm --dir apps/psionic-code test:cloud && pnpm --dir apps/psionic-code verify:purity -- --skip-binary-layers --out-dir /tmp/psionic-code-purity-verify && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",

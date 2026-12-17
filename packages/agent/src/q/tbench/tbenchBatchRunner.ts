@@ -280,7 +280,7 @@ export const buildParallelExecutionPlan = (options: {
     const eligible =
       gpus > 0
         ? options.workers.filter((w) => w.gpus >= gpus)
-        : options.workers.filter((w) => w.gpus === 0).length > 0
+        : options.workers.some((w) => w.gpus === 0)
           ? options.workers.filter((w) => w.gpus === 0)
           : options.workers
     if (eligible.length === 0) return null

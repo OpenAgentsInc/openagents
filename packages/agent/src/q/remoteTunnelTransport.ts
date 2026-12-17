@@ -335,7 +335,7 @@ export class RemoteTunnelTransport {
             }),
           catch: (err) => toTunnelError(err)
         })
-        ws.send(wireFrame)
+        ws.send(new Uint8Array(wireFrame))
 
         const claimReply = yield* waitNextMessageEffect(timeoutMs).pipe(
           TunnelEffect.tapError(() =>
@@ -918,7 +918,7 @@ export class RemoteTunnelTransport {
       }
       return ok
     }
-    this.ws.send(wire)
+    this.ws.send(new Uint8Array(wire))
     this.relayTxFrames += 1
     if (frameType !== HTUN_FT_REKEY && frameType !== HTUN_FT_REKEY_ACK) {
       this.rekeyBytes += wire.byteLength
