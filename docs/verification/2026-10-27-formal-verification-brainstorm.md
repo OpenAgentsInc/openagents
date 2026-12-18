@@ -5,6 +5,9 @@ record. An initial V1 runner and the check-first loop of §9 landed in coax0 0.5
 with nonvacuity/coverage/budget fixes in 0.5.1. V1 exit coverage is incomplete;
 the broader verification design remains a proposal.*
 
+> [!NOTE]
+> **2026-12 Status Update:** This October 2026 note is retained for historical provenance of `#test`, `#forall`, and `#authority` in `coax0 0.5`. Since then, 3D worlds/`verse/` have been retired, Bitcoin Core / crypto payment rails are postponed (OpenAgents v1.0 is USD credits only), and Coax's primary production workload is **Psionic** (`OpenAgentsInc/psionic` — our custom ML inference, training, and Metal 4 / CUDA GPU tensor framework written in Coax) alongside `#authority`-checked sovereign Nostr, P2P, BEP-52 swarm, and post-quantum cryptography modules. See [2026-12-18-rattle-vs-coax-analysis.md](../research/rattle/2026-12-18-rattle-vs-coax-analysis.md) for current verification direction.
+
 This note asks how we make the code that carries money and signatures
 trustworthy, mainly Nostr and payments. It sets two rules:
 
