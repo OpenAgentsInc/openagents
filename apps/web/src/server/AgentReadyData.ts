@@ -384,7 +384,7 @@ export const buildDocsLlmsTxt = (origin: string): string => {
 
 ${docLines}
 - [Agent Authentication Walkthrough](${o}/auth.md) — RFC 9728, RFC 8414, \`agent_auth\`, Bearer tokens, revocation
-- [Pricing & Credits](${o}/pricing.md) — Open-source BYOK and cloud credit metering
+- [Agent Onboarding & Import](${o}/import.md) — Zero-install device-code approval and transcript import
 
 ## Machine-readable specs
 

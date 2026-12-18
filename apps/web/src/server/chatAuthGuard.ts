@@ -61,6 +61,7 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
     pathname === "/login" ||
     pathname === "/login/" ||
     pathname === "/docs" ||
+    pathname === "/docs.md" ||
     pathname.startsWith("/docs/") ||
     pathname === "/models" ||
     pathname.startsWith("/models/") ||
@@ -80,10 +81,19 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
     pathname === "/privacy" ||
     pathname === "/privacy.md" ||
     pathname === "/AGENTS.md" ||
+    pathname === "/agents.md" ||
     pathname === "/skill.md" ||
+    pathname === "/SKILL.md" ||
+    pathname === "/auth.md" ||
+    pathname === "/import.md" ||
+    (pathname.startsWith("/agents/") && pathname.endsWith(".md")) ||
     pathname === "/llms.txt" ||
     pathname === "/llms-full.txt" ||
     pathname === "/index.md" ||
+    pathname === "/ask" ||
+    pathname === "/ask/" ||
+    pathname === "/activate" ||
+    pathname.startsWith("/activate/") ||
     pathname === "/openapi.json" ||
     pathname === "/sitemap.xml" ||
     pathname === "/robots.txt" ||

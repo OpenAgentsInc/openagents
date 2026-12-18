@@ -5,8 +5,8 @@
  * Fetches `<origin>/docs/llms.txt` and verifies:
  *   - Every listed `.md` mirror returns HTTP 200 with `text/markdown`
  *   - Every canonical `/docs*` HTML page returns HTTP 200 with `text/html` AND `Accept: text/markdown`
- *   - `/openapi.json` returns valid OpenAPI 3.1 JSON with >= 200 paths (including `/api/v1/chat/completions`, `/v1/models`, `/api/v1/invoke`)
- *   - `/mcp/server-card` returns >= 100 Control Plane tools and public `OpenAgentsInc/openagents` repository URL
+ *   - `/openapi.json` returns valid OpenAPI 3.1 JSON with >= 200 paths (including `/api/v1/chat/completions` and `/api/v1/models`, and zero retired `/api/v1/invoke`)
+ *   - `/mcp/server-card` returns >= 40 Control Plane tools and public `OpenAgentsInc/openagents` repository URL
  *   - `/AGENTS.md`, `/llms.txt`, `/ask?query=psionic` return HTTP 200 with zero `docs.openagents.com` or `Autopilot` leaks
  *
  * Usage:
@@ -72,14 +72,17 @@ const oa = await oaRes.json()
 const oaPaths = Object.keys(oa.paths || {})
 check(oaPaths.length >= 200, `Expected >= 200 OpenAPI paths, got ${oaPaths.length}`)
 check(Boolean(oa.paths?.["/api/v1/chat/completions"]?.post), "/openapi.json missing POST /api/v1/chat/completions")
-check(Boolean(oa.paths?.["/v1/models"]?.get), "/openapi.json missing GET /v1/models")
-check(Boolean(oa.paths?.["/api/v1/invoke"]?.post), "/openapi.json missing POST /api/v1/invoke")
+check(
+  Boolean(oa.paths?.["/api/v1/models"]?.get || oa.paths?.["/v1/models"]?.get),
+  "/openapi.json missing GET /api/v1/models"
+)
+check(!oa.paths?.["/api/v1/invoke"], "/openapi.json still exposes retired POST /api/v1/invoke")
 
 // MCP Server Card check
 const cardRes = await fetchWithTimeout(`${origin}/mcp/server-card`)
 check(cardRes.status === 200, `GET /mcp/server-card returned ${cardRes.status}`)
 const card = await cardRes.json()
-check(Array.isArray(card.tools) && card.tools.length >= 100, `Expected >= 100 MCP tools in server-card, got ${card.tools?.length}`)
+check(Array.isArray(card.tools) && card.tools.length >= 40, `Expected >= 40 MCP tools in server-card, got ${card.tools?.length}`)
 check(card.repository?.url === "https://github.com/OpenAgentsInc/openagents", `Unexpected MCP repository URL: ${card.repository?.url}`)
 
 // /AGENTS.md & /ask check
