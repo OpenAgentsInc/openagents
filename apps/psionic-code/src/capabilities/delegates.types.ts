@@ -137,6 +137,7 @@ export interface CreateSessionDelegationHostOptions {
   readonly getActiveApprovalHandler?: (() => StructuredToolApprovalHandler | undefined) | undefined
   readonly createChildSession?: ((input: SubagentSessionFactoryInput) => SubagentSessionLike) | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  readonly getFetchImpl?: (() => typeof fetch | undefined) | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly extraHarnesses?: ReadonlyArray<SubagentHarnessAdapter> | undefined
 }

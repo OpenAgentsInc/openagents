@@ -42,6 +42,7 @@ export interface PsionicCloudHarnessOptions {
   readonly getDefaultSubagentEffort: () => ReasoningEffortProfile | undefined
   readonly getActiveDispatchRequest: () => SessionDelegationDispatchRequest | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  readonly getFetchImpl?: (() => typeof fetch | undefined) | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly nowMs?: (() => number) | undefined
 }
@@ -119,7 +120,7 @@ export function createPsionicCloudHarnessAdapter(
 ): SubagentHarnessAdapter {
   let cachedBalance: CachedBalance | undefined
   const nowMs = options.nowMs ?? (() => Date.now())
-  const fetchImpl = options.fetchImpl ?? fetch
+  const resolveFetch = (): typeof fetch => options.fetchImpl ?? fetch
 
   const getUsdBalance = (auth: OpenAgentsStoredAuth) =>
     Effect.promise(async () => {
@@ -132,7 +133,7 @@ export function createPsionicCloudHarnessAdapter(
       ) {
         return { ok: true as const, creditsUsd: cachedBalance.creditsUsd }
       }
-      const res = await fetchOpenAgentsUsdBalance(auth, fetchImpl)
+      const res = await fetchOpenAgentsUsdBalance(auth, resolveFetch())
       if (res.ok) {
         cachedBalance = { creditsUsd: res.creditsUsd, fetchedAtMs: now, accountKey: key }
       }

@@ -984,6 +984,7 @@ export class ChatSession {
       getDefaultSubagentEffort: () => this.subagentEffort,
       getManagedCeiling: () => this.enterprisePolicy?.delegation,
       getActiveApprovalHandler: () => this.activeTurnApprovalHandler,
+      getFetchImpl: () => this.activeTurnFetchImpl,
       createChildSession: createManagedChildSession
     })
 

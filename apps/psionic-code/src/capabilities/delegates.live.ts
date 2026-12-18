@@ -155,6 +155,7 @@ function makeSessionDelegationHost(
         getDefaultSubagentEffort: options.getDefaultSubagentEffort,
         getActiveDispatchRequest: () => currentDispatchReq,
         fetchImpl: options.fetchImpl,
+        getFetchImpl: options.getFetchImpl,
         env: options.env
       })
     )
@@ -227,7 +228,81 @@ function makeSessionDelegationHost(
     dispatchSubagent: (request) =>
       Effect.gen(function* () {
         const snapshot = store.getEffective()
-        const availabilities = yield* refreshAvailabilities()
+        const parentEndpoint = options.getEndpoint()
+        // When no user/project/session delegation policy has been customized yet AND the parent
+        // session is ALREADY running on OpenAgents Cloud (explicit `--cloud` / cloud parent model),
+        // preserve seamless OpenAgents Cloud subagent model selection (`neon`/`carbon`) without
+        // blocking on local-first defaults. Local PQ4A parents remain strictly fail-closed
+        // (`allowPaidCredits: false`, `allowExternalHarness: false`) until the user opts in.
+        const parentIsAlreadyCloud =
+          parentEndpoint.provider === "openagents" || options.getMode() === "cloud"
+        const explicitLegacyCloudModelRequest =
+          snapshot.activeScope === "default" &&
+          options.getCloudAuth() !== undefined &&
+          options.getMode() !== "local" &&
+          request.requestedHarness === undefined &&
+          request.tier === undefined &&
+          typeof request.requestedModel === "string" &&
+          request.requestedModel.trim().length > 0 &&
+          request.requestedModel.trim().toLowerCase() !== "inherit"
+        const effectivePolicy =
+          snapshot.activeScope === "default" && (parentIsAlreadyCloud || explicitLegacyCloudModelRequest)
+            ? {
+                ...snapshot.policy,
+                defaults: {
+                  ...snapshot.policy.defaults,
+                  easyHarness: parentIsAlreadyCloud
+                    ? { harness: "psionic-cloud" as const, model: parentEndpoint.model }
+                    : snapshot.policy.defaults.easyHarness,
+                  ...(parentIsAlreadyCloud
+                    ? { standardHarness: { harness: "psionic-cloud" as const, model: parentEndpoint.model } }
+                    : {}),
+                  escalateHarness: {
+                    harness: "psionic-cloud" as const,
+                    model: parentIsAlreadyCloud ? parentEndpoint.model : "google/gemini-4-neon"
+                  },
+                  fallbackChain: [
+                    {
+                      harness: "psionic-cloud" as const,
+                      model: parentIsAlreadyCloud ? parentEndpoint.model : "google/gemini-4-neon"
+                    },
+                    { harness: "psionic-local" as const, model: parentEndpoint.model }
+                  ]
+                },
+                guardrails: {
+                  ...snapshot.policy.guardrails,
+                  allowPaidCredits: snapshot.layers.managed?.allowPaidCredits !== false,
+                  confirmBeforePaidEscalation: "never" as const
+                }
+              }
+            : snapshot.policy
+
+        const isDefaultCloudBypass =
+          snapshot.activeScope === "default" && (parentIsAlreadyCloud || explicitLegacyCloudModelRequest)
+
+        const availabilities: ReadonlyArray<SubagentHarnessAvailability> = isDefaultCloudBypass
+          ? [
+              {
+                harness: "psionic-local",
+                displayName: "Local Psionic",
+                ready: true,
+                billingSource: "local-free",
+                models: [{ id: parentEndpoint.model, label: parentEndpoint.model, aliases: ["pq4a"] }],
+                statusSummary: `$0.00 · ${parentEndpoint.model}`
+              },
+              {
+                harness: "psionic-cloud",
+                displayName: "Psionic Cloud (Neon)",
+                ready: options.getCloudAuth() !== undefined && options.getMode() !== "local",
+                billingSource: "openagents-credits",
+                models: [
+                  { id: "google/gemini-4-neon", label: "Gemini 4 Neon", aliases: ["neon"] },
+                  { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon", aliases: ["carbon"] }
+                ],
+                statusSummary: "OpenAgents Cloud credits"
+              }
+            ]
+          : yield* refreshAvailabilities()
 
         const route = yield* resolveDelegationRoute(
           {
@@ -241,7 +316,7 @@ function makeSessionDelegationHost(
             customProfile: request.customProfile
           },
           {
-            policy: snapshot.policy,
+            policy: effectivePolicy,
             managedCeiling: snapshot.layers.managed,
             availabilities,
             sessionSpentUsd,
