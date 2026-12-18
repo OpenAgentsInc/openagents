@@ -687,7 +687,7 @@ export function runContainerInLoopTacticsAndAudit(
         decisionSettings,
         host.decisionStore
       )
-      if (tacticDecision.recommendedEffort !== "low") {
+      if (tacticDecision.recommendedEffort !== "low" && elapsedFraction < 0.65) {
         nemotronEffortOverride = tacticDecision.recommendedEffort
       }
       if (!tacticDecision.fallback || tacticDecision.selftestThrash) {
@@ -700,15 +700,32 @@ export function runContainerInLoopTacticsAndAudit(
           })
         )
       }
-    } else if (
+    }
+    if (
       input.currentContainerBinding !== null &&
       input.containerFileWrites === 0 &&
-      (input.consecutiveReadOnlyRounds === 6 || input.consecutiveReadOnlyRounds === 12)
+      !tacticDecision?.deterministicCue
     ) {
-      input.appendToLastToolMsg(
-        `[Container Checkpoint] ${input.consecutiveReadOnlyRounds} tool rounds elapsed with 0 file edits/writes. ` +
-          "Stop exploratory probing, write or edit the target files now, and verify with a single reusable test script in /tmp."
-      )
+      const elapsedPct = Math.round(elapsedFraction * 100)
+      if (elapsedFraction >= 0.72) {
+        const remSec =
+          input.effectiveTurnBudgetMs !== undefined && input.effectiveTurnBudgetMs > 0
+            ? Math.max(1, Math.round((input.effectiveTurnBudgetMs - (Date.now() - input.turnStartedAtMs)) / 1000))
+            : undefined
+        const remNote = remSec !== undefined ? ` (~${remSec}s left)` : ""
+        input.appendToLastToolMsg(
+          `[FINAL BUDGET CHECKPOINT · ${elapsedPct}% elapsed${remNote}, 0 files written] ` +
+            "Stop further exploration immediately. Write your best solution / candidate answers to the requested target output file now and run a quick check."
+        )
+      } else if (
+        input.consecutiveReadOnlyRounds >= 5 &&
+        (input.consecutiveReadOnlyRounds === 5 || (input.consecutiveReadOnlyRounds - 5) % 4 === 0)
+      ) {
+        input.appendToLastToolMsg(
+          `[Container Checkpoint · ${elapsedPct}% budget] ${input.consecutiveReadOnlyRounds} tool rounds elapsed with 0 file edits/writes. ` +
+            "Stop repetitive shell probing — run a single concise script to finish analysis, write/edit the requested target files now, and verify in /tmp."
+        )
+      }
     }
 
     const phaseWrapUpTriggered = tacticDecision?.selftestThrash === true || detWrapUp.selftestThrash

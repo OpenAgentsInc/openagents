@@ -645,6 +645,56 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
           lastRoundBashFailed: true
         })
       ).toBe("medium")
+      // Budget-aware pacing: never escalate past 40% elapsed, step heavy effort to "low" past 65%,
+      // step "high" -> "medium" on smooth post-mutation rounds, and keep explicit "off" strictly "off".
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "off",
+          round: 2,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 3,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: false,
+          lastRoundBashFailed: true,
+          elapsedFraction: 0.2
+        })
+      ).toBe("off")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "high",
+          round: 2,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 0,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: true,
+          lastRoundBashFailed: false,
+          elapsedFraction: 0.3
+        })
+      ).toBe("medium")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "high",
+          round: 4,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 1,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: false,
+          lastRoundBashFailed: true,
+          elapsedFraction: 0.72
+        })
+      ).toBe("low")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "low",
+          round: 3,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 1,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: false,
+          lastRoundBashFailed: true,
+          elapsedFraction: 0.5
+        })
+      ).toBe("low")
 
       const setRes = session.handleInput("/effort high")
       expect(setRes.kind).toBe("output")

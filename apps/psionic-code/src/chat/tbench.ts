@@ -50,16 +50,51 @@ const STEP_ZERO_BRIEFING_SCRIPT = [
   'wd="$1"',
   'cd "$wd" 2>/dev/null || exit 0',
   'echo "=== RUNTIMES ==="',
-  'for cmd in python3 node npm cargo rustc g++ gcc pytest; do',
+  'for cmd in python3 node npm cargo rustc go g++ gcc pytest; do',
   '  if command -v "$cmd" >/dev/null 2>&1; then',
   '    ver=$("$cmd" --version 2>&1 | head -n 1)',
   '    echo "$cmd: $ver"',
   '  fi',
   'done',
+  'avail=""',
+  'missing=""',
+  'for cmd in git sqlite3 nginx curl uv pip3 perl jq strings xxd od file unzip tar; do',
+  '  if command -v "$cmd" >/dev/null 2>&1; then',
+  '    avail="${avail:+$avail }$cmd"',
+  '  else',
+  '    missing="${missing:+$missing }$cmd"',
+  '  fi',
+  'done',
+  'echo "tools_present: ${avail:-none}"',
+  'echo "tools_missing: ${missing:-none}"',
+  'if command -v python3 >/dev/null 2>&1; then',
+  '  pkgs=$(python3 -c "import importlib.metadata as m; ns=sorted({(d.metadata[\\"Name\\"] or \\"\\").strip() for d in m.distributions() if d.metadata and d.metadata[\\"Name\\"]}); print(\\" \\".join(ns[:40]))" 2>/dev/null || true)',
+  '  if [ -n "$pkgs" ]; then',
+  '    echo "python_packages: $pkgs"',
+  '  fi',
+  'fi',
   'echo "=== FILES ==="',
   'files=$(find . -maxdepth 3 \\( -name .git -o -name node_modules -o -name __pycache__ -o -name .venv -o -name target \\) -prune -o -type f -print 2>/dev/null | sed "s|^\\./||" | sort)',
   'total_files=$(printf "%s\\n" "$files" | sed "/^$/d" | wc -l | tr -d " ")',
   'echo "count=$total_files"',
+  'if [ "$total_files" -gt 0 ] && [ "$total_files" -le 20 ]; then',
+  '  bk_total=0',
+  '  bk_copied=0',
+  '  for f in $files; do',
+  '    [ -f "$f" ] || continue',
+  '    sz=$(wc -c < "$f" 2>/dev/null | tr -d " ")',
+  '    if [ -n "$sz" ] && [ "$sz" -le 2097152 ] && [ $((bk_total + sz)) -le 8388608 ]; then',
+  '      mkdir -p "/tmp/.oa-step0-backup/$(dirname "$f")" 2>/dev/null || true',
+  '      if cp -p "$f" "/tmp/.oa-step0-backup/$f" 2>/dev/null; then',
+  '        bk_total=$((bk_total + sz))',
+  '        bk_copied=$((bk_copied + 1))',
+  '      fi',
+  '    fi',
+  '  done',
+  '  if [ "$bk_copied" -gt 0 ]; then',
+  '    echo "step0_backup: /tmp/.oa-step0-backup ($bk_copied files preserved read-only)"',
+  '  fi',
+  'fi',
   'printf "%s\\n" "$files" | head -n 60 | while IFS= read -r f; do',
   '  [ -n "$f" ] || continue',
   '  sz=$(wc -c < "$f" 2>/dev/null | tr -d " ")',
@@ -208,7 +243,8 @@ export async function collectStepZeroContainerBriefing(
 export function buildPsionicTBenchPrompt(
   session: TBenchActiveContainerSession,
   extraPrompt?: string,
-  stepZeroBriefing?: string
+  stepZeroBriefing?: string,
+  options?: { readonly turnBudgetMs?: number | undefined }
 ): string {
   const composeLines = session.composeProjectName
     ? [
@@ -221,6 +257,13 @@ export function buildPsionicTBenchPrompt(
         `- VNC Bridge: \`${session.vnc.host}:${session.vnc.port}\` — use \`vnc_screenshot\` and \`vnc_action({ kind: "click" | "double_click" | "type" | "key" | "drag", ... })\` to inspect and operate the live GUI workstation.`
       ]
     : []
+  const budgetSec =
+    options?.turnBudgetMs && Number.isFinite(options.turnBudgetMs) && options.turnBudgetMs > 0
+      ? Math.round(options.turnBudgetMs / 1000)
+      : undefined
+  const budgetLine = budgetSec
+    ? `- Turn budget: ~${budgetSec}s. Avoid installing heavy multi-hundred-MB packages (e.g., \`torch\`, \`tensorflow\`, \`datasets\`) when lightweight packages (e.g., \`tokenizers\`, \`requests\`) or stdlib/HTTP APIs suffice; use \`pip install --no-cache-dir\` and \`DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends\` (always pass \`--no-install-recommends\` to keep installs fast).`
+    : "- Avoid installing heavy multi-hundred-MB packages (e.g., `torch`, `tensorflow`, `datasets`) when lightweight packages (e.g., `tokenizers`, `requests`) or stdlib/HTTP APIs suffice; use `pip install --no-cache-dir` and `DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends`."
   const blocks = [
     "[Terminal-Bench Practice Environment]",
     `- Task: \`${session.task.name}\` (${session.task.suiteLabel} · ${session.task.category} · ${session.task.difficulty})`,
@@ -229,7 +272,10 @@ export function buildPsionicTBenchPrompt(
     ...composeLines,
     ...vncLines,
     "- All workspace tools (`bash`, `read`, `read_image`, `list`, `write`, `edit`, `glob`, `grep`) execute directly inside this Linux container.",
-    "- Official verifier tests are NOT mounted in this container (do not search `/` for tests). Write a reusable self-test script under `/tmp` to verify all requirements and edge cases, keep `/app` clean of stray temp files, and move promptly from reading to writing/editing target files.",
+    budgetLine,
+    "- Small initial workspace files are snapshotted read-only in `/tmp/.oa-step0-backup` when listed below; before opening damaged, binary, or database/WAL files with stateful tools (e.g., `sqlite3`, `fsck`, `git gc`), inspect or copy from `/tmp/.oa-step0-backup` so automatic recovery/checkpointing cannot destroy raw bytes.",
+    "- Prefer one short script (Python or Perl, whichever is listed in `RUNTIMES`/`tools_present`) to scan/parse bytes, logs, or data in a single call instead of repetitive shell micro-probes.",
+    "- Official verifier tests are NOT mounted in this container (do not search `/` for tests). Write a reusable self-test script under `/tmp` to verify every requested output file/service and edge case before finishing, keep `/app` clean of stray temp files, and move promptly from reading to writing target files.",
     "",
     "Task Instruction:",
     session.task.instruction

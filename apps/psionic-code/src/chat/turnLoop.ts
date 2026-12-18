@@ -564,36 +564,43 @@ export function runMultiStepTurn(
       const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(activeTurnEndpoint)
       const isContainerBound = host.getContainerBinding() !== null
       const baseReasoningEffort = host.getReasoningEffort()
+      const roundElapsedFraction =
+        effectiveTurnBudgetMs !== undefined && effectiveTurnBudgetMs > 0
+          ? Math.max(0, (Date.now() - turnStartedAtMs) / effectiveTurnBudgetMs)
+          : undefined
       const effectiveEffort: ReasoningEffortProfile | undefined = isLocalNemochonk
         ? // Mistral 5 v15 places [MODEL_SETTINGS] in the static prefix; never mutate effort mid-turn
           // via retryEffortOverride / nemotronEffortOverride or the KV/GDP prefix cache invalidates!
           baseReasoningEffort === "auto"
           ? "low"
           : baseReasoningEffort
-        : retryEffortOverride
-          ? retryEffortOverride
-          : loopBreakEffortOverride && isLocalQwen4
-            ? loopBreakEffortOverride
-            : nemotronEffortOverride && isContainerBound
-              ? nemotronEffortOverride
-              : isLocalQwen4
-                ? resolveRoundReasoningEffort({
-                    baseEffort:
-                      baseReasoningEffort === "auto" &&
-                      routedEffortOverride !== undefined &&
-                      !isContainerBound
-                        ? routedEffortOverride
-                        : baseReasoningEffort,
-                    round,
-                    synthesisMode,
-                    consecutiveToolErrors,
-                    lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
-                    lastRoundMutated,
-                    lastRoundBashFailed
-                  })
-                : baseReasoningEffort === "auto"
-                  ? routedEffortOverride
-                  : baseReasoningEffort
+        : baseReasoningEffort === "off"
+          ? "off"
+          : retryEffortOverride
+            ? retryEffortOverride
+            : loopBreakEffortOverride && isLocalQwen4
+              ? loopBreakEffortOverride
+              : nemotronEffortOverride && isContainerBound
+                ? nemotronEffortOverride
+                : isLocalQwen4
+                  ? resolveRoundReasoningEffort({
+                      baseEffort:
+                        baseReasoningEffort === "auto" &&
+                        routedEffortOverride !== undefined &&
+                        !isContainerBound
+                          ? routedEffortOverride
+                          : baseReasoningEffort,
+                      round,
+                      synthesisMode,
+                      consecutiveToolErrors,
+                      lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
+                      lastRoundMutated,
+                      lastRoundBashFailed,
+                      elapsedFraction: roundElapsedFraction
+                    })
+                  : baseReasoningEffort === "auto"
+                    ? routedEffortOverride
+                    : baseReasoningEffort
       if (nemotronEffortOverride !== undefined) nemotronEffortOverride = undefined
       if (loopBreakEffortOverride !== undefined) loopBreakEffortOverride = undefined
       const workspaceSnippets = isLocalQwen4

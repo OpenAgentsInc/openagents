@@ -677,7 +677,9 @@ const executeSingleLocalTrial = async ({
           console.error(`[tbench-trial] START ${task.slug} (${task.category} · ${task.difficulty}) -> ${endpoint.baseUrl}`)
         }
         const stepZeroBriefing = await collectStepZeroContainerBriefing(binding)
-        const prompt = buildPsionicTBenchPrompt(session, "", stepZeroBriefing)
+        const prompt = buildPsionicTBenchPrompt(session, "", stepZeroBriefing, {
+          turnBudgetMs: opts.timeoutSec * 1000
+        })
         const signal = AbortSignal.timeout(opts.timeoutSec * 1000)
         try {
           await Effect.runPromise(

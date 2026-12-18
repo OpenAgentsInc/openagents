@@ -45,6 +45,14 @@
 - **Evidence:** Shipped pre-Q1/Q6 reliability fixes (`v1.0.0-rc11`).
 - **Mechanism:** Surfacing mid-stream SSE cutoffs explicitly, recovering truncated `write` tool payloads, spilling oversized tool outputs to short sequential filenames, and enforcing Judge Channel-Break in `GoalVerifier` prevent silent corruption on multi-file synthesis tasks.
 
+### `LAW-TB-008` — Step-0 Read-Only Workspace Snapshot + Runtime/Pkg Inventory + Budget-Aware Effort Pacing + 72% Zero-Write Checkpoint Shifts the Local Pareto Frontier Up & Left
+- **Layer:** `L2 + L3` (`apps/psionic-code/src/chat/{tbench.ts,sessionTypes.ts,turnLoop.ts,turnSystemOne.ts}`)
+- **Evidence:** `2026-12-18` (`tb2_anchor6_fast`, local M5 Max Metal `qwen4-35b-a3b` Q4_K_M + dflash2, `18/18` active trials, `0` infra faults):
+  - `qwen4-35b-a3b (off, 90s)`: Pass@1 **50.0% -> 66.7%** (+16.7 pp, 1 rescue / 0 regressions), cost/solved **\$0.0453 -> \$0.0352** (-22%), cache hit **93.0%**, `L(π)` **504,979 -> 338,503** (-33%).
+  - `qwen4-35b-a3b (low, 90s)`: Pass@1 **33.3% -> 83.3%** (+50.0 pp, **5/6 PASS**, 3 rescues / 0 regressions), cost/task **\$0.0325 -> \$0.0282** (-13%), cost/solved **\$0.0974 -> \$0.0338** (-65%), `L(π)` **673,811 -> 172,863** (-74%).
+  - `qwen4-35b-a3b (medium, 150s)`: Pass@1 **33.3% -> 66.7%** (+33.3 pp, 2 rescues / 0 regressions), cost/task **\$0.0606 -> \$0.0477** (-21%), `T_agent` **145.5s -> 114.4s**.
+- **Mechanism:** Snapshot small initial container workspace files read-only into `/tmp/.oa-step0-backup` during Step-0 briefing (preventing Round-1 destructive mutations from erasing raw binary/WAL inputs), enumerate CLI tools + Python packages upfront (`--no-install-recommends` + lightweight-package discipline), pace `resolveRoundReasoningEffort` with `elapsedFraction` (no late escalation past 40%, downshift heavy effort to `low` past 65%, keep explicit `off` strictly `off`), and emit an urgent 72%-budget zero-write checkpoint to break read-only probe loops before timeout.
+
 ---
 
 ## 2. Falsified Hypotheses & Anti-Patterns (`DEAD-TB-*` — Do Not Repeat!)

@@ -12,6 +12,7 @@
  *     --svg-out evals/terminal-bench/baselines/pareto-frontier.svg
  */
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -24,6 +25,9 @@ const {
   renderTBenchParetoMarkdown,
   renderTBenchParetoSvg
 } = await import("../../packages/agent/src/tbench/tbenchPareto.ts")
+
+const expandHome = (p) =>
+  p === "~" ? os.homedir() : p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p
 
 const parseArgs = (argv) => {
   const opts = {
@@ -44,11 +48,11 @@ const parseArgs = (argv) => {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
     const next = () => argv[++i] ?? ""
-    if (a === "--ledger") opts.ledger = path.resolve(next())
+    if (a === "--ledger") opts.ledger = path.resolve(expandHome(next()))
     else if (a === "--no-ledger") opts.noLedger = true
     else if (a === "--summaries") {
       for (const item of next().split(",").map((s) => s.trim()).filter(Boolean)) {
-        opts.summaries.push(path.resolve(item))
+        opts.summaries.push(path.resolve(expandHome(item)))
       }
     } else if (a === "--split") opts.split = next().trim()
     else if (a === "--tb-commit") opts.tbGitCommit = next().trim()

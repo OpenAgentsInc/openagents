@@ -617,20 +617,50 @@ export interface RoundEffortState {
   readonly lastRoundHadReadOrSearch: boolean
   readonly lastRoundMutated: boolean
   readonly lastRoundBashFailed: boolean
+  /** Optional fraction of wall-clock turn budget elapsed (`0..1+`). */
+  readonly elapsedFraction?: number | undefined
 }
 
 export function resolveRoundReasoningEffort(state: RoundEffortState): ReasoningEffortProfile {
+  const elapsed = state.elapsedFraction
+  if (state.baseEffort === "off") {
+    return "off"
+  }
+  // Wall-clock budget pacing: when >= 65% of the turn budget is spent, step heavy
+  // reasoning down to "low" so the agent executes & verifies edits instead of timing out mid-<think>.
+  if (elapsed !== undefined && Number.isFinite(elapsed) && elapsed >= 0.65) {
+    return "low"
+  }
   if (state.baseEffort !== "auto") {
-    if (state.consecutiveToolErrors >= 1 && state.baseEffort === "low") {
+    const budgetTight = elapsed !== undefined && Number.isFinite(elapsed) && elapsed >= 0.4
+    // On smooth routine execution rounds after mutations, keep IR6 anchor ("medium")
+    // instead of burning 2.5K+ "high"/"xhigh" thinking tokens per routine command.
+    if (
+      (state.baseEffort === "high" || state.baseEffort === "xhigh") &&
+      state.round >= 1 &&
+      state.consecutiveToolErrors === 0 &&
+      !state.lastRoundBashFailed &&
+      state.lastRoundMutated
+    ) {
       return "medium"
     }
-    if (state.consecutiveToolErrors >= 2 && state.baseEffort === "medium") {
-      return "high"
+    if (!budgetTight) {
+      if (state.consecutiveToolErrors >= 1 && state.baseEffort === "low") {
+        return "medium"
+      }
+      if (state.consecutiveToolErrors >= 2 && state.baseEffort === "medium") {
+        return "high"
+      }
     }
     return state.baseEffort
   }
   if (state.synthesisMode !== "normal") return "medium"
-  if (state.consecutiveToolErrors >= 1 || state.lastRoundBashFailed) return "high"
+  if (
+    (state.consecutiveToolErrors >= 1 || state.lastRoundBashFailed) &&
+    !(elapsed !== undefined && Number.isFinite(elapsed) && elapsed >= 0.4)
+  ) {
+    return "high"
+  }
   return "medium"
 }
 
