@@ -238,6 +238,8 @@ const READ_ONLY_SHELL_COMMANDS = new Set([
   "uname",
   "date",
   "whoami",
+  "credits",
+  "claim",
   "id",
   "hostname",
   "nproc",

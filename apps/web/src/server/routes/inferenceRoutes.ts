@@ -13,13 +13,7 @@ import crypto from "node:crypto"
 import { performance } from "node:perf_hooks"
 import { Effect, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
-import {
-  formatUsdCredits,
-  hasSufficientCreditsForModel,
-  HELIUM_CREDITS_CANONICAL_MODEL,
-  normalizeCanonicalCreditModel,
-  STARTER_CREDIT_DOLLARS
-} from "@openagentsinc/shared/credits.ts"
+import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
 import { parseGatewayRoutingControls } from "@openagentsinc/shared/gateway.ts"
 import {
   meshPrivacyTierSatisfies,
@@ -739,22 +733,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           if (!effectiveIsPrivate && !isFreeTier && meterCredits && creditLedger.enforceBalance) {
             const summary =
               resolvedBilling.summary ?? (yield* creditLedger.getAccountSummary(billingAccountId))
-            const canonicalModel = normalizeCanonicalCreditModel(normalized.value.model)
-            if (!hasSufficientCreditsForModel(summary, canonicalModel)) {
-              const heliumOnlyMicros = Math.max(0, Math.trunc(summary.heliumCreditsUsdMicros ?? 0))
-              if (heliumOnlyMicros > 0 && canonicalModel !== HELIUM_CREDITS_CANONICAL_MODEL) {
-                return yield* jsonResponse(
-                  {
-                    error: `Your ${formatUsdCredits(heliumOnlyMicros)} Helium Credits can only be used with Gemini Helium. Select google/gemini-helium or add USD credits.`,
-                    code: "helium_credits_model_restricted",
-                    scope: billingTeamId ? "team" : "personal",
-                    ...(billingTeamId ? { teamId: billingTeamId } : {}),
-                    balanceUsdMicros: 0,
-                    heliumCreditsUsdMicros: heliumOnlyMicros
-                  },
-                  402
-                )
-              }
+            if (summary.balanceUsdMicros <= 0) {
               const expired = Boolean(summary.starterGrant?.expired)
               return yield* jsonResponse(
                 {

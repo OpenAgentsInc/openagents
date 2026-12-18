@@ -41,7 +41,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
     expect(formatUsdCredits(50_000_000)).toBe("$50.00")
     expect(formatUsdCredits(49_820_000)).toBe("$49.82")
     expect(formatUsdCredits(500)).toBe("<$0.01")
-    expect(STARTER_CREDIT_MICROS).toBe(100_000_000)
+    expect(STARTER_CREDIT_MICROS).toBe(10_000_000)
     expect(STARTER_MAX_CLAIMS).toBe(50)
 
     const now = 1_800_000_000_000
@@ -73,8 +73,8 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
         enforceBalance: true,
         initialGrants: [
           {
-            grantId: "github_starter_100:42001",
-            grantType: "github_starter_100",
+            grantId: "github_starter_10_gh_42001",
+            grantType: "github_starter_10",
             accountId: "wos_user_existing",
             githubUserId: "42001",
             githubLogin: "veterandev",
@@ -87,19 +87,18 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
         ]
       })
 
-      // 1. Free starter claim is disabled for every account (even eligible GitHub accounts)
-      const disabledRes = yield* ledger.claimGitHubStarter({
+      // 1. Eligible veteran GitHub account claims $10 generic USD credits cleanly
+      const claimRes = yield* ledger.claimGitHubStarter({
         accountId: "wos_user_new",
         githubUserId: "99001",
         githubLogin: "veterannew",
         githubCreatedAtMs: now - 400 * 86_400_000,
         nowMs: now
       })
-      expect(disabledRes.ok).toBe(false)
-      expect(disabledRes.code).toBe("starter_credits_disabled")
-      expect(disabledRes.status.balanceUsdMicros).toBe(0)
-      expect(disabledRes.status.starterClaimed).toBe(false)
-      expect(disabledRes.status.starterCapReached).toBe(true)
+      expect(claimRes.ok).toBe(true)
+      expect(claimRes.alreadyClaimedBySelf).toBe(false)
+      expect(claimRes.status.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
+      expect(claimRes.status.starterClaimed).toBe(true)
 
       // 2. Existing already-granted balance still deducts accurately before expiry
       const deductRes = yield* ledger.deduct({
@@ -110,9 +109,9 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
       })
       expect(deductRes.ok).toBe(true)
       expect(deductRes.deductedMicros).toBe(1_250_000)
-      expect(deductRes.balanceUsdMicros).toBe(98_750_000)
+      expect(deductRes.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS - 1_250_000)
 
-      // 3. Existing grant still expires cleanly at exact 3-day boundary
+      // 3. Existing grant still expires cleanly at exact expiry boundary
       const afterExpiry = yield* ledger.getAccountSummary(
         "wos_user_existing",
         now + STARTER_CREDIT_EXPIRY_MS
@@ -301,16 +300,16 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
       expect(blockedTurnBody["code"]).toBe("credits_exhausted_or_expired")
       expect(blockedTurnBody["claimUrl"]).toBeUndefined()
 
-      // 2. POST /api/credits/claim returns 410 Gone for everyone (with or without GitHub connected)
+      // 2. POST /api/credits/claim enforces GitHub connection + 30d age, and grants $10.00 generic USD credits
       const noGhRes = await handler(
         new Request("https://openagents.test/api/credits/claim", {
           method: "POST",
           headers: { authorization: `Bearer ${tokenUser2}` }
         })
       )
-      expect(noGhRes.status).toBe(410)
+      expect(noGhRes.status).toBe(403)
       expect(((await noGhRes.json()) as Record<string, unknown>)["code"]).toBe(
-        "starter_credits_disabled"
+        "github_not_connected"
       )
 
       await Effect.runPromise(
@@ -328,9 +327,9 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
           headers: { authorization: `Bearer ${tokenYoung}` }
         })
       )
-      expect(youngClaim.status).toBe(410)
+      expect(youngClaim.status).toBe(403)
       expect(((await youngClaim.json()) as Record<string, unknown>)["code"]).toBe(
-        "starter_credits_disabled"
+        "github_account_too_new"
       )
 
       await Effect.runPromise(
@@ -342,29 +341,28 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
           scopes: ["read:user"]
         })
       )
-      const disabledClaim = await handler(
+      const okClaim = await handler(
         new Request("https://openagents.test/api/credits/claim", {
           method: "POST",
           headers: { authorization: `Bearer ${tokenUser2}` }
         })
       )
-      expect(disabledClaim.status).toBe(410)
-      const disabledBody = (await disabledClaim.json()) as {
+      expect(okClaim.status).toBe(200)
+      const okBody = (await okClaim.json()) as {
         ok: boolean
-        code: string
+        claimed: boolean
         status: {
           balanceUsdMicros: number
-          eligibleToClaim: boolean
+          starterClaimed: boolean
           starterCapReached: boolean
           starterClaimsRemaining: number
         }
       }
-      expect(disabledBody.ok).toBe(false)
-      expect(disabledBody.code).toBe("starter_credits_disabled")
-      expect(disabledBody.status.balanceUsdMicros).toBe(0)
-      expect(disabledBody.status.eligibleToClaim).toBe(false)
-      expect(disabledBody.status.starterCapReached).toBe(true)
-      expect(disabledBody.status.starterClaimsRemaining).toBe(0)
+      expect(okBody.ok).toBe(true)
+      expect(okBody.claimed).toBe(true)
+      expect(okBody.status.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
+      expect(okBody.status.starterClaimed).toBe(true)
+      expect(okBody.status.starterCapReached).toBe(false)
 
       // 3. Account with funded balance (wos_u1) succeeds AND deducts real USD micros ($1.00 = 1_000_000 micros)
       // 200k input * $2.50/M = $0.50 + 50k output * $10/M = $0.50 -> $1.00 deducted -> $99.00 left
@@ -394,8 +392,8 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
         balanceUsdMicros: number
         balanceFormatted: string
       }
-      expect(afterStatus.balanceUsdMicros).toBe(99_392_500)
-      expect(afterStatus.balanceFormatted).toBe("$99.39")
+      expect(afterStatus.balanceUsdMicros).toBe(9_392_500)
+      expect(afterStatus.balanceFormatted).toBe("$9.39")
 
       // 7. POST /api/auth/github/connect returns signed authorize URL for native apps
       const ghConnectRes = await handler(
@@ -457,7 +455,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
         )
         expect(ingestRes.status).toBe(200)
 
-        // 100k * $1.35/M = 135_000 + 10k * $6.75/M = 67_500 => 202_500 micros deducted (99_392_500 -> 99_190_000)
+        // 100k * $1.35/M = 135_000 + 10k * $6.75/M = 67_500 => 202_500 micros deducted (99_392_500 -> 9_190_000)
         const afterSandboxRes = await handler(
           new Request("https://openagents.test/api/credits/status", {
             method: "GET",
@@ -465,7 +463,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
           })
         )
         const afterSandbox = (await afterSandboxRes.json()) as { balanceUsdMicros: number }
-        expect(afterSandbox.balanceUsdMicros).toBe(99_190_000)
+        expect(afterSandbox.balanceUsdMicros).toBe(9_190_000)
 
         // Replaying exact same operation must NOT double-deduct
         const replayRes = await handler(
@@ -486,7 +484,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
           })
         )
         const afterReplay = (await afterReplayRes.json()) as { balanceUsdMicros: number }
-        expect(afterReplay.balanceUsdMicros).toBe(99_190_000)
+        expect(afterReplay.balanceUsdMicros).toBe(9_190_000)
 
         // BYO provider sandbox turn must deduct $0
         const byoRes = await handler(
@@ -512,7 +510,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
           })
         )
         const afterByo = (await afterByoRes.json()) as { balanceUsdMicros: number }
-        expect(afterByo.balanceUsdMicros).toBe(99_190_000)
+        expect(afterByo.balanceUsdMicros).toBe(9_190_000)
       } finally {
         if (prevBridgeToken === undefined) delete process.env["OA_SANDBOX_BRIDGE_TOKEN"]
         else process.env["OA_SANDBOX_BRIDGE_TOKEN"] = prevBridgeToken
@@ -584,7 +582,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         )
         expect(granted.ok).toBe(true)
         expect(granted.status.balanceUsdMicros).toBe(100_000_000)
-        expect(granted.status.starterCapReached).toBe(true)
+        expect(granted.status.starterCapReached).toBe(false)
 
         // 2. Create a managed cloud conversation and run direct oa-sandbox-bridge events:appendEvent flow
         const asAlice = testConfect.withIdentity(aliceIdentity)
@@ -844,8 +842,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           headers: { cookie: onboardedCookie }
         })
       )
-      expect(onboardedRes.status).toBe(302)
-      expect(onboardedRes.headers.get("location")).toMatch(/^\/chat\/[0-9a-f-]{36}$/i)
+      expect(onboardedRes.status).toBe(200)
 
       const newRes = await handler(
         new Request("https://openagents.test/claim", {
@@ -853,8 +850,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           headers: { cookie: newCookie }
         })
       )
-      expect(newRes.status).toBe(302)
-      expect(newRes.headers.get("location")).toMatch(/^\/chat\/[0-9a-f-]{36}$/i)
+      expect(newRes.status).toBe(200)
 
       const autoClaimRes = await handler(
         new Request("https://openagents.test/claim?auto_claim=1", {
@@ -862,8 +858,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           headers: { cookie: newCookie }
         })
       )
-      expect(autoClaimRes.status).toBe(302)
-      expect(autoClaimRes.headers.get("location")).toMatch(/^\/chat\/[0-9a-f-]{36}$/i)
+      expect(autoClaimRes.status).toBe(200)
     } finally {
       await dispose()
     }
@@ -981,33 +976,17 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           })
         )
 
-        // Legacy grants remain readable while the starter program is closed (starterCapReached = true).
+        // Legacy github_starter_50 balances remain spendable while the fresh $10 github_starter_10 cap starts at 0.
         const beforeBumpFull = yield* testConfect.query(
           refs.internal.accounts.getCreditStatusInternal,
           { accountId: "acct_legacy_full", nowMs: now, maxClaims: 3 }
         )
-        expect(beforeBumpFull.starterClaimed).toBe(true)
         expect(beforeBumpFull.balanceUsdMicros).toBe(50_000_000)
-        expect(beforeBumpFull.starterClaimsUsed).toBe(2)
+        expect(beforeBumpFull.starterClaimsUsed).toBe(0)
         expect(beforeBumpFull.starterClaimsCap).toBe(3)
-        expect(beforeBumpFull.starterCapReached).toBe(true)
+        expect(beforeBumpFull.starterCapReached).toBe(false)
 
-        // 2. claimGitHubStarterCreditsInternal is disabled for both existing and new accounts.
-        const legacyReclaim = yield* testConfect.mutation(
-          refs.internal.accounts.claimGitHubStarterCreditsInternal,
-          {
-            accountId: "acct_legacy_full",
-            githubUserId: "1001",
-            githubLogin: "legacy-full",
-            githubCreatedAtMs: oldCreatedAt,
-            nowMs: now,
-            maxClaims: 3
-          }
-        )
-        expect(legacyReclaim.ok).toBe(false)
-        expect(legacyReclaim.code).toBe("starter_credits_disabled")
-        expect(legacyReclaim.status.balanceUsdMicros).toBe(50_000_000)
-
+        // 2. claimGitHubStarterCreditsInternal issues $10 generic credits once per GitHub account (and enforces cap).
         const newAttempt = yield* testConfect.mutation(
           refs.internal.accounts.claimGitHubStarterCreditsInternal,
           {
@@ -1019,10 +998,26 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
             maxClaims: 3
           }
         )
-        expect(newAttempt.ok).toBe(false)
-        expect(newAttempt.code).toBe("starter_credits_disabled")
-        expect(newAttempt.status.balanceUsdMicros).toBe(0)
-        expect(newAttempt.status.starterCapReached).toBe(true)
+        expect(newAttempt.ok).toBe(true)
+        expect(newAttempt.alreadyClaimedBySelf).toBe(false)
+        expect(newAttempt.status.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
+        expect(newAttempt.status.starterClaimed).toBe(true)
+        expect(newAttempt.status.starterCapReached).toBe(false)
+
+        // Duplicate claim with the same GitHub user on another OpenAgents account is rejected.
+        const dupGhAttempt = yield* testConfect.mutation(
+          refs.internal.accounts.claimGitHubStarterCreditsInternal,
+          {
+            accountId: "acct_fourth",
+            githubUserId: "1003",
+            githubLogin: "tester-three",
+            githubCreatedAtMs: oldCreatedAt,
+            nowMs: now + 500,
+            maxClaims: 3
+          }
+        )
+        expect(dupGhAttempt.ok).toBe(false)
+        expect(dupGhAttempt.code).toBe("github_already_claimed")
 
         // 3. bumpStarterCreditsTo100Internal is a no-op and never adds free credits.
         const realBump = yield* testConfect.mutation(
@@ -1038,7 +1033,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         )
         expect(afterBumpFull.balanceUsdMicros).toBe(50_000_000)
 
-        // 4. CreditLedgerService.makeMemory also refuses all new starter credit claims.
+        // 4. CreditLedgerService.makeMemory grants $10 starter credits cleanly for eligible GitHub accounts.
         const memLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
         const memAttempt = yield* memLedger.claimGitHubStarter({
           accountId: "beta_1",
@@ -1047,10 +1042,10 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           githubCreatedAtMs: oldCreatedAt,
           nowMs: now + 1
         })
-        expect(memAttempt.ok).toBe(false)
-        expect(memAttempt.code).toBe("starter_credits_disabled")
-        expect(memAttempt.status.balanceUsdMicros).toBe(0)
-        expect(memAttempt.status.starterCapReached).toBe(true)
+        expect(memAttempt.ok).toBe(true)
+        expect(memAttempt.alreadyClaimedBySelf).toBe(false)
+        expect(memAttempt.status.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
+        expect(memAttempt.status.starterCapReached).toBe(false)
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
 

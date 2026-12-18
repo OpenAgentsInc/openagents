@@ -398,6 +398,18 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
           kind: "local",
           description: "Show logged-in OpenAgents account and USD credits",
           submitImmediately: true
+        },
+        {
+          name: "credits",
+          kind: "local",
+          description: "Show OpenAgents USD credit balance and $10 GitHub grant eligibility",
+          submitImmediately: true
+        },
+        {
+          name: "claim",
+          kind: "local",
+          description: "Claim $10 in generic OpenAgents Cloud credits (connect GitHub)",
+          submitImmediately: true
         }
       ] as const)
     : []),

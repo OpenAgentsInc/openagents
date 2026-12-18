@@ -541,7 +541,6 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
                 expires_in: 3600,
                 credits_claim_required: creditsClaimRequired,
                 usd_credits_micros: creditSummary.balanceUsdMicros,
-                helium_credits_micros: creditSummary.heliumCreditsUsdMicros ?? 0,
                 user: {
                   id: user.id,
                   email: user.email,

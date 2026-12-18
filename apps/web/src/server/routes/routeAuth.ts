@@ -260,7 +260,6 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "POST /api/auth/github/disconnect": "authenticated",
   "GET /api/credits/status": "authenticated",
   "POST /api/credits/claim": "authenticated",
-  "POST /api/credits/helium/claim": "authenticated",
   "GET /api/mode": "authenticated",
   "POST /api/credits/checkout": "authenticated",
   "POST /api/credits/redeem": "authenticated",

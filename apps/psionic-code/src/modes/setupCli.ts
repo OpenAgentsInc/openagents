@@ -905,7 +905,7 @@ export function buildOnboardingModelChoices(
       kind: "cloud",
       id: "cloud",
       label: "OpenAgents Cloud",
-      detail: "Gemini Helium · Neon · Carbon ($50 3d Helium Credits · /login)",
+      detail: "Gemini Helium · Neon · Carbon ($10 credits · /login)",
       sourcesLabel: "OpenAgents Cloud"
     })
   }

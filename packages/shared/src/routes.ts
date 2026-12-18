@@ -27,7 +27,11 @@ export const AppRoute = Route.union({
       error: Schema.optional(Schema.String)
     }
   }),
-  Claim: Route.make("/claim"),
+  Claim: Route.make("/claim", {
+    search: {
+      auto_claim: Schema.optional(Schema.String)
+    }
+  }),
   Activate: Route.make("/activate", {
     search: {
       code: Schema.optional(Schema.String),

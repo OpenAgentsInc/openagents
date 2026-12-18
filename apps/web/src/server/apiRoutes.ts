@@ -179,7 +179,7 @@ const CoreApiRoutes = HttpRouter.addAll(
                     starterClaimed: creditSummary.starterClaimed,
                     starterClaimsUsed: creditSummary.starterClaimsUsed,
                     starterClaimsCap: creditSummary.starterClaimsCap,
-                    starterCapReached: true,
+                    starterCapReached: false,
                     nearestExpiryMs: creditSummary.nearestExpiryMs,
                     claimRequired: false
                   }
@@ -240,10 +240,9 @@ const CoreApiRoutes = HttpRouter.addAll(
               github_connected: github.connected,
               github_login: github.login,
               usd_credits_micros: creditSummary?.balanceUsdMicros ?? 0,
-              helium_credits_micros: creditSummary?.heliumCreditsUsdMicros ?? 0,
               credits_expires_at_ms: creditSummary?.nearestExpiryMs ?? null,
               starter_claimed: creditSummary?.starterClaimed ?? false,
-              starter_cap_reached: true,
+              starter_cap_reached: creditSummary?.starterCapReached ?? false,
               credits_claim_required: false,
               onboarding_required: false
             })

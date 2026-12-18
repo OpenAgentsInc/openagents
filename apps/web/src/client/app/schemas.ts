@@ -989,11 +989,7 @@ export const AppCreditsSnapshot = Schema.Struct({
   githubAccountTooNew: Schema.Boolean,
   githubAccountAgeDays: Schema.NullOr(Schema.Number),
   nearestExpiryMs: Schema.NullOr(Schema.Number),
-  expired: Schema.Boolean,
-  heliumCreditsUsdMicros: Schema.optional(Schema.Number),
-  heliumCreditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
-  heliumCreditsClaimed: Schema.optional(Schema.Boolean),
-  heliumCreditsEligible: Schema.optional(Schema.Boolean)
+  expired: Schema.Boolean
 })
 export type AppCreditsSnapshot = typeof AppCreditsSnapshot.Type
 
@@ -1016,19 +1012,15 @@ export const EMPTY_APP_CREDITS: AppCreditsSnapshot = {
   eligibleToClaim: false,
   starterClaimsUsed: 0,
   starterClaimsCap: STARTER_MAX_CLAIMS,
-  starterClaimsRemaining: 0,
-  starterCapReached: true,
+  starterClaimsRemaining: STARTER_MAX_CLAIMS,
+  starterCapReached: false,
   githubConnected: false,
   githubLogin: null,
   githubAlreadyClaimedByOther: false,
   githubAccountTooNew: false,
   githubAccountAgeDays: null,
   nearestExpiryMs: null,
-  expired: false,
-  heliumCreditsUsdMicros: 0,
-  heliumCreditsExpiresAtMs: null,
-  heliumCreditsClaimed: false,
-  heliumCreditsEligible: false
+  expired: false
 }
 
 export const parseAppCreditsPayload = (raw: unknown): AppCreditsSnapshot | null => {
@@ -1058,15 +1050,21 @@ export const parseAppCreditsPayload = (raw: unknown): AppCreditsSnapshot | null 
     typeof source["starterClaimsUsed"] === "number" && Number.isFinite(source["starterClaimsUsed"])
       ? Math.max(0, Math.trunc(source["starterClaimsUsed"]))
       : 0
-  const starterCapReached = true
+  const starterCapReached =
+    source["starterCapReached"] === true || starterClaimsUsed >= starterClaimsCap
+  const starterClaimsRemaining =
+    typeof source["starterClaimsRemaining"] === "number" &&
+    Number.isFinite(source["starterClaimsRemaining"])
+      ? Math.max(0, Math.trunc(source["starterClaimsRemaining"]))
+      : Math.max(0, starterClaimsCap - starterClaimsUsed)
   return {
     loaded: true,
     balanceUsdMicros: Math.max(0, Math.trunc(source["balanceUsdMicros"])),
     starterClaimed: source["starterClaimed"] === true,
-    eligibleToClaim: false,
+    eligibleToClaim: source["eligibleToClaim"] === true,
     starterClaimsUsed,
     starterClaimsCap,
-    starterClaimsRemaining: 0,
+    starterClaimsRemaining,
     starterCapReached,
     githubConnected: source["githubConnected"] === true,
     githubLogin:
@@ -1084,19 +1082,7 @@ export const parseAppCreditsPayload = (raw: unknown): AppCreditsSnapshot | null 
       typeof source["nearestExpiryMs"] === "number" && Number.isFinite(source["nearestExpiryMs"])
         ? source["nearestExpiryMs"]
         : null,
-    expired: starterGrant?.["expired"] === true,
-    heliumCreditsUsdMicros:
-      typeof source["heliumCreditsUsdMicros"] === "number" &&
-      Number.isFinite(source["heliumCreditsUsdMicros"])
-        ? Math.max(0, Math.trunc(source["heliumCreditsUsdMicros"]))
-        : 0,
-    heliumCreditsExpiresAtMs:
-      typeof source["heliumCreditsExpiresAtMs"] === "number" &&
-      Number.isFinite(source["heliumCreditsExpiresAtMs"])
-        ? source["heliumCreditsExpiresAtMs"]
-        : null,
-    heliumCreditsClaimed: source["heliumCreditsClaimed"] === true,
-    heliumCreditsEligible: source["heliumCreditsEligible"] === true
+    expired: starterGrant?.["expired"] === true
   }
 }
 

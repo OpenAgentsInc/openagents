@@ -1,5 +1,5 @@
 {
-  "routeCount": 306,
+  "routeCount": 305,
   "tags": [
     {
       "name": "Auth",
@@ -7,7 +7,7 @@
     },
     {
       "name": "Billing & Usage",
-      "count": 13
+      "count": 12
     },
     {
       "name": "Browser",
@@ -498,14 +498,6 @@
       "tag": "Billing & Usage",
       "summary": "Create a real Stripe Checkout session to top up Pro USD credits (fail-closed when Stripe is not configured)",
       "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
-    },
-    {
-      "method": "POST",
-      "path": "/api/credits/helium/claim",
-      "authScope": "authenticated",
-      "tag": "Billing & Usage",
-      "summary": "Claim $50.00 3-day Helium-only credits (requires verified GitHub account >= 30 days old)",
-      "source": "apps/web/src/server/routes/githubAuthRoutes.ts"
     },
     {
       "method": "POST",

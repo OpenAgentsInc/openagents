@@ -94,6 +94,8 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
     pathname === "/ask/" ||
     pathname === "/activate" ||
     pathname.startsWith("/activate/") ||
+    pathname === "/claim" ||
+    pathname.startsWith("/claim/") ||
     pathname === "/openapi.json" ||
     pathname === "/sitemap.xml" ||
     pathname === "/robots.txt" ||
@@ -149,8 +151,6 @@ export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname.startsWith("/settings/")
 
 const isRetiredStandaloneRedirectPath = (pathname: string): boolean =>
-  pathname === "/claim" ||
-  pathname === "/claim/" ||
   pathname === "/projects" ||
   pathname.startsWith("/projects/") ||
   pathname === "/inbox" ||

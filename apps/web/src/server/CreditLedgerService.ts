@@ -6,21 +6,17 @@ import {
   type CreditLedgerEntrySnapshot,
   type CreditLedgerPage,
   evaluateGitHubAccountAge,
-  HELIUM_CREDITS_ALLOWED_MODELS,
-  HELIUM_CREDITS_EXPIRY_MS,
-  HELIUM_CREDITS_GRANT_TYPE,
-  HELIUM_CREDITS_MICROS,
-  heliumCreditsGrantId,
-  isGrantEligibleForModel,
-  isModelScopedGrant,
   type NetworkUsageSummarySnapshot,
   isStarterGrantType,
   parseTeamCreditAccountId,
   resolveBillingAccountId,
-  resolveGrantAllowedModels,
   type RawAccountBalanceRecord,
   type RawCreditGrantRecord,
+  STARTER_CREDIT_EXPIRY_MS,
+  STARTER_CREDIT_MICROS,
+  STARTER_GRANT_TYPE,
   STARTER_MAX_CLAIMS,
+  starterGitHubGrantId,
   teamCreditAccountId
 } from "@openagentsinc/shared/credits.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
@@ -35,8 +31,6 @@ import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
 import {
   buildPublicCreditStatus,
   emptyAccountCreditSummary as emptySummary,
-  isHeliumCreditsClaimEnabled,
-  resolveHeliumCreditsMaxClaims,
   resolveStarterMaxClaims,
   type AccountBillingProfileRecord,
   type AccountCreditSummary,
@@ -55,8 +49,6 @@ import {
 
 export {
   buildPublicCreditStatus,
-  isHeliumCreditsClaimEnabled,
-  resolveHeliumCreditsMaxClaims,
   resolveStarterMaxClaims,
   type AccountBillingProfileRecord,
   type AccountCreditSummary,
@@ -154,25 +146,11 @@ export class CreditLedgerService extends Context.Service<
       return count
     }
 
-    const countHeliumClaims = (): number => {
-      let count = 0
-      for (const list of grantsByAccount.values()) {
-        for (const grant of list) {
-          if (grant.grantType === HELIUM_CREDITS_GRANT_TYPE) {
-            count += 1
-          }
-        }
-      }
-      return count
-    }
-
     const computeSummary = (accountId: string, nowMs: number): AccountCreditSummary => {
       const grants = grantsByAccount.get(accountId) ?? []
       const balance = balanceByAccount.get(accountId) ?? null
       const computed = computeActiveBalanceFromRecords({ balance, grants, nowMs })
       const starterClaimsUsed = countStarterClaims()
-      const heliumCreditsClaimsUsed = countHeliumClaims()
-      const heliumSelfClaimed = grants.some((g) => g.grantType === HELIUM_CREDITS_GRANT_TYPE)
       return {
         accountId,
         balanceUsdMicros: computed.balanceUsdMicros,
@@ -180,14 +158,7 @@ export class CreditLedgerService extends Context.Service<
         starterGrant: computed.starterGrant,
         starterClaimsUsed,
         starterClaimsCap: maxStarterClaims,
-        starterCapReached: true,
-        heliumCreditsUsdMicros: computed.heliumCreditsUsdMicros,
-        heliumCreditsExpiresAtMs: computed.heliumCreditsExpiresAtMs,
-        heliumCreditsClaimed: heliumSelfClaimed || computed.heliumGrant !== null,
-        heliumGrant: computed.heliumGrant,
-        heliumCreditsClaimsUsed,
-        heliumCreditsClaimsCap: maxStarterClaims,
-        heliumCreditsCapReached: heliumCreditsClaimsUsed >= maxStarterClaims,
+        starterCapReached: starterClaimsUsed >= maxStarterClaims,
         nearestExpiryMs: computed.nearestExpiryMs,
         updatedMs: computed.updatedMs
       }
@@ -240,26 +211,9 @@ export class CreditLedgerService extends Context.Service<
           if (!clean) {
             return { claimed: false, claimedByAccountId: null, githubLogin: null }
           }
-          const existing = grantByGithubUserId.get(clean)
-          if (!existing) {
-            return { claimed: false, claimedByAccountId: null, githubLogin: null }
-          }
-          return {
-            claimed: true,
-            claimedByAccountId: existing.accountId,
-            githubLogin: existing.githubLogin
-          }
-        }),
-
-      checkGitHubHeliumClaimed: (githubUserId) =>
-        Effect.sync(() => {
-          const clean = githubUserId.trim()
-          if (!clean) {
-            return { claimed: false, claimedByAccountId: null, githubLogin: null }
-          }
           for (const list of grantsByAccount.values()) {
             const match = list.find(
-              (g) => g.grantType === HELIUM_CREDITS_GRANT_TYPE && g.githubUserId === clean
+              (g) => isStarterGrantType(g.grantType) && g.githubUserId === clean
             )
             if (match) {
               return {
@@ -272,20 +226,15 @@ export class CreditLedgerService extends Context.Service<
           return { claimed: false, claimedByAccountId: null, githubLogin: null }
         }),
 
-      claimGitHubHeliumCredits: ({
+      claimGitHubStarter: ({
         accountId,
         githubCreatedAtMs,
         githubLogin,
         githubUserId,
-        maxClaims,
         nowMs
       }) =>
         Effect.sync(() => {
           const now = nowMs ?? Date.now()
-          const cap =
-            typeof maxClaims === "number" && Number.isFinite(maxClaims) && maxClaims > 0
-              ? Math.trunc(maxClaims)
-              : maxStarterClaims
           const cleanAccount = accountId.trim()
           const cleanGhId = githubUserId.trim()
           const cleanGhLogin = githubLogin.trim()
@@ -299,22 +248,22 @@ export class CreditLedgerService extends Context.Service<
             }
           }
           const acctGrants = grantsByAccount.get(cleanAccount) ?? []
-          if (acctGrants.some((g) => g.grantType === HELIUM_CREDITS_GRANT_TYPE)) {
+          if (acctGrants.some((g) => isStarterGrantType(g.grantType))) {
             return {
               ok: true,
               alreadyClaimedBySelf: true,
               code: "already_claimed",
-              message: "Helium Credits have already been claimed on this account.",
+              message: "Credits have already been claimed on this account.",
               status: computeSummary(cleanAccount, now)
             }
           }
           for (const list of grantsByAccount.values()) {
-            if (list.some((g) => g.grantType === HELIUM_CREDITS_GRANT_TYPE && g.githubUserId === cleanGhId)) {
+            if (list.some((g) => isStarterGrantType(g.grantType) && g.githubUserId === cleanGhId)) {
               return {
                 ok: false,
                 alreadyClaimedBySelf: false,
                 code: "github_already_claimed",
-                message: "This GitHub account has already claimed Helium Credits.",
+                message: "This GitHub account has already claimed its credits.",
                 status: computeSummary(cleanAccount, now)
               }
             }
@@ -325,34 +274,34 @@ export class CreditLedgerService extends Context.Service<
               ok: false,
               alreadyClaimedBySelf: false,
               code: "github_account_too_new",
-              message: "GitHub account must be at least 30 days old to claim Helium Credits.",
+              message: "GitHub account must be at least 30 days old to claim credits.",
               status: computeSummary(cleanAccount, now)
             }
           }
-          if (countHeliumClaims() >= cap) {
+          if (countStarterClaims() >= maxStarterClaims) {
             return {
               ok: false,
               alreadyClaimedBySelf: false,
-              code: "helium_credits_cap_reached",
-              message: "All self-serve Helium Credits claims have been allocated.",
+              code: "starter_credits_cap_reached",
+              message: "All starter credit spots have been claimed.",
               status: computeSummary(cleanAccount, now)
             }
           }
-          const grantId = heliumCreditsGrantId(cleanGhId)
+          const grantId = starterGitHubGrantId(cleanGhId)
           const insertedGrant: RawCreditGrantRecord = {
             grantId,
             accountId: cleanAccount,
-            grantType: HELIUM_CREDITS_GRANT_TYPE,
-            allowedModels: [...HELIUM_CREDITS_ALLOWED_MODELS],
-            initialMicros: HELIUM_CREDITS_MICROS,
-            remainingMicros: HELIUM_CREDITS_MICROS,
+            grantType: STARTER_GRANT_TYPE,
+            initialMicros: STARTER_CREDIT_MICROS,
+            remainingMicros: STARTER_CREDIT_MICROS,
             grantedAtMs: now,
-            expiresAtMs: now + HELIUM_CREDITS_EXPIRY_MS,
+            expiresAtMs: now + STARTER_CREDIT_EXPIRY_MS,
             githubUserId: cleanGhId,
             githubLogin: cleanGhLogin,
             updatedMs: now
           }
           grantsByAccount.set(cleanAccount, [...acctGrants, insertedGrant])
+          grantByGithubUserId.set(cleanGhId, insertedGrant)
           const status = syncBalance(cleanAccount, now)
           appendLedgerEntry({
             entryId: `cr_${grantId}`,
@@ -360,10 +309,10 @@ export class CreditLedgerService extends Context.Service<
             teamId: null,
             actorAccountId: null,
             kind: "grant",
-            deltaMicros: HELIUM_CREDITS_MICROS,
-            amountMicros: HELIUM_CREDITS_MICROS,
+            deltaMicros: STARTER_CREDIT_MICROS,
+            amountMicros: STARTER_CREDIT_MICROS,
             balanceAfterMicros: status.balanceUsdMicros,
-            reason: `Helium Credits ($50.00 · 3d · Helium only) for @${cleanGhLogin || cleanGhId}`,
+            reason: `GitHub starter credits ($10.00) for @${cleanGhLogin || cleanGhId}`,
             model: null,
             conversationId: null,
             turnId: null,
@@ -382,19 +331,6 @@ export class CreditLedgerService extends Context.Service<
           }
         }),
 
-      claimGitHubStarter: ({ accountId, nowMs }) =>
-        Effect.sync(() => {
-          const now = nowMs ?? Date.now()
-          const cleanAccount = accountId.trim()
-          return {
-            ok: false,
-            alreadyClaimedBySelf: false,
-            code: "starter_credits_disabled",
-            message: "The free starter credits program has ended.",
-            status: computeSummary(cleanAccount, now)
-          }
-        }),
-
       bumpStarterCreditsTo100: (input) =>
         Effect.succeed({
           dryRun: input?.dryRun === true,
@@ -408,7 +344,6 @@ export class CreditLedgerService extends Context.Service<
       grantCredits: ({
         accountId,
         actorAccountId,
-        allowedModels,
         amountMicros,
         expiresAtMs,
         githubLogin,
@@ -509,17 +444,10 @@ export class CreditLedgerService extends Context.Service<
             }
           }
           const existing = grantsByAccount.get(cleanAccount) ?? []
-          const normalizedAllowedModels = resolveGrantAllowedModels({
-            grantType: cleanType,
-            allowedModels
-          })
           const insertedGrant: RawCreditGrantRecord = {
             grantId: cleanGrantId,
             accountId: cleanAccount,
             ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
-            ...(normalizedAllowedModels.length > 0
-              ? { allowedModels: [...normalizedAllowedModels] }
-              : {}),
             grantType: cleanType,
             initialMicros: micros,
             remainingMicros: micros,
@@ -706,18 +634,8 @@ export class CreditLedgerService extends Context.Service<
           const requested = Math.max(0, Math.trunc(Number.isFinite(amountMicros) ? amountMicros : 0))
           const list = grantsByAccount.get(billingAccountId) ?? []
           const active = list
-            .filter(
-              (g) =>
-                now < g.expiresAtMs &&
-                g.remainingMicros > 0 &&
-                isGrantEligibleForModel(g, model)
-            )
-            .sort((a, b) => {
-              const aScoped = isModelScopedGrant(a) ? 0 : 1
-              const bScoped = isModelScopedGrant(b) ? 0 : 1
-              if (aScoped !== bScoped) return aScoped - bScoped
-              return a.expiresAtMs - b.expiresAtMs
-            })
+            .filter((g) => now < g.expiresAtMs && g.remainingMicros > 0)
+            .sort((a, b) => a.expiresAtMs - b.expiresAtMs)
 
           let remainingToTake = requested
           let deducted = 0
@@ -1252,34 +1170,20 @@ export class CreditLedgerService extends Context.Service<
             }))
           ),
 
-      checkGitHubHeliumClaimed: (githubUserId) =>
-        convex
-          .query<GitHubClaimCheck>("accounts:checkGitHubHeliumClaimedInternal", {
-            githubUserId
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              claimed: false,
-              claimedByAccountId: null,
-              githubLogin: null
-            }))
-          ),
-
-      claimGitHubHeliumCredits: ({
+      claimGitHubStarter: ({
         accountId,
         githubCreatedAtMs,
         githubLogin,
         githubUserId,
-        maxClaims,
         nowMs
       }) =>
         convex
-          .mutation<ClaimGitHubStarterResult>("accounts:claimGitHubHeliumCreditsInternal", {
+          .mutation<ClaimGitHubStarterResult>("accounts:claimGitHubStarterCreditsInternal", {
             accountId,
             githubUserId,
             githubLogin,
             githubCreatedAtMs,
-            maxClaims: maxClaims ?? resolveHeliumCreditsMaxClaims(),
+            maxClaims: maxStarterClaims,
             ...(nowMs !== undefined ? { nowMs } : {})
           })
           .pipe(
@@ -1288,28 +1192,10 @@ export class CreditLedgerService extends Context.Service<
                 ok: false,
                 alreadyClaimedBySelf: false,
                 code: "convex_error",
-                message: "Failed to persist Helium Credits claim.",
-                status: emptySummary(accountId, maxClaims ?? resolveHeliumCreditsMaxClaims())
+                message: "Failed to persist starter credits claim.",
+                status: emptySummary(accountId, maxStarterClaims)
               })
             )
-          ),
-
-      claimGitHubStarter: ({ accountId, nowMs }) =>
-        convex
-          .query<AccountCreditSummary>("accounts:getCreditStatusInternal", {
-            accountId,
-            maxClaims: maxStarterClaims,
-            ...(nowMs !== undefined ? { nowMs } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => emptySummary(accountId, maxStarterClaims)),
-            Effect.map((status): ClaimGitHubStarterResult => ({
-              ok: false,
-              alreadyClaimedBySelf: false,
-              code: "starter_credits_disabled",
-              message: "The free starter credits program has ended.",
-              status: { ...status, starterCapReached: true }
-            }))
           ),
 
       bumpStarterCreditsTo100: (input) =>
@@ -1325,7 +1211,6 @@ export class CreditLedgerService extends Context.Service<
       grantCredits: ({
         accountId,
         actorAccountId,
-        allowedModels,
         amountMicros,
         expiresAtMs,
         githubLogin,
@@ -1345,9 +1230,6 @@ export class CreditLedgerService extends Context.Service<
             ...(teamId !== undefined ? { teamId } : {}),
             ...(actorAccountId !== undefined ? { actorAccountId } : {}),
             ...(grantType !== undefined ? { grantType } : {}),
-            ...(allowedModels !== undefined && allowedModels.length > 0
-              ? { allowedModels: [...allowedModels] }
-              : {}),
             ...(reason !== undefined ? { reason } : {}),
             ...(githubUserId !== undefined ? { githubUserId } : {}),
             ...(githubLogin !== undefined ? { githubLogin } : {}),
@@ -1369,7 +1251,7 @@ export class CreditLedgerService extends Context.Service<
                 starterGrant: null,
                 starterClaimsUsed: 0,
                 starterClaimsCap: maxStarterClaims,
-                starterCapReached: true,
+                starterCapReached: false,
                 nearestExpiryMs: null,
                 updatedMs: nowMs ?? Date.now()
               }

@@ -14,6 +14,7 @@ import {
 import { LibraryShell } from "@openagentsinc/ui/library"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
+import { ClaimCreditsPage } from "../pages/ClaimCreditsPage.ts"
 import { DashboardPage } from "../pages/DashboardPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
@@ -413,12 +414,38 @@ export const renderEarlyPublicOrAuthRoute = (
     )
   }
 
-  // The starter credits offer is over, so `/claim` has no page: it goes to log in.
   if (model.route._tag === "Claim") {
+    const claimNextPath = AppRoute.print(model.route)
+    if (
+      opts.authStatus !== null &&
+      opts.authStatus.checked &&
+      opts.authStatus.authRequired &&
+      !opts.authStatus.authenticated
+    ) {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        RedirectToLogin(h, {
+          key: `claim-auth-redirect-${claimNextPath}`,
+          props: { nextPath: claimNextPath }
+        })
+      )
+    }
     return ThemeProvider(h, {
-      theme: "dark",
+      theme: model.theme,
       className: "min-h-screen bg-surface"
-    }).children(RedirectToLogin(h, { key: "claim-redirect", props: { nextPath: "/chat" } }))
+    }).children(
+      ClaimCreditsPage(h, {
+        key: `claim-credits-${model.route.search.auto_claim ?? ""}`,
+        props: {
+          autoClaim: model.route.search.auto_claim === "1"
+        },
+        onEmit: {
+          Completed: () => AppMessage.OpenedChat()
+        }
+      })
+    )
   }
 
   if (model.route._tag === "Activate") {

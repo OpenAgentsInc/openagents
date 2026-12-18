@@ -64,7 +64,6 @@ const AuthTokenResponse = Schema.Struct({
   account: Schema.optionalKey(Schema.String),
   expires_in: Schema.optionalKey(Schema.Number),
   usd_credits_micros: Schema.optionalKey(Schema.Number),
-  helium_credits_micros: Schema.optionalKey(Schema.Number),
   error: Schema.optionalKey(Schema.String),
   detail: Schema.optionalKey(Schema.String),
   message: Schema.optionalKey(Schema.String),
@@ -84,7 +83,6 @@ const AuthMeResponse = Schema.Struct({
   email: Schema.optionalKey(Schema.String),
   label: Schema.optionalKey(Schema.String),
   usd_credits_micros: Schema.optionalKey(Schema.Number),
-  helium_credits_micros: Schema.optionalKey(Schema.Number),
   user: Schema.optionalKey(
     Schema.Struct({
       id: Schema.optionalKey(Schema.String),
@@ -364,7 +362,6 @@ export interface OpenAgentsWhoamiResult {
   readonly label?: string | undefined
   readonly authKind?: OpenAgentsAuthKind | undefined
   readonly usdCredits?: number | undefined
-  readonly heliumCreditsUsd?: number | undefined
 }
 
 /**
@@ -407,10 +404,6 @@ export async function fetchOpenAgentsWhoami(
       const accountId = me.account ?? me.accountId ?? auth.accountId
       const usdCredits =
         me.usd_credits_micros !== undefined ? me.usd_credits_micros / 1_000_000 : undefined
-      const heliumCreditsUsd =
-        me.helium_credits_micros !== undefined && me.helium_credits_micros > 0
-          ? me.helium_credits_micros / 1_000_000
-          : undefined
       return {
         loggedIn: me.authenticated !== false,
         origin: auth.origin,
@@ -418,8 +411,7 @@ export async function fetchOpenAgentsWhoami(
         email,
         label,
         authKind: auth.authKind,
-        usdCredits,
-        heliumCreditsUsd
+        usdCredits
       }
     }
   }
@@ -792,4 +784,221 @@ export async function logoutOpenAgents(
 
   clearStoredOpenAgentsAuth(homeDir)
   return true
+}
+
+export interface OpenAgentsCreditStatusResult {
+  readonly loggedIn: boolean
+  readonly origin: string
+  readonly balanceUsd: number
+  readonly balanceFormatted: string
+  readonly starterClaimed: boolean
+  readonly eligibleToClaim: boolean
+  readonly starterClaimsRemaining: number
+  readonly starterClaimsCap: number
+  readonly starterCapReached: boolean
+  readonly githubConnected: boolean
+  readonly githubLogin: string | null
+  readonly githubAlreadyClaimedByOther: boolean
+  readonly githubAccountTooNew: boolean
+  readonly githubAccountAgeDays: number | null
+  readonly error?: string | undefined
+}
+
+export interface OpenAgentsClaimCreditsResult {
+  readonly ok: boolean
+  readonly loggedIn: boolean
+  readonly origin: string
+  readonly claimed: boolean
+  readonly alreadyClaimedBySelf: boolean
+  readonly code?: string | undefined
+  readonly error?: string | undefined
+  readonly balanceUsd?: number | undefined
+  readonly balanceFormatted?: string | undefined
+}
+
+function parseCreditStatusObject(
+  origin: string,
+  raw: unknown
+): OpenAgentsCreditStatusResult | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const src =
+    rec["status"] && typeof rec["status"] === "object" && !Array.isArray(rec["status"])
+      ? (rec["status"] as Record<string, unknown>)
+      : rec
+  if (typeof src["balanceUsdMicros"] !== "number") return null
+  const balanceUsd = Math.max(0, src["balanceUsdMicros"]) / 1_000_000
+  return {
+    loggedIn: true,
+    origin,
+    balanceUsd,
+    balanceFormatted:
+      typeof src["balanceFormatted"] === "string" && src["balanceFormatted"].trim().length > 0
+        ? src["balanceFormatted"].trim()
+        : `$${balanceUsd.toFixed(2)}`,
+    starterClaimed: src["starterClaimed"] === true,
+    eligibleToClaim: src["eligibleToClaim"] === true,
+    starterClaimsRemaining:
+      typeof src["starterClaimsRemaining"] === "number"
+        ? Math.max(0, Math.trunc(src["starterClaimsRemaining"]))
+        : 0,
+    starterClaimsCap:
+      typeof src["starterClaimsCap"] === "number" && src["starterClaimsCap"] > 0
+        ? Math.trunc(src["starterClaimsCap"])
+        : 50,
+    starterCapReached: src["starterCapReached"] === true,
+    githubConnected: src["githubConnected"] === true,
+    githubLogin: typeof src["githubLogin"] === "string" ? src["githubLogin"] : null,
+    githubAlreadyClaimedByOther: src["githubAlreadyClaimedByOther"] === true,
+    githubAccountTooNew: src["githubAccountTooNew"] === true,
+    githubAccountAgeDays:
+      typeof src["githubAccountAgeDays"] === "number" ? src["githubAccountAgeDays"] : null
+  }
+}
+
+/**
+ * Fetch current USD credit balance & `$10` GitHub starter grant eligibility (`GET /api/credits/status`).
+ */
+export async function fetchOpenAgentsCreditStatus(
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly homeDir?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Promise<OpenAgentsCreditStatusResult> {
+  const env = options.env ?? process.env
+  const fetchImpl = options.fetchImpl ?? fetch
+  const origin = resolveOpenAgentsOrigin(env)
+  const auth = await loadValidOpenAgentsAuth(options)
+  if (!auth) {
+    return {
+      loggedIn: false,
+      origin,
+      balanceUsd: 0,
+      balanceFormatted: "$0.00",
+      starterClaimed: false,
+      eligibleToClaim: false,
+      starterClaimsRemaining: 0,
+      starterClaimsCap: 50,
+      starterCapReached: false,
+      githubConnected: false,
+      githubLogin: null,
+      githubAlreadyClaimedByOther: false,
+      githubAccountTooNew: false,
+      githubAccountAgeDays: null
+    }
+  }
+  const res = await fetchText(
+    `${auth.origin}/api/credits/status`,
+    {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${auth.accessToken}`
+      }
+    },
+    fetchImpl,
+    8000
+  )
+  let parsedJson: unknown = null
+  try {
+    parsedJson = JSON.parse(res.text)
+  } catch {
+    parsedJson = null
+  }
+  const parsed = parseCreditStatusObject(auth.origin, parsedJson)
+  if (res.status >= 200 && res.status < 300 && parsed) {
+    return parsed
+  }
+  return {
+    loggedIn: true,
+    origin: auth.origin,
+    balanceUsd: 0,
+    balanceFormatted: "$0.00",
+    starterClaimed: false,
+    eligibleToClaim: false,
+    starterClaimsRemaining: 0,
+    starterClaimsCap: 50,
+    starterCapReached: false,
+    githubConnected: false,
+    githubLogin: null,
+    githubAlreadyClaimedByOther: false,
+    githubAccountTooNew: false,
+    githubAccountAgeDays: null,
+    error: `HTTP ${res.status} from ${auth.origin}/api/credits/status`
+  }
+}
+
+/**
+ * Claim the `$10.00` generic USD credit grant (`POST /api/credits/claim`).
+ */
+export async function claimOpenAgentsCredits(
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly homeDir?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Promise<OpenAgentsClaimCreditsResult> {
+  const env = options.env ?? process.env
+  const fetchImpl = options.fetchImpl ?? fetch
+  const origin = resolveOpenAgentsOrigin(env)
+  const auth = await loadValidOpenAgentsAuth(options)
+  if (!auth) {
+    return {
+      ok: false,
+      loggedIn: false,
+      origin,
+      claimed: false,
+      alreadyClaimedBySelf: false,
+      code: "unauthenticated",
+      error: `Not logged in to ${origin}. Run /login first.`
+    }
+  }
+  const res = await fetchText(
+    `${auth.origin}/api/credits/claim`,
+    {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${auth.accessToken}`
+      }
+    },
+    fetchImpl,
+    8000
+  )
+  let rec: Record<string, unknown> = {}
+  try {
+    const parsed = JSON.parse(res.text)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      rec = parsed as Record<string, unknown>
+    }
+  } catch {
+    // non-JSON error
+  }
+  const statusParsed = parseCreditStatusObject(auth.origin, rec)
+  if (res.status >= 200 && res.status < 300 && rec["ok"] === true) {
+    return {
+      ok: true,
+      loggedIn: true,
+      origin: auth.origin,
+      claimed: rec["claimed"] === true,
+      alreadyClaimedBySelf: rec["alreadyClaimedBySelf"] === true,
+      balanceUsd: statusParsed?.balanceUsd,
+      balanceFormatted: statusParsed?.balanceFormatted
+    }
+  }
+  return {
+    ok: false,
+    loggedIn: true,
+    origin: auth.origin,
+    claimed: false,
+    alreadyClaimedBySelf: false,
+    code: typeof rec["code"] === "string" ? rec["code"] : `http_${res.status}`,
+    error:
+      typeof rec["error"] === "string"
+        ? rec["error"]
+        : `Claim failed (HTTP ${res.status}).`,
+    balanceUsd: statusParsed?.balanceUsd,
+    balanceFormatted: statusParsed?.balanceFormatted
+  }
 }

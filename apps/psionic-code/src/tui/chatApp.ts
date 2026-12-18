@@ -1578,6 +1578,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (action.kind === "whoami") { await executeWhoamiAction(); return true }
+    if (action.kind === "credits") { await executeCreditsAction(); return true }
+    if (action.kind === "claim") { await executeClaimAction(); return true }
     if (action.kind === "provider-updated") {
       await runBusyTask("Refreshing model catalog…", async () => {
         const { discoverAvailableModelsDetailed } = await import("../chat/provider.ts")
@@ -1629,6 +1631,73 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     transcript.appendNotice("Account status (/whoami) is not included in Psionic Code v0.2 (local Psionic build).", theme.text.secondary)
+  }
+
+  const executeCreditsAction = async (): Promise<void> => {
+    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+      const { fetchOpenAgentsCreditStatus } = await import("../auth/openagentsAuth.ts")
+      const st = await fetchOpenAgentsCreditStatus()
+      if (!st.loggedIn) {
+        transcript.appendNotice(`Not logged in to ${st.origin}. Run /login, then /claim to get $10 in free credits (requires GitHub).`, theme.text.secondary)
+        return
+      }
+      if (st.error) {
+        transcript.appendNotice(`Could not load credits: ${st.error}`, theme.feedback.error)
+        return
+      }
+      const ghLine = st.githubConnected
+        ? `GitHub:  @${st.githubLogin ?? "connected"}`
+        : `GitHub:  not connected`
+      const grantLine = st.starterClaimed
+        ? `Grant:   $10 starter credits claimed`
+        : st.starterCapReached
+          ? `Grant:   all ${st.starterClaimsCap} starter spots claimed`
+          : !st.githubConnected
+            ? `Grant:   $10 available (${st.starterClaimsRemaining}/${st.starterClaimsCap} left) — run /claim to connect GitHub`
+            : st.githubAccountTooNew
+              ? `Grant:   GitHub account must be at least 30 days old`
+              : st.githubAlreadyClaimedByOther
+                ? `Grant:   @${st.githubLogin ?? "this GitHub account"} already claimed its $10 credits`
+                : `Grant:   $10 ready to claim (${st.starterClaimsRemaining}/${st.starterClaimsCap} left) — run /claim`
+      transcript.appendNotice(`Credits: ${st.balanceFormatted}\n${ghLine}\n${grantLine}`, theme.feedback.success)
+      return
+    }
+    transcript.appendNotice("OpenAgents Cloud credits (/credits) are not included in the local-only build.", theme.text.secondary)
+  }
+
+  const executeClaimAction = async (): Promise<void> => {
+    if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+      const { claimOpenAgentsCredits, openUrlInBrowser } = await import("../auth/openagentsAuth.ts")
+      const res = await claimOpenAgentsCredits()
+      if (!res.loggedIn) {
+        transcript.appendNotice(`Not logged in to ${res.origin}. Run /login first, then /claim to get $10 credits.`, theme.text.secondary)
+        return
+      }
+      if (res.ok) {
+        const bal = res.balanceFormatted ? ` Balance: ${res.balanceFormatted}.` : ""
+        transcript.appendNotice(
+          res.claimed
+            ? `Claimed $10.00 in OpenAgents Cloud credits!${bal}`
+            : `Your $10.00 starter credits were already claimed.${bal}`,
+          theme.feedback.success
+        )
+        return
+      }
+      if (res.code === "github_not_connected") {
+        const claimUrl = `${res.origin}/claim`
+        const opened = openUrlInBrowser(claimUrl)
+        transcript.appendNotice(
+          opened
+            ? `Opened ${claimUrl} in your browser to connect GitHub and claim $10 credits.\nAfter connecting, run /credits to verify your balance.`
+            : `Connect GitHub to claim $10 credits:\n  ${claimUrl}\nAfter connecting, run /credits to verify your balance.`,
+          theme.feedback.info
+        )
+        return
+      }
+      transcript.appendNotice(res.error ?? "Could not claim credits.", theme.feedback.warning)
+      return
+    }
+    transcript.appendNotice("OpenAgents Cloud credit claiming (/claim) is not included in the local-only build.", theme.text.secondary)
   }
 
   const executeTuiModeAction = (action: Extract<SlashActionResult, { readonly kind: "tui-mode" }>): void => {
@@ -1869,6 +1938,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const action = activeOrFallback.handleInput(trimmed)
     if (await handleSharedSlashAction(action, true)) return
     if (action.kind === "whoami") { await executeWhoamiAction(); return }
+    if (action.kind === "credits") { await executeCreditsAction(); return }
+    if (action.kind === "claim") { await executeClaimAction(); return }
     if (action.kind === "output") {
       if (!(await handleOutputActionOverlays(action))) { transcript.appendNotice(action.text, theme.text.secondary); chrome.updateChrome() }
       return

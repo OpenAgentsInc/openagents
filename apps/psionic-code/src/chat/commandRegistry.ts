@@ -294,6 +294,8 @@ export type SlashActionResult =
   | { readonly kind: "login-api-key"; readonly apiKey: string }
   | { readonly kind: "logout" }
   | { readonly kind: "whoami" }
+  | { readonly kind: "credits" }
+  | { readonly kind: "claim" }
   | { readonly kind: "provider-updated"; readonly text: string }
   | { readonly kind: "switch-mode"; readonly mode: ExecutionMode }
   | { readonly kind: "resume"; readonly selector?: string | undefined }
@@ -628,7 +630,9 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           }
         },
         logout: (): SlashActionResult => ({ kind: "logout" }),
-        whoami: (): SlashActionResult => ({ kind: "whoami" })
+        whoami: (): SlashActionResult => ({ kind: "whoami" }),
+        credits: (): SlashActionResult => ({ kind: "credits" }),
+        claim: (): SlashActionResult => ({ kind: "claim" })
       }
     : {}),
 

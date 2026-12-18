@@ -55,7 +55,7 @@ Once logged in, Psionic Code queries `{{origin}}/api/v1/models` and enriches fla
 
 | Model ID | Short alias | Description |
 |---|---|---|
-| `google/gemini-helium` | `helium` | Gemini Helium via OpenAgents Cloud (1M context, fast high-volume coding & subagents, Helium Credits eligible) |
+| `google/gemini-helium` | `helium` | Gemini Helium via OpenAgents Cloud (1M context, fast high-volume coding & subagents) |
 | `google/gemini-4-neon` | `neon` | Gemini 4 Neon via OpenAgents Cloud (1M context, reasoning levels, tool calling) |
 | `google/gemini-4-carbon` | `carbon` | Gemini 4 Carbon via OpenAgents Cloud (1M context, reasoning levels, tool calling) |
 | `openagents/pq4a` | `pq4a` | Psionic Qwen 4 Abliterated on OpenAgents TPU & Swarm fleet |

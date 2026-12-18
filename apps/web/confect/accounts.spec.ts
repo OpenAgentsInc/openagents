@@ -55,13 +55,6 @@ export const AccountCreditStatusResult = Schema.Struct({
   starterClaimsUsed: Schema.Number,
   starterClaimsCap: Schema.Number,
   starterCapReached: Schema.Boolean,
-  heliumCreditsUsdMicros: Schema.optional(Schema.Number),
-  heliumCreditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
-  heliumCreditsClaimed: Schema.optional(Schema.Boolean),
-  heliumGrant: Schema.optional(Schema.NullOr(StarterCreditGrantView)),
-  heliumCreditsClaimsUsed: Schema.optional(Schema.Number),
-  heliumCreditsClaimsCap: Schema.optional(Schema.Number),
-  heliumCreditsCapReached: Schema.optional(Schema.Boolean),
   nearestExpiryMs: Schema.NullOr(Schema.Number),
   updatedMs: Schema.Number,
 });
@@ -328,29 +321,6 @@ export default GroupSpec.make()
     }),
   )
   .addFunction(
-    FunctionSpec.internalQuery({
-      name: "checkGitHubHeliumClaimedInternal",
-      args: () => ({
-        githubUserId: Schema.String,
-      }),
-      returns: () => GitHubClaimCheckResult,
-    }),
-  )
-  .addFunction(
-    FunctionSpec.internalMutation({
-      name: "claimGitHubHeliumCreditsInternal",
-      args: () => ({
-        accountId: Schema.String,
-        githubUserId: Schema.String,
-        githubLogin: Schema.String,
-        githubCreatedAtMs: Schema.Number,
-        nowMs: Schema.optional(Schema.Number),
-        maxClaims: Schema.optional(Schema.Number),
-      }),
-      returns: () => ClaimGitHubStarterResult,
-    }),
-  )
-  .addFunction(
     FunctionSpec.internalMutation({
       name: "claimGitHubStarterCreditsInternal",
       args: () => ({
@@ -385,7 +355,6 @@ export default GroupSpec.make()
         teamId: Schema.optional(Schema.String),
         actorAccountId: Schema.optional(Schema.String),
         grantType: Schema.optional(Schema.String),
-        allowedModels: Schema.optional(Schema.Array(Schema.String)),
         reason: Schema.optional(Schema.String),
         githubUserId: Schema.optional(Schema.String),
         githubLogin: Schema.optional(Schema.String),

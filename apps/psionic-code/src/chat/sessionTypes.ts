@@ -306,6 +306,8 @@ const NON_MUTATING_INSPECTION_BINARIES = new Set([
   "hostname",
   "id",
   "whoami",
+  "credits",
+  "claim",
   "sort",
   "uniq",
   "cut",

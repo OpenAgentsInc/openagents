@@ -10,18 +10,12 @@ import { CurrentAccount } from "./middleware/RequireAccount.spec";
 import {
   deductAccountCreditsInTx,
   executeCreditGrantInTx as executeCreditGrantCoreInTx,
-  HELIUM_CREDITS_ALLOWED_MODELS,
-  HELIUM_CREDITS_CANONICAL_MODEL,
-  HELIUM_CREDITS_EXPIRY_MS,
-  HELIUM_CREDITS_GITHUB_MIN_AGE_MS,
-  HELIUM_CREDITS_GRANT_TYPE,
-  HELIUM_CREDITS_MICROS,
-  isModelScopedGrant,
   isStarterGrantType,
-  LEGACY_STARTER_GRANT_TYPE,
   parseTeamCreditAccountId,
   resolveBillingAccountId,
-  resolveGrantAllowedModels,
+  STARTER_CREDIT_EXPIRY_MS,
+  STARTER_CREDIT_MICROS,
+  STARTER_GITHUB_MIN_AGE_MS,
   STARTER_GRANT_TYPE,
   teamCreditAccountId,
 } from "./shared/credits";
@@ -253,13 +247,9 @@ const computeCreditStatus = (
   nowMs: number,
   starterClaimsUsed: number,
   starterClaimsCap: number,
-  heliumClaimsUsed = 0,
-  heliumClaimsCap = starterClaimsCap,
 ) => {
   let activeTotal = 0;
   let nearestExpiryMs: number | null = null;
-  let heliumCreditsUsdMicros = 0;
-  let heliumCreditsExpiresAtMs: number | null = null;
   let updatedMs = balance?.updatedMs ?? 0;
   type GrantSnapshot = {
     readonly grantId: string;
@@ -274,8 +264,6 @@ const computeCreditStatus = (
     readonly exhausted: boolean;
   };
   let starterGrant: GrantSnapshot | null = null;
-  let heliumGrant: GrantSnapshot | null = null;
-  let heliumSelfClaimed = false;
 
   for (const grant of grants) {
     if (grant.updatedMs > updatedMs) updatedMs = grant.updatedMs;
@@ -297,31 +285,6 @@ const computeCreditStatus = (
     if (isStarterGrantType(grant.grantType) && starterGrant === null) {
       starterGrant = snap;
     }
-    if (grant.grantType === HELIUM_CREDITS_GRANT_TYPE) {
-      heliumSelfClaimed = true;
-    }
-    const allowedModels = resolveGrantAllowedModels(grant);
-    const isScoped = allowedModels.length > 0;
-    const isHeliumScoped = isScoped && allowedModels.includes(HELIUM_CREDITS_CANONICAL_MODEL);
-    if (isHeliumScoped) {
-      if (
-        heliumGrant === null ||
-        (activeMicros > 0 && heliumGrant.activeMicros <= 0) ||
-        (activeMicros > 0 && grant.expiresAtMs < heliumGrant.expiresAtMs)
-      ) {
-        heliumGrant = snap;
-      }
-      if (activeMicros > 0) {
-        heliumCreditsUsdMicros += activeMicros;
-        if (heliumCreditsExpiresAtMs === null || grant.expiresAtMs < heliumCreditsExpiresAtMs) {
-          heliumCreditsExpiresAtMs = grant.expiresAtMs;
-        }
-      }
-      continue;
-    }
-    if (isScoped || isModelScopedGrant(grant)) {
-      continue;
-    }
     if (activeMicros > 0) {
       activeTotal += activeMicros;
       if (nearestExpiryMs === null || grant.expiresAtMs < nearestExpiryMs) {
@@ -330,8 +293,7 @@ const computeCreditStatus = (
     }
   }
 
-  const starterCapReached = true;
-  const heliumCreditsCapReached = heliumClaimsUsed >= heliumClaimsCap;
+  const starterCapReached = starterClaimsUsed >= starterClaimsCap;
 
   if (grants.length === 0 && balance !== null) {
     const expiry = balance.promoNearestExpiryMs;
@@ -345,13 +307,6 @@ const computeCreditStatus = (
       starterClaimsUsed,
       starterClaimsCap,
       starterCapReached,
-      heliumCreditsUsdMicros: 0,
-      heliumCreditsExpiresAtMs: null,
-      heliumCreditsClaimed: false,
-      heliumGrant: null,
-      heliumCreditsClaimsUsed: heliumClaimsUsed,
-      heliumCreditsClaimsCap: heliumClaimsCap,
-      heliumCreditsCapReached,
       nearestExpiryMs: expiry,
       updatedMs,
     };
@@ -359,9 +314,6 @@ const computeCreditStatus = (
 
   if (nearestExpiryMs === null && starterGrant !== null) {
     nearestExpiryMs = starterGrant.expiresAtMs;
-  }
-  if (heliumCreditsExpiresAtMs === null && heliumGrant !== null) {
-    heliumCreditsExpiresAtMs = heliumGrant.expiresAtMs;
   }
 
   return {
@@ -372,13 +324,6 @@ const computeCreditStatus = (
     starterClaimsUsed,
     starterClaimsCap,
     starterCapReached,
-    heliumCreditsUsdMicros,
-    heliumCreditsExpiresAtMs,
-    heliumCreditsClaimed: heliumSelfClaimed || heliumGrant !== null,
-    heliumGrant,
-    heliumCreditsClaimsUsed: heliumClaimsUsed,
-    heliumCreditsClaimsCap: heliumClaimsCap,
-    heliumCreditsCapReached,
     nearestExpiryMs,
     updatedMs,
   };
@@ -387,27 +332,9 @@ const computeCreditStatus = (
 const readStarterClaimsCount = () =>
   Effect.gen(function* () {
     const reader = yield* DatabaseReader;
-    const [v100, v50] = yield* Effect.all([
-      reader
-        .table("creditGrants")
-        .index("by_grantType", (q) => q.eq("grantType", STARTER_GRANT_TYPE))
-        .collect()
-        .pipe(Effect.orDie),
-      reader
-        .table("creditGrants")
-        .index("by_grantType", (q) => q.eq("grantType", LEGACY_STARTER_GRANT_TYPE))
-        .collect()
-        .pipe(Effect.orDie),
-    ]);
-    return v100.length + v50.length;
-  });
-
-const readHeliumClaimsCount = () =>
-  Effect.gen(function* () {
-    const reader = yield* DatabaseReader;
     const rows = yield* reader
       .table("creditGrants")
-      .index("by_grantType", (q) => q.eq("grantType", HELIUM_CREDITS_GRANT_TYPE))
+      .index("by_grantType", (q) => q.eq("grantType", STARTER_GRANT_TYPE))
       .collect()
       .pipe(Effect.orDie);
     return rows.length;
@@ -431,18 +358,13 @@ const readAccountCreditStatus = (
       .index("by_accountId", (q) => q.eq("accountId", accountId))
       .collect()
       .pipe(Effect.orDie);
-    const [starterClaimsUsed, heliumClaimsUsed] = yield* Effect.all([
-      readStarterClaimsCount(),
-      readHeliumClaimsCount(),
-    ]);
+    const starterClaimsUsed = yield* readStarterClaimsCount();
     return computeCreditStatus(
       accountId,
       Option.getOrNull(balanceOpt),
       grants,
       nowMs,
       starterClaimsUsed,
-      cap,
-      heliumClaimsUsed,
       cap,
     );
   });
@@ -585,39 +507,12 @@ const checkGitHubClaimedInternal = FunctionImpl.make(
       if (cleanId.length === 0) {
         return { claimed: false, claimedByAccountId: null, githubLogin: null };
       }
-      const existing = yield* reader
-        .table("creditGrants")
-        .index("by_githubUserId", (q) => q.eq("githubUserId", cleanId))
-        .first()
-        .pipe(Effect.orDie);
-      if (Option.isNone(existing)) {
-        return { claimed: false, claimedByAccountId: null, githubLogin: null };
-      }
-      return {
-        claimed: true,
-        claimedByAccountId: existing.value.accountId,
-        githubLogin: existing.value.githubLogin,
-      };
-    }),
-);
-
-const checkGitHubHeliumClaimedInternal = FunctionImpl.make(
-  schema,
-  accountsSpec,
-  "checkGitHubHeliumClaimedInternal",
-  ({ githubUserId }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      const clean = githubUserId.trim();
-      if (clean.length === 0) {
-        return { claimed: false, claimedByAccountId: null, githubLogin: null };
-      }
       const rows = yield* reader
         .table("creditGrants")
-        .index("by_githubUserId", (q) => q.eq("githubUserId", clean))
+        .index("by_githubUserId", (q) => q.eq("githubUserId", cleanId))
         .collect()
         .pipe(Effect.orDie);
-      const existing = rows.find((g) => g.grantType === HELIUM_CREDITS_GRANT_TYPE);
+      const existing = rows.find((g) => isStarterGrantType(g.grantType));
       if (existing === undefined) {
         return { claimed: false, claimedByAccountId: null, githubLogin: null };
       }
@@ -629,10 +524,10 @@ const checkGitHubHeliumClaimedInternal = FunctionImpl.make(
     }),
 );
 
-const claimGitHubHeliumCreditsInternal = FunctionImpl.make(
+const claimGitHubStarterCreditsInternal = FunctionImpl.make(
   schema,
   accountsSpec,
-  "claimGitHubHeliumCreditsInternal",
+  "claimGitHubStarterCreditsInternal",
   ({ accountId, githubCreatedAtMs, githubLogin, githubUserId, maxClaims, nowMs }) =>
     Effect.gen(function* () {
       const reader = yield* DatabaseReader;
@@ -658,14 +553,14 @@ const claimGitHubHeliumCreditsInternal = FunctionImpl.make(
         .index("by_accountId", (q) => q.eq("accountId", cleanAccount))
         .collect()
         .pipe(Effect.orDie);
-      const existingSelf = acctGrants.find((g) => g.grantType === HELIUM_CREDITS_GRANT_TYPE);
+      const existingSelf = acctGrants.find((g) => isStarterGrantType(g.grantType));
       if (existingSelf !== undefined) {
         const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return {
           ok: true,
           alreadyClaimedBySelf: true,
           code: "already_claimed",
-          message: "Helium Credits have already been claimed on this account.",
+          message: "Credits have already been claimed on this account.",
           status,
         };
       }
@@ -675,14 +570,14 @@ const claimGitHubHeliumCreditsInternal = FunctionImpl.make(
         .index("by_githubUserId", (q) => q.eq("githubUserId", cleanGhId))
         .collect()
         .pipe(Effect.orDie);
-      const existingByGh = ghRows.find((g) => g.grantType === HELIUM_CREDITS_GRANT_TYPE);
+      const existingByGh = ghRows.find((g) => isStarterGrantType(g.grantType));
       if (existingByGh !== undefined) {
         const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return {
           ok: false,
           alreadyClaimedBySelf: false,
           code: "github_already_claimed",
-          message: "This GitHub account has already claimed Helium Credits.",
+          message: "This GitHub account has already claimed its credits.",
           status,
         };
       }
@@ -690,38 +585,38 @@ const claimGitHubHeliumCreditsInternal = FunctionImpl.make(
       if (
         !Number.isFinite(githubCreatedAtMs) ||
         githubCreatedAtMs <= 0 ||
-        now - githubCreatedAtMs < HELIUM_CREDITS_GITHUB_MIN_AGE_MS
+        now - githubCreatedAtMs < STARTER_GITHUB_MIN_AGE_MS
       ) {
         const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return {
           ok: false,
           alreadyClaimedBySelf: false,
           code: "github_account_too_new",
-          message: "GitHub account must be at least 30 days old to claim Helium Credits.",
+          message: "GitHub account must be at least 30 days old to claim credits.",
           status,
         };
       }
 
-      const used = yield* readHeliumClaimsCount();
+      const used = yield* readStarterClaimsCount();
       if (used >= cap) {
         const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return {
           ok: false,
           alreadyClaimedBySelf: false,
-          code: "helium_credits_cap_reached",
-          message: "All self-serve Helium Credits claims have been allocated.",
+          code: "starter_credits_cap_reached",
+          message: "All starter credit spots have been claimed.",
           status,
         };
       }
 
       const core = yield* executeCreditGrantCoreInTx({
         accountId: cleanAccount,
-        grantId: `helium_credits_50_gh_${cleanGhId}`,
-        amountMicros: HELIUM_CREDITS_MICROS,
-        expiresAtMs: now + HELIUM_CREDITS_EXPIRY_MS,
-        grantType: HELIUM_CREDITS_GRANT_TYPE,
-        allowedModels: HELIUM_CREDITS_ALLOWED_MODELS,
-        reason: `Helium Credits ($50.00 · 3d · Helium only) for @${cleanGhLogin || cleanGhId}`,
+        grantId: `github_starter_10_gh_${cleanGhId}`,
+        amountMicros: STARTER_CREDIT_MICROS,
+        expiresAtMs: now + STARTER_CREDIT_EXPIRY_MS,
+        grantType: STARTER_GRANT_TYPE,
+        allowStarterGrantType: true,
+        reason: `GitHub starter credits ($10.00) for @${cleanGhLogin || cleanGhId}`,
         githubUserId: cleanGhId,
         githubLogin: cleanGhLogin,
         nowMs: now,
@@ -733,33 +628,13 @@ const claimGitHubHeliumCreditsInternal = FunctionImpl.make(
           ok: false,
           alreadyClaimedBySelf: false,
           code: core.code ?? "grant_failed",
-          message: core.message ?? "Could not issue Helium Credits.",
+          message: core.message ?? "Could not issue credits.",
           status,
         };
       }
       return {
         ok: true,
         alreadyClaimedBySelf: core.alreadyGranted,
-        status,
-      };
-    }),
-);
-
-const claimGitHubStarterCreditsInternal = FunctionImpl.make(
-  schema,
-  accountsSpec,
-  "claimGitHubStarterCreditsInternal",
-  ({ accountId, maxClaims, nowMs }) =>
-    Effect.gen(function* () {
-      const now = nowMs ?? Date.now();
-      const cap = normalizeMaxClaims(maxClaims);
-      const cleanAccount = accountId.trim();
-      const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
-      return {
-        ok: false,
-        alreadyClaimedBySelf: false,
-        code: "starter_credits_disabled",
-        message: "The free starter credits program has ended.",
         status,
       };
     }),
@@ -787,7 +662,6 @@ const grantCreditsInternal = FunctionImpl.make(
   ({
     accountId,
     actorAccountId,
-    allowedModels,
     amountMicros,
     expiresAtMs,
     githubLogin,
@@ -806,7 +680,6 @@ const grantCreditsInternal = FunctionImpl.make(
       teamId,
       actorAccountId,
       grantType,
-      allowedModels,
       reason,
       githubUserId,
       githubLogin,
@@ -1679,10 +1552,8 @@ export default GroupImpl.make(schema, accountsSpec)
     Layer.provide(getReferralStats),
     Layer.provide(getCreditStatusInternal),
     Layer.provide(checkGitHubClaimedInternal),
-    Layer.provide(checkGitHubHeliumClaimedInternal),
   )
   .pipe(
-    Layer.provide(claimGitHubHeliumCreditsInternal),
     Layer.provide(claimGitHubStarterCreditsInternal),
     Layer.provide(bumpStarterCreditsTo100Internal),
     Layer.provide(grantCreditsInternal),

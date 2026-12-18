@@ -307,8 +307,7 @@ const PromoCodeEntrySchema = Schema.Struct({
   code: Schema.String,
   amountUsd: Schema.Number,
   expiryDays: Schema.optional(Schema.Number),
-  label: Schema.optional(Schema.String),
-  allowedModels: Schema.optional(Schema.Array(Schema.String))
+  label: Schema.optional(Schema.String)
 })
 
 const PromoCodeCatalogSchema = Schema.fromJsonString(Schema.Array(PromoCodeEntrySchema))
@@ -1026,13 +1025,7 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             grantId: `redeem_${codeDigest}_${ctx.billingAccountId}`,
             amountMicros,
             expiresAtMs: nowMs + expiryDays * 24 * 60 * 60 * 1000,
-            grantType:
-              matched.allowedModels && matched.allowedModels.includes("google/gemini-helium")
-                ? "helium_credits_admin"
-                : "promo_redeem",
-            ...(matched.allowedModels && matched.allowedModels.length > 0
-              ? { allowedModels: matched.allowedModels }
-              : {}),
+            grantType: "promo_redeem",
             reason: matched.label?.trim() || "Redeemed credit code",
             nowMs
           })
