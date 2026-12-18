@@ -4,6 +4,7 @@
 import fs from "node:fs"
 import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
+import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 
@@ -108,6 +109,7 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
         }
       ] as const)
     : []),
+  ...delegatesCapabilities.getBuiltinSlashCommands(),
   {
     name: "mode",
     kind: "local",

@@ -31,6 +31,15 @@ export interface EnterpriseManagedPolicyTelemetry {
   readonly headers?: Readonly<Record<string, string>> | undefined
 }
 
+export interface EnterpriseManagedPolicyDelegation {
+  readonly allowPaidCredits?: boolean | undefined
+  readonly allowExternalHarness?: boolean | undefined
+  readonly disallowedHarnesses?: ReadonlyArray<string> | undefined
+  readonly maxSessionSpendUsdCeiling?: number | undefined
+  readonly maxSubagentSpendUsdCeiling?: number | undefined
+  readonly requireSensitiveDataBlock?: boolean | undefined
+}
+
 export interface EnterpriseManagedPolicy {
   readonly schemaVersion?: number | undefined
   readonly organizationId?: string | undefined
@@ -64,6 +73,7 @@ export interface EnterpriseManagedPolicy {
   readonly managedMcpServers?: ReadonlyArray<string> | undefined
   readonly deniedMcpServers?: ReadonlyArray<string> | undefined
   readonly telemetry?: EnterpriseManagedPolicyTelemetry | undefined
+  readonly delegation?: EnterpriseManagedPolicyDelegation | undefined
   readonly raw?: Readonly<Record<string, unknown>> | undefined
 }
 
@@ -270,6 +280,39 @@ export function normalizeEnterpriseManagedPolicy(
     }
   }
 
+  let delegation: EnterpriseManagedPolicyDelegation | undefined
+  if (isPlainObject(source["delegation"])) {
+    const d = source["delegation"] as Record<string, unknown>
+    const maxSess =
+      typeof d["maxSessionSpendUsdCeiling"] === "number" &&
+      Number.isFinite(d["maxSessionSpendUsdCeiling"]) &&
+      d["maxSessionSpendUsdCeiling"] >= 0
+        ? d["maxSessionSpendUsdCeiling"]
+        : undefined
+    const maxSub =
+      typeof d["maxSubagentSpendUsdCeiling"] === "number" &&
+      Number.isFinite(d["maxSubagentSpendUsdCeiling"]) &&
+      d["maxSubagentSpendUsdCeiling"] >= 0
+        ? d["maxSubagentSpendUsdCeiling"]
+        : undefined
+    delegation = {
+      ...(asOptionalBoolean(d["allowPaidCredits"]) !== undefined
+        ? { allowPaidCredits: asOptionalBoolean(d["allowPaidCredits"]) }
+        : {}),
+      ...(asOptionalBoolean(d["allowExternalHarness"]) !== undefined
+        ? { allowExternalHarness: asOptionalBoolean(d["allowExternalHarness"]) }
+        : {}),
+      ...(asStringArray(d["disallowedHarnesses"]) !== undefined
+        ? { disallowedHarnesses: asStringArray(d["disallowedHarnesses"]) }
+        : {}),
+      ...(maxSess !== undefined ? { maxSessionSpendUsdCeiling: maxSess } : {}),
+      ...(maxSub !== undefined ? { maxSubagentSpendUsdCeiling: maxSub } : {}),
+      ...(asOptionalBoolean(d["requireSensitiveDataBlock"]) !== undefined
+        ? { requireSensitiveDataBlock: asOptionalBoolean(d["requireSensitiveDataBlock"]) }
+        : {})
+    }
+  }
+
   const permissions = isPlainObject(source["permissions"])
     ? (source["permissions"] as SettingsPermissionsBlock)
     : undefined
@@ -338,6 +381,7 @@ export function normalizeEnterpriseManagedPolicy(
       ? { deniedMcpServers: asStringArray(source["deniedMcpServers"]) }
       : {}),
     ...(telemetry !== undefined ? { telemetry } : {}),
+    ...(delegation !== undefined ? { delegation } : {}),
     raw: source
   }
 }

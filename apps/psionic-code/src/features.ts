@@ -20,6 +20,7 @@ declare global {
   const __PSIONIC_FEATURE_UPDATER__: boolean | undefined
   const __PSIONIC_FEATURE_DEV_TBENCH__: boolean | undefined
   const __PSIONIC_FEATURE_WORKSPACE_TRUST__: boolean | undefined
+  const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
 }
 
 export interface PsionicFeatureFlags {
@@ -30,6 +31,7 @@ export interface PsionicFeatureFlags {
   readonly updater: boolean
   readonly devTbench: boolean
   readonly workspaceTrust: boolean
+  readonly delegates: boolean
 }
 
 export function getBuildProfile(): PsionicBuildProfile {
@@ -98,6 +100,10 @@ export function isExperimentalMistral5NanoEnabled(
   return raw === "1" || raw === "true" || raw === "yes"
 }
 
+export function isDelegatesFeatureEnabled(): boolean {
+  return typeof __PSIONIC_FEATURE_DELEGATES__ !== "undefined" && __PSIONIC_FEATURE_DELEGATES__ === true
+}
+
 export function getPsionicFeatureFlags(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): PsionicFeatureFlags {
@@ -108,6 +114,7 @@ export function getPsionicFeatureFlags(
     otel: isOtelFeatureEnabled(),
     updater: isUpdaterFeatureEnabled(),
     devTbench: isDevTbenchFeatureEnabled(),
-    workspaceTrust: isWorkspaceTrustFeatureEnabled(env)
+    workspaceTrust: isWorkspaceTrustFeatureEnabled(env),
+    delegates: isDelegatesFeatureEnabled()
   }
 }

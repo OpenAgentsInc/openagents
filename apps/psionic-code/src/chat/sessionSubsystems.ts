@@ -8,7 +8,9 @@ import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneD
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import * as Match from "effect/Match"
 import { cloudCapabilities } from "#capabilities/cloud"
+import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchCapabilities } from "#capabilities/tbench"
+import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import {
   ImplicitTeamManager,
@@ -296,6 +298,7 @@ export function buildSessionSystemPrompt(deps: {
   readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
   readonly pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile>
   readonly memoryPromptSectionSnapshot: string
+  readonly delegationPromptSection?: string | undefined
   readonly toolSurfaceMode: ToolSurfaceMode
   readonly depth: number
   readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>
@@ -366,6 +369,9 @@ export function buildSessionSystemPrompt(deps: {
   if (invokedSkillsBlock.length > 0) sections.push(invokedSkillsBlock)
   if (deps.memoryPromptSectionSnapshot.length > 0) {
     sections.push(deps.memoryPromptSectionSnapshot)
+  }
+  if (deps.delegationPromptSection && deps.delegationPromptSection.length > 0) {
+    sections.push(deps.delegationPromptSection)
   }
   const catalogTools =
     deps.toolSurfaceMode === "lean" && deps.depth === 0
@@ -937,6 +943,7 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
   readonly createChildSession: (
     input: SubagentSessionFactoryInput
   ) => import("./subagent.ts").SubagentSessionLike
+  readonly delegationHost?: SessionDelegationHost | undefined
 }): {
   readonly teamManager: ImplicitTeamManager | undefined
   readonly subagentTool: SubagentWorkspaceTool | undefined
@@ -1055,6 +1062,7 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
       },
       registry: deps.subagents,
       taskRuntime: deps.taskRuntime,
+      delegationHost: deps.delegationHost,
       wrapApprovalHandler: ({ workerId, workerName, leaderHandler, signal }) => {
         if (!leaderHandler) return undefined
         return async (req) => {
@@ -1099,6 +1107,14 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
       createChildSession: deps.createChildSession
     })
     extraBuiltins.push(subagentTool)
+  }
+
+  if (depth === 0 && delegatesCapabilities.delegatesEnabled && deps.delegationHost) {
+    for (const policyTool of deps.delegationHost.getPolicyTools()) {
+      if (!resolvedTools.some((t) => t.name === policyTool.name)) {
+        extraBuiltins.push(policyTool)
+      }
+    }
   }
 
   if (

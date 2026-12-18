@@ -1,0 +1,396 @@
+/**
+ * Live `#capabilities/delegates` adapter enabled ONLY in Psionic Code v0.3+
+ * (`--conditions=psionic-delegates` or `--conditions=psionic-cloud`).
+ *
+ * Never imported in `v0.2` (`local-psionic`) builds.
+ */
+import * as Effect from "effect/Effect"
+import {
+  DelegationPolicyStore,
+  createDelegationPolicyTools,
+  formatDelegationPolicyPromptSection
+} from "../chat/delegationPolicy.ts"
+import { resolveDelegationRoute } from "../chat/delegationRouter.ts"
+import {
+  executeDelegationSlashCommandEffect,
+  executeDelegationSlashCommandSync
+} from "../chat/delegationCommands.ts"
+import {
+  SubagentHarnessError,
+  SubagentHarnessRegistry,
+  type SubagentHarnessAdapter,
+  type SubagentHarnessAvailability,
+  type SubagentHarnessDispatchInput
+} from "../chat/subagentHarnesses.ts"
+import { matchCatalogModel, optionToEndpoint } from "../chat/provider.ts"
+import { resolveSubagentReasoningEffort } from "../chat/subagent.ts"
+import type {
+  CreateSessionDelegationHostOptions,
+  DelegatesCapabilities,
+  SessionDelegationDispatchRequest,
+  SessionDelegationHost
+} from "./delegates.types.ts"
+
+function createLocalPsionicAdapter(
+  options: CreateSessionDelegationHostOptions,
+  getActiveDispatchRequest: () => SessionDelegationDispatchRequest | undefined
+): SubagentHarnessAdapter {
+  return {
+    id: "psionic-local",
+    displayName: "Local Psionic",
+    billingSource: "local-free",
+    probeAvailability: () =>
+      Effect.sync(() => {
+        const ep = options.getEndpoint()
+        const catalog = options.getCatalog()
+        const localModels = catalog
+          .filter((m) => m.status === "live" || m.provider.startsWith("psionic-"))
+          .map((m) => ({
+            id: m.id,
+            label: m.label,
+            aliases: [...(m.aliases ?? [])]
+          }))
+        const models =
+          localModels.length > 0
+            ? localModels
+            : [{ id: ep.model, label: ep.model, aliases: ["pq4a", "local"] }]
+        return {
+          harness: "psionic-local",
+          displayName: "Local Psionic",
+          ready: true,
+          billingSource: "local-free",
+          models,
+          statusSummary: `$0.00 · ${ep.model} (${ep.provider})`
+        } satisfies SubagentHarnessAvailability
+      }),
+    createSession: (input: SubagentHarnessDispatchInput) =>
+      Effect.gen(function* () {
+        const activeReq = getActiveDispatchRequest()
+        if (!activeReq) {
+          return yield* Effect.fail(
+            new SubagentHarnessError({
+              harness: "psionic-local",
+              code: "launch_failed",
+              message: "Internal error: local Psionic harness invoked without dispatch context."
+            })
+          )
+        }
+        const parentEndpoint = options.getEndpoint()
+        const catalog = options.getCatalog()
+        let resolvedEndpoint = parentEndpoint
+        const requestedModel = input.target.model?.trim()
+        if (requestedModel && requestedModel.length > 0 && requestedModel !== "inherit") {
+          const matched = matchCatalogModel(catalog, requestedModel)
+          if (matched && matched.status !== "local-installed") {
+            resolvedEndpoint = optionToEndpoint(matched)
+          }
+        }
+        const effort = resolveSubagentReasoningEffort(
+          input.target.effort ?? activeReq.requestedEffort,
+          options.getParentReasoningEffort(),
+          options.getDefaultSubagentEffort()
+        )
+        const session = activeReq.createLocalChildSession({
+          endpoint: resolvedEndpoint,
+          effort,
+          maxSpendUsd: input.maxSpendUsd
+        })
+        return {
+          session,
+          resolvedHarness: "psionic-local",
+          resolvedModel: resolvedEndpoint.model,
+          resolvedEffort: effort,
+          billingSource: "local-free",
+          localEndpoint: resolvedEndpoint,
+          getEstimatedUsd: () => 0
+        }
+      })
+  }
+}
+
+function makeSessionDelegationHost(
+  options: CreateSessionDelegationHostOptions
+): SessionDelegationHost {
+  const store = new DelegationPolicyStore({
+    cwd: options.cwd,
+    homeDir: options.homeDir,
+    getManagedCeiling: options.getManagedCeiling
+  })
+  const registry = new SubagentHarnessRegistry()
+
+  let currentDispatchReq: SessionDelegationDispatchRequest | undefined
+  let cachedAvailabilities: ReadonlyArray<SubagentHarnessAvailability> = [
+    {
+      harness: "psionic-local",
+      displayName: "Local Psionic",
+      ready: true,
+      billingSource: "local-free",
+      models: [{ id: options.getEndpoint().model, label: options.getEndpoint().model, aliases: ["pq4a"] }],
+      statusSummary: `$0.00 · ${options.getEndpoint().model}`
+    }
+  ]
+  let sessionSpentUsd = 0
+  let hasConfirmedPaidInSession = false
+  let advisorHint: string | undefined
+  const externalSessionIds = new Map<string, string>()
+
+  registry.register(createLocalPsionicAdapter(options, () => currentDispatchReq))
+  if (options.extraHarnesses) {
+    for (const adapter of options.extraHarnesses) {
+      registry.register(adapter)
+    }
+  }
+
+  const refreshAvailabilities = (): Effect.Effect<ReadonlyArray<SubagentHarnessAvailability>> =>
+    registry.probeAll().pipe(
+      Effect.tap((list) =>
+        Effect.sync(() => {
+          cachedAvailabilities = list
+        })
+      )
+    )
+
+  const policyTools = createDelegationPolicyTools({
+    store,
+    getDepth: options.getDepth,
+    getPermissionMode: options.getPermissionMode,
+    getActiveApprovalHandler: options.getActiveApprovalHandler,
+    getSessionSpentUsd: () => sessionSpentUsd,
+    probeAvailabilities: refreshAvailabilities
+  })
+
+  return {
+    store,
+    getPolicyTools: () => policyTools,
+    formatPromptSection: () => {
+      if (options.getDepth() > 0) return ""
+      return formatDelegationPolicyPromptSection({
+        snapshot: store.getEffective(),
+        availabilities: cachedAvailabilities,
+        sessionSpentUsd,
+        advisorHint
+      })
+    },
+    refreshAvailabilities,
+    setAdvisorHint: (hint) => {
+      advisorHint = hint
+    },
+    getSessionSpentUsd: () => sessionSpentUsd,
+    recordSubagentSpendUsd: (usd) => {
+      if (Number.isFinite(usd) && usd > 0) {
+        sessionSpentUsd += usd
+      }
+    },
+    lookupExternalSessionId: (subagentId) => externalSessionIds.get(subagentId),
+    rememberExternalSessionId: (subagentId, extId) => {
+      if (extId.trim().length > 0) {
+        externalSessionIds.set(subagentId, extId.trim())
+      }
+    },
+    registerHarness: (adapter) => {
+      registry.register(adapter)
+    },
+    dispatchSubagent: (request) =>
+      Effect.gen(function* () {
+        const snapshot = store.getEffective()
+        const availabilities = yield* refreshAvailabilities()
+
+        const route = yield* resolveDelegationRoute(
+          {
+            description: request.description,
+            prompt: request.prompt,
+            evidenceBriefing: request.evidenceBriefing,
+            requestedHarness: request.requestedHarness,
+            requestedModel: request.requestedModel,
+            requestedEffort: request.requestedEffort,
+            tier: request.tier,
+            customProfile: request.customProfile
+          },
+          {
+            policy: snapshot.policy,
+            managedCeiling: snapshot.layers.managed,
+            availabilities,
+            sessionSpentUsd,
+            hasConfirmedPaidInSession,
+            permissionMode: request.permissionMode,
+            onApprovalRequest: request.onApprovalRequest
+          }
+        )
+
+        if (!route.ok) {
+          return { ok: false as const, error: route.error }
+        }
+        if (route.paidConfirmedNow) {
+          hasConfirmedPaidInSession = true
+        }
+
+        // Try selected target first, then walk remaining ready fallback candidates if session creation fails.
+        const selectedAdapter = registry.get(route.selected.harness)
+        if (!selectedAdapter) {
+          return {
+            ok: false as const,
+            error: `Selected subagent harness '${route.selected.harness}' is not registered.`
+          }
+        }
+
+        const buildDispatchInput = (target = route.selected): SubagentHarnessDispatchInput => ({
+          subagentId: request.subagentId,
+          subagentType: request.subagentType,
+          customProfile: request.customProfile,
+          description: request.description,
+          prompt: request.prompt,
+          target,
+          cwd: request.cwd,
+          worktreePath: request.worktreePath,
+          worktreeNotice: request.worktreeNotice,
+          permissionMode: request.permissionMode,
+          maxTurns: request.maxTurns,
+          parentForkSnapshot: request.parentForkSnapshot,
+          forkTurns: request.forkTurns,
+          evidenceBriefing: request.evidenceBriefing,
+          resumeExternalSessionId: request.resumeExternalSessionId,
+          maxSpendUsd: route.effectiveMaxSpendUsd,
+          sidechainWriter: request.sidechainWriter
+        })
+
+        currentDispatchReq = request
+        try {
+          const primaryAttempt = yield* Effect.result(
+            selectedAdapter.createSession(buildDispatchInput(route.selected))
+          )
+          if (primaryAttempt._tag === "Success") {
+            const handle = primaryAttempt.success
+            return {
+              ok: true as const,
+              session: handle.session,
+              harness: handle.resolvedHarness,
+              model: handle.resolvedModel,
+              effort: handle.resolvedEffort,
+              billingSource: handle.billingSource,
+              localEndpoint: handle.localEndpoint,
+              fallbackNotice: route.fallbackNotice,
+              quotaNotice: handle.quotaNotice,
+              getExternalSessionId: handle.getExternalSessionId,
+              getEstimatedUsd: handle.getEstimatedUsd,
+              release: handle.release
+            }
+          }
+
+          // Runtime fallback if primary harness failed at launch/quota time
+          const primaryErr = primaryAttempt.failure
+          for (const fb of snapshot.policy.defaults.fallbackChain) {
+            if (fb.harness.toLowerCase() === route.selected.harness.toLowerCase()) continue
+            const fbRoute = yield* resolveDelegationRoute(
+              {
+                description: request.description,
+                prompt: request.prompt,
+                evidenceBriefing: request.evidenceBriefing,
+                requestedHarness: fb.harness,
+                requestedModel: fb.model,
+                requestedEffort: fb.effort ?? request.requestedEffort,
+                customProfile: request.customProfile
+              },
+              {
+                policy: snapshot.policy,
+                managedCeiling: snapshot.layers.managed,
+                availabilities: availabilities.map((a) =>
+                  a.harness.toLowerCase() === route.selected.harness.toLowerCase()
+                    ? { ...a, ready: false, unavailableReason: primaryErr.message }
+                    : a
+                ),
+                sessionSpentUsd,
+                hasConfirmedPaidInSession,
+                permissionMode: request.permissionMode,
+                onApprovalRequest: request.onApprovalRequest
+              }
+            )
+            if (!fbRoute.ok) continue
+            const fbAdapter = registry.get(fbRoute.selected.harness)
+            if (!fbAdapter) continue
+            const fbAttempt = yield* Effect.result(
+              fbAdapter.createSession(buildDispatchInput(fbRoute.selected))
+            )
+            if (fbAttempt._tag === "Success") {
+              const handle = fbAttempt.success
+              return {
+                ok: true as const,
+                session: handle.session,
+                harness: handle.resolvedHarness,
+                model: handle.resolvedModel,
+                effort: handle.resolvedEffort,
+                billingSource: handle.billingSource,
+                localEndpoint: handle.localEndpoint,
+                fallbackNotice: `${route.selected.harness} failed (${primaryErr.message}) -> fell back to ${handle.resolvedHarness} (${handle.resolvedModel})`,
+                quotaNotice: handle.quotaNotice,
+                getExternalSessionId: handle.getExternalSessionId,
+                getEstimatedUsd: handle.getEstimatedUsd,
+                release: handle.release
+              }
+            }
+          }
+
+          return {
+            ok: false as const,
+            error: `Harness '${route.selected.harness}' failed: ${primaryErr.message}`
+          }
+        } finally {
+          currentDispatchReq = undefined
+        }
+      }),
+    executeSlashCommand: (rawArgs) =>
+      executeDelegationSlashCommandEffect(rawArgs, {
+        store,
+        getSessionSpentUsd: () => sessionSpentUsd,
+        probeAvailabilities: refreshAvailabilities
+      }),
+    executeSlashCommandSync: (rawArgs) =>
+      executeDelegationSlashCommandSync(rawArgs, {
+        store,
+        getSessionSpentUsd: () => sessionSpentUsd,
+        getCachedAvailabilities: () => cachedAvailabilities
+      }),
+    dispose: () => Effect.void
+  }
+}
+
+export const delegatesCapabilities: DelegatesCapabilities = {
+  delegatesEnabled: true,
+
+  getAgentToolExtraParameters() {
+    return {
+      harness: {
+        type: "string",
+        description:
+          "Optional subagent execution harness ('auto', 'psionic-local', 'psionic-cloud', or 'antigravity-acp'). Defaults to 'auto' (follows the user's Delegation Policy Statement)."
+      },
+      tier: {
+        type: "string",
+        enum: ["easy", "standard", "escalate"],
+        description:
+          "Optional task difficulty tier ('easy', 'standard', 'escalate') mapped through the user's Delegation Policy Statement."
+      },
+      resume: {
+        type: "string",
+        description:
+          "Optional prior subagentId to resume an earlier subagent session on the same harness."
+      }
+    }
+  },
+
+  getBuiltinSlashCommands() {
+    return [
+      {
+        name: "delegation",
+        kind: "local",
+        description:
+          "Inspect or update your subagent delegation policy statement, USD caps, and harness preferences",
+        argumentHint: "[set|prefer|budget|confirm|setup|history|revert|reset]"
+      }
+    ]
+  },
+
+  createSessionDelegationHost(options) {
+    if (options.getDepth() > 0) return undefined
+    return makeSessionDelegationHost(options)
+  }
+}

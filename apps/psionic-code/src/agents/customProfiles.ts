@@ -71,6 +71,8 @@ export interface CustomAgentProfile {
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly mcpServers?: ReadonlyArray<string> | undefined
   readonly memoryScope?: AgentMemoryScope | undefined
+  readonly harness?: string | undefined
+  readonly maxSpendUsd?: number | undefined
 }
 
 const AGENT_PROFILE_SUBDIRS = [
@@ -154,6 +156,19 @@ export function parseCustomAgentProfileFile(
     const memoryScope = parseMemoryScope(
       frontmatter["memoryScope"] ?? frontmatter["memory-scope"] ?? frontmatter["memory_scope"]
     )
+    const harness = normalizeFrontmatterString(
+      frontmatter["harness"] ?? frontmatter["subagent-harness"] ?? frontmatter["subagent_harness"]
+    )
+    const rawMaxSpend =
+      frontmatter["maxSpendUsd"] ?? frontmatter["max-spend-usd"] ?? frontmatter["max_spend_usd"]
+    const parsedMaxSpend =
+      typeof rawMaxSpend === "number"
+        ? rawMaxSpend
+        : typeof rawMaxSpend === "string"
+          ? Number.parseFloat(rawMaxSpend)
+          : Number.NaN
+    const maxSpendUsd =
+      Number.isFinite(parsedMaxSpend) && parsedMaxSpend >= 0 ? parsedMaxSpend : undefined
 
     const systemPrompt =
       trimmedBody.length > 0
@@ -173,7 +188,9 @@ export function parseCustomAgentProfileFile(
       ...(effort !== undefined ? { effort } : {}),
       ...(permissionMode !== undefined ? { permissionMode } : {}),
       ...(mcpServers !== undefined ? { mcpServers } : {}),
-      ...(memoryScope !== undefined ? { memoryScope } : {})
+      ...(memoryScope !== undefined ? { memoryScope } : {}),
+      ...(harness !== undefined ? { harness } : {}),
+      ...(maxSpendUsd !== undefined ? { maxSpendUsd } : {})
     }
   } catch {
     return undefined

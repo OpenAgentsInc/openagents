@@ -14,7 +14,9 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
+import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchCapabilities } from "#capabilities/tbench"
+import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   formatCustomAgentProfilesSection,
@@ -402,6 +404,7 @@ export interface CommandSessionAdapter {
   readonly setSubagentModel: (model: string | undefined) => void
   readonly getSubagentEffort: () => ReasoningEffortProfile | undefined
   readonly setSubagentEffort: (effort: ReasoningEffortProfile | undefined) => void
+  readonly getDelegationHost?: (() => SessionDelegationHost | undefined) | undefined
   readonly getAvailableCloudSubagentModels: () => ReadonlyArray<string>
   readonly getToolSurfaceMode: () => ToolSurfaceMode
   readonly setToolSurfaceMode: (mode: ToolSurfaceMode) => void
@@ -1123,6 +1126,25 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       text: lines.join("\n")
     }
   },
+
+  ...(delegatesCapabilities.delegatesEnabled
+    ? {
+        delegation: (args: string, _raw: string, ctx: CommandSessionAdapter) => {
+          const host = ctx.getDelegationHost?.()
+          if (!host) {
+            return {
+              kind: "output" as const,
+              text: "Delegation policy is only available in top-level sessions."
+            }
+          }
+          const result = host.executeSlashCommandSync(args)
+          return {
+            kind: "output" as const,
+            text: result.output
+          }
+        }
+      }
+    : {}),
 
   agents: (args, _raw, ctx) => {
     const parts = args

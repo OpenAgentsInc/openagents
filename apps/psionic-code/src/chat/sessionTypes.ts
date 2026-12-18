@@ -18,6 +18,7 @@ import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { CloudOtelExporterLike } from "../capabilities/cloud.types.ts"
+import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import { makeAgentId, makeSessionId, type AgentId, type SessionId, type TurnId } from "../contracts/ids.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import type { HookDefinition, HookReloadResult } from "../hooks/index.ts"
@@ -1062,6 +1063,7 @@ export interface SessionCommandAdapterTarget {
   setSubagentModel(model: string | undefined): void
   getSubagentEffort(): ReasoningEffortProfile | undefined
   setSubagentEffort(effort: ReasoningEffortProfile | undefined): void
+  getDelegationHost(): SessionDelegationHost | undefined
   getToolSurfaceMode(): ToolSurfaceMode
   getTools(): ReadonlyArray<WorkspaceTool>
   getHistory(): ReadonlyArray<ChatMessage>
@@ -1187,6 +1189,7 @@ export function buildSessionCommandAdapter(
     setSubagentModel: (model) => session.setSubagentModel(model),
     getSubagentEffort: () => session.getSubagentEffort(),
     setSubagentEffort: (effort) => session.setSubagentEffort(effort),
+    getDelegationHost: () => session.getDelegationHost(),
     getAvailableCloudSubagentModels: priv.getAvailableCloudSubagentModels,
     getToolSurfaceMode: () => session.getToolSurfaceMode(),
     setToolSurfaceMode: priv.setToolSurfaceModeRaw,

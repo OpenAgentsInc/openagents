@@ -24,6 +24,11 @@
       "psionic-cloud": "./src/capabilities/cloud.live.ts",
       "default": "./src/capabilities/cloud.disabled.ts"
     },
+    "#capabilities/delegates": {
+      "psionic-delegates": "./src/capabilities/delegates.live.ts",
+      "psionic-cloud": "./src/capabilities/delegates.live.ts",
+      "default": "./src/capabilities/delegates.disabled.ts"
+    },
     "#capabilities/tbench": {
       "psionic-dev-tbench-disabled": "./src/capabilities/tbench.disabled.ts",
       "psionic-dev-tbench": "./src/capabilities/tbench.live.ts",

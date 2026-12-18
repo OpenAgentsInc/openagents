@@ -34,6 +34,8 @@ import {
   type CustomAgentProfile
 } from "../agents/customProfiles.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
+import { delegatesCapabilities } from "#capabilities/delegates"
+import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { makeAgentId, type AgentId, type TaskId, type ToolCallId } from "../contracts/ids.ts"
@@ -155,6 +157,11 @@ export interface SubagentRecord {
   activitySummary?: string | undefined
   readonly prompt: string
   readonly model: string
+  readonly harness?: string | undefined
+  readonly billingSource?: string | undefined
+  estimatedUsd?: number | undefined
+  externalSessionId?: string | undefined
+  quotaNotice?: string | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly forkMode?: ForkContextMode | undefined
@@ -315,7 +322,10 @@ const AgentToolArgsSchema = Schema.Struct({
   max_turns: Schema.optionalKey(Schema.Number),
   isolation: Schema.optionalKey(SubagentIsolation),
   fork_turns: Schema.optionalKey(Schema.Number),
-  run_in_background: Schema.optionalKey(Schema.Boolean)
+  run_in_background: Schema.optionalKey(Schema.Boolean),
+  harness: Schema.optionalKey(Schema.String),
+  tier: Schema.optionalKey(Schema.Literals(["easy", "standard", "escalate"])),
+  resume: Schema.optionalKey(Schema.String)
 })
 export type AgentToolArgs = typeof AgentToolArgsSchema.Type
 
@@ -409,6 +419,7 @@ export interface SubagentToolDeps {
   readonly getEvidenceBriefing?: (() => string | undefined) | undefined
   readonly registry?: SubagentRegistry | undefined
   readonly taskRuntime?: TaskRuntime | undefined
+  readonly delegationHost?: SessionDelegationHost | undefined
   readonly onSubagentStart?:
     | ((info: {
         readonly subagentId: AgentId
@@ -1472,7 +1483,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         }
       }
 
-      const resolvedEndpoint = resolveSubagentEndpoint(
+      const delegationHost = delegatesCapabilities.delegatesEnabled ? deps.delegationHost : undefined
+      const fallbackResolvedEndpoint = resolveSubagentEndpoint(
         args.model ?? customProfile?.model,
         parentEndpoint,
         deps.getCatalog(),
@@ -1482,13 +1494,16 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           mode: deps.getMode()
         }
       )
-      if (!resolvedEndpoint.ok) {
+      if (!delegationHost && !fallbackResolvedEndpoint.ok) {
         return {
           ok: false,
           preview: "model unavailable",
-          content: resolvedEndpoint.error
+          content: fallbackResolvedEndpoint.error
         }
       }
+      const initialEndpoint: ChatEndpoint = fallbackResolvedEndpoint.ok
+        ? fallbackResolvedEndpoint.endpoint
+        : parentEndpoint
 
       subagentSequence += 1
       const subagentId = makeAgentId(`subagent-${subagentSequence}`)
@@ -1572,111 +1587,251 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         deps.getSkills?.() ?? discoverAllSkills(effectiveCwd, { homeDir: deps.getHomeDir?.() })
       const sessionsDir = resolveSessionsDir(deps.getHomeDir?.())
 
-      let systemPrompt: string
-      let initialHistory: ReadonlyArray<ChatMessage> | undefined
+      const buildChildSessionForEndpoint = (
+        targetEndpoint: ChatEndpoint,
+        targetEffort: ReasoningEffortProfile
+      ): {
+        readonly session: SubagentSessionLike
+        readonly forkMode: ForkContextMode | undefined
+        readonly childPrompt: string
+        readonly sidechain: SubagentSidechainTranscript | undefined
+      } => {
+        let sp: string
+        let ih: ReadonlyArray<ChatMessage> | undefined
+        let cp = args.prompt
+        let fm: ForkContextMode | undefined
+
+        if (subagentType === "fork" && !customProfile && parentForkSnapshot) {
+          const builtFork = buildPsionicForkContext({
+            parentSnapshot: parentForkSnapshot,
+            childEndpoint: targetEndpoint,
+            childDirectivePrompt: args.prompt,
+            forkTurns: args.fork_turns,
+            worktreeNotice: worktreeHandle?.worktreeNotice
+          })
+          fm = builtFork.mode
+          ih = builtFork.initialHistory
+          cp = builtFork.childPrompt
+          sp =
+            builtFork.mode === "same_model_cache_exact" && builtFork.systemPrompt !== undefined
+              ? builtFork.systemPrompt
+              : buildSubagentSystemPrompt({
+                  subagentType,
+                  customProfile,
+                  description: args.description,
+                  cwd: effectiveCwd,
+                  endpoint: targetEndpoint,
+                  mode,
+                  reasoningEffort: targetEffort,
+                  tools: childTools,
+                  evidenceBriefing: deps.getEvidenceBriefing?.(),
+                  sessionsDir,
+                  worktreeNotice: worktreeHandle?.worktreeNotice
+                })
+        } else {
+          sp = buildSubagentSystemPrompt({
+            subagentType,
+            customProfile,
+            description: args.description,
+            cwd: effectiveCwd,
+            endpoint: targetEndpoint,
+            mode,
+            reasoningEffort: targetEffort,
+            tools: childTools,
+            evidenceBriefing: deps.getEvidenceBriefing?.(),
+            sessionsDir,
+            worktreeNotice: worktreeHandle?.worktreeNotice
+          })
+        }
+
+        const parentTranscript = deps.getParentTranscript?.()
+        const sc: SubagentSidechainTranscript | undefined = parentTranscript
+          ? createSubagentSidechainTranscript({
+              parentTranscriptFilePath: parentTranscript.filePath,
+              parentSessionId: parentTranscript.sessionId,
+              subagentId,
+              subagentType,
+              description: args.description,
+              cwd: effectiveCwd,
+              endpoint: targetEndpoint,
+              reasoningEffort: targetEffort,
+              permissionMode: childPermissionMode,
+              forkMode: fm,
+              worktreePath: worktreeHandle?.worktreePath
+            })
+          : undefined
+
+        const combinedAllowedPolicy =
+          hooks.allowedToolsOverride && hooks.allowedToolsOverride.length > 0
+            ? hooks.allowedToolsOverride
+            : customProfile?.allowedTools
+
+        const session = deps.createChildSession({
+          endpoint: targetEndpoint,
+          systemPrompt: sp,
+          catalog: deps.getCatalog(),
+          mode,
+          reasoningEffort: targetEffort,
+          permissionMode: childPermissionMode,
+          tools: childTools,
+          skills: inheritedSkills,
+          initialHistory: ih,
+          transcript: sc?.writer,
+          worktreeRoot: worktreeHandle?.worktreePath,
+          subagentType,
+          ...(combinedAllowedPolicy !== undefined
+            ? { allowedToolsPolicy: combinedAllowedPolicy }
+            : {}),
+          ...(customProfile?.disallowedTools !== undefined
+            ? { disallowedToolsPolicy: customProfile.disallowedTools }
+            : {}),
+          ...(customProfile?.memoryScope !== undefined
+            ? { memoryScope: customProfile.memoryScope }
+            : {}),
+          cwd: effectiveCwd,
+          maxToolRounds: maxTurns,
+          depth: deps.getDepth() + 1
+        })
+
+        return { session, forkMode: fm, childPrompt: cp, sidechain: sc }
+      }
+
+      let childSession: SubagentSessionLike
       let childPrompt = args.prompt
       let forkMode: ForkContextMode | undefined
+      let sidechain: SubagentSidechainTranscript | undefined
+      let activeEndpoint: ChatEndpoint | undefined = initialEndpoint
+      let activeModelName = initialEndpoint.model
+      let activeEffort: ReasoningEffortProfile = effectiveEffort
+      let activeHarness: string | undefined
+      let activeBillingSource: string | undefined
+      let fallbackNotice: string | undefined
+      let quotaNotice: string | undefined
+      let getExternalSessionId: (() => string | undefined) | undefined
+      let getEstimatedUsd: (() => number) | undefined
+      let releaseHarness: (() => Effect.Effect<void>) | undefined
 
-      if (subagentType === "fork" && !customProfile && parentForkSnapshot) {
-        const builtFork = buildPsionicForkContext({
-          parentSnapshot: parentForkSnapshot,
-          childEndpoint: resolvedEndpoint.endpoint,
-          childDirectivePrompt: args.prompt,
-          forkTurns: args.fork_turns,
-          worktreeNotice: worktreeHandle?.worktreeNotice
-        })
-        forkMode = builtFork.mode
-        initialHistory = builtFork.initialHistory
-        childPrompt = builtFork.childPrompt
-        systemPrompt =
-          builtFork.mode === "same_model_cache_exact" && builtFork.systemPrompt !== undefined
-            ? builtFork.systemPrompt
-            : buildSubagentSystemPrompt({
-                subagentType,
-                customProfile,
-                description: args.description,
-                cwd: effectiveCwd,
-                endpoint: resolvedEndpoint.endpoint,
-                mode,
-                reasoningEffort: effectiveEffort,
-                tools: childTools,
-                evidenceBriefing: deps.getEvidenceBriefing?.(),
-                sessionsDir,
-                worktreeNotice: worktreeHandle?.worktreeNotice
-              })
-      } else {
-        systemPrompt = buildSubagentSystemPrompt({
+      if (delegationHost) {
+        const requestedHarness =
+          "harness" in args && typeof args.harness === "string" ? args.harness : undefined
+        const requestedTier =
+          "tier" in args &&
+          (args.tier === "easy" || args.tier === "standard" || args.tier === "escalate")
+            ? args.tier
+            : undefined
+        const resumeId =
+          "resume" in args && typeof args.resume === "string" ? args.resume.trim() : undefined
+        const resumeExternalSessionId = resumeId
+          ? delegationHost.lookupExternalSessionId(resumeId) ?? resumeId
+          : undefined
+
+        const dispatched = yield* delegationHost.dispatchSubagent({
+          subagentId,
           subagentType,
           customProfile,
           description: args.description,
+          prompt: args.prompt,
+          requestedHarness,
+          requestedModel: args.model ?? customProfile?.model ?? deps.getDefaultSubagentModel?.(),
+          requestedEffort: args.reasoning_effort ?? customProfile?.effort,
+          tier: requestedTier,
+          resumeExternalSessionId,
           cwd: effectiveCwd,
-          endpoint: resolvedEndpoint.endpoint,
-          mode,
-          reasoningEffort: effectiveEffort,
-          tools: childTools,
+          worktreePath: worktreeHandle?.worktreePath,
+          worktreeNotice: worktreeHandle?.worktreeNotice,
+          permissionMode: childPermissionMode,
+          maxTurns,
+          parentForkSnapshot,
+          forkTurns: args.fork_turns,
           evidenceBriefing: deps.getEvidenceBriefing?.(),
-          sessionsDir,
-          worktreeNotice: worktreeHandle?.worktreeNotice
+          onApprovalRequest: hooks.onApprovalRequest,
+          createLocalChildSession: ({ endpoint, effort }) => {
+            const built = buildChildSessionForEndpoint(endpoint, effort)
+            forkMode = built.forkMode
+            childPrompt = built.childPrompt
+            sidechain = built.sidechain
+            activeEndpoint = endpoint
+            return built.session
+          },
+          createCloudChildSession: ({ endpoint, effort }) => {
+            const built = buildChildSessionForEndpoint(endpoint, effort)
+            forkMode = built.forkMode
+            childPrompt = built.childPrompt
+            sidechain = built.sidechain
+            activeEndpoint = undefined
+            return built.session
+          }
         })
+
+        if (!dispatched.ok) {
+          if (worktreeHandle) {
+            finalizeIsolatedWorktree(worktreeHandle)
+          }
+          return {
+            ok: false,
+            preview: "delegation unavailable",
+            content: dispatched.error
+          }
+        }
+        childSession = dispatched.session
+        activeHarness = dispatched.harness
+        activeModelName = dispatched.model
+        activeEffort = dispatched.effort
+        activeBillingSource = dispatched.billingSource
+        activeEndpoint = dispatched.localEndpoint
+        fallbackNotice = dispatched.fallbackNotice
+        quotaNotice = dispatched.quotaNotice
+        getExternalSessionId = dispatched.getExternalSessionId
+        getEstimatedUsd = dispatched.getEstimatedUsd
+        releaseHarness = dispatched.release
+        if (fallbackNotice) {
+          hooks.onProgress?.(fallbackNotice)
+        }
+        // For external harnesses (e.g. antigravity-acp) that did not create a local sidechain via buildChildSessionForEndpoint,
+        // still persist a durable sidechain transcript if the parent has a transcript.
+        if (!sidechain) {
+          const parentTranscript = deps.getParentTranscript?.()
+          if (parentTranscript) {
+            sidechain = createSubagentSidechainTranscript({
+              parentTranscriptFilePath: parentTranscript.filePath,
+              parentSessionId: parentTranscript.sessionId,
+              subagentId,
+              subagentType,
+              description: args.description,
+              cwd: effectiveCwd,
+              endpoint: {
+                provider: activeHarness,
+                protocol: "openai",
+                baseUrl: `harness://${activeHarness}`,
+                model: activeModelName
+              },
+              reasoningEffort: activeEffort,
+              permissionMode: childPermissionMode,
+              worktreePath: worktreeHandle?.worktreePath
+            })
+          }
+        }
+      } else {
+        const built = buildChildSessionForEndpoint(initialEndpoint, effectiveEffort)
+        childSession = built.session
+        forkMode = built.forkMode
+        childPrompt = built.childPrompt
+        sidechain = built.sidechain
+        activeEndpoint = initialEndpoint
+        activeModelName = initialEndpoint.model
+        activeEffort = effectiveEffort
       }
-
-      const parentTranscript = deps.getParentTranscript?.()
-      const sidechain: SubagentSidechainTranscript | undefined = parentTranscript
-        ? createSubagentSidechainTranscript({
-            parentTranscriptFilePath: parentTranscript.filePath,
-            parentSessionId: parentTranscript.sessionId,
-            subagentId,
-            subagentType,
-            description: args.description,
-            cwd: effectiveCwd,
-            endpoint: resolvedEndpoint.endpoint,
-            reasoningEffort: effectiveEffort,
-            permissionMode: childPermissionMode,
-            forkMode,
-            worktreePath: worktreeHandle?.worktreePath
-          })
-        : undefined
-
-      const combinedAllowedPolicy =
-        hooks.allowedToolsOverride && hooks.allowedToolsOverride.length > 0
-          ? hooks.allowedToolsOverride
-          : customProfile?.allowedTools
-
-      const childSession = deps.createChildSession({
-        endpoint: resolvedEndpoint.endpoint,
-        systemPrompt,
-        catalog: deps.getCatalog(),
-        mode,
-        reasoningEffort: effectiveEffort,
-        permissionMode: childPermissionMode,
-        tools: childTools,
-        skills: inheritedSkills,
-        initialHistory,
-        transcript: sidechain?.writer,
-        worktreeRoot: worktreeHandle?.worktreePath,
-        subagentType,
-        ...(combinedAllowedPolicy !== undefined
-          ? { allowedToolsPolicy: combinedAllowedPolicy }
-          : {}),
-        ...(customProfile?.disallowedTools !== undefined
-          ? { disallowedToolsPolicy: customProfile.disallowedTools }
-          : {}),
-        ...(customProfile?.memoryScope !== undefined
-          ? { memoryScope: customProfile.memoryScope }
-          : {}),
-        cwd: effectiveCwd,
-        maxToolRounds: maxTurns,
-        depth: deps.getDepth() + 1
-      })
 
       const startedAt = Date.now()
       const purposeSummary = condensePurposeSummary(args.description, args.prompt)
-      const selectedSummary = selectSubagentSummaryEndpoint({
-        subagentEndpoint: resolvedEndpoint.endpoint,
-        catalog: deps.getCatalog(),
-        mode,
-        cloudAuth: deps.getCloudAuth?.()
-      })
+      const selectedSummary = activeEndpoint
+        ? selectSubagentSummaryEndpoint({
+            subagentEndpoint: activeEndpoint,
+            catalog: deps.getCatalog(),
+            mode,
+            cloudAuth: deps.getCloudAuth?.()
+          })
+        : undefined
       const record: SubagentRecord = deps.registry
         ? deps.registry.createRecord({
             id: subagentId,
@@ -1685,8 +1840,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             purposeSummary,
             activitySummary: "Starting up",
             prompt: args.prompt,
-            model: resolvedEndpoint.endpoint.model,
-            reasoningEffort: effectiveEffort,
+            model: activeModelName,
+            ...(activeHarness ? { harness: activeHarness } : {}),
+            ...(activeBillingSource ? { billingSource: activeBillingSource } : {}),
+            ...(quotaNotice ? { quotaNotice } : {}),
+            reasoningEffort: activeEffort,
             permissionMode: childPermissionMode,
             forkMode,
             sidechainTranscriptPath: sidechain?.jsonlPath,
@@ -1696,7 +1854,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             status: "running",
             progressSummary: args.description,
             session: childSession,
-            endpoint: resolvedEndpoint.endpoint,
+            endpoint: activeEndpoint,
             summaryEndpoint: selectedSummary?.endpoint,
             summarySingleSlot: selectedSummary?.singleSlotLocal
           })
@@ -1707,8 +1865,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             purposeSummary,
             activitySummary: "Starting up",
             prompt: args.prompt,
-            model: resolvedEndpoint.endpoint.model,
-            reasoningEffort: effectiveEffort,
+            model: activeModelName,
+            ...(activeHarness ? { harness: activeHarness } : {}),
+            ...(activeBillingSource ? { billingSource: activeBillingSource } : {}),
+            ...(quotaNotice ? { quotaNotice } : {}),
+            reasoningEffort: activeEffort,
             permissionMode: childPermissionMode,
             forkMode,
             sidechainTranscriptPath: sidechain?.jsonlPath,
@@ -1723,7 +1884,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             entries: [],
             abortController: createChildAbortController(),
             session: childSession,
-            endpoint: resolvedEndpoint.endpoint,
+            endpoint: activeEndpoint,
             summaryEndpoint: selectedSummary?.endpoint,
             summarySingleSlot: selectedSummary?.singleSlotLocal
           }
@@ -1733,7 +1894,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           subagentId,
           subagentType,
           description: args.description,
-          model: resolvedEndpoint.endpoint.model,
+          model: activeModelName,
           permissionMode: childPermissionMode,
           cwd: effectiveCwd,
           ...(sidechain?.jsonlPath !== undefined ? { sidechainPath: sidechain.jsonlPath } : {})
@@ -1749,6 +1910,19 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         readonly turnTokens: number
       }): WorkspaceToolOutput => {
         const durationMs = Date.now() - startedAt
+        const estimatedUsd = getEstimatedUsd?.()
+        if (estimatedUsd !== undefined && Number.isFinite(estimatedUsd) && estimatedUsd > 0) {
+          record.estimatedUsd = estimatedUsd
+          delegationHost?.recordSubagentSpendUsd(estimatedUsd)
+        }
+        const extId = getExternalSessionId?.()
+        if (extId) {
+          record.externalSessionId = extId
+          delegationHost?.rememberExternalSessionId(subagentId, extId)
+        }
+        if (releaseHarness) {
+          Effect.runFork(releaseHarness())
+        }
         sidechain?.writer.flushSync()
         if (deps.onSubagentStop) {
           Effect.runFork(
@@ -1782,6 +1956,10 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           durationMs,
           toolCount: runResult.turnTools,
           tokenCount: runResult.turnTokens,
+          ...(activeHarness ? { harness: activeHarness } : {}),
+          ...(activeBillingSource ? { billingSource: activeBillingSource } : {}),
+          ...(record.estimatedUsd !== undefined ? { estimatedUsd: record.estimatedUsd } : {}),
+          ...(record.externalSessionId ? { externalSessionId: record.externalSessionId } : {}),
           worktreePath: worktreeSummary?.removed ? undefined : worktreeHandle?.worktreePath,
           worktreeRemoved: worktreeSummary?.removed,
           ...(runResult.error ? { error: runResult.error } : {})
@@ -1824,6 +2002,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         if (worktreeGateNote) {
           extraBlocks.push(`<worktree_setup_gate>${worktreeGateNote}</worktree_setup_gate>`)
         }
+        if (fallbackNotice) {
+          extraBlocks.push(`<delegation_fallback>${fallbackNotice}</delegation_fallback>`)
+        }
 
         const tokenPart =
           runResult.turnTokens > 0 ? ` · ${runResult.turnTokens.toLocaleString("en-US")} tok` : ""
@@ -1832,8 +2013,13 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         const worktreeAttr =
           worktreeSummary?.changed ? ` worktree_path="${worktreeSummary.worktreePath}"` : ""
         const forkAttr = forkMode ? ` fork_mode="${forkMode}"` : ""
+        const harnessAttr = activeHarness ? ` harness="${activeHarness}"` : ""
+        const spendAttr =
+          record.estimatedUsd !== undefined && record.estimatedUsd > 0
+            ? ` usd="${record.estimatedUsd.toFixed(4)}"`
+            : ""
         const content = [
-          `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}" model="${resolvedEndpoint.endpoint.model}" reasoning_effort="${effectiveEffort}" permission_mode="${childPermissionMode}"${forkAttr}${worktreeAttr} tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
+          `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}"${harnessAttr} model="${activeModelName}" reasoning_effort="${activeEffort}" permission_mode="${childPermissionMode}"${forkAttr}${worktreeAttr}${spendAttr} tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
           boundedReport,
           ...extraBlocks,
           "</subagent_result>"
@@ -2088,7 +2274,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           type: "boolean",
           description:
             "Optional: launch the subagent asynchronously as a background task and return immediately with { taskId, agentId, outputFile, status: 'running' }."
-        }
+        },
+        ...(delegatesCapabilities.getAgentToolExtraParameters() as Record<string, never>)
       },
       required: ["description", "prompt"]
     },

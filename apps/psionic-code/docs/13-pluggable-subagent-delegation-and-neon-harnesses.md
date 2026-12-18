@@ -1,9 +1,9 @@
 # 13 — Pluggable Subagent Delegation, User Delegation Statements & Dual Neon Harnesses
 
-> **Status:** Architecture Specification (Pre-Implementation)
+> **Status:** Architecture Specification — Active Implementation (Epic `#14819`: Phase 1 `#14820`, Phase 2 `#14821`, Phase 3 `#14822`, Phase 4 `#14823`)
 > **Canonical Baseline Audited:** `origin/main` @ `630abf9f70` (`Psionic Code v0.2.1`)
 > **Date:** 2026-12-18
-> **Target Release:** Psionic Code `v0.3` (preserving `v0.2` local-Psionic bundle purity behind compile-time capability seams)
+> **Target Release:** **Psionic Code `v0.3+` ONLY** (hard compile-time DCE boundary: **0 bytes and 0 live UI/CLI/tool surfaces** in any `v0.2` `local-psionic` build cut while Phases 1–4 are merged into `main`)
 
 ---
 
@@ -528,13 +528,12 @@ To uphold the 4-layer purity contract established in [08-v02-local-only-audit.md
 
 | Capability Seam | `v0.2` (`local-psionic` default) | `v0.3` (`cloud` / hybrid release) |
 | :--- | :--- | :--- |
-| **`DelegationPolicyStore` & `get_delegation_policy` / `update_delegation_policy`** | Pure local module; only `psionic-local` harness registered (zero cloud strings/imports). | Full multi-harness policy across `psionic-local`, `psionic-cloud`, and `antigravity-acp`. |
-| **`#capabilities/cloud` (`__PSIONIC_FEATURE_CLOUD__`)** | Resolves to `cloud.disabled.ts` (0 bytes of OpenAgents Cloud auth/Neon wire). `psionic-cloud` harness is absent. | Resolves to `cloud.live.ts`. Registers `PsionicCloudHarness` (`google/gemini-4-neon`, `google/gemini-4-carbon`) billed via OpenAgents USD credits. |
-| **`#capabilities/delegates` (`__PSIONIC_FEATURE_EXTERNAL_DELEGATES__`, new)** | Resolves to `delegates.disabled.ts` (0 bytes of `agy acp` / subprocess runner). | Resolves to `delegates.live.ts`. Registers `AntigravityAcpHarness` (`agy acp` via `@openagentsinc/effect-acp`). |
+| **`#capabilities/delegates` (`__PSIONIC_FEATURE_DELEGATES__`) — ALL of Phases 1–4** | Resolves to `delegates.disabled.ts` (**0 bytes** of `DelegationPolicyStore`, `DelegationRouter`, `get_delegation_policy`, `update_delegation_policy`, `/delegation`, `harness`/`tier` schema fields, `psionic-cloud` harness, `antigravity-acp`, or `delegationAdvisor`). Any `v0.2.x` release cut while Phases 1–4 live on `main` exposes **zero** live delegation-policy or multi-harness UX. | Resolves to `delegates.live.ts` under `--conditions=psionic-delegates` / `--conditions=psionic-cloud`. Enables the full policy statement system, `/delegation`, `update_delegation_policy`, `psionic-local`, `antigravity-acp`, `delegationAdvisor`, and generic ACP template. |
+| **`#capabilities/cloud` (`__PSIONIC_FEATURE_CLOUD__`)** | Resolves to `cloud.disabled.ts` (0 bytes of OpenAgents Cloud auth/Neon wire). `psionic-cloud` harness is absent. | Resolves to `cloud.live.ts`. Enables `PsionicCloudHarness` (`google/gemini-4-neon`, `google/gemini-4-carbon`) billed via OpenAgents USD credits inside `delegates.live.ts`. |
 
-Separating `#capabilities/delegates` from `#capabilities/cloud` provides two immediate benefits:
-1. `pnpm --dir apps/psionic-code verify:purity` and `test:local` stay **100% green** with zero regressions to `v0.2` binaries.
-2. Users who want local PQ4A + local Official Antigravity (`agy acp` using their own Google Antigravity login) can use `antigravity-acp` **even without logging into OpenAgents Cloud**, while users logged into OpenAgents Cloud get seamless access to `psionic-cloud` Neon (and automatic fallback between both!).
+Separating `#capabilities/delegates` from `#capabilities/cloud` while gating **all 4 phases** behind `#capabilities/delegates` provides two immediate guarantees:
+1. `pnpm --dir apps/psionic-code verify:purity` and `test:local` stay **100% green** with explicit forbidden-module & forbidden-string assertions proving **0 bytes** of Phases 1–4 leak into any `v0.2` build cut from `main`.
+2. In `v0.3+`, users who want local PQ4A + local Official Antigravity (`agy acp` using their own Google Antigravity login) can run `antigravity-acp` **even without logging into OpenAgents Cloud**, while users logged into OpenAgents Cloud also get seamless access to `psionic-cloud` Neon (and automatic fallback between both!).
 
 ---
 

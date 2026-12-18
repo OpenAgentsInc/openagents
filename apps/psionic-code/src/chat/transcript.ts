@@ -1147,6 +1147,10 @@ export interface SubagentSidechainMeta {
   readonly provider: string
   readonly model: string
   readonly baseUrl: string
+  readonly harness?: string | undefined
+  readonly billingSource?: string | undefined
+  readonly estimatedUsd?: number | undefined
+  readonly externalSessionId?: string | undefined
   readonly reasoningEffort?: string | undefined
   readonly permissionMode?: string | undefined
   readonly forkMode?: string | undefined

@@ -51,7 +51,9 @@ export const LOCAL_PSIONIC_DEFINE_ARGS: readonly string[] = [
   "--define",
   "__PSIONIC_FEATURE_DEV_TBENCH__=true",
   "--define",
-  "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
+  "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false",
+  "--define",
+  "__PSIONIC_FEATURE_DELEGATES__=false"
 ]
 
 export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
@@ -64,6 +66,13 @@ export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
   "src/chat/customProviders.ts",
   "src/chat/rsiCloud.ts",
   "src/capabilities/cloud.live.ts",
+  "src/capabilities/delegates.live.ts",
+  "src/chat/delegationPolicy.ts",
+  "src/chat/delegationRouter.ts",
+  "src/chat/delegationCommands.ts",
+  "src/chat/subagentHarnesses.ts",
+  "src/chat/harnesses/",
+  "apps/psionic-code/src/delegates/",
   "packages/agent/src/tools/githubTools.ts"
 ]
 
@@ -102,7 +111,15 @@ export const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
   "decision-metal.metal",
   "127.0.0.1:18794",
   "127.0.0.1:8094",
-  "127.0.0.1:18197"
+  "127.0.0.1:18197",
+  // v0.3+ Pluggable Subagent Delegation & External Harnesses (0 bytes in v0.2)
+  "update_delegation_policy",
+  "get_delegation_policy",
+  "delegation-policy.json",
+  "antigravity-acp",
+  "antigravityRuntime",
+  "antigravityPool",
+  "delegationAdvisor"
 ]
 
 const FORBIDDEN_HELP_TOKENS: readonly string[] = [
@@ -112,7 +129,8 @@ const FORBIDDEN_HELP_TOKENS: readonly string[] = [
   "self-hosted-runner",
   "provider",
   "inkling",
-  "--trust-workspace"
+  "--trust-workspace",
+  "delegation"
 ]
 
 export interface SmokeTestCheck {

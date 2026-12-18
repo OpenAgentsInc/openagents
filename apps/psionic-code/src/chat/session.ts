@@ -29,7 +29,9 @@ import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { cloudCapabilities } from "#capabilities/cloud"
+import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchCapabilities } from "#capabilities/tbench"
+import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
@@ -353,6 +355,8 @@ export class ChatSession {
   private readonly explicitModelOverride: boolean
   private readonly bareMode: boolean
   private activeTurnFetchImpl: typeof fetch | undefined
+  private activeTurnApprovalHandler: StructuredToolApprovalHandler | undefined
+  private readonly delegationHost: SessionDelegationHost | undefined
   private readonly taskDagStore: TaskDagStore
   private readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
   private skillHotReloadWatcher: SkillHotReloadWatcher | undefined
@@ -966,6 +970,23 @@ export class ChatSession {
         })
       )
 
+    this.delegationHost = delegatesCapabilities.createSessionDelegationHost({
+      cwd: this.cwd,
+      homeDir: this.homeDir,
+      getDepth: () => this.depth,
+      getEndpoint: () => this.endpoint,
+      getCatalog: () => this.catalog,
+      getMode: () => this.mode,
+      getCloudAuth: () => this.cloudAuth,
+      getPermissionMode: () => this.permissionMode,
+      getParentReasoningEffort: () => this.reasoningEffort,
+      getDefaultSubagentModel: () => this.subagentModel,
+      getDefaultSubagentEffort: () => this.subagentEffort,
+      getManagedCeiling: () => this.enterprisePolicy?.delegation,
+      getActiveApprovalHandler: () => this.activeTurnApprovalHandler,
+      createChildSession: createManagedChildSession
+    })
+
     const teamAndSubagents = createSessionTeamAndSubagentSubsystems({
       depth: this.depth,
       agentId: this.agentId,
@@ -1006,7 +1027,8 @@ export class ChatSession {
       getTools: () => this.getTools(),
       addSessionAllowRule: (toolName, pattern) => this.addSessionAllowRule(toolName, pattern),
       evaluateToolPermission: (toolName, opts) => this.evaluateToolPermission(toolName, opts),
-      createChildSession: createManagedChildSession
+      createChildSession: createManagedChildSession,
+      delegationHost: this.delegationHost
     })
     this.teamManager = teamAndSubagents.teamManager
     this.subagentTool = teamAndSubagents.subagentTool
@@ -1211,6 +1233,7 @@ export class ChatSession {
       workspaceInstructions: this.workspaceInstructions,
       pinnedGotchas: this.pinnedGotchas,
       memoryPromptSectionSnapshot: this.memoryPromptSectionSnapshot,
+      delegationPromptSection: this.delegationHost?.formatPromptSection(),
       toolSurfaceMode: this.toolSurfaceMode,
       depth: this.depth,
       dynamicToolCandidates:
@@ -1255,6 +1278,7 @@ export class ChatSession {
 
   getResolvedSystemPrompt(): string { return this.getSystemPrompt() }
   getMemoryStore(): PsionicMemoryStore { return this.memoryStore }
+  getDelegationHost(): SessionDelegationHost | undefined { return this.delegationHost }
   refreshMemoryPromptSection(): void { this.memoryPromptSectionSnapshot = this.memoryStore.formatPromptSection() }
   getMemoryConsolidator(): MemoryConsolidator { return this.memoryConsolidator }
   getCronScheduler(): CronScheduler { return this.cronScheduler }
@@ -2408,6 +2432,7 @@ export class ChatSession {
       }
     })
 
+    this.activeTurnApprovalHandler = options.onApprovalRequest
     return Stream.provideContext(
       runMultiStepTurn(this.createTurnLoopHost(), {
         userPrompt,
@@ -2419,6 +2444,12 @@ export class ChatSession {
         options
       }),
       this.engineContext
+    ).pipe(
+      Stream.ensuring(
+        Effect.sync(() => {
+          this.activeTurnApprovalHandler = undefined
+        })
+      )
     )
   }
 }

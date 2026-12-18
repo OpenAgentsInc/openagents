@@ -7,9 +7,10 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 export default defineConfig({
   root: here,
   resolve: {
-    conditions: ["psionic-cloud", "psionic-dev-tbench", "import", "module", "node", "default"],
+    conditions: ["psionic-cloud", "psionic-delegates", "psionic-dev-tbench", "import", "module", "node", "default"],
     alias: {
       "#capabilities/cloud": path.join(here, "src/capabilities/cloud.live.ts"),
+      "#capabilities/delegates": path.join(here, "src/capabilities/delegates.live.ts"),
       "#capabilities/tbench": path.join(here, "src/capabilities/tbench.live.ts"),
       "#capabilities/tbench-ui": path.join(here, "src/capabilities/tbenchUi.live.ts")
     }
@@ -21,7 +22,8 @@ export default defineConfig({
     __PSIONIC_FEATURE_OTEL__: "true",
     __PSIONIC_FEATURE_UPDATER__: "true",
     __PSIONIC_FEATURE_DEV_TBENCH__: "true",
-    __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false"
+    __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false",
+    __PSIONIC_FEATURE_DELEGATES__: "true"
   },
   test: {
     maxWorkers: 4,
