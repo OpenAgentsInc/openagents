@@ -22,6 +22,10 @@ export const MODEL_SUITES = [
   "packages/agent/tests/psionicEngineLifecycle.tear.ts",
   "packages/shared/tests/effectFlock.tear.ts",
   "apps/desktop/src/main/authModeCoordinator.tear.ts",
+  "apps/web/src/tests/tear/creditLedger.tear.ts",
+  "apps/web/src/tests/tear/sideEffectOutbox.tear.ts",
+  "apps/web/src/tests/tear/rateLimit.tear.ts",
+  "apps/web/src/tests/tear/githubWebhook.tear.ts",
   "apps/psionic-code/tests/tear/prompt-cache-stability.tear.ts",
   "apps/psionic-code/tests/tear/turn-lifecycle-races.tear.ts",
   "apps/psionic-code/tests/tear/subagent-and-task-scopes.tear.ts",
@@ -32,6 +36,7 @@ export const MODEL_SUITES = [
 export const SYSTEM_SUITES = [
   "packages/effect-acp/acpTransports.system.ts",
   "apps/web/src/tests/tear/hostHubStream.system.ts",
+  "apps/web/src/tests/tear/gatewayAndSessionHub.system.ts",
   "apps/psionic-code/tests/tear/server-attach-and-handoff.system.ts"
 ]
 

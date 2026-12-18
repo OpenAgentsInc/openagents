@@ -55,10 +55,11 @@ export default test<SystemAction>({
     const waiting = openLlmCalls(w)
     const out: Choice<SystemAction>[] = []
 
-    // Answer any open upstream LLM call (success or 500 error)
+    // Answer any open upstream LLM call (success, 500 error, or abrupt TCP transport cut)
     for (const c of waiting) {
       out.push(choice({ llm: { call: c.id, part: reply.json(200, { text: ANSWER }) } }, 3))
       out.push(choice({ llm: { call: c.id, part: reply.json(500, { error: "upstream_500" }) } }, 1))
+      out.push(choice({ llm: { call: c.id, part: reply.cut() } }, 1))
     }
 
     if (client.inFlight === 0 && waiting.length === 0) {
