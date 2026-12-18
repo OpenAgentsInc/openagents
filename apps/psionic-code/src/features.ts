@@ -21,6 +21,7 @@ declare global {
   const __PSIONIC_FEATURE_DEV_TBENCH__: boolean | undefined
   const __PSIONIC_FEATURE_WORKSPACE_TRUST__: boolean | undefined
   const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
+  const __PSIONIC_FEATURE_TRACE_SELLER__: boolean | undefined
 }
 
 export interface PsionicFeatureFlags {
@@ -32,6 +33,7 @@ export interface PsionicFeatureFlags {
   readonly devTbench: boolean
   readonly workspaceTrust: boolean
   readonly delegates: boolean
+  readonly traceSeller: boolean
 }
 
 export function getBuildProfile(): PsionicBuildProfile {
@@ -105,6 +107,31 @@ export function isDelegatesFeatureEnabled(): boolean {
   return typeof __PSIONIC_FEATURE_DELEGATES__ !== "undefined" && __PSIONIC_FEATURE_DELEGATES__ === true
 }
 
+export function isVersionAtLeast04(rawVersion: string): boolean {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(rawVersion.trim())
+  if (!m) return false
+  const major = Number.parseInt(m[1]!, 10)
+  const minor = Number.parseInt(m[2]!, 10)
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return false
+  return major > 0 || minor >= 4
+}
+
+export function isTraceSellerFeatureEnabled(
+  version?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  if (
+    typeof __PSIONIC_FEATURE_TRACE_SELLER__ === "undefined" ||
+    __PSIONIC_FEATURE_TRACE_SELLER__ !== true
+  ) {
+    return false
+  }
+  if (env["PSIONIC_V04_PREVIEW"] === "1") {
+    return true
+  }
+  return version !== undefined ? isVersionAtLeast04(version) : true
+}
+
 export function getPsionicFeatureFlags(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): PsionicFeatureFlags {
@@ -116,6 +143,7 @@ export function getPsionicFeatureFlags(
     updater: isUpdaterFeatureEnabled(),
     devTbench: isDevTbenchFeatureEnabled(),
     workspaceTrust: isWorkspaceTrustFeatureEnabled(env),
-    delegates: isDelegatesFeatureEnabled()
+    delegates: isDelegatesFeatureEnabled(),
+    traceSeller: isTraceSellerFeatureEnabled(undefined, env)
   }
 }

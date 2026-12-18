@@ -10,7 +10,9 @@ import * as Match from "effect/Match"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchCapabilities } from "#capabilities/tbench"
+import { traceSellerCapabilities } from "#capabilities/trace-seller"
 import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
+import type { SessionTraceSellerHost } from "../capabilities/traceSeller.types.ts"
 import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import {
   ImplicitTeamManager,
@@ -951,6 +953,7 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
     input: SubagentSessionFactoryInput
   ) => import("./subagent.ts").SubagentSessionLike
   readonly delegationHost?: SessionDelegationHost | undefined
+  readonly traceSellerHost?: SessionTraceSellerHost | undefined
 }): {
   readonly teamManager: ImplicitTeamManager | undefined
   readonly subagentTool: SubagentWorkspaceTool | undefined
@@ -1120,6 +1123,20 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
     for (const policyTool of deps.delegationHost.getPolicyTools()) {
       if (!resolvedTools.some((t) => t.name === policyTool.name)) {
         extraBuiltins.push(policyTool)
+      }
+    }
+  }
+
+  if (
+    typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" &&
+    __PSIONIC_FEATURE_TRACE_SELLER__ &&
+    depth === 0 &&
+    traceSellerCapabilities.traceSellerEnabled &&
+    deps.traceSellerHost
+  ) {
+    for (const tsTool of deps.traceSellerHost.getTools()) {
+      if (!resolvedTools.some((t) => t.name === tsTool.name)) {
+        extraBuiltins.push(tsTool)
       }
     }
   }

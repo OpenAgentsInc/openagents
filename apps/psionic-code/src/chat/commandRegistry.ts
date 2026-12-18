@@ -16,7 +16,9 @@ import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchCapabilities } from "#capabilities/tbench"
+import { traceSellerCapabilities } from "#capabilities/trace-seller"
 import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
+import type { SessionTraceSellerHost } from "../capabilities/traceSeller.types.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   formatCustomAgentProfilesSection,
@@ -673,6 +675,7 @@ export interface CommandSessionAdapter {
   readonly getSubagentEffort: () => ReasoningEffortProfile | undefined
   readonly setSubagentEffort: (effort: ReasoningEffortProfile | undefined) => void
   readonly getDelegationHost?: (() => SessionDelegationHost | undefined) | undefined
+  readonly getTraceSellerHost?: (() => SessionTraceSellerHost | undefined) | undefined
   readonly getAvailableCloudSubagentModels: () => ReadonlyArray<string>
   readonly getToolSurfaceMode: () => ToolSurfaceMode
   readonly setToolSurfaceMode: (mode: ToolSurfaceMode) => void
@@ -1499,6 +1502,33 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
             kind: "output" as const,
             text: result.output
           }
+        }
+      }
+    : {}),
+
+  ...(typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" &&
+  __PSIONIC_FEATURE_TRACE_SELLER__ &&
+  traceSellerCapabilities.traceSellerEnabled
+    ? {
+        "trace-seller": (args: string, _raw: string, ctx: CommandSessionAdapter) => {
+          const host = ctx.getTraceSellerHost?.()
+          if (!host) {
+            return {
+              kind: "output" as const,
+              text: "Trace Seller is only available in top-level sessions."
+            }
+          }
+          return host.executeTraceSellerSlashSync(args)
+        },
+        "sell-traces": (args: string, _raw: string, ctx: CommandSessionAdapter) => {
+          const host = ctx.getTraceSellerHost?.()
+          if (!host) {
+            return {
+              kind: "output" as const,
+              text: "Trace Seller is only available in top-level sessions."
+            }
+          }
+          return host.executeSellTracesSlashSync(args)
         }
       }
     : {}),

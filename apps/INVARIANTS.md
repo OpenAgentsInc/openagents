@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (8 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (9 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Session-history readers treat foreign conversations as bounded inert data
 
@@ -60,3 +60,10 @@ Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.conf
 - **Bounded `/health_generate` forward-step watchdog & parallel subagent `max_new_tokens=0` seeding (`localPsionic.ts`, `provider.ts`, `subagent.ts`, `commandRegistry.ts`).** `probePsionicHealthGenerate` (`/status --check` and stalled-TTFT turn diagnostics) distinguishes `"healthy"`, `"busy"`, and `"wedged"` (`504`/timeout) GPU queues with actionable recovery guidance; `provider.ts` and `/status` + `/usage` surface tiered `cached_tokens_details` (`device`/`host`/`l3`) and `meta_info.num_retractions`; and fanning out `>= 2` parallel subagents against a shared `max_new_tokens_zero` / PQ4A endpoint issues strictly one bounded `max_tokens: 0` (`max_new_tokens: 0` / `max_output_tokens: 0`) prefill seed with `serializeOpenAiWireTools` before launching the subagents.
 
 Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.config.ts tests/server-info-and-seeding.test.ts`, `pnpm --dir apps/psionic-code exec vitest run --config vitest.cloud.config.ts tests/server-info-and-seeding.test.ts`, `pnpm --dir apps/psionic-code verify:purity`, and `pnpm --dir apps/psionic-code verify:cloud`.
+
+## Psionic Code Trace Seller & OpenAgents Data Broker enforce strict `>= 0.4.0` zero-leakage gating, fail-closed secret scrubbing, and UUIDv5 Spark settlement
+
+- **Zero v0.2 / v0.3 bundle or route leakage.** `#capabilities/trace-seller` resolves to `traceSeller.disabled.ts` (`import type` only, `0` bytes and `0` CLI/slash/tool surfaces) across both `v0.2` (`local-psionic`) and `v0.3` (`0.3.x` `cloud`), verified on compiled binaries by `verify-local-bundle.ts` and `verify-cloud-bundle.ts`. Server routes `/api/v1/data-broker/*` (`dataBrokerRoutes.ts`) default to `404` unless `OA_DATA_BROKER_V04_ENABLED=1` and reject clients with `X-Psionic-Code-Version < 0.4.0` (`403 psionic_v04_required`).
+- **Opt-in standing consent, dual secret tripwire, and idempotent Spark payouts.** `@openagentsinc/trace-seller` mounts its 7 tools only after explicit `/trace-seller enable` consent, scrubs provider tokens, checksummed 12/24-word BIP-39 mnemonics, emails, and user home paths before enforcing `scanAtifForSecrets` on both client and server (`422`), auto-signs `TraceSaleAgreementV1` (`kind: 31920`) only when `termsSha256` matches accepted consent, normalizes every Spark `TransferId` through deterministic RFC-4122 UUIDv5 (`normalizeSparkTransferId`), and requires interactive approval on `spark_wallet_withdraw`.
+
+Checks: `pnpm --dir packages/shared exec vitest run tests/trace-broker.test.ts`, `pnpm --dir packages/trace-seller test`, `pnpm --dir apps/web exec vitest run src/tests/DataBrokerRoutes.test.ts`, `pnpm --dir apps/psionic-code test:v04`, and `pnpm --dir apps/psionic-code verify:cloud`.

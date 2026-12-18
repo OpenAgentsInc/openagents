@@ -47,6 +47,7 @@ import { PrereleaseGateConfig, resolvePrereleaseSurfaceState } from "./prereleas
 import { resolveLaunchV1CreditGateState } from "./launchStarterCredits.ts"
 import { ConversationImportUploadStore } from "./ConversationImportUploadStore.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
+import { DataBrokerService } from "./dataBroker/DataBrokerService.ts"
 import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { GatewayV1Service } from "./GatewayV1Service.ts"
@@ -78,6 +79,7 @@ import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
 import { BrowserSessionRoutes } from "./routes/browserSessionRoutes.ts"
 import { ComposerRoutes } from "./routes/composerRoutes.ts"
 import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
+import { DataBrokerRoutes } from "./routes/dataBrokerRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
 import { EncryptionRoutes } from "./routes/encryptionRoutes.ts"
@@ -197,7 +199,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       SessionEventStore.layerFromEnv,
       SessionUploadStore.layerFromEnv.pipe(Layer.provide(DocumentText.layer)),
       MemoryLedgerStore.layerFromEnv,
-      TraceArchiveStore.layerFromEnv,
+      DataBrokerService.layerFromEnv.pipe(Layer.provideMerge(TraceArchiveStore.layerFromEnv)),
       ConversationImportUploadStore.layerFromEnv
     ).pipe(Layer.provideMerge(EncryptionKeyServiceLive)),
     workosLayer,
@@ -589,6 +591,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     DesktopHostRoutes,
     MemoryChatInternalRoutes,
     TraceRoutes,
+    DataBrokerRoutes,
     StripeCreditsRoutes,
     VoiceClusterRoutes,
     EmbeddingsRoutes,

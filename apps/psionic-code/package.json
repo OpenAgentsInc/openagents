@@ -38,6 +38,10 @@
       "psionic-dev-tbench-disabled": "./src/capabilities/tbenchUi.disabled.ts",
       "psionic-dev-tbench": "./src/capabilities/tbenchUi.live.ts",
       "default": "./src/capabilities/tbenchUi.live.ts"
+    },
+    "#capabilities/trace-seller": {
+      "psionic-trace-seller": "./src/capabilities/traceSeller.live.ts",
+      "default": "./src/capabilities/traceSeller.disabled.ts"
     }
   },
   "scripts": {
@@ -46,6 +50,7 @@
     "test:local": "vitest run --config vitest.local.config.ts --maxWorkers=1",
     "test:cloud": "vitest run --config vitest.cloud.config.ts --maxWorkers=1",
     "test:dev": "vitest run --config vitest.dev.config.ts --maxWorkers=1",
+    "test:v04": "vitest run --config vitest.v04.config.ts --maxWorkers=1",
     "verify:purity": "bun scripts/verify-local-bundle.ts",
     "verify:cloud": "bun scripts/verify-cloud-bundle.ts",
     "dev": "bun src/cli.ts",
@@ -67,6 +72,7 @@
   "devDependencies": {
     "@anomaly/tear": "catalog:",
     "@effect/vitest": "catalog:effect",
+    "@openagentsinc/trace-seller": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

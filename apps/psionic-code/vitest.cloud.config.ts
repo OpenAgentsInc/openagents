@@ -12,7 +12,8 @@ export default defineConfig({
       "#capabilities/cloud": path.join(here, "src/capabilities/cloud.live.ts"),
       "#capabilities/delegates": path.join(here, "src/capabilities/delegates.live.ts"),
       "#capabilities/tbench": path.join(here, "src/capabilities/tbench.live.ts"),
-      "#capabilities/tbench-ui": path.join(here, "src/capabilities/tbenchUi.live.ts")
+      "#capabilities/tbench-ui": path.join(here, "src/capabilities/tbenchUi.live.ts"),
+      "#capabilities/trace-seller": path.join(here, "src/capabilities/traceSeller.disabled.ts")
     }
   },
   define: {
@@ -23,13 +24,14 @@ export default defineConfig({
     __PSIONIC_FEATURE_UPDATER__: "true",
     __PSIONIC_FEATURE_DEV_TBENCH__: "true",
     __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false",
-    __PSIONIC_FEATURE_DELEGATES__: "true"
+    __PSIONIC_FEATURE_DELEGATES__: "true",
+    __PSIONIC_FEATURE_TRACE_SELLER__: "false"
   },
   test: {
     maxWorkers: 4,
     setupFiles: ["./tests/setup-registry-guard.ts"],
     include: ["tests/**/*.test.ts"],
-    exclude: ["**/node_modules/**", "**/dist/**"],
+    exclude: ["**/node_modules/**", "**/dist/**", "tests/v04-*.test.ts"],
     environment: "node"
   }
 })

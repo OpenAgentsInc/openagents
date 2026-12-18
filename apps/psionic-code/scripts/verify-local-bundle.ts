@@ -53,7 +53,9 @@ export const LOCAL_PSIONIC_DEFINE_ARGS: readonly string[] = [
   "--define",
   "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false",
   "--define",
-  "__PSIONIC_FEATURE_DELEGATES__=false"
+  "__PSIONIC_FEATURE_DELEGATES__=false",
+  "--define",
+  "__PSIONIC_FEATURE_TRACE_SELLER__=false"
 ]
 
 export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
@@ -73,6 +75,9 @@ export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
   "src/chat/subagentHarnesses.ts",
   "src/chat/harnesses/",
   "apps/psionic-code/src/delegates/",
+  "src/capabilities/traceSeller.live.ts",
+  "packages/trace-seller/",
+  "packages/shared/src/trace-broker.ts",
   "packages/agent/src/tools/githubTools.ts"
 ]
 
@@ -119,7 +124,13 @@ export const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
   "antigravity-acp",
   "antigravityRuntime",
   "antigravityPool",
-  "delegationAdvisor"
+  "delegationAdvisor",
+  // v0.4+ Trace Seller & Embedded Spark Wallet (0 bytes in v0.2 and v0.3)
+  "trace_seller_sell",
+  "spark_wallet_withdraw",
+  "TraceSaleAgreementV1",
+  "sell-traces",
+  "data-broker"
 ]
 
 const FORBIDDEN_HELP_TOKENS: readonly string[] = [
@@ -130,7 +141,8 @@ const FORBIDDEN_HELP_TOKENS: readonly string[] = [
   "provider",
   "inkling",
   "--trust-workspace",
-  "delegation"
+  "delegation",
+  "trace-seller"
 ]
 
 export interface SmokeTestCheck {

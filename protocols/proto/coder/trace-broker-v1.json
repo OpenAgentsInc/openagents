@@ -1,0 +1,68 @@
+{
+  "note": "Psionic Code v0.4+ Trace Seller & OpenAgents Data Broker wire and local encrypted seed/config profiles (openagents.trace-sale-agreement.v1, openagents.trace-seller-config.v1, openagents.wallet-seed-enc.v1).",
+  "trace_sale_agreement": {
+    "schema": "openagents.trace-sale-agreement.v1",
+    "termsVersion": "2026-12-v1",
+    "termsSha256": "754ad1b41a17635d83381b2e897738f9d2ca6bc25e151af1d1ef36e56054ad46",
+    "quoteId": "q_example001",
+    "sellerAccountId": "acct_seller_example",
+    "sellerAgentPubkey": "17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+    "buyerEntity": "OpenAgents, Inc.",
+    "buyerDomain": "openagents.com",
+    "visibility": "private",
+    "attribution": "none",
+    "usageGrant": {
+      "modelTraining": true,
+      "rewardAndRouterTraining": true,
+      "internalEvaluationAndDistillation": true,
+      "publicDisplayOnOpenAgents": false,
+      "publicDatasetRedistribution": false,
+      "publicLicense": null
+    },
+    "prohibitions": [
+      "Buyer MUST NOT publish, display, or redistribute raw or redacted trace steps outside OpenAgents internal training and evaluation systems."
+    ],
+    "sellerAttestations": [
+      "Seller has authority to license the submitted coding session trajectories.",
+      "Submitted ATIF-v1.8 artifacts passed local deterministic secret and PII scrubbing."
+    ],
+    "payout": {
+      "rail": "spark_bolt11",
+      "totalPayoutSats": 480,
+      "bolt11": "lnbc4800n1pexample000000000000000000",
+      "paymentHash": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "traces": [
+      {
+        "trajectoryId": "traj_example_1",
+        "stepsDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+        "artifactSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "byteLength": 4096,
+        "payoutSats": 480
+      }
+    ],
+    "signedAtMs": 1797635700000
+  },
+  "trace_seller_config": {
+    "schemaVersion": "openagents.trace-seller-config.v1",
+    "enabled": true,
+    "brokerBaseUrl": "https://openagents.com",
+    "defaultVisibility": "private",
+    "defaultAttribution": "none",
+    "network": "bitcoin",
+    "acceptedTermsVersion": "2026-12-v1",
+    "acceptedTermsSha256": "754ad1b41a17635d83381b2e897738f9d2ca6bc25e151af1d1ef36e56054ad46",
+    "acceptedTermsAtMs": 1797635700000,
+    "agentPubkeyHex": "17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
+    "agentNpub": "npub1zutzeysacnf9rru6zqwmxd54mud0k44tst6l70ja5mhv8jjumytsd2x7nu",
+    "updatedAtMs": 1797635700000
+  },
+  "wallet_seed_envelope": {
+    "version": "openagents.wallet-seed-enc.v1",
+    "kdf": "scrypt",
+    "saltHex": "00112233445566778899aabbccddeeff",
+    "ivHex": "00112233445566778899aabb",
+    "tagHex": "00112233445566778899aabbccddeeff",
+    "ciphertextHex": "aabbccdd"
+  }
+}

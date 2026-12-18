@@ -28,6 +28,7 @@ import {
   verifyLocalBundle
 } from "./verify-local-bundle.ts"
 import { verifyCloudBundle } from "./verify-cloud-bundle.ts"
+import { isPsionicVersionAtLeast04 } from "../../../packages/shared/src/trace-broker.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
@@ -241,22 +242,27 @@ export function writeChecksumsManifest(
   return manifestPath
 }
 
-export type NpmBuildProfile = "local-psionic" | "dev" | "cloud"
+export type NpmBuildProfile = "local-psionic" | "dev" | "cloud" | "v04-cloud"
 
 export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
   // Workspace Trust is strictly opt-in via runtime `PSIONIC_FEATURE_WORKSPACE_TRUST=1` across ALL build profiles.
   const workspaceTrustDefine = "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
-  if (profile === "cloud") {
+  if (profile === "cloud" || profile === "v04-cloud") {
+    const enableV04TraceSeller =
+      profile === "v04-cloud" || isPsionicVersionAtLeast04(PKG_JSON.version)
     return [
       "--conditions=psionic-cloud",
       "--conditions=psionic-delegates",
       "--conditions=psionic-dev-tbench",
+      ...(enableV04TraceSeller ? ["--conditions=psionic-trace-seller"] : []),
       "--define",
       '__PSIONIC_BUILD_PROFILE__="cloud"',
       "--define",
       "__PSIONIC_FEATURE_CLOUD__=true",
       "--define",
       "__PSIONIC_FEATURE_DELEGATES__=true",
+      "--define",
+      `__PSIONIC_FEATURE_TRACE_SELLER__=${enableV04TraceSeller ? "true" : "false"}`,
       "--define",
       "__PSIONIC_FEATURE_REMOTE__=true",
       "--define",
@@ -276,6 +282,8 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
       '__PSIONIC_BUILD_PROFILE__="dev"',
       "--define",
       "__PSIONIC_FEATURE_CLOUD__=false",
+      "--define",
+      "__PSIONIC_FEATURE_TRACE_SELLER__=false",
       "--define",
       "__PSIONIC_FEATURE_REMOTE__=false",
       "--define",
@@ -330,11 +338,16 @@ function parseArgs(argv: readonly string[]): {
     } else if (arg === "--profile" || arg?.startsWith("--profile=")) {
       const hasEq = arg.includes("=")
       const raw = (hasEq ? arg.slice("--profile=".length) : argv[i + 1])?.trim().toLowerCase()
-      if (raw === "local-psionic" || raw === "dev" || raw === "cloud") {
+      if (
+        raw === "local-psionic" ||
+        raw === "dev" ||
+        raw === "cloud" ||
+        raw === "v04-cloud"
+      ) {
         profile = raw
       } else {
         throw new Error(
-          `Invalid --profile '${raw ?? ""}'. Expected: local-psionic, dev, or cloud.`
+          `Invalid --profile '${raw ?? ""}'. Expected: local-psionic, dev, cloud, or v04-cloud.`
         )
       }
       if (!hasEq) i += 1

@@ -356,6 +356,9 @@ importers:
       '@effect/vitest':
         specifier: catalog:effect
         version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
+      '@openagentsinc/trace-seller':
+        specifier: workspace:*
+        version: link:../../packages/trace-seller
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -533,6 +536,37 @@ importers:
       '@anomaly/tear':
         specifier: 'catalog:'
         version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
+  packages/trace-seller:
+    dependencies:
+      '@breeztech/breez-sdk-spark':
+        specifier: 0.29.0
+        version: 0.29.0
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0))
+      '@openagentsinc/shared':
+        specifier: workspace:*
+        version: link:../shared
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@anomaly/tear':
+        specifier: 'catalog:'
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@effect/vitest':
+        specifier: catalog:effect
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -764,6 +798,10 @@ packages:
 
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
+
+  '@breeztech/breez-sdk-spark@0.29.0':
+    resolution: {integrity: sha512-7KOTVQstmWqZVhUOgLoSvwWT6SB2gV4hCdgZQ05ldMvyVrxKq1nJg8YdGhgM7SpuQ12i+1IwIJcPiHbFKFBCCg==}
+    engines: {node: '>=22'}
 
   '@cloudflare/oxlint-config@0.2.0':
     resolution: {integrity: sha512-HENc8yIzCuIPvUyQbX47UKv2kgA26iZt1XRsrlQXayJG6cWmBNlnHXfPy7oNCghqWpTBcbFRdGwsHd1Ahe3zhw==}
@@ -3936,6 +3974,10 @@ packages:
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
+ignoredOptionalDependencies:
+  - better-sqlite3
+  - pg
+
 snapshots:
 
   '@anomaly/tear-browser@0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))':
@@ -4083,6 +4125,8 @@ snapshots:
       '@babel/helper-validator-identifier': 7.29.7
 
   '@blazediff/core@1.10.0': {}
+
+  '@breeztech/breez-sdk-spark@0.29.0': {}
 
   '@cloudflare/oxlint-config@0.2.0(oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))':
     dependencies:

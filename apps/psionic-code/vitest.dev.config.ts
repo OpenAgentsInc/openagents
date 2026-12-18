@@ -12,7 +12,8 @@ export default defineConfig({
       "#capabilities/cloud": path.join(here, "src/capabilities/cloud.disabled.ts"),
       "#capabilities/delegates": path.join(here, "src/capabilities/delegates.disabled.ts"),
       "#capabilities/tbench": path.join(here, "src/capabilities/tbench.live.ts"),
-      "#capabilities/tbench-ui": path.join(here, "src/capabilities/tbenchUi.live.ts")
+      "#capabilities/tbench-ui": path.join(here, "src/capabilities/tbenchUi.live.ts"),
+      "#capabilities/trace-seller": path.join(here, "src/capabilities/traceSeller.disabled.ts")
     }
   },
   define: {
@@ -23,7 +24,8 @@ export default defineConfig({
     __PSIONIC_FEATURE_UPDATER__: "false",
     __PSIONIC_FEATURE_DEV_TBENCH__: "true",
     __PSIONIC_FEATURE_WORKSPACE_TRUST__: "false",
-    __PSIONIC_FEATURE_DELEGATES__: "false"
+    __PSIONIC_FEATURE_DELEGATES__: "false",
+    __PSIONIC_FEATURE_TRACE_SELLER__: "false"
   },
   test: {
     maxWorkers: 1,
@@ -42,7 +44,8 @@ export default defineConfig({
       "tests/systemone-phase5.test.ts",
       "tests/tool-surface.test.ts",
       "tests/turn-briefing.test.ts",
-      "tests/delegation-v03-*.test.ts"
+      "tests/delegation-v03-*.test.ts",
+      "tests/v04-*.test.ts"
     ],
     environment: "node"
   }

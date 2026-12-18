@@ -17,6 +17,7 @@ import * as CliConfig from "effect/cli/CliConfig"
 import * as CliError from "effect/cli/CliError"
 import * as CliOutput from "effect/cli/CliOutput"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
+import { traceSellerCapabilities } from "#capabilities/trace-seller"
 import type { ExecutionMode } from "./chat/provider.ts"
 import { Commands, normalizeCliArgv } from "./cli/commands.ts"
 import { Runtime } from "./cli/runtime.ts"
@@ -329,6 +330,16 @@ function buildCliEffect(argv: ReadonlyArray<string>, state: { code: number; tuiA
     })
   })
   return Effect.gen(function* () {
+    if (
+      typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" &&
+      __PSIONIC_FEATURE_TRACE_SELLER__ &&
+      (argv[0] === "trace-seller" || (argv[0] === "--" && argv[1] === "trace-seller"))
+    ) {
+      const subArgs = argv[0] === "--" ? argv.slice(2) : argv.slice(1)
+      state.code = yield* Effect.promise(() => traceSellerCapabilities.runCliSubcommand(subArgs))
+      state.profiler.writeReport()
+      return
+    }
     const gatedError = checkGatedSubcommandError(argv)
     if (gatedError) { process.stderr.write(`${gatedError}\n`); state.profiler.writeReport(); state.code = 2; return }
     const normalized = state.profiler.measureSync("parse-args", () => normalizeCliArgv(argv))

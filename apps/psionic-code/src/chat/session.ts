@@ -31,7 +31,9 @@ import * as Stream from "effect/Stream"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchCapabilities } from "#capabilities/tbench"
+import { traceSellerCapabilities } from "#capabilities/trace-seller"
 import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
+import type { SessionTraceSellerHost } from "../capabilities/traceSeller.types.ts"
 import {
   ensureCloudPrimaryModelsInCatalog,
   selectNextPrimaryModel,
@@ -362,6 +364,7 @@ export class ChatSession {
   private activeTurnFetchImpl: typeof fetch | undefined
   private activeTurnApprovalHandler: StructuredToolApprovalHandler | undefined
   private readonly delegationHost: SessionDelegationHost | undefined
+  private readonly traceSellerHost: SessionTraceSellerHost | undefined
   private readonly taskDagStore: TaskDagStore
   private readonly syntheticOutputTool: SyntheticOutputWorkspaceTool | undefined
   private skillHotReloadWatcher: SkillHotReloadWatcher | undefined
@@ -1006,6 +1009,20 @@ export class ChatSession {
       createChildSession: createManagedChildSession
     })
 
+    this.traceSellerHost =
+      typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__
+        ? traceSellerCapabilities.createSessionTraceSellerHost({
+            cwd: this.cwd,
+            homeDir: this.homeDir,
+            getDepth: () => this.depth,
+            getCloudAuth: () => this.cloudAuth,
+            getPermissionMode: () => this.permissionMode,
+            getActiveApprovalHandler: () => this.activeTurnApprovalHandler,
+            getFetchImpl: () => this.activeTurnFetchImpl,
+            onPluginStateChanged: () => this.rebuildTools()
+          })
+        : undefined
+
     const teamAndSubagents = createSessionTeamAndSubagentSubsystems({
       depth: this.depth,
       agentId: this.agentId,
@@ -1047,7 +1064,8 @@ export class ChatSession {
       addSessionAllowRule: (toolName, pattern) => this.addSessionAllowRule(toolName, pattern),
       evaluateToolPermission: (toolName, opts) => this.evaluateToolPermission(toolName, opts),
       createChildSession: createManagedChildSession,
-      delegationHost: this.delegationHost
+      delegationHost: this.delegationHost,
+      traceSellerHost: this.traceSellerHost
     })
     this.teamManager = teamAndSubagents.teamManager
     this.subagentTool = teamAndSubagents.subagentTool
@@ -1252,7 +1270,10 @@ export class ChatSession {
       workspaceInstructions: this.workspaceInstructions,
       pinnedGotchas: this.pinnedGotchas,
       memoryPromptSectionSnapshot: this.memoryPromptSectionSnapshot,
-      delegationPromptSection: this.delegationHost?.formatPromptSection(),
+      delegationPromptSection:
+        [this.delegationHost?.formatPromptSection(), this.traceSellerHost?.formatPromptSection()]
+          .filter((s): s is string => Boolean(s && s.trim().length > 0))
+          .join("\n\n") || undefined,
       toolSurfaceMode: this.toolSurfaceMode,
       depth: this.depth,
       dynamicToolCandidates:
@@ -1298,6 +1319,7 @@ export class ChatSession {
   getResolvedSystemPrompt(): string { return this.getSystemPrompt() }
   getMemoryStore(): PsionicMemoryStore { return this.memoryStore }
   getDelegationHost(): SessionDelegationHost | undefined { return this.delegationHost }
+  getTraceSellerHost(): SessionTraceSellerHost | undefined { return this.traceSellerHost }
   refreshMemoryPromptSection(): void { this.memoryPromptSectionSnapshot = this.memoryStore.formatPromptSection() }
   getMemoryConsolidator(): MemoryConsolidator { return this.memoryConsolidator }
   getCronScheduler(): CronScheduler { return this.cronScheduler }
@@ -1425,6 +1447,7 @@ export class ChatSession {
     return this.taskRuntime.promoteForegroundTask()
   }
   async disposeTasks(): Promise<void> {
+    await this.traceSellerHost?.dispose()
     await this.taskRuntime.dispose()
     if (!this.engineScopeClosed) {
       this.engineScopeClosed = true
@@ -1443,6 +1466,7 @@ export class ChatSession {
     this.disposeSkillHotReloadWatcher()
     this.cronScheduler.dispose()
     this.teamManager?.disposeSync()
+    void this.traceSellerHost?.dispose()
     this.taskRuntime.disposeSync()
     if (!this.engineScopeClosed) {
       this.engineScopeClosed = true

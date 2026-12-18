@@ -196,6 +196,7 @@ const buildOpenApiRoutes = () => {
       rawPath.startsWith("/api/internal/") ||
       rawPath.startsWith("/api/debug/") ||
       rawPath.startsWith("/api/sarah/") ||
+      rawPath.startsWith("/api/v1/data-broker/") ||
       rawPath === "/api/credits/claim" ||
       rawPath.includes("*") ||
       /\b(disabled endpoint|410 gone)\b/i.test(summary)

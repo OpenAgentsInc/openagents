@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchUiCapabilities } from "#capabilities/tbench-ui"
+import { traceSellerCapabilities } from "#capabilities/trace-seller"
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 
 export const CommandKind = Schema.Literals(["prompt", "local", "local-tui"])
@@ -110,6 +111,9 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
       ] as const)
     : []),
   ...delegatesCapabilities.getBuiltinSlashCommands(),
+  ...(typeof __PSIONIC_FEATURE_TRACE_SELLER__ !== "undefined" && __PSIONIC_FEATURE_TRACE_SELLER__
+    ? traceSellerCapabilities.getBuiltinSlashCommands()
+    : []),
   {
     name: "mode",
     kind: "local",

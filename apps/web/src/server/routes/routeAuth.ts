@@ -723,6 +723,41 @@ export const GATEWAY_V1_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.v
 )
 
 /**
+ * Registered static authorization policy for v0.4+ gated OpenAgents Data Broker routes
+ * (`src/server/routes/dataBrokerRoutes.ts`).
+ */
+export const DATA_BROKER_ROUTE_AUTH_SPECS = {
+  checkDigests: {
+    method: "POST",
+    path: "/api/v1/data-broker/check-digests",
+    authScope: "authenticated",
+    summary: "Check which ATIF-v1.8 stepsDigests are already owned by the OpenAgents Data Broker"
+  },
+  estimate: {
+    method: "POST",
+    path: "/api/v1/data-broker/estimate",
+    authScope: "authenticated",
+    summary: "Issue a signed 15-minute Bitcoin valuation quote in sats for redacted ATIF-v1.8 traces"
+  },
+  sell: {
+    method: "POST",
+    path: "/api/v1/data-broker/sell",
+    authScope: "authenticated",
+    summary: "Verify BIP-340 TraceSaleAgreementV1, enforce secret tripwire, archive ATIF-v1.8 traces, and settle BOLT11 sats via Spark"
+  },
+  getPurchase: {
+    method: "GET",
+    path: "/api/v1/data-broker/purchases/:purchaseId",
+    authScope: "authenticated",
+    summary: "Inspect settlement receipt and reconcile in-flight Spark payouts for a trace purchase"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const DATA_BROKER_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  DATA_BROKER_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -732,6 +767,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "browserSessionRoutes",
   "composerRoutes",
   "conversationSyncRoutes",
+  "dataBrokerRoutes",
   "desktopHostRoutes",
   "diagnosticsRoutes",
   "embeddingsRoutes",

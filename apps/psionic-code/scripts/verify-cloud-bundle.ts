@@ -15,6 +15,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { isPsionicVersionAtLeast04 } from "../../../packages/shared/src/trace-broker.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
@@ -164,6 +165,42 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
       } finally {
         fs.rmSync(trustProbeDir, { recursive: true, force: true })
       }
+
+      // Hard v0.3 Gate: while PKG_JSON.version < 0.4.0, ZERO bytes and ZERO CLI/slash
+      // surfaces of v0.4+ Trace Seller / Data Broker / Spark wallet may ship in v0.3!
+      if (!isPsionicVersionAtLeast04(PKG_JSON.version)) {
+        const forbiddenV04Strings = [
+          "trace_seller_sell",
+          "spark_wallet_withdraw",
+          "TraceSaleAgreementV1",
+          "sell-traces",
+          "/api/v1/data-broker",
+          "breez_sdk_spark",
+          "psionic-trace-seller-0.4.0"
+        ]
+        const binBytes = fs.readFileSync(hostBinary)
+        const leakedInBinary = forbiddenV04Strings.filter((needle) =>
+          binBytes.includes(Buffer.from(needle, "utf8"))
+        )
+        checks.push({
+          name: "v03-zero-trace-seller-bytes",
+          passed: leakedInBinary.length === 0,
+          detail:
+            leakedInBinary.length === 0
+              ? `0/${forbiddenV04Strings.length} v0.4 trace-seller tokens present in compiled v0.3 binary`
+              : `LEAKED in v0.3 binary: ${leakedInBinary.join(", ")}`
+        })
+
+        const leakedInHelp =
+          help.stdout.includes("trace-seller") ||
+          helpCombined.includes("/trace-seller") ||
+          helpCombined.includes("/sell-traces")
+        checks.push({
+          name: "v03-zero-trace-seller-commands",
+          passed: !leakedInHelp,
+          detail: `cli_trace_seller=${String(help.stdout.includes("trace-seller"))} slash_trace_seller=${String(helpCombined.includes("/trace-seller"))} slash_sell_traces=${String(helpCombined.includes("/sell-traces"))}`
+        })
+      }
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }
@@ -186,7 +223,10 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
 }
 
 if (import.meta.main) {
-  const receipt = verifyCloudBundle()
+  const argv = process.argv.slice(2)
+  const outIdx = argv.indexOf("--out-dir")
+  const explicitOutDir = outIdx >= 0 && argv[outIdx + 1] ? path.resolve(argv[outIdx + 1]!) : undefined
+  const receipt = verifyCloudBundle({ outDir: explicitOutDir })
   const passedCount = receipt.checks.filter((c) => c.passed).length
   console.log(
     `[verify-cloud-bundle] version=${receipt.version} profile=${receipt.profile} ok=${String(receipt.ok)} (${passedCount}/${receipt.checks.length} checks)`

@@ -1,0 +1,33 @@
+{
+  "name": "@openagentsinc/trace-seller",
+  "version": "0.4.0-alpha.0",
+  "description": "Opt-in Psionic Code v0.4+ Trace Seller MCP + Skill plugin and embedded Breez Spark Bitcoin wallet.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "psionic-trace-seller": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@breeztech/breez-sdk-spark": "0.29.0",
+    "@effect/platform-node": "catalog:effect",
+    "@openagentsinc/shared": "workspace:*",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "catalog:",
+    "@effect/vitest": "catalog:effect",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

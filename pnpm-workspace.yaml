@@ -33,6 +33,11 @@ allowBuilds:
   esbuild: true
   "@parcel/watcher": false
   electron-winstaller: false
+  better-sqlite3: false
+
+ignoredOptionalDependencies:
+  - better-sqlite3
+  - pg
 
 overrides:
   effect: 4.2.0

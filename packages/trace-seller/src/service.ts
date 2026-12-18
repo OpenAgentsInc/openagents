@@ -1,0 +1,399 @@
+import {
+  isPsionicVersionAtLeast04,
+  TRACE_PURCHASE_TERMS_V1_SHA256,
+  TRACE_PURCHASE_TERMS_VERSION,
+  type AgreementTraceEntry,
+  type BrokerQuoteV1,
+  type SaleSettlementReceiptV1,
+  type SellTraceArtifactUpload,
+  type TraceAttribution,
+  type TraceVisibility
+} from "@openagentsinc/shared/trace-broker.ts"
+import { Context, Effect, Layer } from "effect"
+import { autoSignTraceSaleAgreement } from "./agreementSigner.ts"
+import { DataBrokerClient } from "./brokerClient.ts"
+import {
+  appendTraceLedgerReceipt,
+  readTraceLedgerReceipts,
+  readTraceSellerConfig,
+  resolveTraceSellerDir,
+  writeTraceSellerConfig,
+  type TraceLedgerReceipt,
+  type TraceSellerConfigV1
+} from "./config.ts"
+import {
+  TraceSellerBrokerError,
+  TraceSellerSeedCustodyError,
+  TraceSellerVersionGateError,
+  type TraceSellerError
+} from "./errors.ts"
+import { prepareTraceForSale, type PreparedTraceBundle } from "./preparer.ts"
+import { scanLocalSessions, type ScannedSessionCandidate } from "./scanner.ts"
+import { SeedCustody } from "./wallet/custody.ts"
+import {
+  SparkWalletService,
+  type SettledSparkPayment,
+  type SparkWalletNetwork,
+  type SparkWalletStatus
+} from "./wallet/sparkWallet.ts"
+
+export interface EnableTraceSellerInput {
+  readonly psionicVersion: string
+  readonly allowV04Preview?: boolean | undefined
+  readonly acceptTermsVersion: string
+  readonly brokerBaseUrl?: string | undefined
+  readonly defaultVisibility?: TraceVisibility | undefined
+  readonly defaultAttribution?: TraceAttribution | undefined
+  readonly network?: SparkWalletNetwork | undefined
+}
+
+export interface TraceSellerStatusSummary {
+  readonly config: TraceSellerConfigV1
+  readonly wallet: SparkWalletStatus
+  readonly totalSoldTraces: number
+  readonly totalEarnedSats: number
+  readonly recentReceipts: ReadonlyArray<TraceLedgerReceipt>
+}
+
+export interface EstimatePreparedResult {
+  readonly quote: BrokerQuoteV1
+  readonly alreadyOwnedDigests: ReadonlyArray<string>
+  readonly quotedBundles: ReadonlyArray<PreparedTraceBundle>
+}
+
+export interface CompletedSaleSummary {
+  readonly brokerResponse: SaleSettlementReceiptV1
+  readonly agreementEventId: string
+  readonly sellerNpub: string
+  readonly invoiceBolt11: string
+  readonly walletAfterSync: SparkWalletStatus
+}
+
+export interface TraceSellerOrchestratorShape {
+  readonly enable: (
+    input: EnableTraceSellerInput
+  ) => Effect.Effect<TraceSellerConfigV1, TraceSellerError>
+  readonly disable: () => Effect.Effect<TraceSellerConfigV1, TraceSellerError>
+  readonly status: () => Effect.Effect<TraceSellerStatusSummary, TraceSellerError>
+  readonly scan: (opts?: {
+    readonly sessionDirs?: ReadonlyArray<string> | undefined
+    readonly limit?: number | undefined
+  }) => Effect.Effect<ReadonlyArray<ScannedSessionCandidate>, TraceSellerError>
+  readonly prepare: (opts: {
+    readonly filePaths: ReadonlyArray<string>
+    readonly visibility?: TraceVisibility | undefined
+  }) => Effect.Effect<ReadonlyArray<PreparedTraceBundle>, TraceSellerError>
+  readonly getCachedPreparedBundle: (stepsDigest: string) => PreparedTraceBundle | undefined
+  readonly estimate: (opts: {
+    readonly bundles: ReadonlyArray<PreparedTraceBundle>
+    readonly visibility?: TraceVisibility | undefined
+    readonly attribution?: TraceAttribution | undefined
+  }) => Effect.Effect<EstimatePreparedResult, TraceSellerError>
+  readonly getCachedQuote: (quoteId: string) => BrokerQuoteV1 | undefined
+  readonly sell: (opts: {
+    readonly quote: BrokerQuoteV1
+    readonly bundles: ReadonlyArray<PreparedTraceBundle>
+  }) => Effect.Effect<CompletedSaleSummary, TraceSellerError>
+  readonly walletStatus: () => Effect.Effect<SparkWalletStatus, TraceSellerError>
+  readonly walletWithdraw: (opts: {
+    readonly destination: string
+    readonly amountSats?: number | undefined
+    readonly idempotencyKey: string
+  }) => Effect.Effect<SettledSparkPayment, TraceSellerError>
+}
+
+export class TraceSellerOrchestrator extends Context.Service<
+  TraceSellerOrchestrator,
+  TraceSellerOrchestratorShape
+>()("@openagentsinc/trace-seller/TraceSellerOrchestrator") {}
+
+export interface TraceSellerOrchestratorOptions {
+  readonly traceSellerDir?: string | undefined
+  readonly defaultSessionDirs?: ReadonlyArray<string> | undefined
+}
+
+const ioErr = (code: string, err: unknown) =>
+  new TraceSellerSeedCustodyError({
+    code,
+    message: err instanceof Error ? err.message : String(err)
+  })
+
+export const makeTraceSellerOrchestratorLayer = (
+  options?: TraceSellerOrchestratorOptions
+): Layer.Layer<
+  TraceSellerOrchestrator,
+  never,
+  SeedCustody | SparkWalletService | DataBrokerClient
+> =>
+  Layer.effect(
+    TraceSellerOrchestrator,
+    Effect.gen(function* () {
+      const custody = yield* SeedCustody
+      const wallet = yield* SparkWalletService
+      const broker = yield* DataBrokerClient
+      const dir = resolveTraceSellerDir(options?.traceSellerDir)
+
+      const preparedByDigest = new Map<string, PreparedTraceBundle>()
+      const quotesById = new Map<string, BrokerQuoteV1>()
+
+      const readCfg = () =>
+        Effect.tryPromise({
+          try: () => readTraceSellerConfig(dir),
+          catch: (e) => ioErr("config_read_failed", e)
+        })
+
+      return {
+        enable: Effect.fn("TraceSellerOrchestrator.enable")(function* (input) {
+          if (!isPsionicVersionAtLeast04(input.psionicVersion) && !input.allowV04Preview) {
+            return yield* new TraceSellerVersionGateError({
+              detectedVersion: input.psionicVersion,
+              message: `Trace Seller requires Psionic Code >= 0.4.0 (detected ${input.psionicVersion}; nothing of Trace Seller ships in v0.3).`
+            })
+          }
+          if (input.acceptTermsVersion !== TRACE_PURCHASE_TERMS_VERSION) {
+            return yield* new TraceSellerVersionGateError({
+              detectedVersion: input.psionicVersion,
+              message: `Unsupported terms version "${input.acceptTermsVersion}". Expected "${TRACE_PURCHASE_TERMS_VERSION}".`
+            })
+          }
+
+          const identity = yield* custody.getAgentIdentity()
+          const prev = yield* readCfg()
+          return yield* Effect.tryPromise({
+            try: () =>
+              writeTraceSellerConfig(
+                {
+                  ...prev,
+                  enabled: true,
+                  brokerBaseUrl: input.brokerBaseUrl ?? prev.brokerBaseUrl,
+                  defaultVisibility: input.defaultVisibility ?? prev.defaultVisibility,
+                  defaultAttribution: input.defaultAttribution ?? prev.defaultAttribution,
+                  network: input.network ?? prev.network,
+                  acceptedTermsVersion: TRACE_PURCHASE_TERMS_VERSION,
+                  acceptedTermsSha256: TRACE_PURCHASE_TERMS_V1_SHA256,
+                  acceptedTermsAtMs: Date.now(),
+                  agentPubkeyHex: identity.pubkeyHex,
+                  agentNpub: identity.npub,
+                  updatedAtMs: Date.now()
+                },
+                dir
+              ),
+            catch: (e) => ioErr("config_write_failed", e)
+          })
+        }),
+
+        disable: Effect.fn("TraceSellerOrchestrator.disable")(function* () {
+          const prev = yield* readCfg()
+          return yield* Effect.tryPromise({
+            try: () => writeTraceSellerConfig({ ...prev, enabled: false }, dir),
+            catch: (e) => ioErr("config_write_failed", e)
+          })
+        }),
+
+        status: Effect.fn("TraceSellerOrchestrator.status")(function* () {
+          const config = yield* readCfg()
+          const walletInfo = yield* wallet.getStatus()
+          const receipts = yield* Effect.tryPromise({
+            try: () => readTraceLedgerReceipts(dir),
+            catch: (e) => ioErr("ledger_read_failed", e)
+          })
+          let totalSoldTraces = 0
+          let totalEarnedSats = 0
+          for (const r of receipts) {
+            totalSoldTraces += r.stepsDigests.length
+            totalEarnedSats += r.totalPayoutSats
+          }
+          return {
+            config,
+            wallet: walletInfo,
+            totalSoldTraces,
+            totalEarnedSats,
+            recentReceipts: receipts.slice(-10)
+          }
+        }),
+
+        scan: Effect.fn("TraceSellerOrchestrator.scan")(function* (opts) {
+          return yield* Effect.tryPromise({
+            try: () =>
+              scanLocalSessions({
+                sessionDirs: opts?.sessionDirs ?? options?.defaultSessionDirs,
+                traceSellerDir: dir,
+                limit: opts?.limit
+              }),
+            catch: (e) => ioErr("scan_failed", e)
+          })
+        }),
+
+        prepare: Effect.fn("TraceSellerOrchestrator.prepare")(function* (opts) {
+          const cfg = yield* readCfg()
+          const visibility = opts.visibility ?? cfg.defaultVisibility
+          const prepared: Array<PreparedTraceBundle> = []
+          for (const filePath of opts.filePaths) {
+            const bundle = yield* prepareTraceForSale({
+              filePath,
+              visibility,
+              traceSellerDir: dir
+            })
+            preparedByDigest.set(bundle.valuation.stepsDigest, bundle)
+            prepared.push(bundle)
+          }
+          return prepared
+        }),
+
+        getCachedPreparedBundle: (stepsDigest) => preparedByDigest.get(stepsDigest),
+
+        estimate: Effect.fn("TraceSellerOrchestrator.estimate")(function* (opts) {
+          const cfg = yield* readCfg()
+          const identity = yield* custody.getAgentIdentity()
+          const visibility = opts.visibility ?? cfg.defaultVisibility
+          const attribution =
+            visibility === "private"
+              ? "none"
+              : opts.attribution && opts.attribution !== "none"
+                ? opts.attribution
+                : cfg.defaultAttribution !== "none"
+                  ? cfg.defaultAttribution
+                  : "npub"
+
+          const digests = opts.bundles.map((b) => b.valuation.stepsDigest)
+          const checkRes = yield* broker.checkDigests({ stepsDigests: digests })
+          const ownedSet = new Set(checkRes.purchased)
+          const eligibleBundles = opts.bundles.filter(
+            (b) => !ownedSet.has(b.valuation.stepsDigest)
+          )
+          if (eligibleBundles.length === 0) {
+            return yield* new TraceSellerBrokerError({
+              status: 409,
+              code: "all_traces_already_owned",
+              message:
+                "All prepared traces have already been purchased by the OpenAgents Data Broker."
+            })
+          }
+
+          const quote = yield* broker.estimate({
+            sellerPubkeyHex: identity.pubkeyHex,
+            visibility,
+            attribution,
+            traces: eligibleBundles.map((b) => b.descriptor)
+          })
+          quotesById.set(quote.quoteId, quote)
+          return {
+            quote,
+            alreadyOwnedDigests: checkRes.purchased,
+            quotedBundles: eligibleBundles
+          }
+        }),
+
+        getCachedQuote: (quoteId) => quotesById.get(quoteId),
+
+        sell: Effect.fn("TraceSellerOrchestrator.sell")(function* (opts) {
+          const cfg = yield* readCfg()
+          const acceptedOffers = opts.quote.perTraceOffers.filter((o) => o.accepted)
+          if (acceptedOffers.length === 0 || opts.quote.totalPayoutSats <= 0) {
+            return yield* new TraceSellerBrokerError({
+              status: 400,
+              code: "zero_value_quote",
+              message: "Quote contains zero accepted traces or 0 sats payout."
+            })
+          }
+
+          const bundleByDigest = new Map(
+            opts.bundles.map((b) => [b.valuation.stepsDigest, b])
+          )
+          const agreementTraces: Array<AgreementTraceEntry> = []
+          const uploads: Array<SellTraceArtifactUpload> = []
+
+          for (const offer of acceptedOffers) {
+            const bundle =
+              bundleByDigest.get(offer.stepsDigest) ?? preparedByDigest.get(offer.stepsDigest)
+            if (!bundle) {
+              return yield* new TraceSellerBrokerError({
+                status: 400,
+                code: "missing_prepared_bundle",
+                message: `Prepared trace bundle for digest ${offer.stepsDigest} was not found.`
+              })
+            }
+            agreementTraces.push({
+              trajectoryId: bundle.valuation.trajectoryId,
+              stepsDigest: bundle.valuation.stepsDigest,
+              artifactSha256: bundle.valuation.artifactSha256,
+              byteLength: bundle.valuation.byteLength,
+              payoutSats: offer.payoutSats
+            })
+            uploads.push({
+              stepsDigest: bundle.valuation.stepsDigest,
+              rawAtif: bundle.canonicalAtifJsonl
+            })
+          }
+
+          const invoice = yield* wallet.createBolt11Invoice(
+            opts.quote.totalPayoutSats,
+            `OpenAgents Trace Sale ${opts.quote.quoteId}`
+          )
+
+          const signed = yield* autoSignTraceSaleAgreement({
+            config: cfg,
+            quote: opts.quote,
+            bolt11: invoice.bolt11,
+            paymentHash: invoice.paymentHash,
+            traces: agreementTraces
+          }).pipe(Effect.provideService(SeedCustody, custody))
+
+          const brokerRes = yield* broker.sell({
+            quoteId: opts.quote.quoteId,
+            brokerSignature: opts.quote.brokerSignature,
+            agreementEvent: signed.signedEvent,
+            artifacts: uploads
+          })
+
+          if (brokerRes.status === "settled") {
+            yield* wallet.sync()
+            yield* Effect.tryPromise({
+              try: () =>
+                appendTraceLedgerReceipt(
+                  {
+                    purchaseId: brokerRes.purchaseId,
+                    quoteId: opts.quote.quoteId,
+                    soldAtMs: Date.now(),
+                    visibility: opts.quote.visibility,
+                    attribution: opts.quote.attribution,
+                    totalPayoutSats: brokerRes.settledSats,
+                    paymentHash: brokerRes.paymentHash,
+                    paymentPreimage: brokerRes.paymentPreimage,
+                    agreementEventId: signed.signedEvent.id,
+                    stepsDigests: agreementTraces.map((t) => t.stepsDigest),
+                    trajectoryIds: agreementTraces.map((t) => t.trajectoryId)
+                  },
+                  dir
+                ),
+              catch: (e) => ioErr("ledger_append_failed", e)
+            })
+          }
+
+          const walletAfterSync = yield* wallet.getStatus()
+          return {
+            brokerResponse: brokerRes,
+            agreementEventId: signed.signedEvent.id,
+            sellerNpub: signed.sellerNpub,
+            invoiceBolt11: invoice.bolt11,
+            walletAfterSync
+          }
+        }),
+
+        walletStatus: Effect.fn("TraceSellerOrchestrator.walletStatus")(function* () {
+          yield* wallet.sync()
+          return yield* wallet.getStatus()
+        }),
+
+        walletWithdraw: Effect.fn("TraceSellerOrchestrator.walletWithdraw")(function* (opts) {
+          const settled = yield* wallet.withdraw(
+            opts.destination,
+            opts.amountSats,
+            opts.idempotencyKey
+          )
+          yield* wallet.sync()
+          return settled
+        })
+      }
+    })
+  )

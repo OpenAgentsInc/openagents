@@ -1,0 +1,340 @@
+import fsp from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import {
+  parseAndValidateAtif,
+  scanAtifForSecrets
+} from "@openagentsinc/shared/atif-traces.ts"
+import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
+import type { AtifRedactionSummary } from "@openagentsinc/shared/sovereign-identity.ts"
+import {
+  extractAtifValuationFeatures,
+  type ExtractedAtifValuationData,
+  type TraceValuationDescriptorV1,
+  type TraceVisibility
+} from "@openagentsinc/shared/trace-broker.ts"
+import { Effect } from "effect"
+import { resolveTraceSellerDir } from "./config.ts"
+import { TraceSellerRedactionTripwireError } from "./errors.ts"
+import { coerceSessionFileToAtifString } from "./scanner.ts"
+import { scrubBip39MnemonicsInText } from "./wallet/bip39Nip06.ts"
+
+export interface PreparedTraceBundle {
+  readonly sessionId: string
+  readonly sourceFilePath: string
+  readonly stagedAtifPath: string
+  readonly visibility: TraceVisibility
+  readonly canonicalAtifJsonl: string
+  readonly valuation: ExtractedAtifValuationData
+  readonly redactionSummary: AtifRedactionSummary
+  readonly descriptor: TraceValuationDescriptorV1
+}
+
+interface MutableRedactionCounts {
+  secretsScrubbed: number
+  emailsScrubbed: number
+  headersScrubbed: number
+  tokensScrubbed: number
+  pathsScrubbed: number
+}
+
+const SECRET_SUBSTRINGS: ReadonlyArray<{ readonly label: string; readonly re: RegExp }> = [
+  {
+    label: "pem_private_key",
+    re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g
+  },
+  {
+    label: "openagents_token",
+    re: /\boa_(?:live|test|pat|sess)_[A-Za-z0-9_-]{12,}\b/g
+  },
+  {
+    label: "openai_or_anthropic_key",
+    re: /\bsk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g
+  },
+  {
+    label: "github_token",
+    re: /\b(?:gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{24,})\b/g
+  },
+  {
+    label: "aws_access_key",
+    re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g
+  },
+  {
+    label: "slack_token",
+    re: /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/g
+  },
+  {
+    label: "nostr_nsec",
+    re: /\bnsec1[023456789acdefghjklmnpqrstuvwxyz]{58}\b/g
+  },
+  {
+    label: "jwt_bearer",
+    re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g
+  },
+  {
+    label: "auth_header",
+    re: /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)[^\s"',;]+/gi
+  },
+  {
+    label: "cookie_header",
+    re: /\b((?:Set-)?Cookie\s*:\s*)[^\r\n"']+/gi
+  },
+  {
+    label: "url_userinfo",
+    re: /\b(https?:\/\/)([^/\s:@]+:[^/\s@]+@)/gi
+  },
+  {
+    label: "env_secret_assignment",
+    re: /\b([A-Z0-9_]*(?:SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|MNEMONIC|SEED_PHRASE)[A-Z0-9_]*\s*=\s*)([^\s"'`]+|"[^"]+"|'[^']+')/g
+  }
+]
+
+const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
+const UNIX_USER_PATH_RE = /\/(?:Users|home)\/[A-Za-z0-9._-]+/g
+const WIN_USER_PATH_RE = /[A-Za-z]:\\Users\\[A-Za-z0-9._-]+/g
+const GIT_SSH_REMOTE_RE = /\bgit@[A-Za-z0-9.-]+:[A-Za-z0-9._/-]+(?:\.git)?\b/g
+const PRIVATE_HOST_RE = /\bhttps?:\/\/[A-Za-z0-9.-]+\.(?:internal|corp|lan|local)(?::\d+)?(?:\/[^\s"']*)?/gi
+
+const scrubStringValue = (
+  input: string,
+  visibility: TraceVisibility,
+  counts: MutableRedactionCounts
+): string => {
+  let text = redactProviderSecrets(input)
+  if (text !== input) {
+    counts.secretsScrubbed += 1
+  }
+
+  for (const rule of SECRET_SUBSTRINGS) {
+    text = text.replace(rule.re, (...args) => {
+      if (rule.label === "auth_header" || rule.label === "cookie_header") {
+        counts.headersScrubbed += 1
+        return `${String(args[1])}[REDACTED:${rule.label}]`
+      }
+      if (rule.label === "url_userinfo") {
+        counts.secretsScrubbed += 1
+        return `${String(args[1])}[REDACTED:url_auth]@`
+      }
+      if (rule.label === "env_secret_assignment") {
+        counts.secretsScrubbed += 1
+        return `${String(args[1])}[REDACTED:env_secret]`
+      }
+      counts.tokensScrubbed += 1
+      return `[REDACTED:${rule.label}]`
+    })
+  }
+
+  const mnemonicScrubbed = scrubBip39MnemonicsInText(text)
+  if (mnemonicScrubbed.count > 0) {
+    counts.secretsScrubbed += mnemonicScrubbed.count
+    text = mnemonicScrubbed.text
+  }
+
+  const localUser = os.userInfo().username
+  if (localUser && localUser.length >= 3) {
+    const homeDir = os.homedir()
+    if (homeDir && text.includes(homeDir)) {
+      counts.pathsScrubbed += 1
+      text = text.split(homeDir).join("/workspace")
+    }
+  }
+  text = text.replace(UNIX_USER_PATH_RE, () => {
+    counts.pathsScrubbed += 1
+    return "/workspace"
+  })
+  text = text.replace(WIN_USER_PATH_RE, () => {
+    counts.pathsScrubbed += 1
+    return "/workspace"
+  })
+
+  if (visibility === "public") {
+    text = text.replace(GIT_SSH_REMOTE_RE, () => {
+      counts.pathsScrubbed += 1
+      return "[REDACTED:git_remote]"
+    })
+    text = text.replace(PRIVATE_HOST_RE, () => {
+      counts.pathsScrubbed += 1
+      return "https://internal.redacted"
+    })
+  }
+
+  text = text.replace(EMAIL_RE, (email) => {
+    if (email.endsWith("@openagents.com") || email.endsWith("@noreply.github.com") || email.endsWith("@google.com")) {
+      return email
+    }
+    counts.emailsScrubbed += 1
+    return "[REDACTED:email]"
+  })
+
+  return text
+}
+
+const scrubJsonValueDeep = (
+  value: unknown,
+  visibility: TraceVisibility,
+  counts: MutableRedactionCounts
+): unknown => {
+  if (typeof value === "string") {
+    return scrubStringValue(value, visibility, counts)
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubJsonValueDeep(item, visibility, counts))
+  }
+  if (typeof value === "object" && value !== null) {
+    const rec = value as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(rec)) {
+      if (visibility === "public" && (k === "cwd" || k === "git_branch" || k === "gitBranch")) {
+        counts.pathsScrubbed += 1
+        out[k] = k === "cwd" ? "/workspace" : "main"
+      } else {
+        out[k] = scrubJsonValueDeep(v, visibility, counts)
+      }
+    }
+    return out
+  }
+  return value
+}
+
+export interface PrepareTraceOptions {
+  readonly filePath: string
+  readonly sessionId?: string | undefined
+  readonly visibility: TraceVisibility
+  readonly traceSellerDir?: string | undefined
+  /**
+   * Testing escape hatch to verify fail-closed tripwire rejection when a custom unredacted
+   * token is injected after scrubbing. Never used in production.
+   */
+  readonly unsafeSkipLocalSecretReplacementForTestOnly?: boolean | undefined
+}
+
+export const prepareTraceForSale = Effect.fn("TraceSeller.prepareTraceForSale")(
+  function* (
+    options: PrepareTraceOptions
+  ): Effect.fn.Return<PreparedTraceBundle, TraceSellerRedactionTripwireError> {
+    const rawFile = yield* Effect.tryPromise({
+      try: () => fsp.readFile(options.filePath, "utf8"),
+      catch: (err) =>
+        new TraceSellerRedactionTripwireError({
+          trajectoryId: options.sessionId ?? "unknown",
+          rule: "file_unreadable",
+          line: 0,
+          message: `Cannot read session file ${options.filePath}: ${err instanceof Error ? err.message : String(err)}`
+        })
+    })
+
+    const sessionId =
+      options.sessionId ??
+      path.basename(options.filePath).replace(/\.(?:atif\.jsonl|atif\.json|jsonl)$/i, "")
+    const canonicalInput = coerceSessionFileToAtifString(rawFile, sessionId)
+    if (!canonicalInput) {
+      return yield* new TraceSellerRedactionTripwireError({
+        trajectoryId: sessionId,
+        rule: "invalid_atif_input",
+        line: 0,
+        message: `Session file ${options.filePath} could not be parsed as ATIF-v1.8.`
+      })
+    }
+
+    const counts: MutableRedactionCounts = {
+      secretsScrubbed: 0,
+      emailsScrubbed: 0,
+      headersScrubbed: 0,
+      tokensScrubbed: 0,
+      pathsScrubbed: 0
+    }
+
+    const scrubbedLines = options.unsafeSkipLocalSecretReplacementForTestOnly
+      ? canonicalInput.split("\n").filter((l) => l.trim().length > 0)
+      : canonicalInput
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0)
+          .map((line) => {
+            const parsed = JSON.parse(line) as unknown
+            const scrubbed = scrubJsonValueDeep(parsed, options.visibility, counts)
+            return JSON.stringify(scrubbed)
+          })
+
+    const scrubbedAtif = `${scrubbedLines.join("\n")}\n`
+
+    // Fail-closed Tripwire #1: explicit `scanAtifForSecrets`
+    const secretCheck = scanAtifForSecrets(scrubbedAtif)
+    if (!secretCheck.ok) {
+      return yield* new TraceSellerRedactionTripwireError({
+        trajectoryId: sessionId,
+        rule: secretCheck.rule,
+        line: secretCheck.line,
+        message: `Fail-closed secret tripwire triggered (${secretCheck.rule} on line ${secretCheck.line}): ${secretCheck.reason}`
+      })
+    }
+
+    // Fail-closed Tripwire #2: full `parseAndValidateAtif` with secret scan active
+    const validated = parseAndValidateAtif(scrubbedAtif, { skipSecretScan: false })
+    if (!validated.ok) {
+      return yield* new TraceSellerRedactionTripwireError({
+        trajectoryId: sessionId,
+        rule: validated.rule ?? validated.code,
+        line: 0,
+        message: `Prepared ATIF validation failed (${validated.code}): ${validated.message}`
+      })
+    }
+
+    const canonicalPrepared = validated.parsed.canonicalAtifJsonl
+    const valuation = extractAtifValuationFeatures(canonicalPrepared)
+    const redactionSummary: AtifRedactionSummary = {
+      secretsScrubbed: counts.secretsScrubbed,
+      emailsScrubbed: counts.emailsScrubbed,
+      headersScrubbed: counts.headersScrubbed,
+      tokensScrubbed: counts.tokensScrubbed,
+      pathsScrubbed: counts.pathsScrubbed
+    }
+
+    const dir = resolveTraceSellerDir(options.traceSellerDir)
+    const stagingDir = path.join(dir, "staging")
+    const safeTraj = valuation.trajectoryId.replace(/[^A-Za-z0-9._-]/g, "_")
+    const stagedAtifPath = path.join(stagingDir, `${safeTraj}.${options.visibility}.atif.jsonl`)
+    yield* Effect.tryPromise({
+      try: async () => {
+        await fsp.mkdir(stagingDir, { recursive: true, mode: 0o700 })
+        await fsp.writeFile(stagedAtifPath, `${canonicalPrepared}\n`, {
+          encoding: "utf8",
+          mode: 0o600
+        })
+      },
+      catch: (err) =>
+        new TraceSellerRedactionTripwireError({
+          trajectoryId: sessionId,
+          rule: "staging_write_failed",
+          line: 0,
+          message: `Failed to write staged ATIF file ${stagedAtifPath}: ${err instanceof Error ? err.message : String(err)}`
+        })
+    })
+
+    const descriptor: TraceValuationDescriptorV1 = {
+      trajectoryId: valuation.trajectoryId,
+      stepsDigest: valuation.stepsDigest,
+      artifactSha256: valuation.artifactSha256,
+      byteLength: valuation.byteLength,
+      sourceHarness: "openagents",
+      modelNames: [...valuation.modelNames],
+      toolNames: [...valuation.toolNames],
+      cloudRequestIds: [...valuation.cloudRequestIds],
+      features: valuation.features,
+      redactionSummary,
+      samplePreviews: [...valuation.samplePreviews]
+    }
+
+    const bundle: PreparedTraceBundle = {
+      sessionId,
+      sourceFilePath: options.filePath,
+      stagedAtifPath,
+      visibility: options.visibility,
+      canonicalAtifJsonl: canonicalPrepared,
+      valuation,
+      redactionSummary,
+      descriptor
+    }
+    return bundle
+  }
+)

@@ -16,6 +16,8 @@ declare global {
   const __PSIONIC_FEATURE_WORKSPACE_TRUST__: boolean | undefined
   /** Strictly v0.3+ ONLY: pluggable subagent harnesses, Delegation Policy Statement, Psionic Cloud Neon & Antigravity ACP. Always false in v0.2. */
   const __PSIONIC_FEATURE_DELEGATES__: boolean | undefined
+  /** Strictly v0.4+ ONLY: opt-in Trace Seller plugin, Data Broker client & embedded Spark Bitcoin wallet. Always false in v0.2 and v0.3. */
+  const __PSIONIC_FEATURE_TRACE_SELLER__: boolean | undefined
 }
 
 export {}

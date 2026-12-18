@@ -2472,6 +2472,88 @@
       ],
       "tests": [],
       "note": "GCP Terminal-Bench 4.1 runner worker & inference replica manifest emitted by exportRunnerFleetManifest in scripts/gcp-tbench-fleet/fleet.ts."
+    },
+    {
+      "id": "openagents.agent-q.tbench-batch-summary.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/tbench-fleet-v1.json",
+      "codec": "protocols/proto/coder/tbench-fleet-v1.json",
+      "check": "test -f protocols/proto/coder/tbench-fleet-v1.json",
+      "step": "new",
+      "files": [
+        "evals/terminal-bench/pareto-frontier.mjs"
+      ],
+      "tests": [
+        "evals/terminal-bench/pareto-frontier.mjs"
+      ],
+      "note": "Agent-Q Terminal-Bench Pareto frontier batch summary record emitted by evals/terminal-bench/pareto-frontier.mjs."
+    },
+    {
+      "id": "openagents.agent-q.experiment-ledger.v2",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/tbench-fleet-v1.json",
+      "codec": "protocols/proto/coder/tbench-fleet-v1.json",
+      "check": "test -f protocols/proto/coder/tbench-fleet-v1.json",
+      "step": "new",
+      "files": [
+        "evals/terminal-bench/pareto-frontier.mjs"
+      ],
+      "tests": [
+        "evals/terminal-bench/pareto-frontier.mjs"
+      ],
+      "note": "Agent-Q Terminal-Bench experiment_ledger.jsonl v2 row schema emitted by evals/terminal-bench/pareto-frontier.mjs."
+    },
+    {
+      "id": "openagents.trace-sale-agreement.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/trace-broker-v1.json",
+      "codec": "protocols/proto/coder/trace-broker-v1.json",
+      "check": "test -f protocols/proto/coder/trace-broker-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/trace-broker.ts",
+        "apps/web/src/server/dataBroker/DataBrokerService.ts"
+      ],
+      "tests": [
+        "packages/shared/tests/trace-broker.test.ts",
+        "apps/web/src/tests/DataBrokerRoutes.test.ts"
+      ],
+      "note": "BIP-340 Schnorr signed ATIF-v1.8 trace license & Spark BOLT11 purchase agreement (Nostr kind 31920) gated to Psionic Code >= 0.4.0."
+    },
+    {
+      "id": "openagents.trace-seller-config.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/trace-broker-v1.json",
+      "codec": "protocols/proto/coder/trace-broker-v1.json",
+      "check": "test -f protocols/proto/coder/trace-broker-v1.json",
+      "step": "new",
+      "files": [
+        "packages/trace-seller/src/config.ts"
+      ],
+      "tests": [
+        "packages/trace-seller/tests/trace-seller.test.ts"
+      ],
+      "note": "Local ~/.openagents/trace-seller/config.json standing terms consent and default visibility configuration for Psionic Code >= 0.4.0."
+    },
+    {
+      "id": "openagents.wallet-seed-enc.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/trace-broker-v1.json",
+      "codec": "protocols/proto/coder/trace-broker-v1.json",
+      "check": "test -f protocols/proto/coder/trace-broker-v1.json",
+      "step": "new",
+      "files": [
+        "packages/trace-seller/src/wallet/custody.ts"
+      ],
+      "tests": [
+        "packages/trace-seller/tests/trace-seller.test.ts"
+      ],
+      "note": "AES-256-GCM + scrypt 0o600 local seed custody envelope (~/.openagents/trace-seller/wallet-seed.enc) for the unified BIP-39 / NIP-06 / Breez Spark wallet."
     }
   ]
 }

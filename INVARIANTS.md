@@ -7,7 +7,7 @@ The repository's invariants are partitioned by context (#13845) so agents and hu
 | Context File | Invariants | Scope |
 | --- | ---: | --- |
 | [vendor/psionic/psionic/INVARIANTS.md](vendor/psionic/psionic/INVARIANTS.md) | 89 | Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (`OpenAgentsInc/psionic`) |
-| [apps/INVARIANTS.md](apps/INVARIANTS.md) | 6 | Psionic Code, Desktop, Web, local Psionic sidecars, Stripe/Psionic salts & sandbox worker tool invariance |
+| [apps/INVARIANTS.md](apps/INVARIANTS.md) | 9 | Psionic Code, Desktop, Web, local Psionic sidecars, Stripe/Psionic salts, v0.4+ Trace Seller/Data Broker & sandbox worker tool invariance |
 | [vendor/coax/coax/INVARIANTS.md](vendor/coax/coax/INVARIANTS.md) | 105 | Coax language, compiler, runtime, `#authority`, stdlib, `coax/web` host (`OpenAgentsInc/coax`) |
 | [docs/INVARIANTS-CROSS-CUTTING.md](docs/INVARIANTS-CROSS-CUTTING.md) | 10 | Cross-cutting UI, security, submodule, `#authority`, branding, worktree, E2E verification, macOS Metal/swap admission & OpenAgents-API-only Google inference invariants |
 
