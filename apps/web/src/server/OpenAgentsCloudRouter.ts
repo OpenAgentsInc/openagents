@@ -819,6 +819,8 @@ const makeHttpDoorAdapter = (
 const modelDisplayLabel = (modelId: string): string => {
   if (modelId.includes("gemini-4-neon")) return "Gemini 4 Neon"
   if (modelId.includes("gemini-4-carbon")) return "Gemini 4 Carbon"
+  if (modelId.includes("gemini-4-helium")) return "Gemini 4 Helium"
+  if (modelId.includes("gemini-4-hydrogen")) return "Gemini 4 Hydrogen"
   if (modelId.includes("gemini-3.8-flash")) return "Gemini 3.8 Flash"
   return modelId
 }

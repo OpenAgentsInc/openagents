@@ -70,6 +70,11 @@ export const DEFAULT_AGY_PROMPT_TIMEOUT_MS = 30 * 60 * 1000
 
 const ANTIGRAVITY_MODELS: ReadonlyArray<SubagentHarnessModelInfo> = [
   {
+    id: "gemini-4-helium",
+    label: "Gemini 4 Helium",
+    aliases: ["helium", "google/gemini-4-helium", "gemini-helium"]
+  },
+  {
     id: "gemini-4-neon",
     label: "Gemini 4 Neon",
     aliases: ["neon", "google/gemini-4-neon", "gemini-neon"]
@@ -711,6 +716,9 @@ export function normalizeAntigravityModelArg(requested: string | undefined): str
     return "gemini-4-neon"
   }
   const lower = trimmed.toLowerCase()
+  if (lower === "helium" || lower === "google/gemini-4-helium" || lower === "openagents/helium") {
+    return "gemini-4-helium"
+  }
   if (lower === "neon" || lower === "google/gemini-4-neon" || lower === "openagents/neon") {
     return "gemini-4-neon"
   }

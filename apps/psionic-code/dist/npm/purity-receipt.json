@@ -1,0 +1,35 @@
+{
+  "ok": false,
+  "version": "0.2.2",
+  "profile": "local-psionic",
+  "generatedAt": "2026-12-18T17:13:23.603Z",
+  "layer1": {
+    "ok": true,
+    "totalInputs": 785,
+    "forbiddenModulesFound": []
+  },
+  "layer2": {
+    "ok": true,
+    "bundleBytes": 20489992,
+    "forbiddenStringsFound": []
+  },
+  "layer3": {
+    "ok": false,
+    "binariesScanned": [],
+    "forbiddenStringsByBinary": {}
+  },
+  "layer4": {
+    "ok": false,
+    "hostBinaryPath": null,
+    "passedCount": 0,
+    "totalCount": 5,
+    "checks": [
+      {
+        "name": "host-binary-present",
+        "passed": false,
+        "exitCode": null,
+        "detail": "Host compiled binary not found at (none)"
+      }
+    ]
+  }
+}

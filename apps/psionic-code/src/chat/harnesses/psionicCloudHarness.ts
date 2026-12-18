@@ -19,6 +19,7 @@ import { computeUsageCostUsd, resolveModelPricing } from "../../telemetry/costLe
 import type { SessionDelegationDispatchRequest } from "../../capabilities/delegates.types.ts"
 import {
   OPENAGENTS_CARBON_MODEL_ID,
+  OPENAGENTS_HELIUM_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
   resolveKnownCloudModel,
   type ChatTurnEvent,
@@ -148,6 +149,11 @@ export function createPsionicCloudHarnessAdapter(
     probeAvailability: () =>
       Effect.gen(function* () {
         const models = [
+          {
+            id: OPENAGENTS_HELIUM_MODEL_ID,
+            label: "Gemini 4 Helium",
+            aliases: ["helium", "gemini-4-helium", "openagents/helium"]
+          },
           {
             id: OPENAGENTS_NEON_MODEL_ID,
             label: "Gemini 4 Neon",

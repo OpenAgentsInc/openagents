@@ -14,6 +14,7 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   OPENAGENTS_CARBON_MODEL_ID,
+  OPENAGENTS_HELIUM_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
   optionToEndpoint,
   type AvailableModelOption,
@@ -56,6 +57,22 @@ export function ensureCloudPrimaryModelsInCatalog(
         m.id.trim().toLowerCase() === id.toLowerCase()
     )
 
+  if (!hasModel(OPENAGENTS_HELIUM_MODEL_ID)) {
+    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(
+      cloudAuth,
+      OPENAGENTS_HELIUM_MODEL_ID
+    )
+    out.push({
+      id: OPENAGENTS_HELIUM_MODEL_ID,
+      label: "Gemini 4 Helium",
+      provider: ep.provider,
+      protocol: ep.protocol,
+      baseUrl: ep.baseUrl,
+      apiKey: ep.apiKey,
+      status: "cloud",
+      aliases: ["helium", "gemini-4-helium", "gemini-helium", "openagents/helium"]
+    })
+  }
   if (!hasModel(OPENAGENTS_NEON_MODEL_ID)) {
     const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(
       cloudAuth,

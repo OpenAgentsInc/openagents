@@ -315,6 +315,9 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "gemini-4-neon": "google/gemini-4-neon",
   "google/gemini-4-carbon": "google/gemini-4-carbon",
   "gemini-4-carbon": "google/gemini-4-carbon",
+  "google/gemini-4-helium": "google/gemini-4-helium",
+  "gemini-4-helium": "google/gemini-4-helium",
+  helium: "google/gemini-4-helium",
   "google/gemini-4-hydrogen": "google/gemini-4-hydrogen",
   "gemini-4-hydrogen": "google/gemini-4-hydrogen",
   "google/gemini-4-argon": "google/gemini-4-argon",
@@ -779,10 +782,17 @@ const resolveModelDescriptor = (input: {
     }
   }
 
+  const heliumUpstreamOverride =
+    mapped === "google/gemini-4-helium"
+      ? process.env["OA_HELIUM_UPSTREAM_MODEL"]?.trim() || undefined
+      : undefined
+
   return {
     ok: true,
     canonicalModel: mapped,
-    upstreamModelName: isPsionic ? CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL : mapped,
+    upstreamModelName: isPsionic
+      ? CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL
+      : (heliumUpstreamOverride ?? mapped),
     modelFamily: "qwen4",
     maxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
     maxOutputTokens: isPsionic ? 16_384 : 65_536,

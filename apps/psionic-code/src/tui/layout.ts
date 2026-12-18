@@ -154,6 +154,9 @@ export function formatModelDisplayName(
   if (lower.includes("qwen4-35b") || lower.includes("qwen-4-35b")) {
     return "PQ4A"
   }
+  if (lower === "google/gemini-4-helium" || lower === "gemini-4-helium" || lower === "helium") {
+    return "Gemini 4 Helium"
+  }
   if (lower === "google/gemini-4-neon" || lower === "gemini-4-neon" || lower === "neon") {
     return "Gemini 4 Neon"
   }

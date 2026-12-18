@@ -1,5 +1,5 @@
 {
-  "modelCount": 14,
+  "modelCount": 15,
   "models": [
     {
       "id": "openagents/pq4a-confidential",
@@ -75,6 +75,13 @@
       "id": "google/gemini-4-carbon",
       "upstreamModel": "google/gemini-4-carbon",
       "label": "Gemini 4 Carbon",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "google/gemini-4-helium",
+      "upstreamModel": "google/gemini-4-helium",
+      "label": "Gemini 4 Helium",
       "minTier": "private",
       "contextWindow": 1048576
     },

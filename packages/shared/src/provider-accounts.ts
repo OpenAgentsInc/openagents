@@ -188,6 +188,14 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
       contextWindow: 1_000_000
     },
     {
+      id: "google/gemini-4-helium",
+      label: "Gemini 4 Helium",
+      supportsEffort: true,
+      supportsPlan: true,
+      supportsVision: true,
+      contextWindow: 1_000_000
+    },
+    {
       id: "google/gemini-4-hydrogen",
       label: "Gemini 4 Hydrogen",
       supportsEffort: true,
@@ -300,6 +308,14 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
     {
       id: "gemini-4-carbon",
       label: "Gemini 4 Carbon",
+      supportsEffort: true,
+      supportsPlan: true,
+      supportsVision: true,
+      contextWindow: 1_000_000
+    },
+    {
+      id: "gemini-4-helium",
+      label: "Gemini 4 Helium",
       supportsEffort: true,
       supportsPlan: true,
       supportsVision: true,

@@ -107,6 +107,16 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     outputPerMillion: 12_000_000,
     cachedInputPerMillion: 750_000,
   },
+  "google/gemini-4-helium": {
+    inputPerMillion: 500_000,
+    outputPerMillion: 2_000_000,
+    cachedInputPerMillion: 125_000,
+  },
+  "gemini-4-helium": {
+    inputPerMillion: 500_000,
+    outputPerMillion: 2_000_000,
+    cachedInputPerMillion: 125_000,
+  },
   "google/gemini-4-hydrogen": {
     inputPerMillion: 1_000_000,
     outputPerMillion: 4_000_000,

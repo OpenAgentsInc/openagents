@@ -240,6 +240,12 @@ export const OPENAGENTS_NEON_MODELS: ReadonlyArray<NeonProviderModelSpec> = [
     outputLimit: 65_536
   },
   {
+    id: "google/gemini-4-helium",
+    name: "Gemini 4 Helium",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
+  {
     id: "google/gemini-4-hydrogen",
     name: "Gemini 4 Hydrogen",
     contextLimit: 1_000_000,

@@ -143,14 +143,19 @@ function preserveCorruptPreferencesBackup(filePath: string): string | undefined 
 }
 
 const STALE_CLOUD_SUBAGENT_MODEL_TOKENS = new Set([
+  "helium",
   "neon",
   "carbon",
+  "gemini-4-helium",
+  "gemini-helium",
   "gemini-4-neon",
   "gemini-neon",
   "gemini-4-carbon",
   "gemini-carbon",
+  "google/gemini-4-helium",
   "google/gemini-4-neon",
   "google/gemini-4-carbon",
+  "openagents/helium",
   "openagents/neon",
   "openagents/carbon",
   "openagents/pq4a"

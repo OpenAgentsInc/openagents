@@ -39,8 +39,14 @@ import {
 
 export const CLOUD_NEON_MODEL_ID = "google/gemini-4-neon" as const
 export const CLOUD_CARBON_MODEL_ID = "google/gemini-4-carbon" as const
+export const CLOUD_HELIUM_MODEL_ID = "google/gemini-4-helium" as const
 
 export const OPENAGENTS_CLOUD_CORE_MODELS: ReadonlyArray<OpenAgentsCoreCloudModel> = [
+  {
+    id: CLOUD_HELIUM_MODEL_ID,
+    label: "Gemini 4 Helium",
+    aliases: ["helium", "gemini-4-helium", "gemini-helium", "openagents/helium"]
+  },
   {
     id: CLOUD_NEON_MODEL_ID,
     label: "Gemini 4 Neon",
@@ -62,6 +68,7 @@ export const OPENAGENTS_PREFERRED_MODELS: ReadonlyArray<string> = [
   "openagents/pq4a",
   "openagents/pq4a-confidential",
   "openagents/psionic-deepseek-v41-1214",
+  CLOUD_HELIUM_MODEL_ID,
   CLOUD_NEON_MODEL_ID,
   CLOUD_CARBON_MODEL_ID,
   "openagents/inkling-2-mini-64k",

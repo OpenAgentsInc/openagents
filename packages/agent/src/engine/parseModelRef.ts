@@ -95,6 +95,18 @@ export const parseModelRef = (
       id: Model.ID.make(DEFAULT_NEON_MODEL_ID)
     })
   }
+  if (
+    clean === "helium" ||
+    clean === "gemini-4-helium" ||
+    clean === "oa:gemini-4-helium" ||
+    clean === "google/gemini-4-helium" ||
+    clean === "openagents/google/gemini-4-helium"
+  ) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
+      id: Model.ID.make("google/gemini-4-helium")
+    })
+  }
   if (clean.startsWith(`${OPENAGENTS_PROVIDER_ID}/`)) {
     return Model.Ref.make({
       providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),

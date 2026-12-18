@@ -7,6 +7,7 @@ import type { OpenAgentsStoredAuth } from "../src/auth/openagentsAuth.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import {
   OPENAGENTS_CARBON_MODEL_ID,
+  OPENAGENTS_HELIUM_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
   type AvailableModelOption,
   type ChatEndpoint
@@ -174,13 +175,21 @@ describe("/bypass slash command, Shift+Tab primary model cycling, and Neon/Carbo
       { homeDir, bare: true }
     )
 
-    // Catalog automatically exposes Neon & Carbon alongside local PQ4A
+    // Catalog automatically exposes Helium, Neon & Carbon alongside local PQ4A
     const catalogIds = session.getCatalog().map((m) => m.id)
     expect(catalogIds).toContain("local/pq4a")
+    expect(catalogIds).toContain(OPENAGENTS_HELIUM_MODEL_ID)
     expect(catalogIds).toContain(OPENAGENTS_NEON_MODEL_ID)
     expect(catalogIds).toContain(OPENAGENTS_CARBON_MODEL_ID)
 
-    // Direct /model neon switches cleanly even when booted in mode="local" (lifts mode -> "auto")
+    // Direct /model helium switches cleanly even when booted in mode="local" (lifts mode -> "auto")
+    const toHelium = session.handleInput("/model helium")
+    expect(toHelium.kind).toBe("output")
+    expect(session.getEndpoint().model).toBe(OPENAGENTS_HELIUM_MODEL_ID)
+    expect(session.getEndpoint().provider).toBe("openagents")
+    expect(session.getMode()).toBe("auto")
+
+    // Direct /model neon switches cleanly
     const toNeon = session.handleInput("/model neon")
     expect(toNeon.kind).toBe("output")
     expect(session.getEndpoint().model).toBe(OPENAGENTS_NEON_MODEL_ID)
@@ -197,7 +206,7 @@ describe("/bypass slash command, Shift+Tab primary model cycling, and Neon/Carbo
     expect(toPq4a.kind).toBe("output")
     expect(session.getEndpoint().model).toBe("local/pq4a")
 
-    // Shift+Tab cycles cleanly: PQ4A -> Gemini 4 Neon -> Gemini 4 Carbon -> PQ4A
+    // Shift+Tab cycles cleanly: PQ4A -> Neon -> Carbon -> Helium -> PQ4A
     const step1 = session.cyclePrimaryModel()
     expect(step1.changed).toBe(true)
     expect(session.getEndpoint().model).toBe(OPENAGENTS_NEON_MODEL_ID)
@@ -208,6 +217,10 @@ describe("/bypass slash command, Shift+Tab primary model cycling, and Neon/Carbo
 
     const step3 = session.cyclePrimaryModel()
     expect(step3.changed).toBe(true)
+    expect(session.getEndpoint().model).toBe(OPENAGENTS_HELIUM_MODEL_ID)
+
+    const step4 = session.cyclePrimaryModel()
+    expect(step4.changed).toBe(true)
     expect(session.getEndpoint().model).toBe("local/pq4a")
   })
 })
