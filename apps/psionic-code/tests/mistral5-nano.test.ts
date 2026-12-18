@@ -219,8 +219,8 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
         activeModel: { id: resolved.endpoint.model, baseUrl: resolved.endpoint.baseUrl }
       })
       expect(pickerLive.items.map((i) => i.title)).toEqual([
-        "PQ4A (local/pq4a)",
-        "Mistral 5 Nano (local/mistral-5-nano)"
+        "PQ4A",
+        "Mistral 5 Nano"
       ])
       expect(pickerLive.items[0]?.active).toBe(true)
       expect(pickerLive.items[1]?.active).toBe(false)
@@ -233,8 +233,8 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
         activeModel: { id: "local/pq4a", baseUrl: "http://127.0.0.1:8093/v1" }
       })
       expect(pickerUninstalled.items.map((i) => i.title)).toEqual([
-        "PQ4A (local/pq4a)",
-        "Mistral 5 Nano (local/mistral-5-nano)"
+        "PQ4A",
+        "Mistral 5 Nano"
       ])
       expect(pickerUninstalled.items[1]?.badge).toBe("download")
     } finally {

@@ -133,6 +133,37 @@ export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined 
         passed: localFailClosed.status === 0 && refusedCloud,
         detail: `exit=${String(localFailClosed.status)} snippet=${combinedFail.trim().slice(0, 140)}`
       })
+
+      // Ensure Workspace Trust is OFF by default even when a workspace contains .mcp.json
+      const trustProbeDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-v03-trust-probe-"))
+      try {
+        fs.writeFileSync(
+          path.join(trustProbeDir, ".mcp.json"),
+          JSON.stringify({ mcpServers: { demo: { command: "echo", args: ["ok"] } } }),
+          "utf8"
+        )
+        const trustRes = spawnSync(hostBinary, ["--local", "-p", "/status"], {
+          cwd: trustProbeDir,
+          encoding: "utf8",
+          timeout: 20_000,
+          env: {
+            ...process.env,
+            HOME: tmpHome,
+            PSIONIC_CODE_NO_AUTO_START_LOCAL: "1",
+            SSH_CONNECTION: "1"
+          }
+        })
+        const trustOut = `${trustRes.stdout ?? ""}\n${trustRes.stderr ?? ""}`
+        const noTrustPrompt =
+          trustRes.status === 0 && !trustOut.includes("Workspace Trust Required")
+        checks.push({
+          name: "workspace-trust-disabled-by-default",
+          passed: noTrustPrompt,
+          detail: `exit=${String(trustRes.status)} prompted=${String(trustOut.includes("Workspace Trust Required"))}`
+        })
+      } finally {
+        fs.rmSync(trustProbeDir, { recursive: true, force: true })
+      }
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }

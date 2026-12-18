@@ -674,15 +674,20 @@ export function estimateUsageCostUsd(
   let inputPerMillion = 2.5
   let outputPerMillion = 10.0
 
-  if (lower.includes("opus") || lower.includes("pro") || lower.includes("carbon")) {
+  if (lower.startsWith("local/") || lower.startsWith("psionic/") || lower === "pq4a") {
+    return 0
+  } else if (lower.includes("helium")) {
+    inputPerMillion = 0.45
+    outputPerMillion = 1.8
+  } else if (lower.includes("opus") || lower.includes("pro") || lower.includes("carbon")) {
     inputPerMillion = 5.0
     outputPerMillion = 25.0
   } else if (lower.includes("flash") || lower.includes("mini") || lower.includes("haiku")) {
     inputPerMillion = 0.5
     outputPerMillion = 2.0
-  } else if (lower.startsWith("local/") || lower.includes("pq4a")) {
-    inputPerMillion = 0.15
-    outputPerMillion = 0.6
+  } else if (lower.includes("pq4a")) {
+    inputPerMillion = 0.0216
+    outputPerMillion = 0.1296
   }
 
   const safeIn = Math.max(0, Number.isFinite(inputTokens) ? inputTokens : 0)

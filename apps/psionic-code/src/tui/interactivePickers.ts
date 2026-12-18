@@ -106,6 +106,7 @@ export interface InteractivePickerItem<T = unknown> {
   readonly id: string
   readonly title: string
   readonly subtitle: string
+  readonly category?: string | undefined
   readonly badge?: string | undefined
   readonly active?: boolean | undefined
   readonly previewLines: ReadonlyArray<string>
@@ -197,9 +198,19 @@ export function filterInteractivePickerItems<T>(
   })
 }
 
-export function computePickerVisibleCount(viewportHeight: number, hasPreview: boolean): number {
-  const chromeRows = hasPreview ? 13 : 8
-  return Math.max(2, Math.floor((Math.max(14, viewportHeight) - chromeRows) / 2))
+export function computePickerVisibleCount(
+  viewportHeight: number,
+  hasPreview: boolean,
+  singleLine: boolean = false
+): number {
+  const safeH = Math.max(8, Math.trunc(viewportHeight))
+  if (singleLine) {
+    // OpenCode-style compact single-line rows: 1 top border + 1 header/search + 1 effort + 1 footer = 4 chrome rows
+    return Math.max(3, safeH - 5)
+  }
+  const effectivePreview = hasPreview && safeH >= 18
+  const chromeRows = effectivePreview ? 12 : 6
+  return Math.max(2, Math.floor(Math.max(4, safeH - chromeRows) / 2))
 }
 
 function extractPickerPrintableChar(key: PickerKeyInput): string | undefined {
@@ -393,6 +404,21 @@ export function createModelPickerState(options: {
             m.provider.startsWith("psionic-")) &&
           isStrictLoopbackUrl(m.baseUrl)
       )
+  const categoryOf = (m: AvailableModelOption): string => {
+    if (
+      m.status !== "cloud" &&
+      (m.provider === "psionic" ||
+        m.provider === "local" ||
+        m.provider.startsWith("psionic-")) &&
+      isStrictLoopbackUrl(m.baseUrl)
+    ) {
+      return "Local"
+    }
+    if (m.provider === "openagents" || m.status === "cloud") {
+      return "OpenAgents Cloud"
+    }
+    return m.provider || "Custom"
+  }
   const items: Array<InteractivePickerItem<AvailableModelOption>> = visibleModels.map((m) => {
     const isActive =
       options.activeModel !== undefined &&
@@ -400,13 +426,16 @@ export function createModelPickerState(options: {
       options.activeModel.baseUrl === m.baseUrl
     const statusLabel =
       m.status === "local-installed"
-        ? "local · auto-boot"
+        ? "auto-boot"
         : m.status === "not-installed"
-          ? "not installed · Enter opens /models to download"
+          ? "download"
           : m.status === "live"
-            ? `${m.provider} · live`
-            : m.provider
+            ? "live"
+            : m.status === "cloud"
+              ? "cloud"
+              : m.provider
     const displayName = formatModelDisplayName({ model: m.id, provider: m.provider })
+    const category = categoryOf(m)
     const previewLines = [
       `Model ID:  ${m.id}`,
       `Provider:  ${m.provider} (${m.protocol})`,
@@ -416,18 +445,21 @@ export function createModelPickerState(options: {
     ]
     return {
       id: `${m.provider}::${m.baseUrl}::${m.id}`,
-      title: displayName !== m.id ? `${displayName} (${m.id})` : m.id,
-      subtitle: `${statusLabel} · ${m.baseUrl}`,
+      title: displayName,
+      subtitle: m.id !== displayName ? m.id : m.provider,
+      category,
       badge: isActive
         ? "active"
         : m.status === "local-installed"
           ? "auto-boot"
           : m.status === "not-installed"
             ? "download"
-            : m.provider,
+            : m.status === "live"
+              ? "live"
+              : m.provider,
       active: isActive,
       previewLines,
-      searchText: `${m.id} ${m.label} ${displayName} ${m.provider} ${m.status} ${(m.aliases ?? []).join(" ")}`,
+      searchText: `${m.id} ${m.label} ${displayName} ${m.provider} ${category} ${m.status} ${(m.aliases ?? []).join(" ")}`,
       payload: m
     }
   })
@@ -435,12 +467,13 @@ export function createModelPickerState(options: {
     options.effortLevel ?? mapReasoningProfileToEffortLevel(options.reasoningEffort)
   return createInteractivePickerState({
     kind: "model",
-    title: "Select Model",
+    title: "Select model",
     items,
     searchQuery: options.searchQuery,
+    showPreview: false,
     effortLevel: initialEffort,
     allowMidStream: true,
-    footerHint: "↑/↓ move · ←/→ effort · Enter switch model · Type to filter · Esc cancel"
+    footerHint: "↑/↓ select · ←/→ effort · enter confirm · type to filter · esc"
   })
 }
 
@@ -580,7 +613,7 @@ export function createModelPickerModalDescriptor(
     getState: () => controller.getState(),
     handleKey: (key) => controller.handleKey(key),
     onResize: (_cols, rows) => {
-      controller.setVisibleCount(computePickerVisibleCount(rows, true))
+      controller.setVisibleCount(computePickerVisibleCount(Math.max(8, rows - 6), false, true))
     }
   }
   return { controller, descriptor }
@@ -891,7 +924,9 @@ export function renderInteractivePicker<T>(
   clearBoxChildren(container)
   const { state, viewportWidth, viewportHeight } = options
   const filtered = filterInteractivePickerItems(state.items, state.searchQuery)
-  const visibleCount = computePickerVisibleCount(viewportHeight, state.showPreview)
+  const isCompactModelPicker = state.kind === "model"
+  const showPreview = state.showPreview && !isCompactModelPicker && viewportHeight >= 18
+  const visibleCount = computePickerVisibleCount(viewportHeight, showPreview, isCompactModelPicker)
   const win = computeResumeWindow(
     filtered.length,
     state.selectedIndex,
@@ -899,8 +934,9 @@ export function renderInteractivePicker<T>(
     visibleCount
   )
   const contentWidth = Math.max(24, viewportWidth - 2)
+  const hasQuery = state.searchQuery.length > 0
 
-  // 1. Top divider
+  // 1. Top hairline divider
   container.add(
     new BoxRenderable(renderer, {
       width: "100%",
@@ -912,60 +948,52 @@ export function renderInteractivePicker<T>(
     })
   )
 
-  // 2. Header row
-  const countLabel =
-    filtered.length > 0 ? ` (${win.selectedIndex + 1} of ${filtered.length})` : " (0)"
-  container.add(
-    new TextRenderable(renderer, {
-      content: t`${bold(fg(theme.text.accent)(state.title))}${fg(theme.text.muted)(countLabel)}`,
-      width: "100%",
-      height: 1,
-      flexShrink: 0,
-      truncate: true
-    })
-  )
-
-  // 3. Filter box
-  const hasQuery = state.searchQuery.length > 0
-  const searchBox = new BoxRenderable(renderer, {
+  // 2. OpenCode-style single-row header with inline search-in-title (`1` row total)
+  const headerRow = new BoxRenderable(renderer, {
     width: "100%",
-    height: 3,
+    height: 1,
     flexShrink: 0,
-    marginTop: 1,
-    border: true,
-    borderStyle: "rounded",
-    borderColor: hasQuery ? theme.text.accent : theme.border.subtle,
-    paddingLeft: 1,
-    paddingRight: 1,
     flexDirection: "row",
-    alignItems: "center"
+    justifyContent: "space-between",
+    paddingLeft: 1,
+    paddingRight: 1
   })
-  searchBox.add(
+  const countLabel =
+    filtered.length > 0 ? ` (${win.selectedIndex + 1}/${filtered.length})` : " (0)"
+  const leftHeader = hasQuery
+    ? t`${fg(theme.text.accent)("/ ")}${fg(theme.text.primary)(state.searchQuery)}${fg(theme.text.accent)("▏")}${fg(theme.text.muted)(countLabel)}`
+    : t`${bold(fg(theme.text.primary)(state.title))}${fg(theme.text.muted)(`${countLabel}  ·  type to search`)}`
+  headerRow.add(
     new TextRenderable(renderer, {
-      content: hasQuery
-        ? t`${fg(theme.text.accent)("/ ")}${fg(theme.text.primary)(state.searchQuery)}${fg(theme.text.accent)("▏")}`
-        : t`${fg(theme.text.muted)("/ Filter…")}`,
-      width: "100%",
+      content: leftHeader,
+      flexGrow: 1,
       height: 1,
       truncate: true
     })
   )
-  container.add(searchBox)
+  headerRow.add(
+    new TextRenderable(renderer, {
+      content: "esc",
+      fg: theme.text.muted,
+      flexShrink: 0,
+      height: 1
+    })
+  )
+  container.add(headerRow)
 
-  // 3b. Inline Effort Slider for `/model` picker
+  // 2b. Compact 1-line Effort Slider for `/model` picker
   if (state.kind === "model" && state.effortLevel !== undefined) {
     const sliderRow = new BoxRenderable(renderer, {
       width: "100%",
       height: 1,
       flexShrink: 0,
-      marginTop: 1,
       paddingLeft: 1,
       paddingRight: 1,
       flexDirection: "row"
     })
     sliderRow.add(
       new TextRenderable(renderer, {
-        content: t`${bold(fg(theme.text.accent)(formatEffortSliderBar(state.effortLevel)))}`,
+        content: t`${fg(theme.text.accent)(formatEffortSliderBar(state.effortLevel))}`,
         width: "100%",
         height: 1,
         truncate: true
@@ -974,17 +1002,19 @@ export function renderInteractivePicker<T>(
     container.add(sliderRow)
   }
 
-  // 4. Item list
+  // 3. Scrollable item list (guaranteed minimum height, overflow clipped, zero row overlap)
   const listBox = new BoxRenderable(renderer, {
     width: "100%",
     flexGrow: 1,
+    minHeight: 3,
+    overflow: "hidden",
     flexDirection: "column",
-    marginTop: 1
+    marginTop: viewportHeight >= 16 ? 1 : 0
   })
 
   if (filtered.length === 0) {
     const emptyMsg = hasQuery
-      ? `No items match "${state.searchQuery}". Press Esc to clear filter.`
+      ? `No results for "${state.searchQuery}". Press Esc to clear.`
       : state.kind === "mcp"
         ? "No MCP servers discovered. Add `.mcp.json` or `~/.openagents/psionic-code/mcp.json` and press ^R."
         : "No items available."
@@ -993,10 +1023,103 @@ export function renderInteractivePicker<T>(
         content: `  ${emptyMsg}`,
         fg: theme.text.muted,
         width: "100%",
-        wrapMode: "word"
+        height: 1,
+        flexShrink: 0,
+        truncate: true
       })
     )
+  } else if (isCompactModelPicker) {
+    // OpenCode-style single-line model rows with optional category headers
+    const endIdx = Math.min(filtered.length, win.scrollOffset + visibleCount)
+    const slice = filtered.slice(win.scrollOffset, endIdx)
+    const uniqueCats = new Set(slice.map((it) => it.category ?? "").filter(Boolean))
+    // Only render category headers when not filtering AND enough rows remain for all visible items
+    const canShowHeaders =
+      !hasQuery &&
+      uniqueCats.size > 0 &&
+      slice.length + uniqueCats.size <= Math.max(slice.length, viewportHeight - 5)
+
+    let lastCategory: string | undefined
+    for (let i = win.scrollOffset; i < endIdx; i += 1) {
+      const item = filtered[i]
+      if (!item) continue
+      const cat = item.category
+      if (canShowHeaders && cat && cat !== lastCategory) {
+        lastCategory = cat
+        listBox.add(
+          new TextRenderable(renderer, {
+            content: t`${bold(fg(theme.text.muted)(`  ${cat}`))}`,
+            width: "100%",
+            height: 1,
+            flexShrink: 0,
+            truncate: true
+          })
+        )
+      }
+
+      const isSelected = i === win.selectedIndex
+      const bar = isSelected ? "┃" : " "
+      const activeDot = item.active ? "● " : "  "
+      const rightTag = item.badge ?? ""
+      const rightCols = rightTag.length > 0 ? rightTag.length + 2 : 0
+      const inlineMeta =
+        item.subtitle && item.subtitle !== item.title ? item.subtitle : ""
+      const leftBudget = Math.max(14, contentWidth - 4 - rightCols)
+      const titleText = truncateCols(item.title, leftBudget)
+      const remainingForMeta = Math.max(0, leftBudget - titleText.length - 2)
+      const metaText =
+        remainingForMeta >= 4 && inlineMeta.length > 0
+          ? truncateCols(inlineMeta, remainingForMeta)
+          : ""
+
+      const row = new BoxRenderable(renderer, {
+        width: "100%",
+        height: 1,
+        flexShrink: 0,
+        overflow: "hidden",
+        flexDirection: "row",
+        justifyContent: "space-between",
+        paddingRight: 1,
+        ...(isSelected ? { backgroundColor: theme.surface.userMessage } : {}),
+        onMouseDown: () => {
+          options.onFocusIndex?.(i)
+          options.onSelectItem(item)
+        }
+      })
+
+      const badgeColor =
+        item.badge === "active" || item.badge === "live" || item.badge === "connected"
+          ? theme.feedback.success
+          : item.badge === "error"
+            ? theme.feedback.error
+            : isSelected
+              ? theme.text.secondary
+              : theme.text.muted
+
+      const leftContent = metaText.length > 0
+        ? t`${fg(isSelected ? theme.text.accent : theme.text.muted)(bar)}${fg(item.active ? theme.feedback.success : theme.text.muted)(activeDot)}${isSelected ? bold(fg(theme.text.primary)(titleText)) : fg(theme.text.primary)(titleText)}  ${fg(theme.text.muted)(metaText)}`
+        : t`${fg(isSelected ? theme.text.accent : theme.text.muted)(bar)}${fg(item.active ? theme.feedback.success : theme.text.muted)(activeDot)}${isSelected ? bold(fg(theme.text.primary)(titleText)) : fg(theme.text.primary)(titleText)}`
+      row.add(
+        new TextRenderable(renderer, {
+          content: leftContent,
+          flexGrow: 1,
+          height: 1,
+          truncate: true
+        })
+      )
+      if (rightTag.length > 0) {
+        row.add(
+          new TextRenderable(renderer, {
+            content: t`${fg(badgeColor)(rightTag)}`,
+            flexShrink: 0,
+            height: 1
+          })
+        )
+      }
+      listBox.add(row)
+    }
   } else {
+    // 2-line rows for non-model pickers (/theme, /mcp) with strict height: 2 + flexShrink: 0 so lines never overlap
     const endIdx = Math.min(filtered.length, win.scrollOffset + visibleCount)
     for (let i = win.scrollOffset; i < endIdx; i += 1) {
       const item = filtered[i]
@@ -1010,7 +1133,11 @@ export function renderInteractivePicker<T>(
 
       const row = new BoxRenderable(renderer, {
         width: "100%",
+        height: 2,
+        flexShrink: 0,
+        overflow: "hidden",
         flexDirection: "column",
+        ...(isSelected ? { backgroundColor: theme.surface.userMessage } : {}),
         onMouseDown: () => {
           options.onFocusIndex?.(i)
           options.onSelectItem(item)
@@ -1037,6 +1164,7 @@ export function renderInteractivePicker<T>(
           content: t`${fg(prefixColor)(prefix)}${titleNode}${fg(badgeColor)(badgePart)}`,
           width: "100%",
           height: 1,
+          flexShrink: 0,
           truncate: true
         })
       )
@@ -1046,6 +1174,7 @@ export function renderInteractivePicker<T>(
           fg: theme.text.muted,
           width: "100%",
           height: 1,
+          flexShrink: 0,
           truncate: true
         })
       )
@@ -1054,9 +1183,9 @@ export function renderInteractivePicker<T>(
   }
   container.add(listBox)
 
-  // 5. Inline detail preview pane for highlighted item
+  // 4. Optional detail preview pane (strictly skipped for compact model picker & short viewports)
   const focused = filtered[win.selectedIndex]
-  if (state.showPreview && focused && focused.previewLines.length > 0) {
+  if (showPreview && focused && focused.previewLines.length > 0) {
     const previewBox = new BoxRenderable(renderer, {
       width: "100%",
       flexShrink: 0,
@@ -1068,13 +1197,14 @@ export function renderInteractivePicker<T>(
       paddingLeft: 2,
       paddingRight: 1
     })
-    for (const line of focused.previewLines.slice(0, 5)) {
+    for (const line of focused.previewLines.slice(0, 4)) {
       previewBox.add(
         new TextRenderable(renderer, {
           content: truncateCols(line, Math.max(16, contentWidth - 3)),
           fg: theme.text.secondary,
           width: "100%",
           height: 1,
+          flexShrink: 0,
           truncate: true
         })
       )
@@ -1082,7 +1212,7 @@ export function renderInteractivePicker<T>(
     container.add(previewBox)
   }
 
-  // 6. Footer hints
+  // 5. Compact 1-line footer hints
   container.add(
     new TextRenderable(renderer, {
       content: `  ${state.footerHint}`,
@@ -1090,7 +1220,6 @@ export function renderInteractivePicker<T>(
       width: "100%",
       height: 1,
       flexShrink: 0,
-      marginTop: 1,
       truncate: true
     })
   )

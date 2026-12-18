@@ -244,7 +244,8 @@ export function writeChecksumsManifest(
 export type NpmBuildProfile = "local-psionic" | "dev" | "cloud"
 
 export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly string[] {
-  const workspaceTrustDefine = `__PSIONIC_FEATURE_WORKSPACE_TRUST__=${profile !== "local-psionic"}`
+  // Workspace Trust is strictly opt-in via runtime `PSIONIC_FEATURE_WORKSPACE_TRUST=1` across ALL build profiles.
+  const workspaceTrustDefine = "__PSIONIC_FEATURE_WORKSPACE_TRUST__=false"
   if (profile === "cloud") {
     return [
       "--conditions=psionic-cloud",

@@ -745,7 +745,7 @@ function modalIdToLazyKey(id: string): LazyModalKey | undefined {
 export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave3ModalDispatcher {
   const effectRunner = deps.effectRunner ?? createUiEffectRunner()
   const redraw = (): void => { deps.onRedraw?.() }
-  const vp = (r: CliRenderer) => ({ viewportWidth: Math.max(40, r.width - 6), viewportHeight: Math.max(10, r.height - 8) })
+  const vp = (r: CliRenderer) => ({ viewportWidth: Math.max(40, r.width - 4), viewportHeight: Math.max(8, r.height - 6) })
 
   const pushWithRedraw = <TState, TResult>(
     descriptor: ModalOverlayDescriptor<TState, TResult>,

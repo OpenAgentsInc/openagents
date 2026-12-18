@@ -516,7 +516,7 @@ describe("RC-06 — CLI Entrypoint, Headless --json-schema, ACP Plan Guard & Pur
     expect(env2.structuredOutput).toEqual({ service: "loopback", healthy: false, latencyMs: 42 })
   })
 
-  it("RC-B20: gates --trust-workspace out of local-psionic completions while enabling workspace trust in dev/cloud build-npm profiles", () => {
+  it("RC-B20: keeps workspace trust disabled by default across local-psionic, dev, and cloud build-npm profiles (opt-in via PSIONIC_FEATURE_WORKSPACE_TRUST=1)", () => {
     expect(V02_CLI_FLAGS.some((f) => f.long === "--trust-workspace")).toBe(false)
 
     for (const shell of SUPPORTED_COMPLETION_SHELLS) {
@@ -531,7 +531,8 @@ describe("RC-06 — CLI Entrypoint, Headless --json-schema, ACP Plan Guard & Pur
     const cloudArgs = buildProfileCompileArgs("cloud")
 
     expect(localArgs).toContain("__PSIONIC_FEATURE_WORKSPACE_TRUST__=false")
-    expect(devArgs).toContain("__PSIONIC_FEATURE_WORKSPACE_TRUST__=true")
-    expect(cloudArgs).toContain("__PSIONIC_FEATURE_WORKSPACE_TRUST__=true")
+    expect(devArgs).toContain("__PSIONIC_FEATURE_WORKSPACE_TRUST__=false")
+    expect(cloudArgs).toContain("__PSIONIC_FEATURE_WORKSPACE_TRUST__=false")
+    expect(cloudArgs).toContain("__PSIONIC_FEATURE_DELEGATES__=true")
   })
 })
