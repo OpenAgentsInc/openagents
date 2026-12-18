@@ -6,7 +6,7 @@
  *   1. Reports the exact `package.json` version on `--version`
  *   2. Preserves strict fail-closed `--local` offline behavior (zero cloud calls)
  *   3. Exposes v0.3 cloud & delegation commands (`/login`, `/delegation`, `/provider`, `/remote-control`, `/bench`)
- *   4. Resolves `google/gemini-4-helium` alongside Neon, Carbon, and local PQ4A
+ *   4. Resolves `google/gemini-helium` alongside Neon, Carbon, and local PQ4A
  *
  * Writes `dist/npm/cloud-receipt.json` and exits non-zero on any failure.
  */

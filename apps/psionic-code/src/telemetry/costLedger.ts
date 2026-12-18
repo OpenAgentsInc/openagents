@@ -65,8 +65,7 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<PricingRule> = [
   // OpenAgents Cloud (USD credits)
   {
     match: (m) =>
-      m === "google/gemini-4-helium" ||
-      m === "gemini-4-helium" ||
+      m === "google/gemini-helium" ||
       m === "gemini-helium" ||
       m === "openagents/helium" ||
       m === "helium",

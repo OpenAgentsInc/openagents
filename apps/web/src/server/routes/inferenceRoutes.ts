@@ -745,7 +745,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               if (heliumOnlyMicros > 0 && canonicalModel !== HELIUM_CREDITS_CANONICAL_MODEL) {
                 return yield* jsonResponse(
                   {
-                    error: `Your ${formatUsdCredits(heliumOnlyMicros)} Helium Credits can only be used with Gemini 4 Helium. Select google/gemini-4-helium or add USD credits.`,
+                    error: `Your ${formatUsdCredits(heliumOnlyMicros)} Helium Credits can only be used with Gemini Helium. Select google/gemini-helium or add USD credits.`,
                     code: "helium_credits_model_restricted",
                     scope: billingTeamId ? "team" : "personal",
                     ...(billingTeamId ? { teamId: billingTeamId } : {}),

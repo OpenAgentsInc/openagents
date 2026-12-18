@@ -141,7 +141,7 @@ export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
   { id: "openagents", upstreamModel: "google/gemini-4-neon", label: "OpenAgents Cloud (Auto)", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-neon", upstreamModel: "google/gemini-4-neon", label: "Gemini 4 Neon", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-carbon", upstreamModel: "google/gemini-4-carbon", label: "Gemini 4 Carbon", minTier: "private", contextWindow: 1_048_576 },
-  { id: "google/gemini-4-helium", upstreamModel: "google/gemini-4-helium", label: "Gemini 4 Helium", minTier: "private", contextWindow: 1_048_576 },
+  { id: "google/gemini-helium", upstreamModel: "google/gemini-helium", label: "Gemini Helium", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-hydrogen", upstreamModel: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-argon", upstreamModel: "google/gemini-4-argon", label: "Gemini 4 Argon", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-3.8-flash", upstreamModel: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", minTier: "private", contextWindow: 1_048_576 }

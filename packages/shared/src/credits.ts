@@ -23,7 +23,7 @@ export const HELIUM_CREDITS_MAX_CLAIMS = 50
 export const HELIUM_CREDITS_GITHUB_MIN_AGE_DAYS = STARTER_GITHUB_MIN_AGE_DAYS
 export const HELIUM_CREDITS_GRANT_TYPE = "helium_credits_50" as const
 export const HELIUM_CREDITS_ADMIN_GRANT_TYPE = "helium_credits_admin" as const
-export const HELIUM_CREDITS_CANONICAL_MODEL = "google/gemini-4-helium" as const
+export const HELIUM_CREDITS_CANONICAL_MODEL = "google/gemini-helium" as const
 export const HELIUM_CREDITS_ALLOWED_MODELS: readonly [typeof HELIUM_CREDITS_CANONICAL_MODEL] = [
   HELIUM_CREDITS_CANONICAL_MODEL
 ] as const
@@ -99,10 +99,9 @@ export const normalizeCanonicalCreditModel = (model: string | null | undefined):
     : lower
   if (
     stripped === "helium" ||
-    stripped === "gemini-4-helium" ||
     stripped === "gemini-helium" ||
     stripped === "openagents/helium" ||
-    stripped === "google/gemini-4-helium"
+    stripped === "google/gemini-helium"
   ) {
     return HELIUM_CREDITS_CANONICAL_MODEL
   }
@@ -520,12 +519,12 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     outputPerMillion: 12_000_000,
     cachedInputPerMillion: 750_000
   },
-  "google/gemini-4-helium": {
+  "google/gemini-helium": {
     inputPerMillion: 500_000,
     outputPerMillion: 2_000_000,
     cachedInputPerMillion: 125_000
   },
-  "gemini-4-helium": {
+  "gemini-helium": {
     inputPerMillion: 500_000,
     outputPerMillion: 2_000_000,
     cachedInputPerMillion: 125_000

@@ -188,8 +188,8 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
       contextWindow: 1_000_000
     },
     {
-      id: "google/gemini-4-helium",
-      label: "Gemini 4 Helium",
+      id: "google/gemini-helium",
+      label: "Gemini Helium",
       supportsEffort: true,
       supportsPlan: true,
       supportsVision: true,
@@ -314,8 +314,8 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
       contextWindow: 1_000_000
     },
     {
-      id: "gemini-4-helium",
-      label: "Gemini 4 Helium",
+      id: "gemini-helium",
+      label: "Gemini Helium",
       supportsEffort: true,
       supportsPlan: true,
       supportsVision: true,

@@ -296,7 +296,7 @@ function makeSessionDelegationHost(
                 ready: options.getCloudAuth() !== undefined && options.getMode() !== "local",
                 billingSource: "openagents-credits",
                 models: [
-                  { id: "google/gemini-4-helium", label: "Gemini 4 Helium", aliases: ["helium"] },
+                  { id: "google/gemini-helium", label: "Gemini Helium", aliases: ["helium"] },
                   { id: "google/gemini-4-neon", label: "Gemini 4 Neon", aliases: ["neon"] },
                   { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon", aliases: ["carbon"] }
                 ],

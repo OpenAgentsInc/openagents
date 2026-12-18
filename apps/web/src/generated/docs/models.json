@@ -79,9 +79,9 @@
       "contextWindow": 1048576
     },
     {
-      "id": "google/gemini-4-helium",
-      "upstreamModel": "google/gemini-4-helium",
-      "label": "Gemini 4 Helium",
+      "id": "google/gemini-helium",
+      "upstreamModel": "google/gemini-helium",
+      "label": "Gemini Helium",
       "minTier": "private",
       "contextWindow": 1048576
     },

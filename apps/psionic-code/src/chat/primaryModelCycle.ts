@@ -64,13 +64,13 @@ export function ensureCloudPrimaryModelsInCatalog(
     )
     out.push({
       id: OPENAGENTS_HELIUM_MODEL_ID,
-      label: "Gemini 4 Helium",
+      label: "Gemini Helium",
       provider: ep.provider,
       protocol: ep.protocol,
       baseUrl: ep.baseUrl,
       apiKey: ep.apiKey,
       status: "cloud",
-      aliases: ["helium", "gemini-4-helium", "gemini-helium", "openagents/helium"]
+      aliases: ["helium", "gemini-helium", "openagents/helium"]
     })
   }
   if (!hasModel(OPENAGENTS_NEON_MODEL_ID)) {

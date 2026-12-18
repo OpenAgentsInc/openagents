@@ -20,10 +20,10 @@ describe("Issue #14827 — $50 3-Day Model-Scoped Helium Credits & 30d+ GitHub A
       grantType: HELIUM_CREDITS_GRANT_TYPE,
       allowedModels: [...HELIUM_CREDITS_ALLOWED_MODELS]
     }
-    expect(isGrantEligibleForModel(heliumGrant, "google/gemini-4-helium")).toBe(true)
+    expect(isGrantEligibleForModel(heliumGrant, "google/gemini-helium")).toBe(true)
     expect(isGrantEligibleForModel(heliumGrant, "helium")).toBe(true)
-    expect(isGrantEligibleForModel(heliumGrant, "gemini-4-helium")).toBe(true)
-    expect(isGrantEligibleForModel(heliumGrant, "openagents/google/gemini-4-helium")).toBe(true)
+    expect(isGrantEligibleForModel(heliumGrant, "gemini-helium")).toBe(true)
+    expect(isGrantEligibleForModel(heliumGrant, "openagents/google/gemini-helium")).toBe(true)
 
     // Strictly forbidden on all other models and on missing/empty model strings
     expect(isGrantEligibleForModel(heliumGrant, "google/gemini-4-neon")).toBe(false)
@@ -36,7 +36,7 @@ describe("Issue #14827 — $50 3-Day Model-Scoped Helium Credits & 30d+ GitHub A
     // Unrestricted general grant remains eligible for every model
     const generalGrant = { grantType: "stripe_topup" }
     expect(isGrantEligibleForModel(generalGrant, "google/gemini-4-neon")).toBe(true)
-    expect(isGrantEligibleForModel(generalGrant, "google/gemini-4-helium")).toBe(true)
+    expect(isGrantEligibleForModel(generalGrant, "google/gemini-helium")).toBe(true)
     expect(isGrantEligibleForModel(generalGrant, undefined)).toBe(true)
   })
 
@@ -134,8 +134,8 @@ describe("Issue #14827 — $50 3-Day Model-Scoped Helium Credits & 30d+ GitHub A
     )
     expect(claim.ok).toBe(true)
 
-    // Admission: admitted ONLY for google/gemini-4-helium, rejected for all other models
-    expect(hasSufficientCreditsForModel(claim.status, "google/gemini-4-helium")).toBe(true)
+    // Admission: admitted ONLY for google/gemini-helium, rejected for all other models
+    expect(hasSufficientCreditsForModel(claim.status, "google/gemini-helium")).toBe(true)
     expect(hasSufficientCreditsForModel(claim.status, "google/gemini-4-neon")).toBe(false)
     expect(hasSufficientCreditsForModel(claim.status, "google/gemini-4-carbon")).toBe(false)
     expect(hasSufficientCreditsForModel(claim.status, "google/gemini-4-hydrogen")).toBe(false)
@@ -173,7 +173,7 @@ describe("Issue #14827 — $50 3-Day Model-Scoped Helium Credits & 30d+ GitHub A
         accountId: "acct_dev",
         amountMicros: 12_000_000,
         reason: "inference_turn",
-        model: "google/gemini-4-helium",
+        model: "google/gemini-helium",
         nowMs: NOW + 3000
       })
     )
@@ -188,7 +188,7 @@ describe("Issue #14827 — $50 3-Day Model-Scoped Helium Credits & 30d+ GitHub A
         accountId: "acct_dev",
         amountMicros: 40_000_000,
         reason: "inference_turn",
-        model: "google/gemini-4-helium",
+        model: "google/gemini-helium",
         nowMs: NOW + 4000
       })
     )

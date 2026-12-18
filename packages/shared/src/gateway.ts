@@ -594,10 +594,10 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     updatedAtIso: CATALOG_UPDATED_ISO
   },
   {
-    id: "google/gemini-4-helium",
-    upstreamModel: "google/gemini-4-helium",
+    id: "google/gemini-helium",
+    upstreamModel: "google/gemini-helium",
     providerName: "Google",
-    label: "Gemini 4 Helium",
+    label: "Gemini Helium",
     modelType: "text",
     endpoint: "/api/v1/chat/completions",
     supportedEndpoints: [
@@ -605,7 +605,7 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
       "/api/v1/messages",
       "/api/v1/responses"
     ],
-    aliases: ["gemini-4-helium", "helium"],
+    aliases: ["gemini-helium", "helium"],
     contextLength: 1_048_576,
     maxOutputTokens: 65_536,
     inputPerMillionMicros: 450_000,

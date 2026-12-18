@@ -291,7 +291,7 @@ export const performUpstreamFetch = async (
         }
       }
 
-      if (hasNext && shouldFallbackToNextEndpoint(res.status)) {
+      if (hasNext && (shouldFallbackToNextEndpoint(res.status) || (res.status === 404 && backendId === "vertex-us"))) {
         await cancelResponseBodySafely(res)
         lastResponse = res
         lastBackendId = backendId

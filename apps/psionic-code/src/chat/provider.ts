@@ -461,7 +461,7 @@ const NON_CHAT_MODEL_PATTERNS: ReadonlyArray<RegExp> = [
 
 export const OPENAGENTS_NEON_MODEL_ID = "google/gemini-4-neon" as const
 export const OPENAGENTS_CARBON_MODEL_ID = "google/gemini-4-carbon" as const
-export const OPENAGENTS_HELIUM_MODEL_ID = "google/gemini-4-helium" as const
+export const OPENAGENTS_HELIUM_MODEL_ID = "google/gemini-helium" as const
 
 export interface OpenAgentsCoreCloudModel {
   readonly id: string
@@ -470,7 +470,7 @@ export interface OpenAgentsCoreCloudModel {
 }
 
 const KNOWN_CLOUD_MODEL_LOOKUP: ReadonlyArray<OpenAgentsCoreCloudModel> = [
-  { id: OPENAGENTS_HELIUM_MODEL_ID, label: "Gemini 4 Helium", aliases: ["helium", "gemini-4-helium", "gemini-helium", "openagents/helium"] },
+  { id: OPENAGENTS_HELIUM_MODEL_ID, label: "Gemini Helium", aliases: ["helium", "gemini-helium", "openagents/helium"] },
   { id: OPENAGENTS_NEON_MODEL_ID, label: "Gemini 4 Neon", aliases: ["neon", "gemini-4-neon", "gemini-neon", "openagents/neon"] },
   { id: OPENAGENTS_CARBON_MODEL_ID, label: "Gemini 4 Carbon", aliases: ["carbon", "gemini-4-carbon", "gemini-carbon", "openagents/carbon"] },
   { id: "openagents/pq4a", label: "PQ4A (TPU & Swarm)", aliases: ["openagents/psionic-qwen4", "psionic-qwen4"] }

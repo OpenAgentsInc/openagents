@@ -1027,7 +1027,7 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             amountMicros,
             expiresAtMs: nowMs + expiryDays * 24 * 60 * 60 * 1000,
             grantType:
-              matched.allowedModels && matched.allowedModels.includes("google/gemini-4-helium")
+              matched.allowedModels && matched.allowedModels.includes("google/gemini-helium")
                 ? "helium_credits_admin"
                 : "promo_redeem",
             ...(matched.allowedModels && matched.allowedModels.length > 0

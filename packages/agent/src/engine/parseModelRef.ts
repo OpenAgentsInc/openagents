@@ -97,14 +97,14 @@ export const parseModelRef = (
   }
   if (
     clean === "helium" ||
-    clean === "gemini-4-helium" ||
-    clean === "oa:gemini-4-helium" ||
-    clean === "google/gemini-4-helium" ||
-    clean === "openagents/google/gemini-4-helium"
+    clean === "gemini-helium" ||
+    clean === "oa:gemini-helium" ||
+    clean === "google/gemini-helium" ||
+    clean === "openagents/google/gemini-helium"
   ) {
     return Model.Ref.make({
       providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
-      id: Model.ID.make("google/gemini-4-helium")
+      id: Model.ID.make("google/gemini-helium")
     })
   }
   if (clean.startsWith(`${OPENAGENTS_PROVIDER_ID}/`)) {

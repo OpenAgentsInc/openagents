@@ -151,8 +151,8 @@ export function createPsionicCloudHarnessAdapter(
         const models = [
           {
             id: OPENAGENTS_HELIUM_MODEL_ID,
-            label: "Gemini 4 Helium",
-            aliases: ["helium", "gemini-4-helium", "openagents/helium"]
+            label: "Gemini Helium",
+            aliases: ["helium", "gemini-helium", "openagents/helium"]
           },
           {
             id: OPENAGENTS_NEON_MODEL_ID,

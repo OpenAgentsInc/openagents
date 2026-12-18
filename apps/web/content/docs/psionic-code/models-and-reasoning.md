@@ -55,7 +55,7 @@ Once logged in, Psionic Code queries `{{origin}}/api/v1/models` and enriches fla
 
 | Model ID | Short alias | Description |
 |---|---|---|
-| `google/gemini-4-helium` | `helium` | Gemini 4 Helium via OpenAgents Cloud (1M context, fast high-volume coding & subagents, Helium Credits eligible) |
+| `google/gemini-helium` | `helium` | Gemini Helium via OpenAgents Cloud (1M context, fast high-volume coding & subagents, Helium Credits eligible) |
 | `google/gemini-4-neon` | `neon` | Gemini 4 Neon via OpenAgents Cloud (1M context, reasoning levels, tool calling) |
 | `google/gemini-4-carbon` | `carbon` | Gemini 4 Carbon via OpenAgents Cloud (1M context, reasoning levels, tool calling) |
 | `openagents/pq4a` | `pq4a` | Psionic Qwen 4 Abliterated on OpenAgents TPU & Swarm fleet |
@@ -63,7 +63,7 @@ Once logged in, Psionic Code queries `{{origin}}/api/v1/models` and enriches fla
 | `openagents/psionic-deepseek-v41-1214` | `deepseek-v41` | DeepSeek V4.1 Flash 1214 on OpenAgents TPU fleet |
 | `openagents/inkling-2-mini-64k` | `inkling-2-mini` | Inkling 2 Mini 64K fast coding model |
 
-Even if `/api/v1/models` transiently times out while authenticated, Psionic Code preserves core cloud entries (`google/gemini-4-helium`, `google/gemini-4-neon`, `google/gemini-4-carbon`, `openagents/pq4a`) so Helium, Neon, and Carbon remain immediately selectable. Requesting `helium`, `neon`, or `carbon` while unauthenticated or in `--local` mode fails fast with an actionable `/login` prompt instead of silently forwarding to a local server.
+Even if `/api/v1/models` transiently times out while authenticated, Psionic Code preserves core cloud entries (`google/gemini-helium`, `google/gemini-4-neon`, `google/gemini-4-carbon`, `openagents/pq4a`) so Helium, Neon, and Carbon remain immediately selectable. Requesting `helium`, `neon`, or `carbon` while unauthenticated or in `--local` mode fails fast with an actionable `/login` prompt instead of silently forwarding to a local server.
 
 ### BYOK cloud providers
 
