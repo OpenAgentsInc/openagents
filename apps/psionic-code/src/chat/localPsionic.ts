@@ -1019,35 +1019,95 @@ async function stopExistingPsionicOnPort(
     }
   }
 
+  // Wake any server thread blocked in `accept()` (glibc `SA_RESTART`) so it sees `g_stop`
+  // and exits cleanly in milliseconds rather than sitting until SIGKILL escalation.
+  if (pids.size > 0) {
+    void fetchImpl(`http://127.0.0.1:${port}/health`, {
+      signal: AbortSignal.timeout(150)
+    }).catch(() => {
+      // ignore connection error during shutdown
+    })
+  }
+
   const isPidAlive = (pid: number): boolean => {
     if (pid <= 1 || pid === process.pid) return false
     try {
       process.kill(pid, 0)
-      return true
     } catch {
       return false
     }
+    if (process.platform === "linux") {
+      try {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+        const closeParen = stat.lastIndexOf(")")
+        if (closeParen > 0) {
+          const state = stat.slice(closeParen + 2, closeParen + 3)
+          if (state === "Z" || state === "X") return false
+        }
+      } catch {
+        return false
+      }
+    }
+    return true
   }
 
-  const deadline = Date.now() + 8_000
-  while (Date.now() < deadline) {
+  const removePidFile = (): void => {
+    try {
+      fs.unlinkSync(pidFile)
+    } catch {
+      // ignore missing pid file
+    }
+  }
+
+  const sigtermDeadline = Date.now() + 2_500
+  while (Date.now() < sigtermDeadline) {
     const anyAlive = [...pids].some(isPidAlive)
     if (!anyAlive && !(await isServerHealthy(port, fetchImpl))) {
+      removePidFile()
+      if (process.platform === "linux" && pids.size > 0) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 250)
+        })
+      }
       return
     }
     await new Promise<void>((resolve) => {
-      setTimeout(resolve, 150)
+      setTimeout(resolve, 100)
     })
   }
+
+  let sentSigkill = false
   for (const pid of pids) {
     if (isPidAlive(pid)) {
       try {
         process.kill(pid, "SIGKILL")
+        sentSigkill = true
       } catch {
         // already exited
       }
     }
   }
+
+  if (sentSigkill) {
+    const sigkillDeadline = Date.now() + 5_000
+    while (Date.now() < sigkillDeadline) {
+      const anyAlive = [...pids].some(isPidAlive)
+      if (!anyAlive && !(await isServerHealthy(port, fetchImpl))) {
+        break
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 100)
+      })
+    }
+    // Give `nvidia.ko` / OS page-table unmapping a brief window to finish reclaiming
+    // multi-GiB VRAM & mmap regions after SIGKILL teardown.
+    if (process.platform === "linux") {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 400)
+      })
+    }
+  }
+  removePidFile()
 }
 
 export interface LocalPsionicLaunchPlan {
@@ -1166,6 +1226,16 @@ export function isCliUsageFailure(exitCode: number | null, logContent: string): 
   )
 }
 
+export function isTransientGpuMemoryFailure(
+  exitCode: number | null,
+  logContent: string
+): boolean {
+  if (exitCode === 0 || exitCode === 2) return false
+  return /\binsufficient GPU VRAM\b|\bCUDA_ERROR_OUT_OF_MEMORY\b|\bout of memory\b|\bpsionic-metal-heavy\.lock\b/i.test(
+    logContent
+  )
+}
+
 /**
  * Compute the minimum CUDA SGMV LoRA VRAM pool size (MiB) required to load `loraPath`
  * cleanly on `psionic-qwen4-serve`. Prevents `qwen4-cuda.c`'s 64 MiB fallback when free
@@ -1267,11 +1337,12 @@ export async function ensureLocalPsionicServer(
     }
   }
 
-  // Only one >=4 GiB local Metal model may hold `/tmp/psionic-metal-heavy.lock` at once (#14688).
+  // Only one >=4 GiB local GPU/Metal model may hold VRAM or `/tmp/psionic-metal-heavy.lock` at once (#14688).
   // Stop any sibling local Psionic server on the other port before booting `spec`.
   const siblingPort = spec.port === 8093 ? 8095 : spec.port === 8095 ? 8093 : undefined
   if (siblingPort !== undefined && (await isServerHealthy(siblingPort, fetchImpl))) {
-    options.onProgress?.(`Stopping sibling local Psionic server on port ${siblingPort} to free Metal slot…`)
+    const slotLabel = process.platform === "darwin" ? "Metal slot" : "GPU memory"
+    options.onProgress?.(`Stopping sibling local Psionic server on port ${siblingPort} to free ${slotLabel}…`)
     await stopExisting(siblingPort, homeDir, fetchImpl)
   }
 
@@ -1342,15 +1413,19 @@ export async function ensureLocalPsionicServer(
   }
 
   const deadline = Date.now() + (options.timeoutMs ?? 60_000)
+  let gpuMemRetries = 0
+  const maxGpuMemRetries = 4
 
   for (let planIdx = 0; planIdx < plans.length; planIdx += 1) {
     const plan = plans[planIdx]!
     const logFd = fs.openSync(logPath, "w")
 
     options.onProgress?.(
-      planIdx === 0
+      planIdx === 0 && gpuMemRetries === 0
         ? `Booting ${displayLabel} on 127.0.0.1:${spec.port}…`
-        : `Retrying ${displayLabel} in ${plan.label} mode on 127.0.0.1:${spec.port}…`
+        : gpuMemRetries > 0
+          ? `Booting ${displayLabel} on 127.0.0.1:${spec.port} (GPU memory retry ${gpuMemRetries}/${maxGpuMemRetries})…`
+          : `Retrying ${displayLabel} in ${plan.label} mode on 127.0.0.1:${spec.port}…`
     )
     const loraPoolMb = computeLoraPoolVramMb(resolvedLoraPath)
     const spawnEnv: NodeJS.ProcessEnv =
@@ -1393,6 +1468,22 @@ export async function ensureLocalPsionicServer(
       if (child.exitCode !== null) {
         managedChildren.delete(spec.id)
         const rawLog = readFullLog()
+        if (
+          gpuMemRetries < maxGpuMemRetries &&
+          Date.now() + 1_200 < deadline &&
+          isTransientGpuMemoryFailure(child.exitCode, rawLog)
+        ) {
+          gpuMemRetries += 1
+          options.onProgress?.(
+            `Waiting for kernel GPU memory reclaim before retrying ${displayLabel} (${gpuMemRetries}/${maxGpuMemRetries})…`
+          )
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 900)
+          })
+          planIdx -= 1
+          exitedEarly = true
+          break
+        }
         if (planIdx + 1 < plans.length && isCliUsageFailure(child.exitCode, rawLog)) {
           exitedEarly = true
           break

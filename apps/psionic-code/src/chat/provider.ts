@@ -1044,11 +1044,38 @@ export const resolveChatSelection = (
                 ? "local/mistral-5-nano"
                 : (liveModels[0]?.id ?? matched.id)
           const provider = localPsionicProviderName(matched.localPsionic.kind)
-          const updatedCatalog = catalog.map((item) =>
-            item.id === matched.id
-              ? { ...item, id: liveId, provider, status: "live" as const, aliases: [...(item.aliases ?? []), matched.id] }
-              : item
+          const installedById = new Map(
+            discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s])
           )
+          const siblingId =
+            matched.localPsionic.kind === "pq4a"
+              ? "local/mistral-5-nano"
+              : matched.localPsionic.kind === "nemochonk"
+                ? "local/pq4a"
+                : undefined
+          const updatedCatalog = catalog.map((item) => {
+            if (item.id === matched.id) {
+              return {
+                ...item,
+                id: liveId,
+                provider,
+                status: "live" as const,
+                aliases: [...(item.aliases ?? []), matched.id]
+              }
+            }
+            if (siblingId && item.id === siblingId && item.status === "live") {
+              const siblingSpec = item.localPsionic ?? installedById.get(siblingId)
+              if (siblingSpec) {
+                return {
+                  ...item,
+                  label: siblingSpec.label,
+                  status: "local-installed" as const,
+                  localPsionic: siblingSpec
+                }
+              }
+            }
+            return item
+          })
           return {
             mode,
             cloudAuth,

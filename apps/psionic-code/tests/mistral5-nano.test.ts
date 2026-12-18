@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest"
 import {
   buildLocalPsionicLaunchPlans,
   discoverInstalledLocalPsionicModels,
+  isTransientGpuMemoryFailure,
   localPsionicProviderName
 } from "../src/chat/localPsionic.ts"
+import { LOCAL_PSIONIC_SERVING_PORTS } from "../src/modes/doctorCli.ts"
 import {
   buildProviderRequestSpec,
   isLocalPsionicNemochonkEndpoint,
@@ -238,5 +240,18 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }
+  })
+
+  it("classifies transient CUDA/Metal VRAM teardown races for retry and probes :8095 in /doctor", () => {
+    expect(
+      isTransientGpuMemoryFailure(
+        1,
+        "psionic-qwen4-serve: failed to open session: insufficient GPU VRAM: need >= 3745 MB for non-expert trunk + KV, free 1260 MB"
+      )
+    ).toBe(true)
+    expect(isTransientGpuMemoryFailure(1, "CUDA_ERROR_OUT_OF_MEMORY")).toBe(true)
+    expect(isTransientGpuMemoryFailure(2, "Usage: psionic-qwen4-serve --model ...")).toBe(false)
+    expect(isTransientGpuMemoryFailure(0, "insufficient GPU VRAM")).toBe(false)
+    expect(LOCAL_PSIONIC_SERVING_PORTS.map((p) => p.port)).toEqual([8093, 8095])
   })
 })

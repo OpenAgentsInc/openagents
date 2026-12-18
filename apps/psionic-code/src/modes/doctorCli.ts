@@ -97,10 +97,24 @@ export interface LocalPsionicPortSpec {
   readonly provider: string
   readonly port: number
   readonly baseUrl: string
+  readonly expectedBinaryName: string
 }
 
 export const LOCAL_PSIONIC_SERVING_PORTS: ReadonlyArray<LocalPsionicPortSpec> = [
-  { name: "PQ4A", provider: "psionic-pq4a", port: 8093, baseUrl: "http://127.0.0.1:8093" }
+  {
+    name: "PQ4A",
+    provider: "psionic-pq4a",
+    port: 8093,
+    baseUrl: "http://127.0.0.1:8093",
+    expectedBinaryName: "psionic-qwen4-serve"
+  },
+  {
+    name: "Mistral 5 Nano",
+    provider: "psionic-nemochonk",
+    port: 8095,
+    baseUrl: "http://127.0.0.1:8095",
+    expectedBinaryName: "psionic-nemochonk-serve"
+  }
 ]
 
 export const LOCAL_PSIONIC_BINARY_NAMES = ["psionic-qwen4-serve"] as const
@@ -332,6 +346,7 @@ async function checkPsionicServingPorts(
   timeoutMs: number,
   options: {
     readonly expectedBinaryPath?: string | undefined
+    readonly expectedBinaryPathsByPort?: Readonly<Record<number, string | undefined>> | undefined
     readonly probeListeningProcess?:
       | ((port: number) => Promise<ListeningProcessInfo | undefined>)
       | undefined
@@ -383,11 +398,14 @@ async function checkPsionicServingPorts(
 
       let staleReason: string | undefined
       let staleDetail: string | undefined
+      const portExpectedBinary =
+        options.expectedBinaryPathsByPort?.[spec.port] ??
+        (spec.port === 8093 ? options.expectedBinaryPath : undefined)
       if (proc) {
-        if (options.expectedBinaryPath) {
+        if (portExpectedBinary) {
           const assessment = isStaleOrEphemeralServerBinary(
             proc.executablePath,
-            options.expectedBinaryPath,
+            portExpectedBinary,
             {
               ...options.processProbeDeps,
               runningExistsOnDisk: proc.existsOnDisk
@@ -429,6 +447,9 @@ async function checkPsionicServingPorts(
 
     if (staleLive.length > 0) {
       const firstStale = staleLive[0]!
+      const staleExpectedBin =
+        options.expectedBinaryPathsByPort?.[firstStale.spec.port] ??
+        (firstStale.spec.port === 8093 ? options.expectedBinaryPath : undefined)
       const pidHint = firstStale.proc ? ` (PID ${firstStale.proc.pid})` : ""
       return {
         id: "psionic-ports",
@@ -437,9 +458,9 @@ async function checkPsionicServingPorts(
         status: "warn",
         summary: `${live.length} live local server(s), stale binary on :${firstStale.spec.port}: ${firstStale.staleReason}`,
         detail: detailLines.join("\n"),
-        fix: options.expectedBinaryPath
-          ? `Restart psionic-code or stop stale server${pidHint} so :${firstStale.spec.port} launches ${options.expectedBinaryPath}.`
-          : `Stop stale server${pidHint} on :${firstStale.spec.port} and relaunch from ~/.openagents/bin/psionic-qwen4-serve.`,
+        fix: staleExpectedBin
+          ? `Restart psionic-code or stop stale server${pidHint} so :${firstStale.spec.port} launches ${staleExpectedBin}.`
+          : `Stop stale server${pidHint} on :${firstStale.spec.port} and relaunch from ~/.openagents/bin/${firstStale.spec.expectedBinaryName}.`,
         durationMs,
         metadata: {
           livePorts: live.map((p) => ({
@@ -907,14 +928,25 @@ export async function runDoctorChecks(
     options.largeInstructionAdvisoryChars ?? LARGE_INSTRUCTION_ADVISORY_CHARS
 
   const binarySearchDirs = resolveBinarySearchDirs(homeDir, env, options.binaryDirs)
-  let expectedQwen4Binary: string | undefined
+  const expectedBinaryPathsByPort: Record<number, string | undefined> = {}
   try {
-    expectedQwen4Binary =
-      discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv)[0]?.binaryPath ??
-      findBinaryInDirs("psionic-qwen4-serve", binarySearchDirs, platform)
+    const installedSpecs = discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv)
+    for (const spec of installedSpecs) {
+      expectedBinaryPathsByPort[spec.port] = spec.binaryPath
+    }
   } catch {
-    expectedQwen4Binary = findBinaryInDirs("psionic-qwen4-serve", binarySearchDirs, platform)
+    // fallback to search dirs per port below
   }
+  for (const portSpec of LOCAL_PSIONIC_SERVING_PORTS) {
+    if (!expectedBinaryPathsByPort[portSpec.port]) {
+      expectedBinaryPathsByPort[portSpec.port] = findBinaryInDirs(
+        portSpec.expectedBinaryName,
+        binarySearchDirs,
+        platform
+      )
+    }
+  }
+  const expectedQwen4Binary = expectedBinaryPathsByPort[8093]
 
   const [
     binariesCheck,
@@ -925,6 +957,7 @@ export async function runDoctorChecks(
     checkPsionicBinaries(homeDir, env, platform, options.binaryDirs),
     checkPsionicServingPorts(fetchImpl, probeTimeoutMs, {
       expectedBinaryPath: expectedQwen4Binary,
+      expectedBinaryPathsByPort,
       probeListeningProcess: options.probeListeningProcess,
       processProbeDeps: options.processProbeDeps,
       allowDefaultProcessProbe: options.fetchImpl === undefined

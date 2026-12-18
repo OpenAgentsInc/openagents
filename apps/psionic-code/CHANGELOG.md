@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.2] - 2026-12-18
+
+### Added, Fixed & General Availability (`latest`)
+- **Promotes Psionic Code `v0.2.2` to npm `latest` Across All 5 Platforms (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`):**
+  - Ships `PQ4A 1217` (`local/pq4a`) as the `#1` default local model alongside selectable `Mistral 5 Nano` (`local/mistral-5-nano`, `NemoChonk-Nano-95B-A7B-Preview`) in `/model` and `/models` with bundled native Metal 4 (`>130 tok/s`) and Linux x64 CUDA + DDR5 AVX-VNNI (`~55–61 tok/s`) sidecars & kernels.
+- **Linux CUDA `:8095` ↔ `:8093` VRAM Reclaim Synchronization & `/doctor` Port Coverage (`localPsionic.ts`, `doctorCli.ts`):**
+  - Fixed a Linux `nvidia.ko` GPU memory teardown race when switching `/model` between `Mistral 5 Nano` (`:8095`, `14.4 GiB` VRAM) and `PQ4A` (`:8093`): `stopExistingPsionicOnPort` now pokes `/health` after `SIGTERM` to wake `accept()` (`SA_RESTART`), ignores zombie `/proc/<pid>/stat` states, waits for full PID exit + kernel page-table unmapping after `SIGKILL` escalation, and `ensureLocalPsionicServer` retries transient `insufficient GPU VRAM` / `CUDA_ERROR_OUT_OF_MEMORY` races without downgrading out of `DFlash2` optimal mode.
+  - Added `127.0.0.1:8095` (`psionic-nemochonk`, `expectedBinaryName: "psionic-nemochonk-serve"`) to `LOCAL_PSIONIC_SERVING_PORTS` in `/doctor`, demoted unloaded sibling models (`live` → `local-installed`) in `resolveChatSelection` + `chatApp.ts` so `/model` auto-boots `:8095`/`:8093` whenever a sibling server was displaced at startup, and updated sibling-unload spinner copy to report `"GPU memory"` on Linux/Windows (`"Metal slot"` on macOS).
+
 ## [0.2.2-rc.2] - 2026-12-18
 
 ### Fixed & Changed

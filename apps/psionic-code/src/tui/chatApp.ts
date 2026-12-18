@@ -1968,7 +1968,49 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (action.kind === "output") {
       if (await handleOutputActionOverlays(action)) return
       if (action.switchedEndpoint) {
-        saveStoredPreferences({ model: action.switchedEndpoint.model, provider: action.switchedEndpoint.provider, baseUrl: action.switchedEndpoint.baseUrl })
+        const sw = action.switchedEndpoint
+        if (sw.provider === "psionic-pq4a" || sw.provider === "psionic-nemochonk") {
+          const targetPort = sw.provider === "psionic-nemochonk" ? 8095 : 8093
+          let healthy = false
+          try {
+            const hRes = await fetch(`http://127.0.0.1:${targetPort}/health`, {
+              signal: AbortSignal.timeout(500)
+            })
+            healthy = hRes.ok
+          } catch {
+            healthy = false
+          }
+          if (!healthy) {
+            const { discoverInstalledLocalPsionicModels, ensureLocalPsionicServer, probePsionicServerProps } =
+              await import("../chat/localPsionic.ts")
+            const spec = discoverInstalledLocalPsionicModels().find((s) => s.port === targetPort)
+            if (spec) {
+              await runBusyTask(
+                `Booting ${spec.label}…`,
+                async () => {
+                  const baseUrl = await ensureLocalPsionicServer(spec, { onProgress: chrome.updateSpinnerVerb })
+                  const bootedProps = await probePsionicServerProps(spec.port)
+                  session!.setEndpoint({
+                    provider: sw.provider,
+                    protocol: "openai",
+                    baseUrl,
+                    model: spec.id,
+                    ...(bootedProps?.contextWindowTokens !== undefined
+                      ? { contextLimit: bootedProps.contextWindowTokens }
+                      : {})
+                  })
+                  saveStoredPreferences({ model: spec.id, provider: sw.provider, baseUrl })
+                  await refreshSelection(activeMode)
+                  transcript.appendNotice(`Started & switched to ${spec.label} (${baseUrl}).`, theme.feedback.success)
+                  chrome.updateChrome()
+                },
+                { errorPrefix: `Failed to boot ${spec.label}`, stopOnFinish: true }
+              )
+              return
+            }
+          }
+        }
+        saveStoredPreferences({ model: sw.model, provider: sw.provider, baseUrl: sw.baseUrl })
         session.prewarmPrefix()
         mcpManager.setTaskRuntime(session.getTaskRuntime())
       }
