@@ -18,6 +18,10 @@ export const delegatesCapabilities: DelegatesCapabilities = {
     return []
   },
 
+  formatHarnessBadgePrefix() {
+    return ""
+  },
+
   createSessionDelegationHost() {
     return undefined
   }

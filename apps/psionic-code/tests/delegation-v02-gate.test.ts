@@ -42,7 +42,7 @@ describe("v0.2 vs v0.3 compile-time delegation capability gate (#14819, #14820)"
       undefined,
       cwd,
       undefined,
-      { homeDir, bareMode: true }
+      { homeDir, bare: true }
     )
 
     const toolNames = session.getTools().map((t) => t.name)
@@ -84,7 +84,7 @@ describe("v0.2 vs v0.3 compile-time delegation capability gate (#14819, #14820)"
         undefined,
         cwd,
         undefined,
-        { homeDir, bareMode: true, depth: 1 }
+        { homeDir, bare: true, depth: 1 }
       )
       expect(childSession.getDelegationHost()).toBeUndefined()
       const childToolNames = childSession.getTools().map((t) => t.name)

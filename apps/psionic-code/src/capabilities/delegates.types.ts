@@ -145,6 +145,7 @@ export interface DelegatesCapabilities {
   readonly delegatesEnabled: boolean
   readonly getAgentToolExtraParameters: () => Readonly<Record<string, unknown>>
   readonly getBuiltinSlashCommands: () => ReadonlyArray<CommandDescriptor>
+  readonly formatHarnessBadgePrefix: (harness?: string) => string
   readonly createSessionDelegationHost: (
     options: CreateSessionDelegationHostOptions
   ) => SessionDelegationHost | undefined

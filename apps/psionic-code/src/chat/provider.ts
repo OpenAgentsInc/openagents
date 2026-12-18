@@ -2464,9 +2464,11 @@ export function buildProviderRequestSpec(
   const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(endpoint)
   const isLocalMetal = isLocalQwen4 || isLocalNemochonk
   const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
+  const cloudMaxTokens =
+    reasoningEffort === "high" || reasoningEffort === "xhigh" ? 32768 : 16384
   const openAiPayload: OpenAiRequestBody = {
     model: endpoint.model,
-    max_tokens: isLocalMetal ? 8192 : 16384,
+    max_tokens: isLocalMetal ? 8192 : cloudMaxTokens,
     stream,
     ...(stream ? { stream_options: { include_usage: true } } : {}),
     messages: serializeOpenAiMessages(messages, isLocalMetal || isDeepSeek, endpoint)

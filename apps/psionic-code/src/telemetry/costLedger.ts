@@ -62,13 +62,24 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<PricingRule> = [
     rates: ZERO_RATES
   },
 
-  // OpenAgents Cloud
+  // OpenAgents Cloud (USD credits)
   {
-    match: (m) => m === "openagents/neon" || m === "neon" || m.includes("neon-high"),
+    match: (m) =>
+      m === "google/gemini-4-neon" ||
+      m === "gemini-4-neon" ||
+      m === "gemini-neon" ||
+      m === "openagents/neon" ||
+      m === "neon" ||
+      m.includes("neon-high"),
     rates: { inputPerMillionUsd: 1.5, cachedInputPerMillionUsd: 0.375, outputPerMillionUsd: 6.0 }
   },
   {
-    match: (m) => m === "openagents/carbon" || m === "carbon",
+    match: (m) =>
+      m === "google/gemini-4-carbon" ||
+      m === "gemini-4-carbon" ||
+      m === "gemini-carbon" ||
+      m === "openagents/carbon" ||
+      m === "carbon",
     rates: { inputPerMillionUsd: 0.3, cachedInputPerMillionUsd: 0.075, outputPerMillionUsd: 1.2 }
   },
   {

@@ -601,6 +601,8 @@ export function buildSubagentAtifDocument(
       extra: {
         door: ATIF_AGENT_NAME,
         subagent_type: record.subagentType,
+        ...(record.harness ? { harness: record.harness } : {}),
+        ...(record.billingSource ? { billing_source: record.billingSource } : {}),
         ...(options.provider ? { provider: options.provider } : {}),
         ...(record.reasoningEffort ? { reasoning_effort: record.reasoningEffort } : {})
       }
@@ -618,7 +620,8 @@ export function buildSubagentAtifDocument(
         reads_total: readsTotal,
         search_calls_total: searchCallsTotal,
         largest_tool_result_chars: largestToolResultChars,
-        wall_seconds: Number(wallSeconds.toFixed(3))
+        wall_seconds: Number(wallSeconds.toFixed(3)),
+        ...(record.estimatedUsd !== undefined ? { estimated_usd: Number(record.estimatedUsd.toFixed(6)) } : {})
       }
     },
     extra: {

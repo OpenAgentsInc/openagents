@@ -241,6 +241,8 @@ export function renderSubagentPanel(
       description: persistentPurpose,
       activity: liveActivity,
       model: record.model,
+      harness: record.harness,
+      estimatedUsd: record.estimatedUsd,
       reasoningEffort: record.reasoningEffort,
       isRunning,
       elapsedMs,

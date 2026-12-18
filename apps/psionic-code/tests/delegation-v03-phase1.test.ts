@@ -169,7 +169,7 @@ describe("Phase 1 (#14820): DelegationPolicyStore, Prompt-Injection Guard, Route
     const store = new DelegationPolicyStore({ cwd: repoDir, homeDir })
 
     let approvalRequests: Array<ToolApprovalRequest> = []
-    let nextApproval: "allow-once" | "deny" = "deny"
+    let nextApproval: "allow" | "deny" = "deny"
 
     const [, updateTool] = createDelegationPolicyTools({
       store,
@@ -213,7 +213,7 @@ describe("Phase 1 (#14820): DelegationPolicyStore, Prompt-Injection Guard, Route
     expect(store.getEffective().policy.guardrails.allowPaidCredits).toBe(false)
 
     // Same update succeeds once the user explicitly approves
-    nextApproval = "allow-once"
+    nextApproval = "allow"
     const approvedRes = await Effect.runPromise(
       updateTool!.executeRaw(
         JSON.stringify({
@@ -302,7 +302,7 @@ describe("Phase 1 (#14820): DelegationPolicyStore, Prompt-Injection Guard, Route
           permissionMode: "auto",
           onApprovalRequest: async () => {
             paidPromptCount += 1
-            return "allow-once"
+            return "allow"
           }
         }
       )
@@ -372,7 +372,7 @@ describe("Phase 1 (#14820): DelegationPolicyStore, Prompt-Injection Guard, Route
       undefined,
       cwd,
       undefined,
-      { homeDir, bareMode: true }
+      { homeDir, bare: true }
     )
 
     const before = session.getResolvedSystemPrompt()
@@ -423,7 +423,7 @@ describe("Phase 1 (#14820): DelegationPolicyStore, Prompt-Injection Guard, Route
       undefined,
       cwd,
       undefined,
-      { homeDir, bareMode: true, permissionMode: "bypassPermissions" }
+      { homeDir, bare: true, permissionMode: "bypassPermissions" }
     )
     const host = session.getDelegationHost()!
     host.store.update(

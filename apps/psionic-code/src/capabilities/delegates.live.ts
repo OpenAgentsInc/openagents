@@ -5,6 +5,7 @@
  * Never imported in `v0.2` (`local-psionic`) builds.
  */
 import * as Effect from "effect/Effect"
+import { cloudCapabilities } from "#capabilities/cloud"
 import {
   DelegationPolicyStore,
   createDelegationPolicyTools,
@@ -24,6 +25,7 @@ import {
 } from "../chat/subagentHarnesses.ts"
 import { matchCatalogModel, optionToEndpoint } from "../chat/provider.ts"
 import { resolveSubagentReasoningEffort } from "../chat/subagent.ts"
+import { createPsionicCloudHarnessAdapter } from "../chat/harnesses/psionicCloudHarness.ts"
 import type {
   CreateSessionDelegationHostOptions,
   DelegatesCapabilities,
@@ -135,6 +137,19 @@ function makeSessionDelegationHost(
   const externalSessionIds = new Map<string, string>()
 
   registry.register(createLocalPsionicAdapter(options, () => currentDispatchReq))
+  if (cloudCapabilities.cloudEnabled) {
+    registry.register(
+      createPsionicCloudHarnessAdapter({
+        getCloudAuth: options.getCloudAuth,
+        getMode: options.getMode,
+        getParentReasoningEffort: options.getParentReasoningEffort,
+        getDefaultSubagentEffort: options.getDefaultSubagentEffort,
+        getActiveDispatchRequest: () => currentDispatchReq,
+        fetchImpl: options.fetchImpl,
+        env: options.env
+      })
+    )
+  }
   if (options.extraHarnesses) {
     for (const adapter of options.extraHarnesses) {
       registry.register(adapter)
@@ -387,6 +402,14 @@ export const delegatesCapabilities: DelegatesCapabilities = {
         argumentHint: "[set|prefer|budget|confirm|setup|history|revert|reset]"
       }
     ]
+  },
+
+  formatHarnessBadgePrefix(harness?: string) {
+    const lower = harness?.trim().toLowerCase()
+    if (!lower || lower === "psionic-local") return ""
+    if (lower === "psionic-cloud") return "Ψ "
+    if (lower === "antigravity-acp") return "Antigravity · "
+    return `${harness!.trim()} · `
   },
 
   createSessionDelegationHost(options) {

@@ -9,6 +9,7 @@ import {
   type KeyBinding,
   type TextChunk
 } from "@opentui/core"
+import { delegatesCapabilities } from "#capabilities/delegates"
 import type {
   ChatEndpoint,
   ChatTurnMetrics,
@@ -153,10 +154,10 @@ export function formatModelDisplayName(
   if (lower.includes("qwen4-35b") || lower.includes("qwen-4-35b")) {
     return "PQ4A"
   }
-  if (lower === "google/gemini-4-neon" || lower === "neon") {
+  if (lower === "google/gemini-4-neon" || lower === "gemini-4-neon" || lower === "neon") {
     return "Gemini 4 Neon"
   }
-  if (lower === "google/gemini-4-carbon" || lower === "carbon") {
+  if (lower === "google/gemini-4-carbon" || lower === "gemini-4-carbon" || lower === "carbon") {
     return "Gemini 4 Carbon"
   }
   if (lower === "google/gemini-4-hydrogen" || lower === "hydrogen") {
@@ -365,19 +366,33 @@ export interface SubagentPanelLineParts {
   readonly hint: string
 }
 
-export function formatSubagentModelBadge(model?: string, reasoningEffort?: string): string {
+export function formatSubagentModelBadge(
+  model?: string,
+  reasoningEffort?: string,
+  options?: {
+    readonly harness?: string | undefined
+    readonly estimatedUsd?: number | undefined
+  }
+): string {
   const modelText =
     model && model.trim().length > 0
       ? formatModelDisplayName({ model: model.trim(), provider: "" })
       : ""
   const effortText = reasoningEffort?.trim() ?? ""
+  let base = ""
   if (modelText.length > 0 && effortText.length > 0) {
-    return `${modelText} (${effortText})`
+    base = `${modelText} (${effortText})`
+  } else if (modelText.length > 0) {
+    base = modelText
+  } else {
+    base = effortText
   }
-  if (modelText.length > 0) {
-    return modelText
-  }
-  return effortText
+  const harnessPrefix = delegatesCapabilities.formatHarnessBadgePrefix(options?.harness)
+  const usdSuffix =
+    options?.estimatedUsd !== undefined && options.estimatedUsd > 0
+      ? ` · $${options.estimatedUsd < 0.01 ? options.estimatedUsd.toFixed(4) : options.estimatedUsd.toFixed(2)}`
+      : ""
+  return `${harnessPrefix}${base}${usdSuffix}`.trim()
 }
 
 function truncateLineEnd(text: string, maxLen: number): string {
@@ -392,6 +407,8 @@ export function formatSubagentPanelLine(options: {
   readonly description: string
   readonly activity?: string | undefined
   readonly model?: string | undefined
+  readonly harness?: string | undefined
+  readonly estimatedUsd?: number | undefined
   readonly reasoningEffort?: string | undefined
   readonly isRunning: boolean
   readonly elapsedMs: number
@@ -411,7 +428,10 @@ export function formatSubagentPanelLine(options: {
       : ""
   const hint =
     options.isSelected && !options.isViewed ? ` · x to ${options.isRunning ? "stop" : "clear"}` : ""
-  const rightModel = formatSubagentModelBadge(options.model, options.reasoningEffort)
+  const rightModel = formatSubagentModelBadge(options.model, options.reasoningEffort, {
+    harness: options.harness,
+    estimatedUsd: options.estimatedUsd
+  })
   const rightMetrics = `${sep} ${elapsed}${tokenText}`
   const suffix = rightModel.length > 0 ? ` ${rightModel} · ${rightMetrics}` : ` ${rightMetrics}`
 
