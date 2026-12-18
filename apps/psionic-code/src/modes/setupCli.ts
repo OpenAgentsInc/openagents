@@ -882,12 +882,14 @@ export function buildOnboardingModelChoices(
           })()
         : undefined)
     if (altNano && isExperimentalMistral5NanoEnabled(env)) {
+      const nanoAccelLabel =
+        hardware?.platform === "linux" ? "NVIDIA CUDA + DDR5" : "Apple Metal 4"
       choices.push({
         kind: "local",
         id: altNano.pack.id,
         modelId: "local/mistral-5-nano",
         label: "Mistral 5 Nano (NemoChonk 95B-A7B)",
-        detail: `${altNano.baseVariant.quantization} · ${formatGiB(altNano.totalBytes)} · Apple Metal 4 · $0`,
+        detail: `${altNano.baseVariant.quantization} · ${formatGiB(altNano.totalBytes)} · ${nanoAccelLabel} · $0`,
         tagline:
           "95B total / 7B active Shortcut MoE · 32 Gated DeltaProduct + 8 Sparse MQA · 262K Tekken v15",
         sourcesLabel: "Hugging Face CDN (4 safetensors shards)",
@@ -1965,7 +1967,7 @@ export async function runModelsCli(options: {
       const nanoBase = MISTRAL_5_NANO_MODEL_PACK.selectBaseVariant(hw)
       if (!nanoBase) {
         writeErr(
-          `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${MISTRAL_5_NANO_MODEL_PACK.id}' (requires >= 64 GB Apple Silicon Mac & sufficient free disk).\n`
+          `Host hardware (${formatHardwareLine(hw)}) does not meet minimum memory/disk requirements for '${MISTRAL_5_NANO_MODEL_PACK.id}' (requires >= 64 GB Apple Silicon Mac or >= 16 GB NVIDIA CUDA + >= 64 GB RAM, plus sufficient free disk).\n`
         )
         return 1
       }

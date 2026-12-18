@@ -824,6 +824,7 @@ export function formatSessionModelList(
     const marker = isCurrent ? "*" : " "
     const tag = Match.value(opt.status).pipe(
       Match.when("local-installed", () => "[local · auto-boot]"),
+      Match.when("not-installed", () => "[not installed · /models]"),
       Match.when("live", () => `[${opt.provider} · live]`),
       Match.when("cloud", () => `[${opt.provider}]`),
       Match.exhaustive

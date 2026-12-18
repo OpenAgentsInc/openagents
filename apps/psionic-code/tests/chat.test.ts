@@ -282,7 +282,7 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
       const rejected = session.handleInput("/model clef-flash:latest")
       expect(rejected.kind).toBe("output")
       if (rejected.kind === "output") {
-        expect(rejected.text).toContain("Supported local model: 'local/pq4a'")
+        expect(rejected.text).toContain("Supported local models: 'local/pq4a', 'local/mistral-5-nano'")
       }
       expect(session.handleInput("/model local/pq4a")).toMatchObject({
         kind: "output",
@@ -342,7 +342,7 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
     } else {
       // Unsupported models are rejected in v0.2 local-only build
       if (switchRes.kind === "output") {
-        expect(switchRes.text).toContain("Supported local model: 'local/pq4a'")
+        expect(switchRes.text).toContain("Supported local models: 'local/pq4a', 'local/mistral-5-nano'")
       }
     }
   })

@@ -171,7 +171,7 @@ export const MISTRAL_5_NANO_MODEL_PACK: LocalModelPack = {
   id: "mistral-5-nano",
   displayName: "Mistral 5 Nano — NemoChonk 95B-A7B",
   shortName: "Mistral 5 Nano",
-  tagline: "95B total / 7B active MXFP4 Shortcut MoE on Apple Metal 4 ($0.00)",
+  tagline: "95B total / 7B active MXFP4 Shortcut MoE on Apple Metal 4 & NVIDIA CUDA ($0.00)",
   defaultRecommended: false,
   engineBinary: "psionic-nemochonk-serve",
   cloudEquivalentModelId: "local/mistral-5-nano",
@@ -190,6 +190,12 @@ export const MISTRAL_5_NANO_MODEL_PACK: LocalModelPack = {
     if (!diskOk) return null;
     if (hw.platform === "darwin" && hw.arch === "arm64") {
       return hw.systemRamGB >= MISTRAL_5_NANO_MXFP4_VARIANT.minRamGB
+        ? MISTRAL_5_NANO_MXFP4_VARIANT
+        : null;
+    }
+    if (hw.platform === "linux" && hw.arch === "x64") {
+      return hw.systemRamGB >= MISTRAL_5_NANO_MXFP4_VARIANT.minRamGB &&
+        hw.gpuVramTotalGB >= MISTRAL_5_NANO_MXFP4_VARIANT.minVramGB
         ? MISTRAL_5_NANO_MXFP4_VARIANT
         : null;
     }

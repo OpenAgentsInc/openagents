@@ -791,10 +791,13 @@ export function resolveSubagentEndpoint(
   }
   const matched = matchCatalogModel(catalog, trimmed)
   if (matched) {
-    if (matched.status === "local-installed") {
+    if (matched.status === "local-installed" || matched.status === "not-installed") {
       return {
         ok: false,
-        error: `Model '${matched.id}' is installed locally but not currently running. Switch to it first with /model ${matched.id}, or omit 'model' to inherit ${parentEndpoint.model}.`
+        error:
+          matched.status === "not-installed"
+            ? `Model '${matched.id}' is not installed on disk yet. Run /models to download it first, or omit 'model' to inherit ${parentEndpoint.model}.`
+            : `Model '${matched.id}' is installed locally but not currently running. Switch to it first with /model ${matched.id}, or omit 'model' to inherit ${parentEndpoint.model}.`
       }
     }
     const resolved = optionToEndpoint(matched)

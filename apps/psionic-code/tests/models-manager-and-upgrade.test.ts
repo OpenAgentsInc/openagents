@@ -114,22 +114,25 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
       const noLiveServerFetch: typeof fetch = async () =>
         new Response("offline", { status: 503 })
 
-      // By default (without --experimental-mistral-5-nano), only PQ4A is listed
-      const snapDefault = await inspectLocalModelsCatalog({
+      // Both PQ4A (default) and Mistral 5 Nano (selectable) are listed in /models without extra flags
+      const snap1 = await inspectLocalModelsCatalog({
         homeDir: tmpHome,
         env: {},
         fetchImpl: noLiveServerFetch,
         probeHardwareFn: async () => makeMac128()
       })
-      expect(snapDefault.models.map((m) => m.id)).toEqual(["local/pq4a"])
+      expect(snap1.models.map((m) => m.id)).toEqual(["local/pq4a", "local/mistral-5-nano"])
 
-      const expEnv = { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "1" }
-      const snap1 = await inspectLocalModelsCatalog({
+      // Explicit opt-out env hides Mistral 5 Nano
+      const snapOptOut = await inspectLocalModelsCatalog({
         homeDir: tmpHome,
-        env: expEnv,
+        env: { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "0" },
         fetchImpl: noLiveServerFetch,
         probeHardwareFn: async () => makeMac128()
       })
+      expect(snapOptOut.models.map((m) => m.id)).toEqual(["local/pq4a"])
+
+      const expEnv = {}
 
       const pq4a1 = snap1.models.find((m) => m.id === "local/pq4a")!
       const nemo1 = snap1.models.find((m) => m.id === "local/mistral-5-nano")!
@@ -296,29 +299,31 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
         supportsOsc94: true
       })
     })
-    // Default onboarding hides experimental Mistral 5 Nano
-    const defaultWiz = new OnboardingWizardController({
+    // Explicit opt-out env hides Mistral 5 Nano
+    const optOutWiz = new OnboardingWizardController({
+      hardware: hw,
+      recommendation: rec,
+      terminalReport: report,
+      env: { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "0" },
+      cloudEnabled: false
+    })
+    optOutWiz.handleKey(key("return", "\r"))
+    optOutWiz.handleKey(key("return", "\r"))
+    expect(optOutWiz.getState().modelChoices.map((c) => c.id)).toEqual(["pq4a"])
+
+    // Without flags, PQ4A is the checked default and Mistral 5 Nano is listed as a selectable alternative
+    const wiz = new OnboardingWizardController({
       hardware: hw,
       recommendation: rec,
       terminalReport: report,
       env: {},
       cloudEnabled: false
     })
-    defaultWiz.handleKey(key("return", "\r"))
-    defaultWiz.handleKey(key("return", "\r"))
-    expect(defaultWiz.getState().modelChoices.map((c) => c.id)).toEqual(["pq4a"])
-
-    const wiz = new OnboardingWizardController({
-      hardware: hw,
-      recommendation: rec,
-      terminalReport: report,
-      env: { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "1" },
-      cloudEnabled: false
-    })
     wiz.handleKey(key("return", "\r"))
     wiz.handleKey(key("return", "\r"))
     expect(wiz.getState().step).toBe("model")
     expect(wiz.getState().modelChoices.map((c) => c.id)).toEqual(["pq4a", "mistral-5-nano"])
+    expect(wiz.getState().checkedModelIds).toEqual(["pq4a"])
 
     // Press 'a' to select all local base models, then Enter to install both
     wiz.handleKey(key("a"))

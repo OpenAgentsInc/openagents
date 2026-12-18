@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import {
   buildLocalPsionicLaunchPlans,
@@ -12,8 +13,11 @@ import {
   isLocalPsionicNemochonkEndpoint,
   isSupportedLocalMistral5NanoModel,
   isSupportedLocalModel,
-  resolveLocalEndpointSlotLimit
+  resolveChatSelection,
+  resolveLocalEndpointSlotLimit,
+  withDownloadableLocalModelsForPicker
 } from "../src/chat/provider.ts"
+import { createModelPickerState } from "../src/tui/interactivePickers.ts"
 import { formatEndpointBackend, formatModelDisplayName } from "../src/tui/layout.ts"
 
 describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
@@ -81,12 +85,14 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
       fs.writeFileSync(path.join(modelDir, "params.json"), "{}\n")
       fs.writeFileSync(path.join(modelDir, "tekken.json"), "{}\n")
 
-      // Hidden by default unless experimental dev flag is enabled
-      expect(discoverInstalledLocalPsionicModels(tmpHome, {}).some((m) => m.id === "local/mistral-5-nano")).toBe(false)
+      // Selectable without experimental flag; can still be explicitly opted out with =0
+      expect(
+        discoverInstalledLocalPsionicModels(tmpHome, {
+          PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "0"
+        }).some((m) => m.id === "local/mistral-5-nano")
+      ).toBe(false)
 
-      const discovered = discoverInstalledLocalPsionicModels(tmpHome, {
-        PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "1"
-      })
+      const discovered = discoverInstalledLocalPsionicModels(tmpHome, {})
       const nano = discovered.find((m) => m.id === "local/mistral-5-nano")
       expect(nano).toBeDefined()
       expect(nano?.kind).toBe("nemochonk")
@@ -171,5 +177,66 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
     }
     expect(recoveryBody.temperature).toBe(0.35)
     expect(recoveryBody.reasoning_effort).toBe("high")
+  })
+
+  it("keeps PQ4A as the default model while always surfacing Mistral 5 Nano as selectable in /model", async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "oa-nc-picker-test-"))
+    try {
+      // 1. Even when both :8093 (PQ4A) and :8095 (Mistral 5 Nano) are live, default startup picks PQ4A
+      const fakeLiveFetch: typeof fetch = async (input) => {
+        const url = String(input)
+        if (url === "http://127.0.0.1:8093/v1/models") {
+          return new Response(
+            JSON.stringify({ data: [{ id: "local/pq4a", name: "PQ4A" }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url === "http://127.0.0.1:8095/v1/models") {
+          return new Response(
+            JSON.stringify({ data: [{ id: "local/mistral-5-nano", name: "Mistral 5 Nano" }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response("offline", { status: 503 })
+      }
+
+      const resolved = await Effect.runPromise(
+        resolveChatSelection({
+          mode: "local",
+          homeDir: tmpHome,
+          env: {},
+          fetchImpl: fakeLiveFetch
+        })
+      )
+      expect(resolved.endpoint.model).toBe("local/pq4a")
+      expect(resolved.endpoint.provider).toBe("psionic-pq4a")
+      expect(resolved.catalog.map((m) => m.id)).toEqual(["local/pq4a", "local/mistral-5-nano"])
+
+      const pickerLive = createModelPickerState({
+        models: withDownloadableLocalModelsForPicker(resolved.catalog, { homeDir: tmpHome, env: {} }),
+        activeModel: { id: resolved.endpoint.model, baseUrl: resolved.endpoint.baseUrl }
+      })
+      expect(pickerLive.items.map((i) => i.title)).toEqual([
+        "PQ4A (local/pq4a)",
+        "Mistral 5 Nano (local/mistral-5-nano)"
+      ])
+      expect(pickerLive.items[0]?.active).toBe(true)
+      expect(pickerLive.items[1]?.active).toBe(false)
+
+      // 2. When only PQ4A is running and Mistral 5 Nano weights are not yet downloaded,
+      //    /model still shows Mistral 5 Nano with badge 'download' so it's always discoverable/selectable
+      const pq4aOnlyCatalog = resolved.catalog.filter((m) => m.id === "local/pq4a")
+      const pickerUninstalled = createModelPickerState({
+        models: withDownloadableLocalModelsForPicker(pq4aOnlyCatalog, { homeDir: tmpHome, env: {} }),
+        activeModel: { id: "local/pq4a", baseUrl: "http://127.0.0.1:8093/v1" }
+      })
+      expect(pickerUninstalled.items.map((i) => i.title)).toEqual([
+        "PQ4A (local/pq4a)",
+        "Mistral 5 Nano (local/mistral-5-nano)"
+      ])
+      expect(pickerUninstalled.items[1]?.badge).toBe("download")
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
   })
 })

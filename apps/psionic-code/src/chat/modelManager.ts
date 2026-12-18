@@ -381,10 +381,16 @@ export async function inspectLocalModelsCatalog(options: {
             ? "partial"
             : "not-installed"
 
-  const nemoHardwareOk =
+  const nemoMacOk =
     hw.platform === "darwin" &&
     hw.arch === "arm64" &&
     hw.systemRamGB >= MISTRAL_5_NANO_MXFP4_VARIANT.minRamGB
+  const nemoLinuxCudaOk =
+    hw.platform === "linux" &&
+    hw.arch === "x64" &&
+    hw.systemRamGB >= MISTRAL_5_NANO_MXFP4_VARIANT.minRamGB &&
+    hw.gpuVramTotalGB >= MISTRAL_5_NANO_MXFP4_VARIANT.minVramGB
+  const nemoHardwareOk = nemoMacOk || nemoLinuxCudaOk
 
   const nemoEntry: ManagedLocalModelEntry = {
     id: "local/mistral-5-nano",
@@ -412,16 +418,22 @@ export async function inspectLocalModelsCatalog(options: {
         : nemoState === "partial"
           ? `${completedNemoShards}/4 shards complete · ${formatGiB(nemoWalk.totalBytes)} / ${formatGiB(nemoExpectedBytes)} on disk (resumable)`
           : `4 MXFP4 safetensors shards (${formatGiB(nemoExpectedBytes)})`,
-      companionSummary: "262K Tekken v15 · Metal 4 GDP"
+      companionSummary:
+        hw.platform === "linux"
+          ? "262K Tekken v15 · CUDA + DDR5 GDP"
+          : "262K Tekken v15 · Metal 4 GDP"
     },
     hardwareFit: nemoHardwareOk
       ? {
           compatible: true,
-          summary: `Fits ${hw.systemRamGB} GB Apple Metal (${formatGiB(nemoExpectedBytes)})`
+          summary: nemoLinuxCudaOk
+            ? `Fits ${hw.gpuVramTotalGB} GB CUDA + ${hw.systemRamGB} GB RAM (${formatGiB(nemoExpectedBytes)})`
+            : `Fits ${hw.systemRamGB} GB Apple Metal (${formatGiB(nemoExpectedBytes)})`
         }
       : {
           compatible: false,
-          summary: "Requires Apple Silicon Mac with >= 64 GB unified memory"
+          summary:
+            "Requires >= 64 GB Apple Silicon Mac or >= 16 GB NVIDIA CUDA + >= 64 GB RAM"
         },
     ...(nemoJob ? { activeDownload: nemoJob } : {})
   }

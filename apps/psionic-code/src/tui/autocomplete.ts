@@ -874,7 +874,11 @@ export function computeAutocompleteItems(
         options.activeModel.id === model.id &&
         options.activeModel.baseUrl === model.baseUrl
       const statusTag =
-        model.status === "local-installed" ? `${model.provider} · auto-boot` : model.provider
+        model.status === "local-installed"
+          ? `${model.provider} · auto-boot`
+          : model.status === "not-installed"
+            ? `${model.provider} · download`
+            : model.provider
       const detail =
         model.label !== model.id ? `${model.label} [${statusTag}]` : `[${statusTag}]`
       const hasDuplicateId = visibleModels.filter((m) => m.id === model.id).length > 1

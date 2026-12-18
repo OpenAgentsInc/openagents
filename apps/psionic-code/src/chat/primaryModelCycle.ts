@@ -127,7 +127,7 @@ export function buildPrimaryModelCycleList(input: {
 
   // 1. Live local Psionic models first
   for (const opt of augmentedCatalog) {
-    if (opt.status === "local-installed") continue
+    if (opt.status === "local-installed" || opt.status === "not-installed") continue
     if (opt.status === "cloud") continue
     pushIfAllowed({
       id: opt.id,

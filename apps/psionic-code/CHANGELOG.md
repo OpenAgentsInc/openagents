@@ -2,6 +2,13 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.2-rc.2] - 2026-12-18
+
+### Fixed & Changed
+- **Selectable `Mistral 5 Nano` (`local/mistral-5-nano`) in `/model` While Keeping `PQ4A` Default (`features.ts`, `provider.ts`, `commandRegistry.ts`, `modalDispatcher.ts`, `interactivePickers.ts`, `modelManager.ts`, `setupCli.ts`):**
+  - Removed the hidden `--experimental-mistral-5-nano` gate so `Mistral 5 Nano (local/mistral-5-nano)` is always selectable in `/model` (`Select Model`), `/models`, and `psionic-code models` out of the box, while keeping `PQ4A` (`local/pq4a`) strictly as the `#1` default model on startup and first-run onboarding.
+  - Added `withDownloadableLocalModelsForPicker` (`status: "not-installed"`, `[download]` badge) so `/model` also surfaces `Mistral 5 Nano` on hosts before its shards are downloaded and opens `/models` to install on `Enter`, plus updated Linux x64 CUDA + DDR5 (`>= 16 GB` VRAM + `>= 64 GB` RAM) hardware compatibility metadata in `catalog.ts`, `modelPacks.ts`, and `modelManager.ts`.
+
 ## [0.2.2-rc.1] - 2026-12-18
 
 ### Added & Fixed

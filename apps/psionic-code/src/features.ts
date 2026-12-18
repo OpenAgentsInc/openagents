@@ -83,10 +83,10 @@ export function isWorkspaceTrustFeatureEnabled(
 }
 
 /**
- * Experimental dev-only gate for Mistral 5 Nano (`local/mistral-5-nano`).
- * Defaults to `false` so Mistral 5 Nano is hidden from `/model`, `/models`,
- * `psionic-code models`, and first-run onboarding unless explicitly enabled via
- * `--experimental-mistral-5-nano` or `PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO=1`.
+ * Feature gate for Mistral 5 Nano (`local/mistral-5-nano`).
+ * Enabled by default (`true`) across `/model`, `/models`, `psionic-code models`,
+ * and first-run onboarding; can be explicitly opted out via
+ * `PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO=0` or `PSIONIC_FEATURE_MISTRAL_5_NANO=0`.
  */
 export function isExperimentalMistral5NanoEnabled(
   env: Readonly<Record<string, string | undefined>> = process.env
@@ -97,7 +97,8 @@ export function isExperimentalMistral5NanoEnabled(
   )
     ?.trim()
     .toLowerCase()
-  return raw === "1" || raw === "true" || raw === "yes"
+  if (raw === "0" || raw === "false" || raw === "no") return false
+  return true
 }
 
 export function isDelegatesFeatureEnabled(): boolean {

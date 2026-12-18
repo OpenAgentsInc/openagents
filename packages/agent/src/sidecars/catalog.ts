@@ -731,7 +731,7 @@ export const MISTRAL_5_NANO_MXFP4_SHARDS: readonly PsionicModelShard[] = [
 export const MISTRAL_5_NANO_MXFP4_VARIANT: PsionicModelVariant = {
   id: "mistral-5-nano-mxfp4",
   name: "Mistral 5 Nano — NemoChonk 95B-A7B (MXFP4)",
-  shortLabel: "MXFP4 (64 GB+ Apple Silicon)",
+  shortLabel: "MXFP4 (64 GB+ Mac / 16 GB+ CUDA + 64 GB+ RAM)",
   architecture: "Mistral 5 Nano 95B total / 7B active Shortcut MoE (32 GDP + 8 Sparse MQA)",
   quantization: "MXFP4",
   fileName: "consolidated-00001-of-00004.safetensors",
@@ -740,7 +740,7 @@ export const MISTRAL_5_NANO_MXFP4_VARIANT: PsionicModelVariant = {
   sha256: MISTRAL_5_NANO_MXFP4_SHARDS[0]!.sha256,
   diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
   minRamGB: 64,
-  minVramGB: 64,
+  minVramGB: 16,
   sourceURL: "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
   isCustom: false,
   baseVariantId: null,

@@ -13,7 +13,9 @@ import type { CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { MailboxMessage } from "../agents/mailbox.ts"
 import type { PromptHistoryRecord } from "../chat/history.ts"
 import type { PermissionRule } from "../chat/permissions.ts"
+import { ensureCloudPrimaryModelsInCatalog } from "../chat/primaryModelCycle.ts"
 import { readStoredPreferences, type PreferenceTuiScreenMode, type ReasoningEffortProfile } from "../chat/preferences.ts"
+import { withDownloadableLocalModelsForPicker } from "../chat/provider.ts"
 import type { ChatSession } from "../chat/session.ts"
 import { listSavedSessions, loadSavedSession, type LoadedSession, type SavedSessionSummary } from "../chat/transcript.ts"
 import { HOOK_EVENT_NAMES, type HookConfigSource, type HookDefinition } from "../hooks/schema.ts"
@@ -949,8 +951,12 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
 
       case "model": {
         const ep = session?.getEndpoint()
+        const pickerModels = withDownloadableLocalModelsForPicker(
+          ensureCloudPrimaryModelsInCatalog(session?.getCatalog() ?? [], session?.getCloudAuth()),
+          { homeDir }
+        )
         const { controller, descriptor } = createModelPickerModalDescriptor({
-          models: session?.getCatalog() ?? [],
+          models: pickerModels,
           activeModel: ep ? { id: ep.model, baseUrl: ep.baseUrl } : undefined,
           reasoningEffort: deps.getEffort(),
           onChange: redraw,
@@ -2129,9 +2135,12 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
     closeInteractiveOverlay,
     closeResumePicker,
     openModelPicker: () => {
-      const models = deps.getSession()?.getCatalog() ?? []
+      const s = deps.getSession()
+      const models = withDownloadableLocalModelsForPicker(
+        ensureCloudPrimaryModelsInCatalog(s?.getCatalog() ?? [], s?.getCloudAuth())
+      )
       if (models.length === 0) { deps.onAppendNotice("No models available in catalog yet.", deps.getTheme().feedback.warning); return }
-      const ep = deps.getSession()?.getEndpoint()
+      const ep = s?.getEndpoint()
       openInteractivePicker(createModelPickerState({ models, activeModel: ep ? { id: ep.model, baseUrl: ep.baseUrl } : undefined }))
     },
     openThemePicker: () => openInteractivePicker(createThemePickerState({ activeTheme: deps.getThemePreference() })),

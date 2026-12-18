@@ -345,7 +345,7 @@ export interface AvailableModelOption {
   readonly sessionHeader?: string | undefined
   readonly contextLimit?: number | undefined
   readonly maxSlots?: number | undefined
-  readonly status: "live" | "cloud" | "local-installed"
+  readonly status: "live" | "cloud" | "local-installed" | "not-installed"
   readonly aliases?: ReadonlyArray<string> | undefined
   readonly localPsionic?: InstalledLocalPsionicModel | undefined
 }
@@ -851,6 +851,14 @@ export async function discoverAvailableModelsDetailed(
         localPsionic: spec
       })
     }
+    // Keep PQ4A ordered first (#1 default) ahead of Mistral 5 Nano (#2 selectable)
+    // regardless of which local sidecar happens to be booted right now.
+    const pq4aIdx = catalog.findIndex((c) => c.id === "local/pq4a")
+    const nanoIdx = catalog.findIndex((c) => c.id === "local/mistral-5-nano")
+    if (pq4aIdx > nanoIdx && nanoIdx >= 0) {
+      const [pq4aOpt] = catalog.splice(pq4aIdx, 1)
+      if (pq4aOpt) catalog.splice(nanoIdx, 0, pq4aOpt)
+    }
     if (cloudCapabilities.cloudEnabled) {
       catalog.push(...(await cloudCapabilities.probeThirdPartyLocalServers(fetchImpl, probeOpenAiModels)))
     }
@@ -863,6 +871,108 @@ export async function discoverAvailableModels(
   options: ResolveEndpointOptions = {}
 ): Promise<ReadonlyArray<AvailableModelOption>> {
   return (await discoverAvailableModelsDetailed(options)).models
+}
+
+/**
+ * Augment a session catalog for `/model` interactive selection so both supported
+ * local Psionic models (`local/pq4a` and `local/mistral-5-nano`, when enabled)
+ * always appear in `/model` — showing `[auto-boot]` if installed on disk or
+ * `[download]` (opening `/models` on Enter) if weights are not yet downloaded.
+ */
+export function withDownloadableLocalModelsForPicker(
+  models: ReadonlyArray<AvailableModelOption>,
+  options: {
+    readonly homeDir?: string | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+  } = {}
+): ReadonlyArray<AvailableModelOption> {
+  const homeDir = options.homeDir ?? os.homedir()
+  const env = options.env ?? process.env
+  const out = [...models]
+  const installedSpecs = discoverInstalledLocalPsionicModels(homeDir, env)
+
+  const hasLocalEntry = (canonicalId: string, port: number, provider: string): boolean =>
+    out.some(
+      (m) =>
+        m.id.trim().toLowerCase() === canonicalId ||
+        (m.provider === provider && m.baseUrl === `http://127.0.0.1:${port}/v1`) ||
+        (canonicalId === "local/pq4a" && isSupportedLocalPq4aModel(m.id)) ||
+        (canonicalId === "local/mistral-5-nano" && isSupportedLocalMistral5NanoModel(m.id))
+    )
+
+  if (!hasLocalEntry("local/pq4a", 8093, "psionic-pq4a")) {
+    const installedPq4a = installedSpecs.find((s) => s.id === "local/pq4a")
+    if (installedPq4a) {
+      out.push({
+        id: "local/pq4a",
+        label: installedPq4a.label,
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        status: "local-installed",
+        aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"],
+        localPsionic: installedPq4a
+      })
+    } else {
+      out.push({
+        id: "local/pq4a",
+        label: "PQ4A 1217 — Psionic Qwen 4 Abliterated (Local · download in /models)",
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        status: "not-installed",
+        aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a", "qwen4-35b-a3b"]
+      })
+    }
+  }
+
+  if (isExperimentalMistral5NanoEnabled(env) && !hasLocalEntry("local/mistral-5-nano", 8095, "psionic-nemochonk")) {
+    const installedNano = installedSpecs.find((s) => s.id === "local/mistral-5-nano")
+    const nemoBackend =
+      process.platform === "linux"
+        ? "Local CUDA"
+        : process.platform === "win32"
+          ? "Local GPU"
+          : "Local Metal"
+    if (installedNano) {
+      out.push({
+        id: "local/mistral-5-nano",
+        label: installedNano.label,
+        provider: "psionic-nemochonk",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8095/v1",
+        status: "local-installed",
+        aliases: [
+          "mistral-5-nano",
+          "mistral-5-0-nano",
+          "nemochonk",
+          "nemochonk-nano",
+          "local/nemochonk-nano",
+          "local/psionic-nemochonk"
+        ],
+        localPsionic: installedNano
+      })
+    } else {
+      out.push({
+        id: "local/mistral-5-nano",
+        label: `Mistral 5 Nano — NemoChonk 95B-A7B (${nemoBackend} · download in /models)`,
+        provider: "psionic-nemochonk",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8095/v1",
+        status: "not-installed",
+        aliases: [
+          "mistral-5-nano",
+          "mistral-5-0-nano",
+          "nemochonk",
+          "nemochonk-nano",
+          "local/nemochonk-nano",
+          "local/psionic-nemochonk"
+        ]
+      })
+    }
+  }
+
+  return out
 }
 
 export const resolveChatSelection = (
@@ -966,22 +1076,36 @@ export const resolveChatSelection = (
             env
           })
           if (explicitCloud) return explicitCloud
-          const firstLive = catalog.find((c) => c.status !== "local-installed")
+          const firstLive = catalog.find(
+            (c) => c.status !== "local-installed" && c.status !== "not-installed"
+          )
           if (firstLive) {
             return { mode, cloudAuth, endpoint: { ...optionToEndpoint(firstLive), model: explicitModel }, catalog }
           }
         }
       }
 
+      // Default local model is ALWAYS PQ4A (`local/pq4a`) when available;
+      // Mistral 5 Nano (`local/mistral-5-nano`) is strictly selectable via `/model` or `--model`.
+      if (mode !== "cloud") {
+        const runningPq4a = catalog.find(
+          (m) => m.status === "live" && m.provider === "psionic-pq4a"
+        )
+        if (runningPq4a) return { mode, cloudAuth, endpoint: optionToEndpoint(runningPq4a), catalog }
+      }
+      if (cloudCapabilities.cloudEnabled && mode !== "local") {
+        const cloudDefault = cloudCapabilities.selectDefaultCloudCatalogEndpoint(catalog, mode)
+        if (cloudDefault) return { mode, cloudAuth, endpoint: cloudDefault, catalog }
+      }
+      const installedPq4a = catalog.find(
+        (m) => m.localPsionic !== undefined && m.localPsionic.kind === "pq4a"
+      )
+      if (installedPq4a) return bootAndReturn(installedPq4a)
       if (mode !== "cloud") {
         const runningFlagship = catalog.find(
           (m) => m.status === "live" && m.provider.startsWith("psionic-") && m.provider !== "psionic-pylon"
         )
         if (runningFlagship) return { mode, cloudAuth, endpoint: optionToEndpoint(runningFlagship), catalog }
-      }
-      if (cloudCapabilities.cloudEnabled && mode !== "local") {
-        const cloudDefault = cloudCapabilities.selectDefaultCloudCatalogEndpoint(catalog, mode)
-        if (cloudDefault) return { mode, cloudAuth, endpoint: cloudDefault, catalog }
       }
       const firstInstalled = catalog.find((m) => m.localPsionic !== undefined)
       if (firstInstalled) return bootAndReturn(firstInstalled)
@@ -1986,7 +2110,7 @@ export function resolveLocalPsionicFallbackEndpoints(
   const result: Array<ChatEndpoint> = []
 
   const tryAddOption = (opt: AvailableModelOption | undefined, requireLive: boolean): void => {
-    if (!opt || result.length >= maxFallbacks) return
+    if (!opt || opt.status === "not-installed" || result.length >= maxFallbacks) return
     if (requireLive && opt.status !== "live") return
     if (!isLocalPsionicProviderName(opt.provider) || !isStrictLoopbackUrl(opt.baseUrl)) return
     const key = endpointDedupeKey(opt.baseUrl, opt.id)

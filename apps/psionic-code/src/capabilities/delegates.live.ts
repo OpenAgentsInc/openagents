@@ -85,7 +85,7 @@ function createLocalPsionicAdapter(
         const requestedModel = input.target.model?.trim()
         if (requestedModel && requestedModel.length > 0 && requestedModel !== "inherit") {
           const matched = matchCatalogModel(catalog, requestedModel)
-          if (matched && matched.status !== "local-installed") {
+          if (matched && matched.status !== "local-installed" && matched.status !== "not-installed") {
             resolvedEndpoint = optionToEndpoint(matched)
           }
         }

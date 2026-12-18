@@ -115,6 +115,7 @@ import { handleMemorySlashCommand, type PsionicMemoryStore } from "./memoryStore
 import {
   discoverInstalledLocalPsionicModels,
   inspectInstalledPq4aLoraCheckpoint,
+  localPsionicProviderName,
   type InstalledLocalPsionicModel
 } from "./localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "./preferences.ts"
@@ -747,7 +748,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     if (isSupportedLocalMistral5NanoModel(args) && !isExperimentalMistral5NanoEnabled()) {
       return {
         kind: "output",
-        text: "Mistral 5 Nano ('local/mistral-5-nano') is experimental. Launch Psionic Code with `--experimental-mistral-5-nano` to enable it."
+        text: "Mistral 5 Nano ('local/mistral-5-nano') is disabled by environment configuration."
       }
     }
     if (!cloudCapabilities.cloudEnabled && !isSupportedLocalModel(args)) {
@@ -765,6 +766,14 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         return {
           kind: "output",
           text: policyCheck.reason ?? `Model '${matched.id}' is blocked by enterprise policy.`
+        }
+      }
+      if (matched.status === "not-installed") {
+        return {
+          kind: "output",
+          text: `Model '${matched.id}' is not installed on disk yet. Opening /models to download or resume…`,
+          openModal: "models",
+          modalArgs: matched.id
         }
       }
       if (matched.localPsionic && matched.status === "local-installed") {
@@ -820,11 +829,30 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         text: policyCheck.reason ?? `Model '${args}' is blocked by enterprise policy.`
       }
     }
-    if (!cloudCapabilities.cloudEnabled && isSupportedLocalModel(args) && ctx.getCatalog().length > 0) {
-      const canonicalTarget =
-        args.toLowerCase().includes("mistral") || args.toLowerCase().includes("nemochonk")
-          ? "local/mistral-5-nano"
-          : "local/pq4a"
+    if (isSupportedLocalModel(args) && ctx.getCatalog().length > 0) {
+      const canonicalTarget = isSupportedLocalMistral5NanoModel(args)
+        ? "local/mistral-5-nano"
+        : "local/pq4a"
+      const diskInstalled = discoverInstalledLocalPsionicModels().find(
+        (spec) => spec.id === canonicalTarget
+      )
+      if (diskInstalled) {
+        const providerName = localPsionicProviderName(diskInstalled.kind)
+        const targetUrl = `http://127.0.0.1:${diskInstalled.port}/v1`
+        return {
+          kind: "boot-local-psionic",
+          option: {
+            id: diskInstalled.id,
+            label: diskInstalled.label,
+            provider: providerName,
+            protocol: "openai",
+            baseUrl: targetUrl,
+            status: "local-installed",
+            localPsionic: diskInstalled
+          },
+          spec: diskInstalled
+        }
+      }
       return {
         kind: "output",
         text: `Model '${canonicalTarget}' is not installed on disk yet. Opening /models to download or resume…`,

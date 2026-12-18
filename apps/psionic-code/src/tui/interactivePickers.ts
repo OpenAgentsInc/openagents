@@ -401,9 +401,11 @@ export function createModelPickerState(options: {
     const statusLabel =
       m.status === "local-installed"
         ? "local · auto-boot"
-        : m.status === "live"
-          ? `${m.provider} · live`
-          : m.provider
+        : m.status === "not-installed"
+          ? "not installed · Enter opens /models to download"
+          : m.status === "live"
+            ? `${m.provider} · live`
+            : m.provider
     const displayName = formatModelDisplayName({ model: m.id, provider: m.provider })
     const previewLines = [
       `Model ID:  ${m.id}`,
@@ -416,7 +418,13 @@ export function createModelPickerState(options: {
       id: `${m.provider}::${m.baseUrl}::${m.id}`,
       title: displayName !== m.id ? `${displayName} (${m.id})` : m.id,
       subtitle: `${statusLabel} · ${m.baseUrl}`,
-      badge: isActive ? "active" : m.status === "local-installed" ? "auto-boot" : m.provider,
+      badge: isActive
+        ? "active"
+        : m.status === "local-installed"
+          ? "auto-boot"
+          : m.status === "not-installed"
+            ? "download"
+            : m.provider,
       active: isActive,
       previewLines,
       searchText: `${m.id} ${m.label} ${displayName} ${m.provider} ${m.status} ${(m.aliases ?? []).join(" ")}`,
