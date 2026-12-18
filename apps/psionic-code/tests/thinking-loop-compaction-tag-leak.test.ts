@@ -15,10 +15,16 @@ import {
   trimSystemPromptForOverflow
 } from "../src/chat/compaction.ts"
 import {
+  buildAbortedTurnHistoryCommit,
   createThinkTagSplitter,
+  detectOutputRepetitionLoop,
   detectReasoningRepetitionLoop,
+  findTrailingPeriodicRepeat,
   sanitizeStreamedReasoningChunk,
+  serializeOpenAiMessages,
   streamChatTurn,
+  stripTrailingRepetitionLoop,
+  USER_INTERRUPTED_TURN_NOTE,
   type ChatEndpoint
 } from "../src/chat/provider.ts"
 import {
@@ -693,5 +699,126 @@ describe("thinking-loop, compaction-goal corruption, and leaked XML tag regressi
         (m.content ?? "").includes("Workspace instructions (AGENTS.md) explicitly require committing and pushing")
       )
     ).toBe(true)
+  })
+
+  it("catches short .10.10.10 micro-token loops in both <think> and visible output, discards the round, enables decoder_harness, and never poisons aborted/serialized history", async () => {
+    // 1. Exact Turn-5 Omarchy Linux failure patterns
+    const omarchyReasoning = ` 9.1.0${".10".repeat(40)}\n`
+    const omarchyVisible = `\n${".10".repeat(60)}`
+    expect(findTrailingPeriodicRepeat(omarchyReasoning)).toMatchObject({ period: 3 })
+    expect(detectReasoningRepetitionLoop(omarchyReasoning)).toBe(true)
+    expect(detectOutputRepetitionLoop(omarchyVisible)).toBe(true)
+    expect(stripTrailingRepetitionLoop(omarchyReasoning)).toBe(" 9.1.")
+    expect(stripTrailingRepetitionLoop(omarchyVisible)).toBe("")
+
+    // Valid constants & Markdown table borders must NOT false-positive
+    expect(detectOutputRepetitionLoop(`0x${"0".repeat(64)}`)).toBe(false)
+    expect(detectOutputRepetitionLoop("| --- | --- | --- | --- | --- | --- | --- | --- |")).toBe(false)
+    expect(detectOutputRepetitionLoop("------------------------------------------------------------")).toBe(
+      false
+    )
+
+    // 2. End-to-end ChatSession recovery when a forced </think> dumps `.10.10.10...` into delta.content:
+    //    Round 1 streams `.10` chunks into visible output -> `output_loop` triggers `round_discard`
+    //    -> Round 2 retries with `reasoning_effort: "low"` (WITHOUT `anchor_effort: "medium"`!) and sampling bump.
+    const seenBodies: Array<Record<string, unknown>> = []
+    let reqIdx = 0
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      reqIdx += 1
+      if (typeof init?.body === "string") {
+        seenBodies.push(JSON.parse(init.body) as Record<string, unknown>)
+      }
+      if (reqIdx === 1) {
+        const chunks = [
+          { choices: [{ delta: { reasoning_content: " 9.1.0.10.10.10" }, finish_reason: null }] },
+          ...Array.from({ length: 30 }, () => ({
+            choices: [{ delta: { content: ".10.10" }, finish_reason: null }]
+          }))
+        ]
+        return sseResponse(chunks)
+      }
+      return sseResponse([
+        {
+          choices: [
+            {
+              delta: {
+                reasoning_content: "Brief clean thought.",
+                content: "Psionic is our native ML engine written in Coax."
+              },
+              finish_reason: "stop"
+            }
+          ]
+        }
+      ])
+    }
+
+    const session = new ChatSession(
+      LOCAL_PQ4A,
+      "You are Psionic Code.",
+      [],
+      "local",
+      undefined,
+      undefined,
+      process.cwd(),
+      undefined,
+      { permissionMode: "bypassPermissions", watchSettings: false, reasoningEffort: "auto" }
+    )
+
+    const notices: Array<string> = []
+    let finalText = ""
+    await Effect.runPromise(
+      session.streamTurn("explore openagents.com", { fetchImpl: fakeFetch }).pipe(
+        Stream.runForEach((ev) =>
+          Effect.sync(() => {
+            if (ev._tag === "SystemOneNotice") notices.push(ev.component)
+            if (ev._tag === "Done") finalText = ev.text
+          })
+        )
+      )
+    )
+
+    expect(reqIdx).toBe(2)
+    expect(notices).toContain("round_discard")
+    expect(finalText).toBe("Psionic is our native ML engine written in Coax.")
+    expect(finalText).not.toContain(".10.10")
+
+    // Verify Request 1 enabled `decoder_harness: "balanced"` and IR6 `medium` + `anchor_effort: "medium"`
+    expect(seenBodies[0]?.["decoder_harness"]).toBe("balanced")
+    expect(seenBodies[0]?.["reasoning_effort"]).toBe("medium")
+    expect(seenBodies[0]?.["anchor_effort"]).toBe("medium")
+    expect(seenBodies[0]?.["in_place_effort"]).toBe(true)
+
+    // Verify Request 2 (loop-break retry) used `low` WITHOUT lying `anchor_effort: "medium"`, plus penalty bump
+    expect(seenBodies[1]?.["decoder_harness"]).toBe("balanced")
+    expect(seenBodies[1]?.["reasoning_effort"]).toBe("low")
+    expect(seenBodies[1]?.["anchor_effort"]).toBeUndefined()
+    expect(seenBodies[1]?.["in_place_effort"]).toBeUndefined()
+    expect(Number(seenBodies[1]?.["temperature"])).toBeGreaterThan(0.2)
+    expect(Number(seenBodies[1]?.["repeat_penalty"])).toBeGreaterThan(1.05)
+
+    // 3. Aborted `.10.10.10...` turn (`Esc`/`Ctrl+C`) must NOT commit loop garbage into history
+    const aborted = buildAbortedTurnHistoryCommit({
+      turnEntries: [{ role: "user", content: "explore it" }],
+      partialAssistantText: omarchyVisible,
+      partialAssistantReasoning: omarchyReasoning
+    })
+    expect(aborted.preservedPartialAssistant).toBe(false)
+    expect(aborted.committedMessages).toEqual([{ role: "user", content: "explore it" }])
+
+    // 4. Legacy `.jsonl` session containing a historical `.10.10.10...` message is scrubbed before wire serialization
+    const serialized = serializeOpenAiMessages(
+      [
+        { role: "user", content: "explore it" },
+        {
+          role: "assistant",
+          content: omarchyVisible,
+          reasoningContent: omarchyReasoning
+        }
+      ],
+      true,
+      LOCAL_PQ4A
+    ) as ReadonlyArray<Record<string, unknown>>
+    expect(serialized[1]?.["content"]).toBe(USER_INTERRUPTED_TURN_NOTE)
+    expect(serialized[1]?.["reasoning_content"]).toBeUndefined()
   })
 })

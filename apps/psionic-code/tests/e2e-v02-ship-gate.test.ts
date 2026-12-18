@@ -350,7 +350,7 @@ print(json.dumps({
     "bangOk": bang_ok,
     "liveOk": live_ok,
     "verboseOk": verbose_ok,
-    "hasVersion": "0.2.0" in clean,
+    "hasVersion": "0.2." in clean,
     "hasBangText": "PSIONIC_V02_PTY_BANG_OK" in clean,
     "hasLiveText": "PSIONIC_V02_LIVE_STREAM_OK" in clean,
     "hasEditBufferCrash": "EditBuffer is destroyed" in clean,
@@ -1083,7 +1083,7 @@ print(json.dumps({
   })
 
   it("12. Locked v0.2 exclusions, CLI gates, version 0.2.0, and 4-layer purity receipt contract", () => {
-    expect(PSIONIC_CODE_VERSION).toMatch(/^0\.2\.0(?:-.+)?$/)
+    expect(PSIONIC_CODE_VERSION).toMatch(/^0\.2\.\d+(?:-.+)?$/)
 
     // Feature flags & slash command exclusions in local profile
     const flags = getPsionicFeatureFlags()

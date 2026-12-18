@@ -50,6 +50,7 @@ import {
   isLocalPsionicQwen4Endpoint,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   streamChatTurn,
+  stripTrailingRepetitionLoop,
   type ChatHarnessMetrics,
   type ChatMessage,
   type ChatToolCall,
@@ -818,7 +819,9 @@ export function runMultiStepTurn(
       const afterModel: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.suspend(() => {
         const done = roundDone
         if (!done) return Stream.empty
-        if (done.text.trim().length > 0) lastNonEmptyText = done.text
+        if (done.text.trim().length > 0 && done.finishReason !== "output_loop") {
+          lastNonEmptyText = stripTrailingRepetitionLoop(done.text)
+        }
         if (done.usage) {
           sawUsage = true
           totalInput += done.usage.inputTokens
@@ -868,23 +871,27 @@ export function runMultiStepTurn(
         }
 
         if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
-          // L1 recovery: truncated SSE or runaway thinking loop with zero output/tool calls
+          // L1 recovery: truncated SSE, runaway thinking loop, or visible output repetition loop
+          const wasThinkingLoop = done.finishReason === "thinking_loop"
+          const wasOutputLoop = done.finishReason === "output_loop"
           if (
             done.truncated === true &&
             done.toolCalls.length === 0 &&
-            done.text.trim().length === 0 &&
+            (done.text.trim().length === 0 || wasOutputLoop) &&
             synthesisMode === "normal" &&
             !effectiveOptions.signal?.aborted &&
             truncatedRetries < 2
           ) {
             truncatedRetries += 1
-            const wasThinkingLoop = done.finishReason === "thinking_loop"
-            retryEffortOverride = wasThinkingLoop ? "low" : stepDownEffort(effectiveEffort)
+            retryEffortOverride =
+              wasThinkingLoop || wasOutputLoop ? "low" : stepDownEffort(effectiveEffort)
             retryRecoveryMode = truncatedRetries === 1 ? "escape-attractor" : "fresh-prefill"
             appendRecoveryNudgeToTurnMessages(
-              wasThinkingLoop
-                ? "Your previous response got stuck in a repetitive thinking loop before emitting any output or tool call. Stop re-analyzing known facts, keep thinking to 1-2 sentences, and immediately invoke the next concrete tool call (edit/write/bash) or write your concise plain-prose answer."
-                : "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
+              wasOutputLoop
+                ? "Your previous response got stuck in a repetitive token loop. Do not repeat characters, numbers, or phrases — give a direct, concise answer or invoke the next concrete tool call immediately."
+                : wasThinkingLoop
+                  ? "Your previous response got stuck in a repetitive thinking loop before emitting any output or tool call. Stop re-analyzing known facts, keep thinking to 1-2 sentences, and immediately invoke the next concrete tool call (edit/write/bash) or write your concise plain-prose answer."
+                  : "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
             )
             return Stream.concat(
               Stream.make(makeRoundResetNotice("round_discard")),
@@ -1118,10 +1125,11 @@ export function runMultiStepTurn(
           }
 
           const rawFinalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
-          const finalText = sanitizeAssistantOutputText(rawFinalText)
-          const cleanFinalReasoning = hasMalformedToolCallLeak(done.reasoning)
-            ? stripMalformedToolCallTags(done.reasoning)
-            : done.reasoning
+          const finalText = stripTrailingRepetitionLoop(sanitizeAssistantOutputText(rawFinalText))
+          const strippedReasoning = stripTrailingRepetitionLoop(done.reasoning)
+          const cleanFinalReasoning = hasMalformedToolCallLeak(strippedReasoning)
+            ? stripMalformedToolCallTags(strippedReasoning)
+            : strippedReasoning
           const finalizeTurnAndEmitDone = (): Stream.Stream<ChatTurnEvent, ChatProviderError> =>
             Stream.make(
               commitTurnDoneEvent({
@@ -1291,7 +1299,7 @@ export function runMultiStepTurn(
                 if (allDeduped) {
                   nextSynthesisMode = "notice"
                   if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
-                    loopBreakEffortOverride = "medium"
+                    loopBreakEffortOverride = "high"
                   }
                 }
                 const currentContainerBinding = host.getContainerBinding()

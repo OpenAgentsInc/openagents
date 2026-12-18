@@ -1318,14 +1318,139 @@ export function sanitizeStreamedReasoningChunk(chunk: string, isFirstChunk: bool
   return out
 }
 
+const LOOP_BOX_OR_RULE_CHARS = new Set([
+  "\u2500",
+  "\u2501",
+  "\u2550",
+  "-",
+  "_",
+  "=",
+  "\u2502",
+  "\u2503",
+  "\u2551",
+  "|",
+  "\u250C",
+  "\u2510",
+  "\u2514",
+  "\u2518",
+  "\u2554",
+  "\u2557",
+  "\u255A",
+  "\u255D",
+  "\u251C",
+  "\u2524",
+  "\u252C",
+  "\u2534",
+  "\u253C",
+  "+",
+  "*"
+])
+
+function isBoxOrRuleUnit(unit: string): boolean {
+  let nonWs = 0
+  let boxChars = 0
+  for (let i = 0; i < unit.length; i += 1) {
+    const ch = unit[i]!
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") continue
+    nonWs += 1
+    if (LOOP_BOX_OR_RULE_CHARS.has(ch)) boxChars += 1
+  }
+  return nonWs === 0 || boxChars / nonWs >= 0.8
+}
+
+function isSingleRepeatedSymbolOrHexDigitUnit(unit: string): boolean {
+  let seenChar: string | undefined
+  for (let i = 0; i < unit.length; i += 1) {
+    const ch = unit[i]!
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") continue
+    const lower = ch.toLowerCase()
+    const isHexOrDot =
+      (lower >= "0" && lower <= "9") || (lower >= "a" && lower <= "f") || lower === "."
+    if (!isHexOrDot) return false
+    if (seenChar === undefined) seenChar = lower
+    else if (seenChar !== lower) return false
+  }
+  return seenChar !== undefined
+}
+
+export interface TrailingPeriodicRepeatMatch {
+  readonly startIndex: number
+  readonly period: number
+  readonly reps: number
+}
+
 /**
- * Detects degenerate repetition loops in streamed reasoning text (e.g. a local model
- * repeating the same 50–360 char thought 3+ times consecutively or cycling an identical
- * >= 45-char line/sentence 4+ times).
+ * Phase-invariant O(W) backward periodic cycle finder over the trailing window of `rawText`.
+ * Catches micro-token limit cycles (e.g. `.10.10.10...` at >= 36 chars / 12x), medium phrase
+ * loops, and 50–360 char block repeats while exempting markdown rules, ASCII table borders,
+ * whitespace indentation, and <= 64-char hex/zero constants.
+ */
+export function findTrailingPeriodicRepeat(rawText: string): TrailingPeriodicRepeatMatch | undefined {
+  const trimmedEnd = rawText.replace(/[\r\n]+$/, "")
+  if (trimmedEnd.length < 36) return undefined
+  const windowOffset = Math.max(0, trimmedEnd.length - 2_400)
+  const tail = trimmedEnd.slice(windowOffset)
+  const n = tail.length
+  const maxP = Math.min(360, Math.floor(n / 3))
+
+  for (let p = 1; p <= maxP; p += 1) {
+    if (tail[n - 1] !== tail[n - 1 - p] || tail[n - 1] !== tail[n - 1 - 2 * p]) {
+      continue
+    }
+    let i = n - 1
+    while (i >= p && tail[i] === tail[i - p]) {
+      i -= 1
+    }
+    const start = i + 1 - p
+    const spanLen = n - start
+    const reps = Math.floor(spanLen / p)
+    if (reps < 3) continue
+
+    const unit = tail.slice(n - p)
+    if (isBoxOrRuleUnit(unit)) continue
+    if (isSingleRepeatedSymbolOrHexDigitUnit(unit)) {
+      if (spanLen < 120) continue
+      return { startIndex: windowOffset + start, period: p, reps }
+    }
+    const meetsThreshold =
+      p <= 3
+        ? reps >= 12 && spanLen >= 36
+        : p <= 15
+          ? reps >= 7 && spanLen >= 48
+          : p < 50
+            ? reps >= 4 && spanLen >= 80
+            : reps >= 3 && spanLen >= 150
+    if (meetsThreshold) {
+      return { startIndex: windowOffset + start, period: p, reps }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Strips any trailing degenerate repetition loop from `text` (up to 3 nested tail passes).
+ */
+export function stripTrailingRepetitionLoop(text: string): string {
+  let cur = text
+  for (let pass = 0; pass < 3; pass += 1) {
+    const hit = findTrailingPeriodicRepeat(cur)
+    if (!hit) break
+    cur = cur.slice(0, hit.startIndex).replace(/[ \t\r\n]+$/, "")
+  }
+  return cur
+}
+
+/**
+ * Detects degenerate repetition loops in streamed reasoning or assistant text, including
+ * short GDN micro-token limit cycles (`.10.10.10...`), consecutive phrase repeats, and
+ * repeated >= 45-char sentences/lines.
  */
 export function detectReasoningRepetitionLoop(reasoning: string): boolean {
+  if (findTrailingPeriodicRepeat(reasoning) !== undefined) {
+    return true
+  }
   if (reasoning.length < 360) return false
-  // 1. Consecutive repeating phrase at the trailing edge of reasoning
+  // 1. Consecutive repeating phrase at the trailing edge (whitespace-normalized)
   const tailWindow = reasoning.slice(-1_800).replace(/[ \t]+/g, " ")
   if (/([\s\S]{50,360}?)\1\1/.test(tailWindow)) {
     return true
@@ -1340,6 +1465,35 @@ export function detectReasoningRepetitionLoop(reasoning: string): boolean {
     const next = (counts.get(key) ?? 0) + 1
     if (next >= 4) return true
     counts.set(key, next)
+  }
+  return false
+}
+
+export function detectOutputRepetitionLoop(text: string): boolean {
+  if (findTrailingPeriodicRepeat(text) !== undefined) {
+    return true
+  }
+  if (text.length < 400) return false
+  // Check trailing lines outside code fences for 6+ consecutive identical or periodic blocks
+  const lines = text
+    .slice(-3_200)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith("```") && !l.startsWith("~~~") && !isBoxOrRuleUnit(l))
+  const n = lines.length
+  const maxLinePeriod = Math.min(16, Math.floor(n / 6))
+  for (let p = 1; p <= maxLinePeriod; p += 1) {
+    let i = n - 1
+    while (i >= p && lines[i] === lines[i - p]) {
+      i -= 1
+    }
+    const matchedLines = n - (i + 1 - p)
+    const reps = Math.floor(matchedLines / p)
+    if (reps >= 6) {
+      let blockChars = 0
+      for (let k = n - p; k < n; k += 1) blockChars += lines[k]!.length
+      if (blockChars * reps >= 240) return true
+    }
   }
   return false
 }
@@ -1665,7 +1819,17 @@ export function serializeOpenAiMessages(
       } satisfies OpenAiAssistantToolCallMessage
     }
     if (m.role === "assistant") {
-      const hasReasoning = preserveReasoning && Boolean(m.reasoningContent)
+      const cleanedContent =
+        m.content.length >= 36 ? stripTrailingRepetitionLoop(m.content) : m.content
+      const contentWasPureLoop = m.content.trim().length > 0 && cleanedContent.trim().length === 0
+      const cleanedReasoning =
+        preserveReasoning && m.reasoningContent && !contentWasPureLoop
+          ? stripTrailingRepetitionLoop(m.reasoningContent)
+          : ""
+      const hasReasoning =
+        preserveReasoning &&
+        cleanedReasoning.trim().length > 0 &&
+        !detectReasoningRepetitionLoop(cleanedReasoning)
       const hasSig = shouldReplayThoughtSignature(
         m.thoughtSignature,
         m.thoughtSignatureModelId,
@@ -1674,8 +1838,8 @@ export function serializeOpenAiMessages(
       )
       return {
         role: "assistant",
-        content: m.content,
-        ...(hasReasoning && m.reasoningContent ? { reasoning_content: m.reasoningContent } : {}),
+        content: contentWasPureLoop ? USER_INTERRUPTED_TURN_NOTE : cleanedContent,
+        ...(hasReasoning ? { reasoning_content: cleanedReasoning } : {}),
         ...(hasSig ? { extra_content: { google: { thought_signature: m.thoughtSignature } } } : {})
       }
     }
@@ -1715,6 +1879,7 @@ interface OpenAiRequestBody {
   frequency_penalty?: number
   cache_prompt?: boolean
   preserve_thinking?: boolean
+  decoder_harness?: "off" | "fast" | "balanced" | "peak" | "auto"
   reasoning_effort?: ReasoningEffortProfile | "max"
   in_place_effort?: boolean
   anchor_effort?: ReasoningEffortProfile
@@ -2105,10 +2270,25 @@ export function buildAbortedTurnHistoryCommit(
   const working: Array<ChatMessage> = input.turnEntries
     .filter((m) => m.role !== "system")
     .map((m) => ({ ...m }))
-  const partialText = input.partialAssistantText ?? ""
-  const partialReasoning = input.partialAssistantReasoning ?? ""
+  const rawPartialText = input.partialAssistantText ?? ""
+  const rawPartialReasoning = input.partialAssistantReasoning ?? ""
   const partialCalls = input.partialToolCalls ?? []
-  const hasPartial = partialText.length > 0 || partialReasoning.length > 0 || partialCalls.length > 0
+  const partialText =
+    rawPartialText.length >= 36 ? stripTrailingRepetitionLoop(rawPartialText) : rawPartialText
+  const cleanedPartialReasoning =
+    rawPartialReasoning.length >= 36
+      ? stripTrailingRepetitionLoop(rawPartialReasoning)
+      : rawPartialReasoning
+  // Never persist orphaned/degenerate reasoning into conversation history when an aborted turn had
+  // zero non-loop visible assistant prose and zero tool calls (prevents GDN context poisoning).
+  const partialReasoning =
+    partialText.trim().length > 0 || partialCalls.length > 0
+      ? detectReasoningRepetitionLoop(cleanedPartialReasoning)
+        ? ""
+        : cleanedPartialReasoning
+      : ""
+  const hasPartial =
+    partialText.trim().length > 0 || partialReasoning.length > 0 || partialCalls.length > 0
 
   let preservedPartialAssistant = false
   if (hasPartial) {
@@ -2307,16 +2487,27 @@ function buildProviderRequestSpec(
     }
     openAiPayload.cache_prompt = recoveryMode === "fresh-prefill" ? false : true
     openAiPayload.preserve_thinking = true
-    openAiPayload.temperature = recoveryMode !== undefined ? 0.2 : 0
+    openAiPayload.decoder_harness = "balanced"
+    openAiPayload.temperature = recoveryMode !== undefined ? 0.35 : 0
     openAiPayload.top_k = 40
     openAiPayload.top_p = 0.95
-    openAiPayload.repeat_penalty = recoveryMode !== undefined ? 1.05 : 1.0
-    openAiPayload.presence_penalty = recoveryMode !== undefined ? 0.2 : 0
-    openAiPayload.frequency_penalty = 0
+    openAiPayload.repeat_penalty = recoveryMode !== undefined ? 1.08 : 1.0
+    openAiPayload.presence_penalty = recoveryMode !== undefined ? 0.35 : 0
+    openAiPayload.frequency_penalty = recoveryMode !== undefined ? 0.15 : 0
     const wireEffort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
-    openAiPayload.reasoning_effort = wireEffort === "auto" ? "low" : wireEffort
-    openAiPayload.in_place_effort = true
-    openAiPayload.anchor_effort = "medium"
+    const resolvedLocalEffort = wireEffort === "auto" ? "medium" : wireEffort
+    openAiPayload.reasoning_effort = resolvedLocalEffort
+    // Only engage IR6 `anchor_effort = "medium"` when `resolvedLocalEffort >= "medium"`.
+    // Setting `anchor_effort: "medium"` alongside `reasoning_effort: "low"` instructs the model
+    // in its prompt to think at `medium` (1,024 tokens) while guillotining `<think>` at 256 tokens!
+    if (
+      resolvedLocalEffort === "medium" ||
+      resolvedLocalEffort === "high" ||
+      resolvedLocalEffort === "xhigh"
+    ) {
+      openAiPayload.in_place_effort = true
+      openAiPayload.anchor_effort = "medium"
+    }
     if (workspaceSnippets && workspaceSnippets.length > 0) {
       const coaxSymbols = buildPsionicCoaxSymbols(workspaceSnippets)
       if (coaxSymbols !== undefined) {
@@ -2798,7 +2989,9 @@ async function* iterateSseEvents(
   let latestFinishReason: string | undefined
   let sawTerminalSignal = false
   let thinkingLoopBroken = false
+  let outputLoopBroken = false
   let lastReasoningLoopCheckLen = 0
+  let lastOutputLoopCheckLen = 0
   const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
   const localReasoningCapChars = isLocalQwen4
     ? resolveLocalQwen4MaxReasoningChars(reasoningEffort)
@@ -2808,13 +3001,21 @@ async function* iterateSseEvents(
     if (localReasoningCapChars !== undefined && fullReasoning.length >= localReasoningCapChars) {
       return true
     }
-    if (fullReasoning.length >= 360 && fullReasoning.length - lastReasoningLoopCheckLen >= 120) {
+    const stride = fullReasoning.length < 600 ? 24 : 120
+    if (fullReasoning.length >= 36 && fullReasoning.length - lastReasoningLoopCheckLen >= stride) {
       lastReasoningLoopCheckLen = fullReasoning.length
       if (detectReasoningRepetitionLoop(fullReasoning)) {
         return true
       }
     }
     return false
+  }
+  const shouldBreakRunawayOutput = (): boolean => {
+    if (fullText.length < 36 || toolCallAccumulators.size > 0) return false
+    const stride = fullText.length < 600 ? 24 : 96
+    if (fullText.length - lastOutputLoopCheckLen < stride) return false
+    lastOutputLoopCheckLen = fullText.length
+    return detectOutputRepetitionLoop(fullText)
   }
   const sseFramer = createPsionicSseFramer({
     provider: endpoint.provider,
@@ -3120,6 +3321,7 @@ async function* iterateSseEvents(
           }
           if (shouldBreakRunawayThinking()) {
             thinkingLoopBroken = true
+            fullReasoning = stripTrailingRepetitionLoop(fullReasoning)
             latestFinishReason = "thinking_loop"
             break
           }
@@ -3128,7 +3330,14 @@ async function* iterateSseEvents(
           yield* emitThinkParts(thinkSplitter.push(chunk.delta))
           if (shouldBreakRunawayThinking()) {
             thinkingLoopBroken = true
+            fullReasoning = stripTrailingRepetitionLoop(fullReasoning)
             latestFinishReason = "thinking_loop"
+            break
+          }
+          if (shouldBreakRunawayOutput()) {
+            outputLoopBroken = true
+            fullText = stripTrailingRepetitionLoop(fullText)
+            latestFinishReason = "output_loop"
             break
           }
         }
@@ -3140,7 +3349,7 @@ async function* iterateSseEvents(
           break
         }
       }
-      if (thinkingLoopBroken) {
+      if (thinkingLoopBroken || outputLoopBroken) {
         break
       }
       if (done || streamFinishedCleanly) {
@@ -3148,7 +3357,7 @@ async function* iterateSseEvents(
         break
       }
     }
-    if (!thinkingLoopBroken) {
+    if (!thinkingLoopBroken && !outputLoopBroken) {
       yield* emitThinkParts(thinkSplitter.flush())
       yield* flushXmlToolNormalizerAtEnd(false)
     }
@@ -3210,6 +3419,7 @@ async function* iterateSseEvents(
     (!sawTerminalSignal ||
       idleTimedOut ||
       thinkingLoopBroken ||
+      outputLoopBroken ||
       (latestFinishReason === "length" &&
         fullText.trim().length === 0 &&
         collectedToolCalls.length === 0)) &&

@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.1] - 2026-12-17
+
+### Fixed
+- **Eliminated `<think>` 256-Token Mid-Sentence Guillotine & Enabled 3-Tier In-Decoder Anti-Loop Harness (`provider.ts`, `sessionTypes.ts`, `turnLoop.ts`):**
+  - Aligned local PQ4A `auto` reasoning effort with Psionic's `IR6` `#authority` Stage 1/2 contract (`medium` `1,024`-token budget on normal rounds -> `high` unlimited budget on error/escalation, omitting `anchor_effort: "medium"` whenever `reasoning_effort: "low"` is explicitly requested). Previously, sending `reasoning_effort: "low"` alongside `anchor_effort: "medium"` instructed Qwen4 in its prompt to think at `medium` length while force-injecting `\n</think>\n` mid-sentence at token `256`, dumping unfinished thoughts or mid-loop tokens straight into main chat.
+  - Enabled `decoder_harness: "balanced"` on local Qwen4 requests so `psionic-qwen4-serve` runs Tier-1 `min_p = 0.05` + unfenced indentation caps, Tier-2 `O(1)` rolling-hash verbatim cycle & GDN oscillation detection, and Tier-3 transactional GDN+QSA+PLE+DFlash2 rollback with decaying negative logit bias at full `DFlash2` decode speed.
+  - Added phase-invariant client-side micro-token & multi-line stream loop circuit breakers (`findTrailingPeriodicRepeat`, `detectOutputRepetitionLoop`, `stripTrailingRepetitionLoop`) across **both** `<think>` (`thinking_loop`) and visible main chat (`output_loop`), catching short limit cycles like `.10.10.10…` within ~36 chars, discarding the glitched TUI round (`round_discard`), and automatically retrying with `escape-attractor` / `fresh-prefill` sampling (`temperature: 0.35`, `repeat_penalty: 1.08`, `presence_penalty: 0.35`, `frequency_penalty: 0.15`).
+  - Hardened `buildAbortedTurnHistoryCommit` and `serializeOpenAiMessages` so user-aborted (`Esc`/`Ctrl+C`) or historical degenerate repetition loops are stripped instead of poisoning subsequent turns in `preserve_thinking` sessions.
+
 ## [0.2.0] - 2026-12-17
 
 ### Psionic Code `v0.2.0` General Availability (`latest`)

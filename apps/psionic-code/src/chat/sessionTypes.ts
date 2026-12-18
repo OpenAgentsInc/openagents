@@ -623,14 +623,14 @@ export function resolveRoundReasoningEffort(state: RoundEffortState): ReasoningE
     if (state.consecutiveToolErrors >= 1 && state.baseEffort === "low") {
       return "medium"
     }
+    if (state.consecutiveToolErrors >= 2 && state.baseEffort === "medium") {
+      return "high"
+    }
     return state.baseEffort
   }
-  if (state.synthesisMode !== "normal") return "low"
-  if (state.consecutiveToolErrors >= 2) return "high"
-  if (state.consecutiveToolErrors >= 1 || state.lastRoundBashFailed) return "medium"
-  if (state.round === 0 || state.lastRoundMutated) return "low"
-  if (state.lastRoundHadReadOrSearch) return "medium"
-  return "low"
+  if (state.synthesisMode !== "normal") return "medium"
+  if (state.consecutiveToolErrors >= 1 || state.lastRoundBashFailed) return "high"
+  return "medium"
 }
 
 const MALFORMED_TOOL_CALL_TAG_RE =

@@ -1249,7 +1249,7 @@ export function processToolBatchResults(
             `\nNote: Repeated identical tool call detected (${nextCount}× with unchanged output). ` +
             "Do not run this exact call again — use the output above to take the next concrete action or answer the user."
           if (isLocalPsionicQwen4Endpoint(input.activeTurnEndpoint)) {
-            loopBreakEffortOverride = "medium"
+            loopBreakEffortOverride = "high"
           }
         } else {
           input.repeatedToolCalls.set(repeatKey, {

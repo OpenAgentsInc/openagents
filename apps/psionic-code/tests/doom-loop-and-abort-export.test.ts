@@ -180,9 +180,9 @@ describe("Issue #14773 — Bash Doom-Loop Breaker & PQ4A Effort Escalation", () 
       expect(actualBashExecutions).toBe(2)
       // Must terminate quickly (Round 1 exec, Round 2 exec+warn, Round 3 blocked+notice, Round 4 ignored notice -> Round 5 hard-none)
       expect(roundReq).toBeLessThanOrEqual(5)
-      // Round 3 must have escalated PQ4A reasoning_effort from "low" -> "medium" after Round 2 repeat warning
-      expect(seenEfforts[0]).toBe("low")
-      expect(seenEfforts).toContain("medium")
+      // Round 1 runs at IR6 Stage-1 "medium" (matching anchor_effort="medium") and escalates to Stage-2 "high" after repeat warning
+      expect(seenEfforts[0]).toBe("medium")
+      expect(seenEfforts).toContain("high")
       // Final forced round must have used tool_choice: "none"
       expect(seenToolChoices[seenToolChoices.length - 1]).toBe("none")
       // Warning note on 2nd repeat and hard-block message on 3rd repeat must appear
