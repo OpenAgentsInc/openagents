@@ -4,6 +4,9 @@
 > **Commit base:** `8e0241e396` (`apps/psionic-code`, `--conditions=psionic-cloud --conditions=psionic-dev-tbench`)  
 > **Ch 247 Firewall:** Strictly `tb2_anchor12_dev` (balanced 4-task matrix) + 1 `tb41_dev` bonus trial (`html-js-filter`). Zero exposure to `tb41_confirm`, `tb41_vault`, or `tb2_vault10_holdout`.  
 > **Total Spend:** **`$1.2464` USD** (`$1.2204` across the 28-trial balanced matrix + `$0.0260` TB 4.1 bonus trial — strictly under the `$10.00` cap, priced at live `https://openagents.com/api/v1/models` USD rates).
+>
+> [!WARNING]
+> **Transport Disclosure & Policy Update (2026-12-18):** This baseline run predated the mandatory OpenAgents-API-only Google inference invariant and forwarded `google/gemini-4-{neon,carbon}` through an in-process `fetchImpl` shim to `generativelanguage.googleapis.com` because no active `openagents.com` auth token was present locally. Per the new invariant in `AGENTS.md` and `docs/INVARIANTS-CROSS-CUTTING.md` (#10), **100% of Google/Gemini inference across all apps, evals, benchmarks, and scripts MUST run strictly through `https://openagents.com/api/v1`** — never via direct Google endpoints or `GEMINI_API_KEY` shims. Any future follow-up benchmark must authenticate against `https://openagents.com/api/v1` directly.
 
 ---
 

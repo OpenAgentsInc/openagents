@@ -1,6 +1,6 @@
 # Invariants — docs/INVARIANTS-CROSS-CUTTING.md
 
-> Scope: Cross-cutting & general repository invariants (8 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Cross-cutting & general repository invariants (10 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## OpenAgents v1.0 UI is USD credits only — zero Bitcoin, Lightning, or sats in v1 UI
 
@@ -37,3 +37,7 @@ Compile checks, typechecks, unit tests, and static screenshots are necessary bas
 ## 9. Local macOS Metal, Swap-Floor, and Worker Concurrency Guard (`#14688`)
 
 All local Apple Silicon Metal engines (`vendor/psionic/psionic/platform/metal-host.m` backed by `#authority` `psionic/lib/metal-guard.coax`) enforce an un-bypassable cross-process `flock` (`/tmp/psionic-metal-heavy.lock` at `>= 4 GiB`), a `>= 35 GiB` APFS swap-disk safety floor (`24 GiB` hard minimum), a `<= 78%` `hw.memsize` wired+compressor watermark (`82%` hard ceiling), and slice-scoped `[layer_start, layer_end)` Mode S2 GPU weight residency. `scripts/mac/disk-janitor.sh` (`com.openagents.disk-janitor`) sweeps stale/cherry-merged worktrees and build caches before `/System/Volumes/Data` drops below `150 GiB` (`80 GiB` emergency floor), and Vitest / `coax mutate` runs stay bounded (`maxWorkers: 4`, `--jobs 4`) so multi-agent sessions never exhaust Unified RAM or APFS paging space.
+
+## 10. 100% of Google / Gemini inference routes strictly through the OpenAgents API
+
+Every client, app (`apps/psionic-code/`, `apps/desktop/`, `apps/web/` client), subagent harness, Terminal-Bench eval, benchmark runner, script, and smoke test calling any Google/Gemini model (`google/gemini-4-neon`, `google/gemini-4-carbon`, `google/gemini-4-hydrogen`, `google/gemini-3.8-flash`, or any other Google model) MUST route exclusively through the OpenAgents API (`https://openagents.com/api/v1`, or `https://staging.openagents.com/api/v1` / local `apps/web` dev server when verifying gateway changes). Direct calls to `generativelanguage.googleapis.com`, direct Vertex AI endpoints, direct `GEMINI_API_KEY` usage, or in-process `fetchImpl` shims bypassing `/api/v1` are strictly forbidden everywhere outside the OpenAgents server-side gateway implementation itself. Missing OpenAgents Cloud credentials must be reported as a blocker rather than worked around with direct Google keys.
