@@ -3,6 +3,9 @@ import type { BillingAddress } from "@openagentsinc/shared/billing.ts"
 import {
   evaluateGitHubAccountAge,
   formatUsdCredits,
+  HELIUM_CREDITS_EXPIRY_DAYS,
+  HELIUM_CREDITS_MAX_CLAIMS,
+  HELIUM_CREDITS_MICROS,
   parseTeamCreditAccountId,
   STARTER_CREDIT_EXPIRY_DAYS,
   STARTER_CREDIT_MICROS,
@@ -36,6 +39,27 @@ export const resolveStarterMaxClaims = (
   return STARTER_MAX_CLAIMS
 }
 
+export const resolveHeliumCreditsMaxClaims = (
+  env: Readonly<Record<string, string | undefined>> = buildChildProcessEnv()
+): number => {
+  const raw = (env["OA_HELIUM_CREDITS_MAX_CLAIMS"] ?? "").trim()
+  if (raw.length > 0) {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.trunc(parsed)
+    }
+  }
+  return HELIUM_CREDITS_MAX_CLAIMS
+}
+
+export const isHeliumCreditsClaimEnabled = (
+  env: Readonly<Record<string, string | undefined>> = buildChildProcessEnv()
+): boolean => {
+  const raw = (env["OA_HELIUM_CREDITS_CLAIM_ENABLED"] ?? "").trim().toLowerCase()
+  if (raw === "0" || raw === "false" || raw === "no" || raw === "off") return false
+  return true
+}
+
 export interface AccountCreditSummary {
   readonly accountId: string
   readonly balanceUsdMicros: number
@@ -44,6 +68,13 @@ export interface AccountCreditSummary {
   readonly starterClaimsUsed: number
   readonly starterClaimsCap: number
   readonly starterCapReached: boolean
+  readonly heliumCreditsUsdMicros?: number | undefined
+  readonly heliumCreditsExpiresAtMs?: number | null | undefined
+  readonly heliumCreditsClaimed?: boolean | undefined
+  readonly heliumGrant?: StarterCreditGrantSnapshot | null | undefined
+  readonly heliumCreditsClaimsUsed?: number | undefined
+  readonly heliumCreditsClaimsCap?: number | undefined
+  readonly heliumCreditsCapReached?: boolean | undefined
   readonly nearestExpiryMs: number | null
   readonly updatedMs: number
 }
@@ -156,12 +187,21 @@ export interface CreditLedgerServiceApi {
     nowMs?: number
   ) => Effect.Effect<AccountCreditSummary>
   readonly checkGitHubClaimed: (githubUserId: string) => Effect.Effect<GitHubClaimCheck>
+  readonly checkGitHubHeliumClaimed?: (githubUserId: string) => Effect.Effect<GitHubClaimCheck>
   readonly claimGitHubStarter: (input: {
     readonly accountId: string
     readonly githubUserId: string
     readonly githubLogin: string
     readonly githubCreatedAtMs: number
     readonly nowMs?: number | undefined
+  }) => Effect.Effect<ClaimGitHubStarterResult>
+  readonly claimGitHubHeliumCredits?: (input: {
+    readonly accountId: string
+    readonly githubUserId: string
+    readonly githubLogin: string
+    readonly githubCreatedAtMs: number
+    readonly nowMs?: number | undefined
+    readonly maxClaims?: number | undefined
   }) => Effect.Effect<ClaimGitHubStarterResult>
   readonly bumpStarterCreditsTo100: (input?: {
     readonly dryRun?: boolean | undefined
@@ -175,6 +215,7 @@ export interface CreditLedgerServiceApi {
     readonly teamId?: string | undefined
     readonly actorAccountId?: string | undefined
     readonly grantType?: string | undefined
+    readonly allowedModels?: ReadonlyArray<string> | undefined
     readonly reason?: string | undefined
     readonly githubUserId?: string | undefined
     readonly githubLogin?: string | undefined
@@ -244,6 +285,7 @@ export const buildPublicCreditStatus = (input: {
   readonly githubUserId?: string | null | undefined
   readonly githubCreatedAtMs?: number | null | undefined
   readonly githubClaimCheck?: GitHubClaimCheck | null | undefined
+  readonly githubHeliumClaimCheck?: GitHubClaimCheck | null | undefined
   readonly nowMs?: number | undefined
 }): CreditStatusSnapshot => {
   const nowMs = input.nowMs ?? Date.now()
@@ -259,17 +301,48 @@ export const buildPublicCreditStatus = (input: {
       input.githubClaimCheck.claimedByAccountId &&
       input.githubClaimCheck.claimedByAccountId !== input.summary.accountId
   )
+  const heliumCreditsUsdMicros = Math.max(
+    0,
+    Math.trunc(input.summary.heliumCreditsUsdMicros ?? 0)
+  )
+  const heliumCreditsExpiresAtMs = input.summary.heliumCreditsExpiresAtMs ?? null
+  const heliumCreditsClaimed = Boolean(input.summary.heliumCreditsClaimed)
+  const heliumCreditsClaimsCap =
+    typeof input.summary.heliumCreditsClaimsCap === "number" &&
+    Number.isFinite(input.summary.heliumCreditsClaimsCap) &&
+    input.summary.heliumCreditsClaimsCap > 0
+      ? Math.trunc(input.summary.heliumCreditsClaimsCap)
+      : HELIUM_CREDITS_MAX_CLAIMS
+  const heliumCreditsClaimsUsed = Math.max(
+    0,
+    Math.trunc(input.summary.heliumCreditsClaimsUsed ?? 0)
+  )
+  const heliumCreditsCapReached =
+    input.summary.heliumCreditsCapReached ?? heliumCreditsClaimsUsed >= heliumCreditsClaimsCap
+  const heliumClaimedByOther = Boolean(
+    input.githubHeliumClaimCheck?.claimed &&
+      input.githubHeliumClaimCheck.claimedByAccountId &&
+      input.githubHeliumClaimCheck.claimedByAccountId !== input.summary.accountId
+  )
   const ageEval =
-    input.githubConnected && !input.summary.starterClaimed && input.githubCreatedAtMs != null
+    input.githubConnected && input.githubCreatedAtMs != null
       ? evaluateGitHubAccountAge(input.githubCreatedAtMs, nowMs)
       : null
   const githubAccountTooNew = Boolean(
     input.githubConnected &&
-      !input.summary.starterClaimed &&
       ageEval !== null &&
       !ageEval.eligible
   )
   const eligibleToClaim = false
+  const heliumCreditsEligible = Boolean(
+    isHeliumCreditsClaimEnabled() &&
+      input.githubConnected &&
+      !heliumCreditsClaimed &&
+      !heliumCreditsCapReached &&
+      !heliumClaimedByOther &&
+      ageEval !== null &&
+      ageEval.eligible
+  )
 
   const parsedTeamId = input.teamId ?? parseTeamCreditAccountId(input.summary.accountId)
   const scope: "personal" | "team" = input.scope ?? (parsedTeamId ? "team" : "personal")
@@ -291,11 +364,27 @@ export const buildPublicCreditStatus = (input: {
     starterClaimed: input.summary.starterClaimed,
     eligibleToClaim,
     githubConnected: input.githubConnected,
-    githubLogin: input.githubLogin ?? input.summary.starterGrant?.githubLogin ?? null,
+    githubLogin:
+      input.githubLogin ??
+      input.summary.heliumGrant?.githubLogin ??
+      input.summary.starterGrant?.githubLogin ??
+      null,
     githubAlreadyClaimedByOther: claimedByOther,
     githubAccountTooNew,
     githubAccountAgeDays: ageEval?.ageDays ?? null,
     starterGrant: input.summary.starterGrant,
+    heliumCreditsUsdMicros,
+    heliumCreditsFormatted: formatUsdCredits(heliumCreditsUsdMicros),
+    heliumCreditsExpiresAtMs,
+    heliumCreditsAmountMicros: HELIUM_CREDITS_MICROS,
+    heliumCreditsExpiryDays: HELIUM_CREDITS_EXPIRY_DAYS,
+    heliumCreditsClaimed,
+    heliumCreditsEligible,
+    heliumCreditsClaimsUsed,
+    heliumCreditsClaimsCap,
+    heliumCreditsCapReached,
+    heliumCreditsAlreadyClaimedByOther: heliumClaimedByOther,
+    heliumGrant: input.summary.heliumGrant ?? null,
     nearestExpiryMs: input.summary.nearestExpiryMs,
     updatedMs: input.summary.updatedMs
   }
@@ -312,6 +401,13 @@ export const emptyAccountCreditSummary = (
   starterClaimsUsed: 0,
   starterClaimsCap: maxStarterClaims,
   starterCapReached: true,
+  heliumCreditsUsdMicros: 0,
+  heliumCreditsExpiresAtMs: null,
+  heliumCreditsClaimed: false,
+  heliumGrant: null,
+  heliumCreditsClaimsUsed: 0,
+  heliumCreditsClaimsCap: maxStarterClaims,
+  heliumCreditsCapReached: false,
   nearestExpiryMs: null,
   updatedMs: 0
 })

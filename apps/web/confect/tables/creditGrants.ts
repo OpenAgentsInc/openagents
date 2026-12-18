@@ -16,6 +16,7 @@ export default Table.make(() =>
     grantType: Schema.String,
     accountId: Schema.String,
     teamId: Schema.optional(Schema.String),
+    allowedModels: Schema.optional(Schema.Array(Schema.String)),
     githubUserId: Schema.String,
     githubLogin: Schema.String,
     initialMicros: Schema.Number,

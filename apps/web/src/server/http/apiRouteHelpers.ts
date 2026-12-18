@@ -966,10 +966,20 @@ export const ApiRouteSharedContextLive = Layer.effect(
           readonly claimedByAccountId: string | null
           readonly githubLogin: string | null
         } | null = null
-        if (github.connected && !summary.starterClaimed) {
+        let ghHeliumClaimCheck: {
+          readonly claimed: boolean
+          readonly claimedByAccountId: string | null
+          readonly githubLogin: string | null
+        } | null = null
+        if (github.connected && (!summary.starterClaimed || !summary.heliumCreditsClaimed)) {
           ghIdentity = yield* resolveVerifiedGitHubIdentity(principal)
           if (ghIdentity && ghIdentity.id) {
-            ghClaimCheck = yield* creditLedger.checkGitHubClaimed(ghIdentity.id)
+            if (!summary.starterClaimed) {
+              ghClaimCheck = yield* creditLedger.checkGitHubClaimed(ghIdentity.id)
+            }
+            if (!summary.heliumCreditsClaimed && creditLedger.checkGitHubHeliumClaimed) {
+              ghHeliumClaimCheck = yield* creditLedger.checkGitHubHeliumClaimed(ghIdentity.id)
+            }
           }
         }
         return buildPublicCreditStatus({
@@ -981,6 +991,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
           githubUserId: ghIdentity?.id ?? null,
           githubCreatedAtMs: ghIdentity?.createdAtMs ?? null,
           githubClaimCheck: ghClaimCheck,
+          githubHeliumClaimCheck: ghHeliumClaimCheck,
           nowMs
         })
       })

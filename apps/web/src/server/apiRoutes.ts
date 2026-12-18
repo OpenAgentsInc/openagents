@@ -240,6 +240,7 @@ const CoreApiRoutes = HttpRouter.addAll(
               github_connected: github.connected,
               github_login: github.login,
               usd_credits_micros: creditSummary?.balanceUsdMicros ?? 0,
+              helium_credits_micros: creditSummary?.heliumCreditsUsdMicros ?? 0,
               credits_expires_at_ms: creditSummary?.nearestExpiryMs ?? null,
               starter_claimed: creditSummary?.starterClaimed ?? false,
               starter_cap_reached: true,

@@ -17,6 +17,7 @@ import {
   AgentSelfRegistrationService
 } from "../AgentSelfRegistrationService.ts"
 import { isProductionEnvironment, signOAuthState, verifyOAuthState } from "../Auth.ts"
+import { isHeliumCreditsClaimEnabled, resolveHeliumCreditsMaxClaims } from "../CreditLedgerService.ts"
 import { appendQueryParam, claimLaunchV1StarterCredit } from "../launchStarterCredits.ts"
 import {
   renderAgentGitHubHtmlPage,
@@ -132,6 +133,13 @@ const ROUTE_CREDITS_CLAIM: DeclaredRouteSpec = {
   summary: "Disabled endpoint: starter USD credits program has ended (returns 410 Gone)"
 }
 
+const ROUTE_CREDITS_HELIUM_CLAIM: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/credits/helium/claim",
+  authScope: "authenticated",
+  summary: "Claim $50.00 3-day Helium-only credits (requires verified GitHub account >= 30 days old)"
+}
+
 const ROUTE_GITHUB_DISCONNECT: DeclaredRouteSpec = {
   method: "POST",
   path: "/api/auth/github/disconnect",
@@ -153,6 +161,7 @@ export const GITHUB_AUTH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_GITHUB_CALLBACK_API,
   ROUTE_CREDITS_STATUS,
   ROUTE_CREDITS_CLAIM,
+  ROUTE_CREDITS_HELIUM_CLAIM,
   ROUTE_GITHUB_DISCONNECT
 ]
 
@@ -255,6 +264,7 @@ export const GithubAuthRoutes = HttpRouter.addAll(
       creditLedger,
       authenticate,
       resolveGitHubStatus,
+      resolveVerifiedGitHubIdentity,
       resolveCreditStatusForPrincipal,
       autoClaimStarterForNative
     } = yield* ApiRouteSharedContext
@@ -821,6 +831,82 @@ export const GithubAuthRoutes = HttpRouter.addAll(
                 status
               },
               410,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_CREDITS_HELIUM_CLAIM,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            if (!isHeliumCreditsClaimEnabled()) {
+              const status = yield* resolveCreditStatusForPrincipal(principal)
+              return yield* jsonResponse(
+                {
+                  ok: false,
+                  code: "helium_credits_disabled",
+                  error: "Self-serve Helium Credits claims are currently paused.",
+                  status
+                },
+                410,
+                { "cache-control": "no-store" }
+              )
+            }
+            if (!creditLedger.claimGitHubHeliumCredits) {
+              return yield* jsonError(503, "Helium Credits claim handler is unavailable.")
+            }
+            const ghIdentity = yield* resolveVerifiedGitHubIdentity(principal)
+            if (!ghIdentity || !ghIdentity.id) {
+              const status = yield* resolveCreditStatusForPrincipal(principal)
+              return yield* jsonResponse(
+                {
+                  ok: false,
+                  code: "github_not_connected",
+                  error: "Connect a GitHub account (at least 30 days old) to claim $50.00 Helium Credits.",
+                  status
+                },
+                403,
+                { "cache-control": "no-store" }
+              )
+            }
+            const claimRes = yield* creditLedger.claimGitHubHeliumCredits({
+              accountId: principal.accountId,
+              githubUserId: ghIdentity.id,
+              githubLogin: ghIdentity.login,
+              githubCreatedAtMs: ghIdentity.createdAtMs ?? 0,
+              maxClaims: resolveHeliumCreditsMaxClaims()
+            })
+            const status = yield* resolveCreditStatusForPrincipal(principal)
+            if (!claimRes.ok) {
+              const httpStatus =
+                claimRes.code === "github_account_too_new"
+                  ? 403
+                  : claimRes.code === "github_already_claimed"
+                    ? 409
+                    : claimRes.code === "helium_credits_cap_reached"
+                      ? 410
+                      : 400
+              return yield* jsonResponse(
+                {
+                  ok: false,
+                  code: claimRes.code ?? "claim_failed",
+                  error: claimRes.message ?? "Could not claim Helium Credits.",
+                  status
+                },
+                httpStatus,
+                { "cache-control": "no-store" }
+              )
+            }
+            return yield* jsonResponse(
+              {
+                ok: true,
+                claimed: !claimRes.alreadyClaimedBySelf,
+                alreadyClaimedBySelf: claimRes.alreadyClaimedBySelf,
+                status
+              },
+              200,
               { "cache-control": "no-store" }
             )
           }).pipe(Effect.catch(mapAnyError))

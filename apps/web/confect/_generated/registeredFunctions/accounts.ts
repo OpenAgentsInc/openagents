@@ -17,6 +17,8 @@ export default {
 ["getReferralStats"]: RegisteredConvexFunction.register({ ...definitions["getReferralStats"], handler: forward(definitions["getReferralStats"].handler) }),
 ["getCreditStatusInternal"]: RegisteredConvexFunction.register({ ...definitions["getCreditStatusInternal"], handler: forward(definitions["getCreditStatusInternal"].handler) }),
 ["checkGitHubClaimedInternal"]: RegisteredConvexFunction.register({ ...definitions["checkGitHubClaimedInternal"], handler: forward(definitions["checkGitHubClaimedInternal"].handler) }),
+["checkGitHubHeliumClaimedInternal"]: RegisteredConvexFunction.register({ ...definitions["checkGitHubHeliumClaimedInternal"], handler: forward(definitions["checkGitHubHeliumClaimedInternal"].handler) }),
+["claimGitHubHeliumCreditsInternal"]: RegisteredConvexFunction.register({ ...definitions["claimGitHubHeliumCreditsInternal"], handler: forward(definitions["claimGitHubHeliumCreditsInternal"].handler) }),
 ["claimGitHubStarterCreditsInternal"]: RegisteredConvexFunction.register({ ...definitions["claimGitHubStarterCreditsInternal"], handler: forward(definitions["claimGitHubStarterCreditsInternal"].handler) }),
 ["bumpStarterCreditsTo100Internal"]: RegisteredConvexFunction.register({ ...definitions["bumpStarterCreditsTo100Internal"], handler: forward(definitions["bumpStarterCreditsTo100Internal"].handler) }),
 ["grantCreditsInternal"]: RegisteredConvexFunction.register({ ...definitions["grantCreditsInternal"], handler: forward(definitions["grantCreditsInternal"].handler) }),

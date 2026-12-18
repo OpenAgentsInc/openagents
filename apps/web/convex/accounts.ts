@@ -2,7 +2,9 @@ import registeredFunctions from "../confect/_generated/registeredFunctions/accou
 
 export const bumpStarterCreditsTo100Internal = registeredFunctions.bumpStarterCreditsTo100Internal;
 export const checkGitHubClaimedInternal = registeredFunctions.checkGitHubClaimedInternal;
+export const checkGitHubHeliumClaimedInternal = registeredFunctions.checkGitHubHeliumClaimedInternal;
 export const checkSessionRevoked = registeredFunctions.checkSessionRevoked;
+export const claimGitHubHeliumCreditsInternal = registeredFunctions.claimGitHubHeliumCreditsInternal;
 export const claimGitHubStarterCreditsInternal = registeredFunctions.claimGitHubStarterCreditsInternal;
 export const deductCreditsInternal = registeredFunctions.deductCreditsInternal;
 export const getAccountProfileInternal = registeredFunctions.getAccountProfileInternal;

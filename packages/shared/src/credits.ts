@@ -15,6 +15,20 @@ export const STARTER_GITHUB_MIN_AGE_DAYS = 30
 export const STARTER_GITHUB_MIN_AGE_MS = STARTER_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1000
 export const STARTER_GRANT_TYPE = "github_starter_100" as const
 export const LEGACY_STARTER_GRANT_TYPE = "github_starter_50" as const
+export const HELIUM_CREDITS_DOLLARS = 50
+export const HELIUM_CREDITS_MICROS = HELIUM_CREDITS_DOLLARS * USD_MICROS_PER_DOLLAR
+export const HELIUM_CREDITS_EXPIRY_DAYS = 3
+export const HELIUM_CREDITS_EXPIRY_MS = HELIUM_CREDITS_EXPIRY_DAYS * 24 * 60 * 60 * 1000
+export const HELIUM_CREDITS_MAX_CLAIMS = 50
+export const HELIUM_CREDITS_GITHUB_MIN_AGE_DAYS = STARTER_GITHUB_MIN_AGE_DAYS
+export const HELIUM_CREDITS_GRANT_TYPE = "helium_credits_50" as const
+export const HELIUM_CREDITS_ADMIN_GRANT_TYPE = "helium_credits_admin" as const
+export const HELIUM_CREDITS_CANONICAL_MODEL = "google/gemini-4-helium" as const
+export const HELIUM_CREDITS_ALLOWED_MODELS: readonly [typeof HELIUM_CREDITS_CANONICAL_MODEL] = [
+  HELIUM_CREDITS_CANONICAL_MODEL
+] as const
+export const heliumCreditsGrantId = (githubUserId: string): string =>
+  `helium_credits_50_gh_${githubUserId.trim()}`
 export const AGENT_GITHUB_CREDIT_DOLLARS = 5
 export const AGENT_GITHUB_CREDIT_MICROS = AGENT_GITHUB_CREDIT_DOLLARS * USD_MICROS_PER_DOLLAR
 export const AGENT_GITHUB_CREDIT_EXPIRY_DAYS = 30
@@ -73,6 +87,88 @@ export const resolveBillingAccountId = (
 
 export const isStarterGrantType = (grantType: string | null | undefined): boolean =>
   grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE
+
+export const isHeliumGrantType = (grantType: string | null | undefined): boolean =>
+  grantType === HELIUM_CREDITS_GRANT_TYPE || grantType === HELIUM_CREDITS_ADMIN_GRANT_TYPE
+
+export const normalizeCanonicalCreditModel = (model: string | null | undefined): string => {
+  const lower = (model ?? "").trim().toLowerCase()
+  if (lower.length === 0) return ""
+  const stripped = lower.startsWith("openagents/google/")
+    ? lower.slice("openagents/".length)
+    : lower
+  if (
+    stripped === "helium" ||
+    stripped === "gemini-4-helium" ||
+    stripped === "gemini-helium" ||
+    stripped === "openagents/helium" ||
+    stripped === "google/gemini-4-helium"
+  ) {
+    return HELIUM_CREDITS_CANONICAL_MODEL
+  }
+  if (stripped === "neon" || stripped === "gemini-4-neon" || stripped === "openagents/neon") {
+    return "google/gemini-4-neon"
+  }
+  if (stripped === "carbon" || stripped === "gemini-4-carbon" || stripped === "openagents/carbon") {
+    return "google/gemini-4-carbon"
+  }
+  if (
+    stripped === "hydrogen" ||
+    stripped === "gemini-4-hydrogen" ||
+    stripped === "openagents/hydrogen"
+  ) {
+    return "google/gemini-4-hydrogen"
+  }
+  return stripped
+}
+
+export const resolveGrantAllowedModels = (grant: {
+  readonly grantType?: string | null | undefined
+  readonly allowedModels?: ReadonlyArray<string> | undefined
+}): ReadonlyArray<string> => {
+  const explicit = (grant.allowedModels ?? [])
+    .map((m) => normalizeCanonicalCreditModel(m))
+    .filter((m) => m.length > 0)
+  if (explicit.length > 0) return explicit
+  if (isHeliumGrantType(grant.grantType)) {
+    return HELIUM_CREDITS_ALLOWED_MODELS
+  }
+  return []
+}
+
+export const isModelScopedGrant = (grant: {
+  readonly grantType?: string | null | undefined
+  readonly allowedModels?: ReadonlyArray<string> | undefined
+}): boolean => resolveGrantAllowedModels(grant).length > 0
+
+export const isGrantEligibleForModel = (
+  grant: {
+    readonly grantType?: string | null | undefined
+    readonly allowedModels?: ReadonlyArray<string> | undefined
+  },
+  model: string | null | undefined
+): boolean => {
+  const allowed = resolveGrantAllowedModels(grant)
+  if (allowed.length === 0) return true
+  const canonical = normalizeCanonicalCreditModel(model)
+  if (canonical.length === 0) return false
+  return allowed.includes(canonical)
+}
+
+export const hasSufficientCreditsForModel = (
+  summary: {
+    readonly balanceUsdMicros: number
+    readonly heliumCreditsUsdMicros?: number | undefined
+  },
+  model: string | null | undefined
+): boolean => {
+  if (summary.balanceUsdMicros > 0) return true
+  const canonical = normalizeCanonicalCreditModel(model)
+  if (canonical === HELIUM_CREDITS_CANONICAL_MODEL) {
+    return (summary.heliumCreditsUsdMicros ?? 0) > 0
+  }
+  return false
+}
 
 export const MANAGED_CREDITS_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "",
@@ -139,6 +235,18 @@ export interface CreditStatusSnapshot {
   readonly githubAccountTooNew: boolean
   readonly githubAccountAgeDays: number | null
   readonly starterGrant: StarterCreditGrantSnapshot | null
+  readonly heliumCreditsUsdMicros?: number | undefined
+  readonly heliumCreditsFormatted?: string | undefined
+  readonly heliumCreditsExpiresAtMs?: number | null | undefined
+  readonly heliumCreditsAmountMicros?: number | undefined
+  readonly heliumCreditsExpiryDays?: number | undefined
+  readonly heliumCreditsClaimed?: boolean | undefined
+  readonly heliumCreditsEligible?: boolean | undefined
+  readonly heliumCreditsClaimsUsed?: number | undefined
+  readonly heliumCreditsClaimsCap?: number | undefined
+  readonly heliumCreditsCapReached?: boolean | undefined
+  readonly heliumCreditsAlreadyClaimedByOther?: boolean | undefined
+  readonly heliumGrant?: StarterCreditGrantSnapshot | null | undefined
   readonly nearestExpiryMs: number | null
   readonly updatedMs: number
 }
@@ -148,6 +256,7 @@ export interface RawCreditGrantRecord {
   readonly grantType: string
   readonly accountId: string
   readonly teamId?: string | undefined
+  readonly allowedModels?: ReadonlyArray<string> | undefined
   readonly githubUserId: string
   readonly githubLogin: string
   readonly initialMicros: number
@@ -223,12 +332,18 @@ export const computeActiveBalanceFromRecords = (input: {
   readonly balanceUsdMicros: number
   readonly nearestExpiryMs: number | null
   readonly starterGrant: StarterCreditGrantSnapshot | null
+  readonly heliumCreditsUsdMicros: number
+  readonly heliumCreditsExpiresAtMs: number | null
+  readonly heliumGrant: StarterCreditGrantSnapshot | null
   readonly updatedMs: number
 } => {
   const nowMs = input.nowMs ?? Date.now()
   let activeGrantTotal = 0
   let nearestExpiryMs: number | null = null
   let starterGrant: StarterCreditGrantSnapshot | null = null
+  let heliumCreditsUsdMicros = 0
+  let heliumCreditsExpiresAtMs: number | null = null
+  let heliumGrant: StarterCreditGrantSnapshot | null = null
   let latestUpdatedMs = input.balance?.updatedMs ?? 0
 
   for (const grant of input.grants) {
@@ -236,6 +351,31 @@ export const computeActiveBalanceFromRecords = (input: {
     const evaluated = evaluateStarterGrant(grant, nowMs)
     if (isStarterGrantType(grant.grantType) && starterGrant === null && evaluated !== null) {
       starterGrant = evaluated
+    }
+    const allowedModels = resolveGrantAllowedModels(grant)
+    const isScoped = allowedModels.length > 0
+    const isHeliumScoped = isScoped && allowedModels.includes(HELIUM_CREDITS_CANONICAL_MODEL)
+    if (isHeliumScoped && evaluated !== null) {
+      if (
+        heliumGrant === null ||
+        (evaluated.activeMicros > 0 && heliumGrant.activeMicros <= 0) ||
+        (evaluated.activeMicros > 0 && evaluated.expiresAtMs < heliumGrant.expiresAtMs)
+      ) {
+        heliumGrant = evaluated
+      }
+      if (evaluated.activeMicros > 0) {
+        heliumCreditsUsdMicros += evaluated.activeMicros
+        if (
+          heliumCreditsExpiresAtMs === null ||
+          evaluated.expiresAtMs < heliumCreditsExpiresAtMs
+        ) {
+          heliumCreditsExpiresAtMs = evaluated.expiresAtMs
+        }
+      }
+      continue
+    }
+    if (isScoped) {
+      continue
     }
     if (evaluated !== null && evaluated.activeMicros > 0) {
       activeGrantTotal += evaluated.activeMicros
@@ -255,6 +395,9 @@ export const computeActiveBalanceFromRecords = (input: {
       balanceUsdMicros: activePromo,
       nearestExpiryMs: activePromo > 0 ? expiry : expiry,
       starterGrant: null,
+      heliumCreditsUsdMicros: 0,
+      heliumCreditsExpiresAtMs: null,
+      heliumGrant: null,
       updatedMs: latestUpdatedMs
     }
   }
@@ -263,11 +406,17 @@ export const computeActiveBalanceFromRecords = (input: {
   if (nearestExpiryMs === null && starterGrant !== null) {
     nearestExpiryMs = starterGrant.expiresAtMs
   }
+  if (heliumCreditsExpiresAtMs === null && heliumGrant !== null) {
+    heliumCreditsExpiresAtMs = heliumGrant.expiresAtMs
+  }
 
   return {
     balanceUsdMicros: activeGrantTotal,
     nearestExpiryMs,
     starterGrant,
+    heliumCreditsUsdMicros,
+    heliumCreditsExpiresAtMs,
+    heliumGrant,
     updatedMs: latestUpdatedMs
   }
 }

@@ -579,6 +579,8 @@ export const syncAccountBalanceFromGrantsInTx = (
     let activePromo = 0;
     let nearestExpiryMs: number | null = null;
     for (const grant of grants) {
+      // Strictly exclude model-scoped grants (e.g. Helium Credits) from general USD balance.
+      if (isModelScopedGrant(grant)) continue;
       if (nowMs >= grant.expiresAtMs) continue;
       const rem = Math.max(0, Math.trunc(grant.remainingMicros));
       if (rem > 0) {
@@ -588,8 +590,11 @@ export const syncAccountBalanceFromGrantsInTx = (
         }
       }
     }
-    if (nearestExpiryMs === null && grants.length > 0) {
-      nearestExpiryMs = grants[0]!.expiresAtMs;
+    if (nearestExpiryMs === null) {
+      const firstGeneral = grants.find((g) => !isModelScopedGrant(g));
+      if (firstGeneral !== undefined) {
+        nearestExpiryMs = firstGeneral.expiresAtMs;
+      }
     }
 
     const existing = yield* reader
@@ -625,9 +630,89 @@ export const syncAccountBalanceFromGrantsInTx = (
 
 export const STARTER_GRANT_TYPE = "github_starter_100";
 export const LEGACY_STARTER_GRANT_TYPE = "github_starter_50";
+export const HELIUM_CREDITS_DOLLARS = 50;
+export const HELIUM_CREDITS_MICROS = HELIUM_CREDITS_DOLLARS * 1_000_000;
+export const HELIUM_CREDITS_EXPIRY_DAYS = 3;
+export const HELIUM_CREDITS_EXPIRY_MS = HELIUM_CREDITS_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+export const HELIUM_CREDITS_GITHUB_MIN_AGE_DAYS = 30;
+export const HELIUM_CREDITS_GITHUB_MIN_AGE_MS =
+  HELIUM_CREDITS_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1000;
+export const HELIUM_CREDITS_GRANT_TYPE = "helium_credits_50";
+export const HELIUM_CREDITS_ADMIN_GRANT_TYPE = "helium_credits_admin";
+export const HELIUM_CREDITS_CANONICAL_MODEL = "google/gemini-4-helium";
+export const HELIUM_CREDITS_ALLOWED_MODELS: ReadonlyArray<string> = [
+  HELIUM_CREDITS_CANONICAL_MODEL,
+];
 
 export const isStarterGrantType = (grantType: string): boolean =>
   grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE;
+
+export const isHeliumGrantType = (grantType: string | null | undefined): boolean =>
+  grantType === HELIUM_CREDITS_GRANT_TYPE || grantType === HELIUM_CREDITS_ADMIN_GRANT_TYPE;
+
+export const normalizeCanonicalCreditModel = (model: string | null | undefined): string => {
+  const lower = (model ?? "").trim().toLowerCase();
+  if (lower.length === 0) return "";
+  const stripped = lower.startsWith("openagents/google/")
+    ? lower.slice("openagents/".length)
+    : lower;
+  if (
+    stripped === "helium" ||
+    stripped === "gemini-4-helium" ||
+    stripped === "gemini-helium" ||
+    stripped === "openagents/helium" ||
+    stripped === "google/gemini-4-helium"
+  ) {
+    return HELIUM_CREDITS_CANONICAL_MODEL;
+  }
+  if (stripped === "neon" || stripped === "gemini-4-neon" || stripped === "openagents/neon") {
+    return "google/gemini-4-neon";
+  }
+  if (stripped === "carbon" || stripped === "gemini-4-carbon" || stripped === "openagents/carbon") {
+    return "google/gemini-4-carbon";
+  }
+  if (
+    stripped === "hydrogen" ||
+    stripped === "gemini-4-hydrogen" ||
+    stripped === "openagents/hydrogen"
+  ) {
+    return "google/gemini-4-hydrogen";
+  }
+  return stripped;
+};
+
+export const resolveGrantAllowedModels = (grant: {
+  readonly grantType?: string | null | undefined;
+  readonly allowedModels?: ReadonlyArray<string> | undefined;
+}): ReadonlyArray<string> => {
+  const explicit = (grant.allowedModels ?? [])
+    .map((m) => normalizeCanonicalCreditModel(m))
+    .filter((m) => m.length > 0);
+  if (explicit.length > 0) return explicit;
+  if (isHeliumGrantType(grant.grantType)) {
+    return HELIUM_CREDITS_ALLOWED_MODELS;
+  }
+  return [];
+};
+
+export const isModelScopedGrant = (grant: {
+  readonly grantType?: string | null | undefined;
+  readonly allowedModels?: ReadonlyArray<string> | undefined;
+}): boolean => resolveGrantAllowedModels(grant).length > 0;
+
+export const isGrantEligibleForModel = (
+  grant: {
+    readonly grantType?: string | null | undefined;
+    readonly allowedModels?: ReadonlyArray<string> | undefined;
+  },
+  model: string | null | undefined,
+): boolean => {
+  const allowed = resolveGrantAllowedModels(grant);
+  if (allowed.length === 0) return true;
+  const canonical = normalizeCanonicalCreditModel(model);
+  if (canonical.length === 0) return false;
+  return allowed.includes(canonical);
+};
 
 export const readActiveAccountBalanceInTx = (
   accountId: string,
@@ -645,6 +730,7 @@ export const readActiveAccountBalanceInTx = (
       let activePromo = 0;
       let nearestExpiryMs: number | null = null;
       for (const grant of grants) {
+        if (isModelScopedGrant(grant)) continue;
         if (nowMs >= grant.expiresAtMs) continue;
         const rem = Math.max(0, Math.trunc(grant.remainingMicros));
         if (rem > 0) {
@@ -655,7 +741,10 @@ export const readActiveAccountBalanceInTx = (
         }
       }
       if (nearestExpiryMs === null) {
-        nearestExpiryMs = grants[0]!.expiresAtMs;
+        const firstGeneral = grants.find((g) => !isModelScopedGrant(g));
+        if (firstGeneral !== undefined) {
+          nearestExpiryMs = firstGeneral.expiresAtMs;
+        }
       }
       return { balanceUsdMicros: activePromo, nearestExpiryMs };
     }
@@ -686,6 +775,7 @@ export const executeCreditGrantInTx = (input: {
   readonly teamId?: string | undefined;
   readonly actorAccountId?: string | undefined;
   readonly grantType?: string | undefined;
+  readonly allowedModels?: ReadonlyArray<string> | undefined;
   readonly reason?: string | undefined;
   readonly githubUserId?: string | undefined;
   readonly githubLogin?: string | undefined;
@@ -836,6 +926,11 @@ export const executeCreditGrantInTx = (input: {
       }
     }
 
+    const normalizedAllowedModels = resolveGrantAllowedModels({
+      grantType: cleanGrantType,
+      allowedModels: input.allowedModels,
+    });
+
     yield* writer
       .table("creditGrants")
       .insert({
@@ -843,6 +938,9 @@ export const executeCreditGrantInTx = (input: {
         grantType: cleanGrantType,
         accountId: cleanAccount,
         ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
+        ...(normalizedAllowedModels.length > 0
+          ? { allowedModels: [...normalizedAllowedModels] }
+          : {}),
         githubUserId: cleanGithubUserId,
         githubLogin: cleanGithubLogin,
         initialMicros: micros,
@@ -935,10 +1033,22 @@ export const deductAccountCreditsInTx = (
       .collect()
       .pipe(Effect.orDie);
 
-    // Spend soonest-expiring active grants first.
+    // Strictly filter grants by model scope (fail-closed if model is missing),
+    // spending soonest-expiring model-scoped grants (e.g. 3-day Helium Credits)
+    // first before unrestricted general USD credits.
     const activeGrants = grants
-      .filter((g) => nowMs < g.expiresAtMs && g.remainingMicros > 0)
-      .sort((a, b) => a.expiresAtMs - b.expiresAtMs);
+      .filter(
+        (g) =>
+          nowMs < g.expiresAtMs &&
+          g.remainingMicros > 0 &&
+          isGrantEligibleForModel(g, meta?.model),
+      )
+      .sort((a, b) => {
+        const aScoped = isModelScopedGrant(a) ? 0 : 1;
+        const bScoped = isModelScopedGrant(b) ? 0 : 1;
+        if (aScoped !== bScoped) return aScoped - bScoped;
+        return a.expiresAtMs - b.expiresAtMs;
+      });
 
     let toDeduct = requested;
     let deducted = 0;
