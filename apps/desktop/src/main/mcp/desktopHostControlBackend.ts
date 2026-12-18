@@ -168,6 +168,7 @@ export function createDesktopHostControlBackend(
     async listModels() {
       return [
         { id: QWEN4_LOCAL_MODEL_OPTION_ID, label: "Psionic Qwen4 35B-A3B", harness: "openagents" },
+        { id: "google/gemini-4-helium", label: "Gemini 4 Helium", harness: "openagents" },
         { id: "google/gemini-4-neon", label: "Gemini 4 Neon", harness: "openagents" }
       ]
     },

@@ -451,6 +451,7 @@
           ["openagents", "OpenAgents Cloud (Auto)", "1M tokens", "Private"],
           ["google/gemini-4-neon", "Gemini 4 Neon", "1M tokens", "Private"],
           ["google/gemini-4-carbon", "Gemini 4 Carbon", "1M tokens", "Private"],
+          ["google/gemini-4-helium", "Gemini 4 Helium", "1M tokens", "Private"],
           ["google/gemini-4-hydrogen", "Gemini 4 Hydrogen", "1M tokens", "Private"],
           ["google/gemini-4-argon", "Gemini 4 Argon", "1M tokens", "Private"],
           ["google/gemini-3.8-flash", "Gemini 3.8 Flash", "1M tokens", "Private"]

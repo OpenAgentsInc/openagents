@@ -47,6 +47,7 @@ Inside interactive chat (persisted to `~/.openagents/psionic-code/preferences.js
 
 ```text
 /agents                           # Show profiles, active defaults, and available cloud models
+/agents model helium              # Route subagents to google/gemini-4-helium
 /agents model carbon              # Route subagents to google/gemini-4-carbon
 /agents model neon                # Route subagents to google/gemini-4-neon
 /agents model inherit             # Inherit the active main model
@@ -69,7 +70,7 @@ Even when a default subagent model or effort is configured, the main agent can o
 }
 ```
 
-- `model`: Accepts any active catalog model ID or alias (`"neon"`, `"google/gemini-4-neon"`, `"carbon"`, `"google/gemini-4-carbon"`, `"inherit"`, etc.).
+- `model`: Accepts any active catalog model ID or alias (`"helium"`, `"google/gemini-4-helium"`, `"neon"`, `"google/gemini-4-neon"`, `"carbon"`, `"google/gemini-4-carbon"`, `"inherit"`, etc.).
 - `reasoning_effort`: Accepts `"off"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"auto"`, or `"inherit"`.
 
 ## Live under-input subagent panel (TUI)

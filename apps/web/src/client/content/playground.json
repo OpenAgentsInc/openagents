@@ -246,6 +246,18 @@
       "supportsReasoning": true
     },
     {
+      "id": "google/gemini-4-helium",
+      "name": "Gemini 4 Helium",
+      "source": "base",
+      "provider": "Google · Hosted",
+      "subtitle": "Hosted · 1M · Fast",
+      "context": "1M",
+      "price": "Low",
+      "inputs": "Text · Image",
+      "speed": "260 tok/s",
+      "supportsReasoning": true
+    },
+    {
       "id": "google/gemini-4-hydrogen",
       "name": "Gemini 4 Hydrogen",
       "source": "base",

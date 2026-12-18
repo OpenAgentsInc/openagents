@@ -989,7 +989,11 @@ export const AppCreditsSnapshot = Schema.Struct({
   githubAccountTooNew: Schema.Boolean,
   githubAccountAgeDays: Schema.NullOr(Schema.Number),
   nearestExpiryMs: Schema.NullOr(Schema.Number),
-  expired: Schema.Boolean
+  expired: Schema.Boolean,
+  heliumCreditsUsdMicros: Schema.optional(Schema.Number),
+  heliumCreditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
+  heliumCreditsClaimed: Schema.optional(Schema.Boolean),
+  heliumCreditsEligible: Schema.optional(Schema.Boolean)
 })
 export type AppCreditsSnapshot = typeof AppCreditsSnapshot.Type
 
@@ -1020,7 +1024,11 @@ export const EMPTY_APP_CREDITS: AppCreditsSnapshot = {
   githubAccountTooNew: false,
   githubAccountAgeDays: null,
   nearestExpiryMs: null,
-  expired: false
+  expired: false,
+  heliumCreditsUsdMicros: 0,
+  heliumCreditsExpiresAtMs: null,
+  heliumCreditsClaimed: false,
+  heliumCreditsEligible: false
 }
 
 export const parseAppCreditsPayload = (raw: unknown): AppCreditsSnapshot | null => {
@@ -1076,7 +1084,19 @@ export const parseAppCreditsPayload = (raw: unknown): AppCreditsSnapshot | null 
       typeof source["nearestExpiryMs"] === "number" && Number.isFinite(source["nearestExpiryMs"])
         ? source["nearestExpiryMs"]
         : null,
-    expired: starterGrant?.["expired"] === true
+    expired: starterGrant?.["expired"] === true,
+    heliumCreditsUsdMicros:
+      typeof source["heliumCreditsUsdMicros"] === "number" &&
+      Number.isFinite(source["heliumCreditsUsdMicros"])
+        ? Math.max(0, Math.trunc(source["heliumCreditsUsdMicros"]))
+        : 0,
+    heliumCreditsExpiresAtMs:
+      typeof source["heliumCreditsExpiresAtMs"] === "number" &&
+      Number.isFinite(source["heliumCreditsExpiresAtMs"])
+        ? source["heliumCreditsExpiresAtMs"]
+        : null,
+    heliumCreditsClaimed: source["heliumCreditsClaimed"] === true,
+    heliumCreditsEligible: source["heliumCreditsEligible"] === true
   }
 }
 
@@ -1287,6 +1307,7 @@ export type AppModelOption = typeof AppModelOption.Type
 
 export const DEFAULT_APP_MODELS: ReadonlyArray<AppModelOption> = [
   { id: "agent-q/agent-q", name: "Agent Q", contextLimit: 262_144, outputLimit: 32_768, local: true, ready: true },
+  { id: "google/gemini-4-helium", name: "Gemini 4 Helium", contextLimit: 1_000_000, outputLimit: 65_536 },
   { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
   { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", contextLimit: 1_000_000, outputLimit: 65_536 },
   { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextLimit: 1_000_000, outputLimit: 65_536 },
