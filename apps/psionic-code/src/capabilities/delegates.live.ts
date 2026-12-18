@@ -26,6 +26,7 @@ import {
 import { matchCatalogModel, optionToEndpoint } from "../chat/provider.ts"
 import { resolveSubagentReasoningEffort } from "../chat/subagent.ts"
 import { createPsionicCloudHarnessAdapter } from "../chat/harnesses/psionicCloudHarness.ts"
+import { createAntigravityHarnessController } from "../delegates/antigravityHarnessAdapter.ts"
 import type {
   CreateSessionDelegationHostOptions,
   DelegatesCapabilities,
@@ -136,6 +137,13 @@ function makeSessionDelegationHost(
   let advisorHint: string | undefined
   const externalSessionIds = new Map<string, string>()
 
+  const antigravityController = createAntigravityHarnessController({
+    runtime: {
+      homeDir: options.homeDir,
+      env: options.env
+    }
+  })
+
   registry.register(createLocalPsionicAdapter(options, () => currentDispatchReq))
   if (cloudCapabilities.cloudEnabled) {
     registry.register(
@@ -150,6 +158,7 @@ function makeSessionDelegationHost(
       })
     )
   }
+  registry.register(antigravityController.adapter)
   if (options.extraHarnesses) {
     for (const adapter of options.extraHarnesses) {
       registry.register(adapter)
@@ -356,15 +365,22 @@ function makeSessionDelegationHost(
       executeDelegationSlashCommandEffect(rawArgs, {
         store,
         getSessionSpentUsd: () => sessionSpentUsd,
-        probeAvailabilities: refreshAvailabilities
+        probeAvailabilities: refreshAvailabilities,
+        setupAntigravity: () => antigravityController.setupReport()
       }),
     executeSlashCommandSync: (rawArgs) =>
       executeDelegationSlashCommandSync(rawArgs, {
         store,
         getSessionSpentUsd: () => sessionSpentUsd,
-        getCachedAvailabilities: () => cachedAvailabilities
+        getCachedAvailabilities: () => cachedAvailabilities,
+        getAntigravitySetupReportSync: () => {
+          const agy = cachedAvailabilities.find((a) => a.harness === "antigravity-acp")
+          return agy
+            ? `Google Antigravity Harness (antigravity-acp): ${agy.ready ? "READY" : "NOT READY"} — ${agy.unavailableReason ?? agy.statusSummary}`
+            : "Google Antigravity Harness (antigravity-acp): probing status..."
+        }
       }),
-    dispose: () => Effect.void
+    dispose: () => antigravityController.dispose()
   }
 }
 
