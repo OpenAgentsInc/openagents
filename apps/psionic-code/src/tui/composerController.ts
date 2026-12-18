@@ -610,6 +610,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     const pastesSnap = pasteRegistry.snapshot()
     const imagesSnap = imageRegistry.snapshot()
     const expandedPrompt = pasteRegistry.expandText(rawValue)
+    const displayPrompt = pasteRegistry.expandTextForDisplay(rawValue)
     const attachedImages = imageRegistry.extractReferencedAttachments(rawValue)
     promptHistory.push(expandedPrompt, { mode: isBashEscape ? "bash" : undefined })
     lastSubmittedPromptSnapshot = isBashEscape ? undefined : { expanded: expandedPrompt, raw: rawValue, pastes: pastesSnap, images: imagesSnap }
@@ -620,7 +621,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     restoreAutoStashedDraft()
     renderer.requestRender()
     if (isBashEscape) { void deps.executeBashEscapePrompt(expandedPrompt); return }
-    void deps.runPrompt(expandedPrompt, { displayUserText: rawValue, images: attachedImages.length > 0 ? attachedImages : undefined })
+    void deps.runPrompt(expandedPrompt, { displayUserText: displayPrompt, images: attachedImages.length > 0 ? attachedImages : undefined })
   }
 
   input.onPaste = (event: PasteEvent) => {
@@ -671,7 +672,7 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
   }
 
   input.onSubmit = submitCurrentComposer
-  inputBox.onMouseDown = () => {
+  inputBox.onMouseDown = (event) => {
     if (deps.modalCoordinator.isOpen() || deps.getResumePickerState() || deps.getActivePickerState() || deps.transcriptSearch.isActive()) {
       input.blur(); return
     }
@@ -685,6 +686,16 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
     if (deps.getPanelSelectedIndex() !== undefined) {
       deps.setPanelSelectedIndex(undefined); deps.refreshAgentPanel(); input.focus()
     }
+    if (event && typeof event.button === "number" && event.button !== 0) return
+    if (pasteRegistry.list().length === 0) return
+    queueMicrotask(() => {
+      if (deps.isClosing()) return
+      const res = pasteRegistry.toggleInlinePasteAtOffset(input.plainText, input.cursorOffset)
+      if (!res.toggled) return
+      recordUndoForce()
+      setComposerText(res.nextText, res.nextCursor)
+      renderer.requestRender()
+    })
   }
 
   const routePickerActionKey = (keyName: string): boolean => {

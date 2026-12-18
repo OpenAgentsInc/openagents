@@ -595,4 +595,40 @@ describe("Wave 1E — PromptQueue (images + displayUserText), Auto-Restoring Pro
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }
   })
+
+  it("expands short pastes in full for sent message display, caps huge pastes, and toggles inline paste on click offset", () => {
+    const pastes = new PasteRegistry({ maxLines: 2 })
+    const threeLines = "line one\nline two\nline three"
+    const regShort = pastes.registerPaste(threeLines)
+    expect(regShort.collapsed).toBe(true)
+    const composerText = `Check this: ${regShort.textToInsert} please`
+
+    // Display expansion shows all 3 lines in full
+    expect(pastes.expandTextForDisplay(composerText)).toBe(`Check this: ${threeLines} please`)
+
+    // Huge 20-line paste caps at maxLines with hidden line suffix
+    const twentyLines = Array.from({ length: 20 }, (_, i) => `row-${i + 1}`).join("\n")
+    const regHuge = pastes.registerPaste(twentyLines)
+    const hugeDisplay = pastes.expandTextForDisplay(regHuge.textToInsert, { maxLines: 12 })
+    expect(hugeDisplay).toContain("row-12")
+    expect(hugeDisplay).not.toContain("row-13")
+    expect(hugeDisplay).toContain("(+8 more lines)")
+
+    // Clicking outside the pill does not toggle
+    const outside = pastes.toggleInlinePasteAtOffset(composerText, 2)
+    expect(outside.toggled).toBe(false)
+
+    // Left-clicking inside the pill expands it inline
+    const pillStart = composerText.indexOf(regShort.textToInsert)
+    const expanded = pastes.toggleInlinePasteAtOffset(composerText, pillStart + 5)
+    expect(expanded.toggled).toBe(true)
+    expect(expanded.action).toBe("expanded")
+    expect(expanded.nextText).toBe(`Check this: ${threeLines} please`)
+
+    // Left-clicking inside the expanded paste collapses it back to the pill
+    const collapsed = pastes.toggleInlinePasteAtOffset(expanded.nextText, pillStart + 10)
+    expect(collapsed.toggled).toBe(true)
+    expect(collapsed.action).toBe("collapsed")
+    expect(collapsed.nextText).toBe(composerText)
+  })
 })

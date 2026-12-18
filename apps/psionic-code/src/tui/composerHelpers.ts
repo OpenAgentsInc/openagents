@@ -288,6 +288,31 @@ export function shouldCollapsePaste(
   return countPasteLines(text) > maxLines
 }
 
+export const MAX_DISPLAY_PASTE_LINES = 12
+export const MAX_DISPLAY_PASTE_CHARS = 1_200
+
+function truncatePasteForDisplay(
+  content: string,
+  maxLines: number,
+  maxChars: number
+): string {
+  const lines = content.split("\n")
+  if (lines.length <= maxLines && content.length <= maxChars) {
+    return content
+  }
+  const keptLines = lines.slice(0, maxLines)
+  let joined = keptLines.join("\n")
+  if (joined.length > maxChars) {
+    joined = joined.slice(0, Math.max(1, maxChars - 1)).trimEnd()
+  }
+  const hiddenLines = Math.max(0, lines.length - keptLines.length)
+  if (hiddenLines > 0) {
+    return `${joined}\n… (+${hiddenLines} more ${hiddenLines === 1 ? "line" : "lines"})`
+  }
+  const hiddenChars = Math.max(1, content.length - joined.length)
+  return `${joined}… (+${hiddenChars} more chars)`
+}
+
 export class PasteRegistry {
   private nextId = 1
   private readonly entries = new Map<number, StoredPasteEntry>()
@@ -397,6 +422,89 @@ export class PasteRegistry {
     }
     out += composerText.slice(cursor)
     return { expanded: out, usedEntries: used }
+  }
+
+  /**
+   * Expand `[Pasted text #N (...)]` pills for transcript display: short pastes
+   * (e.g. 3 lines) expand in full, while very large pastes cap at `maxLines` / `maxChars`.
+   */
+  expandTextForDisplay(
+    composerText: string,
+    options?: { readonly maxLines?: number | undefined; readonly maxChars?: number | undefined }
+  ): string {
+    if (this.entries.size === 0) return composerText
+    const spans = findComposerPillSpans(composerText).filter((s) => s.kind === "paste")
+    if (spans.length === 0) return composerText
+    const maxLines = Math.max(1, Math.floor(options?.maxLines ?? MAX_DISPLAY_PASTE_LINES))
+    const maxChars = Math.max(40, Math.floor(options?.maxChars ?? MAX_DISPLAY_PASTE_CHARS))
+    let out = ""
+    let cursor = 0
+    for (const span of spans) {
+      const stored = this.entries.get(span.id)
+      out += composerText.slice(cursor, span.start)
+      out += stored ? truncatePasteForDisplay(stored.content, maxLines, maxChars) : span.token
+      cursor = span.end
+    }
+    out += composerText.slice(cursor)
+    return out
+  }
+
+  /**
+   * Toggle a paste pill at `offset` between its compact `[Pasted text #N (...)]` token
+   * and its full inline content (used for left-click expand/collapse in the composer).
+   */
+  toggleInlinePasteAtOffset(
+    composerText: string,
+    offset: number
+  ): {
+    readonly toggled: boolean
+    readonly nextText: string
+    readonly nextCursor: number
+    readonly action?: "expanded" | "collapsed" | undefined
+    readonly entryId?: number | undefined
+  } {
+    if (this.entries.size === 0) {
+      return { toggled: false, nextText: composerText, nextCursor: offset }
+    }
+    const clamped = Math.max(0, Math.min(composerText.length, Math.floor(offset)))
+    const spans = findComposerPillSpans(composerText).filter((s) => s.kind === "paste")
+    for (const span of spans) {
+      if (clamped >= span.start && clamped <= span.end) {
+        const stored = this.entries.get(span.id)
+        if (!stored) continue
+        const nextText =
+          composerText.slice(0, span.start) + stored.content + composerText.slice(span.end)
+        return {
+          toggled: true,
+          nextText,
+          nextCursor: span.start,
+          action: "expanded",
+          entryId: stored.id
+        }
+      }
+    }
+    for (const stored of this.entries.values()) {
+      if (stored.content.length === 0) continue
+      let searchFrom = 0
+      while (searchFrom <= composerText.length - stored.content.length) {
+        const idx = composerText.indexOf(stored.content, searchFrom)
+        if (idx === -1) break
+        const end = idx + stored.content.length
+        if (clamped >= idx && clamped <= end) {
+          const nextText =
+            composerText.slice(0, idx) + stored.token + composerText.slice(end)
+          return {
+            toggled: true,
+            nextText,
+            nextCursor: idx + stored.token.length,
+            action: "collapsed",
+            entryId: stored.id
+          }
+        }
+        searchFrom = idx + 1
+      }
+    }
+    return { toggled: false, nextText: composerText, nextCursor: offset }
   }
 
   /**
