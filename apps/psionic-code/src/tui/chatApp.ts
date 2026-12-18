@@ -1505,6 +1505,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     if (action.kind === "login-browser") {
       if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+        if (action.notice) {
+          transcript.appendNotice(action.notice, theme.feedback.info)
+        }
+        let loggedIn = false
         await runBusyTask("Starting OpenAgents browser login…", async () => {
           const { loginWithBrowserOAuth } = await import("../auth/openagentsAuth.ts")
           const auth = await uiEffectRunner.run("auth.browserOAuth", loginWithBrowserOAuth({
@@ -1517,9 +1521,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               chrome.updateSpinnerVerb("Waiting for browser approval…")
             }
           }))
+          loggedIn = true
           transcript.appendNotice(`Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`, theme.feedback.success)
           await refreshSelection(activeMode === "local" ? "auto" : activeMode)
         }, { errorPrefix: "Login failed" })
+        if (loggedIn && action.postLoginModel && session) {
+          await runPrompt(`/model ${action.postLoginModel}`)
+        }
       } else {
         transcript.appendNotice(localBuildMsg("Cloud login"), theme.text.secondary)
       }

@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
+import { cloudCapabilities } from "#capabilities/cloud"
 import {
   buildLocalPsionicLaunchPlans,
   discoverInstalledLocalPsionicModels,
@@ -218,10 +219,11 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
         models: withDownloadableLocalModelsForPicker(resolved.catalog, { homeDir: tmpHome, env: {} }),
         activeModel: { id: resolved.endpoint.model, baseUrl: resolved.endpoint.baseUrl }
       })
-      expect(pickerLive.items.map((i) => i.title)).toEqual([
-        "PQ4A",
-        "Mistral 5 Nano"
-      ])
+      expect(pickerLive.items.map((i) => i.title)).toEqual(
+        cloudCapabilities.cloudEnabled
+          ? ["PQ4A", "Mistral 5 Nano", "Gemini Helium"]
+          : ["PQ4A", "Mistral 5 Nano"]
+      )
       expect(pickerLive.items[0]?.active).toBe(true)
       expect(pickerLive.items[1]?.active).toBe(false)
 
@@ -232,10 +234,11 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
         models: withDownloadableLocalModelsForPicker(pq4aOnlyCatalog, { homeDir: tmpHome, env: {} }),
         activeModel: { id: "local/pq4a", baseUrl: "http://127.0.0.1:8093/v1" }
       })
-      expect(pickerUninstalled.items.map((i) => i.title)).toEqual([
-        "PQ4A",
-        "Mistral 5 Nano"
-      ])
+      expect(pickerUninstalled.items.map((i) => i.title)).toEqual(
+        cloudCapabilities.cloudEnabled
+          ? ["PQ4A", "Mistral 5 Nano", "Gemini Helium"]
+          : ["PQ4A", "Mistral 5 Nano"]
+      )
       expect(pickerUninstalled.items[1]?.badge).toBe("download")
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })

@@ -58,6 +58,10 @@ export const cloudCapabilities: CloudCapabilities = {
     )
   },
 
+  getLoggedOutPickerCloudModels() {
+    return []
+  },
+
   selectDefaultCloudCatalogEndpoint() {
     return undefined
   },

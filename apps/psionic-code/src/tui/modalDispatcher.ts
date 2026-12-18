@@ -953,7 +953,7 @@ export function createWave3ModalDispatcher(deps: Wave3ModalDispatcherDeps): Wave
         const ep = session?.getEndpoint()
         const pickerModels = withDownloadableLocalModelsForPicker(
           ensureCloudPrimaryModelsInCatalog(session?.getCatalog() ?? [], session?.getCloudAuth()),
-          { homeDir }
+          { homeDir, cloudAuth: session?.getCloudAuth() }
         )
         const { controller, descriptor } = createModelPickerModalDescriptor({
           models: pickerModels,
@@ -2137,7 +2137,8 @@ export function createOverlayPickerController(deps: OverlayPickerControllerDeps)
     openModelPicker: () => {
       const s = deps.getSession()
       const models = withDownloadableLocalModelsForPicker(
-        ensureCloudPrimaryModelsInCatalog(s?.getCatalog() ?? [], s?.getCloudAuth())
+        ensureCloudPrimaryModelsInCatalog(s?.getCatalog() ?? [], s?.getCloudAuth()),
+        { cloudAuth: s?.getCloudAuth() }
       )
       if (models.length === 0) { deps.onAppendNotice("No models available in catalog yet.", deps.getTheme().feedback.warning); return }
       const ep = s?.getEndpoint()

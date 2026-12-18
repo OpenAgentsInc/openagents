@@ -120,6 +120,9 @@ export interface CloudCapabilities {
     modelId: string,
     env?: Readonly<Record<string, string | undefined>>
   ) => ChatEndpoint
+  readonly getLoggedOutPickerCloudModels: (
+    env?: Readonly<Record<string, string | undefined>>
+  ) => ReadonlyArray<AvailableModelOption>
   readonly selectDefaultCloudCatalogEndpoint: (
     catalog: ReadonlyArray<AvailableModelOption>,
     mode: ExecutionMode

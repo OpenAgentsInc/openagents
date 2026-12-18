@@ -830,6 +830,7 @@ export function formatSessionModelList(
     const tag = Match.value(opt.status).pipe(
       Match.when("local-installed", () => "[local · auto-boot]"),
       Match.when("not-installed", () => "[not installed · /models]"),
+      Match.when("login-required", () => "[openagents · login required]"),
       Match.when("live", () => `[${opt.provider} · live]`),
       Match.when("cloud", () => `[${opt.provider}]`),
       Match.exhaustive
@@ -843,7 +844,7 @@ export function formatSessionModelList(
   for (let i = 0; i < catalog.length; i += 1) {
     const opt = catalog[i]
     if (!opt) continue
-    if (opt.status === "cloud") cloudIndices.push(i)
+    if (opt.status === "cloud" || opt.status === "login-required") cloudIndices.push(i)
     else localIndices.push(i)
   }
   if (mode !== "local") {
@@ -855,7 +856,7 @@ export function formatSessionModelList(
       }
     } else {
       lines.push(
-        "  (not logged in — run /login or 'psi login' to unlock OpenAgents Cloud models including Neon & Carbon)"
+        "  (not logged in — run /login or 'psi login' to unlock Gemini Helium for free via OpenAgents Cloud)"
       )
     }
   }

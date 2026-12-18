@@ -290,7 +290,12 @@ export type SlashActionResult =
       readonly option: AvailableModelOption
       readonly spec: InstalledLocalPsionicModel
     }
-  | { readonly kind: "login-browser"; readonly provider?: string | undefined }
+  | {
+      readonly kind: "login-browser"
+      readonly provider?: string | undefined
+      readonly postLoginModel?: string | undefined
+      readonly notice?: string | undefined
+    }
   | { readonly kind: "login-email-start"; readonly email: string }
   | { readonly kind: "login-email-verify"; readonly email: string; readonly code: string }
   | { readonly kind: "login-api-key"; readonly apiKey: string }
@@ -782,6 +787,19 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           modalArgs: matched.id
         }
       }
+      if (matched.status === "login-required") {
+        if (ctx.isHeadless?.()) {
+          return {
+            kind: "output",
+            text: `Model '${matched.id}' (${matched.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Gemini Helium via OpenAgents Cloud.`
+          }
+        }
+        return {
+          kind: "login-browser",
+          postLoginModel: matched.id,
+          notice: `${matched.label} (${matched.id}) requires OpenAgents Cloud login — starting login flow…`
+        }
+      }
       if (matched.localPsionic && matched.status === "local-installed") {
         return {
           kind: "boot-local-psionic",
@@ -828,9 +846,16 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           switchedEndpoint: nextEndpoint
         }
       }
+      if (ctx.isHeadless?.()) {
+        return {
+          kind: "output",
+          text: `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Gemini Helium via OpenAgents Cloud.`
+        }
+      }
       return {
-        kind: "output",
-        text: `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Gemini Helium via OpenAgents Cloud.`
+        kind: "login-browser",
+        postLoginModel: knownCloud.id,
+        notice: `${knownCloud.label} (${knownCloud.id}) requires OpenAgents Cloud login — starting login flow…`
       }
     }
     const currentProvider = ctx.getEndpoint().provider

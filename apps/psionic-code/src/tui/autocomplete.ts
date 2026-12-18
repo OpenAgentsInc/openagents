@@ -860,6 +860,7 @@ export function computeAutocompleteItems(
       ? options.models.filter(
           (m) =>
             m.status !== "cloud" &&
+            m.status !== "login-required" &&
             (m.provider === "psionic" ||
               m.provider === "local" ||
               m.provider.startsWith("psionic-")) &&
@@ -878,7 +879,9 @@ export function computeAutocompleteItems(
           ? `${model.provider} · auto-boot`
           : model.status === "not-installed"
             ? `${model.provider} · download`
-            : model.provider
+            : model.status === "login-required"
+              ? `${model.provider} · login required`
+              : model.provider
       const detail =
         model.label !== model.id ? `${model.label} [${statusTag}]` : `[${statusTag}]`
       const hasDuplicateId = visibleModels.filter((m) => m.id === model.id).length > 1

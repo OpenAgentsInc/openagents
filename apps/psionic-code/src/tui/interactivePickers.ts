@@ -399,6 +399,7 @@ export function createModelPickerState(options: {
     : options.models.filter(
         (m) =>
           m.status !== "cloud" &&
+          m.status !== "login-required" &&
           (m.provider === "psionic" ||
             m.provider === "local" ||
             m.provider.startsWith("psionic-")) &&
@@ -407,6 +408,7 @@ export function createModelPickerState(options: {
   const categoryOf = (m: AvailableModelOption): string => {
     if (
       m.status !== "cloud" &&
+      m.status !== "login-required" &&
       (m.provider === "psionic" ||
         m.provider === "local" ||
         m.provider.startsWith("psionic-")) &&
@@ -414,7 +416,7 @@ export function createModelPickerState(options: {
     ) {
       return "Local"
     }
-    if (m.provider === "openagents" || m.status === "cloud") {
+    if (m.provider === "openagents" || m.status === "cloud" || m.status === "login-required") {
       return "OpenAgents Cloud"
     }
     return m.provider || "Custom"
@@ -429,11 +431,13 @@ export function createModelPickerState(options: {
         ? "auto-boot"
         : m.status === "not-installed"
           ? "download"
-          : m.status === "live"
-            ? "live"
-            : m.status === "cloud"
-              ? "cloud"
-              : m.provider
+          : m.status === "login-required"
+            ? "login required"
+            : m.status === "live"
+              ? "live"
+              : m.status === "cloud"
+                ? "cloud"
+                : m.provider
     const displayName = formatModelDisplayName({ model: m.id, provider: m.provider })
     const category = categoryOf(m)
     const previewLines = [
@@ -454,9 +458,11 @@ export function createModelPickerState(options: {
           ? "auto-boot"
           : m.status === "not-installed"
             ? "download"
-            : m.status === "live"
-              ? "live"
-              : m.provider,
+            : m.status === "login-required"
+              ? "login required"
+              : m.status === "live"
+                ? "live"
+                : m.provider,
       active: isActive,
       previewLines,
       searchText: `${m.id} ${m.label} ${displayName} ${m.provider} ${category} ${m.status} ${(m.aliases ?? []).join(" ")}`,

@@ -388,6 +388,15 @@ export async function dispatchHeadlessSlashCommand(
       }
     }
 
+    case "login-browser":
+      return out(
+        "login-browser",
+        action.notice ??
+          "OpenAgents Cloud login is required. Run `psi login` or `/login` in interactive mode.",
+        true,
+        0
+      )
+
     default:
       return out(
         action.kind,

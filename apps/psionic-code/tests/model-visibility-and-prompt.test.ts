@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { cloudCapabilities } from "#capabilities/cloud"
 import {
   DEFAULT_SYSTEM_PROMPT,
   filterModelsForUserVisibility,
@@ -6,9 +7,13 @@ import {
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_HELIUM_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
+  withDownloadableLocalModelsForPicker,
   type AvailableModelOption
 } from "../src/chat/provider.ts"
 import { ensureCloudPrimaryModelsInCatalog } from "../src/chat/primaryModelCycle.ts"
+import { createModelPickerState } from "../src/tui/interactivePickers.ts"
+import { ChatSession } from "../src/chat/session.ts"
+import { buildOnboardingModelChoices } from "../src/modes/setupCli.ts"
 
 const SAMPLE_MODELS: ReadonlyArray<AvailableModelOption> = [
   {
@@ -106,5 +111,82 @@ describe("Model visibility gating (chris@openagents.com vs general users) & harn
 
   it("appends harness issue-reporting instructions pointing to OpenAgentsInc/openagents/issues", () => {
     expect(DEFAULT_SYSTEM_PROMPT).toContain("https://github.com/OpenAgentsInc/openagents/issues")
+  })
+
+  it("shows Gemini Helium with 'login required' in /model when logged out and enters login flow on select", () => {
+    const localOnly = SAMPLE_MODELS.filter((m) => m.id.startsWith("local/"))
+    const pickerModels = withDownloadableLocalModelsForPicker(localOnly, {
+      cloudAuth: undefined
+    })
+    const heliumOpt = pickerModels.find((m) => m.id === OPENAGENTS_HELIUM_MODEL_ID)
+    if (!cloudCapabilities.cloudEnabled) {
+      expect(heliumOpt).toBeUndefined()
+      return
+    }
+    expect(heliumOpt).toBeDefined()
+    expect(heliumOpt?.status).toBe("login-required")
+
+    const pickerState = createModelPickerState({ models: pickerModels })
+    const heliumItem = pickerState.items.find((item) => item.payload.id === OPENAGENTS_HELIUM_MODEL_ID)
+    expect(heliumItem).toBeDefined()
+    expect(heliumItem?.category).toBe("OpenAgents Cloud")
+    expect(heliumItem?.badge).toBe("login required")
+
+    const interactiveSession = new ChatSession(
+      {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      },
+      DEFAULT_SYSTEM_PROMPT,
+      localOnly,
+      "auto",
+      undefined,
+      undefined,
+      process.cwd(),
+      undefined,
+      { headless: false }
+    )
+    const selectRes = interactiveSession.handleInput(`/model ${OPENAGENTS_HELIUM_MODEL_ID}`)
+    expect(selectRes.kind).toBe("login-browser")
+    if (selectRes.kind === "login-browser") {
+      expect(selectRes.postLoginModel).toBe(OPENAGENTS_HELIUM_MODEL_ID)
+    }
+
+    const headlessSession = new ChatSession(
+      {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      },
+      DEFAULT_SYSTEM_PROMPT,
+      localOnly,
+      "local",
+      undefined,
+      undefined,
+      process.cwd(),
+      undefined,
+      { headless: true }
+    )
+    const headlessRes = headlessSession.handleInput(`/model ${OPENAGENTS_HELIUM_MODEL_ID}`)
+    expect(headlessRes.kind).toBe("output")
+  })
+
+  it("shows clean Gemini Helium onboarding copy on cloud-only hardware without Neon/Carbon leaks", () => {
+    const choices = buildOnboardingModelChoices(
+      {
+        tier: "cloud-only",
+        reason: "Insufficient RAM for local base models.",
+        summary: "Requires >= 24 GB RAM."
+      },
+      true
+    )
+    expect(choices).toHaveLength(1)
+    expect(choices[0]?.kind).toBe("cloud")
+    expect(choices[0]?.detail).toContain("Gemini Helium")
+    expect(choices[0]?.detail).not.toContain("Neon")
+    expect(choices[0]?.detail).not.toContain("Carbon")
   })
 })

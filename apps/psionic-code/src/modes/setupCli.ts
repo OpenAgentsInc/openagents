@@ -905,7 +905,7 @@ export function buildOnboardingModelChoices(
       kind: "cloud",
       id: "cloud",
       label: "OpenAgents Cloud",
-      detail: "Gemini Helium (free w/ /login) · Neon · Carbon",
+      detail: "Gemini Helium · free after login",
       sourcesLabel: "OpenAgents Cloud"
     })
   }
@@ -1400,9 +1400,17 @@ export function renderOnboardingWizard(
       })
     )
   } else {
+    const isCloudOnlyWithCloudOption =
+      state.recommendation.tier === "cloud-only" && state.modelChoices.length > 0
     container.add(
       new TextRenderable(renderer, {
-        content: t`${bold(fg(theme.text.primary)("Select base model(s) to download ($0 · runs locally on your hardware)"))}`,
+        content: t`${bold(
+          fg(theme.text.primary)(
+            isCloudOnlyWithCloudOption
+              ? "Connect OpenAgents Cloud (Gemini Helium is free after login)"
+              : "Select base model(s) to download ($0 · runs locally on your hardware)"
+          )
+        )}`,
         width: "100%",
         height: 1,
         truncate: true
@@ -1410,12 +1418,12 @@ export function renderOnboardingWizard(
     )
     container.add(
       new TextRenderable(renderer, {
-        content:
-          "Download one or multiple base models (Space to toggle, 'a' for all). Manage & switch anytime in /models.",
+        content: isCloudOnlyWithCloudOption
+          ? state.recommendation.reason
+          : "Download one or multiple base models (Space to toggle, 'a' for all). Manage & switch anytime in /models.",
         fg: theme.text.secondary,
         width: "100%",
-        height: 1,
-        truncate: true
+        ...(isCloudOnlyWithCloudOption ? { wrapMode: "word" as const } : { height: 1, truncate: true })
       })
     )
 
@@ -1499,14 +1507,16 @@ export function renderOnboardingWizard(
         )
       }
 
-      container.add(
-        new TextRenderable(renderer, {
-          content: t`${fg(theme.text.muted)(`Downloads: ${state.downloadSourcesSummary}`)}`,
-          width: "100%",
-          height: 1,
-          truncate: true
-        })
-      )
+      if (state.modelChoices.some((c) => c.kind === "local")) {
+        container.add(
+          new TextRenderable(renderer, {
+            content: t`${fg(theme.text.muted)(`Downloads: ${state.downloadSourcesSummary}`)}`,
+            width: "100%",
+            height: 1,
+            truncate: true
+          })
+        )
+      }
     }
   }
 
@@ -1774,7 +1784,7 @@ export async function runFirstRunOnboarding(
       }
       let raw: string
       if (cloudCapabilities.cloudEnabled) {
-        writeOut("  [2] OpenAgents Cloud  (Gemini Helium · Neon · Carbon · /login)\n\n")
+        writeOut("  [2] OpenAgents Cloud  (Gemini Helium · free after login)\n\n")
         raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
         if (raw === "q" || raw === "quit") return { action: "cancelled" }
         if (raw === "s" || raw === "skip" || raw === "cloud" || raw === "2") {

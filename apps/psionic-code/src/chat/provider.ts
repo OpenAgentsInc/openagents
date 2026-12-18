@@ -391,7 +391,7 @@ export interface AvailableModelOption {
   readonly contextLimit?: number | undefined
   readonly maxSlots?: number | undefined
   readonly capabilities?: ProbedEndpointCapabilities | undefined
-  readonly status: "live" | "cloud" | "local-installed" | "not-installed"
+  readonly status: "live" | "cloud" | "local-installed" | "not-installed" | "login-required"
   readonly aliases?: ReadonlyArray<string> | undefined
   readonly localPsionic?: InstalledLocalPsionicModel | undefined
 }
@@ -983,6 +983,7 @@ export function withDownloadableLocalModelsForPicker(
   options: {
     readonly homeDir?: string | undefined
     readonly env?: NodeJS.ProcessEnv | undefined
+    readonly cloudAuth?: OpenAgentsStoredAuth | undefined
   } = {}
 ): ReadonlyArray<AvailableModelOption> {
   const homeDir = options.homeDir ?? os.homedir()
@@ -1068,6 +1069,14 @@ export function withDownloadableLocalModelsForPicker(
           "local/psionic-nemochonk"
         ]
       })
+    }
+  }
+
+  if (cloudCapabilities.cloudEnabled && !options.cloudAuth) {
+    for (const loggedOutModel of cloudCapabilities.getLoggedOutPickerCloudModels(env)) {
+      if (!out.some((m) => m.id.trim().toLowerCase() === loggedOutModel.id.toLowerCase())) {
+        out.push(loggedOutModel)
+      }
     }
   }
 

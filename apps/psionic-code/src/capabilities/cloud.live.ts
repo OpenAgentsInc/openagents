@@ -354,6 +354,23 @@ export const cloudCapabilities: CloudCapabilities = {
     return buildOpenAgentsCloudEndpointImpl(cloudAuth, modelId, env)
   },
 
+  getLoggedOutPickerCloudModels(env = process.env) {
+    const oaBaseUrl = normalizeBaseUrl(
+      readEnv(env, "OPENAGENTS_BASE_URL") ?? "https://openagents.com/api/v1"
+    )
+    return [
+      {
+        id: "google/gemini-helium",
+        label: "Gemini Helium",
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: oaBaseUrl,
+        status: "login-required",
+        aliases: ["helium", "gemini-helium", "openagents/helium"]
+      }
+    ]
+  },
+
   selectDefaultCloudCatalogEndpoint(catalog, mode) {
     return selectDefaultCloudCatalogEndpoint(catalog, mode)
   },
