@@ -205,10 +205,8 @@ export function formatEndpointBackend(
   endpoint: Pick<ChatEndpoint, "model" | "provider">
 ): string {
   const provider = endpoint.provider.trim().toLowerCase()
-  if (provider === "psionic-nemochonk") {
-    return "Local Metal"
-  }
   if (
+    provider === "psionic-nemochonk" ||
     provider === "psionic-pq4a" ||
     provider === "psionic-qwen4" ||
     provider === "psionic-local"

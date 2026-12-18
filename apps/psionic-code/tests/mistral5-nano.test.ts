@@ -14,8 +14,8 @@ import {
 } from "../src/chat/provider.ts"
 import { formatEndpointBackend, formatModelDisplayName } from "../src/tui/layout.ts"
 
-describe("Mistral 5 Nano (NemoChonk) local Metal integration", () => {
-  it("recognizes Mistral 5 Nano aliases and keeps single-slot Metal guard", () => {
+describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
+  it("recognizes Mistral 5 Nano aliases and keeps single-slot GPU guard", () => {
     expect(isSupportedLocalMistral5NanoModel("local/mistral-5-nano")).toBe(true)
     expect(isSupportedLocalMistral5NanoModel("mistral-5-nano")).toBe(true)
     expect(isSupportedLocalMistral5NanoModel("nemochonk")).toBe(true)
@@ -27,9 +27,41 @@ describe("Mistral 5 Nano (NemoChonk) local Metal integration", () => {
     expect(formatModelDisplayName({ model: "local/mistral-5-nano", provider: "psionic-nemochonk" })).toBe(
       "Mistral 5 Nano"
     )
+    const expectedBackend =
+      process.platform === "linux"
+        ? "Local CUDA"
+        : process.platform === "win32"
+          ? "Local GPU"
+          : "Local Metal"
     expect(formatEndpointBackend({ model: "local/mistral-5-nano", provider: "psionic-nemochonk" })).toBe(
-      "Local Metal"
+      expectedBackend
     )
+  })
+
+  it("discovers CUDA .ptxb kernel bundle when installed", () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "oa-nc-cuda-test-"))
+    try {
+      const binDir = path.join(tmpHome, ".openagents", "bin")
+      const modelDir = path.join(tmpHome, ".openagents", "models", "mistral-5-nano")
+      fs.mkdirSync(binDir, { recursive: true })
+      fs.mkdirSync(modelDir, { recursive: true })
+
+      const binPath = path.join(binDir, process.platform === "win32" ? "psionic-nemochonk-serve.exe" : "psionic-nemochonk-serve")
+      const ptxbPath = path.join(binDir, "nemochonk-kernels-cuda.ptxb")
+      fs.writeFileSync(binPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      fs.writeFileSync(ptxbPath, "PSPTX1")
+      fs.writeFileSync(path.join(modelDir, "params.json"), "{}\n")
+      fs.writeFileSync(path.join(modelDir, "tekken.json"), "{}\n")
+
+      const discovered = discoverInstalledLocalPsionicModels(tmpHome, {
+        PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "1"
+      })
+      const nano = discovered.find((m) => m.id === "local/mistral-5-nano")
+      expect(nano).toBeDefined()
+      expect(nano?.kernelsPath).toBe(ptxbPath)
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
   })
 
   it("discovers installed psionic-nemochonk-serve + mistral-5-nano weights and builds launch plan", () => {

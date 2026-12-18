@@ -424,7 +424,7 @@ const FLAGSHIP_PSIONIC_PROBES: ReadonlyArray<{
   },
   {
     id: "local/mistral-5-nano",
-    label: "Mistral 5 Nano — NemoChonk 95B-A7B (Local Metal)",
+    label: "Mistral 5 Nano — NemoChonk 95B-A7B (Local)",
     provider: "psionic-nemochonk",
     port: 8095,
     baseUrl: "http://127.0.0.1:8095/v1",

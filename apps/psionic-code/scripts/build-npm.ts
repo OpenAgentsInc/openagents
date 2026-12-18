@@ -93,7 +93,10 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
       "psionic-qwen4-serve",
       "qwen4-kernels-cuda.ptxb"
     ],
-    optionalNativeFiles: []
+    optionalNativeFiles: [
+      "psionic-nemochonk-serve",
+      "nemochonk-kernels-cuda.ptxb"
+    ]
   },
   {
     slug: "linux-arm64",

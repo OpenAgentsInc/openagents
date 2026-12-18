@@ -274,12 +274,31 @@ export function discoverInstalledLocalPsionicModels(
     const nemoSearchDirs = [...bundledBinDirs, path.join(homeDir, ".openagents", "bin")]
     const nemoBin = resolveExecutableInDirs(nemoBinName, nemoSearchDirs)
     if (nemoBin && isExecutableFile(nemoBin) && nemoParams && nemoTekken && !nemoHasPartFiles) {
-      const nemoKernels =
-        existingFile(path.join(path.dirname(nemoBin), "nemochonk-kernels.metal")) ??
-        existingFile(path.join(homeDir, ".openagents", "bin", "nemochonk-kernels.metal"))
+      const kernelNames =
+        process.platform === "darwin"
+          ? ["nemochonk-kernels.metal", "nemochonk-kernels-cuda.ptxb", "nemochonk-kernels-cuda.cu"]
+          : ["nemochonk-kernels-cuda.ptxb", "nemochonk-kernels-cuda.cu", "nemochonk-kernels.metal"]
+      const kernelDirs = [path.dirname(nemoBin), path.join(homeDir, ".openagents", "bin")]
+      let nemoKernels: string | undefined
+      for (const kn of kernelNames) {
+        for (const kd of kernelDirs) {
+          const hit = existingFile(path.join(kd, kn))
+          if (hit) {
+            nemoKernels = hit
+            break
+          }
+        }
+        if (nemoKernels) break
+      }
+      const nemoBackend =
+        process.platform === "linux"
+          ? "Local CUDA"
+          : process.platform === "win32"
+            ? "Local GPU"
+            : "Local Metal"
       found.push({
         id: "local/mistral-5-nano",
-        label: "Mistral 5 Nano — NemoChonk 95B-A7B (Local Metal)",
+        label: `Mistral 5 Nano — NemoChonk 95B-A7B (${nemoBackend})`,
         binaryPath: nemoBin,
         kernelsPath: nemoKernels,
         modelPath: nemoDir,
@@ -777,7 +796,23 @@ export async function probeListeningProcessExecutable(
       .map((line) => Number.parseInt(line.trim(), 10))
       .filter((pid) => Number.isInteger(pid) && pid > 1)
   } catch {
-    return undefined
+    if (platform === "linux") {
+      try {
+        const { stdout } = await execImpl("ss", ["-H", "-ltnp", `sport = :${port}`], {
+          timeout: 3_000
+        })
+        const seen = new Set<number>()
+        for (const m of stdout.matchAll(/\bpid=(\d+)\b/g)) {
+          const pid = Number.parseInt(m[1] ?? "", 10)
+          if (Number.isInteger(pid) && pid > 1) seen.add(pid)
+        }
+        pids = [...seen]
+      } catch {
+        return undefined
+      }
+    } else {
+      return undefined
+    }
   }
   if (pids.length === 0) return undefined
 
@@ -933,31 +968,47 @@ async function stopExistingPsionicOnPort(
     // ignore missing pid file
   }
 
+  const candPids = new Set<number>()
   try {
     const { stdout } = await execFileAsync("lsof", ["-ti", `tcp:${port}`, "-sTCP:LISTEN"], {
       timeout: 3000
     })
     for (const line of stdout.split(/\r?\n/)) {
       const pid = Number.parseInt(line.trim(), 10)
-      if (!Number.isInteger(pid) || pid <= 1) continue
-      try {
-        const commRes = await execFileAsync("ps", ["-ww", "-p", String(pid), "-o", "args="], {
-          timeout: 2000
-        })
-        const cmdline = commRes.stdout.trim()
-        if (
-          cmdline.includes("psionic-qwen4-serve") ||
-          cmdline.includes("psionic-nemochonk-serve") ||
-          cmdline.includes("psionic-inkling-serve")
-        ) {
-          pids.add(pid)
-        }
-      } catch {
-        // ignore vanished pid
-      }
+      if (Number.isInteger(pid) && pid > 1) candPids.add(pid)
     }
   } catch {
-    // lsof not found or port not listening
+    if (process.platform === "linux") {
+      try {
+        const { stdout } = await execFileAsync("ss", ["-H", "-ltnp", `sport = :${port}`], {
+          timeout: 3000
+        })
+        for (const m of stdout.matchAll(/\bpid=(\d+)\b/g)) {
+          const pid = Number.parseInt(m[1] ?? "", 10)
+          if (Number.isInteger(pid) && pid > 1) candPids.add(pid)
+        }
+      } catch {
+        // ss not available or port not listening
+      }
+    }
+  }
+
+  for (const pid of candPids) {
+    try {
+      const commRes = await execFileAsync("ps", ["-ww", "-p", String(pid), "-o", "args="], {
+        timeout: 2000
+      })
+      const cmdline = commRes.stdout.trim()
+      if (
+        cmdline.includes("psionic-qwen4-serve") ||
+        cmdline.includes("psionic-nemochonk-serve") ||
+        cmdline.includes("psionic-inkling-serve")
+      ) {
+        pids.add(pid)
+      }
+    } catch {
+      // ignore vanished pid
+    }
   }
 
   for (const pid of pids) {

@@ -105,6 +105,28 @@ describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
       existsOnDisk: false
     })
 
+    // Linux falls back to ss -H -ltnp when lsof is not installed
+    const linuxSs = await probeListeningProcessExecutable(8095, {
+      platform: "linux",
+      readlink: () => "/home/alice/.openagents/bin/psionic-nemochonk-serve",
+      existsSync: () => true,
+      execFile: async (cmd) => {
+        if (cmd === "lsof") throw new Error("ENOENT: lsof")
+        if (cmd === "ss") {
+          return {
+            stdout:
+              'LISTEN 0 64 127.0.0.1:8095 0.0.0.0:* users:(("psionic-nemocho",pid=69119,fd=12))\n'
+          }
+        }
+        throw new Error("unexpected")
+      }
+    })
+    expect(linuxSs).toEqual({
+      pid: 69119,
+      executablePath: "/home/alice/.openagents/bin/psionic-nemochonk-serve",
+      existsOnDisk: true
+    })
+
     // Fail-open when lsof errors or returns empty
     const failOpen = await probeListeningProcessExecutable(8093, {
       platform: "darwin",

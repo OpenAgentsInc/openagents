@@ -555,7 +555,7 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     )
       expect(session.getReasoningEffort()).toBe("auto")
 
-      // Round-aware IR6 auto effort schedule
+      // Round-aware IR6 Stage 1/2 auto effort schedule (medium baseline/synthesis -> high on error)
       expect(
         resolveRoundReasoningEffort({
           baseEffort: "auto",
@@ -566,7 +566,7 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
           lastRoundMutated: false,
           lastRoundBashFailed: false
         })
-      ).toBe("low")
+      ).toBe("medium")
       expect(
         resolveRoundReasoningEffort({
           baseEffort: "auto",
@@ -588,7 +588,7 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
           lastRoundMutated: true,
           lastRoundBashFailed: false
         })
-      ).toBe("low")
+      ).toBe("medium")
       expect(
         resolveRoundReasoningEffort({
           baseEffort: "auto",
@@ -599,7 +599,7 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
           lastRoundMutated: false,
           lastRoundBashFailed: true
         })
-      ).toBe("medium")
+      ).toBe("high")
       expect(
         resolveRoundReasoningEffort({
           baseEffort: "auto",
@@ -621,7 +621,7 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
           lastRoundMutated: false,
           lastRoundBashFailed: true
         })
-      ).toBe("low")
+      ).toBe("medium")
       // Explicit user effort wins (except "low" escalating after an error)
       expect(
         resolveRoundReasoningEffort({
