@@ -125,6 +125,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
   )
   const driver = options.driver ?? makeDefaultSessionDriver()
   const sessions = new Map<string, ManagedEngineSession>()
+  const creatingSessionIds = new Set<string>()
   let shuttingDown = false
 
   const toSummary = (entry: ManagedEngineSession): SessionSummaryInfo => {
@@ -241,60 +242,69 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     const nowMs = yield* Clock.currentTimeMillis
     const rawId = request.sessionID?.trim()
     const id = rawId && rawId.length > 0 ? rawId : nextRandomId("ses", nowMs)
-    if (sessions.has(id)) {
+    if (sessions.has(id) || creatingSessionIds.has(id)) {
       return yield* new InvalidRequestError({
         field: "sessionID",
         message: `Session '${id}' already exists`
       })
     }
+    creatingSessionIds.add(id)
     const cwd = request.cwd?.trim() || fallbackDirectory || defaultDirectory
-    const instance = yield* driver.createSession({
-      sessionID: id,
-      cwd,
-      request,
-      respawnCount: 0
-    })
-    const engineScope = yield* Scope.fork(hostScope)
-    const engineCtx = yield* Layer.buildWithScope(
-      compilePsionicEngineLayer({ sessionId: id }),
-      engineScope
-    ).pipe(withoutParentSpan)
-    const runner = Context.get(engineCtx, SessionRunner)
-    const bus = Context.get(engineCtx, SessionEventBus)
-    const nowIso = new Date(nowMs).toISOString()
+    return yield* Effect.gen(function* () {
+      const instance = yield* driver.createSession({
+        sessionID: id,
+        cwd,
+        request,
+        respawnCount: 0
+      })
+      const engineScope = yield* Scope.fork(hostScope)
+      const engineCtx = yield* Layer.buildWithScope(
+        compilePsionicEngineLayer({ sessionId: id }),
+        engineScope
+      ).pipe(withoutParentSpan)
+      const runner = Context.get(engineCtx, SessionRunner)
+      const bus = Context.get(engineCtx, SessionEventBus)
+      const nowIso = new Date(nowMs).toISOString()
 
-    const entry: ManagedEngineSession = {
-      id,
-      cwd,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-      createRequest: request,
-      maxEventBufferSize: Math.max(16, request.maxEventBufferSize ?? defaultBufferSize),
-      engineScope,
-      runner,
-      bus,
-      instance,
-      status: "idle",
-      turns: 0,
-      respawnCount: 0,
-      totalInputTokens: 0,
-      totalOutputTokens: 0,
-      nextSeq: 1,
-      logBuffer: [],
-      logSubscribers: new Set(),
-      pendingApprovals: new Map(),
-      settledApprovals: new Map()
-    }
-    sessions.set(id, entry)
-    appendLog(entry, "session_created", {}, nowMs)
-    const summary = toSummary(entry)
-    yield* feed.publish({
-      type: "session.created",
-      directory: cwd,
-      sessionID: id,
-      data: summary as unknown as Record<string, unknown>
-    })
-    return summary
+      const entry: ManagedEngineSession = {
+        id,
+        cwd,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        createRequest: request,
+        maxEventBufferSize: Math.max(16, request.maxEventBufferSize ?? defaultBufferSize),
+        engineScope,
+        runner,
+        bus,
+        instance,
+        status: "idle",
+        turns: 0,
+        respawnCount: 0,
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        nextSeq: 1,
+        logBuffer: [],
+        logSubscribers: new Set(),
+        pendingApprovals: new Map(),
+        settledApprovals: new Map()
+      }
+      sessions.set(id, entry)
+      appendLog(entry, "session_created", {}, nowMs)
+      const summary = toSummary(entry)
+      yield* feed.publish({
+        type: "session.created",
+        directory: cwd,
+        sessionID: id,
+        data: summary as unknown as Record<string, unknown>
+      })
+      return summary
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          creatingSessionIds.delete(id)
+        })
+      )
+    )
   })
 
   const promptSession = Effect.fn("PsionicServer.SessionHost.promptSession")(function* (

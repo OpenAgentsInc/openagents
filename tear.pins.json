@@ -4,6 +4,15 @@
   "outDir": "tests/tear-regressions",
   "pins": [
     {
+      "id": "agent-session-host-concurrent-create",
+      "kind": "property",
+      "file": "packages/agent/tests/psionicEngineLifecycle.tear.ts",
+      "token": "tpbt1_VFBCVAEB1vbgYTnIFL8BAAABAAAAAgECAAABAGQVIAU",
+      "rounds": true,
+      "roundMaxLen": 2,
+      "out": "packages/agent/tests/psionicEngineLifecycle.dst.ts"
+    },
+    {
       "id": "effect-acp-rpc-drop-cancel",
       "kind": "bug",
       "file": "packages/effect-acp/rpc.tear.ts",

@@ -16,6 +16,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 /** Single-host model tests (`*.tear.ts`). */
 export const MODEL_SUITES = [
   "packages/effect-acp/rpc.tear.ts",
+  "packages/voice/tests/ambientController.tear.ts",
+  "packages/voice/tests/voiceClient.tear.ts",
+  "packages/agent/tests/keyedMutex.tear.ts",
+  "packages/agent/tests/psionicEngineLifecycle.tear.ts",
+  "packages/shared/tests/effectFlock.tear.ts",
   "apps/desktop/src/main/authModeCoordinator.tear.ts",
   "apps/psionic-code/tests/tear/prompt-cache-stability.tear.ts",
   "apps/psionic-code/tests/tear/turn-lifecycle-races.tear.ts",
@@ -25,6 +30,7 @@ export const MODEL_SUITES = [
 
 /** Multi-host process system tests (`*.system.ts`). */
 export const SYSTEM_SUITES = [
+  "packages/effect-acp/acpTransports.system.ts",
   "apps/web/src/tests/tear/hostHubStream.system.ts",
   "apps/psionic-code/tests/tear/server-attach-and-handoff.system.ts"
 ]
