@@ -64,6 +64,8 @@
     "effect": "catalog:effect"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
+    "@anomaly/tear-browser": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

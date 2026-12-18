@@ -33,7 +33,10 @@ export default defineConfig({
     maxWorkers: 4,
     include: [
       "packages/**/*.dst.ts",
+      "packages/**/*.dst.test.ts",
       "apps/**/*.dst.ts",
+      "apps/**/*.dst.test.ts",
+      "tests/tear-regressions/**/*.ts",
       "apps/psionic-code/tests/tear-*.test.ts"
     ],
     testTimeout: 30_000

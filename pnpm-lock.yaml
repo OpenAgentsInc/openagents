@@ -165,8 +165,11 @@ settings:
 catalogs:
   default:
     '@anomaly/tear':
-      specifier: 0.3.1
-      version: 0.3.1
+      specifier: 0.4.0
+      version: 0.4.0
+    '@anomaly/tear-browser':
+      specifier: 0.4.0
+      version: 0.4.0
     '@cloudflare/oxlint-config':
       specifier: 0.2.0
       version: 0.2.0
@@ -221,7 +224,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.3.1(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@anomaly/tear-browser':
+        specifier: 'catalog:'
+        version: 0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
       '@cloudflare/oxlint-config':
         specifier: 'catalog:'
         version: 0.2.0(oxlint@1.97.0(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)))(tsrs@7.1.0-rc.1)(vite-plus@1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3))
@@ -285,7 +291,7 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.3.1(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@tailwindcss/vite':
         specifier: 'catalog:'
         version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))
@@ -346,7 +352,7 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.3.1(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
         version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
@@ -419,7 +425,10 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.3.1(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@anomaly/tear-browser':
+        specifier: 'catalog:'
+        version: 0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
       '@confect/test':
         specifier: 10.6.0
         version: 10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@confect/server@10.6.0(@confect/core@10.6.0(convex@1.51.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0(@opentelemetry/api@1.9.0)))(convex@1.51.0(react@19.3.1))(effect@4.2.0))(convex-test@0.0.75(convex@1.51.0(react@19.3.1)))(convex@1.51.0(react@19.3.1))(effect@4.2.0)
@@ -483,7 +492,7 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.3.1(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -495,7 +504,7 @@ importers:
     devDependencies:
       '@anomaly/tear':
         specifier: 'catalog:'
-        version: 0.3.1(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -521,6 +530,9 @@ importers:
         specifier: 4.2.0
         version: 4.2.0
     devDependencies:
+      '@anomaly/tear':
+        specifier: 'catalog:'
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -549,6 +561,12 @@ importers:
         specifier: 4.2.0
         version: 4.2.0
     devDependencies:
+      '@anomaly/tear':
+        specifier: 'catalog:'
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      '@anomaly/tear-browser':
+        specifier: 'catalog:'
+        version: 0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4
@@ -571,6 +589,9 @@ importers:
         specifier: workspace:*
         version: link:../shared
     devDependencies:
+      '@anomaly/tear':
+        specifier: 'catalog:'
+        version: 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
       '@effect/vitest':
         specifier: catalog:effect
         version: 4.2.0(effect@4.2.0)(vitest@5.1.2)
@@ -595,40 +616,45 @@ importers:
 
 packages:
 
-  '@anomaly/tear-cli-darwin-arm64@0.3.1':
-    resolution: {integrity: sha512-c4POHTqXfoz0uVhh4rqWjXiVQ4hNaWAR7gq/uGR/KCDCAt+vgDMcasJzzL9Gi7Fr50lFCAndNq2qPyoRux1TTA==}
+  '@anomaly/tear-browser@0.4.0':
+    resolution: {integrity: sha512-cQoNxftw3GhJx2CSu1b6+dHSGhUe2q5p6SLy5YC+jSI57fTO3PH9gh2KfPwuazZGqNFYlbmK0doV3AZ6H/kvjQ==}
+    peerDependencies:
+      '@anomaly/tear': ^0.4.0
+
+  '@anomaly/tear-cli-darwin-arm64@0.4.0':
+    resolution: {integrity: sha512-afTnNvhKzwRfjMdGED6o/WlMFkjJWbCUjI2z8Fju3iuMxwHzJ5kUZ/qH3PFoTTx0gP17sviMFfU4YloMh3MtJQ==}
     cpu: [arm64]
     os: [darwin]
 
-  '@anomaly/tear-cli-darwin-x64@0.3.1':
-    resolution: {integrity: sha512-UfnIW4Jl4NjVTa9ZRMe+vePyW2xObzuzXmIuV2KkMd8+2xoCYNXomIa03VXFkxo/r3oABjzflv82tFyUGL70VA==}
+  '@anomaly/tear-cli-darwin-x64@0.4.0':
+    resolution: {integrity: sha512-1ImBNiKexankpSis554/4bqFHM4+TOtZDKgJsilOxNhbVOf4oNUFlpODFcLdJDvTEBAM5VQhcx6vXsoNu4rkJA==}
     cpu: [x64]
     os: [darwin]
 
-  '@anomaly/tear-cli-linux-arm64@0.3.1':
-    resolution: {integrity: sha512-Icrp4CN5Uo467Su+iG470qGhiHQJbzTFYV/OqPeXwYLbFFhNcm7U9RQc+Z5hDrAmnaogDAQJsSAu2DBNpAxaoA==}
+  '@anomaly/tear-cli-linux-arm64@0.4.0':
+    resolution: {integrity: sha512-VoxLmAoLTRtqoL8J67mP92dgcYrD79axQQ6jNC4xIEcoN25MaJ/NdTlDb3SKLl9mi6SgWUWKYqxknT2hbBLLEQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@anomaly/tear-cli-linux-x64@0.3.1':
-    resolution: {integrity: sha512-P2Q6m4ExjmyHAJg5l1baQ3yYgYdfPGym9N4KGvQfYrzwVF8OrYCHa9Rw/mopcmMAq79g5FKH6LOnbx4Skq31Fw==}
+  '@anomaly/tear-cli-linux-x64@0.4.0':
+    resolution: {integrity: sha512-jzBTpsc1masrV6J4p5IB332vko6vZV2qgKeuHoR91gZh939i0VCqMh2EEHF9YRncbYrs4GyJRfkA0qeFC/d+6Q==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@anomaly/tear-cli-win32-arm64@0.3.1':
-    resolution: {integrity: sha512-PpEaPJyjqwEfqYqfIwJTY0Vo33Uzw6g2FV6iuMz9Y0KHMnfnKs8iy4fH80aUMoL+Otr1wrX/Uw+zNvvw8nIuuA==}
+  '@anomaly/tear-cli-win32-arm64@0.4.0':
+    resolution: {integrity: sha512-Kvtai9ag1jGT0w+2JHevfOWOz/VvwU7/CGtF5Z6ZrVDr9XLNNj28VnNQoX/fejJVbvCSiG/liuFg/lzNf2KYSA==}
     cpu: [arm64]
     os: [win32]
 
-  '@anomaly/tear-cli-win32-x64@0.3.1':
-    resolution: {integrity: sha512-ADweZJMb5LAh870331xhFwgupLQmW63BqnzgFEpnYCfKxkIfXxfvuOE9U2SkSYJcKSJNIrRMte2CTHsJVnghqQ==}
+  '@anomaly/tear-cli-win32-x64@0.4.0':
+    resolution: {integrity: sha512-ExrnJG9L6pA61yYS+SocnKrBKomrvvsI4KileYFf2sP+K2HwxOA8dLk4bqGfJSfygc0ZKvp8wRWv0xPM5KVoUw==}
     cpu: [x64]
     os: [win32]
 
-  '@anomaly/tear@0.3.1':
-    resolution: {integrity: sha512-6js2miEDbKt+cd5QjAwKfN1Ume/9AS1daFE5J4DgOX6QBqRVf5TlfLBvwNAkoJP1qrwsjF2pCiomeKPdV7t5pA==}
+  '@anomaly/tear@0.4.0':
+    resolution: {integrity: sha512-qn9IZvQZnnf76S7FkC0sp9VvFrze9fDb5KbexRCrid4tB4SDkvkgB5yMZdxY9A6j3rLARLb2cJ0HBzCr3b2Y/w==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -3408,6 +3434,11 @@ packages:
     resolution: {integrity: sha512-V9kOzaItwDgqlryhXysQsAXUEKi5O7kqWUaP3dXI7MLvkPqWWMb4wVb1QAtmEDCKI+XIAINsZoNKMFF7sZb1eg==}
     engines: {node: '>=16.0.0'}
 
+  playwright-core@1.62.1:
+    resolution: {integrity: sha512-wPYSwEBJY9GHraISXqyqtx0na0LpO3XEX7jNDhntbex7tzUS7kLnZsOlFruFJB4Hi/rhDMjXGqHewDZ68nYZVw==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   plist@3.1.0:
     resolution: {integrity: sha512-uysumyrvkUX0rX/dEVqt8gC3sTBzd4zoWfLeS29nb53imdaXVvLINYXTI2GNqzaMuvacNx4uJQ8+b3zXR0pkgQ==}
     engines: {node: '>=10.4.0'}
@@ -3907,32 +3938,37 @@ packages:
 
 snapshots:
 
-  '@anomaly/tear-cli-darwin-arm64@0.3.1':
+  '@anomaly/tear-browser@0.4.0(@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2))':
+    dependencies:
+      '@anomaly/tear': 0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)
+      playwright-core: 1.62.1
+
+  '@anomaly/tear-cli-darwin-arm64@0.4.0':
     optional: true
 
-  '@anomaly/tear-cli-darwin-x64@0.3.1':
+  '@anomaly/tear-cli-darwin-x64@0.4.0':
     optional: true
 
-  '@anomaly/tear-cli-linux-arm64@0.3.1':
+  '@anomaly/tear-cli-linux-arm64@0.4.0':
     optional: true
 
-  '@anomaly/tear-cli-linux-x64@0.3.1':
+  '@anomaly/tear-cli-linux-x64@0.4.0':
     optional: true
 
-  '@anomaly/tear-cli-win32-arm64@0.3.1':
+  '@anomaly/tear-cli-win32-arm64@0.4.0':
     optional: true
 
-  '@anomaly/tear-cli-win32-x64@0.3.1':
+  '@anomaly/tear-cli-win32-x64@0.4.0':
     optional: true
 
-  '@anomaly/tear@0.3.1(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)':
+  '@anomaly/tear@0.4.0(effect@4.2.0)(typescript@5.9.3)(vitest@5.1.2)':
     optionalDependencies:
-      '@anomaly/tear-cli-darwin-arm64': 0.3.1
-      '@anomaly/tear-cli-darwin-x64': 0.3.1
-      '@anomaly/tear-cli-linux-arm64': 0.3.1
-      '@anomaly/tear-cli-linux-x64': 0.3.1
-      '@anomaly/tear-cli-win32-arm64': 0.3.1
-      '@anomaly/tear-cli-win32-x64': 0.3.1
+      '@anomaly/tear-cli-darwin-arm64': 0.4.0
+      '@anomaly/tear-cli-darwin-x64': 0.4.0
+      '@anomaly/tear-cli-linux-arm64': 0.4.0
+      '@anomaly/tear-cli-linux-x64': 0.4.0
+      '@anomaly/tear-cli-win32-arm64': 0.4.0
+      '@anomaly/tear-cli-win32-x64': 0.4.0
       effect: 4.2.0
       typescript: 5.9.3
       vitest: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
@@ -6274,6 +6310,8 @@ snapshots:
       pvtsutils: 1.3.6
       pvutils: 1.2.0
       tslib: 2.9.1
+
+  playwright-core@1.62.1: {}
 
   plist@3.1.0:
     dependencies:

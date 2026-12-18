@@ -5,14 +5,16 @@ description: Add tear tests to OpenAgents and read their failures. Property-base
 
 # tear
 
-tear finds bugs by generating inputs (property tests) or sequences of actions (model tests) against **your real code**, then **shrinks** any failure to a minimal case and prints a **replay token** (`tpbt1_…`) that reproduces it exactly. Nothing is mocked except external services, which tear stands in for at the network boundary.
+tear finds bugs by generating inputs (property tests) or sequences of actions (model tests) against **your real code**, then **shrinks** any failure to a minimal case and prints a **replay token** (`tpbt2_…` for property tests, `tpbt1_…` for model tests) that reproduces it exactly. Nothing is mocked except external services, which tear stands in for at the network boundary.
 
 ## OpenAgents Workspace Conventions
 
-- `@anomaly/tear` is pinned in `pnpm-workspace.yaml` (`catalog:`) and installed at the workspace root. Add `"@anomaly/tear": "catalog:"` to a package's `devDependencies` when importing it from that package.
+- `@anomaly/tear` (`0.4.0`) and `@anomaly/tear-browser` (`0.4.0`) are pinned in `pnpm-workspace.yaml` (`catalog:`) and wired into workspace `devDependencies`.
 - **Property-based tests** (`@anomaly/tear/pbt` + `@anomaly/tear/pbt/vitest`) live beside existing Vitest tests (`*.pbt.test.ts` / `*.test.ts`) and run inside `pnpm test:packages` / `pnpm --dir <pkg> test` with no Bun dependency.
-- **Model & system tests** (`*.tear.ts`, `*.system.ts`) run via `pnpm exec tear test <file>` or `pnpm test:tear` (requires `bun` on `PATH`). Use `@anomaly/tear/host/effect` (`EffectHostScheduler`, `effectHost`, `effect`) for Effect 4 services.
-- **Exported regression tests**: `pnpm exec tear export <file> --replay <token> --runner vitest` compiles shrunk repros into static Vitest tests.
+- **Model & system tests** (`*.tear.ts`, `*.system.ts`) are registered in `scripts/tear-runner.mjs` and run via `pnpm test:tear` (requires `bun` on `PATH`). Use `@anomaly/tear/host/effect` (`EffectHostScheduler`, `effectHost`, `effect`) for Effect 4 services.
+- **Browser UI state-tree tests** (`*.tear.tsx` via `browser()` from `@anomaly/tear-browser`) run via `pnpm test:tear:ui` and support `--record <DIR>` + `pnpm exec tear view <DIR>` (`createFrameSeriesRecorder` / `createTerminalSpanRecorder` from `@anomaly/tear/host/record`).
+- **Regression pinning & DST gate**: Pin shrunk counterexamples into `tear.pins.json` with `pnpm exec tear pin <file> <token>`, export static Vitest tests with `pnpm exec tear export --pins --runner vitest`, and keep `pnpm test:tear:pins:check` + `pnpm test:tear:dst` green (both gated in `pnpm verify`).
+- **Planted-bug & determinism gates**: Run `pnpm test:tear:planted` (verifies every registered model catches its `bug:` variant), `pnpm test:tear:determinism` (verifies `--replay <token> --twice`), and `pnpm test:tear:soak` (`--schedule random`, `PBT_PROFILE=nightly`).
 - **Coax boundary**: keep pure Coax invariants (`runtime/`, `protocols/`, `apps/cli/`) in Coax `#forall` + `#authority` (`coax mutate --changed`). Use Tear for TypeScript / Effect 4 / Web / Desktop / Swift concurrency and protocol testing.
 - `.tear-failures/` is gitignored at the repo root.
 
@@ -133,7 +135,9 @@ pnpm exec tear test [FILE] [--test ID] [--runs N] [--seed S] [--max-steps N] [--
                     [--schedule random|pct] [--concurrency N] [--plant-bug | --fixed]
                     [--replay TOKEN [--twice]] [--record DIR] [--json]
 pnpm exec tear view DIR | pnpm exec tear view --explore FILE
-pnpm exec tear pin FILE TOKEN
+pnpm exec tear pin FILE TOKEN --id <ID> [--plant-bug] [--pin-out PATH]
 pnpm exec tear export --pins --runner vitest [--check]
+pnpm test:tear && pnpm test:tear:dst && pnpm test:tear:pins:check
+pnpm test:tear:planted && pnpm test:tear:determinism && pnpm test:tear:soak
 pnpm exec tear doctor
 ```

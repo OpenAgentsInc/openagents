@@ -1,0 +1,195 @@
+#!/usr/bin/env node
+/**
+ * Workspace Tear test runner (`@anomaly/tear@0.4.0`).
+ *
+ * Centralizes all registered `*.tear.ts`, `*.system.ts`, and `*.tear.tsx` suites
+ * so `test:tear`, `test:tear:planted`, `test:tear:determinism`, `test:tear:soak`,
+ * and `test:tear:ui` stay strictly in sync.
+ */
+import { spawnSync } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+
+/** Single-host model tests (`*.tear.ts`). */
+export const MODEL_SUITES = [
+  "packages/effect-acp/rpc.tear.ts",
+  "apps/desktop/src/main/authModeCoordinator.tear.ts",
+  "apps/psionic-code/tests/tear/prompt-cache-stability.tear.ts",
+  "apps/psionic-code/tests/tear/turn-lifecycle-races.tear.ts",
+  "apps/psionic-code/tests/tear/subagent-and-task-scopes.tear.ts",
+  "apps/psionic-code/tests/tear/tui-split-and-remount.tear.ts"
+]
+
+/** Multi-host process system tests (`*.system.ts`). */
+export const SYSTEM_SUITES = [
+  "apps/web/src/tests/tear/hostHubStream.system.ts",
+  "apps/psionic-code/tests/tear/server-attach-and-handoff.system.ts"
+]
+
+/** Browser component & UI state-tree tests (`*.tear.tsx`). */
+export const BROWSER_SUITES = []
+
+export const CORE_SUITES = [...MODEL_SUITES, ...SYSTEM_SUITES]
+
+function runTear(args, opts = {}) {
+  const res = spawnSync("pnpm", ["exec", "tear", ...args], {
+    cwd: ROOT,
+    stdio: opts.capture ? ["ignore", "pipe", "pipe"] : "inherit",
+    encoding: "utf8",
+    timeout: opts.timeoutMs ?? 180_000,
+    env: { ...process.env, ...(opts.env ?? {}) }
+  })
+  if (res.error) {
+    throw res.error
+  }
+  return res
+}
+
+function cmdRun(extraArgs) {
+  const res = runTear(["test", ...CORE_SUITES, "--fixed", "--schedule", "pct", "--runs", "25", ...extraArgs])
+  process.exit(res.status ?? 1)
+}
+
+function cmdUi(extraArgs) {
+  if (BROWSER_SUITES.length === 0) {
+    console.log("tear-runner(ui): no *.tear.tsx browser suites registered yet; skipping.")
+    process.exit(0)
+  }
+  const res = runTear(["test", ...BROWSER_SUITES, "--fixed", "--runs", "10", ...extraArgs])
+  process.exit(res.status ?? 1)
+}
+
+function cmdPlanted(extraArgs) {
+  const suites = [...CORE_SUITES, ...BROWSER_SUITES]
+  let failures = 0
+  for (const suite of suites) {
+    const res = runTear(
+      ["test", suite, "--plant-bug", "--schedule", "pct", "--runs", "25", "--json", ...extraArgs],
+      { capture: true, timeoutMs: 120_000 }
+    )
+    const stdout = (res.stdout ?? "").trim()
+    let parsed = null
+    for (const line of stdout.split("\n").reverse()) {
+      const trimmed = line.trim()
+      if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+        try {
+          parsed = JSON.parse(trimmed)
+          break
+        } catch {
+          // keep scanning
+        }
+      }
+    }
+    const caught = res.status === 1 || parsed?.verdict === "fail" || parsed?.status === "fail"
+    if (!caught) {
+      failures += 1
+      console.error(
+        `FAIL planted-bug not caught: ${suite} (exit=${res.status}, verdict=${parsed?.verdict ?? "unknown"})`
+      )
+      if (res.stderr) console.error(res.stderr.slice(0, 800))
+    } else {
+      const bug = parsed?.bug ?? "planted"
+      const token = parsed?.failure?.replayToken ?? parsed?.lastReplayToken ?? parsed?.lastToken ?? "n/a"
+      const op =
+        parsed?.failure?.origin?.operator ??
+        parsed?.failure?.kind?.name ??
+        parsed?.failure?.kind?.message ??
+        "caught"
+      console.log(`PASS planted-bug caught: ${suite} [bug=${bug}] -> ${op} (${token.slice(0, 22)}...)`)
+    }
+  }
+  if (failures > 0) {
+    console.error(`planted-bug verification failed: ${failures}/${suites.length} suites did not catch their planted bug.`)
+    process.exit(1)
+  }
+  console.log(`PASS planted-bug verification: ${suites.length}/${suites.length} suites caught their planted bugs.`)
+}
+
+function cmdDeterminism() {
+  const pinsPath = path.join(ROOT, "tear.pins.json")
+  if (!fs.existsSync(pinsPath)) {
+    console.error("FAIL tear.pins.json not found at workspace root.")
+    process.exit(1)
+  }
+  const manifest = JSON.parse(fs.readFileSync(pinsPath, "utf8"))
+  const pins = Array.isArray(manifest.pins) ? manifest.pins : []
+  if (pins.length === 0) {
+    console.log("PASS tear determinism: 0 pins in tear.pins.json.")
+    process.exit(0)
+  }
+  let failures = 0
+  for (const pin of pins) {
+    const args = ["test", pin.file, "--replay", pin.token, "--twice"]
+    if (typeof pin.bug === "string") {
+      args.push("--bug", pin.bug)
+    } else if (pin.bug === true) {
+      args.push("--plant-bug")
+    } else {
+      args.push("--fixed")
+    }
+    const res = runTear(args, { capture: true, timeoutMs: 120_000 })
+    // A bug pin exits 1 on deterministic reproduction; divergence prints "diverged" or exits 2/3.
+    const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`
+    const diverged = /diverg/i.test(combined) || res.status === 2 || res.status === 3
+    const expectedOk = pin.bug ? res.status === 1 && !diverged : res.status === 0 && !diverged
+    if (!expectedOk) {
+      failures += 1
+      console.error(`FAIL determinism check for pin ${pin.id} (${pin.file}): exit=${res.status}`)
+      console.error(combined.slice(0, 1000))
+    } else {
+      console.log(`PASS determinism (--twice): ${pin.id} (${pin.file})`)
+    }
+  }
+  if (failures > 0) {
+    process.exit(1)
+  }
+  console.log(`PASS tear determinism: ${pins.length}/${pins.length} pinned tokens replayed identically twice.`)
+}
+
+function cmdSoak(extraArgs) {
+  console.log("=== Soak 1/3: Single-host Tear models (--schedule random --runs 100) ===")
+  const r1 = runTear(["test", ...MODEL_SUITES, "--fixed", "--schedule", "random", "--runs", "100", ...extraArgs], {
+    timeoutMs: 300_000
+  })
+  if (r1.status !== 0) process.exit(r1.status ?? 1)
+
+  console.log("=== Soak 2/3: Multi-host Tear systems (--schedule random --runs 60) ===")
+  const r2 = runTear(["test", ...SYSTEM_SUITES, "--fixed", "--schedule", "random", "--runs", "60", ...extraArgs], {
+    timeoutMs: 300_000
+  })
+  if (r2.status !== 0) process.exit(r2.status ?? 1)
+
+  console.log("=== Soak 3/3: Nightly PBT profile (1,000 cases/property) ===")
+  const r3 = spawnSync("pnpm", ["test:packages"], {
+    cwd: ROOT,
+    stdio: "inherit",
+    timeout: 300_000,
+    env: { ...process.env, PBT_PROFILE: "nightly" }
+  })
+  process.exit(r3.status ?? 1)
+}
+
+const [subcmd = "run", ...rest] = process.argv.slice(2)
+switch (subcmd) {
+  case "run":
+    cmdRun(rest)
+    break
+  case "ui":
+    cmdUi(rest)
+    break
+  case "planted":
+    cmdPlanted(rest)
+    break
+  case "determinism":
+    cmdDeterminism()
+    break
+  case "soak":
+    cmdSoak(rest)
+    break
+  default:
+    console.error(`Unknown tear-runner subcommand: ${subcmd}`)
+    process.exit(2)
+}

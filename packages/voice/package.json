@@ -94,6 +94,7 @@
     "pack:check": "pnpm run build && npm pack --dry-run"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
     "@effect/vitest": "catalog:effect",
     "@types/node": "catalog:",
     "effect": "catalog:effect",

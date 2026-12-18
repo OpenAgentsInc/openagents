@@ -5,7 +5,8 @@ packages:
   - 'packages/*'
 
 catalog:
-  "@anomaly/tear": 0.3.1
+  "@anomaly/tear": 0.4.0
+  "@anomaly/tear-browser": 0.4.0
   "@cloudflare/oxlint-config": 0.2.0
   "@tailwindcss/vite": ^4.1.0
   "@types/node": ^24.0.0
@@ -69,13 +70,14 @@ minimumReleaseAgeExclude:
   - '@effect/ui-devtools@4.2.0'
   - '@effect/vitest@4.2.0'
   - effect@4.2.0
-  - '@anomaly/tear@0.3.1'
-  - '@anomaly/tear-cli-darwin-arm64@0.3.1'
-  - '@anomaly/tear-cli-darwin-x64@0.3.1'
-  - '@anomaly/tear-cli-linux-arm64@0.3.1'
-  - '@anomaly/tear-cli-linux-x64@0.3.1'
-  - '@anomaly/tear-cli-win32-arm64@0.3.1'
-  - '@anomaly/tear-cli-win32-x64@0.3.1'
+  - '@anomaly/tear@0.4.0'
+  - '@anomaly/tear-browser@0.4.0'
+  - '@anomaly/tear-cli-darwin-arm64@0.4.0'
+  - '@anomaly/tear-cli-darwin-x64@0.4.0'
+  - '@anomaly/tear-cli-linux-arm64@0.4.0'
+  - '@anomaly/tear-cli-linux-x64@0.4.0'
+  - '@anomaly/tear-cli-win32-arm64@0.4.0'
+  - '@anomaly/tear-cli-win32-x64@0.4.0'
 
 patchedDependencies:
   '@opentui/core@0.9.18': patches/@opentui__core@0.9.18.patch

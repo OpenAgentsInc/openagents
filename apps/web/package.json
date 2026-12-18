@@ -73,6 +73,7 @@
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
+    "@anomaly/tear-browser": "catalog:",
     "@confect/test": "10.6.0",
     "@effect/vitest": "catalog:effect",
     "@tailwindcss/vite": "catalog:",

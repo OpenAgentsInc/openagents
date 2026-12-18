@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "runner": "vitest",
+  "outDir": "tests/tear-regressions",
+  "pins": [
+    {
+      "id": "effect-acp-rpc-drop-cancel",
+      "kind": "bug",
+      "file": "packages/effect-acp/rpc.tear.ts",
+      "token": "tpbt1_VFBCVAEBsxiADk5zZUMBAAQFAAAAAQACADvFJAU",
+      "bug": true,
+      "out": "packages/effect-acp/rpc.dst.ts"
+    }
+  ]
+}
