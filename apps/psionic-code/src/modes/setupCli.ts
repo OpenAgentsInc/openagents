@@ -905,7 +905,7 @@ export function buildOnboardingModelChoices(
       kind: "cloud",
       id: "cloud",
       label: "OpenAgents Cloud",
-      detail: "Hosted models (v0.3+ cloud profile)",
+      detail: "Gemini 4 Helium · Neon · Carbon ($50 3d Helium Credits · /login)",
       sourcesLabel: "OpenAgents Cloud"
     })
   }
@@ -1774,7 +1774,7 @@ export async function runFirstRunOnboarding(
       }
       let raw: string
       if (cloudCapabilities.cloudEnabled) {
-        writeOut("  [2] OpenAgents Cloud\n\n")
+        writeOut("  [2] OpenAgents Cloud  (Gemini 4 Helium · Neon · Carbon · /login)\n\n")
         raw = (await ask("  Choice [1]: ")).trim().toLowerCase()
         if (raw === "q" || raw === "quit") return { action: "cancelled" }
         if (raw === "s" || raw === "skip" || raw === "cloud" || raw === "2") {

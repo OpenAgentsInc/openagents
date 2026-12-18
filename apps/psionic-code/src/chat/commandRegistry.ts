@@ -818,7 +818,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
       return {
         kind: "output",
-        text: `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Neon or Carbon via OpenAgents Cloud.`
+        text: `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Helium, Neon, or Carbon via OpenAgents Cloud.`
       }
     }
     const currentProvider = ctx.getEndpoint().provider

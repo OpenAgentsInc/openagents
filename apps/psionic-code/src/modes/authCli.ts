@@ -112,8 +112,12 @@ export async function runLoginCli(options: LoginCliOptions = {}): Promise<number
   const whoami = await fetchOpenAgentsWhoami()
   const creditsNote =
     whoami.usdCredits !== undefined ? ` · Credits: $${whoami.usdCredits.toFixed(2)}` : ""
+  const heliumNote =
+    whoami.heliumCreditsUsd !== undefined
+      ? ` · Helium Credits: $${whoami.heliumCreditsUsd.toFixed(2)}`
+      : ""
   process.stdout.write(
-    `\nLogged in to ${res.auth.origin} as ${res.auth.email || res.auth.label}${creditsNote}\n` +
+    `\nLogged in to ${res.auth.origin} as ${res.auth.email || res.auth.label}${creditsNote}${heliumNote}\n` +
       `Unlocked ${discovered.models.length} cloud model(s). Run 'psi' or 'psi --cloud' to start chatting.\n`
   )
   return 0
@@ -141,7 +145,10 @@ export async function runWhoamiCli(): Promise<number> {
     `Origin:  ${whoami.origin}`,
     `Account: ${whoami.email || whoami.label || whoami.accountId || "signed-in"}`,
     ...(whoami.accountId ? [`ID:      ${whoami.accountId}`] : []),
-    ...(whoami.usdCredits !== undefined ? [`Credits: $${whoami.usdCredits.toFixed(2)}`] : [])
+    ...(whoami.usdCredits !== undefined ? [`Credits: $${whoami.usdCredits.toFixed(2)}`] : []),
+    ...(whoami.heliumCreditsUsd !== undefined
+      ? [`Helium Credits: $${whoami.heliumCreditsUsd.toFixed(2)} (Helium only)`]
+      : [])
   ]
   process.stdout.write(`${lines.join("\n")}\n`)
   return 0

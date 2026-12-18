@@ -834,7 +834,7 @@ export function resolveSubagentEndpoint(
       error:
         options.mode === "local"
           ? `Subagent model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in --local mode. Switch mode with /mode auto or /mode cloud.`
-          : `Subagent model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Neon or Carbon via OpenAgents Cloud.`
+          : `Subagent model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Helium, Neon, or Carbon via OpenAgents Cloud.`
     }
   }
   if (trimmed === parentEndpoint.model) {
@@ -2262,7 +2262,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         model: {
           type: "string",
           description: cloudCapabilities.cloudEnabled
-            ? "Optional model override from the active catalog or OpenAgents Cloud (e.g. 'neon' / 'google/gemini-4-neon', 'carbon' / 'google/gemini-4-carbon', 'inherit', or any catalog model ID). Omit to use the configured default subagent model or inherit the parent model."
+            ? "Optional model override from the active catalog or OpenAgents Cloud (e.g. 'helium' / 'google/gemini-4-helium', 'neon' / 'google/gemini-4-neon', 'carbon' / 'google/gemini-4-carbon', 'inherit', or any catalog model ID). Omit to use the configured default subagent model or inherit the parent model."
             : "Optional local Psionic model override from the active catalog (e.g. 'local/pq4a', 'local/psionic-inkling-2-mini', 'inherit'). Omit to use the configured default subagent model or inherit the parent model."
         },
         reasoning_effort: {

@@ -27,6 +27,7 @@ import {
   LOCAL_PSIONIC_DEFINE_ARGS,
   verifyLocalBundle
 } from "./verify-local-bundle.ts"
+import { verifyCloudBundle } from "./verify-cloud-bundle.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
@@ -247,11 +248,14 @@ export function buildProfileCompileArgs(profile: NpmBuildProfile): readonly stri
   if (profile === "cloud") {
     return [
       "--conditions=psionic-cloud",
+      "--conditions=psionic-delegates",
       "--conditions=psionic-dev-tbench",
       "--define",
       '__PSIONIC_BUILD_PROFILE__="cloud"',
       "--define",
       "__PSIONIC_FEATURE_CLOUD__=true",
+      "--define",
+      "__PSIONIC_FEATURE_DELEGATES__=true",
       "--define",
       "__PSIONIC_FEATURE_REMOTE__=true",
       "--define",
@@ -303,7 +307,7 @@ function parseArgs(argv: readonly string[]): {
   let compress: BuildReleaseCompression = "none"
   let emitChecksums = false
   let releaseBaseUrl: string | undefined
-  let profile: NpmBuildProfile = "local-psionic"
+  let profile: NpmBuildProfile = "cloud"
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -575,7 +579,7 @@ function buildPlatformPackage(
   outDir: string,
   binDir: string,
   version: string,
-  profile: NpmBuildProfile = "local-psionic"
+  profile: NpmBuildProfile = "cloud"
 ): string {
   const pkgDir = path.join(outDir, `psionic-code-${spec.slug}`)
   const targetBinDir = path.join(pkgDir, "bin")
@@ -816,6 +820,24 @@ if (isDirectExecution) {
     }
     console.log(
       `[build-npm] wrote verified purity receipt: ${path.join(opts.outDir, "purity-receipt.json")}`
+    )
+  } else if (opts.profile === "cloud") {
+    console.log(`[build-npm] running v0.3 unified Local+Cloud bundle verification gate…`)
+    const receipt = verifyCloudBundle({ outDir: opts.outDir })
+    const passedCount = receipt.checks.filter((c) => c.passed).length
+    console.log(
+      `[build-npm] cloud gate: ${receipt.ok ? "PASS" : "FAIL"} (${passedCount}/${receipt.checks.length} smoke)`
+    )
+    if (!receipt.ok) {
+      for (const chk of receipt.checks) {
+        if (!chk.passed) {
+          console.error(`[build-npm] CLOUD GATE FAIL (${chk.name}): ${chk.detail}`)
+        }
+      }
+      process.exit(1)
+    }
+    console.log(
+      `[build-npm] wrote verified cloud receipt: ${path.join(opts.outDir, "cloud-receipt.json")}`
     )
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/psionic-code",
-  "version": "0.2.2",
+  "version": "0.3.0-rc.1",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -47,6 +47,7 @@
     "test:cloud": "vitest run --config vitest.cloud.config.ts --maxWorkers=1",
     "test:dev": "vitest run --config vitest.dev.config.ts --maxWorkers=1",
     "verify:purity": "bun scripts/verify-local-bundle.ts",
+    "verify:cloud": "bun scripts/verify-cloud-bundle.ts",
     "dev": "bun src/cli.ts",
     "start": "bun src/cli.ts",
     "build:npm": "bun scripts/build-npm.ts",

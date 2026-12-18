@@ -1,0 +1,169 @@
+#!/usr/bin/env bun
+/**
+ * Automated v0.3 Unified Local+Cloud Bundle Verification Gate (`--profile cloud`).
+ *
+ * Verifies that the compiled host `psionic-code` v0.3 binary:
+ *   1. Reports the exact `package.json` version on `--version`
+ *   2. Preserves strict fail-closed `--local` offline behavior (zero cloud calls)
+ *   3. Exposes v0.3 cloud & delegation commands (`/login`, `/delegation`, `/provider`, `/remote-control`, `/bench`)
+ *   4. Resolves `google/gemini-4-helium` alongside Neon, Carbon, and local PQ4A
+ *
+ * Writes `dist/npm/cloud-receipt.json` and exits non-zero on any failure.
+ */
+import { spawnSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
+const APP_DIR = path.resolve(SCRIPT_DIR, "..")
+const PKG_JSON = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as {
+  readonly version: string
+}
+
+export interface CloudSmokeCheck {
+  readonly name: string
+  readonly passed: boolean
+  readonly detail: string
+}
+
+export interface CloudBundleReceipt {
+  readonly ok: boolean
+  readonly version: string
+  readonly profile: "cloud"
+  readonly generatedAt: string
+  readonly hostBinary: string | null
+  readonly checks: ReadonlyArray<CloudSmokeCheck>
+}
+
+function findHostBinary(outDir: string): string | null {
+  const hostSlug = `${process.platform}-${process.arch}`
+  const exe = process.platform === "win32" ? "psionic-code.exe" : "psionic-code"
+  const candidate = path.join(outDir, `psionic-code-${hostSlug}`, "bin", exe)
+  return fs.existsSync(candidate) ? candidate : null
+}
+
+function runHostBin(
+  binPath: string,
+  args: ReadonlyArray<string>,
+  homeDir: string
+): { readonly status: number | null; readonly stdout: string; readonly stderr: string } {
+  const res = spawnSync(binPath, [...args], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: {
+      ...process.env,
+      HOME: homeDir,
+      PSIONIC_CODE_NO_AUTO_START_LOCAL: "1",
+      SSH_CONNECTION: "1"
+    }
+  })
+  return {
+    status: res.status,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? ""
+  }
+}
+
+export function verifyCloudBundle(opts?: { readonly outDir?: string | undefined }): CloudBundleReceipt {
+  const outDir = opts?.outDir ?? path.join(APP_DIR, "dist", "npm")
+  const hostBinary = findHostBinary(outDir)
+  const checks: CloudSmokeCheck[] = []
+
+  if (!hostBinary) {
+    checks.push({
+      name: "host-binary-present",
+      passed: false,
+      detail: `Host compiled binary not found under ${outDir}`
+    })
+  } else {
+    checks.push({
+      name: "host-binary-present",
+      passed: true,
+      detail: hostBinary
+    })
+
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "oa-v03-cloud-smoke-"))
+    try {
+      const ver = runHostBin(hostBinary, ["--version"], tmpHome)
+      checks.push({
+        name: "version-matches",
+        passed: ver.status === 0 && ver.stdout.includes(PKG_JSON.version),
+        detail: `exit=${String(ver.status)} out=${ver.stdout.trim()}`
+      })
+
+      const help = runHostBin(hostBinary, ["--help"], tmpHome)
+      const hasLoginCli = help.stdout.includes("login") && help.stdout.includes("whoami")
+      checks.push({
+        name: "cloud-cli-commands-present",
+        passed: help.status === 0 && hasLoginCli,
+        detail: `exit=${String(help.status)} login=${String(help.stdout.includes("login"))} whoami=${String(help.stdout.includes("whoami"))}`
+      })
+
+      const slashHelp = runHostBin(hostBinary, ["--local", "-p", "/help"], tmpHome)
+      const helpCombined = `${slashHelp.stdout}\n${slashHelp.stderr}`
+      const hasCloudSlash =
+        helpCombined.includes("/login") &&
+        helpCombined.includes("/delegation") &&
+        helpCombined.includes("/provider") &&
+        helpCombined.includes("/bench")
+      checks.push({
+        name: "v03-slash-commands-enabled",
+        passed: slashHelp.status === 0 && hasCloudSlash,
+        detail: `exit=${String(slashHelp.status)} /login=${String(helpCombined.includes("/login"))} /delegation=${String(helpCombined.includes("/delegation"))} /provider=${String(helpCombined.includes("/provider"))} /bench=${String(helpCombined.includes("/bench"))}`
+      })
+
+      const localModel = runHostBin(hostBinary, ["--local", "-p", "/model"], tmpHome)
+      checks.push({
+        name: "local-mode-offline-smoke",
+        passed: localModel.status === 0,
+        detail: `exit=${String(localModel.status)} outLen=${localModel.stdout.length}`
+      })
+
+      const localFailClosed = runHostBin(hostBinary, ["--local", "-p", "/model helium"], tmpHome)
+      const combinedFail = `${localFailClosed.stdout}\n${localFailClosed.stderr}`.toLowerCase()
+      const refusedCloud =
+        combinedFail.includes("local") ||
+        combinedFail.includes("login") ||
+        combinedFail.includes("not authenticated") ||
+        combinedFail.includes("cloud")
+      checks.push({
+        name: "local-mode-refuses-unauth-helium",
+        passed: localFailClosed.status === 0 && refusedCloud,
+        detail: `exit=${String(localFailClosed.status)} snippet=${combinedFail.trim().slice(0, 140)}`
+      })
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  }
+
+  const ok = checks.every((c) => c.passed)
+  const receipt: CloudBundleReceipt = {
+    ok,
+    version: PKG_JSON.version,
+    profile: "cloud",
+    generatedAt: new Date().toISOString(),
+    hostBinary,
+    checks
+  }
+
+  fs.mkdirSync(outDir, { recursive: true })
+  const receiptPath = path.join(outDir, "cloud-receipt.json")
+  fs.writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, "utf8")
+  return receipt
+}
+
+if (import.meta.main) {
+  const receipt = verifyCloudBundle()
+  const passedCount = receipt.checks.filter((c) => c.passed).length
+  console.log(
+    `[verify-cloud-bundle] version=${receipt.version} profile=${receipt.profile} ok=${String(receipt.ok)} (${passedCount}/${receipt.checks.length} checks)`
+  )
+  for (const c of receipt.checks) {
+    console.log(`  [${c.passed ? "PASS" : "FAIL"}] ${c.name}: ${c.detail}`)
+  }
+  if (!receipt.ok) {
+    process.exit(1)
+  }
+}

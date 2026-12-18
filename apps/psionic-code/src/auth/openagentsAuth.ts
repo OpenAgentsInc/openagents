@@ -64,6 +64,7 @@ const AuthTokenResponse = Schema.Struct({
   account: Schema.optionalKey(Schema.String),
   expires_in: Schema.optionalKey(Schema.Number),
   usd_credits_micros: Schema.optionalKey(Schema.Number),
+  helium_credits_micros: Schema.optionalKey(Schema.Number),
   error: Schema.optionalKey(Schema.String),
   detail: Schema.optionalKey(Schema.String),
   message: Schema.optionalKey(Schema.String),
@@ -83,6 +84,7 @@ const AuthMeResponse = Schema.Struct({
   email: Schema.optionalKey(Schema.String),
   label: Schema.optionalKey(Schema.String),
   usd_credits_micros: Schema.optionalKey(Schema.Number),
+  helium_credits_micros: Schema.optionalKey(Schema.Number),
   user: Schema.optionalKey(
     Schema.Struct({
       id: Schema.optionalKey(Schema.String),
@@ -362,6 +364,7 @@ export interface OpenAgentsWhoamiResult {
   readonly label?: string | undefined
   readonly authKind?: OpenAgentsAuthKind | undefined
   readonly usdCredits?: number | undefined
+  readonly heliumCreditsUsd?: number | undefined
 }
 
 /**
@@ -404,6 +407,10 @@ export async function fetchOpenAgentsWhoami(
       const accountId = me.account ?? me.accountId ?? auth.accountId
       const usdCredits =
         me.usd_credits_micros !== undefined ? me.usd_credits_micros / 1_000_000 : undefined
+      const heliumCreditsUsd =
+        me.helium_credits_micros !== undefined && me.helium_credits_micros > 0
+          ? me.helium_credits_micros / 1_000_000
+          : undefined
       return {
         loggedIn: me.authenticated !== false,
         origin: auth.origin,
@@ -411,7 +418,8 @@ export async function fetchOpenAgentsWhoami(
         email,
         label,
         authKind: auth.authKind,
-        usdCredits
+        usdCredits,
+        heliumCreditsUsd
       }
     }
   }

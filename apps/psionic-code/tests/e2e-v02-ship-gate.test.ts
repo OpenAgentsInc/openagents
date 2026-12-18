@@ -1082,8 +1082,8 @@ print(json.dumps({
     }
   })
 
-  it("12. Locked v0.2 exclusions, CLI gates, version 0.2.0, and 4-layer purity receipt contract", () => {
-    expect(PSIONIC_CODE_VERSION).toMatch(/^0\.2\.\d+(?:-.+)?$/)
+  it("12. Locked v0.2/v0.3 exclusions, CLI gates, version format, and build receipt contract", () => {
+    expect(PSIONIC_CODE_VERSION).toMatch(/^0\.[23]\.\d+(?:-.+)?$/)
 
     // Feature flags & slash command exclusions in local profile
     const flags = getPsionicFeatureFlags()
@@ -1131,7 +1131,11 @@ print(json.dumps({
 
     const help = runCli(["--help"])
     expect(help.status).toBe(0)
-    if (!isCloudFeatureEnabled() || CLI_SPEC.isCompiledBinary) {
+    const isLocalCompiled =
+      CLI_SPEC.isCompiledBinary &&
+      fs.existsSync(PURITY_RECEIPT_PATH) &&
+      !fs.existsSync(path.join(APP_DIR, "dist", "npm", "cloud-receipt.json"))
+    if (!isCloudFeatureEnabled() && (!CLI_SPEC.isCompiledBinary || isLocalCompiled)) {
       for (const forbidden of ["login", "--cloud", "self-hosted-runner", "provider"]) {
         const re = forbidden.startsWith("--")
           ? new RegExp(forbidden.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
