@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.2-rc.1] - 2026-12-18
+
+### Added & Fixed
+- **Mistral 5 Nano (`local/mistral-5-nano`) Apple Metal 4 (`>130 tok/s`) & Linux CUDA + AVX-VNNI (`~55 tok/s`) Bundled Sidecars (`build-npm.ts`, `localPsionic.ts`, `layout.ts`):**
+  - Bundled the optimized Metal 4 `psionic-nemochonk-serve` + `nemochonk-kernels.metal` in `@openagentsinc/psionic-code-darwin-arm64` and the hybrid CUDA + DDR5 AVX-VNNI `psionic-nemochonk-serve` + `nemochonk-kernels-cuda.ptxb` (`PSPTX1` native `sm_89` CUBIN + PTX fallback) in `@openagentsinc/psionic-code-linux-x64`.
+  - Added Linux `.ptxb` / `.cu` kernel discovery, `Local CUDA` backend labels for `psionic-nemochonk`, `ss -H -ltnp` port-unload fallback on Linux distros without `lsof`, and full PID-exit synchronization in `stopExistingPsionicOnPort` so `/tmp/psionic-metal-heavy.lock` is cleanly released across `:8093` ↔ `:8095` swaps.
+- **Single-Slot Harness & Multi-Round Prefix-Cache Parity for `local/mistral-5-nano` (`provider.ts`, `turnLoop.ts`, `toolSurfaceAssembler.ts`, `turnSystemOne.ts`, `turnToolExecutor.ts`):**
+  - Preserved `[THINK]…[/THINK]` `reasoning_content` across multi-round tool calls (`99%+` KV/GDP prefix-cache reuse, `~200–400 ms` TTFT at `13K–20K` context), enabled greedy `temperature: 0` (`0.35` on `escape-attractor` recovery) for full GPU-argmax MTP speculation, locked session `reasoning_effort` (`auto` → `low`, `medium`/`high` → `high`, `xhigh` → `max`) across rounds so `[MODEL_SETTINGS]` never invalidates the prefix cache, and extended single-slot tool-surface & Turn-1 briefing stability to `psionic-nemochonk`.
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed
