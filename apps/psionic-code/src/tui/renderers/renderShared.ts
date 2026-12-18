@@ -345,6 +345,80 @@ export function truncateText(text: string, maxChars: number): string {
   return `${text.slice(0, maxChars - 1)}…`
 }
 
+export interface VisualLineTruncationResult {
+  readonly lines: ReadonlyArray<string>
+  readonly hiddenLines: number
+  readonly truncated: boolean
+}
+
+function wrapLogicalLineToWidth(line: string, width: number): Array<string> {
+  if (line.length <= width) return [line]
+  const chunks: Array<string> = []
+  let start = 0
+  while (start < line.length) {
+    const remaining = line.length - start
+    if (remaining <= width) {
+      chunks.push(line.slice(start))
+      break
+    }
+    const slice = line.slice(start, start + width)
+    const lastSpace = slice.lastIndexOf(" ")
+    if (lastSpace > Math.floor(width / 2)) {
+      chunks.push(slice.slice(0, lastSpace))
+      start += lastSpace + 1
+    } else {
+      chunks.push(slice)
+      start += width
+    }
+  }
+  return chunks
+}
+
+/**
+ * Truncate logical output lines to at most `maxVisualLines` wrapped rows of `maxWidth` columns.
+ * When a long single line (such as minified JSON) wraps past `maxVisualLines`, the final visible
+ * row is terminated with `...` and the remaining wrapped/logical rows are counted in `hiddenLines`.
+ */
+export function truncateOutputToVisualLines(
+  rawLines: ReadonlyArray<string>,
+  maxVisualLines: number,
+  maxWidth: number
+): VisualLineTruncationResult {
+  const limit = Math.max(1, Math.floor(maxVisualLines))
+  const width = Math.max(12, Math.floor(maxWidth))
+  const visible: Array<string> = []
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const rawLine = rawLines[i]!
+    const chunks = wrapLogicalLineToWidth(rawLine, width)
+    for (let c = 0; c < chunks.length; c += 1) {
+      if (visible.length < limit) {
+        visible.push(chunks[c]!)
+      } else {
+        const remainingInCurrent = chunks.length - c
+        let remainingAfter = 0
+        for (let j = i + 1; j < rawLines.length; j += 1) {
+          const nextLine = rawLines[j]!
+          remainingAfter += nextLine.length <= width ? 1 : Math.ceil(nextLine.length / width)
+        }
+        const lastIdx = visible.length - 1
+        if (lastIdx >= 0 && remainingInCurrent > 0) {
+          const last = visible[lastIdx]!
+          const trimmed = last.length + 3 <= width ? last : last.slice(0, Math.max(1, width - 3))
+          visible[lastIdx] = `${trimmed.trimEnd()}...`
+        }
+        return {
+          lines: visible,
+          hiddenLines: remainingInCurrent + remainingAfter,
+          truncated: true
+        }
+      }
+    }
+  }
+
+  return { lines: visible, hiddenLines: 0, truncated: false }
+}
+
 export function buildFileLinkUrl(
   filePath: string | undefined,
   cwd?: string

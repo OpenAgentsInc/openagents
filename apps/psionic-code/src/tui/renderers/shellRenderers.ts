@@ -22,6 +22,7 @@ import {
   readStringArg,
   resolveEffectiveVisualState,
   splitNonTrailingLines,
+  truncateOutputToVisualLines,
   truncateText,
   type BashTailLine,
   type BashTailStats,
@@ -220,24 +221,35 @@ export function renderBashTool(input: ToolRenderInput, ctx: ToolRenderContext): 
 
   // Settled state
   const maxLinesPerStream = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_COLLAPSED_OUTPUT_LINES
+  const availableWidth = Math.max(20, (ctx.maxWidth ?? 96) - 7)
   let hiddenLines = 0
 
   if (stdoutLines.length > 0) {
-    const shownStdout = stdoutLines.slice(0, maxLinesPerStream)
-    shownStdout.forEach((line, idx) => {
+    const stdoutSlice = ctx.verbose
+      ? {
+          lines: stdoutLines.slice(0, maxLinesPerStream),
+          hiddenLines: Math.max(0, stdoutLines.length - maxLinesPerStream)
+        }
+      : truncateOutputToVisualLines(stdoutLines, maxLinesPerStream, availableWidth)
+    stdoutSlice.lines.forEach((line, idx) => {
       const gutter = lines.length === 0 && idx === 0 ? PSIONIC_GLYPHS.resultConnector : "     "
       lines.push(makeLine(gutter, line, "secondary"))
     })
-    hiddenLines += Math.max(0, stdoutLines.length - shownStdout.length)
+    hiddenLines += stdoutSlice.hiddenLines
   }
 
   if (stderrLines.length > 0) {
-    const shownStderr = stderrLines.slice(0, maxLinesPerStream)
-    shownStderr.forEach((line, idx) => {
+    const stderrSlice = ctx.verbose
+      ? {
+          lines: stderrLines.slice(0, maxLinesPerStream),
+          hiddenLines: Math.max(0, stderrLines.length - maxLinesPerStream)
+        }
+      : truncateOutputToVisualLines(stderrLines, maxLinesPerStream, availableWidth)
+    stderrSlice.lines.forEach((line, idx) => {
       const gutter = lines.length === 0 && idx === 0 ? PSIONIC_GLYPHS.resultConnector : "     "
       lines.push(makeLine(gutter, line, "error", { isStderr: true }))
     })
-    hiddenLines += Math.max(0, stderrLines.length - shownStderr.length)
+    hiddenLines += stderrSlice.hiddenLines
   }
 
   if (hiddenLines > 0) {

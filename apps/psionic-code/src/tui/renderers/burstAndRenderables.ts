@@ -386,6 +386,11 @@ export function partitionToolCallsWithBursts(
 // OpenTUI Renderable Builders (`selectable: false` Gutters + Links)
 // ---------------------------------------------------------------------------
 
+export interface CreateToolCallRenderableOptions {
+  readonly onToggleExpand?: (() => void) | undefined
+  readonly isExpanded?: boolean | undefined
+}
+
 /**
  * Build a complete OpenTUI `BoxRenderable` for any `ToolRenderPlan`.
  * Returns `undefined` when `plan.silent === true` (e.g. `todowrite`/`get_dynamic_tools` at rest).
@@ -393,9 +398,13 @@ export function partitionToolCallsWithBursts(
 export function createToolCallRenderable(
   renderer: CliRenderer,
   plan: ToolRenderPlan,
-  theme: PsionicThemeTokens
+  theme: PsionicThemeTokens,
+  options?: CreateToolCallRenderableOptions
 ): BoxRenderable | undefined {
   if (plan.silent) return undefined
+
+  const canClickExpand = Boolean(options?.onToggleExpand && plan.truncatedLineCount > 0)
+  const canClickCollapse = Boolean(options?.onToggleExpand && options?.isExpanded)
 
   const root = new BoxRenderable(renderer, {
     id: `psionic-tool-${plan.toolId}`,
@@ -406,6 +415,13 @@ export function createToolCallRenderable(
     paddingRight: 1
   })
 
+  if (canClickExpand) {
+    root.onMouseDown = (event) => {
+      if (event && typeof event.button === "number" && event.button !== 0) return
+      options?.onToggleExpand?.()
+    }
+  }
+
   // Row 1: `● ` (selectable: false) + bold friendly name + `(args)` + optional badge
   const headerRow = new BoxRenderable(renderer, {
     width: "100%",
@@ -413,6 +429,12 @@ export function createToolCallRenderable(
     flexShrink: 0,
     alignItems: "flex-start"
   })
+  if (canClickCollapse && !canClickExpand) {
+    headerRow.onMouseDown = (event) => {
+      if (event && typeof event.button === "number" && event.button !== 0) return
+      options?.onToggleExpand?.()
+    }
+  }
   headerRow.add(
     new TextRenderable(renderer, {
       content: `${PSIONIC_GLYPHS.bullet} `,

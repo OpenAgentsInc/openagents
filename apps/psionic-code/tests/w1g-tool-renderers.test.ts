@@ -371,6 +371,52 @@ describe("Wave 1G — Per-Tool Renderer Registry (R2-09 / R2-29)", () => {
     expect(settledVerbose.truncatedLineCount).toBe(0)
   })
 
+  it("truncates long single-line Bash output (e.g. minified JSON) after 3 visual lines with '...' and supports click-to-expand", () => {
+    const longJson = JSON.stringify(
+      Array.from({ length: 8 }, (_, i) => ({
+        number: 14820 + i,
+        title: `Issue title number ${i} with plenty of descriptive text to wrap across many rows`,
+        labels: ["enhancement", "engine", "priority:P0"]
+      }))
+    )
+
+    const collapsed = renderToolCall(
+      {
+        id: "t-bash-long-json",
+        name: "bash",
+        state: "success",
+        outcome: "ok",
+        exitCode: 0,
+        args: { command: "gh issue list --json number,title,labels" },
+        stdout: longJson,
+        durationMs: 420
+      },
+      baseCtx({ verbose: false, maxWidth: 80 })
+    )
+
+    const contentLines = collapsed.lines.filter((l) => !l.isTruncationHint)
+    expect(contentLines.length).toBe(3)
+    expect(contentLines[2]?.text.endsWith("...")).toBe(true)
+    expect(collapsed.truncatedLineCount).toBeGreaterThan(0)
+    expect(collapsed.lines.some((l) => l.isTruncationHint)).toBe(true)
+
+    const expanded = renderToolCall(
+      {
+        id: "t-bash-long-json",
+        name: "bash",
+        state: "success",
+        outcome: "ok",
+        exitCode: 0,
+        args: { command: "gh issue list --json number,title,labels" },
+        stdout: longJson,
+        durationMs: 420
+      },
+      baseCtx({ verbose: true, maxWidth: 80 })
+    )
+    expect(expanded.truncatedLineCount).toBe(0)
+    expect(expanded.lines[0]?.text).toBe(longJson)
+  })
+
   it("renders Glob, Grep, Agent inline ├─/└─ tree, WebFetch, WebSearch, MCP (progress/KV/>10k warning), LSP, Plan, AskUserQuestion, and silent tools", () => {
     // Glob & Grep
     const globPlan = renderToolCall(

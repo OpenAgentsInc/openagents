@@ -81,13 +81,16 @@ export class ChatAppToolStreamManager {
   private readonly groups: Array<{ readonly group: CollapsedReadSearchGroup; readonly wrapper: BoxRenderable }> = []
   private readonly wrapperSlots = new WeakMap<BoxRenderable, RenderSlot<Renderable>>()
   private readonly onToolUpsert: ((call: ToolRenderInput) => void) | undefined
+  private readonly expandedToolIds: Set<string>
 
   constructor(
     registry: ToolRendererRegistry = defaultToolRendererRegistry,
-    onToolUpsert?: (call: ToolRenderInput) => void
+    onToolUpsert?: (call: ToolRenderInput) => void,
+    expandedToolIds: Set<string> = new Set<string>()
   ) {
     this.registry = registry
     this.onToolUpsert = onToolUpsert
+    this.expandedToolIds = expandedToolIds
   }
 
   private getWrapperSlot(wrapper: BoxRenderable): RenderSlot<Renderable> {
@@ -306,8 +309,24 @@ export class ChatAppToolStreamManager {
   }
 
   private paintSingleWrapper(renderer: CliRenderer, wrapper: BoxRenderable, input: ToolRenderInput, ctx: ToolRenderContext): void {
+    const isExpanded = this.expandedToolIds.has(input.id)
+    const effectiveCtx = isExpanded && !ctx.verbose ? { ...ctx, verbose: true } : ctx
     this.getWrapperSlot(wrapper).renderInto((c) => {
-      const node = createToolCallRenderable(renderer, renderToolCall(input, ctx, this.registry), ctx.theme)
+      const node = createToolCallRenderable(
+        renderer,
+        renderToolCall(input, effectiveCtx, this.registry),
+        effectiveCtx.theme,
+        {
+          isExpanded,
+          onToggleExpand: () => {
+            if (this.expandedToolIds.has(input.id)) this.expandedToolIds.delete(input.id)
+            else this.expandedToolIds.add(input.id)
+            const latest = this.entries.get(input.id)?.input ?? input
+            this.paintSingleWrapper(renderer, wrapper, latest, ctx)
+            renderer.requestRender()
+          }
+        }
+      )
       if (node) c.add(node)
     })
   }
@@ -637,6 +656,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     }
   })
 
+  const expandedToolIds = new Set<string>()
   const buildToolRenderContext = (): ToolRenderContext => ({
     theme: deps.getTheme(), verbose: verboseTranscript, blinkOn: blinkController.isBlinkOn(),
     prefersReducedMotion: deps.getReducedMotion(), maxWidth: Math.max(40, (renderer.width || 100) - 4),
@@ -923,8 +943,32 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
             turnBox.add(createCollapsedReadSearchGroupRenderable(renderer, group, toolCtx))
             group.dispose()
           } else {
-            const node = createToolCallRenderable(renderer, renderToolCall(tSeg.call, toolCtx), theme)
-            if (node) turnBox.add(node)
+            const call = tSeg.call
+            const wrapper = new BoxRenderable(renderer, { width: "100%", flexDirection: "column" })
+            const slot = new RenderSlot<Renderable>(wrapper)
+            const paintStaticTool = (): void => {
+              const isExpanded = expandedToolIds.has(call.id)
+              const effectiveCtx = isExpanded && !toolCtx.verbose ? { ...toolCtx, verbose: true } : toolCtx
+              slot.renderInto((c) => {
+                const node = createToolCallRenderable(
+                  renderer,
+                  renderToolCall(call, effectiveCtx),
+                  theme,
+                  {
+                    isExpanded,
+                    onToggleExpand: () => {
+                      if (expandedToolIds.has(call.id)) expandedToolIds.delete(call.id)
+                      else expandedToolIds.add(call.id)
+                      paintStaticTool()
+                      renderer.requestRender()
+                    }
+                  }
+                )
+                if (node) c.add(node)
+              })
+            }
+            paintStaticTool()
+            turnBox.add(wrapper)
           }
         }
       } else if (seg.kind === "prose") {
@@ -1028,7 +1072,7 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     sessionStore.beginTurn({ turnId: turnItemId, turnNumber: turnId, prompt })
     const liveToolManager = new ChatAppToolStreamManager(defaultToolRendererRegistry, (call) => {
       sessionStore.upsertToolPart(turnItemId, call)
-    })
+    }, expandedToolIds)
     activeTurnLiveTools = liveToolManager
     const preToolSteps: Array<StaticTurnPreToolStep> = []
     let currentRoundReasoningElapsedMs: number | undefined
