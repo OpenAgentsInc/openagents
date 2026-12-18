@@ -133,6 +133,8 @@ import {
 import {
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
+  isOpenAgentsFullCatalogAdmin,
+  isPubliclyVisibleModelOption,
   isSupportedLocalMistral5NanoModel,
   isSupportedLocalModel,
   matchCatalogModel,
@@ -811,6 +813,12 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           text: policyCheck.reason ?? `Model '${knownCloud.id}' is blocked by enterprise policy.`
         }
       }
+      if (!isOpenAgentsFullCatalogAdmin(cloudAuth) && !isPubliclyVisibleModelOption(knownCloud)) {
+        return {
+          kind: "output",
+          text: `Model '${args}' is not available for this account. Available models: local/pq4a, local/mistral-5-nano, google/gemini-helium.`
+        }
+      }
       if (cloudAuth) {
         const nextEndpoint = buildOpenAgentsCloudEndpoint(cloudAuth, knownCloud.id)
         ctx.setEndpoint(nextEndpoint)
@@ -822,7 +830,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
       return {
         kind: "output",
-        text: `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Helium, Neon, or Carbon via OpenAgents Cloud.`
+        text: `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Gemini Helium via OpenAgents Cloud.`
       }
     }
     const currentProvider = ctx.getEndpoint().provider

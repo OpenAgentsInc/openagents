@@ -673,11 +673,33 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       )
     )
 
-    if (!resolved.ok) {
+    const allowDeferredEndpointForSlash =
+      options.allowSlashCommands !== false &&
+      !options.goal &&
+      !options.rsi &&
+      combinedPrompt.trim().startsWith("/")
+
+    let deferredEndpointError: string | undefined
+    if (!resolved.ok && !allowDeferredEndpointForSlash) {
       return emitEarlyError(1, resolved.error.message, "error", "", options.model ?? "")
     }
+    if (!resolved.ok) {
+      deferredEndpointError = resolved.error.message
+    }
 
-    const { endpoint, catalog, cloudAuth, mode } = resolved.selection
+    const { endpoint, catalog, cloudAuth, mode } = resolved.ok
+      ? resolved.selection
+      : {
+          mode: (options.mode ?? "local") as ExecutionMode,
+          endpoint: {
+            provider: "psionic",
+            protocol: "openai" as const,
+            baseUrl: "http://127.0.0.1:8093/v1",
+            model: "unconfigured"
+          },
+          catalog: [],
+          cloudAuth: undefined
+        }
     const storedPrefs = readStoredPreferences(options.homeDir)
     const reasoningEffort: ReasoningEffortProfile =
       options.reasoningEffort ?? storedPrefs?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
@@ -1348,6 +1370,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             }
             return slashRes.exitCode
           }
+        }
+
+        if (deferredEndpointError !== undefined) {
+          return emitEarlyError(1, deferredEndpointError, "error", "", options.model ?? "")
         }
 
         if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
