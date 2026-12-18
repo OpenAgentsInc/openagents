@@ -2,6 +2,14 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.0-rc.13] - 2026-12-17
+
+### Fixed & Changed
+- **Compact 3-Line `WelcomeCard` (`welcomeCard.ts`, `chromeHelpers.ts`):** Streamlined the startup `WelcomeCard` to 3 rows matching the 3-row `Ψ` emblem (`Psionic Code v0.2.0-rc.13`, `PQ4A · Local CUDA` / `PQ4A · Local Metal`, and `~/Work` / `~/repo · ├ branch`), folding the backend label onto the model line and removing `effort:auto`.
+- **Full-Bleed Terminal Background via OSC 11 / OSC 111 (`shutdown.ts`, `chatApp.ts`, `setupCli.ts`):** Emits dynamic XTerm OSC 11 (`\x1b]11;#000000\x07`, matching `theme.surface.ground`) on TUI/onboarding entry and `/theme` switches, and restores the user's native terminal background via OSC 111 on exit and editor/job suspend — making Omarchy (`foot`, `ghostty`, `alacritty`, `kitty`) `14px` window padding and `split-footer` scrollback seamless `#000000` full-bleed out of the box.
+- **Dev Flag Gate for Experimental `Mistral 5 Nano` (`features.ts`, `commands.ts`, `localPsionic.ts`, `provider.ts`, `modelManager.ts`, `setupCli.ts`):** Hid experimental `local/mistral-5-nano` from `/model`, `/models`, `psionic-code models`, and first-run onboarding unless explicitly enabled via `--experimental-mistral-5-nano` (or `PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO=1`), keeping default `v0.2` installs focused strictly on the winning `PQ4A 1217` (`v35_L11_24`) checkpoint.
+- **Bundled Sidecar Discovery in `/doctor` (`doctorCli.ts`):** Included bundled platform npm `bin/` directories (`resolveBundledPsionicBinDirs`) in `/doctor` binary search paths so `npx psionic-code@rc doctor` reports `PASS` on Linux/macOS without requiring manual copy into `~/.openagents/bin/`.
+
 ## [0.2.0-rc.12] - 2026-12-17
 
 ### Fixed & Changed

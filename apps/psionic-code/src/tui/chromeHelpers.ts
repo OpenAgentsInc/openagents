@@ -542,8 +542,13 @@ export function buildWelcomeHeaderRenderable(options: {
       {
         version: PSIONIC_CODE_VERSION,
         modelName: options.endpoint ? formatModelDisplayName(options.endpoint) : "Connecting…",
-        endpointUrl: options.endpoint ? formatEndpointBackend(options.endpoint) : "local Psionic",
-        reasoningEffort: options.activeEffort,
+        endpointUrl: options.endpoint
+          ? formatEndpointBackend(options.endpoint)
+          : process.platform === "linux"
+            ? "Local CUDA"
+            : process.platform === "win32"
+              ? "Local GPU"
+              : "Local Metal",
         cwd: options.cwd,
         homeDir: os.homedir(),
         gitBranch: options.gitBranch,
@@ -554,8 +559,7 @@ export function buildWelcomeHeaderRenderable(options: {
     )
     return {
       node: cardBox,
-      cardModelText: renderedCard.modelText,
-      cardEndpointText: renderedCard.endpointText
+      cardModelText: renderedCard.modelText
     }
   }
 
@@ -1051,15 +1055,9 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
         : t`${fg(theme.text.muted)("Connecting…")}`
     }
     if (welcomeRefs.cardModelText) {
-      const effortNow = session?.getReasoningEffort() ?? deps.getActiveEffort()
-      const effortSuffix = effortNow ? ` · effort:${effortNow}` : ""
-      const nextModelLine = active
-        ? `${formatModelDisplayName(active)} · local Psionic${effortSuffix}`
-        : `Connecting… · local Psionic${effortSuffix}`
-      welcomeRefs.cardModelText.content = t`${bold(fg(theme.text.accent)(nextModelLine))}`
-    }
-    if (welcomeRefs.cardEndpointText) {
-      welcomeRefs.cardEndpointText.content = active ? formatEndpointBackend(active) : "local Psionic"
+      welcomeRefs.cardModelText.content = active
+        ? t`${bold(fg(theme.text.accent)(formatModelDisplayName(active)))}${fg(theme.text.muted)(` · ${formatEndpointBackend(active)}`)}`
+        : t`${bold(fg(theme.text.accent)("Connecting…"))}`
     }
     renderer.requestRender()
   }

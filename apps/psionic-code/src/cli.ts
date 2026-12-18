@@ -102,7 +102,8 @@ function applyDebugAndRuntimeEnv(p: ParsedCliArgs, resolvedAppend?: string): voi
     ["PSIONIC_APPEND_SYSTEM_PROMPT", resolvedAppend], ["PSIONIC_FALLBACK_MODEL", p.fallbackModel],
     ["PSIONIC_SESSION_ID", p.sessionId], ["PSIONIC_SESSION_NAME", p.sessionName],
     ["PSIONIC_FORK_SESSION", p.forkSession ? "1" : undefined], ["PSIONIC_NO_SESSION_PERSISTENCE", p.noSessionPersistence ? "1" : undefined],
-    ["PSIONIC_TMUX", p.tmux ? (p.tmux === "classic" ? "classic" : "1") : undefined]
+    ["PSIONIC_TMUX", p.tmux ? (p.tmux === "classic" ? "classic" : "1") : undefined],
+    ["PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO", p.experimentalMistral5Nano ? "1" : undefined]
   ]
   for (const [k, v] of envPairs) if (v !== undefined) process.env[k] = v
 }
@@ -242,7 +243,7 @@ const routeHandler = (
       const context = yield* Effect.context<never>()
       const shared: SharedConfigInput = subPath.length === 0 ? (input as SharedConfigInput) : yield* Commands.spec
       const parsed = resolveCapturedInvocation({ path: [PSIONIC_CODE_BIN, ...subPath], input: input as Record<string, unknown>, shared }, { stdinIsPiped: process.stdin.isTTY !== true })
-      state.setExitCode(yield* Effect.promise(async () => { if (initNet) await ensureNetworkGuards(); return run(parsed, state, context) }))
+      state.setExitCode(yield* Effect.promise(async () => { applyDebugAndRuntimeEnv(parsed); if (initNet) await ensureNetworkGuards(); return run(parsed, state, context) }))
     })
   })
 

@@ -32,7 +32,10 @@ import {
   type CommandDescriptor,
   type CommandModalId
 } from "../contracts/command.ts"
-import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
+import {
+  isExperimentalMistral5NanoEnabled,
+  isWorkspaceTrustFeatureEnabled
+} from "../features.ts"
 import {
   formatDoctorReport,
   runDoctorChecks,
@@ -127,6 +130,7 @@ import {
 import {
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
+  isSupportedLocalMistral5NanoModel,
   isSupportedLocalModel,
   matchCatalogModel,
   optionToEndpoint,
@@ -737,10 +741,18 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     if (args.length === 0) {
       return { kind: "output", text: ctx.formatModelList(), openPicker: "model" }
     }
+    if (isSupportedLocalMistral5NanoModel(args) && !isExperimentalMistral5NanoEnabled()) {
+      return {
+        kind: "output",
+        text: "Mistral 5 Nano ('local/mistral-5-nano') is experimental. Launch Psionic Code with `--experimental-mistral-5-nano` to enable it."
+      }
+    }
     if (!cloudCapabilities.cloudEnabled && !isSupportedLocalModel(args)) {
       return {
         kind: "output",
-        text: `Model '${args}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano'.`
+        text: isExperimentalMistral5NanoEnabled()
+          ? `Model '${args}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano'.`
+          : `Model '${args}' is not supported in Psionic Code v0.2. Supported local model: 'local/pq4a'.`
       }
     }
     const matched = matchCatalogModel(ctx.getCatalog(), args)

@@ -113,7 +113,7 @@ export interface ParsedCliArgs {
   readonly agentsJson?: string | undefined; readonly agents?: Readonly<Record<string, unknown>> | undefined; readonly agent?: string | undefined
   readonly settingsArgs?: ReadonlyArray<string> | undefined; readonly settingSources?: ReadonlyArray<SettingSourceName> | undefined
   readonly worktree?: string | true | undefined; readonly tmux?: true | "classic" | undefined; readonly verbose?: boolean | undefined
-  readonly debug?: string | true | undefined; readonly debugToStderr?: boolean | undefined; readonly debugFile?: string | undefined; readonly trustWorkspace?: boolean | undefined
+  readonly debug?: string | true | undefined; readonly debugToStderr?: boolean | undefined; readonly debugFile?: string | undefined; readonly trustWorkspace?: boolean | undefined; readonly experimentalMistral5Nano?: boolean | undefined
   readonly replayTracesPath?: string | undefined; readonly exportLoraPath?: string | undefined; readonly exportNipOptPath?: string | undefined
   readonly email?: string | undefined; readonly oauthProvider?: string | undefined; readonly apiKey?: string | undefined
   readonly noBrowser: boolean; readonly json: boolean; readonly error?: string | undefined
@@ -158,7 +158,7 @@ export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliA
     addDirs: nonEmptyComma(shared.addDir), agentsJson: agentsEntry?.raw, agents: agentsEntry?.parsed, agent: opt(shared.agent),
     settingsArgs: shared.settings.length > 0 ? [...shared.settings] : undefined, settingSources: opt(shared.settingSources),
     worktree: opt(shared.worktree), tmux: opt(shared.tmux), verbose: opt(shared.verbose),
-    debug: rawDebug !== undefined ? rawDebug : debugFile || debugToStderr ? true : undefined, debugToStderr, debugFile, trustWorkspace: opt(shared.trustWorkspace),
+    debug: rawDebug !== undefined ? rawDebug : debugFile || debugToStderr ? true : undefined, debugToStderr, debugFile, trustWorkspace: opt(shared.trustWorkspace), experimentalMistral5Nano: opt(shared.experimentalMistral5Nano),
     email: opt(shared.email), oauthProvider: opt(shared.oauthProvider), apiKey: opt(shared.apiKey), noBrowser: Boolean(shared.noBrowser), json: shared.json
   }
 }

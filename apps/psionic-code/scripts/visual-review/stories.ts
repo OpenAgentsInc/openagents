@@ -677,14 +677,14 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
   // =========================================================================
   {
     id: "welcome-card",
-    title: "Welcome Card (Left Ψ Emblem & Responsive Narrow)",
+    title: "Welcome Card (3-Line Left Ψ Emblem & Responsive Narrow)",
     category: "Core Shell & HUD",
     wave: "Wave 3D",
     description:
-      "Startup WelcomeCard with left-column Psionic Ψ emblem beside version, local Psionic model, backend/endpoint, workspace path, and startup StatusNotices (collapses cleanly under 80 cols).",
+      "Compact 3-line startup WelcomeCard matching the 3-row Ψ emblem: title + version, model + inline backend (no effort suffix), and workspace + git branch.",
     checklist: [
-      "Ψ emblem sits in the left column beside Psionic Code title & model rows (never below title)",
-      "Local Psionic model & 127.0.0.1 endpoint shown (zero cloud/USD copy)",
+      "Strictly 3 rows matching the 3-row Ψ emblem in the left column",
+      "Backend sits inline on row 2 (PQ4A · Local CUDA / Local Metal) with zero effort:auto clutter",
       "Warning notice readable in all themes"
     ],
     mount: (renderer, container, theme, { width }) => {
@@ -693,10 +693,9 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
         container,
         theme,
         {
-          version: "0.2.0",
-          modelName: "psionic/qwen4-27b-pq4a",
-          endpointUrl: "http://127.0.0.1:8093/v1",
-          reasoningEffort: "high",
+          version: "0.2.0-rc.13",
+          modelName: "PQ4A",
+          endpointUrl: "Local CUDA",
           cwd: FIXTURE_CWD,
           homeDir: FIXTURE_HOME,
           gitBranch: "main",

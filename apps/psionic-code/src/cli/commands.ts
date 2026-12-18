@@ -185,6 +185,10 @@ export const SharedFlags = {
     throw new Error("--tmux or --tmux=classic")
   }, errMsg), Flag.withDescription("Launch worktree session in a tmux pane"), Flag.optional),
   trustWorkspace: isWorkspaceTrustFeatureEnabled() ? trustFlag : trustFlag.pipe(Flag.withHidden),
+  experimentalMistral5Nano: CliFlag.boolOpt(
+    "experimental-mistral-5-nano",
+    "Enable experimental Mistral 5 Nano (NemoChonk) local model option"
+  ).pipe(Flag.withHidden),
   continueSession: CliFlag.boolOpt("continue", "Continue the most recent session in the current directory", "c"),
   resume: CliFlag.optionalValue("resume", "id").pipe(Flag.withAlias("r"), Flag.withDescription("Resume a saved session by ID, index, or latest")),
   forkSession: CliFlag.boolOpt("fork-session", "Fork a new session ID when resuming"),

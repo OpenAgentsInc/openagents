@@ -19,6 +19,7 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import type { AnthropicSystemBlockLike } from "../capabilities/cloud.types.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import { isExperimentalMistral5NanoEnabled } from "../features.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   discoverInstalledLocalPsionicModels,
@@ -763,8 +764,11 @@ export async function discoverAvailableModelsDetailed(
   const catalog: Array<AvailableModelOption> = []
 
   if (includeLocal) {
+    const activeProbes = isExperimentalMistral5NanoEnabled(env)
+      ? FLAGSHIP_PSIONIC_PROBES
+      : FLAGSHIP_PSIONIC_PROBES.filter((probe) => probe.id !== "local/mistral-5-nano")
     const flagshipResults = await Promise.all(
-      FLAGSHIP_PSIONIC_PROBES.map(async (probe) => {
+      activeProbes.map(async (probe) => {
         const models = await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
         const props = models.length > 0 ? await probePsionicServerProps(probe.port, fetchImpl, 500) : undefined
         return { probe, models, props }
@@ -817,7 +821,7 @@ export async function discoverAvailableModelsDetailed(
   }
 
   if (includeLocal) {
-    for (const spec of discoverInstalledLocalPsionicModels(homeDir)) {
+    for (const spec of discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv)) {
       const targetUrl = `http://127.0.0.1:${spec.port}/v1`
       const providerName = localPsionicProviderName(spec.kind)
       if (catalog.some((c) => c.baseUrl === targetUrl && c.provider === providerName)) continue

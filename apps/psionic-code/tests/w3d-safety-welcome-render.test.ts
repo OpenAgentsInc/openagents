@@ -195,10 +195,12 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
     expect(wideLayout.mode).toBe("wide")
     const wideLines = formatWelcomeCardLines(input, 104)
     expect(wideLines[0]).toMatch(/^┌─+┐$/)
-    // Ψ emblem first row sits on the LEFT of the title row, never stacked below it
+    // Strictly 3 inner rows matching the 3-row Ψ emblem, inline backend, zero effort: suffix
     expect(wideLines[1]).toContain("▐▌ █ ▐▌  Psionic Code v0.2.0")
-    expect(wideLines[2]).toContain("▝▜███▛▘  PQ4A · local Psionic · effort:high")
-    expect(wideLines[3]).toContain("   █     http://127.0.0.1:8093/v1")
+    expect(wideLines[2]).toContain("▝▜███▛▘  PQ4A · http://127.0.0.1:8093/v1")
+    expect(wideLines[2]).not.toContain("effort:")
+    expect(wideLines[3]).toContain("   █     ~/work/openagents · ├ main")
+    expect(wideLines[4]).toMatch(/^└─+┘$/)
     for (const line of wideLines) {
       expect(line.length).toBeLessThanOrEqual(104)
     }

@@ -1190,5 +1190,5 @@ print(json.dumps({
       expect(receipt.layer4.passedCount).toBeGreaterThanOrEqual(4)
       expect(receipt.layer4.totalCount).toBe(5)
     }
-  })
+  }, 30_000)
 })

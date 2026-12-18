@@ -21,6 +21,7 @@ import {
   LARGE_INSTRUCTION_ADVISORY_CHARS,
   discoverWorkspaceInstructions
 } from "../chat/instructions.ts"
+import { resolveBundledPsionicBinDirs } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import {
   discoverInstalledLocalPsionicModels,
   isEphemeralTempPath,
@@ -213,6 +214,9 @@ function resolveBinarySearchDirs(
   }
   if (extraDirs) {
     for (const d of extraDirs) add(d)
+  }
+  for (const d of resolveBundledPsionicBinDirs({ env: env as NodeJS.ProcessEnv })) {
+    add(d)
   }
   add(path.join(homeDir, ".openagents", "bin"))
   const pathEnv = env["PATH"] ?? ""

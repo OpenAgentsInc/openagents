@@ -31,6 +31,7 @@ import type { PlannedLocalModelPack } from "@openagentsinc/agent/sidecars/modelP
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import { PsionicModelStore, type PsionicDownloadProgress } from "@openagentsinc/agent/sidecars/store.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
+import { isExperimentalMistral5NanoEnabled } from "../features.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -258,38 +259,38 @@ export function discoverInstalledLocalPsionicModels(
     })
   }
 
-  const nemoDir = path.join(modelsDir, "mistral-5-nano")
-  const nemoParams = existingFile(path.join(nemoDir, "params.json"))
-  const nemoTekken = existingFile(path.join(nemoDir, "tekken.json"))
-  let nemoHasPartFiles = false
-  try {
-    nemoHasPartFiles = fs.readdirSync(nemoDir).some((entry) => entry.endsWith(".part"))
-  } catch {
-    nemoHasPartFiles = false
-  }
-  const nemoBinName = process.platform === "win32" ? "psionic-nemochonk-serve.exe" : "psionic-nemochonk-serve"
-  const nemoSearchDirs = [
-    ...bundledBinDirs,
-    path.join(homeDir, ".openagents", "bin")
-  ]
-  const nemoBin = resolveExecutableInDirs(nemoBinName, nemoSearchDirs)
-  if (nemoBin && isExecutableFile(nemoBin) && nemoParams && nemoTekken && !nemoHasPartFiles) {
-    const nemoKernels =
-      existingFile(path.join(path.dirname(nemoBin), "nemochonk-kernels.metal")) ??
-      existingFile(path.join(homeDir, ".openagents", "bin", "nemochonk-kernels.metal"))
-    found.push({
-      id: "local/mistral-5-nano",
-      label: "Mistral 5 Nano — NemoChonk 95B-A7B (Local Metal)",
-      binaryPath: nemoBin,
-      kernelsPath: nemoKernels,
-      modelPath: nemoDir,
-      mtpPath: undefined,
-      mmprojPath: undefined,
-      loraPath: undefined,
-      loraInstalled: true,
-      port: 8095,
-      kind: "nemochonk"
-    })
+  if (isExperimentalMistral5NanoEnabled(env)) {
+    const nemoDir = path.join(modelsDir, "mistral-5-nano")
+    const nemoParams = existingFile(path.join(nemoDir, "params.json"))
+    const nemoTekken = existingFile(path.join(nemoDir, "tekken.json"))
+    let nemoHasPartFiles = false
+    try {
+      nemoHasPartFiles = fs.readdirSync(nemoDir).some((entry) => entry.endsWith(".part"))
+    } catch {
+      nemoHasPartFiles = false
+    }
+    const nemoBinName =
+      process.platform === "win32" ? "psionic-nemochonk-serve.exe" : "psionic-nemochonk-serve"
+    const nemoSearchDirs = [...bundledBinDirs, path.join(homeDir, ".openagents", "bin")]
+    const nemoBin = resolveExecutableInDirs(nemoBinName, nemoSearchDirs)
+    if (nemoBin && isExecutableFile(nemoBin) && nemoParams && nemoTekken && !nemoHasPartFiles) {
+      const nemoKernels =
+        existingFile(path.join(path.dirname(nemoBin), "nemochonk-kernels.metal")) ??
+        existingFile(path.join(homeDir, ".openagents", "bin", "nemochonk-kernels.metal"))
+      found.push({
+        id: "local/mistral-5-nano",
+        label: "Mistral 5 Nano — NemoChonk 95B-A7B (Local Metal)",
+        binaryPath: nemoBin,
+        kernelsPath: nemoKernels,
+        modelPath: nemoDir,
+        mtpPath: undefined,
+        mmprojPath: undefined,
+        loraPath: undefined,
+        loraInstalled: true,
+        port: 8095,
+        kind: "nemochonk"
+      })
+    }
   }
 
   return found

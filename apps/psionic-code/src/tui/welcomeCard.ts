@@ -181,24 +181,29 @@ export function computeWelcomeCardLayout(
   const safeCols = Math.max(36, Math.floor(cols))
   const mode: WelcomeCardLayoutMode = safeCols >= WELCOME_CARD_WIDE_MIN_COLS ? "wide" : "narrow"
   const version = input.version?.trim() || PSIONIC_CODE_VERSION
-  const effortSuffix = input.reasoningEffort ? ` · effort:${input.reasoningEffort}` : ""
   const titleLine = `${PSIONIC_CODE_NAME} v${version}`
-  const modelLine = `${input.modelName} · local Psionic${effortSuffix}`
-  const endpointLine = input.endpointUrl
+  const endpointPart = input.endpointUrl.trim()
+  const modelLine =
+    endpointPart.length > 0 && endpointPart.toLowerCase() !== input.modelName.trim().toLowerCase()
+      ? `${input.modelName} · ${endpointPart}`
+      : input.modelName
   // Wide mode places the 7-column Ψ emblem + 2-column gap on the left inside the bordered card.
   const textBudget = mode === "wide" ? Math.max(28, safeCols - 16) : Math.max(20, safeCols - 6)
-  const workspaceLine = formatDisplayPath(input.cwd, input.homeDir, textBudget)
   const branchParts: Array<string> = []
   if (input.gitBranch) branchParts.push(`${PSIONIC_GLYPHS.branch} ${input.gitBranch}`)
   if (input.worktreeName) branchParts.push(`worktree:${input.worktreeName}`)
   const branchLine = branchParts.length > 0 ? branchParts.join(" · ") : undefined
+  const branchSuffix = branchLine ? ` · ${branchLine}` : ""
+  const pathBudget = Math.max(16, textBudget - branchSuffix.length)
+  const baseWorkspace = formatDisplayPath(input.cwd, input.homeDir, pathBudget)
+  const workspaceLine = truncateLine(`${baseWorkspace}${branchSuffix}`, textBudget)
 
   return {
     mode,
     cols: safeCols,
     titleLine: truncateLine(titleLine, textBudget),
     modelLine: truncateLine(modelLine, textBudget),
-    endpointLine: truncateLine(endpointLine, textBudget),
+    endpointLine: truncateLine(endpointPart, textBudget),
     workspaceLine,
     ...(branchLine ? { branchLine: truncateLine(branchLine, textBudget) } : {}),
     recentLines: [],
@@ -208,7 +213,7 @@ export function computeWelcomeCardLayout(
 }
 
 /**
- * Pure plain-text formatter for the responsive `WelcomeCard` (handy for snapshot tests & CLI).
+ * Pure plain-text formatter for the responsive 3-line `WelcomeCard` (handy for snapshot tests & CLI).
  */
 export function formatWelcomeCardLines(
   input: WelcomeCardInput,
@@ -222,12 +227,10 @@ export function formatWelcomeCardLines(
     const emblemWidth = 7
     const gap = 2
     const metaWidth = Math.max(20, inner - emblemWidth - gap - 1)
-    const metaRows: Array<string> = [
+    const metaRows: ReadonlyArray<string> = [
       layout.titleLine,
       layout.modelLine,
-      layout.endpointLine,
-      layout.workspaceLine,
-      ...(layout.branchLine ? [layout.branchLine] : [])
+      layout.workspaceLine
     ]
     const rowCount = Math.max(PSIONIC_EMBLEM_LINES.length, metaRows.length)
     lines.push(`┌${"─".repeat(inner + 2)}┐`)
@@ -240,12 +243,10 @@ export function formatWelcomeCardLines(
   } else {
     const inner = Math.max(20, layout.cols - 4)
     lines.push(`┌${"─".repeat(inner + 2)}┐`)
-    const stackRows: Array<string> = [
+    const stackRows: ReadonlyArray<string> = [
       layout.titleLine,
       layout.modelLine,
-      layout.endpointLine,
-      layout.workspaceLine,
-      ...(layout.branchLine ? [layout.branchLine] : [])
+      layout.workspaceLine
     ]
     for (const row of stackRows) {
       lines.push(`│ ${truncateLine(row, inner).padEnd(inner, " ")} │`)
@@ -275,11 +276,11 @@ function getNoticeColor(severity: WelcomeNoticeSeverity, theme: PsionicThemeToke
 
 export interface WelcomeCardRenderedResult extends WelcomeCardComputedLayout {
   readonly modelText: TextRenderable
-  readonly endpointText: TextRenderable
+  readonly endpointText?: TextRenderable | undefined
 }
 
 /**
- * Render the responsive OpenTUI `<WelcomeCard>` inside `container`.
+ * Render the responsive 3-line OpenTUI `<WelcomeCard>` inside `container`.
  */
 export function renderWelcomeCard(
   renderer: CliRenderer,
@@ -305,7 +306,7 @@ export function renderWelcomeCard(
     paddingLeft: layout.mode === "wide" ? 2 : 1,
     paddingRight: 1,
     flexDirection: layout.mode === "wide" ? "row" : "column",
-    alignItems: layout.mode === "wide" ? "flex-start" : "stretch",
+    alignItems: layout.mode === "wide" ? "center" : "stretch",
     gap: layout.mode === "wide" ? 2 : 0
   })
 
@@ -343,21 +344,19 @@ export function renderWelcomeCard(
     })
   )
 
+  const endpointPart = input.endpointUrl.trim()
+  const hasDistinctEndpoint =
+    endpointPart.length > 0 && endpointPart.toLowerCase() !== input.modelName.trim().toLowerCase()
   const modelText = new TextRenderable(renderer, {
-    content: t`${bold(fg(theme.text.accent)(layout.modelLine))}`,
+    content: hasDistinctEndpoint
+      ? t`${bold(fg(theme.text.accent)(input.modelName))}${fg(theme.text.muted)(` · ${endpointPart}`)}`
+      : t`${bold(fg(theme.text.accent)(layout.modelLine))}`,
     width: "100%",
     height: 1,
     truncate: true
   })
   metaCol.add(modelText)
-  const endpointText = new TextRenderable(renderer, {
-    content: layout.endpointLine,
-    fg: theme.text.muted,
-    width: "100%",
-    height: 1,
-    truncate: true
-  })
-  metaCol.add(endpointText)
+
   metaCol.add(
     new TextRenderable(renderer, {
       content: layout.workspaceLine,
@@ -367,17 +366,6 @@ export function renderWelcomeCard(
       truncate: true
     })
   )
-  if (layout.branchLine) {
-    metaCol.add(
-      new TextRenderable(renderer, {
-        content: layout.branchLine,
-        fg: theme.text.muted,
-        width: "100%",
-        height: 1,
-        truncate: true
-      })
-    )
-  }
 
   cardBox.add(metaCol)
   container.add(cardBox)
@@ -410,5 +398,5 @@ export function renderWelcomeCard(
     container.add(noticeBox)
   }
 
-  return Object.assign(layout, { modelText, endpointText })
+  return Object.assign(layout, { modelText })
 }

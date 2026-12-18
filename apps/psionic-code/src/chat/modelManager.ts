@@ -28,6 +28,7 @@ import {
   type PsionicHardwareSelectionReport
 } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { probeHardware } from "@openagentsinc/agent/sidecars/hardware.ts"
+import { isExperimentalMistral5NanoEnabled } from "../features.ts"
 import {
   MISTRAL_5_NANO_MODEL_PACK,
   PQ4A_MODEL_PACK,
@@ -429,7 +430,7 @@ export async function inspectLocalModelsCatalog(options: {
     hardware: hw,
     hardwareSummary: formatHardwareSummaryLine(hw),
     freeDiskBytes: hw.freeDiskBytes,
-    models: [pq4aEntry, nemoEntry]
+    models: isExperimentalMistral5NanoEnabled(env) ? [pq4aEntry, nemoEntry] : [pq4aEntry]
   }
 }
 

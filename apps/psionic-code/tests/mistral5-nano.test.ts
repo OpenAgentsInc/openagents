@@ -47,7 +47,12 @@ describe("Mistral 5 Nano (NemoChonk) local Metal integration", () => {
       fs.writeFileSync(path.join(modelDir, "params.json"), "{}\n")
       fs.writeFileSync(path.join(modelDir, "tekken.json"), "{}\n")
 
-      const discovered = discoverInstalledLocalPsionicModels(tmpHome, {})
+      // Hidden by default unless experimental dev flag is enabled
+      expect(discoverInstalledLocalPsionicModels(tmpHome, {}).some((m) => m.id === "local/mistral-5-nano")).toBe(false)
+
+      const discovered = discoverInstalledLocalPsionicModels(tmpHome, {
+        PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "1"
+      })
       const nano = discovered.find((m) => m.id === "local/mistral-5-nano")
       expect(nano).toBeDefined()
       expect(nano?.kind).toBe("nemochonk")

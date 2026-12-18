@@ -49,7 +49,13 @@ import {
 import { isWorkspaceTrustFeatureEnabled } from "../features.ts"
 import type { McpElicitationHandler, McpElicitationRequest, McpManager } from "../mcp/client.ts"
 import { ensureLoopbackNoProxy } from "../runtime/network.ts"
-import { ShutdownCoordinator, drainTtyInputSync, restoreTerminalSync } from "../runtime/shutdown.ts"
+import {
+  ShutdownCoordinator,
+  applyTerminalFullBleedBackground,
+  drainTtyInputSync,
+  restoreTerminalDefaultBackgroundSync,
+  restoreTerminalSync
+} from "../runtime/shutdown.ts"
 import type { StartupProfiler } from "../telemetry/startupProfiler.ts"
 import type { AskUserQuestionRequest, AskUserQuestionResponse } from "../tools/askUserQuestionTool.ts"
 import { PSIONIC_CODE_NAME } from "../version.ts"
@@ -353,6 +359,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         exitOnCtrlC: false,
         useKittyKeyboard: keyboardProtocol.useKittyKeyboard ? { disambiguate: true, alternateKeys: true } : null
       })
+      applyTerminalFullBleedBackground(theme.surface.ground)
     } catch (err) {
       stderrInterceptor.dispose()
       throw err
@@ -543,6 +550,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     getThemeName: () => activeThemeName,
     setThemeState: (pref, name, tokens) => { activeThemePreference = pref; activeThemeName = name; theme = tokens },
     onThemeApplied: () => {
+      if (!isInjectedRenderer) applyTerminalFullBleedBackground(theme.surface.ground)
       composer?.syncComposerVisualState()
       transcript.onThemeChanged()
       if (modalCoordinator.isOpen()) modalCoordinator.renderTop(renderer, modalOverlayBox, theme)
@@ -856,6 +864,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   ): Promise<ReturnType<typeof openInExternalEditor>> => {
     stderrInterceptor.dispose()
     try { await renderer.suspend() } catch { /* ignore */ }
+    if (!isInjectedRenderer) restoreTerminalDefaultBackgroundSync()
     try {
       return openInExternalEditor(initialText, {
         pasteRegistry: opts?.expandPasteRegistry ? composer.pasteRegistry : undefined
@@ -863,7 +872,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     } finally {
       if (!isInjectedRenderer) drainTtyInputSync()
       try { await renderer.resume() } catch { /* ignore */ }
-      if (!isInjectedRenderer) stderrInterceptor.install()
+      if (!isInjectedRenderer) {
+        applyTerminalFullBleedBackground(theme.surface.ground)
+        stderrInterceptor.install()
+      }
       renderer.requestRender()
     }
   }
@@ -1177,7 +1189,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (!isInjectedRenderer) drainTtyInputSync()
     void renderer.resume().then(() => {
       if (closing) return
-      if (!isInjectedRenderer) stderrInterceptor.install()
+      if (!isInjectedRenderer) {
+        applyTerminalFullBleedBackground(theme.surface.ground)
+        stderrInterceptor.install()
+      }
       terminalTitle.setState(turnGuard.isActive() ? "busy" : "idle")
       chrome.updateChrome()
       renderer.requestRender()

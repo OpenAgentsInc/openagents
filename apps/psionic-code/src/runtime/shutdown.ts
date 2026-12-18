@@ -187,9 +187,60 @@ export const TERMINAL_RESTORE_SEQUENCE =
   "\x1b[>4;0m" +
   "\x1b]9;4;0;\x07" +
   "\x1b]0;\x07" +
+  "\x1b]111\x07" +
   "\x1b]111;\x07" +
   "\x1b[?25h" +
   "\x1b[?1049l"
+
+export const TERMINAL_BACKGROUND_RESET_SEQUENCE = "\x1b]111\x07\x1b]111;\x07"
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+export interface TerminalFullBleedOptions {
+  readonly isTTY?: boolean | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly writeSyncImpl?: ((sequence: string) => void) | undefined
+}
+
+/**
+ * Sets the terminal emulator's dynamic default background color via XTerm OSC 11
+ * (`\x1b]11;#rrggbb\x07`) directly on fd 1 so window padding (e.g. Omarchy's 14px
+ * `foot` / `ghostty` / `alacritty` / `kitty` padding) and `split-footer` scrollback
+ * cells match `theme.surface.ground` full-bleed edge-to-edge.
+ *
+ * Passing `"transparent"` or `undefined` (`--theme none`) resets to the user's
+ * native terminal background via OSC 111.
+ */
+export function applyTerminalFullBleedBackground(
+  groundColor: string | undefined,
+  options: TerminalFullBleedOptions = {}
+): void {
+  const isTTY = options.isTTY ?? Boolean(process.stdout.isTTY)
+  if (!isTTY) return
+  const env = options.env ?? process.env
+  if (env["PSIONIC_NO_OSC11"] === "1") return
+  const term = (env["TERM"] ?? "").trim().toLowerCase()
+  if (!term || term === "dumb") return
+  const trimmed = groundColor?.trim() ?? ""
+  const seq = HEX_COLOR_RE.test(trimmed)
+    ? `\x1b]11;${trimmed.toLowerCase()}\x07`
+    : TERMINAL_BACKGROUND_RESET_SEQUENCE
+  try {
+    if (options.writeSyncImpl) {
+      options.writeSyncImpl(seq)
+    } else {
+      fs.writeSync(1, seq)
+    }
+  } catch {
+    // Best-effort OSC 11 write; never fail TUI boot if fd 1 rejects writes.
+  }
+}
+
+export function restoreTerminalDefaultBackgroundSync(
+  options: TerminalFullBleedOptions = {}
+): void {
+  applyTerminalFullBleedBackground(undefined, options)
+}
 
 export const DEFAULT_TTY_DRAIN_MAX_CHUNKS = 64
 export const DEFAULT_TTY_DRAIN_CHUNK_BYTES = 1024

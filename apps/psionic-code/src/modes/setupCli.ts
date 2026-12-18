@@ -37,6 +37,11 @@ import {
 } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
+import { isExperimentalMistral5NanoEnabled } from "../features.ts"
+import {
+  applyTerminalFullBleedBackground,
+  restoreTerminalDefaultBackgroundSync
+} from "../runtime/shutdown.ts"
 import {
   discoverInstalledLocalPsionicModels,
   downloadLocalModelPack,
@@ -848,7 +853,8 @@ function planFirstRunPq4aPack(hw: PsionicHardwareSelectionReport): FirstRunLocal
 export function buildOnboardingModelChoices(
   rec: FirstRunLocalRecommendation,
   cloudEnabled: boolean = cloudCapabilities.cloudEnabled,
-  hardware?: PsionicHardwareSelectionReport | undefined
+  hardware?: PsionicHardwareSelectionReport | undefined,
+  env: Readonly<Record<string, string | undefined>> = process.env
 ): ReadonlyArray<OnboardingWizardModelChoice> {
   const choices: Array<OnboardingWizardModelChoice> = []
   const downloadTag = "HF · PirateFace · NostrFace · Swarm"
@@ -875,7 +881,7 @@ export function buildOnboardingModelChoices(
             return nb ? buildPlannedPack(MISTRAL_5_NANO_MODEL_PACK, nb) : undefined
           })()
         : undefined)
-    if (altNano) {
+    if (altNano && isExperimentalMistral5NanoEnabled(env)) {
       choices.push({
         kind: "local",
         id: altNano.pack.id,
@@ -918,7 +924,8 @@ export function createOnboardingWizardState(
   const modelChoices = buildOnboardingModelChoices(
     options.recommendation,
     cloudEnabled,
-    options.hardware
+    options.hardware,
+    env
   )
   const firstLocal = modelChoices.find((c) => c.kind === "local")
 
@@ -1558,6 +1565,7 @@ export async function runOpenTuiOnboardingWizard(
   const repaint = (): void => {
     const state = controller.getState()
     renderer.setBackgroundColor(state.activeTheme.tokens.surface.ground)
+    applyTerminalFullBleedBackground(state.activeTheme.tokens.surface.ground)
     renderOnboardingWizard(renderer, rootBox, state)
   }
 
@@ -1574,6 +1582,7 @@ export async function runOpenTuiOnboardingWizard(
       } catch {
         // Best-effort cleanup
       }
+      restoreTerminalDefaultBackgroundSync()
       resolve(result)
     }
 

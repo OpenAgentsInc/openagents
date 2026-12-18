@@ -114,9 +114,19 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
       const noLiveServerFetch: typeof fetch = async () =>
         new Response("offline", { status: 503 })
 
-      const snap1 = await inspectLocalModelsCatalog({
+      // By default (without --experimental-mistral-5-nano), only PQ4A is listed
+      const snapDefault = await inspectLocalModelsCatalog({
         homeDir: tmpHome,
         env: {},
+        fetchImpl: noLiveServerFetch,
+        probeHardwareFn: async () => makeMac128()
+      })
+      expect(snapDefault.models.map((m) => m.id)).toEqual(["local/pq4a"])
+
+      const expEnv = { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "1" }
+      const snap1 = await inspectLocalModelsCatalog({
+        homeDir: tmpHome,
+        env: expEnv,
         fetchImpl: noLiveServerFetch,
         probeHardwareFn: async () => makeMac128()
       })
@@ -147,7 +157,7 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
       })
       const snapAfterDel = await inspectLocalModelsCatalog({
         homeDir: tmpHome,
-        env: {},
+        env: expEnv,
         fetchImpl: noLiveServerFetch,
         probeHardwareFn: async () => makeMac128()
       })
@@ -189,7 +199,7 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
 
       const catalog = await inspectLocalModelsCatalog({
         homeDir: tmpHome,
-        env: {},
+        env: { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "1" },
         fetchImpl: async () => new Response("offline", { status: 503 }),
         probeHardwareFn: async () => makeMac128()
       })
@@ -286,10 +296,23 @@ describe("PQ4A 1217 (v35_L11_24), Unified /models Manager & Multi-Base-Model Onb
         supportsOsc94: true
       })
     })
+    // Default onboarding hides experimental Mistral 5 Nano
+    const defaultWiz = new OnboardingWizardController({
+      hardware: hw,
+      recommendation: rec,
+      terminalReport: report,
+      env: {},
+      cloudEnabled: false
+    })
+    defaultWiz.handleKey(key("return", "\r"))
+    defaultWiz.handleKey(key("return", "\r"))
+    expect(defaultWiz.getState().modelChoices.map((c) => c.id)).toEqual(["pq4a"])
+
     const wiz = new OnboardingWizardController({
       hardware: hw,
       recommendation: rec,
       terminalReport: report,
+      env: { PSIONIC_EXPERIMENTAL_MISTRAL_5_NANO: "1" },
       cloudEnabled: false
     })
     wiz.handleKey(key("return", "\r"))
