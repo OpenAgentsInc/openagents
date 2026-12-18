@@ -279,6 +279,30 @@ export function resolveAvailableCloudSubagentModels(
   return [...ids]
 }
 
+function formatActiveContainerBindingPromptBlock(
+  binding: SessionContainerBinding
+): string {
+  return [
+    "[Active Terminal-Bench Container]",
+    `- Container: ${binding.containerName}${binding.taskSlug ? ` (task: ${binding.taskSlug})` : ""}`,
+    `- Workdir: ${binding.containerWorkdir}`,
+    ...(binding.composeProjectName
+      ? [
+          `- Compose Project: ${binding.composeProjectName} (primary: ${binding.primaryService ?? "main"}; services: ${(binding.composeServices ?? []).join(", ")})`,
+          "- Use read-only `container_logs({ service, tail, since })` to inspect sibling compose service logs."
+        ]
+      : []),
+    ...(binding.vnc
+      ? (() => {
+          const vncLine = tbenchCapabilities.formatVncBridgePromptLine(binding.vnc)
+          return vncLine ? [vncLine] : []
+        })()
+      : []),
+    "- All workspace tools (`bash`, `read`, `read_image`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container.",
+    "- The official verifier tests are NOT mounted inside this container — do not search `/` for hidden test files. Move promptly from inspection to writing/editing target files, and verify with a reusable self-test script under `/tmp` (leave `/app` clean of temporary files)."
+  ].join("\n")
+}
+
 export function buildSessionSystemPrompt(deps: {
   readonly explicitSystemPrompt: string | undefined
   readonly cwd: string
@@ -321,6 +345,9 @@ export function buildSessionSystemPrompt(deps: {
           modelIdentity: deps.modelLabel ?? deps.endpoint.model
         })
       )
+    }
+    if (deps.containerBinding) {
+      dynamicExtras.push(formatActiveContainerBindingPromptBlock(deps.containerBinding))
     }
     if (deps.activeProfile && deps.activeProfile.systemPrompt.trim().length > 0) {
       dynamicExtras.push(
@@ -389,29 +416,7 @@ export function buildSessionSystemPrompt(deps: {
     sections.push(buildActiveRsiSystemContext(activeRsi))
   }
   if (deps.containerBinding) {
-    sections.push(
-      [
-        "[Active Terminal-Bench Container]",
-        `- Container: ${deps.containerBinding.containerName}${deps.containerBinding.taskSlug ? ` (task: ${deps.containerBinding.taskSlug})` : ""}`,
-        `- Workdir: ${deps.containerBinding.containerWorkdir}`,
-        ...(deps.containerBinding.composeProjectName
-          ? [
-              `- Compose Project: ${deps.containerBinding.composeProjectName} (primary: ${deps.containerBinding.primaryService ?? "main"}; services: ${(deps.containerBinding.composeServices ?? []).join(", ")})`,
-              "- Use read-only `container_logs({ service, tail, since })` to inspect sibling compose service logs."
-            ]
-          : []),
-        ...(deps.containerBinding.vnc
-          ? (() => {
-              const vncLine = tbenchCapabilities.formatVncBridgePromptLine(
-                deps.containerBinding.vnc
-              )
-              return vncLine ? [vncLine] : []
-            })()
-          : []),
-        "- All workspace tools (`bash`, `read`, `read_image`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container.",
-        "- The official verifier tests are NOT mounted inside this container — do not search `/` for hidden test files. Move promptly from inspection to writing/editing target files, and verify with a reusable self-test script under `/tmp` (leave `/app` clean of temporary files)."
-      ].join("\n")
-    )
+    sections.push(formatActiveContainerBindingPromptBlock(deps.containerBinding))
   }
   if (deps.activeProfile && deps.activeProfile.systemPrompt.trim().length > 0) {
     sections.push(

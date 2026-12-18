@@ -120,7 +120,7 @@ export function createPsionicCloudHarnessAdapter(
 ): SubagentHarnessAdapter {
   let cachedBalance: CachedBalance | undefined
   const nowMs = options.nowMs ?? (() => Date.now())
-  const resolveFetch = (): typeof fetch => options.fetchImpl ?? fetch
+  const resolveFetch = (): typeof fetch => options.getFetchImpl?.() ?? options.fetchImpl ?? fetch
 
   const getUsdBalance = (auth: OpenAgentsStoredAuth) =>
     Effect.promise(async () => {

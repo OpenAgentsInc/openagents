@@ -952,8 +952,8 @@ export class ChatSession {
           }
         : undefined
 
-    const createManagedChildSession = (input: SubagentSessionFactoryInput): ChatSession =>
-      new ChatSession(
+    const createManagedChildSession = (input: SubagentSessionFactoryInput): ChatSession => {
+      const child = new ChatSession(
         input.endpoint,
         input.systemPrompt,
         input.catalog,
@@ -982,6 +982,11 @@ export class ChatSession {
           engineAmbientContext: sessionOptions?.engineAmbientContext
         })
       )
+      if (this.containerBinding) {
+        child.bindContainer(this.containerBinding)
+      }
+      return child
+    }
 
     this.delegationHost = delegatesCapabilities.createSessionDelegationHost({
       cwd: this.cwd,

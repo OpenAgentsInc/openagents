@@ -3144,6 +3144,7 @@ async function* iterateSseEvents(
     ? createQwen4XmlToolCallStreamNormalizer(qwen4ToolParamTypes)
     : undefined
   const toolCallAccumulators = new Map<number, MutableToolCallAccumulator>()
+  const toolCallIndexById = new Map<string, number>()
   const emittedReadyIndices = new Set<number>()
   const endpointNormalizedModel = normalizeThoughtSignatureModelId(endpoint.model) || endpoint.model
   const lastToolDraftEmitAt = new Map<number, number>()
@@ -3392,12 +3393,36 @@ async function* iterateSseEvents(
           const nowMs = performance.now()
           for (const tc of chunk.toolCallDeltas) {
             markFirstToken()
-            const prev = toolCallAccumulators.get(tc.index)
+            // Some OpenAI-compatible streams (notably Gemini) emit parallel tool calls in
+            // consecutive SSE chunks that reuse `index: 0` with distinct `id`s. Disambiguate
+            // by `id` (or completed JSON + new `name`) so parallel calls never concatenate.
+            let resolvedIndex = tc.index
+            if (!isAnthropic) {
+              const mappedById = tc.id ? toolCallIndexById.get(tc.id) : undefined
+              if (mappedById !== undefined) {
+                resolvedIndex = mappedById
+              } else {
+                const existingAtIndex = toolCallAccumulators.get(tc.index)
+                const collidesWithDifferentCall =
+                  existingAtIndex !== undefined &&
+                  ((tc.id !== undefined && existingAtIndex.id !== tc.id) ||
+                    (tc.name !== undefined &&
+                      existingAtIndex.name.length > 0 &&
+                      isCompleteJsonObjectArgs(existingAtIndex.arguments)))
+                if (collidesWithDifferentCall) {
+                  resolvedIndex = nextRecoveredXmlToolIndex()
+                }
+              }
+              if (tc.id) {
+                toolCallIndexById.set(tc.id, resolvedIndex)
+              }
+            }
+            const prev = toolCallAccumulators.get(resolvedIndex)
             // OpenAI SSE: when a new `tool_calls[i]` index begins, finalize earlier indices
             // in strict ascending order whose accumulated arguments form complete valid JSON.
             if (!isAnthropic && prev === undefined) {
               const priorIndices = [...toolCallAccumulators.keys()]
-                .filter((idx) => idx < tc.index)
+                .filter((idx) => idx < resolvedIndex)
                 .sort((a, b) => a - b)
               for (const prevIdx of priorIndices) {
                 if (emittedReadyIndices.has(prevIdx)) continue
@@ -3417,7 +3442,7 @@ async function* iterateSseEvents(
               }
             }
             const existing = prev ?? {
-              id: tc.id ?? `call_${tc.index}`,
+              id: tc.id ?? `call_${resolvedIndex}`,
               name: tc.name ?? "",
               arguments: ""
             }
@@ -3430,26 +3455,26 @@ async function* iterateSseEvents(
             }
             const argDeltaLen = tc.argumentsDelta ? tc.argumentsDelta.length : 0
             if (tc.argumentsDelta) existing.arguments += tc.argumentsDelta
-            toolCallAccumulators.set(tc.index, existing)
+            toolCallAccumulators.set(resolvedIndex, existing)
 
-            const accumulatedDelta = (pendingToolDraftDeltaChars.get(tc.index) ?? 0) + argDeltaLen
-            const lastEmit = lastToolDraftEmitAt.get(tc.index) ?? 0
+            const accumulatedDelta = (pendingToolDraftDeltaChars.get(resolvedIndex) ?? 0) + argDeltaLen
+            const lastEmit = lastToolDraftEmitAt.get(resolvedIndex) ?? 0
             if (
               existing.name.length > 0 &&
               (nameJustArrived || (accumulatedDelta > 0 && nowMs - lastEmit >= 75))
             ) {
-              lastToolDraftEmitAt.set(tc.index, nowMs)
-              pendingToolDraftDeltaChars.set(tc.index, 0)
+              lastToolDraftEmitAt.set(resolvedIndex, nowMs)
+              pendingToolDraftDeltaChars.set(resolvedIndex, 0)
               const draftPartialArgs = repairPartialJsonObject(existing.arguments)
               yield ChatTurnEvent.cases.ToolCallDraft.make({
-                index: tc.index,
+                index: resolvedIndex,
                 name: existing.name,
                 argChars: existing.arguments.length,
                 deltaChars: accumulatedDelta,
                 ...(draftPartialArgs !== undefined ? { partialArgs: draftPartialArgs } : {})
               })
             } else {
-              pendingToolDraftDeltaChars.set(tc.index, accumulatedDelta)
+              pendingToolDraftDeltaChars.set(resolvedIndex, accumulatedDelta)
             }
           }
         }
