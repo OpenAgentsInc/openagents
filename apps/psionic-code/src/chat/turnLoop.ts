@@ -245,6 +245,12 @@ export function runMultiStepTurn(
               let totalInput = 0
               let totalCachedInput = 0
               let sawCachedInput = false
+              let totalCachedDevice = 0
+              let totalCachedHost = 0
+              let totalCachedL3 = 0
+              let sawCachedDetails = false
+              let totalRetractions = 0
+              let sawRetractions = false
               let totalOutput = 0
               host.setIncompleteTurnSnapshot(undefined, undefined)
               host.setObservedContext(undefined, 0)
@@ -414,6 +420,8 @@ export function runMultiStepTurn(
   const commitTurnDoneEvent = (doneInput: {
     readonly finalText: string
     readonly reasoning: string
+    readonly reasoningEncryptedContent?: string | undefined
+    readonly reasoningItemId?: string | undefined
     readonly round: number
     readonly forcedSynthesis: boolean
     readonly thoughtSignature?: string | undefined
@@ -428,6 +436,12 @@ export function runMultiStepTurn(
       // conversation history — it poisons the next turn ("try again") with stale/hallucinated thoughts.
       ...(hasVisibleReply && doneInput.reasoning.length > 0
         ? { reasoningContent: doneInput.reasoning }
+        : {}),
+      ...(hasVisibleReply && doneInput.reasoningEncryptedContent
+        ? { reasoningEncryptedContent: doneInput.reasoningEncryptedContent }
+        : {}),
+      ...(hasVisibleReply && doneInput.reasoningItemId
+        ? { reasoningItemId: doneInput.reasoningItemId }
         : {}),
       ...(doneInput.thoughtSignature ? { thoughtSignature: doneInput.thoughtSignature } : {}),
       ...(doneInput.thoughtSignatureModelId
@@ -456,18 +470,30 @@ export function runMultiStepTurn(
       host.addTokenUsage(totalInput, totalOutput, sawCachedInput ? totalCachedInput : undefined)
     }
     const usage: ChatUsage | undefined = sawUsage
-      ? sawCachedInput
-        ? {
-            inputTokens: totalInput,
-            outputTokens: totalOutput,
-            cachedInputTokens: totalCachedInput
-          }
-        : { inputTokens: totalInput, outputTokens: totalOutput }
+      ? {
+          inputTokens: totalInput,
+          outputTokens: totalOutput,
+          ...(sawCachedInput ? { cachedInputTokens: totalCachedInput } : {}),
+          ...(sawCachedDetails
+            ? {
+                cachedTokensDetails: {
+                  device: totalCachedDevice,
+                  host: totalCachedHost,
+                  l3: totalCachedL3
+                }
+              }
+            : {}),
+          ...(sawRetractions ? { numRetractions: totalRetractions } : {})
+        }
       : undefined
     const finalDone = {
       turnId,
       text: doneInput.finalText,
       reasoning: doneInput.reasoning,
+      ...(doneInput.reasoningEncryptedContent
+        ? { reasoningEncryptedContent: doneInput.reasoningEncryptedContent }
+        : {}),
+      ...(doneInput.reasoningItemId ? { reasoningItemId: doneInput.reasoningItemId } : {}),
       ...(usage !== undefined ? { usage } : {}),
       ...(latestMetrics !== undefined ? { metrics: latestMetrics } : {})
     }
@@ -544,6 +570,8 @@ export function runMultiStepTurn(
         | {
             readonly text: string
             readonly reasoning: string
+            readonly reasoningEncryptedContent?: string | undefined
+            readonly reasoningItemId?: string | undefined
             readonly toolCalls: ReadonlyArray<ChatToolCall>
             readonly thoughtSignature?: string | undefined
             readonly thoughtSignatureModelId?: string | undefined
@@ -810,6 +838,8 @@ export function runMultiStepTurn(
             roundDone = {
               text: event.text,
               reasoning: event.reasoning,
+              reasoningEncryptedContent: event.reasoningEncryptedContent,
+              reasoningItemId: event.reasoningItemId,
               toolCalls: synthesisMode === "hard-none" ? [] : (event.toolCalls ?? []),
               thoughtSignature: event.thoughtSignature,
               thoughtSignatureModelId: event.thoughtSignatureModelId,
@@ -855,6 +885,16 @@ export function runMultiStepTurn(
           if (done.usage.cachedInputTokens !== undefined) {
             sawCachedInput = true
             totalCachedInput += done.usage.cachedInputTokens
+          }
+          if (done.usage.cachedTokensDetails !== undefined) {
+            sawCachedDetails = true
+            totalCachedDevice += done.usage.cachedTokensDetails.device
+            totalCachedHost += done.usage.cachedTokensDetails.host
+            totalCachedL3 += done.usage.cachedTokensDetails.l3
+          }
+          if (done.usage.numRetractions !== undefined) {
+            sawRetractions = true
+            totalRetractions += done.usage.numRetractions
           }
           recordModelRoundTelemetry(host, {
             endpoint: activeTurnEndpoint,
@@ -1129,6 +1169,8 @@ export function runMultiStepTurn(
                 const doneEvent = commitTurnDoneEvent({
                   finalText: assistantSnapshot,
                   reasoning: done.reasoning,
+                  reasoningEncryptedContent: done.reasoningEncryptedContent,
+                  reasoningItemId: done.reasoningItemId,
                   round,
                   forcedSynthesis: false,
                   thoughtSignature: done.thoughtSignature,
@@ -1153,6 +1195,8 @@ export function runMultiStepTurn(
               commitTurnDoneEvent({
                 finalText,
                 reasoning: cleanFinalReasoning,
+                reasoningEncryptedContent: done.reasoningEncryptedContent,
+                reasoningItemId: done.reasoningItemId,
                 round,
                 forcedSynthesis: synthesisMode !== "normal",
                 thoughtSignature: done.thoughtSignature,
@@ -1231,6 +1275,10 @@ export function runMultiStepTurn(
           content: done.text,
           toolCalls: done.toolCalls,
           ...(done.reasoning.length > 0 ? { reasoningContent: done.reasoning } : {}),
+          ...(done.reasoningEncryptedContent
+            ? { reasoningEncryptedContent: done.reasoningEncryptedContent }
+            : {}),
+          ...(done.reasoningItemId ? { reasoningItemId: done.reasoningItemId } : {}),
           ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
           ...(done.thoughtSignatureModelId
             ? { thoughtSignatureModelId: done.thoughtSignatureModelId }

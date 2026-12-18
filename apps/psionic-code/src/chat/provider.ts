@@ -18,7 +18,10 @@ import { normalizeThoughtSignatureModelId } from "@openagentsinc/shared/vertex-t
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { AnthropicSystemBlockLike } from "../capabilities/cloud.types.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
-import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts"
+import {
+  CloudEndpointBlockedError,
+  assertLocalPsionicEndpointUrl
+} from "../runtime/localInferenceGuard.ts"
 import { isExperimentalMistral5NanoEnabled } from "../features.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
@@ -60,27 +63,61 @@ import {
 } from "./preferences.ts"
 import type { ToolWireDefinition } from "../tools/workspaceTools.ts"
 import { ToolCallId, TurnId } from "../contracts/ids.ts"
+import {
+  CachedTokensDetails,
+  ResponsesToolKind,
+  buildResponsesRequestBody,
+  createResponsesSseStateMachine,
+  extractCustomToolInput,
+  extractServerInfoSummary,
+  extractUsageWithCacheTelemetry,
+  parseResponsesNonStreamingPayload,
+  parseResponsesSsePayload,
+  probeServerInfoEndpoints,
+  serializeResponsesInput,
+  serializeResponsesTools,
+  wrapCustomToolInputAsArgumentsJson,
+  type ProbedEndpointCapabilities,
+  type ProbedServerInfoSummary,
+  type ResponsesSseStateMachine
+} from "./responsesWire.ts"
 
 export {
+  CachedTokensDetails,
+  ResponsesToolKind,
+  buildResponsesRequestBody,
   coerceQwen4XmlParameterValue,
   createQwen4XmlToolCallStreamNormalizer,
+  createResponsesSseStateMachine,
   DEFAULT_REASONING_EFFORT,
+  extractCustomToolInput,
   extractQwen4ToolParamTypes,
+  extractServerInfoSummary,
+  extractUsageWithCacheTelemetry,
   normalizePsionicQwen4ChatCompletionPayload,
   parsePsionicQwen4SseStatusLine,
   parsePsionicQwen4XmlToolCalls,
+  parseResponsesNonStreamingPayload,
+  parseResponsesSsePayload,
+  probeServerInfoEndpoints,
   ReasoningEffortProfile,
   repairPartialJson,
   repairPartialJsonObject,
+  serializeResponsesInput,
+  serializeResponsesTools,
+  wrapCustomToolInputAsArgumentsJson,
   wrapPsionicQwen4ResponseForToolCalls,
   ModelRetry,
   type ParsedQwen4XmlToolCall,
   type ParseQwen4XmlToolCallsResult,
+  type ProbedEndpointCapabilities,
+  type ProbedServerInfoSummary,
   type PsionicQwen4SseStatus,
   type Qwen4ParamPrimitiveType,
   type Qwen4ToolParamSchemaMap,
   type Qwen4XmlToolCallStreamDrainResult,
-  type Qwen4XmlToolCallStreamNormalizer
+  type Qwen4XmlToolCallStreamNormalizer,
+  type ResponsesSseStateMachine
 }
 
 export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: string }): boolean {
@@ -184,6 +221,7 @@ export const ChatToolCall = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
   arguments: Schema.String,
+  kind: Schema.optionalKey(ResponsesToolKind),
   thoughtSignature: Schema.optionalKey(Schema.String),
   thoughtSignatureModelId: Schema.optionalKey(Schema.String)
 })
@@ -204,6 +242,8 @@ export const ChatMessage = Schema.Struct({
   content: Schema.String,
   images: Schema.optionalKey(Schema.Array(ChatImageAttachment)),
   reasoningContent: Schema.optionalKey(Schema.String),
+  reasoningEncryptedContent: Schema.optionalKey(Schema.String),
+  reasoningItemId: Schema.optionalKey(Schema.String),
   thoughtSignature: Schema.optionalKey(Schema.String),
   thoughtSignatureModelId: Schema.optionalKey(Schema.String),
   toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
@@ -212,7 +252,7 @@ export const ChatMessage = Schema.Struct({
 })
 export type ChatMessage = typeof ChatMessage.Type
 
-export const ChatWireProtocol = Schema.Literals(["openai", "anthropic"])
+export const ChatWireProtocol = Schema.Literals(["openai", "openai-responses", "anthropic"])
 export type ChatWireProtocol = typeof ChatWireProtocol.Type
 
 export const ChatEndpoint = Schema.Struct({
@@ -231,7 +271,9 @@ export type ChatEndpoint = typeof ChatEndpoint.Type
 export const ChatUsage = Schema.Struct({
   inputTokens: Schema.Number,
   outputTokens: Schema.Number,
-  cachedInputTokens: Schema.optionalKey(Schema.Number)
+  cachedInputTokens: Schema.optionalKey(Schema.Number),
+  cachedTokensDetails: Schema.optionalKey(CachedTokensDetails),
+  numRetractions: Schema.optionalKey(Schema.Number)
 })
 export type ChatUsage = typeof ChatUsage.Type
 
@@ -308,6 +350,8 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     turnId: Schema.optionalKey(TurnId),
     text: Schema.String,
     reasoning: Schema.String,
+    reasoningEncryptedContent: Schema.optionalKey(Schema.String),
+    reasoningItemId: Schema.optionalKey(Schema.String),
     usage: Schema.optionalKey(ChatUsage),
     metrics: Schema.optionalKey(ChatTurnMetrics),
     toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
@@ -345,6 +389,7 @@ export interface AvailableModelOption {
   readonly sessionHeader?: string | undefined
   readonly contextLimit?: number | undefined
   readonly maxSlots?: number | undefined
+  readonly capabilities?: ProbedEndpointCapabilities | undefined
   readonly status: "live" | "cloud" | "local-installed" | "not-installed"
   readonly aliases?: ReadonlyArray<string> | undefined
   readonly localPsionic?: InstalledLocalPsionicModel | undefined
@@ -360,6 +405,7 @@ export interface ResolvedChatSelection {
 export interface ResolveEndpointOptions {
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
+  readonly wireApi?: "chat" | "responses" | undefined
   readonly model?: string | undefined
   readonly apiKey?: string | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
@@ -518,6 +564,7 @@ const OpenAiModelItemSchema = Schema.Struct({
   max_ctx_tokens: Schema.optionalKey(Schema.Number),
   context_length: Schema.optionalKey(Schema.Number),
   max_context_length: Schema.optionalKey(Schema.Number),
+  max_model_len: Schema.optionalKey(Schema.Number),
   n_ctx: Schema.optionalKey(Schema.Number),
   max_seq: Schema.optionalKey(Schema.Number)
 })
@@ -578,17 +625,8 @@ const OpenAiSsePayload = Schema.Struct({
       })
     )
   ),
-  usage: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Struct({
-        prompt_tokens: Schema.optionalKey(Schema.Number),
-        completion_tokens: Schema.optionalKey(Schema.Number),
-        prompt_tokens_details: Schema.optionalKey(
-          Schema.NullOr(Schema.Struct({ cached_tokens: Schema.optionalKey(Schema.Number) }))
-        )
-      })
-    )
-  ),
+  usage: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
+  meta_info: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
   psionic_metrics: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -629,7 +667,10 @@ export function isChatCapableModel(input: {
   }
   if (input.supportedEndpoints && input.supportedEndpoints.length > 0) {
     const supportsChat = input.supportedEndpoints.some(
-      (ep) => ep.endsWith("/chat/completions") || ep.endsWith("/messages")
+      (ep) =>
+        ep.endsWith("/chat/completions") ||
+        ep.endsWith("/responses") ||
+        ep.endsWith("/messages")
     )
     if (!supportsChat) return false
   }
@@ -661,7 +702,12 @@ async function probeOpenAiModels(
     }
     if (apiKey) headers.set("authorization", `Bearer ${apiKey}`)
     const normalizedUrl = normalizeBaseUrl(baseUrl)
-    const response = await fetchImpl(`${normalizedUrl}/models`, {
+    const modelsUrl = `${normalizedUrl}/models`
+    assertLocalPsionicEndpointUrl(modelsUrl, {
+      context: "model discovery",
+      enforceLocalOnly: !cloudCapabilities.cloudEnabled
+    })
+    const response = await fetchImpl(modelsUrl, {
       method: "GET",
       headers,
       signal: controller.signal
@@ -687,6 +733,7 @@ async function probeOpenAiModels(
         item.max_ctx_tokens ??
         item.context_length ??
         item.max_context_length ??
+        item.max_model_len ??
         item.n_ctx ??
         item.max_seq
       const contextLimit =
@@ -701,11 +748,28 @@ async function probeOpenAiModels(
       })
     }
     return models
-  } catch {
+  } catch (err) {
+    if (err instanceof CloudEndpointBlockedError) throw err
     return []
   } finally {
     clearTimeout(timer)
   }
+}
+
+export async function probeEndpointServerInfo(
+  baseUrl: string,
+  apiKey: string | undefined,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 1000,
+  extraHeaders?: Readonly<Record<string, string>> | undefined
+): Promise<ProbedServerInfoSummary | undefined> {
+  return probeServerInfoEndpoints(baseUrl, {
+    apiKey,
+    extraHeaders,
+    fetchImpl,
+    timeoutMs,
+    enforceLocalOnly: !cloudCapabilities.cloudEnabled
+  })
 }
 
 export function matchCatalogModel(
@@ -1002,14 +1066,22 @@ export const resolveChatSelection = (
         const apiKey = cloudCapabilities.cloudEnabled
           ? (options.apiKey ?? readEnv(env, "PSIONIC_API_KEY") ?? readEnv(env, "OA_PSIONIC_ERGO_API_KEY"))
           : undefined
+        const explicitWireApi =
+          options.wireApi ??
+          (readEnv(env, "PSIONIC_WIRE_API")?.toLowerCase() === "responses" ? "responses" : undefined)
+        const protocol: ChatWireProtocol =
+          explicitWireApi === "responses" ? "openai-responses" : "openai"
         const probed = await probeOpenAiModels(baseUrl, apiKey, fetchImpl, 2000)
-        const model = options.model ?? readEnv(env, "PSIONIC_MODEL") ?? probed[0]?.id ?? "psionic-default"
+        const model =
+          options.model ?? readEnv(env, "PSIONIC_MODEL") ?? probed[0]?.id ?? "psionic-default"
+        const primaryContextLimit = probed[0]?.contextLimit
         const endpoint: ChatEndpoint = {
           provider: "psionic",
-          protocol: "openai",
+          protocol,
           baseUrl,
           model,
-          ...(apiKey ? { apiKey } : {})
+          ...(apiKey ? { apiKey } : {}),
+          ...(primaryContextLimit !== undefined ? { contextLimit: primaryContextLimit } : {})
         }
         const catalog: ReadonlyArray<AvailableModelOption> =
           probed.length > 0
@@ -1017,13 +1089,24 @@ export const resolveChatSelection = (
                 id: m.id,
                 label: m.label,
                 provider: "psionic",
-                protocol: "openai",
+                protocol,
                 baseUrl,
                 apiKey,
-                status: "live",
+                ...(m.contextLimit !== undefined ? { contextLimit: m.contextLimit } : {}),
+                status: "live" as const,
                 aliases: m.aliases
               }))
-            : [{ id: model, label: model, provider: "psionic", protocol: "openai", baseUrl, apiKey, status: "live" }]
+            : [
+                {
+                  id: model,
+                  label: model,
+                  provider: "psionic",
+                  protocol,
+                  baseUrl,
+                  apiKey,
+                  status: "live" as const
+                }
+              ]
         return { mode, endpoint, catalog }
       }
 
@@ -1213,7 +1296,9 @@ export interface ParsedToolCallDelta {
   readonly index: number
   readonly id?: string | undefined
   readonly name?: string | undefined
+  readonly kind?: ResponsesToolKind | undefined
   readonly argumentsDelta?: string | undefined
+  readonly argumentsReplace?: string | undefined
   readonly thoughtSignature?: string | undefined
   readonly thoughtSignatureModelId?: string | undefined
 }
@@ -1228,10 +1313,13 @@ export interface ParsedSseStreamError {
 export interface ParsedSseChunk {
   readonly delta?: string | undefined
   readonly reasoningDelta?: string | undefined
+  readonly reasoningEncryptedContent?: string | undefined
+  readonly reasoningItemId?: string | undefined
   readonly thoughtSignature?: string | undefined
   readonly thoughtSignatureModelId?: string | undefined
   readonly toolCallDeltas?: ReadonlyArray<ParsedToolCallDelta> | undefined
   readonly toolCallBlockStoppedIndex?: number | undefined
+  readonly additionalStoppedToolIndices?: ReadonlyArray<number> | undefined
   readonly usage?: ChatUsage | undefined
   readonly serverTokPerSec?: number | undefined
   readonly serverTtftMs?: number | undefined
@@ -1259,7 +1347,8 @@ export function isGeminiThoughtSignatureEndpoint(
 
 export function parseSseDataPayload(
   protocol: ChatWireProtocol,
-  rawData: string
+  rawData: string,
+  sseEventType?: string
 ): ParsedSseChunk | undefined {
   const trimmed = rawData.trim()
   if (trimmed.length === 0) return undefined
@@ -1267,6 +1356,10 @@ export function parseSseDataPayload(
   const decodedRawJson = decodeUnknownJsonString(trimmed)
   if (Option.isNone(decodedRawJson)) return undefined
   const rawJson = decodedRawJson.value
+
+  if (protocol === "openai-responses") {
+    return parseResponsesSsePayload(rawJson, sseEventType)
+  }
 
   if (typeof rawJson === "object" && rawJson !== null && !Array.isArray(rawJson)) {
     const rec = rawJson as Record<string, unknown>
@@ -1368,16 +1461,10 @@ export function parseSseDataPayload(
           }
         })
       : undefined
-  const rawUsage = payload.usage
-  const cachedTokens = rawUsage?.prompt_tokens_details?.cached_tokens
-  const usage: ChatUsage | undefined =
-    rawUsage && rawUsage.prompt_tokens !== undefined && rawUsage.completion_tokens !== undefined
-      ? {
-          inputTokens: rawUsage.prompt_tokens,
-          outputTokens: rawUsage.completion_tokens,
-          ...(cachedTokens !== undefined ? { cachedInputTokens: cachedTokens } : {})
-        }
-      : undefined
+  const usage: ChatUsage | undefined = extractUsageWithCacheTelemetry(
+    payload.usage,
+    payload.meta_info
+  )
 
   const serverTokPerSec =
     payload.psionic_metrics?.decodeTokPerSec ?? payload.timings?.predicted_per_second
@@ -2061,6 +2148,7 @@ interface MutableToolCallAccumulator {
   id: string
   name: string
   arguments: string
+  kind?: ResponsesToolKind | undefined
   thoughtSignature?: string | undefined
   thoughtSignatureModelId?: string | undefined
 }
@@ -2206,6 +2294,8 @@ export function buildSessionRetryOptions(input: {
 export interface NonStreamingChatTurnResult {
   readonly text: string
   readonly reasoning: string
+  readonly reasoningEncryptedContent?: string | undefined
+  readonly reasoningItemId?: string | undefined
   readonly toolCalls: ReadonlyArray<ChatToolCall>
   readonly usage?: ChatUsage | undefined
   readonly metrics?: ChatTurnMetrics | undefined
@@ -2225,6 +2315,81 @@ export function parseNonStreamingCompletionResponse(
   const rec = rawJson as Record<string, unknown>
   if (protocol === "anthropic") {
     return cloudCapabilities.parseAnthropicNonStreamingResponse(rec, endpointModel, elapsedMs)
+  }
+  if (protocol === "openai-responses") {
+    const parsed = parseResponsesNonStreamingPayload(rec, tools)
+    if (!parsed) return undefined
+    let rawText = parsed.text
+    let reasoning = parsed.reasoning
+    if (THINK_ANY_TAG_RE.test(rawText)) {
+      const splitter = createThinkTagSplitter()
+      let splitText = ""
+      let splitReasoning = ""
+      for (const part of [...splitter.push(rawText), ...splitter.flush()]) {
+        if (part.kind === "reasoning") splitReasoning += part.text
+        else splitText += part.text
+      }
+      rawText = splitText
+      if (splitReasoning.length > 0) {
+        reasoning = reasoning.length > 0 ? `${reasoning}\n${splitReasoning}` : splitReasoning
+      }
+    }
+    if (reasoning.length > 0) {
+      reasoning = sanitizeStreamedReasoningChunk(reasoning, true)
+    }
+    const toolCalls: Array<ChatToolCall> = parsed.toolCalls.map((tc) => ({
+      id: tc.id,
+      name: tc.name,
+      arguments: tc.arguments,
+      ...(tc.kind !== undefined ? { kind: tc.kind } : {})
+    }))
+    let finishReason = parsed.finishReason
+    if (toolCalls.length === 0 && rawText.includes("<tool_call>")) {
+      const parsedXml = parsePsionicQwen4XmlToolCalls(
+        rawText,
+        tools && tools.length > 0 ? extractQwen4ToolParamTypes(tools) : undefined
+      )
+      if (parsedXml.mutated) {
+        rawText = parsedXml.cleanedContent
+        for (const tc of parsedXml.toolCalls) {
+          toolCalls.push({ id: tc.id, name: tc.name, arguments: tc.argumentsJson })
+        }
+        if (finishReason === "stop" || finishReason === "eos" || finishReason === undefined) {
+          finishReason = "tool_calls"
+        }
+      }
+    }
+    const safeElapsed = Math.max(1, Math.round(elapsedMs))
+    const outTok =
+      parsed.usage?.outputTokens ?? Math.max(1, Math.round((rawText.length + reasoning.length) / 4))
+    const tps =
+      parsed.serverTokPerSec !== undefined && parsed.serverTokPerSec > 0
+        ? parsed.serverTokPerSec
+        : (outTok / Math.max(0.01, safeElapsed / 1000))
+    return {
+      text: rawText,
+      reasoning,
+      ...(parsed.reasoningEncryptedContent !== undefined
+        ? { reasoningEncryptedContent: parsed.reasoningEncryptedContent }
+        : {}),
+      ...(parsed.reasoningItemId !== undefined
+        ? { reasoningItemId: parsed.reasoningItemId }
+        : {}),
+      toolCalls,
+      ...(parsed.usage !== undefined ? { usage: parsed.usage } : {}),
+      metrics: {
+        tokensPerSecond: Math.round(tps * 10) / 10,
+        outputTokens: outTok,
+        elapsedMs: safeElapsed,
+        estimated: parsed.usage === undefined && parsed.serverTokPerSec === undefined,
+        ...(parsed.serverTtftMs !== undefined ? { ttftMs: Math.round(parsed.serverTtftMs) } : {}),
+        ...(parsed.serverAvgAccept !== undefined
+          ? { avgAccept: Math.round(parsed.serverAvgAccept * 100) / 100 }
+          : {}),
+        ...(parsed.harness !== undefined ? { harness: parsed.harness } : {})
+      },
+      ...(finishReason !== undefined ? { finishReason } : {})
+    }
   }
 
   const choices = Array.isArray(rec.choices) ? rec.choices : []
@@ -2280,21 +2445,7 @@ export function parseNonStreamingCompletionResponse(
     }
   }
 
-  const rawUsage =
-    typeof rec.usage === "object" && rec.usage !== null ? (rec.usage as Record<string, unknown>) : undefined
-  const details =
-    rawUsage && typeof rawUsage.prompt_tokens_details === "object" && rawUsage.prompt_tokens_details !== null
-      ? (rawUsage.prompt_tokens_details as Record<string, unknown>)
-      : undefined
-  const cached = typeof details?.cached_tokens === "number" ? details.cached_tokens : undefined
-  const usage: ChatUsage | undefined =
-    rawUsage && typeof rawUsage.prompt_tokens === "number" && typeof rawUsage.completion_tokens === "number"
-      ? {
-          inputTokens: rawUsage.prompt_tokens,
-          outputTokens: rawUsage.completion_tokens,
-          ...(cached !== undefined ? { cachedInputTokens: cached } : {})
-        }
-      : undefined
+  const usage: ChatUsage | undefined = extractUsageWithCacheTelemetry(rec.usage, rec.meta_info)
 
   let finishReason = typeof choice0?.finish_reason === "string" ? choice0.finish_reason : undefined
   if (toolCalls.length === 0 && rawText.includes("<tool_call>")) {
@@ -2570,10 +2721,13 @@ export function buildProviderRequestSpec(
   readonly systemMessages: string
 } {
   const isAnthropic = endpoint.protocol === "anthropic"
+  const isResponses = endpoint.protocol === "openai-responses"
   const normalizedBaseUrl = normalizeBaseUrl(endpoint.baseUrl)
   const url = isAnthropic
     ? `${normalizedBaseUrl}/messages`
-    : `${normalizedBaseUrl}/chat/completions`
+    : isResponses
+      ? `${normalizedBaseUrl}/responses`
+      : `${normalizedBaseUrl}/chat/completions`
 
   const headers = new Headers({
     "content-type": "application/json",
@@ -2617,6 +2771,65 @@ export function buildProviderRequestSpec(
   const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(endpoint)
   const isLocalMetal = isLocalQwen4 || isLocalNemochonk
   const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
+  if (isResponses) {
+    const includeImages =
+      cloudCapabilities.cloudEnabled && isVisionCapableEndpoint(endpoint)
+    const preparedMessages = stripImagesOutsideActiveWindow(
+      messages,
+      includeImages
+        ? {
+            maxRecentMessages: DEFAULT_ACTIVE_IMAGE_WINDOW_MESSAGES,
+            maxActiveImages: DEFAULT_MAX_ACTIVE_IMAGES,
+            reason: "stale_window"
+          }
+        : {
+            maxRecentMessages: 0,
+            maxActiveImages: 0,
+            reason: "text_only_model"
+          }
+    )
+    const responsesEffort = isLocalQwen4
+      ? (reasoningEffort ?? DEFAULT_REASONING_EFFORT) === "auto"
+        ? "medium"
+        : (reasoningEffort ?? DEFAULT_REASONING_EFFORT)
+      : isLocalNemochonk
+        ? (reasoningEffort ?? DEFAULT_REASONING_EFFORT) === "auto" ||
+          reasoningEffort === "low" ||
+          reasoningEffort === "off"
+          ? "low"
+          : reasoningEffort === "xhigh"
+            ? "max"
+            : "high"
+        : cloudCapabilities.resolveCloudOpenAiReasoningEffort(
+            normalizedBaseUrl,
+            isDeepSeek,
+            reasoningEffort
+          )
+    const responsesPayload = buildResponsesRequestBody({
+      model: endpoint.model,
+      messages: preparedMessages,
+      tools,
+      toolChoice,
+      reasoningEffort: responsesEffort,
+      stream,
+      preserveReasoning: true,
+      includeImages,
+      ...(isLocalMetal
+        ? {
+            maxOutputTokens: 8192,
+            temperature: recoveryMode !== undefined ? 0.35 : 0,
+            topP: 0.95
+          }
+        : {})
+    })
+    return {
+      isAnthropic: false,
+      url,
+      headers,
+      body: JSON.stringify(responsesPayload),
+      systemMessages
+    }
+  }
   const cloudMaxTokens =
     reasoningEffort === "high" || reasoningEffort === "xhigh" ? 32768 : 16384
   const openAiPayload: OpenAiRequestBody = {
@@ -2708,6 +2921,11 @@ function isCompleteJsonObjectArgs(raw: string): boolean {
   return trimmed.length > 0 && Option.isSome(decodeJsonRecordString(trimmed))
 }
 
+interface DispatchedSseEvent {
+  readonly eventName?: string | undefined
+  readonly data: string
+}
+
 function createPsionicSseFramer(options: {
   readonly provider: string
   readonly isAnthropic: boolean
@@ -2716,7 +2934,7 @@ function createPsionicSseFramer(options: {
     rawFields?: Readonly<Record<string, unknown>>
   ) => void
 }) {
-  const dispatched: Array<string> = []
+  const dispatched: Array<DispatchedSseEvent> = []
   let lineBuffer = ""
   const parser = Sse.makeParser((event) => {
     if (
@@ -2725,7 +2943,10 @@ function createPsionicSseFramer(options: {
       event.data !== "null" &&
       event.data !== ": keepalive"
     ) {
-      dispatched.push(event.data)
+      dispatched.push({
+        ...(event.event && event.event !== "message" ? { eventName: event.event } : {}),
+        data: event.data
+      })
     }
   })
 
@@ -2761,7 +2982,7 @@ function createPsionicSseFramer(options: {
   }
 
   return {
-    push(chunkText: string): ReadonlyArray<string> {
+    push(chunkText: string): ReadonlyArray<DispatchedSseEvent> {
       lineBuffer += chunkText
       let nl = lineBuffer.indexOf("\n")
       while (nl !== -1) {
@@ -2772,7 +2993,7 @@ function createPsionicSseFramer(options: {
       }
       return dispatched.splice(0)
     },
-    flush(): ReadonlyArray<string> {
+    flush(): ReadonlyArray<DispatchedSseEvent> {
       if (lineBuffer.length > 0) {
         const tail = lineBuffer.replace(/\r$/, "")
         lineBuffer = ""
@@ -2792,6 +3013,7 @@ function finalizeToolCallAccumulator(
     id: acc.id,
     name: acc.name,
     arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}",
+    ...(acc.kind ? { kind: acc.kind } : {}),
     ...(acc.thoughtSignature
       ? {
           thoughtSignature: acc.thoughtSignature,
@@ -2810,6 +3032,12 @@ function* yieldNonStreamingTurnEvents(result: NonStreamingChatTurnResult): Gener
   yield ChatTurnEvent.cases.Done.make({
     text: result.text,
     reasoning: result.reasoning,
+    ...(result.reasoningEncryptedContent !== undefined
+      ? { reasoningEncryptedContent: result.reasoningEncryptedContent }
+      : {}),
+    ...(result.reasoningItemId !== undefined
+      ? { reasoningItemId: result.reasoningItemId }
+      : {}),
     ...(result.usage !== undefined ? { usage: result.usage } : {}),
     ...(result.metrics !== undefined ? { metrics: result.metrics } : {}),
     ...(result.toolCalls.length > 0 ? { toolCalls: [...result.toolCalls] } : {}),
@@ -3152,9 +3380,18 @@ async function* iterateSseEvents(
   const lastToolDraftEmitAt = new Map<number, number>()
   const pendingToolDraftDeltaChars = new Map<number, number>()
   const startedAt = performance.now()
+  const customToolNames = new Set(
+    tools.filter((t) => t.kind === "custom").map((t) => t.name)
+  )
+  const responsesStateMachine: ResponsesSseStateMachine | undefined =
+    endpoint.protocol === "openai-responses"
+      ? createResponsesSseStateMachine({ customToolNames })
+      : undefined
   let firstTokenAt: number | undefined
   let fullText = ""
   let fullReasoning = ""
+  let turnReasoningEncryptedContent: string | undefined
+  let turnReasoningItemId: string | undefined
   let turnThoughtSignature: string | undefined
   let turnThoughtSignatureModelId: string | undefined
   let latestUsage: ChatUsage | undefined
@@ -3311,8 +3548,14 @@ async function* iterateSseEvents(
           ? sseFramer.push(decoder.decode(value, { stream: true }))
           : []
 
-      for (const rawPayload of dataPayloads) {
-        const chunk = parseSseDataPayload(endpoint.protocol, rawPayload)
+      for (const dispatchedEvent of dataPayloads) {
+        const chunk = responsesStateMachine
+          ? responsesStateMachine.push(dispatchedEvent.data, dispatchedEvent.eventName)
+          : parseSseDataPayload(
+              endpoint.protocol,
+              dispatchedEvent.data,
+              dispatchedEvent.eventName
+            )
         if (!chunk) continue
 
         if (chunk.streamError) {
@@ -3352,13 +3595,27 @@ async function* iterateSseEvents(
           const nextInput = chunk.usage.inputTokens > 0 ? chunk.usage.inputTokens : prevInput
           const nextOutput = chunk.usage.outputTokens > 0 ? chunk.usage.outputTokens : prevOutput
           const nextCached =
-            chunk.usage.cachedInputTokens !== undefined && chunk.usage.cachedInputTokens > 0
+            chunk.usage.cachedInputTokens !== undefined &&
+            (chunk.usage.cachedInputTokens > 0 || prevCached === undefined)
               ? chunk.usage.cachedInputTokens
               : prevCached
-          latestUsage =
-            nextCached !== undefined
-              ? { inputTokens: nextInput, outputTokens: nextOutput, cachedInputTokens: nextCached }
-              : { inputTokens: nextInput, outputTokens: nextOutput }
+          const nextCachedDetails =
+            chunk.usage.cachedTokensDetails ?? latestUsage?.cachedTokensDetails
+          const nextRetractions =
+            chunk.usage.numRetractions ?? latestUsage?.numRetractions
+          latestUsage = {
+            inputTokens: nextInput,
+            outputTokens: nextOutput,
+            ...(nextCached !== undefined ? { cachedInputTokens: nextCached } : {}),
+            ...(nextCachedDetails !== undefined ? { cachedTokensDetails: nextCachedDetails } : {}),
+            ...(nextRetractions !== undefined ? { numRetractions: nextRetractions } : {})
+          }
+        }
+        if (chunk.reasoningEncryptedContent) {
+          turnReasoningEncryptedContent = chunk.reasoningEncryptedContent
+        }
+        if (chunk.reasoningItemId) {
+          turnReasoningItemId = chunk.reasoningItemId
         }
         if (chunk.finishReason) {
           latestFinishReason = chunk.finishReason
@@ -3451,12 +3708,22 @@ async function* iterateSseEvents(
             const nameJustArrived = prev === undefined || (existing.name.length === 0 && Boolean(tc.name))
             if (tc.id) existing.id = tc.id
             if (tc.name) existing.name = tc.name
+            if (tc.kind) existing.kind = tc.kind
             if (tc.thoughtSignature) existing.thoughtSignature = tc.thoughtSignature
             if (tc.thoughtSignatureModelId) {
               existing.thoughtSignatureModelId = tc.thoughtSignatureModelId
             }
-            const argDeltaLen = tc.argumentsDelta ? tc.argumentsDelta.length : 0
-            if (tc.argumentsDelta) existing.arguments += tc.argumentsDelta
+            const argDeltaLen =
+              tc.argumentsReplace !== undefined
+                ? tc.argumentsReplace.length
+                : tc.argumentsDelta
+                  ? tc.argumentsDelta.length
+                  : 0
+            if (tc.argumentsReplace !== undefined) {
+              existing.arguments = tc.argumentsReplace
+            } else if (tc.argumentsDelta) {
+              existing.arguments += tc.argumentsDelta
+            }
             toolCallAccumulators.set(resolvedIndex, existing)
 
             const accumulatedDelta = (pendingToolDraftDeltaChars.get(resolvedIndex) ?? 0) + argDeltaLen
@@ -3480,17 +3747,23 @@ async function* iterateSseEvents(
             }
           }
         }
-        // Anthropic SSE: `content_block_stop` immediately finalizes a `tool_use` block mid-stream.
+        // Anthropic (`content_block_stop`) & OpenAI Responses (`*.done` / `output_item.done`):
+        // immediately finalize completed tool call blocks mid-stream.
         if (chunk.toolCallBlockStoppedIndex !== undefined) {
-          const stopIdx = chunk.toolCallBlockStoppedIndex
-          if (!emittedReadyIndices.has(stopIdx)) {
-            const acc = toolCallAccumulators.get(stopIdx)
-            if (acc && acc.name.length > 0) {
-              emittedReadyIndices.add(stopIdx)
-              yield ChatTurnEvent.cases.ToolCallReady.make({
-                index: stopIdx,
-                call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
-              })
+          const stoppedIndices = [
+            chunk.toolCallBlockStoppedIndex,
+            ...(chunk.additionalStoppedToolIndices ?? [])
+          ]
+          for (const stopIdx of stoppedIndices) {
+            if (!emittedReadyIndices.has(stopIdx)) {
+              const acc = toolCallAccumulators.get(stopIdx)
+              if (acc && acc.name.length > 0) {
+                emittedReadyIndices.add(stopIdx)
+                yield ChatTurnEvent.cases.ToolCallReady.make({
+                  index: stopIdx,
+                  call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+                })
+              }
             }
           }
         }
@@ -3553,6 +3826,21 @@ async function* iterateSseEvents(
         break
       }
       if (done || streamFinishedCleanly) {
+        if (responsesStateMachine?.hasCompletedItems() && !sawTerminalSignal) {
+          sawTerminalSignal = true
+          latestFinishReason ??= toolCallAccumulators.size > 0 ? "tool_calls" : "stop"
+          const remainingIndices = [...toolCallAccumulators.keys()].sort((a, b) => a - b)
+          for (const idx of remainingIndices) {
+            if (emittedReadyIndices.has(idx)) continue
+            const acc = toolCallAccumulators.get(idx)
+            if (!acc || acc.name.length === 0) continue
+            emittedReadyIndices.add(idx)
+            yield ChatTurnEvent.cases.ToolCallReady.make({
+              index: idx,
+              call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+            })
+          }
+        }
         streamFinishedCleanly = true
         break
       }
@@ -3627,6 +3915,10 @@ async function* iterateSseEvents(
   yield ChatTurnEvent.cases.Done.make({
     text: finalVisibleText,
     reasoning: fullReasoning,
+    ...(turnReasoningEncryptedContent
+      ? { reasoningEncryptedContent: turnReasoningEncryptedContent }
+      : {}),
+    ...(turnReasoningItemId ? { reasoningItemId: turnReasoningItemId } : {}),
     ...(latestUsage ? { usage: latestUsage } : {}),
     ...(metrics ? { metrics } : {}),
     ...(collectedToolCalls.length > 0 ? { toolCalls: collectedToolCalls } : {}),

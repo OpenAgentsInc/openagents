@@ -14,8 +14,11 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 
-export const CustomProviderProtocol = Schema.Literals(["openai", "anthropic"])
+export const CustomProviderProtocol = Schema.Literals(["openai", "openai-responses", "anthropic"])
 export type CustomProviderProtocol = typeof CustomProviderProtocol.Type
+
+export const CustomProviderWireApi = Schema.Literals(["chat", "responses"])
+export type CustomProviderWireApi = typeof CustomProviderWireApi.Type
 
 export const CustomProviderModelEntry = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -29,6 +32,7 @@ export const CustomProviderConfig = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.optionalKey(Schema.String),
   protocol: Schema.optionalKey(CustomProviderProtocol),
+  wireApi: Schema.optionalKey(CustomProviderWireApi),
   baseUrl: Schema.NonEmptyString,
   apiKey: Schema.optionalKey(Schema.String),
   apiKeyEnv: Schema.optionalKey(Schema.String),
@@ -39,6 +43,17 @@ export const CustomProviderConfig = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean)
 })
 export type CustomProviderConfig = typeof CustomProviderConfig.Type
+
+export function resolveCustomProviderProtocol(
+  provider: Pick<CustomProviderConfig, "protocol" | "wireApi">
+): CustomProviderProtocol {
+  if (provider.protocol === "anthropic") return "anthropic"
+  if (provider.protocol === "openai-responses") return "openai-responses"
+  if ((provider.protocol ?? "openai") === "openai" && provider.wireApi === "responses") {
+    return "openai-responses"
+  }
+  return "openai"
+}
 
 export const CustomProvidersFile = Schema.Struct({
   version: Schema.optionalKey(Schema.Number),
@@ -270,6 +285,8 @@ export function buildPresetProviderConfig(
   apiKey?: string | undefined,
   overrides?: {
     readonly baseUrl?: string | undefined
+    readonly protocol?: CustomProviderProtocol | undefined
+    readonly wireApi?: CustomProviderWireApi | undefined
     readonly discoverModels?: boolean | undefined
     readonly models?: ReadonlyArray<CustomProviderModelEntry> | undefined
   }
@@ -280,6 +297,8 @@ export function buildPresetProviderConfig(
     ...preset,
     ...(apiKey && apiKey.trim().length > 0 ? { apiKey: apiKey.trim() } : {}),
     ...(overrides?.baseUrl ? { baseUrl: overrides.baseUrl.trim().replace(/\/+$/, "") } : {}),
+    ...(overrides?.protocol ? { protocol: overrides.protocol } : {}),
+    ...(overrides?.wireApi ? { wireApi: overrides.wireApi } : {}),
     ...(overrides?.discoverModels !== undefined ? { discoverModels: overrides.discoverModels } : {}),
     ...(overrides?.models !== undefined ? { models: overrides.models } : {})
   }
@@ -316,7 +335,8 @@ export function formatCustomProvidersList(
         : p.discoverModels === false
           ? "(none)"
           : "(auto-discovered via GET /models)"
-    lines.push(`  • ${p.id}${p.name ? ` (${p.name})` : ""} [${status} · ${p.protocol ?? "openai"}]`)
+    const effectiveProtocol = resolveCustomProviderProtocol(p)
+    lines.push(`  • ${p.id}${p.name ? ` (${p.name})` : ""} [${status} · ${effectiveProtocol}]`)
     lines.push(`    URL:    ${p.baseUrl}`)
     lines.push(`    Key:    ${keySource}`)
     lines.push(`    Models: ${modelSummary}`)
@@ -341,7 +361,7 @@ export const CUSTOM_PROVIDER_USAGE = [
   "  /provider add <id> <baseUrl> <apiKey> [models]    Register any OpenAI-compatible provider (comma-separated models)",
   "  /provider remove <id>                             Remove a registered provider",
   "",
-  "Optional flags on `add`: --models a,b  --discover  --anthropic  --session-header <name>"
+  "Optional flags on `add`: --models a,b  --discover  --responses  --wire-api chat|responses  --anthropic  --session-header <name>"
 ].join("\n")
 
 export function executeCustomProviderCommand(
@@ -395,6 +415,7 @@ export function executeCustomProviderCommand(
     let sessionHeaderFlag: string | undefined
     let discoverFlag: boolean | undefined
     let protocolFlag: CustomProviderProtocol | undefined
+    let wireApiFlag: CustomProviderWireApi | undefined
 
     for (let i = 1; i < args.length; i += 1) {
       const token = args[i]!
@@ -412,6 +433,36 @@ export function executeCustomProviderCommand(
       }
       if (token === "--openai") {
         protocolFlag = "openai"
+        continue
+      }
+      if (token === "--responses" || token === "--openai-responses") {
+        protocolFlag = "openai-responses"
+        wireApiFlag = "responses"
+        continue
+      }
+      if (token === "--wire-api" && args[i + 1]) {
+        const rawWire = args[i + 1]!.toLowerCase()
+        if (rawWire !== "chat" && rawWire !== "responses") {
+          return {
+            ok: false,
+            changed: false,
+            output: `Invalid --wire-api '${args[i + 1]}' (expected 'chat' or 'responses').`
+          }
+        }
+        wireApiFlag = rawWire
+        i += 1
+        continue
+      }
+      if (token.startsWith("--wire-api=")) {
+        const rawWire = token.slice("--wire-api=".length).toLowerCase()
+        if (rawWire !== "chat" && rawWire !== "responses") {
+          return {
+            ok: false,
+            changed: false,
+            output: `Invalid --wire-api '${rawWire}' (expected 'chat' or 'responses').`
+          }
+        }
+        wireApiFlag = rawWire
         continue
       }
       if ((token === "--models" || token === "-m") && args[i + 1]) {
@@ -461,6 +512,8 @@ export function executeCustomProviderCommand(
       const parsedModels = parseModelsList(modelsFlag ?? positional[2])
       const config = buildPresetProviderConfig(preset.id, key, {
         baseUrl: baseUrlFlag,
+        protocol: protocolFlag,
+        wireApi: wireApiFlag,
         discoverModels: discoverFlag,
         models: parsedModels
       })
@@ -500,7 +553,8 @@ export function executeCustomProviderCommand(
       const saved = upsertCustomProvider(
         {
           id,
-          protocol: protocolFlag ?? "openai",
+          protocol: protocolFlag ?? (wireApiFlag === "responses" ? "openai-responses" : "openai"),
+          ...(wireApiFlag ? { wireApi: wireApiFlag } : {}),
           baseUrl,
           ...(apiKey && apiKey.length > 0 ? { apiKey } : {}),
           ...(sessionHeaderFlag ? { sessionHeader: sessionHeaderFlag } : {}),

@@ -47,7 +47,7 @@ import {
   type ForegroundBashPromotionTarget,
   type HostShellSandboxAuditReceipt,
   type HostShellSandboxStatus,
-  type ToolWireDefinition,
+  type ToolWireDefinition as BaseToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
   type WorkspaceToolImageAttachment,
@@ -73,6 +73,11 @@ export function validateToolParameters(
   return validateToolParametersStrict(parameters, repaired.value)
 }
 
+export interface ToolWireDefinition extends BaseToolWireDefinition {
+  readonly kind?: "function" | "custom" | undefined
+  readonly format?: Readonly<Record<string, unknown>> | undefined
+}
+
 export {
   DEFAULT_TOOL_NAME_ALIASES,
   DEFAULT_TOOL_REPAIR_MAX_DEPTH,
@@ -94,6 +99,7 @@ export {
   withToolInputRepair,
   type BackgroundBashLaunchResult,
   type BackgroundBashRequest,
+  type BaseToolWireDefinition,
   type CreateWorkspaceToolsOptions,
   type FileStateCacheOptions,
   type FileStateEntry,
@@ -108,7 +114,6 @@ export {
   type RepairToolInputOptions,
   type ToolInputRepairResult,
   type ToolNameAliasResolution,
-  type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
   type WorkspaceToolImageAttachment,

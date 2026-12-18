@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (6 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (7 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Session-history readers treat foreign conversations as bounded inert data
 
@@ -46,3 +46,10 @@ Checks: `pnpm --dir apps/web exec vitest run src/tests/ImportContentEncoding.tes
 - **Secret-keyed Psionic tenant salts (`SEC-03`) & catalog Stripe IDs (`FIN-01`, `#14687`).** `resolvePsionicSaltSecret` derives tenant `X-Psionic-Cache-Salt` keys from `OA_PSIONIC_SALT_SECRET` (or `HMAC-SHA256(OA_SESSION_SECRET)` / a 256-bit CSPRNG process-ephemeral key, never a public constant), and `buildStripeCheckoutFormBody` binds preset top-ups (`$10/$25/$50/$100`) to `OA_STRIPE_PRICE_TOPUP_*_ID` and custom top-ups to `OA_STRIPE_PRODUCT_USD_CREDITS_ID`.
 
 Checks: `pnpm --dir apps/web check:ui` and `pnpm --dir apps/web exec vitest run src/tests/CheckUiOnly.test.ts src/tests/ActivateDevicePage.play.test.ts src/tests/MeshRoutes.test.ts src/server/StripeCreditsAndMode.test.ts`.
+
+## Psionic Code `/v1/responses` wire adapter preserves stateless `reasoning.encrypted_content` round-tripping and v0.2 local-bundle purity (`#14826`)
+
+- **Zero-cloud-literal `/v1/responses` wire boundary (`apps/psionic-code/src/chat/responsesWire.ts`).** `provider.ts` delegates `/v1/responses` (`protocol: "openai-responses"`, `wireApi: "responses"`) request serialization, typed `response.*` SSE state-machine parsing (no `data: [DONE]` required), `custom` tool calls (`custom_tool_call` / `custom_tool_call_output`), tiered `cached_tokens_details` (`device`/`host`/`l3`) + `meta_info.num_retractions` extraction, and `/server_info` (`/props` fallback) discovery to `responsesWire.ts` with zero imports from `customProviders.ts` or `#capabilities/cloud` and strict `assertLocalPsionicEndpointUrl` loopback enforcement in `local-psionic` builds.
+- **Stateless `store: false` multi-turn reasoning & custom-tool continuity.** Every `/v1/responses` turn requests `store: false` and `include: ["reasoning.encrypted_content"]`, captures `reasoning.id` and `reasoning.encrypted_content` from `response.output_item.done` / `response.completed`, propagates them through `turnLoop.ts` onto `ChatMessage`, and replays prior reasoning, `function_call`, and `custom_tool_call` items in `input` across multi-turn tool loops.
+
+Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.config.ts tests/responses-wire.test.ts`, `pnpm --dir apps/psionic-code exec vitest run --config vitest.cloud.config.ts tests/responses-wire.test.ts tests/custom-providers.test.ts`, and `pnpm --dir apps/psionic-code verify:purity`.

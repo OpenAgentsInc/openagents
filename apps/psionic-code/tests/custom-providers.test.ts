@@ -13,15 +13,18 @@ import {
   OPENCODE_INFERENCE_BASE_URL,
   readCustomProviders,
   removeCustomProvider,
+  resolveCustomProviderProtocol,
   resolveCustomProvidersFilePath,
   upsertCustomProvider
 } from "../src/chat/customProviders.ts"
 import {
+  ChatTurnEvent,
   discoverAvailableModels,
   matchCatalogModel,
   optionToEndpoint,
   resolveChatSelection,
-  streamChatTurn
+  streamChatTurn,
+  type ChatMessage
 } from "../src/chat/provider.ts"
 import { computeAutocompleteItems } from "../src/tui/autocomplete.ts"
 import { formatEndpointBackend, formatModelDisplayName } from "../src/tui/layout.ts"
@@ -327,5 +330,294 @@ describe("customProviders store & catalog integration", () => {
     expect(matchCatalogModel(models, "4")?.id).toBe("deepseek-v4.1-flash-ultra-fast")
     expect(matchCatalogModel(models, "0")).toBeUndefined()
     expect(matchCatalogModel(models, "99")).toBeUndefined()
+  })
+
+  it("preserves backward-compatible providers.json decoding while supporting wireApi='responses', protocol='openai-responses', and --responses CLI flag", () => {
+    const homeDir = makeTempHome()
+    const filePath = resolveCustomProvidersFilePath(homeDir)
+    fs.mkdirSync(path.dirname(filePath), { recursive: true })
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify(
+        {
+          version: 1,
+          providers: [
+            {
+              id: "legacy-openai",
+              baseUrl: "https://legacy.example.internal/v1",
+              apiKey: "sk_legacy_123456"
+            },
+            {
+              id: "grid-wire",
+              protocol: "openai",
+              wireApi: "responses",
+              baseUrl: "https://grid.example.internal/v1",
+              apiKey: "sk_grid_123456"
+            },
+            {
+              id: "legacy-anthropic",
+              protocol: "anthropic",
+              baseUrl: "https://anth.example.internal/v1",
+              apiKey: "sk_anth_123456"
+            }
+          ]
+        },
+        null,
+        2
+      ),
+      "utf8"
+    )
+
+    const decoded = readCustomProviders(homeDir)
+    expect(decoded).toHaveLength(3)
+    expect(resolveCustomProviderProtocol(decoded[0]!)).toBe("openai")
+    expect(resolveCustomProviderProtocol(decoded[1]!)).toBe("openai-responses")
+    expect(resolveCustomProviderProtocol(decoded[2]!)).toBe("anthropic")
+
+    const addRes = executeCustomProviderCommand(
+      [
+        "add",
+        "qvac-b300",
+        "https://b300.grid.internal/v1",
+        "sk_qvac_secret_987654",
+        "--responses",
+        "--discover"
+      ],
+      { homeDir, env: {} }
+    )
+    expect(addRes.ok).toBe(true)
+    expect(addRes.changed).toBe(true)
+    expect(addRes.output).not.toContain("secret_987654")
+
+    const wireFlagRes = executeCustomProviderCommand(
+      [
+        "add",
+        "qvac-h100",
+        "https://h100.grid.internal/v1",
+        "sk_h100_secret_987654",
+        "--openai",
+        "--wire-api=responses"
+      ],
+      { homeDir, env: {} }
+    )
+    expect(wireFlagRes.ok).toBe(true)
+
+    const listRes = executeCustomProviderCommand(["list"], { homeDir, env: {} })
+    expect(listRes.ok).toBe(true)
+    expect(listRes.output).toContain("qvac-b300 [enabled · openai-responses]")
+    expect(listRes.output).toContain("qvac-h100 [enabled · openai-responses]")
+    expect(listRes.output).toContain("grid-wire [enabled · openai-responses]")
+  })
+
+  it("discovers custom /v1/responses models and enriches contextLimit, maxSlots, and capabilities from /server_info (with /props fallback)", async () => {
+    const homeDir = makeTempHome()
+    upsertCustomProvider(
+      {
+        id: "qvac-grid",
+        wireApi: "responses",
+        baseUrl: "https://grid.cluster.internal/v1",
+        apiKey: "sk_grid_token",
+        headers: { "x-cluster-tenant": "eng" },
+        discoverModels: true,
+        enabled: true
+      },
+      homeDir
+    )
+    upsertCustomProvider(
+      {
+        id: "psionic-multi-gpu",
+        protocol: "openai-responses",
+        baseUrl: "https://psionic.cluster.internal/v1",
+        apiKey: "sk_psi_token",
+        models: [{ id: "qwen4-35b-a3b", label: "Qwen4 35B Cluster" }],
+        discoverModels: true,
+        enabled: true
+      },
+      homeDir
+    )
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      const hdrs = new Headers(init?.headers)
+      if (url === "https://grid.cluster.internal/v1/models") {
+        expect(hdrs.get("x-cluster-tenant")).toBe("eng")
+        expect(hdrs.get("authorization")).toBe("Bearer sk_grid_token")
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: "deepseek-v4.1-flash",
+                name: "DeepSeek V4.1 Flash (QVAC Grid)",
+                supported_endpoints: ["/v1/responses"]
+              }
+            ]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "https://grid.cluster.internal/server_info") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            active_backend: "cuda",
+            context_length: 262144,
+            max_slots: 16,
+            capabilities: {
+              responses_api: true,
+              max_new_tokens_zero: true,
+              tiered_cache_telemetry: true
+            }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "https://psionic.cluster.internal/v1/models") {
+        return new Response(
+          JSON.stringify({ data: [{ id: "qwen4-35b-a3b" }] }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "https://psionic.cluster.internal/props") {
+        return new Response(
+          JSON.stringify({ max_ctx: 131072, max_slots: 8, dflash_ready: true }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response("not found", { status: 404 })
+    }
+
+    const catalog = await discoverAvailableModels({
+      mode: "cloud",
+      homeDir,
+      env: {},
+      fetchImpl: fakeFetch
+    })
+
+    const gridModel = matchCatalogModel(catalog, "qvac-grid/deepseek-v4.1-flash")
+    expect(gridModel).toBeDefined()
+    expect(gridModel?.protocol).toBe("openai-responses")
+    expect(gridModel?.contextLimit).toBe(262144)
+    expect(gridModel?.maxSlots).toBe(16)
+    expect(gridModel?.capabilities?.responsesApi).toBe(true)
+    expect(gridModel?.capabilities?.maxNewTokensZero).toBe(true)
+
+    const gridEndpoint = optionToEndpoint(gridModel!)
+    expect(gridEndpoint.protocol).toBe("openai-responses")
+    expect(resolveModelContextWindowTokens(gridEndpoint)).toBe(262144)
+
+    const pinnedCluster = matchCatalogModel(catalog, "psionic-multi-gpu/qwen4-35b-a3b")
+    expect(pinnedCluster).toBeDefined()
+    expect(pinnedCluster?.protocol).toBe("openai-responses")
+    expect(pinnedCluster?.contextLimit).toBe(131072)
+    expect(pinnedCluster?.maxSlots).toBe(8)
+
+    // Verify end-to-end custom /v1/responses multi-turn streamChatTurn round-trip
+    const requests: Array<{ readonly url: string; readonly body: Record<string, unknown> }> = []
+    const turn1Events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          streamChatTurn(
+            gridEndpoint,
+            [
+              { role: "system", content: "Be concise." },
+              { role: "user", content: "Patch README" }
+            ],
+            {
+              tools: [
+                {
+                  name: "apply_patch",
+                  description: "Apply patch",
+                  kind: "custom",
+                  format: { type: "grammar", syntax: "lark", definition: "start: /.+/" },
+                  parameters: { type: "object", properties: {}, required: [] }
+                }
+              ],
+              reasoningEffort: "high",
+              fetchImpl: async (input, init) => {
+                requests.push({
+                  url: String(input),
+                  body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+                })
+                const sse = [
+                  'event: response.output_item.done\ndata: {"type":"response.output_item.done","output_index":0,"item":{"id":"rs_g1","type":"reasoning","summary":[{"type":"summary_text","text":"Will patch README."}],"encrypted_content":"sglang-reasoning-v1.grid_trace_1","status":"completed"}}\n',
+                  'event: response.output_item.done\ndata: {"type":"response.output_item.done","output_index":1,"item":{"id":"ctc_g1","call_id":"call_patch_g1","name":"apply_patch","type":"custom_tool_call","input":"*** Begin Patch\\n*** End Patch"}}\n',
+                  'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_g1","object":"response","status":"completed","usage":{"input_tokens":120,"output_tokens":18}}}\n'
+                ].join("\n")
+                return new Response(sse, {
+                  status: 200,
+                  headers: { "content-type": "text/event-stream" }
+                })
+              }
+            }
+          )
+        )
+      )
+    )
+
+    expect(requests[0]?.url).toBe("https://grid.cluster.internal/v1/responses")
+    expect(requests[0]?.body["store"]).toBe(false)
+    expect(requests[0]?.body["include"]).toEqual(["reasoning.encrypted_content"])
+    const done1 = turn1Events.find(ChatTurnEvent.guards.Done)!
+    expect(done1.reasoningEncryptedContent).toBe("sglang-reasoning-v1.grid_trace_1")
+    expect(done1.toolCalls?.[0]?.kind).toBe("custom")
+
+    const turn2History: ReadonlyArray<ChatMessage> = [
+      { role: "system", content: "Be concise." },
+      { role: "user", content: "Patch README" },
+      {
+        role: "assistant",
+        content: done1.text,
+        reasoningContent: done1.reasoning,
+        reasoningEncryptedContent: done1.reasoningEncryptedContent!,
+        reasoningItemId: done1.reasoningItemId!,
+        toolCalls: done1.toolCalls!
+      },
+      {
+        role: "tool",
+        toolCallId: "call_patch_g1",
+        toolName: "apply_patch",
+        content: "Patched README."
+      }
+    ]
+
+    await Effect.runPromise(
+      Stream.runCollect(
+        streamChatTurn(gridEndpoint, turn2History, {
+          fetchImpl: async (input, init) => {
+            requests.push({
+              url: String(input),
+              body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+            })
+            return new Response(
+              'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Done."}\n\n' +
+                'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_g2","object":"response","status":"completed","usage":{"input_tokens":160,"output_tokens":4}}}\n\n',
+              { status: 200, headers: { "content-type": "text/event-stream" } }
+            )
+          }
+        })
+      )
+    )
+
+    const turn2Input = requests[1]?.body["input"] as ReadonlyArray<Record<string, unknown>>
+    expect(turn2Input).toEqual([
+      { type: "message", role: "user", content: "Patch README" },
+      {
+        type: "reasoning",
+        id: "rs_g1",
+        summary: [{ type: "summary_text", text: "Will patch README." }],
+        encrypted_content: "sglang-reasoning-v1.grid_trace_1"
+      },
+      {
+        type: "custom_tool_call",
+        call_id: "call_patch_g1",
+        name: "apply_patch",
+        input: "*** Begin Patch\n*** End Patch"
+      },
+      {
+        type: "custom_tool_call_output",
+        call_id: "call_patch_g1",
+        output: "Patched README."
+      }
+    ])
   })
 })

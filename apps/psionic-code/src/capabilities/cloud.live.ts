@@ -9,9 +9,14 @@ import {
   executeCustomProviderCommand,
   isLoopbackBaseUrl,
   readCustomProviders,
-  resolveCustomProviderApiKey
+  resolveCustomProviderApiKey,
+  resolveCustomProviderProtocol
 } from "../chat/customProviders.ts"
-import type { AvailableModelOption } from "../chat/provider.ts"
+import {
+  probeEndpointServerInfo,
+  type AvailableModelOption,
+  type ChatWireProtocol
+} from "../chat/provider.ts"
 import {
   OPENAGENTS_CLOUD_CORE_MODELS,
   buildAnthropicRequestSpecImpl,
@@ -163,6 +168,7 @@ export const cloudCapabilities: CloudCapabilities = {
     const registeredProviderIds = new Set<string>()
     const discoveryQueue: Array<{
       readonly provider: (typeof customProviders)[number]
+      readonly protocol: ChatWireProtocol
       readonly baseUrl: string
       readonly apiKey: string | undefined
       readonly isLocal: boolean
@@ -178,7 +184,7 @@ export const cloudCapabilities: CloudCapabilities = {
       if (!isLocal && !apiKey) continue
 
       registeredProviderIds.add(cp.id.toLowerCase())
-      const protocol = cp.protocol ?? "openai"
+      const protocol = resolveCustomProviderProtocol(cp)
       const status = isLocal ? ("live" as const) : ("cloud" as const)
       const pinnedIds = new Set<string>()
 
@@ -206,42 +212,79 @@ export const cloudCapabilities: CloudCapabilities = {
       }
 
       const shouldDiscover =
-        protocol === "openai" &&
+        (protocol === "openai" || protocol === "openai-responses") &&
         (cp.discoverModels === true ||
           (cp.discoverModels !== false && (!cp.models || cp.models.length === 0)))
       if (shouldDiscover) {
-        discoveryQueue.push({ provider: cp, baseUrl, apiKey, isLocal, pinnedIds })
+        discoveryQueue.push({ provider: cp, protocol, baseUrl, apiKey, isLocal, pinnedIds })
       }
     }
 
     if (discoveryQueue.length > 0) {
       const discoveredCustom = await Promise.all(
-        discoveryQueue.map(async (entry) => ({
-          entry,
-          models: await probeOpenAiModels(
-            entry.baseUrl,
-            entry.apiKey,
-            fetchImpl,
-            entry.isLocal ? 1200 : 3000,
-            entry.provider.headers
-          )
-        }))
+        discoveryQueue.map(async (entry) => {
+          const [models, serverInfo] = await Promise.all([
+            probeOpenAiModels(
+              entry.baseUrl,
+              entry.apiKey,
+              fetchImpl,
+              entry.isLocal ? 1200 : 3000,
+              entry.provider.headers
+            ),
+            probeEndpointServerInfo(
+              entry.baseUrl,
+              entry.apiKey,
+              fetchImpl,
+              entry.isLocal ? 800 : 1800,
+              entry.provider.headers
+            )
+          ])
+          return { entry, models, serverInfo }
+        })
       )
-      for (const { entry, models } of discoveredCustom) {
+      for (const { entry, models, serverInfo } of discoveredCustom) {
         const cp = entry.provider
         const status = entry.isLocal ? ("live" as const) : ("cloud" as const)
+        const discoveredById = new Map(models.map((m) => [m.id.toLowerCase(), m]))
+
+        if (entry.pinnedIds.size > 0) {
+          for (let idx = 0; idx < catalog.length; idx += 1) {
+            const existing = catalog[idx]!
+            if (existing.provider !== cp.id) continue
+            const matchedDiscovered = discoveredById.get(existing.id.toLowerCase())
+            const resolvedContextLimit =
+              existing.contextLimit ??
+              matchedDiscovered?.contextLimit ??
+              serverInfo?.contextLimit
+            catalog[idx] = {
+              ...existing,
+              ...(resolvedContextLimit !== undefined ? { contextLimit: resolvedContextLimit } : {}),
+              ...(serverInfo?.maxSlots !== undefined ? { maxSlots: serverInfo.maxSlots } : {}),
+              ...(serverInfo?.capabilities !== undefined
+                ? { capabilities: serverInfo.capabilities }
+                : {})
+            }
+          }
+        }
+
         for (const m of models) {
           if (entry.pinnedIds.has(m.id.toLowerCase())) continue
           const aliases = [...new Set([`${cp.id}/${m.id}`, ...m.aliases])]
+          const resolvedContextLimit = m.contextLimit ?? serverInfo?.contextLimit
           catalog.push({
             id: m.id,
             label: m.label,
             provider: cp.id,
-            protocol: cp.protocol ?? "openai",
+            protocol: entry.protocol,
             baseUrl: entry.baseUrl,
             apiKey: entry.apiKey,
             headers: cp.headers,
             sessionHeader: cp.sessionHeader,
+            ...(resolvedContextLimit !== undefined ? { contextLimit: resolvedContextLimit } : {}),
+            ...(serverInfo?.maxSlots !== undefined ? { maxSlots: serverInfo.maxSlots } : {}),
+            ...(serverInfo?.capabilities !== undefined
+              ? { capabilities: serverInfo.capabilities }
+              : {}),
             status,
             aliases
           })
