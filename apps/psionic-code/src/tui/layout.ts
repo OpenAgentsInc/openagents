@@ -648,7 +648,7 @@ export function formatPermissionModePill(
       text: "accepting edits",
       color: theme.syntax.fn,
       bold: false,
-      hint: "(shift+tab to cycle)"
+      hint: "(/bypass to toggle)"
     }
   }
   if (
@@ -661,7 +661,7 @@ export function formatPermissionModePill(
       text: "bypassing permissions",
       color: resolveFaintYellowColor(theme),
       bold: false,
-      hint: "(shift+tab to cycle)"
+      hint: "(/bypass to toggle)"
     }
   }
   if (normalized === "ask" || normalized === "manual") {
@@ -670,7 +670,7 @@ export function formatPermissionModePill(
       text: "asking permissions",
       color: theme.text.secondary,
       bold: false,
-      hint: "(shift+tab to cycle)"
+      hint: "(/bypass to toggle)"
     }
   }
   if (normalized === "dontAsk" || normalized === "dont-ask") {
@@ -679,7 +679,7 @@ export function formatPermissionModePill(
       text: "don't ask",
       color: resolveFaintYellowColor(theme),
       bold: false,
-      hint: "(shift+tab to cycle)"
+      hint: "(/bypass to toggle)"
     }
   }
   if (normalized === "auto") {
@@ -688,7 +688,7 @@ export function formatPermissionModePill(
       text: "auto mode",
       color: theme.feedback.warning,
       bold: false,
-      hint: "(shift+tab to cycle)"
+      hint: "(/bypass to toggle)"
     }
   }
   return {

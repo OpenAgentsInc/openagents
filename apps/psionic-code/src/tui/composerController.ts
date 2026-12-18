@@ -11,8 +11,10 @@ import {
   type ScrollBoxRenderable, type TextareaRenderable
 } from "@opentui/core"
 import type { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer-tbench.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
 import { PromptHistoryController } from "../chat/history.ts"
 import { formatPermissionModeLabel, nextPermissionMode } from "../chat/permissions.ts"
+import { saveStoredPreferences } from "../chat/preferences.ts"
 import type { ChatImageAttachment } from "../chat/provider.ts"
 import type { ChatSession } from "../chat/session.ts"
 import type { McpManager } from "../mcp/client.ts"
@@ -35,7 +37,7 @@ import {
   keyEventToPickerInput, type InteractivePickerState, type TranscriptSearchController
 } from "./interactivePickers.ts"
 import { KeymapDispatcher } from "./keymap.ts"
-import { PSIONIC_GLYPHS, detectComposerMode, getComposerChromeStyle, type ComposerMode } from "./layout.ts"
+import { PSIONIC_GLYPHS, detectComposerMode, formatModelDisplayName, getComposerChromeStyle, type ComposerMode } from "./layout.ts"
 import type { ChatAppModalCoordinator, Wave3ModalDispatcher } from "./modalDispatcher.ts"
 import { configureModalOverlayContainer } from "./modalPrimitives.ts"
 import type { PromptQueue } from "./promptQueue.ts"
@@ -824,6 +826,39 @@ export function createComposerController(deps: ComposerControllerDeps): Composer
       return true
     }
 
+    if (command === "global.cyclePrimaryModel") {
+      if (!session) return false
+      const cycled = session.cyclePrimaryModel()
+      const displayName = formatModelDisplayName({
+        model: cycled.next.id,
+        provider: cycled.next.provider
+      })
+      if (cycled.changed) {
+        saveStoredPreferences({
+          model: cycled.next.endpoint.model,
+          provider: cycled.next.endpoint.provider,
+          baseUrl: cycled.next.endpoint.baseUrl
+        })
+        session.prewarmPrefix()
+        deps.pushToast({
+          key: "primary-model-cycle",
+          tier: "info",
+          dedupeMode: "replace",
+          message: `Primary model: ${displayName} (${cycled.index + 1}/${cycled.total})`
+        })
+      } else {
+        deps.pushToast({
+          key: "primary-model-cycle",
+          tier: "info",
+          dedupeMode: "replace",
+          message: cloudCapabilities.cloudEnabled
+            ? `Primary model: ${displayName} (run /login to cycle Neon & Carbon)`
+            : `Primary model: ${displayName} (only 1 local model running)`
+        })
+      }
+      deps.updateChrome()
+      return true
+    }
     if (command === "global.cyclePermissionMode") {
       if (!session) return false
       const next = nextPermissionMode(session.getPermissionMode())

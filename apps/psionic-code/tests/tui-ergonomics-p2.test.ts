@@ -88,7 +88,7 @@ describe("Pillar 1 — @opentui/keymap Layered Contexts, Chords & User Overrides
       )
       expect(dispatcher.dispatch({ name: "o", ctrl: true }).command).toBe("global.toggleThinking")
       expect(dispatcher.dispatch({ name: "tab", shift: true }).command).toBe(
-        "global.cyclePermissionMode"
+        "global.cyclePrimaryModel"
       )
       // Unbound plain printable key in composer is NOT consumed
       expect(dispatcher.dispatch({ name: "a" }).handled).toBe(false)

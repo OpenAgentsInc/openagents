@@ -67,7 +67,7 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
       { includeHint: true }
     )
     expect(pillStyled?.chunks.map((c) => c.text).join("")).toBe(
-      "bypassing permissions (shift+tab to cycle)"
+      "bypassing permissions (/bypass to toggle)"
     )
 
     // Plain formatFooterLeft also surfaces bypassing permissions & asking permissions cleanly

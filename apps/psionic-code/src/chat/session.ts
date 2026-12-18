@@ -32,6 +32,11 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import { delegatesCapabilities } from "#capabilities/delegates"
 import { tbenchCapabilities } from "#capabilities/tbench"
 import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
+import {
+  ensureCloudPrimaryModelsInCatalog,
+  selectNextPrimaryModel,
+  type CyclePrimaryModelResult
+} from "./primaryModelCycle.ts"
 import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../agents/team.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
@@ -1898,7 +1903,9 @@ export class ChatSession {
     )
   }
   getCloudAuth(): OpenAgentsStoredAuth | undefined { return this.cloudAuth }
-  getCatalog(): ReadonlyArray<AvailableModelOption> { return this.catalog }
+  getCatalog(): ReadonlyArray<AvailableModelOption> {
+    return ensureCloudPrimaryModelsInCatalog(this.catalog, this.cloudAuth)
+  }
   updateSelection(input: {
     readonly endpoint: ChatEndpoint
     readonly catalog: ReadonlyArray<AvailableModelOption>
@@ -1936,8 +1943,23 @@ export class ChatSession {
     }
     const prev = this.endpoint.model
     this.endpoint = endpoint
+    if (cloudCapabilities.cloudEnabled && endpoint.provider === "openagents" && this.mode === "local") {
+      this.mode = "auto"
+    }
     this.learnedContextWindowTokens = undefined
     if (prev !== endpoint.model) this.hooks.scheduleConfigChange("model", prev, endpoint.model, "session")
+  }
+  cyclePrimaryModel(): CyclePrimaryModelResult {
+    const result = selectNextPrimaryModel({
+      currentEndpoint: this.endpoint,
+      catalog: this.catalog,
+      cloudAuth: this.cloudAuth,
+      checkModelAllowed: (m, p) => this.checkModelAllowedByPolicy(m, p)
+    })
+    if (result.changed) {
+      this.setEndpoint(result.next.endpoint)
+    }
+    return result
   }
 
   setModel(model: string): void {

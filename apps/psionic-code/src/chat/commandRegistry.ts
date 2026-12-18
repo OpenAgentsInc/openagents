@@ -784,7 +784,6 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     const knownCloud = resolveKnownCloudModel(args)
     const cloudAuth = ctx.getCloudAuth()
-    const mode = ctx.getMode()
     if (knownCloud) {
       if (!cloudCapabilities.cloudEnabled) {
         return {
@@ -799,7 +798,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           text: policyCheck.reason ?? `Model '${knownCloud.id}' is blocked by enterprise policy.`
         }
       }
-      if (cloudAuth && mode !== "local") {
+      if (cloudAuth) {
         const nextEndpoint = buildOpenAgentsCloudEndpoint(cloudAuth, knownCloud.id)
         ctx.setEndpoint(nextEndpoint)
         return {
@@ -810,10 +809,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       }
       return {
         kind: "output",
-        text:
-          mode === "local"
-            ? `Model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in local mode. Switch with /mode auto or /mode cloud first.`
-            : `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Neon or Carbon via OpenAgents Cloud.`
+        text: `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Neon or Carbon via OpenAgents Cloud.`
       }
     }
     const currentProvider = ctx.getEndpoint().provider
@@ -1847,7 +1843,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
         text: [
           `Permission mode: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
           formatPermissionRulesSummary(ctx.getPermissionRules()),
-          "Usage: /permissions auto | ask | manual | acceptEdits | dontAsk | bypassPermissions   (alias: /perm, or Shift+Tab)"
+          "Usage: /permissions auto | ask | manual | acceptEdits | dontAsk | bypassPermissions   (alias: /perm, or /bypass to toggle)"
         ].join("\n"),
         openModal: "permissions"
       }
@@ -1865,6 +1861,40 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: `Invalid permission mode '${target}'. Use: /permissions auto | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+    }
+  },
+
+  bypass: (args, _raw, ctx) => {
+    const sub = args.trim().toLowerCase()
+    const current = ctx.getPermissionMode()
+    if (sub === "status") {
+      return {
+        kind: "output",
+        text: `Bypass permissions is ${current === "bypassPermissions" ? "ON" : "OFF"} (current permission mode: ${formatPermissionModeLabel(current)}). Toggle with /bypass.`
+      }
+    }
+    let desired: AgentPermissionMode
+    if (sub.length === 0 || sub === "toggle") {
+      desired = current === "bypassPermissions" ? "ask" : "bypassPermissions"
+    } else if (sub === "on" || sub === "enable" || sub === "true" || sub === "1") {
+      desired = "bypassPermissions"
+    } else if (sub === "off" || sub === "disable" || sub === "false" || sub === "0") {
+      desired = "ask"
+    } else {
+      return {
+        kind: "output",
+        text: `Invalid /bypass argument '${args.trim()}'. Usage: /bypass [on | off | status]`
+      }
+    }
+    ctx.setPermissionMode(desired)
+    const effective = ctx.getPermissionMode()
+    return {
+      kind: "permission-changed",
+      mode: effective,
+      text:
+        effective === "bypassPermissions"
+          ? `Bypass permissions ON (${formatPermissionModeLabel(effective)}). Run /bypass again to return to asking permissions.`
+          : `Bypass permissions OFF (${formatPermissionModeLabel(effective)}). Run /bypass to re-enable.`
     }
   },
 

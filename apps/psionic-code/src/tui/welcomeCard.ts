@@ -88,7 +88,7 @@ export interface WelcomeCardComputedLayout {
 export const DEFAULT_WELCOME_TIPS: ReadonlyArray<string> = [
   "Type /help or ? for keyboard shortcuts & slash commands",
   "Use !cmd to run an inline bash command into context",
-  "Press Shift+Tab to cycle permission modes · Ctrl+O for full tool output"
+  "Press Shift+Tab to cycle primary models · /bypass to toggle permissions"
 ] as const
 
 export function formatRelativeTime(isoTimestamp: string, nowMs: number = Date.now()): string {

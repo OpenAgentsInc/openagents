@@ -1,0 +1,237 @@
+/**
+ * Layer 2 — Primary Model Cycle Order & Switching Helper (`Shift+Tab` + `/model`).
+ *
+ * Builds the deterministic ordered list of ready primary models for `Shift+Tab`
+ * cycling and `/model` picker presentation:
+ *   - Local-Psionic `v0.2` (`!cloudCapabilities.cloudEnabled`): local running
+ *     Psionic models ONLY (zero cloud models, zero cloud endpoints).
+ *   - Cloud-enabled `v0.3+` (`cloudCapabilities.cloudEnabled`): running local
+ *     Psionic models + OpenAgents Cloud **Gemini 4 Neon** (`google/gemini-4-neon`)
+ *     & **Gemini 4 Carbon** (`google/gemini-4-carbon`) whenever `cloudAuth` is
+ *     available, plus any other live/cloud catalog models.
+ */
+import { cloudCapabilities } from "#capabilities/cloud"
+import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import {
+  OPENAGENTS_CARBON_MODEL_ID,
+  OPENAGENTS_NEON_MODEL_ID,
+  optionToEndpoint,
+  type AvailableModelOption,
+  type ChatEndpoint
+} from "./provider.ts"
+
+export interface PrimaryModelCycleCandidate {
+  readonly id: string
+  readonly label: string
+  readonly provider: string
+  readonly endpoint: ChatEndpoint
+}
+
+function candidateKey(provider: string, model: string, baseUrl: string): string {
+  return `${provider.trim().toLowerCase()}::${model.trim().toLowerCase()}::${baseUrl.trim().replace(/\/+$/, "").toLowerCase()}`
+}
+
+function modelIdentityKey(provider: string, model: string): string {
+  return `${provider.trim().toLowerCase()}::${model.trim().toLowerCase()}`
+}
+
+/**
+ * Return the catalog augmented with Gemini 4 Neon & Gemini 4 Carbon when
+ * OpenAgents Cloud is enabled and authenticated, so `/model` and `Shift+Tab`
+ * can always switch the primary model to Neon or Carbon even when booted on
+ * local PQ4A.
+ */
+export function ensureCloudPrimaryModelsInCatalog(
+  catalog: ReadonlyArray<AvailableModelOption>,
+  cloudAuth: OpenAgentsStoredAuth | undefined
+): ReadonlyArray<AvailableModelOption> {
+  if (!cloudCapabilities.cloudEnabled || !cloudAuth) {
+    return catalog
+  }
+  const out = [...catalog]
+  const hasModel = (id: string): boolean =>
+    out.some(
+      (m) =>
+        m.provider === "openagents" &&
+        m.id.trim().toLowerCase() === id.toLowerCase()
+    )
+
+  if (!hasModel(OPENAGENTS_NEON_MODEL_ID)) {
+    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(
+      cloudAuth,
+      OPENAGENTS_NEON_MODEL_ID
+    )
+    out.push({
+      id: OPENAGENTS_NEON_MODEL_ID,
+      label: "Gemini 4 Neon",
+      provider: ep.provider,
+      protocol: ep.protocol,
+      baseUrl: ep.baseUrl,
+      apiKey: ep.apiKey,
+      status: "cloud",
+      aliases: ["neon", "gemini-4-neon", "gemini-neon", "openagents/neon"]
+    })
+  }
+  if (!hasModel(OPENAGENTS_CARBON_MODEL_ID)) {
+    const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(
+      cloudAuth,
+      OPENAGENTS_CARBON_MODEL_ID
+    )
+    out.push({
+      id: OPENAGENTS_CARBON_MODEL_ID,
+      label: "Gemini 4 Carbon",
+      provider: ep.provider,
+      protocol: ep.protocol,
+      baseUrl: ep.baseUrl,
+      apiKey: ep.apiKey,
+      status: "cloud",
+      aliases: ["carbon", "gemini-4-carbon", "gemini-carbon", "openagents/carbon"]
+    })
+  }
+  return out
+}
+
+/**
+ * Build the deduplicated cycle order of ready primary models for `Shift+Tab`.
+ * Excludes unbooted `local-installed` packs so `Shift+Tab` never blocks on a
+ * cold multi-GB model load; includes the active endpoint first/in-place so
+ * cycling always wraps cleanly back to the starting model.
+ */
+export function buildPrimaryModelCycleList(input: {
+  readonly currentEndpoint: ChatEndpoint
+  readonly catalog: ReadonlyArray<AvailableModelOption>
+  readonly cloudAuth?: OpenAgentsStoredAuth | undefined
+  readonly checkModelAllowed?:
+    | ((model: string, provider?: string) => { readonly allowed: boolean })
+    | undefined
+}): ReadonlyArray<PrimaryModelCycleCandidate> {
+  const augmentedCatalog = ensureCloudPrimaryModelsInCatalog(
+    input.catalog,
+    input.cloudAuth
+  )
+  const seen = new Set<string>()
+  const out: Array<PrimaryModelCycleCandidate> = []
+
+  const pushIfAllowed = (candidate: PrimaryModelCycleCandidate): void => {
+    const key = modelIdentityKey(candidate.provider, candidate.id)
+    if (seen.has(key)) return
+    if (
+      input.checkModelAllowed &&
+      !input.checkModelAllowed(candidate.id, candidate.provider).allowed
+    ) {
+      return
+    }
+    seen.add(key)
+    out.push(candidate)
+  }
+
+  // 1. Live local Psionic models first
+  for (const opt of augmentedCatalog) {
+    if (opt.status === "local-installed") continue
+    if (opt.status === "cloud") continue
+    pushIfAllowed({
+      id: opt.id,
+      label: opt.label,
+      provider: opt.provider,
+      endpoint: optionToEndpoint(opt)
+    })
+  }
+
+  // 2. Cloud models (Neon -> Carbon -> remaining cloud models) when enabled
+  if (cloudCapabilities.cloudEnabled) {
+    const cloudOpts = augmentedCatalog.filter((o) => o.status === "cloud")
+    const priorityRank = (id: string): number => {
+      const lower = id.trim().toLowerCase()
+      if (lower === OPENAGENTS_NEON_MODEL_ID) return 0
+      if (lower === OPENAGENTS_CARBON_MODEL_ID) return 1
+      if (lower === "openagents/pq4a") return 2
+      return 3
+    }
+    const sortedCloud = [...cloudOpts].sort(
+      (a, b) => priorityRank(a.id) - priorityRank(b.id)
+    )
+    for (const opt of sortedCloud) {
+      pushIfAllowed({
+        id: opt.id,
+        label: opt.label,
+        provider: opt.provider,
+        endpoint: optionToEndpoint(opt)
+      })
+    }
+  }
+
+  // 3. Always ensure the currently active endpoint is in the cycle
+  const currentKey = modelIdentityKey(
+    input.currentEndpoint.provider,
+    input.currentEndpoint.model
+  )
+  if (!seen.has(currentKey)) {
+    out.unshift({
+      id: input.currentEndpoint.model,
+      label: input.currentEndpoint.model,
+      provider: input.currentEndpoint.provider,
+      endpoint: input.currentEndpoint
+    })
+  }
+
+  return out
+}
+
+export interface CyclePrimaryModelResult {
+  readonly changed: boolean
+  readonly next: PrimaryModelCycleCandidate
+  readonly index: number
+  readonly total: number
+  readonly candidates: ReadonlyArray<PrimaryModelCycleCandidate>
+}
+
+export function selectNextPrimaryModel(input: {
+  readonly currentEndpoint: ChatEndpoint
+  readonly catalog: ReadonlyArray<AvailableModelOption>
+  readonly cloudAuth?: OpenAgentsStoredAuth | undefined
+  readonly checkModelAllowed?:
+    | ((model: string, provider?: string) => { readonly allowed: boolean })
+    | undefined
+}): CyclePrimaryModelResult {
+  const candidates = buildPrimaryModelCycleList(input)
+  const curFull = candidateKey(
+    input.currentEndpoint.provider,
+    input.currentEndpoint.model,
+    input.currentEndpoint.baseUrl
+  )
+  const curShort = modelIdentityKey(
+    input.currentEndpoint.provider,
+    input.currentEndpoint.model
+  )
+  let currentIdx = candidates.findIndex(
+    (c) => candidateKey(c.provider, c.id, c.endpoint.baseUrl) === curFull
+  )
+  if (currentIdx < 0) {
+    currentIdx = candidates.findIndex(
+      (c) => modelIdentityKey(c.provider, c.id) === curShort
+    )
+  }
+  if (candidates.length <= 1) {
+    const only = candidates[0] ?? {
+      id: input.currentEndpoint.model,
+      label: input.currentEndpoint.model,
+      provider: input.currentEndpoint.provider,
+      endpoint: input.currentEndpoint
+    }
+    return {
+      changed: false,
+      next: only,
+      index: 0,
+      total: candidates.length,
+      candidates
+    }
+  }
+  const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % candidates.length : 0
+  return {
+    changed: true,
+    next: candidates[nextIdx]!,
+    index: nextIdx,
+    total: candidates.length,
+    candidates
+  }
+}

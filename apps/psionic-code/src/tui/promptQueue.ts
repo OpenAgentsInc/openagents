@@ -377,6 +377,7 @@ const ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS = new Set([
   "permissions",
   "perm",
   "permission",
+  "bypass",
   "persistent",
   "btw",
   "copy",

@@ -327,10 +327,17 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "permissions",
     kind: "local-tui",
-    description: "Inspect or change permission mode and rules (Shift+Tab)",
+    description: "Inspect or change permission mode and rules (/bypass)",
     argumentHint: "[auto|ask|manual|acceptEdits|dontAsk|bypassPermissions]",
     aliases: ["perm", "permission"],
     modal: "permissions"
+  },
+  {
+    name: "bypass",
+    kind: "local",
+    description: "Toggle bypassPermissions mode (or explicitly pass on|off|status)",
+    argumentHint: "[on|off|status]",
+    submitImmediately: true
   },
   {
     name: "hooks",

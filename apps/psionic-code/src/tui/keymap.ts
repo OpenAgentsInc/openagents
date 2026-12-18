@@ -35,7 +35,7 @@ export const CONTEXT_PRIORITIES: Readonly<Record<KeymapContext, number>> = {
 }
 
 export const PsionicKeyCommand = Schema.Literals([
-  "global.toggleThinking", "global.backgroundTask", "global.clear", "global.cyclePermissionMode",
+  "global.toggleThinking", "global.backgroundTask", "global.clear", "global.cyclePrimaryModel", "global.cyclePermissionMode",
   "global.scrollUp", "global.scrollDown", "global.transcriptSearch", "global.openModelPicker",
   "global.openThemePicker", "global.openConfigPicker", "global.openMcpPicker", "global.openGlobalSearch",
   "global.openHelp", "global.openRewind", "global.suspend", "global.interruptOrExit", "global.cancelOrBack",
@@ -86,7 +86,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<Omit<KeybindingSpec, "source">> 
   kb("global", "ctrl+o", "global.toggleThinking", "Toggle verbose transcript & thinking traces"),
   kb("global", "ctrl+b", "global.backgroundTask", "Background active foreground task"),
   kb("global", "ctrl+l", "global.clear", "Clear conversation history"),
-  kb("global", "shift+tab", "global.cyclePermissionMode", "Cycle permission mode"),
+  kb("global", "shift+tab", "global.cyclePrimaryModel", "Cycle primary model"),
   kb("global", "pageup", "global.scrollUp", "Scroll transcript up"),
   kb("global", "pagedown", "global.scrollDown", "Scroll transcript down"),
   kb("global", "ctrl+shift+f", "global.transcriptSearch", "Interactive transcript search"),

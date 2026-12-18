@@ -749,7 +749,7 @@ export function createConfigPickerState(
       title: "Permission Mode",
       currentValue: snapshot.permissionMode,
       nextValue: nextPerm,
-      desc: "Tool execution approval policy (Shift+Tab also cycles quickly)."
+      desc: "Tool execution approval policy (/bypass toggles bypassPermissions)."
     },
     {
       key: "reasoningEffort",

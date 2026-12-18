@@ -166,6 +166,7 @@ export interface SubagentRecord {
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly forkMode?: ForkContextMode | undefined
   readonly startTime: number
+  readonly dispatchSequence?: number | undefined
   endTime?: number | undefined
   status: SubagentStatus
   progressSummary: string
@@ -219,11 +220,21 @@ export class SubagentRegistry {
   listVisible(): ReadonlyArray<SubagentRecord> {
     return [...this.records.values()]
       .filter((record) => !record.dismissed)
-      .sort((a, b) => a.startTime - b.startTime)
+      .sort(
+        (a, b) =>
+          a.startTime - b.startTime ||
+          (a.dispatchSequence ?? Number.MAX_SAFE_INTEGER) -
+            (b.dispatchSequence ?? Number.MAX_SAFE_INTEGER)
+      )
   }
 
   listAll(): ReadonlyArray<SubagentRecord> {
-    return [...this.records.values()].sort((a, b) => a.startTime - b.startTime)
+    return [...this.records.values()].sort(
+      (a, b) =>
+        a.startTime - b.startTime ||
+        (a.dispatchSequence ?? Number.MAX_SAFE_INTEGER) -
+          (b.dispatchSequence ?? Number.MAX_SAFE_INTEGER)
+    )
   }
 
   hasRunning(): boolean {
@@ -1506,7 +1517,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         : parentEndpoint
 
       subagentSequence += 1
-      const subagentId = makeAgentId(`subagent-${subagentSequence}`)
+      const dispatchSequence = subagentSequence
+      const startedAt = Date.now()
+      const subagentId = makeAgentId(`subagent-${dispatchSequence}`)
       const parentCwd = deps.getCwd()
       const mode = deps.getMode()
       const parentPermissionMode = deps.getPermissionMode?.() ?? "auto"
@@ -1822,7 +1835,6 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         activeEffort = effectiveEffort
       }
 
-      const startedAt = Date.now()
       const purposeSummary = condensePurposeSummary(args.description, args.prompt)
       const selectedSummary = activeEndpoint
         ? selectSubagentSummaryEndpoint({
@@ -1851,6 +1863,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             sidechainMetaPath: sidechain?.metaPath,
             worktreePath: worktreeHandle?.worktreePath,
             startTime: startedAt,
+            dispatchSequence,
             status: "running",
             progressSummary: args.description,
             session: childSession,
@@ -1876,6 +1889,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             sidechainMetaPath: sidechain?.metaPath,
             worktreePath: worktreeHandle?.worktreePath,
             startTime: startedAt,
+            dispatchSequence,
             status: "running",
             progressSummary: args.description,
             toolCount: 0,
