@@ -11,6 +11,7 @@ import {
   type WaldSprtTrackerState
 } from "@openagentsinc/shared/tb-sprt-calibration.ts"
 import { isSealedTBenchSplit } from "./tbenchCatalog.ts"
+import type { TBenchPricingRates } from "./tbenchPareto.ts"
 import type { TBenchCh247SplitId, TBenchSplitsManifest, TBenchTaskDescriptor } from "./tbenchTypes.ts"
 
 export type TBenchBatchSplitSelector =
@@ -79,11 +80,15 @@ export interface TBenchTrialExecutionRecord {
   readonly passed: boolean
   readonly turns: number
   readonly promptTokens: number
+  readonly cachedPromptTokens?: number | undefined
+  readonly uncachedPromptTokens?: number | undefined
   readonly decodeTokens: number
   readonly tAgentSec: number
   readonly tSetupSec: number
   readonly verifierDurationSec: number
   readonly costUsd: number
+  readonly apiCostUsd?: number | undefined
+  readonly computeCostUsd?: number | undefined
   readonly snapshotBInvalidations: number
   readonly workerId: string
   readonly inferenceReplicaId: string
@@ -104,6 +109,10 @@ export interface TBenchBatchSummary {
   readonly mode: TBenchBatchMode
   readonly split: string
   readonly blindMode: boolean
+  readonly model?: string | undefined
+  readonly effort?: string | undefined
+  readonly provider?: string | undefined
+  readonly pricingRates?: TBenchPricingRates | undefined
   readonly kTrials: number
   readonly totalTasksPlanned: number
   readonly activeTasks: number
@@ -116,8 +125,15 @@ export interface TBenchBatchSummary {
   readonly meanTAgentSec: number
   readonly meanTSetupSec: number
   readonly totalPromptTokens: number
+  readonly totalCachedPromptTokens: number
+  readonly totalUncachedPromptTokens: number
+  readonly cacheHitRate: number
   readonly totalDecodeTokens: number
+  readonly totalApiCostUsd: number
+  readonly totalComputeCostUsd: number
   readonly totalCostUsd: number
+  readonly meanCostPerTaskUsd: number
+  readonly costPerSolvedTaskUsd: number | null
   readonly snapshotBInvalidations: number
   readonly candLossUnits: number
   readonly baseLossUnits?: number | undefined
@@ -141,6 +157,10 @@ export interface TBenchBatchSummary {
     readonly passAt1: number
     readonly meanTurns: number
     readonly meanTAgentSec: number
+    readonly meanCostUsd: number
+    readonly promptTokens: number
+    readonly cachedPromptTokens: number
+    readonly decodeTokens: number
   }>
 }
 
@@ -495,6 +515,10 @@ export const summarizeTBenchBatchRecords = (input: {
   readonly mode: TBenchBatchMode
   readonly split: string
   readonly blindMode: boolean
+  readonly model?: string | undefined
+  readonly effort?: string | undefined
+  readonly provider?: string | undefined
+  readonly pricingRates?: TBenchPricingRates | undefined
   readonly kTrials: number
   readonly totalTasksPlanned: number
   readonly records: ReadonlyArray<TBenchTrialExecutionRecord>
@@ -532,6 +556,10 @@ export const summarizeTBenchBatchRecords = (input: {
     readonly passAt1: number
     readonly meanTurns: number
     readonly meanTAgentSec: number
+    readonly meanCostUsd: number
+    readonly promptTokens: number
+    readonly cachedPromptTokens: number
+    readonly decodeTokens: number
   }> = []
 
   let passAt1Sum = 0
@@ -554,7 +582,14 @@ export const summarizeTBenchBatchRecords = (input: {
       trials: n,
       passAt1: p1,
       meanTurns: trials.reduce((s, t) => s + t.turns, 0) / n,
-      meanTAgentSec: trials.reduce((s, t) => s + t.tAgentSec, 0) / n
+      meanTAgentSec: trials.reduce((s, t) => s + t.tAgentSec, 0) / n,
+      meanCostUsd: trials.reduce((s, t) => s + t.costUsd, 0) / n,
+      promptTokens: trials.reduce((s, t) => s + t.promptTokens, 0),
+      cachedPromptTokens: trials.reduce(
+        (s, t) => s + Math.min(t.promptTokens, Math.max(0, t.cachedPromptTokens ?? 0)),
+        0
+      ),
+      decodeTokens: trials.reduce((s, t) => s + t.decodeTokens, 0)
     })
   }
   for (const dom of Object.values(domainMap)) {
@@ -577,9 +612,21 @@ export const summarizeTBenchBatchRecords = (input: {
       ? gradeableCand.reduce((s, r) => s + r.tSetupSec, 0) / gradeableCand.length
       : 0
   const totalPromptTokens = gradeableCand.reduce((s, r) => s + r.promptTokens, 0)
+  const totalCachedPromptTokens = gradeableCand.reduce(
+    (s, r) => s + Math.min(r.promptTokens, Math.max(0, r.cachedPromptTokens ?? 0)),
+    0
+  )
+  const totalUncachedPromptTokens = Math.max(0, totalPromptTokens - totalCachedPromptTokens)
+  const cacheHitRate = totalPromptTokens > 0 ? totalCachedPromptTokens / totalPromptTokens : 0
   const totalDecodeTokens = gradeableCand.reduce((s, r) => s + r.decodeTokens, 0)
+  const totalApiCostUsd = gradeableCand.reduce(
+    (s, r) => s + (r.apiCostUsd !== undefined ? r.apiCostUsd : r.costUsd),
+    0
+  )
+  const totalComputeCostUsd = gradeableCand.reduce((s, r) => s + (r.computeCostUsd ?? 0), 0)
   const totalCostUsd = gradeableCand.reduce((s, r) => s + r.costUsd, 0)
   const meanCostUsd = gradeableCand.length > 0 ? totalCostUsd / gradeableCand.length : 0
+  const costPerSolvedTaskUsd = passAt1 > 0 ? meanCostUsd / passAt1 : null
   const snapshotBInvalidations = gradeableCand.reduce((s, r) => s + r.snapshotBInvalidations, 0)
   const candLossUnits = computeTBenchLossUnits({
     passRate: passAt1,
@@ -663,6 +710,10 @@ export const summarizeTBenchBatchRecords = (input: {
     mode: input.mode,
     split: input.split,
     blindMode: input.blindMode,
+    ...(input.model ? { model: input.model } : {}),
+    ...(input.effort ? { effort: input.effort } : {}),
+    ...(input.provider ? { provider: input.provider } : {}),
+    ...(input.pricingRates ? { pricingRates: input.pricingRates } : {}),
     kTrials: input.kTrials,
     totalTasksPlanned: input.totalTasksPlanned,
     activeTasks,
@@ -675,8 +726,15 @@ export const summarizeTBenchBatchRecords = (input: {
     meanTAgentSec,
     meanTSetupSec,
     totalPromptTokens,
+    totalCachedPromptTokens,
+    totalUncachedPromptTokens,
+    cacheHitRate,
     totalDecodeTokens,
+    totalApiCostUsd,
+    totalComputeCostUsd,
     totalCostUsd,
+    meanCostPerTaskUsd: meanCostUsd,
+    costPerSolvedTaskUsd,
     snapshotBInvalidations,
     candLossUnits,
     ...(baseLossUnits !== undefined ? { baseLossUnits } : {}),
@@ -729,6 +787,11 @@ export const buildExperimentLedgerV2Entry = (input: {
     candidateCommit: input.candidateCommit,
     tbGitCommit: input.tbGitCommit,
     suiteSplit: s.split,
+    ...(s.model ? { model: s.model } : {}),
+    ...(s.effort ? { effort: s.effort } : {}),
+    ...(s.provider ? { provider: s.provider } : {}),
+    ...(s.pricingRates ? { pricingSource: s.pricingRates.source } : {}),
+    activeTasks: s.activeTasks,
     kTrials: s.kTrials,
     failureClassTargeted: input.failureClassTargeted,
     targetLayer: input.targetLayer,
@@ -741,11 +804,20 @@ export const buildExperimentLedgerV2Entry = (input: {
     skippedGpuTasks: s.skippedGpuTasks,
     turns: Number(s.meanTurns.toFixed(2)),
     promptTokens: s.totalPromptTokens,
+    cachedPromptTokens: s.totalCachedPromptTokens,
+    uncachedPromptTokens: s.totalUncachedPromptTokens,
+    cacheHitRate: Number(s.cacheHitRate.toFixed(4)),
     decodeTokens: s.totalDecodeTokens,
     tAgentSec: Number(s.meanTAgentSec.toFixed(2)),
     tSetupSec: Number(s.meanTSetupSec.toFixed(3)),
     snapshotBInvalidations: s.snapshotBInvalidations,
-    costUsd: Number(s.totalCostUsd.toFixed(4)),
+    apiCostUsd: Number(s.totalApiCostUsd.toFixed(6)),
+    computeCostUsd: Number(s.totalComputeCostUsd.toFixed(6)),
+    costUsd: Number(s.totalCostUsd.toFixed(6)),
+    costPerTaskUsd: Number(s.meanCostPerTaskUsd.toFixed(6)),
+    ...(s.costPerSolvedTaskUsd !== null
+      ? { costPerSolvedTaskUsd: Number(s.costPerSolvedTaskUsd.toFixed(6)) }
+      : {}),
     ...(s.baseLossUnits !== undefined ? { baseLossUnits: s.baseLossUnits } : {}),
     candLossUnits: s.candLossUnits,
     ...(s.discordantRescues !== undefined ? { discordantRescues: s.discordantRescues } : {}),

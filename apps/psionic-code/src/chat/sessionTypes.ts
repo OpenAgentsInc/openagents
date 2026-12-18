@@ -1023,12 +1023,22 @@ export interface TurnLoopHost {
   readonly setActiveTurnTracking: (
     messages: ReadonlyArray<ChatMessage> | undefined,
     usageReader:
-      | (() => { readonly inputTokens: number; readonly outputTokens: number })
+      | (() => {
+          readonly inputTokens: number
+          readonly outputTokens: number
+          readonly cachedInputTokens?: number | undefined
+        })
       | undefined
   ) => void
   readonly setIncompleteTurnSnapshot: (
     messages: ReadonlyArray<ChatMessage> | undefined,
-    usage: { readonly inputTokens: number; readonly outputTokens: number } | undefined
+    usage:
+      | {
+          readonly inputTokens: number
+          readonly outputTokens: number
+          readonly cachedInputTokens?: number | undefined
+        }
+      | undefined
   ) => void
   readonly setLastAbortedTurnCommit: (commit: AbortedTurnCommitResult | undefined) => void
   readonly setObservedContext: (tokens: number | undefined, chars: number) => void

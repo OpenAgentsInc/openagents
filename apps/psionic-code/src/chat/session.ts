@@ -464,11 +464,19 @@ export class ChatSession {
   private sessionStartedAt: string = new Date().toISOString()
   private activeTurnMessages: ReadonlyArray<ChatMessage> | undefined = undefined
   private activeTurnUsageReader:
-    | (() => { readonly inputTokens: number; readonly outputTokens: number })
+    | (() => {
+        readonly inputTokens: number
+        readonly outputTokens: number
+        readonly cachedInputTokens?: number | undefined
+      })
     | undefined = undefined
   private lastIncompleteTurnMessages: ReadonlyArray<ChatMessage> | undefined = undefined
   private lastIncompleteTurnUsage:
-    | { readonly inputTokens: number; readonly outputTokens: number }
+    | {
+        readonly inputTokens: number
+        readonly outputTokens: number
+        readonly cachedInputTokens?: number | undefined
+      }
     | undefined = undefined
   private turns = 0
   private totalInputTokens = 0
@@ -1992,7 +2000,10 @@ export class ChatSession {
         }
       : this.getStats()
   }
-  getCachedInputTokens(): number { return this.totalCachedInputTokens }
+  getCachedInputTokens(): number {
+    const delta = this.activeTurnUsageReader?.() ?? this.lastIncompleteTurnUsage
+    return this.totalCachedInputTokens + (delta?.cachedInputTokens ?? 0)
+  }
 
   private rebuildNestedInstructionTracker(survivingHistory: ReadonlyArray<ChatMessage>): void {
     const skipInstructions = this.settingsCascade.bareIsolation.skipInstructions

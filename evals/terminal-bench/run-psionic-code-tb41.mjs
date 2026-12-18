@@ -35,9 +35,27 @@ const isLoopbackEndpointString = (raw) => {
   }
 }
 
+const isCloudModelId = (model) => {
+  const m = String(model || "").trim().toLowerCase()
+  return (
+    m === "openagents" ||
+    m === "mesh-moa" ||
+    m.startsWith("openagents/") ||
+    m.startsWith("google/") ||
+    m.startsWith("anthropic/") ||
+    m.startsWith("openai/")
+  )
+}
+
 const argvRequestsRemoteEndpoints = (() => {
+  let providerArg = ""
+  let modelArg = process.env["OA_PSIONIC_TBENCH_MODEL"]?.trim() || ""
   for (let i = 0; i < process.argv.length; i += 1) {
-    if (process.argv[i] === "--inference-endpoints") {
+    if (process.argv[i] === "--provider") {
+      providerArg = (process.argv[i + 1] ?? "").trim().toLowerCase()
+    } else if (process.argv[i] === "--model") {
+      modelArg = (process.argv[i + 1] ?? "").trim()
+    } else if (process.argv[i] === "--inference-endpoints") {
       const val = process.argv[i + 1] ?? ""
       if (
         val
@@ -49,6 +67,12 @@ const argvRequestsRemoteEndpoints = (() => {
         return true
       }
     }
+  }
+  if (providerArg && providerArg !== "auto" && providerArg !== "local" && !providerArg.startsWith("psionic-")) {
+    return true
+  }
+  if ((!providerArg || providerArg === "auto") && isCloudModelId(modelArg)) {
+    return true
   }
   const envUrl = process.env["OA_QWEN4_BASE_URL"] || process.env["OA_PSIONIC_BASE_URL"] || ""
   return Boolean(envUrl.trim()) && !isLoopbackEndpointString(envUrl)
@@ -83,6 +107,13 @@ if (
   process.exit(res.status ?? 1)
 }
 
+if (hasDevTbenchCondition) {
+  globalThis.__PSIONIC_FEATURE_DEV_TBENCH__ = true
+}
+if (hasCloudCondition) {
+  globalThis.__PSIONIC_FEATURE_CLOUD__ = true
+}
+
 const [
   {
     LiveTBenchSprtController,
@@ -106,11 +137,17 @@ const [
     startTBenchTaskContainer,
     stopTBenchContainerSession,
     verifyTBenchContainerSession
+  },
+  {
+    computeTBenchTrialCost,
+    parseOpenAgentsModelCatalogPricing,
+    resolveTBenchModelPricing
   }
 ] = await Promise.all([
   import("../../packages/agent/src/tbench/tbenchBatchRunner.ts"),
   import("../../packages/agent/src/tbench/tbenchCatalog.ts"),
-  import("../../packages/agent/src/tbench/tbenchRuntime.ts")
+  import("../../packages/agent/src/tbench/tbenchRuntime.ts"),
+  import("../../packages/agent/src/tbench/tbenchPareto.ts")
 ])
 
 /**
@@ -164,14 +201,20 @@ export function acquireGpuLock(
 const parseArgs = (argv) => {
   const opts = {
     split: "tb41_dev_canary8",
+    splitLabel: "",
     tasks: [],
     mode: "eval",
     k: 1,
     concurrency: 0,
     timeoutSec: 420,
     inferenceEndpoints: [],
+    provider: process.env["OA_PSIONIC_TBENCH_PROVIDER"]?.trim() || "auto",
     model: process.env["OA_PSIONIC_TBENCH_MODEL"]?.trim() || "qwen4-35b-a3b",
     effort: process.env["OA_PSIONIC_TBENCH_EFFORT"]?.trim() || "low",
+    priceInput: undefined,
+    priceCached: undefined,
+    priceOutput: undefined,
+    gpuHourlyUsd: undefined,
     verbose: false,
     workersFile: "",
     gpuLock: false,
@@ -194,6 +237,7 @@ const parseArgs = (argv) => {
     const a = argv[i]
     const next = () => argv[++i] ?? ""
     if (a === "--split") opts.split = next()
+    else if (a === "--split-label") opts.splitLabel = next().trim()
     else if (a === "--tasks")
       opts.tasks = next()
         .split(",")
@@ -208,9 +252,22 @@ const parseArgs = (argv) => {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean)
+    else if (a === "--provider") opts.provider = next().trim().toLowerCase() || "auto"
     else if (a === "--model") opts.model = next().trim() || opts.model
     else if (a === "--effort") opts.effort = next().trim() || opts.effort
-    else if (a === "--verbose") opts.verbose = true
+    else if (a === "--price-input") {
+      const v = Number(next())
+      if (Number.isFinite(v) && v >= 0) opts.priceInput = v
+    } else if (a === "--price-cached") {
+      const v = Number(next())
+      if (Number.isFinite(v) && v >= 0) opts.priceCached = v
+    } else if (a === "--price-output") {
+      const v = Number(next())
+      if (Number.isFinite(v) && v >= 0) opts.priceOutput = v
+    } else if (a === "--gpu-hourly-usd") {
+      const v = Number(next())
+      if (Number.isFinite(v) && v >= 0) opts.gpuHourlyUsd = v
+    } else if (a === "--verbose") opts.verbose = true
     else if (a === "--workers-file") opts.workersFile = next()
     else if (a === "--gpu-lock") opts.gpuLock = true
     else if (a === "--no-sprt") opts.sprt = false
@@ -239,7 +296,13 @@ const parseArgs = (argv) => {
           "  --concurrency <int>                   Max parallel local containers (default: auto by vCPUs)",
           "  --timeout-sec <int>                   Per-trial agent timeout seconds (default: 420)",
           "  --inference-endpoints <u1,u2,...>     Sticky Snapshot-B inference replica base URLs",
+          "  --provider <auto|openagents|local|openai> Inference provider (auto-detects cloud models)",
           "  --model <model-id>                    Model identifier (default: qwen4-35b-a3b)",
+          "  --effort <low|medium|high|max>        Reasoning effort profile (default: low)",
+          "  --price-input <usd/1M>                Override uncached input token price (USD / 1M)",
+          "  --price-cached <usd/1M>               Override cached read input token price (USD / 1M)",
+          "  --price-output <usd/1M>               Override output/reasoning token price (USD / 1M)",
+          "  --gpu-hourly-usd <usd/hr>             Amortized GPU hourly rate for local compute cost",
           "  --workers-file <fleet.json>           Distributed GCP/SSH worker pool manifest",
           "  --gpu-lock                            Acquire ~/.openagents/tbench/scheduler/gpu-eval.lock",
           "  --blind                               Force Ch 247 anti-spoiler output redaction",
@@ -323,7 +386,13 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       `--k ${opts.k}`,
       `--timeout-sec ${opts.timeoutSec}`,
       `--exp-id ${opts.expId}`,
+      `--provider ${sq(opts.provider)}`,
       `--model ${sq(opts.model)}`,
+      `--effort ${sq(opts.effort)}`,
+      opts.priceInput !== undefined ? `--price-input ${opts.priceInput}` : "",
+      opts.priceCached !== undefined ? `--price-cached ${opts.priceCached}` : "",
+      opts.priceOutput !== undefined ? `--price-output ${opts.priceOutput}` : "",
+      opts.gpuHourlyUsd !== undefined ? `--gpu-hourly-usd ${opts.gpuHourlyUsd}` : "",
       opts.blind ? "--blind" : "",
       opts.skipCommitCheck ? "--skip-commit-check" : "",
       endpointsCsv ? `--inference-endpoints ${endpointsCsv}` : "",
@@ -394,12 +463,44 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
     })
   })
 
+const loadConfiguredProvider = (providerId) => {
+  if (!providerId || providerId === "auto" || providerId === "local" || providerId === "openagents" || providerId === "cloud") {
+    return null
+  }
+  try {
+    const provPath = path.join(os.homedir(), ".openagents", "psionic-code", "providers.json")
+    if (!fs.existsSync(provPath)) return null
+    const parsed = JSON.parse(fs.readFileSync(provPath, "utf8"))
+    const providers = Array.isArray(parsed?.providers) ? parsed.providers : []
+    const hit = providers.find(
+      (p) => p && typeof p.id === "string" && p.id.trim().toLowerCase() === providerId.trim().toLowerCase() && p.enabled !== false
+    )
+    if (!hit) return null
+    const apiKey =
+      (hit.apiKeyEnv && process.env[hit.apiKeyEnv]?.trim()) ||
+      (typeof hit.apiKey === "string" && hit.apiKey.trim()) ||
+      undefined
+    return {
+      id: hit.id,
+      baseUrl: typeof hit.baseUrl === "string" ? hit.baseUrl.trim() : "",
+      protocol: typeof hit.protocol === "string" ? hit.protocol : "openai",
+      apiKey
+    }
+  } catch {
+    return null
+  }
+}
+
 const executeSingleLocalTrial = async ({
   assignment,
   task,
   runtime,
   opts,
-  runDir
+  runDir,
+  resolvedProvider,
+  cloudAuth,
+  configuredProvider,
+  pricingRates
 }) => {
   const t0 = Date.now()
   let session = null
@@ -418,6 +519,7 @@ const executeSingleLocalTrial = async ({
 
     let turns = 0
     let promptTokens = 0
+    let cachedPromptTokens = 0
     let decodeTokens = 0
     const snapshotBInvalidations = 0
     let tAgentSec = 0
@@ -486,13 +588,20 @@ const executeSingleLocalTrial = async ({
           ? assignment.inferenceBaseUrl
           : process.env["OA_QWEN4_BASE_URL"]?.trim() || "http://127.0.0.1:8093"
       const isLoopback = isLoopbackEndpointString(rawBaseUrl)
+      const isCloudEndpoint = resolvedProvider === "openagents" || !isLoopback
+      const resolvedApiKey =
+        process.env["OA_API_KEY"]?.trim() ||
+        configuredProvider?.apiKey ||
+        process.env["OPENAGENTS_API_KEY"]?.trim() ||
+        process.env["OPENAGENTS_AGENT_TOKEN"]?.trim() ||
+        (resolvedProvider === "openagents" ? cloudAuth?.accessToken : undefined)
       const endpoint = {
-        provider: "psionic-pq4a",
+        provider: resolvedProvider,
         protocol: "openai",
         baseUrl: normalizeOpenAiEndpointUrl(rawBaseUrl),
         model: opts.model,
         maxSlots: isLoopback ? 1 : 32,
-        ...(process.env["OA_API_KEY"]?.trim() ? { apiKey: process.env["OA_API_KEY"].trim() } : {})
+        ...(resolvedApiKey ? { apiKey: resolvedApiKey } : {})
       }
       const agentStart = Date.now()
       const [
@@ -543,8 +652,8 @@ const executeSingleLocalTrial = async ({
         endpoint,
         undefined,
         [],
-        "local",
-        undefined,
+        isCloudEndpoint ? "cloud" : "local",
+        isCloudEndpoint ? cloudAuth : undefined,
         createDefaultWorkspaceTools(),
         session.hostMirrorDir,
         transcript,
@@ -607,6 +716,7 @@ const executeSingleLocalTrial = async ({
           .filter((m) => m.role === "assistant").length
         turns = Math.max(1, assistantRounds || Number(st.turns ?? 1))
         promptTokens = Number(st.totalInputTokens ?? 0)
+        cachedPromptTokens = Number(chatSession.getCachedInputTokens?.() ?? 0)
         decodeTokens = Number(st.totalOutputTokens ?? 0)
       } finally {
         tAgentSec = (Date.now() - agentStart) / 1000
@@ -617,10 +727,18 @@ const executeSingleLocalTrial = async ({
       }
     }
 
+    const costBreakdown = computeTBenchTrialCost({
+      promptTokens,
+      cachedPromptTokens,
+      decodeTokens,
+      tAgentSec,
+      rates: pricingRates
+    })
+
     const ver = await verifyTBenchContainerSession(session)
     if (opts.verbose && !opts.blind) {
       console.error(
-        `[tbench-trial] VERIFIER ${task.slug}: passed=${ver.passed} reward=${ver.reward} (${ver.testsPassed}/${ver.testsTotal}) in ${(ver.durationMs / 1000).toFixed(1)}s`
+        `[tbench-trial] VERIFIER ${task.slug}: passed=${ver.passed} reward=${ver.reward} (${ver.testsPassed}/${ver.testsTotal}) in ${(ver.durationMs / 1000).toFixed(1)}s · cost=$${costBreakdown.totalCostUsd.toFixed(5)} (in=${promptTokens}, cached=${costBreakdown.cachedPromptTokens}, out=${decodeTokens})`
       )
       if (!ver.passed && ver.outputTail) {
         console.error(`  [${task.slug} verifier tail]\n${ver.outputTail.slice(-1000)}`)
@@ -637,11 +755,15 @@ const executeSingleLocalTrial = async ({
       passed: ver.passed,
       turns,
       promptTokens,
+      cachedPromptTokens: costBreakdown.cachedPromptTokens,
+      uncachedPromptTokens: costBreakdown.uncachedPromptTokens,
       decodeTokens,
       tAgentSec,
       tSetupSec,
       verifierDurationSec: ver.durationMs / 1000,
-      costUsd: 0,
+      costUsd: costBreakdown.totalCostUsd,
+      apiCostUsd: costBreakdown.apiCostUsd,
+      computeCostUsd: costBreakdown.computeCostUsd,
       snapshotBInvalidations,
       workerId: assignment.workerId,
       inferenceReplicaId: assignment.inferenceReplicaId
@@ -664,11 +786,15 @@ const executeSingleLocalTrial = async ({
       passed: false,
       turns: 0,
       promptTokens: 0,
+      cachedPromptTokens: 0,
+      uncachedPromptTokens: 0,
       decodeTokens: 0,
       tAgentSec: (Date.now() - t0) / 1000,
       tSetupSec: 0,
       verifierDurationSec: 0,
       costUsd: 0,
+      apiCostUsd: 0,
+      computeCostUsd: 0,
       snapshotBInvalidations: 0,
       workerId: assignment.workerId,
       inferenceReplicaId: assignment.inferenceReplicaId,
@@ -700,6 +826,31 @@ async function main() {
     splitMustBeBlind = resolved.mustBeBlind
   }
 
+  const configuredProvider = loadConfiguredProvider(opts.provider)
+  const wantsOpenAgentsCloud =
+    !configuredProvider &&
+    (opts.provider === "openagents" ||
+      opts.provider === "cloud" ||
+      (opts.provider === "auto" &&
+        opts.inferenceEndpoints.length === 0 &&
+        isCloudModelId(opts.model)))
+
+  let cloudAuth = undefined
+  if (wantsOpenAgentsCloud) {
+    try {
+      const { loadValidOpenAgentsAuth } = await import(
+        "../../apps/psionic-code/src/auth/openagentsAuth.ts"
+      )
+      cloudAuth = await loadValidOpenAgentsAuth()
+    } catch {
+      cloudAuth = undefined
+    }
+  }
+
+  const defaultOpenAgentsBase =
+    process.env["OPENAGENTS_BASE_URL"]?.trim() ||
+    (cloudAuth?.origin ? `${cloudAuth.origin.replace(/\/+$/, "")}/api/v1` : "https://openagents.com/api/v1")
+
   const defaultLocalBase = process.env["OA_PSIONIC_BASE_URL"] || "local"
   const inferenceReplicas =
     opts.inferenceEndpoints.length > 0
@@ -708,13 +859,76 @@ async function main() {
           baseUrl: url,
           maxConcurrentSlots: isLoopbackEndpointString(url) ? 1 : 32
         }))
-      : [
-          {
-            id: "local-psionic-0",
-            baseUrl: defaultLocalBase,
-            maxConcurrentSlots: isLoopbackEndpointString(defaultLocalBase) ? 1 : 8
-          }
-        ]
+      : configuredProvider?.baseUrl
+        ? [
+            {
+              id: `${configuredProvider.id}-0`,
+              baseUrl: configuredProvider.baseUrl,
+              maxConcurrentSlots: 8
+            }
+          ]
+        : wantsOpenAgentsCloud
+          ? [
+              {
+                id: "openagents-cloud-0",
+                baseUrl: defaultOpenAgentsBase,
+                maxConcurrentSlots: 8
+              }
+            ]
+          : [
+              {
+                id: "local-psionic-0",
+                baseUrl: defaultLocalBase,
+                maxConcurrentSlots: isLoopbackEndpointString(defaultLocalBase) ? 1 : 8
+              }
+            ]
+
+  const primaryReplicaUrl = inferenceReplicas[0]?.baseUrl ?? "local"
+  const resolvedProvider =
+    opts.provider && opts.provider !== "auto"
+      ? opts.provider === "cloud"
+        ? "openagents"
+        : opts.provider
+      : wantsOpenAgentsCloud || primaryReplicaUrl.includes("openagents.com")
+        ? "openagents"
+        : isLoopbackEndpointString(primaryReplicaUrl)
+          ? "psionic-pq4a"
+          : "openai-compatible"
+
+  let liveCatalogPricing = undefined
+  if (opts.mode !== "plan" && opts.mode !== "calibrate-null" && opts.mode !== "calibrate-oracle" && !isLoopbackEndpointString(primaryReplicaUrl)) {
+    try {
+      const modelsUrl = `${normalizeOpenAiEndpointUrl(primaryReplicaUrl)}/models`
+      const headers = {}
+      const key =
+        process.env["OA_API_KEY"]?.trim() ||
+        configuredProvider?.apiKey ||
+        process.env["OPENAGENTS_API_KEY"]?.trim() ||
+        process.env["OPENAGENTS_AGENT_TOKEN"]?.trim() ||
+        (resolvedProvider === "openagents" ? cloudAuth?.accessToken : undefined)
+      if (key) headers["Authorization"] = `Bearer ${key}`
+      const res = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(5000) })
+      if (res.ok) {
+        const json = await res.json()
+        const parsed = parseOpenAgentsModelCatalogPricing(json)
+        if (parsed.size > 0) liveCatalogPricing = parsed
+      }
+    } catch {
+      // Fallback to built-in pricing table cleanly
+    }
+  }
+
+  const pricingRates = resolveTBenchModelPricing({
+    model: opts.model,
+    provider: resolvedProvider,
+    liveCatalogPricing,
+    overrides: {
+      inputPerMillionUsd: opts.priceInput,
+      cachedInputPerMillionUsd: opts.priceCached,
+      outputPerMillionUsd: opts.priceOutput,
+      gpuHourlyUsd: opts.gpuHourlyUsd
+    }
+  })
 
   let workers
   if (opts.workersFile) {
@@ -939,7 +1153,11 @@ async function main() {
             task,
             runtime,
             opts,
-            runDir
+            runDir,
+            resolvedProvider,
+            cloudAuth,
+            configuredProvider,
+            pricingRates
           })
           allRecords.push(rec)
 
@@ -969,8 +1187,12 @@ async function main() {
   const summary = summarizeTBenchBatchRecords({
     expId: opts.expId,
     mode: opts.mode,
-    split: opts.tasks.length > 0 ? "custom" : opts.split,
+    split: opts.splitLabel || (opts.tasks.length > 0 ? "custom" : opts.split),
     blindMode,
+    model: opts.model,
+    effort: opts.effort,
+    provider: resolvedProvider,
+    pricingRates,
     kTrials: opts.k,
     totalTasksPlanned: selectedTasks.length,
     records: allRecords,
@@ -989,23 +1211,29 @@ async function main() {
   }
 
   if (opts.appendLedger) {
-    const ledgerPath = path.join(REPO_ROOT, "evals", "terminal-bench", "baselines", "experiment_ledger.jsonl")
-    const headSha = gitShortHead(REPO_ROOT)
-    const row = buildExperimentLedgerV2Entry({
-      summary,
-      agentId: process.env["OA_AGENT_ID"] || "psionic-code-batch-runner",
-      hardwareTier: opts.hardwareTier,
-      championCommit: headSha,
-      candidateCommit: headSha,
-      tbGitCommit: manifest.upstreamCommit,
-      failureClassTargeted: opts.failureClass,
-      targetLayer: opts.targetLayer,
-      hypothesis: opts.hypothesis,
-      changedSurface: "evals/terminal-bench/run-psionic-code-tb41.mjs",
-      holdoutVerdict: summary.sprtStoppedEarly ? "rejected_sprt_futility" : "recorded",
-      committedOrRolledBack: "committed"
-    })
-    fs.appendFileSync(ledgerPath, `${JSON.stringify(row)}\n`, "utf8")
+    if (summary.activeTasks === 0) {
+      console.error(
+        `[tbench-batch] Skipping --append-ledger for ${summary.expId}: 0 active tasks (${summary.infraFaults} infra faults).`
+      )
+    } else {
+      const ledgerPath = path.join(REPO_ROOT, "evals", "terminal-bench", "baselines", "experiment_ledger.jsonl")
+      const headSha = gitShortHead(REPO_ROOT)
+      const row = buildExperimentLedgerV2Entry({
+        summary,
+        agentId: process.env["OA_AGENT_ID"] || "psionic-code-batch-runner",
+        hardwareTier: opts.hardwareTier,
+        championCommit: headSha,
+        candidateCommit: headSha,
+        tbGitCommit: manifest.upstreamCommit,
+        failureClassTargeted: opts.failureClass,
+        targetLayer: opts.targetLayer,
+        hypothesis: opts.hypothesis,
+        changedSurface: "evals/terminal-bench/run-psionic-code-tb41.mjs",
+        holdoutVerdict: summary.sprtStoppedEarly ? "rejected_sprt_futility" : "recorded",
+        committedOrRolledBack: "committed"
+      })
+      fs.appendFileSync(ledgerPath, `${JSON.stringify(row)}\n`, "utf8")
+    }
   }
 
   if (opts.workerShardMode) {
@@ -1014,7 +1242,7 @@ async function main() {
     console.log(JSON.stringify(summary, null, 2))
   } else {
     console.log(
-      `[tbench-batch] ${summary.expId} (${summary.split}, blind=${summary.blindMode}): Pass@1=${(summary.passAt1 * 100).toFixed(1)}% (${summary.activeTasks} active, ${summary.infraFaults} infra, ${summary.skippedGpuTasks} gpu-skip), meanTurns=${summary.meanTurns.toFixed(2)}, meanT_agent=${summary.meanTAgentSec.toFixed(1)}s, L(pi)=${summary.candLossUnits}`
+      `[tbench-batch] ${summary.expId} (${summary.split}, model=${opts.model}, effort=${opts.effort}, blind=${summary.blindMode}): Pass@1=${(summary.passAt1 * 100).toFixed(1)}% (${summary.activeTasks} active, ${summary.infraFaults} infra, ${summary.skippedGpuTasks} gpu-skip), cost/task=$${summary.meanCostPerTaskUsd.toFixed(5)} (total=$${summary.totalCostUsd.toFixed(4)}, cache=${(summary.cacheHitRate * 100).toFixed(1)}%, pricing=${pricingRates.source}), meanTurns=${summary.meanTurns.toFixed(2)}, meanT_agent=${summary.meanTAgentSec.toFixed(1)}s, L(pi)=${summary.candLossUnits}`
     )
   }
 }

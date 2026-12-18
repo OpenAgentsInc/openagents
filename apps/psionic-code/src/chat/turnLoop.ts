@@ -250,7 +250,8 @@ export function runMultiStepTurn(
               host.setObservedContext(undefined, 0)
               host.setActiveTurnTracking(turnMessages, () => ({
                 inputTokens: totalInput,
-                outputTokens: totalOutput
+                outputTokens: totalOutput,
+                ...(sawCachedInput ? { cachedInputTokens: totalCachedInput } : {})
               }))
               activeCleanupFn = (signalAborted: boolean) => {
                 host.setActiveTurnFetchImpl(undefined)
@@ -268,6 +269,7 @@ export function runMultiStepTurn(
                     commitPartialOnAbort: effectiveOptions.commitPartialOnAbort,
                     totalInput,
                     totalOutput,
+                    ...(sawCachedInput ? { totalCachedInput } : {}),
                     transcriptRecordedToolCallIds
                   })
                 }

@@ -957,6 +957,7 @@ export function finalizeAbortedTurnCleanup(
     readonly commitPartialOnAbort: boolean | undefined
     readonly totalInput: number
     readonly totalOutput: number
+    readonly totalCachedInput?: number | undefined
     readonly transcriptRecordedToolCallIds: Set<string>
   }
 ): void {
@@ -983,7 +984,7 @@ export function finalizeAbortedTurnCleanup(
     host.getHistory().push(...abortedCommit.committedMessages)
     host.incrementTurns()
     if (input.totalInput > 0 || input.totalOutput > 0) {
-      host.addTokenUsage(input.totalInput, input.totalOutput)
+      host.addTokenUsage(input.totalInput, input.totalOutput, input.totalCachedInput)
     }
     host.setIncompleteTurnSnapshot(undefined, undefined)
     const activeTranscript = host.getTranscript()
@@ -1004,7 +1005,13 @@ export function finalizeAbortedTurnCleanup(
     host.setIncompleteTurnSnapshot(
       partial.length > 0 ? partial : undefined,
       input.totalInput > 0 || input.totalOutput > 0
-        ? { inputTokens: input.totalInput, outputTokens: input.totalOutput }
+        ? {
+            inputTokens: input.totalInput,
+            outputTokens: input.totalOutput,
+            ...(input.totalCachedInput !== undefined
+              ? { cachedInputTokens: input.totalCachedInput }
+              : {})
+          }
         : undefined
     )
   }
