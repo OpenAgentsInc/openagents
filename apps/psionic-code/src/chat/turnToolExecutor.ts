@@ -37,6 +37,7 @@ import {
 } from "./permissions.ts"
 import {
   ChatTurnEvent,
+  isLocalPsionicNemochonkEndpoint,
   isLocalPsionicQwen4Endpoint,
   isSingleSlotLocalEndpoint,
   type ChatEndpoint,
@@ -1319,12 +1320,14 @@ export function processToolBatchResults(
               host.decisionStore
             )
             if (escDecision.action === "escalate_effort_inplace") {
-              const cur = host.getReasoningEffort()
-              if (cur !== "high" && cur !== "xhigh") {
-                host.setReasoningEffortRaw("high")
+              if (!isLocalPsionicNemochonkEndpoint(input.activeTurnEndpoint)) {
+                const cur = host.getReasoningEffort()
+                if (cur !== "high" && cur !== "xhigh") {
+                  host.setReasoningEffortRaw("high")
+                }
+                resultContent +=
+                  "\nNote (Nemotron Decision): Escalated reasoning effort to 'high' in-place while preserving resident prefix cache."
               }
-              resultContent +=
-                "\nNote (Nemotron Decision): Escalated reasoning effort to 'high' in-place while preserving resident prefix cache."
             } else if (escDecision.action === "compact_and_handoff") {
               resultContent +=
                 "\nNote (Nemotron Decision): Repeated failures detected — summarize a concise diagnostic brief or escalate to a specialist model / user."

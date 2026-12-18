@@ -47,6 +47,8 @@ import { isMutatingToolName } from "./permissions.ts"
 import {
   ChatProviderError,
   ChatTurnEvent,
+  isLocalPsionicMetalEndpoint,
+  isLocalPsionicNemochonkEndpoint,
   isLocalPsionicQwen4Endpoint,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   streamChatTurn,
@@ -361,7 +363,7 @@ export function runMultiStepTurn(
   let briefingApplied = false
   const injectBriefingIntoTurn = (briefingBlock: string): void => {
     if (briefingApplied || briefingBlock.length === 0 || !turnMessages[0]) return
-    if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+    if (isLocalPsionicMetalEndpoint(activeTurnEndpoint)) {
       const userMsgIdx = turnMessages.length - 1
       if (userMsgIdx >= 1 && turnMessages[userMsgIdx]?.role === "user") {
         turnMessages[userMsgIdx] = {
@@ -514,7 +516,7 @@ export function runMultiStepTurn(
     if (
       round > 0 &&
       !briefingApplied &&
-      !isLocalPsionicQwen4Endpoint(activeTurnEndpoint) &&
+      !isLocalPsionicMetalEndpoint(activeTurnEndpoint) &&
       lastBriefing?.briefingBlock
     ) {
       injectBriefingIntoTurn(lastBriefing.briefingBlock)
@@ -557,32 +559,39 @@ export function runMultiStepTurn(
         Match.exhaustive
       )
       const isLocalQwen4 = isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
+      const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(activeTurnEndpoint)
       const isContainerBound = host.getContainerBinding() !== null
       const baseReasoningEffort = host.getReasoningEffort()
-      const effectiveEffort: ReasoningEffortProfile | undefined = retryEffortOverride
-        ? retryEffortOverride
-        : loopBreakEffortOverride && isLocalQwen4
-          ? loopBreakEffortOverride
-          : nemotronEffortOverride && isContainerBound
-            ? nemotronEffortOverride
-            : isLocalQwen4
-              ? resolveRoundReasoningEffort({
-                  baseEffort:
-                    baseReasoningEffort === "auto" &&
-                    routedEffortOverride !== undefined &&
-                    !isContainerBound
-                      ? routedEffortOverride
-                      : baseReasoningEffort,
-                  round,
-                  synthesisMode,
-                  consecutiveToolErrors,
-                  lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
-                  lastRoundMutated,
-                  lastRoundBashFailed
-                })
-              : baseReasoningEffort === "auto"
-                ? routedEffortOverride
-                : baseReasoningEffort
+      const effectiveEffort: ReasoningEffortProfile | undefined = isLocalNemochonk
+        ? // Mistral 5 v15 places [MODEL_SETTINGS] in the static prefix; never mutate effort mid-turn
+          // via retryEffortOverride / nemotronEffortOverride or the KV/GDP prefix cache invalidates!
+          baseReasoningEffort === "auto"
+          ? "low"
+          : baseReasoningEffort
+        : retryEffortOverride
+          ? retryEffortOverride
+          : loopBreakEffortOverride && isLocalQwen4
+            ? loopBreakEffortOverride
+            : nemotronEffortOverride && isContainerBound
+              ? nemotronEffortOverride
+              : isLocalQwen4
+                ? resolveRoundReasoningEffort({
+                    baseEffort:
+                      baseReasoningEffort === "auto" &&
+                      routedEffortOverride !== undefined &&
+                      !isContainerBound
+                        ? routedEffortOverride
+                        : baseReasoningEffort,
+                    round,
+                    synthesisMode,
+                    consecutiveToolErrors,
+                    lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
+                    lastRoundMutated,
+                    lastRoundBashFailed
+                  })
+                : baseReasoningEffort === "auto"
+                  ? routedEffortOverride
+                  : baseReasoningEffort
       if (nemotronEffortOverride !== undefined) nemotronEffortOverride = undefined
       if (loopBreakEffortOverride !== undefined) loopBreakEffortOverride = undefined
       const workspaceSnippets = isLocalQwen4
@@ -1000,7 +1009,7 @@ export function runMultiStepTurn(
             responseAsksConfirmationForDeferredEdits(done.text)
           ) {
             zeroWriteContinuations += 1
-            if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+            if (isLocalPsionicMetalEndpoint(activeTurnEndpoint)) {
               loopBreakEffortOverride = "low"
             }
             if (done.text.trim().length > 0) {
@@ -1035,7 +1044,7 @@ export function runMultiStepTurn(
             responseAsksConfirmationToCommitOrPush(done.text)
           ) {
             autoCommitContinuations += 1
-            if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+            if (isLocalPsionicMetalEndpoint(activeTurnEndpoint)) {
               loopBreakEffortOverride = "low"
             }
             if (done.text.trim().length > 0) {
@@ -1298,7 +1307,7 @@ export function runMultiStepTurn(
                 const allDeduped = results.length > 0 && results.every((r) => r.deduped)
                 if (allDeduped) {
                   nextSynthesisMode = "notice"
-                  if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+                  if (isLocalPsionicMetalEndpoint(activeTurnEndpoint)) {
                     loopBreakEffortOverride = "high"
                   }
                 }
@@ -1428,7 +1437,7 @@ export function runMultiStepTurn(
                         : `[Progress Check] ${consecutiveReadOnlyRounds} consecutive read-only tool rounds elapsed with 0 file edits/writes. ` +
                             "Stop re-reading files you already inspected. If the user asked for code changes, apply the edit/write now; if they only asked a question, give your concise final answer in plain prose."
                     )
-                    if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+                    if (isLocalPsionicMetalEndpoint(activeTurnEndpoint)) {
                       loopBreakEffortOverride = "low"
                     }
                   } else if (
@@ -1437,7 +1446,7 @@ export function runMultiStepTurn(
                     nextSynthesisMode === "normal"
                   ) {
                     nextSynthesisMode = "notice"
-                    if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+                    if (isLocalPsionicMetalEndpoint(activeTurnEndpoint)) {
                       loopBreakEffortOverride = "low"
                     }
                   }

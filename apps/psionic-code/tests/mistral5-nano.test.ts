@@ -8,6 +8,8 @@ import {
   localPsionicProviderName
 } from "../src/chat/localPsionic.ts"
 import {
+  buildProviderRequestSpec,
+  isLocalPsionicNemochonkEndpoint,
   isSupportedLocalMistral5NanoModel,
   isSupportedLocalModel,
   resolveLocalEndpointSlotLimit
@@ -110,5 +112,64 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }
+  })
+
+  it("preserves reasoning_content, sets greedy temp=0, and keeps stable reasoning_effort on psionic-nemochonk", () => {
+    const endpoint = {
+      provider: "psionic-nemochonk",
+      protocol: "openai" as const,
+      baseUrl: "http://127.0.0.1:8095/v1",
+      model: "local/mistral-5-nano"
+    }
+    expect(isLocalPsionicNemochonkEndpoint(endpoint)).toBe(true)
+
+    const spec = buildProviderRequestSpec(
+      endpoint,
+      [
+        { role: "system", content: "You are a coding agent." },
+        { role: "user", content: "List files" },
+        {
+          role: "assistant",
+          content: "",
+          reasoningContent: "Let me run ls first.",
+          toolCalls: [{ id: "call_nc_0", name: "bash", arguments: '{"command":"ls"}' }]
+        },
+        { role: "tool", toolCallId: "call_nc_0", toolName: "bash", content: "README.md\n" }
+      ],
+      [],
+      undefined,
+      "auto",
+      undefined,
+      true,
+      "ses_test"
+    )
+    const body = JSON.parse(spec.body) as {
+      max_tokens: number
+      temperature: number
+      reasoning_effort: string
+      messages: Array<{ role: string; reasoning_content?: string }>
+    }
+    expect(body.max_tokens).toBe(8192)
+    expect(body.temperature).toBe(0)
+    expect(body.reasoning_effort).toBe("low")
+    expect(body.messages[2]?.reasoning_content).toBe("Let me run ls first.")
+
+    const recoverySpec = buildProviderRequestSpec(
+      endpoint,
+      [{ role: "user", content: "Retry" }],
+      [],
+      undefined,
+      "high",
+      undefined,
+      true,
+      "ses_test",
+      "escape-attractor"
+    )
+    const recoveryBody = JSON.parse(recoverySpec.body) as {
+      temperature: number
+      reasoning_effort: string
+    }
+    expect(recoveryBody.temperature).toBe(0.35)
+    expect(recoveryBody.reasoning_effort).toBe("high")
   })
 })

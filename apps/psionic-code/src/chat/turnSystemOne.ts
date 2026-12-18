@@ -50,6 +50,7 @@ import {
   buildAbortedTurnHistoryCommit,
   ChatProviderError,
   ChatTurnEvent,
+  isLocalPsionicMetalEndpoint,
   isLocalPsionicQwen4Endpoint,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   type AbortedTurnCommitResult,
@@ -384,7 +385,7 @@ export function prepareSystemOnePreTurn(
 
     const dynamicToolsCount = host.getDynamicTools().length
     if (
-      !isLocalPsionicQwen4Endpoint(activeTurnEndpoint) &&
+      !isLocalPsionicMetalEndpoint(activeTurnEndpoint) &&
       input.dynamicToolCandidates.length > 0 &&
       dynamicToolsCount <= DEFERRED_TOOL_DIRECT_ATTACH_LIMIT
     ) {

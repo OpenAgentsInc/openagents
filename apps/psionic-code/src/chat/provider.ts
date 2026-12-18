@@ -87,8 +87,12 @@ export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: strin
   return endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4"
 }
 
+export function isLocalPsionicNemochonkEndpoint(endpoint: { readonly provider: string }): boolean {
+  return endpoint.provider === "psionic-nemochonk"
+}
+
 export function isLocalPsionicMetalEndpoint(endpoint: { readonly provider: string }): boolean {
-  return isLocalPsionicQwen4Endpoint(endpoint) || endpoint.provider === "psionic-nemochonk"
+  return isLocalPsionicQwen4Endpoint(endpoint) || isLocalPsionicNemochonkEndpoint(endpoint)
 }
 
 /** Returns concurrent slot cap for local Psionic Metal servers (`1` default unless `/props` > 1). */
@@ -2395,7 +2399,7 @@ function sleepAbortable(
 
 const DEFAULT_OPENCODE_SESSION_ID = `ses_psi_${process.pid}`
 
-function buildProviderRequestSpec(
+export function buildProviderRequestSpec(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
   tools: ReadonlyArray<ToolWireDefinition>,
@@ -2457,13 +2461,15 @@ function buildProviderRequestSpec(
   }
 
   const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
+  const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(endpoint)
+  const isLocalMetal = isLocalQwen4 || isLocalNemochonk
   const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
   const openAiPayload: OpenAiRequestBody = {
     model: endpoint.model,
-    max_tokens: isLocalQwen4 ? 8192 : 16384,
+    max_tokens: isLocalMetal ? 8192 : 16384,
     stream,
     ...(stream ? { stream_options: { include_usage: true } } : {}),
-    messages: serializeOpenAiMessages(messages, isLocalQwen4 || isDeepSeek, endpoint)
+    messages: serializeOpenAiMessages(messages, isLocalMetal || isDeepSeek, endpoint)
   }
   if (tools.length > 0) {
     openAiPayload.tools = tools.map((t) => ({
@@ -2514,6 +2520,20 @@ function buildProviderRequestSpec(
         openAiPayload.coax_symbols = coaxSymbols
       }
     }
+  } else if (isLocalNemochonk) {
+    // Greedy (temp=0) unlocks GPU-argmax + lossless MTP speculation (`136 tok/s` Metal / `55 tok/s` CUDA)
+    // and deterministic tool JSON; `recoveryMode` bumps to `0.35` to escape repetition attractors.
+    openAiPayload.temperature = recoveryMode !== undefined ? 0.35 : 0
+    openAiPayload.top_p = 0.95
+    const wireEffort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
+    // Default "auto" to "low" for fast multi-round agentic tool loops (~200-500 think tokens/round
+    // instead of 5K-8K), while mapping "medium"/"high" -> "high" and "xhigh" -> "max".
+    openAiPayload.reasoning_effort =
+      wireEffort === "auto" || wireEffort === "low" || wireEffort === "off"
+        ? "low"
+        : wireEffort === "xhigh"
+          ? "max"
+          : "high"
   } else {
     const cloudEffort = cloudCapabilities.resolveCloudOpenAiReasoningEffort(
       normalizedBaseUrl,
@@ -2698,7 +2718,7 @@ async function* iterateSseEvents(
 
   const requestAbort = new AbortController()
   let idleTimedOut = false
-  const idleTimeoutMs = isLocalPsionicQwen4Endpoint(endpoint) ? 120_000 : 65_000
+  const idleTimeoutMs = isLocalPsionicMetalEndpoint(endpoint) ? 120_000 : 65_000
   let idleTimer: ReturnType<typeof setTimeout> | undefined
   const resetIdleTimer = (): void => {
     if (idleTimer !== undefined) clearTimeout(idleTimer)

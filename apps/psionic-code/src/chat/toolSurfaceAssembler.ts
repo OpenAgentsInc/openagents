@@ -116,7 +116,7 @@ import {
 import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
   ChatTurnEvent,
-  isLocalPsionicQwen4Endpoint,
+  isLocalPsionicMetalEndpoint,
   streamChatTurn,
   type ChatEndpoint,
   type ChatToolCall,
@@ -706,7 +706,7 @@ export function resolveTurnToolSurface(deps: {
     rsiActive: deps.rsiActive,
     persistentActive: deps.persistentActive,
     coordinatorActive: deps.coordinatorMode,
-    stableLocalSurface: isLocalPsionicQwen4Endpoint(deps.endpoint),
+    stableLocalSurface: isLocalPsionicMetalEndpoint(deps.endpoint),
     depth: deps.depth
   })
   const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {

@@ -470,6 +470,8 @@ export async function runSubagentSummaryInference(options: {
       if (isLocalQwen4) {
         payload.cache_prompt = false
         payload.reasoning_effort = "off"
+      } else if (endpoint.provider === "psionic-nemochonk") {
+        payload.reasoning_effort = "low"
       } else if (endpoint.provider === "openagents") {
         payload.reasoning_effort = "off"
       }

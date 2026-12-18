@@ -1019,14 +1019,34 @@ async function stopExistingPsionicOnPort(
     }
   }
 
+  const isPidAlive = (pid: number): boolean => {
+    if (pid <= 1 || pid === process.pid) return false
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   const deadline = Date.now() + 8_000
   while (Date.now() < deadline) {
-    if (!(await isServerHealthy(port, fetchImpl))) {
+    const anyAlive = [...pids].some(isPidAlive)
+    if (!anyAlive && !(await isServerHealthy(port, fetchImpl))) {
       return
     }
     await new Promise<void>((resolve) => {
-      setTimeout(resolve, 250)
+      setTimeout(resolve, 150)
     })
+  }
+  for (const pid of pids) {
+    if (isPidAlive(pid)) {
+      try {
+        process.kill(pid, "SIGKILL")
+      } catch {
+        // already exited
+      }
+    }
   }
 }
 
