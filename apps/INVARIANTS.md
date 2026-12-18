@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (7 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (8 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Session-history readers treat foreign conversations as bounded inert data
 
@@ -53,3 +53,10 @@ Checks: `pnpm --dir apps/web check:ui` and `pnpm --dir apps/web exec vitest run 
 - **Stateless `store: false` multi-turn reasoning & custom-tool continuity.** Every `/v1/responses` turn requests `store: false` and `include: ["reasoning.encrypted_content"]`, captures `reasoning.id` and `reasoning.encrypted_content` from `response.output_item.done` / `response.completed`, propagates them through `turnLoop.ts` onto `ChatMessage`, and replays prior reasoning, `function_call`, and `custom_tool_call` items in `input` across multi-turn tool loops.
 
 Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.config.ts tests/responses-wire.test.ts`, `pnpm --dir apps/psionic-code exec vitest run --config vitest.cloud.config.ts tests/responses-wire.test.ts tests/custom-providers.test.ts`, and `pnpm --dir apps/psionic-code verify:purity`.
+
+## Psionic Code typed `/server_info`, bounded `/health_generate` watchdog, tiered KV telemetry, and `max_new_tokens=0` subagent prefix seeding (`#14825`)
+
+- **Typed `/server_info` discovery & loopback confinement (`apps/psionic-code/src/chat/localPsionic.ts`).** Sidecar and custom Psionic discovery queries `GET /server_info` (`PsionicServerInfoSchema`) first — reading `active_backend`, `capacities` (`kv_cache_tokens`, `qsa_slots`, `gdn_slots`, `prefix_slots`), `capabilities`, `model_defaults.applied`, and `cache_stats` — falling back to `GET /props` -> `GET /health` -> legacy `--help` scraping only when no live `/server_info` is available, while enforcing `assertLocalPsionicEndpointUrl` on every probe.
+- **Bounded `/health_generate` forward-step watchdog & parallel subagent `max_new_tokens=0` seeding (`localPsionic.ts`, `provider.ts`, `subagent.ts`, `commandRegistry.ts`).** `probePsionicHealthGenerate` (`/status --check` and stalled-TTFT turn diagnostics) distinguishes `"healthy"`, `"busy"`, and `"wedged"` (`504`/timeout) GPU queues with actionable recovery guidance; `provider.ts` and `/status` + `/usage` surface tiered `cached_tokens_details` (`device`/`host`/`l3`) and `meta_info.num_retractions`; and fanning out `>= 2` parallel subagents against a shared `max_new_tokens_zero` / PQ4A endpoint issues strictly one bounded `max_tokens: 0` (`max_new_tokens: 0` / `max_output_tokens: 0`) prefill seed with `serializeOpenAiWireTools` before launching the subagents.
+
+Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.config.ts tests/server-info-and-seeding.test.ts`, `pnpm --dir apps/psionic-code exec vitest run --config vitest.cloud.config.ts tests/server-info-and-seeding.test.ts`, `pnpm --dir apps/psionic-code verify:purity`, and `pnpm --dir apps/psionic-code verify:cloud`.

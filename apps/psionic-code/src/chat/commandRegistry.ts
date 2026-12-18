@@ -114,9 +114,17 @@ import {
 import { handleMemorySlashCommand, type PsionicMemoryStore } from "./memoryStore.ts"
 import {
   discoverInstalledLocalPsionicModels,
+  getCachedPsionicHealthGenerate,
+  getCachedPsionicServerInfo,
   inspectInstalledPq4aLoraCheckpoint,
   localPsionicProviderName,
-  type InstalledLocalPsionicModel
+  probePsionicHealthGenerate,
+  probePsionicHealthGenerateSync,
+  probePsionicServerInfo,
+  probePsionicServerInfoSync,
+  type InstalledLocalPsionicModel,
+  type PsionicHealthGenerateResult,
+  type PsionicServerInfo
 } from "./localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "./preferences.ts"
 import type { HookReloadResult } from "../hooks/runner.ts"
@@ -133,6 +141,8 @@ import {
 import {
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
+  clearSessionCacheTelemetry,
+  getSessionCacheTelemetry,
   isOpenAgentsFullCatalogAdmin,
   isPubliclyVisibleModelOption,
   isSupportedLocalMistral5NanoModel,
@@ -142,7 +152,8 @@ import {
   resolveKnownCloudModel,
   type AvailableModelOption,
   type ChatEndpoint,
-  type ExecutionMode
+  type ExecutionMode,
+  type SessionCacheTelemetrySnapshot
 } from "./provider.ts"
 import {
   RSI_USAGE,
@@ -225,6 +236,253 @@ export async function executeDoctorSlashCommand(
   return {
     report,
     formatted: formatDoctorReport(report, { json, verbose })
+  }
+}
+
+export interface ParsedStatusSlashArgs {
+  readonly check: boolean
+  readonly requireStep: boolean
+  readonly timeoutMs?: number | undefined
+}
+
+export function parseStatusSlashArgs(rawArgs: string): ParsedStatusSlashArgs {
+  const tokens = rawArgs
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0)
+  let check = false
+  let requireStep = false
+  let timeoutMs: number | undefined
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]!
+    const lower = tok.toLowerCase()
+    if (lower === "--check" || lower === "check" || lower === "-c") {
+      check = true
+      continue
+    }
+    if (lower === "--require-step") {
+      requireStep = true
+      check = true
+      continue
+    }
+    if ((lower === "--timeout" || lower === "--timeout-ms") && tokens[i + 1]) {
+      const parsed = Number.parseInt(tokens[i + 1]!, 10)
+      if (Number.isFinite(parsed) && parsed > 0) timeoutMs = parsed
+      i += 1
+      continue
+    }
+    const eqMatch = /^--timeout(?:-ms)?=(\d+)$/i.exec(tok)
+    if (eqMatch && eqMatch[1]) {
+      const parsed = Number.parseInt(eqMatch[1], 10)
+      if (Number.isFinite(parsed) && parsed > 0) timeoutMs = parsed
+    }
+  }
+  return {
+    check,
+    requireStep,
+    ...(timeoutMs !== undefined ? { timeoutMs } : {})
+  }
+}
+
+function resolveSessionTelemetryId(ctx: CommandSessionAdapter): string {
+  return ctx.getTranscript()?.sessionId ?? ctx.getWorkspaceSessionId()
+}
+
+function resolveAdapterCacheTelemetry(
+  ctx: CommandSessionAdapter
+): SessionCacheTelemetrySnapshot | undefined {
+  return ctx.getTieredCacheTelemetry?.() ?? getSessionCacheTelemetry(resolveSessionTelemetryId(ctx))
+}
+
+function formatServerInfoLines(serverInfo: PsionicServerInfo): ReadonlyArray<string> {
+  const out: Array<string> = []
+  const backendLabel = serverInfo.active_backend ?? serverInfo.backend
+  if (backendLabel || serverInfo.engine_build || serverInfo.kv_dtype) {
+    const parts: Array<string> = []
+    if (backendLabel) parts.push(backendLabel)
+    if (serverInfo.engine_build) parts.push(`(${serverInfo.engine_build})`)
+    if (serverInfo.kv_dtype) parts.push(`kv: ${serverInfo.kv_dtype}`)
+    out.push(`Backend:      ${parts.join(" · ")}`)
+  }
+  const caps = serverInfo.capacities
+  if (caps || serverInfo.max_ctx !== undefined || serverInfo.max_slots !== undefined) {
+    const capParts: Array<string> = []
+    const ctxVal = caps?.max_ctx ?? serverInfo.max_ctx
+    const slotsVal = caps?.max_slots ?? serverInfo.max_slots
+    if (ctxVal !== undefined) capParts.push(`ctx ${ctxVal.toLocaleString("en-US")}`)
+    if (slotsVal !== undefined) capParts.push(`slots ${slotsVal}`)
+    if (caps?.kv_cache_tokens !== undefined) {
+      capParts.push(`kv ${caps.kv_cache_tokens.toLocaleString("en-US")} tok`)
+    }
+    if (caps?.qsa_slots !== undefined) capParts.push(`qsa ${caps.qsa_slots}`)
+    if (caps?.gdn_slots !== undefined) capParts.push(`gdn ${caps.gdn_slots}`)
+    if (caps?.swa_slots !== undefined && caps.swa_slots > 0) {
+      capParts.push(`swa ${caps.swa_slots}`)
+    }
+    if (caps?.prefix_slots !== undefined) capParts.push(`prefix ${caps.prefix_slots}`)
+    if (capParts.length > 0) {
+      out.push(`Capacities:   ${capParts.join(" · ")}`)
+    }
+  }
+  const adv = serverInfo.capabilities
+  if (adv) {
+    const enabledFlags: Array<string> = []
+    const entries: ReadonlyArray<readonly [string, boolean | undefined]> = [
+      ["strict_tools", adv.strict_tools],
+      ["structural_tag", adv.structural_tag],
+      ["external_corpus", adv.external_corpus],
+      ["max_new_tokens_zero", adv.max_new_tokens_zero],
+      ["responses_api", adv.responses_api],
+      ["health_generate", adv.health_generate],
+      ["tiered_cache_telemetry", adv.tiered_cache_telemetry],
+      ["vision", adv.vision],
+      ["speculative_decoding", adv.speculative_decoding]
+    ]
+    for (const [name, val] of entries) {
+      if (val === true) enabledFlags.push(name)
+    }
+    out.push(
+      `Capabilities: ${enabledFlags.length > 0 ? enabledFlags.join(", ") : "none"}`
+    )
+  }
+  const md = serverInfo.model_defaults
+  if (md) {
+    if (!md.enabled) {
+      out.push("Defaults:     disabled (--disable-model-defaults)")
+    } else if (!md.matched_id && (!md.applied || md.applied.length === 0)) {
+      out.push("Defaults:     enabled (no catalog match)")
+    } else {
+      const appliedStr =
+        md.applied && md.applied.length > 0
+          ? md.applied
+              .map((a) => (a.value === true ? a.flag : `${a.flag}=${String(a.value)}`))
+              .join(", ")
+          : "none"
+      const idStr = md.matched_id ?? "matched"
+      const fileStr = md.file ? ` (${md.file})` : ""
+      const reasonStr = md.reason ? ` — ${md.reason}` : ""
+      out.push(`Defaults:     ${idStr}${fileStr} · ${appliedStr}${reasonStr}`)
+    }
+  }
+  const cs = serverInfo.cache_stats
+  if (cs) {
+    const devTok = (cs.device_tokens ?? 0).toLocaleString("en-US")
+    const hostTok = (cs.host_tokens ?? 0).toLocaleString("en-US")
+    const l3Tok = (cs.l3_tokens ?? 0).toLocaleString("en-US")
+    out.push(
+      `Server KV:    device ${devTok} tok (${cs.device_hits ?? 0} hits) · host ${hostTok} tok (${cs.host_hits ?? 0} hits) · l3 ${l3Tok} tok (${cs.l3_hits ?? 0} hits) · evictions ${cs.evictions ?? 0} · retractions ${cs.num_retractions_total ?? 0}`
+    )
+  }
+  return out
+}
+
+function formatStatusReportText(
+  ctx: CommandSessionAdapter,
+  extra: {
+    readonly serverInfo?: PsionicServerInfo | undefined
+    readonly healthGenerate?: PsionicHealthGenerateResult | undefined
+  } = {}
+): string {
+  const cloudAuth = ctx.getCloudAuth()
+  const accountLine = cloudAuth
+    ? `${cloudAuth.email || cloudAuth.label} (${cloudAuth.origin})`
+    : "not logged in (/login)"
+  const activeGoal = ctx.getGoalStore().getGoal()
+  const goalLine = activeGoal
+    ? `${formatGoalStatusLabel(activeGoal.status)} — ${activeGoal.objective}`
+    : "none (/goal <objective>)"
+  const ep = ctx.getEndpoint()
+  const subModel = ctx.getSubagentModel()
+  const subEffort = ctx.getSubagentEffort()
+  const lines = [
+    `Mode:        ${cloudCapabilities.cloudEnabled ? ctx.getMode() : "local (Psionic)"}`,
+    `Permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
+    `Coordinator: ${ctx.isCoordinatorMode() ? "on" : "off"} (/coordinator)`,
+    `Persistent:  ${ctx.isPersistentMode() ? "on" : "off"} (/persistent)`,
+    `Goal:        ${goalLine}`,
+    ...(cloudCapabilities.cloudEnabled ? [`Account:     ${accountLine}`] : []),
+    `Provider:    ${ep.provider} (${ep.protocol})`,
+    `Endpoint:    ${ep.baseUrl}`,
+    `Model:       ${ep.model}`,
+    `Subagents:   ${subModel ? `${subModel}` : `inherit (${ep.model})`}${subEffort ? ` · effort: ${subEffort}` : ""}`,
+    `Effort:      ${ctx.getReasoningEffort()}`,
+    `Catalog:     ${ctx.getCatalog().length} chat model(s) (/model)`,
+    `Messages:    ${ctx.getHistoryLength()}`
+  ]
+  if (extra.serverInfo) {
+    lines.push(...formatServerInfoLines(extra.serverInfo))
+  }
+  const telemetry = resolveAdapterCacheTelemetry(ctx)
+  if (telemetry && (telemetry.sawTieredDetails || telemetry.sawRetractions)) {
+    const tierPart = telemetry.sawTieredDetails
+      ? `device ${telemetry.deviceTokens.toLocaleString("en-US")} · host ${telemetry.hostTokens.toLocaleString("en-US")} · l3 ${telemetry.l3Tokens.toLocaleString("en-US")} tok (${telemetry.cachedInputTokens.toLocaleString("en-US")} cached)`
+      : `${telemetry.cachedInputTokens.toLocaleString("en-US")} cached tok`
+    const retPart = telemetry.sawRetractions ? ` · retractions: ${telemetry.numRetractions}` : ""
+    lines.push(`Cache tiers: ${tierPart}${retPart}`)
+  }
+  if (extra.healthGenerate) {
+    const hg = extra.healthGenerate
+    const metaParts: Array<string> = [`${hg.elapsedMs}ms`]
+    if (hg.generatedTokens !== undefined) metaParts.push(`${hg.generatedTokens} tok`)
+    if (hg.queueState) metaParts.push(`queue ${hg.queueState}`)
+    if (hg.activeBackend) metaParts.push(hg.activeBackend)
+    if (hg.error) metaParts.push(hg.error)
+    lines.push(`Health:      ${hg.state} (${metaParts.join(" · ")}) — ${hg.guidance}`)
+  }
+  const transcript = ctx.getTranscript()
+  if (transcript) {
+    lines.push(`Log:         ${transcript.filePath}`)
+  }
+  return lines.join("\n")
+}
+
+export async function executeStatusSlashCommand(
+  ctx: CommandSessionAdapter,
+  args = "",
+  options: {
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly timeoutMs?: number | undefined
+  } = {}
+): Promise<{
+  readonly text: string
+  readonly serverInfo?: PsionicServerInfo | undefined
+  readonly healthGenerate?: PsionicHealthGenerateResult | undefined
+}> {
+  const parsed = parseStatusSlashArgs(args)
+  const ep = ctx.getEndpoint()
+  const enforceLocalOnly = !cloudCapabilities.cloudEnabled
+  const effectiveTimeoutMs = options.timeoutMs ?? parsed.timeoutMs
+  const probedInfo =
+    ctx.getServerInfo?.() ??
+    (
+      await probePsionicServerInfo(ep.baseUrl, {
+        apiKey: ep.apiKey,
+        extraHeaders: ep.headers,
+        fetchImpl: options.fetchImpl,
+        timeoutMs: Math.min(1_500, effectiveTimeoutMs ?? 1_000),
+        enforceLocalOnly
+      }).catch(() => undefined)
+    )?.info ??
+    getCachedPsionicServerInfo(ep.baseUrl)?.info
+
+  let healthGenerate = ctx.getLastHealthGenerate?.()
+  if (parsed.check) {
+    healthGenerate = await probePsionicHealthGenerate(ep.baseUrl, {
+      timeoutMs: effectiveTimeoutMs,
+      requireStep: parsed.requireStep,
+      apiKey: ep.apiKey,
+      extraHeaders: ep.headers,
+      fetchImpl: options.fetchImpl,
+      enforceLocalOnly
+    })
+  } else if (!healthGenerate) {
+    healthGenerate = getCachedPsionicHealthGenerate(ep.baseUrl)
+  }
+
+  return {
+    text: formatStatusReportText(ctx, { serverInfo: probedInfo, healthGenerate }),
+    ...(probedInfo !== undefined ? { serverInfo: probedInfo } : {}),
+    ...(healthGenerate !== undefined ? { healthGenerate } : {})
   }
 }
 
@@ -509,6 +767,9 @@ export interface CommandSessionAdapter {
       }>)
     | undefined
   readonly getCachedInputTokens?: (() => number) | undefined
+  readonly getServerInfo?: (() => PsionicServerInfo | undefined) | undefined
+  readonly getLastHealthGenerate?: (() => PsionicHealthGenerateResult | undefined) | undefined
+  readonly getTieredCacheTelemetry?: (() => SessionCacheTelemetrySnapshot | undefined) | undefined
   readonly getSessionDurationMs?: (() => number) | undefined
   readonly getFileStateCache?: (() => FileStateCache) | undefined
   readonly getSessionName?: (() => string | undefined) | undefined
@@ -594,6 +855,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
   },
 
   clear: (_args, _raw, ctx) => {
+    clearSessionCacheTelemetry(resolveSessionTelemetryId(ctx))
     ctx.clear()
     return { kind: "clear", text: "Cleared conversation history." }
   },
@@ -993,40 +1255,56 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
   },
 
-  status: (_args, _raw, ctx) => {
-    const cloudAuth = ctx.getCloudAuth()
-    const accountLine = cloudAuth
-      ? `${cloudAuth.email || cloudAuth.label} (${cloudAuth.origin})`
-      : "not logged in (/login)"
-    const activeGoal = ctx.getGoalStore().getGoal()
-    const goalLine = activeGoal
-      ? `${formatGoalStatusLabel(activeGoal.status)} — ${activeGoal.objective}`
-      : "none (/goal <objective>)"
+  status: (args, _raw, ctx) => {
+    const parsed = parseStatusSlashArgs(args)
     const ep = ctx.getEndpoint()
-    const subModel = ctx.getSubagentModel()
-    const subEffort = ctx.getSubagentEffort()
-    const lines = [
-      `Mode:        ${cloudCapabilities.cloudEnabled ? ctx.getMode() : "local (Psionic)"}`,
-      `Permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
-      `Coordinator: ${ctx.isCoordinatorMode() ? "on" : "off"} (/coordinator)`,
-      `Persistent:  ${ctx.isPersistentMode() ? "on" : "off"} (/persistent)`,
-      `Goal:        ${goalLine}`,
-      ...(cloudCapabilities.cloudEnabled ? [`Account:     ${accountLine}`] : []),
-      `Provider:    ${ep.provider} (${ep.protocol})`,
-      `Endpoint:    ${ep.baseUrl}`,
-      `Model:       ${ep.model}`,
-      `Subagents:   ${subModel ? `${subModel}` : `inherit (${ep.model})`}${subEffort ? ` · effort: ${subEffort}` : ""}`,
-      `Effort:      ${ctx.getReasoningEffort()}`,
-      `Catalog:     ${ctx.getCatalog().length} chat model(s) (/model)`,
-      `Messages:    ${ctx.getHistoryLength()}`
-    ]
-    const transcript = ctx.getTranscript()
-    if (transcript) {
-      lines.push(`Log:         ${transcript.filePath}`)
+    const enforceLocalOnly = !cloudCapabilities.cloudEnabled
+    let serverInfo =
+      ctx.getServerInfo?.() ?? getCachedPsionicServerInfo(ep.baseUrl)?.info
+    let healthGenerate =
+      ctx.getLastHealthGenerate?.() ??
+      (parsed.check ? undefined : getCachedPsionicHealthGenerate(ep.baseUrl))
+
+    if (parsed.check) {
+      if (!serverInfo && ctx.getServerInfo === undefined) {
+        try {
+          serverInfo = probePsionicServerInfoSync(ep.baseUrl, {
+            apiKey: ep.apiKey,
+            extraHeaders: ep.headers,
+            timeoutMs: Math.min(1_500, parsed.timeoutMs ?? 1_000),
+            enforceLocalOnly
+          })?.info
+        } catch {
+          // Non-fatal: continue to health_generate check
+        }
+      }
+      if (!healthGenerate && ctx.getLastHealthGenerate === undefined) {
+        try {
+          healthGenerate = probePsionicHealthGenerateSync(ep.baseUrl, {
+            timeoutMs: parsed.timeoutMs,
+            requireStep: parsed.requireStep,
+            apiKey: ep.apiKey,
+            extraHeaders: ep.headers,
+            enforceLocalOnly
+          })
+        } catch (err) {
+          healthGenerate = {
+            ok: false,
+            state: "unhealthy",
+            timedOut: false,
+            supported: false,
+            elapsedMs: 0,
+            error: err instanceof Error ? err.message : String(err),
+            guidance: err instanceof Error ? err.message : String(err),
+            checkedAtMs: Date.now()
+          }
+        }
+      }
     }
+
     return {
       kind: "output",
-      text: lines.join("\n")
+      text: formatStatusReportText(ctx, { serverInfo, healthGenerate })
     }
   },
 
@@ -1168,12 +1446,30 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
 
   usage: (_args, _raw, ctx) => {
     const stats = ctx.getStats()
+    const telemetry = resolveAdapterCacheTelemetry(ctx)
+    const cachedScalar = ctx.getCachedInputTokens?.()
+    const totalCached = cachedScalar ?? telemetry?.cachedInputTokens
     const lines: Array<string> = [
       `Turns:           ${stats.turns}`,
       `Messages:        ${ctx.getHistoryLength()} (~${ctx.getEstimatedContextTokens().toLocaleString("en-US")} est. context tok)`,
       `Input tokens:    ${stats.totalInputTokens.toLocaleString("en-US")}`,
       `Output tokens:   ${stats.totalOutputTokens.toLocaleString("en-US")}`
     ]
+    if (telemetry?.sawTieredDetails) {
+      const shownTotal = (totalCached ?? 0).toLocaleString("en-US")
+      lines.push(
+        `Cached input:    ${shownTotal} (device: ${telemetry.deviceTokens.toLocaleString("en-US")} · host: ${telemetry.hostTokens.toLocaleString("en-US")} · l3: ${telemetry.l3Tokens.toLocaleString("en-US")})`
+      )
+    } else if (totalCached !== undefined && totalCached > 0) {
+      lines.push(`Cached input:    ${totalCached.toLocaleString("en-US")}`)
+    }
+    if (telemetry?.sawRetractions) {
+      const lastSuffix =
+        telemetry.lastTurnRetractions !== undefined
+          ? ` (last turn: ${telemetry.lastTurnRetractions})`
+          : ""
+      lines.push(`Retractions:     ${telemetry.numRetractions.toLocaleString("en-US")}${lastSuffix}`)
+    }
     const ledger = ctx.getCostLedger?.()
     if (ledger) {
       lines.push(ledger.formatSummary())

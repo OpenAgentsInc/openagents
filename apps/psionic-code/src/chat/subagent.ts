@@ -42,10 +42,13 @@ import { makeAgentId, type AgentId, type TaskId, type ToolCallId } from "../cont
 import { assembleToolPool } from "../contracts/tool.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import { discoverAllSkills, type DiscoveredSkillEntry } from "../skills/discovery.ts"
-import type {
-  WorkspaceTool,
-  WorkspaceToolContext,
-  WorkspaceToolOutput
+import { partitionToolSurface, type ToolSurfaceMode } from "../systemone/toolSurface.ts"
+import {
+  toWireToolDefinitions,
+  type ToolWireDefinition,
+  type WorkspaceTool,
+  type WorkspaceToolContext,
+  type WorkspaceToolOutput
 } from "../tools/workspaceTools.ts"
 import {
   enforcePermissionFloor,
@@ -59,10 +62,16 @@ import {
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
+  isLocalPsionicMetalEndpoint,
   matchCatalogModel,
   optionToEndpoint,
+  probeEndpointServerInfo,
   resolveKnownCloudModel,
   resolveLocalEndpointSlotLimit,
+  seedPsionicPromptPrefix,
+  stripSystemPromptDynamicBoundary,
+  supportsMaxNewTokensZeroPrefixSeed,
+  waitForActiveAgentToolStreamEnd,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatMessage,
@@ -681,6 +690,7 @@ export function buildSubagentSystemPrompt(options: {
   readonly evidenceBriefing?: string | undefined
   readonly sessionsDir?: string | undefined
   readonly worktreeNotice?: string | undefined
+  readonly includeAssignedTask?: boolean | undefined
 }): string {
   const roleDirective = options.customProfile
     ? options.customProfile.systemPrompt
@@ -726,7 +736,7 @@ export function buildSubagentSystemPrompt(options: {
     `Available tools: ${toolNames.length > 0 ? toolNames : "(none)"}.`,
     "You cannot spawn further subagents. Complete your assigned brief directly and return a clear, self-contained final report for the parent agent.",
     PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
-    `Assigned task: ${options.description}`,
+    ...(options.includeAssignedTask !== false ? [`Assigned task: ${options.description}`] : []),
     `Workspace root: ${options.cwd}`,
     `Active model: ${options.endpoint.model}`,
     `Provider: ${options.endpoint.provider} (mode: ${options.mode})`,
@@ -1061,11 +1071,173 @@ function acquireLocalEndpointSlotEffect(
   })
 }
 
+const SUBAGENT_PREFIX_SEED_COALESCE_MS = 15
+
+interface SubagentPrefixSeedParticipant {
+  readonly endpoint: ChatEndpoint
+  readonly systemPrompt: string
+  readonly wireTools: ReadonlyArray<ToolWireDefinition>
+  readonly reasoningEffort: ReasoningEffortProfile
+  readonly fetchImpl: typeof fetch
+  readonly catalog: ReadonlyArray<AvailableModelOption>
+  readonly sessionId: string | undefined
+  readonly signal: AbortSignal | undefined
+  readonly resolve: (seeded: boolean) => void
+}
+
+interface PendingSubagentPrefixSeedBatch {
+  readonly participants: Array<SubagentPrefixSeedParticipant>
+  timer: ReturnType<typeof setTimeout> | undefined
+}
+
+const pendingSubagentSeedBatches = new Map<string, PendingSubagentPrefixSeedBatch>()
+
+function longestCommonLinePrefix(texts: ReadonlyArray<string>): string {
+  if (texts.length === 0) return ""
+  if (texts.length === 1) return texts[0]!
+  const splitLines = texts.map((t) => stripSystemPromptDynamicBoundary(t).split("\n"))
+  const first = splitLines[0]!
+  const kept: Array<string> = []
+  for (let i = 0; i < first.length; i += 1) {
+    const line = first[i]!
+    if (splitLines.every((arr) => i < arr.length && arr[i] === line)) {
+      kept.push(line)
+    } else {
+      break
+    }
+  }
+  return kept.join("\n").trim()
+}
+
+export async function coalesceAndSeedSubagentPrefix(input: {
+  readonly endpoint: ChatEndpoint
+  readonly systemPrompt: string
+  readonly wireTools: ReadonlyArray<ToolWireDefinition>
+  readonly reasoningEffort: ReasoningEffortProfile
+  readonly fetchImpl: typeof fetch
+  readonly catalog: ReadonlyArray<AvailableModelOption>
+  readonly sessionId?: string | undefined
+  readonly signal?: AbortSignal | undefined
+}): Promise<boolean> {
+  if (input.signal?.aborted || input.endpoint.protocol === "anthropic") {
+    return false
+  }
+  await waitForActiveAgentToolStreamEnd(input.endpoint.baseUrl, {
+    maxWaitMs: 2_500,
+    signal: input.signal
+  })
+  if (input.signal?.aborted) return false
+
+  const batchKey = `${normalizeEndpointSlotKey(input.endpoint.baseUrl)}|${input.endpoint.protocol}|${input.endpoint.model}`
+  return new Promise<boolean>((resolve) => {
+    let batch = pendingSubagentSeedBatches.get(batchKey)
+    if (!batch) {
+      batch = { participants: [], timer: undefined }
+      pendingSubagentSeedBatches.set(batchKey, batch)
+    }
+    batch.participants.push({
+      endpoint: input.endpoint,
+      systemPrompt: input.systemPrompt,
+      wireTools: input.wireTools,
+      reasoningEffort: input.reasoningEffort,
+      fetchImpl: input.fetchImpl,
+      catalog: input.catalog,
+      sessionId: input.sessionId,
+      signal: input.signal,
+      resolve
+    })
+    if (batch.timer === undefined) {
+      const targetBatch = batch
+      batch.timer = setTimeout(() => {
+        pendingSubagentSeedBatches.delete(batchKey)
+        void flushSubagentPrefixSeedBatch(targetBatch)
+      }, SUBAGENT_PREFIX_SEED_COALESCE_MS)
+    }
+  })
+}
+
+async function flushSubagentPrefixSeedBatch(
+  batch: PendingSubagentPrefixSeedBatch
+): Promise<void> {
+  const active: Array<SubagentPrefixSeedParticipant> = []
+  for (const p of batch.participants) {
+    if (p.signal?.aborted) {
+      p.resolve(false)
+    } else {
+      active.push(p)
+    }
+  }
+  if (active.length < 2) {
+    for (const p of active) p.resolve(false)
+    return
+  }
+
+  const first = active[0]!
+  let supported = supportsMaxNewTokensZeroPrefixSeed(first.endpoint, first.catalog)
+  if (supported === "unknown") {
+    const summary = await probeEndpointServerInfo(
+      first.endpoint.baseUrl,
+      first.endpoint.apiKey,
+      first.fetchImpl,
+      500,
+      first.endpoint.headers
+    ).catch(() => undefined)
+    supported = summary?.capabilities?.maxNewTokensZero === true
+  }
+  if (supported !== true) {
+    for (const p of active) p.resolve(false)
+    return
+  }
+
+  // Select the dominant tool-surface group so strictly ONE max_new_tokens=0 seed call
+  // warms the shared static system prompt + canonical serialized tool surface for the batch.
+  const groupsByTools = new Map<string, Array<SubagentPrefixSeedParticipant>>()
+  for (const p of active) {
+    const toolsKey = JSON.stringify(p.wireTools)
+    let group = groupsByTools.get(toolsKey)
+    if (!group) {
+      group = []
+      groupsByTools.set(toolsKey, group)
+    }
+    group.push(p)
+  }
+  let bestGroup = active
+  let bestLen = 0
+  for (const group of groupsByTools.values()) {
+    if (group.length > bestLen) {
+      bestLen = group.length
+      bestGroup = group
+    }
+  }
+  const chosen = bestGroup[0]!
+  const sharedSystem =
+    longestCommonLinePrefix(bestGroup.map((p) => p.systemPrompt)) || chosen.systemPrompt
+
+  let seeded = false
+  try {
+    const res = await seedPsionicPromptPrefix(chosen.endpoint, {
+      systemPrompt: sharedSystem,
+      tools: chosen.wireTools,
+      reasoningEffort: chosen.reasoningEffort,
+      sessionId: chosen.sessionId,
+      fetchImpl: chosen.fetchImpl,
+      timeoutMs: 10_000
+    })
+    seeded = res.ok && !res.skipped
+  } catch {
+    seeded = false
+  }
+  for (const p of active) {
+    p.resolve(seeded)
+  }
+}
+
 function streamIntoSubagentRecord(
   record: SubagentRecord,
   prompt: string,
   registry: SubagentRegistry | undefined,
-  hooks: SubagentRuntimeHooks
+  hooks: SubagentRuntimeHooks,
+  beforeStreamTurn?: (() => Effect.Effect<void>) | undefined
 ): Effect.Effect<{
   readonly ok: boolean
   readonly error?: string | undefined
@@ -1148,6 +1320,10 @@ function streamIntoSubagentRecord(
 
     record.purposeSummary =
       record.purposeSummary ?? condensePurposeSummary(record.description, record.prompt)
+
+    if (beforeStreamTurn && !childAbort.signal.aborted) {
+      yield* beforeStreamTurn()
+    }
 
     const slotLimit = record.endpoint ? resolveLocalEndpointSlotLimit(record.endpoint) : undefined
     if (slotLimit !== undefined && record.endpoint) {
@@ -1611,6 +1787,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         readonly forkMode: ForkContextMode | undefined
         readonly childPrompt: string
         readonly sidechain: SubagentSidechainTranscript | undefined
+        readonly systemPrompt: string
       } => {
         let sp: string
         let ih: ReadonlyArray<ChatMessage> | undefined
@@ -1642,7 +1819,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
                   tools: childTools,
                   evidenceBriefing: deps.getEvidenceBriefing?.(),
                   sessionsDir,
-                  worktreeNotice: worktreeHandle?.worktreeNotice
+                  worktreeNotice: worktreeHandle?.worktreeNotice,
+                  includeAssignedTask: false
                 })
         } else {
           sp = buildSubagentSystemPrompt({
@@ -1656,7 +1834,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             tools: childTools,
             evidenceBriefing: deps.getEvidenceBriefing?.(),
             sessionsDir,
-            worktreeNotice: worktreeHandle?.worktreeNotice
+            worktreeNotice: worktreeHandle?.worktreeNotice,
+            includeAssignedTask: false
           })
         }
 
@@ -1709,13 +1888,21 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           depth: deps.getDepth() + 1
         })
 
-        return { session, forkMode: fm, childPrompt: cp, sidechain: sc }
+        return {
+          session,
+          forkMode: fm,
+          childPrompt: cp,
+          sidechain: sc,
+          systemPrompt: sp
+        }
       }
 
       let childSession: SubagentSessionLike
       let childPrompt = args.prompt
       let forkMode: ForkContextMode | undefined
       let sidechain: SubagentSidechainTranscript | undefined
+      let seedTargetEndpoint: ChatEndpoint | undefined
+      let seedSystemPrompt = ""
       let activeEndpoint: ChatEndpoint | undefined = initialEndpoint
       let activeModelName = initialEndpoint.model
       let activeEffort: ReasoningEffortProfile = effectiveEffort
@@ -1766,6 +1953,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             forkMode = built.forkMode
             childPrompt = built.childPrompt
             sidechain = built.sidechain
+            seedTargetEndpoint = endpoint
+            seedSystemPrompt = built.systemPrompt
             activeEndpoint = endpoint
             return built.session
           },
@@ -1774,6 +1963,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             forkMode = built.forkMode
             childPrompt = built.childPrompt
             sidechain = built.sidechain
+            seedTargetEndpoint = endpoint
+            seedSystemPrompt = built.systemPrompt
             activeEndpoint = undefined
             return built.session
           }
@@ -1833,6 +2024,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         forkMode = built.forkMode
         childPrompt = built.childPrompt
         sidechain = built.sidechain
+        seedTargetEndpoint = initialEndpoint
+        seedSystemPrompt = built.systemPrompt
         activeEndpoint = initialEndpoint
         activeModelName = initialEndpoint.model
         activeEffort = effectiveEffort
@@ -2050,6 +2243,63 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         }
       }
 
+      const makePrefixSeedBeforeTurn = (
+        turnSignal: AbortSignal | undefined
+      ): (() => Effect.Effect<void>) | undefined => {
+        if (
+          !seedTargetEndpoint ||
+          forkMode === "same_model_cache_exact" ||
+          seedTargetEndpoint.protocol === "anthropic" ||
+          seedTargetEndpoint.maxSlots === 1
+        ) {
+          return undefined
+        }
+        const sessionCandidate = childSession as SubagentSessionLike & {
+          readonly getSystemPrompt?: () => string
+          readonly getTools?: () => ReadonlyArray<WorkspaceTool>
+          readonly getToolSurfaceMode?: () => ToolSurfaceMode
+        }
+        const isRealChildSession = typeof sessionCandidate.getSystemPrompt === "function"
+        const effectiveFetch =
+          hooks.fetchImpl ?? (isRealChildSession ? fetch : undefined)
+        if (!effectiveFetch) return undefined
+
+        const targetEp = seedTargetEndpoint
+        return () =>
+          Effect.promise(async () => {
+            const effectiveSystem =
+              typeof sessionCandidate.getSystemPrompt === "function"
+                ? sessionCandidate.getSystemPrompt()
+                : seedSystemPrompt
+            const assembledChildTools =
+              typeof sessionCandidate.getTools === "function"
+                ? partitionToolSurface(sessionCandidate.getTools(), {
+                    surfaceMode:
+                      typeof sessionCandidate.getToolSurfaceMode === "function"
+                        ? sessionCandidate.getToolSurfaceMode()
+                        : "all",
+                    goalActive: false,
+                    rsiActive: false,
+                    persistentActive: false,
+                    coordinatorActive: false,
+                    stableLocalSurface: isLocalPsionicMetalEndpoint(targetEp),
+                    depth: deps.getDepth() + 1
+                  }).alwaysVisible
+                : childTools
+            const wireTools = toWireToolDefinitions(assembledChildTools)
+            await coalesceAndSeedSubagentPrefix({
+              endpoint: targetEp,
+              systemPrompt: effectiveSystem,
+              wireTools,
+              reasoningEffort: activeEffort,
+              fetchImpl: effectiveFetch,
+              catalog: deps.getCatalog(),
+              sessionId: _context.sessionId,
+              signal: turnSignal
+            })
+          })
+      }
+
       if (args.run_in_background === true) {
         if (!deps.taskRuntime) {
           if (worktreeHandle) {
@@ -2081,7 +2331,13 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
                   hooks.onProgress?.(detail)
                 }
               }
-              const bgRun = yield* streamIntoSubagentRecord(record, childPrompt, deps.registry, bgHooks)
+              const bgRun = yield* streamIntoSubagentRecord(
+                record,
+                childPrompt,
+                deps.registry,
+                bgHooks,
+                makePrefixSeedBeforeTurn(signal)
+              )
               const finalized = finalizeSubagentResult(bgRun)
               appendOutput(`${finalized.content}\n`)
               return {
@@ -2146,7 +2402,13 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         }
 
         const runPromise = Effect.runPromise(
-          streamIntoSubagentRecord(record, childPrompt, deps.registry, fgHooks)
+          streamIntoSubagentRecord(
+            record,
+            childPrompt,
+            deps.registry,
+            fgHooks,
+            makePrefixSeedBeforeTurn(bridgedAbort.signal)
+          )
         )
 
         const unregisterFg = taskRuntime.registerForegroundTask({
@@ -2230,10 +2492,16 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         return finalizeSubagentResult(outcome.res)
       }
 
-      const runResult = yield* streamIntoSubagentRecord(record, childPrompt, deps.registry, {
-        ...hooks,
-        onApprovalRequest: wrappedApprovalForChild(hooks.signal)
-      })
+      const runResult = yield* streamIntoSubagentRecord(
+        record,
+        childPrompt,
+        deps.registry,
+        {
+          ...hooks,
+          onApprovalRequest: wrappedApprovalForChild(hooks.signal)
+        },
+        makePrefixSeedBeforeTurn(hooks.signal)
+      )
       return finalizeSubagentResult(runResult)
     })
 

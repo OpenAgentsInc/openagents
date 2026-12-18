@@ -27,11 +27,17 @@ import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import {
   discoverInstalledLocalPsionicModels,
   ensureLocalPsionicServer,
+  getCachedPsionicServerInfo,
   inspectInstalledPq4aLoraCheckpoint,
   isPq4aLoraPath,
   localPsionicProviderName,
+  normalizePsionicProbeCacheKey,
+  probePsionicHealthGenerate,
+  probePsionicServerInfo,
   probePsionicServerProps,
-  type InstalledLocalPsionicModel
+  type InstalledLocalPsionicModel,
+  type PsionicHealthGenerateResult,
+  type PsionicServerInfo
 } from "./localPsionic.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
@@ -757,6 +763,28 @@ async function probeOpenAiModels(
   }
 }
 
+const MAX_ENDPOINT_SUMMARY_CACHE = 64
+const endpointServerInfoSummaryCache = new Map<string, ProbedServerInfoSummary>()
+
+function cacheEndpointServerInfoSummary(baseUrl: string, summary: ProbedServerInfoSummary): void {
+  const key = normalizePsionicProbeCacheKey(baseUrl)
+  if (endpointServerInfoSummaryCache.has(key)) endpointServerInfoSummaryCache.delete(key)
+  endpointServerInfoSummaryCache.set(key, summary)
+  while (endpointServerInfoSummaryCache.size > MAX_ENDPOINT_SUMMARY_CACHE) {
+    const oldest = endpointServerInfoSummaryCache.keys().next().value
+    if (oldest === undefined) break
+    endpointServerInfoSummaryCache.delete(oldest)
+  }
+}
+
+export function getCachedEndpointServerInfo(baseUrl: string): ProbedServerInfoSummary | undefined {
+  const key = normalizePsionicProbeCacheKey(baseUrl)
+  const direct = endpointServerInfoSummaryCache.get(key)
+  if (direct) return direct
+  const localCached = getCachedPsionicServerInfo(baseUrl)
+  return localCached ? extractServerInfoSummary(localCached.info) : undefined
+}
+
 export async function probeEndpointServerInfo(
   baseUrl: string,
   apiKey: string | undefined,
@@ -764,13 +792,32 @@ export async function probeEndpointServerInfo(
   timeoutMs = 1000,
   extraHeaders?: Readonly<Record<string, string>> | undefined
 ): Promise<ProbedServerInfoSummary | undefined> {
-  return probeServerInfoEndpoints(baseUrl, {
+  const enforceLocalOnly = !cloudCapabilities.cloudEnabled
+  const typedLocal = await probePsionicServerInfo(baseUrl, {
     apiKey,
     extraHeaders,
     fetchImpl,
     timeoutMs,
-    enforceLocalOnly: !cloudCapabilities.cloudEnabled
+    enforceLocalOnly
   })
+  if (typedLocal) {
+    const summary = extractServerInfoSummary(typedLocal.info)
+    if (summary) {
+      cacheEndpointServerInfoSummary(baseUrl, summary)
+      return summary
+    }
+  }
+  const summary = await probeServerInfoEndpoints(baseUrl, {
+    apiKey,
+    extraHeaders,
+    fetchImpl,
+    timeoutMs,
+    enforceLocalOnly
+  })
+  if (summary) {
+    cacheEndpointServerInfoSummary(baseUrl, summary)
+  }
+  return summary
 }
 
 export function matchCatalogModel(
@@ -880,6 +927,7 @@ export async function discoverAvailableModelsDetailed(
     for (const { probe, models, props } of flagshipResults) {
       for (const m of models) {
         const resolvedContextLimit = props?.contextWindowTokens ?? m.contextLimit
+        const cachedSummary = getCachedEndpointServerInfo(probe.baseUrl)
         const pq4aActive = probe.provider === "psionic-pq4a" && isPq4aLoraPath(props?.activeLoraPath)
         const activeCkpt =
           pq4aActive && props?.activeLoraPath
@@ -903,6 +951,9 @@ export async function discoverAvailableModelsDetailed(
           status: "live",
           ...(resolvedContextLimit !== undefined ? { contextLimit: resolvedContextLimit } : {}),
           ...(props?.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {}),
+          ...(cachedSummary?.capabilities !== undefined
+            ? { capabilities: cachedSummary.capabilities }
+            : {}),
           aliases: Array.from(new Set(mergedAliases))
         })
       }
@@ -1113,17 +1164,24 @@ export const resolveChatSelection = (
           (readEnv(env, "PSIONIC_WIRE_API")?.toLowerCase() === "responses" ? "responses" : undefined)
         const protocol: ChatWireProtocol =
           explicitWireApi === "responses" ? "openai-responses" : "openai"
-        const probed = await probeOpenAiModels(baseUrl, apiKey, fetchImpl, 2000)
+        const [probed, serverInfo] = await Promise.all([
+          probeOpenAiModels(baseUrl, apiKey, fetchImpl, 2000),
+          options.fetchImpl === undefined
+            ? probeEndpointServerInfo(baseUrl, apiKey, fetchImpl, 800)
+            : Promise.resolve(undefined)
+        ])
         const model =
           options.model ?? readEnv(env, "PSIONIC_MODEL") ?? probed[0]?.id ?? "psionic-default"
-        const primaryContextLimit = probed[0]?.contextLimit
+        const primaryContextLimit = serverInfo?.contextLimit ?? probed[0]?.contextLimit
+        const primaryMaxSlots = serverInfo?.maxSlots
         const endpoint: ChatEndpoint = {
           provider: "psionic",
           protocol,
           baseUrl,
           model,
           ...(apiKey ? { apiKey } : {}),
-          ...(primaryContextLimit !== undefined ? { contextLimit: primaryContextLimit } : {})
+          ...(primaryContextLimit !== undefined ? { contextLimit: primaryContextLimit } : {}),
+          ...(primaryMaxSlots !== undefined ? { maxSlots: primaryMaxSlots } : {})
         }
         const catalog: ReadonlyArray<AvailableModelOption> =
           probed.length > 0
@@ -1134,7 +1192,13 @@ export const resolveChatSelection = (
                 protocol,
                 baseUrl,
                 apiKey,
-                ...(m.contextLimit !== undefined ? { contextLimit: m.contextLimit } : {}),
+                ...(m.contextLimit !== undefined || serverInfo?.contextLimit !== undefined
+                  ? { contextLimit: m.contextLimit ?? serverInfo?.contextLimit }
+                  : {}),
+                ...(primaryMaxSlots !== undefined ? { maxSlots: primaryMaxSlots } : {}),
+                ...(serverInfo?.capabilities !== undefined
+                  ? { capabilities: serverInfo.capabilities }
+                  : {}),
                 status: "live" as const,
                 aliases: m.aliases
               }))
@@ -1146,6 +1210,11 @@ export const resolveChatSelection = (
                   protocol,
                   baseUrl,
                   apiKey,
+                  ...(primaryContextLimit !== undefined ? { contextLimit: primaryContextLimit } : {}),
+                  ...(primaryMaxSlots !== undefined ? { maxSlots: primaryMaxSlots } : {}),
+                  ...(serverInfo?.capabilities !== undefined
+                    ? { capabilities: serverInfo.capabilities }
+                    : {}),
                   status: "live" as const
                 }
               ]
@@ -2139,18 +2208,33 @@ export function serializeOpenAiMessages(
   })
 }
 
-interface OpenAiWireTool {
+export interface OpenAiWireTool {
   readonly type: "function"
   readonly function: {
     readonly name: string
     readonly description: string
     readonly parameters: ToolWireDefinition["parameters"]
+    readonly strict?: boolean | undefined
   }
+}
+
+export function serializeOpenAiWireTools(
+  tools: ReadonlyArray<ToolWireDefinition>
+): ReadonlyArray<OpenAiWireTool> {
+  return tools.map((t) => ({
+    type: "function" as const,
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: t.parameters
+    }
+  }))
 }
 
 interface OpenAiRequestBody {
   readonly model: string
   readonly max_tokens: number
+  readonly max_new_tokens?: number | undefined
   readonly stream: boolean
   readonly stream_options?: { readonly include_usage: boolean } | undefined
   readonly messages: ReadonlyArray<object>
@@ -2214,6 +2298,7 @@ export interface ProviderRetryOptions {
   readonly maxRetries?: number | undefined
   readonly baseDelayMs?: number | undefined
   readonly maxDelayMs?: number | undefined
+  readonly ttftWatchdogMs?: number | undefined
   readonly fallbackEndpoints?: ReadonlyArray<ChatEndpoint> | undefined
   readonly nonStreamingFallbackOnOverload?: boolean | undefined
   readonly refreshAuth?: (() => Promise<string | undefined>) | undefined
@@ -2506,7 +2591,12 @@ export function parseNonStreamingCompletionResponse(
     }
   }
   const safeElapsed = Math.max(1, Math.round(elapsedMs))
-  const outTok = usage?.outputTokens ?? Math.max(1, Math.round((rawText.length + reasoning.length) / 4))
+  const outTok =
+    usage?.outputTokens !== undefined
+      ? usage.outputTokens
+      : rawText.length + reasoning.length === 0
+        ? 0
+        : Math.max(1, Math.round((rawText.length + reasoning.length) / 4))
   return {
     text: rawText,
     reasoning,
@@ -2522,6 +2612,165 @@ export function parseNonStreamingCompletionResponse(
   }
 }
 
+export interface SessionCacheTelemetrySnapshot {
+  readonly rounds: number
+  readonly cachedInputTokens: number
+  readonly deviceTokens: number
+  readonly hostTokens: number
+  readonly l3Tokens: number
+  readonly sawTieredDetails: boolean
+  readonly numRetractions: number
+  readonly lastTurnRetractions?: number | undefined
+  readonly lastTurnCachedDetails?: CachedTokensDetails | undefined
+  readonly sawRetractions: boolean
+}
+
+interface MutableSessionCacheTelemetry {
+  rounds: number
+  cachedInputTokens: number
+  deviceTokens: number
+  hostTokens: number
+  l3Tokens: number
+  sawTieredDetails: boolean
+  numRetractions: number
+  lastTurnRetractions?: number | undefined
+  lastTurnCachedDetails?: CachedTokensDetails | undefined
+  sawRetractions: boolean
+}
+
+const MAX_SESSION_TELEMETRY_ENTRIES = 128
+const MAX_ENDPOINT_TELEMETRY_ENTRIES = 64
+const sessionCacheTelemetryMap = new Map<string, MutableSessionCacheTelemetry>()
+const endpointCacheTelemetryMap = new Map<string, MutableSessionCacheTelemetry>()
+
+function touchTelemetryBucket(
+  map: Map<string, MutableSessionCacheTelemetry>,
+  key: string,
+  limit: number
+): MutableSessionCacheTelemetry {
+  let rec = map.get(key)
+  if (rec) {
+    map.delete(key)
+    map.set(key, rec)
+    return rec
+  }
+  rec = {
+    rounds: 0,
+    cachedInputTokens: 0,
+    deviceTokens: 0,
+    hostTokens: 0,
+    l3Tokens: 0,
+    sawTieredDetails: false,
+    numRetractions: 0,
+    sawRetractions: false
+  }
+  map.set(key, rec)
+  while (map.size > limit) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+  return rec
+}
+
+function toTelemetrySnapshot(rec: MutableSessionCacheTelemetry): SessionCacheTelemetrySnapshot {
+  return {
+    rounds: rec.rounds,
+    cachedInputTokens: rec.cachedInputTokens,
+    deviceTokens: rec.deviceTokens,
+    hostTokens: rec.hostTokens,
+    l3Tokens: rec.l3Tokens,
+    sawTieredDetails: rec.sawTieredDetails,
+    numRetractions: rec.numRetractions,
+    ...(rec.lastTurnRetractions !== undefined
+      ? { lastTurnRetractions: rec.lastTurnRetractions }
+      : {}),
+    ...(rec.lastTurnCachedDetails !== undefined
+      ? { lastTurnCachedDetails: rec.lastTurnCachedDetails }
+      : {}),
+    sawRetractions: rec.sawRetractions
+  }
+}
+
+export function recordProviderCacheTelemetry(input: {
+  readonly sessionId?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly usage?: ChatUsage | undefined
+}): void {
+  const usage = input.usage
+  if (!usage) return
+  if (
+    usage.cachedInputTokens === undefined &&
+    usage.cachedTokensDetails === undefined &&
+    usage.numRetractions === undefined
+  ) {
+    return
+  }
+  const applyTo = (rec: MutableSessionCacheTelemetry): void => {
+    rec.rounds += 1
+    if (usage.cachedInputTokens !== undefined) {
+      rec.cachedInputTokens += Math.max(0, usage.cachedInputTokens)
+    } else if (usage.cachedTokensDetails !== undefined) {
+      rec.cachedInputTokens +=
+        Math.max(0, usage.cachedTokensDetails.device) +
+        Math.max(0, usage.cachedTokensDetails.host) +
+        Math.max(0, usage.cachedTokensDetails.l3)
+    }
+    if (usage.cachedTokensDetails !== undefined) {
+      rec.sawTieredDetails = true
+      rec.deviceTokens += Math.max(0, usage.cachedTokensDetails.device)
+      rec.hostTokens += Math.max(0, usage.cachedTokensDetails.host)
+      rec.l3Tokens += Math.max(0, usage.cachedTokensDetails.l3)
+      rec.lastTurnCachedDetails = { ...usage.cachedTokensDetails }
+    }
+    if (usage.numRetractions !== undefined) {
+      rec.sawRetractions = true
+      rec.numRetractions += Math.max(0, usage.numRetractions)
+      rec.lastTurnRetractions = Math.max(0, usage.numRetractions)
+    }
+  }
+  const sid = input.sessionId?.trim()
+  if (sid && sid.length > 0) {
+    applyTo(touchTelemetryBucket(sessionCacheTelemetryMap, sid, MAX_SESSION_TELEMETRY_ENTRIES))
+  }
+  if (input.baseUrl && input.baseUrl.trim().length > 0) {
+    applyTo(
+      touchTelemetryBucket(
+        endpointCacheTelemetryMap,
+        normalizePsionicProbeCacheKey(input.baseUrl),
+        MAX_ENDPOINT_TELEMETRY_ENTRIES
+      )
+    )
+  }
+}
+
+export function getSessionCacheTelemetry(
+  sessionId: string | undefined
+): SessionCacheTelemetrySnapshot | undefined {
+  const sid = sessionId?.trim()
+  if (!sid) return undefined
+  const rec = sessionCacheTelemetryMap.get(sid)
+  return rec ? toTelemetrySnapshot(rec) : undefined
+}
+
+export function getEndpointCacheTelemetry(
+  baseUrl: string | undefined
+): SessionCacheTelemetrySnapshot | undefined {
+  if (!baseUrl || baseUrl.trim().length === 0) return undefined
+  const rec = endpointCacheTelemetryMap.get(normalizePsionicProbeCacheKey(baseUrl))
+  return rec ? toTelemetrySnapshot(rec) : undefined
+}
+
+export function clearSessionCacheTelemetry(sessionId: string | undefined): void {
+  const sid = sessionId?.trim()
+  if (sid) sessionCacheTelemetryMap.delete(sid)
+}
+
+export function resetAllSessionCacheTelemetryForTests(): void {
+  sessionCacheTelemetryMap.clear()
+  endpointCacheTelemetryMap.clear()
+}
+
 export type ProviderRecoveryMode = "escape-attractor" | "fresh-prefill"
 
 export function requestNonStreamingChatTurn(
@@ -2534,6 +2783,7 @@ export function requestNonStreamingChatTurn(
     readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
     readonly sessionId?: string | undefined
     readonly recoveryMode?: ProviderRecoveryMode | undefined
+    readonly maxOutputTokens?: number | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
@@ -2542,16 +2792,18 @@ export function requestNonStreamingChatTurn(
     try: async () => {
       assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "non-streaming completion" })
       const fetchImpl = options.fetchImpl ?? fetch
+      const tools = options.tools ?? []
       const spec = buildProviderRequestSpec(
         endpoint,
         messages,
-        options.tools ?? [],
+        tools,
         options.toolChoice,
         options.reasoningEffort,
         options.workspaceSnippets,
         false,
         options.sessionId,
-        options.recoveryMode
+        options.recoveryMode,
+        options.maxOutputTokens
       )
       const startedAt = performance.now()
       const res = await fetchImpl(spec.url, {
@@ -2580,6 +2832,14 @@ export function requestNonStreamingChatTurn(
           provider: endpoint.provider,
           message: `${endpoint.provider} returned an unparseable non-streaming completion payload.`
         })
+      }
+      recordProviderCacheTelemetry({
+        sessionId: options.sessionId,
+        baseUrl: endpoint.baseUrl,
+        usage: parsed.usage
+      })
+      if (isLocalPsionicQwen4Endpoint(endpoint) || options.maxOutputTokens === 0) {
+        markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, spec.systemMessages, tools)
       }
       return parsed
     },
@@ -2754,7 +3014,8 @@ export function buildProviderRequestSpec(
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
   stream: boolean = true,
   sessionId?: string | undefined,
-  recoveryMode?: ProviderRecoveryMode | undefined
+  recoveryMode?: ProviderRecoveryMode | undefined,
+  maxOutputTokens?: number | undefined
 ): {
   readonly isAnthropic: boolean
   readonly url: string
@@ -2847,6 +3108,8 @@ export function buildProviderRequestSpec(
             isDeepSeek,
             reasoningEffort
           )
+    const resolvedMaxOut =
+      maxOutputTokens !== undefined ? maxOutputTokens : isLocalMetal ? 8192 : undefined
     const responsesPayload = buildResponsesRequestBody({
       model: endpoint.model,
       messages: preparedMessages,
@@ -2856,9 +3119,9 @@ export function buildProviderRequestSpec(
       stream,
       preserveReasoning: true,
       includeImages,
+      ...(resolvedMaxOut !== undefined ? { maxOutputTokens: resolvedMaxOut } : {}),
       ...(isLocalMetal
         ? {
-            maxOutputTokens: 8192,
             temperature: recoveryMode !== undefined ? 0.35 : 0,
             topP: 0.95
           }
@@ -2874,22 +3137,18 @@ export function buildProviderRequestSpec(
   }
   const cloudMaxTokens =
     reasoningEffort === "high" || reasoningEffort === "xhigh" ? 32768 : 16384
+  const resolvedOpenAiMaxTokens =
+    maxOutputTokens !== undefined ? maxOutputTokens : isLocalMetal ? 8192 : cloudMaxTokens
   const openAiPayload: OpenAiRequestBody = {
     model: endpoint.model,
-    max_tokens: isLocalMetal ? 8192 : cloudMaxTokens,
+    max_tokens: resolvedOpenAiMaxTokens,
+    ...(maxOutputTokens === 0 ? { max_new_tokens: 0 } : {}),
     stream,
     ...(stream ? { stream_options: { include_usage: true } } : {}),
     messages: serializeOpenAiMessages(messages, isLocalMetal || isDeepSeek, endpoint)
   }
   if (tools.length > 0) {
-    openAiPayload.tools = tools.map((t) => ({
-      type: "function",
-      function: {
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters
-      }
-    }))
+    openAiPayload.tools = serializeOpenAiWireTools(tools)
     if (toolChoice !== undefined) {
       openAiPayload.tool_choice = toolChoice
     }
@@ -3152,6 +3411,78 @@ async function* iterateSseEvents(
       requestAbort.abort()
     }, idleTimeoutMs)
   }
+  let ttftWatchdogTimer: ReturnType<typeof setTimeout> | undefined
+  let ttftWatchdogSettled = false
+  const ttftWatchdogState: {
+    wedged?: PsionicHealthGenerateResult | undefined
+    pendingNotice?: ChatTurnEvent | undefined
+  } = {}
+  const readWedgedWatchdog = (): PsionicHealthGenerateResult | undefined =>
+    ttftWatchdogState.wedged
+  const takePendingWatchdogNotice = (): ChatTurnEvent | undefined => {
+    const n = ttftWatchdogState.pendingNotice
+    ttftWatchdogState.pendingNotice = undefined
+    return n
+  }
+  let inFlightHealthProbe: Promise<void> | undefined
+  const clearTtftWatchdog = (): void => {
+    ttftWatchdogSettled = true
+    if (ttftWatchdogTimer !== undefined) {
+      clearTimeout(ttftWatchdogTimer)
+      ttftWatchdogTimer = undefined
+    }
+  }
+  const resolveTtftWatchdogMs = (ep: ChatEndpoint): number => {
+    if (retryOptions?.ttftWatchdogMs !== undefined) {
+      return Math.floor(retryOptions.ttftWatchdogMs)
+    }
+    const cachedSummary = getCachedEndpointServerInfo(ep.baseUrl)
+    if (cachedSummary?.capabilities?.healthGenerate === false) return 0
+    if (
+      isLocalPsionicMetalEndpoint(ep) ||
+      cachedSummary?.capabilities?.healthGenerate === true
+    ) {
+      return 15_000
+    }
+    return 0
+  }
+  const armTtftWatchdog = (): void => {
+    if (ttftWatchdogSettled || signal.aborted) return
+    const watchdogMs = resolveTtftWatchdogMs(endpoint)
+    if (watchdogMs <= 0) return
+    if (ttftWatchdogTimer !== undefined) clearTimeout(ttftWatchdogTimer)
+    ttftWatchdogTimer = setTimeout(() => {
+      ttftWatchdogTimer = undefined
+      if (ttftWatchdogSettled || signal.aborted || requestAbort.signal.aborted) return
+      ttftWatchdogSettled = true
+      const probeTimeoutMs = Math.min(5_000, Math.max(120, watchdogMs * 2))
+      inFlightHealthProbe = probePsionicHealthGenerate(endpoint.baseUrl, {
+        timeoutMs: probeTimeoutMs,
+        fetchImpl,
+        apiKey: endpoint.apiKey,
+        extraHeaders: endpoint.headers,
+        enforceLocalOnly: !cloudCapabilities.cloudEnabled
+      })
+        .then((res) => {
+          if (signal.aborted) return
+          if (res.state === "wedged") {
+            ttftWatchdogState.wedged = res
+            requestAbort.abort()
+            return
+          }
+          if (res.state === "busy" || res.state === "healthy") {
+            resetIdleTimer()
+            ttftWatchdogState.pendingNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+              component: "health_generate",
+              summary: res.guidance,
+              latencyMs: Math.round(res.elapsedMs),
+              fallback: false
+            })
+          }
+        })
+        .catch(() => {})
+    }, watchdogMs)
+  }
   const onParentAbort = (): void => requestAbort.abort()
   if (signal.aborted) requestAbort.abort()
   else signal.addEventListener("abort", onParentAbort, { once: true })
@@ -3277,6 +3608,9 @@ async function* iterateSseEvents(
 
   for (let totalAttempt = 0; ; totalAttempt += 1) {
     resetIdleTimer()
+    ttftWatchdogSettled = false
+    ttftWatchdogState.wedged = undefined
+    armTtftWatchdog()
     try {
       response = await fetchImpl(spec.url, {
         method: "POST",
@@ -3286,6 +3620,23 @@ async function* iterateSseEvents(
       })
     } catch (err) {
       if (idleTimer !== undefined) clearTimeout(idleTimer)
+      clearTtftWatchdog()
+      if (inFlightHealthProbe) await inFlightHealthProbe
+      const wedged = readWedgedWatchdog()
+      if (wedged && !signal.aborted) {
+        signal.removeEventListener("abort", onParentAbort)
+        yield ChatTurnEvent.cases.SystemOneNotice.make({
+          component: "health_generate",
+          summary: wedged.guidance,
+          latencyMs: Math.round(wedged.elapsedMs),
+          fallback: true
+        })
+        throw new ChatProviderError({
+          provider: endpoint.provider,
+          status: wedged.httpStatus ?? 504,
+          message: wedged.guidance
+        })
+      }
       if (idleTimedOut && !signal.aborted) {
         signal.removeEventListener("abort", onParentAbort)
         yield ChatTurnEvent.cases.Done.make({ text: "", reasoning: "", truncated: true })
@@ -3477,6 +3828,7 @@ async function* iterateSseEvents(
     isAnthropic,
     onOaStatus: (_status, rawFields) => {
       resetIdleTimer()
+      clearTtftWatchdog()
       if (!rawFields) return
       const rawAvg = rawFields["avg_accept"] ?? rawFields["avgAccept"]
       if (typeof rawAvg === "number" && Number.isFinite(rawAvg) && rawAvg > 0) {
@@ -3494,7 +3846,26 @@ async function* iterateSseEvents(
     }
   })
 
+  let registeredAgentStreamKey: string | undefined
+  const registerActiveAgentStream = (): void => {
+    if (registeredAgentStreamKey !== undefined) return
+    const key = normalizePsionicProbeCacheKey(endpoint.baseUrl)
+    registeredAgentStreamKey = key
+    noteActiveAgentToolStreamStart(key)
+  }
+  const releaseActiveAgentStream = (): void => {
+    if (registeredAgentStreamKey === undefined) return
+    const key = registeredAgentStreamKey
+    registeredAgentStreamKey = undefined
+    noteActiveAgentToolStreamEnd(key)
+  }
+  const makeToolCallReadyEvent = (index: number, call: ChatToolCall): ChatTurnEvent => {
+    if (call.name === "agent") registerActiveAgentStream()
+    return ChatTurnEvent.cases.ToolCallReady.make({ index, call })
+  }
+
   const markFirstToken = (): void => {
+    clearTtftWatchdog()
     if (firstTokenAt === undefined) firstTokenAt = performance.now()
   }
   const nextRecoveredXmlToolIndex = (): number =>
@@ -3526,10 +3897,10 @@ async function* iterateSseEvents(
         deltaChars: tc.argumentsJson.length,
         ...(xmlPartialArgs !== undefined ? { partialArgs: xmlPartialArgs } : {})
       })
-      yield ChatTurnEvent.cases.ToolCallReady.make({
-        index: idx,
-        call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
-      })
+      yield makeToolCallReadyEvent(
+        idx,
+        finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+      )
     }
   }
 
@@ -3575,14 +3946,33 @@ async function* iterateSseEvents(
   let streamFinishedCleanly = false
   try {
     while (true) {
+      const preNotice = takePendingWatchdogNotice()
+      if (preNotice !== undefined) yield preNotice
       resetIdleTimer()
       let readRes: { readonly value?: Uint8Array | undefined; readonly done: boolean }
       try {
         readRes = await reader.read()
       } catch (err) {
+        if (inFlightHealthProbe) await inFlightHealthProbe
+        const wedged = readWedgedWatchdog()
+        if (wedged && !signal.aborted) {
+          yield ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "health_generate",
+            summary: wedged.guidance,
+            latencyMs: Math.round(wedged.elapsedMs),
+            fallback: true
+          })
+          throw new ChatProviderError({
+            provider: endpoint.provider,
+            status: wedged.httpStatus ?? 504,
+            message: wedged.guidance
+          })
+        }
         if (idleTimedOut && !signal.aborted) break
         throw err
       }
+      const postNotice = takePendingWatchdogNotice()
+      if (postNotice !== undefined) yield postNotice
       const { value, done } = readRes
       const dataPayloads = done
         ? sseFramer.flush()
@@ -3736,10 +4126,10 @@ async function* iterateSseEvents(
                   break
                 }
                 emittedReadyIndices.add(prevIdx)
-                yield ChatTurnEvent.cases.ToolCallReady.make({
-                  index: prevIdx,
-                  call: finalizeToolCallAccumulator(prevAcc, endpointNormalizedModel)
-                })
+                yield makeToolCallReadyEvent(
+                  prevIdx,
+                  finalizeToolCallAccumulator(prevAcc, endpointNormalizedModel)
+                )
               }
             }
             const existing = prev ?? {
@@ -3801,10 +4191,10 @@ async function* iterateSseEvents(
               const acc = toolCallAccumulators.get(stopIdx)
               if (acc && acc.name.length > 0) {
                 emittedReadyIndices.add(stopIdx)
-                yield ChatTurnEvent.cases.ToolCallReady.make({
-                  index: stopIdx,
-                  call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
-                })
+                yield makeToolCallReadyEvent(
+                  stopIdx,
+                  finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+                )
               }
             }
           }
@@ -3818,10 +4208,10 @@ async function* iterateSseEvents(
             const acc = toolCallAccumulators.get(idx)
             if (!acc || acc.name.length === 0) continue
             emittedReadyIndices.add(idx)
-            yield ChatTurnEvent.cases.ToolCallReady.make({
-              index: idx,
-              call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
-            })
+            yield makeToolCallReadyEvent(
+              idx,
+              finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+            )
           }
         }
         if (chunk.reasoningDelta && chunk.reasoningDelta.length > 0) {
@@ -3877,10 +4267,10 @@ async function* iterateSseEvents(
             const acc = toolCallAccumulators.get(idx)
             if (!acc || acc.name.length === 0) continue
             emittedReadyIndices.add(idx)
-            yield ChatTurnEvent.cases.ToolCallReady.make({
-              index: idx,
-              call: finalizeToolCallAccumulator(acc, endpointNormalizedModel)
-            })
+            yield makeToolCallReadyEvent(
+              idx,
+              finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+            )
           }
         }
         streamFinishedCleanly = true
@@ -3893,6 +4283,8 @@ async function* iterateSseEvents(
     }
   } finally {
     if (idleTimer !== undefined) clearTimeout(idleTimer)
+    clearTtftWatchdog()
+    releaseActiveAgentStream()
     signal.removeEventListener("abort", onParentAbort)
     if (!streamFinishedCleanly) {
       void reader.cancel().catch(() => {})
@@ -3945,6 +4337,13 @@ async function* iterateSseEvents(
     xmlToolNormalizer && xmlToolNormalizer.emittedXmlToolCallsCount() > 0
       ? fullText.replace(/\s+$/, "")
       : fullText
+  if (latestUsage) {
+    recordProviderCacheTelemetry({
+      sessionId,
+      baseUrl: endpoint.baseUrl,
+      usage: latestUsage
+    })
+  }
   const truncated =
     (!sawTerminalSignal ||
       idleTimedOut ||
@@ -4079,6 +4478,248 @@ export function markPsionicPrefixWarmed(
   )
 }
 
+interface ActiveAgentStreamBucket {
+  count: number
+  readonly waiters: Set<() => void>
+}
+const activeAgentToolStreams = new Map<string, ActiveAgentStreamBucket>()
+
+function noteActiveAgentToolStreamStart(endpointKey: string): void {
+  const existing = activeAgentToolStreams.get(endpointKey)
+  if (existing) {
+    existing.count += 1
+    return
+  }
+  activeAgentToolStreams.set(endpointKey, { count: 1, waiters: new Set() })
+}
+
+function noteActiveAgentToolStreamEnd(endpointKey: string): void {
+  const existing = activeAgentToolStreams.get(endpointKey)
+  if (!existing) return
+  existing.count -= 1
+  if (existing.count > 0) return
+  activeAgentToolStreams.delete(endpointKey)
+  for (const resolve of existing.waiters) {
+    resolve()
+  }
+  existing.waiters.clear()
+}
+
+export function waitForActiveAgentToolStreamEnd(
+  baseUrl: string,
+  options: {
+    readonly maxWaitMs?: number | undefined
+    readonly signal?: AbortSignal | undefined
+  } = {}
+): Promise<void> {
+  const key = normalizePsionicProbeCacheKey(baseUrl)
+  const bucket = activeAgentToolStreams.get(key)
+  if (!bucket || bucket.count <= 0 || options.signal?.aborted) {
+    return Promise.resolve()
+  }
+  const maxWaitMs = Math.max(50, Math.min(5_000, Math.floor(options.maxWaitMs ?? 2_500)))
+  return new Promise<void>((resolve) => {
+    let settled = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      bucket.waiters.delete(finish)
+      options.signal?.removeEventListener("abort", finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, maxWaitMs)
+    bucket.waiters.add(finish)
+    options.signal?.addEventListener("abort", finish, { once: true })
+  })
+}
+
+export function isPsionicPrefixWarmed(
+  baseUrl: string,
+  model: string,
+  systemPrompt: string,
+  wireTools: ReadonlyArray<ToolWireDefinition>
+): boolean {
+  const key = buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools)
+  const expiresAt = completedPrewarmTtl.get(key)
+  if (expiresAt === undefined) return false
+  if (Date.now() < expiresAt) return true
+  completedPrewarmTtl.delete(key)
+  return false
+}
+
+export function clearPsionicPrefixSeedCacheForTests(): void {
+  completedPrewarmTtl.clear()
+  endpointServerInfoSummaryCache.clear()
+}
+
+export function supportsMaxNewTokensZeroPrefixSeed(
+  endpoint: ChatEndpoint,
+  catalog?: ReadonlyArray<AvailableModelOption>
+): boolean | "unknown" {
+  if (endpoint.protocol === "anthropic") return false
+  const localProbed: PsionicServerInfo | undefined = getCachedPsionicServerInfo(
+    endpoint.baseUrl
+  )?.info
+  if (localProbed?.capabilities?.max_new_tokens_zero !== undefined) {
+    return localProbed.capabilities.max_new_tokens_zero
+  }
+  const summary = getCachedEndpointServerInfo(endpoint.baseUrl)
+  if (summary?.capabilities?.maxNewTokensZero !== undefined) {
+    return summary.capabilities.maxNewTokensZero
+  }
+  if (catalog) {
+    const targetKey = normalizePsionicProbeCacheKey(endpoint.baseUrl)
+    const matched = catalog.find(
+      (c) =>
+        normalizePsionicProbeCacheKey(c.baseUrl) === targetKey &&
+        (c.id === endpoint.model || (c.aliases?.includes(endpoint.model) ?? false))
+    )
+    if (matched?.capabilities?.maxNewTokensZero !== undefined) {
+      return matched.capabilities.maxNewTokensZero
+    }
+  }
+  if (
+    isLocalPsionicQwen4Endpoint(endpoint) ||
+    isLocalPsionicNemochonkEndpoint(endpoint) ||
+    isSupportedLocalPq4aModel(endpoint.model) ||
+    endpoint.model.trim().toLowerCase() === "openagents/pq4a"
+  ) {
+    return true
+  }
+  return "unknown"
+}
+
+export interface SeedPsionicPrefixOptions {
+  readonly systemPrompt: string
+  readonly tools?: ReadonlyArray<ToolWireDefinition> | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly sessionId?: string | undefined
+  readonly timeoutMs?: number | undefined
+  readonly signal?: AbortSignal | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
+export interface SeedPsionicPrefixResult {
+  readonly ok: boolean
+  readonly skipped: boolean
+  readonly elapsedMs: number
+  readonly usage?: ChatUsage | undefined
+  readonly error?: string | undefined
+}
+
+/**
+ * Issue a single bounded `max_tokens: 0` (`max_new_tokens: 0` / `max_output_tokens: 0`)
+ * prefill seed request with the shared static system prompt + canonical serialized
+ * tool surface (`serializeOpenAiWireTools` / `serializeResponsesTools`) so parallel
+ * subagents hit warm L1 KV immediately (`#14825`).
+ */
+export async function seedPsionicPromptPrefix(
+  endpoint: ChatEndpoint,
+  options: SeedPsionicPrefixOptions
+): Promise<SeedPsionicPrefixResult> {
+  const tools = options.tools ?? []
+  const normalizedSystem = stripSystemPromptDynamicBoundary(options.systemPrompt)
+  if (isPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystem, tools)) {
+    return { ok: true, skipped: true, elapsedMs: 0 }
+  }
+  assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "subagent prefix seed" })
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = Math.max(200, Math.min(30_000, Math.floor(options.timeoutMs ?? 10_000)))
+  const spec = buildProviderRequestSpec(
+    endpoint,
+    [{ role: "system", content: options.systemPrompt }],
+    tools,
+    undefined,
+    options.reasoningEffort,
+    undefined,
+    false,
+    options.sessionId,
+    undefined,
+    0
+  )
+
+  const controller = new AbortController()
+  const onAbort = (): void => controller.abort()
+  if (options.signal) {
+    if (options.signal.aborted) {
+      return { ok: false, skipped: true, elapsedMs: 0, error: "aborted" }
+    }
+    options.signal.addEventListener("abort", onAbort, { once: true })
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const startedAt = performance.now()
+  try {
+    const res = await fetchImpl(spec.url, {
+      method: "POST",
+      headers: spec.headers,
+      body: spec.body,
+      signal: controller.signal
+    })
+    const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt))
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "")
+      return {
+        ok: false,
+        skipped: false,
+        elapsedMs,
+        error: `HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ""}`
+      }
+    }
+    const contentType = res.headers.get("content-type")?.toLowerCase() ?? ""
+    let usage: ChatUsage | undefined
+    if (contentType.includes("text/event-stream")) {
+      const rawSse = await res.text().catch(() => "")
+      const sm =
+        endpoint.protocol === "openai-responses" ? createResponsesSseStateMachine() : undefined
+      for (const line of rawSse.split(/\r?\n/)) {
+        const trimmed = line.trim()
+        if (!trimmed.startsWith("data:")) continue
+        const data = trimmed.slice(5).trim()
+        const chunk = sm ? sm.push(data) : parseSseDataPayload(endpoint.protocol, data)
+        if (chunk?.usage) usage = chunk.usage
+      }
+    } else {
+      const rawJson = await res.json().catch(() => undefined)
+      if (rawJson !== undefined) {
+        const parsed = parseNonStreamingCompletionResponse(
+          endpoint.protocol,
+          rawJson,
+          endpoint.model,
+          elapsedMs,
+          tools
+        )
+        usage = parsed?.usage
+      }
+    }
+    if (usage) {
+      recordProviderCacheTelemetry({
+        sessionId: options.sessionId,
+        baseUrl: endpoint.baseUrl,
+        usage
+      })
+    }
+    markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystem, tools)
+    return {
+      ok: true,
+      skipped: false,
+      elapsedMs,
+      ...(usage !== undefined ? { usage } : {})
+    }
+  } catch (err) {
+    if (err instanceof CloudEndpointBlockedError) throw err
+    return {
+      ok: false,
+      skipped: false,
+      elapsedMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      error: err instanceof Error ? err.message : String(err)
+    }
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener("abort", onAbort)
+  }
+}
+
 export async function prewarmPsionicQwen4Prefix(
   endpoint: ChatEndpoint,
   systemPrompt: string,
@@ -4133,10 +4774,7 @@ export async function prewarmPsionicQwen4Prefix(
     if (cancelled) return
   }
 
-  const wireTools = tools.map((t) => ({
-    type: "function",
-    function: { name: t.name, description: t.description, parameters: t.parameters }
-  }))
+  const wireTools = serializeOpenAiWireTools(tools)
   const controller = new AbortController()
   prewarmControllers.set(baseKey, controller)
   const timer = setTimeout(() => controller.abort(), 15_000)

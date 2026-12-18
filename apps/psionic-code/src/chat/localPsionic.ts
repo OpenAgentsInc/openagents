@@ -7,7 +7,7 @@
  *   (`~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors`,
  *   auto-downloaded & SHA-256 verified from `OpenAgents/psionic-qwen4-abliterated` if missing)
  */
-import { execFile, spawn, type ChildProcess } from "node:child_process"
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -32,6 +32,11 @@ import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4Loca
 import { PsionicModelStore, type PsionicDownloadProgress } from "@openagentsinc/agent/sidecars/store.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
 import { isExperimentalMistral5NanoEnabled } from "../features.ts"
+import {
+  CloudEndpointBlockedError,
+  assertLocalPsionicEndpointUrl
+} from "../runtime/localInferenceGuard.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -141,18 +146,87 @@ export interface InstalledLocalPsionicModel {
   readonly kind: "pq4a" | "nemochonk"
 }
 
-const PsionicServerPropsSchema = Schema.Struct({
+export const PsionicActiveBackendSchema = Schema.Literals(["metal", "cuda", "tpu", "cpu"])
+export type PsionicActiveBackend = typeof PsionicActiveBackendSchema.Type
+
+export const PsionicAppliedModelDefaultSchema = Schema.Struct({
+  flag: Schema.String,
+  value: Schema.Union([Schema.String, Schema.Number, Schema.Boolean]),
+  entry_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String))
+})
+export interface PsionicAppliedModelDefault
+  extends Schema.Schema.Type<typeof PsionicAppliedModelDefaultSchema> {}
+
+export const PsionicModelDefaultsSchema = Schema.Struct({
+  enabled: Schema.Boolean,
+  matched_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  applied: Schema.optionalKey(Schema.Array(PsionicAppliedModelDefaultSchema))
+})
+export interface PsionicModelDefaults
+  extends Schema.Schema.Type<typeof PsionicModelDefaultsSchema> {}
+
+export const PsionicCapacitiesSchema = Schema.Struct({
+  max_ctx: Schema.optionalKey(Schema.Number),
+  max_slots: Schema.optionalKey(Schema.Number),
+  kv_cache_tokens: Schema.optionalKey(Schema.Number),
+  qsa_slots: Schema.optionalKey(Schema.Number),
+  gdn_slots: Schema.optionalKey(Schema.Number),
+  swa_slots: Schema.optionalKey(Schema.Number),
+  prefix_slots: Schema.optionalKey(Schema.Number)
+})
+export interface PsionicCapacities extends Schema.Schema.Type<typeof PsionicCapacitiesSchema> {}
+
+export const PsionicCapabilitiesSchema = Schema.Struct({
+  strict_tools: Schema.optionalKey(Schema.Boolean),
+  structural_tag: Schema.optionalKey(Schema.Boolean),
+  external_corpus: Schema.optionalKey(Schema.Boolean),
+  max_new_tokens_zero: Schema.optionalKey(Schema.Boolean),
+  responses_api: Schema.optionalKey(Schema.Boolean),
+  health_generate: Schema.optionalKey(Schema.Boolean),
+  tiered_cache_telemetry: Schema.optionalKey(Schema.Boolean),
+  vision: Schema.optionalKey(Schema.Boolean),
+  speculative_decoding: Schema.optionalKey(Schema.Boolean)
+})
+export interface PsionicCapabilities
+  extends Schema.Schema.Type<typeof PsionicCapabilitiesSchema> {}
+
+export const PsionicCacheStatsSchema = Schema.Struct({
+  device_hits: Schema.optionalKey(Schema.Number),
+  host_hits: Schema.optionalKey(Schema.Number),
+  l3_hits: Schema.optionalKey(Schema.Number),
+  device_tokens: Schema.optionalKey(Schema.Number),
+  host_tokens: Schema.optionalKey(Schema.Number),
+  l3_tokens: Schema.optionalKey(Schema.Number),
+  evictions: Schema.optionalKey(Schema.Number),
+  num_retractions_total: Schema.optionalKey(Schema.Number)
+})
+export interface PsionicCacheStats extends Schema.Schema.Type<typeof PsionicCacheStatsSchema> {}
+
+export const PsionicDefaultGenerationSettingsSchema = Schema.Struct({
+  n_ctx: Schema.optionalKey(Schema.Number),
+  max_ctx: Schema.optionalKey(Schema.Number)
+})
+export interface PsionicDefaultGenerationSettings
+  extends Schema.Schema.Type<typeof PsionicDefaultGenerationSettingsSchema> {}
+
+export const PsionicServerInfoSchema = Schema.Struct({
   ok: Schema.optionalKey(Schema.Boolean),
   status: Schema.optionalKey(Schema.String),
+  engine_build: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  active_backend: Schema.optionalKey(Schema.NullOr(PsionicActiveBackendSchema)),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  model_family: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  architecture: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  weights_sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  manifest_root: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lora_manifest_root: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  dflash_ready: Schema.optionalKey(Schema.Boolean),
-  draft_k: Schema.optionalKey(Schema.Number),
-  max_slots: Schema.optionalKey(Schema.Number),
-  total_slots: Schema.optionalKey(Schema.Number),
-  maxSlots: Schema.optionalKey(Schema.Number),
   max_ctx: Schema.optionalKey(Schema.Number),
   maxCtx: Schema.optionalKey(Schema.Number),
   max_ctx_tokens: Schema.optionalKey(Schema.Number),
@@ -160,15 +234,68 @@ const PsionicServerPropsSchema = Schema.Struct({
   max_seq: Schema.optionalKey(Schema.Number),
   context_length: Schema.optionalKey(Schema.Number),
   max_context_length: Schema.optionalKey(Schema.Number),
+  kv_dtype: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  mtp_ready: Schema.optionalKey(Schema.Boolean),
+  dflash_ready: Schema.optionalKey(Schema.Boolean),
+  draft_k: Schema.optionalKey(Schema.Number),
+  vision_ready: Schema.optionalKey(Schema.Boolean),
+  template_sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  chat_template_override: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  thinking_control: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  max_slots: Schema.optionalKey(Schema.Number),
+  total_slots: Schema.optionalKey(Schema.Number),
+  maxSlots: Schema.optionalKey(Schema.Number),
+  supports_tools: Schema.optionalKey(Schema.Boolean),
+  decoder_harness: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String])),
+  zdr: Schema.optionalKey(Schema.Boolean),
+  cache_ttl_sec: Schema.optionalKey(Schema.Number),
+  disk_cache_encrypted: Schema.optionalKey(Schema.Boolean),
+  gpu_allocated_mb: Schema.optionalKey(Schema.Number),
+  ple_mmap_mb: Schema.optionalKey(Schema.Number),
+  estimated_device_inf_mb: Schema.optionalKey(Schema.Number),
+  estimated_host_inf_mb: Schema.optionalKey(Schema.Number),
   default_generation_settings: Schema.optionalKey(
-    Schema.Struct({
-      n_ctx: Schema.optionalKey(Schema.Number),
-      max_ctx: Schema.optionalKey(Schema.Number)
-    })
-  )
+    Schema.NullOr(PsionicDefaultGenerationSettingsSchema)
+  ),
+  capacities: Schema.optionalKey(Schema.NullOr(PsionicCapacitiesSchema)),
+  capabilities: Schema.optionalKey(Schema.NullOr(PsionicCapabilitiesSchema)),
+  model_defaults: Schema.optionalKey(Schema.NullOr(PsionicModelDefaultsSchema)),
+  cache_stats: Schema.optionalKey(Schema.NullOr(PsionicCacheStatsSchema))
 })
+export interface PsionicServerInfo extends Schema.Schema.Type<typeof PsionicServerInfoSchema> {}
 
-const PsionicServerPropsJson = Schema.fromJsonString(PsionicServerPropsSchema)
+const PsionicServerInfoJson = Schema.fromJsonString(PsionicServerInfoSchema)
+
+export const PsionicHealthGenerateWireSchema = Schema.Struct({
+  ok: Schema.optionalKey(Schema.Boolean),
+  status: Schema.optionalKey(Schema.String),
+  active_backend: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  elapsed_ms: Schema.optionalKey(Schema.Number),
+  generated_tokens: Schema.optionalKey(Schema.Number),
+  queue_state: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  error: Schema.optionalKey(Schema.NullOr(Schema.String))
+})
+export interface PsionicHealthGenerateWire
+  extends Schema.Schema.Type<typeof PsionicHealthGenerateWireSchema> {}
+
+const PsionicHealthGenerateJson = Schema.fromJsonString(PsionicHealthGenerateWireSchema)
+
+export type PsionicHealthGenerateState = "healthy" | "busy" | "wedged" | "unhealthy"
+
+export interface PsionicHealthGenerateResult {
+  readonly ok: boolean
+  readonly state: PsionicHealthGenerateState
+  readonly httpStatus?: number | undefined
+  readonly timedOut: boolean
+  readonly supported: boolean
+  readonly activeBackend?: string | undefined
+  readonly elapsedMs: number
+  readonly generatedTokens?: number | undefined
+  readonly queueState?: string | undefined
+  readonly error?: string | undefined
+  readonly guidance: string
+  readonly checkedAtMs: number
+}
 
 export interface PsionicServerProps {
   readonly modelId: string | undefined
@@ -178,6 +305,13 @@ export interface PsionicServerProps {
   readonly draftK: number | undefined
   readonly contextWindowTokens?: number | undefined
   readonly maxSlots?: number | undefined
+}
+
+export interface PsionicProbedServerInfo {
+  readonly source: "server_info" | "props" | "health"
+  readonly info: PsionicServerInfo
+  readonly props: PsionicServerProps
+  readonly probedAtMs: number
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -444,64 +578,215 @@ export async function downloadLocalModelPack(
 
 const managedChildren = new Map<string, ChildProcess>()
 
-function extractContextWindowTokensFromProps(
-  props: typeof PsionicServerPropsSchema.Type
-): number | undefined {
+const MAX_PROBE_CACHE_ENTRIES = 64
+const serverInfoCache = new Map<string, PsionicProbedServerInfo>()
+const healthGenerateCache = new Map<string, PsionicHealthGenerateResult>()
+const binaryServerInfoCache = new Map<string, PsionicServerInfo>()
+
+function setBoundedMapEntry<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  while (map.size > limit) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
+export function resolvePsionicServerRootUrl(baseUrlOrPort: string | number): string {
+  if (typeof baseUrlOrPort === "number") {
+    return `http://127.0.0.1:${baseUrlOrPort}`
+  }
+  const clean = baseUrlOrPort.trim().replace(/\/+$/, "")
+  return clean.replace(/\/v1$/i, "")
+}
+
+export function normalizePsionicProbeCacheKey(baseUrlOrPort: string | number): string {
+  const root = resolvePsionicServerRootUrl(baseUrlOrPort)
+  try {
+    const parsed = new URL(root)
+    const rawHost = parsed.hostname.toLowerCase()
+    const host =
+      rawHost === "localhost" || rawHost === "::1" || rawHost === "[::1]" ? "127.0.0.1" : rawHost
+    const port = parsed.port ? `:${parsed.port}` : ""
+    const pathname = parsed.pathname.replace(/\/+$/, "").toLowerCase()
+    return `${parsed.protocol.toLowerCase()}//${host}${port}${pathname}`
+  } catch {
+    return root.toLowerCase()
+  }
+}
+
+export function getCachedPsionicServerInfo(
+  baseUrlOrPort: string | number
+): PsionicProbedServerInfo | undefined {
+  return serverInfoCache.get(normalizePsionicProbeCacheKey(baseUrlOrPort))
+}
+
+export function setCachedPsionicServerInfo(
+  baseUrlOrPort: string | number,
+  probed: PsionicProbedServerInfo
+): void {
+  setBoundedMapEntry(
+    serverInfoCache,
+    normalizePsionicProbeCacheKey(baseUrlOrPort),
+    probed,
+    MAX_PROBE_CACHE_ENTRIES
+  )
+}
+
+export function getCachedPsionicHealthGenerate(
+  baseUrlOrPort: string | number
+): PsionicHealthGenerateResult | undefined {
+  return healthGenerateCache.get(normalizePsionicProbeCacheKey(baseUrlOrPort))
+}
+
+export function clearPsionicServerProbeCachesForTests(): void {
+  serverInfoCache.clear()
+  healthGenerateCache.clear()
+  binaryServerInfoCache.clear()
+}
+
+export function decodePsionicServerInfoText(text: string): PsionicServerInfo | undefined {
+  const decoded = Schema.decodeUnknownOption(PsionicServerInfoJson)(text)
+  return Option.isSome(decoded) ? decoded.value : undefined
+}
+
+function extractContextWindowTokensFromProps(info: PsionicServerInfo): number | undefined {
   const rawCtx =
-    props.max_ctx ??
-    props.maxCtx ??
-    props.max_ctx_tokens ??
-    props.n_ctx ??
-    props.max_seq ??
-    props.context_length ??
-    props.max_context_length ??
-    props.default_generation_settings?.max_ctx ??
-    props.default_generation_settings?.n_ctx
+    info.max_ctx ??
+    info.capacities?.max_ctx ??
+    info.maxCtx ??
+    info.max_ctx_tokens ??
+    info.n_ctx ??
+    info.max_seq ??
+    info.context_length ??
+    info.max_context_length ??
+    info.default_generation_settings?.max_ctx ??
+    info.default_generation_settings?.n_ctx
   return rawCtx !== undefined && Number.isFinite(rawCtx) && rawCtx >= 2_048
     ? Math.floor(rawCtx)
     : undefined
 }
 
-function extractMaxSlotsFromProps(
-  props: typeof PsionicServerPropsSchema.Type
-): number | undefined {
-  const rawSlots = props.max_slots ?? props.total_slots ?? props.maxSlots
+function extractMaxSlotsFromProps(info: PsionicServerInfo): number | undefined {
+  const rawSlots =
+    info.max_slots ?? info.capacities?.max_slots ?? info.total_slots ?? info.maxSlots
   return rawSlots !== undefined && Number.isFinite(rawSlots) && rawSlots >= 1
     ? Math.floor(rawSlots)
     : undefined
 }
 
-export async function probePsionicServerProps(
-  port: number,
-  fetchImpl: typeof fetch = fetch,
-  timeoutMs = 700
-): Promise<PsionicServerProps | undefined> {
-  const fetchJson = async (
-    url: string
-  ): Promise<typeof PsionicServerPropsSchema.Type | undefined> => {
+function buildServerPropsFromInfo(
+  primary: PsionicServerInfo | undefined,
+  fallbackHealth: PsionicServerInfo | undefined,
+  contextWindowTokens: number | undefined,
+  maxSlots: number | undefined
+): PsionicServerProps | undefined {
+  const merged = primary ?? fallbackHealth
+  if (!merged) return undefined
+  const dflashReady =
+    (primary?.dflash_ready ?? fallbackHealth?.dflash_ready) === true
+  const draftK = primary?.draft_k ?? fallbackHealth?.draft_k
+  return {
+    modelId:
+      (primary?.model_id ??
+        primary?.model ??
+        fallbackHealth?.model_id ??
+        fallbackHealth?.model) ??
+      undefined,
+    activeLoraId:
+      (primary?.active_lora_id ?? fallbackHealth?.active_lora_id) ?? undefined,
+    activeLoraPath:
+      (primary?.active_lora_path ?? fallbackHealth?.active_lora_path) ?? undefined,
+    dflashReady,
+    draftK,
+    ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
+    ...(maxSlots !== undefined ? { maxSlots } : {})
+  }
+}
+
+export interface ProbePsionicServerInfoOptions {
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly timeoutMs?: number | undefined
+  readonly apiKey?: string | undefined
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined
+  readonly enforceLocalOnly?: boolean | undefined
+}
+
+/**
+ * Typed Psionic server discovery (`#14825` / `psionic#1272`).
+ * Queries `GET /server_info` first, falling back to `GET /props` -> `GET /health`
+ * for pre-`#1272` sidecars, enforcing `assertLocalPsionicEndpointUrl` on every probe.
+ */
+export async function probePsionicServerInfo(
+  baseUrlOrPort: string | number,
+  options: ProbePsionicServerInfoOptions = {}
+): Promise<PsionicProbedServerInfo | undefined> {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = options.timeoutMs ?? 700
+  const root = resolvePsionicServerRootUrl(baseUrlOrPort)
+  if (root.length === 0) return undefined
+
+  const headers = new Headers({ accept: "application/json" })
+  if (options.extraHeaders) {
+    for (const [k, v] of Object.entries(options.extraHeaders)) {
+      headers.set(k, v)
+    }
+  }
+  if (options.apiKey) {
+    headers.set("authorization", `Bearer ${options.apiKey}`)
+  }
+
+  const fetchDecoded = async (url: string): Promise<PsionicServerInfo | undefined> => {
+    assertLocalPsionicEndpointUrl(url, {
+      context: "Psionic server_info probe",
+      ...(options.enforceLocalOnly !== undefined
+        ? { enforceLocalOnly: options.enforceLocalOnly }
+        : {})
+    })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const res = await fetchImpl(url, { signal: controller.signal })
+      const res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal })
       if (!res.ok) return undefined
       const text = await res.text()
-      const decoded = Schema.decodeOption(PsionicServerPropsJson)(text)
-      return Option.isSome(decoded) ? decoded.value : undefined
-    } catch {
+      return decodePsionicServerInfoText(text)
+    } catch (err) {
+      if (err instanceof CloudEndpointBlockedError) throw err
       return undefined
     } finally {
       clearTimeout(timer)
     }
   }
 
-  const propsData = await fetchJson(`http://127.0.0.1:${port}/props`)
-  let contextWindowTokens = propsData
-    ? extractContextWindowTokensFromProps(propsData)
-    : undefined
+  const serverInfoData = await fetchDecoded(`${root}/server_info`)
+  if (serverInfoData) {
+    const contextWindowTokens = extractContextWindowTokensFromProps(serverInfoData)
+    const maxSlots = extractMaxSlotsFromProps(serverInfoData)
+    const props = buildServerPropsFromInfo(
+      serverInfoData,
+      undefined,
+      contextWindowTokens,
+      maxSlots
+    )
+    if (props) {
+      const result: PsionicProbedServerInfo = {
+        source: "server_info",
+        info: serverInfoData,
+        props,
+        probedAtMs: Date.now()
+      }
+      setCachedPsionicServerInfo(root, result)
+      return result
+    }
+  }
+
+  const propsData = await fetchDecoded(`${root}/props`)
+  let contextWindowTokens = propsData ? extractContextWindowTokensFromProps(propsData) : undefined
   let maxSlots = propsData ? extractMaxSlotsFromProps(propsData) : undefined
-  let healthData: typeof PsionicServerPropsSchema.Type | undefined
+  let healthData: PsionicServerInfo | undefined
   if (!propsData || contextWindowTokens === undefined || maxSlots === undefined) {
-    healthData = await fetchJson(`http://127.0.0.1:${port}/health`)
+    healthData = await fetchDecoded(`${root}/health`)
     if (contextWindowTokens === undefined && healthData) {
       contextWindowTokens = extractContextWindowTokensFromProps(healthData)
     }
@@ -509,34 +794,511 @@ export async function probePsionicServerProps(
       maxSlots = extractMaxSlotsFromProps(healthData)
     }
   }
-  const merged = propsData ?? healthData
-  if (!merged) return undefined
-  return {
-    modelId: (propsData?.model_id ?? propsData?.model ?? healthData?.model_id ?? healthData?.model) ?? undefined,
-    activeLoraId: (propsData?.active_lora_id ?? healthData?.active_lora_id) ?? undefined,
-    activeLoraPath: (propsData?.active_lora_path ?? healthData?.active_lora_path) ?? undefined,
-    dflashReady: (propsData?.dflash_ready ?? healthData?.dflash_ready) === true,
-    draftK: propsData?.draft_k ?? healthData?.draft_k,
-    ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
-    ...(maxSlots !== undefined ? { maxSlots } : {})
+  const mergedInfo = propsData
+    ? {
+        ...(healthData ?? {}),
+        ...propsData,
+        ...(contextWindowTokens !== undefined && propsData.max_ctx === undefined
+          ? { max_ctx: contextWindowTokens }
+          : {}),
+        ...(maxSlots !== undefined && propsData.max_slots === undefined
+          ? { max_slots: maxSlots }
+          : {})
+      }
+    : healthData
+  const props = buildServerPropsFromInfo(propsData, healthData, contextWindowTokens, maxSlots)
+  if (!mergedInfo || !props) return undefined
+
+  const result: PsionicProbedServerInfo = {
+    source: propsData ? "props" : "health",
+    info: mergedInfo,
+    props,
+    probedAtMs: Date.now()
   }
+  setCachedPsionicServerInfo(root, result)
+  return result
+}
+
+export async function probePsionicServerProps(
+  port: number,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 700
+): Promise<PsionicServerProps | undefined> {
+  const probed = await probePsionicServerInfo(port, {
+    fetchImpl,
+    timeoutMs,
+    enforceLocalOnly: true
+  })
+  return probed?.props
 }
 
 async function isServerHealthy(port: number, fetchImpl: typeof fetch): Promise<boolean> {
+  const healthUrl = `http://127.0.0.1:${port}/health`
+  const modelsUrl = `http://127.0.0.1:${port}/v1/models`
+  assertLocalPsionicEndpointUrl(healthUrl, {
+    context: "localPsionic health probe",
+    enforceLocalOnly: true
+  })
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 800)
   try {
-    const res = await fetchImpl(`http://127.0.0.1:${port}/health`, { signal: controller.signal })
+    const res = await fetchImpl(healthUrl, { signal: controller.signal })
     if (res.ok) return true
-    const models = await fetchImpl(`http://127.0.0.1:${port}/v1/models`, {
+    assertLocalPsionicEndpointUrl(modelsUrl, {
+      context: "localPsionic models probe",
+      enforceLocalOnly: true
+    })
+    const models = await fetchImpl(modelsUrl, {
       signal: controller.signal
     })
     return models.ok
-  } catch {
+  } catch (err) {
+    if (err instanceof CloudEndpointBlockedError) throw err
     return false
   } finally {
     clearTimeout(timer)
   }
+}
+
+function clampHealthGenerateTimeoutMs(timeoutMs: number | undefined): number {
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) return 5_000
+  return Math.max(100, Math.min(30_000, Math.floor(timeoutMs)))
+}
+
+function buildHealthGenerateGuidance(
+  state: PsionicHealthGenerateState,
+  root: string,
+  timeoutMs: number,
+  detail?: string
+): string {
+  const isLoopback = isStrictLoopbackUrl(root)
+  if (state === "healthy") {
+    return detail
+      ? `GPU inference queue healthy (${detail}).`
+      : "GPU inference queue verified healthy (1-token forward step succeeded)."
+  }
+  if (state === "busy") {
+    return "GPU queue is actively advancing an in-flight turn (heartbeat unstuck); wait for completion or press Esc to cancel."
+  }
+  if (state === "wedged") {
+    return isLoopback
+      ? `GPU queue wedged (no forward-step heartbeat within ${timeoutMs}ms on ${root}). Recovery: switch/restart via '/model local/pq4a' (or stop the stalled psionic-qwen4-serve process and inspect /tmp/psionic-metal-heavy.lock).`
+      : `Remote Psionic GPU queue timed out on /health_generate (${timeoutMs}ms at ${root}). Recovery: retry shortly or switch models via '/model'.`
+  }
+  return isLoopback
+    ? `Local Psionic sidecar unhealthy${detail ? ` (${detail})` : ""} on ${root}. Recovery: run '/model local/pq4a' or 'psionic-code doctor' to relaunch.`
+    : `Psionic endpoint unhealthy${detail ? ` (${detail})` : ""} at ${root}. Recovery: verify endpoint status or switch models via '/model'.`
+}
+
+function classifyHealthGenerateOutcome(input: {
+  readonly root: string
+  readonly httpStatus: number | undefined
+  readonly bodyText: string
+  readonly elapsedMs: number
+  readonly timeoutMs: number
+  readonly timedOut: boolean
+  readonly networkError?: string | undefined
+}): PsionicHealthGenerateResult {
+  const checkedAtMs = Date.now()
+  const safeElapsed = Math.max(0, Math.round(input.elapsedMs * 10) / 10)
+  const decodedOpt =
+    input.bodyText.trim().length > 0
+      ? Schema.decodeUnknownOption(PsionicHealthGenerateJson)(input.bodyText)
+      : Option.none()
+  const wire = Option.isSome(decodedOpt) ? decodedOpt.value : undefined
+  const reportedElapsed =
+    wire?.elapsed_ms !== undefined && Number.isFinite(wire.elapsed_ms) && wire.elapsed_ms >= 0
+      ? Math.round(wire.elapsed_ms * 10) / 10
+      : safeElapsed
+  const activeBackend = wire?.active_backend ?? undefined
+  const generatedTokens = wire?.generated_tokens
+  const queueState = wire?.queue_state ?? undefined
+  const wireError = wire?.error ?? undefined
+
+  if (input.timedOut || input.httpStatus === 504 || wire?.status === "wedged") {
+    const errCode = wireError ?? (input.timedOut ? "health_generate_timeout" : "gpu_queue_timeout")
+    return {
+      ok: false,
+      state: "wedged",
+      httpStatus: input.httpStatus ?? 504,
+      timedOut: true,
+      supported: true,
+      ...(activeBackend !== undefined ? { activeBackend } : {}),
+      elapsedMs: reportedElapsed,
+      ...(generatedTokens !== undefined ? { generatedTokens } : {}),
+      ...(queueState !== undefined ? { queueState } : {}),
+      error: errCode,
+      guidance: buildHealthGenerateGuidance("wedged", input.root, input.timeoutMs, errCode),
+      checkedAtMs
+    }
+  }
+
+  if (input.httpStatus === 200) {
+    const isBusyHeartbeat =
+      wire?.status === "busy" ||
+      (queueState === "active" && (generatedTokens ?? 0) === 0)
+    const state: PsionicHealthGenerateState = isBusyHeartbeat ? "busy" : "healthy"
+    return {
+      ok: true,
+      state,
+      httpStatus: 200,
+      timedOut: false,
+      supported: true,
+      ...(activeBackend !== undefined ? { activeBackend } : {}),
+      elapsedMs: reportedElapsed,
+      ...(generatedTokens !== undefined ? { generatedTokens } : {}),
+      ...(queueState !== undefined ? { queueState } : {}),
+      guidance: buildHealthGenerateGuidance(state, input.root, input.timeoutMs),
+      checkedAtMs
+    }
+  }
+
+  if (
+    input.httpStatus === 429 ||
+    (input.httpStatus === 503 &&
+      /busy|slot|queue_full|in_progress/i.test(`${wireError ?? ""} ${input.bodyText}`))
+  ) {
+    return {
+      ok: false,
+      state: "busy",
+      httpStatus: input.httpStatus,
+      timedOut: false,
+      supported: true,
+      ...(activeBackend !== undefined ? { activeBackend } : {}),
+      elapsedMs: reportedElapsed,
+      ...(queueState !== undefined ? { queueState } : {}),
+      ...(wireError !== undefined ? { error: wireError } : {}),
+      guidance: buildHealthGenerateGuidance("busy", input.root, input.timeoutMs),
+      checkedAtMs
+    }
+  }
+
+  const errSummary =
+    wireError ??
+    input.networkError ??
+    (input.httpStatus !== undefined ? `HTTP ${input.httpStatus}` : "unreachable")
+  return {
+    ok: false,
+    state: "unhealthy",
+    ...(input.httpStatus !== undefined ? { httpStatus: input.httpStatus } : {}),
+    timedOut: false,
+    supported: input.httpStatus !== 404,
+    ...(activeBackend !== undefined ? { activeBackend } : {}),
+    elapsedMs: reportedElapsed,
+    ...(wireError !== undefined ? { error: wireError } : { error: errSummary }),
+    guidance: buildHealthGenerateGuidance("unhealthy", input.root, input.timeoutMs, errSummary),
+    checkedAtMs
+  }
+}
+
+export interface ProbePsionicHealthGenerateOptions {
+  readonly timeoutMs?: number | undefined
+  readonly requireStep?: boolean | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly apiKey?: string | undefined
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined
+  readonly enforceLocalOnly?: boolean | undefined
+}
+
+/**
+ * Bounded `/health_generate` forward-step watchdog (`#14825` / `psionic#1272`).
+ * Distinguishes `"healthy"` (200 1-token step), `"busy"` (200 active step heartbeat / 429),
+ * `"wedged"` (504 / client timeout past `timeoutMs`), and `"unhealthy"` (503 / unreachable).
+ */
+export async function probePsionicHealthGenerate(
+  baseUrlOrPort: string | number,
+  options: ProbePsionicHealthGenerateOptions = {}
+): Promise<PsionicHealthGenerateResult> {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = clampHealthGenerateTimeoutMs(options.timeoutMs)
+  const root = resolvePsionicServerRootUrl(baseUrlOrPort)
+  const url = `${root}/health_generate?timeout_ms=${timeoutMs}${options.requireStep ? "&require_step=1" : ""}`
+
+  assertLocalPsionicEndpointUrl(url, {
+    context: "Psionic health_generate probe",
+    ...(options.enforceLocalOnly !== undefined
+      ? { enforceLocalOnly: options.enforceLocalOnly }
+      : {})
+  })
+
+  const headers = new Headers({ accept: "application/json" })
+  if (options.extraHeaders) {
+    for (const [k, v] of Object.entries(options.extraHeaders)) {
+      headers.set(k, v)
+    }
+  }
+  if (options.apiKey) {
+    headers.set("authorization", `Bearer ${options.apiKey}`)
+  }
+
+  const startedAt = performance.now()
+  const controller = new AbortController()
+  const clientBudgetMs = timeoutMs + 120
+  const timer = setTimeout(() => controller.abort(), clientBudgetMs)
+  try {
+    const res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal })
+    const bodyText = await res.text().catch(() => "")
+    const elapsedMs = performance.now() - startedAt
+    if (res.status === 404) {
+      const healthUrl = `${root}/health`
+      assertLocalPsionicEndpointUrl(healthUrl, {
+        context: "Psionic health fallback probe",
+        ...(options.enforceLocalOnly !== undefined
+          ? { enforceLocalOnly: options.enforceLocalOnly }
+          : {})
+      })
+      const healthRes = await fetchImpl(healthUrl, {
+        method: "GET",
+        headers,
+        signal: controller.signal
+      }).catch(() => undefined)
+      const fallbackResult: PsionicHealthGenerateResult =
+        healthRes && healthRes.ok
+          ? {
+              ok: true,
+              state: "healthy",
+              httpStatus: 200,
+              timedOut: false,
+              supported: false,
+              elapsedMs: Math.max(0, Math.round((performance.now() - startedAt) * 10) / 10),
+              guidance:
+                "HTTP /health OK (sidecar predates /health_generate 1-token GPU queue probe).",
+              checkedAtMs: Date.now()
+            }
+          : classifyHealthGenerateOutcome({
+              root,
+              httpStatus: healthRes?.status ?? 404,
+              bodyText,
+              elapsedMs,
+              timeoutMs,
+              timedOut: false
+            })
+      setBoundedMapEntry(
+        healthGenerateCache,
+        normalizePsionicProbeCacheKey(root),
+        fallbackResult,
+        MAX_PROBE_CACHE_ENTRIES
+      )
+      return fallbackResult
+    }
+
+    const result = classifyHealthGenerateOutcome({
+      root,
+      httpStatus: res.status,
+      bodyText,
+      elapsedMs,
+      timeoutMs,
+      timedOut: false
+    })
+    setBoundedMapEntry(
+      healthGenerateCache,
+      normalizePsionicProbeCacheKey(root),
+      result,
+      MAX_PROBE_CACHE_ENTRIES
+    )
+    return result
+  } catch (err) {
+    if (err instanceof CloudEndpointBlockedError) throw err
+    const elapsedMs = performance.now() - startedAt
+    const isAbort =
+      controller.signal.aborted ||
+      (err instanceof Error &&
+        (err.name === "AbortError" || /aborted|timed?\s*out/i.test(err.message)))
+    const result = classifyHealthGenerateOutcome({
+      root,
+      httpStatus: isAbort ? 504 : undefined,
+      bodyText: "",
+      elapsedMs,
+      timeoutMs,
+      timedOut: isAbort,
+      networkError: err instanceof Error ? err.message : String(err)
+    })
+    setBoundedMapEntry(
+      healthGenerateCache,
+      normalizePsionicProbeCacheKey(root),
+      result,
+      MAX_PROBE_CACHE_ENTRIES
+    )
+    return result
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function curlGetSync(
+  url: string,
+  timeoutMs: number,
+  apiKey?: string,
+  extraHeaders?: Readonly<Record<string, string>>
+): {
+  readonly ok: boolean
+  readonly httpStatus?: number | undefined
+  readonly bodyText: string
+  readonly timedOut: boolean
+  readonly error?: string | undefined
+} {
+  const maxSec = Math.max(1, Math.ceil((timeoutMs + 250) / 1000))
+  const args: Array<string> = [
+    "-sS",
+    "--connect-timeout",
+    "1",
+    "--max-time",
+    String(maxSec),
+    "-H",
+    "Accept: application/json"
+  ]
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      args.push("-H", `${k}: ${v}`)
+    }
+  }
+  if (apiKey) {
+    args.push("-H", `Authorization: Bearer ${apiKey}`)
+  }
+  args.push("-w", "\n__OA_HTTP_STATUS__:%{http_code}", url)
+  try {
+    const raw = execFileSync("curl", args, {
+      encoding: "utf8",
+      timeout: timeoutMs + 1_000,
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+    const markerIdx = raw.lastIndexOf("\n__OA_HTTP_STATUS__:")
+    if (markerIdx === -1) {
+      return { ok: true, httpStatus: 200, bodyText: raw, timedOut: false }
+    }
+    const bodyText = raw.slice(0, markerIdx)
+    const statusStr = raw.slice(markerIdx + "\n__OA_HTTP_STATUS__:".length).trim()
+    const code = Number.parseInt(statusStr, 10)
+    return {
+      ok: code >= 200 && code < 300,
+      httpStatus: Number.isFinite(code) && code > 0 ? code : undefined,
+      bodyText,
+      timedOut: false
+    }
+  } catch (err) {
+    const e = err as {
+      readonly status?: number | null
+      readonly signal?: string | null
+      readonly stderr?: string | Buffer
+      readonly message?: string
+    }
+    const timedOut = e.status === 28 || e.signal === "SIGTERM" || e.signal === "SIGKILL"
+    const stderr =
+      typeof e.stderr === "string"
+        ? e.stderr.trim()
+        : e.stderr
+          ? e.stderr.toString("utf8").trim()
+          : ""
+    return {
+      ok: false,
+      bodyText: "",
+      timedOut,
+      error: stderr || e.message || "probe failed"
+    }
+  }
+}
+
+export function probePsionicServerInfoSync(
+  baseUrlOrPort: string | number,
+  options: Omit<ProbePsionicServerInfoOptions, "fetchImpl"> = {}
+): PsionicProbedServerInfo | undefined {
+  const timeoutMs = options.timeoutMs ?? 800
+  const root = resolvePsionicServerRootUrl(baseUrlOrPort)
+  if (!/^https?:\/\//i.test(root)) return undefined
+  for (const [source, suffix] of [
+    ["server_info", "/server_info"],
+    ["props", "/props"],
+    ["health", "/health"]
+  ] as const) {
+    const url = `${root}${suffix}`
+    assertLocalPsionicEndpointUrl(url, {
+      context: "Psionic server_info sync probe",
+      ...(options.enforceLocalOnly !== undefined
+        ? { enforceLocalOnly: options.enforceLocalOnly }
+        : {})
+    })
+    const res = curlGetSync(url, timeoutMs, options.apiKey, options.extraHeaders)
+    if (!res.ok || res.httpStatus !== 200) continue
+    const decoded = decodePsionicServerInfoText(res.bodyText)
+    if (!decoded) continue
+    const ctx = extractContextWindowTokensFromProps(decoded)
+    const slots = extractMaxSlotsFromProps(decoded)
+    const props = buildServerPropsFromInfo(decoded, undefined, ctx, slots)
+    if (!props) continue
+    const probed: PsionicProbedServerInfo = {
+      source,
+      info: decoded,
+      props,
+      probedAtMs: Date.now()
+    }
+    setCachedPsionicServerInfo(root, probed)
+    return probed
+  }
+  return undefined
+}
+
+export function probePsionicHealthGenerateSync(
+  baseUrlOrPort: string | number,
+  options: Omit<ProbePsionicHealthGenerateOptions, "fetchImpl"> = {}
+): PsionicHealthGenerateResult | undefined {
+  const timeoutMs = clampHealthGenerateTimeoutMs(options.timeoutMs)
+  const root = resolvePsionicServerRootUrl(baseUrlOrPort)
+  if (!/^https?:\/\//i.test(root)) return undefined
+  const url = `${root}/health_generate?timeout_ms=${timeoutMs}${options.requireStep ? "&require_step=1" : ""}`
+  assertLocalPsionicEndpointUrl(url, {
+    context: "Psionic health_generate sync probe",
+    ...(options.enforceLocalOnly !== undefined
+      ? { enforceLocalOnly: options.enforceLocalOnly }
+      : {})
+  })
+  const startedAt = performance.now()
+  const res = curlGetSync(url, timeoutMs, options.apiKey, options.extraHeaders)
+  const elapsedMs = performance.now() - startedAt
+  if (res.httpStatus === 404) {
+    const healthUrl = `${root}/health`
+    assertLocalPsionicEndpointUrl(healthUrl, {
+      context: "Psionic health sync fallback",
+      ...(options.enforceLocalOnly !== undefined
+        ? { enforceLocalOnly: options.enforceLocalOnly }
+        : {})
+    })
+    const health = curlGetSync(healthUrl, Math.min(1_000, timeoutMs), options.apiKey, options.extraHeaders)
+    if (health.ok && health.httpStatus === 200) {
+      const okFallback: PsionicHealthGenerateResult = {
+        ok: true,
+        state: "healthy",
+        httpStatus: 200,
+        timedOut: false,
+        supported: false,
+        elapsedMs: Math.max(0, Math.round((performance.now() - startedAt) * 10) / 10),
+        guidance: "HTTP /health OK (sidecar predates /health_generate 1-token GPU queue probe).",
+        checkedAtMs: Date.now()
+      }
+      setBoundedMapEntry(
+        healthGenerateCache,
+        normalizePsionicProbeCacheKey(root),
+        okFallback,
+        MAX_PROBE_CACHE_ENTRIES
+      )
+      return okFallback
+    }
+  }
+  const result = classifyHealthGenerateOutcome({
+    root,
+    httpStatus: res.httpStatus ?? (res.timedOut ? 504 : undefined),
+    bodyText: res.bodyText,
+    elapsedMs,
+    timeoutMs,
+    timedOut: res.timedOut,
+    networkError: res.error
+  })
+  setBoundedMapEntry(
+    healthGenerateCache,
+    normalizePsionicProbeCacheKey(root),
+    result,
+    MAX_PROBE_CACHE_ENTRIES
+  )
+  return result
 }
 
 function normalizeOptionalPath(value: string | undefined): string | undefined {
@@ -1148,18 +1910,57 @@ async function probeBinaryHelpText(binaryPath: string): Promise<string | undefin
   return helpText
 }
 
+function binaryFingerprintKey(binaryPath: string): string {
+  try {
+    const st = fs.statSync(binaryPath)
+    return `${binaryPath}:${st.mtimeMs}:${st.size}`
+  } catch {
+    return binaryPath
+  }
+}
+
+function supportsFlagViaServerInfo(
+  flag: string,
+  serverInfo: PsionicServerInfo | undefined
+): boolean | undefined {
+  if (!serverInfo) return undefined
+  // Any #1272+ sidecar serving typed `/server_info` (carrying `capabilities`, `capacities`,
+  // or `model_defaults`) supports all current Psionic CLI launch flags natively.
+  const isModernServerInfo =
+    serverInfo.capabilities !== undefined ||
+    serverInfo.capacities !== undefined ||
+    serverInfo.model_defaults !== undefined
+  if (!isModernServerInfo) return undefined
+  if (
+    flag === "--dflash2" ||
+    flag === "--mtp" ||
+    flag === "--max-slots" ||
+    flag === "--mmproj" ||
+    flag === "--lora" ||
+    flag === "--auto-prefix-cache" ||
+    flag === "--model-id"
+  ) {
+    return true
+  }
+  return undefined
+}
+
 /**
  * Build ordered, deduplicated CLI argument plans for `psionic-qwen4-serve` so
- * newer binaries get DFlash2 + single-slot max speed while older installed
- * `~/.openagents/bin/psionic-qwen4-serve` binaries gracefully omit unsupported
- * flags (`--dflash2`, `--max-slots`, etc.) instead of exiting with code 2.
+ * newer binaries get DFlash2 + single-slot max speed (inferred from typed `/server_info`
+ * when available, falling back to legacy `--help` text only for pre-`#1272` sidecars).
  */
 export function buildLocalPsionicLaunchPlans(
   spec: InstalledLocalPsionicModel,
   resolvedLoraPath: string | undefined,
-  helpText?: string | undefined
+  helpText?: string | undefined,
+  serverInfo?: PsionicServerInfo | undefined
 ): ReadonlyArray<LocalPsionicLaunchPlan> {
-  const supports = (flag: string): boolean => helpText === undefined || helpText.includes(flag)
+  const supports = (flag: string): boolean => {
+    const fromInfo = supportsFlagViaServerInfo(flag, serverInfo)
+    if (fromInfo !== undefined) return fromInfo
+    return helpText === undefined || helpText.includes(flag)
+  }
   const baseArgs: Array<string> = [
     "--model",
     spec.modelPath,
@@ -1297,14 +2098,27 @@ export async function ensureLocalPsionicServer(
     readonly processProbeDeps?:
       | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
       | undefined
+    readonly probeBinaryHelp?:
+      | ((binaryPath: string) => Promise<string | undefined>)
+      | undefined
   } = {}
 ): Promise<string> {
   const fetchImpl = options.fetchImpl ?? fetch
   const homeDir = options.homeDir ?? os.homedir()
   const baseUrl = `http://127.0.0.1:${spec.port}/v1`
   const stopExisting = options.stopExistingOnPort ?? stopExistingPsionicOnPort
+  const readHelpText = options.probeBinaryHelp ?? probeBinaryHelpText
+  const binKey = binaryFingerprintKey(spec.binaryPath)
+  let discoveredModernInfo: PsionicServerInfo | undefined = binaryServerInfoCache.get(binKey)
 
-  if (await isServerHealthy(spec.port, fetchImpl)) {
+  const initialProbed = await probePsionicServerInfo(spec.port, {
+    fetchImpl,
+    enforceLocalOnly: true
+  })
+  const initiallyHealthy =
+    initialProbed !== undefined || (await isServerHealthy(spec.port, fetchImpl))
+
+  if (initiallyHealthy) {
     const runningProc =
       options.probeListeningProcess !== undefined
         ? await options.probeListeningProcess(spec.port)
@@ -1328,8 +2142,17 @@ export async function ensureLocalPsionicServer(
       )
       await stopExisting(spec.port, homeDir, fetchImpl)
     } else {
-      const props = await probePsionicServerProps(spec.port, fetchImpl)
-      if (propsMatchRequestedLora(props, spec.loraPath)) {
+      const probed =
+        initialProbed ??
+        (await probePsionicServerInfo(spec.port, {
+          fetchImpl,
+          enforceLocalOnly: true
+        }))
+      if (probed?.source === "server_info") {
+        discoveredModernInfo = probed.info
+        setBoundedMapEntry(binaryServerInfoCache, binKey, probed.info, MAX_PROBE_CACHE_ENTRIES)
+      }
+      if (propsMatchRequestedLora(probed?.props, spec.loraPath)) {
         return baseUrl
       }
       options.onProgress?.(`Switching local Psionic server on port ${spec.port} to ${spec.label}…`)
@@ -1368,7 +2191,10 @@ export async function ensureLocalPsionicServer(
     // read-only path (e.g. root-owned global package)
   }
 
-  let helpText = await probeBinaryHelpText(spec.binaryPath)
+  // Only fall back to legacy `--help` scraping when no live/cached `#1272` `/server_info`
+  // is available yet (cold boot of unprobed binary or older sidecar predating `#1272`).
+  let helpText =
+    discoveredModernInfo !== undefined ? undefined : await readHelpText(spec.binaryPath)
 
   // If the resolved `psionic-qwen4-serve` lives in `~/.openagents/bin/` (not the bundled npm
   // platform package) and predates `--dflash2`, force-upgrade `~/.openagents/bin/` from the
@@ -1378,6 +2204,7 @@ export async function ensureLocalPsionicServer(
   const resolvedBinDir = path.resolve(path.dirname(spec.binaryPath))
   if (
     spec.kind === "pq4a" &&
+    discoveredModernInfo === undefined &&
     options.fetchImpl === undefined &&
     resolvedBinDir === userBinDir &&
     helpText !== undefined &&
@@ -1389,14 +2216,19 @@ export async function ensureLocalPsionicServer(
         onProgress: options.onProgress
       })
       if (upgraded.installed) {
-        helpText = await probeBinaryHelpText(spec.binaryPath)
+        helpText = await readHelpText(spec.binaryPath)
       }
     } catch {
       // Offline or release unavailable; fall through to compatible launch plans below.
     }
   }
 
-  const plans = buildLocalPsionicLaunchPlans(spec, resolvedLoraPath, helpText)
+  const plans = buildLocalPsionicLaunchPlans(
+    spec,
+    resolvedLoraPath,
+    helpText,
+    discoveredModernInfo
+  )
 
   const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
   const pidDir = path.join(homeDir, ".openagents", "psionic-code", "pids")
@@ -1494,6 +2326,19 @@ export async function ensureLocalPsionicServer(
         )
       }
       if (await isServerHealthy(spec.port, fetchImpl)) {
+        const bootedInfo = await probePsionicServerInfo(spec.port, {
+          fetchImpl,
+          timeoutMs: 800,
+          enforceLocalOnly: true
+        })
+        if (bootedInfo?.source === "server_info") {
+          setBoundedMapEntry(
+            binaryServerInfoCache,
+            binaryFingerprintKey(spec.binaryPath),
+            bootedInfo.info,
+            MAX_PROBE_CACHE_ENTRIES
+          )
+        }
         child.unref()
         return baseUrl
       }
