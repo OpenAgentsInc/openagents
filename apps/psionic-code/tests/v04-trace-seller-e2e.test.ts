@@ -55,68 +55,161 @@ const writeUnsoldSessionWithSecrets = (sessionsDir: string): string => {
   fs.mkdirSync(sessionsDir, { recursive: true })
   const leakedMnemonic =
     "leader monkey parrot ring guide accident before fence cannon height naive bean"
-  const doc = {
-    schema_version: "ATIF-v1.8",
-    session_id: "sess_v04_live_1",
-    trajectory_id: "traj_v04_live_1",
-    created_at: "2026-12-18T21:00:00Z",
-    state: "ended",
-    agent: {
-      name: "psionic-code",
-      version: "0.4.0",
-      model_name: "psionic/qwen4-35b-a3b",
-      extra: {}
+  const records = [
+    {
+      type: "meta",
+      meta: {
+        schema_version: "ATIF-v2.0",
+        document_type: "trajectories",
+        create_time: "2026-12-18T21:05:00Z"
+      }
     },
-    extra: {
-      cwd: "/Users/alice/work/private-startup",
-      git_branch: "feat/stealth",
-      source_harness: "openagents"
+    {
+      type: "session",
+      session_id: "sess_v04_live_1",
+      session: {
+        start_time: "2026-12-18T21:00:00Z",
+        end_time: "2026-12-18T21:05:00Z",
+        final_metrics: { total_steps: 4, total_input_tokens: 900, total_output_tokens: 300 }
+      }
     },
-    steps: [
-      {
-        step_id: 1,
-        source: "user",
-        message: `Debug auth in /Users/alice/work/private-startup for alice@stealth.io (OPENAI_API_KEY=sk-proj-9876543210abcdefghijklmnop MNEMONIC="${leakedMnemonic}")`
-      },
-      {
-        step_id: 2,
-        source: "agent",
-        message: "Running vitest with Context.Service",
-        extra: { requestId: "req_verified_v04_1" },
-        tool_calls: [
-          { tool_call_id: "t1", function_name: "bash", arguments: { command: "pnpm test" } }
-        ],
-        observation: {
-          results: [{ source_call_id: "t1", content: "FAIL src/auth.test.ts - exit code 1" }]
-        }
-      },
-      {
-        step_id: 3,
-        source: "agent",
-        message: "Fixing src/auth.ts",
-        tool_calls: [
+    {
+      type: "trajectory",
+      session_id: "sess_v04_live_1",
+      trajectory_id: "traj_v04_live_1",
+      trajectory: {
+        ancestor_trajectory_ids: [],
+        trajectory_depth: 0,
+        status: "completed",
+        start_time: "2026-12-18T21:00:00Z",
+        end_time: "2026-12-18T21:05:00Z",
+        step_count: 4,
+        first_step_id: 1,
+        agent: {
+          name: "psionic-code",
+          version: "0.4.0",
+          model: { name: "psionic/qwen4-35b-a3b", provider: "openagents" }
+        },
+        environments: [
           {
-            tool_call_id: "t2",
-            function_name: "edit_file",
-            arguments: { path: "/Users/alice/work/private-startup/src/auth.ts" }
+            name: "host",
+            os: "darwin",
+            cwd: "/Users/alice/work/private-startup",
+            vcs: { type: "git", branch: "feat/stealth" }
           }
         ],
-        observation: { results: [{ source_call_id: "t2", content: "Updated src/auth.ts" }] }
-      },
-      {
+        final_metrics: { total_steps: 4, total_input_tokens: 900, total_output_tokens: 300 },
+        extensions: { "com.openagents.trace": { source_harness: "openagents" } }
+      }
+    },
+    {
+      type: "step",
+      session_id: "sess_v04_live_1",
+      trajectory_id: "traj_v04_live_1",
+      step: {
+        step_id: 1,
+        source: "user",
+        start_time: "2026-12-18T21:00:00Z",
+        end_time: "2026-12-18T21:00:00Z",
+        content: [
+          {
+            type: "text",
+            text: `Debug auth in /Users/alice/work/private-startup for alice@stealth.io (OPENAI_API_KEY=sk-proj-9876543210abcdefghijklmnop MNEMONIC="${leakedMnemonic}")`
+          }
+        ]
+      }
+    },
+    {
+      type: "step",
+      session_id: "sess_v04_live_1",
+      trajectory_id: "traj_v04_live_1",
+      step: {
+        step_id: 2,
+        source: "agent",
+        start_time: "2026-12-18T21:01:00Z",
+        end_time: "2026-12-18T21:01:05Z",
+        content: [
+          { type: "text", text: "Running vitest with Context.Service" },
+          { type: "action", action_id: "t1" }
+        ],
+        actions: [
+          {
+            action_id: "t1",
+            type: "tool",
+            name: "bash",
+            arguments: { command: "pnpm test" },
+            errored: true,
+            output: [{ type: "text", text: "FAIL src/auth.test.ts - exit code 1" }],
+            canonical: {
+              type: "shell_command",
+              shell_command: { command: "pnpm test", exit_code: 1 }
+            }
+          }
+        ],
+        metrics: { input_tokens: 300, output_tokens: 100, response_id: "req_verified_v04_1" }
+      }
+    },
+    {
+      type: "step",
+      session_id: "sess_v04_live_1",
+      trajectory_id: "traj_v04_live_1",
+      step: {
+        step_id: 3,
+        source: "agent",
+        start_time: "2026-12-18T21:02:00Z",
+        end_time: "2026-12-18T21:02:03Z",
+        content: [
+          { type: "text", text: "Fixing src/auth.ts" },
+          { type: "action", action_id: "t2" }
+        ],
+        actions: [
+          {
+            action_id: "t2",
+            type: "tool",
+            name: "edit_file",
+            arguments: { path: "/Users/alice/work/private-startup/src/auth.ts" },
+            output: [{ type: "text", text: "Updated src/auth.ts" }],
+            canonical: {
+              type: "file_write",
+              file_write: { path: "/Users/alice/work/private-startup/src/auth.ts", operation: "edit" }
+            }
+          }
+        ],
+        metrics: { input_tokens: 300, output_tokens: 100 }
+      }
+    },
+    {
+      type: "step",
+      session_id: "sess_v04_live_1",
+      trajectory_id: "traj_v04_live_1",
+      step: {
         step_id: 4,
         source: "agent",
-        message: "Re-running vitest",
-        tool_calls: [
-          { tool_call_id: "t3", function_name: "bash", arguments: { command: "pnpm test" } }
+        start_time: "2026-12-18T21:03:00Z",
+        end_time: "2026-12-18T21:03:05Z",
+        content: [
+          { type: "text", text: "Re-running vitest" },
+          { type: "action", action_id: "t3" }
         ],
-        observation: { results: [{ source_call_id: "t3", content: "PASS src/auth.test.ts" }] }
+        actions: [
+          {
+            action_id: "t3",
+            type: "tool",
+            name: "bash",
+            arguments: { command: "pnpm test" },
+            output: [{ type: "text", text: "PASS src/auth.test.ts" }],
+            canonical: {
+              type: "shell_command",
+              shell_command: { command: "pnpm test", exit_code: 0 }
+            }
+          }
+        ],
+        metrics: { input_tokens: 300, output_tokens: 100 }
       }
-    ],
-    final_metrics: { total_steps: 4, extra: {} }
-  }
-  const f = path.join(sessionsDir, "sess_v04_live_1.atif.json")
-  fs.writeFileSync(f, JSON.stringify(doc, null, 2), "utf8")
+    }
+  ]
+  const f = path.join(sessionsDir, "sess_v04_live_1.atif.jsonl")
+  fs.writeFileSync(f, `${records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8")
   return f
 }
 

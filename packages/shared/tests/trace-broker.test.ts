@@ -114,7 +114,208 @@ describe("trace-broker shared contracts & v0.4 gate", () => {
     )
   )
 
-  it("extracts error-recovery arcs from ATIF-v1.8 and verifies BIP-340 signed agreements", () => {
+  it("extracts error-recovery arcs & subagents from native ATIF-v2.0 (and archival ATIF-v1.8) and verifies BIP-340 signed agreements", () => {
+    const v2Jsonl = [
+      JSON.stringify({
+        type: "meta",
+        meta: {
+          schema_version: "ATIF-v2.0",
+          document_type: "trajectories",
+          create_time: "2026-12-18T18:05:00Z"
+        }
+      }),
+      JSON.stringify({
+        type: "session",
+        session_id: "sess_v2_1",
+        session: {
+          start_time: "2026-12-18T18:00:00Z",
+          end_time: "2026-12-18T18:05:00Z",
+          final_metrics: {
+            total_steps: 5,
+            total_input_tokens: 1500,
+            total_output_tokens: 520,
+            total_llm_calls: 4
+          }
+        }
+      }),
+      JSON.stringify({
+        type: "trajectory",
+        session_id: "sess_v2_1",
+        trajectory_id: "traj_v2_root",
+        trajectory: {
+          ancestor_trajectory_ids: [],
+          child_trajectory_ids: ["traj_v2_sub_1"],
+          trajectory_depth: 0,
+          status: "completed",
+          start_time: "2026-12-18T18:00:00Z",
+          end_time: "2026-12-18T18:05:00Z",
+          step_count: 4,
+          first_step_id: 1,
+          agent: {
+            name: "psionic-code",
+            version: "0.4.0",
+            model: { name: "psionic/qwen4-35b-a3b", provider: "openagents" }
+          },
+          environments: [{ name: "host", os: "darwin", cwd: "/workspace" }],
+          final_metrics: {
+            total_steps: 4,
+            total_input_tokens: 1200,
+            total_output_tokens: 450,
+            total_llm_calls: 3
+          },
+          extensions: { "com.openagents.trace": { source_harness: "openagents" } }
+        }
+      }),
+      JSON.stringify({
+        type: "step",
+        session_id: "sess_v2_1",
+        trajectory_id: "traj_v2_root",
+        step: {
+          step_id: 1,
+          source: "user",
+          start_time: "2026-12-18T18:00:00Z",
+          end_time: "2026-12-18T18:00:00Z",
+          content: [{ type: "text", text: "Fix the failing Effect service test" }]
+        }
+      }),
+      JSON.stringify({
+        type: "step",
+        session_id: "sess_v2_1",
+        trajectory_id: "traj_v2_root",
+        step: {
+          step_id: 2,
+          source: "agent",
+          start_time: "2026-12-18T18:01:00Z",
+          end_time: "2026-12-18T18:01:05Z",
+          content: [
+            { type: "text", text: "Running vitest first with Context.Service" },
+            { type: "action", action_id: "call_1" },
+            { type: "action", action_id: "call_sub" }
+          ],
+          actions: [
+            {
+              action_id: "call_1",
+              type: "tool",
+              name: "bash",
+              arguments: { command: "pnpm test" },
+              errored: true,
+              output: [{ type: "text", text: "FAIL src/service.test.ts - exited with code 1" }],
+              canonical: {
+                type: "shell_command",
+                shell_command: { command: "pnpm test", exit_code: 1 }
+              }
+            },
+            {
+              action_id: "call_sub",
+              type: "tool",
+              name: "invoke_subagent",
+              arguments: { prompt: "Inspect service" },
+              output: [{ type: "text", text: "Found bug" }],
+              canonical: {
+                type: "subagent",
+                subagent: { trajectory_id: "traj_v2_sub_1", agent_name: "explore" }
+              }
+            }
+          ],
+          metrics: { input_tokens: 400, output_tokens: 150, response_id: "req_cloud_v2_1" }
+        }
+      }),
+      JSON.stringify({
+        type: "step",
+        session_id: "sess_v2_1",
+        trajectory_id: "traj_v2_root",
+        step: {
+          step_id: 3,
+          source: "agent",
+          start_time: "2026-12-18T18:02:00Z",
+          end_time: "2026-12-18T18:02:03Z",
+          content: [
+            { type: "text", text: "Applying Effect.gen fix" },
+            { type: "action", action_id: "call_2" }
+          ],
+          actions: [
+            {
+              action_id: "call_2",
+              type: "tool",
+              name: "edit_file",
+              arguments: { path: "src/service.ts" },
+              output: [{ type: "text", text: "Updated src/service.ts" }],
+              canonical: {
+                type: "file_write",
+                file_write: { path: "src/service.ts", operation: "edit" }
+              }
+            }
+          ],
+          metrics: { input_tokens: 400, output_tokens: 150 }
+        }
+      }),
+      JSON.stringify({
+        type: "step",
+        session_id: "sess_v2_1",
+        trajectory_id: "traj_v2_root",
+        step: {
+          step_id: 4,
+          source: "agent",
+          start_time: "2026-12-18T18:03:00Z",
+          end_time: "2026-12-18T18:03:05Z",
+          content: [
+            { type: "text", text: "Re-running vitest" },
+            { type: "action", action_id: "call_3" }
+          ],
+          actions: [
+            {
+              action_id: "call_3",
+              type: "tool",
+              name: "bash",
+              arguments: { command: "pnpm test" },
+              output: [{ type: "text", text: "PASS src/service.test.ts (3 tests)" }],
+              canonical: {
+                type: "shell_command",
+                shell_command: { command: "pnpm test", exit_code: 0 }
+              }
+            }
+          ],
+          metrics: { input_tokens: 400, output_tokens: 150 }
+        }
+      }),
+      JSON.stringify({
+        type: "trajectory",
+        session_id: "sess_v2_1",
+        trajectory_id: "traj_v2_sub_1",
+        trajectory: {
+          parent_trajectory_id: "traj_v2_root",
+          parent_reason: "subagent",
+          parent_step_id: 2,
+          parent_action_id: "call_sub",
+          ancestor_trajectory_ids: ["traj_v2_root"],
+          trajectory_depth: 1,
+          status: "completed",
+          step_count: 1,
+          first_step_id: 1,
+          agent: { name: "psionic-code", role: "explore" },
+          final_metrics: { total_steps: 1, total_input_tokens: 300, total_output_tokens: 70 }
+        }
+      }),
+      JSON.stringify({
+        type: "step",
+        session_id: "sess_v2_1",
+        trajectory_id: "traj_v2_sub_1",
+        step: {
+          step_id: 1,
+          source: "agent",
+          content: [{ type: "text", text: "Inspected src/service.ts" }]
+        }
+      })
+    ].join("\n")
+
+    const v2Extracted = extractAtifValuationFeatures(v2Jsonl)
+    expect(v2Extracted.features.hasVerifiedPassAfterEdit).toBe(true)
+    expect(v2Extracted.features.hasErrorRecoveryArc).toBe(true)
+    expect(v2Extracted.features.editedFileCount).toBe(1)
+    expect(v2Extracted.features.subagentCount).toBe(1)
+    expect(v2Extracted.cloudRequestIds).toEqual(["req_cloud_v2_1"])
+    expect(v2Extracted.features.noveltySignals).toContain("subagent-orchestration")
+
     const sampleAtif = JSON.stringify({
       schema_version: "ATIF-v1.8",
       session_id: "sess_test_1",

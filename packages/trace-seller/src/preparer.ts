@@ -172,23 +172,30 @@ const scrubStringValue = (
 const scrubJsonValueDeep = (
   value: unknown,
   visibility: TraceVisibility,
-  counts: MutableRedactionCounts
+  counts: MutableRedactionCounts,
+  parentKey?: string
 ): unknown => {
   if (typeof value === "string") {
     return scrubStringValue(value, visibility, counts)
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubJsonValueDeep(item, visibility, counts))
+    return value.map((item) => scrubJsonValueDeep(item, visibility, counts, parentKey))
   }
   if (typeof value === "object" && value !== null) {
     const rec = value as Record<string, unknown>
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(rec)) {
-      if (visibility === "public" && (k === "cwd" || k === "git_branch" || k === "gitBranch")) {
+      if (
+        visibility === "public" &&
+        (k === "cwd" ||
+          k === "git_branch" ||
+          k === "gitBranch" ||
+          (parentKey === "vcs" && k === "branch"))
+      ) {
         counts.pathsScrubbed += 1
         out[k] = k === "cwd" ? "/workspace" : "main"
       } else {
-        out[k] = scrubJsonValueDeep(v, visibility, counts)
+        out[k] = scrubJsonValueDeep(v, visibility, counts, k)
       }
     }
     return out
@@ -225,14 +232,14 @@ export const prepareTraceForSale = Effect.fn("TraceSeller.prepareTraceForSale")(
 
     const sessionId =
       options.sessionId ??
-      path.basename(options.filePath).replace(/\.(?:atif\.jsonl|atif\.json|jsonl)$/i, "")
+      path.basename(options.filePath).replace(/\.(?:atif-e\.jsonl|atif\.jsonl|atif\.json|jsonl)$/i, "")
     const canonicalInput = coerceSessionFileToAtifString(rawFile, sessionId)
     if (!canonicalInput) {
       return yield* new TraceSellerRedactionTripwireError({
         trajectoryId: sessionId,
         rule: "invalid_atif_input",
         line: 0,
-        message: `Session file ${options.filePath} could not be parsed as ATIF-v1.8.`
+        message: `Session file ${options.filePath} could not be parsed as ATIF-v2.0 (or upgradable ATIF-v1.x / session JSONL).`
       })
     }
 
@@ -244,19 +251,63 @@ export const prepareTraceForSale = Effect.fn("TraceSeller.prepareTraceForSale")(
       pathsScrubbed: 0
     }
 
-    const scrubbedLines = options.unsafeSkipLocalSecretReplacementForTestOnly
-      ? canonicalInput.split("\n").filter((l) => l.trim().length > 0)
+    const parsedScrubbedObjects: Array<Record<string, unknown>> = options.unsafeSkipLocalSecretReplacementForTestOnly
+      ? canonicalInput
+          .split("\n")
+          .filter((l) => l.trim().length > 0)
+          .map((l) => JSON.parse(l) as Record<string, unknown>)
       : canonicalInput
           .split("\n")
           .map((l) => l.trim())
           .filter((l) => l.length > 0)
           .map((line) => {
             const parsed = JSON.parse(line) as unknown
-            const scrubbed = scrubJsonValueDeep(parsed, options.visibility, counts)
-            return JSON.stringify(scrubbed)
+            return scrubJsonValueDeep(parsed, options.visibility, counts) as Record<string, unknown>
           })
 
-    const scrubbedAtif = `${scrubbedLines.join("\n")}\n`
+    const secretHits = counts.secretsScrubbed + counts.tokensScrubbed + counts.headersScrubbed
+    const piiHits = counts.emailsScrubbed + counts.pathsScrubbed
+    if (secretHits > 0 || piiHits > 0) {
+      const redactions: Array<Record<string, unknown>> = []
+      if (secretHits > 0) {
+        redactions.push({
+          strategy: "masked",
+          reason: "secret",
+          code: "trace_seller_prepare",
+          count: secretHits
+        })
+      }
+      if (piiHits > 0) {
+        redactions.push({
+          strategy: "masked",
+          reason: "pii",
+          code: `trace_seller_prepare:${options.visibility}`,
+          count: piiHits
+        })
+      }
+      for (let i = 0; i < parsedScrubbedObjects.length; i += 1) {
+        const rec = parsedScrubbedObjects[i]!
+        if (rec["type"] === "trajectory" && typeof rec["trajectory"] === "object" && rec["trajectory"] !== null) {
+          const traj = rec["trajectory"] as Record<string, unknown>
+          const prevMod =
+            typeof traj["modified_fields"] === "object" && traj["modified_fields"] !== null
+              ? (traj["modified_fields"] as Record<string, unknown>)
+              : {}
+          parsedScrubbedObjects[i] = {
+            ...rec,
+            trajectory: {
+              ...traj,
+              modified_fields: {
+                ...prevMod,
+                steps: { redactions }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const scrubbedAtif = `${parsedScrubbedObjects.map((o) => JSON.stringify(o)).join("\n")}\n`
 
     // Fail-closed Tripwire #1: explicit `scanAtifForSecrets`
     const secretCheck = scanAtifForSecrets(scrubbedAtif)
@@ -297,10 +348,14 @@ export const prepareTraceForSale = Effect.fn("TraceSeller.prepareTraceForSale")(
     yield* Effect.tryPromise({
       try: async () => {
         await fsp.mkdir(stagingDir, { recursive: true, mode: 0o700 })
-        await fsp.writeFile(stagedAtifPath, `${canonicalPrepared}\n`, {
-          encoding: "utf8",
-          mode: 0o600
-        })
+        await fsp.writeFile(
+          stagedAtifPath,
+          canonicalPrepared.endsWith("\n") ? canonicalPrepared : `${canonicalPrepared}\n`,
+          {
+            encoding: "utf8",
+            mode: 0o600
+          }
+        )
       },
       catch: (err) =>
         new TraceSellerRedactionTripwireError({
@@ -316,7 +371,7 @@ export const prepareTraceForSale = Effect.fn("TraceSeller.prepareTraceForSale")(
       stepsDigest: valuation.stepsDigest,
       artifactSha256: valuation.artifactSha256,
       byteLength: valuation.byteLength,
-      sourceHarness: "openagents",
+      sourceHarness: validated.parsed.sourceHarness,
       modelNames: [...valuation.modelNames],
       toolNames: [...valuation.toolNames],
       cloudRequestIds: [...valuation.cloudRequestIds],

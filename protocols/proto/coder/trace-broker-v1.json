@@ -3,7 +3,7 @@
   "trace_sale_agreement": {
     "schema": "openagents.trace-sale-agreement.v1",
     "termsVersion": "2026-12-v1",
-    "termsSha256": "754ad1b41a17635d83381b2e897738f9d2ca6bc25e151af1d1ef36e56054ad46",
+    "termsSha256": "00ee9ce7650a5be56342bf9625c7c96b110b7d4a4a4446622037209faf9e32c7",
     "quoteId": "q_example001",
     "sellerAccountId": "acct_seller_example",
     "sellerAgentPubkey": "17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
@@ -24,7 +24,7 @@
     ],
     "sellerAttestations": [
       "Seller has authority to license the submitted coding session trajectories.",
-      "Submitted ATIF-v1.8 artifacts passed local deterministic secret and PII scrubbing."
+      "Submitted ATIF-v2.0 artifacts passed local deterministic secret and PII scrubbing."
     ],
     "payout": {
       "rail": "spark_bolt11",
@@ -51,7 +51,7 @@
     "defaultAttribution": "none",
     "network": "bitcoin",
     "acceptedTermsVersion": "2026-12-v1",
-    "acceptedTermsSha256": "754ad1b41a17635d83381b2e897738f9d2ca6bc25e151af1d1ef36e56054ad46",
+    "acceptedTermsSha256": "00ee9ce7650a5be56342bf9625c7c96b110b7d4a4a4446622037209faf9e32c7",
     "acceptedTermsAtMs": 1797635700000,
     "agentPubkeyHex": "17162c921dc4d2518f9a101db33695df1afb56ab82f5ff3e5da6eec3ca5cd917",
     "agentNpub": "npub1zutzeysacnf9rru6zqwmxd54mud0k44tst6l70ja5mhv8jjumytsd2x7nu",

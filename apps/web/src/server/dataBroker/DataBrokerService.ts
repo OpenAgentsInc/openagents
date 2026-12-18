@@ -613,7 +613,7 @@ export class DataBrokerService extends Context.Service<
               const ingested = yield* archiveStore
                 .ingestTrace(brokerArchiveAccountId, {
                   rawAtif: item.canonicalAtif,
-                  source: "openagents",
+                  source: descriptorsByDigest.get(item.digest)?.sourceHarness ?? "openagents",
                   access: "private",
                   tags: [
                     "broker-purchased",

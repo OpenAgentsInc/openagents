@@ -319,7 +319,7 @@ function makeSessionTraceSellerHost(
         "## Opt-In Trace Seller & Embedded Spark Wallet (v0.4+)",
         `- Standing terms accepted: \`${cfg.acceptedTermsVersion ?? "none"}\` (default visibility: \`${cfg.defaultVisibility}\`, agent \`${cfg.agentNpub ?? "uninitialized"}\`).`,
         "- Available tools: `trace_seller_status`, `trace_seller_scan`, `trace_seller_prepare`, `trace_seller_estimate`, `trace_seller_sell`, `spark_wallet_status`, `spark_wallet_withdraw`.",
-        "- Workflow: scan local sessions -> deterministically scrub & stage ATIF-v1.8 (`private` training-only or `public` `+25%` `CC-BY-4.0`) -> get signed sats estimate -> auto-sign `kind: 31920` agreement & settle BOLT11 sats to the embedded Spark wallet. Outbound `spark_wallet_withdraw` always requires explicit user confirmation."
+        "- Workflow: scan local sessions -> deterministically scrub & stage ATIF-v2.0 (`private` training-only or `public` `+25%` `CC-BY-4.0`) -> get signed sats estimate -> auto-sign `kind: 31920` agreement & settle BOLT11 sats to the embedded Spark wallet. Outbound `spark_wallet_withdraw` always requires explicit user confirmation."
       ].join("\n")
     },
     executeTraceSellerSlashSync: (rawArgs: string): TraceSellerSlashOutcome => {
@@ -447,7 +447,7 @@ export const traceSellerCapabilities: TraceSellerCapabilities = {
         name: "sell-traces",
         kind: "prompt",
         description:
-          "Scan, redact, quote, and sell local ATIF-v1.8 coding traces to OpenAgents for Bitcoin (Spark)",
+          "Scan, redact, quote, and sell local ATIF-v2.0 coding traces to OpenAgents for Bitcoin (Spark)",
         argumentHint: "[private|public]"
       }
     ]

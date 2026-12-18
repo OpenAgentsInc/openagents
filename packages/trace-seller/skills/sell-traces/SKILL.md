@@ -1,6 +1,6 @@
 ---
 name: sell-traces
-description: Prepare, redact, value, and sell local Psionic Code coding trajectories (ATIF-v1.8) to the OpenAgents Data Broker for instant Bitcoin settlement into the embedded self-custodial Spark wallet (v0.4+ opt-in plugin).
+description: Prepare, redact, value, and sell local Psionic Code coding trajectories (ATIF-v2.0) to the OpenAgents Data Broker for instant Bitcoin settlement into the embedded self-custodial Spark wallet (v0.4+ opt-in plugin).
 ---
 
 # `/sell-traces` — Sell Coding Traces to OpenAgents for Bitcoin (v0.4+)
@@ -19,5 +19,5 @@ Use this skill when the user asks to value or sell their coding sessions/traces 
    - Once the user confirms selling (or if they explicitly instructed `"prepare and sell my eligible traces"`), call `trace_seller_sell` with `quoteId`:
      - Creates a `spark_bolt11` invoice in the embedded Breez Spark wallet for `totalPayoutSats`,
      - Automatically signs `TraceSaleAgreementV1` (`kind: 31920`) with the agent's `NIP-06` (`m/44'/1237'/0'/0/0`) key bound to the user's accepted `termsSha256`,
-     - Uploads the redacted `ATIF-v1.8` traces and verifies instant satoshi settlement (`paymentPreimage`).
+     - Uploads the redacted `ATIF-v2.0` traces and verifies instant satoshi settlement (`paymentPreimage`).
 4. **Outbound withdrawals always require explicit confirmation:** Never call `spark_wallet_withdraw` unless the user explicitly provided the destination address/invoice and confirmed the withdrawal amount in sats.

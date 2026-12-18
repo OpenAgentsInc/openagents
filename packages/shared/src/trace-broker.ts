@@ -41,9 +41,9 @@ export const TRACE_PURCHASE_TERMS_V1_MARKDOWN = `# OpenAgents Trace Purchase & D
 **Terms Version:** \`2026-12-v1\`  
 **Buyer:** OpenAgents, Inc. (\`openagents.com\`)
 
-By cryptographically signing an \`openagents.trace-sale-agreement.v1\` (\`kind: 31920\`) event and submitting \`ATIF-v1.8\` trajectory artifacts to the OpenAgents Data Broker, Seller agrees to the following terms:
+By cryptographically signing an \`openagents.trace-sale-agreement.v1\` (\`kind: 31920\`) event and submitting \`ATIF-v2.0\` trajectory artifacts to the OpenAgents Data Broker, Seller agrees to the following terms:
 
-1. **Grant of Training & Evaluation Rights (Both \`private\` and \`public\` Visibilities).** Seller grants OpenAgents, Inc. a perpetual, worldwide, irrevocable, royalty-free, paid-up license to store, index, analyze, evaluate, distill, and train machine learning models, System One routers, reward models, and surgical LoRA adapters on the submitted \`ATIF-v1.8\` artifacts.
+1. **Grant of Training & Evaluation Rights (Both \`private\` and \`public\` Visibilities).** Seller grants OpenAgents, Inc. a perpetual, worldwide, irrevocable, royalty-free, paid-up license to store, index, analyze, evaluate, distill, and train machine learning models, System One routers, reward models, and surgical LoRA adapters on the submitted \`ATIF-v2.0\` artifacts.
 2. **\`private\` Visibility Prohibitions (\`visibility === "private"\`).** When \`visibility\` is \`"private"\`, OpenAgents, Inc. SHALL NOT publish, publicly display, or redistribute the raw or redacted trajectory steps outside OpenAgents' encrypted internal training and evaluation infrastructure.
 3. **\`public\` Visibility Grant (\`visibility === "public"\`).** When \`visibility\` is \`"public"\`, Seller additionally authorizes OpenAgents, Inc. to publicly display the redacted trajectory on \`openagents.com\` and redistribute it in open evaluation suites and content-addressed dataset bundles (including BEP-52 / PirateFace / Hugging Face) under the \`CC-BY-4.0\` license (attributed to Seller's agent public key when \`attribution === "npub"\`, or without attribution when \`attribution === "anonymous"\`).
 4. **Seller Representations & Redaction.** Seller represents that they have lawful authority to license the submitted coding session outputs and that deterministic secret and PII scrubbing passed prior to submission.
@@ -342,15 +342,18 @@ export const buildTraceUsageGrant = (
 // Deterministic Feature Extraction & Valuation Formula
 // ---------------------------------------------------------------------------
 
-const EDIT_TOOL_RE = /^(?:edit|edit_file|write|write_file|multi_edit|apply_patch|notebook_edit)$/i
-const EXEC_TOOL_RE = /^(?:bash|run_command|shell|exec|terminal)$/i
+const EDIT_TOOL_RE = /^(?:edit|edit_file|write|write_file|multi_edit|multiedit|apply_patch|notebook_edit)$/i
+const EXEC_TOOL_RE = /^(?:bash|run_command|shell|exec|exec_command|terminal)$/i
 const VERIFY_CMD_RE =
   /\b(?:vitest|pytest|cargo\s+test|pnpm\s+(?:test|check|verify)|npm\s+test|bun\s+test|tsc\b|coax\s+(?:test|check|mutate)|go\s+test)\b/i
 const NOVELTY_STACK_PATTERNS: ReadonlyArray<{ readonly id: string; readonly re: RegExp }> = [
   { id: "coax", re: /\.(?:coax)\b|#authority\b/i },
   { id: "effect-v4", re: /\beffect\/(?:Effect|Layer|Schema|Stream)\b|Context\.Service/i },
   { id: "gpu-kernels", re: /\.(?:metal|cu|ptx|ptxb)\b|MTLDevice|cudaMalloc/i },
-  { id: "subagent-orchestration", re: /\b(?:invoke_subagent|agent_spawn|subagent_trajectories)\b/i }
+  {
+    id: "subagent-orchestration",
+    re: /\b(?:invoke_subagent|agent_spawn|subagent_trajectories)\b|"parent_reason"\s*:\s*"subagent"|"type"\s*:\s*"subagent"/i
+  }
 ]
 
 export interface ExtractedAtifValuationData {
@@ -371,10 +374,38 @@ const asObj = (v: unknown): Record<string, unknown> | undefined =>
     ? (v as Record<string, unknown>)
     : undefined
 
+const collectCloudRequestIdsFromExtensions = (
+  extensions: Record<string, unknown> | undefined,
+  sink: Set<string>
+): void => {
+  if (!extensions) return
+  const candidates: Array<Record<string, unknown> | undefined> = [
+    asObj(extensions["com.openagents.trace"]),
+    asObj(extensions["com.openagents.psionic-code"]),
+    asObj(asObj(extensions["com.harborframework.v1"])?.["extra"])
+  ]
+  for (const bag of candidates) {
+    if (!bag) continue
+    const reqId = bag["requestId"] ?? bag["request_id"]
+    if (typeof reqId === "string" && reqId.trim().length > 0) {
+      sink.add(reqId.trim())
+    }
+    const reqIds = bag["requestIds"] ?? bag["request_ids"]
+    if (Array.isArray(reqIds)) {
+      for (const item of reqIds) {
+        if (typeof item === "string" && item.trim().length > 0) {
+          sink.add(item.trim())
+        }
+      }
+    }
+  }
+}
+
 /**
- * Deterministically extracts structural valuation features from a validated `.atif.jsonl`
- * or `.atif.json` string. Used identically by the client before `/estimate` and by the
- * Data Broker server during `/sell` to prevent bait-and-switch feature spoofing.
+ * Deterministically extracts structural valuation features from a validated `ATIF-v2.0`
+ * `.atif.jsonl` / `.atif-e.jsonl` (or auto-upgraded archival `ATIF-v1.x`) payload.
+ * Used identically by the client before `/estimate` and by the Data Broker server during
+ * `/sell` to prevent bait-and-switch feature spoofing.
  */
 export const extractAtifValuationFeatures = (rawAtif: string): ExtractedAtifValuationData => {
   const parseRes = parseAndValidateAtif(rawAtif, { skipSecretScan: true })
@@ -385,15 +416,13 @@ export const extractAtifValuationFeatures = (rawAtif: string): ExtractedAtifValu
   const editPaths = new Set<string>()
   const uniqueTools = new Set<string>()
   const cloudReqIds = new Set<string>()
-  let subagentCount = 0
+  const subagentIds = new Set<string>()
 
   let sawEdit = false
   let sawFailure = false
   let sawEditAfterFailure = false
   let hasVerifiedPassAfterEdit = false
   let hasErrorRecoveryArc = false
-
-  const callMeta = new Map<string, { readonly isVerifyCmd: boolean; readonly isEdit: boolean }>()
 
   for (const line of parsed.canonicalAtifJsonl.split("\n")) {
     const trimmed = line.trim()
@@ -404,84 +433,122 @@ export const extractAtifValuationFeatures = (rawAtif: string): ExtractedAtifValu
     } catch {
       continue
     }
-    if (rec?.["record"] !== "step") continue
+    if (!rec) continue
+
+    if (rec["type"] === "trajectory") {
+      const rawTraj = asObj(rec["trajectory"])
+      if (!rawTraj) continue
+      const tid = typeof rec["trajectory_id"] === "string" ? rec["trajectory_id"] : ""
+      if (rawTraj["parent_reason"] === "subagent" && tid) {
+        subagentIds.add(tid)
+      }
+      collectCloudRequestIdsFromExtensions(asObj(rawTraj["extensions"]), cloudReqIds)
+      continue
+    }
+
+    if (rec["type"] !== "step") continue
     const rawStep = asObj(rec["step"])
     if (!rawStep) continue
 
-    const extra = asObj(rawStep["extra"])
-    if (extra) {
-      const reqId = extra["requestId"] ?? extra["request_id"]
-      if (typeof reqId === "string" && reqId.trim().length > 0) {
-        cloudReqIds.add(reqId.trim())
-      }
-    }
-    const subRefs = rawStep["subagent_trajectory_refs"]
-    if (Array.isArray(subRefs)) {
-      subagentCount += subRefs.length
+    collectCloudRequestIdsFromExtensions(asObj(rawStep["extensions"]), cloudReqIds)
+    const respId = asObj(rawStep["metrics"])?.["response_id"]
+    if (typeof respId === "string" && /^req_[A-Za-z0-9_-]{4,}$/.test(respId.trim())) {
+      cloudReqIds.add(respId.trim())
     }
 
-    const rawToolCalls = Array.isArray(rawStep["tool_calls"]) ? rawStep["tool_calls"] : []
-    for (const rawTc of rawToolCalls) {
-      const tc = asObj(rawTc)
-      if (!tc) continue
-      const fnName = typeof tc["function_name"] === "string" ? tc["function_name"] : ""
-      const callId = typeof tc["tool_call_id"] === "string" ? tc["tool_call_id"] : ""
-      if (!fnName) continue
-      uniqueTools.add(fnName)
-      if (/^(?:invoke_subagent|agent_spawn|delegate_task)$/i.test(fnName)) {
-        subagentCount += 1
+    const rawActions = Array.isArray(rawStep["actions"]) ? rawStep["actions"] : []
+    for (const rawAct of rawActions) {
+      const act = asObj(rawAct)
+      if (!act) continue
+      const fnName = typeof act["name"] === "string" ? act["name"] : ""
+      const callId = typeof act["action_id"] === "string" ? act["action_id"] : ""
+      if (fnName) uniqueTools.add(fnName)
+
+      const args = asObj(act["arguments"]) ?? {}
+      const canonical = asObj(act["canonical"])
+      const canonType = typeof canonical?.["type"] === "string" ? canonical["type"] : ""
+
+      if (
+        canonType === "subagent" ||
+        /^(?:invoke_subagent|agent_spawn|delegate_task)$/i.test(fnName)
+      ) {
+        const subRefId = asObj(canonical?.["subagent"])?.["trajectory_id"]
+        subagentIds.add(
+          typeof subRefId === "string" && subRefId.trim().length > 0
+            ? subRefId.trim()
+            : `call:${callId || subagentIds.size}`
+        )
       }
-      const args = asObj(tc["arguments"]) ?? {}
-      const isEdit = EDIT_TOOL_RE.test(fnName)
+
+      const canonFileWrite = asObj(canonical?.["file_write"])
+      const canonShell = asObj(canonical?.["shell_command"])
+      const isEdit = canonType === "file_write" || EDIT_TOOL_RE.test(fnName)
       let isVerifyCmd = false
+
       if (isEdit) {
         sawEdit = true
         if (sawFailure) sawEditAfterFailure = true
-        const pathArg = args["path"] ?? args["file_path"] ?? args["Path"]
+        const pathArg =
+          canonFileWrite?.["path"] ??
+          args["path"] ??
+          args["file_path"] ??
+          args["Path"] ??
+          args["filePath"]
         if (typeof pathArg === "string" && pathArg.trim().length > 0) {
           editPaths.add(pathArg.trim())
         } else {
           editPaths.add(`edit:${callId}`)
         }
-      } else if (EXEC_TOOL_RE.test(fnName)) {
-        const cmdArg = args["command"] ?? args["CommandLine"] ?? args["cmd"]
-        if (typeof cmdArg === "string" && VERIFY_CMD_RE.test(cmdArg)) {
+      } else if (canonType === "shell_command" || EXEC_TOOL_RE.test(fnName)) {
+        const cmdArg =
+          (typeof canonShell?.["command"] === "string" ? canonShell["command"] : undefined) ??
+          (typeof args["command"] === "string" ? args["command"] : undefined) ??
+          (typeof args["CommandLine"] === "string" ? args["CommandLine"] : undefined) ??
+          (typeof args["cmd"] === "string" ? args["cmd"] : undefined) ??
+          (Array.isArray(args["command"])
+            ? args["command"].filter((x): x is string => typeof x === "string").join(" ")
+            : "")
+        if (cmdArg && VERIFY_CMD_RE.test(cmdArg)) {
           isVerifyCmd = true
         }
       }
-      if (callId) {
-        callMeta.set(callId, { isVerifyCmd, isEdit })
-      }
-    }
 
-    const obsObj = asObj(rawStep["observation"])
-    const rawResults = Array.isArray(obsObj?.["results"]) ? obsObj["results"] : []
-    for (const rawObs of rawResults) {
-      const obs = asObj(rawObs)
-      if (!obs) continue
-      const sourceCallId = typeof obs["source_call_id"] === "string" ? obs["source_call_id"] : ""
-      const content =
-        typeof obs["content"] === "string"
-          ? obs["content"]
-          : obs["content"] !== undefined
-            ? JSON.stringify(obs["content"])
-            : ""
-      const isErrFlag = obs["is_error"] === true
-      const meta = callMeta.get(sourceCallId)
-      const lower = content.toLowerCase()
+      const rawOutput = Array.isArray(act["output"]) ? act["output"] : []
+      const exitCode =
+        typeof canonShell?.["exit_code"] === "number" ? canonShell["exit_code"] : undefined
+      const hasOutcome =
+        rawOutput.length > 0 ||
+        act["errored"] !== undefined ||
+        act["error"] !== undefined ||
+        exitCode !== undefined
+      if (!hasOutcome) continue
+
+      const outputText = rawOutput
+        .map((part) => {
+          const p = asObj(part)
+          if (!p) return ""
+          return typeof p["text"] === "string" ? p["text"] : JSON.stringify(p)
+        })
+        .join("\n")
+      const isErrFlag =
+        act["errored"] === true ||
+        act["error"] !== undefined ||
+        (exitCode !== undefined && exitCode !== 0)
       const failed =
         isErrFlag ||
         /\b(?:exit code [1-9]\d*|exited with code [1-9]\d*|fail(?:ed|ure)?\b.*(?:test|spec|\.[tj]s)|error ts\d+)/i.test(
-          lower
+          outputText.toLowerCase()
         )
       if (failed) {
         sawFailure = true
-      } else if (meta?.isVerifyCmd) {
+      } else if (isVerifyCmd) {
         if (sawEdit) hasVerifiedPassAfterEdit = true
         if (sawFailure && sawEditAfterFailure) hasErrorRecoveryArc = true
       }
     }
   }
+
+  const subagentCount = subagentIds.size
 
   const noveltySignals: Array<string> = []
   for (const pat of NOVELTY_STACK_PATTERNS) {
@@ -675,7 +742,7 @@ export const buildAndSignTraceSaleAgreement = (
     prohibitions: [...input.quote.prohibitions],
     sellerAttestations: [
       "Seller has authority to license the submitted coding session trajectories.",
-      "Submitted ATIF-v1.8 artifacts passed local deterministic secret and PII scrubbing."
+      "Submitted ATIF-v2.0 artifacts passed local deterministic secret and PII scrubbing."
     ],
     payout: {
       rail: "spark_bolt11",

@@ -36,7 +36,7 @@ export const TRACE_SELLER_MCP_TOOLS: ReadonlyArray<McpToolSpec> = [
   {
     name: "trace_seller_prepare",
     description:
-      "Deterministically scrub secrets, BIP-39 mnemonics, emails, and user home paths from local session files, enforce the fail-closed secret tripwire, and stage canonical ATIF-v1.8 bundles.",
+      "Deterministically scrub secrets, BIP-39 mnemonics, emails, and user home paths from local session files, enforce the fail-closed secret tripwire, and stage canonical ATIF-v2.0 bundles.",
     inputSchema: {
       type: "object",
       properties: {
@@ -59,7 +59,7 @@ export const TRACE_SELLER_MCP_TOOLS: ReadonlyArray<McpToolSpec> = [
   {
     name: "trace_seller_estimate",
     description:
-      "Request a signed 15-minute Bitcoin valuation quote in sats from the OpenAgents Data Broker for prepared ATIF-v1.8 trace digests.",
+      "Request a signed 15-minute Bitcoin valuation quote in sats from the OpenAgents Data Broker for prepared ATIF-v2.0 trace digests.",
     inputSchema: {
       type: "object",
       properties: {
@@ -78,7 +78,7 @@ export const TRACE_SELLER_MCP_TOOLS: ReadonlyArray<McpToolSpec> = [
   {
     name: "trace_seller_sell",
     description:
-      "Create an embedded Spark BOLT11 invoice, automatically sign the BIP-340 TraceSaleAgreementV1 (kind: 31920) under standing accepted terms, upload the redacted ATIF-v1.8 traces, and verify sat settlement.",
+      "Create an embedded Spark BOLT11 invoice, automatically sign the BIP-340 TraceSaleAgreementV1 (kind: 31920) under standing accepted terms, upload the redacted ATIF-v2.0 traces, and verify sat settlement.",
     inputSchema: {
       type: "object",
       properties: {

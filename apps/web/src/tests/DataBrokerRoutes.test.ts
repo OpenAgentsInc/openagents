@@ -22,58 +22,147 @@ import { DataBrokerRoutes } from "../server/routes/dataBrokerRoutes.ts"
 import { TraceArchiveStore } from "../server/TraceArchiveStore.ts"
 
 const makeAtifPayload = (idSuffix: string, extraMsg = ""): string =>
-  JSON.stringify({
-    schema_version: "ATIF-v1.8",
-    session_id: `sess_${idSuffix}`,
-    trajectory_id: `traj_${idSuffix}`,
-    created_at: "2026-12-18T20:00:00Z",
-    state: "ended",
-    agent: {
-      name: "psionic-code",
-      version: "0.4.0",
-      model_name: "psionic/qwen4-35b-a3b",
-      extra: {}
-    },
-    steps: [
-      {
+  [
+    JSON.stringify({
+      type: "meta",
+      meta: {
+        schema_version: "ATIF-v2.0",
+        document_type: "trajectories",
+        create_time: "2026-12-18T20:05:00Z"
+      }
+    }),
+    JSON.stringify({
+      type: "session",
+      session_id: `sess_${idSuffix}`,
+      session: {
+        start_time: "2026-12-18T20:00:00Z",
+        end_time: "2026-12-18T20:05:00Z",
+        final_metrics: { total_steps: 4, total_input_tokens: 900, total_output_tokens: 300 }
+      }
+    }),
+    JSON.stringify({
+      type: "trajectory",
+      session_id: `sess_${idSuffix}`,
+      trajectory_id: `traj_${idSuffix}`,
+      trajectory: {
+        ancestor_trajectory_ids: [],
+        trajectory_depth: 0,
+        status: "completed",
+        start_time: "2026-12-18T20:00:00Z",
+        end_time: "2026-12-18T20:05:00Z",
+        step_count: 4,
+        first_step_id: 1,
+        agent: {
+          name: "psionic-code",
+          version: "0.4.0",
+          model: { name: "psionic/qwen4-35b-a3b", provider: "openagents" }
+        },
+        environments: [{ name: "host", os: "linux", cwd: "/workspace" }],
+        final_metrics: { total_steps: 4, total_input_tokens: 900, total_output_tokens: 300 },
+        extensions: { "com.openagents.trace": { source_harness: "openagents" } }
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      session_id: `sess_${idSuffix}`,
+      trajectory_id: `traj_${idSuffix}`,
+      step: {
         step_id: 1,
         source: "user",
-        message: `Fix Effect service bug ${idSuffix} ${extraMsg}`
-      },
-      {
+        start_time: "2026-12-18T20:00:00Z",
+        end_time: "2026-12-18T20:00:00Z",
+        content: [{ type: "text", text: `Fix Effect service bug ${idSuffix} ${extraMsg}` }]
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      session_id: `sess_${idSuffix}`,
+      trajectory_id: `traj_${idSuffix}`,
+      step: {
         step_id: 2,
         source: "agent",
-        message: "Running vitest with Context.Service",
-        extra: { requestId: `req_cloud_${idSuffix}` },
-        tool_calls: [
-          { tool_call_id: "c1", function_name: "bash", arguments: { command: "pnpm test" } }
+        start_time: "2026-12-18T20:01:00Z",
+        end_time: "2026-12-18T20:01:05Z",
+        content: [
+          { type: "text", text: "Running vitest with Context.Service" },
+          { type: "action", action_id: "c1" }
         ],
-        observation: {
-          results: [{ source_call_id: "c1", content: "FAIL src/x.test.ts - exit code 1" }]
-        }
-      },
-      {
+        actions: [
+          {
+            action_id: "c1",
+            type: "tool",
+            name: "bash",
+            arguments: { command: "pnpm test" },
+            errored: true,
+            output: [{ type: "text", text: "FAIL src/x.test.ts - exit code 1" }],
+            canonical: {
+              type: "shell_command",
+              shell_command: { command: "pnpm test", exit_code: 1 }
+            }
+          }
+        ],
+        metrics: { input_tokens: 300, output_tokens: 100, response_id: `req_cloud_${idSuffix}` }
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      session_id: `sess_${idSuffix}`,
+      trajectory_id: `traj_${idSuffix}`,
+      step: {
         step_id: 3,
         source: "agent",
-        message: "Updating src/x.ts",
-        tool_calls: [
-          { tool_call_id: "c2", function_name: "edit_file", arguments: { path: "src/x.ts" } }
+        start_time: "2026-12-18T20:02:00Z",
+        end_time: "2026-12-18T20:02:03Z",
+        content: [
+          { type: "text", text: "Updating src/x.ts" },
+          { type: "action", action_id: "c2" }
         ],
-        observation: { results: [{ source_call_id: "c2", content: "Updated" }] }
-      },
-      {
+        actions: [
+          {
+            action_id: "c2",
+            type: "tool",
+            name: "edit_file",
+            arguments: { path: "src/x.ts" },
+            output: [{ type: "text", text: "Updated" }],
+            canonical: {
+              type: "file_write",
+              file_write: { path: "src/x.ts", operation: "edit" }
+            }
+          }
+        ],
+        metrics: { input_tokens: 300, output_tokens: 100 }
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      session_id: `sess_${idSuffix}`,
+      trajectory_id: `traj_${idSuffix}`,
+      step: {
         step_id: 4,
         source: "agent",
-        message: "Re-running vitest",
-        tool_calls: [
-          { tool_call_id: "c3", function_name: "bash", arguments: { command: "pnpm test" } }
+        start_time: "2026-12-18T20:03:00Z",
+        end_time: "2026-12-18T20:03:05Z",
+        content: [
+          { type: "text", text: "Re-running vitest" },
+          { type: "action", action_id: "c3" }
         ],
-        observation: { results: [{ source_call_id: "c3", content: "PASS src/x.test.ts" }] }
+        actions: [
+          {
+            action_id: "c3",
+            type: "tool",
+            name: "bash",
+            arguments: { command: "pnpm test" },
+            output: [{ type: "text", text: "PASS src/x.test.ts" }],
+            canonical: {
+              type: "shell_command",
+              shell_command: { command: "pnpm test", exit_code: 0 }
+            }
+          }
+        ],
+        metrics: { input_tokens: 300, output_tokens: 100 }
       }
-    ],
-    final_metrics: { total_steps: 4, extra: {} },
-    extra: { source_harness: "openagents" }
-  })
+    })
+  ].join("\n")
 
 const toDescriptor = (rawAtif: string): {
   readonly canonicalAtif: string

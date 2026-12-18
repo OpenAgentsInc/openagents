@@ -35,85 +35,161 @@ import {
 } from "../src/index.ts"
 
 const makeSampleAtifFile = (dir: string, name: string, extraSecretText = ""): string => {
-  const doc = {
-    schema_version: "ATIF-v1.8",
-    session_id: name,
-    trajectory_id: `traj_${name}`,
-    created_at: "2026-12-18T19:00:00Z",
-    state: "ended",
-    agent: {
-      name: "psionic-code",
-      version: "0.4.0",
-      model_name: "psionic/qwen4-35b-a3b",
-      extra: {}
+  const records = [
+    {
+      type: "meta",
+      meta: {
+        schema_version: "ATIF-v2.0",
+        document_type: "trajectories",
+        create_time: "2026-12-18T19:05:00Z"
+      }
     },
-    extra: {
-      cwd: "/Users/alice/work/secret-repo",
-      git_branch: "feat/private-branch",
-      source_harness: "openagents"
+    {
+      type: "session",
+      session_id: name,
+      session: {
+        start_time: "2026-12-18T19:00:00Z",
+        end_time: "2026-12-18T19:05:00Z",
+        final_metrics: { total_steps: 4, total_input_tokens: 900, total_output_tokens: 300 }
+      }
     },
-    steps: [
-      {
+    {
+      type: "trajectory",
+      session_id: name,
+      trajectory_id: `traj_${name}`,
+      trajectory: {
+        ancestor_trajectory_ids: [],
+        trajectory_depth: 0,
+        status: "completed",
+        start_time: "2026-12-18T19:00:00Z",
+        end_time: "2026-12-18T19:05:00Z",
+        step_count: 4,
+        first_step_id: 1,
+        agent: {
+          name: "psionic-code",
+          version: "0.4.0",
+          model: { name: "psionic/qwen4-35b-a3b", provider: "openagents" }
+        },
+        environments: [
+          {
+            name: "host",
+            os: "darwin",
+            cwd: "/Users/alice/work/secret-repo",
+            vcs: { type: "git", branch: "feat/private-branch" }
+          }
+        ],
+        final_metrics: { total_steps: 4, total_input_tokens: 900, total_output_tokens: 300 },
+        extensions: { "com.openagents.trace": { source_harness: "openagents" } }
+      }
+    },
+    {
+      type: "step",
+      session_id: name,
+      trajectory_id: `traj_${name}`,
+      step: {
         step_id: 1,
         source: "user",
-        message: `Fix bug in /Users/alice/work/secret-repo for alice@private-startup.io ${extraSecretText}`
-      },
-      {
+        start_time: "2026-12-18T19:00:00Z",
+        end_time: "2026-12-18T19:00:00Z",
+        content: [
+          {
+            type: "text",
+            text: `Fix bug in /Users/alice/work/secret-repo for alice@private-startup.io ${extraSecretText}`
+          }
+        ]
+      }
+    },
+    {
+      type: "step",
+      session_id: name,
+      trajectory_id: `traj_${name}`,
+      step: {
         step_id: 2,
         source: "agent",
-        message: "Running vitest suite using Context.Service",
-        extra: { requestId: "req_oa_verified_1" },
-        tool_calls: [
+        start_time: "2026-12-18T19:01:00Z",
+        end_time: "2026-12-18T19:01:05Z",
+        content: [
+          { type: "text", text: "Running vitest suite using Context.Service" },
+          { type: "action", action_id: "c1" }
+        ],
+        actions: [
           {
-            tool_call_id: "c1",
-            function_name: "bash",
-            arguments: { command: "pnpm test" }
+            action_id: "c1",
+            type: "tool",
+            name: "bash",
+            arguments: { command: "pnpm test" },
+            errored: true,
+            output: [{ type: "text", text: "FAIL src/app.test.ts - exit code 1" }],
+            canonical: {
+              type: "shell_command",
+              shell_command: { command: "pnpm test", exit_code: 1 }
+            }
           }
         ],
-        observation: {
-          results: [{ source_call_id: "c1", content: "FAIL src/app.test.ts - exit code 1" }]
-        }
-      },
-      {
+        metrics: { input_tokens: 300, output_tokens: 100, response_id: "req_oa_verified_1" }
+      }
+    },
+    {
+      type: "step",
+      session_id: name,
+      trajectory_id: `traj_${name}`,
+      step: {
         step_id: 3,
         source: "agent",
-        message: "Editing src/app.ts",
-        tool_calls: [
+        start_time: "2026-12-18T19:02:00Z",
+        end_time: "2026-12-18T19:02:03Z",
+        content: [
+          { type: "text", text: "Editing src/app.ts" },
+          { type: "action", action_id: "c2" }
+        ],
+        actions: [
           {
-            tool_call_id: "c2",
-            function_name: "edit_file",
-            arguments: { path: "/Users/alice/work/secret-repo/src/app.ts" }
+            action_id: "c2",
+            type: "tool",
+            name: "edit_file",
+            arguments: { path: "/Users/alice/work/secret-repo/src/app.ts" },
+            output: [{ type: "text", text: "Applied edit" }],
+            canonical: {
+              type: "file_write",
+              file_write: { path: "/Users/alice/work/secret-repo/src/app.ts", operation: "edit" }
+            }
           }
         ],
-        observation: {
-          results: [{ source_call_id: "c2", content: "Applied edit" }]
-        }
-      },
-      {
+        metrics: { input_tokens: 300, output_tokens: 100 }
+      }
+    },
+    {
+      type: "step",
+      session_id: name,
+      trajectory_id: `traj_${name}`,
+      step: {
         step_id: 4,
         source: "agent",
-        message: "Re-running vitest",
-        tool_calls: [
+        start_time: "2026-12-18T19:03:00Z",
+        end_time: "2026-12-18T19:03:05Z",
+        content: [
+          { type: "text", text: "Re-running vitest" },
+          { type: "action", action_id: "c3" }
+        ],
+        actions: [
           {
-            tool_call_id: "c3",
-            function_name: "bash",
-            arguments: { command: "pnpm test" }
+            action_id: "c3",
+            type: "tool",
+            name: "bash",
+            arguments: { command: "pnpm test" },
+            output: [{ type: "text", text: "PASS src/app.test.ts" }],
+            canonical: {
+              type: "shell_command",
+              shell_command: { command: "pnpm test", exit_code: 0 }
+            }
           }
         ],
-        observation: {
-          results: [{ source_call_id: "c3", content: "PASS src/app.test.ts" }]
-        }
+        metrics: { input_tokens: 300, output_tokens: 100 }
       }
-    ],
-    final_metrics: {
-      total_prompt_tokens: 900,
-      total_completion_tokens: 300,
-      total_steps: 4,
-      extra: {}
     }
-  }
-  const filePath = path.join(dir, `${name}.atif.json`)
-  fs.writeFileSync(filePath, JSON.stringify(doc, null, 2), "utf8")
+  ]
+  const filePath = path.join(dir, `${name}.atif.jsonl`)
+  fs.writeFileSync(filePath, `${records.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8")
   return filePath
 }
 
@@ -175,11 +251,15 @@ describe("@openagentsinc/trace-seller v0.4+ plugin & embedded Spark wallet", () 
           traceSellerDir: path.join(tmpDir, "home")
         })
       )
+      expect(pubBundle.canonicalAtifJsonl).toContain('"schema_version":"ATIF-v2.0"')
       expect(pubBundle.canonicalAtifJsonl).not.toContain("sk-proj-")
       expect(pubBundle.canonicalAtifJsonl).not.toContain("leader monkey parrot")
       expect(pubBundle.canonicalAtifJsonl).not.toContain("/Users/alice")
+      expect(pubBundle.canonicalAtifJsonl).not.toContain("feat/private-branch")
       expect(pubBundle.canonicalAtifJsonl).not.toContain("alice@private-startup.io")
       expect(pubBundle.canonicalAtifJsonl).not.toContain("privatecorp/stealth")
+      expect(pubBundle.canonicalAtifJsonl).toContain('"modified_fields"')
+      expect(pubBundle.valuation.features.hasErrorRecoveryArc).toBe(true)
       expect(
         pubBundle.redactionSummary.secretsScrubbed + pubBundle.redactionSummary.tokensScrubbed
       ).toBeGreaterThanOrEqual(2)

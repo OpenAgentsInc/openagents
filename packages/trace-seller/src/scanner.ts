@@ -3,6 +3,17 @@ import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { parseAndValidateAtif } from "@openagentsinc/shared/atif-traces.ts"
+import {
+  ATIF_EXT_OPENAGENTS_TRACE,
+  buildConsolidatedTrajectoriesDocument,
+  inferActionExecutor,
+  inferCanonicalAction,
+  normalizeUtcRfc3339,
+  serializeAtifRecordsToJsonl,
+  type AtifAction,
+  type AtifContentPart,
+  type AtifStep
+} from "@openagentsinc/shared/atif-v2.ts"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
 import { extractAtifValuationFeatures } from "@openagentsinc/shared/trace-broker.ts"
 import { readTraceLedgerReceipts } from "./config.ts"
@@ -34,10 +45,15 @@ export const defaultPsionicSessionDirs = (): ReadonlyArray<string> => {
   }
   const home = os.homedir()
   return [
+    path.join(home, ".openagents", "psionic-code", "sessions"),
+    path.join(home, ".openagents", "exports"),
     path.join(home, ".psionic", "sessions"),
     path.join(home, ".openagents", "coder", "sessions")
   ]
 }
+
+const stripAtifSessionExt = (fileName: string): string =>
+  fileName.replace(/\.(?:atif-e\.jsonl|atif\.jsonl|atif\.json|jsonl)$/i, "")
 
 const asRecord = (v: unknown): Record<string, unknown> | undefined =>
   typeof v === "object" && v !== null && !Array.isArray(v)
@@ -59,7 +75,7 @@ export const coerceSessionFileToAtifString = (
     .filter((l) => l.length > 0)
   if (lines.length === 0) return null
 
-  const steps: Array<Record<string, unknown>> = []
+  const steps: Array<AtifStep> = []
   let sessionId = fallbackSessionId
   let modelName = "psionic-code"
   let createdAt = new Date().toISOString()
@@ -86,7 +102,7 @@ export const coerceSessionFileToAtifString = (
     if (role !== "user" && role !== "assistant" && role !== "agent" && role !== "system") {
       continue
     }
-    const source = role === "assistant" ? "agent" : role
+    const source: "user" | "agent" | "system" = role === "assistant" ? "agent" : role
     const message =
       typeof rec["content"] === "string"
         ? rec["content"]
@@ -98,86 +114,128 @@ export const coerceSessionFileToAtifString = (
       : Array.isArray(rec["tool_calls"])
         ? rec["tool_calls"]
         : []
-    const toolCalls = rawToolCalls
-      .map((tc, idx) => {
-        const obj = asRecord(tc)
-        if (!obj) return null
-        const fn =
-          (typeof obj["function_name"] === "string" ? obj["function_name"] : undefined) ??
-          (typeof obj["name"] === "string" ? obj["name"] : undefined)
-        if (!fn) return null
-        const callId =
-          (typeof obj["tool_call_id"] === "string" ? obj["tool_call_id"] : undefined) ??
-          (typeof obj["id"] === "string" ? obj["id"] : `call_${steps.length + 1}_${idx + 1}`)
-        const args = asRecord(obj["arguments"]) ?? asRecord(obj["input"]) ?? {}
-        return {
-          tool_call_id: callId,
-          function_name: fn,
-          arguments: args
-        }
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null)
 
     const rawResults = Array.isArray(rec["toolResults"])
       ? rec["toolResults"]
       : Array.isArray(asRecord(rec["observation"])?.["results"])
         ? (asRecord(rec["observation"])!["results"] as Array<unknown>)
         : []
-    const obsResults = rawResults
-      .map((r) => {
-        const obj = asRecord(r)
-        if (!obj) return null
-        const sourceCallId =
-          (typeof obj["source_call_id"] === "string" ? obj["source_call_id"] : undefined) ??
-          (typeof obj["toolCallId"] === "string" ? obj["toolCallId"] : "call_unknown")
-        const content =
-          typeof obj["content"] === "string"
-            ? obj["content"]
-            : JSON.stringify(obj["output"] ?? obj["content"] ?? "")
-        return {
-          source_call_id: sourceCallId,
-          content,
-          ...(obj["isError"] === true || obj["is_error"] === true ? { is_error: true } : {})
-        }
+    const resultByCallId = new Map<
+      string,
+      { readonly content: string; readonly errored: boolean }
+    >()
+    for (const r of rawResults) {
+      const obj = asRecord(r)
+      if (!obj) continue
+      const sourceCallId =
+        (typeof obj["source_call_id"] === "string" ? obj["source_call_id"] : undefined) ??
+        (typeof obj["toolCallId"] === "string" ? obj["toolCallId"] : undefined)
+      if (!sourceCallId) continue
+      const content =
+        typeof obj["content"] === "string"
+          ? obj["content"]
+          : JSON.stringify(obj["output"] ?? obj["content"] ?? "")
+      const errored = obj["isError"] === true || obj["is_error"] === true
+      resultByCallId.set(sourceCallId, { content, errored })
+    }
+
+    const actions: Array<AtifAction> = []
+    for (let idx = 0; idx < rawToolCalls.length; idx += 1) {
+      const obj = asRecord(rawToolCalls[idx])
+      if (!obj) continue
+      const fn =
+        (typeof obj["function_name"] === "string" ? obj["function_name"] : undefined) ??
+        (typeof obj["name"] === "string" ? obj["name"] : undefined)
+      if (!fn) continue
+      const callId =
+        (typeof obj["tool_call_id"] === "string" ? obj["tool_call_id"] : undefined) ??
+        (typeof obj["id"] === "string" ? obj["id"] : `call_${steps.length + 1}_${idx + 1}`)
+      const args = asRecord(obj["arguments"]) ?? asRecord(obj["input"]) ?? {}
+      const matched = resultByCallId.get(callId)
+      const canonical = inferCanonicalAction({
+        name: fn,
+        arguments: args,
+        outputText: matched?.content,
+        errored: matched?.errored
       })
-      .filter((x): x is NonNullable<typeof x> => x !== null)
+      actions.push({
+        action_id: callId,
+        type: "tool",
+        name: fn,
+        arguments: args,
+        executor: inferActionExecutor(fn),
+        ...(matched
+          ? {
+              ...(matched.errored ? { errored: true } : {}),
+              output: [{ type: "text", text: matched.content }]
+            }
+          : {}),
+        ...(canonical ? { canonical } : {})
+      })
+    }
+
+    const contentParts: Array<AtifContentPart> = []
+    if (message.length > 0 || actions.length === 0) {
+      contentParts.push({ type: "text", text: message })
+    }
+    for (const act of actions) {
+      contentParts.push({ type: "action", action_id: act.action_id })
+    }
 
     const reqId = rec["requestId"] ?? asRecord(rec["extra"])?.["requestId"]
+    const stepTs =
+      normalizeUtcRfc3339(
+        typeof rec["timestamp"] === "string" ? rec["timestamp"] : createdAt
+      ) ?? "1970-01-01T00:00:00Z"
+
     steps.push({
       step_id: steps.length + 1,
       source,
-      message,
-      ...(source === "agent" ? { model_name: modelName } : {}),
-      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-      ...(obsResults.length > 0 ? { observation: { results: obsResults } } : {}),
-      ...(typeof reqId === "string" && reqId.length > 0 ? { extra: { requestId: reqId } } : {})
+      start_time: stepTs,
+      end_time: stepTs,
+      ...(source === "agent" ? { model: { name: modelName } } : {}),
+      content: contentParts,
+      ...(actions.length > 0 ? { actions } : {}),
+      ...(typeof reqId === "string" && reqId.length > 0
+        ? { extensions: { [ATIF_EXT_OPENAGENTS_TRACE]: { requestId: reqId } } }
+        : {})
     })
   }
 
   if (steps.length === 0) return null
   const trajectoryId = `traj_${sha256Hex(`${sessionId}:${steps.length}`).slice(0, 20)}`
-  const doc = JSON.stringify({
-    schema_version: "ATIF-v1.8",
-    session_id: sessionId,
-    trajectory_id: trajectoryId,
-    created_at: createdAt,
-    state: "ended",
-    agent: {
-      name: "psionic-code",
-      version: "0.4.0",
-      model_name: modelName,
-      extra: {}
-    },
-    steps,
-    final_metrics: {
-      total_steps: steps.length,
-      extra: {}
-    },
-    extra: {
-      source_harness: "openagents"
-    }
+  const normCreated = normalizeUtcRfc3339(createdAt) ?? new Date().toISOString()
+  const v2Records = buildConsolidatedTrajectoriesDocument({
+    createTime: normCreated,
+    sessions: [
+      {
+        sessionId,
+        session: {}
+      }
+    ],
+    trajectories: [
+      {
+        sessionId,
+        trajectoryId,
+        trajectory: {
+          status: "completed",
+          agent: {
+            name: "psionic-code",
+            version: "0.4.0",
+            model: { name: modelName }
+          },
+          extensions: {
+            [ATIF_EXT_OPENAGENTS_TRACE]: {
+              source_harness: "openagents"
+            }
+          }
+        },
+        steps
+      }
+    ]
   })
-  const validated = parseAndValidateAtif(doc, { skipSecretScan: true })
+  const v2Jsonl = serializeAtifRecordsToJsonl(v2Records)
+  const validated = parseAndValidateAtif(v2Jsonl, { skipSecretScan: true })
   return validated.ok ? validated.parsed.canonicalAtifJsonl : null
 }
 
@@ -199,7 +257,8 @@ const collectSessionFiles = async (dir: string, maxFiles: number): Promise<Array
         stack.push(full)
       } else if (
         ent.isFile() &&
-        (ent.name.endsWith(".atif.jsonl") ||
+        (ent.name.endsWith(".atif-e.jsonl") ||
+          ent.name.endsWith(".atif.jsonl") ||
           ent.name.endsWith(".atif.json") ||
           ent.name.endsWith(".jsonl"))
       ) {
@@ -240,7 +299,9 @@ export const scanLocalSessions = async (
   allFiles.sort((a, b) => b.mtimeMs - a.mtimeMs)
 
   const candidates: Array<ScannedSessionCandidate> = []
-  for (const item of allFiles.slice(0, limit)) {
+  const seenDigests = new Set<string>()
+  for (const item of allFiles) {
+    if (candidates.length >= limit) break
     let rawContent: string
     try {
       rawContent = await fsp.readFile(item.filePath, "utf8")
@@ -248,14 +309,14 @@ export const scanLocalSessions = async (
       if (err) continue
       continue
     }
-    const baseSessionId = path
-      .basename(item.filePath)
-      .replace(/\.(?:atif\.jsonl|atif\.json|jsonl)$/i, "")
+    const baseSessionId = stripAtifSessionExt(path.basename(item.filePath))
     const canonical = coerceSessionFileToAtifString(rawContent, baseSessionId)
     if (!canonical) continue
 
     try {
       const extracted = extractAtifValuationFeatures(canonical)
+      if (seenDigests.has(extracted.stepsDigest)) continue
+      seenDigests.add(extracted.stepsDigest)
       const eligible =
         extracted.features.stepCount >= 4 && extracted.features.toolCallCount >= 2
       const alreadySold =
