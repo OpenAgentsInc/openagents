@@ -1,28 +1,34 @@
-import { Option, Schema } from "effect"
-
-const AtifJsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
-const AtifJsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
-const decodeAtifJsonRecordOption = Schema.decodeUnknownOption(AtifJsonRecordSchema)
-const decodeAtifJsonUnknownOption = Schema.decodeUnknownOption(AtifJsonUnknownSchema)
+import { Schema } from "effect"
+import {
+  ATIF_EXT_OPENAGENTS_TRACE,
+  ATIF_V2_SCHEMA_VERSION,
+  type AtifRecord,
+  type AtifStep,
+  type AtifStepRecord,
+  type AtifTrajectoryRecord
+} from "./atif-v2-types.ts"
+import { upgradeAnyAtifToV2Jsonl } from "./atif-v2-migrate.ts"
 import {
   ConversationAccessSchema,
   type ConversationAccess
 } from "./conversation-access.ts"
 import { redactProviderSecrets } from "./provider-security.ts"
-
-export { ConversationAccessSchema, type ConversationAccess }
 import { Sha256, sha256Hex, utf8ByteLength, utf8Compare } from "./sha256.ts"
 
+export { ConversationAccessSchema, type ConversationAccess }
+export * from "./atif-v2.ts"
+
 /**
- * Canonical ATIF-v1.8 historical chat archive validator, digest calculator,
- * fail-closed server-side secret tripwire, and agent data-mining indexer (#14184).
+ * Canonical ATIF v2.0 (`ATIF-v2.0`) historical chat archive validator, digest calculator,
+ * lossless v1.0–v1.8 -> v2.0 upgrader, fail-closed server-side secret tripwire, and
+ * agent data-mining indexer (#14184, #14833, #14834).
  *
- * Parity guarantees:
- *  - `canonicalizeAtifJson` & `computeAtifStepsDigest` match
- *    `OpenAgentsInc/openagents` `coax/lib/nostr/atif/digest.coax` bit-for-bit
- *    (UTF-8 byte-order key sorting at every depth, `-0` -> `0`, no whitespace).
- *  - Supports both canonical `.atif.jsonl` logs (`session` / `step` / `end`)
- *    and single-object ATIF-v1.x JSON documents (normalized to `.atif.jsonl`).
+ * Parity & format guarantees:
+ *  - `canonicalizeAtifJson` & `computeAtifStepsDigest` match `coax/lib/nostr/atif/digest.coax`
+ *    bit-for-bit (UTF-8 byte-order key sorting at every depth, `-0` -> `0`, no whitespace).
+ *  - Accepts `ATIF-v2.0` (`trajectories` `.atif.jsonl` and `events` `.atif-e.jsonl`),
+ *    legacy OpenAgents `record:"session"` `.atif.jsonl`, and archival `ATIF-v1.0..v1.8`
+ *    JSON documents, normalizing `canonicalAtifJsonl` to `ATIF-v2.0` `.atif.jsonl`.
  */
 
 export const ATIF_TRACE_SOURCES = [
@@ -43,7 +49,7 @@ export type AtifTraceState = typeof AtifTraceStateSchema.Type
 
 export const MAX_ATIF_TRACE_BYTES = 16 * 1024 * 1024 // 16 MiB
 export const INLINE_ATIF_MAX_BYTES = 256 * 1024 // 256 KiB inline in Convex doc; larger -> _storage
-export const MAX_ATIF_CHUNK_BYTES = 512 * 1024 // 512 KiB per chunk (fits well inside Coax 1 MiB HTTP_BODY_MAX & Convex 1 MiB doc limit)
+export const MAX_ATIF_CHUNK_BYTES = 512 * 1024 // 512 KiB per chunk
 export const MAX_ATIF_CHUNKS = 32 // 32 * 512 KiB = 16 MiB
 export const MAX_ATIF_STEPS = 20_000
 export const MAX_ATIF_SEARCH_TEXT_CHARS = 32_768
@@ -79,6 +85,8 @@ export const AtifTraceStepSummarySchema = Schema.Struct({
   promptTokens: Schema.optional(Schema.Number),
   completionTokens: Schema.optional(Schema.Number),
   cachedTokens: Schema.optional(Schema.Number),
+  cacheWriteTokens: Schema.optional(Schema.Number),
+  reasoningTokens: Schema.optional(Schema.Number),
   costUsdMicros: Schema.optional(Schema.Number)
 })
 export type AtifTraceStepSummary = typeof AtifTraceStepSummarySchema.Type
@@ -322,7 +330,6 @@ export const scanAtifForSecrets = (rawText: string): SecretTripwireResult => {
 export const redactAtifContent = (rawText: string): string => {
   if (!rawText || rawText.length === 0) return rawText
   let out = redactProviderSecrets(rawText)
-  // Cover ATIF-specific token prefixes and assignments enforced by `SECRET_RULES`
   out = out.replace(
     /(^|[^A-Za-z0-9_-])(?:oa_pat_[A-Za-z0-9._-]{12,}|oa_at_[A-Za-z0-9._-]{16,}|oa_rt_[A-Za-z0-9._-]{16,}|oa_agent_[A-Za-z0-9._-]{12,}|oa_sk_[0-9A-Fa-f]{16,}|oak_[A-Za-z0-9]+\.[A-Za-z0-9_-]{8,}|smct_[A-Za-z0-9_-]{12,})/g,
     "$1[REDACTED_TOKEN]"
@@ -342,14 +349,33 @@ export const redactAtifContent = (rawText: string): string => {
   return out
 }
 
-// ---- ATIF Parsing, Normalization, Validation & Indexing ----
+export const redactAtifContentWithCount = (
+  rawText: string
+): { readonly text: string; readonly count: number } => {
+  if (!rawText || rawText.length === 0) return { text: rawText, count: 0 }
+  const before = (rawText.match(/\[REDACTED/g) ?? []).length
+  const text = redactAtifContent(rawText)
+  const after = (text.match(/\[REDACTED/g) ?? []).length
+  const count = text === rawText ? 0 : Math.max(1, after - before)
+  return { text, count }
+}
+
+// ---- ATIF v2.0 Parsing, Normalization, Validation & Indexing ----
 
 export const normalizeAtifSource = (raw: string | undefined | null): AtifTraceSource => {
   const s = (raw ?? "").trim().toLowerCase()
   if (s === "antigravity" || s === "antigravity-cli" || s === "agy") return "antigravity"
   if (s === "claude" || s === "claude-code" || s === "claude_code") return "claude"
-  if (s === "codex") return "codex"
-  if (s === "openagents" || s === "openagents-desktop" || s === "coder" || s === "oa-worker") {
+  if (s === "codex" || s === "codex-cli") return "codex"
+  if (
+    s === "openagents" ||
+    s === "openagents-desktop" ||
+    s === "psionic-code" ||
+    s === "psionic-code-subagent" ||
+    s === "psionic" ||
+    s === "coder" ||
+    s === "oa-worker"
+  ) {
     return "openagents"
   }
   if (s === "opencode") return "opencode"
@@ -357,12 +383,7 @@ export const normalizeAtifSource = (raw: string | undefined | null): AtifTraceSo
 }
 
 export const isAtifVersionSupported = (v: string): boolean =>
-  /^ATIF-v1\.[0-8]$/.test(v)
-
-const asRecord = (v: unknown): Record<string, unknown> | null =>
-  typeof v === "object" && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null
+  /^ATIF-v2\.\d+$/.test(v) || /^ATIF-v1\.[0-8]$/.test(v)
 
 const asNonEmptyString = (v: unknown): string | undefined => {
   if (typeof v !== "string") return undefined
@@ -370,8 +391,14 @@ const asNonEmptyString = (v: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
-const asFiniteNumber = (v: unknown): number | undefined =>
-  typeof v === "number" && Number.isFinite(v) ? v : undefined
+const asFiniteNumber = (v: unknown): number | undefined => {
+  if (typeof v === "number" && Number.isFinite(v)) return v
+  if (typeof v === "string" && /^-?\d+(?:\.\d+)?$/.test(v.trim())) {
+    const n = Number(v.trim())
+    return Number.isFinite(n) ? n : undefined
+  }
+  return undefined
+}
 
 const clipText = (s: string, maxChars: number): string => {
   if (s.length <= maxChars) return s
@@ -397,7 +424,9 @@ const deriveProjectFromCwd = (cwd: string | undefined): string => {
   const clean = cwd.replace(/\/+$/, "")
   const slash = clean.lastIndexOf("/")
   const base = slash >= 0 ? clean.slice(slash + 1) : clean
-  if (base === "." || base === "~" || base === "[REDACTED_HOME]") return ""
+  if (base === "." || base === "~" || base === "[REDACTED_HOME]" || base === "[REDACTED_LOCAL_PATH]") {
+    return ""
+  }
   return base.slice(0, 120)
 }
 
@@ -421,6 +450,7 @@ const deriveTitleFromSteps = (
 
 export interface ParsedAtifTrace {
   readonly canonicalAtifJsonl: string
+  readonly records: ReadonlyArray<AtifRecord>
   readonly byteLength: number
   readonly artifactSha256: string
   readonly stepsDigest: string
@@ -453,7 +483,13 @@ export interface ParsedAtifTrace {
 
 export type ParseAtifResult =
   | { readonly ok: true; readonly parsed: ParsedAtifTrace }
-  | { readonly ok: false; readonly status: 400 | 413 | 422; readonly code: string; readonly message: string; readonly rule?: string | undefined }
+  | {
+      readonly ok: false
+      readonly status: 400 | 413 | 422
+      readonly code: string
+      readonly message: string
+      readonly rule?: string | undefined
+    }
 
 export interface ParseAtifOptions {
   readonly source?: string | undefined
@@ -467,85 +503,107 @@ export interface ParseAtifOptions {
   readonly maxBytes?: number | undefined
 }
 
-const extractStepSummary = (
-  stepObj: Record<string, unknown>,
+const extractV2StepSummary = (
+  step: AtifStep,
   fallbackStepId: number
-): { readonly ok: true; readonly summary: AtifTraceStepSummary; readonly toolErrors: number } | { readonly ok: false; readonly message: string } => {
-  const rawStepId = asFiniteNumber(stepObj["step_id"])
+):
+  | { readonly ok: true; readonly summary: AtifTraceStepSummary; readonly toolErrors: number }
+  | { readonly ok: false; readonly message: string } => {
+  const rawStepId = asFiniteNumber(step.step_id)
   const stepId = rawStepId !== undefined ? Math.floor(rawStepId) : fallbackStepId
   if (stepId < 1) {
-    return { ok: false, message: `ATIF step has invalid step_id (${String(stepObj["step_id"])}).` }
+    return { ok: false, message: `ATIF step has invalid step_id (${String(step.step_id)}).` }
   }
-  const source = stepObj["source"]
+  const source = step.source
   if (source !== "system" && source !== "user" && source !== "agent") {
     return { ok: false, message: `ATIF step ${stepId} has invalid source "${String(source)}".` }
   }
-  const rawMessage = stepObj["message"]
-  const message =
-    typeof rawMessage === "string"
-      ? rawMessage
-      : rawMessage === undefined || rawMessage === null
-        ? ""
-        : JSON.stringify(rawMessage)
-  const timestamp = asNonEmptyString(stepObj["timestamp"])
-  const modelName = asNonEmptyString(stepObj["model_name"])
-  const reasoning = asNonEmptyString(stepObj["reasoning_content"])
+
+  const textParts: Array<string> = []
+  const reasoningParts: Array<string> = []
+  for (const part of step.content ?? []) {
+    if (part.type === "text" || (part.type === undefined && typeof part.text === "string")) {
+      if (typeof part.text === "string") textParts.push(part.text)
+    } else if (part.type === "reasoning" || part.reasoning !== undefined) {
+      if (typeof part.reasoning?.text === "string" && part.reasoning.text.length > 0) {
+        reasoningParts.push(part.reasoning.text)
+      }
+    } else if (part.type === "data" && part.data !== undefined) {
+      textParts.push(JSON.stringify(part.data))
+    } else if (part.source !== undefined && part.type !== "action") {
+      textParts.push(`[${part.type ?? "media"}:${part.source.media_type}]`)
+    }
+  }
+  if (textParts.length === 0 && step.compaction?.summary) {
+    textParts.push(step.compaction.summary)
+  }
+
+  const message = textParts.join("\n")
+  const reasoning = reasoningParts.length > 0 ? reasoningParts.join("\n") : undefined
+  const timestamp = asNonEmptyString(step.start_time) ?? asNonEmptyString(step.end_time)
+  const modelName = asNonEmptyString(step.model?.name)
 
   const toolCalls: Array<AtifToolCallSummary> = []
-  if (Array.isArray(stepObj["tool_calls"])) {
-    for (const tcRaw of stepObj["tool_calls"]) {
-      const tc = asRecord(tcRaw)
-      if (!tc) continue
-      const functionName = asNonEmptyString(tc["function_name"]) ?? asNonEmptyString(tc["name"]) ?? "unknown"
-      const toolCallId = asNonEmptyString(tc["tool_call_id"]) ?? asNonEmptyString(tc["id"]) ?? ""
-      const argsVal = tc["arguments"]
-      const argsStr =
-        typeof argsVal === "string"
-          ? argsVal
-          : argsVal === undefined
-            ? "{}"
-            : JSON.stringify(argsVal)
+  const observations: Array<AtifObservationSummary> = []
+  let toolErrors = 0
+
+  for (const act of step.actions ?? []) {
+    const fnName = asNonEmptyString(act.name) ?? "tool"
+    const callId = asNonEmptyString(act.action_id) ?? ""
+    if (act.type !== "internal") {
+      const argsStr = act.arguments === undefined ? "{}" : JSON.stringify(act.arguments)
       toolCalls.push({
-        toolCallId,
-        functionName,
+        toolCallId: callId,
+        functionName: fnName,
         argumentsPreview: clipText(argsStr, 280)
       })
     }
-  }
-
-  const observations: Array<AtifObservationSummary> = []
-  let toolErrors = 0
-  const obsObj = asRecord(stepObj["observation"])
-  if (obsObj && Array.isArray(obsObj["results"])) {
-    for (const resRaw of obsObj["results"]) {
-      const res = asRecord(resRaw)
-      if (!res) continue
-      const sourceCallId = asNonEmptyString(res["source_call_id"]) ?? ""
-      const contentVal = res["content"]
-      const contentStr =
-        typeof contentVal === "string"
-          ? contentVal
-          : contentVal === undefined || contentVal === null
-            ? ""
-            : JSON.stringify(contentVal)
-      const extra = asRecord(res["extra"])
-      const isError = extra?.["is_error"] === true || res["is_error"] === true
-      if (isError) toolErrors += 1
+    const isErr = act.errored === true || act.error !== undefined
+    if (isErr) toolErrors += 1
+    if ((act.output && act.output.length > 0) || isErr) {
+      const outStr = (act.output ?? [])
+        .map((o) =>
+          o.type === "text" || o.text !== undefined
+            ? (o.text ?? "")
+            : JSON.stringify(o)
+        )
+        .join("\n")
       observations.push({
-        sourceCallId,
-        contentPreview: clipText(contentStr, MAX_ATIF_OBS_PREVIEW_CHARS),
-        isError
+        sourceCallId: callId,
+        contentPreview: clipText(outStr || act.error?.message || "", MAX_ATIF_OBS_PREVIEW_CHARS),
+        isError: isErr
       })
     }
   }
 
-  const metrics = asRecord(stepObj["metrics"])
-  const promptTokens = metrics ? asFiniteNumber(metrics["prompt_tokens"]) : undefined
-  const completionTokens = metrics ? asFiniteNumber(metrics["completion_tokens"]) : undefined
-  const cachedTokens = metrics
-    ? asFiniteNumber(metrics["cached_tokens"]) ?? asFiniteNumber(metrics["cache_read_tokens"])
-    : undefined
-  const costUsd = metrics ? asFiniteNumber(metrics["cost_usd"]) : undefined
+  const m = step.metrics
+  const inputTokens = m ? asFiniteNumber(m.input_tokens) : undefined
+  const outputTokens = m ? asFiniteNumber(m.output_tokens) : undefined
+  const cacheReadTokens = m ? asFiniteNumber(m.cache_read_tokens) : undefined
+  const cacheWriteTokens = m ? asFiniteNumber(m.cache_write_tokens) : undefined
+  const reasoningTokens = m ? asFiniteNumber(m.reasoning_tokens) : undefined
+
+  if (
+    (cacheReadTokens !== undefined || cacheWriteTokens !== undefined) &&
+    (inputTokens === undefined ||
+      inputTokens < (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0))
+  ) {
+    return {
+      ok: false,
+      message: `ATIF step ${stepId} violates inclusive input_tokens invariant.`
+    }
+  }
+  if (
+    reasoningTokens !== undefined &&
+    (outputTokens === undefined || outputTokens < reasoningTokens)
+  ) {
+    return {
+      ok: false,
+      message: `ATIF step ${stepId} violates inclusive output_tokens invariant.`
+    }
+  }
+
+  const costUsd = m ? asFiniteNumber(m.cost_usd) : undefined
   const costUsdMicros =
     costUsd !== undefined ? Math.max(0, Math.round(costUsd * 1_000_000)) : undefined
 
@@ -559,15 +617,50 @@ const extractStepSummary = (
     ...(reasoning !== undefined ? { reasoningPreview: clipText(reasoning, 300) } : {}),
     toolCalls,
     observations,
-    hasError: toolErrors > 0,
-    ...(promptTokens !== undefined ? { promptTokens: Math.max(0, Math.floor(promptTokens)) } : {}),
-    ...(completionTokens !== undefined
-      ? { completionTokens: Math.max(0, Math.floor(completionTokens)) }
+    hasError: toolErrors > 0 || step.stop_reason === "errored" || step.error !== undefined,
+    ...(inputTokens !== undefined ? { promptTokens: Math.max(0, Math.floor(inputTokens)) } : {}),
+    ...(outputTokens !== undefined
+      ? { completionTokens: Math.max(0, Math.floor(outputTokens)) }
       : {}),
-    ...(cachedTokens !== undefined ? { cachedTokens: Math.max(0, Math.floor(cachedTokens)) } : {}),
+    ...(cacheReadTokens !== undefined
+      ? { cachedTokens: Math.max(0, Math.floor(cacheReadTokens)) }
+      : {}),
+    ...(cacheWriteTokens !== undefined
+      ? { cacheWriteTokens: Math.max(0, Math.floor(cacheWriteTokens)) }
+      : {}),
+    ...(reasoningTokens !== undefined
+      ? { reasoningTokens: Math.max(0, Math.floor(reasoningTokens)) }
+      : {}),
     ...(costUsdMicros !== undefined ? { costUsdMicros } : {})
   }
   return { ok: true, summary, toolErrors }
+}
+
+const extractLegacyStepsDigestIfPossible = (rawInput: string): string | undefined => {
+  const trimmed = rawInput.trim()
+  try {
+    if (trimmed.startsWith("{") && !trimmed.includes('\n{"record"')) {
+      const doc = JSON.parse(trimmed) as Record<string, unknown>
+      if (Array.isArray(doc["steps"])) {
+        return computeAtifStepsDigest(doc["steps"])
+      }
+    }
+    const rawSteps: Array<unknown> = []
+    for (const line of rawInput.split("\n")) {
+      const l = line.trim()
+      if (!l) continue
+      const obj = JSON.parse(l) as Record<string, unknown>
+      if (obj["record"] === "step" && obj["step"] && typeof obj["step"] === "object") {
+        rawSteps.push(obj["step"])
+      }
+    }
+    if (rawSteps.length > 0) {
+      return computeAtifStepsDigest(rawSteps)
+    }
+  } catch {
+    // Ignore fallback legacy digest check errors
+  }
+  return undefined
 }
 
 export const parseAndValidateAtif = (
@@ -576,7 +669,7 @@ export const parseAndValidateAtif = (
 ): ParseAtifResult => {
   const maxBytes = options?.maxBytes ?? MAX_ATIF_TRACE_BYTES
   const inputBytes = utf8ByteLength(rawInput)
-  if (inputBytes === 0) {
+  if (inputBytes === 0 || rawInput.trim().length === 0) {
     return { ok: false, status: 400, code: "empty_trace", message: "ATIF trace payload cannot be empty." }
   }
   if (inputBytes > maxBytes) {
@@ -588,264 +681,146 @@ export const parseAndValidateAtif = (
     }
   }
 
-  const trimmed = rawInput.trim()
-  if (trimmed.length === 0) {
-    return { ok: false, status: 400, code: "empty_trace", message: "ATIF trace payload cannot be empty." }
-  }
-
-  // Detect whether input is a single ATIF JSON document or an `.atif.jsonl` log.
-  let canonicalLines: Array<string> = []
-  let schemaVersion = "ATIF-v1.8"
-  let trajectoryId = ""
-  let sessionId = ""
-  let agentName = "unknown"
-  let headerModel = ""
-  let cwd: string | undefined
-  let gitBranch: string | undefined
-  let headerSourceHarness: string | undefined
-  let startedAt: string | undefined
-  let endedAt: string | undefined
-  let state: AtifTraceState = "ended"
-  const rawSteps: Array<Record<string, unknown>> = []
-
-  let parsedAsSingleDocument = false
-  if (trimmed.startsWith("{")) {
-    const decodedDoc = decodeAtifJsonRecordOption(trimmed)
-    if (Option.isSome(decodedDoc)) {
-      const doc = decodedDoc.value
-      if (Array.isArray(doc["steps"]) && typeof doc["record"] !== "string") {
-        parsedAsSingleDocument = true
-        const ver = asNonEmptyString(doc["schema_version"]) ?? ""
-        if (!isAtifVersionSupported(ver)) {
-          return {
-            ok: false,
-            status: 400,
-            code: "invalid_schema_version",
-            message: `Unsupported or missing ATIF schema_version "${ver}". Expected ATIF-v1.0..ATIF-v1.8.`
-          }
-        }
-        schemaVersion = ver
-        sessionId = asNonEmptyString(doc["session_id"]) ?? ""
-        trajectoryId = asNonEmptyString(doc["trajectory_id"]) ?? sessionId
-        const agentObj = asRecord(doc["agent"])
-        agentName = asNonEmptyString(agentObj?.["name"]) ?? "unknown"
-        headerModel = asNonEmptyString(agentObj?.["model_name"]) ?? ""
-        const extra = asRecord(doc["extra"])
-        cwd = asNonEmptyString(extra?.["cwd"])
-        gitBranch = asNonEmptyString(extra?.["git_branch"])
-        headerSourceHarness = asNonEmptyString(extra?.["source_harness"])
-        startedAt = asNonEmptyString(doc["created_at"]) ?? asNonEmptyString(extra?.["started_at"])
-        endedAt = asNonEmptyString(extra?.["ended_at"])
-        state = doc["state"] === "interrupted" ? "interrupted" : "ended"
-
-        if (doc["steps"].length > MAX_ATIF_STEPS) {
-          return {
-            ok: false,
-            status: 413,
-            code: "too_many_steps",
-            message: `ATIF trace exceeds maximum step limit (${MAX_ATIF_STEPS}).`
-          }
-        }
-        for (let i = 0; i < doc["steps"].length; i++) {
-          const st = asRecord(doc["steps"][i])
-          if (!st) {
-            return {
-              ok: false,
-              status: 400,
-              code: "invalid_step",
-              message: `ATIF steps[${i}] must be a JSON object.`
-            }
-          }
-          rawSteps.push(st)
-        }
-
-        // Normalize single-object ATIF JSON document into canonical `.atif.jsonl`.
-        const sessionRec: Record<string, unknown> = {
-          record: "session",
-          schema_version: schemaVersion,
-          ...(startedAt !== undefined ? { at: startedAt } : {}),
-          session: {
-            trajectory_id: trajectoryId || sessionId || "traj-document",
-            ...(sessionId ? { session_id: sessionId } : {}),
-            agent: {
-              name: agentName,
-              ...(headerModel ? { model_name: headerModel } : {})
-            },
-            ...(cwd || gitBranch || headerSourceHarness
-              ? {
-                  extra: {
-                    ...(headerSourceHarness ? { source_harness: headerSourceHarness } : {}),
-                    ...(cwd ? { cwd } : {}),
-                    ...(gitBranch ? { git_branch: gitBranch } : {})
-                  }
-                }
-              : {})
-          }
-        }
-        canonicalLines.push(JSON.stringify(sessionRec))
-        for (const st of rawSteps) {
-          canonicalLines.push(JSON.stringify({ record: "step", step: st }))
-        }
-        canonicalLines.push(
-          JSON.stringify({
-            record: "end",
-            ...(endedAt !== undefined ? { at: endedAt } : {}),
-            state
-          })
-        )
-      }
+  const upgraded = upgradeAnyAtifToV2Jsonl(rawInput)
+  if (!upgraded.ok) {
+    const isUnsupportedVer = upgraded.message.includes("Unsupported ATIF schema_version")
+    const isMalformedJson = upgraded.message.startsWith("Malformed")
+    const isUnknownRecord = upgraded.message.startsWith("Unknown ATIF record type")
+    return {
+      ok: false,
+      status: 400,
+      code: isUnsupportedVer
+        ? "invalid_schema_version"
+        : isMalformedJson
+          ? "invalid_json"
+          : isUnknownRecord
+            ? "unknown_record"
+            : "invalid_record",
+      message: upgraded.message
     }
   }
 
-  if (!parsedAsSingleDocument) {
-    // Parse canonical `.atif.jsonl` log line by line.
-    const rawLines = rawInput.split("\n")
-    // Allow single trailing newline; reject trailing unterminated garbage.
-    const effectiveCount =
-      rawLines.length > 0 && rawLines[rawLines.length - 1] === ""
-        ? rawLines.length - 1
-        : rawLines.length
-    let hasSession = false
-    let hasEnd = false
-    for (let i = 0; i < effectiveCount; i++) {
-      const line = rawLines[i]!.replace(/\r$/, "")
-      if (line.trim().length === 0) continue
-      const decodedUnknown = decodeAtifJsonUnknownOption(line)
-      if (Option.isNone(decodedUnknown)) {
-        return {
-          ok: false,
-          status: 400,
-          code: "invalid_json",
-          message: `Malformed JSON on ATIF log line ${i + 1}.`
-        }
-      }
-      const parsedObj = asRecord(decodedUnknown.value)
-      if (!parsedObj) {
-        return {
-          ok: false,
-          status: 400,
-          code: "invalid_record",
-          message: `ATIF log line ${i + 1} must be a JSON object.`
-        }
-      }
-      if (hasEnd) {
-        return {
-          ok: false,
-          status: 400,
-          code: "record_after_end",
-          message: `Unexpected record after 'end' on line ${i + 1}.`
-        }
-      }
-      const recType = parsedObj["record"]
-      if (recType === "session") {
-        if (hasSession) {
-          return {
-            ok: false,
-            status: 400,
-            code: "duplicate_session",
-            message: `Duplicate 'session' record on line ${i + 1}.`
-          }
-        }
-        const ver = asNonEmptyString(parsedObj["schema_version"]) ?? ""
-        if (!isAtifVersionSupported(ver)) {
-          return {
-            ok: false,
-            status: 400,
-            code: "invalid_schema_version",
-            message: `Unsupported ATIF schema_version "${ver}" on line ${i + 1}.`
-          }
-        }
-        const sess = asRecord(parsedObj["session"])
-        if (!sess) {
-          return {
-            ok: false,
-            status: 400,
-            code: "invalid_session",
-            message: `Missing 'session' object on line ${i + 1}.`
-          }
-        }
-        hasSession = true
-        schemaVersion = ver
-        startedAt = asNonEmptyString(parsedObj["at"])
-        trajectoryId = asNonEmptyString(sess["trajectory_id"]) ?? ""
-        sessionId = asNonEmptyString(sess["session_id"]) ?? trajectoryId
-        const agentObj = asRecord(sess["agent"])
-        agentName = asNonEmptyString(agentObj?.["name"]) ?? "unknown"
-        headerModel = asNonEmptyString(agentObj?.["model_name"]) ?? ""
-        const extra = asRecord(sess["extra"])
-        cwd = asNonEmptyString(extra?.["cwd"])
-        gitBranch = asNonEmptyString(extra?.["git_branch"])
-        headerSourceHarness = asNonEmptyString(extra?.["source_harness"])
-        canonicalLines.push(line)
-      } else if (recType === "step") {
-        if (!hasSession) {
-          return {
-            ok: false,
-            status: 400,
-            code: "step_before_session",
-            message: `ATIF 'step' record before 'session' on line ${i + 1}.`
-          }
-        }
-        if (rawSteps.length >= MAX_ATIF_STEPS) {
-          return {
-            ok: false,
-            status: 413,
-            code: "too_many_steps",
-            message: `ATIF trace exceeds maximum step limit (${MAX_ATIF_STEPS}).`
-          }
-        }
-        const st = asRecord(parsedObj["step"])
-        if (!st) {
-          return {
-            ok: false,
-            status: 400,
-            code: "invalid_step",
-            message: `Missing 'step' object on line ${i + 1}.`
-          }
-        }
-        rawSteps.push(st)
-        canonicalLines.push(line)
-      } else if (recType === "end") {
-        if (!hasSession) {
-          return {
-            ok: false,
-            status: 400,
-            code: "end_before_session",
-            message: `ATIF 'end' record before 'session' on line ${i + 1}.`
-          }
-        }
-        hasEnd = true
-        endedAt = asNonEmptyString(parsedObj["at"])
-        state = parsedObj["state"] === "interrupted" ? "interrupted" : "ended"
-        canonicalLines.push(line)
-      } else {
-        return {
-          ok: false,
-          status: 400,
-          code: "unknown_record",
-          message: `Unknown ATIF record type "${String(recType)}" on line ${i + 1}.`
-        }
-      }
-    }
-    if (!hasSession) {
-      return {
-        ok: false,
-        status: 400,
-        code: "missing_session",
-        message: "ATIF log is missing its opening 'session' record."
-      }
-    }
-    if (!hasEnd) {
-      state = "interrupted"
+  const { records, jsonl: canonicalAtifJsonl, detectedKind } = upgraded
+  const byteLength = utf8ByteLength(canonicalAtifJsonl)
+  if (byteLength > maxBytes) {
+    return {
+      ok: false,
+      status: 413,
+      code: "trace_too_large",
+      message: `Normalized ATIF v2.0 trace exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB.`
     }
   }
 
-  // Validate every step and build data-mining indices.
-  const steps: Array<AtifTraceStepSummary> = []
+  const firstRec = records[0]
+  if (!firstRec || firstRec.type !== "meta") {
+    return {
+      ok: false,
+      status: 400,
+      code: "missing_meta",
+      message: "ATIF v2.0 document must start with a line-1 'meta' record."
+    }
+  }
+  const declaredVer = asNonEmptyString(firstRec.meta?.schema_version) ?? ""
+  if (!/^ATIF-v2\.\d+$/.test(declaredVer)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "invalid_schema_version",
+      message: `Unsupported ATIF v2 schema_version "${declaredVer}".`
+    }
+  }
+
+  const trajRecords = records.filter(
+    (r): r is AtifTrajectoryRecord => r.type === "trajectory"
+  )
+  const stepRecords = records.filter((r): r is AtifStepRecord => r.type === "step")
+
+  if (trajRecords.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: "missing_trajectory",
+      message: "ATIF v2.0 document contains zero 'trajectory' records."
+    }
+  }
+  if (stepRecords.length > MAX_ATIF_STEPS) {
+    return {
+      ok: false,
+      status: 413,
+      code: "too_many_steps",
+      message: `ATIF trace exceeds maximum step limit (${MAX_ATIF_STEPS}).`
+    }
+  }
+
+  // Validate record ordering (`trajectory` before its `step` records, contiguous `step_id`s)
+  const seenTrajIds = new Set<string>()
+  const lastStepIdByTraj = new Map<string, number>()
+  const firstStepExpected = new Map<string, number>()
+
+  for (const r of records) {
+    if (r.type === "trajectory") {
+      if (seenTrajIds.has(r.trajectory_id)) {
+        return {
+          ok: false,
+          status: 400,
+          code: "duplicate_trajectory",
+          message: `Duplicate trajectory_id "${r.trajectory_id}".`
+        }
+      }
+      seenTrajIds.add(r.trajectory_id)
+      firstStepExpected.set(r.trajectory_id, r.trajectory.first_step_id ?? 1)
+    } else if (r.type === "step") {
+      if (!seenTrajIds.has(r.trajectory_id)) {
+        return {
+          ok: false,
+          status: 400,
+          code: "step_before_trajectory",
+          message: `Step record for "${r.trajectory_id}" appeared before its trajectory record.`
+        }
+      }
+      const sid = asFiniteNumber(r.step.step_id)
+      if (sid === undefined || sid < 1 || Math.floor(sid) !== sid) {
+        return {
+          ok: false,
+          status: 400,
+          code: "invalid_step",
+          message: `ATIF step in "${r.trajectory_id}" has invalid step_id (${String(r.step.step_id)}).`
+        }
+      }
+      const prevSid = lastStepIdByTraj.get(r.trajectory_id)
+      const expectedSid = prevSid !== undefined ? prevSid + 1 : (firstStepExpected.get(r.trajectory_id) ?? 1)
+      if (sid !== expectedSid) {
+        return {
+          ok: false,
+          status: 400,
+          code: "non_contiguous_step_id",
+          message: `Expected step_id ${expectedSid} in "${r.trajectory_id}", got ${sid}.`
+        }
+      }
+      lastStepIdByTraj.set(r.trajectory_id, sid)
+    }
+  }
+
+  const rootTraj =
+    trajRecords.find((t) => !t.trajectory.parent_trajectory_id) ?? trajRecords[0]!
+  const rootId = rootTraj.trajectory_id
+  const sessionId = rootTraj.session_id ?? ""
+  const agentName = asNonEmptyString(rootTraj.trajectory.agent?.name) ?? "unknown"
+  const env0 = rootTraj.trajectory.environments?.[0]
+  const cwd = asNonEmptyString(env0?.cwd)
+  const gitBranch = asNonEmptyString(env0?.vcs?.branch)
+
+  const oaTraceExt = rootTraj.trajectory.extensions?.[ATIF_EXT_OPENAGENTS_TRACE]
+  const headerSourceHarness = asNonEmptyString(oaTraceExt?.["source_harness"])
+
   const modelSet = new Set<string>()
   const toolSet = new Set<string>()
-  if (headerModel.length > 0) modelSet.add(headerModel)
+  for (const tr of trajRecords) {
+    const mName = asNonEmptyString(tr.trajectory.agent?.model?.name)
+    if (mName) modelSet.add(mName)
+  }
 
+  const rootStepSummaries: Array<AtifTraceStepSummary> = []
   let turnCount = 0
   let toolCallCount = 0
   let failedToolCallCount = 0
@@ -853,47 +828,62 @@ export const parseAndValidateAtif = (
   let completionTokens = 0
   let cachedTokens = 0
   let costUsdMicros = 0
+  let startedAt = asNonEmptyString(rootTraj.trajectory.start_time)
+  let endedAt = asNonEmptyString(rootTraj.trajectory.end_time)
 
-  for (let i = 0; i < rawSteps.length; i++) {
-    const res = extractStepSummary(rawSteps[i]!, i + 1)
+  for (let i = 0; i < stepRecords.length; i += 1) {
+    const sr = stepRecords[i]!
+    const res = extractV2StepSummary(sr.step, i + 1)
     if (!res.ok) {
       return { ok: false, status: 400, code: "invalid_step", message: res.message }
     }
     const s = res.summary
-    steps.push(s)
-    if (s.source === "user") turnCount += 1
+    const isRoot = sr.trajectory_id === rootId
+    const isNative = !sr.step.original_trajectory_id
+
+    if (isRoot) {
+      rootStepSummaries.push(s)
+      if (s.source === "user") turnCount += 1
+    }
     if (s.modelName) modelSet.add(s.modelName)
     if (!startedAt && s.timestamp) startedAt = s.timestamp
-    if (s.timestamp) endedAt = s.timestamp
-    for (const tc of s.toolCalls) {
-      toolCallCount += 1
-      toolSet.add(tc.functionName)
-    }
-    failedToolCallCount += res.toolErrors
-    if (s.promptTokens !== undefined) promptTokens += s.promptTokens
-    if (s.completionTokens !== undefined) completionTokens += s.completionTokens
-    if (s.cachedTokens !== undefined) cachedTokens += s.cachedTokens
-    if (s.costUsdMicros !== undefined) costUsdMicros += s.costUsdMicros
-  }
+    if (s.timestamp && (!endedAt || s.timestamp > endedAt)) endedAt = s.timestamp
 
-  // Preserve exact uploaded `.atif.jsonl` bytes when already JSONL (preserving exact SHA-256),
-  // or emit normalized `.atif.jsonl` when converted from a single ATIF JSON document.
-  const canonicalAtifJsonl = parsedAsSingleDocument
-    ? `${canonicalLines.join("\n")}\n`
-    : rawInput.endsWith("\n")
-      ? rawInput
-      : `${rawInput}\n`
-  const byteLength = utf8ByteLength(canonicalAtifJsonl)
-  if (byteLength > maxBytes) {
-    return {
-      ok: false,
-      status: 413,
-      code: "trace_too_large",
-      message: `Normalized ATIF trace exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB.`
+    if (isNative) {
+      if (isRoot) {
+        for (const tc of s.toolCalls) {
+          toolCallCount += 1
+          toolSet.add(tc.functionName)
+        }
+        failedToolCallCount += res.toolErrors
+      } else {
+        for (const tc of s.toolCalls) {
+          toolSet.add(tc.functionName)
+        }
+      }
+      if (s.promptTokens !== undefined) promptTokens += s.promptTokens
+      if (s.completionTokens !== undefined) completionTokens += s.completionTokens
+      if (s.cachedTokens !== undefined) cachedTokens += s.cachedTokens
+      if (s.costUsdMicros !== undefined) costUsdMicros += s.costUsdMicros
     }
   }
 
-  // Server-side fail-closed secret tripwire.
+  // Honor explicit `Trajectory.final_metrics` when individual steps omitted `metrics`
+  const rootFm = rootTraj.trajectory.final_metrics
+  if (promptTokens === 0 && rootFm?.total_input_tokens !== undefined) {
+    promptTokens = Math.max(0, Math.floor(rootFm.total_input_tokens))
+  }
+  if (completionTokens === 0 && rootFm?.total_output_tokens !== undefined) {
+    completionTokens = Math.max(0, Math.floor(rootFm.total_output_tokens))
+  }
+  if (cachedTokens === 0 && rootFm?.total_cache_read_tokens !== undefined) {
+    cachedTokens = Math.max(0, Math.floor(rootFm.total_cache_read_tokens))
+  }
+  if (costUsdMicros === 0 && rootFm?.total_cost_usd !== undefined) {
+    costUsdMicros = Math.max(0, Math.round(rootFm.total_cost_usd * 1_000_000))
+  }
+
+  // Fail-closed server-side secret tripwire
   if (options?.skipSecretScan !== true) {
     const scan = scanAtifForSecrets(canonicalAtifJsonl)
     if (!scan.ok) {
@@ -908,44 +898,73 @@ export const parseAndValidateAtif = (
   }
 
   const artifactSha256 = computeSha256Hex(canonicalAtifJsonl)
-  const stepsDigest = computeAtifStepsDigest(rawSteps)
+  const rawNormalizedInput = rawInput.endsWith("\n") ? rawInput : `${rawInput}\n`
+  const rawInputSha256 = computeSha256Hex(rawNormalizedInput)
 
-  if (
-    options?.expectedArtifactSha256 &&
-    options.expectedArtifactSha256.trim().toLowerCase() !== artifactSha256
-  ) {
-    return {
-      ok: false,
-      status: 400,
-      code: "artifact_digest_mismatch",
-      message: "Uploaded ATIF payload SHA-256 does not match expected digest."
+  const digestPayload =
+    trajRecords.length === 1
+      ? stepRecords.map((sr) => sr.step)
+      : stepRecords.map((sr) => ({ trajectory_id: sr.trajectory_id, step: sr.step }))
+  const stepsDigest = computeAtifStepsDigest(digestPayload)
+
+  if (options?.expectedArtifactSha256) {
+    const wantSha = options.expectedArtifactSha256.trim().toLowerCase()
+    if (wantSha !== artifactSha256 && wantSha !== rawInputSha256) {
+      return {
+        ok: false,
+        status: 400,
+        code: "artifact_digest_mismatch",
+        message: "Uploaded ATIF payload SHA-256 does not match expected digest."
+      }
     }
   }
-  if (
-    options?.expectedStepsDigest &&
-    options.expectedStepsDigest.trim().toLowerCase() !== stepsDigest
-  ) {
-    return {
-      ok: false,
-      status: 400,
-      code: "steps_digest_mismatch",
-      message: "Computed ATIF steps_digest does not match expected steps_digest."
+
+  if (options?.expectedStepsDigest) {
+    const wantSteps = options.expectedStepsDigest.trim().toLowerCase()
+    const legacyStepsDigest =
+      detectedKind === "oa_v1_jsonl" || detectedKind === "v1_json"
+        ? extractLegacyStepsDigestIfPossible(rawInput)
+        : undefined
+    if (wantSteps !== stepsDigest && wantSteps !== legacyStepsDigest) {
+      return {
+        ok: false,
+        status: 400,
+        code: "steps_digest_mismatch",
+        message: "Computed ATIF steps_digest does not match expected steps_digest."
+      }
     }
   }
+
+  const status = rootTraj.trajectory.status ?? "completed"
+  const state: AtifTraceState =
+    status === "cancelled" || status === "failed" || status === "running"
+      ? "interrupted"
+      : "ended"
 
   const sourceHarness = normalizeAtifSource(
     options?.source ?? headerSourceHarness ?? (agentName !== "unknown" ? agentName : undefined)
   )
-  const resolvedTrajectoryId = trajectoryId || options?.externalSessionId?.trim() || `atif_${artifactSha256.slice(0, 16)}`
-  const resolvedExternalId = (options?.externalSessionId?.trim() || sessionId || resolvedTrajectoryId).slice(0, 256)
-  const project =
-    (options?.project?.trim() || deriveProjectFromCwd(cwd) || sourceHarness).slice(0, 120)
-  const title = deriveTitleFromSteps(options?.title, steps, resolvedExternalId)
+  const resolvedTrajectoryId =
+    rootId || options?.externalSessionId?.trim() || `atif_${artifactSha256.slice(0, 16)}`
+  const resolvedExternalId = (
+    options?.externalSessionId?.trim() ||
+    sessionId ||
+    resolvedTrajectoryId
+  ).slice(0, 256)
+  const project = (
+    options?.project?.trim() ||
+    deriveProjectFromCwd(cwd) ||
+    sourceHarness
+  ).slice(0, 120)
+  const title = deriveTitleFromSteps(
+    options?.title ?? rootTraj.trajectory.title,
+    rootStepSummaries,
+    resolvedExternalId
+  )
   const modelNames = Array.from(modelSet).sort().slice(0, 32)
   const toolNames = Array.from(toolSet).sort().slice(0, 64)
-  const tags = normalizeTags(options?.tags)
+  const tags = normalizeTags(options?.tags ?? rootTraj.trajectory.tags)
 
-  // Build compact searchable digest for fast server-side full-text mining without blob reads.
   const searchParts: Array<string> = [
     title,
     project,
@@ -957,7 +976,7 @@ export const parseAndValidateAtif = (
     ...tags
   ]
   let searchChars = searchParts.join(" ").length
-  for (const step of steps) {
+  for (const step of rootStepSummaries) {
     if (searchChars >= MAX_ATIF_SEARCH_TEXT_CHARS) break
     const piece = step.messagePreview.replace(/\s+/g, " ").trim()
     if (piece.length > 0) {
@@ -980,10 +999,11 @@ export const parseAndValidateAtif = (
     ok: true,
     parsed: {
       canonicalAtifJsonl,
+      records,
       byteLength,
       artifactSha256,
       stepsDigest,
-      schemaVersion,
+      schemaVersion: ATIF_V2_SCHEMA_VERSION,
       trajectoryId: resolvedTrajectoryId,
       externalSessionId: resolvedExternalId,
       sourceHarness,
@@ -996,7 +1016,7 @@ export const parseAndValidateAtif = (
       toolNames,
       tags,
       state,
-      stepCount: steps.length,
+      stepCount: rootStepSummaries.length,
       turnCount,
       toolCallCount,
       failedToolCallCount,
@@ -1007,7 +1027,7 @@ export const parseAndValidateAtif = (
       ...(startedAt !== undefined ? { startedAt } : {}),
       ...(endedAt !== undefined ? { endedAt } : {}),
       searchText,
-      steps
+      steps: rootStepSummaries
     }
   }
 }

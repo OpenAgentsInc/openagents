@@ -1,5 +1,5 @@
 {
-  "routeCount": 305,
+  "routeCount": 306,
   "tags": [
     {
       "name": "Auth",
@@ -63,7 +63,7 @@
     },
     {
       "name": "Traces",
-      "count": 13
+      "count": 14
     },
     {
       "name": "Voice",
@@ -2040,7 +2040,7 @@
       "path": "/api/v1/conversations/import",
       "authScope": "authenticated",
       "tag": "Conversations",
-      "summary": "Import an ATIF-v1.8 or multi-harness conversation into Convex for OpenAgents Cloud continuation",
+      "summary": "Import an ATIF-v2.0 or multi-harness conversation into Convex for OpenAgents Cloud continuation",
       "source": "apps/web/src/server/routes/conversationSyncRoutes.ts"
     },
     {
@@ -2232,7 +2232,7 @@
       "path": "/api/v1/traces",
       "authScope": "authenticated",
       "tag": "Traces",
-      "summary": "Ingest a raw JSONL or JSON-wrapped ATIF-v1.8 trace into the archive",
+      "summary": "Ingest a raw JSONL or JSON-wrapped ATIF-v2.0 trace (auto-upgrading ATIF-v1.x) into the archive",
       "source": "apps/web/src/server/routes/traceRoutes.ts"
     },
     {
@@ -2297,6 +2297,14 @@
       "authScope": "authenticated",
       "tag": "Traces",
       "summary": "Compute aggregate ATIF trace archive counts, token usage, and error rates",
+      "source": "apps/web/src/server/routes/traceRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/traces/upgrade-v2",
+      "authScope": "authenticated",
+      "tag": "Traces",
+      "summary": "Upgrade legacy ATIF-v1.x archived traces owned by the account to ATIF-v2.0",
       "source": "apps/web/src/server/routes/traceRoutes.ts"
     },
     {

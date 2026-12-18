@@ -47,53 +47,79 @@ const sampleCanonicalAtif = (opts?: {
   return (
     [
       JSON.stringify({
-        record: "session",
-        schema_version: "ATIF-v1.8",
-        at: "2026-12-03T12:00:00Z",
-        session: {
-          trajectory_id: sid,
-          session_id: sid,
-          agent: { name: "antigravity", model_name: model },
-          extra: { source_harness: "antigravity", title: "ATIF Importer Audit", cwd: "/work/openagents" }
+        type: "meta",
+        meta: {
+          schema_version: "ATIF-v2.0",
+          document_type: "trajectories",
+          create_time: "2026-12-03T12:00:00Z"
         }
       }),
       JSON.stringify({
-        record: "step",
+        type: "session",
+        session_id: sid,
+        session: {
+          title: "ATIF Importer Audit",
+          start_time: "2026-12-03T12:00:00Z",
+          end_time: "2026-12-03T12:00:05Z"
+        }
+      }),
+      JSON.stringify({
+        type: "trajectory",
+        session_id: sid,
+        trajectory_id: sid,
+        trajectory: {
+          title: "ATIF Importer Audit",
+          status: "completed",
+          start_time: "2026-12-03T12:00:00Z",
+          end_time: "2026-12-03T12:00:05Z",
+          agent: { name: "antigravity", model: { name: model } },
+          environments: [{ name: "host", cwd: "/work/openagents" }],
+          extensions: {
+            "com.openagents.trace": {
+              source_harness: "antigravity",
+              title: "ATIF Importer Audit",
+              cwd: "/work/openagents"
+            }
+          }
+        }
+      }),
+      JSON.stringify({
+        type: "step",
+        session_id: sid,
+        trajectory_id: sid,
         step: {
           step_id: 1,
-          timestamp: "2026-12-03T12:00:01Z",
+          start_time: "2026-12-03T12:00:01Z",
           source: "user",
-          message: userMsg
+          content: [{ type: "text", text: userMsg }]
         }
       }),
       JSON.stringify({
-        record: "step",
+        type: "step",
+        session_id: sid,
+        trajectory_id: sid,
         step: {
           step_id: 2,
-          timestamp: "2026-12-03T12:00:03Z",
+          start_time: "2026-12-03T12:00:03Z",
           source: "agent",
-          model_name: model,
-          reasoning_content: "Checking apps/web/src/server/ConversationImportService.ts",
-          message: agentMsg,
-          tool_calls: [
+          model: { name: model },
+          content: [
+            { type: "reasoning", reasoning: { text: "Checking apps/web/src/server/ConversationImportService.ts" } },
+            { type: "text", text: agentMsg },
+            { type: "action", action_id: "call_1" }
+          ],
+          actions: [
             {
-              tool_call_id: "call_1",
-              function_name: "read",
-              arguments: { path: "apps/web/src/server/ConversationImportService.ts" }
+              action_id: "call_1",
+              type: "tool",
+              name: "read",
+              arguments: { path: "apps/web/src/server/ConversationImportService.ts" },
+              output: [{ type: "text", text: "export const importConversationFromRaw = ..." }]
             }
           ],
-          observation: {
-            results: [
-              {
-                source_call_id: "call_1",
-                content: "export const importConversationFromRaw = ..."
-              }
-            ]
-          },
-          metrics: { prompt_tokens: 900, completion_tokens: 150, cached_tokens: 300, cost_usd: 0.008 }
+          metrics: { input_tokens: 900, output_tokens: 150, cache_read_tokens: 300, cost_usd: 0.008 }
         }
-      }),
-      JSON.stringify({ record: "end", at: "2026-12-03T12:00:05Z", state: "ended" })
+      })
     ].join("\n") + "\n"
   )
 }
@@ -148,7 +174,7 @@ const bearerFor = (accountId: string) =>
   `Bearer ${signNativeAccessToken({ accountId, kind: "person", label: accountId }, SECRET)}`
 
 describe("Full ATIF Conversation Importer & Cloud Continuation (#14334)", () => {
-  it("imports ATIF-v1.8 into Convex/SessionEventStore, hydrates SessionHub snapshot, and cross-archives trace", async () => {
+  it("imports ATIF-v2.0 into Convex/SessionEventStore, hydrates SessionHub snapshot, and cross-archives trace", async () => {
     const { handler, dispose } = buildTestHandler()
     try {
       const auth = bearerFor("acct_alice")

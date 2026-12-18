@@ -40,11 +40,11 @@
         },
         {
           "name": "export",
-          "summary": "Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)"
+          "summary": "Export a saved session as ATIF-v2.0 (--atif|--jsonl|--events|--md|--upgrade)"
         },
         {
           "name": "replay-policy",
-          "summary": "Replay ATIF-v1.8 traces under a PolicyManifest ($0 executor)"
+          "summary": "Replay ATIF-v2.0 traces under a PolicyManifest ($0 executor)"
         },
         {
           "name": "acp",

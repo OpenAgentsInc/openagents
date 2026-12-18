@@ -3,7 +3,7 @@
  *
  * Persists imported conversations into `SessionEventStore` (using chunked batch
  * mutations with KMS/CMEK `oa_v2:` encryption and granular Team ACLs) and archives
- * canonical ATIF-v1.8 traces into `TraceArchiveStore` under the resolved team scope.
+ * canonical ATIF-v2.0 traces into `TraceArchiveStore` under the resolved team scope.
  */
 import { gunzipSync } from "node:zlib"
 import { Data, Effect } from "effect"

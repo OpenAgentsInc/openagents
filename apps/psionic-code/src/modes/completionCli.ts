@@ -41,8 +41,8 @@ export const V02_CLI_SUBCOMMANDS: ReadonlyArray<CompletionSubcommandSpec> = [
     ]
   },
   { name: "resume", description: "Resume a saved local session or import an ATIF trajectory" },
-  { name: "export", description: "Export a saved session as ATIF-v1.8, JSONL, or Markdown" },
-  { name: "replay-policy", description: "Replay ATIF-v1.8 traces under a PolicyManifest" },
+  { name: "export", description: "Export a saved session as ATIF-v2.0, event stream, or Markdown" },
+  { name: "replay-policy", description: "Replay ATIF-v2.0 traces under a PolicyManifest" },
   { name: "acp", description: "Run bidirectional ACP JSON-RPC 2.0 server over stdio" },
   {
     name: "mcp",
@@ -196,10 +196,12 @@ export const V02_CLI_FLAGS: ReadonlyArray<CompletionFlagSpec> = [
     long: "--format",
     short: "-f",
     description: "Export format",
-    values: ["atif", "jsonl", "md"]
+    values: ["atif", "jsonl", "events", "md"]
   },
-  { long: "--atif", description: "Export as ATIF-v1.8 JSON" },
-  { long: "--jsonl", description: "Export as ATIF JSONL" },
+  { long: "--atif", description: "Export as ATIF-v2.0 JSONL" },
+  { long: "--jsonl", description: "Export as ATIF-v2.0 JSONL" },
+  { long: "--events", description: "Export as ATIF-v2.0 event stream (.atif-e.jsonl)" },
+  { long: "--upgrade", description: "Upgrade an ATIF file or directory to ATIF-v2.0", takesPath: true },
   { long: "--md", description: "Export as Markdown" },
   { long: "--no-redact", description: "Skip default secret redaction on export" },
   { long: "--raw", description: "Alias for --no-redact on export" },

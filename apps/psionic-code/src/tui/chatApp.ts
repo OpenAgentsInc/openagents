@@ -1744,7 +1744,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const exported = viewedSubagent
         ? exportSubagentAtif({
             record: viewedSubagent, cwd: process.cwd(), provider: session.getEndpoint().provider,
-            format: action.format === "jsonl" ? "jsonl" : action.format === "atif" ? "atif" : undefined,
+            format: action.format && action.format !== "markdown" ? action.format : undefined,
             outputPath: action.outputPath, redact: action.redact, force: action.force
           })
         : (() => {

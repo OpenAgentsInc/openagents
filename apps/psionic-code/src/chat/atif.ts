@@ -1,19 +1,23 @@
 /**
- * Layer 2 — Canonical ATIF-v1.8 trajectory exporter & importer for Psionic Code.
+ * Layer 2 — Canonical Harbor ATIF v2.0 (`ATIF-v2.0`) trajectory exporter,
+ * stream converter, lossless v1->v2 upgrader, and `/resume` importer for Psionic Code.
  *
- * Ports the `/export` ATIF architecture from previous OpenAgents coding agents
- * (`openagents-terminal`, `coder-new`, `openagents-chat`, `openagents-web`) onto
- * `@openagentsinc/shared/atif-traces.ts`:
- * - Exports valid `ATIF-v1.8` JSON documents (`.atif.json`, default) or canonical
- *   `.atif.jsonl` logs (`session` / `step` / `end`) plus Markdown (`.md`).
- * - Redacts secrets deterministically via `redactAtifContent` by default and runs
+ * Built on `@openagentsinc/shared/atif-v2.ts` and `@openagentsinc/shared/atif-traces.ts`:
+ * - Exports valid `ATIF-v2.0` consolidated JSONL trajectories (`.atif.jsonl`, default),
+ *   crash-safe `ATIF-v2.0` event streams (`.atif-e.jsonl`, `--events`), Markdown (`.md`),
+ *   or explicit legacy v1 downgrade (`--atif-v1`).
+ * - Redacts secrets deterministically via `redactAtifContent` by default, records
+ *   `Trajectory.modified_fields`, truncates >16 KiB inline tool outputs with `urn:sha256:`
+ *   `BlobReference` digests via `buildConsolidatedTrajectoriesDocument`, and runs
  *   fail-closed `parseAndValidateAtif` validation before writing a single byte.
- * - Embeds delegated child runs as `subagent_trajectories` and links parent `agent`
- *   tool observations via `subagent_trajectory_ref`.
- * - Preserves existing files with owner-only permissions (`0o700` dir / `0o600` file)
- *   in `~/.openagents/exports/` by default.
- * - Supports reading `.atif.json` / `.atif.jsonl` files back into a `LoadedSession`
- *   so exported trajectories can be inspected or continued without rerunning tools.
+ * - Emits delegated child runs as flat sibling `TrajectoryRecord`s linked via
+ *   `parent_trajectory_id`, `parent_reason: "subagent"`, `parent_step_id`,
+ *   `parent_action_id`, `ancestor_trajectory_ids`, and `Action.canonical.subagent`.
+ * - Stamps typed `Action.canonical` (28 Harbor canonical action variants) and
+ *   `Action.executor` (`"client" | "environment" | "provider" | "external"`) on every tool call.
+ * - Embeds System One (`decision_receipts`, `policy_manifest_digest`, `policy_manifest`,
+ *   `component_spans`) under `extensions["com.openagents.systemone"]` and Psionic Code
+ *   metadata (`goal`, `persistent`, `execution_mode`) under `extensions["com.openagents.psionic-code"]`.
  */
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
@@ -26,10 +30,39 @@ import {
   redactAtifContent,
   type ParsedAtifTrace
 } from "@openagentsinc/shared/atif-traces.ts"
+import {
+  ATIF_EXT_OPENAGENTS_TRACE,
+  ATIF_EXT_PSIONIC_CODE,
+  ATIF_EXT_SYSTEMONE,
+  ATIF_V2_SCHEMA_VERSION,
+  buildConsolidatedTrajectoriesDocument,
+  detectAtifFormat,
+  downgradeV2RecordsToV1Document,
+  inferActionExecutor,
+  inferCanonicalAction,
+  serializeAtifRecordsToJsonl,
+  upgradeAnyAtifToV2Jsonl,
+  type AtifAction,
+  type AtifContentPart,
+  type AtifDocumentMeta,
+  type AtifEnvironmentDefinition,
+  type AtifEventRecord,
+  type AtifFieldModification,
+  type AtifMetaRecord,
+  type AtifOutputContentPart,
+  type AtifRecord,
+  type AtifSession,
+  type AtifSessionRecord,
+  type AtifStep,
+  type AtifStepRecord,
+  type AtifTrajectory,
+  type AtifTrajectoryPatch,
+  type AtifTrajectoryRecord
+} from "@openagentsinc/shared/atif-v2.ts"
 import { makeSessionId, makeToolCallId } from "../contracts/ids.ts"
+import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import type { DecisionAuditReceipt } from "./decisionGate.ts"
-import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
 import type { ThreadGoal } from "./goalMode.ts"
 import type { ChatMessage, ExecutionMode, ReasoningEffortProfile } from "./provider.ts"
 import type { SubagentRecord } from "./subagent.ts"
@@ -40,11 +73,11 @@ import {
   type RestoredToolCall
 } from "./transcript.ts"
 
-export const ATIF_SCHEMA_VERSION = "ATIF-v1.8" as const
+export const ATIF_SCHEMA_VERSION = ATIF_V2_SCHEMA_VERSION
 export const ATIF_AGENT_NAME = "psionic-code" as const
 export const ATIF_SUBAGENT_NAME = "psionic-code-subagent" as const
 
-export type ExportFormat = "atif" | "jsonl" | "markdown"
+export type ExportFormat = "atif" | "jsonl" | "events" | "atif-v1" | "markdown"
 
 export interface ParsedExportArgs {
   readonly format?: ExportFormat | undefined
@@ -55,71 +88,21 @@ export interface ParsedExportArgs {
   readonly error?: string | undefined
 }
 
-export interface AtifToolCall {
-  readonly tool_call_id: string
-  readonly function_name: string
-  readonly arguments: Record<string, unknown>
-  readonly extra?: Record<string, unknown> | undefined
-}
-
-export interface AtifSubagentRef {
-  readonly session_id: string
-  readonly trajectory_id: string
-  readonly extra?: Record<string, unknown> | undefined
-}
-
-export interface AtifObservationResult {
-  readonly source_call_id: string
-  readonly content: string
-  readonly subagent_trajectory_ref?: ReadonlyArray<AtifSubagentRef> | undefined
-  readonly extra?: Record<string, unknown> | undefined
-}
-
-export interface AtifStepMetrics {
-  readonly prompt_tokens?: number | undefined
-  readonly completion_tokens?: number | undefined
-  readonly cached_tokens?: number | undefined
-  readonly cost_usd?: number | undefined
-}
-
-export interface AtifStep {
-  readonly step_id: number
-  readonly source: "system" | "user" | "agent"
-  readonly timestamp?: string | undefined
-  readonly model_name?: string | undefined
-  readonly message: string
-  readonly reasoning_content?: string | undefined
-  readonly tool_calls?: ReadonlyArray<AtifToolCall> | undefined
-  readonly observation?: {
-    readonly results: ReadonlyArray<AtifObservationResult>
-  } | undefined
-  readonly metrics?: AtifStepMetrics | undefined
-  readonly extra?: Record<string, unknown> | undefined
-}
-
-export interface AtifDocument {
+export interface AtifV2DocumentBundle {
   readonly schema_version: typeof ATIF_SCHEMA_VERSION
   readonly session_id: string
   readonly trajectory_id: string
-  readonly created_at: string
-  readonly state: "ended" | "interrupted"
-  readonly agent: {
-    readonly name: string
-    readonly version: string
-    readonly model_name: string
-    readonly extra: Record<string, unknown>
-  }
+  readonly meta: AtifDocumentMeta
+  readonly session?: AtifSession | undefined
+  readonly trajectory: AtifTrajectory
+  readonly trajectories: ReadonlyArray<AtifTrajectoryRecord>
   readonly steps: ReadonlyArray<AtifStep>
-  readonly subagent_trajectories?: ReadonlyArray<AtifDocument> | undefined
-  readonly final_metrics: {
-    readonly total_prompt_tokens: number
-    readonly total_completion_tokens: number
-    readonly total_cached_tokens?: number | undefined
-    readonly total_steps: number
-    readonly extra: Record<string, unknown>
-  }
-  readonly extra: Record<string, unknown>
+  readonly all_steps: ReadonlyArray<AtifStepRecord>
+  readonly records: ReadonlyArray<AtifRecord>
+  readonly canonical_jsonl: string
 }
+
+export type AtifDocument = AtifV2DocumentBundle
 
 export interface BuildAtifDocumentOptions {
   readonly sessionId: string
@@ -140,6 +123,7 @@ export interface BuildAtifDocumentOptions {
   readonly decisionReceipts?: ReadonlyArray<DecisionAuditReceipt> | undefined
   readonly policyManifest?: PolicyManifest | undefined
   readonly componentSpans?: ReadonlyArray<ComponentTraceSpan> | undefined
+  readonly replayLabels?: Readonly<Record<string, boolean>> | undefined
   readonly gitBranch?: string | undefined
   readonly redact?: boolean | undefined
 }
@@ -159,9 +143,16 @@ export interface ExportedSessionResult {
   readonly stepCount: number
   readonly subagentCount: number
   readonly redacted: boolean
-  readonly schemaVersion?: typeof ATIF_SCHEMA_VERSION | undefined
+  readonly schemaVersion?: string | undefined
   readonly artifactSha256?: string | undefined
   readonly stepsDigest?: string | undefined
+}
+
+export interface UpgradeAtifResult {
+  readonly scanned: number
+  readonly upgraded: number
+  readonly alreadyV2: number
+  readonly outputPaths: ReadonlyArray<string>
 }
 
 const UnknownJsonSchema = Schema.fromJsonString(Schema.Unknown)
@@ -227,8 +218,12 @@ export function detectGitBranch(cwd: string): string | undefined {
 
 function parseFormatToken(token: string): ExportFormat | undefined {
   const lower = token.trim().toLowerCase()
-  if (lower === "atif" || lower === "json" || lower === "atif-json") return "atif"
+  if (lower === "atif" || lower === "atif-v2" || lower === "v2") return "atif"
   if (lower === "jsonl" || lower === "atif-jsonl" || lower === "log") return "jsonl"
+  if (lower === "events" || lower === "atif-e" || lower === "stream") return "events"
+  if (lower === "atif-v1" || lower === "v1" || lower === "json" || lower === "atif-json") {
+    return "atif-v1"
+  }
   if (lower === "md" || lower === "markdown") return "markdown"
   return undefined
 }
@@ -237,6 +232,7 @@ export function inferExportFormatFromPath(outputPath: string | undefined): Expor
   if (!outputPath) return "atif"
   const lower = outputPath.trim().toLowerCase()
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown"
+  if (lower.endsWith(".atif-e.jsonl")) return "events"
   if (lower.endsWith(".atif.jsonl") || lower.endsWith(".jsonl")) return "jsonl"
   return "atif"
 }
@@ -285,12 +281,20 @@ export function parseExportArgs(rawArgs: string): ParsedExportArgs {
 
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i]!
-    if (token === "--atif" || token === "--json") {
+    if (token === "--atif" || token === "--atif-v2") {
       format = "atif"
       continue
     }
     if (token === "--jsonl" || token === "--atif-jsonl") {
       format = "jsonl"
+      continue
+    }
+    if (token === "--events" || token === "--atif-e") {
+      format = "events"
+      continue
+    }
+    if (token === "--atif-v1" || token === "--json") {
+      format = "atif-v1"
       continue
     }
     if (token === "--md" || token === "--markdown") {
@@ -320,7 +324,7 @@ export function parseExportArgs(rawArgs: string): ParsedExportArgs {
           redact,
           allSubagents,
           force,
-          error: "Missing value for --format. Expected: atif, jsonl, or md."
+          error: "Missing value for --format. Expected: atif, jsonl, events, atif-v1, or md."
         }
       }
       const parsedFmt = parseFormatToken(next)
@@ -329,7 +333,7 @@ export function parseExportArgs(rawArgs: string): ParsedExportArgs {
           redact,
           allSubagents,
           force,
-          error: `Unknown export format "${next}". Expected: atif, jsonl, or md.`
+          error: `Unknown export format "${next}". Expected: atif, jsonl, events, atif-v1, or md.`
         }
       }
       format = parsedFmt
@@ -355,7 +359,7 @@ export function parseExportArgs(rawArgs: string): ParsedExportArgs {
         redact,
         allSubagents,
         force,
-        error: `Unknown /export flag "${token}". Usage: /export [path] [--atif|--jsonl|--md] [--no-redact] [--all] [--force]`
+        error: `Unknown /export flag "${token}". Usage: /export [path] [--atif|--jsonl|--events|--md] [--no-redact] [--all] [--force]`
       }
     }
     if (!outputPath) {
@@ -365,7 +369,7 @@ export function parseExportArgs(rawArgs: string): ParsedExportArgs {
         redact,
         allSubagents,
         force,
-        error: `Unexpected extra argument "${token}". Usage: /export [path] [--atif|--jsonl|--md] [--no-redact] [--all] [--force]`
+        error: `Unexpected extra argument "${token}". Usage: /export [path] [--atif|--jsonl|--events|--md] [--no-redact] [--all] [--force]`
       }
     }
   }
@@ -411,17 +415,21 @@ function isToolErrorContent(content: string): boolean {
   return false
 }
 
-function redactValueDeep(value: unknown): unknown {
+function redactValueDeepCounting(value: unknown, counter: { count: number }): unknown {
   if (typeof value === "string") {
-    return redactAtifContent(value)
+    const redacted = redactAtifContent(value)
+    if (redacted !== value) {
+      counter.count += 1
+    }
+    return redacted
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactValueDeep(item))
+    return value.map((item) => redactValueDeepCounting(item, counter))
   }
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {}
     for (const [key, val] of Object.entries(value)) {
-      out[key] = redactValueDeep(val)
+      out[key] = redactValueDeepCounting(val, counter)
     }
     return out
   }
@@ -456,20 +464,134 @@ function matchSubagentForToolCall(
   return undefined
 }
 
-export function buildSubagentAtifDocument(
-  record: SubagentRecord,
-  options: {
-    readonly cwd: string
-    readonly provider?: string | undefined
-    readonly exportedAt?: Date | undefined
-    readonly gitBranch?: string | undefined
-    readonly redact?: boolean | undefined
+function buildHostEnvironment(cwd: string, gitBranch?: string): AtifEnvironmentDefinition {
+  return {
+    name: "host",
+    os: process.platform,
+    arch: process.arch,
+    cwd,
+    ...(gitBranch
+      ? {
+          vcs: {
+            system: "git",
+            branch: gitBranch
+          }
+        }
+      : {})
   }
-): AtifDocument {
+}
+
+function buildContentParts(
+  text: string,
+  reasoning?: string | undefined,
+  actionIds?: ReadonlyArray<string> | undefined
+): ReadonlyArray<AtifContentPart> {
+  const parts: Array<AtifContentPart> = []
+  if (reasoning && reasoning.trim().length > 0) {
+    parts.push({ type: "reasoning", reasoning: { text: reasoning } })
+  }
+  if (text.length > 0) {
+    parts.push({ type: "text", text })
+  }
+  if (actionIds && actionIds.length > 0) {
+    for (const actionId of actionIds) {
+      parts.push({ type: "action", action_id: actionId })
+    }
+  }
+  return parts
+}
+
+function buildModifiedFieldsForRedactions(
+  redactionCount: number
+): Record<string, AtifFieldModification> | undefined {
+  if (redactionCount <= 0) return undefined
+  return {
+    trajectory: {
+      redactions: [
+        {
+          strategy: "masked",
+          reason: "secret",
+          code: "openagents.secret_scrubber",
+          count: redactionCount
+        }
+      ]
+    }
+  }
+}
+
+function buildBundleFromConsolidatedRecords(params: {
+  readonly sessionId: string
+  readonly rootTrajectoryId: string
+  readonly records: ReadonlyArray<AtifRecord>
+}): AtifV2DocumentBundle {
+  const metaRec = params.records.find((r): r is AtifMetaRecord => r.type === "meta")
+  const sessionRec = params.records.find((r): r is AtifSessionRecord => r.type === "session")
+  const trajectories = params.records.filter(
+    (r): r is AtifTrajectoryRecord => r.type === "trajectory"
+  )
+  const allSteps = params.records.filter((r): r is AtifStepRecord => r.type === "step")
+  const rootTrajRec =
+    trajectories.find((t) => t.trajectory_id === params.rootTrajectoryId) ??
+    trajectories.find((t) => !t.trajectory.parent_trajectory_id) ??
+    trajectories[0]
+
+  const rootSteps = allSteps
+    .filter((s) => s.trajectory_id === (rootTrajRec?.trajectory_id ?? params.rootTrajectoryId))
+    .map((s) => s.step)
+
+  const canonicalJsonl = serializeAtifRecordsToJsonl(params.records)
+  return {
+    schema_version: ATIF_SCHEMA_VERSION,
+    session_id: params.sessionId,
+    trajectory_id: rootTrajRec?.trajectory_id ?? params.rootTrajectoryId,
+    meta: metaRec?.meta ?? {
+      schema_version: ATIF_SCHEMA_VERSION,
+      document_type: "trajectories"
+    },
+    ...(sessionRec ? { session: sessionRec.session } : {}),
+    trajectory: rootTrajRec?.trajectory ?? { status: "completed" },
+    trajectories,
+    steps: rootSteps,
+    all_steps: allSteps,
+    records: params.records,
+    canonical_jsonl: canonicalJsonl
+  }
+}
+
+export interface SubagentBuildOptions {
+  readonly cwd: string
+  readonly sessionId?: string | undefined
+  readonly parentTrajectoryId?: string | undefined
+  readonly parentActionId?: string | undefined
+  readonly provider?: string | undefined
+  readonly exportedAt?: Date | undefined
+  readonly gitBranch?: string | undefined
+  readonly redact?: boolean | undefined
+}
+
+export function buildSubagentTrajectoryUnit(
+  record: SubagentRecord,
+  options: SubagentBuildOptions
+): {
+  readonly sessionId?: string | undefined
+  readonly trajectoryId: string
+  readonly trajectory: AtifTrajectoryPatch
+  readonly steps: ReadonlyArray<AtifStep>
+} {
   const exportedAt = options.exportedAt ?? new Date()
   const createdAt = new Date(record.startTime).toISOString()
   const endedAt = record.endTime !== undefined ? new Date(record.endTime).toISOString() : undefined
+  const status: AtifTrajectoryPatch["status"] =
+    record.status === "completed"
+      ? "completed"
+      : record.status === "failed"
+        ? "failed"
+        : "cancelled"
   const state: "ended" | "interrupted" = record.status === "completed" ? "ended" : "interrupted"
+  const redact = options.redact !== false
+  const redactionCounter = { count: 0 }
+  const scrubString = (s: string): string =>
+    redact ? (redactValueDeepCounting(s, redactionCounter) as string) : s
 
   const steps: Array<AtifStep> = []
   let nextStepId = 1
@@ -480,9 +602,11 @@ export function buildSubagentAtifDocument(
   let searchCallsTotal = 0
   let largestToolResultChars = 0
 
-  const stepTag: Record<string, unknown> = {
-    agent: record.subagentType,
-    delegation_id: record.id
+  const stepExt = {
+    [ATIF_EXT_PSIONIC_CODE]: {
+      subagent_type: record.subagentType,
+      subagent_id: record.id
+    }
   }
 
   for (const entry of record.entries) {
@@ -490,15 +614,16 @@ export function buildSubagentAtifDocument(
       steps.push({
         step_id: nextStepId,
         source: "user",
-        timestamp: createdAt,
-        message: entry.text,
-        extra: { ...stepTag }
+        start_time: createdAt,
+        content: [{ type: "text", text: scrubString(entry.text) }],
+        extensions: stepExt
       })
       nextStepId += 1
       continue
     }
     if (entry.kind === "thinking") {
-      pendingReasoning = pendingReasoning.length > 0 ? `${pendingReasoning}\n${entry.text}` : entry.text
+      pendingReasoning =
+        pendingReasoning.length > 0 ? `${pendingReasoning}\n${entry.text}` : entry.text
       continue
     }
     if (entry.kind === "tool") {
@@ -510,65 +635,90 @@ export function buildSubagentAtifDocument(
       if (entry.preview.length > largestToolResultChars) {
         largestToolResultChars = entry.preview.length
       }
-      const toolStep: AtifStep = {
-        step_id: nextStepId,
-        source: "agent",
-        model_name: record.model,
-        message: "",
-        ...(pendingReasoning.trim().length > 0 ? { reasoning_content: pendingReasoning.trim() } : {}),
-        tool_calls: [
-          {
-            tool_call_id: entry.id,
-            function_name: entry.name,
-            arguments: { summary: entry.summary }
-          }
-        ],
+      const scrubbedSummary = scrubString(entry.summary)
+      const scrubbedPreview = scrubString(entry.preview)
+      const callArgs = { summary: scrubbedSummary }
+      const canonical = inferCanonicalAction({
+        name: entry.name,
+        arguments: callArgs,
+        outputText: entry.status !== "running" ? scrubbedPreview : undefined,
+        errored: isError,
+        cwd: options.cwd
+      })
+      const action: AtifAction = {
+        action_id: entry.id,
+        type: "tool",
+        name: entry.name,
+        arguments: callArgs,
+        executor: inferActionExecutor(entry.name),
+        environment_name: "host",
+        ...(isError ? { errored: true } : {}),
+        ...(canonical ? { canonical } : {}),
+        ...(entry.durationMs !== undefined
+          ? { extensions: { [ATIF_EXT_PSIONIC_CODE]: { duration_ms: entry.durationMs } } }
+          : {}),
         ...(entry.status !== "running"
           ? {
-              observation: {
-                results: [
-                  {
-                    source_call_id: entry.id,
-                    content: entry.preview,
-                    extra: {
-                      is_error: isError,
-                      ...(entry.durationMs !== undefined ? { duration_ms: entry.durationMs } : {})
-                    }
-                  }
-                ]
-              }
+              output: [{ type: "text", text: scrubbedPreview } satisfies AtifOutputContentPart]
             }
-          : {}),
-        extra: { ...stepTag }
+          : {})
       }
+      const content = buildContentParts(
+        "",
+        pendingReasoning.trim().length > 0 ? scrubString(pendingReasoning.trim()) : undefined,
+        [action.action_id]
+      )
+      steps.push({
+        step_id: nextStepId,
+        source: "agent",
+        model: { name: record.model },
+        stop_reason: "tools",
+        content,
+        actions: [action],
+        extensions: stepExt
+      })
       pendingReasoning = ""
-      steps.push(toolStep)
       nextStepId += 1
       continue
     }
     if (entry.kind === "reply") {
+      const content = buildContentParts(
+        scrubString(entry.text),
+        pendingReasoning.trim().length > 0 ? scrubString(pendingReasoning.trim()) : undefined
+      )
       steps.push({
         step_id: nextStepId,
         source: "agent",
-        ...(endedAt !== undefined ? { timestamp: endedAt } : {}),
-        model_name: record.model,
-        message: entry.text,
-        ...(pendingReasoning.trim().length > 0 ? { reasoning_content: pendingReasoning.trim() } : {}),
-        extra: { ...stepTag }
+        ...(endedAt !== undefined ? { start_time: endedAt, end_time: endedAt } : {}),
+        model: { name: record.model },
+        stop_reason: "completed",
+        ...(content.length > 0 ? { content } : {}),
+        extensions: stepExt
       })
       pendingReasoning = ""
       nextStepId += 1
       continue
     }
     if (entry.kind === "error") {
+      const errText = scrubString(entry.text)
+      const content = buildContentParts(
+        `Error: ${errText}`,
+        pendingReasoning.trim().length > 0 ? scrubString(pendingReasoning.trim()) : undefined
+      )
       steps.push({
         step_id: nextStepId,
         source: "agent",
-        ...(endedAt !== undefined ? { timestamp: endedAt } : {}),
-        model_name: record.model,
-        message: `Error: ${entry.text}`,
-        ...(pendingReasoning.trim().length > 0 ? { reasoning_content: pendingReasoning.trim() } : {}),
-        extra: { ...stepTag, error: true }
+        ...(endedAt !== undefined ? { start_time: endedAt, end_time: endedAt } : {}),
+        model: { name: record.model },
+        stop_reason: "errored",
+        error: { message: errText },
+        content,
+        extensions: {
+          [ATIF_EXT_PSIONIC_CODE]: {
+            ...stepExt[ATIF_EXT_PSIONIC_CODE],
+            error: true
+          }
+        }
       })
       pendingReasoning = ""
       nextStepId += 1
@@ -579,78 +729,167 @@ export function buildSubagentAtifDocument(
     steps.push({
       step_id: 1,
       source: "user",
-      timestamp: createdAt,
-      message: record.prompt,
-      extra: { ...stepTag }
+      start_time: createdAt,
+      content: [{ type: "text", text: scrubString(record.prompt) }],
+      extensions: stepExt
     })
+  }
+
+  const completionTokens = Math.max(0, Math.floor(record.tokenCount))
+  if (completionTokens > 0) {
+    for (let idx = steps.length - 1; idx >= 0; idx -= 1) {
+      if (steps[idx]!.source === "agent") {
+        steps[idx] = {
+          ...steps[idx]!,
+          metrics: {
+            ...(steps[idx]!.metrics ?? {}),
+            input_tokens: 0,
+            output_tokens: completionTokens
+          }
+        }
+        break
+      }
+    }
   }
 
   const wallSeconds =
     Math.max(0, (record.endTime ?? exportedAt.getTime()) - record.startTime) / 1000
+  const modFields = buildModifiedFieldsForRedactions(redactionCounter.count)
 
-  const doc: AtifDocument = {
-    schema_version: ATIF_SCHEMA_VERSION,
-    session_id: record.id,
-    trajectory_id: record.id,
-    created_at: createdAt,
-    state,
+  const trajectory: AtifTrajectoryPatch = {
+    ...(options.parentTrajectoryId
+      ? {
+          parent_trajectory_id: options.parentTrajectoryId,
+          parent_reason: "subagent",
+          ...(options.parentActionId ? { parent_action_id: options.parentActionId } : {})
+        }
+      : {}),
+    title: scrubString(record.description || record.prompt.slice(0, 120)),
+    status,
     agent: {
       name: ATIF_SUBAGENT_NAME,
       version: PSIONIC_CODE_VERSION,
-      model_name: record.model,
-      extra: {
-        door: ATIF_AGENT_NAME,
-        subagent_type: record.subagentType,
-        ...(record.harness ? { harness: record.harness } : {}),
-        ...(record.billingSource ? { billing_source: record.billingSource } : {}),
+      role: record.subagentType,
+      model: {
+        name: record.model,
         ...(options.provider ? { provider: options.provider } : {}),
         ...(record.reasoningEffort ? { reasoning_effort: record.reasoningEffort } : {})
+      },
+      extensions: {
+        [ATIF_EXT_PSIONIC_CODE]: {
+          door: ATIF_AGENT_NAME,
+          subagent_type: record.subagentType,
+          ...(record.harness ? { harness: record.harness } : {}),
+          ...(record.billingSource ? { billing_source: record.billingSource } : {})
+        }
       }
     },
-    steps,
+    environments: [buildHostEnvironment(options.cwd, options.gitBranch)],
     final_metrics: {
-      total_prompt_tokens: 0,
-      total_completion_tokens: Math.max(0, Math.floor(record.tokenCount)),
       total_steps: steps.length,
-      extra: {
-        door: ATIF_AGENT_NAME,
-        calls_total: callsTotal,
-        tool_calls_total: callsTotal,
-        tool_calls_failed: failedCalls,
-        reads_total: readsTotal,
-        search_calls_total: searchCallsTotal,
-        largest_tool_result_chars: largestToolResultChars,
-        wall_seconds: Number(wallSeconds.toFixed(3)),
-        ...(record.estimatedUsd !== undefined ? { estimated_usd: Number(record.estimatedUsd.toFixed(6)) } : {})
+      total_input_tokens: 0,
+      total_output_tokens: completionTokens,
+      ...(record.estimatedUsd !== undefined
+        ? {
+            total_cost_usd: Number(record.estimatedUsd.toFixed(6)),
+            cost_source: "estimated"
+          }
+        : {}),
+      extensions: {
+        [ATIF_EXT_PSIONIC_CODE]: {
+          door: ATIF_AGENT_NAME,
+          calls_total: callsTotal,
+          tool_calls_total: callsTotal,
+          tool_calls_failed: failedCalls,
+          reads_total: readsTotal,
+          search_calls_total: searchCallsTotal,
+          largest_tool_result_chars: largestToolResultChars,
+          wall_seconds: Number(wallSeconds.toFixed(3))
+        }
       }
     },
-    extra: {
-      exporter: ATIF_AGENT_NAME,
-      exported_at: exportedAt.toISOString(),
-      source_harness: "openagents",
-      cwd: options.cwd,
-      ...(options.gitBranch ? { git_branch: options.gitBranch } : {}),
-      agent: record.subagentType,
-      delegation_id: record.id,
-      description: record.description,
-      task: record.prompt,
-      directive: record.prompt,
-      status: record.status,
-      started_at: createdAt,
-      ...(endedAt ? { ended_at: endedAt } : {}),
-      state
+    ...(modFields ? { modified_fields: modFields } : {}),
+    extensions: {
+      [ATIF_EXT_OPENAGENTS_TRACE]: {
+        exporter: ATIF_AGENT_NAME,
+        exported_at: exportedAt.toISOString(),
+        source_harness: "openagents",
+        cwd: options.cwd,
+        ...(options.gitBranch ? { git_branch: options.gitBranch } : {}),
+        directive: scrubString(record.prompt),
+        started_at: createdAt,
+        ...(endedAt ? { ended_at: endedAt } : {}),
+        state
+      },
+      [ATIF_EXT_PSIONIC_CODE]: {
+        subagent_type: record.subagentType,
+        subagent_id: record.id,
+        description: scrubString(record.description),
+        status: record.status
+      }
     }
   }
 
-  return options.redact === false ? doc : (redactValueDeep(doc) as AtifDocument)
+  return {
+    sessionId: options.sessionId ?? record.id,
+    trajectoryId: record.id,
+    trajectory,
+    steps
+  }
 }
 
-export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifDocument {
+export function buildSubagentAtifDocument(
+  record: SubagentRecord,
+  options: {
+    readonly cwd: string
+    readonly provider?: string | undefined
+    readonly exportedAt?: Date | undefined
+    readonly gitBranch?: string | undefined
+    readonly redact?: boolean | undefined
+  }
+): AtifV2DocumentBundle {
+  const exportedAt = options.exportedAt ?? new Date()
+  const unit = buildSubagentTrajectoryUnit(record, {
+    cwd: options.cwd,
+    sessionId: record.id,
+    provider: options.provider,
+    exportedAt,
+    gitBranch: options.gitBranch,
+    redact: options.redact
+  })
+  const records = buildConsolidatedTrajectoriesDocument({
+    trajectories: [unit],
+    sessions: [
+      {
+        sessionId: record.id,
+        session: {
+          title: unit.trajectory.title
+        }
+      }
+    ],
+    createTime: exportedAt.toISOString()
+  })
+  return buildBundleFromConsolidatedRecords({
+    sessionId: record.id,
+    rootTrajectoryId: record.id,
+    records
+  })
+}
+
+export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifV2DocumentBundle {
   const exportedAt = options.exportedAt ?? new Date()
   const createdAt = options.startedAt ?? exportedAt.toISOString()
   const gitBranch = options.gitBranch ?? detectGitBranch(options.cwd)
   const subagents = options.subagents ?? []
   const matchedSubagentIds = new Set<string>()
+  const subagentParentActionIds = new Map<string, string>()
+
+  const redact = options.redact !== false
+  const redactionCounter = { count: 0 }
+  const scrubString = (s: string): string =>
+    redact ? (redactValueDeepCounting(s, redactionCounter) as string) : s
+  const scrubUnknown = <T>(val: T): T =>
+    redact ? (redactValueDeepCounting(val, redactionCounter) as T) : val
 
   const steps: Array<AtifStep> = []
   let nextStepId = 1
@@ -669,41 +908,50 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifDocume
       steps.push({
         step_id: nextStepId,
         source: "system",
-        timestamp: createdAt,
-        message: msg.content
+        start_time: createdAt,
+        content: [{ type: "text", text: scrubString(msg.content) }]
       })
       nextStepId += 1
       continue
     }
 
     if (msg.role === "user") {
-      if (directive.length === 0 && msg.content.trim().length > 0) {
-        directive = msg.content.trim()
+      const scrubbed = scrubString(msg.content)
+      if (directive.length === 0 && scrubbed.trim().length > 0) {
+        directive = scrubbed.trim()
       }
       steps.push({
         step_id: nextStepId,
         source: "user",
-        message: msg.content
+        ...(nextStepId === 1 ? { start_time: createdAt } : {}),
+        content: [{ type: "text", text: scrubbed }]
       })
       nextStepId += 1
       continue
     }
 
     if (msg.role === "assistant") {
-      const toolCalls: Array<AtifToolCall> = []
-      const observations: Array<AtifObservationResult> = []
-      const expectedCallIds = new Map<string, AtifToolCall>()
+      interface PendingAction {
+        readonly id: string
+        readonly name: string
+        readonly args: Record<string, unknown>
+        resultContent?: string | undefined
+        isError?: boolean | undefined
+        matchedSubagent?: SubagentRecord | undefined
+      }
+      const pendingActions: Array<PendingAction> = []
+      const expectedByCallId = new Map<string, PendingAction>()
 
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         for (const call of msg.toolCalls) {
-          const parsedArgs = parseToolArgumentsObject(call.arguments)
-          const atifCall: AtifToolCall = {
-            tool_call_id: call.id,
-            function_name: call.name,
-            arguments: parsedArgs
+          const parsedArgs = scrubUnknown(parseToolArgumentsObject(call.arguments))
+          const pending: PendingAction = {
+            id: call.id,
+            name: call.name,
+            args: parsedArgs
           }
-          toolCalls.push(atifCall)
-          expectedCallIds.set(call.id, atifCall)
+          pendingActions.push(pending)
+          expectedByCallId.set(call.id, pending)
           callsTotal += 1
           if (READ_TOOLS.has(call.name)) readsTotal += 1
           if (SEARCH_TOOLS.has(call.name)) searchCallsTotal += 1
@@ -713,60 +961,92 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifDocume
         while (i + 1 < history.length && history[i + 1]!.role === "tool") {
           const toolMsg = history[i + 1]!
           const callId = toolMsg.toolCallId ?? ""
-          if (expectedCallIds.size > 0 && callId.length > 0 && !expectedCallIds.has(callId)) {
+          if (expectedByCallId.size > 0 && callId.length > 0 && !expectedByCallId.has(callId)) {
             break
           }
           i += 1
-          const content = toolMsg.content
-          if (content.length > largestToolResultChars) {
-            largestToolResultChars = content.length
+          const rawContent = toolMsg.content
+          if (rawContent.length > largestToolResultChars) {
+            largestToolResultChars = rawContent.length
           }
-          const isError = isToolErrorContent(content)
+          const isError = isToolErrorContent(rawContent)
           if (isError) failedCalls += 1
 
-          const matchedCall = expectedCallIds.get(callId)
-          let subagentRef: ReadonlyArray<AtifSubagentRef> | undefined
-          if (matchedCall?.function_name === "agent" && subagents.length > 0) {
-            const sub = matchSubagentForToolCall(
-              matchedCall.arguments,
-              content,
-              subagents,
-              matchedSubagentIds
-            )
-            if (sub) {
-              subagentRef = [
-                {
-                  session_id: sub.id,
-                  trajectory_id: sub.id,
-                  extra: {
-                    agent: sub.subagentType,
-                    description: sub.description,
-                    status: sub.status
-                  }
-                }
-              ]
+          const targetPending =
+            expectedByCallId.get(callId) ??
+            pendingActions.find((pa) => pa.resultContent === undefined)
+          const scrubbedContent = scrubString(rawContent)
+
+          if (targetPending) {
+            targetPending.resultContent = scrubbedContent
+            targetPending.isError = isError
+            if (targetPending.name === "agent" && subagents.length > 0) {
+              const sub = matchSubagentForToolCall(
+                targetPending.args,
+                rawContent,
+                subagents,
+                matchedSubagentIds
+              )
+              if (sub) {
+                targetPending.matchedSubagent = sub
+                subagentParentActionIds.set(sub.id, targetPending.id)
+              }
             }
           }
-
-          observations.push({
-            source_call_id: callId || `call-${observations.length + 1}`,
-            content,
-            ...(subagentRef !== undefined ? { subagent_trajectory_ref: subagentRef } : {}),
-            extra: { is_error: isError }
-          })
         }
       }
+
+      const actions: Array<AtifAction> = pendingActions.map((pa) => {
+        const hasResult = pa.resultContent !== undefined
+        const isErr = pa.isError === true
+        const canonical = inferCanonicalAction({
+          name: pa.name,
+          arguments: pa.args,
+          outputText: pa.resultContent,
+          errored: isErr,
+          cwd: options.cwd,
+          ...(pa.matchedSubagent
+            ? {
+                subagent: {
+                  trajectory_id: pa.matchedSubagent.id,
+                  agent_name: pa.matchedSubagent.subagentType,
+                  prompt: scrubString(pa.matchedSubagent.prompt)
+                }
+              }
+            : {})
+        })
+        return {
+          action_id: pa.id,
+          type: "tool",
+          name: pa.name,
+          arguments: pa.args,
+          executor: inferActionExecutor(pa.name),
+          environment_name: "host",
+          ...(isErr ? { errored: true } : {}),
+          ...(canonical ? { canonical } : {}),
+          ...(hasResult && pa.resultContent !== undefined
+            ? {
+                output: [{ type: "text", text: pa.resultContent } satisfies AtifOutputContentPart]
+              }
+            : {})
+        }
+      })
+
+      const contentParts = buildContentParts(
+        scrubString(msg.content),
+        msg.reasoningContent && msg.reasoningContent.trim().length > 0
+          ? scrubString(msg.reasoningContent)
+          : undefined,
+        actions.map((a) => a.action_id)
+      )
 
       const step: AtifStep = {
         step_id: nextStepId,
         source: "agent",
-        model_name: options.model,
-        message: msg.content,
-        ...(msg.reasoningContent && msg.reasoningContent.trim().length > 0
-          ? { reasoning_content: msg.reasoningContent }
-          : {}),
-        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-        ...(observations.length > 0 ? { observation: { results: observations } } : {})
+        model: { name: options.model },
+        stop_reason: actions.length > 0 ? "tools" : "completed",
+        ...(contentParts.length > 0 ? { content: contentParts } : {}),
+        ...(actions.length > 0 ? { actions } : {})
       }
       steps.push(step)
       nextStepId += 1
@@ -774,63 +1054,61 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifDocume
     }
 
     if (msg.role === "tool") {
-      // Orphan tool result (e.g., after compaction) — preserve as an agent observation step.
+      // Orphan tool result (e.g., after compaction) — preserve as a single-action agent step.
       const isError = isToolErrorContent(msg.content)
       if (isError) failedCalls += 1
       if (msg.content.length > largestToolResultChars) {
         largestToolResultChars = msg.content.length
       }
+      const toolName = msg.toolName ?? "tool"
+      const callId = msg.toolCallId ?? `orphan-${nextStepId}`
+      const scrubbedContent = scrubString(msg.content)
       steps.push({
         step_id: nextStepId,
         source: "agent",
-        model_name: options.model,
-        message: "",
-        observation: {
-          results: [
-            {
-              source_call_id: msg.toolCallId ?? `orphan-${nextStepId}`,
-              content: msg.content,
-              extra: {
-                is_error: isError,
-                ...(msg.toolName ? { tool_name: msg.toolName } : {})
-              }
-            }
-          ]
-        }
+        model: { name: options.model },
+        stop_reason: "tools",
+        content: [{ type: "action", action_id: callId }],
+        actions: [
+          {
+            action_id: callId,
+            type: "tool",
+            name: toolName,
+            arguments: {},
+            executor: inferActionExecutor(toolName),
+            environment_name: "host",
+            ...(isError ? { errored: true } : {}),
+            output: [{ type: "text", text: scrubbedContent }]
+          }
+        ]
       })
       nextStepId += 1
     }
   }
 
-  const subagentTrajectories: ReadonlyArray<AtifDocument> | undefined =
-    subagents.length > 0
-      ? subagents.map((record) =>
-          buildSubagentAtifDocument(record, {
-            cwd: options.cwd,
-            provider: options.provider,
-            exportedAt,
-            gitBranch,
-            redact: false
-          })
-        )
-      : undefined
+  const totalInputTokens = Math.max(0, Math.floor(options.totalInputTokens ?? 0))
+  const totalOutputTokens = Math.max(0, Math.floor(options.totalOutputTokens ?? 0))
 
-  const totalPromptTokens = Math.max(0, Math.floor(options.totalInputTokens ?? 0))
-  const totalCompletionTokens = Math.max(0, Math.floor(options.totalOutputTokens ?? 0))
-
-  // Attach aggregate session token totals on the final agent step if present so
-  // `parseAndValidateAtif` indexes the session's token totals cleanly too.
-  if ((totalPromptTokens > 0 || totalCompletionTokens > 0) && steps.length > 0) {
-    for (let idx = steps.length - 1; idx >= 0; idx -= 1) {
-      if (steps[idx]!.source === "agent") {
-        steps[idx] = {
-          ...steps[idx]!,
-          metrics: {
-            prompt_tokens: totalPromptTokens,
-            completion_tokens: totalCompletionTokens
+  // Stamp end_time and aggregate token totals on the final agent step when per-step metrics
+  // were not individually recorded so consolidated Trajectory.final_metrics rolls up cleanly.
+  if (steps.length > 0) {
+    const lastIdx = steps.length - 1
+    steps[lastIdx] = {
+      ...steps[lastIdx]!,
+      end_time: exportedAt.toISOString()
+    }
+    if (totalInputTokens > 0 || totalOutputTokens > 0) {
+      for (let idx = steps.length - 1; idx >= 0; idx -= 1) {
+        if (steps[idx]!.source === "agent") {
+          steps[idx] = {
+            ...steps[idx]!,
+            metrics: {
+              input_tokens: totalInputTokens,
+              output_tokens: totalOutputTokens
+            }
           }
+          break
         }
-        break
       }
     }
   }
@@ -840,84 +1118,237 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifDocume
     ? Math.max(0, (exportedAt.getTime() - startedMs) / 1000)
     : 0
   const state = options.state ?? "ended"
+  const status: AtifTrajectoryPatch["status"] = state === "interrupted" ? "cancelled" : "completed"
 
-  const doc: AtifDocument = {
-    schema_version: ATIF_SCHEMA_VERSION,
-    session_id: options.sessionId,
-    trajectory_id: options.sessionId,
-    created_at: createdAt,
-    state,
+  const subagentUnits = subagents.map((record) =>
+    buildSubagentTrajectoryUnit(record, {
+      cwd: options.cwd,
+      sessionId: options.sessionId,
+      parentTrajectoryId: options.sessionId,
+      parentActionId: subagentParentActionIds.get(record.id),
+      provider: options.provider,
+      exportedAt,
+      gitBranch,
+      redact
+    })
+  )
+
+  const systemOneExt: Record<string, unknown> = {
+    ...(options.decisionReceipts && options.decisionReceipts.length > 0
+      ? { decision_receipts: scrubUnknown(options.decisionReceipts) }
+      : {}),
+    ...(options.policyManifest
+      ? {
+          policy_manifest_digest: options.policyManifest.manifestDigest,
+          policy_manifest: scrubUnknown(options.policyManifest)
+        }
+      : {}),
+    ...(options.componentSpans && options.componentSpans.length > 0
+      ? { component_spans: scrubUnknown(options.componentSpans) }
+      : {}),
+    ...(options.replayLabels ? { replay_labels: options.replayLabels } : {})
+  }
+
+  const psionicExt: Record<string, unknown> = {
+    ...(options.persistentMode ? { persistent: true } : {}),
+    ...(options.executionMode ? { execution_mode: options.executionMode } : {}),
+    ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
+    ...(options.goal
+      ? {
+          goal: scrubUnknown({
+            id: options.goal.goalId,
+            objective: options.goal.objective,
+            status: options.goal.status,
+            continuations: options.goal.continuationTurns,
+            tokens_used: options.goal.tokensUsed,
+            time_used_seconds: options.goal.timeUsedSeconds,
+            ...(options.goal.tokenBudget !== undefined
+              ? { token_budget: options.goal.tokenBudget }
+              : {})
+          })
+        }
+      : {})
+  }
+
+  const modFields = buildModifiedFieldsForRedactions(redactionCounter.count)
+
+  const rootTrajectoryPatch: AtifTrajectoryPatch = {
+    ...(directive.length > 0 ? { title: directive.slice(0, 140) } : {}),
+    status,
     agent: {
       name: ATIF_AGENT_NAME,
       version: PSIONIC_CODE_VERSION,
-      model_name: options.model,
-      extra: {
-        door: ATIF_AGENT_NAME,
+      model: {
+        name: options.model,
         provider: options.provider,
-        ...(options.executionMode ? { execution_mode: options.executionMode } : {}),
         ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {})
+      },
+      extensions: {
+        [ATIF_EXT_PSIONIC_CODE]: {
+          door: ATIF_AGENT_NAME,
+          provider: options.provider,
+          ...(options.executionMode ? { execution_mode: options.executionMode } : {}),
+          ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {})
+        }
       }
     },
-    steps,
-    ...(subagentTrajectories !== undefined ? { subagent_trajectories: subagentTrajectories } : {}),
+    environments: [buildHostEnvironment(options.cwd, gitBranch)],
     final_metrics: {
-      total_prompt_tokens: totalPromptTokens,
-      total_completion_tokens: totalCompletionTokens,
       total_steps: steps.length,
-      extra: {
-        door: ATIF_AGENT_NAME,
-        calls_total: callsTotal,
-        tool_calls_total: callsTotal,
-        tool_calls_failed: failedCalls,
-        reads_total: readsTotal,
-        search_calls_total: searchCallsTotal,
-        largest_tool_result_chars: largestToolResultChars,
-        subagents_total: subagents.length,
-        wall_seconds: Number(wallSeconds.toFixed(3))
+      total_input_tokens: totalInputTokens,
+      total_output_tokens: totalOutputTokens,
+      extensions: {
+        [ATIF_EXT_PSIONIC_CODE]: {
+          door: ATIF_AGENT_NAME,
+          calls_total: callsTotal,
+          tool_calls_total: callsTotal,
+          tool_calls_failed: failedCalls,
+          reads_total: readsTotal,
+          search_calls_total: searchCallsTotal,
+          largest_tool_result_chars: largestToolResultChars,
+          subagents_total: subagents.length,
+          wall_seconds: Number(wallSeconds.toFixed(3))
+        }
       }
     },
-    extra: {
-      exporter: ATIF_AGENT_NAME,
-      exported_at: exportedAt.toISOString(),
-      source_harness: "openagents",
-      cwd: options.cwd,
-      ...(gitBranch ? { git_branch: gitBranch } : {}),
-      directive,
-      started_at: createdAt,
-      ended_at: exportedAt.toISOString(),
-      state,
-      ...(options.persistentMode ? { persistent: true } : {}),
-      ...(options.decisionReceipts && options.decisionReceipts.length > 0
-        ? { decision_receipts: options.decisionReceipts }
-        : {}),
-      ...(options.policyManifest
-        ? {
-            policy_manifest_digest: options.policyManifest.manifestDigest,
-            policy_manifest: options.policyManifest
-          }
-        : {}),
-      ...(options.componentSpans && options.componentSpans.length > 0
-        ? { component_spans: options.componentSpans }
-        : {}),
-      ...(options.goal
-        ? {
-            goal: {
-              id: options.goal.goalId,
-              objective: options.goal.objective,
-              status: options.goal.status,
-              continuations: options.goal.continuationTurns,
-              tokens_used: options.goal.tokensUsed,
-              time_used_seconds: options.goal.timeUsedSeconds,
-              ...(options.goal.tokenBudget !== undefined
-                ? { token_budget: options.goal.tokenBudget }
-                : {})
-            }
-          }
-        : {})
+    ...(modFields ? { modified_fields: modFields } : {}),
+    extensions: {
+      [ATIF_EXT_OPENAGENTS_TRACE]: {
+        exporter: ATIF_AGENT_NAME,
+        exported_at: exportedAt.toISOString(),
+        source_harness: "openagents",
+        cwd: options.cwd,
+        ...(gitBranch ? { git_branch: gitBranch } : {}),
+        directive,
+        started_at: createdAt,
+        ended_at: exportedAt.toISOString(),
+        state
+      },
+      ...(Object.keys(psionicExt).length > 0 ? { [ATIF_EXT_PSIONIC_CODE]: psionicExt } : {}),
+      ...(Object.keys(systemOneExt).length > 0 ? { [ATIF_EXT_SYSTEMONE]: systemOneExt } : {})
     }
   }
 
-  return options.redact === false ? doc : (redactValueDeep(doc) as AtifDocument)
+  const records = buildConsolidatedTrajectoriesDocument({
+    trajectories: [
+      {
+        sessionId: options.sessionId,
+        trajectoryId: options.sessionId,
+        trajectory: rootTrajectoryPatch,
+        steps
+      },
+      ...subagentUnits
+    ],
+    sessions: [
+      {
+        sessionId: options.sessionId,
+        session: {
+          ...(directive.length > 0 ? { title: directive.slice(0, 140) } : {})
+        }
+      }
+    ],
+    createTime: exportedAt.toISOString()
+  })
+
+  return buildBundleFromConsolidatedRecords({
+    sessionId: options.sessionId,
+    rootTrajectoryId: options.sessionId,
+    records
+  })
+}
+
+export function buildAtifEventStreamJsonl(bundle: AtifV2DocumentBundle): string {
+  const createTime = bundle.meta.create_time ?? new Date().toISOString()
+  const lines: Array<string> = [
+    JSON.stringify({
+      type: "meta",
+      meta: {
+        schema_version: ATIF_SCHEMA_VERSION,
+        document_type: "events",
+        create_time: createTime
+      }
+    } satisfies AtifMetaRecord)
+  ]
+
+  let seq = 0
+  const nextId = (): string => {
+    seq += 1
+    return `ev-${seq}`
+  }
+
+  for (const trajRec of bundle.trajectories) {
+    const traj = trajRec.trajectory
+    lines.push(
+      JSON.stringify({
+        type: "event",
+        ...(trajRec.session_id ? { session_id: trajRec.session_id } : {}),
+        trajectory_id: trajRec.trajectory_id,
+        event: {
+          event_id: nextId(),
+          seq,
+          timestamp: traj.start_time ?? createTime,
+          trajectory: {
+            ...(traj.parent_trajectory_id
+              ? { parent_trajectory_id: traj.parent_trajectory_id }
+              : {}),
+            ...(traj.parent_reason ? { parent_reason: traj.parent_reason } : {}),
+            ...(traj.parent_action_id ? { parent_action_id: traj.parent_action_id } : {}),
+            ...(traj.title ? { title: traj.title } : {}),
+            status: "running",
+            ...(traj.agent ? { agent: traj.agent } : {}),
+            ...(traj.environments ? { environments: traj.environments } : {}),
+            ...(traj.modified_fields ? { modified_fields: traj.modified_fields } : {}),
+            ...(traj.extensions ? { extensions: traj.extensions } : {})
+          }
+        }
+      } satisfies AtifEventRecord)
+    )
+
+    const trajSteps = bundle.all_steps.filter((s) => s.trajectory_id === trajRec.trajectory_id)
+    for (const stepRec of trajSteps) {
+      const st = stepRec.step
+      lines.push(
+        JSON.stringify({
+          type: "event",
+          ...(trajRec.session_id ? { session_id: trajRec.session_id } : {}),
+          trajectory_id: trajRec.trajectory_id,
+          event: {
+            event_id: nextId(),
+            seq,
+            timestamp: st.start_time ?? st.end_time ?? createTime,
+            step: {
+              source: st.source,
+              ...(st.model ? { model: st.model } : {}),
+              ...(st.content ? { content: st.content } : {}),
+              ...(st.actions ? { actions: st.actions } : {}),
+              ...(st.stop_reason ? { stop_reason: st.stop_reason } : {}),
+              ...(st.metrics ? { metrics: st.metrics } : {}),
+              ...(st.extensions ? { extensions: st.extensions } : {})
+            }
+          }
+        } satisfies AtifEventRecord)
+      )
+    }
+
+    lines.push(
+      JSON.stringify({
+        type: "event",
+        ...(trajRec.session_id ? { session_id: trajRec.session_id } : {}),
+        trajectory_id: trajRec.trajectory_id,
+        event: {
+          event_id: nextId(),
+          seq,
+          timestamp: traj.end_time ?? createTime,
+          trajectory: {
+            status: traj.status ?? "completed",
+            ...(traj.final_metrics ? { final_metrics: traj.final_metrics } : {})
+          }
+        }
+      } satisfies AtifEventRecord)
+    )
+  }
+
+  return `${lines.join("\n")}\n`
 }
 
 function expandHomePath(rawPath: string, homeDir: string): string {
@@ -934,11 +1365,13 @@ function resolveDefaultExportPath(options: {
 }): string {
   const dir = resolveExportsDir(options.homeDir)
   const ext =
-    options.format === "jsonl"
-      ? ".atif.jsonl"
+    options.format === "events"
+      ? ".atif-e.jsonl"
       : options.format === "markdown"
         ? ".md"
-        : ".atif.json"
+        : options.format === "atif-v1"
+          ? ".atif.json"
+          : ".atif.jsonl"
   const stem = `psionic-code-${formatUtcStamp(options.exportedAt)}-${sanitizeIdFragment(options.sessionId)}`
   for (let n = 1; n < 100; n += 1) {
     const candidate = path.join(dir, n === 1 ? `${stem}${ext}` : `${stem}-${n}${ext}`)
@@ -968,38 +1401,52 @@ function writeOwnerOnlyFile(filePath: string, content: string, force: boolean): 
 }
 
 export function validateAndSerializeAtif(
-  doc: AtifDocument,
-  options: { readonly format: "atif" | "jsonl"; readonly redact: boolean }
-): { readonly content: string; readonly parsed: ParsedAtifTrace } {
-  const prettyJson = `${JSON.stringify(doc, null, 2)}\n`
-  const validated = parseAndValidateAtif(prettyJson, {
+  bundle: AtifV2DocumentBundle,
+  options: { readonly format: Exclude<ExportFormat, "markdown">; readonly redact: boolean }
+): { readonly content: string; readonly parsed: ParsedAtifTrace; readonly schemaVersion: string } {
+  const validated = parseAndValidateAtif(bundle.canonical_jsonl, {
     source: "openagents",
-    externalSessionId: doc.session_id,
+    externalSessionId: bundle.session_id,
     skipSecretScan: !options.redact
   })
   if (!validated.ok) {
     throw new Error(`The trajectory is not valid ATIF (${validated.code}): ${validated.message}`)
   }
 
-  // Also validate every embedded subagent trajectory.
-  if (doc.subagent_trajectories) {
-    for (const sub of doc.subagent_trajectories) {
-      const subRes = parseAndValidateAtif(JSON.stringify(sub), {
-        source: "openagents",
-        externalSessionId: sub.session_id,
-        skipSecretScan: !options.redact
-      })
-      if (!subRes.ok) {
-        throw new Error(
-          `Subagent trajectory ${sub.session_id} is not valid ATIF (${subRes.code}): ${subRes.message}`
-        )
-      }
+  if (options.format === "events") {
+    const eventsJsonl = buildAtifEventStreamJsonl(bundle)
+    const eventValidated = parseAndValidateAtif(eventsJsonl, {
+      source: "openagents",
+      externalSessionId: bundle.session_id,
+      skipSecretScan: !options.redact
+    })
+    if (!eventValidated.ok) {
+      throw new Error(
+        `The ATIF event stream is not valid (${eventValidated.code}): ${eventValidated.message}`
+      )
+    }
+    return {
+      content: eventsJsonl,
+      parsed: eventValidated.parsed,
+      schemaVersion: ATIF_SCHEMA_VERSION
     }
   }
 
-  const content =
-    options.format === "jsonl" ? validated.parsed.canonicalAtifJsonl : prettyJson
-  return { content, parsed: validated.parsed }
+  if (options.format === "atif-v1") {
+    const v1Doc = downgradeV2RecordsToV1Document(bundle.records)
+    const v1Pretty = `${JSON.stringify(v1Doc, null, 2)}\n`
+    return {
+      content: v1Pretty,
+      parsed: validated.parsed,
+      schemaVersion: "ATIF-v1.8"
+    }
+  }
+
+  return {
+    content: validated.parsed.canonicalAtifJsonl,
+    parsed: validated.parsed,
+    schemaVersion: ATIF_SCHEMA_VERSION
+  }
 }
 
 export function exportSession(options: ExportSessionOptions): ExportedSessionResult {
@@ -1082,17 +1529,17 @@ export function exportSession(options: ExportSessionOptions): ExportedSessionRes
     }
   }
 
-  const doc = buildAtifDocument({ ...options, exportedAt, redact })
-  const { content, parsed } = validateAndSerializeAtif(doc, { format, redact })
+  const bundle = buildAtifDocument({ ...options, exportedAt, redact })
+  const { content, parsed, schemaVersion } = validateAndSerializeAtif(bundle, { format, redact })
   const bytes = writeOwnerOnlyFile(filePath, content, force)
   return {
     filePath,
     format,
     bytes,
-    stepCount: parsed.stepCount,
-    subagentCount: doc.subagent_trajectories?.length ?? 0,
+    stepCount: bundle.steps.length,
+    subagentCount: Math.max(0, bundle.trajectories.length - 1),
     redacted: redact,
-    schemaVersion: ATIF_SCHEMA_VERSION,
+    schemaVersion,
     artifactSha256: parsed.artifactSha256,
     stepsDigest: parsed.stepsDigest
   }
@@ -1102,7 +1549,7 @@ export function exportSubagentAtif(options: {
   readonly record: SubagentRecord
   readonly cwd: string
   readonly provider?: string | undefined
-  readonly format?: "atif" | "jsonl" | undefined
+  readonly format?: Exclude<ExportFormat, "markdown"> | undefined
   readonly outputPath?: string | undefined
   readonly homeDir?: string | undefined
   readonly redact?: boolean | undefined
@@ -1113,18 +1560,18 @@ export function exportSubagentAtif(options: {
   const homeDir = options.homeDir ?? os.homedir()
   const redact = options.redact !== false
   const force = options.force === true
-  const format =
-    options.format ??
-    (inferExportFormatFromPath(options.outputPath) === "jsonl" ? "jsonl" : "atif")
+  const inferred = inferExportFormatFromPath(options.outputPath)
+  const format: Exclude<ExportFormat, "markdown"> =
+    options.format ?? (inferred === "markdown" ? "atif" : inferred)
 
-  const doc = buildSubagentAtifDocument(options.record, {
+  const bundle = buildSubagentAtifDocument(options.record, {
     cwd: options.cwd,
     provider: options.provider,
     exportedAt,
     gitBranch: detectGitBranch(options.cwd),
     redact
   })
-  const { content, parsed } = validateAndSerializeAtif(doc, { format, redact })
+  const { content, parsed, schemaVersion } = validateAndSerializeAtif(bundle, { format, redact })
 
   const explicitTarget = options.outputPath?.trim()
   const filePath =
@@ -1142,12 +1589,102 @@ export function exportSubagentAtif(options: {
     filePath,
     format,
     bytes,
-    stepCount: parsed.stepCount,
+    stepCount: bundle.steps.length,
     subagentCount: 0,
     redacted: redact,
-    schemaVersion: ATIF_SCHEMA_VERSION,
+    schemaVersion,
     artifactSha256: parsed.artifactSha256,
     stepsDigest: parsed.stepsDigest
+  }
+}
+
+/**
+ * Losslessly upgrade a non-2.0 ATIF file or directory (`.atif.json`, legacy `.atif.jsonl`,
+ * or `.atif-e.jsonl`) to canonical `ATIF-v2.0` `.atif.jsonl`.
+ */
+export function upgradeAtifPathToV2(
+  targetPath: string,
+  options: { readonly inPlace?: boolean | undefined; readonly force?: boolean | undefined } = {}
+): UpgradeAtifResult {
+  const inPlace = options.inPlace !== false
+  const force = options.force !== false
+  const resolved = path.resolve(targetPath)
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`ATIF upgrade target does not exist: ${resolved}`)
+  }
+
+  const stat = fs.statSync(resolved)
+  const candidates: Array<string> = []
+  if (stat.isFile()) {
+    candidates.push(resolved)
+  } else if (stat.isDirectory()) {
+    for (const entry of fs.readdirSync(resolved, { withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      const lower = entry.name.toLowerCase()
+      if (
+        lower.endsWith(".atif.jsonl") ||
+        lower.endsWith(".atif-e.jsonl") ||
+        lower.endsWith(".atif.json")
+      ) {
+        candidates.push(path.join(resolved, entry.name))
+      }
+    }
+    candidates.sort()
+  }
+
+  let upgraded = 0
+  let alreadyV2 = 0
+  const outputPaths: Array<string> = []
+
+  for (const file of candidates) {
+    const raw = fs.readFileSync(file, "utf8")
+    const detected = detectAtifFormat(raw)
+    if (detected === "unknown") continue
+    if (detected === "v2_trajectories" && file.toLowerCase().endsWith(".atif.jsonl")) {
+      const checkRes = upgradeAnyAtifToV2Jsonl(raw)
+      const normalizedRaw = raw.endsWith("\n") ? raw : `${raw}\n`
+      if (checkRes.ok && checkRes.jsonl !== normalizedRaw) {
+        fs.writeFileSync(file, checkRes.jsonl, "utf8")
+        upgraded += 1
+        outputPaths.push(file)
+        continue
+      }
+      alreadyV2 += 1
+      outputPaths.push(file)
+      continue
+    }
+
+    const res = upgradeAnyAtifToV2Jsonl(raw)
+    if (!res.ok) {
+      throw new Error(`Cannot upgrade ${file}: ${res.message}`)
+    }
+    const validated = parseAndValidateAtif(res.jsonl, { skipSecretScan: true })
+    if (!validated.ok) {
+      throw new Error(`Upgraded ATIF failed validation for ${file}: ${validated.message}`)
+    }
+
+    let outFile = file
+    if (file.toLowerCase().endsWith(".atif.json")) {
+      outFile = `${file.slice(0, -".atif.json".length)}.atif.jsonl`
+    } else if (file.toLowerCase().endsWith(".atif-e.jsonl")) {
+      outFile = `${file.slice(0, -".atif-e.jsonl".length)}.atif.jsonl`
+    } else if (file.toLowerCase().endsWith(".json")) {
+      outFile = `${file.slice(0, -".json".length)}.atif.jsonl`
+    }
+
+    writeOwnerOnlyFile(outFile, validated.parsed.canonicalAtifJsonl, force || outFile === file)
+    if (inPlace && outFile !== file && fs.existsSync(file)) {
+      fs.unlinkSync(file)
+    }
+    upgraded += 1
+    outputPaths.push(outFile)
+  }
+
+  return {
+    scanned: candidates.length,
+    upgraded,
+    alreadyV2,
+    outputPaths
   }
 }
 
@@ -1160,8 +1697,9 @@ export function resolveAtifFilePath(
   if (!trimmed) return undefined
   const lower = trimmed.toLowerCase()
   const looksLikeAtif =
-    lower.endsWith(".atif.json") ||
     lower.endsWith(".atif.jsonl") ||
+    lower.endsWith(".atif-e.jsonl") ||
+    lower.endsWith(".atif.json") ||
     lower.endsWith(".json")
   if (!looksLikeAtif) return undefined
   const candidate = path.resolve(cwd, expandHomePath(trimmed, homeDir))
@@ -1175,9 +1713,44 @@ export function resolveAtifFilePath(
   return undefined
 }
 
+function extractPartsText(parts: ReadonlyArray<AtifContentPart> | undefined): string {
+  if (!parts) return ""
+  const chunks: Array<string> = []
+  for (const part of parts) {
+    if ((part.type === "text" || part.type === undefined) && typeof part.text === "string" && part.text.length > 0) {
+      chunks.push(part.text)
+    }
+  }
+  return chunks.join("\n")
+}
+
+function extractPartsReasoning(parts: ReadonlyArray<AtifContentPart> | undefined): string {
+  if (!parts) return ""
+  const chunks: Array<string> = []
+  for (const part of parts) {
+    if (part.type === "reasoning" && part.reasoning?.text && part.reasoning.text.length > 0) {
+      chunks.push(part.reasoning.text)
+    }
+  }
+  return chunks.join("\n")
+}
+
+function extractActionOutputText(output: ReadonlyArray<AtifOutputContentPart> | undefined): string {
+  if (!output) return ""
+  const chunks: Array<string> = []
+  for (const part of output) {
+    if ((part.type === "text" || part.type === undefined) && typeof part.text === "string") {
+      chunks.push(part.text)
+    } else if (part.data !== undefined) {
+      chunks.push(JSON.stringify(part.data))
+    }
+  }
+  return chunks.join("\n")
+}
+
 /**
- * Import an `.atif.json` or `.atif.jsonl` trajectory file into a `LoadedSession`
- * for inspection or continuation. Never reruns historical tool calls.
+ * Import an `.atif.jsonl`, `.atif-e.jsonl`, or legacy `.atif.json` trajectory file
+ * into a `LoadedSession` for inspection or continuation. Never reruns historical tool calls.
  */
 export function importAtifFile(filePath: string): LoadedSession {
   const raw = fs.readFileSync(filePath, "utf8")
@@ -1187,7 +1760,13 @@ export function importAtifFile(filePath: string): LoadedSession {
   }
   const parsed = validated.parsed
 
-  // Reconstruct full ChatMessage history from canonical `.atif.jsonl` step records.
+  const trajectories = parsed.records.filter(
+    (r): r is AtifTrajectoryRecord => r.type === "trajectory"
+  )
+  const rootTrajectory =
+    trajectories.find((t) => !t.trajectory.parent_trajectory_id) ?? trajectories[0]
+  const rootTrajectoryId = rootTrajectory?.trajectory_id
+
   const history: Array<ChatMessage> = []
   const restoredTurns: Array<RestoredSessionTurn> = []
   let turnIndex = 0
@@ -1218,24 +1797,15 @@ export function importAtifFile(filePath: string): LoadedSession {
     currentReply = ""
   }
 
-  for (const line of parsed.canonicalAtifJsonl.split("\n")) {
-    if (line.trim().length === 0) continue
-    const decoded = decodeJsonUnknown(line)
-    if (Option.isNone(decoded)) continue
-    const rec = decoded.value
-    if (typeof rec !== "object" || rec === null || Array.isArray(rec)) continue
-    const recordObj = rec as Record<string, unknown>
-    if (recordObj["record"] !== "step") continue
-    const stepVal = recordObj["step"]
-    if (typeof stepVal !== "object" || stepVal === null || Array.isArray(stepVal)) continue
-    const step = stepVal as Record<string, unknown>
+  for (const rec of parsed.records) {
+    if (rec.type !== "step") continue
+    if (rootTrajectoryId && rec.trajectory_id !== rootTrajectoryId) continue
+    const step = rec.step
 
-    const source = step["source"]
-    const message = typeof step["message"] === "string" ? step["message"] : ""
-    const reasoning =
-      typeof step["reasoning_content"] === "string" ? step["reasoning_content"] : undefined
+    const message = extractPartsText(step.content)
+    const reasoning = extractPartsReasoning(step.content)
 
-    if (source === "user") {
+    if (step.source === "user") {
       flushTurn()
       turnIndex += 1
       currentPrompt = message
@@ -1243,72 +1813,69 @@ export function importAtifFile(filePath: string): LoadedSession {
       continue
     }
 
-    if (source === "agent") {
-      if (reasoning && reasoning.length > 0) {
-        currentReasoning = currentReasoning.length > 0 ? `${currentReasoning}\n${reasoning}` : reasoning
+    if (step.source === "system") {
+      if (message.trim().length > 0) {
+        history.push({ role: "system", content: message })
+      }
+      continue
+    }
+
+    if (step.source === "agent") {
+      if (reasoning.length > 0) {
+        currentReasoning =
+          currentReasoning.length > 0 ? `${currentReasoning}\n${reasoning}` : reasoning
       }
       if (message.length > 0) {
         currentReply = currentReply.length > 0 ? `${currentReply}\n${message}` : message
       }
 
-      const rawCalls = Array.isArray(step["tool_calls"]) ? step["tool_calls"] : []
-      const toolCalls: Array<{ readonly id: string; readonly name: string; readonly arguments: string }> = []
-      for (const tcRaw of rawCalls) {
-        if (typeof tcRaw !== "object" || tcRaw === null || Array.isArray(tcRaw)) continue
-        const tc = tcRaw as Record<string, unknown>
-        const id = typeof tc["tool_call_id"] === "string" && tc["tool_call_id"].length > 0
-          ? tc["tool_call_id"]
-          : `call-${toolCalls.length + 1}`
-        const name = typeof tc["function_name"] === "string" && tc["function_name"].length > 0
-          ? tc["function_name"]
-          : "tool"
-        const argsVal = tc["arguments"]
-        const argsStr = typeof argsVal === "string" ? argsVal : JSON.stringify(argsVal ?? {})
-        toolCalls.push({ id, name, arguments: argsStr })
+      const actions = (step.actions ?? []).filter((a) => a.type !== "internal")
+      const toolCalls: Array<{
+        readonly id: string
+        readonly name: string
+        readonly arguments: string
+      }> = []
+      for (const action of actions) {
+        const callId = action.action_id || `call-${toolCalls.length + 1}`
+        const fnName = action.name || "tool"
+        const argsStr = JSON.stringify(action.arguments ?? {})
+        toolCalls.push({ id: callId, name: fnName, arguments: argsStr })
       }
 
       history.push({
         role: "assistant",
         content: message,
-        ...(reasoning && reasoning.length > 0 ? { reasoningContent: reasoning } : {}),
+        ...(reasoning.length > 0 ? { reasoningContent: reasoning } : {}),
         ...(toolCalls.length > 0 ? { toolCalls } : {})
       })
 
-      const obsObj =
-        typeof step["observation"] === "object" &&
-        step["observation"] !== null &&
-        !Array.isArray(step["observation"])
-          ? (step["observation"] as Record<string, unknown>)
-          : undefined
-      const obsResults = obsObj && Array.isArray(obsObj["results"]) ? obsObj["results"] : []
-      for (const resRaw of obsResults) {
-        if (typeof resRaw !== "object" || resRaw === null || Array.isArray(resRaw)) continue
-        const res = resRaw as Record<string, unknown>
-        const callId = typeof res["source_call_id"] === "string" ? res["source_call_id"] : ""
-        const content =
-          typeof res["content"] === "string" ? res["content"] : JSON.stringify(res["content"] ?? "")
-        const extra =
-          typeof res["extra"] === "object" && res["extra"] !== null && !Array.isArray(res["extra"])
-            ? (res["extra"] as Record<string, unknown>)
-            : undefined
-        const isError = extra?.["is_error"] === true
+      for (const action of actions) {
+        if (!action.output || action.output.length === 0) continue
+        const callId = action.action_id || ""
+        const fnName = action.name ?? "tool"
+        const resContent = extractActionOutputText(action.output)
+        const isError = action.errored === true || Boolean(action.error)
+        const extDuration = action.extensions?.[ATIF_EXT_PSIONIC_CODE]?.["duration_ms"]
         const durationMs =
-          typeof extra?.["duration_ms"] === "number" && Number.isFinite(extra["duration_ms"])
-            ? extra["duration_ms"]
-            : 0
+          typeof extDuration === "number" && Number.isFinite(extDuration)
+            ? extDuration
+            : typeof action.metrics?.duration_ms === "number" &&
+                Number.isFinite(action.metrics.duration_ms)
+              ? action.metrics.duration_ms
+              : 0
         const matchingCall = toolCalls.find((tc) => tc.id === callId)
         history.push({
           role: "tool",
-          content,
+          content: resContent,
           ...(callId.length > 0 ? { toolCallId: callId } : {}),
-          ...(matchingCall ? { toolName: matchingCall.name } : {})
+          toolName: matchingCall?.name ?? fnName
         })
         currentTools.push({
           id: makeToolCallId(callId || `tool-${currentTools.length + 1}`),
-          name: matchingCall?.name ?? "tool",
+          name: matchingCall?.name ?? fnName,
           summary: matchingCall?.arguments.slice(0, 80) ?? "",
           ok: !isError,
-          preview: content.slice(0, 120),
+          preview: resContent.slice(0, 120),
           durationMs
         })
       }
@@ -1374,12 +1941,15 @@ export function formatExportNotice(
   exported: ExportedSessionResult,
   options: { readonly copied?: boolean | undefined; readonly subagentLabel?: string | undefined } = {}
 ): string {
+  const schemaVer = exported.schemaVersion ?? ATIF_SCHEMA_VERSION
   const label =
     exported.format === "markdown"
       ? "Markdown"
-      : exported.format === "jsonl"
-        ? `${exported.schemaVersion ?? ATIF_SCHEMA_VERSION} JSONL`
-        : `${exported.schemaVersion ?? ATIF_SCHEMA_VERSION}`
+      : exported.format === "events"
+        ? `${schemaVer} Event Stream`
+        : exported.format === "atif-v1"
+          ? "ATIF-v1.8 JSON"
+          : `${schemaVer} JSONL`
   const details: Array<string> = [
     `${exported.stepCount} ${exported.stepCount === 1 ? "step" : "steps"}`,
     `${exported.bytes.toLocaleString("en-US")} bytes`

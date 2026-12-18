@@ -1,5 +1,5 @@
-// Session History Evals Stage 2: Episode Mining & Stratification (GitHub #13830).
-// Reads ATIF-v1.8 `.atif.jsonl` logs and `index.jsonl` under
+// Session History Evals Stage 2: Episode Mining & Stratification (GitHub #13830, #14836).
+// Reads ATIF-v2.0 (and legacy ATIF-v1.8) `.atif.jsonl` logs and `index.jsonl` under
 // `~/.openagents/evals/session-history/` (or `--in DIR`), splits trajectories
 // into substantive episodes (`[start_step_id, end_step_id]`), extracts
 // objective verification commands, resolves `base_sha` / `target_sha` for
@@ -281,7 +281,9 @@ mine_feed_step_line :: (line: string, cur: [] MineEpisode, finished_out: [] Mine
   if !jv_parse(d[..], line, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT { return; }
   rb: [32] u8;
   rec := mine_jv_str_cut(d[0], jv_get(d[0], 0, "record"), rb[..], 32);
-  if rec != "step" { return; }
+  tyb: [32] u8;
+  rty := mine_jv_str_cut(d[0], jv_get(d[0], 0, "type"), tyb[..], 32);
+  if rec != "step" && rty != "step" { return; }
 
   st := jv_get(d[0], 0, "step");
   if jv_kind(d[0], st) != JV_OBJECT { return; }
@@ -289,17 +291,37 @@ mine_feed_step_line :: (line: string, cur: [] MineEpisode, finished_out: [] Mine
   if step_id < 1 { return; }
 
   sb: [32] u8; src := mine_jv_str_cut(d[0], jv_get(d[0], st, "source"), sb[..], 32);
-  tsb: [64] u8; ts := mine_jv_str_cut(d[0], jv_get(d[0], st, "timestamp"), tsb[..], 64);
-  mb: [128] u8; model := mine_jv_str_cut(d[0], jv_get(d[0], st, "model_name"), mb[..], 128);
+  tsb: [64] u8;
+  ts := mine_jv_str_cut(d[0], jv_get(d[0], st, "start_time"), tsb[..], 64);
+  if ts.count == 0 { ts = mine_jv_str_cut(d[0], jv_get(d[0], st, "timestamp"), tsb[..], 64); }
+  mb: [128] u8;
+  model := mine_jv_str_cut(d[0], jv_path(d[0], st, "model.name"), mb[..], 128);
+  if model.count == 0 { model = mine_jv_str_cut(d[0], jv_get(d[0], st, "model_name"), mb[..], 128); }
+
   msg_buf: [MINE_PROMPT_MAX] u8;
   msg := mine_jv_str_cut(d[0], jv_get(d[0], st, "message"), msg_buf[..], MINE_PROMPT_MAX);
+  content_node := jv_get(d[0], st, "content");
+  if msg.count == 0 && jv_kind(d[0], content_node) == JV_ARRAY {
+    nc := jv_len(d[0], content_node);
+    for ci: 0..<nc {
+      cpart := jv_at(d[0], content_node, ci);
+      ptb: [32] u8; pty := mine_jv_str_cut(d[0], jv_get(d[0], cpart, "type"), ptb[..], 32);
+      if pty == "text" || pty.count == 0 {
+        ptxt := mine_jv_str_cut(d[0], jv_get(d[0], cpart, "text"), msg_buf[..], MINE_PROMPT_MAX);
+        if ptxt.count > 0 { msg = ptxt; break; }
+      }
+    }
+  }
+
   obs_node := jv_get(d[0], st, "observation");
   has_obs := jv_kind(d[0], obs_node) == JV_OBJECT;
   tc_node := jv_get(d[0], st, "tool_calls");
   has_tc := jv_kind(d[0], tc_node) == JV_ARRAY;
+  act_node := jv_get(d[0], st, "actions");
+  has_act := jv_kind(d[0], act_node) == JV_ARRAY;
 
   // Decide if this is a new substantive user episode boundary.
-  if src == ATIF_SOURCE_USER && !has_obs && !mine_is_trivial_prompt(msg) {
+  if src == ATIF_SOURCE_USER && !has_obs && !has_act && !mine_is_trivial_prompt(msg) {
     if cur[0].active {
       mine_episode_finish(cur);
       finished_out[0] = cur[0];
@@ -344,18 +366,84 @@ mine_feed_step_line :: (line: string, cur: [] MineEpisode, finished_out: [] Mine
     cur[0].turns += 1;
   }
 
-  // Accumulate metrics if present
+  // Accumulate metrics if present (ATIF-v2.0 input_tokens/output_tokens/cache_read_tokens + legacy v1)
   met := jv_get(d[0], st, "metrics");
   if jv_kind(d[0], met) == JV_OBJECT {
-    pt := jv_int(d[0], jv_get(d[0], met, "prompt_tokens"), 0);
-    ct := jv_int(d[0], jv_get(d[0], met, "completion_tokens"), 0);
-    ca := jv_int(d[0], jv_get(d[0], met, "cached_tokens"), 0);
+    pt := jv_int(d[0], jv_get(d[0], met, "input_tokens"), 0);
+    if pt == 0 { pt = jv_int(d[0], jv_get(d[0], met, "prompt_tokens"), 0); }
+    ct := jv_int(d[0], jv_get(d[0], met, "output_tokens"), 0);
+    if ct == 0 { ct = jv_int(d[0], jv_get(d[0], met, "completion_tokens"), 0); }
+    ca := jv_int(d[0], jv_get(d[0], met, "cache_read_tokens"), 0);
+    if ca == 0 { ca = jv_int(d[0], jv_get(d[0], met, "cached_tokens"), 0); }
     if pt > 0 { cur[0].prompt_tokens += pt; }
     if ct > 0 { cur[0].completion_tokens += ct; }
     if ca > 0 { cur[0].cached_tokens += ca; }
   }
 
-  // Inspect tool calls
+  // Inspect ATIF-v2.0 actions (`actions[]`)
+  if has_act {
+    n_act := jv_len(d[0], act_node);
+    for i: 0..<n_act {
+      act := jv_at(d[0], act_node, i);
+      nb: [128] u8; fname := mine_jv_str_cut(d[0], jv_get(d[0], act, "name"), nb[..], 128);
+      args := jv_get(d[0], act, "arguments");
+      has_args := jv_kind(d[0], args) == JV_OBJECT;
+      if fname != "tool" || has_args {
+        cur[0].tool_calls += 1;
+        if mine_is_edit_tool(fname) {
+          cur[0].edit_calls += 1;
+          if has_args {
+            pb: [512] u8;
+            fp := mine_jv_str_cut(d[0], jv_get(d[0], args, "file_path"), pb[..], 512);
+            if fp.count == 0 { fp = mine_jv_str_cut(d[0], jv_get(d[0], args, "Path"), pb[..], 512); }
+            if fp.count == 0 { fp = mine_jv_str_cut(d[0], jv_get(d[0], args, "TargetFile"), pb[..], 512); }
+            if fp.count == 0 { fp = mine_jv_str_cut(d[0], jv_get(d[0], args, "path"), pb[..], 512); }
+            mine_record_file(cur, fp);
+          }
+        } else if mine_is_delegate_tool(fname) {
+          cur[0].delegate_calls += 1;
+        } else if mine_is_shell_tool(fname) && has_args {
+          cb: [2048] u8;
+          cmd := mine_jv_str_cut(d[0], jv_get(d[0], args, "command"), cb[..], 2048);
+          if cmd.count == 0 { cmd = mine_jv_str_cut(d[0], jv_get(d[0], args, "CommandLine"), cb[..], 2048); }
+          if cmd.count == 0 { cmd = mine_jv_str_cut(d[0], jv_get(d[0], args, "cmd"), cb[..], 2048); }
+          if cmd.count == 0 { cmd = mine_jv_str_cut(d[0], jv_get(d[0], args, "raw"), cb[..], 2048); }
+          if mine_is_diag_cmd(cmd) { cur[0].diag_shell_calls += 1; }
+          vbuf: [MINE_CMD_MAX] u8;
+          vcmd := mine_extract_verify_cmd(cmd, vbuf[..]);
+          if vcmd.count > 0 {
+            cur[0].verify_cmd_n = mine_copy(cur[0].verify_cmd[..], vcmd);
+            cur[0].verify_cmd_count += 1;
+          }
+        }
+      }
+
+      is_err := jv_kind(d[0], jv_get(d[0], act, "errored")) == JV_TRUE;
+      out_node := jv_get(d[0], act, "output");
+      if jv_kind(d[0], out_node) == JV_ARRAY && jv_len(d[0], out_node) > 0 {
+        out0 := jv_at(d[0], out_node, 0);
+        cb: [2048] u8;
+        ct := mine_jv_str_cut(d[0], jv_get(d[0], out0, "text"), cb[..], 2048);
+        if !is_err && (mine_has(ct, "Command exited with code 1") || mine_has(ct, "FAIL ") || mine_has(ct, "error:")) {
+          is_err = true;
+        }
+        if is_err {
+          cur[0].failed_tool_calls += 1;
+          cur[0].saw_failure = true;
+        } else if cur[0].verify_cmd_n > 0 {
+          if mine_has(ct, "passed, 0 failed") || mine_has(ct, "exited with code 0") || mine_has(ct, "tools-check: ok") || mine_has(ct, "OK") {
+            cur[0].verify_passed = true;
+            if cur[0].saw_failure { cur[0].saw_failure_then_pass = true; }
+          }
+        }
+      } else if is_err {
+        cur[0].failed_tool_calls += 1;
+        cur[0].saw_failure = true;
+      }
+    }
+  }
+
+  // Inspect legacy ATIF-v1.8 tool calls (`tool_calls[]`)
   if has_tc {
     n_tc := jv_len(d[0], tc_node);
     for i: 0..<n_tc {
@@ -796,4 +884,20 @@ tool_main :: () -> int #export_c #effects(all) {
   #assert jv_raw(d[0], jv_get(d[0], 0, "category")) == "session-history";
   #assert jv_raw(d[0], jv_get(d[0], 0, "bucket")) == BUCKET_A;
   #assert jv_raw(d[0], jv_path(d[0], 0, "source.base_sha")) == "1234567";
+}
+
+#test "mine_feed_step_line mines native ATIF-v2.0 step records with content[] and actions[]" {
+  cur: [1] MineEpisode;
+  fin: [1] MineEpisode;
+  emitted: [1] bool;
+
+  mine_feed_step_line("{\"type\":\"step\",\"trajectory_id\":\"t1\",\"step\":{\"step_id\":1,\"start_time\":\"2026-12-18T10:00:00Z\",\"source\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Fix the off-by-one bug in parser.coax and run tests.\"}]}}", cur[..], fin[..], emitted[..]);
+  #assert cur[0].active && cur[0].start_step_id == 1 && !emitted[0];
+
+  mine_feed_step_line("{\"type\":\"step\",\"trajectory_id\":\"t1\",\"step\":{\"step_id\":2,\"start_time\":\"2026-12-18T10:00:10Z\",\"source\":\"agent\",\"model\":{\"name\":\"claude-opus-5-5\"},\"actions\":[{\"action_id\":\"c1\",\"type\":\"tool\",\"name\":\"Edit\",\"arguments\":{\"file_path\":\"parser.coax\"}},{\"action_id\":\"c2\",\"type\":\"tool\",\"name\":\"Bash\",\"arguments\":{\"command\":\"coax/bin/coax test parser.coax\"},\"output\":[{\"type\":\"text\",\"text\":\"5 checks, 5 passed, 0 failed\"}]}],\"metrics\":{\"input_tokens\":500,\"output_tokens\":80,\"cache_read_tokens\":200}}}", cur[..], fin[..], emitted[..]);
+  #assert cur[0].tool_calls == 2 && cur[0].edit_calls == 1 && cur[0].verify_passed;
+  #assert cur[0].prompt_tokens == 500 && cur[0].completion_tokens == 80 && cur[0].cached_tokens == 200;
+
+  mine_episode_finish(cur[..]);
+  #assert mine_episode_substantive(cur[0]) && cur[0].digest_ok;
 }

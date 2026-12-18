@@ -1,11 +1,11 @@
 /**
- * Isomorphic ATIF-v1.8 & Multi-Harness Conversation Importer (#14334).
+ * Isomorphic ATIF-v2.0 & Multi-Harness Conversation Importer (#14334).
  *
- * Converts ATIF-v1.8 (`.atif.jsonl`, `.atif.json`) as well as native session
+ * Converts ATIF-v2.0 (`.atif.jsonl`, `.atif.json`) as well as native session
  * logs from Claude Code (`.jsonl`), Codex CLI (`.jsonl`), Antigravity
  * (`transcript.jsonl`), OpenAgents snapshots/exports (`.json`), and generic
  * `{ messages }` JSON into:
- *   1. Canonical ATIF-v1.8 JSONL (for validation, digesting, secret-gating,
+ *   1. Canonical ATIF-v2.0 JSONL (for validation, digesting, secret-gating,
  *      and optional archival in `TraceArchiveStore`), AND
  *   2. Ordered `turnEvents` (`user_message`, `started`, `thinking_delta`,
  *      `tool_call`, `tool_result`, `text_delta`, `usage`, `completed`) ready
@@ -149,15 +149,134 @@ export { detectConversationImportFormat } from "./atif-conversation-adapters.ts"
 const extractRawAtifStepsFromCanonicalJsonl = (canonicalJsonl: string): Array<RawAtifStep> => {
   const lines = canonicalJsonl.split("\n").filter((l) => l.trim().length > 0)
   const steps: Array<RawAtifStep> = []
-  // Line 0 is ATIF header; lines 1..N are steps (either flat or record-enveloped `{"record":"step","step":{...}}`).
-  for (let i = 1; i < lines.length; i++) {
+  let rootTrajectoryId: string | undefined
+
+  for (let i = 0; i < lines.length; i++) {
     const raw = parseJsonSafe(lines[i]!)
     if (!isRecord(raw)) continue
+
+    // ATIF v2.0 record handling
+    if (raw["type"] === "meta" || raw["type"] === "session" || raw["type"] === "extension") {
+      continue
+    }
+    if (raw["type"] === "trajectory") {
+      const traj = isRecord(raw["trajectory"]) ? raw["trajectory"] : null
+      if (!rootTrajectoryId && !traj?.["parent_trajectory_id"]) {
+        rootTrajectoryId = asNonEmptyString(raw["trajectory_id"])
+      }
+      continue
+    }
+    if (raw["type"] === "step" && isRecord(raw["step"])) {
+      const tid = asNonEmptyString(raw["trajectory_id"])
+      if (rootTrajectoryId && tid && tid !== rootTrajectoryId) {
+        // Keep root conversation steps linear in Cloud event stream
+        continue
+      }
+      const st = raw["step"]
+      const source = st["source"]
+      if (source !== "system" && source !== "user" && source !== "agent") continue
+      const stepId = asFiniteNumber(st["step_id"]) ?? steps.length + 1
+      const timestamp = asNonEmptyString(st["start_time"]) ?? asNonEmptyString(st["end_time"])
+      const modelObj = isRecord(st["model"]) ? st["model"] : null
+      const modelName = asNonEmptyString(modelObj?.["name"])
+
+      const textParts: Array<string> = []
+      const reasoningParts: Array<string> = []
+      if (Array.isArray(st["content"])) {
+        for (const p of st["content"]) {
+          if (!isRecord(p)) continue
+          if ((p["type"] === "text" || p["type"] === undefined) && typeof p["text"] === "string") {
+            textParts.push(p["text"])
+          } else if (p["type"] === "reasoning" || isRecord(p["reasoning"])) {
+            const rObj = isRecord(p["reasoning"]) ? p["reasoning"] : null
+            if (typeof rObj?.["text"] === "string" && rObj["text"].length > 0) {
+              reasoningParts.push(rObj["text"])
+            }
+          }
+        }
+      }
+      const message = textParts.join("\n")
+      const reasoning = reasoningParts.length > 0 ? reasoningParts.join("\n") : undefined
+
+      const toolCalls: Array<RawAtifToolCall> = []
+      const obsResults: Array<RawAtifObservationResult> = []
+      if (Array.isArray(st["actions"])) {
+        for (let t = 0; t < st["actions"].length; t++) {
+          const act = st["actions"][t]
+          if (!isRecord(act)) continue
+          const actionId = asNonEmptyString(act["action_id"]) ?? `call_${stepId}_${t + 1}`
+          const fnName = asNonEmptyString(act["name"]) ?? "tool"
+          if (act["type"] !== "internal") {
+            toolCalls.push({
+              tool_call_id: actionId,
+              function_name: fnName,
+              arguments: act["arguments"] ?? {}
+            })
+          }
+          if (Array.isArray(act["output"]) || act["errored"] === true) {
+            const outStr = Array.isArray(act["output"])
+              ? act["output"]
+                  .map((o) =>
+                    isRecord(o) && typeof o["text"] === "string"
+                      ? o["text"]
+                      : stringifyUnknown(o)
+                  )
+                  .join("\n")
+              : ""
+            const isErr = act["errored"] === true || isRecord(act["error"])
+            obsResults.push({
+              source_call_id: actionId,
+              content: outStr,
+              ...(isErr ? { is_error: true } : {})
+            })
+          }
+        }
+      }
+
+      const metricsObj = isRecord(st["metrics"]) ? st["metrics"] : null
+      const inTok = asFiniteNumber(metricsObj?.["input_tokens"])
+      const outTok = asFiniteNumber(metricsObj?.["output_tokens"])
+      const cacheRead = asFiniteNumber(metricsObj?.["cache_read_tokens"])
+      const cacheWrite = asFiniteNumber(metricsObj?.["cache_write_tokens"])
+      const reasTok = asFiniteNumber(metricsObj?.["reasoning_tokens"])
+      const costUsd = asFiniteNumber(metricsObj?.["cost_usd"])
+      const metrics =
+        inTok !== undefined ||
+        outTok !== undefined ||
+        cacheRead !== undefined ||
+        cacheWrite !== undefined ||
+        reasTok !== undefined ||
+        costUsd !== undefined
+          ? {
+              ...(inTok !== undefined ? { prompt_tokens: inTok } : {}),
+              ...(outTok !== undefined ? { completion_tokens: outTok } : {}),
+              ...(cacheRead !== undefined ? { cached_tokens: cacheRead } : {}),
+              ...(cacheWrite !== undefined ? { cache_write_tokens: cacheWrite } : {}),
+              ...(reasTok !== undefined ? { reasoning_tokens: reasTok } : {}),
+              ...(costUsd !== undefined ? { cost_usd: costUsd } : {})
+            }
+          : undefined
+
+      steps.push({
+        step_id: Math.floor(stepId),
+        ...(timestamp ? { timestamp } : {}),
+        source,
+        ...(modelName ? { model_name: modelName } : {}),
+        message,
+        ...(reasoning ? { reasoning_content: reasoning } : {}),
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+        ...(obsResults.length > 0 ? { observation: { results: obsResults } } : {}),
+        ...(metrics ? { metrics } : {})
+      })
+      continue
+    }
+
+    // Legacy record-enveloped v1 fallback
     if (raw["record"] === "end" || raw["record"] === "session" || raw["record"] === "header") continue
     const obj = raw["record"] === "step" && isRecord(raw["step"]) ? raw["step"] : raw
     const source = obj["source"]
     if (source !== "system" && source !== "user" && source !== "agent") continue
-    const stepId = asFiniteNumber(obj["step_id"]) ?? i
+    const stepId = asFiniteNumber(obj["step_id"]) ?? steps.length + 1
     const rawMsg = obj["message"]
     const message = typeof rawMsg === "string" ? rawMsg : stringifyUnknown(rawMsg)
     const timestamp = asNonEmptyString(obj["timestamp"])
@@ -600,11 +719,13 @@ const mapAtifStepsToCloudEvents = (opts: {
       const input = Math.max(0, Math.floor(step.metrics.prompt_tokens ?? 0))
       const output = Math.max(0, Math.floor(step.metrics.completion_tokens ?? 0))
       const cacheRead = Math.max(0, Math.floor(step.metrics.cached_tokens ?? 0))
+      const cacheWrite = Math.max(0, Math.floor(step.metrics.cache_write_tokens ?? 0))
+      const reasoning = Math.max(0, Math.floor(step.metrics.reasoning_tokens ?? 0))
       const costUsdMicros =
         step.metrics.cost_usd !== undefined
           ? Math.max(0, Math.round(step.metrics.cost_usd * 1_000_000))
           : undefined
-      if (input > 0 || output > 0 || cacheRead > 0 || (costUsdMicros ?? 0) > 0) {
+      if (input > 0 || output > 0 || cacheRead > 0 || cacheWrite > 0 || (costUsdMicros ?? 0) > 0) {
         pushEvent({
           turn: currentTurnId,
           kind: "usage",
@@ -624,8 +745,8 @@ const mapAtifStepsToCloudEvents = (opts: {
             input,
             output,
             cacheRead,
-            cacheWrite: 0,
-            reasoning: 0,
+            cacheWrite,
+            reasoning,
             ...(costUsdMicros !== undefined ? { costUsdMicros } : {})
           },
           stopReason: "",
@@ -646,10 +767,10 @@ const mapAtifStepsToCloudEvents = (opts: {
 
 /**
  * Full conversion pipeline:
- *  raw input (ATIF-v1.8 or native harness log)
+ *  raw input (ATIF-v2.0 or native harness log)
  *   → format detection
  *   → secret redaction (ON by default) or fail-closed secret scan
- *   → canonical ATIF-v1.8 validation & digesting
+ *   → canonical ATIF-v2.0 validation & digesting
  *   → ordered Convex `turnEvents` ready for persistence & cloud continuation.
  */
 export const convertConversationImport = (
@@ -686,7 +807,7 @@ export const convertConversationImport = (
       status: 400,
       code: "unsupported_format",
       message:
-        "Could not recognize conversation format. Supported: ATIF-v1.8 (.atif.jsonl / .atif.json), Claude Code (.jsonl), Codex (.jsonl), Antigravity (transcript.jsonl), OpenAgents (.json), or { messages } JSON."
+        "Could not recognize conversation format. Supported: ATIF-v2.0 (.atif.jsonl / .atif-e.jsonl), ATIF-v1.x (.atif.json / .atif.jsonl), Claude Code (.jsonl), Codex (.jsonl), Antigravity (transcript.jsonl), OpenAgents (.json), or { messages } JSON."
     }
   }
 

@@ -409,7 +409,7 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
       expect(session.getHistory().length).toBe(0)
 
       // `/export <path>` must classify as immediate and NOT enqueue
-      const exportPath = path.join(tmpDir, "mid-turn-export.json")
+      const exportPath = path.join(tmpDir, "mid-turn-export.atif.jsonl")
       const cmd = `/export ${exportPath}`
       expect(isSafeImmediateSlashCommand(cmd)).toBe(true)
 
@@ -437,15 +437,23 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
 
       expect(queue.size).toBe(0)
       expect(fs.existsSync(exported.filePath)).toBe(true)
-      const parsed = JSON.parse(fs.readFileSync(exported.filePath, "utf8")) as {
-        readonly steps: ReadonlyArray<{ readonly source: string; readonly message: string }>
-        readonly final_metrics?: { readonly total_prompt_tokens?: number }
-        readonly extra?: { readonly state?: string }
+      const rawAtif = fs.readFileSync(exported.filePath, "utf8")
+      const records = rawAtif
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+      const stepRecords = records.filter((r) => r["type"] === "step")
+      expect(stepRecords.length).toBeGreaterThanOrEqual(2)
+      const firstStep = stepRecords[0]?.["step"] as {
+        readonly source: string
+        readonly content?: ReadonlyArray<{ readonly text?: string }>
       }
-      expect(parsed.steps.length).toBeGreaterThanOrEqual(2)
-      expect(parsed.steps[0]?.source).toBe("user")
-      expect(parsed.steps[0]?.message).toContain("please run slow_probe for export verification")
-      expect(parsed.final_metrics?.total_prompt_tokens).toBeGreaterThanOrEqual(120)
+      expect(firstStep?.source).toBe("user")
+      expect(firstStep?.content?.[0]?.text).toContain("please run slow_probe for export verification")
+      const trajRec = records.find((r) => r["type"] === "trajectory")?.["trajectory"] as {
+        readonly final_metrics?: { readonly total_input_tokens?: number }
+      }
+      expect(trajRec?.final_metrics?.total_input_tokens).toBeGreaterThanOrEqual(120)
 
       // `/find` mid-turn also sees the in-flight user message
       expect(session.searchTranscript("export verification")).toContain("export verification")

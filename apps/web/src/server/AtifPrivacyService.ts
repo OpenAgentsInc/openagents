@@ -8,9 +8,15 @@ import {
 } from "node:crypto"
 import { Data, Context, Effect, Layer, Option } from "effect"
 import {
+  ATIF_V2_SCHEMA_VERSION,
   computeSha256Hex,
+  parseAtifJsonlRecords,
   redactAtifContent,
-  scanAtifForSecrets
+  scanAtifForSecrets,
+  serializeAtifRecordsToJsonl,
+  upgradeAnyAtifToV2Jsonl,
+  type AtifRecord,
+  type AtifRedactionInfo
 } from "@openagentsinc/shared/atif-traces.ts"
 import {
   NIP_ATIF_ENCRYPTED_FORMAT,
@@ -177,9 +183,62 @@ export const redactAtifForEval = (rawAtif: string): RedactAtifForEvalResult => {
   // 3. Compose canonical `redactAtifContent` from `src/shared/atif-traces.ts` for all API keys,
   //    PEM private keys, OpenAgents tokens, Nostr nsec1, xprv, JWTs, and env secret assignments
   const beforeMarkers = (cur.match(/\[REDACTED/g) ?? []).length
-  const finalAtif = redactAtifContent(cur)
-  const afterMarkers = (finalAtif.match(/\[REDACTED/g) ?? []).length
-  const secretsScrubbed = Math.max(finalAtif !== cur ? 1 : 0, afterMarkers - beforeMarkers)
+  const scrubbedAtif = redactAtifContent(cur)
+  const afterMarkers = (scrubbedAtif.match(/\[REDACTED/g) ?? []).length
+  const secretsScrubbed = Math.max(scrubbedAtif !== cur ? 1 : 0, afterMarkers - beforeMarkers)
+
+  const secretLikeCount = secretsScrubbed + headersScrubbed + tok.count
+  const piiCount = em.count + pth.count
+
+  // 4. Normalize valid ATIF payloads to `ATIF-v2.0` `.atif.jsonl` and stamp `Trajectory.modified_fields`
+  let finalAtif = scrubbedAtif
+  const upgraded = upgradeAnyAtifToV2Jsonl(scrubbedAtif, {
+    createTime: "1970-01-01T00:00:00Z"
+  })
+  if (upgraded.ok) {
+    const redactions: Array<AtifRedactionInfo> = []
+    if (secretLikeCount > 0) {
+      redactions.push({
+        strategy: "masked",
+        reason: "secret",
+        code: "openagents.eval_secret_scrubber",
+        count: secretLikeCount
+      })
+    }
+    if (piiCount > 0) {
+      redactions.push({
+        strategy: "masked",
+        reason: "pii",
+        code: "openagents.eval_pii_scrubber",
+        count: piiCount
+      })
+    }
+    const nextRecords: ReadonlyArray<AtifRecord> =
+      redactions.length > 0
+        ? upgraded.records.map((rec) =>
+            rec.type === "trajectory"
+              ? {
+                  ...rec,
+                  trajectory: {
+                    ...rec.trajectory,
+                    modified_fields: {
+                      ...(rec.trajectory.modified_fields ?? {}),
+                      trajectory: {
+                        ...(rec.trajectory.modified_fields?.["trajectory"] ?? {}),
+                        redactions: [
+                          ...(rec.trajectory.modified_fields?.["trajectory"]?.redactions ?? []),
+                          ...redactions
+                        ]
+                      }
+                    }
+                  }
+                }
+              : rec
+          )
+        : upgraded.records
+    finalAtif = serializeAtifRecordsToJsonl(nextRecords)
+  }
+
   const canonicalDigestSha256 = computeSha256Hex(finalAtif)
 
   return {
@@ -373,21 +432,70 @@ export const decryptAtifBundle = (
 
 const buildEmptyAtifExport = (accountId: string, nowMs: number): string => {
   const iso = new Date(nowMs).toISOString()
-  const sessionLine = JSON.stringify({
-    record: "session",
-    schema_version: "ATIF-v1.8",
-    at: iso,
-    session: {
-      trajectory_id: `export_${accountId}_${nowMs}`,
-      agent: { name: "openagents" }
+  const tid = `export_${accountId}_${nowMs}`
+  const records: ReadonlyArray<AtifRecord> = [
+    {
+      type: "meta",
+      meta: {
+        schema_version: ATIF_V2_SCHEMA_VERSION,
+        document_type: "trajectories",
+        create_time: iso
+      }
+    },
+    {
+      type: "trajectory",
+      trajectory_id: tid,
+      trajectory: {
+        status: "completed",
+        start_time: iso,
+        end_time: iso,
+        step_count: 0,
+        agent: { name: "openagents" }
+      }
     }
-  })
-  const endLine = JSON.stringify({
-    record: "end",
-    at: iso,
-    state: "ended"
-  })
-  return `${sessionLine}\n${endLine}\n`
+  ]
+  return serializeAtifRecordsToJsonl(records)
+}
+
+const mergeExportedAtifChunksToV2Jsonl = (
+  chunks: ReadonlyArray<string>,
+  nowMs: number
+): string => {
+  if (chunks.length === 1) {
+    const single = upgradeAnyAtifToV2Jsonl(chunks[0]!, {
+      createTime: new Date(nowMs).toISOString()
+    })
+    return single.ok ? single.jsonl : `${chunks[0]!.trimEnd()}\n`
+  }
+  const iso = new Date(nowMs).toISOString()
+  const merged: Array<AtifRecord> = [
+    {
+      type: "meta",
+      meta: {
+        schema_version: ATIF_V2_SCHEMA_VERSION,
+        document_type: "trajectories",
+        create_time: iso
+      }
+    }
+  ]
+  for (const chunk of chunks) {
+    const up = upgradeAnyAtifToV2Jsonl(chunk, { createTime: iso })
+    if (up.ok) {
+      for (const rec of up.records) {
+        if (rec.type !== "meta") merged.push(rec)
+      }
+    } else {
+      const parsed = parseAtifJsonlRecords(chunk)
+      if (parsed.ok) {
+        for (const rec of parsed.records) {
+          if (rec.type !== "meta") merged.push(rec)
+        }
+      }
+    }
+  }
+  return merged.length > 1
+    ? serializeAtifRecordsToJsonl(merged)
+    : `${chunks.join("\n")}\n`
 }
 
 const deriveOwnerAccountKeyMaterial = (
@@ -472,7 +580,7 @@ export const makeAtifPrivacyService = (
             }
           }
           if (chunks.length > 0) {
-            rawAtif = `${chunks.join("\n")}\n`
+            rawAtif = mergeExportedAtifChunksToV2Jsonl(chunks, nowMs)
           } else if (input.traceIds && input.traceIds.length > 0) {
             return yield* Effect.fail(
               new AtifPrivacyError(

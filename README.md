@@ -15,7 +15,7 @@ This repository is organized into 8 top-level directories combining a unified Ap
 | `runtime/` | OpenAgents product Coax libraries (`agent/`, `dictation/`, `inky/`, `microcoder/`, `workos/`, `cloud/`, `local/`, `project/`, `repo/`, `boat/`, `access/`, `convex-sync/`, `gateway/`, and `#authority` money/policy rules in [`runtime/pay/`](runtime/pay/INVARIANTS.md)) |
 | `protocols/` | [Bitcoin](protocols/bitcoin/README.md), [Nostr](protocols/nostr/README.md) (pinned NIPs, relay, examples, harnesses), and [Protocol schemas & wire registry](protocols/proto/README.md) |
 | `docs/` | Architecture ([bounded contexts](docs/architecture/contexts.md)), [Encryption & Post-Quantum Spec](docs/encryption/README.md) ([current implementation](docs/encryption/05-implementation-reference.md)), [OpenAgents Protocol Spec](docs/protocol/openagents-protocol-spec.md), [cross-cutting invariants](docs/INVARIANTS-CROSS-CUTTING.md), [repository map & command reference](docs/REPO-MAP.md), and [repository books](docs/books/README.md) |
-| `evals/` | Automated evaluation suites (`session-history/` ATIF-v1.8 friction pipeline, `terminal-bench/`, `subagent-bench/`, `paper-lab/`) |
+| `evals/` | Automated evaluation suites (`session-history/` ATIF-v2.0 friction pipeline, `terminal-bench/`, `subagent-bench/`, `paper-lab/`) |
 | `scripts/` | Repo entrypoints (`check.sh`, `check-books.sh`, `proto.sh`, `bump-vendor.sh`, `join-pylon.sh`, NIP sync) |
 | `vendor/` | Pinned open-source git submodules resolved via [`coax.toml`](coax.toml) (`@coax` → [`OpenAgentsInc/coax`](https://github.com/OpenAgentsInc/coax), `@psionic` → [`OpenAgentsInc/psionic`](https://github.com/OpenAgentsInc/psionic)) |
 

@@ -1,9 +1,23 @@
 /**
- * Native multi-harness conversation adapters -> canonical ATIF-v1.8 JSONL (#14334).
+ * Native multi-harness conversation adapters -> canonical ATIF-v2.0 JSONL (#14334, #14834).
  * Zero node:* imports — browser and server safe.
  */
 import { Option } from "effect"
 import * as Schema from "effect/Schema"
+import {
+  buildConsolidatedTrajectoriesDocument,
+  serializeAtifRecordsToJsonl
+} from "./atif-v2-consolidate.ts"
+import {
+  ATIF_EXT_OPENAGENTS_TRACE,
+  inferActionExecutor,
+  inferCanonicalAction,
+  normalizeInclusiveStepMetrics,
+  type AtifAction,
+  type AtifContentPart,
+  type AtifStep,
+  type AtifTokenProviderFlavor
+} from "./atif-v2-types.ts"
 
 const decodeAtifAdapterJsonUnknownOption = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Unknown)
@@ -52,6 +66,8 @@ export interface RawAtifStep {
     readonly prompt_tokens?: number | undefined
     readonly completion_tokens?: number | undefined
     readonly cached_tokens?: number | undefined
+    readonly cache_write_tokens?: number | undefined
+    readonly reasoning_tokens?: number | undefined
     readonly cost_usd?: number | undefined
   } | undefined
 }
@@ -244,6 +260,15 @@ export const detectConversationImportFormat = (rawText: string): DetectedImportF
   if (records.length === 0) return null
 
   const first = records[0]!
+  if (
+    (first["type"] === "meta" &&
+      isRecord(first["meta"]) &&
+      (first["meta"]["document_type"] === "trajectories" ||
+        first["meta"]["document_type"] === "events")) ||
+    first["type"] === "event"
+  ) {
+    return "atif_jsonl"
+  }
   const firstSv =
     asNonEmptyString(first["schema_version"]) ??
     (isRecord(first["session"]) ? asNonEmptyString(first["session"]["schema_version"]) : undefined)
@@ -298,6 +323,13 @@ export const detectConversationImportFormat = (rawText: string): DetectedImportF
   return null
 }
 
+const providerFlavorForSource = (source: AtifTraceSource): AtifTokenProviderFlavor => {
+  if (source === "claude") return "anthropic"
+  if (source === "antigravity") return "gemini"
+  if (source === "opencode") return "opencode"
+  return "inclusive"
+}
+
 const buildCanonicalAtifFromSteps = (opts: {
   readonly source: AtifTraceSource
   readonly sessionId: string
@@ -309,59 +341,153 @@ const buildCanonicalAtifFromSteps = (opts: {
   readonly startedAtMs: number
   readonly endedAtMs: number
 }): string => {
-  const sessionRec = {
-    record: "session",
-    schema_version: "ATIF-v1.8",
-    at: isoFromMs(opts.startedAtMs),
-    session: {
-      trajectory_id: opts.sessionId,
-      session_id: opts.sessionId,
-      agent: {
-        name: opts.agentName,
-        version: "import-v1",
-        ...(opts.modelName ? { model_name: opts.modelName } : {})
-      },
-      extra: {
-        source_harness: opts.source,
-        ...(opts.title ? { title: opts.title } : {}),
-        ...(opts.cwd ? { cwd: opts.cwd } : {}),
-        started_at: isoFromMs(opts.startedAtMs),
-        ended_at: isoFromMs(opts.endedAtMs)
+  const flavor = providerFlavorForSource(opts.source)
+  const usedActionIds = new Set<string>()
+  const v2Steps: Array<AtifStep> = opts.steps.map((s, idx) => {
+    const stepId = idx + 1
+    const content: Array<AtifContentPart> = []
+    if (s.reasoning_content && s.reasoning_content.length > 0) {
+      content.push({ type: "reasoning", reasoning: { text: s.reasoning_content } })
+    }
+    if (s.message.length > 0 || s.source === "user" || s.source === "system") {
+      content.push({ type: "text", text: s.message })
+    }
+
+    const resByCallId = new Map<string, Array<RawAtifObservationResult>>()
+    const unlinked: Array<RawAtifObservationResult> = []
+    for (const r of s.observation?.results ?? []) {
+      if (r.source_call_id) {
+        const arr = resByCallId.get(r.source_call_id) ?? []
+        arr.push(r)
+        resByCallId.set(r.source_call_id, arr)
+      } else {
+        unlinked.push(r)
       }
     }
-  }
-  const lines = [JSON.stringify(sessionRec)]
-  for (let i = 0; i < opts.steps.length; i++) {
-    const s = opts.steps[i]!
-    const stepObj: Record<string, unknown> = {
-      step_id: i + 1,
+
+    const actions: Array<AtifAction> = []
+    for (let t = 0; t < (s.tool_calls?.length ?? 0); t += 1) {
+      const tc = s.tool_calls![t]!
+      let actionId = tc.tool_call_id || `call_${stepId}_${t + 1}`
+      if (usedActionIds.has(actionId)) {
+        actionId = `${stepId}:${actionId}`
+      }
+      usedActionIds.add(actionId)
+      const argsObj: Record<string, unknown> = isRecord(tc.arguments)
+        ? tc.arguments
+        : tc.arguments === undefined
+          ? {}
+          : { value: tc.arguments }
+      const matched = resByCallId.get(tc.tool_call_id) ?? []
+      resByCallId.delete(tc.tool_call_id)
+      const errored = matched.some((m) => m.is_error === true)
+      const outParts = matched.map((m) => ({ type: "text" as const, text: m.content }))
+      const outText = matched.map((m) => m.content).join("\n")
+      const canonical = inferCanonicalAction({
+        name: tc.function_name,
+        arguments: argsObj,
+        outputText: outText,
+        errored,
+        cwd: opts.cwd
+      })
+      content.push({ type: "action", action_id: actionId })
+      actions.push({
+        action_id: actionId,
+        type: "tool",
+        executor: inferActionExecutor(tc.function_name),
+        name: tc.function_name,
+        arguments: argsObj,
+        ...(errored ? { errored: true } : {}),
+        ...(outParts.length > 0 ? { output: outParts } : {}),
+        ...(canonical ? { canonical } : {}),
+        ...(s.timestamp ? { start_time: s.timestamp, end_time: s.timestamp } : {})
+      })
+    }
+
+    let orphanIdx = 0
+    for (const [, rem] of resByCallId) {
+      for (const r of rem) unlinked.push(r)
+    }
+    for (const r of unlinked) {
+      orphanIdx += 1
+      const rawId = r.source_call_id ?? `${stepId}-obs-${orphanIdx}`
+      const actionId = usedActionIds.has(rawId) ? `${stepId}:${rawId}` : rawId
+      usedActionIds.add(actionId)
+      content.push({ type: "action", action_id: actionId })
+      actions.push({
+        action_id: actionId,
+        type: r.source_call_id ? "tool" : "internal",
+        name: "observation",
+        ...(r.is_error ? { errored: true } : {}),
+        output: [{ type: "text", text: r.content }]
+      })
+    }
+
+    const metrics = s.metrics
+      ? normalizeInclusiveStepMetrics(
+          {
+            inputTokens: s.metrics.prompt_tokens,
+            outputTokens: s.metrics.completion_tokens,
+            cacheReadTokens: s.metrics.cached_tokens,
+            cacheWriteTokens: s.metrics.cache_write_tokens,
+            reasoningTokens: s.metrics.reasoning_tokens,
+            costUsd: s.metrics.cost_usd
+          },
+          flavor
+        )
+      : undefined
+
+    return {
+      step_id: stepId,
       source: s.source,
-      message: s.message
+      ...(s.timestamp ? { start_time: s.timestamp, end_time: s.timestamp } : {}),
+      ...(s.model_name ? { model: { name: s.model_name } } : {}),
+      ...(content.length > 0 ? { content } : {}),
+      ...(actions.length > 0 ? { actions } : {}),
+      ...(s.source === "agent"
+        ? { stop_reason: actions.some((a) => a.type === "tool") ? "tools" : "completed" }
+        : {}),
+      ...(metrics ? { metrics } : {})
     }
-    if (s.timestamp) stepObj["timestamp"] = s.timestamp
-    if (s.model_name) stepObj["model_name"] = s.model_name
-    if (s.reasoning_content) stepObj["reasoning_content"] = s.reasoning_content
-    if (s.tool_calls && s.tool_calls.length > 0) stepObj["tool_calls"] = s.tool_calls
-    if (s.observation && s.observation.results && s.observation.results.length > 0) {
-      stepObj["observation"] = s.observation
-    }
-    if (s.metrics) stepObj["metrics"] = s.metrics
-    lines.push(JSON.stringify({ record: "step", step: stepObj }))
-  }
-  lines.push(
-    JSON.stringify({
-      record: "end",
-      at: isoFromMs(opts.endedAtMs),
-      state: "ended"
-    })
-  )
-  return `${lines.join("\n")}\n`
+  })
+
+  const records = buildConsolidatedTrajectoriesDocument({
+    trajectories: [
+      {
+        sessionId: opts.sessionId,
+        trajectoryId: opts.sessionId,
+        trajectory: {
+          ...(opts.title ? { title: opts.title } : {}),
+          status: "completed",
+          agent: {
+            name: opts.agentName,
+            version: "import-v2",
+            ...(opts.modelName ? { model: { name: opts.modelName } } : {})
+          },
+          ...(opts.cwd ? { environments: [{ cwd: opts.cwd }] } : {}),
+          extensions: {
+            [ATIF_EXT_OPENAGENTS_TRACE]: {
+              source_harness: opts.source,
+              started_at: isoFromMs(opts.startedAtMs),
+              ended_at: isoFromMs(opts.endedAtMs)
+            }
+          }
+        },
+        steps: v2Steps
+      }
+    ],
+    createTime: isoFromMs(opts.endedAtMs),
+    includeManifest: true
+  })
+
+  return serializeAtifRecordsToJsonl(records)
 }
 
 export const normalizeFlatAtifJsonlIfNeeded = (rawText: string, nowMs: number): string => {
   const records = parseJsonlRecords(rawText)
   if (records.length === 0) return rawText
   const first = records[0]!
+  if (first["type"] === "meta" || first["type"] === "event") return rawText
   // Already in canonical record-enveloped `.atif.jsonl` format?
   if (first["record"] === "session") return rawText
   const sv = asNonEmptyString(first["schema_version"])

@@ -213,9 +213,10 @@ describe("Wave 3D — Ops Modals (/memory, /team, /export)", () => {
     const parsedLines = jsonlOut
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line) as { type: string })
-    expect(parsedLines[0]?.type).toBe("session_meta")
-    expect(parsedLines.length).toBe(3)
+      .map((line) => JSON.parse(line) as { type: string; meta?: { schema_version?: string } })
+    expect(parsedLines[0]?.type).toBe("meta")
+    expect(parsedLines[0]?.meta?.schema_version).toBe("ATIF-v2.0")
+    expect(parsedLines.filter((l) => l.type === "step")).toHaveLength(2)
 
     const plainOut = formatExportContent({
       sessionId: "sess-42",

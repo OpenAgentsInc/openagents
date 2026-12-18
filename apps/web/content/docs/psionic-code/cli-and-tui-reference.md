@@ -18,8 +18,8 @@ Complete reference for driving **Psionic Code** (`psionic-code` / `psi`) from th
 ```text
 Usage:
   psionic-code [options]                      Start interactive @opentui/core chat
-  psionic-code resume [id|file.atif.json]     Resume a saved session or import an ATIF trajectory
-  psionic-code export [id] [options]          Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)
+  psionic-code resume [id|file.atif.jsonl]    Resume a saved session or import an ATIF trajectory
+  psionic-code export [id] [options]          Export a saved session as ATIF-v2.0 (--atif|--jsonl|--events|--md|--upgrade)
   psionic-code login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)
   psionic-code logout                         Log out of OpenAgents Cloud
   psionic-code whoami                         Show logged-in OpenAgents account & credits
@@ -48,9 +48,10 @@ Usage:
 | `--max-continuations N` | Maximum automatic continuation turns for `--goal` / `--rsi` / `--persistent` (`1..200`, default `16`) |
 | `--persistent` | Start session in persistent mode (`/persistent`) |
 | `--theme dark\|light\|none` | Terminal color theme preset (also respects `PSIONIC_THEME` and `NO_COLOR`) |
-| `--resume [id\|file.atif.json]` | Resume latest/specific saved session or import an `.atif.json` / `.atif.jsonl` trajectory |
+| `--resume [id\|file.atif.jsonl]` | Resume latest/specific saved session or import an `.atif.jsonl`, `.atif-e.jsonl`, or `.atif.json` trajectory |
 | `-o, --output PATH` | Destination file path for `psionic-code export` |
-| `-f, --format atif\|jsonl\|md` | Export format (`--atif` default `.atif.json`, `--jsonl` `.atif.jsonl`, `--md` Markdown) |
+| `-f, --format atif\|jsonl\|events\|md` | Export format (`--atif` / `--jsonl` default `.atif.jsonl`, `--events` `.atif-e.jsonl`, `--md` Markdown) |
+| `--upgrade PATH` | Upgrade an existing ATIF file or directory in place to `ATIF-v2.0` `.atif.jsonl` |
 | `--no-redact` / `--raw` | Skip default secret redaction on export |
 | `--force` | Overwrite an existing file at an explicit export path |
 | `--system TEXT` | Override system prompt |
@@ -96,12 +97,12 @@ Usage:
 | Command | Action |
 |---|---|
 | `/sessions` | List saved JSONL sessions for the current working directory |
-| `/resume [number\|id\|latest\|file.atif.json]` | Visually replay and continue a saved session or imported ATIF trajectory |
+| `/resume [number\|id\|latest\|file.atif.jsonl]` | Visually replay and continue a saved session or imported ATIF trajectory |
 | `/fork` | Branch the current conversation into a new JSONL session |
 | `/compact [focus]` | Summarize and compress conversation context to reclaim token budget |
 | `/find <text>` | Search matching lines across the current session transcript |
 | `/diff [--staged]` | Show colored unified working-tree git diff |
-| `/export [path] [--atif\|--jsonl\|--md] [--no-redact] [--all] [--force]` | Export the current session (or active subagent view) as a validated, secret-redacted `ATIF-v1.8` trajectory (default `~/.openagents/exports/psionic-code-<stamp>-<id>.atif.json`), canonical `.atif.jsonl`, or Markdown; copies path to clipboard |
+| `/export [path] [--atif\|--jsonl\|--events\|--md] [--no-redact] [--all] [--force]` | Export the current session (or active subagent view) as a validated, secret-redacted `ATIF-v2.0` trajectory (default `~/.openagents/exports/psionic-code-<stamp>-<id>.atif.jsonl`), `.atif-e.jsonl` event stream, or Markdown; copies path to clipboard |
 | `/checkpoint [label]`, `/checkpoints`, `/undo [id]` | Save, list, and restore git workspace checkpoints |
 
 ### Tools, MCP, skills & diagnostics
@@ -144,5 +145,5 @@ All persistent state stays under `~/.openagents/psionic-code/`:
 | `~/.openagents/psionic-code/sessions/*.jsonl` | Per-session JSONL transcripts for `/sessions` and `psi resume` |
 | `~/.openagents/psionic-code/goals/*.json` | Persisted `/goal` state and token/time usage per session |
 | `~/.openagents/psionic-code/rsi/*.json` | Persisted `/rsi` loop state, Baseline → Champion trajectory, and experiment receipts (`0600`) |
-| `~/.openagents/exports/*.atif.json` | Validated, secret-redacted `ATIF-v1.8` trajectories written by `/export` and `psionic-code export` (`0600`) |
+| `~/.openagents/exports/*.atif.jsonl` | Validated, secret-redacted `ATIF-v2.0` trajectories written by `/export` and `psionic-code export` (`0600`) |
 | `~/.openagents/psionic-code/mcp.json` | Optional user-level MCP server configuration |

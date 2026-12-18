@@ -183,8 +183,8 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "export",
     kind: "local",
-    description: "Export session as ATIF-v1.8 (--atif|--jsonl|--md, --no-redact)",
-    argumentHint: "[path] [--atif|--jsonl|--md]",
+    description: "Export session as ATIF-v2.0 (--atif|--jsonl|--events|--md, --no-redact)",
+    argumentHint: "[path] [--atif|--jsonl|--events|--md]",
     modal: "export"
   },
   {

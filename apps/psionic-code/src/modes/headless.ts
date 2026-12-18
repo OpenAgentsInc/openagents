@@ -761,18 +761,27 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         : options.continueSession === true
           ? "latest"
           : undefined
-    const loadedSession = resumeTarget
-      ? loadSavedSession(resumeTarget, {
-          cwd: effectiveCwd,
-          homeDir: options.homeDir
-        })
+    const atifResumeFile = resumeTarget
+      ? (await import("../chat/atif.ts")).resolveAtifFilePath(
+          resumeTarget,
+          effectiveCwd,
+          options.homeDir
+        )
       : undefined
+    const loadedSession = atifResumeFile
+      ? (await import("../chat/atif.ts")).importAtifFile(atifResumeFile)
+      : resumeTarget
+        ? loadSavedSession(resumeTarget, {
+            cwd: effectiveCwd,
+            homeDir: options.homeDir
+          })
+        : undefined
     const persistEnabled =
       options.noSessionPersistence !== true &&
       process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
     const transcript: SessionTranscriptWriter | undefined = !persistEnabled
       ? undefined
-      : loadedSession && options.forkSession !== true
+      : loadedSession && !atifResumeFile && options.forkSession !== true
         ? openExistingSessionTranscript(loadedSession.summary.filePath, loadedSession.summary.sessionId)
         : createSessionTranscript({
             cwd: effectiveCwd,

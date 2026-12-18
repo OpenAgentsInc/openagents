@@ -98,7 +98,7 @@
       "name": "delete_trace",
       "group": "Traces",
       "surface": "control-plane",
-      "description": "Permanently delete an archived historical ATIF-v1.8 trace owned by the authenticated account.",
+      "description": "Permanently delete an archived historical ATIF-v2.0 trace owned by the authenticated account.",
       "readOnly": false,
       "destructive": true,
       "source": "apps/web/src/mcp/TracesControlPlane.ts"
@@ -143,7 +143,7 @@
       "name": "get_trace",
       "group": "Traces",
       "surface": "control-plane",
-      "description": "Get full metadata, ATIF-v1.8 digests (artifactSha256 & stepsDigest), model/tool list, token/cost totals, and optional owner-encrypted NIP-ATIF or consent-gated redacted eval export for one archived trace.",
+      "description": "Get full metadata, ATIF-v2.0 digests (artifactSha256 & stepsDigest), model/tool list, token/cost totals, and optional owner-encrypted NIP-ATIF or consent-gated redacted eval export for one archived trace.",
       "readOnly": true,
       "destructive": false,
       "source": "apps/web/src/mcp/TracesControlPlane.ts"
@@ -152,7 +152,7 @@
       "name": "get_trace_steps",
       "group": "Traces",
       "surface": "control-plane",
-      "description": "Read a paginated, filterable slice of structured ATIF-v1.8 steps (messages, reasoning previews, tool calls, and error observations) from an archived trace without loading the whole file.",
+      "description": "Read a paginated, filterable slice of structured ATIF-v2.0 steps (messages, reasoning previews, tool calls, and error observations) from an archived trace without loading the whole file.",
       "readOnly": true,
       "destructive": false,
       "source": "apps/web/src/mcp/TracesControlPlane.ts"
@@ -188,7 +188,7 @@
       "name": "ingest_trace",
       "group": "Traces",
       "surface": "control-plane",
-      "description": "Ingest and KMS/CMEK-encrypt an ATIF-v1.8 trace artifact directly into the OpenAgents Trace Archive with optional Team scope and private/people/team visibility.",
+      "description": "Ingest and KMS/CMEK-encrypt an ATIF-v2.0 trace artifact directly into the OpenAgents Trace Archive with optional Team scope and private/people/team visibility.",
       "readOnly": false,
       "destructive": false,
       "source": "apps/web/src/mcp/TracesControlPlane.ts"
@@ -224,7 +224,7 @@
       "name": "list_traces",
       "group": "Traces",
       "surface": "control-plane",
-      "description": "List historical archived ATIF-v1.8 coding-agent chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode) uploaded to the authenticated OpenAgents account.",
+      "description": "List historical archived ATIF-v2.0 coding-agent chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode) uploaded to the authenticated OpenAgents account.",
       "readOnly": true,
       "destructive": false,
       "source": "apps/web/src/mcp/TracesControlPlane.ts"
@@ -449,7 +449,7 @@
       "name": "search_traces",
       "group": "Traces",
       "surface": "control-plane",
-      "description": "Full-text and structured search across archived historical ATIF-v1.8 chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode), returning ranked traces and matching step snippets for data mining.",
+      "description": "Full-text and structured search across archived historical ATIF-v2.0 chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode), returning ranked traces and matching step snippets for data mining.",
       "readOnly": true,
       "destructive": false,
       "source": "apps/web/src/mcp/TracesControlPlane.ts"
@@ -485,7 +485,7 @@
       "name": "trace_stats",
       "group": "Traces",
       "surface": "control-plane",
-      "description": "Compute aggregate data-mining analytics across archived ATIF-v1.8 traces: counts by harness (Antigravity/Claude/Codex/OpenAgents/OpenCode), top models, top projects, top tools & error counts, and token/cost totals.",
+      "description": "Compute aggregate data-mining analytics across archived ATIF-v2.0 traces: counts by harness (Antigravity/Claude/Codex/OpenAgents/OpenCode), top models, top projects, top tools & error counts, and token/cost totals.",
       "readOnly": true,
       "destructive": false,
       "source": "apps/web/src/mcp/TracesControlPlane.ts"

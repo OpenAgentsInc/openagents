@@ -2,6 +2,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { parseAndValidateAtif, scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
+import {
+  ATIF_EXT_OPENAGENTS_TRACE,
+  ATIF_EXT_PSIONIC_CODE,
+  detectAtifFormat,
+  parseAtifJsonlRecords
+} from "@openagentsinc/shared/atif-v2.ts"
 import { describe, expect, it } from "vitest"
 import { parseCliArgs } from "../src/cli.ts"
 import { makeAgentId } from "../src/contracts/ids.ts"
@@ -17,6 +23,7 @@ import {
   parseExportArgs,
   resolveAtifFilePath,
   resolveExportsDir,
+  upgradeAtifPathToV2,
   type ChatEndpoint,
   type ChatMessage,
   type SubagentRecord
@@ -104,8 +111,9 @@ function makeSampleHistory(): ReadonlyArray<ChatMessage> {
   ]
 }
 
-describe("Psionic Code /export & ATIF-v1.8 support", () => {
+describe("Psionic Code /export & ATIF-v2.0 support", () => {
   it("parses /export slash command arguments and flags accurately", () => {
+    expect(ATIF_SCHEMA_VERSION).toBe("ATIF-v2.0")
     expect(parseExportArgs("")).toEqual({
       format: undefined,
       outputPath: undefined,
@@ -119,6 +127,13 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
       redact: false,
       allSubagents: true,
       force: true
+    })
+    expect(parseExportArgs("--events out.atif-e.jsonl")).toEqual({
+      format: "events",
+      outputPath: "out.atif-e.jsonl",
+      redact: true,
+      allSubagents: false,
+      force: false
     })
     expect(parseExportArgs("--md -o notes/chat.md")).toEqual({
       format: "markdown",
@@ -141,7 +156,7 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
     })
   })
 
-  it("exports valid ATIF-v1.8 JSON with paired tool calls, reasoning, and subagent_trajectories", () => {
+  it("exports valid ATIF-v2.0 .atif.jsonl by default with canonical actions, reasoning, and flat sibling subagent trajectories", () => {
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-atif-home-"))
     const tmpCwd = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-atif-cwd-"))
     try {
@@ -165,35 +180,48 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
       })
 
       expect(exported.format).toBe("atif")
-      expect(exported.schemaVersion).toBe(ATIF_SCHEMA_VERSION)
+      expect(exported.schemaVersion).toBe("ATIF-v2.0")
       expect(exported.filePath.startsWith(resolveExportsDir(tmpHome))).toBe(true)
-      expect(exported.filePath.endsWith(".atif.json")).toBe(true)
+      expect(exported.filePath.endsWith(".atif.jsonl")).toBe(true)
       expect(exported.stepCount).toBe(3)
       expect(exported.subagentCount).toBe(1)
       expect(exported.artifactSha256).toMatch(/^[0-9a-f]{64}$/)
       expect(exported.stepsDigest).toMatch(/^[0-9a-f]{64}$/)
 
       const raw = fs.readFileSync(exported.filePath, "utf8")
+      expect(detectAtifFormat(raw)).toBe("v2_trajectories")
       const validated = parseAndValidateAtif(raw, { source: "openagents" })
       expect(validated.ok).toBe(true)
       if (!validated.ok) return
-      expect(validated.parsed.schemaVersion).toBe("ATIF-v1.8")
+      expect(validated.parsed.schemaVersion).toBe("ATIF-v2.0")
       expect(validated.parsed.sourceHarness).toBe("openagents")
       expect(validated.parsed.toolCallCount).toBe(2)
       expect(validated.parsed.promptTokens).toBe(1_200)
-      expect(validated.parsed.completionTokens).toBe(340)
+      // ATIF v2.0 Session.final_metrics rolls up root (340) + sibling subagent (412) = 752!
+      expect(validated.parsed.completionTokens).toBe(752)
 
-      const doc = JSON.parse(raw) as Record<string, unknown>
-      const steps = doc["steps"] as Array<Record<string, unknown>>
-      const obsResults = (steps[1]!["observation"] as { results: Array<Record<string, unknown>> }).results
-      expect(obsResults).toHaveLength(2)
-      const agentRef = obsResults[1]!["subagent_trajectory_ref"] as Array<Record<string, unknown>>
-      expect(agentRef[0]!["trajectory_id"]).toBe("sub-explore-01")
+      const parsedJsonl = parseAtifJsonlRecords(raw)
+      expect(parsedJsonl.ok).toBe(true)
+      if (!parsedJsonl.ok) return
+      const trajRecs = parsedJsonl.records.filter((r) => r.type === "trajectory")
+      expect(trajRecs).toHaveLength(2)
+      const subTraj = trajRecs.find((t) => t.trajectory_id === "sub-explore-01")
+      expect(subTraj).toBeDefined()
+      expect(subTraj?.trajectory.parent_trajectory_id).toBe("2026-12-15_14-00-00-abcd1234")
+      expect(subTraj?.trajectory.parent_reason).toBe("subagent")
+      expect(subTraj?.trajectory.parent_step_id).toBe(2)
+      expect(subTraj?.trajectory.parent_action_id).toBe("call-agent-1")
 
-      const subTrajs = doc["subagent_trajectories"] as Array<Record<string, unknown>>
-      expect(subTrajs).toHaveLength(1)
-      expect(subTrajs[0]!["trajectory_id"]).toBe("sub-explore-01")
-      expect(subTrajs[0]!["schema_version"]).toBe("ATIF-v1.8")
+      const rootStep2 = parsedJsonl.records.find(
+        (r) => r.type === "step" && r.trajectory_id === "2026-12-15_14-00-00-abcd1234" && r.step.step_id === 2
+      )
+      expect(rootStep2?.type).toBe("step")
+      if (rootStep2?.type === "step") {
+        expect(rootStep2.step.actions?.[0]?.canonical?.type).toBe("file_read")
+        expect(rootStep2.step.actions?.[0]?.canonical?.file_read?.path).toBe("src/auth.ts")
+        expect(rootStep2.step.actions?.[1]?.canonical?.type).toBe("subagent")
+        expect(rootStep2.step.actions?.[1]?.canonical?.subagent?.trajectory_id).toBe("sub-explore-01")
+      }
 
       // Second auto-named export at the exact same timestamp never clobbers the first file.
       const second = exportSession({
@@ -206,8 +234,8 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
         homeDir: tmpHome
       })
       expect(second.filePath).not.toBe(exported.filePath)
-      expect(second.filePath).toContain("-2.atif.json")
-      expect(formatExportNotice(exported, { copied: true })).toContain("ATIF-v1.8")
+      expect(second.filePath).toContain("-2.atif.jsonl")
+      expect(formatExportNotice(exported, { copied: true })).toContain("ATIF-v2.0")
       expect(formatExportNotice(exported, { copied: true })).toContain("path copied to clipboard")
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
@@ -215,7 +243,7 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
     }
   })
 
-  it("redacts secrets by default so exported ATIF passes fail-closed secret scan, and honors --no-redact", () => {
+  it("redacts secrets by default with Trajectory.modified_fields, and honors --no-redact", () => {
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-atif-sec-"))
     const tmpCwd = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-atif-sec-cwd-"))
     try {
@@ -236,9 +264,10 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
       expect(redactedText).not.toContain("oa_pat_secretvalue1234567890")
       expect(redactedText).not.toContain("sk-ant-abcdefghijklmnopqrstuvwx")
       expect(redactedText).not.toContain("supersecretvalue999")
+      expect(redactedText).toContain("modified_fields")
       expect(scanAtifForSecrets(redactedText).ok).toBe(true)
 
-      const rawPath = path.join(tmpCwd, "unredacted.atif.json")
+      const rawPath = path.join(tmpCwd, "unredacted.atif.jsonl")
       const unredacted = exportSession({
         sessionId: "sec-test-1",
         cwd: tmpCwd,
@@ -257,7 +286,7 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
     }
   })
 
-  it("exports canonical .atif.jsonl logs, standalone subagent ATIF, Markdown, and imports ATIF back cleanly", () => {
+  it("exports .atif.jsonl, .atif-e.jsonl event streams, standalone subagents, Markdown, upgrades v1 in place, and imports ATIF back cleanly", () => {
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-atif-rt-"))
     const tmpCwd = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-atif-rt-cwd-"))
     try {
@@ -276,10 +305,46 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
         .readFileSync(jsonlOut, "utf8")
         .trim()
         .split("\n")
-        .map((line) => JSON.parse(line) as { record: string })
-      expect(lines[0]?.record).toBe("session")
-      expect(lines[lines.length - 1]?.record).toBe("end")
-      expect(lines.filter((l) => l.record === "step")).toHaveLength(3)
+        .map((line) => JSON.parse(line) as { type: string })
+      expect(lines[0]?.type).toBe("meta")
+      expect(lines.filter((l) => l.type === "step")).toHaveLength(3)
+
+      // Export ATIF-v2.0 event stream (.atif-e.jsonl) and import it back via consolidation!
+      const eventsOut = path.join(tmpCwd, "trace.atif-e.jsonl")
+      const eventsExported = exportSession({
+        sessionId: "rt-session-1",
+        cwd: tmpCwd,
+        model: mockEndpoint.model,
+        provider: mockEndpoint.provider,
+        history: makeSampleHistory(),
+        outputPath: eventsOut,
+        homeDir: tmpHome
+      })
+      expect(eventsExported.format).toBe("events")
+      expect(detectAtifFormat(fs.readFileSync(eventsOut, "utf8"))).toBe("v2_events")
+      const importedFromEvents = importAtifFile(eventsOut)
+      expect(importedFromEvents.summary.sessionId).toBe("rt-session-1")
+      expect(importedFromEvents.summary.turns).toBe(1)
+
+      // Legacy v1 export + upgradeAtifPathToV2 in place -> ATIF-v2.0 .atif.jsonl
+      const legacyV1File = path.join(tmpCwd, "legacy-v1.atif.json")
+      exportSession({
+        sessionId: "legacy-v1-sess",
+        cwd: tmpCwd,
+        model: mockEndpoint.model,
+        provider: mockEndpoint.provider,
+        history: makeSampleHistory(),
+        format: "atif-v1",
+        outputPath: legacyV1File,
+        homeDir: tmpHome
+      })
+      expect(detectAtifFormat(fs.readFileSync(legacyV1File, "utf8"))).toBe("v1_json")
+      const upgraded = upgradeAtifPathToV2(legacyV1File, { inPlace: true })
+      expect(upgraded.upgraded).toBe(1)
+      const upgradedV2Path = path.join(tmpCwd, "legacy-v1.atif.jsonl")
+      expect(fs.existsSync(legacyV1File)).toBe(false)
+      expect(fs.existsSync(upgradedV2Path)).toBe(true)
+      expect(detectAtifFormat(fs.readFileSync(upgradedV2Path, "utf8"))).toBe("v2_trajectories")
 
       // Preserve existing explicit file unless --force is set.
       expect(() =>
@@ -345,7 +410,7 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
     }
   })
 
-  it("supports `psionic-code export` CLI parsing and end-to-end saved session export", async () => {
+  it("streams live crash-safe .atif-e.jsonl sidecars and supports `psionic-code export` + `--upgrade`", async () => {
     const parsed = parseCliArgs(["export", "latest", "--jsonl", "-o", "out.atif.jsonl", "--no-redact", "--force"])
     expect(parsed.mode).toBe("export")
     expect(parsed.exportSelector).toBe("latest")
@@ -365,14 +430,27 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
       writer!.recordUserPrompt(1, "Summarize the ATIF schema version.")
       writer!.recordAssistantTurn({
         turn: 1,
-        text: "Canonical ATIF is ATIF-v1.8.",
+        text: "Canonical ATIF is ATIF-v2.0.",
         reasoning: "Direct fact.",
         rounds: 1,
         forcedSynthesis: false,
         usage: { inputTokens: 42, outputTokens: 18 }
       })
+      writer!.flushSync()
 
-      const outPath = path.join(tmpCwd, "cli-exported.atif.json")
+      // Verify live crash-safe .atif-e.jsonl sidecar exists and consolidates cleanly
+      expect(writer!.atifEventStreamPath).toBeDefined()
+      expect(fs.existsSync(writer!.atifEventStreamPath!)).toBe(true)
+      const sidecarRaw = fs.readFileSync(writer!.atifEventStreamPath!, "utf8")
+      expect(detectAtifFormat(sidecarRaw)).toBe("v2_events")
+      const sidecarValidated = parseAndValidateAtif(sidecarRaw)
+      expect(sidecarValidated.ok).toBe(true)
+      if (sidecarValidated.ok) {
+        expect(sidecarValidated.parsed.schemaVersion).toBe("ATIF-v2.0")
+        expect(sidecarValidated.parsed.stepCount).toBe(2)
+      }
+
+      const outPath = path.join(tmpCwd, "cli-exported.atif.jsonl")
       const code = await runExportCli({
         selector: "latest",
         outputPath: outPath,
@@ -385,6 +463,7 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
       const validated = parseAndValidateAtif(fs.readFileSync(outPath, "utf8"))
       expect(validated.ok).toBe(true)
       if (validated.ok) {
+        expect(validated.parsed.schemaVersion).toBe("ATIF-v2.0")
         expect(validated.parsed.stepCount).toBe(2)
         expect(validated.parsed.promptTokens).toBe(42)
         expect(validated.parsed.completionTokens).toBe(18)
@@ -395,7 +474,7 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
     }
   })
 
-  it("produces canonical ATIF document with goal & error metrics", () => {
+  it("produces canonical ATIF-v2.0 document with goal & error metrics under extensions", () => {
     const doc = buildAtifDocument({
       sessionId: "goal-sess-1",
       cwd: "/tmp/workspace",
@@ -424,7 +503,11 @@ describe("Psionic Code /export & ATIF-v1.8 support", () => {
         updatedAt: 1_700_000_012_000
       }
     })
-    expect(doc.final_metrics.extra["tool_calls_failed"]).toBe(1)
-    expect((doc.extra["goal"] as Record<string, unknown>)["id"]).toBe("goal-123")
+    const fmExt = doc.trajectory.final_metrics?.extensions?.[ATIF_EXT_PSIONIC_CODE]
+    expect(fmExt?.["tool_calls_failed"]).toBe(1)
+    const psionicExt = doc.trajectory.extensions?.[ATIF_EXT_PSIONIC_CODE]
+    expect((psionicExt?.["goal"] as Record<string, unknown>)?.["id"]).toBe("goal-123")
+    const oaExt = doc.trajectory.extensions?.[ATIF_EXT_OPENAGENTS_TRACE]
+    expect(oaExt?.["source_harness"]).toBe("openagents")
   })
 })

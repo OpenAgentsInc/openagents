@@ -1,10 +1,10 @@
-# Session History Evals (`ATIF-v1.8`)
+# Session History Evals (`ATIF-v2.0`)
 
 This directory holds the Session History Evals extraction pipeline, schemas, and sanitized benchmark tasks specified in [`docs/coder/session-history-evals-spec.md`](../../docs/coder/session-history-evals-spec.md) (GitHub `#13830`).
 
 ## Overview
 
-Real engineering trajectories from local agent harnesses (**Claude Code**, **Codex**, **OpenAgents Desktop**, **Antigravity**, and **OpenCode**) are converted read-only into canonical Harbor **`ATIF-v1.8`** (`.atif.jsonl` logs + `openagents.atif-manifest.v1` manifests, per [`NIP-ATIF`](../../protocols/nostr/nips/openagents/NIP-ATIF.md)) using the shared library in `coax/lib/nostr/atif/`.
+Real engineering trajectories from local agent harnesses (**Claude Code**, **Codex**, **OpenAgents Desktop**, **Antigravity**, and **OpenCode**) are converted read-only into canonical Harbor **`ATIF-v2.0`** (`.atif.jsonl` logs + `openagents.atif-manifest.v1` manifests, per [`NIP-ATIF`](../../protocols/nostr/nips/openagents/NIP-ATIF.md)) using the shared library in `coax/lib/nostr/atif/`.
 
 Raw histories and converted `.atif.jsonl` caches stay private on disk under `~/.openagents/evals/session-history/` and are **never** committed to git.
 
@@ -16,7 +16,7 @@ Repository (`evals/session-history/`):
 - `run.sh` — thin CLI entrypoint (`ingest`, `mine`, `sanitize`, `run`, `compare`, `friction`)
 - `schema/task.schema.json` — sanitized task schema compatible with `evals/openagents-desktop/tier2` and `tier4/golden-template.json`, extended with ATIF `source` provenance and `baseline` metrics
 - `schema/baseline-metrics.schema.json` — schema for `index.jsonl` entries, `inventory.json`, and baseline comparison summaries
-- `tools/ingest.coax` — read-only Stage 1 converter (`ATIF-v1.8` logs + manifests + `index.jsonl` + `inventory.json`)
+- `tools/ingest.coax` — read-only Stage 1 converter (`ATIF-v2.0` logs + manifests + `index.jsonl` + `inventory.json`)
 - `tools/mine.coax` — Stage 2 episode miner & Bucket A–E stratifier over `.atif.jsonl` logs
 - `tools/sanitize.coax` — Stage 3 secret/PII scrubber, path normalizer, and git-worktree hermeticity gate (`--verify`)
 - `tools/compare.coax` — Stage 5 baseline comparison scorecard and failure-taxonomy tagger
@@ -73,7 +73,7 @@ coax/web/tool.sh evals/session-history/tools/ingest.coax --dry-run
 ## Usage (Phase 2 — Mine, Sanitize, Run & Compare)
 
 ```sh
-# Mine candidate episodes from local ATIF-v1.8 logs and anchor to git SHAs
+# Mine candidate episodes from local ATIF-v2.0 logs and anchor to git SHAs
 evals/session-history/run.sh mine --repo . --out /tmp/sh-cands --limit 10
 
 # Sanitize a candidate task and run the hermeticity gate (base_sha fails, target_sha passes)
@@ -101,7 +101,7 @@ evals/session-history/run.sh friction --limit 50 --json --out /tmp/friction.json
 
 ## Phase 3 Stratified Suite (`tasks/`, 27 Tasks)
 
-All 27 tasks are anchored to real `work/openagents` trajectories in `~/.openagents/evals/session-history/atif/` with exact ATIF-v1.8 provenance (`trajectory_id`, `step_range`, `steps_digest`, `base_sha`, `target_sha`) and pass `./evals/session-history/run.sh sanitize --verify --require-base-fail --repo .` (27/27 fail on `base_sha`, 27/27 pass on `target_sha`, zero secrets/PII or `/Users/...` paths).
+All 27 tasks are anchored to real `work/openagents` trajectories in `~/.openagents/evals/session-history/atif/` with exact ATIF-v2.0 provenance (`trajectory_id`, `step_range`, `steps_digest`, `base_sha`, `target_sha`) and pass `./evals/session-history/run.sh sanitize --verify --require-base-fail --repo .` (27/27 fail on `base_sha`, 27/27 pass on `target_sha`, zero secrets/PII or `/Users/...` paths).
 
 ### Suite Breakdown
 

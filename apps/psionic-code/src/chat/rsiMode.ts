@@ -884,7 +884,6 @@ export type RsiCloudVerb =
   | "resume"
   | "set_cap"
   | "scorecard"
-  | "mine_benchmark"
 
 export async function invokeOpenAgentsRsiAction(options: {
   readonly verb: RsiCloudVerb
@@ -1054,15 +1053,18 @@ export function buildRsiMinePrompt(
   sourcePath: string | undefined,
   cloud: boolean
 ): string {
-  if (cloud) {
-    return [
-      `Mine a stratified 3-split Dev/Confirm/Vault RSI benchmark via OpenAgents Cloud using \`rsi_cloud(verb: "mine_benchmark", source: "${source}"${sourcePath ? `, source_path: "${sourcePath}"` : ""})\`.`,
-      "Enforce fail-closed secret scrubbing and `ts < target_ts` temporal cutoffs, then report the sealed split counts and benchmark ID."
-    ].join("\n")
-  }
+  const sourceHint =
+    source === "atif"
+      ? `ATIF-v2.0 trajectories (\`.atif.jsonl\` / \`.atif-e.jsonl\`)${sourcePath ? ` at \`${sourcePath}\`` : " under `~/.openagents/exports/` or `~/.openagents/psionic-code/sessions/atif-e/`"}`
+      : `\`${source}\` history${sourcePath ? ` at \`${sourcePath}\`` : ""}`
   return [
-    `Cold-start mine a stratified 3-split (Dev / Confirm / Vault) RSI benchmark locally from \`${source}\` history${sourcePath ? ` at \`${sourcePath}\`` : ""}.`,
-    "Inspect historical commits/traces with workspace tools, scrub all secrets, enforce strict chronological split cutoffs (oldest -> Dev, middle -> Confirm, newest -> Vault holdout), and present the calibrated benchmark plan."
+    `Cold-start mine a stratified 3-split (Dev / Confirm / Vault) RSI benchmark locally from ${sourceHint}.`,
+    "Inspect historical commits/ATIF-v2.0 traces with workspace tools, scrub all secrets fail-closed, enforce strict chronological `ts < target_ts` split cutoffs (oldest -> Dev, middle -> Confirm, newest -> Vault holdout), and present the calibrated benchmark plan.",
+    ...(cloud
+      ? [
+          "After local mining and secret scrubbing succeed, onboard the sealed benchmark to OpenAgents Cloud via `rsi_cloud(verb: \"onboard\", goal_statement: ...)`."
+        ]
+      : [])
   ].join("\n")
 }
 

@@ -34,6 +34,15 @@ import {
   type PsionicSubagentSidechainSchema
 } from "@openagentsinc/shared/psionic-code-wire.ts"
 import {
+  ATIF_EXT_PSIONIC_CODE,
+  ATIF_V2_SCHEMA_VERSION,
+  inferActionExecutor,
+  inferCanonicalAction,
+  type AtifContentPart,
+  type AtifEventRecord,
+  type AtifMetaRecord
+} from "@openagentsinc/shared/atif-v2.ts"
+import {
   makeAgentId,
   makeSessionId,
   makeToolCallId,
@@ -430,6 +439,7 @@ export interface ExportedMarkdownResult {
 export interface SessionTranscriptWriter {
   readonly sessionId: SessionId
   readonly filePath: string
+  readonly atifEventStreamPath?: string | undefined
   readonly recordUserPrompt: (turn: number, prompt: string, turnId?: TurnId) => void
   readonly recordToolCall: (entry: {
     readonly turn: number
@@ -571,6 +581,19 @@ function formatFileStamp(date: Date): string {
 
 export function resolveSessionsDir(homeDir: string = os.homedir()): string {
   return path.join(homeDir, ".openagents", "psionic-code", "sessions")
+}
+
+export function resolveAtifEventStreamPath(dir: string, sessionId: string): string {
+  return path.join(dir, "atif-e", `${sessionId}.atif-e.jsonl`)
+}
+
+function isSessionTranscriptJsonlFile(name: string): boolean {
+  return (
+    name.endsWith(".jsonl") &&
+    name !== SESSION_CATALOG_FILENAME &&
+    !name.endsWith(".atif.jsonl") &&
+    !name.endsWith(".atif-e.jsonl")
+  )
 }
 
 export function resolveMarkdownExportsDir(homeDir: string = os.homedir()): string {
@@ -732,10 +755,263 @@ function makeTranscriptWriter(
       : (init.pendingStartRecord?.uuid ?? null)
   let cumulativeTokens = init.initialCumulativeTokens ?? 0
   let lastRecordedTurn = init.initialLastTurn ?? 0
+  const atifEventStreamPath = resolveAtifEventStreamPath(dir, brandedSessionId)
+  const atifDir = path.dirname(atifEventStreamPath)
+  let atifDirCreated = init.materialized && fs.existsSync(atifDir)
+  let atifHeaderWritten = init.materialized && fs.existsSync(atifEventStreamPath)
+  let atifSeq = 0
   let dirCreated = init.materialized
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   const pendingChunks: Array<string> = []
+  const pendingAtifChunks: Array<string> = []
   const pendingCatalogRecords: Array<TranscriptRecord> = []
+
+  const safeParseArgsObject = (rawArgs: string): Record<string, unknown> => {
+    try {
+      const parsed: unknown = JSON.parse(rawArgs.trim() || "{}")
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const out: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          out[k] = typeof v === "string" ? redactCatalogSecrets(v) : v
+        }
+        return out
+      }
+    } catch {
+      // ignore malformed partial JSON
+    }
+    return { raw: redactCatalogSecrets(rawArgs) }
+  }
+
+  const enqueueAtifEventForRecord = (record: TranscriptRecord): void => {
+    const evId = record.uuid ?? randomUUID()
+    if (!atifHeaderWritten) {
+      const metaTs = record.type === "session_start" ? record.ts : new Date().toISOString()
+      const metaRec: AtifMetaRecord = {
+        type: "meta",
+        meta: {
+          schema_version: ATIF_V2_SCHEMA_VERSION,
+          document_type: "events",
+          create_time: metaTs
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(metaRec)}\n`)
+      atifHeaderWritten = true
+    }
+
+    if (record.type === "session_start") {
+      atifSeq += 1
+      const ev: AtifEventRecord = {
+        type: "event",
+        session_id: brandedSessionId,
+        trajectory_id: brandedSessionId,
+        event: {
+          event_id: evId,
+          seq: atifSeq,
+          timestamp: record.ts,
+          trajectory: {
+            status: "running",
+            ...(record.tags && record.tags.length > 0 ? { tags: record.tags } : {}),
+            agent: {
+              name: "psionic-code",
+              model: {
+                name: record.model,
+                provider: record.provider
+              }
+            },
+            environments: [
+              {
+                name: "host",
+                os: process.platform,
+                arch: process.arch,
+                cwd: redactCatalogSecrets(record.cwd)
+              }
+            ]
+          }
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
+      return
+    }
+
+    if (record.type === "user_prompt") {
+      atifSeq += 1
+      const ev: AtifEventRecord = {
+        type: "event",
+        session_id: brandedSessionId,
+        trajectory_id: brandedSessionId,
+        event: {
+          event_id: evId,
+          seq: atifSeq,
+          timestamp: record.ts,
+          step: {
+            source: "user",
+            content: [{ type: "text", text: redactCatalogSecrets(record.prompt) }]
+          }
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
+      return
+    }
+
+    if (record.type === "tool_call") {
+      atifSeq += 1
+      const argsObj = safeParseArgsObject(record.arguments)
+      const outText = redactCatalogSecrets(record.content ?? record.preview)
+      const canonical = inferCanonicalAction({
+        name: record.name,
+        arguments: argsObj,
+        outputText: outText,
+        errored: !record.ok
+      })
+      const ev: AtifEventRecord = {
+        type: "event",
+        session_id: brandedSessionId,
+        trajectory_id: brandedSessionId,
+        event: {
+          event_id: evId,
+          seq: atifSeq,
+          timestamp: record.ts,
+          response_id: `turn-${record.turnId ?? record.turn}`,
+          action: {
+            action_id: record.id,
+            type: "tool",
+            name: record.name,
+            arguments: argsObj,
+            executor: inferActionExecutor(record.name),
+            environment_name: "host",
+            ...(record.ok ? {} : { errored: true }),
+            ...(canonical ? { canonical } : {}),
+            output: [{ type: "text", text: outText }],
+            extensions: {
+              [ATIF_EXT_PSIONIC_CODE]: {
+                duration_ms: record.durationMs
+              }
+            }
+          }
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
+      return
+    }
+
+    if (record.type === "assistant_turn") {
+      atifSeq += 1
+      const content: Array<AtifContentPart> = []
+      if (record.reasoning.trim().length > 0) {
+        content.push({
+          type: "reasoning",
+          reasoning: { text: redactCatalogSecrets(record.reasoning) }
+        })
+      }
+      if (record.text.length > 0) {
+        content.push({ type: "text", text: redactCatalogSecrets(record.text) })
+      }
+      const ev: AtifEventRecord = {
+        type: "event",
+        session_id: brandedSessionId,
+        trajectory_id: brandedSessionId,
+        event: {
+          event_id: evId,
+          seq: atifSeq,
+          timestamp: record.ts,
+          response_id: `turn-${record.turnId ?? record.turn}`,
+          step: {
+            source: "agent",
+            stop_reason: record.toolCalls && record.toolCalls.length > 0 ? "tools" : "completed",
+            ...(content.length > 0 ? { content } : {}),
+            ...(record.usage
+              ? {
+                  metrics: {
+                    input_tokens: Math.max(0, Math.floor(record.usage.inputTokens)),
+                    output_tokens: Math.max(0, Math.floor(record.usage.outputTokens)),
+                    ...(record.usage.cachedInputTokens !== undefined
+                      ? { cache_read_tokens: Math.max(0, Math.floor(record.usage.cachedInputTokens)) }
+                      : {})
+                  }
+                }
+              : {})
+          }
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
+      return
+    }
+
+    if (record.type === "compaction") {
+      atifSeq += 1
+      const ev: AtifEventRecord = {
+        type: "event",
+        session_id: brandedSessionId,
+        trajectory_id: brandedSessionId,
+        event: {
+          event_id: evId,
+          seq: atifSeq,
+          timestamp: record.ts,
+          step: {
+            source: "system",
+            compaction: {
+              trigger: record.trigger === "manual" ? "manual" : "limit",
+              boundary: "replace",
+              tokens_before: record.beforeTokens,
+              tokens_after: record.afterTokens,
+              summary: redactCatalogSecrets(record.summary)
+            }
+          }
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
+      return
+    }
+
+    if (record.type === "rewind") {
+      atifSeq += 1
+      const ev: AtifEventRecord = {
+        type: "event",
+        session_id: brandedSessionId,
+        trajectory_id: brandedSessionId,
+        event: {
+          event_id: evId,
+          seq: atifSeq,
+          timestamp: record.ts,
+          branch: {
+            ...(record.targetUuid ? { after_event_id: record.targetUuid } : {}),
+            reason: "rewind"
+          },
+          extensions: {
+            [ATIF_EXT_PSIONIC_CODE]: {
+              target_turn: record.targetTurn,
+              mode: record.mode
+            }
+          }
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
+      return
+    }
+
+    if (record.type === "turn_error") {
+      atifSeq += 1
+      const errMsg = redactCatalogSecrets(record.message)
+      const ev: AtifEventRecord = {
+        type: "event",
+        session_id: brandedSessionId,
+        trajectory_id: brandedSessionId,
+        event: {
+          event_id: evId,
+          seq: atifSeq,
+          timestamp: record.ts,
+          response_id: `turn-${record.turnId ?? record.turn}`,
+          step: {
+            source: "agent",
+            stop_reason: "errored",
+            error: { message: errMsg },
+            content: [{ type: "text", text: `Error: ${errMsg}` }]
+          }
+        }
+      }
+      pendingAtifChunks.push(`${JSON.stringify(ev)}\n`)
+    }
+  }
 
   const flushSync = (): void => {
     if (flushTimer !== undefined) {
@@ -747,6 +1023,7 @@ function makeTranscriptWriter(
       return
     }
     const payload = pendingChunks.splice(0, pendingChunks.length).join("")
+    const atifPayload = pendingAtifChunks.splice(0, pendingAtifChunks.length).join("")
     const catalogBatch =
       init.catalogSessionsDir !== undefined
         ? pendingCatalogRecords.splice(0, pendingCatalogRecords.length)
@@ -765,6 +1042,17 @@ function makeTranscriptWriter(
       wroteJsonl = true
     } catch {
       // Never crash chat on transcript I/O failure
+    }
+    if (wroteJsonl && atifPayload.length > 0) {
+      try {
+        if (!atifDirCreated) {
+          fs.mkdirSync(atifDir, { recursive: true, mode: 0o700 })
+          atifDirCreated = true
+        }
+        fs.appendFileSync(atifEventStreamPath, atifPayload, { mode: 0o600 })
+      } catch {
+        // ATIF-E sidecar stream is best-effort and never blocks session transcript I/O
+      }
     }
     if (wroteJsonl && init.catalogSessionsDir !== undefined && catalogBatch.length > 0) {
       try {
@@ -810,6 +1098,7 @@ function makeTranscriptWriter(
       materialized = true
       if (pendingStartRecord !== undefined) {
         pendingChunks.push(`${JSON.stringify(pendingStartRecord)}\n`)
+        enqueueAtifEventForRecord(pendingStartRecord)
         if (init.catalogSessionsDir !== undefined) {
           pendingCatalogRecords.push(pendingStartRecord)
         }
@@ -817,6 +1106,7 @@ function makeTranscriptWriter(
       }
     }
     pendingChunks.push(`${JSON.stringify(record)}\n`)
+    enqueueAtifEventForRecord(record)
     if (init.catalogSessionsDir !== undefined) {
       pendingCatalogRecords.push(record)
     }
@@ -832,6 +1122,7 @@ function makeTranscriptWriter(
   return {
     sessionId: brandedSessionId,
     filePath,
+    atifEventStreamPath,
     recordUserPrompt(turn, prompt, turnId) {
       if (turn > lastRecordedTurn) lastRecordedTurn = turn
       const dag = nextDagFields()
@@ -3072,7 +3363,7 @@ function reconcileSessionsDirectoryWithCatalog(
   // Full directory scan + bounded incremental backfill
   const names = fs
     .readdirSync(dirKey)
-    .filter((name) => name.endsWith(".jsonl") && name !== SESSION_CATALOG_FILENAME)
+    .filter((name) => isSessionTranscriptJsonlFile(name))
   const dbStates: ReadonlyMap<string, CatalogFileState> = Effect.runSync(catalog.getFileStates())
   const presentPaths = new Set<string>()
   const dirtyCandidates: Array<{
@@ -3258,7 +3549,7 @@ function directoryHasAnyJsonlOrCatalog(dir: string): boolean {
   const dbPath = resolveSessionCatalogDbPath(dir)
   if (fs.existsSync(dbPath)) return true
   const entries = fs.readdirSync(dir)
-  return entries.some((name) => name.endsWith(".jsonl"))
+  return entries.some((name) => isSessionTranscriptJsonlFile(name))
 }
 
 function listSavedSessionsJsonlFallback(
@@ -3273,7 +3564,7 @@ function listSavedSessionsJsonlFallback(
 ): ReadonlyArray<SavedSessionSummary> {
   let names: Array<string>
   try {
-    names = fs.readdirSync(dir).filter((name) => name.endsWith(".jsonl"))
+    names = fs.readdirSync(dir).filter((name) => isSessionTranscriptJsonlFile(name))
   } catch {
     return []
   }
@@ -3384,7 +3675,7 @@ function searchSavedSessionsJsonlFallback(
 
   let names: Array<string>
   try {
-    names = fs.readdirSync(dir).filter((name) => name.endsWith(".jsonl"))
+    names = fs.readdirSync(dir).filter((name) => isSessionTranscriptJsonlFile(name))
   } catch {
     return []
   }

@@ -5,6 +5,7 @@
  */
 
 export * from "./att-verifier.ts"
+export * from "./atif-v2.ts"
 export * from "./behavioral-surgery.ts"
 export * from "./behavioral-surgery-viz.ts"
 export * from "./decision-calibration.ts"

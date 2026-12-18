@@ -105,7 +105,7 @@ export interface ParsedCliArgs {
   readonly cwd?: string | undefined; readonly outputFormat?: HeadlessOutputFormat | undefined; readonly inputFormat?: HeadlessInputFormat | undefined
   readonly includePartialMessages?: boolean | undefined; readonly includeHookEvents?: boolean | undefined; readonly jsonSchema?: string | undefined; readonly maxTurns?: number | undefined; readonly maxBudgetUsd?: number | undefined
   readonly continueSession?: boolean | undefined; readonly resume?: string | undefined; readonly forkSession?: boolean | undefined; readonly sessionId?: string | undefined; readonly sessionName?: string | undefined; readonly noSessionPersistence?: boolean | undefined
-  readonly exportSelector?: string | undefined; readonly exportOutput?: string | undefined; readonly exportFormat?: ExportFormat | undefined; readonly exportRedact?: boolean | undefined; readonly exportForce?: boolean | undefined
+  readonly exportSelector?: string | undefined; readonly exportOutput?: string | undefined; readonly exportFormat?: ExportFormat | undefined; readonly exportRedact?: boolean | undefined; readonly exportForce?: boolean | undefined; readonly exportUpgrade?: string | undefined
   readonly themeName?: PreferenceThemeName | undefined; readonly tuiScreenMode?: PreferenceTuiScreenMode | undefined
   readonly goal?: string | undefined; readonly goalBudget?: number | undefined; readonly rsi?: string | undefined; readonly rsiBench?: string | undefined; readonly rsiCapUsdMicros?: number | undefined; readonly rsiCloud?: boolean | undefined
   readonly maxContinuations?: number | undefined; readonly persistent?: boolean | undefined; readonly coordinator?: boolean | undefined; readonly policyPath?: string | undefined
@@ -148,8 +148,8 @@ export function extractSharedCliArgs(shared: SharedConfigInput): Omit<ParsedCliA
     jsonSchema: opt(shared.jsonSchema), maxTurns: opt(shared.maxTurns), maxBudgetUsd: opt(shared.maxBudgetUsd),
     continueSession, resume: rawResume !== undefined ? (rawResume === true ? "latest" : rawResume.trim() || "latest") : continueSession ? "latest" : undefined,
     forkSession: opt(shared.forkSession), sessionId: opt(shared.sessionId), sessionName: opt(shared.sessionName), noSessionPersistence: opt(shared.noSessionPersistence),
-    exportOutput: opt(shared.output), exportFormat: opt(shared.format) ?? (shared.jsonl ? "jsonl" : shared.md ? "markdown" : shared.atif ? "atif" : undefined),
-    exportRedact: shared.noRedact ? false : undefined, exportForce: shared.force ? true : undefined,
+    exportOutput: opt(shared.output), exportFormat: opt(shared.format) ?? (shared.events ? "events" : shared.atifV1 ? "atif-v1" : shared.jsonl ? "jsonl" : shared.md ? "markdown" : shared.atif ? "atif" : undefined),
+    exportRedact: shared.noRedact ? false : undefined, exportForce: shared.force ? true : undefined, exportUpgrade: opt(shared.upgradeAtif),
     themeName: opt(shared.theme), tuiScreenMode: shared.classic ? "classic" : shared.fullscreen ? "fullscreen" : undefined,
     goal, goalBudget: opt(shared.goalBudget), rsi, rsiBench: opt(shared.rsiBench), rsiCapUsdMicros: opt(shared.rsiCap), rsiCloud: opt(shared.rsiCloud),
     maxContinuations: opt(shared.maxContinuations), persistent: goal !== undefined || rsi !== undefined ? true : opt(shared.persistent),

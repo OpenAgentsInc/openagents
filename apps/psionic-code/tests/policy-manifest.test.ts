@@ -25,7 +25,7 @@ afterEach(() => {
   }
 })
 
-describe("SO-03 Digested PolicyManifest & ComponentTraceSpan in ATIF-v1.8", () => {
+describe("SO-03 Digested PolicyManifest & ComponentTraceSpan in ATIF-v2.0", () => {
   it("computes deterministic SHA-256 implDigest and manifestDigest that change when thresholds change", () => {
     const m1 = buildDefaultPolicyManifest()
     const m2 = buildDefaultPolicyManifest()
@@ -72,7 +72,7 @@ describe("SO-03 Digested PolicyManifest & ComponentTraceSpan in ATIF-v1.8", () =
     expect(bad.ok).toBe(false)
   })
 
-  it("records ComponentTraceSpans in ATIF-v1.8 export and renders /decision trace and manifest", () => {
+  it("records ComponentTraceSpans in ATIF-v2.0 export and renders /decision trace and manifest", () => {
     const manifest = buildDefaultPolicyManifest({ name: "trace-test" })
     const store = new DecisionAuditStore(128, manifest)
     store.setTurnNumber(2)
@@ -108,9 +108,10 @@ describe("SO-03 Digested PolicyManifest & ComponentTraceSpan in ATIF-v1.8", () =
       policyManifest: manifest,
       componentSpans: spans
     })
-    expect(atif.extra.policy_manifest_digest).toBe(manifest.manifestDigest)
-    expect(Array.isArray(atif.extra.component_spans)).toBe(true)
-    const validated = parseAndValidateAtif(JSON.stringify(atif))
+    const sysOneExt = atif.trajectory.extensions?.["com.openagents.systemone"]
+    expect(sysOneExt?.["policy_manifest_digest"]).toBe(manifest.manifestDigest)
+    expect(Array.isArray(sysOneExt?.["component_spans"])).toBe(true)
+    const validated = parseAndValidateAtif(atif.canonical_jsonl)
     expect(validated.ok).toBe(true)
 
     const ep: ChatEndpoint = {

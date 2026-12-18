@@ -1,10 +1,12 @@
 /**
- * Historical ATIF-v1.8 Trace Archive & Data-Mining HTTP routes (`/api/v1/traces*`).
+ * Historical ATIF-v2.0 Trace Archive & Data-Mining HTTP routes (`/api/v1/traces*`).
  */
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter, HttpServerResponse } from "effect/http"
 import {
   ATIF_TRACE_SOURCES,
+  computeSha256Hex,
+  upgradeAnyAtifToV2Jsonl,
   type AtifTraceSource
 } from "@openagentsinc/shared/atif-traces.ts"
 import {
@@ -56,7 +58,14 @@ const ROUTE_INGEST_TRACE: DeclaredRouteSpec = {
   method: "POST",
   path: "/api/v1/traces",
   authScope: "authenticated",
-  summary: "Ingest a raw JSONL or JSON-wrapped ATIF-v1.8 trace into the archive"
+  summary: "Ingest a raw JSONL or JSON-wrapped ATIF-v2.0 trace (auto-upgrading ATIF-v1.x) into the archive"
+}
+
+const ROUTE_UPGRADE_TRACES_V2: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/traces/upgrade-v2",
+  authScope: "authenticated",
+  summary: "Upgrade legacy ATIF-v1.x archived traces owned by the account to ATIF-v2.0"
 }
 
 const ROUTE_SEARCH_TRACES: DeclaredRouteSpec = {
@@ -121,6 +130,7 @@ export const TRACE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_PUT_TRACE_CHUNK,
   ROUTE_COMPLETE_TRACE_UPLOAD,
   ROUTE_INGEST_TRACE,
+  ROUTE_UPGRADE_TRACES_V2,
   ROUTE_SEARCH_TRACES,
   ROUTE_TRACE_STATS,
   ROUTE_LIST_TRACES,
@@ -424,6 +434,37 @@ export const TraceRoutes = HttpRouter.addAll(
       ),
 
       declareRoute(
+        ROUTE_UPGRADE_TRACES_V2,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const body = yield* decodeJsonBody(
+              Schema.Struct({
+                teamId: Schema.optional(Schema.String),
+                limit: Schema.optional(Schema.Number)
+              }),
+              req
+            ).pipe(Effect.orElseSucceed(() => ({} as { teamId?: string; limit?: number })))
+            if (!traceStore.upgradeLegacyTracesToV2) {
+              return yield* jsonResponse(
+                { ok: true, scanned: 0, upgraded: 0, alreadyV2: 0 },
+                200,
+                { "cache-control": "no-store" }
+              )
+            }
+            const res = yield* traceStore.upgradeLegacyTracesToV2(principal.accountId, {
+              ...(body.teamId !== undefined ? { teamId: body.teamId } : {}),
+              ...(body.limit !== undefined ? { limit: body.limit } : {})
+            })
+            return yield* jsonResponse(
+              { ok: true, ...res },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
         ROUTE_SEARCH_TRACES,
         (req) =>
           Effect.gen(function*() {
@@ -541,14 +582,25 @@ export const TraceRoutes = HttpRouter.addAll(
             const params = yield* HttpRouter.params
             const traceId = (params["id"] ?? "").trim()
             if (traceId.length === 0) return yield* jsonError(400, "Invalid trace id")
+            const url = new URL(req.url, "http://localhost")
+            const wantV2 = (url.searchParams.get("format") ?? "").trim().toLowerCase() === "v2"
             const found = yield* traceStore.getTraceRaw(principal.accountId, traceId)
             if (!found) return yield* jsonError(404, "Trace not found")
-            return HttpServerResponse.text(found.rawAtif, {
+            let bodyText = found.rawAtif
+            let shaHeader = found.trace.artifactSha256
+            if (wantV2) {
+              const up = upgradeAnyAtifToV2Jsonl(found.rawAtif)
+              if (up.ok) {
+                bodyText = up.jsonl
+                shaHeader = computeSha256Hex(bodyText)
+              }
+            }
+            return HttpServerResponse.text(bodyText, {
               status: 200,
               headers: {
                 "content-type": "application/jsonl; charset=utf-8",
                 "cache-control": "private, no-store",
-                "x-atif-sha256": found.trace.artifactSha256,
+                "x-atif-sha256": shaHeader,
                 "x-atif-steps-digest": found.trace.stepsDigest
               }
             })

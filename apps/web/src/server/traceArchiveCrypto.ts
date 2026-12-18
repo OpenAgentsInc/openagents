@@ -1,7 +1,10 @@
 // Firm reason: 1 (Focused VaultCryptoV2 Cloud KMS / Team CMEK envelope encryption and team ACL helpers for TraceArchiveStore #14512, #14513).
 import { Data, Effect } from "effect"
 import {
+  ATIF_V2_SCHEMA_VERSION,
   computeSha256Hex,
+  detectAtifFormat,
+  INLINE_ATIF_MAX_BYTES,
   MAX_ATIF_CHUNK_BYTES,
   MAX_ATIF_CHUNKS,
   MAX_ATIF_TRACE_BYTES,
@@ -17,7 +20,7 @@ import {
   type ConversationAccess,
   type ConversationTeamRole
 } from "@openagentsinc/shared/conversation-access.ts"
-import type { ConvexAdminError } from "./ConvexAdminClient.ts"
+import type { ConvexAdminClientApi, ConvexAdminError } from "./ConvexAdminClient.ts"
 import type { EncryptionKeyServiceApi } from "./crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope, type VaultCryptoError } from "./crypto/VaultCryptoV2.ts"
 
@@ -365,3 +368,332 @@ export const parseRawAtifToSteps = (rawAtif: string): ReadonlyArray<AtifTraceSte
   const res = parseAndValidateAtif(rawAtif, { skipSecretScan: true })
   return res.ok ? res.parsed.steps : []
 }
+
+export interface ConvexAtifTraceDoc {
+  readonly traceId: string
+  readonly accountId: string
+  readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
+  readonly schemaVersion: string
+  readonly trajectoryId: string
+  readonly externalSessionId: string
+  readonly sourceHarness: AtifTraceSource
+  readonly title: string
+  readonly project: string
+  readonly cwd?: string | undefined
+  readonly gitBranch?: string | undefined
+  readonly agentName: string
+  readonly modelNames: ReadonlyArray<string>
+  readonly toolNames: ReadonlyArray<string>
+  readonly tags: ReadonlyArray<string>
+  readonly state: "ended" | "interrupted"
+  readonly stepCount: number
+  readonly turnCount: number
+  readonly toolCallCount: number
+  readonly failedToolCallCount: number
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly cachedTokens: number
+  readonly costUsdMicros: number
+  readonly byteLength: number
+  readonly artifactSha256: string
+  readonly stepsDigest: string
+  readonly startedAt?: string | undefined
+  readonly endedAt?: string | undefined
+  readonly searchText: string
+  readonly rawAtif?: string | undefined
+  readonly blobStorageId?: string | undefined
+  readonly uploadedMs: number
+  readonly updatedMs: number
+}
+
+export interface ConvexChunkUploadDoc {
+  readonly uploadId: string
+  readonly accountId: string
+  readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
+  readonly sourceHarness?: AtifTraceSource | undefined
+  readonly externalSessionId?: string | undefined
+  readonly project?: string | undefined
+  readonly title?: string | undefined
+  readonly tags: ReadonlyArray<string>
+  readonly totalChunks: number
+  readonly totalBytes: number
+  readonly expectedSha256: string
+  readonly createdMs: number
+  readonly expiresMs: number
+}
+
+export interface StoredMemoryTrace {
+  readonly summary: AtifTraceSummary
+  readonly storedTitle: string
+  readonly storedCwd?: string | undefined
+  readonly searchText: string
+  readonly rawAtif: string
+  readonly steps?: ReadonlyArray<AtifTraceStepSummary> | undefined
+  readonly encrypted?: boolean | undefined
+  readonly teamId?: string | undefined
+}
+
+export interface MemoryChunkUpload {
+  readonly uploadId: string
+  readonly accountId: string
+  readonly sourceHarness?: AtifTraceSource | undefined
+  readonly externalSessionId?: string | undefined
+  readonly project?: string | undefined
+  readonly title?: string | undefined
+  readonly tags: ReadonlyArray<string>
+  readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
+  readonly totalChunks: number
+  readonly totalBytes: number
+  readonly expectedSha256: string
+  readonly chunks: Map<
+    number,
+    { readonly sha256: string; readonly data: string; readonly byteLength: number }
+  >
+  readonly createdMs: number
+}
+
+export const mapDocToSummaryRaw = (doc: ConvexAtifTraceDoc): AtifTraceSummary => ({
+  id: doc.traceId,
+  accountId: doc.accountId,
+  ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
+  ...(doc.access !== undefined ? { access: doc.access } : {}),
+  ...(doc.memberAccountIds !== undefined
+    ? { memberAccountIds: [...doc.memberAccountIds] }
+    : {}),
+  schemaVersion: doc.schemaVersion,
+  trajectoryId: doc.trajectoryId,
+  externalSessionId: doc.externalSessionId,
+  sourceHarness: doc.sourceHarness,
+  title: doc.title,
+  project: doc.project,
+  ...(doc.cwd !== undefined ? { cwd: doc.cwd } : {}),
+  ...(doc.gitBranch !== undefined ? { gitBranch: doc.gitBranch } : {}),
+  agentName: doc.agentName,
+  modelNames: [...doc.modelNames],
+  toolNames: [...doc.toolNames],
+  tags: [...doc.tags],
+  state: doc.state,
+  stepCount: doc.stepCount,
+  turnCount: doc.turnCount,
+  toolCallCount: doc.toolCallCount,
+  failedToolCallCount: doc.failedToolCallCount,
+  promptTokens: doc.promptTokens,
+  completionTokens: doc.completionTokens,
+  cachedTokens: doc.cachedTokens,
+  costUsdMicros: doc.costUsdMicros,
+  byteLength: doc.byteLength,
+  artifactSha256: doc.artifactSha256,
+  stepsDigest: doc.stepsDigest,
+  ...(doc.startedAt !== undefined ? { startedAt: doc.startedAt } : {}),
+  ...(doc.endedAt !== undefined ? { endedAt: doc.endedAt } : {}),
+  uploadedMs: doc.uploadedMs,
+  updatedMs: doc.updatedMs
+})
+
+export const upgradeMemoryTracesToV2Helper = (params: {
+  readonly accountId: string
+  readonly entries: ReadonlyArray<StoredMemoryTrace>
+  readonly limit?: number | undefined
+  readonly encryptionService: EncryptionKeyServiceApi | null
+  readonly encryptAtRest?: boolean | undefined
+  readonly tracesById: Map<string, StoredMemoryTrace>
+  readonly digestIndex: Map<string, string>
+  readonly digestKey: (accountId: string, teamId: string | undefined, sha: string) => string
+}): Effect.Effect<
+  { readonly scanned: number; readonly upgraded: number; readonly alreadyV2: number },
+  TraceArchiveStoreError
+> =>
+  Effect.gen(function*() {
+    const owned = params.entries.filter((e) => e.summary.accountId === params.accountId)
+    const capped = owned.slice(0, Math.min(500, Math.max(1, params.limit ?? 200)))
+    let upgraded = 0
+    let alreadyV2 = 0
+    for (const entry of capped) {
+      const raw = yield* decryptTraceField(
+        params.encryptionService,
+        entry.summary.accountId,
+        entry.summary.id,
+        "raw_atif",
+        entry.rawAtif,
+        entry.teamId
+      )
+      if (
+        entry.summary.schemaVersion === ATIF_V2_SCHEMA_VERSION &&
+        detectAtifFormat(raw) === "v2_trajectories"
+      ) {
+        alreadyV2 += 1
+        continue
+      }
+      const parsedRes = parseAndValidateAtif(raw, {
+        source: entry.summary.sourceHarness,
+        externalSessionId: entry.summary.externalSessionId,
+        project: entry.summary.project,
+        tags: entry.summary.tags,
+        skipSecretScan: true
+      })
+      if (!parsedRes.ok) continue
+      const p = parsedRes.parsed
+      const oldKey = params.digestKey(
+        params.accountId,
+        entry.teamId,
+        entry.summary.artifactSha256
+      )
+      if (params.digestIndex.get(oldKey) === entry.summary.id) {
+        params.digestIndex.delete(oldKey)
+      }
+      const encRaw = yield* encryptTraceField(
+        params.encryptionService,
+        params.encryptAtRest,
+        params.accountId,
+        entry.summary.id,
+        "raw_atif",
+        p.canonicalAtifJsonl,
+        entry.teamId
+      )
+      const nextSummary: AtifTraceSummary = {
+        ...entry.summary,
+        schemaVersion: ATIF_V2_SCHEMA_VERSION,
+        byteLength: p.byteLength,
+        artifactSha256: p.artifactSha256,
+        stepsDigest: p.stepsDigest,
+        updatedMs: Date.now()
+      }
+      params.tracesById.set(entry.summary.id, {
+        ...entry,
+        summary: nextSummary,
+        rawAtif: encRaw.value,
+        steps: p.steps,
+        encrypted: encRaw.encrypted
+      })
+      params.digestIndex.set(
+        params.digestKey(params.accountId, entry.teamId, p.artifactSha256),
+        entry.summary.id
+      )
+      upgraded += 1
+    }
+    return { scanned: capped.length, upgraded, alreadyV2 }
+  })
+
+export const upgradeConvexTracesToV2Helper = (params: {
+  readonly accountId: string
+  readonly teamId?: string | undefined
+  readonly limit?: number | undefined
+  readonly client: ConvexAdminClientApi
+  readonly encryptionService: EncryptionKeyServiceApi | null
+  readonly encryptAtRest?: boolean | undefined
+  readonly fetchRawFromDoc: (
+    callerAccountId: string,
+    doc: ConvexAtifTraceDoc
+  ) => Effect.Effect<string, TraceArchiveStoreError>
+  readonly hydrateDocSummary: (
+    doc: ConvexAtifTraceDoc
+  ) => Effect.Effect<AtifTraceSummary, TraceArchiveStoreError>
+  readonly uploadBlobToStorage: (
+    accountId: string,
+    rawAtif: string
+  ) => Effect.Effect<string, TraceArchiveStoreError>
+}): Effect.Effect<
+  { readonly scanned: number; readonly upgraded: number; readonly alreadyV2: number },
+  TraceArchiveStoreError
+> =>
+  Effect.gen(function*() {
+    const cap = Math.min(500, Math.max(1, params.limit ?? 200))
+    const docs = yield* params.client
+      .query<ReadonlyArray<ConvexAtifTraceDoc>>("traces:listTracesInternal", {
+        accountId: params.accountId,
+        ...(params.teamId && params.teamId.trim().length > 0
+          ? { teamId: params.teamId.trim() }
+          : {}),
+        limit: cap
+      })
+      .pipe(Effect.mapError(mapTraceConvexError))
+    const ownedDocs = docs.filter((d) => d.accountId === params.accountId)
+    let upgraded = 0
+    let alreadyV2 = 0
+    for (const doc of ownedDocs) {
+      const raw = yield* params.fetchRawFromDoc(params.accountId, doc)
+      if (
+        doc.schemaVersion === ATIF_V2_SCHEMA_VERSION &&
+        detectAtifFormat(raw) === "v2_trajectories"
+      ) {
+        alreadyV2 += 1
+        continue
+      }
+      const hydrated = yield* params.hydrateDocSummary(doc)
+      const parsedRes = parseAndValidateAtif(raw, {
+        source: doc.sourceHarness,
+        externalSessionId: doc.externalSessionId,
+        project: doc.project,
+        title: hydrated.title,
+        tags: doc.tags,
+        skipSecretScan: true
+      })
+      if (!parsedRes.ok) continue
+      const p = parsedRes.parsed
+      const cleanTeam = doc.teamId?.trim() || undefined
+      const encRaw = yield* encryptTraceField(
+        params.encryptionService,
+        params.encryptAtRest,
+        params.accountId,
+        doc.traceId,
+        "raw_atif",
+        p.canonicalAtifJsonl,
+        cleanTeam
+      )
+      let rawAtifInline: string | undefined
+      let blobStorageId: string | undefined
+      if (Buffer.byteLength(encRaw.value, "utf8") <= INLINE_ATIF_MAX_BYTES) {
+        rawAtifInline = encRaw.value
+      } else {
+        blobStorageId = yield* params.uploadBlobToStorage(params.accountId, encRaw.value)
+      }
+      yield* params.client
+        .mutation("traces:upsertTraceInternal", {
+          accountId: params.accountId,
+          traceId: doc.traceId,
+          ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+          ...(doc.access !== undefined ? { access: doc.access } : {}),
+          ...(doc.memberAccountIds !== undefined
+            ? { memberAccountIds: [...doc.memberAccountIds] }
+            : {}),
+          schemaVersion: ATIF_V2_SCHEMA_VERSION,
+          trajectoryId: p.trajectoryId,
+          externalSessionId: p.externalSessionId,
+          sourceHarness: p.sourceHarness,
+          title: doc.title,
+          project: p.project,
+          ...(doc.cwd !== undefined ? { cwd: doc.cwd } : {}),
+          ...(p.gitBranch !== undefined ? { gitBranch: p.gitBranch } : {}),
+          agentName: p.agentName,
+          modelNames: [...p.modelNames],
+          toolNames: [...p.toolNames],
+          tags: [...p.tags],
+          state: p.state,
+          stepCount: p.stepCount,
+          turnCount: p.turnCount,
+          toolCallCount: p.toolCallCount,
+          failedToolCallCount: p.failedToolCallCount,
+          promptTokens: p.promptTokens,
+          completionTokens: p.completionTokens,
+          cachedTokens: p.cachedTokens,
+          costUsdMicros: p.costUsdMicros,
+          byteLength: p.byteLength,
+          artifactSha256: p.artifactSha256,
+          stepsDigest: p.stepsDigest,
+          ...(p.startedAt !== undefined ? { startedAt: p.startedAt } : {}),
+          ...(p.endedAt !== undefined ? { endedAt: p.endedAt } : {}),
+          searchText: encRaw.encrypted ? "" : p.searchText,
+          ...(rawAtifInline !== undefined ? { rawAtif: rawAtifInline } : {}),
+          ...(blobStorageId !== undefined ? { blobStorageId } : {})
+        })
+        .pipe(Effect.mapError(mapTraceConvexError))
+      upgraded += 1
+    }
+    return { scanned: ownedDocs.length, upgraded, alreadyV2 }
+  })

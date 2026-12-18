@@ -32,7 +32,7 @@ import { McpCurrentAccount } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 
 /**
- * MCP `2026-07-28` Data-Mining surface for Archived Historical ATIF-v1.8 Traces (#14184):
+ * MCP `2026-07-28` Data-Mining surface for Archived Historical ATIF-v2.0 Traces (#14184):
  *  - 6 typed tools: `list_traces`, `search_traces`, `get_trace`, `get_trace_steps`,
  *    `trace_stats`, `delete_trace`
  *  - Static resource: `openagents://traces`
@@ -74,7 +74,7 @@ const ListTeamsTool = Tool.make("list_teams", {
 
 const ListTracesTool = Tool.make("list_traces", {
   description:
-    "List historical archived ATIF-v1.8 coding-agent chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode) uploaded to the authenticated OpenAgents account.",
+    "List historical archived ATIF-v2.0 coding-agent chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode) uploaded to the authenticated OpenAgents account.",
   parameters: Schema.Struct({
     source: Schema.optional(AtifTraceSourceSchema),
     project: Schema.optional(Schema.String),
@@ -100,7 +100,7 @@ const ListTracesTool = Tool.make("list_traces", {
 
 const SearchTracesTool = Tool.make("search_traces", {
   description:
-    "Full-text and structured search across archived historical ATIF-v1.8 chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode), returning ranked traces and matching step snippets for data mining.",
+    "Full-text and structured search across archived historical ATIF-v2.0 chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode), returning ranked traces and matching step snippets for data mining.",
   parameters: Schema.Struct({
     query: Schema.String,
     source: Schema.optional(AtifTraceSourceSchema),
@@ -128,7 +128,7 @@ const SearchTracesTool = Tool.make("search_traces", {
 
 const GetTraceTool = Tool.make("get_trace", {
   description:
-    "Get full metadata, ATIF-v1.8 digests (artifactSha256 & stepsDigest), model/tool list, token/cost totals, and optional owner-encrypted NIP-ATIF or consent-gated redacted eval export for one archived trace.",
+    "Get full metadata, ATIF-v2.0 digests (artifactSha256 & stepsDigest), model/tool list, token/cost totals, and optional owner-encrypted NIP-ATIF or consent-gated redacted eval export for one archived trace.",
   parameters: Schema.Struct({
     trace_id: Schema.String,
     export_mode: Schema.optional(Schema.Literals(["encrypted", "redacted_eval"])),
@@ -156,7 +156,7 @@ const GetTraceTool = Tool.make("get_trace", {
 
 const GetTraceStepsTool = Tool.make("get_trace_steps", {
   description:
-    "Read a paginated, filterable slice of structured ATIF-v1.8 steps (messages, reasoning previews, tool calls, and error observations) from an archived trace without loading the whole file.",
+    "Read a paginated, filterable slice of structured ATIF-v2.0 steps (messages, reasoning previews, tool calls, and error observations) from an archived trace without loading the whole file.",
   parameters: Schema.Struct({
     trace_id: Schema.String,
     offset: Schema.optional(Schema.Number),
@@ -184,7 +184,7 @@ const GetTraceStepsTool = Tool.make("get_trace_steps", {
 
 const TraceStatsTool = Tool.make("trace_stats", {
   description:
-    "Compute aggregate data-mining analytics across archived ATIF-v1.8 traces: counts by harness (Antigravity/Claude/Codex/OpenAgents/OpenCode), top models, top projects, top tools & error counts, and token/cost totals.",
+    "Compute aggregate data-mining analytics across archived ATIF-v2.0 traces: counts by harness (Antigravity/Claude/Codex/OpenAgents/OpenCode), top models, top projects, top tools & error counts, and token/cost totals.",
   parameters: Schema.Struct({
     source: Schema.optional(AtifTraceSourceSchema),
     project: Schema.optional(Schema.String),
@@ -203,7 +203,7 @@ const TraceStatsTool = Tool.make("trace_stats", {
 
 const DeleteTraceTool = Tool.make("delete_trace", {
   description:
-    "Permanently delete an archived historical ATIF-v1.8 trace owned by the authenticated account.",
+    "Permanently delete an archived historical ATIF-v2.0 trace owned by the authenticated account.",
   parameters: Schema.Struct({
     trace_id: Schema.String
   }),
@@ -305,7 +305,7 @@ const ImportConversationsBatchTool = Tool.make("import_conversations_batch", {
 
 const IngestTraceTool = Tool.make("ingest_trace", {
   description:
-    "Ingest and KMS/CMEK-encrypt an ATIF-v1.8 trace artifact directly into the OpenAgents Trace Archive with optional Team scope and private/people/team visibility.",
+    "Ingest and KMS/CMEK-encrypt an ATIF-v2.0 trace artifact directly into the OpenAgents Trace Archive with optional Team scope and private/people/team visibility.",
   parameters: Schema.Struct({
     raw_atif: Schema.Unknown,
     source: Schema.optional(AtifTraceSourceSchema),
@@ -701,7 +701,7 @@ export const makeTracesControlPlaneRegistrations = () =>
         uri: "openagents://traces",
         name: "archived_traces",
         description:
-          "Recent archived historical ATIF-v1.8 coding-agent traces (Antigravity, Claude Code, Codex, OpenAgents, OpenCode) for the authenticated account.",
+          "Recent archived historical ATIF-v2.0 coding-agent traces (Antigravity, Claude Code, Codex, OpenAgents, OpenCode) for the authenticated account.",
         mimeType: "application/json",
         content: Effect.gen(function*() {
           const account = yield* McpCurrentAccount
@@ -716,7 +716,7 @@ export const makeTracesControlPlaneRegistrations = () =>
         McpServer.resource`openagents://traces/${McpSchema.param("traceId", Schema.String)}`({
           name: "archived_trace_detail",
           description:
-            "Metadata and first 50 ATIF-v1.8 steps of a specific archived historical coding-agent trace.",
+            "Metadata and first 50 ATIF-v2.0 steps of a specific archived historical coding-agent trace.",
           mimeType: "application/json",
           completion: {
             traceId: (input) =>

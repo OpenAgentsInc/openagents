@@ -299,7 +299,7 @@ cmp_write_summary_json :: (cases: [] CaseComparison, n_cases: int, out: [] u8) -
 
   o: [1] Jo; jo_start(o[..], out);
   jo_obj(o[..]);
-  jo_key(o[..], "schema_version"); jo_str(o[..], ATIF_SCHEMA_VERSION);
+  jo_key(o[..], "schema_version"); jo_str(o[..], "ATIF-v2.0");
   jo_key(o[..], "total"); jo_int(o[..], n_cases);
   jo_key(o[..], "candidate_passed"); jo_int(o[..], cand_pass);
   jo_key(o[..], "baseline_passed"); jo_int(o[..], base_pass);

@@ -46,67 +46,93 @@ const sampleAtifLog = (opts?: {
   const obsContent = opts?.obsContent ?? (opts?.toolError ? "Command exited with code 1." : "Command exited with code 0.")
   const lines = [
     JSON.stringify({
-      record: "session",
-      schema_version: "ATIF-v1.8",
-      at: "2026-11-28T20:00:00Z",
+      type: "meta",
+      meta: {
+        schema_version: "ATIF-v2.0",
+        document_type: "trajectories",
+        create_time: "2026-11-28T20:00:00Z"
+      }
+    }),
+    JSON.stringify({
+      type: "session",
+      session_id: sid,
       session: {
-        trajectory_id: sid,
-        session_id: sid,
-        agent: { name: agent, model_name: model },
-        extra: { source_harness: src, cwd, git_branch: "main" }
+        start_time: "2026-11-28T20:00:00Z",
+        end_time: "2026-11-28T20:00:06Z"
       }
     }),
     JSON.stringify({
-      record: "step",
-      step: {
-        step_id: 1,
-        timestamp: "2026-11-28T20:00:01Z",
-        source: "user",
-        message: userMsg
-      }
-    }),
-    JSON.stringify({
-      record: "step",
-      step: {
-        step_id: 2,
-        timestamp: "2026-11-28T20:00:02Z",
-        source: "agent",
-        message: "",
-        model_name: model,
-        tool_calls: [
+      type: "trajectory",
+      session_id: sid,
+      trajectory_id: sid,
+      trajectory: {
+        status: "completed",
+        start_time: "2026-11-28T20:00:00Z",
+        end_time: "2026-11-28T20:00:06Z",
+        agent: { name: agent, model: { name: model } },
+        environments: [
           {
-            tool_call_id: "call_1",
-            function_name: toolName,
-            arguments: { CommandLine: "git log --grep=atif" }
+            name: "host",
+            cwd,
+            vcs: { system: "git", branch: "main" }
           }
         ],
-        observation: {
-          results: [
-            {
-              source_call_id: "call_1",
-              content: obsContent,
-              ...(opts?.toolError ? { extra: { is_error: true } } : {})
-            }
-          ]
-        },
-        metrics: { prompt_tokens: 1200, completion_tokens: 180, cached_tokens: 800, cost_usd: 0.015 }
+        extensions: {
+          "com.openagents.trace": { source_harness: src, cwd, git_branch: "main" }
+        }
       }
     }),
     JSON.stringify({
-      record: "step",
+      type: "step",
+      session_id: sid,
+      trajectory_id: sid,
+      step: {
+        step_id: 1,
+        start_time: "2026-11-28T20:00:01Z",
+        source: "user",
+        content: [{ type: "text", text: userMsg }]
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      session_id: sid,
+      trajectory_id: sid,
+      step: {
+        step_id: 2,
+        start_time: "2026-11-28T20:00:02Z",
+        source: "agent",
+        model: { name: model },
+        content: [{ type: "action", action_id: "call_1" }],
+        actions: [
+          {
+            action_id: "call_1",
+            type: "tool",
+            name: toolName,
+            arguments: { CommandLine: "git log --grep=atif" },
+            ...(opts?.toolError ? { errored: true } : {}),
+            output: [{ type: "text", text: obsContent }]
+          }
+        ],
+        metrics: {
+          input_tokens: 1200,
+          output_tokens: 180,
+          cache_read_tokens: 800,
+          cost_usd: 0.015
+        }
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      session_id: sid,
+      trajectory_id: sid,
       step: {
         step_id: 3,
-        timestamp: "2026-11-28T20:00:05Z",
+        start_time: "2026-11-28T20:00:05Z",
         source: "agent",
-        message: agentMsg,
-        model_name: model,
-        metrics: { prompt_tokens: 1400, completion_tokens: 220, cost_usd: 0.02 }
+        model: { name: model },
+        content: [{ type: "text", text: agentMsg }],
+        metrics: { input_tokens: 1400, output_tokens: 220, cost_usd: 0.02 }
       }
-    }),
-    JSON.stringify({
-      record: "end",
-      at: "2026-11-28T20:00:06Z",
-      state: "ended"
     })
   ]
   return `${lines.join("\n")}\n`
@@ -145,7 +171,7 @@ const buildTestHandler = () => {
 const bearerFor = (accountId: string) =>
   `Bearer ${signNativeAccessToken({ accountId, kind: "person", label: accountId }, SECRET)}`
 
-describe("ATIF-v1.8 canonical digest & secret tripwire (#14184)", () => {
+describe("ATIF-v2.0 canonical digest, v1->v2 normalization & secret tripwire (#14184, #14837)", () => {
   it("matches Coax coax/lib/nostr/atif/digest.coax test vectors bit-for-bit", () => {
     const canon = canonicalizeAtifJson({
       z: 1,
@@ -218,7 +244,7 @@ describe("ATIF-v1.8 canonical digest & secret tripwire (#14184)", () => {
     }
   })
 
-  it("normalizes single-object ATIF JSON documents into canonical .atif.jsonl", () => {
+  it("normalizes single-object ATIF v1.8 JSON documents into canonical ATIF-v2.0 .atif.jsonl", () => {
     const doc = JSON.stringify({
       schema_version: "ATIF-v1.8",
       session_id: "codex-doc-1",
@@ -232,10 +258,12 @@ describe("ATIF-v1.8 canonical digest & secret tripwire (#14184)", () => {
     const res = parseAndValidateAtif(doc)
     expect(res.ok).toBe(true)
     if (res.ok) {
+      expect(res.parsed.schemaVersion).toBe("ATIF-v2.0")
       expect(res.parsed.sourceHarness).toBe("codex")
       expect(res.parsed.stepCount).toBe(2)
       expect(res.parsed.project).toBe("openagents")
-      expect(res.parsed.canonicalAtifJsonl.startsWith('{"record":"session"')).toBe(true)
+      expect(res.parsed.canonicalAtifJsonl.startsWith('{"type":"meta"')).toBe(true)
+      expect(res.parsed.canonicalAtifJsonl).toContain('"schema_version":"ATIF-v2.0"')
     }
   })
 })
@@ -388,7 +416,19 @@ describe("ATIF Trace Archive REST API & MCP 2026-07-28 data mining (#14184)", ()
       expect(rawRes.status).toBe(200)
       expect(await rawRes.text()).toBe(agyRaw)
 
-      // 10. Aggregate stats
+      // 10. Aggregate stats & idempotent POST /api/v1/traces/upgrade-v2
+      const upgradeRes = await handler(
+        new Request("http://localhost/api/v1/traces/upgrade-v2", {
+          method: "POST",
+          headers: { authorization: authA, "content-type": "application/json" },
+          body: "{}"
+        })
+      )
+      expect(upgradeRes.status).toBe(200)
+      const upgradeJson = (await upgradeRes.json()) as { scanned: number; upgraded: number; alreadyV2: number }
+      expect(upgradeJson.scanned).toBe(2)
+      expect(upgradeJson.alreadyV2).toBe(2)
+
       const statsRes = await handler(
         new Request("http://localhost/api/v1/traces/stats", { headers: { authorization: authA } })
       )
@@ -423,30 +463,35 @@ describe("ATIF Trace Archive REST API & MCP 2026-07-28 data mining (#14184)", ()
     const { handler, dispose } = buildTestHandler()
     try {
       const auth = bearerFor("acct_chunker")
-      // Build a ~700 KiB ATIF log split into 2 chunks
+      // Build a ~700 KiB ATIF-v2.0 log split into 2 chunks
       const bigSteps = Array.from({ length: 140 }, (_, i) =>
         JSON.stringify({
-          record: "step",
+          type: "step",
+          session_id: "codex-big-1",
+          trajectory_id: "codex-big-1",
           step: {
             step_id: i + 1,
             source: i % 2 === 0 ? "user" : "agent",
-            message: `Step ${i + 1}: ${"x".repeat(4800)}`
+            content: [{ type: "text", text: `Step ${i + 1}: ${"x".repeat(4800)}` }]
           }
         })
       )
       const bigLog = [
         JSON.stringify({
-          record: "session",
-          schema_version: "ATIF-v1.8",
-          session: {
-            trajectory_id: "codex-big-1",
-            session_id: "codex-big-1",
-            agent: { name: "codex", model_name: "gpt-5.4" },
-            extra: { source_harness: "codex" }
+          type: "meta",
+          meta: { schema_version: "ATIF-v2.0", document_type: "trajectories" }
+        }),
+        JSON.stringify({
+          type: "trajectory",
+          session_id: "codex-big-1",
+          trajectory_id: "codex-big-1",
+          trajectory: {
+            status: "completed",
+            agent: { name: "codex", model: { name: "gpt-5.4" } },
+            extensions: { "com.openagents.trace": { source_harness: "codex" } }
           }
         }),
-        ...bigSteps,
-        JSON.stringify({ record: "end", state: "ended" })
+        ...bigSteps
       ].join("\n") + "\n"
 
       const fullBytes = Buffer.byteLength(bigLog, "utf8")

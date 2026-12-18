@@ -21,7 +21,7 @@ Read the canonical specification before running or modifying any Psionic Code Te
    - `git fetch origin main` and read the tail of `evals/terminal-bench/baselines/experiment_ledger.jsonl`, all of `evals/terminal-bench/lessons/tbench-lessons-log.md` (`LAW-TB-*` & `DEAD-TB-*`), and active `~/.openagents/tbench/claims/*.lock.json`.
    - Acquire an atomic claim lock (`~/.openagents/tbench/claims/<cluster-id>.lock.json`, 90m TTL) on **one orthogonal root-cause cluster (`F1`–`F9`) and one architectural layer (`L1`–`L5`)** before editing in an isolated worktree (`../oa-psi-climb-<topic>`).
 2. **Strict Ch 247 Three-Split Firewall (`evals/terminal-bench/splits/tb41-splits.json`):**
-   - **`tb41_dev` (`24` tasks, `tb41_dev_canary8` `8` tasks):** Full `ATIF-v1.8` trajectory autopsy (`first_bad_seq` + `F1`–`F10` classification) permitted; reading `solution/solve.sh` to craft heuristics is forbidden.
+   - **`tb41_dev` (`24` tasks, `tb41_dev_canary8` `8` tasks):** Full `ATIF-v2.0` trajectory autopsy (`first_bad_seq` + `F1`–`F10` classification) permitted; reading `solution/solve.sh` to craft heuristics is forbidden.
    - **`tb41_confirm` (`15` blind tasks × `k=3` paired trials):** Run **only** as the blind Rung 3 promotion gate. Never read `instruction.md`, container files, or reasoning traces from `tb41_confirm` or `tb41_vault` (any accidental exposure must be immediately logged in `burnedToInSample`).
    - **`tb41_vault` (`12` tasks) + `tb2_vault10_holdout` (`10` tasks):** Sealed milestone-only holdout.
 3. **Ascend the Five-Rung Funnel & Respect the GPU Mutex:**

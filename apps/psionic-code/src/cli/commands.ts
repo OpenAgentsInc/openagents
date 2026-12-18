@@ -226,14 +226,19 @@ export const SharedFlags = {
   output: CliFlag.rawOpt("output", "Output file path for export", "o"),
   format: CliFlag.parsedOpt("format", (raw): ExportFormat => {
     const l = raw.trim().toLowerCase()
-    if (l === "atif" || l === "json") return "atif"
+    if (l === "atif" || l === "atif-v2" || l === "v2") return "atif"
     if (l === "jsonl" || l === "atif-jsonl") return "jsonl"
+    if (l === "events" || l === "atif-e" || l === "stream") return "events"
+    if (l === "atif-v1" || l === "v1" || l === "json") return "atif-v1"
     if (l === "md" || l === "markdown") return "markdown"
-    throw new Error("atif, jsonl, or md")
-  }, "Export format: atif, jsonl, or md", "f"),
-  atif: CliFlag.boolDef("atif", "ATIF JSON export").pipe(Flag.withHidden),
-  jsonl: CliFlag.boolDef("jsonl", "ATIF JSONL export", "atif-jsonl").pipe(Flag.withHidden),
+    throw new Error("atif, jsonl, events, atif-v1, or md")
+  }, "Export format: atif, jsonl, events, atif-v1, or md", "f"),
+  atif: CliFlag.boolDef("atif", "ATIF-v2.0 JSONL export").pipe(Flag.withHidden),
+  jsonl: CliFlag.boolDef("jsonl", "ATIF-v2.0 JSONL export", "atif-jsonl").pipe(Flag.withHidden),
+  events: CliFlag.boolDef("events", "ATIF-v2.0 event stream export", "atif-e").pipe(Flag.withHidden),
+  atifV1: CliFlag.boolDef("atif-v1", "Legacy ATIF-v1.8 JSON export").pipe(Flag.withHidden),
   md: CliFlag.boolDef("md", "Markdown export", "markdown").pipe(Flag.withHidden),
+  upgradeAtif: CliFlag.rawOpt("upgrade", "Upgrade an ATIF file or directory in place to ATIF-v2.0"),
   noRedact: CliFlag.boolDef("no-redact", "Skip default secret redaction on export", "raw"),
   force: CliFlag.boolDef("force", "Overwrite an existing file at an explicit --output path"),
   daemonDir: CliFlag.trimmedOpt("daemon-dir", "Managed daemon state directory"),
@@ -265,8 +270,8 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
       ? [Spec.make("provider", { aliases: ["providers"], description: "Manage custom providers", params: { args: Argument.String("args").pipe(Argument.variadic()) } }), leafSub("login", "Log in to OpenAgents Cloud"), leafSub("logout", "Log out of OpenAgents Cloud"), leafSub("whoami", "Show logged-in OpenAgents account & credits")]
       : []),
     Spec.make("resume", { description: "Resume a saved session or import an ATIF trajectory", params: { target: Argument.String("id").pipe(Argument.optional), prompt: Argument.String("prompt").pipe(Argument.variadic()) } }),
-    Spec.make("export", { description: "Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)", params: { selector: Argument.String("id").pipe(Argument.optional) } }),
-    Spec.make("replay-policy", { description: "Replay ATIF-v1.8 traces under a PolicyManifest ($0 executor)", params: { traces: CliFlag.rawOpt("traces", "Path to ATIF trace file or directory"), exportLora: CliFlag.rawOpt("export-lora", "Write calibration LoRA JSONL rows"), exportNipOpt: CliFlag.rawOpt("export-nip-opt", "Write signed NIP-OPT JSON record") } }),
+    Spec.make("export", { description: "Export a saved session as ATIF-v2.0 (--atif|--jsonl|--events|--md|--upgrade)", params: { selector: Argument.String("id").pipe(Argument.optional) } }),
+    Spec.make("replay-policy", { description: "Replay ATIF-v2.0 traces under a PolicyManifest ($0 executor)", params: { traces: CliFlag.rawOpt("traces", "Path to ATIF trace file or directory"), exportLora: CliFlag.rawOpt("export-lora", "Write calibration LoRA JSONL rows"), exportNipOpt: CliFlag.rawOpt("export-nip-opt", "Write signed NIP-OPT JSON record") } }),
     leafSub("acp", "Run bidirectional ACP JSON-RPC 2.0 server over stdio"),
     Spec.make("mcp", { description: "Manage MCP servers (mcp <add|add-json|remove|list|get|reset-project-choices> or serve)", commands: [leafSub("serve", "Run MCP stdio JSON-RPC 2.0 server exposing workspace tools"), mcpSub("add", "Register an MCP server"), mcpSub("add-json", "Register an MCP server from raw JSON"), mcpSub("remove", "Remove a configured MCP server"), mcpSub("list", "List configured MCP servers"), mcpSub("get", "Inspect a configured MCP server"), mcpSub("reset-project-choices", "Reset saved project MCP approval choices")] }),
     Spec.make("completion", { aliases: ["completions"], description: "Generate shell completion scripts (completion <bash|zsh|fish>)", params: { args: Argument.String("shell").pipe(Argument.variadic()) } }),

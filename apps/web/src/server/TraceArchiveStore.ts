@@ -28,15 +28,22 @@ import { isVaultCryptoV2Envelope } from "./crypto/VaultCryptoV2.ts"
 import {
   canListMemoryTrace,
   checkMemoryTracePermission,
+  type ConvexAtifTraceDoc,
+  type ConvexChunkUploadDoc,
   decryptTraceField,
   decryptTraceSummaryFields,
   encryptTraceField,
+  mapDocToSummaryRaw,
   mapTraceConvexError as mapConvexError,
   matchesTraceListFilter as matchesListFilter,
+  type MemoryChunkUpload,
   normalizeTraceAcl,
   parseRawAtifToSteps as parseRawToSteps,
+  type StoredMemoryTrace,
   TraceArchiveStoreError,
   type TraceArchiveStoreOptions,
+  upgradeConvexTracesToV2Helper,
+  upgradeMemoryTracesToV2Helper,
   validatePutTraceChunk as validatePutChunk,
   validateStartChunkedTraceUpload as validateStartChunked
 } from "./traceArchiveCrypto.ts"
@@ -185,6 +192,13 @@ export interface TraceArchiveStoreApi {
     accountId: string,
     traceId: string
   ) => Effect.Effect<{ readonly deleted: boolean }, TraceArchiveStoreError>
+  readonly upgradeLegacyTracesToV2?: (
+    accountId: string,
+    opts?: { readonly teamId?: string | undefined; readonly limit?: number | undefined }
+  ) => Effect.Effect<
+    { readonly scanned: number; readonly upgraded: number; readonly alreadyV2: number },
+    TraceArchiveStoreError
+  >
   readonly getRawStoredTraceForInspection?: (
     accountId: string,
     traceId: string
@@ -199,130 +213,6 @@ export interface TraceArchiveStoreApi {
     readonly memberAccountIds?: ReadonlyArray<string> | undefined
   } | null>
 }
-
-interface ConvexAtifTraceDoc {
-  readonly traceId: string
-  readonly accountId: string
-  readonly teamId?: string | undefined
-  readonly access?: ConversationAccess | undefined
-  readonly memberAccountIds?: ReadonlyArray<string> | undefined
-  readonly schemaVersion: string
-  readonly trajectoryId: string
-  readonly externalSessionId: string
-  readonly sourceHarness: AtifTraceSource
-  readonly title: string
-  readonly project: string
-  readonly cwd?: string | undefined
-  readonly gitBranch?: string | undefined
-  readonly agentName: string
-  readonly modelNames: ReadonlyArray<string>
-  readonly toolNames: ReadonlyArray<string>
-  readonly tags: ReadonlyArray<string>
-  readonly state: "ended" | "interrupted"
-  readonly stepCount: number
-  readonly turnCount: number
-  readonly toolCallCount: number
-  readonly failedToolCallCount: number
-  readonly promptTokens: number
-  readonly completionTokens: number
-  readonly cachedTokens: number
-  readonly costUsdMicros: number
-  readonly byteLength: number
-  readonly artifactSha256: string
-  readonly stepsDigest: string
-  readonly startedAt?: string | undefined
-  readonly endedAt?: string | undefined
-  readonly searchText: string
-  readonly rawAtif?: string | undefined
-  readonly blobStorageId?: string | undefined
-  readonly uploadedMs: number
-  readonly updatedMs: number
-}
-
-interface ConvexChunkUploadDoc {
-  readonly uploadId: string
-  readonly accountId: string
-  readonly teamId?: string | undefined
-  readonly access?: ConversationAccess | undefined
-  readonly memberAccountIds?: ReadonlyArray<string> | undefined
-  readonly sourceHarness?: AtifTraceSource | undefined
-  readonly externalSessionId?: string | undefined
-  readonly project?: string | undefined
-  readonly title?: string | undefined
-  readonly tags: ReadonlyArray<string>
-  readonly totalChunks: number
-  readonly totalBytes: number
-  readonly expectedSha256: string
-  readonly createdMs: number
-  readonly expiresMs: number
-}
-
-interface StoredMemoryTrace {
-  readonly summary: AtifTraceSummary
-  readonly storedTitle: string
-  readonly storedCwd?: string | undefined
-  readonly searchText: string
-  readonly rawAtif: string
-  readonly steps?: ReadonlyArray<AtifTraceStepSummary> | undefined
-  readonly encrypted?: boolean | undefined
-  readonly teamId?: string | undefined
-}
-
-interface MemoryChunkUpload {
-  readonly uploadId: string
-  readonly accountId: string
-  readonly sourceHarness?: AtifTraceSource | undefined
-  readonly externalSessionId?: string | undefined
-  readonly project?: string | undefined
-  readonly title?: string | undefined
-  readonly tags: ReadonlyArray<string>
-  readonly teamId?: string | undefined
-  readonly access?: ConversationAccess | undefined
-  readonly memberAccountIds?: ReadonlyArray<string> | undefined
-  readonly totalChunks: number
-  readonly totalBytes: number
-  readonly expectedSha256: string
-  readonly chunks: Map<number, { readonly sha256: string; readonly data: string; readonly byteLength: number }>
-  readonly createdMs: number
-}
-
-const mapDocToSummaryRaw = (doc: ConvexAtifTraceDoc): AtifTraceSummary => ({
-  id: doc.traceId,
-  accountId: doc.accountId,
-  ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
-  ...(doc.access !== undefined ? { access: doc.access } : {}),
-  ...(doc.memberAccountIds !== undefined
-    ? { memberAccountIds: [...doc.memberAccountIds] }
-    : {}),
-  schemaVersion: doc.schemaVersion,
-  trajectoryId: doc.trajectoryId,
-  externalSessionId: doc.externalSessionId,
-  sourceHarness: doc.sourceHarness,
-  title: doc.title,
-  project: doc.project,
-  ...(doc.cwd !== undefined ? { cwd: doc.cwd } : {}),
-  ...(doc.gitBranch !== undefined ? { gitBranch: doc.gitBranch } : {}),
-  agentName: doc.agentName,
-  modelNames: [...doc.modelNames],
-  toolNames: [...doc.toolNames],
-  tags: [...doc.tags],
-  state: doc.state,
-  stepCount: doc.stepCount,
-  turnCount: doc.turnCount,
-  toolCallCount: doc.toolCallCount,
-  failedToolCallCount: doc.failedToolCallCount,
-  promptTokens: doc.promptTokens,
-  completionTokens: doc.completionTokens,
-  cachedTokens: doc.cachedTokens,
-  costUsdMicros: doc.costUsdMicros,
-  byteLength: doc.byteLength,
-  artifactSha256: doc.artifactSha256,
-  stepsDigest: doc.stepsDigest,
-  ...(doc.startedAt !== undefined ? { startedAt: doc.startedAt } : {}),
-  ...(doc.endedAt !== undefined ? { endedAt: doc.endedAt } : {}),
-  uploadedMs: doc.uploadedMs,
-  updatedMs: doc.updatedMs
-})
 
 const makeTraceId = (): string => `trc_${randomUUID().replace(/-/g, "")}`
 const makeUploadId = (): string => `upl_${randomUUID().replace(/-/g, "")}`
@@ -776,6 +666,18 @@ export class TraceArchiveStore extends Context.Service<
             digestIndex.delete(dKey)
           }
           return { deleted: true }
+        }),
+
+      upgradeLegacyTracesToV2: (accountId, opts) =>
+        upgradeMemoryTracesToV2Helper({
+          accountId,
+          entries: listAccessibleEntries(accountId, opts?.teamId),
+          limit: opts?.limit,
+          encryptionService,
+          encryptAtRest,
+          tracesById,
+          digestIndex,
+          digestKey
         }),
 
       getRawStoredTraceForInspection: (accountId, traceId) =>
@@ -1395,6 +1297,19 @@ export class TraceArchiveStore extends Context.Service<
             traceId
           })
           .pipe(Effect.mapError(mapConvexError)),
+
+      upgradeLegacyTracesToV2: (accountId, opts) =>
+        upgradeConvexTracesToV2Helper({
+          accountId,
+          teamId: opts?.teamId,
+          limit: opts?.limit,
+          client,
+          encryptionService,
+          encryptAtRest,
+          fetchRawFromDoc,
+          hydrateDocSummary,
+          uploadBlobToStorage
+        }),
 
       getRawStoredTraceForInspection: (accountId, traceId) =>
         client

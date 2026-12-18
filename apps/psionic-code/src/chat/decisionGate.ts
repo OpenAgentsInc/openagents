@@ -12,7 +12,7 @@
  * 5. `/rsi` failure-mode classification (`classifyRsiFailureDecision`)
  *
  * Records every decision in `DecisionAuditStore` for `/decision receipts` and
- * `ATIF-v1.8` trajectory exports (`extra.decision_receipts`), and degrades
+ * `ATIF-v2.0` trajectory exports (`extra.decision_receipts`), and degrades
  * cleanly to deterministic heuristics when no decision server is running.
  */
 import crypto from "node:crypto"

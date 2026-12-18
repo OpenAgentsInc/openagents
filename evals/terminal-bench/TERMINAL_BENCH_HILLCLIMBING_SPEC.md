@@ -46,7 +46,7 @@ Unlike closed API wrappers that can only tweak system prompts, Agent Q owns the 
 | **L1 — Silicon & Serving Physics** | `vendor/psionic/psionic/platform/qwen4-*`, `agentQProviderPlugin.ts`, `q/grammar/`, `q/guards/thinkingCap.ts` | Adaptive thinking-token budgets per step phase (`probe` vs `synthesis` vs `repair`), Ch 53 XML `<tool_call>` GBNF/DFA tightening, `Snapshot B` KV + GDN state reuse (`0` intra-epoch invalidations), MTP draft acceptance, `kv_q8` / `IQ4_XS` fidelity | `request-dump-sample.json` wire audit + `Snapshot B` invalidation counter `== 0` + Gate 2 (`ΔPPL < 0.005`) |
 | **L2 — Tassadar Class-E Exact Cores** | `runtime/agent/q_exec_*.coax`, `packages/agent/src/q/classE/`, `qwen4-serve.c` Seam-2 `<exec_call>` | Compiling recurring exact subproblems where neural arithmetic/parsing hallucinates (`binary64` unit/offset math, cron/date intervals, config/YAML/SQL/Dockerfile bracket & schema validators, patch hunk line-offset calculators) into zero-round-trip `exec-vm-v1` weight cores | `100%` Ch 234 LE32 SHA-256 bit-exact replay + `100%` typed `<exec_refuse>` on tamper fixtures |
 | **L3 — Symbolic Spine, Probes & Context** | `packages/agent/src/q/{stepZeroAndGuards,symbolicLedger,spine,events}.ts`, `containerToolRouter.ts` | Container-aware `q.probe.step-zero` (`uname`, installed compilers/runtimes, `/app` tree, running services/ports, `git status` in `< 300 ms`), `Olmicro` chunk relevance scoring, `QSymbolicStateLedger` epoch recompilation, `Predict-Before-Verify`, minimum-cost distinguishing probes, container tool UX (`edit` anchor recovery, PTY/background daemon handling, timeout streaming) | `< 45 s` `replayFixture.ts` bit-exact replay + `--disable-plugin` ablation |
-| **L4 — Decontaminated Routing LoRA** | `packages/agent/src/q/lora/rank8LoraAndQuarantine.ts` | Harvesting secret-redacted, Ch 247-clean `ATIF-v1.8` winning trajectories strictly from `tb41_dev` / synthetic repos to train `rank-8` `H2_ROUTING_ONLY` adapters (`B = 0` init, pinned to base model SHA-256) | `0` `blockedHeldOutTaskIds` collisions + Ch 274 Gates 1–4 |
+| **L4 — Decontaminated Routing LoRA** | `packages/agent/src/q/lora/rank8LoraAndQuarantine.ts` | Harvesting secret-redacted, Ch 247-clean `ATIF-v2.0` winning trajectories strictly from `tb41_dev` / synthetic repos to train `rank-8` `H2_ROUTING_ONLY` adapters (`B = 0` init, pinned to base model SHA-256) | `0` `blockedHeldOutTaskIds` collisions + Ch 274 Gates 1–4 |
 | **L5 — `#authority` Control & Escalation** | `runtime/agent/q_authority.coax`, `q_pqc_evolution.coax`, `q/delegates/` | Monotonic landmark counters (`q_auth_reversibility_landmark_gate`), dead-end signature blocking (`falsifiedDeadEnds`), dynamic taint narrowing, and strictly opted-in $\mathcal{L}(\pi)$ cloud-delegate benchmarks *(kept strictly separate from `$0.00` local-only Q leaderboard rows!)* | `coax mutate FILE --changed origin/main` == **`0` surviving mutants** |
 
 ---
@@ -69,7 +69,7 @@ All `51` Terminal-Bench `4.1` tasks are deterministically partitioned across all
 
 | Split ID | Task Count | Domain Stratification | Role in the Scientific Loop |
 | :--- | :---: | :--- | :--- |
-| **`tb41_dev`** *(includes `tb41_dev_canary8`)* | **`24`** (`8` canary) | `8` Software, `4` Science, `4` Operations, `3` Security, `2` ML (`1` GPU), `2` Hardware, `1` Media | **Active Diagnostic & Hillclimb Split.** Agents inspect full post-run `ATIF-v1.8` trajectories, `QSymbolicStateLedger` transitions, and post-trial verifier outputs to diagnose root-cause failure classes (`F1`–`F10`) and iterate fast. |
+| **`tb41_dev`** *(includes `tb41_dev_canary8`)* | **`24`** (`8` canary) | `8` Software, `4` Science, `4` Operations, `3` Security, `2` ML (`1` GPU), `2` Hardware, `1` Media | **Active Diagnostic & Hillclimb Split.** Agents inspect full post-run `ATIF-v2.0` trajectories, `QSymbolicStateLedger` transitions, and post-trial verifier outputs to diagnose root-cause failure classes (`F1`–`F10`) and iterate fast. |
 | **`tb41_confirm`** | **`15`** | `5` Software, `3` Science, `2` Operations, `2` ML (`0` GPU), `1` Security, `1` Hardware, `1` Media | **Blind Promotion Gate Split.** Run only by the `Judge` role (`k = 3` paired trials) after a candidate beats Champion on `tb41_dev`. Agents receive **only aggregate metrics & per-domain pass deltas**—NEVER task prompts, container files, or reasoning transcripts! |
 | **`tb41_vault`** *(+ `tb2_vault10_holdout`)* | **`12`** (+ `10` TB2) | `3` Software, `2` Science, `2` Operations, `2` ML (`1` GPU), `1` Security, `1` Hardware, `1` Media | **Sealed Milestone Holdout.** Evaluated **only at major phase/RC milestones** (`Q7`, `Q8`, RC cuts) to measure true out-of-distribution generalization and audit Goodhart drift ($\Delta_{\text{Dev}} - \Delta_{\text{Vault}}$). Hard-blocked in `harvestDecontaminatedAtifTraces` (`Ch 247`). |
 
@@ -78,10 +78,10 @@ All `51` Terminal-Bench `4.1` tasks are deterministically partitioned across all
 | Action / Surface | `tb41_dev` (`24`) | `tb41_confirm` (`15`) | `tb41_vault` (`12`) + `tb2_vault10` |
 | :--- | :---: | :---: | :---: |
 | Execute graded Agent Q trials | Allowed | `Judge` role only | Milestone release gate only |
-| Read `instruction.md` & `ATIF-v1.8` reasoning trace after run | **Allowed** | **FORBIDDEN** *(triggers Burn Rule)* | **FORBIDDEN** *(triggers Burn Rule)* |
+| Read `instruction.md` & `ATIF-v2.0` reasoning trace after run | **Allowed** | **FORBIDDEN** *(triggers Burn Rule)* | **FORBIDDEN** *(triggers Burn Rule)* |
 | Read post-run verifier stdout (`reward.txt` / pytest failure summary) | **Allowed** | Aggregate pass/fail count only | Aggregate pass/fail count only |
 | Read `solution/solve.sh` or `tests/test.sh` source to craft agent heuristics | **FORBIDDEN** *(Oracle calibration only)* | **FORBIDDEN** | **FORBIDDEN** |
-| Harvest `ATIF-v1.8` traces into `H2_ROUTING_ONLY` LoRA (`Ch 247`) | **Allowed** *(secret-redacted)* | **FORBIDDEN** | **FORBIDDEN** *(enforced in code)* |
+| Harvest `ATIF-v2.0` traces into `H2_ROUTING_ONLY` LoRA (`Ch 247`) | **Allowed** *(secret-redacted)* | **FORBIDDEN** | **FORBIDDEN** *(enforced in code)* |
 
 ### 2.4 Anti-Cheat, Anti-Leakage & One-Way Burn Enforcement
 
@@ -133,7 +133,7 @@ Every candidate improvement ascends a strict cost-gated funnel designed to kill 
 ```mermaid
 flowchart TD
     H["0. Pre-Register Hypothesis\n~/.openagents/tbench/claims/<exp-id>.json"] --> R0
-    R0["Rung 0 — Deterministic Inner Loop (< 45 s, $0.00)\nATIF-v1.8 replayFixture + coax mutate (0 survivors) + Contamination Scan + 8-Win Smoke"]
+    R0["Rung 0 — Deterministic Inner Loop (< 45 s, $0.00)\nATIF-v2.0 replayFixture + coax mutate (0 survivors) + Contamination Scan + 8-Win Smoke"]
     R0 -->|"L1 / L2.5 / L4 Weight, Quant, Sidecar or LoRA"| R05["Rung 0.5 — Zero-Docker q-agentic-eval (< 3 min)\nAgenticPPL (obsgain-easy 2-bit cap) + c2_bpb_full + Closing-Token Log-Odds"]
     R0 -->|"L3 / L5 Pure Harness, Policy or RLVR"| R1
     R05 -->|"Pass (Non-regressing c2_bpb_full & close log-odds)"| R1["Rung 1 — Canary-8 Fast Screen (~8–12 min)\ntb41_dev_canary8 (8 stratified tasks, k=1 paired)\nSPRT Early Futility Bailout if regressions - wins >= 3"]
@@ -195,12 +195,12 @@ A candidate promotes to `origin/main` Champion if and only if **all four gates h
 
 ### 5.1 The "First Divergence Step" Rule (`first_bad_seq`)
 
-Agents auditing `tb41_dev` failures are **forbidden from writing vague prose diagnoses** (*"the model got confused"*, *"needs better prompting"*). Every autopsy of a failed `ATIF-v1.8` trajectory MUST pinpoint:
+Agents auditing `tb41_dev` failures are **forbidden from writing vague prose diagnoses** (*"the model got confused"*, *"needs better prompting"*). Every autopsy of a failed `ATIF-v2.0` trajectory MUST pinpoint:
 1. **`first_bad_seq` (`integer`):** The exact step index where a well-informed human systems engineer looking at the *same* prior observations would have taken a different action.
 2. **Counterfactual Action:** What single probe, Class-E call, ledger invariant, or tool guard at `first_bad_seq` would have prevented the divergence across *all tasks sharing this structure*?
 3. **Primary Failure Code (`F1`–`F10`):** Assigned from the mutually-exclusive taxonomy below:
 
-| Code | Failure Class | Observable `ATIF-v1.8` Signature | Durable Architectural Fix Layer (Allowed) | Prohibited Anti-Fix |
+| Code | Failure Class | Observable `ATIF-v2.0` Signature | Durable Architectural Fix Layer (Allowed) | Prohibited Anti-Fix |
 | :--- | :--- | :--- | :--- | :--- |
 | **`F1_PREMISE_DRIFT`** | Commits at Turn 1–2 to a false hypothesis about container OS, file layout, service port, or data schema | Edits wrong config/binary or assumes missing tool without probing | **L3:** Expand container-aware `q.probe.step-zero` (`< 300 ms` read-only environment inventory) + `Distinguishing-Probe` guard | Adding task-specific hints to system prompt |
 | **`F2_BLIND_MUTATION`** | Overwrites or corrupts target files/DBs before creating a minimal repro or backup | Irreversible `/app` state damage (`git`/WAL/binary corruption) | **L5 / L3:** `#authority` reversibility lattice (require read-only repro / snapshot before destructive shell commands) | Hardcoding `cp file.bak` for one task's filename |
@@ -236,7 +236,7 @@ flowchart LR
         IMG["Warm Docker Image Cache\n(Pre-built on 2 CPU Slots)"]
     end
 
-    AUD["Role 1: Auditor\n(ATIF-v1.8 Failure Cartographer)"] -->|"Classifies tb41_dev failures"| PAR
+    AUD["Role 1: Auditor\n(ATIF-v2.0 Failure Cartographer)"] -->|"Classifies tb41_dev failures"| PAR
     PAR --> P1["Role 2: Proposer A\n(Worktree ../oa-q-climb-a)"]
     PAR --> P2["Role 2: Proposer B\n(Worktree ../oa-q-climb-b)"]
     PAR --> P3["Role 2: Proposer C\n(Worktree ../oa-q-climb-c)"]
@@ -258,7 +258,7 @@ flowchart LR
 | Role | Concurrency | Worktree / Scope | Exact Responsibility |
 | :--- | :---: | :--- | :--- |
 | **1. `Auditor`** | `1` continuous | Read-only over `~/.openagents/tbench/runs/` + Champion `tb41_dev` traces | Runs/refreshes Champion baseline on `tb41_dev`, performs `first_bad_seq` forensic autopsies (`F1`–`F10`), groups failures into orthogonal root-cause clusters, and writes ranked `~/.openagents/tbench/pareto_backlog.json`. |
-| **2. `Proposer`** | `2–6` parallel | Isolated worktree `/Users/.../work/oa-q-climb-<exp-id>` per agent | Reads `experiment_ledger.jsonl` + `tbench-lessons-log.md`, claims **one unclaimed failure cluster** via atomic lockfile, writes pre-registration `hypothesis.json`, implements the fix on its own branch, and runs **Rung 0 (`< 45 s` `ATIF-v1.8` replay + unit + `coax mutate` + contamination scan)** purely on CPU without touching the GPU lock. |
+| **2. `Proposer`** | `2–6` parallel | Isolated worktree `/Users/.../work/oa-q-climb-<exp-id>` per agent | Reads `experiment_ledger.jsonl` + `tbench-lessons-log.md`, claims **one unclaimed failure cluster** via atomic lockfile, writes pre-registration `hypothesis.json`, implements the fix on its own branch, and runs **Rung 0 (`< 45 s` `ATIF-v2.0` replay + unit + `coax mutate` + contamination scan)** purely on CPU without touching the GPU lock. |
 | **3. `Runner`** | `1` per GPU (`M5 Max`, `coderos-4080`, etc.) | Acquires `scheduler/gpu-<host>-<idx>.lock` | Pre-warms Docker images asynchronously on CPU (`MAX_DOCKER_BUILDS = 2`), then executes Rung 1 (`tb41_dev_canary8`) and Rung 2 (`tb41_dev` + `tb2_anchor12_dev` + `--disable-plugin` ablation) under exclusive GPU access with paired `ABBA` scheduling and SPRT early futility bailout. |
 | **4. `Judge`** | `1` gatekeeper | Clean detached worktree at Candidate SHA vs. `origin/main` Champion | Verifies zero Ch 247 / lexical contamination, runs blind **Rung 3 (`tb41_confirm` `15 × k=3`)**, computes `QQuarantinePromotionController` Gates 1–4 + McNemar/bootstrap stats. If **promoted**: rebases onto `origin/main`, appends `experiment_ledger.jsonl` + `tbench-lessons-log.md` + `NIP-OPT`, and pushes to `origin/main`. If **rejected**: rolls back code changes, commits **only** the negative receipt row + `DEAD-TB-*` lesson to `origin/main` so every sibling agent learns immediately. |
 | **5. `Archivist`** | Every `6h` or `10` experiments | `evals/terminal-bench/{baselines,lessons}/` | Audits Dev-vs-Confirm generalization gap ($\Delta_{\text{gen}}$), merges duplicate lessons into crisp `LAW-TB-*` / `DEAD-TB-*` entries, updates `baselines/tb41-scorecard.md`, prunes orphan Docker containers/volumes, and emits clean shift-handoff summaries. |
@@ -298,7 +298,7 @@ Before writing a single line of code, every `Proposer` agent MUST:
 Running 4 concurrent `Qwen4-35B-A3B` sessions on one GPU invalidates `T_agent` comparisons and thrashes KV memory. Every host enforces strict separation:
 
 - **Unlimited / High-Concurrency CPU Lane (No GPU Lock Needed):**
-  - Reading `ATIF-v1.8` logs, writing code in isolated git worktrees, running `pnpm check:packages`, `vitest`, `coax test`, `coax mutate`, and deterministic `replayFixture.ts` (`Rung 0`).
+  - Reading `ATIF-v2.0` logs, writing code in isolated git worktrees, running `pnpm check:packages`, `vitest`, `coax test`, `coax mutate`, and deterministic `replayFixture.ts` (`Rung 0`).
   - Pre-building `TB 4.1` Docker images (`docker build`), bounded by `~/.openagents/tbench/scheduler/docker-build-{1,2}.lock` (`MAX_DOCKER_BUILDS = 2`) so `apt`/`pip`/`cargo` builds never starve host RAM or disk I/O.
 - **Single-Tenant GPU Evaluation Lane (`~/.openagents/tbench/scheduler/gpu-<host>-<gpuIdx>.lock`):**
   - **Mandatory Pre-Queue Fast Smoke (`< 30 s`):** Any candidate touching L1/L2/L4 kernels, weights, or serving must pass an 8-window `256`-row-padded `causal_check` (`<= 4.6e-5` prefill/decode parity) + 1-turn live `<tool_call>` parse smoke *before* entering the GPU queue (eliminating the `10.1%` runtime-crash waste observed in large multi-agent swarms; [`AGENTIC_PRETRAINING_SPEC.md`](AGENTIC_PRETRAINING_SPEC.md) §5.5).
@@ -401,7 +401,7 @@ Maintains the chronological Champion table (`Champion #0`, `Champion #1`, ...) s
 Gitignored local directory holding full forensic artifacts for active debugging on `tb41_dev`:
 - `hypothesis.json` — Pre-registered experiment manifest written *before* Rung 1 starts.
 - `request-dump-sample.json` — Raw Turn-1 & Turn-2 `/v1/chat/completions` request/response envelopes.
-- `trials/<task-slug>__r<k>/trajectory.atif.jsonl` — Full Harbor `ATIF-v1.8` trajectory + `q-symbolic-ledger.json` + `result.json` (`reward`, `T_agent`, `T_setup`, `exception_info`).
+- `trials/<task-slug>__r<k>/trajectory.atif.jsonl` — Full Harbor `ATIF-v2.0` trajectory + `q-symbolic-ledger.json` + `result.json` (`reward`, `T_agent`, `T_setup`, `exception_info`).
 - `videos/<task-slug>.mp4` *(optional)* — Programmatic 1440×900 H.264 UI recording (`OA_SMOKE_TBENCH_VIDEO_PATH`) for visual milestone verification.
 
 ### 7.3 Tier 3 — Content-Addressed Cloud Archive (`gs://openagents-bench-artifacts/`)
@@ -427,7 +427,7 @@ git -C ~/.openagents/tbench/terminal-bench checkout 4070d6cef56a7d20cb5dc98d5e10
 ### 8.2 Rung 0 — `< 45 s` Deterministic Inner Loop, `#authority` Mutation & Contamination Check
 
 ```sh
-# 1. Run Agent Q spine, Step-0, symbolic ledger, Class-E, and ATIF-v1.8 replay tests:
+# 1. Run Agent Q spine, Step-0, symbolic ledger, Class-E, and ATIF-v2.0 replay tests:
 pnpm --dir packages/agent test
 
 # 2. Mutate any touched #authority Coax policy to 0 surviving mutants:
@@ -484,7 +484,7 @@ python3 evals/terminal-bench/summarize_tb41.py \
 ## 9. Agent Hillclimb Checklist (Copy Into Every Shift)
 
 1. **Sync & Read First:** `git fetch origin main`; read `baselines/experiment_ledger.jsonl` (tail) + `lessons/tbench-lessons-log.md` + active `~/.openagents/tbench/claims/*.lock.json`.
-2. **Autopsy Before Coding:** Cite concrete `tb41_dev` `ATIF-v1.8` failures (`task_slug`, `first_bad_seq`, `F1`–`F10` code)—never guess blind.
+2. **Autopsy Before Coding:** Cite concrete `tb41_dev` `ATIF-v2.0` failures (`task_slug`, `first_bad_seq`, `F1`–`F10` code)—never guess blind.
 3. **Claim & Pre-Register:** Write `~/.openagents/tbench/claims/<cluster>.lock.json` + `hypothesis.json` targeting **one orthogonal layer (`L1`–`L5`)**.
 4. **Build in Isolated Worktree:** `git worktree add ../oa-q-climb-<topic> origin/main`; never touch `/Users/.../work/openagents`.
 5. **Clear Rung 0 (`< 45 s`):** Unit tests + `replayFixture.ts` + `0` `#authority` surviving mutants + `0` slug/n-gram contamination hits.

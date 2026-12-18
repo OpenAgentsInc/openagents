@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://openagents.com/schemas/evals/session-history/baseline-metrics.schema.json",
-  "title": "Session History Index & Inventory Schema (ATIF-v1.8)",
+  "title": "Session History Index & Inventory Schema (ATIF-v2.0)",
   "description": "Schemas for ~/.openagents/evals/session-history/index.jsonl records and inventory.json summaries.",
   "$defs": {
     "toolCallBreakdown": {
@@ -45,7 +45,7 @@
         "project": { "type": "string" },
         "trajectory_id": { "type": "string", "minLength": 1 },
         "session_id": { "type": "string" },
-        "schema_version": { "type": "string", "const": "ATIF-v1.8" },
+        "schema_version": { "type": "string", "const": "ATIF-v2.0" },
         "primary_model": { "type": "string" },
         "step_count": { "type": "integer", "minimum": 0 },
         "turns": { "type": "integer", "minimum": 0 },
@@ -93,7 +93,7 @@
     "sources"
   ],
   "properties": {
-    "schema_version": { "type": "string", "const": "ATIF-v1.8" },
+    "schema_version": { "type": "string", "const": "ATIF-v2.0" },
     "generated_at_s": { "type": "integer", "minimum": 0 },
     "total_discovered": { "type": "integer", "minimum": 0 },
     "total_ingested": { "type": "integer", "minimum": 0 },

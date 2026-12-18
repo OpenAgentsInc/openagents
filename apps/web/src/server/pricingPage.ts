@@ -126,7 +126,7 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
       "Customer-managed encryption keys (CMEK) & HIPAA / PHI posture",
       "WorkOS SSO / SAML, RBAC capability gating, and Slack Connect taint rules",
       "Sovereign company-alignment LoRA post-training on Psionic",
-      "Compliance session export (JSONL / ATIF-v1.8) for SIEM & eDiscovery",
+      "Compliance session export (JSONL / ATIF-v2.0) for SIEM & eDiscovery",
       "Dedicated SLA, architecture support, and custom deployment"
     ]
   }
@@ -339,7 +339,7 @@ export const PRICING_COMPARISON: ReadonlyArray<PricingComparisonGroup> = [
         enterprise: true
       },
       {
-        feature: "Compliance JSONL & ATIF-v1.8 export",
+        feature: "Compliance JSONL & ATIF-v2.0 export",
         local: false,
         pro: false,
         enterprise: true

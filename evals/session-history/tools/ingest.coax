@@ -1,7 +1,7 @@
-// Read-only Session History Evals Stage 1 ingest & index tool (GitHub #13830).
+// Read-only Session History Evals Stage 1 ingest & index tool (GitHub #13830, #14836).
 // Converts local agent histories from Claude Code, Codex, OpenAgents Desktop
 // (AJR1), Antigravity (all 5 brain roots), and OpenCode into canonical Harbor
-// ATIF-v1.8 `.atif.jsonl` logs, `openagents.atif-manifest.v1` manifests,
+// ATIF-v2.0 `.atif.jsonl` logs, `openagents.atif-manifest.v1` manifests,
 // `index.jsonl`, and `inventory.json` under `~/.openagents/evals/session-history/`
 // (or `--out DIR`).
 //
@@ -120,7 +120,7 @@ tool_main :: () -> int #export_c #effects(all) {
       man_in := AtifManifestInput.{
         trajectory_id = tid_s,
         session_id = cast(string) meta[0].session_id[0..<meta[0].session_id_n],
-        schema_version = ATIF_SCHEMA_VERSION,
+        schema_version = ATIF_V2_VERSION,
         form = "log",
         artifact_digest = cast(string) art_dig[..],
         artifact_size = sink[0].art_size,
@@ -132,7 +132,7 @@ tool_main :: () -> int #export_c #effects(all) {
         derivation_source = "",
       };
       man_buf: [4096] u8;
-      man_n := atif_write_manifest(man_in, man_buf[..]);
+      man_n := ing_write_manifest_v2(man_in, man_buf[..]);
       if man_n <= 0 || !fs_write(man_path, cast(string) man_buf[0..<man_n]) {
         stats[sidx].skipped += 1;
         continue;
@@ -239,11 +239,11 @@ tool_main :: () -> int #export_c #effects(all) {
   #assert sink[0].step_count == 9;
 }
 
-#test "atif-convert: streaming redacted sink scrubs secrets and home paths while preserving ATIF-v1.8 digest and clean prose" {
+#test "atif-convert: streaming redacted sink scrubs secrets and home paths while preserving ATIF-v2.0 digest and clean prose" {
   sink: [1] IngSink;
   ing_sink_init_redacted(sink[..], "", true);
   hdr := AtifSessionHeader.{
-    schema_version = ATIF_SCHEMA_VERSION,
+    schema_version = ATIF_V2_VERSION,
     trajectory_id = "traj-redact-1",
     session_id = "sess-redact-1",
     agent_name = "claude",
@@ -267,6 +267,9 @@ tool_main :: () -> int #export_c #effects(all) {
 
   emitted := cast(string) sink[0].out_buf[0..<sink[0].out_n];
   #assert rt_find_secret(emitted) == -1;
+  #assert ing_str_contains(emitted, "\"schema_version\":\"ATIF-v2.0\"");
+  #assert ing_str_contains(emitted, "\"document_type\":\"trajectories\"");
+  #assert ing_str_contains(emitted, "\"type\":\"step\"");
   #assert ing_str_contains(emitted, "disk-space");
   #assert ing_str_contains(emitted, "task-1");
   #assert ing_str_contains(emitted, "[REDACTED_SECRET]");

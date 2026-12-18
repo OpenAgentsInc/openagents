@@ -191,7 +191,7 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
     expect(autopsy.failureMode).toBe("F6_premature_finish")
   })
 
-  it("runs $0-executor offline ATIF-v1.8 replay, exports calibration LoRA rows & verified NIP-OPT via CLI", async () => {
+  it("runs $0-executor offline ATIF-v2.0 replay, exports calibration LoRA rows & verified NIP-OPT via CLI", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-replay-"))
     tempDirs.push(dir)
 
@@ -233,21 +233,15 @@ describe("SO-07 Concurrent Monitor, Shared-Evidence Background Workers, Offline 
       ],
       decisionReceipts: store.getReceipts(),
       policyManifest: baseline,
-      componentSpans: spans
-    })
-    // Label span 0 as false positive (0.60 should NOT have been selected) and span 1 as true positive (0.92)
-    const labeledAtif = {
-      ...atif,
-      extra: {
-        ...atif.extra,
-        replay_labels: {
-          [spans[0]!.spanId]: false,
-          [spans[1]!.spanId]: true
-        }
+      componentSpans: spans,
+      // Label span 0 as false positive (0.60 should NOT have been selected) and span 1 as true positive (0.92)
+      replayLabels: {
+        [spans[0]!.spanId]: false,
+        [spans[1]!.spanId]: true
       }
-    }
-    const traceFile = path.join(dir, "session1.atif.json")
-    fs.writeFileSync(traceFile, JSON.stringify(labeledAtif, null, 2), "utf8")
+    })
+    const traceFile = path.join(dir, "session1.atif.jsonl")
+    fs.writeFileSync(traceFile, atif.canonical_jsonl, "utf8")
 
     // Candidate raises turn_briefing threshold from 0.55 -> 0.75 (eliminates false positive -> lowers Brier!)
     const candidatePath = path.join(dir, "candidate-policy.json")

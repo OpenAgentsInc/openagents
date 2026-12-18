@@ -65,7 +65,7 @@ psi --rsi "Improve support triage accuracy" --rsi-cap $40 --rsi-cloud
 | `/rsi pause [loop-id\|slug]` | Pause autonomous shifts cleanly (also triggered automatically by `Esc`) |
 | `/rsi resume [loop-id\|slug]` | Resume a paused local or Cloud RSI loop (alias: `/rsi start`) |
 | `/rsi cap <$USD> [loop-id\|slug]` | Update the monthly Cloud USD credit cap (`$5.00` reserve floor preserved; USD credits only) |
-| `/rsi mine [git\|atif\|support] [--path DIR] [--cloud]` | Cold-start mine a stratified 3-split `Dev / Confirm / Vault` benchmark from git commits, `ATIF-v1.8` traces, or support logs |
+| `/rsi mine [git\|atif\|support] [--path DIR] [--cloud]` | Cold-start mine a stratified 3-split `Dev / Confirm / Vault` benchmark from git commits, `ATIF-v2.0` traces, or support logs |
 | `/rsi clear` | Clear the active local RSI loop for this session |
 
 ## The 5-stage shift protocol
@@ -102,7 +102,7 @@ Psionic Code registers four built-in tools on depth-0 sessions:
 
 ## Combining `/rsi` with `/export` ATIF traces
 
-Every Psionic Code session can be exported as a validated, secret-redacted `ATIF-v1.8` trajectory via `/export` (saved in `~/.openagents/exports/*.atif.json` or `--jsonl` for `.atif.jsonl`), and you can feed exported ATIF traces directly into `/rsi mine atif --path ~/.openagents/exports` to cold-start new 3-split benchmarks from real coding friction.
+Every Psionic Code session can be exported as a validated, secret-redacted `ATIF-v2.0` trajectory via `/export` (saved in `~/.openagents/exports/*.atif.jsonl` or `--events` for `.atif-e.jsonl`), and you can feed exported ATIF traces directly into `/rsi mine atif --path ~/.openagents/exports` to cold-start new 3-split benchmarks from real coding friction.
 
 ## Next steps
 

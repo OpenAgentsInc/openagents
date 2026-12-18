@@ -80,7 +80,7 @@ const ROUTE_IMPORT_CONVERSATION: DeclaredRouteSpec = {
   method: "POST",
   path: "/api/v1/conversations/import",
   authScope: "authenticated",
-  summary: "Import an ATIF-v1.8 or multi-harness conversation into Convex for OpenAgents Cloud continuation"
+  summary: "Import an ATIF-v2.0 or multi-harness conversation into Convex for OpenAgents Cloud continuation"
 }
 
 const ROUTE_IMPORT_CONVERSATIONS_BATCH: DeclaredRouteSpec = {

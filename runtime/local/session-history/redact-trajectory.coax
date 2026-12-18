@@ -286,7 +286,7 @@ rt_redact :: (src: string, dst: [] u8) -> int #effects(reads, writes, traps) {
   return rt_redact_counted(src, dst, none[0..<0]);   // mutant: equivalent (none is unreturned stack scratch)
 }
 
-// #authority admission gate for redacted ATIF-v1.8 coding trajectories.
+// #authority admission gate for redacted ATIF-v2.0 coding trajectories.
 rt_admit_trajectory :: (a: RtAdmission) -> int #effects() {
   if !a.global_opt_in || !a.workspace_opt_in { return RT_REFUSE_OPT_OUT; }
   if !a.secret_clean { return RT_REFUSE_SECRET_LEAK; }
@@ -304,7 +304,7 @@ rt_verdict_label :: (code: int) -> string #effects() {
   if code == RT_REFUSE_SECRET_LEAK { return "REFUSED: fail-closed secret gate detected unredacted secret"; }
   if code == RT_REFUSE_NO_VERIFIER { return "REFUSED: missing objective compiler/test/replay verifier verdict"; }
   if code == RT_REFUSE_HELD_OUT { return "REFUSED: blocked by held-out benchmark exposure ledger"; }
-  if code == RT_REFUSE_ATIF_UNVERIFIED { return "REFUSED: ATIF-v1.8 steps_digest unverified"; }
+  if code == RT_REFUSE_ATIF_UNVERIFIED { return "REFUSED: ATIF-v2.0 steps_digest unverified"; }
   return "REFUSED: unknown admission code";
 }
 
@@ -472,7 +472,7 @@ rt_verdict_label :: (code: int) -> string #effects() {
   #assert rt_verdict_label(RT_REFUSE_HELD_OUT) == "REFUSED: blocked by held-out benchmark exposure ledger";
   ua := good; ua.atif_verified = false;
   #assert rt_admit_trajectory(ua) == RT_REFUSE_ATIF_UNVERIFIED;
-  #assert rt_verdict_label(RT_REFUSE_ATIF_UNVERIFIED) == "REFUSED: ATIF-v1.8 steps_digest unverified";
+  #assert rt_verdict_label(RT_REFUSE_ATIF_UNVERIFIED) == "REFUSED: ATIF-v2.0 steps_digest unverified";
   nv := good; nv.has_compiler_verdict = false;
   #assert rt_admit_trajectory(nv) == RT_REFUSE_NO_VERIFIER;
   #assert rt_verdict_label(RT_REFUSE_NO_VERIFIER) == "REFUSED: missing objective compiler/test/replay verifier verdict";

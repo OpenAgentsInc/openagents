@@ -7,7 +7,7 @@
  * is pinned in an immutable, SHA-256-digested `PolicyManifest`.
  *
  * Every component invocation emits a `ComponentTraceSpan` stamped with `implDigest` and
- * `manifestDigest` into `DecisionAuditStore`, `/decision trace`, `ATIF-v1.8` exports
+ * `manifestDigest` into `DecisionAuditStore`, `/decision trace`, `ATIF-v2.0` exports
  * (`extra.policy_manifest_digest`, `extra.component_spans`), and `headless.ts --json`,
  * enabling zero-executor-cost offline trace replay (SO-07).
  */

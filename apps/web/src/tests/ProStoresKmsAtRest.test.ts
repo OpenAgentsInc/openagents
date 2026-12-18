@@ -58,39 +58,50 @@ const sampleAtifJsonl = (opts: {
 }): string =>
   [
     JSON.stringify({
-      record: "session",
-      schema_version: "ATIF-v1.8",
-      at: "2026-12-08T01:00:00Z",
-      session: {
-        trajectory_id: opts.sessionId,
-        session_id: opts.sessionId,
-        agent: { name: "antigravity", model_name: "gemini-4-neon" },
-        extra: { source_harness: "antigravity", cwd: "~/work/openagents", git_branch: "main" }
+      type: "meta",
+      meta: {
+        schema_version: "ATIF-v2.0",
+        document_type: "trajectories",
+        create_time: "2026-12-08T01:00:00Z"
       }
     }),
     JSON.stringify({
-      record: "step",
+      type: "trajectory",
+      session_id: opts.sessionId,
+      trajectory_id: opts.sessionId,
+      trajectory: {
+        status: "completed",
+        start_time: "2026-12-08T01:00:00Z",
+        end_time: "2026-12-08T01:00:03Z",
+        agent: { name: "antigravity", model: { name: "gemini-4-neon" } },
+        environments: [{ name: "host", cwd: "~/work/openagents", vcs: { system: "git", branch: "main" } }],
+        extensions: {
+          "com.openagents.trace": { source_harness: "antigravity", cwd: "~/work/openagents", git_branch: "main" }
+        }
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      session_id: opts.sessionId,
+      trajectory_id: opts.sessionId,
       step: {
         step_id: 1,
-        timestamp: "2026-12-08T01:00:01Z",
+        start_time: "2026-12-08T01:00:01Z",
         source: "user",
-        message: opts.userMsg
+        content: [{ type: "text", text: opts.userMsg }]
       }
     }),
     JSON.stringify({
-      record: "step",
+      type: "step",
+      session_id: opts.sessionId,
+      trajectory_id: opts.sessionId,
       step: {
         step_id: 2,
-        timestamp: "2026-12-08T01:00:02Z",
+        start_time: "2026-12-08T01:00:02Z",
         source: "agent",
-        message: opts.agentMsg,
-        model_name: "gemini-4-neon"
+        model: { name: "gemini-4-neon" },
+        content: [{ type: "text", text: opts.agentMsg }]
       }
-    }),
-    JSON.stringify({
-      record: "end",
-      at: "2026-12-08T01:00:03Z",
-      state: "ended"
     })
   ].join("\n")
 

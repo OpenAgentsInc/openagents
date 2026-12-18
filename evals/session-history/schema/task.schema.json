@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://openagents.com/schemas/evals/session-history/task.schema.json",
-  "title": "Session History Eval Task (ATIF-v1.8)",
-  "description": "Sanitized eval task compatible with evals/openagents-desktop/tier2 and tier4/golden-template.json, extended with ATIF-v1.8 provenance and observed baseline metrics.",
+  "title": "Session History Eval Task (ATIF-v2.0)",
+  "description": "Sanitized eval task compatible with evals/openagents-desktop/tier2 and tier4/golden-template.json, extended with ATIF-v2.0 provenance and observed baseline metrics.",
   "type": "object",
   "required": [
     "id",

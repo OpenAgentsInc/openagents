@@ -17,7 +17,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -523,6 +523,7 @@ const executeSingleLocalTrial = async ({
     let decodeTokens = 0
     const snapshotBInvalidations = 0
     let tAgentSec = 0
+    let capturedAtifSnapshot = null
 
     if (opts.mode === "calibrate-null") {
       tAgentSec = 0
@@ -720,12 +721,37 @@ const executeSingleLocalTrial = async ({
         promptTokens = Number(st.totalInputTokens ?? 0)
         cachedPromptTokens = Number(chatSession.getCachedInputTokens?.() ?? 0)
         decodeTokens = Number(st.totalOutputTokens ?? 0)
+        capturedAtifSnapshot = {
+          sessionId: chatSession.getSessionId(),
+          cwd: session.containerWorkdir || session.hostMirrorDir,
+          model: endpoint.model,
+          provider: endpoint.provider,
+          history: chatSession.getExportHistory(),
+          startedAt: chatSession.getStartedAt(),
+          executionMode: chatSession.getMode(),
+          reasoningEffort: chatSession.getReasoningEffort(),
+          subagents: chatSession.getSubagentRegistry().listAll(),
+          decisionReceipts: chatSession.getDecisionReceipts(),
+          policyManifest: chatSession.getPolicyManifest(),
+          componentSpans: chatSession.getComponentSpans(),
+          atifEventStreamPath: transcript?.atifEventStreamPath
+        }
       } finally {
         tAgentSec = (Date.now() - agentStart) / 1000
         chatSession.unbindContainer()
         await chatSession.disposeTasks().catch(() => {})
         chatSession.close()
         transcript?.flushSync()
+        if (
+          capturedAtifSnapshot &&
+          capturedAtifSnapshot.atifEventStreamPath &&
+          fs.existsSync(capturedAtifSnapshot.atifEventStreamPath)
+        ) {
+          capturedAtifSnapshot.rawEventStreamJsonl = fs.readFileSync(
+            capturedAtifSnapshot.atifEventStreamPath,
+            "utf8"
+          )
+        }
       }
     }
 
@@ -738,6 +764,24 @@ const executeSingleLocalTrial = async ({
     })
 
     const ver = await verifyTBenchContainerSession(session)
+    let atifPaths = null
+    if (capturedAtifSnapshot && capturedAtifSnapshot.history.length > 0) {
+      atifPaths = await writeTBenchTrialAtifArtifacts({
+        runDir,
+        trialId: assignment.trialId,
+        task,
+        assignment,
+        imageTag: prepared.imageTag,
+        snapshot: capturedAtifSnapshot,
+        promptTokens,
+        decodeTokens,
+        tAgentSec,
+        tSetupSec,
+        ver,
+        costBreakdown,
+        blind: Boolean(opts.blind)
+      })
+    }
     if (opts.verbose && !opts.blind) {
       console.error(
         `[tbench-trial] VERIFIER ${task.slug}: passed=${ver.passed} reward=${ver.reward} (${ver.testsPassed}/${ver.testsTotal}) in ${(ver.durationMs / 1000).toFixed(1)}s · cost=$${costBreakdown.totalCostUsd.toFixed(5)} (in=${promptTokens}, cached=${costBreakdown.cachedPromptTokens}, out=${decodeTokens})`
@@ -768,7 +812,8 @@ const executeSingleLocalTrial = async ({
       computeCostUsd: costBreakdown.computeCostUsd,
       snapshotBInvalidations,
       workerId: assignment.workerId,
-      inferenceReplicaId: assignment.inferenceReplicaId
+      inferenceReplicaId: assignment.inferenceReplicaId,
+      ...(atifPaths ? { atifPath: atifPaths.atifPath, atifEventsPath: atifPaths.atifEventsPath } : {})
     }
   } catch (err) {
     const isGpuSkip = err instanceof TBenchGpuRequiredError || err?.code === "skipped_gpu_required"
@@ -1249,7 +1294,128 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.stack || err.message : String(err))
-  process.exit(1)
-})
+export async function writeTBenchTrialAtifArtifacts({
+  runDir,
+  trialId,
+  task,
+  assignment,
+  imageTag,
+  snapshot,
+  promptTokens,
+  decodeTokens,
+  tAgentSec,
+  tSetupSec,
+  ver,
+  costBreakdown,
+  blind
+}) {
+  const [
+    { buildAtifDocument, buildAtifEventStreamJsonl },
+    { ATIF_EXT_TBENCH, serializeAtifRecordsToJsonl },
+    { redactAtifContent }
+  ] = await Promise.all([
+    import("../../apps/psionic-code/src/chat/atif.ts"),
+    import("../../packages/shared/src/atif-v2.ts"),
+    import("../../packages/shared/src/atif-traces.ts")
+  ])
+
+  const trajectoriesDir = path.join(runDir, "trajectories")
+  fs.mkdirSync(trajectoriesDir, { recursive: true, mode: 0o700 })
+  const safeId = String(trialId).replace(/[^A-Za-z0-9._-]+/g, "_")
+  const atifPath = path.join(trajectoriesDir, `${safeId}.atif.jsonl`)
+  const atifEventsPath = path.join(trajectoriesDir, `${safeId}.atif-e.jsonl`)
+
+  const bundle = buildAtifDocument({
+    sessionId: snapshot.sessionId,
+    cwd: snapshot.cwd,
+    model: snapshot.model,
+    provider: snapshot.provider,
+    history: snapshot.history,
+    startedAt: snapshot.startedAt,
+    executionMode: snapshot.executionMode,
+    reasoningEffort: snapshot.reasoningEffort,
+    totalInputTokens: promptTokens,
+    totalOutputTokens: decodeTokens,
+    subagents: snapshot.subagents,
+    decisionReceipts: snapshot.decisionReceipts,
+    policyManifest: snapshot.policyManifest,
+    componentSpans: snapshot.componentSpans,
+    redact: true
+  })
+
+  // Enrich root trajectory with isolated container sandbox environment + tbench extension record
+  const containerEnv = {
+    name: "tbench-container",
+    os: "linux",
+    cwd: snapshot.cwd,
+    sandbox: {
+      type: "docker",
+      ...(imageTag ? { image: String(imageTag) } : {})
+    }
+  }
+  const enrichedRecords = bundle.records.map((rec) => {
+    if (rec.type === "trajectory" && !rec.trajectory.parent_trajectory_id) {
+      return {
+        ...rec,
+        trajectory: {
+          ...rec.trajectory,
+          status: ver.passed ? "completed" : "failed",
+          environments: [...(rec.trajectory.environments ?? []), containerEnv]
+        }
+      }
+    }
+    return rec
+  })
+  enrichedRecords.push({
+    type: "extension",
+    session_id: bundle.session_id,
+    trajectory_id: bundle.trajectory_id,
+    extension: {
+      namespace: ATIF_EXT_TBENCH,
+      data: {
+        trial_id: trialId,
+        task_slug: task.slug,
+        category: task.category,
+        replicate: assignment.replicate ?? 0,
+        arm: assignment.arm ?? "single",
+        passed: Boolean(ver.passed),
+        reward: Number(ver.reward ?? 0),
+        tests_passed: Number(ver.testsPassed ?? 0),
+        tests_total: Number(ver.testsTotal ?? 0),
+        t_agent_sec: Number(tAgentSec.toFixed(3)),
+        t_setup_sec: Number(tSetupSec.toFixed(3)),
+        verifier_duration_sec: Number((ver.durationMs / 1000).toFixed(3)),
+        cost_usd: Number(costBreakdown.totalCostUsd.toFixed(6)),
+        api_cost_usd: Number(costBreakdown.apiCostUsd.toFixed(6)),
+        compute_cost_usd: Number(costBreakdown.computeCostUsd.toFixed(6)),
+        ...(!blind && ver.outputTail
+          ? { verifier_tail: redactAtifContent(String(ver.outputTail).slice(-2000)) }
+          : {})
+      }
+    }
+  })
+
+  const consolidatedJsonl = serializeAtifRecordsToJsonl(enrichedRecords)
+  const eventsJsonl =
+    typeof snapshot.rawEventStreamJsonl === "string" && snapshot.rawEventStreamJsonl.trim().length > 0
+      ? snapshot.rawEventStreamJsonl
+      : buildAtifEventStreamJsonl(bundle)
+
+  fs.writeFileSync(atifPath, consolidatedJsonl, { encoding: "utf8", mode: 0o600 })
+  fs.writeFileSync(atifEventsPath, eventsJsonl, { encoding: "utf8", mode: 0o600 })
+  return { atifPath, atifEventsPath }
+}
+
+const isDirectEntry =
+  typeof import.meta.main === "boolean"
+    ? import.meta.main
+    : typeof process.argv[1] === "string" &&
+      process.argv[1].length > 0 &&
+      import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+
+if (isDirectEntry) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.stack || err.message : String(err))
+    process.exit(1)
+  })
+}

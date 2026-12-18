@@ -63,35 +63,51 @@ const makeSyntheticAtifWithSensitiveData = (): string => {
 
   const lines = [
     JSON.stringify({
-      record: "session",
-      schema_version: "ATIF-v1.8",
-      at: "2026-11-29T20:00:00.000Z",
-      session: {
-        trajectory_id: "traj_sovereign_test_1",
-        agent: { name: "openagents", model_name: "google/gemini-4-neon" },
-        extra: { cwd: fakePath }
+      type: "meta",
+      meta: {
+        schema_version: "ATIF-v2.0",
+        document_type: "trajectories",
+        create_time: "2026-11-29T20:00:00Z"
       }
     }),
     JSON.stringify({
-      record: "step",
+      type: "trajectory",
+      trajectory_id: "traj_sovereign_test_1",
+      trajectory: {
+        status: "completed",
+        start_time: "2026-11-29T20:00:00Z",
+        end_time: "2026-11-29T20:01:00Z",
+        agent: { name: "openagents", model: { name: "google/gemini-4-neon" } },
+        environments: [{ name: "host", cwd: fakePath }]
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      trajectory_id: "traj_sovereign_test_1",
       step: {
         step_id: 1,
         source: "user",
-        message: `Contact ${fakeEmail} and inspect ${fakePath} with ${fakeAnthropicKey} and ${fakeGitHubTok}`
+        content: [
+          {
+            type: "text",
+            text: `Contact ${fakeEmail} and inspect ${fakePath} with ${fakeAnthropicKey} and ${fakeGitHubTok}`
+          }
+        ]
       }
     }),
     JSON.stringify({
-      record: "step",
+      type: "step",
+      trajectory_id: "traj_sovereign_test_1",
       step: {
         step_id: 2,
         source: "agent",
-        message: `Headers seen:\n${fakeAuthHeader}\n${fakeCookie}\n${fakeSetCookie}\nToken: ${fakeOaTok}`
+        content: [
+          {
+            type: "text",
+            text: `Headers seen:\n${fakeAuthHeader}\n${fakeCookie}\n${fakeSetCookie}\nToken: ${fakeOaTok}`
+          }
+        ]
       }
-    }),
-    JSON.stringify({
-      record: "end",
-      at: "2026-11-29T20:01:00.000Z",
-      state: "ended"
     })
   ]
   return `${lines.join("\n")}\n`
@@ -100,34 +116,40 @@ const makeSyntheticAtifWithSensitiveData = (): string => {
 const makeCleanAtifTrace = (): string =>
   [
     JSON.stringify({
-      record: "session",
-      schema_version: "ATIF-v1.8",
-      at: "2026-11-29T20:10:00.000Z",
-      session: {
-        trajectory_id: "traj_sovereign_clean_1",
-        agent: { name: "openagents", model_name: "google/gemini-4-neon" }
+      type: "meta",
+      meta: {
+        schema_version: "ATIF-v2.0",
+        document_type: "trajectories",
+        create_time: "2026-11-29T20:10:00Z"
       }
     }),
     JSON.stringify({
-      record: "step",
+      type: "trajectory",
+      trajectory_id: "traj_sovereign_clean_1",
+      trajectory: {
+        status: "completed",
+        start_time: "2026-11-29T20:10:00Z",
+        end_time: "2026-11-29T20:11:00Z",
+        agent: { name: "openagents", model: { name: "google/gemini-4-neon" } }
+      }
+    }),
+    JSON.stringify({
+      type: "step",
+      trajectory_id: "traj_sovereign_clean_1",
       step: {
         step_id: 1,
         source: "user",
-        message: "Verify sovereign export round-trip"
+        content: [{ type: "text", text: "Verify sovereign export round-trip" }]
       }
     }),
     JSON.stringify({
-      record: "step",
+      type: "step",
+      trajectory_id: "traj_sovereign_clean_1",
       step: {
         step_id: 2,
         source: "agent",
-        message: "All checks passed cleanly."
+        content: [{ type: "text", text: "All checks passed cleanly." }]
       }
-    }),
-    JSON.stringify({
-      record: "end",
-      at: "2026-11-29T20:11:00.000Z",
-      state: "ended"
     })
   ].join("\n") + "\n"
 

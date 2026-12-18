@@ -2,11 +2,13 @@
  * Layer 8 — `psionic-code export [session-id]` CLI command.
  *
  * Exports a saved Psionic Code session (default: latest for the current workspace)
- * to a validated `ATIF-v1.8` trajectory (`.atif.json` default, `.atif.jsonl`, or `.md`).
+ * to a validated `ATIF-v2.0` trajectory (`.atif.jsonl` default, `.atif-e.jsonl`, or `.md`),
+ * or upgrades existing non-2.0 ATIF files/directories via `--upgrade <path>`.
  */
 import {
   exportSession,
   formatExportNotice,
+  upgradeAtifPathToV2,
   type ExportFormat
 } from "../chat/atif.ts"
 import { loadSavedSession } from "../chat/transcript.ts"
@@ -17,12 +19,34 @@ export interface RunExportCliOptions {
   readonly format?: ExportFormat | undefined
   readonly redact?: boolean | undefined
   readonly force?: boolean | undefined
+  readonly upgradePath?: string | undefined
   readonly json?: boolean | undefined
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
 }
 
 export async function runExportCli(options: RunExportCliOptions): Promise<number> {
+  if (options.upgradePath && options.upgradePath.trim().length > 0) {
+    try {
+      const res = upgradeAtifPathToV2(options.upgradePath.trim(), {
+        inPlace: true,
+        force: options.force !== false
+      })
+      if (options.json) {
+        process.stdout.write(`${JSON.stringify(res)}\n`)
+      } else {
+        process.stdout.write(
+          `Upgraded ${res.upgraded} of ${res.scanned} ATIF file(s) to ATIF-v2.0 (${res.alreadyV2} already ATIF-v2.0).\n`
+        )
+      }
+      return 0
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`ATIF upgrade failed: ${message}\n`)
+      return 1
+    }
+  }
+
   const cwd = options.cwd ?? process.cwd()
   const loaded = loadSavedSession(options.selector, {
     cwd,

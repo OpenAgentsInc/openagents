@@ -266,7 +266,7 @@ export const Handlers = Runtime.handlers(Commands, {
       }
     : ({} as { readonly provider: DeadLoader; readonly login: DeadLoader; readonly logout: DeadLoader; readonly whoami: DeadLoader })),
   resume: routeHandler(["resume"], runChatOrPrint),
-  export: routeHandler(["export"], async (p) => (await import("./modes/exportCli.ts")).runExportCli({ selector: p.exportSelector, outputPath: p.exportOutput, format: p.exportFormat, redact: p.exportRedact, force: p.exportForce, json: p.json })),
+  export: routeHandler(["export"], async (p) => (await import("./modes/exportCli.ts")).runExportCli({ selector: p.exportSelector, outputPath: p.exportOutput, format: p.exportFormat, redact: p.exportRedact, force: p.exportForce, upgradePath: p.exportUpgrade, json: p.json })),
   "replay-policy": routeHandler(["replay-policy"], async (p) => {
     if (!p.replayTracesPath) { process.stderr.write("Usage: psionic-code replay-policy --traces <file|dir> [--policy <file>] [--export-lora <file.jsonl>] [--export-nip-opt <file.json>] [--json]\n"); return 2 }
     const [fsMod, { buildDefaultPolicyManifest, loadPolicyManifestFile }, { buildSignedNipOptRecord, exportCalibrationLoraRows, loadSpansFromAtifPath, replayPolicyOverAtifTraces }] =

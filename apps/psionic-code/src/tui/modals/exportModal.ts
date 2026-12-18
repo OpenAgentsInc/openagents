@@ -17,6 +17,7 @@ import {
   type CliRenderer
 } from "@opentui/core"
 import { redactAtifContent } from "@openagentsinc/shared/atif-traces.ts"
+import { buildAtifDocument } from "../../chat/atif.ts"
 import type { ChatMessage } from "../../chat/provider.ts"
 import {
   formatConversationMarkdown,
@@ -131,7 +132,7 @@ export function getExtensionForExportFormat(format: ExportFormat): string {
     case "markdown":
       return ".md"
     case "jsonl":
-      return ".jsonl"
+      return ".atif.jsonl"
     case "text":
       return ".txt"
   }
@@ -156,36 +157,27 @@ export function formatExportContent(input: ExportConversationInput): string {
   const exportedAt = input.exportedAt ?? new Date().toISOString()
 
   if (input.format === "jsonl") {
-    const records: Array<string> = [
-      JSON.stringify({
-        type: "session_meta",
-        sessionId: input.sessionId,
-        cwd: input.cwd,
-        model: input.model,
-        provider: input.provider,
-        exportedAt
-      })
-    ]
-    for (const msg of input.history) {
-      if (!input.includeToolCalls && msg.role === "tool") continue
-      records.push(
-        JSON.stringify({
-          type: "message",
-          role: msg.role,
-          content: sanitize(msg.content),
-          ...(input.includeToolCalls && msg.toolCalls && msg.toolCalls.length > 0
-            ? {
-                toolCalls: msg.toolCalls.map((call) => ({
-                  id: call.id,
-                  name: call.name,
-                  arguments: sanitize(call.arguments)
-                }))
-              }
-            : {})
-        })
-      )
-    }
-    return `${records.join("\n")}\n`
+    const filteredHistory: ReadonlyArray<ChatMessage> = input.includeToolCalls
+      ? input.history
+      : input.history
+          .filter((msg) => msg.role !== "tool")
+          .map((msg) => {
+            const { toolCalls: _omitted, ...rest } = msg
+            return rest
+          })
+    const bundle = buildAtifDocument({
+      sessionId: input.sessionId,
+      cwd: input.cwd,
+      model: input.model,
+      provider: input.provider,
+      history: filteredHistory,
+      startedAt: input.startedAt,
+      exportedAt: new Date(exportedAt),
+      totalInputTokens: input.totalInputTokens,
+      totalOutputTokens: input.totalOutputTokens,
+      redact: input.redactSecrets
+    })
+    return bundle.canonical_jsonl
   }
 
   if (input.format === "text") {
@@ -691,7 +683,7 @@ export function renderExportModal(
             state.format === "markdown"
               ? "Markdown (.md)"
               : state.format === "jsonl"
-                ? "JSONL (.jsonl)"
+                ? "ATIF v2.0 (.atif.jsonl)"
                 : "Plain text (.txt)"
           break
         case "filePath":

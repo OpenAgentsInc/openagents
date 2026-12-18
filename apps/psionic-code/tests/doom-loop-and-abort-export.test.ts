@@ -753,7 +753,7 @@ describe("Issue #14774 — Post-Abort /export Retains Rounds, Token Metrics, and
       expect(exportStats.totalInputTokens).toBeGreaterThanOrEqual(340)
       expect(exportStats.totalOutputTokens).toBeGreaterThanOrEqual(85)
 
-      const exportPath = path.join(tmpDir, "post-abort.atif.json")
+      const exportPath = path.join(tmpDir, "post-abort.atif.jsonl")
       const exported = exportSession({
         sessionId: session.getSessionId(),
         cwd: tmpDir,
@@ -769,23 +769,16 @@ describe("Issue #14774 — Post-Abort /export Retains Rounds, Token Metrics, and
         outputPath: exportPath
       })
 
-      const rawJson = fs.readFileSync(exported.filePath, "utf8")
-      const validated = parseAndValidateAtif(rawJson)
+      const rawJsonl = fs.readFileSync(exported.filePath, "utf8")
+      const validated = parseAndValidateAtif(rawJsonl)
       expect(validated.ok).toBe(true)
-      const parsed = JSON.parse(rawJson) as {
-        readonly state: string
-        readonly created_at: string
-        readonly steps: ReadonlyArray<{ readonly source: string }>
-        readonly final_metrics: {
-          readonly total_prompt_tokens: number
-          readonly total_completion_tokens: number
-        }
-      }
-      expect(parsed.state).toBe("ended")
-      expect(parsed.created_at).toBe(session.getStartedAt())
-      expect(parsed.steps.length).toBeGreaterThanOrEqual(2)
-      expect(parsed.final_metrics.total_prompt_tokens).toBeGreaterThanOrEqual(340)
-      expect(parsed.final_metrics.total_completion_tokens).toBeGreaterThanOrEqual(85)
+      if (!validated.ok) throw new Error(validated.message)
+      expect(validated.parsed.schemaVersion).toBe("ATIF-v2.0")
+      expect(validated.parsed.state).toBe("ended")
+      expect(validated.parsed.startedAt).toBe(session.getStartedAt())
+      expect(validated.parsed.stepCount).toBeGreaterThanOrEqual(2)
+      expect(validated.parsed.promptTokens).toBeGreaterThanOrEqual(340)
+      expect(validated.parsed.completionTokens).toBeGreaterThanOrEqual(85)
 
       // Completing a follow-up turn clears the aborted snapshot and returns normal committed history
       req = 10

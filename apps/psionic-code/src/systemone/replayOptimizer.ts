@@ -1,9 +1,10 @@
 /**
- * Layer 2 — System One `$0`-Executor Offline ATIF-v1.8 Trace-Replay Optimizer,
+ * Layer 2 — System One `$0`-Executor Offline ATIF-v2.0 Trace-Replay Optimizer,
  * Brier-Gated LoRA Row Exporter (`ch140`/`ch241`), & Signed `NIP-OPT` Record Exporter (SO-07).
  *
- * Replays `ComponentTraceSpan`s recorded in exported `ATIF-v1.8` trajectories under a
- * candidate `PolicyManifest` with ZERO executor LLM calls ($0.00 executor spend):
+ * Replays `ComponentTraceSpan`s recorded in `ATIF-v2.0` (`.atif.jsonl`, `.atif-e.jsonl`)
+ * and upgraded archival `ATIF-v1.x` trajectories under a candidate `PolicyManifest`
+ * with ZERO executor LLM calls ($0.00 executor spend):
  * - Computes threshold-replayed verdicts, flip rates, Brier calibration scores, and
  *   latency estimates against the recorded baseline manifest.
  * - Exports `(state, question, label, probability, weight)` JSONL rows compatible with
@@ -15,6 +16,12 @@ import fs from "node:fs"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  ATIF_EXT_HARBOR_V1,
+  ATIF_EXT_SYSTEMONE,
+  upgradeAnyAtifToV2Jsonl,
+  type AtifTrajectoryRecord
+} from "@openagentsinc/shared/atif-v2.ts"
 import {
   ComponentTraceSpan,
   buildDefaultPolicyManifest,
@@ -110,7 +117,14 @@ function collectAtifFiles(targetPath: string): ReadonlyArray<string> {
   const found: Array<string> = []
   for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
     const full = path.join(targetPath, entry.name)
-    if (entry.isFile() && (entry.name.endsWith(".atif.json") || entry.name.endsWith(".json"))) {
+    const lower = entry.name.toLowerCase()
+    if (
+      entry.isFile() &&
+      (lower.endsWith(".atif.jsonl") ||
+        lower.endsWith(".atif-e.jsonl") ||
+        lower.endsWith(".atif.json") ||
+        lower.endsWith(".json"))
+    ) {
       found.push(full)
     }
   }
@@ -124,16 +138,41 @@ export function loadSpansFromAtifPath(targetPath: string): LoadedReplaySpans {
   let baselineDigest = buildDefaultPolicyManifest().manifestDigest
 
   for (const file of files) {
-    let parsed: unknown
+    let raw: string
     try {
-      parsed = JSON.parse(fs.readFileSync(file, "utf8"))
+      raw = fs.readFileSync(file, "utf8")
     } catch {
       continue
     }
-    const decodedDoc = Schema.decodeUnknownOption(ReplayAtifDocSchema)(parsed)
-    if (Option.isNone(decodedDoc)) continue
-    const extra = decodedDoc.value.extra
-    if (!extra) continue
+
+    let candidatePayload: unknown
+    const upgraded = upgradeAnyAtifToV2Jsonl(raw)
+    if (upgraded.ok) {
+      const trajRecs = upgraded.records.filter(
+        (r): r is AtifTrajectoryRecord => r.type === "trajectory"
+      )
+      const rootTraj =
+        trajRecs.find((t) => !t.trajectory.parent_trajectory_id)?.trajectory ??
+        trajRecs[0]?.trajectory
+      const sysOneExt = rootTraj?.extensions?.[ATIF_EXT_SYSTEMONE]
+      const v1Extra = rootTraj?.extensions?.[ATIF_EXT_HARBOR_V1]?.["extra"]
+      candidatePayload = sysOneExt ?? v1Extra
+    } else {
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        const decodedDoc = Schema.decodeUnknownOption(ReplayAtifDocSchema)(parsed)
+        if (Option.isSome(decodedDoc)) {
+          candidatePayload = decodedDoc.value.extra
+        }
+      } catch {
+        continue
+      }
+    }
+
+    if (!candidatePayload) continue
+    const decodedExtra = Schema.decodeUnknownOption(ReplayAtifExtraSchema)(candidatePayload)
+    if (Option.isNone(decodedExtra)) continue
+    const extra = decodedExtra.value
     if (extra.policy_manifest_digest && extra.policy_manifest_digest.length === 64) {
       baselineDigest = extra.policy_manifest_digest
     }

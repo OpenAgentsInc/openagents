@@ -8,12 +8,12 @@
 
 ## 1. Product Goal & Strategic Thesis
 
-Let developers using **Psionic Code** opt into an extension that prepares and redacts their coding-agent trajectories (`ATIF-v1.8`), obtains a live satoshi valuation quote from the **OpenAgents Data Broker**, **automatically signs a cryptographic data-license agreement** with their agent's key specifying exact usage and visibility (`private` vs. `public`), uploads the verified trace bundle, and receives **real Bitcoin (`sats`) directly into an embedded Spark wallet**.
+Let developers using **Psionic Code** opt into an extension that prepares and redacts their coding-agent trajectories (`ATIF-v2.0`), obtains a live satoshi valuation quote from the **OpenAgents Data Broker**, **automatically signs a cryptographic data-license agreement** with their agent's key specifying exact usage and visibility (`private` vs. `public`), uploads the verified trace bundle, and receives **real Bitcoin (`sats`) directly into an embedded Spark wallet**.
 
 ### Why First-Party Monopsony First (Applying Audit Lesson #1)
 Every historical attempt to launch an open two-sided data market before buyer demand existed (`GPUtopia` in `138.md`, `Autopilot NIP-DS` in `215.md`–`216.md`, `Pylon` in `226.md`) stalled on missing external buyers. In this MVP:
 1. **OpenAgents is the explicit sole buyer (v1 monopsony):** We buy real, high-signal coding/debugging trajectories directly from developers to train OpenAgents models (`Qwen 4`, `Inkling`, `System One` routers, surgical LoRAs) and expand our evaluation suites (`evals/session-history/`, `/rsi`).
-2. **Protocol-compatible primitives from day one:** Canonical `ATIF-v1.8` digests (`artifactSha256`, `stepsDigest`), BIP-340 Schnorr-signed license agreements (`openagents.trace-sale-agreement.v1`), and Spark BOLT11 preimage receipts match `NIP-ATIF` and `NIP-DS v2`, so opening the broker to third-party AI lab buyers later requires **zero client format changes**.
+2. **Protocol-compatible primitives from day one:** Canonical `ATIF-v2.0` digests (`artifactSha256`, `stepsDigest`), BIP-340 Schnorr-signed license agreements (`openagents.trace-sale-agreement.v1`), and Spark BOLT11 preimage receipts match `NIP-ATIF` and `NIP-DS v2`, so opening the broker to third-party AI lab buyers later requires **zero client format changes**.
 
 ### Explicit Scope & Guardrail Alignment
 - **Preserves `#14791` (`11-intentional-exclusions-and-simplifications.md`):** Does **not** resurrect the deleted 7-way `/plugin` marketplace registry. Ships as a clean workspace/npm plugin (`@openagentsinc/trace-seller`) mounting via Psionic Code's first-class **stdio MCP (`src/mcp/client.ts`) + Skill (`src/skills/discovery.ts`)** extension seam, with a one-command opt-in installer (`npx @openagentsinc/trace-seller enable`, plus optional `/trace-seller` helper in `psionic-cloud`).
@@ -53,15 +53,15 @@ sequenceDiagram
     A->>A: 1. trace_seller_scan (read inert sessions, skip local ledger)
     A->>B: POST /api/v1/data-broker/check-digests (stepsDigest[])
     B-->>A: { unsold: [...], alreadyPurchased: [...] }
-    A->>A: 2. trace_seller_prepare (ATIF-v1.8 + redactAtifForEval + scanAtifForSecrets)
+    A->>A: 2. trace_seller_prepare (ATIF-v2.0 + redactAtifForEval + scanAtifForSecrets)
     A->>B: 3. POST /api/v1/data-broker/estimate (structural features + visibility)
     B-->>A: BrokerQuoteV1 (quoteId, perTraceSats, totalPayoutSats, agreementTemplate, sig)
     A->>U: Show quote & redaction summary (or auto-proceed if standing policy allows)
     A->>W: 4. receivePayment(bolt11Invoice, totalPayoutSats)
     W-->>A: lnbc... invoice + paymentHash
     A->>A: Auto-sign TraceSaleAgreementV1 (BIP-340 Schnorr over quote + digests + terms + visibility + bolt11)
-    A->>B: 5. POST /api/v1/data-broker/sell (signed agreement + ATIF-v1.8 bundle)
-    B->>B: Re-validate sig, ATIF-v1.8, tripwire (422 on leak), digests & structural claims
+    A->>B: 5. POST /api/v1/data-broker/sell (signed agreement + ATIF-v2.0 bundle)
+    B->>B: Re-validate sig, ATIF-v2.0, tripwire (422 on leak), digests & structural claims
     B->>T: Dispatch payout (UUIDv5 idempotencyKey = uuidv5(purchaseId))
     T->>W: Pay BOLT11 over Spark / Lightning
     W-->>T: paymentPreimage
@@ -86,7 +86,7 @@ packages/trace-seller/
 │   ├── cli.ts                       # enable | disable | status | scan | sell | wallet (status|receive|withdraw|export-seed)
 │   ├── mcpServer.ts                 # JSON-RPC 2.0 stdio MCP server (strict stdout isolation!)
 │   ├── config.ts                    # ~/.openagents/trace-seller/{config.json, ledger.jsonl}
-│   ├── scanner.ts                   # Inert ATIF-v1.8 discovery (Psionic Code, Claude Code, Codex, OpenCode)
+│   ├── scanner.ts                   # Inert ATIF-v2.0 discovery (Psionic Code, Claude Code, Codex, OpenCode)
 │   ├── preparer.ts                  # Redaction + visibility scrubber + fail-closed tripwire + staging
 │   ├── agreementSigner.ts           # BIP-340 Schnorr TraceSaleAgreementV1 builder & signer
 │   ├── brokerClient.ts              # Typed Effect HTTP client for /api/v1/data-broker/*
@@ -106,7 +106,7 @@ packages/trace-seller/
 | MCP Tool | Annotations | Purpose |
 | --- | --- | --- |
 | `trace_seller_scan` | `readOnlyHint: true` | Lists local sessions (`sinceHours`, `sourceHarness`, `cwdFilter`), computes `stepsDigest`s, and filters out already-sold digests via local ledger + `/check-digests`. |
-| `trace_seller_prepare` | `readOnlyHint: false` | Converts selected sessions to `ATIF-v1.8` (with `subagent_trajectories`), runs `redactAtifForEval` + visibility rules + fail-closed `scanAtifForSecrets`, writes `0o600` staged `.atif.jsonl`, and returns `AtifRedactionSummary` + digests. |
+| `trace_seller_prepare` | `readOnlyHint: false` | Converts selected sessions to `ATIF-v2.0` (with flat sibling subagent `TrajectoryRecord`s), runs `redactAtifForEval` + visibility rules + fail-closed `scanAtifForSecrets`, writes `0o600` staged `.atif.jsonl`, and returns `AtifRedactionSummary` + digests. |
 | `trace_seller_estimate` | `readOnlyHint: true` | Sends `QuoteRequestV1` (digests, token/tool/test-recovery feature vector, `visibility: "private" \| "public"`, and 3–5 tiny redacted step previews) to `/api/v1/data-broker/estimate`; returns `BrokerQuoteV1`. |
 | `trace_seller_sell` | `destructiveHint: false` | Verifies `termsVersion` matches user-approved standing config (or requires explicit confirmation parameter), mints a `totalPayoutSats` BOLT11 invoice in the embedded Spark wallet, **automatically BIP-340 signs `TraceSaleAgreementV1`**, uploads staged `.atif.jsonl` to `/sell`, verifies `paymentPreimage`, syncs Spark wallet, and records receipt. |
 | `trace_seller_status` | `readOnlyHint: true` | Returns plugin config, `defaultVisibility`, linked `npub1...`, total sold traces, lifetime sats earned, and recent receipts from `ledger.jsonl`. |
@@ -115,7 +115,7 @@ packages/trace-seller/
 
 ### 3.3 Multi-Stage Local Redaction & Fail-Closed Tripwire (`preparer.ts`)
 
-1. **Inert Parsing (`apps/INVARIANTS.md` Invariant #1):** Reads session logs strictly as inert data (`buildAtifDocument` in `apps/psionic-code/src/chat/atif.ts` + `@openagentsinc/shared/atif-conversation-adapters.ts`). Never executes or resumes recovered tool calls.
+1. **Inert Parsing (`apps/INVARIANTS.md` Invariant #1):** Reads session logs strictly as inert data (`buildAtifRecords` in `apps/psionic-code/src/chat/atif.ts` + `@openagentsinc/shared/atif-conversation-adapters.ts`). Never executes or resumes recovered tool calls.
 2. **Stage 1 — Deterministic Secret & PII Scrubbing:** Composes `redactAtifContent` (`@openagentsinc/shared/atif-traces.ts`) and `redactAtifForEval` (`AtifPrivacyService.ts`) plus BIP-39 12/24-word mnemonic phrase detection:
    - Provider/API keys (`sk-*`, `sk-ant-*`, `ghp_*`, `github_pat_*`, `AKIA*`, `AIza*`, `xoxb-*`, `rk_live_*`, `sk_live_*`, `whsec_*`, `oa_*`, `WORKOS_*`).
    - PEM/SSH private keys (`-----BEGIN ... PRIVATE KEY-----`), `.env` assignment values, URL basic-auth credentials (`https://user:pass@host`), `Authorization:` / `Cookie:` / `Set-Cookie:` headers, and JWTs.
@@ -174,7 +174,7 @@ To satisfy *"they can choose to have traces public or not ... automatically sign
     ],
     "sellerAttestations": [
       "Seller has authority to license the submitted coding session trajectories.",
-      "Submitted ATIF-v1.8 artifacts passed local deterministic secret and PII scrubbing."
+      "Submitted ATIF-v2.0 artifacts passed local deterministic secret and PII scrubbing."
     ],
     "payout": {
       "rail": "spark_bolt11",

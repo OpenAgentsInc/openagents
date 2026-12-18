@@ -1,11 +1,10 @@
-// Shared 5-source Native -> ATIF-v1.8 discovery, streaming converter, and optional
-// #authority secret/PII redaction library (GitHub #13830, #14184).
+// Shared 5-source Native -> ATIF-v2.0 discovery, streaming converter, and optional
+// #authority secret/PII redaction library (GitHub #13830, #14184, #14836).
 //
-// Used by both `evals/session-history/tools/ingest.coax` and
-// `apps/cli/traces.coax` (`openagents traces upload`).
+// Used by `evals/session-history/tools/ingest.coax`.
 // Converts local agent histories from Claude Code, Codex, OpenAgents Desktop
 // (AJR1 & UI chat JSON), Antigravity (all 5 brain roots), and OpenCode into
-// canonical Harbor ATIF-v1.8 `.atif.jsonl` logs while hashing exact artifact
+// canonical Harbor ATIF-v2.0 `.atif.jsonl` logs while hashing exact artifact
 // SHA-256 and sorted-key `steps_digest`.
 #load "@coax/nostr/atif/log.coax";
 #load "claude-history.coax";
@@ -18,6 +17,8 @@
 #load "@coax/sys/clock.coax";
 #load "@coax/sys/proc.coax";
 
+
+ATIF_V2_VERSION :: "ATIF-v2.0";
 
 SRC_CLAUDE :: 0;
 SRC_CODEX :: 1;
@@ -81,10 +82,12 @@ IngTrajMeta :: struct {
   ended: bool;
 }
 
-// Streaming ATIF log sink: writes `.atif.jsonl` in buffered chunks while
+// Streaming ATIF v2.0 log sink: writes `.atif.jsonl` in buffered chunks while
 // hashing exact artifact bytes (SHA-256) and ATIF sorted-key `steps_digest`.
 IngSink :: struct {
   path: [2048] u8; path_n: int;
+  traj_id: [128] u8; traj_id_n: int;
+  sess_id: [128] u8; sess_id_n: int;
   started_file: bool;
   ok: bool;
   redact: bool;
@@ -321,13 +324,333 @@ ing_sink_init_redacted :: (s: [] IngSink, path: string, redact: bool) {
   s[0].redact = redact;
 }
 
+// Writes ATIF-v2.0 `meta`, `session`, and `trajectory` opening JSONL lines.
+ing_write_v2_header_lines :: (hdr: AtifSessionHeader, out: [] u8) -> int {
+  tid := ifx hdr.trajectory_id != "" then hdr.trajectory_id else "traj-1";
+  sid := ifx hdr.session_id != "" then hdr.session_id else tid;
+  o: [1] Jo; jo_start(o[..], out);
+
+  // Line 1: meta
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "meta");
+  jo_key(o[..], "meta");
+  jo_obj(o[..]);
+  jo_key(o[..], "schema_version"); jo_str(o[..], ATIF_V2_VERSION);
+  jo_key(o[..], "document_type"); jo_str(o[..], "trajectories");
+  if hdr.created_at != "" { jo_key(o[..], "create_time"); jo_str(o[..], hdr.created_at); }
+  jo_end(o[..]);
+  jo_end(o[..]);
+  jo_byte(o[..], 10);
+
+  // Line 2: session
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "session");
+  jo_key(o[..], "session_id"); jo_str(o[..], sid);
+  jo_key(o[..], "session");
+  jo_obj(o[..]);
+  if hdr.created_at != "" { jo_key(o[..], "start_time"); jo_str(o[..], hdr.created_at); }
+  jo_end(o[..]);
+  jo_end(o[..]);
+  jo_byte(o[..], 10);
+
+  // Line 3: trajectory
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "trajectory");
+  jo_key(o[..], "session_id"); jo_str(o[..], sid);
+  jo_key(o[..], "trajectory_id"); jo_str(o[..], tid);
+  jo_key(o[..], "trajectory");
+  jo_obj(o[..]);
+  jo_key(o[..], "status"); jo_str(o[..], "completed");
+  if hdr.created_at != "" { jo_key(o[..], "start_time"); jo_str(o[..], hdr.created_at); }
+  jo_key(o[..], "agent");
+  jo_obj(o[..]);
+  jo_key(o[..], "name"); jo_str(o[..], ifx hdr.agent_name != "" then hdr.agent_name else "unknown");
+  if hdr.model_name != "" {
+    jo_key(o[..], "model");
+    jo_obj(o[..]);
+    jo_key(o[..], "name"); jo_str(o[..], hdr.model_name);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+  if hdr.cwd != "" || hdr.git_branch != "" {
+    jo_key(o[..], "environments");
+    jo_arr(o[..]);
+    jo_obj(o[..]);
+    jo_key(o[..], "name"); jo_str(o[..], "host");
+    if hdr.cwd != "" { jo_key(o[..], "cwd"); jo_str(o[..], hdr.cwd); }
+    if hdr.git_branch != "" {
+      jo_key(o[..], "vcs");
+      jo_obj(o[..]);
+      jo_key(o[..], "system"); jo_str(o[..], "git");
+      jo_key(o[..], "branch"); jo_str(o[..], hdr.git_branch);
+      jo_end(o[..]);
+    }
+    jo_end(o[..]);
+    jo_end(o[..]);
+  }
+  if hdr.source_harness != "" || hdr.cwd != "" || hdr.git_branch != "" {
+    jo_key(o[..], "extensions");
+    jo_obj(o[..]);
+    jo_key(o[..], "com.openagents.trace");
+    jo_obj(o[..]);
+    if hdr.source_harness != "" { jo_key(o[..], "source_harness"); jo_str(o[..], hdr.source_harness); }
+    if hdr.cwd != "" { jo_key(o[..], "cwd"); jo_str(o[..], hdr.cwd); }
+    if hdr.git_branch != "" { jo_key(o[..], "git_branch"); jo_str(o[..], hdr.git_branch); }
+    jo_end(o[..]);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+  jo_end(o[..]);
+  jo_byte(o[..], 10);
+
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+// Writes one ATIF-v2.0 `Step` JSON object (no trailing newline).
+ing_write_v2_step_json :: (step: AtifStep, out: [] u8) -> int {
+  if step.step_id < 1 || !atif_source_valid(step.source) { return -1; }
+
+  tc_nodes: [2048] JvNode; tc_d: [1] Jv;
+  has_tc := step.tool_calls_json != "" && jv_parse(tc_d[..], step.tool_calls_json, tc_nodes[..]) && jv_kind(tc_d[0], 0) == JV_ARRAY;
+  n_tc := ifx has_tc then jv_len(tc_d[0], 0) else 0;
+
+  obs_nodes: [2048] JvNode; obs_d: [1] Jv;
+  has_obs_obj := step.observation_json != "" && jv_parse(obs_d[..], step.observation_json, obs_nodes[..]) && jv_kind(obs_d[0], 0) == JV_OBJECT;
+  obs_res_node := ifx has_obs_obj then jv_get(obs_d[0], 0, "results") else -1;
+  has_obs := has_obs_obj && jv_kind(obs_d[0], obs_res_node) == JV_ARRAY;
+  n_obs := ifx has_obs then jv_len(obs_d[0], obs_res_node) else 0;
+
+  // Normalize pure tool-result steps on `user` to `agent`
+  eff_source := ifx (step.source == ATIF_SOURCE_USER && step.message == "" && n_tc == 0 && n_obs > 0) then ATIF_SOURCE_AGENT else step.source;
+
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "step_id"); jo_int(o[..], step.step_id);
+  jo_key(o[..], "source"); jo_str(o[..], eff_source);
+  if step.timestamp != "" { jo_key(o[..], "start_time"); jo_str(o[..], step.timestamp); }
+  if step.model_name != "" {
+    jo_key(o[..], "model");
+    jo_obj(o[..]);
+    jo_key(o[..], "name"); jo_str(o[..], step.model_name);
+    jo_end(o[..]);
+  }
+
+  has_content := step.reasoning_content != "" || step.message != "" || n_tc > 0 || n_obs > 0;
+  if has_content {
+    jo_key(o[..], "content");
+    jo_arr(o[..]);
+    if step.reasoning_content != "" {
+      jo_obj(o[..]);
+      jo_key(o[..], "type"); jo_str(o[..], "reasoning");
+      jo_key(o[..], "reasoning");
+      jo_obj(o[..]);
+      jo_key(o[..], "text"); jo_str(o[..], step.reasoning_content);
+      jo_end(o[..]);
+      jo_end(o[..]);
+    }
+    if step.message != "" {
+      jo_obj(o[..]);
+      jo_key(o[..], "type"); jo_str(o[..], "text");
+      jo_key(o[..], "text"); jo_str(o[..], step.message);
+      jo_end(o[..]);
+    }
+    for ti: 0..<n_tc {
+      tc_item := jv_at(tc_d[0], 0, ti);
+      idb: [128] u8;
+      aid := ing_jv_str_cut(tc_d[0], jv_get(tc_d[0], tc_item, "tool_call_id"), idb[..], 128);
+      jo_obj(o[..]);
+      jo_key(o[..], "type"); jo_str(o[..], "action");
+      jo_key(o[..], "action_id"); jo_str(o[..], ifx aid.count > 0 then aid else "call");
+      jo_end(o[..]);
+    }
+    if n_tc == 0 && n_obs > 0 {
+      for oi: 0..<n_obs {
+        obs_item := jv_at(obs_d[0], obs_res_node, oi);
+        idb: [128] u8;
+        scid := ing_jv_str_cut(obs_d[0], jv_get(obs_d[0], obs_item, "source_call_id"), idb[..], 128);
+        jo_obj(o[..]);
+        jo_key(o[..], "type"); jo_str(o[..], "action");
+        jo_key(o[..], "action_id"); jo_str(o[..], ifx scid.count > 0 then scid else "obs");
+        jo_end(o[..]);
+      }
+    }
+    jo_end(o[..]);
+  }
+
+  if n_tc > 0 || n_obs > 0 {
+    jo_key(o[..], "actions");
+    jo_arr(o[..]);
+    for ti: 0..<n_tc {
+      tc_item := jv_at(tc_d[0], 0, ti);
+      idb: [128] u8; fnb: [128] u8;
+      aid := ing_jv_str_cut(tc_d[0], jv_get(tc_d[0], tc_item, "tool_call_id"), idb[..], 128);
+      fnm := ing_jv_str_cut(tc_d[0], jv_get(tc_d[0], tc_item, "function_name"), fnb[..], 128);
+      args_node := jv_get(tc_d[0], tc_item, "arguments");
+      args_raw := ifx args_node >= 0 && jv_kind(tc_d[0], args_node) == JV_OBJECT then jv_raw(tc_d[0], args_node) else "{}";
+
+      // Match optional observation result in same step
+      matched_out := "";
+      matched_err := false;
+      has_match := false;
+      for oi: 0..<n_obs {
+        obs_item := jv_at(obs_d[0], obs_res_node, oi);
+        scb: [128] u8;
+        scid := ing_jv_str_cut(obs_d[0], jv_get(obs_d[0], obs_item, "source_call_id"), scb[..], 128);
+        if aid.count > 0 && scid == aid {
+          has_match = true;
+          matched_err = jv_kind(obs_d[0], jv_path(obs_d[0], obs_item, "extra.is_error")) == JV_TRUE;
+          ct_node := jv_get(obs_d[0], obs_item, "content");
+          if ct_node >= 0 && jv_kind(obs_d[0], ct_node) == JV_STRING {
+            matched_out = jv_raw(obs_d[0], ct_node);
+          }
+          break;
+        }
+      }
+
+      jo_obj(o[..]);
+      jo_key(o[..], "action_id"); jo_str(o[..], ifx aid.count > 0 then aid else "call");
+      jo_key(o[..], "type"); jo_str(o[..], "tool");
+      jo_key(o[..], "name"); jo_str(o[..], ifx fnm.count > 0 then fnm else "tool");
+      jo_key(o[..], "arguments"); jo_raw(o[..], args_raw);
+      if matched_err { jo_key(o[..], "errored"); jo_bool(o[..], true); }
+      if has_match {
+        ctb: [ING_OBS_MAX] u8;
+        for oi: 0..<n_obs {
+          obs_item := jv_at(obs_d[0], obs_res_node, oi);
+          scb: [128] u8;
+          scid := ing_jv_str_cut(obs_d[0], jv_get(obs_d[0], obs_item, "source_call_id"), scb[..], 128);
+          if aid.count > 0 && scid == aid {
+            ct_str := ing_jv_str_cut(obs_d[0], jv_get(obs_d[0], obs_item, "content"), ctb[..], ING_OBS_MAX);
+            jo_key(o[..], "output");
+            jo_arr(o[..]);
+            jo_obj(o[..]);
+            jo_key(o[..], "type"); jo_str(o[..], "text");
+            jo_key(o[..], "text"); jo_str(o[..], ct_str);
+            jo_end(o[..]);
+            jo_end(o[..]);
+            break;
+          }
+        }
+      }
+      _ = matched_out;
+      jo_end(o[..]);
+    }
+    if n_tc == 0 && n_obs > 0 {
+      for oi: 0..<n_obs {
+        obs_item := jv_at(obs_d[0], obs_res_node, oi);
+        scb: [128] u8; ctb: [ING_OBS_MAX] u8;
+        scid := ing_jv_str_cut(obs_d[0], jv_get(obs_d[0], obs_item, "source_call_id"), scb[..], 128);
+        ct_str := ing_jv_str_cut(obs_d[0], jv_get(obs_d[0], obs_item, "content"), ctb[..], ING_OBS_MAX);
+        is_err := jv_kind(obs_d[0], jv_path(obs_d[0], obs_item, "extra.is_error")) == JV_TRUE;
+        jo_obj(o[..]);
+        jo_key(o[..], "action_id"); jo_str(o[..], ifx scid.count > 0 then scid else "obs");
+        jo_key(o[..], "type"); jo_str(o[..], "tool");
+        jo_key(o[..], "name"); jo_str(o[..], "tool");
+        if is_err { jo_key(o[..], "errored"); jo_bool(o[..], true); }
+        jo_key(o[..], "output");
+        jo_arr(o[..]);
+        jo_obj(o[..]);
+        jo_key(o[..], "type"); jo_str(o[..], "text");
+        jo_key(o[..], "text"); jo_str(o[..], ct_str);
+        jo_end(o[..]);
+        jo_end(o[..]);
+        jo_end(o[..]);
+      }
+    }
+    jo_end(o[..]);
+  }
+
+  m := step.metrics;
+  if m.has_prompt || m.has_completion || m.has_cached || m.has_cost {
+    jo_key(o[..], "metrics");
+    jo_obj(o[..]);
+    if m.has_prompt || m.has_cached {
+      in_tok := ifx m.prompt_tokens >= m.cached_tokens then m.prompt_tokens else m.cached_tokens;
+      jo_key(o[..], "input_tokens"); jo_int(o[..], in_tok);
+    }
+    if m.has_completion { jo_key(o[..], "output_tokens"); jo_int(o[..], m.completion_tokens); }
+    if m.has_cached { jo_key(o[..], "cache_read_tokens"); jo_int(o[..], m.cached_tokens); }
+    if m.has_cost { jo_key(o[..], "cost_usd"); atif_jo_micros(o[..], m.cost_usd_micros); }
+    jo_end(o[..]);
+  }
+  if step.extra_json != "" {
+    jo_key(o[..], "extensions");
+    jo_obj(o[..]);
+    jo_key(o[..], "com.openagents.trace"); jo_raw(o[..], step.extra_json);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+ing_write_v2_step_line :: (sess_id: string, traj_id: string, step_json: string, out: [] u8) -> int {
+  tid := ifx traj_id != "" then traj_id else "traj-1";
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "step");
+  if sess_id != "" { jo_key(o[..], "session_id"); jo_str(o[..], sess_id); }
+  jo_key(o[..], "trajectory_id"); jo_str(o[..], tid);
+  jo_key(o[..], "step"); jo_raw(o[..], step_json);
+  jo_end(o[..]);
+  jo_byte(o[..], 10);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+ing_write_manifest_v2 :: (m: AtifManifestInput, out: [] u8) -> int {
+  if m.trajectory_id.count < 1 || m.trajectory_id.count > 256 { return -1; }
+  ver := ifx m.schema_version != "" then m.schema_version else ATIF_V2_VERSION;
+  form := ifx m.form != "" then m.form else "log";
+  media := ifx form == "document" then ATIF_MEDIA_DOC else ATIF_MEDIA_LOG;
+  st := ifx m.state != "" then m.state else ATIF_STATE_ENDED;
+  cov := ifx m.coverage != "" then m.coverage else ATIF_COV_PARTIAL;
+
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "v"); jo_str(o[..], ATIF_MANIFEST_V);
+  jo_key(o[..], "requires"); jo_arr(o[..]); jo_end(o[..]);
+  jo_key(o[..], "trajectory_id"); jo_str(o[..], m.trajectory_id);
+  jo_key(o[..], "session_id");
+  if m.session_id != "" { jo_str(o[..], m.session_id); } else { jo_null(o[..]); }
+  jo_key(o[..], "schema_version"); jo_str(o[..], ver);
+  jo_key(o[..], "form"); jo_str(o[..], form);
+  jo_key(o[..], "artifact");
+  jo_obj(o[..]);
+  jo_key(o[..], "digest"); jo_str(o[..], m.artifact_digest);
+  jo_key(o[..], "size"); jo_int(o[..], m.artifact_size);
+  jo_key(o[..], "media_type"); jo_str(o[..], media);
+  jo_key(o[..], "schema"); jo_str(o[..], ver);
+  jo_end(o[..]);
+  jo_key(o[..], "steps_digest"); jo_str(o[..], m.steps_digest);
+  jo_key(o[..], "step_count"); jo_int(o[..], m.step_count);
+  jo_key(o[..], "state"); jo_str(o[..], st);
+  jo_key(o[..], "coverage"); jo_str(o[..], cov);
+  jo_key(o[..], "derivation");
+  if m.derivation_kind != "" {
+    jo_obj(o[..]);
+    jo_key(o[..], "kind"); jo_str(o[..], m.derivation_kind);
+    jo_key(o[..], "source");
+    if m.derivation_source != "" { jo_str(o[..], m.derivation_source); } else { jo_null(o[..]); }
+    jo_end(o[..]);
+  } else {
+    jo_null(o[..]);
+  }
+  jo_end(o[..]);
+  jo_byte(o[..], 10);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
 ing_sink_write_header :: (s: [] IngSink, hdr: AtifSessionHeader) -> bool {
-  hbuf: [4096] u8;
-  hn := atif_write_session_line(hdr, hbuf[..]);
+  tid := ifx hdr.trajectory_id != "" then hdr.trajectory_id else "traj-1";
+  sid := ifx hdr.session_id != "" then hdr.session_id else tid;
+  s[0].traj_id_n = ing_copy(s[0].traj_id[..], tid);
+  s[0].sess_id_n = ing_copy(s[0].sess_id[..], sid);
+
+  hbuf: [8192] u8;
+  hn := ing_write_v2_header_lines(hdr, hbuf[..]);
   if hn <= 0 { return false; }
   raw := cast(string) hbuf[0..<hn];
   if !s[0].redact { return ing_sink_write(s, raw); }
-  rbuf: [6144] u8;
+  rbuf: [12288] u8;
   cnt: [1] RtRedactCounts;
   rn := rt_redact_counted(raw, rbuf[..], cnt[..]);
   if rn <= 0 { s[0].ok = false; return false; }
@@ -351,14 +674,16 @@ ing_sink_step_raw_json :: (s: [] IngSink, raw_step_json: string) -> bool {
     s[0].redacted_secrets += cnt[0].secrets;
     s[0].redacted_paths += cnt[0].home_paths;
   }
-  // Hash into ATIF steps_digest (over exact emitted bytes)
+  // Hash into ATIF steps_digest (over exact emitted step JSON bytes)
   h: [1] AtifStepsHasher; h[0] = s[0].step_hasher;
   sc: [147456] u8;
   if atif_steps_hash_step(h[..], step_json, sc[..]) != ATIF_DIGEST_OK { s[0].ok = false; return false; }
   s[0].step_hasher = h[0];
-  // Wrap as log line and write
-  lbuf: [147584] u8;
-  ln := atif_write_step_line(step_json, lbuf[..]);
+  // Wrap as ATIF-v2.0 step record line and write
+  lbuf: [147968] u8;
+  sid := cast(string) s[0].sess_id[0..<s[0].sess_id_n];
+  tid := cast(string) s[0].traj_id[0..<s[0].traj_id_n];
+  ln := ing_write_v2_step_line(sid, tid, step_json, lbuf[..]);
   if ln <= 0 { s[0].ok = false; return false; }
   if !ing_sink_write(s, cast(string) lbuf[0..<ln]) { return false; }
   s[0].step_count += 1;
@@ -370,16 +695,35 @@ ing_sink_step :: (s: [] IngSink, step: AtifStep) -> bool {
   st := step;
   st.step_id = s[0].step_count + 1;
   sbuf: [131072] u8;
-  sn := atif_write_step_json(st, sbuf[..]);
+  sn := ing_write_v2_step_json(st, sbuf[..]);
   if sn <= 0 { return false; }
   return ing_sink_step_raw_json(s, cast(string) sbuf[0..<sn]);
 }
 
 ing_sink_finish :: (s: [] IngSink, ended_at: string, ended: bool, art_digest71: [] u8, steps_digest64: [] u8) -> bool {
   if !s[0].ok { return false; }
-  ebuf: [256] u8;
-  en := atif_write_end_line(ended_at, ifx ended then ATIF_STATE_ENDED else ATIF_STATE_INTERRUPTED, ebuf[..]);
-  if en > 0 { if !ing_sink_write(s, cast(string) ebuf[0..<en]) { return false; } }
+  if ended_at != "" || !ended {
+    ebuf: [512] u8;
+    eo: [1] Jo; jo_start(eo[..], ebuf[..]);
+    jo_obj(eo[..]);
+    jo_key(eo[..], "type"); jo_str(eo[..], "extension");
+    if s[0].sess_id_n > 0 { jo_key(eo[..], "session_id"); jo_str(eo[..], cast(string) s[0].sess_id[0..<s[0].sess_id_n]); }
+    if s[0].traj_id_n > 0 { jo_key(eo[..], "trajectory_id"); jo_str(eo[..], cast(string) s[0].traj_id[0..<s[0].traj_id_n]); }
+    jo_key(eo[..], "extension");
+    jo_obj(eo[..]);
+    jo_key(eo[..], "namespace"); jo_str(eo[..], "com.openagents.trace");
+    jo_key(eo[..], "data");
+    jo_obj(eo[..]);
+    if ended_at != "" { jo_key(eo[..], "ended_at"); jo_str(eo[..], ended_at); }
+    jo_key(eo[..], "state"); jo_str(eo[..], ifx ended then ATIF_STATE_ENDED else ATIF_STATE_INTERRUPTED);
+    jo_end(eo[..]);
+    jo_end(eo[..]);
+    jo_end(eo[..]);
+    jo_byte(eo[..], 10);
+    if !eo[0].bad {
+      if !ing_sink_write(s, cast(string) ebuf[0..<eo[0].n]) { return false; }
+    }
+  }
   if !ing_sink_flush(s) { return false; }
   raw: [32] u8;
   if sha256_final_checked(s[0].art_sha[..], raw[..], false) != SHA_OK { return false; }
@@ -1372,7 +1716,7 @@ ing_write_index_line :: (meta_in: IngTrajMeta, steps: int, art_digest: string, a
   jo_key(o[..], "project"); jo_str(o[..], cast(string) meta.project[0..<meta.project_n]);
   jo_key(o[..], "trajectory_id"); jo_str(o[..], cast(string) meta.trajectory_id[0..<meta.trajectory_id_n]);
   jo_key(o[..], "session_id"); jo_str(o[..], cast(string) meta.session_id[0..<meta.session_id_n]);
-  jo_key(o[..], "schema_version"); jo_str(o[..], ATIF_SCHEMA_VERSION);
+  jo_key(o[..], "schema_version"); jo_str(o[..], ATIF_V2_VERSION);
   jo_key(o[..], "primary_model"); jo_str(o[..], cast(string) meta.model[0..<meta.model_n]);
   jo_key(o[..], "step_count"); jo_int(o[..], steps);
   jo_key(o[..], "turns"); jo_int(o[..], meta.turns);
@@ -1417,7 +1761,7 @@ ing_write_inventory :: (stats: [] IngStats, now_s: int, out: [] u8) -> int {
   names := SRC_NAMES;
   o: [1] Jo; jo_start(o[..], out);
   jo_obj(o[..]);
-  jo_key(o[..], "schema_version"); jo_str(o[..], ATIF_SCHEMA_VERSION);
+  jo_key(o[..], "schema_version"); jo_str(o[..], ATIF_V2_VERSION);
   jo_key(o[..], "generated_at_s"); jo_int(o[..], now_s);
   jo_key(o[..], "total_discovered"); jo_int(o[..], tot_disc);
   jo_key(o[..], "total_ingested"); jo_int(o[..], tot_ing);
@@ -1454,6 +1798,7 @@ ing_is_atif_jsonl_file :: (path: string) -> bool {
   end := 0;
   while end < n && pre[end] != 10 { end += 1; }
   line := cast(string) pre[0..<end];
+  if ing_str_contains(line, "\"schema_version\":\"ATIF-v2.0\"") { return true; }
   arena: [2048] u8;
   rec := atif_parse_line(line, arena[..]);
   return rec.ok && rec.kind == ATIF_REC_SESSION;
@@ -1465,21 +1810,47 @@ ing_convert_atif_jsonl :: (path: string, sink: [] IngSink, meta: [] IngTrajMeta)
   line_buf: [ING_LINE_MAX] u8;
   arena: [65536] u8;
   has_session := false;
+  is_v2 := false;
   while true {
     ln := ing_reader_next_line(rd[..], line_buf[..]);
     if ln < 0 { break; }
     if ln == 0 { continue; }
     line := cast(string) line_buf[0..<ln];
-    rec := atif_parse_line(line, arena[..]);
-    if !rec.ok { return false; }
-    if rec.kind == ATIF_REC_SESSION {
-      if has_session { return false; }
+
+    if !has_session && ing_str_contains(line, "\"type\":\"meta\"") && ing_str_contains(line, "\"ATIF-v2.0\"") {
+      is_v2 = true;
       has_session = true;
-      if rec.trajectory_id.count > 0 { meta[0].trajectory_id_n = ing_copy(meta[0].trajectory_id[..], rec.trajectory_id); }
-      if rec.session_id.count > 0 { meta[0].session_id_n = ing_copy(meta[0].session_id[..], rec.session_id); }
-      if rec.model_name.count > 0 { meta[0].model_n = ing_copy(meta[0].model[..], rec.model_name); }
-      if rec.timestamp.count > 0 { meta[0].started_at_n = ing_copy(meta[0].started_at[..], rec.timestamp); }
-      // Write session line (redacted when sink.redact is enabled)
+    }
+
+    if is_v2 {
+      nodes: [4096] JvNode; d: [1] Jv;
+      if !jv_parse(d[..], line, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT { return false; }
+      tb: [32] u8; rtype := ing_jv_str_cut(d[0], jv_get(d[0], 0, "type"), tb[..], 32);
+      if rtype == "trajectory" {
+        sb: [128] u8;
+        tid := ing_jv_str_cut(d[0], jv_get(d[0], 0, "trajectory_id"), sb[..], 128);
+        if tid.count > 0 { meta[0].trajectory_id_n = ing_copy(meta[0].trajectory_id[..], tid); sink[0].traj_id_n = ing_copy(sink[0].traj_id[..], tid); }
+        sid := ing_jv_str_cut(d[0], jv_get(d[0], 0, "session_id"), sb[..], 128);
+        if sid.count > 0 { meta[0].session_id_n = ing_copy(meta[0].session_id[..], sid); sink[0].sess_id_n = ing_copy(sink[0].sess_id[..], sid); }
+        mname := ing_jv_str_cut(d[0], jv_path(d[0], 0, "trajectory.agent.model.name"), sb[..], 128);
+        if mname.count > 0 { meta[0].model_n = ing_copy(meta[0].model[..], mname); }
+        st_at := ing_jv_str_cut(d[0], jv_path(d[0], 0, "trajectory.start_time"), sb[..], 64);
+        if st_at.count > 0 { meta[0].started_at_n = ing_copy(meta[0].started_at[..], st_at); }
+        en_at := ing_jv_str_cut(d[0], jv_path(d[0], 0, "trajectory.end_time"), sb[..], 64);
+        if en_at.count > 0 { meta[0].ended_at_n = ing_copy(meta[0].ended_at[..], en_at); }
+        status_s := ing_jv_str_cut(d[0], jv_path(d[0], 0, "trajectory.status"), sb[..], 32);
+        meta[0].ended = status_s != "cancelled" && status_s != "running";
+      } else if rtype == "step" {
+        st_node := jv_get(d[0], 0, "step");
+        if jv_kind(d[0], st_node) != JV_OBJECT { return false; }
+        sb: [128] u8;
+        src := ing_jv_str_cut(d[0], jv_get(d[0], st_node, "source"), sb[..], 32);
+        if src == ATIF_SOURCE_USER { meta[0].turns += 1; }
+        mname := ing_jv_str_cut(d[0], jv_path(d[0], st_node, "model.name"), sb[..], 128);
+        if mname.count > 0 { meta[0].model_n = ing_copy(meta[0].model[..], mname); }
+        if !ing_sink_step_raw_json(sink, jv_raw(d[0], st_node)) { return false; }
+        continue;
+      }
       if !sink[0].redact {
         if !ing_sink_write(sink, line) || !ing_sink_write(sink, "\n") { return false; }
       } else {
@@ -1493,12 +1864,40 @@ ing_convert_atif_jsonl :: (path: string, sink: [] IngSink, meta: [] IngTrajMeta)
         sink[0].redacted_paths += cnt[0].home_paths;
         if !ing_sink_write(sink, red) || !ing_sink_write(sink, "\n") { return false; }
       }
+      continue;
+    }
+
+    rec := atif_parse_line(line, arena[..]);
+    if !rec.ok { return false; }
+    if rec.kind == ATIF_REC_SESSION {
+      if has_session { return false; }
+      has_session = true;
+      if rec.trajectory_id.count > 0 { meta[0].trajectory_id_n = ing_copy(meta[0].trajectory_id[..], rec.trajectory_id); }
+      if rec.session_id.count > 0 { meta[0].session_id_n = ing_copy(meta[0].session_id[..], rec.session_id); }
+      if rec.model_name.count > 0 { meta[0].model_n = ing_copy(meta[0].model[..], rec.model_name); }
+      if rec.timestamp.count > 0 { meta[0].started_at_n = ing_copy(meta[0].started_at[..], rec.timestamp); }
+      hdr := AtifSessionHeader.{
+        schema_version = ATIF_V2_VERSION,
+        trajectory_id = rec.trajectory_id,
+        session_id = rec.session_id,
+        model_name = rec.model_name,
+        created_at = rec.timestamp,
+      };
+      if !ing_sink_write_header(sink, hdr) { return false; }
     } else if rec.kind == ATIF_REC_STEP {
       if !has_session { return false; }
       if rec.source == ATIF_SOURCE_USER { meta[0].turns += 1; }
       if rec.model_name.count > 0 { meta[0].model_n = ing_copy(meta[0].model[..], rec.model_name); }
       if rec.timestamp.count > 0 { meta[0].ended_at_n = ing_copy(meta[0].ended_at[..], rec.timestamp); }
-      if !ing_sink_step_raw_json(sink, rec.step_raw) { return false; }
+      up_step := AtifStep.{
+        step_id = sink[0].step_count + 1,
+        timestamp = rec.timestamp,
+        source = rec.source,
+        message = rec.message,
+        reasoning_content = rec.reasoning_content,
+        model_name = rec.model_name,
+      };
+      if !ing_sink_step(sink, up_step) { return false; }
     } else if rec.kind == ATIF_REC_END {
       if !has_session { return false; }
       if rec.timestamp.count > 0 { meta[0].ended_at_n = ing_copy(meta[0].ended_at[..], rec.timestamp); }

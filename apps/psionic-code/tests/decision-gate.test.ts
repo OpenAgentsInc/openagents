@@ -455,7 +455,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
     expect(requests.length).toBe(5)
     expect(store.getReceipts()).toHaveLength(5)
 
-    // Verify ATIF-v1.8 embeds decision_receipts cleanly
+    // Verify ATIF-v2.0 embeds decision_receipts cleanly under com.openagents.systemone
     const atif = buildAtifDocument({
       sessionId: "sess-dec-1",
       cwd: "/tmp/repo",
@@ -467,7 +467,9 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       ],
       decisionReceipts: store.getReceipts()
     })
-    expect((atif.extra as Record<string, unknown>)?.decision_receipts).toHaveLength(5)
+    expect(
+      atif.trajectory.extensions?.["com.openagents.systemone"]?.["decision_receipts"]
+    ).toHaveLength(5)
   })
 
   it("blocks dangerous bash tool calls inside ChatSession and handles /decision slash commands", async () => {

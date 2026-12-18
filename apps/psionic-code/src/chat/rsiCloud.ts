@@ -23,8 +23,7 @@ const CLOUD_VERB_TO_ACTION: Readonly<Record<RsiCloudVerb, string>> = {
   pause: "openagents.rsi.pause",
   resume: "openagents.rsi.resume",
   set_cap: "openagents.rsi.set_cap",
-  scorecard: "openagents.rsi.scorecard",
-  mine_benchmark: "openagents.rsi.mine_benchmark"
+  scorecard: "openagents.rsi.scorecard"
 }
 
 function resolveCloudOrigin(auth: OpenAgentsStoredAuth | undefined): string {
@@ -70,11 +69,7 @@ export async function invokeOpenAgentsRsiAction(
   const origin = resolveCloudOrigin(options.auth)
   const fetchFn = options.fetchImpl ?? fetch
   const defaultTimeout =
-    options.verb === "run_shift" ||
-    options.verb === "onboard" ||
-    options.verb === "mine_benchmark"
-      ? 180_000
-      : 30_000
+    options.verb === "run_shift" || options.verb === "onboard" ? 180_000 : 30_000
   const timeoutMs = options.timeoutMs ?? defaultTimeout
 
   try {
@@ -147,8 +142,7 @@ const CloudRsiArgsSchema = Schema.fromJsonString(
       "pause",
       "resume",
       "set_cap",
-      "scorecard",
-      "mine_benchmark"
+      "scorecard"
     ]),
     loop_id: Schema.optionalKey(Schema.String),
     goal_statement: Schema.optionalKey(Schema.String),
@@ -156,8 +150,6 @@ const CloudRsiArgsSchema = Schema.fromJsonString(
     title: Schema.optionalKey(Schema.String),
     template: Schema.optionalKey(Schema.String),
     monthly_cap_usd: Schema.optionalKey(Schema.Number),
-    source: Schema.optionalKey(Schema.Literals(["git", "atif", "support"])),
-    source_path: Schema.optionalKey(Schema.String),
     workspace_dir: Schema.optionalKey(Schema.String)
   })
 )
@@ -172,7 +164,7 @@ export function createRsiCloudTool(options: {
   return {
     name: "rsi_cloud",
     description:
-      "Invoke live OpenAgents Cloud RSI-as-a-Service (`openagents.rsi.*` / `openagents.rsi_chat.*` via `/api/v1/invoke`): onboard a 3-split sealed benchmark, start/pause/resume autonomous cloud shifts, run a bounded 5-stage shift, inspect status/scorecard, update USD credit cap, or mine a cold-start git/ATIF/support benchmark.",
+      "Invoke live OpenAgents Cloud RSI-as-a-Service (`openagents.rsi.*` / `openagents.rsi_chat.*` via `/api/v1/invoke`): onboard a 3-split sealed benchmark, start/pause/resume autonomous cloud shifts, run a bounded 5-stage shift, inspect status/scorecard, or update USD credit cap.",
     origin: "builtin",
     parameters: {
       type: "object",
@@ -187,8 +179,7 @@ export function createRsiCloudTool(options: {
             "pause",
             "resume",
             "set_cap",
-            "scorecard",
-            "mine_benchmark"
+            "scorecard"
           ],
           description: "Cloud RSI action verb."
         },
@@ -198,12 +189,6 @@ export function createRsiCloudTool(options: {
         title: { type: "string", description: "Optional loop title for `onboard`." },
         template: { type: "string", description: "Benchmark template T1..T6 for `onboard`." },
         monthly_cap_usd: { type: "number", description: "Monthly Cloud USD credit cap in dollars." },
-        source: {
-          type: "string",
-          enum: ["git", "atif", "support"],
-          description: "Benchmark mining source for `mine_benchmark`."
-        },
-        source_path: { type: "string", description: "Optional local path for `mine_benchmark`." },
         workspace_dir: { type: "string", description: "Workspace directory override." }
       },
       required: ["verb"]
@@ -242,8 +227,6 @@ export function createRsiCloudTool(options: {
         if (args.monthly_cap_usd !== undefined && args.monthly_cap_usd > 0) {
           input["monthlyCapUsdMicros"] = Math.round(args.monthly_cap_usd * 1_000_000)
         }
-        if (args.source) input["source"] = args.source
-        if (args.source_path) input["sourcePath"] = args.source_path
         input["workspaceDir"] = args.workspace_dir ?? getCwd()
 
         const res = await invokeOpenAgentsRsiAction({
