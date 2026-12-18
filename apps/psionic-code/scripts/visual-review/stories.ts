@@ -693,7 +693,7 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
         container,
         theme,
         {
-          version: "0.2.0-rc.13",
+          version: "0.2.0",
           modelName: "PQ4A",
           endpointUrl: "Local CUDA",
           cwd: FIXTURE_CWD,
@@ -729,12 +729,12 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
     category: "Core Shell & HUD",
     wave: "Wave 1F / 3B",
     description:
-      "All 4 permission mode pills (including bright-red bypassPermissions), 3 context-window meter severities, custom shell statusLine, !bash escape border, and queued prompt bar.",
+      "All permission mode pills (faint-yellow bypassing permissions, asking permissions, accepting edits), 3 context-window meter severities, custom shell statusLine, !bash escape border, and queued prompt bar.",
     checklist: [
-      "bypassPermissions pill stands out in bright warning/error color",
+      "bypassPermissions pill renders as calm faint-yellow 'bypassing permissions' with zero arrows",
+      "ask mode renders as 'asking permissions' instead of 'perm:ask'",
       "Context meter transitions clearly across normal / warning / critical",
-      "!bash composer chrome clearly distinguishes shell mode from prompt mode",
-      "Queued prompt bar displays pending messages cleanly"
+      "!bash composer chrome clearly distinguishes shell mode from prompt mode"
     ],
     mount: (renderer, container, theme, { width }) => {
       container.padding = 1
@@ -772,31 +772,32 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
         )
       }
 
-      addSectionHeader(renderer, container, theme, "Footer Left (Active Session + Git + BG Tasks)", "hdr-footer")
-      container.add(
-        new TextRenderable(renderer, {
-          id: "footer-left",
-          content: buildFooterLeftStyledText(
-            {
-              mode: "local",
-              endpoint: {
-                provider: "psionic-pq4a",
-                protocol: "openai",
-                baseUrl: "http://127.0.0.1:8093/v1",
-                model: "psionic/qwen4-27b-pq4a",
-                contextLimit: 131_072
+      addSectionHeader(renderer, container, theme, "Footer Left (Bypassing vs Asking Permissions)", "hdr-footer")
+      for (const footerPerm of ["bypassPermissions", "ask"] as const) {
+        container.add(
+          new TextRenderable(renderer, {
+            id: `footer-left-${footerPerm}`,
+            content: buildFooterLeftStyledText(
+              {
+                mode: "local",
+                endpoint: {
+                  provider: "psionic-pq4a",
+                  protocol: "openai",
+                  baseUrl: "http://127.0.0.1:8093/v1",
+                  model: "local/pq4a",
+                  contextLimit: 131_072
+                },
+                permissionMode: footerPerm,
+                gitBranch: "main",
+                backgroundBashCount: 2,
+                mcpConnectedCount: 2,
+                contextMeter: formatContextWindowMeter({ usedTokens: 14_400, contextWindow: 131_072 })
               },
-              permissionMode: "acceptEdits",
-              gitBranch: "main",
-              backgroundBashCount: 2,
-              mcpConnectedCount: 2,
-              contextMeter: formatContextWindowMeter({ usedTokens: 64_200, contextWindow: 131_072 }),
-              reasoningEffort: "high"
-            },
-            theme
-          )
-        })
-      )
+              theme
+            )
+          })
+        )
+      }
 
       addSectionHeader(renderer, container, theme, "Custom Shell StatusLine Slot", "hdr-sl")
       const slBox = new BoxRenderable(renderer, { id: "sl-slot", flexDirection: "column" })

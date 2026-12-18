@@ -2,6 +2,12 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.2.0] - 2026-12-17
+
+### Psionic Code `v0.2.0` General Availability (`latest`)
+- **Pure Local-Psionic `v0.2.0` Release (`PQ4A 1217` `v35_L11_24` + `DFlash2` + OpenTUI `0.9.18`):** Promotes Psionic Code `v0.2.0` to npm `latest` (`npx psionic-code` / `npm i -g psionic-code`) across macOS Apple Silicon (`darwin-arm64`), macOS Intel (`darwin-x64`), Linux x64 CUDA (`linux-x64`), Linux ARM64 (`linux-arm64`), and Windows x64 (`win32-x64`), verified across all 4 local-Psionic bundle-purity layers (zero cloud endpoints, zero third-party SDK dependencies, standard FHS Linux ELF sidecars).
+- **Bottom-Rail Permission Pill Refinement (`layout.ts`):** Updated `bypassPermissions` on the bottom HUD rail from bold red `»» bypass permissions on` to calm faint-yellow `bypassing permissions` (removing the `»»` double-arrow prefix), and updated `ask` / `manual` from `perm:ask` to `asking permissions`.
+
 ## [0.2.0-rc.13] - 2026-12-17
 
 ### Fixed & Changed

@@ -46,12 +46,19 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
   it("renders color-coded StyledText mode pills and NEVER hides bypassPermissions", () => {
     const bypass = formatPermissionModePill("bypassPermissions", PSIONIC_DARK_THEME)
     expect(bypass).toBeDefined()
-    expect(bypass?.text).toContain("bypass permissions")
-    expect(bypass?.color).toBe(PSIONIC_DARK_THEME.feedback.error)
-    expect(bypass?.bold).toBe(true)
+    expect(bypass?.text).toBe("bypassing permissions")
+    expect(bypass?.text).not.toContain("»»")
+    expect(bypass?.color).not.toBe(PSIONIC_DARK_THEME.feedback.error)
+    expect(bypass?.color).toBe("#b89b58")
+    expect(bypass?.bold).toBe(false)
+
+    const asking = formatPermissionModePill("ask", PSIONIC_DARK_THEME)
+    expect(asking?.text).toBe("asking permissions")
+    expect(asking?.bold).toBe(false)
+    expect(formatPermissionModePill("manual", PSIONIC_DARK_THEME)?.text).toBe("asking permissions")
 
     const edits = formatPermissionModePill("acceptEdits", PSIONIC_DARK_THEME)
-    expect(edits?.text).toContain("»» accept edits on")
+    expect(edits?.text).toBe("accepting edits")
     expect(edits?.color).toBe(PSIONIC_DARK_THEME.syntax.fn)
 
     const pillStyled = buildPermissionModePillStyledText(
@@ -60,10 +67,10 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
       { includeHint: true }
     )
     expect(pillStyled?.chunks.map((c) => c.text).join("")).toBe(
-      "»» bypass permissions on (shift+tab to cycle)"
+      "bypassing permissions (shift+tab to cycle)"
     )
 
-    // Plain formatFooterLeft also surfaces bypassPermissions instead of hiding it!
+    // Plain formatFooterLeft also surfaces bypassing permissions & asking permissions cleanly
     const plainLeft = formatFooterLeft({
       endpoint: {
         provider: "psionic-pq4a",
@@ -74,7 +81,20 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
       mode: "local",
       permissionMode: "bypassPermissions"
     })
-    expect(plainLeft).toContain("bypass permissions")
+    expect(plainLeft).toContain("bypassing permissions")
+    expect(plainLeft).not.toContain("»»")
+    expect(
+      formatFooterLeft({
+        endpoint: {
+          provider: "psionic-pq4a",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: "local/pq4a"
+        },
+        mode: "local",
+        permissionMode: "ask"
+      })
+    ).toContain("asking permissions")
 
     // Full rich StyledText footer with all HUD badges
     const meter = formatContextWindowMeter({ usedTokens: 70_000, contextWindow: 100_000 })!
@@ -103,7 +123,8 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
     const rendered = styledFooter.chunks.map((c) => c.text).join("")
     expect(rendered).toContain("PQ4A ●")
     expect(rendered).toContain("! bash mode")
-    expect(rendered).toContain("»» bypass permissions on")
+    expect(rendered).toContain("bypassing permissions")
+    expect(rendered).not.toContain("»»")
     expect(rendered).toContain("◈ coordinator")
     expect(rendered).toContain("untrusted · /trust")
     expect(rendered).toContain("├ wt-1/main")

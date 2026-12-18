@@ -303,7 +303,8 @@ describe("Wave 2C — Terminal Protocols, Selection-Aware Ctrl+C, Links & HUD (1
     })
 
     const combinedText = hud.leftStyled.chunks.map((c) => c.text).join("")
-    expect(combinedText).toContain("bypass permissions on")
+    expect(combinedText).toContain("bypassing permissions")
+    expect(combinedText).not.toContain("»»")
     expect(combinedText).toContain("! bash mode")
     expect(combinedText).toContain("untrusted · /trust")
     expect(combinedText).toContain("oa-r2-2c/main")

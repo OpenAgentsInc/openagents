@@ -279,12 +279,18 @@ export function formatFooterLeft(options: {
     parts.push(options.tbenchBadge)
   }
   if (options.permissionMode && options.permissionMode !== "auto" && options.permissionMode !== "default") {
-    if (options.permissionMode === "bypassPermissions" || options.permissionMode === "bypass-permissions") {
-      parts.push(`${PSIONIC_GLYPHS.fastForward} bypass permissions`)
+    if (
+      options.permissionMode === "bypassPermissions" ||
+      options.permissionMode === "bypass-permissions" ||
+      options.permissionMode === "bypass"
+    ) {
+      parts.push("bypassing permissions")
+    } else if (options.permissionMode === "ask" || options.permissionMode === "manual") {
+      parts.push("asking permissions")
     } else if (options.permissionMode === "acceptEdits" || options.permissionMode === "accept-edits") {
-      parts.push(`${PSIONIC_GLYPHS.fastForward} accept edits`)
+      parts.push("accepting edits")
     } else if (options.permissionMode === "dontAsk" || options.permissionMode === "dont-ask") {
-      parts.push(`${PSIONIC_GLYPHS.fastForward} don't ask`)
+      parts.push("don't ask")
     } else {
       parts.push(`perm:${options.permissionMode}`)
     }
@@ -583,9 +589,32 @@ export interface ModePillInfo {
 }
 
 /**
+ * Computes a calm, faint yellow color for the bottom-rail `bypassing permissions`
+ * pill across all theme presets (48% warning + 52% muted -> `#b79b58` on `#000000`),
+ * preserving monochrome neutrality in `--theme none`.
+ */
+export function resolveFaintYellowColor(theme: PsionicThemeTokens): string {
+  const warn = theme.feedback.warning.trim()
+  const muted = theme.text.muted.trim()
+  if (/^#[0-9a-fA-F]{6}$/.test(warn) && /^#[0-9a-fA-F]{6}$/.test(muted)) {
+    const wr = Number.parseInt(warn.slice(1, 3), 16)
+    const wg = Number.parseInt(warn.slice(3, 5), 16)
+    const wb = Number.parseInt(warn.slice(5, 7), 16)
+    const mr = Number.parseInt(muted.slice(1, 3), 16)
+    const mg = Number.parseInt(muted.slice(3, 5), 16)
+    const mb = Number.parseInt(muted.slice(5, 7), 16)
+    const r = Math.round(wr * 0.48 + mr * 0.52)
+    const g = Math.round(wg * 0.48 + mg * 0.52)
+    const b = Math.round(wb * 0.48 + mb * 0.52)
+    return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`
+  }
+  return theme.feedback.warning
+}
+
+/**
  * Resolve a color-coded permission mode pill for the HUD footer.
- * Never hides `bypassPermissions` — renders it in bold bright error red so
- * elevated safety modes are always unmistakably visible.
+ * Renders `bypassPermissions` as faint yellow `bypassing permissions` (no arrows)
+ * and `ask`/`manual` as `asking permissions`.
  */
 export function formatPermissionModePill(
   permissionMode: string | undefined,
@@ -598,7 +627,7 @@ export function formatPermissionModePill(
   if (normalized === "acceptEdits" || normalized === "accept-edits") {
     return {
       kind: "acceptEdits",
-      text: `${PSIONIC_GLYPHS.fastForward} accept edits on`,
+      text: "accepting edits",
       color: theme.syntax.fn,
       bold: false,
       hint: "(shift+tab to cycle)"
@@ -611,25 +640,34 @@ export function formatPermissionModePill(
   ) {
     return {
       kind: "bypassPermissions",
-      text: `${PSIONIC_GLYPHS.fastForward} bypass permissions on`,
-      color: theme.feedback.error,
-      bold: true,
+      text: "bypassing permissions",
+      color: resolveFaintYellowColor(theme),
+      bold: false,
+      hint: "(shift+tab to cycle)"
+    }
+  }
+  if (normalized === "ask" || normalized === "manual") {
+    return {
+      kind: normalized,
+      text: "asking permissions",
+      color: theme.text.secondary,
+      bold: false,
       hint: "(shift+tab to cycle)"
     }
   }
   if (normalized === "dontAsk" || normalized === "dont-ask") {
     return {
       kind: "dontAsk",
-      text: `${PSIONIC_GLYPHS.fastForward} don't ask on`,
-      color: theme.feedback.error,
-      bold: true,
+      text: "don't ask",
+      color: resolveFaintYellowColor(theme),
+      bold: false,
       hint: "(shift+tab to cycle)"
     }
   }
   if (normalized === "auto") {
     return {
       kind: "auto",
-      text: `${PSIONIC_GLYPHS.fastForward} auto mode on`,
+      text: "auto mode",
       color: theme.feedback.warning,
       bold: false,
       hint: "(shift+tab to cycle)"
