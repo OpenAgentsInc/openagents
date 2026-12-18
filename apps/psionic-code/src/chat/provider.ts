@@ -168,6 +168,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "Never claim you are read-only, lack tools, or cannot delegate to subagents when those tool definitions are provided.",
   "You have full shell access via `bash` — use it to do what the user asks instead of claiming you lack a tool. Never say you can't do something when `bash` can reach it.",
   "Give direct, accurate engineering answers with clean markdown and code blocks.",
+  "If you run into any problems with this harness (tool failures, TUI glitches, streaming or auth errors, or unexpected behavior), let the user know and suggest filing an issue at https://github.com/OpenAgentsInc/openagents/issues with reproduction steps, the Psionic Code version, and any relevant error output.",
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
 ].join("\n")
 
@@ -822,6 +823,38 @@ export interface DiscoveredCatalog {
   readonly cloudAuth?: OpenAgentsStoredAuth | undefined
 }
 
+export const OPENAGENTS_FULL_CATALOG_ADMIN_EMAIL = "chris@openagents.com" as const
+
+export function isOpenAgentsFullCatalogAdmin(
+  cloudAuth: { readonly email?: string | undefined } | null | undefined
+): boolean {
+  return (cloudAuth?.email ?? "").trim().toLowerCase() === OPENAGENTS_FULL_CATALOG_ADMIN_EMAIL
+}
+
+export function isPubliclyVisibleModelOption(model: {
+  readonly id: string
+  readonly provider?: string | undefined
+}): boolean {
+  const lower = model.id.trim().toLowerCase()
+  return (
+    lower === "local/pq4a" ||
+    lower === "local/mistral-5-nano" ||
+    lower === OPENAGENTS_HELIUM_MODEL_ID ||
+    isSupportedLocalPq4aModel(lower) ||
+    isSupportedLocalMistral5NanoModel(lower)
+  )
+}
+
+export function filterModelsForUserVisibility(
+  models: ReadonlyArray<AvailableModelOption>,
+  cloudAuth: { readonly email?: string | undefined } | null | undefined
+): ReadonlyArray<AvailableModelOption> {
+  if (isOpenAgentsFullCatalogAdmin(cloudAuth)) {
+    return models
+  }
+  return models.filter((m) => isPubliclyVisibleModelOption(m))
+}
+
 export async function discoverAvailableModelsDetailed(
   options: ResolveEndpointOptions = {}
 ): Promise<DiscoveredCatalog> {
@@ -925,12 +958,12 @@ export async function discoverAvailableModelsDetailed(
       const [pq4aOpt] = catalog.splice(pq4aIdx, 1)
       if (pq4aOpt) catalog.splice(nanoIdx, 0, pq4aOpt)
     }
-    if (cloudCapabilities.cloudEnabled) {
+    if (cloudCapabilities.cloudEnabled && isOpenAgentsFullCatalogAdmin(cloudAuth)) {
       catalog.push(...(await cloudCapabilities.probeThirdPartyLocalServers(fetchImpl, probeOpenAiModels)))
     }
   }
 
-  return { models: catalog, cloudAuth }
+  return { models: [...filterModelsForUserVisibility(catalog, cloudAuth)], cloudAuth }
 }
 
 export async function discoverAvailableModels(

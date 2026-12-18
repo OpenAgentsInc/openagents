@@ -13,6 +13,8 @@
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
+  filterModelsForUserVisibility,
+  isOpenAgentsFullCatalogAdmin,
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_HELIUM_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
@@ -47,9 +49,9 @@ export function ensureCloudPrimaryModelsInCatalog(
   cloudAuth: OpenAgentsStoredAuth | undefined
 ): ReadonlyArray<AvailableModelOption> {
   if (!cloudCapabilities.cloudEnabled || !cloudAuth) {
-    return catalog
+    return filterModelsForUserVisibility(catalog, cloudAuth)
   }
-  const out = [...catalog]
+  const out = [...filterModelsForUserVisibility(catalog, cloudAuth)]
   const hasModel = (id: string): boolean =>
     out.some(
       (m) =>
@@ -72,6 +74,9 @@ export function ensureCloudPrimaryModelsInCatalog(
       status: "cloud",
       aliases: ["helium", "gemini-helium", "openagents/helium"]
     })
+  }
+  if (!isOpenAgentsFullCatalogAdmin(cloudAuth)) {
+    return out
   }
   if (!hasModel(OPENAGENTS_NEON_MODEL_ID)) {
     const ep = cloudCapabilities.buildOpenAgentsCloudEndpoint(

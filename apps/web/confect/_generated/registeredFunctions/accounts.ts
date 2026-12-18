@@ -27,6 +27,7 @@ export default {
 ["getNetworkUsageSummary"]: RegisteredConvexFunction.register({ ...definitions["getNetworkUsageSummary"], handler: forward(definitions["getNetworkUsageSummary"].handler) }),
 ["getUsageSummaryInternal"]: RegisteredConvexFunction.register({ ...definitions["getUsageSummaryInternal"], handler: forward(definitions["getUsageSummaryInternal"].handler) }),
 ["getNetworkUsageSummaryInternal"]: RegisteredConvexFunction.register({ ...definitions["getNetworkUsageSummaryInternal"], handler: forward(definitions["getNetworkUsageSummaryInternal"].handler) }),
+["getModelDailyNetworkSpendInternal"]: RegisteredConvexFunction.register({ ...definitions["getModelDailyNetworkSpendInternal"], handler: forward(definitions["getModelDailyNetworkSpendInternal"].handler) }),
 ["checkSessionRevoked"]: RegisteredConvexFunction.register({ ...definitions["checkSessionRevoked"], handler: forward(definitions["checkSessionRevoked"].handler) }),
 ["revokeSessionInternal"]: RegisteredConvexFunction.register({ ...definitions["revokeSessionInternal"], handler: forward(definitions["revokeSessionInternal"].handler) }),
 ["upsertBalanceInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertBalanceInternal"], handler: forward(definitions["upsertBalanceInternal"].handler) }),

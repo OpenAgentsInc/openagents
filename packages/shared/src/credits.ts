@@ -6,6 +6,14 @@
  */
 
 export const USD_MICROS_PER_DOLLAR = 1_000_000
+export const HELIUM_FREE_MODEL_ID = "google/gemini-helium" as const
+export const HELIUM_DAILY_NETWORK_CAP_DOLLARS = 1000
+export const HELIUM_DAILY_NETWORK_CAP_MICROS =
+  HELIUM_DAILY_NETWORK_CAP_DOLLARS * USD_MICROS_PER_DOLLAR
+export const utcDayStartMs = (nowMs: number = Date.now()): number => {
+  const d = new Date(nowMs)
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
+}
 export const STARTER_CREDIT_DOLLARS = 10
 export const STARTER_CREDIT_MICROS = STARTER_CREDIT_DOLLARS * USD_MICROS_PER_DOLLAR
 export const STARTER_MAX_CLAIMS = 50

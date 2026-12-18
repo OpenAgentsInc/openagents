@@ -659,7 +659,7 @@ const resolveModelDescriptor = (input: {
       modelFamily: "inkling2_mini",
       maxCtxTokens: INKLING_64K_MAX_CTX_TOKENS,
       maxOutputTokens: INKLING_64K_MAX_OUTPUT_TOKENS,
-      isFreeTier: input.endpointKind === "chat",
+      isFreeTier: false,
       forceZdr: true,
       supportsVision: true
     }

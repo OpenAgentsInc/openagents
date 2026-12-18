@@ -13,7 +13,11 @@ import crypto from "node:crypto"
 import { performance } from "node:perf_hooks"
 import { Effect, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
-import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
+import {
+  HELIUM_FREE_MODEL_ID,
+  STARTER_CREDIT_DOLLARS,
+  utcDayStartMs
+} from "@openagentsinc/shared/credits.ts"
 import { parseGatewayRoutingControls } from "@openagentsinc/shared/gateway.ts"
 import {
   meshPrivacyTierSatisfies,
@@ -37,7 +41,11 @@ import {
 } from "@openagentsinc/shared/vertex-media.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { ConvexAdminClient } from "../ConvexAdminClient.ts"
-import { CreditLedgerService } from "../CreditLedgerService.ts"
+import {
+  CreditLedgerService,
+  isHeliumFreePromoEnabled,
+  resolveHeliumDailyNetworkCapMicros
+} from "../CreditLedgerService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { GatewayV1Error, GatewayV1Service } from "../GatewayV1Service.ts"
 import {
@@ -394,6 +402,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               ? Math.trunc(rawFreeLimitEnv)
               : undefined)
         })
+      const heliumDailyCache = {
+        dayStartMs: 0,
+        baseSpendMicros: 0,
+        localDeltaMicros: 0,
+        fetchedAtMs: 0
+      }
       const shouldPollFleetHealth =
         options?.enableFleetHealthPolling ?? (fleetRouter.getBackends().length > 0)
       if (shouldPollFleetHealth && fleetRouter.getBackends().length > 0) {
@@ -706,6 +720,45 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           const isFreeTier = normalized.value.isFreeTier
           const isPlaygroundZdr = headerPlaygroundZdr || isFreeTier
 
+          // Free Gemini Helium for any logged-in user (no per-user credit/rate limits),
+          // subject to a network-wide daily spend cap ($1,000/day UTC by default).
+          const isHeliumModel = normalized.value.model === HELIUM_FREE_MODEL_ID
+          let isFreeHeliumTurn = false
+          let heliumDailyCapHit = false
+          const heliumCapMicros = resolveHeliumDailyNetworkCapMicros()
+          if (
+            isHeliumModel &&
+            !effectiveIsPrivate &&
+            isHeliumFreePromoEnabled() &&
+            heliumCapMicros > 0
+          ) {
+            const nowMs = Date.now()
+            const dayStartMs = utcDayStartMs(nowMs)
+            if (heliumDailyCache.dayStartMs !== dayStartMs) {
+              heliumDailyCache.dayStartMs = dayStartMs
+              heliumDailyCache.baseSpendMicros = 0
+              heliumDailyCache.localDeltaMicros = 0
+              heliumDailyCache.fetchedAtMs = 0
+            }
+            if (
+              creditLedger?.getModelDailyNetworkSpend &&
+              (heliumDailyCache.fetchedAtMs === 0 || nowMs - heliumDailyCache.fetchedAtMs >= 15_000)
+            ) {
+              const snap = yield* creditLedger.getModelDailyNetworkSpend(HELIUM_FREE_MODEL_ID, nowMs)
+              heliumDailyCache.dayStartMs = snap.dayStartMs
+              heliumDailyCache.baseSpendMicros = snap.spendUsdMicros
+              heliumDailyCache.localDeltaMicros = 0
+              heliumDailyCache.fetchedAtMs = nowMs
+            }
+            const todayHeliumSpendMicros =
+              heliumDailyCache.baseSpendMicros + heliumDailyCache.localDeltaMicros
+            if (todayHeliumSpendMicros < heliumCapMicros) {
+              isFreeHeliumTurn = true
+            } else {
+              heliumDailyCapHit = true
+            }
+          }
+
           if (isFreeTier) {
             const rlKey = extractClientRateLimitKey(req, principal)
             const verdict = freeTierRateLimiter.checkAndConsume(rlKey)
@@ -730,10 +783,27 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             }
           }
 
-          if (!effectiveIsPrivate && !isFreeTier && meterCredits && creditLedger.enforceBalance) {
+          if (
+            !effectiveIsPrivate &&
+            !isFreeTier &&
+            !isFreeHeliumTurn &&
+            meterCredits &&
+            creditLedger.enforceBalance
+          ) {
             const summary =
               resolvedBilling.summary ?? (yield* creditLedger.getAccountSummary(billingAccountId))
             if (summary.balanceUsdMicros <= 0) {
+              if (heliumDailyCapHit) {
+                const capDollars = Math.round(heliumCapMicros / 1_000_000)
+                return yield* jsonResponse(
+                  {
+                    error: `Today's $${capDollars.toLocaleString("en-US")} network-wide free Gemini Helium budget has been reached. Resets at 00:00 UTC, or add USD credits to continue.`,
+                    code: "helium_daily_cap_reached",
+                    dailyCapUsdMicros: heliumCapMicros
+                  },
+                  429
+                )
+              }
               const expired = Boolean(summary.starterGrant?.expired)
               return yield* jsonResponse(
                 {
@@ -1244,7 +1314,21 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             webSearchOutcome,
             vlmRewriteResult,
             isPlaygroundZdr,
-            isFreeTier,
+            isFreeTier: isFreeTier || isFreeHeliumTurn,
+            ...(isHeliumModel
+              ? {
+                  onUsageRecorded: (costMicros: number) => {
+                    const dayStartMs = utcDayStartMs(Date.now())
+                    if (heliumDailyCache.dayStartMs !== dayStartMs) {
+                      heliumDailyCache.dayStartMs = dayStartMs
+                      heliumDailyCache.baseSpendMicros = 0
+                      heliumDailyCache.localDeltaMicros = 0
+                      heliumDailyCache.fetchedAtMs = 0
+                    }
+                    heliumDailyCache.localDeltaMicros += costMicros
+                  }
+                }
+              : {}),
             meterCredits,
             creditLedger,
             meshService,

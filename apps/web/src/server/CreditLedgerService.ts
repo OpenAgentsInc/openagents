@@ -3,6 +3,7 @@ import {
   AGENT_GITHUB_GRANT_TYPE,
   type AccountUsageSummarySnapshot,
   computeActiveBalanceFromRecords,
+  computeInferenceCostMicros,
   type CreditLedgerEntrySnapshot,
   type CreditLedgerPage,
   evaluateGitHubAccountAge,
@@ -17,7 +18,8 @@ import {
   STARTER_GRANT_TYPE,
   STARTER_MAX_CLAIMS,
   starterGitHubGrantId,
-  teamCreditAccountId
+  teamCreditAccountId,
+  utcDayStartMs
 } from "@openagentsinc/shared/credits.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { normalizeUsageTimeZone } from "@openagentsinc/shared/usage.ts"
@@ -31,6 +33,8 @@ import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
 import {
   buildPublicCreditStatus,
   emptyAccountCreditSummary as emptySummary,
+  isHeliumFreePromoEnabled,
+  resolveHeliumDailyNetworkCapMicros,
   resolveStarterMaxClaims,
   type AccountBillingProfileRecord,
   type AccountCreditSummary,
@@ -44,11 +48,14 @@ import {
   type GitHubClaimCheck,
   type GrantCreditsResult,
   type GrantTeamCreditsResult,
+  type ModelDailyNetworkSpendSnapshot,
   type UpdateAccountBillingProfileInput
 } from "./lib/creditLedgerTypes.ts"
 
 export {
   buildPublicCreditStatus,
+  isHeliumFreePromoEnabled,
+  resolveHeliumDailyNetworkCapMicros,
   resolveStarterMaxClaims,
   type AccountBillingProfileRecord,
   type AccountCreditSummary,
@@ -1082,6 +1089,37 @@ export class CreditLedgerService extends Context.Service<
           }
         }),
 
+      getModelDailyNetworkSpend: (model, nowMs) =>
+        Effect.sync(() => {
+          const now = nowMs ?? Date.now()
+          const dayStartMs = utcDayStartMs(now)
+          const cleanModel = model.trim().toLowerCase()
+          if (cleanModel.length === 0) {
+            return { model: cleanModel, dayStartMs, spendUsdMicros: 0, requests: 0 }
+          }
+          let spendUsdMicros = 0
+          let requests = 0
+          for (const entries of ledgerByAccount.values()) {
+            for (const entry of entries) {
+              if (entry.kind !== "debit") continue
+              if (entry.createdAtMs < dayStartMs || entry.createdAtMs >= dayStartMs + 86_400_000) {
+                continue
+              }
+              const rowModel = (entry.model ?? "").trim().toLowerCase()
+              if (rowModel !== cleanModel) continue
+              requests += 1
+              const computed = computeInferenceCostMicros({
+                model: rowModel,
+                inputTokens: entry.inputTokens,
+                outputTokens: entry.outputTokens + entry.reasoningTokens,
+                cachedInputTokens: entry.cachedTokens
+              })
+              spendUsdMicros += Math.max(computed, Math.max(0, Math.trunc(entry.amountMicros)))
+            }
+          }
+          return { model: cleanModel, dayStartMs, spendUsdMicros, requests }
+        }),
+
       listGrants: (accountId) =>
         Effect.sync(() =>
           [...(grantsByAccount.get(accountId.trim()) ?? [])].sort(
@@ -1422,6 +1460,24 @@ export class CreditLedgerService extends Context.Service<
               dailySeries: []
             }))
           ),
+
+      getModelDailyNetworkSpend: (model, nowMs) => {
+        const cleanModel = model.trim().toLowerCase()
+        const dayStartMs = utcDayStartMs(nowMs ?? Date.now())
+        return convex
+          .query<ModelDailyNetworkSpendSnapshot>("accounts:getModelDailyNetworkSpendInternal", {
+            model: cleanModel,
+            ...(nowMs !== undefined ? { nowMs } : {})
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              model: cleanModel,
+              dayStartMs,
+              spendUsdMicros: 0,
+              requests: 0
+            }))
+          )
+      },
 
       listGrants: (accountId) =>
         convex

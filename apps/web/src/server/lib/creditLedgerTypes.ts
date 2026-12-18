@@ -3,6 +3,7 @@ import type { BillingAddress } from "@openagentsinc/shared/billing.ts"
 import {
   evaluateGitHubAccountAge,
   formatUsdCredits,
+  HELIUM_DAILY_NETWORK_CAP_MICROS,
   parseTeamCreditAccountId,
   STARTER_CREDIT_EXPIRY_DAYS,
   STARTER_CREDIT_MICROS,
@@ -34,6 +35,34 @@ export const resolveStarterMaxClaims = (
     }
   }
   return STARTER_MAX_CLAIMS
+}
+
+export const resolveHeliumDailyNetworkCapMicros = (
+  env: Readonly<Record<string, string | undefined>> = buildChildProcessEnv()
+): number => {
+  const raw = (env["OA_HELIUM_DAILY_NETWORK_CAP_USD"] ?? "").trim()
+  if (raw.length > 0) {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return Math.round(parsed * 1_000_000)
+    }
+  }
+  return HELIUM_DAILY_NETWORK_CAP_MICROS
+}
+
+export const isHeliumFreePromoEnabled = (
+  env: Readonly<Record<string, string | undefined>> = buildChildProcessEnv()
+): boolean => {
+  const raw = (env["OA_HELIUM_FREE_PROMO_ENABLED"] ?? "").trim().toLowerCase()
+  if (raw === "0" || raw === "false" || raw === "no" || raw === "off") return false
+  return true
+}
+
+export interface ModelDailyNetworkSpendSnapshot {
+  readonly model: string
+  readonly dayStartMs: number
+  readonly spendUsdMicros: number
+  readonly requests: number
 }
 
 export interface AccountCreditSummary {
@@ -223,6 +252,10 @@ export interface CreditLedgerServiceApi {
     nowMs?: number,
     timeZone?: string
   ) => Effect.Effect<NetworkUsageSummarySnapshot>
+  readonly getModelDailyNetworkSpend?: (
+    model: string,
+    nowMs?: number
+  ) => Effect.Effect<ModelDailyNetworkSpendSnapshot>
   readonly listGrants?: (
     accountId: string
   ) => Effect.Effect<ReadonlyArray<RawCreditGrantRecord>>

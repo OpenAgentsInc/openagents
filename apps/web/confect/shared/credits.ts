@@ -497,8 +497,12 @@ export const recordCreditLedgerEntryInTx = (input: CreditLedgerRecordInput) =>
       0,
       Math.trunc(Number.isFinite(input.amountMicros) ? input.amountMicros : 0),
     );
-    if (magnitude <= 0) return null;
-    const deltaMicros = input.kind === "grant" ? magnitude : -magnitude;
+    const hasTokens =
+      (input.inputTokens ?? 0) > 0 ||
+      (input.outputTokens ?? 0) > 0 ||
+      (input.reasoningTokens ?? 0) > 0;
+    if (magnitude <= 0 && !hasTokens) return null;
+    const deltaMicros = input.kind === "grant" ? magnitude : magnitude > 0 ? -magnitude : 0;
     const balanceAfterMicros = Math.max(
       0,
       Math.trunc(

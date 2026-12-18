@@ -11,6 +11,7 @@ export const getCreditStatus = registeredFunctions.getCreditStatus;
 export const getCreditStatusInternal = registeredFunctions.getCreditStatusInternal;
 export const getNetworkUsageSummary = registeredFunctions.getNetworkUsageSummary;
 export const getNetworkUsageSummaryInternal = registeredFunctions.getNetworkUsageSummaryInternal;
+export const getModelDailyNetworkSpendInternal = registeredFunctions.getModelDailyNetworkSpendInternal;
 export const getReferralStats = registeredFunctions.getReferralStats;
 export const getUsageSummary = registeredFunctions.getUsageSummary;
 export const getUsageSummaryInternal = registeredFunctions.getUsageSummaryInternal;

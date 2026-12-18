@@ -1659,7 +1659,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               : st.githubAlreadyClaimedByOther
                 ? `Grant:   @${st.githubLogin ?? "this GitHub account"} already claimed its $10 credits`
                 : `Grant:   $10 ready to claim (${st.starterClaimsRemaining}/${st.starterClaimsCap} left) — run /claim`
-      transcript.appendNotice(`Credits: ${st.balanceFormatted}\n${ghLine}\n${grantLine}`, theme.feedback.success)
+      transcript.appendNotice(`Credits: ${st.balanceFormatted}\nHelium:  Free while logged in (network-wide $1,000/day cap)\n${ghLine}\n${grantLine}`, theme.feedback.success)
       return
     }
     transcript.appendNotice("OpenAgents Cloud credits (/credits) are not included in the local-only build.", theme.text.secondary)

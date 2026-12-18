@@ -505,6 +505,7 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
   readonly vlmRewriteResult: VlmMultimodalRewriteOutput | null
   readonly isPlaygroundZdr: boolean
   readonly isFreeTier: boolean
+  readonly onUsageRecorded?: ((costMicros: number) => void) | undefined
   readonly meterCredits: boolean
   readonly creditLedger: CreditLedgerServiceApi | null
   readonly meshService: MeshServiceApi | null
@@ -558,6 +559,7 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
       vlmRewriteResult,
       isPlaygroundZdr,
       isFreeTier,
+      onUsageRecorded,
       meterCredits,
       creditLedger,
       options,
@@ -589,14 +591,16 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
       Effect.gen(function*() {
         if (!shouldRecordUsage || !creditLedger || !usage) return
         const hasTokens = usage.inputTokens > 0 || usage.outputTokens > 0
-        const costMicros = !shouldBillTurn
-          ? 0
-          : computeInferenceCostMicros({
-              model: normalized.model,
-              inputTokens: usage.inputTokens,
-              outputTokens: usage.outputTokens,
-              cachedInputTokens: usage.cachedInputTokens
-            })
+        const computedUpstreamCostMicros = computeInferenceCostMicros({
+          model: normalized.model,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cachedInputTokens: usage.cachedInputTokens
+        })
+        if (onUsageRecorded && computedUpstreamCostMicros > 0) {
+          onUsageRecorded(computedUpstreamCostMicros)
+        }
+        const costMicros = !shouldBillTurn ? 0 : computedUpstreamCostMicros
         if (costMicros <= 0 && !hasTokens) return
         const reasoningTokens = Math.min(
           usage.outputTokens,

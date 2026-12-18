@@ -207,6 +207,13 @@ export const PublicUsageSummaryResult = Schema.Struct({
   starterCapReached: Schema.Boolean,
 });
 
+export const ModelDailyNetworkSpendResult = Schema.Struct({
+  model: Schema.String,
+  dayStartMs: Schema.Number,
+  spendUsdMicros: Schema.Number,
+  requests: Schema.Number,
+});
+
 export const NetworkUsageSummaryResult = Schema.Struct({
   activeAccounts: Schema.Number,
   todayTokens: Schema.Number,
@@ -450,6 +457,16 @@ export default GroupSpec.make()
         timeZone: Schema.optional(Schema.String),
       }),
       returns: () => NetworkUsageSummaryResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getModelDailyNetworkSpendInternal",
+      args: () => ({
+        model: Schema.String,
+        nowMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => ModelDailyNetworkSpendResult,
     }),
   )
   .addFunction(

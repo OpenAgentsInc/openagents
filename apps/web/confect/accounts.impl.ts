@@ -8,6 +8,7 @@ import accountsSpec, { InvalidSessionRevocationError } from "./accounts.spec";
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
 import {
+  computeInferenceCostMicros,
   deductAccountCreditsInTx,
   executeCreditGrantInTx as executeCreditGrantCoreInTx,
   isStarterGrantType,
@@ -1182,6 +1183,49 @@ const getNetworkUsageSummaryInternal = FunctionImpl.make(
     }),
 );
 
+const getModelDailyNetworkSpendInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "getModelDailyNetworkSpendInternal",
+  ({ model, nowMs }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const now = nowMs ?? Date.now();
+      const d = new Date(now);
+      const dayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+      const cleanModel = model.trim().toLowerCase();
+      if (cleanModel.length === 0) {
+        return { model: cleanModel, dayStartMs, spendUsdMicros: 0, requests: 0 };
+      }
+      const rows = yield* reader
+        .table("creditLedger")
+        .index("by_creation_time")
+        .collect()
+        .pipe(Effect.orDie);
+      let spendUsdMicros = 0;
+      let requests = 0;
+      for (const row of rows) {
+        if (row.kind !== "debit") continue;
+        if (row.createdAtMs < dayStartMs || row.createdAtMs >= dayStartMs + 86_400_000) continue;
+        const rowModel = (row.model ?? "").trim().toLowerCase();
+        if (rowModel !== cleanModel) continue;
+        requests += 1;
+        const inputTokens = Math.max(0, Math.trunc(row.inputTokens ?? 0));
+        const outputTokens = Math.max(0, Math.trunc(row.outputTokens ?? 0));
+        const reasoningTokens = Math.max(0, Math.trunc(row.reasoningTokens ?? 0));
+        const cachedTokens = Math.max(0, Math.trunc(row.cachedTokens ?? 0));
+        const computed = computeInferenceCostMicros({
+          model: rowModel,
+          inputTokens,
+          outputTokens: outputTokens + reasoningTokens,
+          cachedInputTokens: cachedTokens,
+        });
+        spendUsdMicros += Math.max(computed, Math.max(0, Math.trunc(row.amountMicros)));
+      }
+      return { model: cleanModel, dayStartMs, spendUsdMicros, requests };
+    }),
+);
+
 const getUsageSummary = FunctionImpl.make(
   schema,
   accountsSpec,
@@ -1564,6 +1608,7 @@ export default GroupImpl.make(schema, accountsSpec)
     Layer.provide(getNetworkUsageSummary),
     Layer.provide(getUsageSummaryInternal),
     Layer.provide(getNetworkUsageSummaryInternal),
+    Layer.provide(getModelDailyNetworkSpendInternal),
     Layer.provide(checkSessionRevoked),
     Layer.provide(revokeSessionInternal),
     Layer.provide(upsertBalanceInternal),
