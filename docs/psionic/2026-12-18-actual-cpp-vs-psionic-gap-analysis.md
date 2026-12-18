@@ -1,6 +1,7 @@
 # `actual-cpp` vs. `Psionic` — Forensic Architecture & Gap Analysis (`2026-12-18`)
 
 > **Audited Repositories & Pinned Revisions**
+> - **Tracking Epic & Issues:** Master Epic [`OpenAgentsInc/openagents#14854`](https://github.com/OpenAgentsInc/openagents/issues/14854) · `OpenAgentsInc/psionic` [`#1275`–`#1281`](https://github.com/OpenAgentsInc/psionic/issues/1275) · `OpenAgentsInc/openagents` [`#14851`–`#14853`](https://github.com/OpenAgentsInc/openagents/issues/14851)
 > - **`actual-computer/actual-cpp`:** `f142862f4` (`master`, cloned at `~/work/projects/repos/actual-cpp`), diffed directly against its merged upstream `ggml-org/llama.cpp` baseline `ce045362e` (`2026-12-17`, 3,172 upstream commits merged in `6b577a1de`). License: MIT (`vendor/toks` v0.3.4 at `9bdb818c` under Apache-2.0).
 > - **`OpenAgentsInc/psionic` (`~/work/psionic`):** `origin/main` at `12366d22` (`vendor/psionic` submodule in `openagents` at `48da79b1`; shipped prebuilt sidecar bundle `v0.4.5`). License: Apache-2.0.
 > - **`OpenAgentsInc/openagents` (`Psionic Code` & `@openagentsinc/agent`):** `origin/main` at `299c5b384b` (`psionic-code` `v0.3.0`).
@@ -217,21 +218,21 @@ We should **never** replace `Psionic`'s Coax `#authority` architecture or import
 
 ### Tier `P0` — Immediate Speed, Accuracy & Portability Wins
 
-#### `AC-01` — Bit-Exact Power-of-Two Row-Scaled `f16` `matmul2d` + Startup Self-Test on Apple M5
+#### `AC-01` ([`psionic#1275`](https://github.com/OpenAgentsInc/psionic/issues/1275)) — Bit-Exact Power-of-Two Row-Scaled `f16` `matmul2d` + Startup Self-Test on Apple M5
 - **Where:** `psionic/lib/qwen4/kernels-m5-tensorops.coax`, `psionic/platform/qwen4-metal.c`, `psionic/platform/inkling-metal.c`.
 - **What to build:**
   1. Implement `q4k_cvt_tf32_scaled_f16` (`#authority`-checked scalar math in Coax + Metal 4 kernel): per token row $m$, compute $\text{amax} = \max_j |x_{m,j}|$, choose $s = \text{clamp}(16 - e, -100, 100)$ where $\text{amax} \in [2^{e-1}, 2^e)$, mask `f32` to `tf32` (`bits & 0xFFFFE000u`), write `half(ldexp(tf32(x), s))`, store row undo factor $2^{-s}$, and set `row_fallback_f32[m] = 1` iff non-finite, $e > 40$, or any nonzero $|x| < \max(\text{amax} \cdot 2^{-30}, 2^{-100})$.
   2. Multiply `matmul2d` `f32` accumulators by $2^{-s}$ in the epilogue (falling back per-tile to `f32` when `any(row_fallback_f32)`).
   3. Run a `<= 2 ms` **on-device startup self-test** at `qwen4_metal` init comparing `matmul2d` (`f16` row-scaled and `int8`/`int4b`) against the reference simdgroup kernel, enabling `QWEN4_M4_VERIFY_MM` **by default** whenever bit-exactness holds (`~41.8 ms -> ~35.9 ms/verify`, **`+16%` faster local `DFlash2` coding decode** with `0` MoE router flips).
 
-#### `AC-02` — NVIDIA `GB10` (`sm_121`, DGX Spark) Hardware Profile & In-Place `Q4_K` `int8` `mbarrier` Ring
+#### `AC-02` ([`psionic#1276`](https://github.com/OpenAgentsInc/psionic/issues/1276)) — NVIDIA `GB10` (`sm_121`, DGX Spark) Hardware Profile & In-Place `Q4_K` `int8` `mbarrier` Ring
 - **Where:** `psionic/lib/qwen4/hw-policy.coax`, `psionic/lib/qwen4/kernels-cuda.coax`, `psionic/platform/qwen4-cuda.c`, `packages/agent/src/sidecars/hardwarePolicy.ts`.
 - **What to build:**
   1. Detect `cc == 1210` (`sm_121`, `GB10`) and unified/integrated CUDA memory (`cuDeviceGetAttribute(CU_DEVICE_ATTRIBUTE_INTEGRATED)`): treat host+GPU RAM as unified in `memory-budget.coax` / `hardwarePolicy.ts` (just like Apple Silicon, never double-counting host margins or pretending CPU layer offload frees unified LPDDR5X).
   2. Add L2-size-aware tile rasterization and `mbarrier`-ring minimum-token gates in `hw-policy.coax` (`>= 1,024` tokens for `Q8_0` / `>= 512` for `Q4_K` on `GB10`'s `24 MiB` L2 vs. `>= 256` on `sm_120`'s `128 MiB` L2).
   3. For non-`NVFP4` (`sm_80`–`sm_89` Ada/Ampere and `GB10` strict-`Q4_K_M` mode), adopt the zero-repack `144 B` `cp.async.cg` + single-`ldmatrix.x4` nibble-mask/shift `m16n8k32` `int8` GEMM + superblock `f16` min-MMA epilogue, placing `mbarrier`s in **static `__shared__` memory** and adding a `PSIONIC_CUDA_RING_DEBUG_STALL=1` warp-sleep race check to `qwen4-cuda` tests.
 
-#### `AC-03` — Portable Linux `glibc >= 2.34` Sidecar Compatibility Shim
+#### `AC-03` ([`openagents#14851`](https://github.com/OpenAgentsInc/openagents/issues/14851)) — Portable Linux `glibc >= 2.34` Sidecar Compatibility Shim
 - **Where:** `psionic/platform/linux-glibc-compat.c`, linked into `qwen4-cuda-build.sh`, `inkling-cuda-build.sh`, `nemochonk-cuda-build.sh`, `decision-build.sh`, and `runtime/local/swarm-build.sh`.
 - **What to build:**
   1. Compile a tiny clean-room C17 TU with `-U_GNU_SOURCE` providing weak C99-forwarding definitions for `__isoc23_strtol`, `__isoc23_strtoll`, `__isoc23_strtoul`, `__isoc23_strtoull`, and `__isoc23_sscanf`, plus a `getrandom(2)`-backed weak `arc4random` and `.symver` + `-Wl,--wrap=fmod,--wrap=fmodf` bound to `GLIBC_2.2.5` (`x86_64`) / `GLIBC_2.17` (`aarch64`).
@@ -241,32 +242,32 @@ We should **never** replace `Psionic`'s Coax `#authority` architecture or import
 
 ### Tier `P1` — High-Leverage Serving, Supervision, Tokenizer & Wire Upgrades
 
-#### `AC-04` — `--parent-pid <PID>` Zero-Orphan Watchdog Across All Psionic Sidecars
+#### `AC-04` ([`openagents#14852`](https://github.com/OpenAgentsInc/openagents/issues/14852)) — `--parent-pid <PID>` Zero-Orphan Watchdog Across All Psionic Sidecars
 - **Where:** `psionic/platform/` (`qwen4-serve.c`, `inkling-serve.c`, `nemochonk-serve.c`, `decision-serve.c`), `packages/agent/src/sidecars/supervisor.ts`, `apps/psionic-code/src/modes/acp.ts`, `apps/psionic-code/src/daemon/server.ts`.
 - **What to build:**
   - Add `--parent-pid <PID>` using `kqueue` (`EVFILT_PROC`, `NOTE_EXIT`) on macOS, `pidfd_open` / `poll` (with `kill(pid, 0)` fallback) on Linux, and `OpenProcess(SYNCHRONIZE)` + `WaitForSingleObject` on Windows so parent death triggers immediate clean shutdown, releasing `/tmp/psionic-metal-heavy.lock` and multi-GiB GPU allocations in `< 50 ms`.
   - Pass `--parent-pid ${process.pid}` whenever Desktop (`OpenAgents.app`), `psi` daemon, `psi acp`, or `psionic-decision-serve` spawns a child sidecar, while preserving detached persistence (`no --parent-pid`) for standalone interactive `psi` TUI restarts.
 
-#### `AC-05` — `#authority` GGUF Tokenizer Fingerprinting, Load-Time Canary Gate & Bounded-Chunk SIMD BPE
+#### `AC-05` ([`psionic#1277`](https://github.com/OpenAgentsInc/psionic/issues/1277)) — `#authority` GGUF Tokenizer Fingerprinting, Load-Time Canary Gate & Bounded-Chunk SIMD BPE
 - **Where:** `psionic/lib/qwen4/gguf-admit.coax`, `psionic/lib/tokenizer-families.coax`, `psionic/platform/qwen4-tokenizer.c`, `psionic/platform/decision-serve.c`.
 - **What to build:**
   1. Add `gguf_vocab_fingerprint` (`64`-bit FNV-1a over `tokenizer.ggml.pre`, all token bytes, token attribute classes, and merge list) + a 6-string load-time canary self-check to `gguf-admit.coax` so fine-tuned or community-repacked GGUFs with subtle normalizer/added-token drift (`space_to_metaspace`, NFC vs. raw) are caught immediately at load rather than silently corrupting tool-call tokens.
   2. Adopt `toks`'s certified `32 KiB` pre-tokenizer boundary chunking + thread-local zero-alloc scratch arena across `qwen4-tokenizer.c` and `decision-serve.c`, eliminating heap churn and worst-case long-file tokenization latency when `Psionic Code` ingests large tool outputs or repo diffs. *(Note: `actual-computer/toks` is Apache-2.0 — compatible with `OpenAgentsInc/psionic`'s Apache-2.0 license with `NOTICE` attribution if we ever want broad 16-family GGUF vocabulary coverage, though keeping Coax `#authority` special-token segment isolation on top remains mandatory.)*
 
-#### `AC-06` — Tail-First Prompt Finishing, `WY-GDN` `min_chunk` Guard, Bounded Speculation Probing & `N=1` Clock-Invariance
+#### `AC-06` ([`psionic#1278`](https://github.com/OpenAgentsInc/psionic/issues/1278)) — Tail-First Prompt Finishing, `WY-GDN` `min_chunk` Guard, Bounded Speculation Probing & `N=1` Clock-Invariance
 - **Where:** `psionic/lib/serve-batch.coax`, `psionic/lib/spec-control.coax`, `psionic/platform/batch-scheduler.c`, `psionic/platform/qwen4-serve.c`.
 - **What to build (with `0` surviving Coax mutants):**
   1. **`serve-batch.coax`:** Prioritize prompts with `remaining <= min(max(ubatch / 8, 4), 64)` into a leading sub-view right after active decode tokens so short/finishing turns emit TTFT immediately ahead of long background prefills; enforce `min_chunk = 64` when `used > 0` on hybrid `WY-64` GDN models so partial tail slices never accidentally drop onto sequential recurrent kernels.
   2. **`spec-control.coax`:** Add periodic neighbor/short-`K` probing (`probe_every = 8`) gated by a cumulative `probe_share <= 0.005` (`0.5%`) token-cost budget so unvisited draft lengths stay calibrated across prose-to-code phase transitions, **and** lock `N = 1` single-slot neural draft length to a clock-invariant deterministic schedule so `temperature = 0` single-user runs remain bit-reproducible regardless of system load jitter.
   3. **`qwen4-serve.c` / `batch-scheduler.c`:** Parallelize multi-slot CPU sampler + grammar mask application across slots on `C >= 4` cloud TEE serving (`oa-conf-h100-*`, `oa-conf-g4-*`).
 
-#### `AC-07` — Multi-Slot Shared KV Per-Sequence Block Masks & Wide `17..64`-Row Metal MMA Verify
+#### `AC-07` ([`psionic#1279`](https://github.com/OpenAgentsInc/psionic/issues/1279)) — Multi-Slot Shared KV Per-Sequence Block Masks & Wide `17..64`-Row Metal MMA Verify
 - **Where:** `psionic/lib/qwen4/attention.coax`, `psionic/lib/qwen4/kernels.coax`, `psionic/platform/qwen4-metal.c`, `psionic/platform/qwen4-cuda.c`.
 - **What to build:**
   1. Track per-slot KV block ownership bitmaps in multi-slot mode (`--max-slots > 1`) and scan active query rows in partial attention tiles so FlashAttention / QSA skips blocks owned by other slots or masked causal tails.
   2. Extend M1–M4 Metal few-row simdgroup MMA tiles from `<= 16` up to `64` rows (and add row-list KV gather for `head_dim = 256` long caches on M3 Ultra workstations).
 
-#### `AC-08` — `--zdr`-Safe Bounded `/v1/responses` Chaining (`previous_response_id`) & `/v1/responses/compact`
+#### `AC-08` ([`openagents#14853`](https://github.com/OpenAgentsInc/openagents/issues/14853)) — `--zdr`-Safe Bounded `/v1/responses` Chaining (`previous_response_id`) & `/v1/responses/compact`
 - **Where:** `psionic/lib/responses/`, `psionic/platform/qwen4-serve.c`, `apps/psionic-code/src/chat/responsesWire.ts`, `apps/psionic-code/src/chat/provider.ts`.
 - **What to build:**
   1. Add an opt-in bounded in-memory response ring (`--responses-store-mib 64`, `<= 1,024` entries, `1 h` TTL, **automatically forced to `0` / disabled whenever `--zdr` is set**) to `psionic-qwen4-serve`, supporting `previous_response_id` delta appends and `/v1/responses/compact` coupled directly to `psionic-qwen4-serve`'s G1/G2 prefix cache slots.
@@ -276,13 +277,13 @@ We should **never** replace `Psionic`'s Coax `#authority` architecture or import
 
 ### Tier `P2` — Resilience & Lifecycle Hardening
 
-#### `AC-09` — Metal Command-Queue Fault Recovery & Capped Pinned-Host DMA Staging
+#### `AC-09` ([`psionic#1280`](https://github.com/OpenAgentsInc/psionic/issues/1280)) — Metal Command-Queue Fault Recovery & Capped Pinned-Host DMA Staging
 - **Where:** `psionic/platform/metal-host.m`, `psionic/platform/cuda-cc-worker.c`, `psionic/platform/l3-cache.c`.
 - **What to build:**
   1. In `metal-host.m`, when `MTLCommandBufferStatusError` occurs (e.g., macOS background GPU watchdog timeout under heavy desktop compositing), tear down and recreate `m4_queue` / `m4_alloc` / `m4_cb` cleanly, fail only the in-flight HTTP request, and keep the `24+ GiB` resident weight buffers alive instead of aborting the server process.
   2. Pre-fault host state buffers before device-to-host copies and account bounded page-locked staging buffers strictly inside `--cache-ram` / host memory budgets (`44ab838eb`, `70517057`).
 
-#### `AC-10` — GPU Weight-Lifecycle & Mutation Stress Harness (`test-cuda-weight-lifecycle` Pattern)
+#### `AC-10` ([`psionic#1281`](https://github.com/OpenAgentsInc/psionic/issues/1281)) — GPU Weight-Lifecycle & Mutation Stress Harness (`test-cuda-weight-lifecycle` Pattern)
 - **Where:** `psionic/tests/` & `psionic/tools/oa-qual-gate.coax`.
 - **What to build:**
   - Add a standalone `--pressure` lifecycle gate modeled on `actual-cpp`'s `test-cuda-weight-lifecycle.cpp`: exercise CUDA graph / Metal 4 argument-ring replay across dynamic `SGMV` LoRA hot-swaps, width transitions (`T=1` decode <-> `T=8` `DFlash2` verify <-> `T=4096` prefill), slot clones, and near-ceiling VRAM pressure with zero numerical drift and `0 B` leaks.
