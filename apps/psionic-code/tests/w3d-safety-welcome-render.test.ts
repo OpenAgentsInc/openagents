@@ -199,7 +199,7 @@ describe("Wave 3D — 4 Safety Guards, WelcomeCard, Purity & OpenTUI Live Render
     expect(wideLines[1]).toContain("▐▌ █ ▐▌  Psionic Code v0.2.0")
     expect(wideLines[2]).toContain("▝▜███▛▘  PQ4A · http://127.0.0.1:8093/v1")
     expect(wideLines[2]).not.toContain("effort:")
-    expect(wideLines[3]).toContain("   █     ~/work/openagents · ├ main")
+    expect(wideLines[3]).toContain("   █     ~/work/openagents · ⎇ main")
     expect(wideLines[4]).toMatch(/^└─+┘$/)
     for (const line of wideLines) {
       expect(line.length).toBeLessThanOrEqual(104)

@@ -49,7 +49,7 @@ export const PSIONIC_GLYPHS = {
   pause: "||",
   fastForward: "»»",
   coordinator: "◈",
-  branch: "├",
+  branch: "⎇",
   gear: "*",
   bash: "!",
   arrowDown: "↓",

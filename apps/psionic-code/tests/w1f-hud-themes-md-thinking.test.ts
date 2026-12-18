@@ -127,7 +127,7 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
     expect(rendered).not.toContain("»»")
     expect(rendered).toContain("◈ coordinator")
     expect(rendered).toContain("untrusted · /trust")
-    expect(rendered).toContain("├ wt-1/main")
+    expect(rendered).toContain("⎇ wt-1/main")
     expect(rendered).toContain("* 2 bg")
     expect(rendered).toContain("1 MCP server failed · /mcp")
     expect(rendered).toContain("10% until auto-compact")

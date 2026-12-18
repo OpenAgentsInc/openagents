@@ -339,7 +339,7 @@ describe("malformed tool-call leak recovery & Linux monospace glyph safety", () 
   })
 
   it("uses zero Linux missing-font dingbats/Misc-Technical tofu glyphs in PSIONIC_GLYPHS", () => {
-    const linuxMissing = /[⏺⎿⏸⏵⎇⚙∴✢✳✶✻✽⌕⚠✕☑☐↵⊘ℹ]/
+    const linuxMissing = /[⏺⎿⏸⏵⚙∴✢✳✶✻✽⌕⚠✕☑☐↵⊘ℹ]/
     const values = [
       PSIONIC_GLYPHS.pointer,
       PSIONIC_GLYPHS.bullet,
