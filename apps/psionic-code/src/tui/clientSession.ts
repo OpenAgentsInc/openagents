@@ -46,6 +46,9 @@ import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
   ChatProviderError,
   ChatTurnEvent,
+  matchCatalogModel,
+  optionToEndpoint,
+  resolveCanonicalLocalPsionicEndpoint,
   streamChatTurn,
   type AvailableModelOption,
   type ChatEndpoint,
@@ -98,7 +101,10 @@ export interface ClientServerBridgeLike {
     readonly sessionID?: string | undefined
     readonly cwd?: string | undefined
     readonly model?: string | undefined
+    readonly provider?: string | undefined
     readonly baseUrl?: string | undefined
+    readonly protocol?: string | undefined
+    readonly contextLimit?: number | undefined
     readonly systemPrompt?: string | undefined
     readonly permissionMode?: string | undefined
     readonly reasoningEffort?: string | undefined
@@ -318,20 +324,25 @@ export function handleClientSlashInput(
   }
   if (cmd === "model") {
     if (!arg) return { kind: "output", text: "", openModal: "model" }
-    const match = state.getCatalog().find((m) => m.id === arg || m.id.endsWith(`/${arg}`))
+    const match = matchCatalogModel(state.getCatalog(), arg)
+    if (match?.localPsionic && match.status === "local-installed") {
+      return {
+        kind: "boot-local-psionic",
+        option: match,
+        spec: match.localPsionic
+      }
+    }
+    if (match?.status === "not-installed") {
+      return {
+        kind: "output",
+        text: `Model '${match.id}' is not installed on disk yet. Opening /models to download or resume…`,
+        openModal: "models",
+        modalArgs: match.id
+      }
+    }
     const nextEp: ChatEndpoint = match
-      ? {
-          provider: match.provider,
-          protocol: match.protocol,
-          baseUrl: match.baseUrl,
-          model: match.id,
-          ...(match.apiKey !== undefined ? { apiKey: match.apiKey } : {}),
-          ...(match.headers !== undefined ? { headers: match.headers } : {}),
-          ...(match.sessionHeader !== undefined ? { sessionHeader: match.sessionHeader } : {}),
-          ...(match.contextLimit !== undefined ? { contextLimit: match.contextLimit } : {}),
-          ...(match.maxSlots !== undefined ? { maxSlots: match.maxSlots } : {})
-        }
-      : { ...state.getEndpoint(), model: arg }
+      ? optionToEndpoint(match)
+      : (resolveCanonicalLocalPsionicEndpoint(arg) ?? { ...state.getEndpoint(), model: arg })
     state.setEndpoint(nextEp)
     return {
       kind: "output",
@@ -504,7 +515,10 @@ export async function connectTuiClientSession(
         sessionID: options.sessionId,
         cwd,
         model: options.endpoint.model,
+        provider: options.endpoint.provider,
         baseUrl: options.endpoint.baseUrl,
+        protocol: options.endpoint.protocol,
+        contextLimit: options.endpoint.contextLimit,
         systemPrompt: effectiveSystemPrompt,
         permissionMode: options.permissionMode ?? "auto",
         reasoningEffort: options.reasoningEffort
@@ -515,7 +529,10 @@ export async function connectTuiClientSession(
           sessionID: options.sessionId,
           cwd,
           model: options.endpoint.model,
+          provider: options.endpoint.provider,
           baseUrl: options.endpoint.baseUrl,
+          protocol: options.endpoint.protocol,
+          contextLimit: options.endpoint.contextLimit,
           systemPrompt: effectiveSystemPrompt,
           permissionMode: options.permissionMode ?? "auto",
           reasoningEffort: options.reasoningEffort
@@ -617,6 +634,7 @@ export async function connectTuiClientSession(
     )
   }
 
+  let pendingConfigSyncCount = 0
   let eventSubActive = true
   uiEffectRunner.runFireAndForget(
     "tui.watchSharedEvents",
@@ -634,8 +652,22 @@ export async function connectTuiClientSession(
               const pm = parseAgentPermissionMode(data["permissionMode"])
               if (pm) permissionMode = pm
             }
-            if (typeof data["model"] === "string" && data["model"].trim().length > 0) {
-              endpoint = { ...endpoint, model: data["model"].trim() }
+            if (typeof data["model"] === "string" && data["model"].trim().length > 0 && pendingConfigSyncCount === 0) {
+              const nextModel = data["model"].trim()
+              const nextProvider =
+                typeof data["provider"] === "string" && data["provider"].trim().length > 0
+                  ? data["provider"].trim()
+                  : endpoint.provider
+              const nextBaseUrl =
+                typeof data["baseUrl"] === "string" && data["baseUrl"].trim().length > 0
+                  ? data["baseUrl"].trim()
+                  : endpoint.baseUrl
+              endpoint = {
+                ...endpoint,
+                model: nextModel,
+                provider: nextProvider,
+                baseUrl: nextBaseUrl
+              }
             }
             refreshTasksFromServer()
           }
@@ -733,16 +765,91 @@ export async function connectTuiClientSession(
       } satisfies TurnDiffStats)
   }
 
+  const computeEndpointSyncKey = (ep: ChatEndpoint): string =>
+    `${ep.provider}|${ep.protocol}|${ep.baseUrl}|${ep.model}|${String(ep.contextLimit ?? "")}`
+
+  const toEndpointConfigPatch = (ep: ChatEndpoint) => ({
+    model: ep.model,
+    provider: ep.provider,
+    baseUrl: ep.baseUrl,
+    protocol: ep.protocol,
+    ...(ep.contextLimit !== undefined ? { contextLimit: ep.contextLimit } : {})
+  })
+
+  let lastSyncedEndpointKey = computeEndpointSyncKey({
+    provider: createdSummary.provider || options.endpoint.provider,
+    protocol: options.endpoint.protocol,
+    baseUrl: createdSummary.baseUrl || options.endpoint.baseUrl,
+    model: createdSummary.model || options.endpoint.model,
+    ...(options.endpoint.contextLimit !== undefined
+      ? { contextLimit: options.endpoint.contextLimit }
+      : {})
+  })
+
   const syncConfigPatch = (patch: {
     readonly model?: string | undefined
+    readonly provider?: string | undefined
+    readonly baseUrl?: string | undefined
+    readonly protocol?: string | undefined
+    readonly contextLimit?: number | undefined
     readonly permissionMode?: string | undefined
     readonly reasoningEffort?: string | undefined
   }): void => {
+    const syncedKeyAtDispatch =
+      patch.model !== undefined || patch.baseUrl !== undefined || patch.provider !== undefined
+        ? computeEndpointSyncKey(endpoint)
+        : undefined
+    pendingConfigSyncCount += 1
     uiEffectRunner.runFireAndForget(
       "tui.configureSession",
-      client.configureSession(serverSessionId, patch).pipe(Effect.ignore)
+      client.configureSession(serverSessionId, patch).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (syncedKeyAtDispatch !== undefined && computeEndpointSyncKey(endpoint) === syncedKeyAtDispatch) {
+              lastSyncedEndpointKey = syncedKeyAtDispatch
+            }
+          })
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            pendingConfigSyncCount = Math.max(0, pendingConfigSyncCount - 1)
+          })
+        ),
+        Effect.ignore
+      )
     )
   }
+
+  const ensureServerEndpointSyncedEffect = (): Effect.Effect<void, ChatProviderError> =>
+    Effect.gen(function* () {
+      const targetEndpoint = endpoint
+      const targetKey = computeEndpointSyncKey(targetEndpoint)
+      if (lastSyncedEndpointKey === targetKey && pendingConfigSyncCount === 0) {
+        return
+      }
+      pendingConfigSyncCount += 1
+      yield* client
+        .configureSession(serverSessionId, {
+          ...toEndpointConfigPatch(targetEndpoint),
+          permissionMode,
+          reasoningEffort
+        })
+        .pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (computeEndpointSyncKey(endpoint) === targetKey) {
+                lastSyncedEndpointKey = targetKey
+              }
+            })
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              pendingConfigSyncCount = Math.max(0, pendingConfigSyncCount - 1)
+            })
+          ),
+          Effect.mapError((err) => new ChatProviderError({ message: err.message }))
+        )
+    })
 
   const controller: TuiSessionController = {
     getSessionId: () => sessionId,
@@ -758,7 +865,7 @@ export async function connectTuiClientSession(
     setEndpoint: (next) => {
       endpoint = next
       getRawHost()?.setEndpoint?.(next)
-      syncConfigPatch({ model: next.model })
+      syncConfigPatch(toEndpointConfigPatch(next))
     },
     getCatalog: () => catalog,
     getMode: () => mode,
@@ -769,7 +876,7 @@ export async function connectTuiClientSession(
       mode = sel.mode
       cloudAuth = sel.cloudAuth
       getRawHost()?.updateSelection?.(sel)
-      syncConfigPatch({ model: sel.endpoint.model })
+      syncConfigPatch(toEndpointConfigPatch(sel.endpoint))
     },
     cyclePrimaryModel: (): CyclePrimaryModelResult => {
       const cycled = selectNextPrimaryModel({
@@ -1048,6 +1155,11 @@ export async function connectTuiClientSession(
             content: prompt,
             ...(turnOpts.images && turnOpts.images.length > 0 ? { images: turnOpts.images } : {})
           })
+
+          // Always synchronize the active TUI endpoint (provider, baseUrl, protocol, model,
+          // contextLimit) to the server session BEFORE sending the turn so a switched local
+          // or cloud model can never race ahead of fire-and-forget configureSession.
+          yield* ensureServerEndpointSyncedEffect()
 
           const before = yield* client.getSession(serverSessionId).pipe(
             Effect.mapError((err) => new ChatProviderError({ message: err.message }))

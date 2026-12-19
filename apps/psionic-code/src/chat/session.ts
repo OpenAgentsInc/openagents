@@ -213,7 +213,10 @@ import {
   abortInFlightPsionicPrewarm,
   isLocalPsionicGlimmerEndpoint,
   isLocalPsionicQwen4Endpoint,
+  matchCatalogModel,
+  optionToEndpoint,
   prewarmPsionicQwen4Prefix,
+  resolveCanonicalLocalPsionicEndpoint,
   streamChatTurn,
   type AbortedTurnCommitResult,
   type AvailableModelOption,
@@ -2354,7 +2357,18 @@ export class ChatSession {
 
   setModel(model: string): void {
     const trimmed = model.trim()
-    if (trimmed.length > 0) this.setEndpoint({ ...this.endpoint, model: trimmed })
+    if (trimmed.length === 0) return
+    const matched = matchCatalogModel(this.catalog, trimmed)
+    if (matched) {
+      this.setEndpoint(optionToEndpoint(matched))
+      return
+    }
+    const localCanonical = resolveCanonicalLocalPsionicEndpoint(trimmed)
+    if (localCanonical) {
+      this.setEndpoint(localCanonical)
+      return
+    }
+    this.setEndpoint({ ...this.endpoint, model: trimmed })
   }
 
   getHistory(): ReadonlyArray<ChatMessage> { return this.history }

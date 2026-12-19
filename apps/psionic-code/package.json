@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/psionic-code",
-  "version": "0.4.0-rc.1",
+  "version": "0.4.0-rc.2",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",

@@ -90,11 +90,20 @@ export interface SessionDriverTurnOutcome {
   } | undefined
 }
 
+export interface SessionEndpointPatch {
+  readonly model?: string | undefined
+  readonly provider?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly protocol?: string | undefined
+  readonly contextLimit?: number | undefined
+}
+
 export interface PsionicSessionInstance {
   readonly getTitle?: () => string
   readonly setTitle?: (title: string) => void
   readonly getModel: () => string
   readonly setModel?: (model: string) => void
+  readonly setEndpoint?: (patch: SessionEndpointPatch) => void
   readonly getProvider: () => string
   readonly getBaseUrl: () => string
   readonly getPermissionMode: () => string

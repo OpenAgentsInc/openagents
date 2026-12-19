@@ -1573,7 +1573,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     return refreshSelection(activeMode)
   }).catch(() => {})
 
+  let activeBusyTaskLabel: string | undefined
   const runBusyTask = async (spinnerLabel: string, work: () => Promise<void>, opts?: { readonly errorPrefix?: string; readonly stopOnFinish?: boolean }): Promise<void> => {
+    activeBusyTaskLabel = spinnerLabel
     setComposerBusy(true)
     chrome.startSpinner(spinnerLabel, false)
     try {
@@ -1587,6 +1589,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         throw error
       }
     } finally {
+      activeBusyTaskLabel = undefined
       setComposerBusy(false)
       input.focus()
       renderer.requestRender()
@@ -2121,7 +2124,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (trimmed.length === 0) return
     const handleBusySubmission = async (): Promise<void> => {
       if (isSafeImmediateSlashCommand(trimmed)) { await executeSafeImmediateSlashCommand(trimmed); return }
-      const delivery: PromptDeliveryMode = opts?.delivery ?? "steer"
+      const delivery: PromptDeliveryMode =
+        activeBusyTaskLabel !== undefined ? "queue" : (opts?.delivery ?? "steer")
       if (delivery === "queue") {
         promptQueue.enqueue(trimmed, opts?.priority ?? "next", {
           displayUserText: typeof opts?.displayUserText === "string" ? opts.displayUserText : undefined,
@@ -2230,17 +2234,24 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               async () => {
                 const booted = await session!.ensureLocalPsionicPort!(targetPort, { onProgress: chrome.updateSpinnerVerb })
                 if (!booted) return
-                session!.setEndpoint({
+                const bootedEndpoint = {
                   provider: sw.provider,
-                  protocol: "openai",
+                  protocol: "openai" as const,
                   baseUrl: booted.baseUrl,
                   model: booted.id,
                   ...(booted.contextWindowTokens !== undefined
                     ? { contextLimit: booted.contextWindowTokens }
                     : {})
-                })
+                }
+                session!.setEndpoint(bootedEndpoint)
                 saveStoredPreferences({ model: booted.id, provider: sw.provider, baseUrl: booted.baseUrl })
                 await refreshSelection(activeMode)
+                if (
+                  session!.getEndpoint().baseUrl !== bootedEndpoint.baseUrl ||
+                  session!.getEndpoint().model !== bootedEndpoint.model
+                ) {
+                  session!.setEndpoint(bootedEndpoint)
+                }
                 transcript.appendNotice(`Started & switched to ${booted.label} (${booted.baseUrl}).`, theme.feedback.success)
                 chrome.updateChrome()
               },
@@ -2421,12 +2432,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           throw new Error("Local Psionic sidecar launcher is unavailable in this session.")
         }
         const booted = await session.bootLocalPsionicModel(action.spec, { onProgress: chrome.updateSpinnerVerb })
-        session.setEndpoint({
-          provider: booted.provider, protocol: "openai", baseUrl: booted.baseUrl, model: booted.model,
+        const bootedEndpoint = {
+          provider: booted.provider,
+          protocol: "openai" as const,
+          baseUrl: booted.baseUrl,
+          model: booted.model,
           ...(booted.contextWindowTokens !== undefined ? { contextLimit: booted.contextWindowTokens } : {})
-        })
+        }
+        session.setEndpoint(bootedEndpoint)
         saveStoredPreferences({ model: booted.model, provider: booted.provider, baseUrl: booted.baseUrl })
         await refreshSelection(activeMode)
+        if (
+          session.getEndpoint().baseUrl !== bootedEndpoint.baseUrl ||
+          session.getEndpoint().model !== bootedEndpoint.model
+        ) {
+          session.setEndpoint(bootedEndpoint)
+        }
         transcript.appendNotice(`Started & switched to ${action.spec.label} (${booted.baseUrl}).`, theme.feedback.success)
         chrome.updateChrome()
       }, { errorPrefix: `Failed to boot ${action.spec.label}`, stopOnFinish: true })

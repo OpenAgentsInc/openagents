@@ -601,6 +601,65 @@ export function isSupportedLocalModel(modelId: string): boolean {
   )
 }
 
+/**
+ * Resolve a canonical local Psionic loopback endpoint (`psionic-pq4a` `:8093`,
+ * `psionic-nemochonk` `:8095`, or `psionic-glimmer` `:8096`) from a model ID or alias.
+ */
+export function resolveCanonicalLocalPsionicEndpoint(modelId: string): ChatEndpoint | undefined {
+  if (isSupportedLocalPq4aModel(modelId)) {
+    return {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+  }
+  if (isSupportedLocalMistral5NanoModel(modelId)) {
+    return {
+      provider: "psionic-nemochonk",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8095/v1",
+      model: "local/mistral-5-nano"
+    }
+  }
+  if (isSupportedLocalMuseGlimmerModel(modelId)) {
+    return {
+      provider: "psionic-glimmer",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8096/v1",
+      model: "local/muse-glimmer-1.5"
+    }
+  }
+  return undefined
+}
+
+export function isLocalOnlyModelEndpoint(
+  endpoint: Pick<ChatEndpoint, "model" | "provider">
+): boolean {
+  const modelLower = endpoint.model.trim().toLowerCase()
+  const providerLower = endpoint.provider.trim().toLowerCase()
+  return (
+    modelLower.startsWith("local/") ||
+    providerLower === "psionic-pq4a" ||
+    providerLower === "psionic-nemochonk" ||
+    providerLower === "psionic-glimmer"
+  )
+}
+
+/**
+ * Hard fail-closed routing guard: a local Psionic model (`local/*` or `psionic-{pq4a,nemochonk,glimmer}`)
+ * must NEVER be dispatched to a non-loopback cloud gateway (e.g. `https://openagents.com/api/v1`).
+ */
+export function assertEndpointRoutingConsistency(endpoint: ChatEndpoint): void {
+  if (isLocalOnlyModelEndpoint(endpoint) && !isStrictLoopbackUrl(endpoint.baseUrl)) {
+    throw new ChatProviderError({
+      message:
+        `Refusing to route local model '${endpoint.model}' (provider='${endpoint.provider}') ` +
+        `to non-loopback URL '${endpoint.baseUrl}'. Switch to a local loopback endpoint (e.g. http://127.0.0.1:8096/v1) or select a cloud model.`
+    })
+  }
+}
+
 const FLAGSHIP_PSIONIC_PROBES: ReadonlyArray<{
   readonly id: string
   readonly label: string
@@ -3755,6 +3814,7 @@ export function buildProviderRequestSpec(
   readonly usedResponsesStore?: boolean | undefined
   readonly responsesChainAttempt?: ResponsesChainAttemptMeta | undefined
 } {
+  assertEndpointRoutingConsistency(endpoint)
   const isAnthropic = endpoint.protocol === "anthropic"
   const isResponses = endpoint.protocol === "openai-responses"
   const normalizedBaseUrl = normalizeBaseUrl(endpoint.baseUrl)

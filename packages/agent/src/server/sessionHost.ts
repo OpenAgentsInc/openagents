@@ -140,7 +140,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
   const startedAtMs = yield* Clock.currentTimeMillis
   const startedAtIso = new Date(startedAtMs).toISOString()
   const serverId = options.serverId ?? nextRandomId("srv", startedAtMs)
-  const version = options.version ?? "0.4.0-rc.1"
+  const version = options.version ?? "0.4.0-rc.2"
   const pid = options.pid ?? (typeof process === "object" ? process.pid : 0)
   const defaultDirectory =
     options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
@@ -1075,10 +1075,34 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     request: ConfigureSessionRequest
   ) {
     const entry = yield* requireSession(sessionID)
-    if (request.model !== undefined) {
-      const m = request.model.trim()
-      if (!m) return yield* new InvalidRequestError({ field: "model", message: "Empty model" })
-      entry.instance.setModel?.(m)
+    const hasEndpointField =
+      request.model !== undefined ||
+      request.provider !== undefined ||
+      request.baseUrl !== undefined ||
+      request.protocol !== undefined ||
+      request.contextLimit !== undefined
+    if (hasEndpointField) {
+      const m = request.model !== undefined ? request.model.trim() : undefined
+      if (request.model !== undefined && !m) {
+        return yield* new InvalidRequestError({ field: "model", message: "Empty model" })
+      }
+      const b = request.baseUrl !== undefined ? request.baseUrl.trim() : undefined
+      if (request.baseUrl !== undefined && !b) {
+        return yield* new InvalidRequestError({ field: "baseUrl", message: "Empty baseUrl" })
+      }
+      const p = request.provider !== undefined ? request.provider.trim() : undefined
+      const proto = request.protocol !== undefined ? request.protocol.trim() : undefined
+      if (entry.instance.setEndpoint) {
+        entry.instance.setEndpoint({
+          ...(m !== undefined ? { model: m } : {}),
+          ...(p ? { provider: p } : {}),
+          ...(b !== undefined ? { baseUrl: b } : {}),
+          ...(proto ? { protocol: proto } : {}),
+          ...(request.contextLimit !== undefined ? { contextLimit: request.contextLimit } : {})
+        })
+      } else if (m !== undefined) {
+        entry.instance.setModel?.(m)
+      }
     }
     if (request.permissionMode !== undefined) {
       const pm = request.permissionMode.trim()

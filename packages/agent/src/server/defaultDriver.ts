@@ -150,7 +150,7 @@ export function makePsionicEngineSessionDriver(
           options.resolveProvider
             ? options.resolveProvider(currentModel, currentBase)
             : options.defaultProvider || DEFAULT_LOCAL_PSIONIC_PROVIDER
-        let provider = computeProvider(model, baseUrl)
+        let provider = ctx.request.provider?.trim() || computeProvider(model, baseUrl)
 
         let permissionMode =
           ctx.request.permissionMode?.trim() || options.defaultPermissionMode || "auto"
@@ -159,8 +159,10 @@ export function makePsionicEngineSessionDriver(
         let reasoningEffort =
           ctx.request.reasoningEffort?.trim() || options.defaultReasoningEffort || "medium"
         const systemPrompt = ctx.request.systemPrompt ?? options.defaultSystemPrompt
-        const contextWindowTokens =
-          options.defaultContextWindowTokens ?? DEFAULT_LOCAL_CONTEXT_WINDOW_TOKENS
+        let contextWindowTokens =
+          ctx.request.contextLimit ??
+          options.defaultContextWindowTokens ??
+          DEFAULT_LOCAL_CONTEXT_WINDOW_TOKENS
 
         let history: Array<EngineChatMessage> = []
         const fileStateCache = new FileStateCache()
@@ -337,6 +339,24 @@ export function makePsionicEngineSessionDriver(
             model = next
             baseUrl = computeBaseUrl(model)
             provider = computeProvider(model, baseUrl)
+          },
+          setEndpoint: (patch) => {
+            if (patch.model !== undefined && patch.model.trim().length > 0) {
+              model = patch.model.trim()
+            }
+            if (patch.baseUrl !== undefined && patch.baseUrl.trim().length > 0) {
+              baseUrl = patch.baseUrl.trim()
+            } else if (patch.model !== undefined) {
+              baseUrl = computeBaseUrl(model)
+            }
+            if (patch.provider !== undefined && patch.provider.trim().length > 0) {
+              provider = patch.provider.trim()
+            } else {
+              provider = computeProvider(model, baseUrl)
+            }
+            if (patch.contextLimit !== undefined && patch.contextLimit > 0) {
+              contextWindowTokens = patch.contextLimit
+            }
           },
           getProvider: () => provider,
           getBaseUrl: () => baseUrl,

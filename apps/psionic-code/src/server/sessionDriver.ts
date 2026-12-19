@@ -33,11 +33,16 @@ import {
 } from "../chat/preferences.ts"
 import {
   ChatTurnEvent,
+  matchCatalogModel,
+  optionToEndpoint,
+  resolveCanonicalLocalPsionicEndpoint,
   resolveChatSelection,
   type ChatEndpoint,
   type ChatImageAttachment,
+  type ChatWireProtocol,
   type ExecutionMode
 } from "../chat/provider.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { ChatSession, type ChatSessionOptions } from "../chat/session.ts"
 import type { TaskState } from "../runtime/taskRuntime.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
@@ -87,6 +92,32 @@ function toTaskSummary(task: TaskState): SessionTaskSummary {
     ...(task.error !== undefined ? { error: task.error } : {}),
     ...(task.pid !== undefined ? { pid: task.pid } : {})
   }
+}
+
+function isOpenAgentsCloudUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase()
+    return host === "openagents.com" || host.endsWith(".openagents.com")
+  } catch {
+    return false
+  }
+}
+
+function normalizeWireProtocol(raw: string | undefined, fallback: ChatWireProtocol): ChatWireProtocol {
+  if (raw === "openai" || raw === "openai-responses" || raw === "anthropic") return raw
+  return fallback
+}
+
+function isLocalPsionicProvider(raw: string | undefined): boolean {
+  if (!raw) return false
+  const lower = raw.trim().toLowerCase()
+  return (
+    lower === "psionic-pq4a" ||
+    lower === "psionic-nemochonk" ||
+    lower === "psionic-glimmer" ||
+    lower === "psionic-pylon"
+  )
 }
 
 export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): PsionicSessionDriver {
@@ -139,28 +170,71 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             endpoint = {
               ...options.defaultEndpoint,
               ...(ctx.request.model ? { model: ctx.request.model } : {}),
-              ...(ctx.request.baseUrl ? { baseUrl: ctx.request.baseUrl } : {})
+              ...(ctx.request.provider ? { provider: ctx.request.provider } : {}),
+              ...(ctx.request.baseUrl ? { baseUrl: ctx.request.baseUrl } : {}),
+              ...(ctx.request.protocol
+                ? { protocol: normalizeWireProtocol(ctx.request.protocol, options.defaultEndpoint.protocol) }
+                : {}),
+              ...(ctx.request.contextLimit !== undefined
+                ? { contextLimit: ctx.request.contextLimit }
+                : {})
             }
           } else {
-            const selection = yield* resolveChatSelection({
-              mode,
-              model: ctx.request.model ?? options.model,
-              baseUrl: ctx.request.baseUrl ?? options.baseUrl,
-              apiKey: options.apiKey,
-              homeDir: options.homeDir,
-              fetchImpl: options.fetchImpl
-            }).pipe(
-              Effect.mapError(
-                (err) =>
-                  new InvalidRequestError({
-                    message: err.message
-                  })
+            const requestedProvider = ctx.request.provider?.trim()
+            const requestedModel = ctx.request.model ?? options.model
+            const requestedBaseUrl = ctx.request.baseUrl ?? options.baseUrl
+            const isExplicitOpenAgentsCloud =
+              requestedProvider === "openagents" ||
+              (isOpenAgentsCloudUrl(requestedBaseUrl) && !options.apiKey)
+            const isExplicitLocalPsionic =
+              requestedBaseUrl !== undefined &&
+              isStrictLoopbackUrl(requestedBaseUrl) &&
+              (isLocalPsionicProvider(requestedProvider) ||
+                (requestedModel !== undefined &&
+                  resolveCanonicalLocalPsionicEndpoint(requestedModel) !== undefined))
+
+            if (isExplicitLocalPsionic && requestedModel) {
+              const canonical = resolveCanonicalLocalPsionicEndpoint(requestedModel)
+              endpoint = {
+                provider: requestedProvider ?? canonical?.provider ?? "psionic",
+                protocol: normalizeWireProtocol(ctx.request.protocol, "openai"),
+                baseUrl: requestedBaseUrl,
+                model: requestedModel,
+                ...(ctx.request.contextLimit !== undefined
+                  ? { contextLimit: ctx.request.contextLimit }
+                  : {})
+              }
+            } else {
+              const selection = yield* resolveChatSelection({
+                mode,
+                model: requestedModel,
+                // Never pass https://openagents.com/api/v1 as an explicit custom URL bypass:
+                // that skips OpenAgents Cloud OAuth hydration and stamps provider="psionic".
+                baseUrl: isExplicitOpenAgentsCloud ? undefined : requestedBaseUrl,
+                apiKey: options.apiKey,
+                homeDir: options.homeDir,
+                fetchImpl: options.fetchImpl
+              }).pipe(
+                Effect.mapError(
+                  (err) =>
+                    new InvalidRequestError({
+                      message: err.message
+                    })
+                )
               )
-            )
-            endpoint = selection.endpoint
-            catalog = selection.catalog
-            mode = cloudCapabilities.cloudEnabled ? selection.mode : "local"
-            cloudAuth = cloudCapabilities.cloudEnabled ? selection.cloudAuth : undefined
+              endpoint = {
+                ...selection.endpoint,
+                ...(requestedProvider && !isExplicitOpenAgentsCloud
+                  ? { provider: requestedProvider }
+                  : {}),
+                ...(ctx.request.contextLimit !== undefined
+                  ? { contextLimit: ctx.request.contextLimit }
+                  : {})
+              }
+              catalog = selection.catalog
+              mode = cloudCapabilities.cloudEnabled ? selection.mode : "local"
+              cloudAuth = cloudCapabilities.cloudEnabled ? selection.cloudAuth : undefined
+            }
           }
 
           const storedPrefs = readStoredPreferences(options.homeDir)
@@ -217,7 +291,88 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           session.setPermissionMode(requestedPerm)
         }
         if (ctx.request.model && ctx.request.model.trim().length > 0) {
-          session.setModel(ctx.request.model.trim())
+          const reqModel = ctx.request.model.trim()
+          const curEp = session.getEndpoint()
+          if (curEp.model !== reqModel) {
+            session.setModel(reqModel)
+          }
+        }
+
+        const applySessionEndpointPatch = (patch: {
+          readonly model?: string | undefined
+          readonly provider?: string | undefined
+          readonly baseUrl?: string | undefined
+          readonly protocol?: string | undefined
+          readonly contextLimit?: number | undefined
+        }): void => {
+          const current = session.getEndpoint()
+          const nextModel = patch.model?.trim() || current.model
+          const hasExplicitBaseUrl =
+            patch.baseUrl !== undefined && patch.baseUrl.trim().length > 0
+          const hasExplicitProvider =
+            patch.provider !== undefined && patch.provider.trim().length > 0
+
+          if (!hasExplicitBaseUrl && !hasExplicitProvider) {
+            session.setModel(nextModel)
+            return
+          }
+
+          const canonicalLocal = resolveCanonicalLocalPsionicEndpoint(nextModel)
+          const catalogMatch = matchCatalogModel(session.getCatalog(), nextModel)
+          const nextBaseUrl =
+            (hasExplicitBaseUrl ? patch.baseUrl!.trim() : undefined) ??
+            canonicalLocal?.baseUrl ??
+            catalogMatch?.baseUrl ??
+            current.baseUrl
+          const nextProvider =
+            (hasExplicitProvider ? patch.provider!.trim() : undefined) ??
+            canonicalLocal?.provider ??
+            catalogMatch?.provider ??
+            current.provider
+          const isTargetLocal =
+            isStrictLoopbackUrl(nextBaseUrl) ||
+            isLocalPsionicProvider(nextProvider) ||
+            canonicalLocal !== undefined
+
+          if (isTargetLocal) {
+            session.setEndpoint({
+              provider: nextProvider,
+              protocol: normalizeWireProtocol(patch.protocol, "openai"),
+              baseUrl: nextBaseUrl,
+              model: nextModel,
+              ...(patch.contextLimit !== undefined ? { contextLimit: patch.contextLimit } : {})
+            })
+            return
+          }
+
+          const matchedEndpoint = catalogMatch ? optionToEndpoint(catalogMatch) : undefined
+          const sameBase = current.baseUrl === nextBaseUrl && current.provider === nextProvider
+          const cloudToken = session.getCloudAuth()?.accessToken
+          const nextApiKey =
+            matchedEndpoint?.apiKey ??
+            (sameBase ? current.apiKey : undefined) ??
+            (nextProvider === "openagents" ? cloudToken : undefined)
+          const nextHeaders = matchedEndpoint?.headers ?? (sameBase ? current.headers : undefined)
+          const nextSessionHeader =
+            matchedEndpoint?.sessionHeader ?? (sameBase ? current.sessionHeader : undefined)
+
+          session.setEndpoint({
+            provider: nextProvider,
+            protocol: normalizeWireProtocol(
+              patch.protocol,
+              matchedEndpoint?.protocol ?? current.protocol
+            ),
+            baseUrl: nextBaseUrl,
+            model: nextModel,
+            ...(nextApiKey ? { apiKey: nextApiKey } : {}),
+            ...(nextHeaders ? { headers: nextHeaders } : {}),
+            ...(nextSessionHeader ? { sessionHeader: nextSessionHeader } : {}),
+            ...(patch.contextLimit !== undefined
+              ? { contextLimit: patch.contextLimit }
+              : matchedEndpoint?.contextLimit !== undefined
+                ? { contextLimit: matchedEndpoint.contextLimit }
+                : {})
+          })
         }
 
         const instance: PsionicSessionInstance = {
@@ -227,6 +382,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           },
           getModel: () => session.getEndpoint().model,
           setModel: (next) => session.setModel(next),
+          setEndpoint: (patch) => applySessionEndpointPatch(patch),
           getProvider: () => session.getEndpoint().provider,
           getBaseUrl: () => session.getEndpoint().baseUrl,
           getPermissionMode: () => session.getPermissionMode(),

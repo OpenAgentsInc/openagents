@@ -45,7 +45,10 @@ export interface TuiServerBridge {
     readonly sessionID?: string | undefined
     readonly cwd?: string | undefined
     readonly model?: string | undefined
+    readonly provider?: string | undefined
     readonly baseUrl?: string | undefined
+    readonly protocol?: string | undefined
+    readonly contextLimit?: number | undefined
     readonly systemPrompt?: string | undefined
     readonly permissionMode?: string | undefined
     readonly reasoningEffort?: string | undefined
@@ -140,7 +143,10 @@ export function createTuiServerBridge(
           sessionID: input.sessionID,
           cwd: input.cwd,
           model: input.model,
+          provider: input.provider,
           baseUrl: input.baseUrl,
+          protocol: input.protocol,
+          contextLimit: input.contextLimit,
           systemPrompt: input.systemPrompt,
           permissionMode: input.permissionMode,
           reasoningEffort: input.reasoningEffort

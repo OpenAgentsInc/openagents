@@ -132,7 +132,10 @@ export interface CreateSessionRequest {
   readonly title?: string | undefined
   readonly cwd?: string | undefined
   readonly model?: string | undefined
+  readonly provider?: string | undefined
   readonly baseUrl?: string | undefined
+  readonly protocol?: string | undefined
+  readonly contextLimit?: number | undefined
   readonly systemPrompt?: string | undefined
   readonly permissionMode?: string | undefined
   readonly reasoningEffort?: string | undefined
@@ -145,7 +148,10 @@ export const CreateSessionRequest = Schema.Struct({
   title: Schema.optional(Schema.String),
   cwd: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
+  provider: Schema.optional(Schema.String),
   baseUrl: Schema.optional(Schema.String),
+  protocol: Schema.optional(Schema.String),
+  contextLimit: Schema.optional(Schema.Int),
   systemPrompt: Schema.optional(Schema.String),
   permissionMode: Schema.optional(Schema.String),
   reasoningEffort: Schema.optional(Schema.String),
@@ -236,6 +242,10 @@ export const RewindSessionResponse = Schema.Struct({
 
 export interface ConfigureSessionRequest {
   readonly model?: string | undefined
+  readonly provider?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly protocol?: string | undefined
+  readonly contextLimit?: number | undefined
   readonly permissionMode?: string | undefined
   readonly reasoningEffort?: string | undefined
   readonly title?: string | undefined
@@ -243,6 +253,10 @@ export interface ConfigureSessionRequest {
 
 export const ConfigureSessionRequest = Schema.Struct({
   model: Schema.optional(Schema.String),
+  provider: Schema.optional(Schema.String),
+  baseUrl: Schema.optional(Schema.String),
+  protocol: Schema.optional(Schema.String),
+  contextLimit: Schema.optional(Schema.Int),
   permissionMode: Schema.optional(Schema.String),
   reasoningEffort: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String)
