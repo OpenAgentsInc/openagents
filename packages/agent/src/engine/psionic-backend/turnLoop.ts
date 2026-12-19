@@ -314,8 +314,36 @@ export function executeSessionTurnEffect(
 
           if (parsedStream.toolCalls.length > 0) {
             const assistantMsgId = String(SessionMessage.ID.create())
-            for (const call of parsedStream.toolCalls) {
+            const usedCallIds = new Set<string>()
+            for (const item of session.items) {
+              const parts = Array.isArray(item.parts)
+                ? item.parts
+                : Array.isArray(item.content)
+                  ? item.content
+                  : []
+              for (const part of parts) {
+                if (part && typeof part === "object" && "type" in part && part.type === "tool") {
+                  const id = (part as { id?: unknown }).id
+                  if (typeof id === "string" && id.length > 0) usedCallIds.add(id)
+                }
+              }
+            }
+            const msgTag = assistantMsgId.slice(-6)
+            for (let callIdx = 0; callIdx < parsedStream.toolCalls.length; callIdx += 1) {
+              const call = parsedStream.toolCalls[callIdx]!
               if (isAborted()) break
+              const rawCallId = call.id.trim()
+              let uniqueCallId = rawCallId
+              if (uniqueCallId.length === 0 || usedCallIds.has(uniqueCallId)) {
+                const base = rawCallId.length > 0 ? rawCallId : "call"
+                uniqueCallId = `${base}_${msgTag}_${callIdx}`
+                let suffix = 1
+                while (usedCallIds.has(uniqueCallId)) {
+                  uniqueCallId = `${base}_${msgTag}_${callIdx}_${suffix}`
+                  suffix += 1
+                }
+              }
+              usedCallIds.add(uniqueCallId)
               const targetTool = deps.registries.tools.get(call.name)
               const schema = targetTool ? extractToolInputJsonSchema(targetTool.input) : { type: "object" }
               const repaired = session.pipeline.repairTargetArguments({
@@ -337,7 +365,7 @@ export function executeSessionTurnEffect(
                 session,
                 deps,
                 assistantMsgId,
-                callId: call.id,
+                callId: uniqueCallId,
                 calledName: call.name,
                 initialInput: parsedArgs,
                 turnId,

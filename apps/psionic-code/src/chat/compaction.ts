@@ -1614,7 +1614,9 @@ function mergePriorMidTurnLedger(
     } else if (section === "commands") {
       commandsRun.push(item)
     } else if (section === "spills") {
-      spillRefs.add(item)
+      if (item.startsWith("/") && (item.endsWith(".txt") || item.endsWith(".log"))) {
+        spillRefs.add(item)
+      }
     }
   }
 }

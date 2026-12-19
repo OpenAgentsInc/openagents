@@ -4750,7 +4750,17 @@ async function* iterateSseEvents(
             let resolvedIndex = tc.index
             if (!isAnthropic) {
               const mappedById = tc.id ? toolCallIndexById.get(tc.id) : undefined
-              if (mappedById !== undefined) {
+              const mappedAcc =
+                mappedById !== undefined ? toolCallAccumulators.get(mappedById) : undefined
+              const mappedIsNewParallelCall =
+                endpoint.protocol === "openai" &&
+                mappedAcc !== undefined &&
+                tc.argumentsReplace === undefined &&
+                ((tc.index !== mappedById && !toolCallAccumulators.has(tc.index)) ||
+                  (tc.name !== undefined &&
+                    mappedAcc.name.length > 0 &&
+                    isCompleteJsonObjectArgs(mappedAcc.arguments)))
+              if (mappedById !== undefined && !mappedIsNewParallelCall) {
                 resolvedIndex = mappedById
               } else {
                 const existingAtIndex = toolCallAccumulators.get(tc.index)

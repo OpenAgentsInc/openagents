@@ -467,6 +467,14 @@ export function microCompactMessages(
     if (id) keptRecentToolIds.push(id)
   }
 
+  const toolCallIdCounts = new Map<string, number>()
+  for (const idx of compactableIndices) {
+    const id = messages[idx]?.toolCallId
+    if (id) {
+      toolCallIdCounts.set(id, (toolCallIdCounts.get(id) ?? 0) + 1)
+    }
+  }
+
   const nextMessages: Array<ChatMessage> = [...messages]
   const replayedStickyIds: Array<string> = []
   const candidateReplacements: Array<{
@@ -477,15 +485,24 @@ export function microCompactMessages(
     readonly originalChars: number
     readonly stubContent: string
     readonly savedTokens: number
+    readonly isDuplicateId: boolean
   }> = []
 
   for (const idx of compactableIndices) {
     const msg = messages[idx]!
     const callId = msg.toolCallId ?? `idx_${idx}`
+    const isDuplicateId = msg.toolCallId !== undefined && (toolCallIdCounts.get(msg.toolCallId) ?? 0) > 1
+    const isProtectedRecent = idx >= protectedRoundStartIndex || keptRecentSet.has(idx)
 
-    // Always replay already-recorded sticky stubs for byte-identical KV prefix stability
+    // Replay already-recorded sticky stubs for byte-identical KV prefix stability,
+    // but guard against colliding provider-minted IDs (e.g. `call_0` repeated across rounds)
+    // clobbering a different tool's output or a protected recent tool result.
     const sticky = state?.getStub(callId)
-    if (sticky) {
+    if (
+      sticky &&
+      (!msg.toolName || sticky.toolName === msg.toolName) &&
+      !(isDuplicateId && isProtectedRecent)
+    ) {
       if (msg.content !== sticky.stubContent || (msg.images && msg.images.length > 0)) {
         const { images: _dropped, ...rest } = msg
         nextMessages[idx] = { ...rest, content: sticky.stubContent }
@@ -495,8 +512,7 @@ export function microCompactMessages(
     }
 
     if (mode === "sticky_only") continue
-    if (idx >= protectedRoundStartIndex) continue
-    if (keptRecentSet.has(idx)) continue
+    if (isProtectedRecent) continue
     if (isMicroCompactedMessage(msg)) continue
 
     const hasImages = Boolean(msg.images && msg.images.length > 0)
@@ -521,7 +537,8 @@ export function microCompactMessages(
       ...(target !== undefined ? { target } : {}),
       originalChars: msg.content.length,
       stubContent: stub,
-      savedTokens: origTok - stubTok
+      savedTokens: origTok - stubTok,
+      isDuplicateId
     })
   }
 
@@ -537,16 +554,18 @@ export function microCompactMessages(
       const { images: _dropped, ...rest } = orig
       nextMessages[rep.index] = { ...rest, content: rep.stubContent }
       newlyCompactedIds.push(rep.toolCallId)
-      state?.recordStub({
-        toolCallId: rep.toolCallId,
-        toolName: rep.toolName,
-        ...(rep.target !== undefined ? { target: rep.target } : {}),
-        originalChars: rep.originalChars,
-        stubChars: rep.stubContent.length,
-        savedTokens: rep.savedTokens,
-        stubContent: rep.stubContent,
-        clearedAtMs: nowMs
-      })
+      if (!rep.isDuplicateId) {
+        state?.recordStub({
+          toolCallId: rep.toolCallId,
+          toolName: rep.toolName,
+          ...(rep.target !== undefined ? { target: rep.target } : {}),
+          originalChars: rep.originalChars,
+          stubChars: rep.stubContent.length,
+          savedTokens: rep.savedTokens,
+          stubContent: rep.stubContent,
+          clearedAtMs: nowMs
+        })
+      }
     }
   }
 

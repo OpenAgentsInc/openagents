@@ -1250,6 +1250,7 @@ export function processToolBatchResults(
                 content: src,
                 sessionId: input.spillSessionId,
                 state: host.contentReplacementState,
+                allowReplay: false,
                 roundRemainingChars,
                 baseTmpDir: host.spillBaseTmpDir
               }).content

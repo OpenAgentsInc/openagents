@@ -96,11 +96,21 @@ export interface ContentReplacementRecord {
  */
 export class ContentReplacementState {
   private readonly records = new Map<string, ContentReplacementRecord>()
+  private readonly seenIds = new Set<string>()
 
-  constructor(initial?: ReadonlyMap<string, ContentReplacementRecord>) {
+  constructor(
+    initial?: ReadonlyMap<string, ContentReplacementRecord>,
+    initialSeenIds?: ReadonlySet<string>
+  ) {
     if (initial) {
       for (const [key, value] of initial) {
         this.records.set(key, value)
+        this.seenIds.add(key)
+      }
+    }
+    if (initialSeenIds) {
+      for (const id of initialSeenIds) {
+        this.seenIds.add(id)
       }
     }
   }
@@ -115,6 +125,21 @@ export class ContentReplacementState {
 
   set(record: ContentReplacementRecord): void {
     this.records.set(record.toolCallId, record)
+    this.seenIds.add(record.toolCallId)
+  }
+
+  markSeenToolCallId(toolCallId: string): void {
+    if (toolCallId.length > 0) {
+      this.seenIds.add(toolCallId)
+    }
+  }
+
+  hasSeenToolCallId(toolCallId: string): boolean {
+    return this.seenIds.has(toolCallId)
+  }
+
+  seenToolCallIds(): ReadonlyArray<string> {
+    return [...this.seenIds]
   }
 
   size(): number {
@@ -127,14 +152,15 @@ export class ContentReplacementState {
 
   /**
    * Return an independent clone for child subagent sessions so they inherit
-   * parent replacement records without mutating the parent map.
+   * parent replacement records and seen tool call IDs without mutating the parent.
    */
   clone(): ContentReplacementState {
-    return new ContentReplacementState(this.records)
+    return new ContentReplacementState(this.records, this.seenIds)
   }
 
   clear(): void {
     this.records.clear()
+    this.seenIds.clear()
   }
 }
 
@@ -401,6 +427,14 @@ export interface SpillToolOutputInput {
   readonly content: string
   readonly sessionId: string
   readonly state?: ContentReplacementState | undefined
+  /**
+   * Whether a previously cached envelope for `toolCallId` may be replayed verbatim.
+   * Fresh live tool executions MUST pass `false` so colliding provider-minted IDs
+   * (such as local PQ4A/llama.cpp emitting `call_0`, `call_1` on every round) can
+   * never overwrite a brand-new tool output with a stale spilled envelope.
+   * Defaults to `true` for deterministic history/prefix replay callers.
+   */
+  readonly allowReplay?: boolean | undefined
   readonly inlineBudgetChars?: number | undefined
   readonly roundRemainingChars?: number | undefined
   readonly spillDir?: string | undefined
@@ -420,11 +454,16 @@ export interface SpillToolOutputResult {
  * to a session-scoped temp directory and return a compact `<persisted-output>` envelope.
  *
  * Previously spilled `toolCallId`s return their exact cached envelope from
- * `ContentReplacementState` so prompt prefixes stay byte-identical across turns.
+ * `ContentReplacementState` when `allowReplay !== false` and `toolName` matches so
+ * prompt prefixes stay byte-identical across turns.
  */
 export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolOutputResult {
   const existing = input.state?.get(input.toolCallId)
-  if (existing) {
+  if (
+    existing &&
+    input.allowReplay !== false &&
+    existing.toolName === input.toolName
+  ) {
     return {
       spilled: true,
       content: existing.envelope,
@@ -482,7 +521,9 @@ export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolO
     chars: input.content.length,
     envelope
   }
-  input.state?.set(record)
+  if (!existing) {
+    input.state?.set(record)
+  }
 
   return {
     spilled: true,

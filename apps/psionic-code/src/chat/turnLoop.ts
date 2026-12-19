@@ -146,6 +146,39 @@ export function workspaceInstructionsRequireAutoCommitPush(systemContent: string
   return wsBlocks.some((block) => WORKSPACE_AUTO_COMMIT_PUSH_RE.test(block))
 }
 
+/**
+ * Guarantee that every tool call ID emitted within a session is unique across rounds,
+ * turns, and compactions.
+ *
+ * Local OpenAI-compatible inference servers (e.g. PQ4A / Psionic Qwen4 / llama.cpp)
+ * routinely emit sequential per-request IDs (`call_0`, `call_1`, ...). Reusing those
+ * IDs across rounds corrupts `ContentReplacementState` (replaying stale `<persisted-output>`
+ * envelopes over fresh tool outputs), `MicroCompactState` sticky stubs, transcript
+ * deduplication, and `StreamingToolExecutor` reconciliation.
+ *
+ * Preserves already-unique provider IDs verbatim; disambiguates collisions deterministically.
+ */
+export function allocateSessionUniqueToolCallId(
+  rawId: string,
+  usedIds: Set<string>,
+  disambiguator: string
+): string {
+  const trimmed = rawId.trim()
+  if (trimmed.length > 0 && !usedIds.has(trimmed)) {
+    usedIds.add(trimmed)
+    return trimmed
+  }
+  const base = trimmed.length > 0 ? trimmed : "call"
+  let candidate = `${base}_${disambiguator}`
+  let suffix = 1
+  while (usedIds.has(candidate)) {
+    candidate = `${base}_${disambiguator}_${suffix}`
+    suffix += 1
+  }
+  usedIds.add(candidate)
+  return candidate
+}
+
 export function userPromptForbidsCommitOrPush(prompt: string): boolean {
   return PROMPT_FORBIDS_COMMIT_OR_PUSH_RE.test(prompt)
 }
@@ -242,6 +275,33 @@ export function runMultiStepTurn(
               let inFlightPartialToolCalls: Array<ChatToolCall> = []
               let turnFailedNonAbort = false
               const transcriptRecordedToolCallIds = new Set<string>()
+              const usedToolCallIds = new Set<string>(
+                host.contentReplacementState.seenToolCallIds()
+              )
+              for (const rec of host.contentReplacementState.entries()) {
+                usedToolCallIds.add(rec.toolCallId)
+              }
+              for (const id of host.microCompactState.clearedToolCallIds()) {
+                usedToolCallIds.add(id)
+              }
+              const seedToolCallIdsFromMessages = (msgs: ReadonlyArray<ChatMessage>): void => {
+                for (const msg of msgs) {
+                  if (msg.toolCallId) {
+                    usedToolCallIds.add(msg.toolCallId)
+                    host.contentReplacementState.markSeenToolCallId(msg.toolCallId)
+                  }
+                  if (msg.toolCalls) {
+                    for (const tc of msg.toolCalls) {
+                      if (tc.id) {
+                        usedToolCallIds.add(tc.id)
+                        host.contentReplacementState.markSeenToolCallId(tc.id)
+                      }
+                    }
+                  }
+                }
+              }
+              seedToolCallIdsFromMessages(host.getHistory())
+              seedToolCallIdsFromMessages(turnMessages)
               const executedCalls = new Set<string>()
               const repeatedToolCalls = new Map<string, RepeatedToolCallEntry>()
               const zeroMatchQueries = new Map<string, number>()
@@ -838,6 +898,17 @@ export function runMultiStepTurn(
       const currentRecoveryMode = retryRecoveryMode
       retryRecoveryMode = undefined
       if (retryEffortOverride !== undefined) retryEffortOverride = undefined
+      const readyToolCallsOrdered: Array<{ readonly rawId: string; readonly canonical: ChatToolCall }> = []
+      const readyToolCallsByRawId = new Map<string, Array<ChatToolCall>>()
+      const mintRoundToolCallId = (rawId: string, slot: number): string => {
+        const canonicalId = allocateSessionUniqueToolCallId(
+          rawId,
+          usedToolCallIds,
+          `t${turnNumber}_r${round + 1}_${slot}`
+        )
+        host.contentReplacementState.markSeenToolCallId(canonicalId)
+        return canonicalId
+      }
       const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
         tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
         toolChoice,
@@ -857,12 +928,29 @@ export function runMultiStepTurn(
           }
           if (ChatTurnEvent.guards.Done(event)) {
             consecutiveRoundOverflowAttempts = 0
+            const rawToolCalls = synthesisMode === "hard-none" ? [] : (event.toolCalls ?? [])
+            const consumedReady = new Set<ChatToolCall>()
+            const canonicalToolCalls: Array<ChatToolCall> = rawToolCalls.map((tc, idx) => {
+              const ordered = readyToolCallsOrdered[idx]
+              if (ordered && ordered.rawId === tc.id && !consumedReady.has(ordered.canonical)) {
+                consumedReady.add(ordered.canonical)
+                return ordered.canonical.id === tc.id ? tc : { ...tc, id: ordered.canonical.id }
+              }
+              const bucket = readyToolCallsByRawId.get(tc.id)
+              const matched = bucket?.find((c) => !consumedReady.has(c))
+              if (matched) {
+                consumedReady.add(matched)
+                return matched.id === tc.id ? tc : { ...tc, id: matched.id }
+              }
+              const canonicalId = mintRoundToolCallId(tc.id, idx)
+              return canonicalId === tc.id ? tc : { ...tc, id: canonicalId }
+            })
             roundDone = {
               text: event.text,
               reasoning: event.reasoning,
               reasoningEncryptedContent: event.reasoningEncryptedContent,
               reasoningItemId: event.reasoningItemId,
-              toolCalls: synthesisMode === "hard-none" ? [] : (event.toolCalls ?? []),
+              toolCalls: canonicalToolCalls,
               thoughtSignature: event.thoughtSignature,
               thoughtSignatureModelId: event.thoughtSignatureModelId,
               usage: event.usage,
@@ -873,10 +961,18 @@ export function runMultiStepTurn(
             return Stream.empty
           }
           if (ChatTurnEvent.guards.ToolCallReady(event)) {
-            inFlightPartialToolCalls.push(event.call)
+            const slot = readyToolCallsOrdered.length
+            const canonicalId = mintRoundToolCallId(event.call.id, slot)
+            const canonicalCall: ChatToolCall =
+              canonicalId === event.call.id ? event.call : { ...event.call, id: canonicalId }
+            readyToolCallsOrdered.push({ rawId: event.call.id, canonical: canonicalCall })
+            const bucket = readyToolCallsByRawId.get(event.call.id) ?? []
+            bucket.push(canonicalCall)
+            readyToolCallsByRawId.set(event.call.id, bucket)
+            inFlightPartialToolCalls.push(canonicalCall)
             if (canExecuteToolsThisRound) {
-              const meta = classifyForRound(event.call, roundExecutor.size())
-              roundExecutor.addTool(event.call, meta)
+              const meta = classifyForRound(canonicalCall, roundExecutor.size())
+              roundExecutor.addTool(canonicalCall, meta)
             }
             const early = drainEarlyFinished()
             return early.length > 0 ? Stream.fromIterable(early) : Stream.empty
