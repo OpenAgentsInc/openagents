@@ -4,7 +4,118 @@
  *
  * Pure local core — zero cloud URLs, hosted auth, or third-party provider literals.
  */
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+
+export const PSIONIC_WIRE_HEADER = "X-Psionic-Wire" as const
+export const PSIONIC_WIRE_V2 = "v2" as const
+export const OA_DECODER_COMMENT_PREFIX = ": oa-decoder " as const
+
+export function isPsionicWireV2Header(value: string | null | undefined): boolean {
+  return value?.trim().toLowerCase() === PSIONIC_WIRE_V2
+}
+
+export const PsionicWirePhaseFrom = Schema.Literals([
+  "raw_start",
+  "think",
+  "content",
+  "tool_call",
+  "exec_call"
+])
+export type PsionicWirePhaseFrom = typeof PsionicWirePhaseFrom.Type
+
+export const PsionicWirePhaseTo = Schema.Literals([
+  "think",
+  "content",
+  "tool_call",
+  "exec_call",
+  "stop"
+])
+export type PsionicWirePhaseTo = typeof PsionicWirePhaseTo.Type
+
+export const PsionicWirePhaseFrame = Schema.Struct({
+  type: Schema.Literal("phase"),
+  from: PsionicWirePhaseFrom,
+  to: PsionicWirePhaseTo,
+  token_id: Schema.Int,
+  seq: Schema.Int
+})
+export interface PsionicWirePhaseFrame extends Schema.Schema.Type<typeof PsionicWirePhaseFrame> {}
+
+export const PsionicWireToolCallFrame = Schema.Struct({
+  type: Schema.Literal("tool_call"),
+  index: Schema.Int,
+  id: Schema.String,
+  name: Schema.String,
+  arguments_json: Schema.String,
+  complete: Schema.Boolean,
+  open_token_id: Schema.Int,
+  close_token_id: Schema.Int
+})
+export interface PsionicWireToolCallFrame
+  extends Schema.Schema.Type<typeof PsionicWireToolCallFrame> {}
+
+export const PsionicWireHarnessTier = Schema.Literals([2, 3])
+export type PsionicWireHarnessTier = typeof PsionicWireHarnessTier.Type
+
+export const PsionicWireHarnessAction = Schema.Literals([
+  "loop_detected",
+  "gdn_rollback",
+  "negative_bias"
+])
+export type PsionicWireHarnessAction = typeof PsionicWireHarnessAction.Type
+
+export const PsionicWireHarnessFrame = Schema.Struct({
+  type: Schema.Literal("harness"),
+  tier: PsionicWireHarnessTier,
+  action: PsionicWireHarnessAction,
+  retracted_tokens: Schema.Int,
+  reason: Schema.String
+})
+export interface PsionicWireHarnessFrame
+  extends Schema.Schema.Type<typeof PsionicWireHarnessFrame> {}
+
+export const PsionicWireExecVmFrame = Schema.Struct({
+  type: Schema.Literal("exec_vm"),
+  receipt_id: Schema.String,
+  ok: Schema.Boolean
+})
+export interface PsionicWireExecVmFrame extends Schema.Schema.Type<typeof PsionicWireExecVmFrame> {}
+
+export const PsionicWireGrammarFrame = Schema.Struct({
+  type: Schema.Literal("grammar"),
+  jump_forward_tokens: Schema.Int,
+  eos_fallback: Schema.Boolean
+})
+export interface PsionicWireGrammarFrame
+  extends Schema.Schema.Type<typeof PsionicWireGrammarFrame> {}
+
+export const PsionicWireDecoderFrame = Schema.Union([
+  PsionicWirePhaseFrame,
+  PsionicWireToolCallFrame,
+  PsionicWireHarnessFrame,
+  PsionicWireExecVmFrame,
+  PsionicWireGrammarFrame
+])
+export type PsionicWireDecoderFrame = typeof PsionicWireDecoderFrame.Type
+
+const PsionicWireDecoderFrameFromJson = Schema.fromJsonString(PsionicWireDecoderFrame)
+const decodePsionicWireDecoderFrameOption = Schema.decodeUnknownOption(
+  PsionicWireDecoderFrameFromJson
+)
+
+/**
+ * Parses a single `: oa-decoder <compact-json>` SSE comment line into a typed
+ * `PsionicWireDecoderFrame` (`PsionicWire v2`), returning `undefined` on non-matching
+ * or malformed comment lines.
+ */
+export function parsePsionicWireDecoderLine(line: string): PsionicWireDecoderFrame | undefined {
+  const cleanLine = line.endsWith("\r") ? line.slice(0, -1) : line
+  if (!cleanLine.startsWith(OA_DECODER_COMMENT_PREFIX)) return undefined
+  const jsonPart = cleanLine.slice(OA_DECODER_COMMENT_PREFIX.length).trim()
+  if (!jsonPart.startsWith("{")) return undefined
+  return Option.getOrUndefined(decodePsionicWireDecoderFrameOption(jsonPart))
+}
 
 export const SessionId = Schema.NonEmptyString.pipe(Schema.brand("SessionId"))
 export type SessionId = typeof SessionId.Type
@@ -166,18 +277,42 @@ export const EngineFileDiff = Schema.Struct({
   status: Schema.Literals(["added", "modified", "deleted"])
 })
 
+export interface EngineExecVmReceipt {
+  readonly receiptId: string
+  readonly ok: boolean
+}
+
+export const EngineExecVmReceipt = Schema.Struct({
+  receiptId: Schema.String,
+  ok: Schema.Boolean
+})
+
 export interface EngineTurnMetrics {
   readonly ttftMs?: number | undefined
   readonly totalMs: number
   readonly outputTokPerSec?: number | undefined
   readonly finishReason?: string | undefined
+  readonly wireVersion?: 1 | 2 | undefined
+  readonly stopDetail?: string | undefined
+  readonly numRetractions?: number | undefined
+  readonly retractedTokens?: number | undefined
+  readonly jumpForwardTokens?: number | undefined
+  readonly eosFallback?: boolean | undefined
+  readonly execVmReceipts?: ReadonlyArray<EngineExecVmReceipt> | undefined
 }
 
 export const EngineTurnMetrics = Schema.Struct({
   ttftMs: Schema.optional(Schema.Number),
   totalMs: Schema.Number,
   outputTokPerSec: Schema.optional(Schema.Number),
-  finishReason: Schema.optional(Schema.String)
+  finishReason: Schema.optional(Schema.String),
+  wireVersion: Schema.optional(Schema.Literals([1, 2])),
+  stopDetail: Schema.optional(Schema.String),
+  numRetractions: Schema.optional(Schema.Int),
+  retractedTokens: Schema.optional(Schema.Int),
+  jumpForwardTokens: Schema.optional(Schema.Int),
+  eosFallback: Schema.optional(Schema.Boolean),
+  execVmReceipts: Schema.optional(Schema.Array(EngineExecVmReceipt))
 })
 
 export const EngineTurnEvent = Schema.TaggedUnion({
@@ -261,6 +396,32 @@ export const ProviderRoundStreamEvent = Schema.TaggedUnion({
     phase: Schema.String,
     detail: Schema.optional(Schema.String)
   },
+  DecoderPhaseTransition: {
+    from: Schema.String,
+    to: Schema.String,
+    tokenId: Schema.Int,
+    seq: Schema.Int
+  },
+  AuthenticatedToolCall: {
+    call: EngineToolCall,
+    index: Schema.Int,
+    openTokenId: Schema.Int,
+    closeTokenId: Schema.Int
+  },
+  DecoderHarnessEvent: {
+    tier: PsionicWireHarnessTier,
+    action: PsionicWireHarnessAction,
+    retractedTokens: Schema.Int,
+    reason: Schema.String
+  },
+  ExecVmReceipt: {
+    receiptId: Schema.String,
+    ok: Schema.Boolean
+  },
+  GrammarMetrics: {
+    jumpForwardTokens: Schema.Int,
+    eosFallback: Schema.Boolean
+  },
   ReasoningDelta: {
     text: Schema.String
   },
@@ -291,10 +452,11 @@ export const ProviderRoundStreamEvent = Schema.TaggedUnion({
 export type ProviderRoundStreamEvent = typeof ProviderRoundStreamEvent.Type
 
 /**
- * Returns `true` only when `event` carries meaningful model output (`ReasoningDelta`,
- * `Delta`, `ToolCallDraft`, `ToolCallReady`, or `Done`). Transport keepalives (`Ping`)
- * and metadata phases (`Phase`) return `false` so inter-chunk stall watchdogs are never
- * reset by heartbeats.
+ * Returns `true` only when `event` carries meaningful model or `: oa-decoder` output
+ * (`DecoderPhaseTransition`, `AuthenticatedToolCall`, `DecoderHarnessEvent`, `ExecVmReceipt`,
+ * `GrammarMetrics`, `ReasoningDelta`, `Delta`, `ToolCallDraft`, `ToolCallReady`, or `Done`).
+ * Transport keepalives (`Ping`) and prefill heartbeats (`Phase`) return `false` so inter-chunk
+ * stall watchdogs are never reset by heartbeats.
  */
 export function isMeaningfulProviderOutputEvent(event: ProviderRoundStreamEvent): boolean {
   return event._tag !== "Ping" && event._tag !== "Phase"

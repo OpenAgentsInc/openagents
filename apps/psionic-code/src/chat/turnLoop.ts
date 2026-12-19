@@ -1072,6 +1072,7 @@ export function runMultiStepTurn(
       inFlightPartialReasoning = ""
       inFlightPartialToolCalls = []
       const inFlightDraftToolNames = new Set<string>()
+      let roundWireVersion: 1 | 2 = 1
       const hasRoundStreamTtsr = ttsrCoordinator.hasStreamTextRules(toolContext.cwd)
       const ttsrStreamAbortController = hasRoundStreamTtsr ? new AbortController() : undefined
       let ttsrStreamDecision: Extract<TtsrEvaluationDecision, { readonly kind: "interrupt_and_retry" }> | undefined
@@ -1110,19 +1111,23 @@ export function runMultiStepTurn(
         ...(currentRecoveryMode !== undefined ? { recoveryMode: currentRecoveryMode } : {}),
         retry: host.getRetryOptionsForEndpoint(activeTurnEndpoint),
         signal: effectiveRoundSignal,
-        fetchImpl: effectiveOptions.fetchImpl
+        fetchImpl: effectiveOptions.fetchImpl,
+        onWireNegotiated: ({ wireVersion }) => {
+          roundWireVersion = wireVersion
+        }
       }).pipe(
         Stream.flatMap((event): Stream.Stream<ChatTurnEvent> => {
           if (ChatTurnEvent.guards.Delta(event)) {
             inFlightPartialText += event.text
-            if (hasRoundStreamTtsr && ttsrStreamDecision === undefined) {
+            if (hasRoundStreamTtsr && roundWireVersion !== 2 && ttsrStreamDecision === undefined) {
               const streamCheck = ttsrCoordinator.evaluateStreamText({
                 cwd: toolContext.cwd,
                 worktreeRoot: host.worktreeRoot,
                 systemPrompt: currentRoundSystemPrompt,
                 userPrompt,
                 round,
-                streamText: inFlightPartialText
+                streamText: inFlightPartialText,
+                isPsionicWireV2: false
               })
               if (streamCheck.kind === "interrupt_and_retry") {
                 ttsrStreamDecision = streamCheck
@@ -1232,7 +1237,8 @@ export function runMultiStepTurn(
         const done = roundDone
         if (!done) return Stream.empty
         if (done.text.trim().length > 0 && done.finishReason !== "output_loop") {
-          lastNonEmptyText = stripTrailingRepetitionLoop(done.text)
+          lastNonEmptyText =
+            roundWireVersion === 2 ? done.text : stripTrailingRepetitionLoop(done.text)
         }
         if (done.usage) {
           sawUsage = true
@@ -1283,13 +1289,58 @@ export function runMultiStepTurn(
           )
         }
         if (done.metrics) {
+          if (done.metrics.wireVersion === 2) {
+            roundWireVersion = 2
+          }
+          if (
+            done.metrics.wireVersion === 2 &&
+            ((done.metrics.decoderHarnessEvents && done.metrics.decoderHarnessEvents.length > 0) ||
+              (done.metrics.numRetractions ?? 0) > 0 ||
+              done.metrics.eosFallback === true ||
+              (done.metrics.jumpForwardTokens ?? 0) > 0)
+          ) {
+            stallWatchdog.recordDecoderTelemetry(
+              {
+                wireVersion: 2,
+                harnessEvents: done.metrics.decoderHarnessEvents,
+                numRetractions: done.metrics.numRetractions,
+                jumpForwardTokens: done.metrics.jumpForwardTokens,
+                eosFallback: done.metrics.eosFallback
+              },
+              round
+            )
+          }
           if (done.metrics.harness) {
             aggregatedHarness = mergeHarnessMetrics(aggregatedHarness, done.metrics.harness)
           }
-          latestMetrics =
-            aggregatedHarness !== undefined
-              ? { ...done.metrics, harness: aggregatedHarness }
-              : done.metrics
+          const prevReceipts = latestMetrics?.execVmReceipts ?? []
+          const nextReceipts =
+            done.metrics.execVmReceipts && done.metrics.execVmReceipts.length > 0
+              ? [...prevReceipts, ...done.metrics.execVmReceipts]
+              : prevReceipts
+          const prevJumpForward = latestMetrics?.jumpForwardTokens
+          const nextJumpForward =
+            done.metrics.jumpForwardTokens !== undefined
+              ? (prevJumpForward ?? 0) + done.metrics.jumpForwardTokens
+              : prevJumpForward
+          const nextEosFallback =
+            latestMetrics?.eosFallback === true || done.metrics.eosFallback === true
+              ? true
+              : done.metrics.eosFallback ?? latestMetrics?.eosFallback
+          const nextRetractedTokens =
+            done.metrics.retractedTokens !== undefined ||
+            latestMetrics?.retractedTokens !== undefined
+              ? (latestMetrics?.retractedTokens ?? 0) + (done.metrics.retractedTokens ?? 0)
+              : undefined
+          latestMetrics = {
+            ...done.metrics,
+            ...(aggregatedHarness !== undefined ? { harness: aggregatedHarness } : {}),
+            ...(sawRetractions ? { numRetractions: totalRetractions } : {}),
+            ...(nextRetractedTokens !== undefined ? { retractedTokens: nextRetractedTokens } : {}),
+            ...(nextJumpForward !== undefined ? { jumpForwardTokens: nextJumpForward } : {}),
+            ...(nextEosFallback !== undefined ? { eosFallback: nextEosFallback } : {}),
+            ...(nextReceipts.length > 0 ? { execVmReceipts: nextReceipts } : {})
+          }
         }
 
         if (liveSteeringChannel) {
@@ -1301,14 +1352,20 @@ export function runMultiStepTurn(
         }
 
         if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
-          if (hasRoundStreamTtsr && done.text.length > 0 && synthesisMode === "normal") {
+          if (
+            hasRoundStreamTtsr &&
+            roundWireVersion !== 2 &&
+            done.text.length > 0 &&
+            synthesisMode === "normal"
+          ) {
             const postStreamCheck = ttsrCoordinator.evaluateStreamText({
               cwd: toolContext.cwd,
               worktreeRoot: host.worktreeRoot,
               systemPrompt: currentRoundSystemPrompt,
               userPrompt,
               round,
-              streamText: done.text
+              streamText: done.text,
+              isPsionicWireV2: false
             })
             if (postStreamCheck.kind === "interrupt_and_retry") {
               host.getTranscript()?.recordTtsrTrigger?.({
@@ -1331,6 +1388,92 @@ export function runMultiStepTurn(
               return Stream.concat(
                 Stream.make(makeRoundResetNotice("round_discard"), ttsrNotice),
                 Stream.suspend(() => runRound(round + 1, "normal"))
+              )
+            }
+          }
+          // Native PsionicWire v2 decoder watchdog check on tool-less rounds when repeated
+          // Tier-2/3 retractions or grammar `eos_fallback` crossed watchdog thresholds (#14914).
+          if (
+            roundWireVersion === 2 &&
+            synthesisMode === "normal" &&
+            !effectiveOptions.signal?.aborted &&
+            (done.metrics?.eosFallback === true || (done.metrics?.numRetractions ?? 0) > 0)
+          ) {
+            const snapBefore = stallWatchdog.snapshot(round)
+            if (snapBefore.decoderEosFallbacks >= 2 || snapBefore.decoderRetractions >= 2) {
+              return Stream.unwrap(
+                Effect.gen(function* () {
+                  const dec = yield* Effect.tryPromise({
+                    try: () =>
+                      stallWatchdog.evaluateRound({
+                        round,
+                        userGoal: userPrompt,
+                        results: [],
+                        mode: host.getMode(),
+                        activeEndpoint: activeTurnEndpoint,
+                        cloudAuth: host.getCloudAuth(),
+                        fetchImpl: effectiveOptions.fetchImpl,
+                        signal: effectiveOptions.signal
+                      }),
+                    catch: () => ({ action: "none" } as const)
+                  }).pipe(Effect.catch((fb) => Effect.succeed(fb)))
+                  if (dec.action === "pause") {
+                    for (const ev of dec.transcriptEvents) {
+                      host.getTranscript()?.recordWatchdogIntervention?.({
+                        turn: turnNumber,
+                        turnId,
+                        round: ev.round,
+                        level: ev.level,
+                        reason: ev.reason,
+                        ...(ev.signature !== undefined ? { signature: ev.signature } : {}),
+                        summary: ev.summary
+                      })
+                    }
+                    const pauseNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                      component: "stall_watchdog",
+                      summary: dec.statusSummary,
+                      latencyMs: 0,
+                      fallback: true
+                    })
+                    return Stream.make(
+                      pauseNotice,
+                      makeRoundResetNotice("round_advance"),
+                      ChatTurnEvent.cases.Delta.make({ text: dec.checkpointReport }),
+                      commitTurnDoneEvent({
+                        finalText: dec.checkpointReport,
+                        reasoning: "",
+                        round,
+                        forcedSynthesis: false,
+                        schedulePostTurnWork: true
+                      })
+                    )
+                  }
+                  if (dec.action === "inject") {
+                    for (const ev of dec.transcriptEvents) {
+                      host.getTranscript()?.recordWatchdogIntervention?.({
+                        turn: turnNumber,
+                        turnId,
+                        round: ev.round,
+                        level: ev.level,
+                        reason: ev.reason,
+                        ...(ev.signature !== undefined ? { signature: ev.signature } : {}),
+                        summary: ev.summary
+                      })
+                    }
+                    appendRecoveryNudgeToTurnMessages(dec.injectedBlock)
+                    const injectNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+                      component: "stall_watchdog",
+                      summary: dec.statusSummary,
+                      latencyMs: 0,
+                      fallback: false
+                    })
+                    return Stream.concat(
+                      Stream.make(makeRoundResetNotice("round_discard"), injectNotice),
+                      Stream.suspend(() => runRound(round + 1, "normal"))
+                    )
+                  }
+                  return finalizeTurnAndEmitDone()
+                })
               )
             }
           }
@@ -1363,8 +1506,11 @@ export function runMultiStepTurn(
           }
           // Empty or malformed round recovery (covers round === 0 reasoning-only/empty responses,
           // post-tool empty/malformed rounds, and empty forced-synthesis rounds).
-          const leakedInReasoning = hasMalformedToolCallLeak(done.reasoning)
-          const leakedInText = hasMalformedToolCallLeak(done.text)
+          // Under `X-Psionic-Wire: v2` (#14914), `<tool_call>` is token-ID-authenticated by the
+          // server, so literal `<tool_call>` in prose/reasoning is never a malformed leak.
+          const leakedInReasoning =
+            roundWireVersion === 2 ? false : hasMalformedToolCallLeak(done.reasoning)
+          const leakedInText = roundWireVersion === 2 ? false : hasMalformedToolCallLeak(done.text)
           const emptyResponseRound = done.text.trim().length === 0
           const shouldRecoverEmptyOrMalformed =
             emptyResponseRound ||
@@ -1590,11 +1736,18 @@ export function runMultiStepTurn(
           }
 
           const rawFinalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
-          const finalText = stripTrailingRepetitionLoop(sanitizeAssistantOutputText(rawFinalText))
-          const strippedReasoning = stripTrailingRepetitionLoop(done.reasoning)
-          const cleanFinalReasoning = hasMalformedToolCallLeak(strippedReasoning)
-            ? stripMalformedToolCallTags(strippedReasoning)
-            : strippedReasoning
+          const finalText =
+            roundWireVersion === 2
+              ? rawFinalText
+              : stripTrailingRepetitionLoop(sanitizeAssistantOutputText(rawFinalText))
+          const strippedReasoning =
+            roundWireVersion === 2 ? done.reasoning : stripTrailingRepetitionLoop(done.reasoning)
+          const cleanFinalReasoning =
+            roundWireVersion === 2
+              ? strippedReasoning
+              : hasMalformedToolCallLeak(strippedReasoning)
+                ? stripMalformedToolCallTags(strippedReasoning)
+                : strippedReasoning
           const finalizeTurnAndEmitDone = (): Stream.Stream<ChatTurnEvent, ChatProviderError> =>
             Stream.make(
               commitTurnDoneEvent({

@@ -54,6 +54,7 @@ import {
   ProviderRoundStreamEvent,
   repairEngineToolPairInvariants,
   type EngineChatMessage,
+  type EngineExecVmReceipt,
   type EngineFileDiff,
   type EngineImageAttachment,
   type EngineToolCall,
@@ -494,6 +495,15 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
           let totalOutputTokens = 0
           let totalCachedTokens = 0
           let sawCachedTokens = false
+          let totalRetractions = 0
+          let sawRetractions = false
+          let totalRetractedTokens = 0
+          let totalJumpForwardTokens = 0
+          let sawGrammarMetrics = false
+          let turnEosFallback = false
+          let turnWireVersion: 1 | 2 | undefined
+          let lastStopDetail: string | undefined
+          const turnExecVmReceipts: Array<EngineExecVmReceipt> = []
           let lastAssistantText = ""
           let lastReasoningText = ""
           let lastMetrics: EngineTurnMetrics | undefined
@@ -1337,6 +1347,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 })
 
                 let midStreamEmittedResults = 0
+                const earlyRecords: Array<ExecutedEngineToolRecord> = []
                 const drainMidStreamEvents = (): void => {
                   for (const liveEv of executor.takeLiveEvents()) {
                     emitEventSync(liveEv)
@@ -1346,6 +1357,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                     for (const ev of finished.events) {
                       emitEventSync(ev)
                     }
+                    earlyRecords.push(finished.result)
                   }
                 }
 
@@ -1372,7 +1384,37 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 let roundDone:
                   | Extract<ProviderRoundStreamEvent, { readonly _tag: "Done" }>
                   | undefined
-                const earlyRecords: Array<ExecutedEngineToolRecord> = []
+                const enqueuedProviderToolIds = new Set<string>()
+                let roundDecoderRetractions = 0
+                let roundDecoderRetractedTokens = 0
+                let roundJumpForwardTokens = 0
+                let roundSawGrammar = false
+                let roundEosFallback = false
+                let roundWireVersion: 1 | 2 | undefined
+                const roundExecVmReceipts: Array<EngineExecVmReceipt> = []
+
+                const enqueueReadyProviderTool = (rawCall: EngineToolCall): void => {
+                  const dedupKey = rawCall.id.trim()
+                  if (dedupKey.length > 0 && enqueuedProviderToolIds.has(dedupKey)) {
+                    return
+                  }
+                  if (dedupKey.length > 0) {
+                    enqueuedProviderToolIds.add(dedupKey)
+                  }
+                  const uniqueCall = mapCallToUnique(rawCall, inFlightPartialToolCalls.length)
+                  inFlightPartialToolCalls.push(uniqueCall)
+                  emitEventSync(
+                    EngineTurnEvent.cases.ToolCallReady.make({
+                      call: uniqueCall,
+                      turnId
+                    })
+                  )
+                  executor.addTool(
+                    uniqueCall,
+                    classifyCall(uniqueCall, inFlightPartialToolCalls.length - 1)
+                  )
+                  drainMidStreamEvents()
+                }
 
                 // Per-round abort controller + pre-output steering interrupt gate (`#14925` / VAI-05)
                 const roundSamplingAbort = new AbortController()
@@ -1464,6 +1506,51 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                           })
                         )
                         break
+                      case "DecoderPhaseTransition":
+                        roundWireVersion = 2
+                        break
+                      case "AuthenticatedToolCall":
+                        hasEmittedRoundOutput = true
+                        roundWireVersion = 2
+                        enqueueReadyProviderTool(ev.call)
+                        break
+                      case "DecoderHarnessEvent":
+                        roundWireVersion = 2
+                        if (ev.action === "gdn_rollback" || ev.retractedTokens > 0) {
+                          roundDecoderRetractions += 1
+                        }
+                        roundDecoderRetractedTokens += Math.max(0, ev.retractedTokens)
+                        emitEventSync(
+                          EngineTurnEvent.cases.SystemOneNotice.make({
+                            turnId,
+                            component: "oa_decoder:harness",
+                            summary: `Tier-${ev.tier} ${ev.action} (${ev.reason}, retracted=${ev.retractedTokens})`,
+                            latencyMs: 0,
+                            fallback: ev.action === "gdn_rollback"
+                          })
+                        )
+                        break
+                      case "ExecVmReceipt":
+                        roundWireVersion = 2
+                        roundExecVmReceipts.push({ receiptId: ev.receiptId, ok: ev.ok })
+                        emitEventSync(
+                          EngineTurnEvent.cases.SystemOneNotice.make({
+                            turnId,
+                            component: "oa_decoder:exec_vm",
+                            summary: `exec_vm ${ev.receiptId}: ${ev.ok ? "ok" : "failed"}`,
+                            latencyMs: 0,
+                            fallback: !ev.ok
+                          })
+                        )
+                        break
+                      case "GrammarMetrics":
+                        roundWireVersion = 2
+                        roundSawGrammar = true
+                        roundJumpForwardTokens += Math.max(0, ev.jumpForwardTokens)
+                        if (ev.eosFallback) {
+                          roundEosFallback = true
+                        }
+                        break
                       case "ReasoningDelta":
                         hasEmittedRoundOutput = true
                         inFlightPartialReasoning += ev.text
@@ -1506,22 +1593,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                       }
                       case "ToolCallReady": {
                         hasEmittedRoundOutput = true
-                        const uniqueCall = mapCallToUnique(
-                          ev.call,
-                          inFlightPartialToolCalls.length
-                        )
-                        inFlightPartialToolCalls.push(uniqueCall)
-                        emitEventSync(
-                          EngineTurnEvent.cases.ToolCallReady.make({
-                            call: uniqueCall,
-                            turnId
-                          })
-                        )
-                        executor.addTool(
-                          uniqueCall,
-                          classifyCall(uniqueCall, inFlightPartialToolCalls.length - 1)
-                        )
-                        drainMidStreamEvents()
+                        enqueueReadyProviderTool(ev.call)
                         break
                       }
                       case "Done":
@@ -1604,7 +1676,16 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   kind: "ok" as const,
                   done: roundDone,
                   toolCalls: finalToolCalls,
-                  records: [...earlyRecords, ...remainingRecords]
+                  records: [...earlyRecords, ...remainingRecords],
+                  decoderTelemetry: {
+                    wireVersion: roundWireVersion,
+                    retractions: roundDecoderRetractions,
+                    retractedTokens: roundDecoderRetractedTokens,
+                    sawGrammar: roundSawGrammar,
+                    jumpForwardTokens: roundJumpForwardTokens,
+                    eosFallback: roundEosFallback,
+                    execVmReceipts: roundExecVmReceipts
+                  }
                 }
               })
             )
@@ -1660,6 +1741,54 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             streamInterruptionRetries = 0
             completedRounds += 1
             const done = roundResult.done
+            const roundTel = roundResult.decoderTelemetry
+            const roundEffectiveRetractions =
+              done?.usage?.numRetractions !== undefined ||
+              done?.metrics?.numRetractions !== undefined ||
+              roundTel.retractions > 0
+                ? Math.max(
+                    done?.usage?.numRetractions ?? 0,
+                    done?.metrics?.numRetractions ?? 0,
+                    roundTel.retractions
+                  )
+                : undefined
+            if (roundEffectiveRetractions !== undefined) {
+              sawRetractions = true
+              totalRetractions += roundEffectiveRetractions
+            }
+            const roundEffectiveRetractedTokens = Math.max(
+              done?.metrics?.retractedTokens ?? 0,
+              roundTel.retractedTokens
+            )
+            totalRetractedTokens += roundEffectiveRetractedTokens
+            if (roundTel.sawGrammar || done?.metrics?.jumpForwardTokens !== undefined || done?.metrics?.eosFallback !== undefined) {
+              sawGrammarMetrics = true
+              totalJumpForwardTokens += Math.max(
+                done?.metrics?.jumpForwardTokens ?? 0,
+                roundTel.jumpForwardTokens
+              )
+              if (roundTel.eosFallback || done?.metrics?.eosFallback === true) {
+                turnEosFallback = true
+              }
+            }
+            const mergedRoundReceipts =
+              done?.metrics?.execVmReceipts && done.metrics.execVmReceipts.length > 0
+                ? done.metrics.execVmReceipts
+                : roundTel.execVmReceipts
+            for (const receipt of mergedRoundReceipts) {
+              turnExecVmReceipts.push(receipt)
+            }
+            if (roundTel.wireVersion === 2 || done?.metrics?.wireVersion === 2) {
+              turnWireVersion = 2
+            } else if (turnWireVersion === undefined && done?.metrics?.wireVersion === 1) {
+              turnWireVersion = 1
+            }
+            if (done?.metrics?.stopDetail !== undefined) {
+              lastStopDetail = done.metrics.stopDetail
+            } else if (roundTel.eosFallback && lastStopDetail === undefined) {
+              lastStopDetail = "grammar_eos_fallback"
+            }
+
             if (done?.usage) {
               totalInputTokens += done.usage.inputTokens
               totalOutputTokens += done.usage.outputTokens
@@ -1806,8 +1935,42 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             const finalUsage: EngineUsage = {
               inputTokens: totalInputTokens,
               outputTokens: totalOutputTokens,
-              ...(sawCachedTokens ? { cachedInputTokens: totalCachedTokens } : {})
+              ...(sawCachedTokens ? { cachedInputTokens: totalCachedTokens } : {}),
+              ...(sawRetractions ? { numRetractions: totalRetractions } : {})
             }
+            const hasDecoderTurnMetrics =
+              turnWireVersion !== undefined ||
+              lastStopDetail !== undefined ||
+              sawRetractions ||
+              totalRetractedTokens > 0 ||
+              sawGrammarMetrics ||
+              turnExecVmReceipts.length > 0
+            const mergedFinalMetrics: EngineTurnMetrics | undefined =
+              lastMetrics !== undefined || hasDecoderTurnMetrics
+                ? {
+                    totalMs: lastMetrics?.totalMs ?? 1,
+                    ...(lastMetrics?.ttftMs !== undefined ? { ttftMs: lastMetrics.ttftMs } : {}),
+                    ...(lastMetrics?.outputTokPerSec !== undefined
+                      ? { outputTokPerSec: lastMetrics.outputTokPerSec }
+                      : {}),
+                    ...(lastMetrics?.finishReason !== undefined
+                      ? { finishReason: lastMetrics.finishReason }
+                      : {}),
+                    ...(turnWireVersion !== undefined ? { wireVersion: turnWireVersion } : {}),
+                    ...(lastStopDetail !== undefined ? { stopDetail: lastStopDetail } : {}),
+                    ...(sawRetractions ? { numRetractions: totalRetractions } : {}),
+                    ...(totalRetractedTokens > 0 ? { retractedTokens: totalRetractedTokens } : {}),
+                    ...(sawGrammarMetrics
+                      ? {
+                          jumpForwardTokens: totalJumpForwardTokens,
+                          eosFallback: turnEosFallback
+                        }
+                      : {}),
+                    ...(turnExecVmReceipts.length > 0
+                      ? { execVmReceipts: turnExecVmReceipts }
+                      : {})
+                  }
+                : undefined
             emitEventSync(
               EngineTurnEvent.cases.Done.make({
                 turnId,
@@ -1815,7 +1978,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 ...(lastReasoningText.length > 0 ? { reasoningText: lastReasoningText } : {}),
                 usage: finalUsage,
                 roundsExecuted: completedRounds,
-                ...(lastMetrics !== undefined ? { metrics: lastMetrics } : {})
+                ...(mergedFinalMetrics !== undefined ? { metrics: mergedFinalMetrics } : {})
               })
             )
           }

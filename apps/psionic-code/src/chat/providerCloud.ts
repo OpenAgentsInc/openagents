@@ -7,6 +7,10 @@
  */
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  PSIONIC_WIRE_HEADER,
+  PSIONIC_WIRE_V2
+} from "@openagentsinc/agent/psionic-engine/contracts.ts"
 import { normalizeThoughtSignatureModelId } from "@openagentsinc/shared/vertex-thoughts.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { ToolWireDefinition } from "../tools/workspaceTools.ts"
@@ -83,6 +87,28 @@ const readEnv = (
 ): string | undefined => {
   const value = env[name]?.trim()
   return value && value.length > 0 ? value : undefined
+}
+
+export function isApprovedOpenAgentsPsionicCloudUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase()
+    return host === "openagents.com" || host.endsWith(".openagents.com")
+  } catch {
+    return false
+  }
+}
+
+export function applyCloudPsionicWireHeaders(
+  headers: Headers,
+  endpoint: Pick<ChatEndpoint, "provider" | "protocol" | "baseUrl">
+): void {
+  if (endpoint.protocol === "anthropic") return
+  if (
+    (endpoint.provider === "openagents" || isApprovedOpenAgentsPsionicCloudUrl(endpoint.baseUrl)) &&
+    !headers.has(PSIONIC_WIRE_HEADER)
+  ) {
+    headers.set(PSIONIC_WIRE_HEADER, PSIONIC_WIRE_V2)
+  }
 }
 
 export function buildOpenAgentsCloudEndpointImpl(

@@ -40,10 +40,14 @@ export const DEFAULT_LEVEL1_CONSECUTIVE_ERRORS = 3
 export const DEFAULT_LEVEL1_CONSECUTIVE_DEDUP_BLOCKS = 2
 export const DEFAULT_LEVEL1_REPEATED_TIMEOUTS = 2
 export const DEFAULT_LEVEL1_MID_TURN_COMPACTIONS = 3
+export const DEFAULT_LEVEL1_DECODER_RETRACTIONS = 2
+export const DEFAULT_LEVEL1_DECODER_EOS_FALLBACKS = 2
 export const DEFAULT_LEVEL2_ROUNDS_SINCE_PROGRESS = 20
 export const DEFAULT_LEVEL3_MID_TURN_COMPACTIONS = 5
 export const DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS = 60
 export const DEFAULT_LEVEL3_CONSECUTIVE_DEDUP_BLOCKS = 4
+export const DEFAULT_LEVEL3_DECODER_RETRACTIONS = 6
+export const DEFAULT_LEVEL3_DECODER_EOS_FALLBACKS = 4
 export const MAX_ADVISOR_TIMEOUT_MS = 15_000
 export const MAX_ADVISOR_OUTPUT_TOKENS = 800
 const MAX_LEDGER_ENTRIES = 10
@@ -56,9 +60,26 @@ export type StallWatchdogTriggerReason =
   | "consecutive_dedup_blocks"
   | "repeated_timeout_target"
   | "mid_turn_compactions"
+  | "decoder_harness_retraction"
+  | "decoder_eos_fallback"
   | "rounds_without_progress"
   | "repeated_level1_escalation"
   | "unsteered_round_ceiling"
+
+export interface StallWatchdogDecoderHarnessSignal {
+  readonly tier: 2 | 3
+  readonly action: "loop_detected" | "gdn_rollback" | "negative_bias"
+  readonly retractedTokens: number
+  readonly reason: string
+}
+
+export interface StallWatchdogDecoderTelemetry {
+  readonly wireVersion?: 1 | 2 | undefined
+  readonly harnessEvents?: ReadonlyArray<StallWatchdogDecoderHarnessSignal> | undefined
+  readonly numRetractions?: number | undefined
+  readonly jumpForwardTokens?: number | undefined
+  readonly eosFallback?: boolean | undefined
+}
 
 export interface StallWatchdogLedgerEntry {
   readonly round: number
@@ -91,10 +112,14 @@ export interface StallWatchdogOptions {
   readonly level1ConsecutiveDedupBlocks?: number | undefined
   readonly level1RepeatedTimeouts?: number | undefined
   readonly level1MidTurnCompactions?: number | undefined
+  readonly level1DecoderRetractions?: number | undefined
+  readonly level1DecoderEosFallbacks?: number | undefined
   readonly level2RoundsSinceProgress?: number | undefined
   readonly level3MidTurnCompactions?: number | undefined
   readonly level3MaxUnsteeredRounds?: number | undefined
   readonly level3ConsecutiveDedupBlocks?: number | undefined
+  readonly level3DecoderRetractions?: number | undefined
+  readonly level3DecoderEosFallbacks?: number | undefined
   readonly enableCloudAdvisor?: boolean | undefined
   readonly advisorTimeoutMs?: number | undefined
   readonly advisorCaller?: StallWatchdogAdvisorCaller | undefined
@@ -121,6 +146,10 @@ export interface StallWatchdogSnapshot {
   readonly lastTimeoutTarget: string | undefined
   readonly cumulativeToolTimeMs: number
   readonly unsteeredRounds: number
+  readonly decoderRetractions: number
+  readonly retractedTokens: number
+  readonly decoderEosFallbacks: number
+  readonly jumpForwardTokens: number
   readonly level1Count: number
   readonly level2Fired: boolean
   readonly quarantinedSignatures: ReadonlyArray<string>
@@ -387,10 +416,14 @@ export class StallWatchdog {
   private readonly level1ConsecutiveDedupBlocks: number
   private readonly level1RepeatedTimeouts: number
   private readonly level1MidTurnCompactions: number
+  private readonly level1DecoderRetractions: number
+  private readonly level1DecoderEosFallbacks: number
   private readonly level2RoundsSinceProgress: number
   private readonly level3MidTurnCompactions: number
   private readonly level3MaxUnsteeredRounds: number
   private readonly level3ConsecutiveDedupBlocks: number
+  private readonly level3DecoderRetractions: number
+  private readonly level3DecoderEosFallbacks: number
   private readonly enableCloudAdvisor: boolean
   private readonly advisorTimeoutMs: number
   private readonly advisorCaller: StallWatchdogAdvisorCaller | undefined
@@ -398,6 +431,10 @@ export class StallWatchdog {
   private consecutiveToolErrors = 0
   private consecutiveDedupBlocks = 0
   private midTurnCompactions = 0
+  private decoderRetractions = 0
+  private retractedTokens = 0
+  private decoderEosFallbacks = 0
+  private jumpForwardTokens = 0
   private roundsSinceLastProgress = 0
   private cumulativeToolTimeMs = 0
   private roundBudgetStart = 0
@@ -431,6 +468,10 @@ export class StallWatchdog {
       options.level1RepeatedTimeouts ?? DEFAULT_LEVEL1_REPEATED_TIMEOUTS
     this.level1MidTurnCompactions =
       options.level1MidTurnCompactions ?? DEFAULT_LEVEL1_MID_TURN_COMPACTIONS
+    this.level1DecoderRetractions =
+      options.level1DecoderRetractions ?? DEFAULT_LEVEL1_DECODER_RETRACTIONS
+    this.level1DecoderEosFallbacks =
+      options.level1DecoderEosFallbacks ?? DEFAULT_LEVEL1_DECODER_EOS_FALLBACKS
     this.level2RoundsSinceProgress =
       options.level2RoundsSinceProgress ?? DEFAULT_LEVEL2_ROUNDS_SINCE_PROGRESS
     this.level3MidTurnCompactions =
@@ -439,6 +480,10 @@ export class StallWatchdog {
       options.level3MaxUnsteeredRounds ?? DEFAULT_LEVEL3_MAX_UNSTEERED_ROUNDS
     this.level3ConsecutiveDedupBlocks =
       options.level3ConsecutiveDedupBlocks ?? DEFAULT_LEVEL3_CONSECUTIVE_DEDUP_BLOCKS
+    this.level3DecoderRetractions =
+      options.level3DecoderRetractions ?? DEFAULT_LEVEL3_DECODER_RETRACTIONS
+    this.level3DecoderEosFallbacks =
+      options.level3DecoderEosFallbacks ?? DEFAULT_LEVEL3_DECODER_EOS_FALLBACKS
     this.enableCloudAdvisor = options.enableCloudAdvisor !== false
     this.advisorTimeoutMs = Math.min(
       MAX_ADVISOR_TIMEOUT_MS,
@@ -457,6 +502,10 @@ export class StallWatchdog {
       lastTimeoutTarget: this.lastTimeoutTarget,
       cumulativeToolTimeMs: this.cumulativeToolTimeMs,
       unsteeredRounds: Math.max(0, currentRound - this.roundBudgetStart),
+      decoderRetractions: this.decoderRetractions,
+      retractedTokens: this.retractedTokens,
+      decoderEosFallbacks: this.decoderEosFallbacks,
+      jumpForwardTokens: this.jumpForwardTokens,
       level1Count: this.level1Count,
       level2Fired: this.level2Fired,
       quarantinedSignatures: [...this.quarantinedSignatures],
@@ -471,6 +520,99 @@ export class StallWatchdog {
   }
 
   /**
+   * Record native `X-Psionic-Wire: v2` `: oa-decoder` Tier-2/3 harness retractions and
+   * grammar `eos_fallback` / `jump_forward_tokens` telemetry directly into the watchdog ledger.
+   */
+  recordDecoderTelemetry(telemetry: StallWatchdogDecoderTelemetry, round = 0): void {
+    if (!this.enabled) return
+    if (telemetry.jumpForwardTokens !== undefined && telemetry.jumpForwardTokens > 0) {
+      this.jumpForwardTokens += Math.floor(telemetry.jumpForwardTokens)
+    }
+
+    let recordedHarnessRetractions = 0
+    if (telemetry.harnessEvents && telemetry.harnessEvents.length > 0) {
+      for (const ev of telemetry.harnessEvents) {
+        const retracted = Math.max(0, Math.floor(ev.retractedTokens))
+        this.retractedTokens += retracted
+        if (ev.action === "gdn_rollback" || ev.action === "loop_detected" || retracted > 0) {
+          this.decoderRetractions += 1
+          recordedHarnessRetractions += 1
+          const sig = `decoder_harness_retraction:${ev.reason}`
+          const detail = `Tier-${ev.tier} ${ev.action} (${ev.reason}, retracted=${retracted})`
+          this.lastFailureSignature = sig
+          this.lastFailureDetail = detail
+          this.recentLedger.push({
+            round: round + 1,
+            toolName: "oa-decoder",
+            summary: detail,
+            signature: sig,
+            ok: false,
+            deduped: false,
+            timedOut: false,
+            mutated: false,
+            durationMs: 0,
+            errorPreview: detail.slice(0, 140)
+          })
+          if (this.recentLedger.length > MAX_LEDGER_ENTRIES) {
+            this.recentLedger.shift()
+          }
+        }
+      }
+    }
+
+    if (
+      recordedHarnessRetractions === 0 &&
+      telemetry.numRetractions !== undefined &&
+      telemetry.numRetractions > 0
+    ) {
+      const count = Math.floor(telemetry.numRetractions)
+      this.decoderRetractions += count
+      const sig = "decoder_harness_retraction:meta_info"
+      const detail = `${count} in-decoder retraction(s) reported in meta_info.num_retractions`
+      this.lastFailureSignature = sig
+      this.lastFailureDetail = detail
+      this.recentLedger.push({
+        round: round + 1,
+        toolName: "oa-decoder",
+        summary: detail,
+        signature: sig,
+        ok: false,
+        deduped: false,
+        timedOut: false,
+        mutated: false,
+        durationMs: 0,
+        errorPreview: detail.slice(0, 140)
+      })
+      if (this.recentLedger.length > MAX_LEDGER_ENTRIES) {
+        this.recentLedger.shift()
+      }
+    }
+
+    if (telemetry.eosFallback === true) {
+      this.decoderEosFallbacks += 1
+      const sig = "decoder_eos_fallback"
+      const detail = `Grammar mask exhausted all finite candidates (eos_fallback=true, jump_forward_tokens=${telemetry.jumpForwardTokens ?? 0})`
+      this.lastFailureSignature = sig
+      this.lastFailureDetail = detail
+      this.recentLedger.push({
+        round: round + 1,
+        toolName: "oa-decoder",
+        summary: detail,
+        signature: sig,
+        ok: false,
+        deduped: false,
+        timedOut: false,
+        mutated: false,
+        durationMs: 0,
+        errorPreview: detail.slice(0, 140)
+      })
+      if (this.recentLedger.length > MAX_LEDGER_ENTRIES) {
+        this.recentLedger.shift()
+      }
+    }
+  }
+
+  /**
    * Reset stall counters & round ceiling when user steering or `/continue` arrives.
    */
   resetOnUserSteering(currentRound: number): void {
@@ -478,6 +620,8 @@ export class StallWatchdog {
     this.consecutiveDedupBlocks = 0
     this.roundsSinceLastProgress = 0
     this.midTurnCompactions = 0
+    this.decoderRetractions = 0
+    this.decoderEosFallbacks = 0
     this.roundBudgetStart = currentRound
     this.steeredInCurrentEpoch = true
     this.level1Count = 0
@@ -525,10 +669,14 @@ export class StallWatchdog {
     readonly fetchImpl?: typeof fetch | undefined
     readonly signal?: AbortSignal | undefined
     readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly decoderTelemetry?: StallWatchdogDecoderTelemetry | undefined
   }): Promise<StallWatchdogDecision> {
     if (!this.enabled) return { action: "none" }
 
     const { round, results } = options
+    if (options.decoderTelemetry !== undefined) {
+      this.recordDecoderTelemetry(options.decoderTelemetry, round)
+    }
     let roundHadNonDedupFailure = false
     let roundDedupCount = 0
     let roundMadeProgress = false
@@ -607,6 +755,8 @@ export class StallWatchdog {
       this.quarantinedTimeoutTargets.clear()
       this.timeoutCountsByTarget.clear()
       this.repeatedTimeoutTarget = 0
+      this.decoderRetractions = 0
+      this.decoderEosFallbacks = 0
     }
 
     if (roundDedupCount > 0) {
@@ -637,9 +787,13 @@ export class StallWatchdog {
         ? "consecutive_dedup_blocks"
         : this.midTurnCompactions >= this.level3MidTurnCompactions
           ? "mid_turn_compactions"
-          : !this.steeredInCurrentEpoch && completedRoundsInEpoch >= this.level3MaxUnsteeredRounds
-            ? "unsteered_round_ceiling"
-            : undefined
+          : this.decoderEosFallbacks >= this.level3DecoderEosFallbacks
+            ? "decoder_eos_fallback"
+            : this.decoderRetractions >= this.level3DecoderRetractions
+              ? "decoder_harness_retraction"
+              : !this.steeredInCurrentEpoch && completedRoundsInEpoch >= this.level3MaxUnsteeredRounds
+                ? "unsteered_round_ceiling"
+                : undefined
 
     if (level3Reason !== undefined) {
       const checkpointReport = this.formatLevel3CheckpointReport(round + 1, level3Reason)
@@ -687,6 +841,16 @@ export class StallWatchdog {
       level1Candidate = {
         reason: "mid_turn_compactions",
         signature: this.lastFailureSignature
+      }
+    } else if (this.decoderEosFallbacks >= this.level1DecoderEosFallbacks) {
+      level1Candidate = {
+        reason: "decoder_eos_fallback",
+        signature: "decoder_eos_fallback"
+      }
+    } else if (this.decoderRetractions >= this.level1DecoderRetractions) {
+      level1Candidate = {
+        reason: "decoder_harness_retraction",
+        signature: this.lastFailureSignature ?? "decoder_harness_retraction"
       }
     }
 
@@ -855,7 +1019,11 @@ export class StallWatchdog {
           ? `Consecutive duplicate tool-call blocks (${this.consecutiveDedupBlocks}× on${sigText}). That exact call is quarantined until you edit a file — stop repeating already-executed calls and either apply the needed 'edit'/'write' now or synthesize from existing evidence.`
           : reason === "mid_turn_compactions"
             ? `Context compacted ${this.midTurnCompactions}× in this turn without finishing. Stop broad exploratory reads/suites and focus exclusively on the remaining edit or targeted verification check.`
-            : `Consecutive tool failures (${this.consecutiveToolErrors}×${sigText}${this.lastFailureDetail ? `: ${this.lastFailureDetail}` : ""}). That exact failing command is quarantined until a file edit occurs — (a) narrow scope to a single targeted test/file, (b) inspect the root cause before retrying, or (c) report a concise blocker.`
+            : reason === "decoder_eos_fallback"
+              ? `Constrained decoder hit grammar EOS fallback (${this.decoderEosFallbacks}×) because all candidate tokens were masked. Emit a valid tool call matching the declared JSON schema or answer concisely in plain text without malformed tool arguments.`
+              : reason === "decoder_harness_retraction"
+                ? `In-Decoder Harness triggered Tier-2/3 loop/GDN retractions (${this.decoderRetractions}×, ${this.retractedTokens} retracted tokens${this.lastFailureDetail ? `: ${this.lastFailureDetail}` : ""}). Stop repetitive reasoning or output loops and execute the next concrete edit or targeted check immediately.`
+                : `Consecutive tool failures (${this.consecutiveToolErrors}×${sigText}${this.lastFailureDetail ? `: ${this.lastFailureDetail}` : ""}). That exact failing command is quarantined until a file edit occurs — (a) narrow scope to a single targeted test/file, (b) inspect the root cause before retrying, or (c) report a concise blocker.`
 
     return [
       `<stall_watchdog_intervention level="1" reason="${reason}">`,
@@ -873,7 +1041,11 @@ export class StallWatchdog {
         ? `${this.consecutiveDedupBlocks} consecutive duplicate tool-call blocks`
         : reason === "mid_turn_compactions"
           ? `${this.midTurnCompactions} mid-turn compactions`
-          : `${roundNumber - this.roundBudgetStart} rounds without user steering`
+          : reason === "decoder_eos_fallback"
+            ? `${this.decoderEosFallbacks} grammar EOS fallbacks`
+            : reason === "decoder_harness_retraction"
+              ? `${this.decoderRetractions} in-decoder Tier-2/3 retractions (${this.retractedTokens} tokens)`
+              : `${roundNumber - this.roundBudgetStart} rounds without user steering`
 
     const succeeded =
       this.succeededActions.length > 0

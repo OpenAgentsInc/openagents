@@ -19,6 +19,7 @@ import {
 } from "../../../harness/prefixFingerprint.ts"
 import { deriveStableSessionCacheSalt } from "../../../oaHarnessCore.ts"
 import { resolveInferenceEndpointUrl } from "../../../neonProviderPlugin.ts"
+import { isStrictLoopbackUrl } from "../../../protocol/loopback.ts"
 import * as ModelRetry from "../../../providers/modelRetry.ts"
 import { repairPartialJsonObject } from "../../../providers/partialJson.ts"
 import {
@@ -27,7 +28,14 @@ import {
   parsePsionicQwen4SseStatusLine
 } from "../../../providers/qwen4XmlToolCalls.ts"
 import type { ToolWireDefinition } from "../../../tools/workspaceTools.ts"
-import { PsionicProviderStreamError } from "../../index.ts"
+import {
+  isPsionicWireV2Header,
+  parsePsionicWireDecoderLine,
+  PSIONIC_WIRE_HEADER,
+  PSIONIC_WIRE_V2,
+  PsionicProviderStreamError,
+  type EngineExecVmReceipt
+} from "../../index.ts"
 import {
   decodeJsonRecordOption,
   enforceConfidentialZdrTarget,
@@ -97,12 +105,30 @@ export type CloudRoundStreamEvent =
       readonly cacheReadTokens: number
       readonly cacheWriteTokens: number
       readonly reasoningTokens: number
+      readonly wireVersion?: 1 | 2 | undefined
+      readonly stopDetail?: string | undefined
+      readonly numRetractions?: number | undefined
+      readonly jumpForwardTokens?: number | undefined
+      readonly eosFallback?: boolean | undefined
+      readonly execVmReceipts?: ReadonlyArray<EngineExecVmReceipt> | undefined
     }
 
 interface MutableStreamToolAcc {
   id: string
   name: string
   arguments: string
+  authenticated?: boolean | undefined
+}
+
+function isApprovedPsionicWireCloudTarget(rawUrl: string): boolean {
+  if (isDirectVertexInferenceUrl(rawUrl)) return false
+  if (isStrictLoopbackUrl(rawUrl)) return true
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase()
+    return host === "openagents.com" || host.endsWith(".openagents.com")
+  } catch {
+    return false
+  }
 }
 
 export interface ExecuteCloudInferenceRoundInput {
@@ -222,6 +248,9 @@ export const streamCloudInferenceRound = (
       const retryNotices: Array<CloudRoundStreamEvent> = []
       const reqStartMs = yield* Clock.currentTimeMillis
 
+      const shouldNegotiatePsionicWire =
+        route.isConfidential || isApprovedPsionicWireCloudTarget(targetUrl)
+
       for (;;) {
         if (input.signal?.aborted) {
           return Stream.empty
@@ -230,6 +259,9 @@ export const streamCloudInferenceRound = (
           HttpClientRequest.setHeader("accept", "text/event-stream"),
           HttpClientRequest.setHeader("x-openagents-client", "psionic-engine-w4c")
         )
+        if (shouldNegotiatePsionicWire) {
+          req = HttpClientRequest.setHeader(req, PSIONIC_WIRE_HEADER, PSIONIC_WIRE_V2)
+        }
         if (activeAuth && activeAuth.trim().length > 0) {
           req = HttpClientRequest.setHeader(req, "authorization", activeAuth.trim())
         }
@@ -332,8 +364,10 @@ export const streamCloudInferenceRound = (
         )
       }
 
+      const isPsionicWireV2 = isPsionicWireV2Header(clientRes!.headers["x-psionic-wire"])
       return decodeOpenAiSseResponseStream({
         response: clientRes!,
+        isPsionicWireV2,
         provider: cfg.mode,
         tools: input.tools,
         reqStartMs,
@@ -345,15 +379,18 @@ export const streamCloudInferenceRound = (
 
 const decodeOpenAiSseResponseStream = (opts: {
   readonly response: HttpClientResponse.HttpClientResponse
+  readonly isPsionicWireV2: boolean
   readonly provider: string
   readonly tools: ReadonlyArray<ToolWireDefinition>
   readonly reqStartMs: number
   readonly retryNotices: ReadonlyArray<CloudRoundStreamEvent>
   readonly signal?: AbortSignal | undefined
 }): Stream.Stream<CloudRoundStreamEvent, PsionicProviderStreamError> => {
-  const toolParamTypes =
-    opts.tools.length > 0 ? extractQwen4ToolParamTypes(opts.tools) : undefined
-  const xmlNormalizer = createQwen4XmlToolCallStreamNormalizer(toolParamTypes)
+  const xmlNormalizer = opts.isPsionicWireV2
+    ? undefined
+    : createQwen4XmlToolCallStreamNormalizer(
+        opts.tools.length > 0 ? extractQwen4ToolParamTypes(opts.tools) : undefined
+      )
   const toolAccs = new Map<number, MutableStreamToolAcc>()
   let commentLineBuf = ""
   const pendingStatusPhases: Array<CloudRoundStreamEvent> = []
@@ -365,10 +402,96 @@ const decodeOpenAiSseResponseStream = (opts: {
   let cacheReadTokens = 0
   let cacheWriteTokens = 0
   let reasoningTokens = 0
+  let stopDetail: string | undefined
+  let metaNumRetractions: number | undefined
+  let decoderRetractions = 0
+  let sawGrammarMetrics = false
+  let jumpForwardTokensTotal = 0
+  let eosFallbackTriggered = false
+  const execVmReceipts: Array<EngineExecVmReceipt> = []
 
   const markFirstToken = (): void => {
     if (firstTokenMs === undefined) {
       firstTokenMs = Date.now()
+    }
+  }
+
+  const handleCommentLine = (line: string): void => {
+    const parsedStatus = parsePsionicQwen4SseStatusLine(line)
+    if (parsedStatus) {
+      pendingStatusPhases.push({
+        _tag: "Phase",
+        phase: parsedStatus.phase,
+        label: parsedStatus.phase,
+        ...(parsedStatus.detail !== undefined ? { detail: parsedStatus.detail } : {})
+      })
+      return
+    }
+    if (!opts.isPsionicWireV2) return
+    const frame = parsePsionicWireDecoderLine(line)
+    if (!frame) return
+    switch (frame.type) {
+      case "phase": {
+        if (frame.to !== "stop") markFirstToken()
+        break
+      }
+      case "tool_call": {
+        markFirstToken()
+        let targetIdx = frame.index >= 0 ? frame.index : toolAccs.size
+        if (frame.id.length > 0) {
+          for (const [existingIdx, existingAcc] of toolAccs.entries()) {
+            if (existingAcc.id === frame.id) {
+              targetIdx = existingIdx
+              break
+            }
+          }
+        }
+        const canonicalId =
+          frame.id.length > 0 ? frame.id : (toolAccs.get(targetIdx)?.id ?? `call_${targetIdx + 1}`)
+        const partialArgs = repairPartialJsonObject(frame.arguments_json)
+        const repairedArgs =
+          partialArgs !== undefined
+            ? JSON.stringify(partialArgs)
+            : frame.arguments_json.trim() || "{}"
+        toolAccs.set(targetIdx, {
+          id: canonicalId,
+          name: frame.name,
+          arguments: repairedArgs,
+          authenticated: true
+        })
+        pendingStatusPhases.push({
+          _tag: "ToolCallDraft",
+          index: targetIdx,
+          name: frame.name,
+          ...(partialArgs !== undefined ? { partialArgs } : {})
+        })
+        break
+      }
+      case "harness": {
+        if (frame.action === "gdn_rollback" || frame.retracted_tokens > 0) {
+          decoderRetractions += 1
+        }
+        pendingStatusPhases.push({
+          _tag: "Phase",
+          phase: "oa_decoder_harness",
+          label: `Tier-${frame.tier} ${frame.action}`,
+          detail: `${frame.reason} (retracted=${frame.retracted_tokens})`
+        })
+        break
+      }
+      case "exec_vm": {
+        execVmReceipts.push({ receiptId: frame.receipt_id, ok: frame.ok })
+        break
+      }
+      case "grammar": {
+        sawGrammarMetrics = true
+        jumpForwardTokensTotal += Math.max(0, frame.jump_forward_tokens)
+        if (frame.eos_fallback) {
+          eosFallbackTriggered = true
+          stopDetail ??= "grammar_eos_fallback"
+        }
+        break
+      }
     }
   }
 
@@ -379,15 +502,7 @@ const decodeOpenAiSseResponseStream = (opts: {
       const line = commentLineBuf.slice(0, nl)
       commentLineBuf = commentLineBuf.slice(nl + 1)
       if (line.startsWith(":")) {
-        const parsedStatus = parsePsionicQwen4SseStatusLine(line)
-        if (parsedStatus) {
-          pendingStatusPhases.push({
-            _tag: "Phase",
-            phase: parsedStatus.phase,
-            label: parsedStatus.phase,
-            ...(parsedStatus.detail !== undefined ? { detail: parsedStatus.detail } : {})
-          })
-        }
+        handleCommentLine(line)
       }
       nl = commentLineBuf.indexOf("\n")
     }
@@ -488,11 +603,24 @@ const decodeOpenAiSseResponseStream = (opts: {
           reasoningTokens = compDetails["reasoning_tokens"]
         }
       }
+      const metaObj =
+        typeof payload["meta_info"] === "object" && payload["meta_info"] !== null
+          ? (payload["meta_info"] as Record<string, unknown>)
+          : undefined
+      if (metaObj && typeof metaObj["num_retractions"] === "number") {
+        metaNumRetractions = metaObj["num_retractions"]
+      }
+      if (typeof payload["stop_detail"] === "string" && payload["stop_detail"].length > 0) {
+        stopDetail = payload["stop_detail"]
+      }
 
       const choices = Array.isArray(payload["choices"]) ? payload["choices"] : []
       for (const ch of choices) {
         if (typeof ch !== "object" || ch === null) continue
         const choiceRec = ch as Record<string, unknown>
+        if (typeof choiceRec["stop_detail"] === "string" && choiceRec["stop_detail"].length > 0) {
+          stopDetail = choiceRec["stop_detail"]
+        }
         const delta =
           typeof choiceRec["delta"] === "object" && choiceRec["delta"] !== null
             ? (choiceRec["delta"] as Record<string, unknown>)
@@ -513,27 +641,33 @@ const decodeOpenAiSseResponseStream = (opts: {
 
         const contentPiece = typeof delta["content"] === "string" ? delta["content"] : ""
         if (contentPiece.length > 0) {
-          const drained = xmlNormalizer.push(contentPiece, false)
-          if (drained.safeText.length > 0) {
+          if (opts.isPsionicWireV2 || !xmlNormalizer) {
             markFirstToken()
-            fullText += drained.safeText
-            out.push({ _tag: "TextDelta", text: drained.safeText })
-          }
-          for (const xmlTc of drained.extractedCalls) {
-            markFirstToken()
-            const nextIdx = toolAccs.size === 0 ? 0 : Math.max(...toolAccs.keys()) + 1
-            toolAccs.set(nextIdx, {
-              id: xmlTc.id,
-              name: xmlTc.name,
-              arguments: xmlTc.argumentsJson
-            })
-            const partialArgs = repairPartialJsonObject(xmlTc.argumentsJson)
-            out.push({
-              _tag: "ToolCallDraft",
-              index: nextIdx,
-              name: xmlTc.name,
-              ...(partialArgs !== undefined ? { partialArgs } : {})
-            })
+            fullText += contentPiece
+            out.push({ _tag: "TextDelta", text: contentPiece })
+          } else {
+            const drained = xmlNormalizer.push(contentPiece, false)
+            if (drained.safeText.length > 0) {
+              markFirstToken()
+              fullText += drained.safeText
+              out.push({ _tag: "TextDelta", text: drained.safeText })
+            }
+            for (const xmlTc of drained.extractedCalls) {
+              markFirstToken()
+              const nextIdx = toolAccs.size === 0 ? 0 : Math.max(...toolAccs.keys()) + 1
+              toolAccs.set(nextIdx, {
+                id: xmlTc.id,
+                name: xmlTc.name,
+                arguments: xmlTc.argumentsJson
+              })
+              const partialArgs = repairPartialJsonObject(xmlTc.argumentsJson)
+              out.push({
+                _tag: "ToolCallDraft",
+                index: nextIdx,
+                name: xmlTc.name,
+                ...(partialArgs !== undefined ? { partialArgs } : {})
+              })
+            }
           }
         }
 
@@ -548,8 +682,11 @@ const decodeOpenAiSseResponseStream = (opts: {
             acc = { id: `call_${idx + 1}`, name: "", arguments: "" }
             toolAccs.set(idx, acc)
           }
-          if (typeof tcRec["id"] === "string" && tcRec["id"].length > 0) {
+          if (!acc.authenticated && typeof tcRec["id"] === "string" && tcRec["id"].length > 0) {
             acc.id = tcRec["id"]
+          }
+          if (acc.authenticated) {
+            continue
           }
           const fnObj =
             typeof tcRec["function"] === "object" && tcRec["function"] !== null
@@ -580,24 +717,30 @@ const decodeOpenAiSseResponseStream = (opts: {
   )
 
   const finalizeStream = Stream.suspend(() => {
+    if (commentLineBuf.startsWith(":")) {
+      handleCommentLine(commentLineBuf)
+      commentLineBuf = ""
+    }
     const tailEvents: Array<CloudRoundStreamEvent> = []
     while (pendingStatusPhases.length > 0) {
       tailEvents.push(pendingStatusPhases.shift()!)
     }
-    const finalDrain = xmlNormalizer.push("", true)
-    if (finalDrain.safeText.length > 0) {
-      markFirstToken()
-      fullText += finalDrain.safeText
-      tailEvents.push({ _tag: "TextDelta", text: finalDrain.safeText })
-    }
-    for (const xmlTc of finalDrain.extractedCalls) {
-      markFirstToken()
-      const nextIdx = toolAccs.size === 0 ? 0 : Math.max(...toolAccs.keys()) + 1
-      toolAccs.set(nextIdx, {
-        id: xmlTc.id,
-        name: xmlTc.name,
-        arguments: xmlTc.argumentsJson
-      })
+    if (!opts.isPsionicWireV2 && xmlNormalizer) {
+      const finalDrain = xmlNormalizer.push("", true)
+      if (finalDrain.safeText.length > 0) {
+        markFirstToken()
+        fullText += finalDrain.safeText
+        tailEvents.push({ _tag: "TextDelta", text: finalDrain.safeText })
+      }
+      for (const xmlTc of finalDrain.extractedCalls) {
+        markFirstToken()
+        const nextIdx = toolAccs.size === 0 ? 0 : Math.max(...toolAccs.keys()) + 1
+        toolAccs.set(nextIdx, {
+          id: xmlTc.id,
+          name: xmlTc.name,
+          arguments: xmlTc.argumentsJson
+        })
+      }
     }
 
     const toolCalls: Array<CloudWireToolCall> = [...toolAccs.entries()]
@@ -608,6 +751,15 @@ const decodeOpenAiSseResponseStream = (opts: {
         name: acc.name.trim(),
         arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}"
       }))
+
+    const effectiveNumRetractions =
+      metaNumRetractions !== undefined || decoderRetractions > 0
+        ? Math.max(metaNumRetractions ?? 0, decoderRetractions)
+        : undefined
+    if (stopDetail === "grammar_eos_fallback" && !eosFallbackTriggered) {
+      eosFallbackTriggered = true
+      sawGrammarMetrics = true
+    }
 
     const endMs = Date.now()
     const ttftMs = Math.max(0, (firstTokenMs ?? endMs) - opts.reqStartMs)
@@ -624,7 +776,17 @@ const decodeOpenAiSseResponseStream = (opts: {
       outputTokens: estOut,
       cacheReadTokens,
       cacheWriteTokens,
-      reasoningTokens
+      reasoningTokens,
+      wireVersion: opts.isPsionicWireV2 ? 2 : 1,
+      ...(stopDetail !== undefined ? { stopDetail } : {}),
+      ...(effectiveNumRetractions !== undefined ? { numRetractions: effectiveNumRetractions } : {}),
+      ...(sawGrammarMetrics
+        ? {
+            jumpForwardTokens: jumpForwardTokensTotal,
+            eosFallback: eosFallbackTriggered
+          }
+        : {}),
+      ...(execVmReceipts.length > 0 ? { execVmReceipts } : {})
     })
     return Stream.fromIterable(tailEvents)
   })

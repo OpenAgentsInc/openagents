@@ -1,11 +1,12 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14338)
 /**
- * Defense-in-depth Qwen4 `<tool_call>` XML / JSON response & SSE stream normalizer (`#14338`).
+ * Compatibility-fallback Qwen4 `<tool_call>` XML / JSON response & SSE stream normalizer (`#14338`, `#14914`).
  *
- * `psionic-qwen4-serve` emits structured OpenAI `tool_calls` deltas natively, and this module
- * ensures any raw `<tool_call>\n<function=NAME>\n<parameter=KEY>\nVAL\n</parameter>\n</function>\n</tool_call>`
- * blocks emitted inside `content` (across non-streaming JSON or arbitrary chunk-split SSE frames)
- * are cleanly normalized into structured OpenAI `tool_calls` with JSON-Schema-aware argument typing.
+ * Retained strictly as a compatibility fallback when `X-Psionic-Wire: v2` is absent on the
+ * upstream HTTP response (`isPsionicWireV2Response(res) === false`, e.g. third-party non-Psionic
+ * OpenAI-compatible servers or legacy `v1` sidecar binaries). When `X-Psionic-Wire: v2` is active,
+ * `PsionicEngine` and `psionic-code` bypass this module completely (`0` regex/XML string scans)
+ * and consume token-ID-authenticated `: oa-decoder <json>` frames directly.
  */
 
 import * as Option from "effect/Option"
@@ -1590,6 +1591,9 @@ export const createQwen4XmlToolCallStreamNormalizer = (
 
 const OA_STATUS_COMMENT_PREFIX = ": oa-status "
 
+export const isPsionicQwen4WireV2Response = (response: Pick<Response, "headers">): boolean =>
+  response.headers.get("x-psionic-wire")?.trim().toLowerCase() === "v2"
+
 export const parsePsionicQwen4SseStatusLine = (line: string): PsionicQwen4SseStatus | null => {
   if (!line.startsWith(OA_STATUS_COMMENT_PREFIX)) return null
   const jsonPart = line.slice(OA_STATUS_COMMENT_PREFIX.length).trim()
@@ -1637,6 +1641,53 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
   }
 ): Response => {
   if (!response.ok || !response.body) return response
+  // Strict fallback-only gate (#14914): when server echoes `X-Psionic-Wire: v2`,
+  // bypass client XML/regex normalization completely (`0` normalizer scans).
+  if (isPsionicQwen4WireV2Response(response)) {
+    if (!opts?.onStatus) return response
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
+    if (!contentType.includes("text/event-stream")) return response
+    const decoder = new TextDecoder("utf-8")
+    const reader = response.body.getReader()
+    let statusLineBuf = ""
+    const passthrough = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const { done, value } = await reader.read()
+        if (done) {
+          controller.close()
+          return
+        }
+        if (value) {
+          statusLineBuf += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n")
+          let nl = statusLineBuf.indexOf("\n")
+          while (nl !== -1) {
+            const line = statusLineBuf.slice(0, nl)
+            statusLineBuf = statusLineBuf.slice(nl + 1)
+            if (line.startsWith(OA_STATUS_COMMENT_PREFIX)) {
+              const parsedStatus = parsePsionicQwen4SseStatusLine(line)
+              if (parsedStatus !== null && opts.onStatus) {
+                try {
+                  opts.onStatus(parsedStatus)
+                } catch (err) {
+                  recordNonFatalError("qwen4XmlToolCalls", err, "onStatus-callback")
+                }
+              }
+            }
+            nl = statusLineBuf.indexOf("\n")
+          }
+          controller.enqueue(value)
+        }
+      },
+      cancel(reason) {
+        return reader.cancel(reason)
+      }
+    })
+    return new Response(passthrough, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: new Headers(response.headers)
+    })
+  }
   const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
   const isSse = contentType.includes("text/event-stream")
   const isJson = !isSse && contentType.includes("application/json")

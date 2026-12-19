@@ -26,6 +26,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Sse from "effect/encoding/Sse"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Stream from "effect/Stream"
 import {
@@ -44,16 +45,22 @@ import {
   isCertificateFailure
 } from "../../providers/modelRetry.ts"
 import { repairPartialJsonObject } from "../../providers/partialJson.ts"
+import { parsePsionicQwen4SseStatusLine } from "../../providers/qwen4XmlToolCalls.ts"
 import {
   InferenceProviderRegistry,
   InferenceProviderRegistryNode,
+  isPsionicWireV2Header,
   makeLocalPsionicProviderRegistry,
+  parsePsionicWireDecoderLine,
   ProviderRoundStreamEvent,
+  PSIONIC_WIRE_HEADER,
+  PSIONIC_WIRE_V2,
   PsionicProviderStreamError,
   serializeLocalChatMessages,
   serializeLocalOpenAiWireTools,
   serializeLocalResponsesPayload,
   type EngineChatMessage,
+  type EngineExecVmReceipt,
   type EngineInferenceStreamRequest,
   type EnginePrefixPrewarmRequest,
   type EngineToolCall,
@@ -401,6 +408,13 @@ export function makeCloudProvidersRegistry(
         const startedAtMs = performance.now()
         let firstTokenAtMs: number | undefined
 
+        const shouldNegotiatePsionicWire =
+          protocol !== "anthropic" && (isOaGateway || isStrictLoopbackUrl(targetUrl))
+        const rawReqHeaders = request.headers ?? {}
+        const hasExplicitWireHeader = Object.keys(rawReqHeaders).some(
+          (k) => k.toLowerCase() === "x-psionic-wire"
+        )
+
         while (true) {
           if (request.signal?.aborted) return Stream.empty
           const headers: Record<string, string> = {
@@ -410,7 +424,10 @@ export function makeCloudProvidersRegistry(
               ? { "content-encoding": outboundEncoding }
               : {}),
             ...(confidentialZdr ? { "x-openagents-zdr": "required" } : {}),
-            ...(request.headers ?? {})
+            ...(shouldNegotiatePsionicWire && !hasExplicitWireHeader
+              ? { [PSIONIC_WIRE_HEADER]: PSIONIC_WIRE_V2 }
+              : {}),
+            ...rawReqHeaders
           }
           if (protocol === "anthropic") {
             headers["anthropic-version"] = headers["anthropic-version"] ?? "2023-06-01"
@@ -513,6 +530,8 @@ export function makeCloudProvidersRegistry(
         }
 
         if (!res.body) return Stream.empty
+        const isPsionicWireV2 =
+          protocol !== "anthropic" && isPsionicWireV2Header(res.headers.get("x-psionic-wire"))
 
         const rawReadable = isGemini && protocol === "openai"
           ? res.body.pipeThrough(
@@ -530,24 +549,8 @@ export function makeCloudProvidersRegistry(
         >()
         const streamAbort = new AbortController()
         let timedOutIdle = false
-        let idleTimer: ReturnType<typeof setTimeout> | undefined
 
-        const resetIdleTimer = (): void => {
-          if (idleTimer !== undefined) clearTimeout(idleTimer)
-          idleTimer = setTimeout(() => {
-            timedOutIdle = true
-            streamAbort.abort("idle_timeout")
-          }, idleTimeoutMs)
-          idleTimer.unref?.()
-        }
-        const clearIdleTimer = (): void => {
-          if (idleTimer !== undefined) {
-            clearTimeout(idleTimer)
-            idleTimer = undefined
-          }
-        }
         const onExtAbort = (): void => {
-          clearIdleTimer()
           streamAbort.abort(request.signal?.reason ?? "aborted")
           Queue.endUnsafe(queue)
         }
@@ -562,9 +565,11 @@ export function makeCloudProvidersRegistry(
           callType: "function" | "custom"
           extraContent?: Readonly<Record<string, unknown>> | undefined
           emittedReady: boolean
+          authenticated?: boolean | undefined
         }
         const toolAccumulators = new Map<number, ToolAcc>()
         const readyToolIds = new Set<string>()
+        const emittedToolIndices = new Set<number>()
         let fullText = ""
         let fullReasoning = ""
         let reasoningId: string | undefined
@@ -573,6 +578,13 @@ export function makeCloudProvidersRegistry(
         let extraContent: Readonly<Record<string, unknown>> | undefined
         let latestUsage: EngineUsage | undefined
         let finishReason: string | undefined
+        let stopDetail: string | undefined
+        let decoderRetractions = 0
+        let decoderRetractedTokens = 0
+        let sawGrammarMetrics = false
+        let jumpForwardTokensTotal = 0
+        let eosFallbackTriggered = false
+        const execVmReceipts: Array<EngineExecVmReceipt> = []
 
         const handleSseEvent = (eventName: string | undefined, dataStr: string): void => {
           const trimmed = dataStr.trim()
@@ -751,15 +763,18 @@ export function makeCloudProvidersRegistry(
                   typeof payload["output_index"] === "number"
                     ? payload["output_index"]
                     : toolAccumulators.size
+                const existingAtIdx = toolAccumulators.get(idx)
                 toolAccumulators.set(idx, {
                   id: callId,
                   name,
-                  arguments: repaired,
+                  arguments: existingAtIdx?.authenticated ? existingAtIdx.arguments : repaired,
                   callType: isCustom ? "custom" : "function",
-                  emittedReady: true
+                  emittedReady: true,
+                  ...(existingAtIdx?.authenticated ? { authenticated: true } : {})
                 })
-                if (!readyToolIds.has(callId)) {
+                if (!readyToolIds.has(callId) && !emittedToolIndices.has(idx)) {
                   readyToolIds.add(callId)
+                  emittedToolIndices.add(idx)
                   Queue.offerUnsafe(
                     queue,
                     ProviderRoundStreamEvent.cases.ToolCallReady.make({
@@ -782,6 +797,11 @@ export function makeCloudProvidersRegistry(
             ) {
               const resp = payload["response"] as Record<string, unknown>
               const u = resp["usage"] as Record<string, unknown> | undefined
+              const meta = resp["meta_info"] as Record<string, unknown> | undefined
+              const metaRetractions =
+                meta && typeof meta["num_retractions"] === "number"
+                  ? meta["num_retractions"]
+                  : undefined
               if (u) {
                 const inTok = typeof u["input_tokens"] === "number" ? u["input_tokens"] : 0
                 const outTok = typeof u["output_tokens"] === "number" ? u["output_tokens"] : 0
@@ -790,16 +810,25 @@ export function makeCloudProvidersRegistry(
                 latestUsage = {
                   inputTokens: inTok,
                   outputTokens: outTok,
-                  ...(cached !== undefined ? { cachedInputTokens: cached } : {})
+                  ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+                  ...(metaRetractions !== undefined ? { numRetractions: metaRetractions } : {})
                 }
               }
               finishReason = typeof resp["status"] === "string" ? resp["status"] : "completed"
+              if (typeof resp["stop_detail"] === "string" && resp["stop_detail"].length > 0) {
+                stopDetail = resp["stop_detail"]
+              }
             }
             return
           }
 
           // OpenAI `/v1/chat/completions` & OpenAgents `/api/v1/inference`
           const u = payload["usage"] as Record<string, unknown> | undefined
+          const meta = payload["meta_info"] as Record<string, unknown> | undefined
+          const metaRetractions =
+            meta && typeof meta["num_retractions"] === "number"
+              ? meta["num_retractions"]
+              : undefined
           if (u) {
             const inTok = typeof u["prompt_tokens"] === "number" ? u["prompt_tokens"] : 0
             const outTok = typeof u["completion_tokens"] === "number" ? u["completion_tokens"] : 0
@@ -808,8 +837,12 @@ export function makeCloudProvidersRegistry(
             latestUsage = {
               inputTokens: inTok,
               outputTokens: outTok,
-              ...(cached !== undefined ? { cachedInputTokens: cached } : {})
+              ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+              ...(metaRetractions !== undefined ? { numRetractions: metaRetractions } : {})
             }
+          }
+          if (typeof payload["stop_detail"] === "string" && payload["stop_detail"].length > 0) {
+            stopDetail = payload["stop_detail"]
           }
           if (typeof payload["error"] === "object" && payload["error"] !== null) {
             const errObj = payload["error"] as Record<string, unknown>
@@ -821,6 +854,9 @@ export function makeCloudProvidersRegistry(
           const first = (choices[0] as Record<string, unknown> | undefined) ?? {}
           if (typeof first["finish_reason"] === "string" && first["finish_reason"].length > 0) {
             finishReason = first["finish_reason"]
+          }
+          if (typeof first["stop_detail"] === "string" && first["stop_detail"].length > 0) {
+            stopDetail = first["stop_detail"]
           }
           const delta = (first["delta"] as Record<string, unknown> | undefined) ?? {}
           if (typeof delta["reasoning_content"] === "string" && delta["reasoning_content"].length > 0) {
@@ -859,11 +895,14 @@ export function makeCloudProvidersRegistry(
                   emittedReady: false
                 }
                 toolAccumulators.set(idx, acc)
-              } else if (typeof rawTc["id"] === "string" && rawTc["id"].length > 0) {
+              } else if (!acc.authenticated && typeof rawTc["id"] === "string" && rawTc["id"].length > 0) {
                 acc.id = rawTc["id"]
               }
               if (typeof rawTc["extra_content"] === "object" && rawTc["extra_content"] !== null) {
                 acc.extraContent = rawTc["extra_content"] as Record<string, unknown>
+              }
+              if (acc.authenticated) {
+                continue
               }
               const fn = (rawTc["function"] as Record<string, unknown> | undefined) ?? {}
               if (typeof fn["name"] === "string" && fn["name"].length > 0) {
@@ -887,29 +926,219 @@ export function makeCloudProvidersRegistry(
           }
         }
 
+        const handleSseCommentLine = (line: string): void => {
+          if (protocol === "anthropic") return
+          const status = parsePsionicQwen4SseStatusLine(line)
+          if (status) {
+            Queue.offerUnsafe(
+              queue,
+              ProviderRoundStreamEvent.cases.Phase.make({
+                phase: status.phase,
+                ...(status.detail !== undefined ? { detail: status.detail } : {})
+              })
+            )
+            return
+          }
+          if (!isPsionicWireV2) return
+          const frame = parsePsionicWireDecoderLine(line)
+          if (!frame) return
+          switch (frame.type) {
+            case "phase": {
+              if (frame.to !== "stop" && firstTokenAtMs === undefined) {
+                firstTokenAtMs = performance.now()
+              }
+              Queue.offerUnsafe(
+                queue,
+                ProviderRoundStreamEvent.cases.DecoderPhaseTransition.make({
+                  from: frame.from,
+                  to: frame.to,
+                  tokenId: frame.token_id,
+                  seq: frame.seq
+                })
+              )
+              break
+            }
+            case "tool_call": {
+              if (firstTokenAtMs === undefined) firstTokenAtMs = performance.now()
+              let targetIdx = frame.index >= 0 ? frame.index : toolAccumulators.size
+              if (frame.id.length > 0) {
+                for (const [existingIdx, existingAcc] of toolAccumulators.entries()) {
+                  if (existingAcc.id === frame.id) {
+                    targetIdx = existingIdx
+                    break
+                  }
+                }
+              }
+              const prevAcc = toolAccumulators.get(targetIdx)
+              const canonicalId =
+                frame.id.length > 0 ? frame.id : (prevAcc?.id ?? `call_${targetIdx}`)
+              const repairedArgs = repairPartialJsonObjectString(frame.arguments_json)
+              const call: EngineToolCall = {
+                id: canonicalId,
+                name: frame.name,
+                arguments: repairedArgs,
+                ...(prevAcc?.extraContent !== undefined
+                  ? { extraContent: prevAcc.extraContent }
+                  : {})
+              }
+              Queue.offerUnsafe(
+                queue,
+                ProviderRoundStreamEvent.cases.AuthenticatedToolCall.make({
+                  call,
+                  index: targetIdx,
+                  openTokenId: frame.open_token_id,
+                  closeTokenId: frame.close_token_id
+                })
+              )
+              const alreadyEmitted =
+                Boolean(prevAcc?.emittedReady) ||
+                emittedToolIndices.has(targetIdx) ||
+                readyToolIds.has(call.id)
+              toolAccumulators.set(targetIdx, {
+                id: call.id,
+                name: call.name,
+                arguments: call.arguments,
+                callType: "function",
+                ...(prevAcc?.extraContent !== undefined
+                  ? { extraContent: prevAcc.extraContent }
+                  : {}),
+                emittedReady: true,
+                authenticated: true
+              })
+              emittedToolIndices.add(targetIdx)
+              readyToolIds.add(call.id)
+              if (!alreadyEmitted) {
+                Queue.offerUnsafe(
+                  queue,
+                  ProviderRoundStreamEvent.cases.ToolCallReady.make({ call })
+                )
+              }
+              break
+            }
+            case "harness": {
+              if (frame.action === "gdn_rollback" || frame.retracted_tokens > 0) {
+                decoderRetractions += 1
+              }
+              decoderRetractedTokens += Math.max(0, frame.retracted_tokens)
+              Queue.offerUnsafe(
+                queue,
+                ProviderRoundStreamEvent.cases.DecoderHarnessEvent.make({
+                  tier: frame.tier,
+                  action: frame.action,
+                  retractedTokens: frame.retracted_tokens,
+                  reason: frame.reason
+                })
+              )
+              break
+            }
+            case "exec_vm": {
+              execVmReceipts.push({
+                receiptId: frame.receipt_id,
+                ok: frame.ok
+              })
+              Queue.offerUnsafe(
+                queue,
+                ProviderRoundStreamEvent.cases.ExecVmReceipt.make({
+                  receiptId: frame.receipt_id,
+                  ok: frame.ok
+                })
+              )
+              break
+            }
+            case "grammar": {
+              sawGrammarMetrics = true
+              jumpForwardTokensTotal += Math.max(0, frame.jump_forward_tokens)
+              if (frame.eos_fallback) {
+                eosFallbackTriggered = true
+                stopDetail ??= "grammar_eos_fallback"
+              }
+              Queue.offerUnsafe(
+                queue,
+                ProviderRoundStreamEvent.cases.GrammarMetrics.make({
+                  jumpForwardTokens: frame.jump_forward_tokens,
+                  eosFallback: frame.eos_fallback
+                })
+              )
+              break
+            }
+          }
+        }
+
         const sseParser = Sse.makeParser((ev) => {
           if (ev._tag === "Event") {
             handleSseEvent(ev.event, ev.data)
           }
         })
 
-        const pump = async (): Promise<void> => {
+        const pumpEffect = Effect.gen(function* () {
           const reader = rawReadable.getReader()
           const onStreamAbort = (): void => {
             void reader.cancel().catch(() => undefined)
           }
           streamAbort.signal.addEventListener("abort", onStreamAbort, { once: true })
           const decoder = new TextDecoder()
-          resetIdleTimer()
-          try {
+          let lineBuf = ""
+
+          yield* Effect.gen(function* () {
             while (true) {
-              const step = await reader.read()
+              const stepOpt = yield* Effect.tryPromise({
+                try: () => reader.read(),
+                catch: (err) => err
+              }).pipe(Effect.timeoutOption(Duration.millis(idleTimeoutMs)))
+
+              if (Option.isNone(stepOpt)) {
+                timedOutIdle = true
+                streamAbort.abort("idle_timeout")
+                return yield* Effect.fail(new Error("idle_timeout"))
+              }
+              const step = stepOpt.value
               if (step.done) break
-              resetIdleTimer()
               const text = decoder.decode(step.value, { stream: true }).replaceAll("\r\n", "\n")
-              sseParser.feed(text)
+              if (protocol === "anthropic") {
+                yield* Effect.try({ try: () => sseParser.feed(text), catch: (err) => err })
+              } else {
+                lineBuf += text
+                let nl = lineBuf.indexOf("\n")
+                while (nl !== -1) {
+                  const line = lineBuf.slice(0, nl)
+                  lineBuf = lineBuf.slice(nl + 1)
+                  if (line.startsWith(":")) {
+                    handleSseCommentLine(line)
+                  } else {
+                    yield* Effect.try({
+                      try: () => sseParser.feed(`${line}\n`),
+                      catch: (err) => err
+                    })
+                  }
+                  nl = lineBuf.indexOf("\n")
+                }
+              }
             }
-            sseParser.feed("\n\n")
+            const remainingDecoded = decoder.decode().replaceAll("\r\n", "\n")
+            if (remainingDecoded.length > 0) {
+              if (protocol === "anthropic") {
+                yield* Effect.try({
+                  try: () => sseParser.feed(remainingDecoded),
+                  catch: (err) => err
+                })
+              } else {
+                lineBuf += remainingDecoded
+              }
+            }
+            if (protocol !== "anthropic" && lineBuf.length > 0) {
+              if (lineBuf.startsWith(":")) {
+                handleSseCommentLine(lineBuf)
+                yield* Effect.try({ try: () => sseParser.feed("\n"), catch: (err) => err })
+              } else {
+                const tailLine = lineBuf
+                yield* Effect.try({
+                  try: () => sseParser.feed(`${tailLine}\n\n`),
+                  catch: (err) => err
+                })
+              }
+            } else {
+              yield* Effect.try({ try: () => sseParser.feed("\n\n"), catch: (err) => err })
+            }
 
             const finalCalls: Array<EngineToolCall> = []
             for (const idx of [...toolAccumulators.keys()].sort((a, b) => a - b)) {
@@ -926,12 +1155,27 @@ export function makeCloudProvidersRegistry(
                 ...(acc.callType === "custom" ? { callType: "custom" as const } : {}),
                 ...(acc.extraContent !== undefined ? { extraContent: acc.extraContent } : {})
               }
-              if (!acc.emittedReady && !readyToolIds.has(call.id)) {
+              if (!acc.emittedReady && !emittedToolIndices.has(idx) && !readyToolIds.has(call.id)) {
                 acc.emittedReady = true
+                emittedToolIndices.add(idx)
                 readyToolIds.add(call.id)
                 Queue.offerUnsafe(queue, ProviderRoundStreamEvent.cases.ToolCallReady.make({ call }))
               }
               finalCalls.push(call)
+            }
+
+            const effectiveNumRetractions =
+              latestUsage?.numRetractions !== undefined || decoderRetractions > 0
+                ? Math.max(latestUsage?.numRetractions ?? 0, decoderRetractions)
+                : undefined
+            if (effectiveNumRetractions !== undefined) {
+              latestUsage = latestUsage
+                ? { ...latestUsage, numRetractions: effectiveNumRetractions }
+                : { inputTokens: 0, outputTokens: 0, numRetractions: effectiveNumRetractions }
+            }
+            if (stopDetail === "grammar_eos_fallback" && !eosFallbackTriggered) {
+              eosFallbackTriggered = true
+              sawGrammarMetrics = true
             }
 
             const totalMs = Math.max(1, performance.now() - startedAtMs)
@@ -939,11 +1183,24 @@ export function makeCloudProvidersRegistry(
               firstTokenAtMs !== undefined ? Math.max(0, firstTokenAtMs - startedAtMs) : undefined
             const metrics: EngineTurnMetrics = {
               totalMs,
+              ...(protocol !== "anthropic" ? { wireVersion: isPsionicWireV2 ? 2 : 1 } : {}),
               ...(ttftMs !== undefined ? { ttftMs } : {}),
-              ...(latestUsage && totalMs > 0
+              ...(latestUsage && totalMs > 0 && latestUsage.outputTokens > 0
                 ? { outputTokPerSec: (latestUsage.outputTokens * 1000) / totalMs }
                 : {}),
-              ...(finishReason !== undefined ? { finishReason } : {})
+              ...(finishReason !== undefined ? { finishReason } : {}),
+              ...(stopDetail !== undefined ? { stopDetail } : {}),
+              ...(effectiveNumRetractions !== undefined
+                ? { numRetractions: effectiveNumRetractions }
+                : {}),
+              ...(decoderRetractedTokens > 0 ? { retractedTokens: decoderRetractedTokens } : {}),
+              ...(sawGrammarMetrics
+                ? {
+                    jumpForwardTokens: jumpForwardTokensTotal,
+                    eosFallback: eosFallbackTriggered
+                  }
+                : {}),
+              ...(execVmReceipts.length > 0 ? { execVmReceipts } : {})
             }
 
             Queue.offerUnsafe(
@@ -961,41 +1218,46 @@ export function makeCloudProvidersRegistry(
                 ...(finishReason !== undefined ? { finishReason } : {})
               })
             )
-            clearIdleTimer()
             Queue.endUnsafe(queue)
-          } catch (err) {
-            clearIdleTimer()
-            if (request.signal?.aborted) {
-              Queue.endUnsafe(queue)
-              return
-            }
-            const msg = timedOutIdle
-              ? `Cloud SSE stream stalled with no activity for ${idleTimeoutMs}ms`
-              : err instanceof Error
-                ? err.message
-                : String(err)
-            Queue.failCauseUnsafe(
-              queue,
-              Cause.fail(
-                new PsionicProviderStreamError({
-                  provider: providerLabel,
-                  retryable: true,
-                  message: msg
-                })
-              )
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.sync(() => {
+                if (request.signal?.aborted || Cause.hasInterruptsOnly(cause)) {
+                  Queue.endUnsafe(queue)
+                  return
+                }
+                const squashed = Cause.squash(cause)
+                const msg = timedOutIdle
+                  ? `Cloud SSE stream stalled with no activity for ${idleTimeoutMs}ms`
+                  : squashed instanceof Error
+                    ? squashed.message
+                    : String(squashed)
+                Queue.failCauseUnsafe(
+                  queue,
+                  Cause.fail(
+                    new PsionicProviderStreamError({
+                      provider: providerLabel,
+                      retryable: true,
+                      message: msg
+                    })
+                  )
+                )
+              })
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                streamAbort.signal.removeEventListener("abort", onStreamAbort)
+                void reader.cancel().catch(() => undefined)
+              })
             )
-          } finally {
-            streamAbort.signal.removeEventListener("abort", onStreamAbort)
-            void reader.cancel().catch(() => undefined)
-          }
-        }
+          )
+        })
 
-        void pump()
+        yield* Effect.forkScoped(pumpEffect)
 
         return Stream.fromQueue(queue).pipe(
           Stream.ensuring(
             Effect.sync(() => {
-              clearIdleTimer()
               if (request.signal) {
                 request.signal.removeEventListener("abort", onExtAbort)
               }

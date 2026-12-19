@@ -15,6 +15,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
 /** Single-host model tests (`*.tear.ts`). */
 export const MODEL_SUITES = [
+  "packages/agent/src/psionic-engine/providers/psionicWireV2.tear.ts",
   "packages/effect-acp/rpc.tear.ts",
   "packages/voice/tests/ambientController.tear.ts",
   "packages/voice/tests/voiceClient.tear.ts",

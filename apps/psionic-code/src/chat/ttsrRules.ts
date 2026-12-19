@@ -608,8 +608,11 @@ export class TtsrCoordinator {
     return [...byId.values()]
   }
 
-  hasStreamTextRules(cwd: string): boolean {
-    if (!this.enabled) return false
+  hasStreamTextRules(
+    cwd: string,
+    options?: { readonly isPsionicWireV2?: boolean | undefined }
+  ): boolean {
+    if (!this.enabled || options?.isPsionicWireV2 === true) return false
     return this.getActiveRules(cwd).some((r) => r.scope === "stream_text")
   }
 
@@ -721,6 +724,10 @@ export class TtsrCoordinator {
   /**
    * Evaluate `stream_text` rules against incremental streamed text so mid-stream drafts
    * matching an `interrupt_and_retry` rule abort immediately.
+   *
+   * When `isPsionicWireV2 === true` (`#14914`), skips `scope === "stream_text"` regex scans
+   * completely (server In-Decoder Harness owns token-ID stream checks; `scope === "tool_call"`
+   * AST checks remain active in `evaluateToolCalls`).
    */
   evaluateStreamText(input: {
     readonly cwd: string
@@ -729,8 +736,11 @@ export class TtsrCoordinator {
     readonly userPrompt: string
     readonly round: number
     readonly streamText: string
+    readonly isPsionicWireV2?: boolean | undefined
   }): TtsrEvaluationDecision {
-    if (!this.enabled || input.streamText.length === 0) return { kind: "allow" }
+    if (!this.enabled || input.isPsionicWireV2 === true || input.streamText.length === 0) {
+      return { kind: "allow" }
+    }
     const rules = this.getActiveRules(input.cwd).filter((r) => r.scope === "stream_text")
     if (rules.length === 0) return { kind: "allow" }
 

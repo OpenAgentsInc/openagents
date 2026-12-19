@@ -80,6 +80,10 @@ import {
 import type { ToolWireDefinition } from "../tools/workspaceTools.ts"
 import { ToolCallId, TurnId } from "../contracts/ids.ts"
 import {
+  PsionicWireHarnessAction,
+  PsionicWireHarnessTier
+} from "@openagentsinc/agent/psionic-engine/contracts.ts"
+import {
   CachedTokensDetails,
   ResponsesToolKind,
   StructuralTagSpecSchema,
@@ -91,13 +95,18 @@ import {
   extractUsageWithCacheTelemetry,
   clearResponsesServerInfoCache,
   getCachedResponsesServerInfoSummary,
+  isPsionicWireV2Header,
   isResponsesPreviousNotFoundError,
   isStrictCompatibleJsonSchema,
   isStrictEligibleToolDefinition,
   isValidStructuralTagSpec,
+  parsePsionicWireDecoderLine,
   parseResponsesNonStreamingPayload,
   parseResponsesSsePayload,
   probeServerInfoEndpoints,
+  PSIONIC_WIRE_HEADER,
+  PSIONIC_WIRE_V2,
+  PsionicWireDecoderFrame,
   serializeResponsesInput,
   serializeResponsesTools,
   shouldEmitToolStrictFlag,
@@ -126,6 +135,7 @@ export {
   extractUsageWithCacheTelemetry,
   clearResponsesServerInfoCache,
   getCachedResponsesServerInfoSummary,
+  isPsionicWireV2Header,
   isResponsesPreviousNotFoundError,
   isStrictCompatibleJsonSchema,
   isStrictEligibleToolDefinition,
@@ -133,9 +143,13 @@ export {
   normalizePsionicQwen4ChatCompletionPayload,
   parsePsionicQwen4SseStatusLine,
   parsePsionicQwen4XmlToolCalls,
+  parsePsionicWireDecoderLine,
   parseResponsesNonStreamingPayload,
   parseResponsesSsePayload,
   probeServerInfoEndpoints,
+  PSIONIC_WIRE_HEADER,
+  PSIONIC_WIRE_V2,
+  PsionicWireDecoderFrame,
   ReasoningEffortProfile,
   repairPartialJson,
   repairPartialJsonObject,
@@ -158,6 +172,41 @@ export {
   type SerializeWireToolsOptions,
   type StructuralTagSpec,
   type StructuralTagStructure
+}
+
+const NON_PSIONIC_THIRD_PARTY_PROVIDERS: ReadonlySet<string> = new Set([
+  "anthropic",
+  "openai",
+  "openrouter",
+  "fireworks",
+  "opencode",
+  "ollama",
+  "lmstudio",
+  "together",
+  "groq",
+  "mistral",
+  "deepseek"
+])
+
+/**
+ * Returns `true` when outbound `/v1/chat/completions` or `/v1/responses` requests should
+ * advertise `X-Psionic-Wire: v2` (local Psionic loopback sidecars and OpenAgents Cloud
+ * Psionic gateways; never Anthropic `/v1/messages` or third-party non-Psionic URLs).
+ */
+export function shouldNegotiatePsionicWireV2(
+  endpoint: Pick<ChatEndpoint, "provider" | "protocol" | "baseUrl">
+): boolean {
+  if (endpoint.protocol === "anthropic") return false
+  const providerLower = endpoint.provider.trim().toLowerCase()
+  if (NON_PSIONIC_THIRD_PARTY_PROVIDERS.has(providerLower)) return false
+  if (
+    providerLower === "psionic" ||
+    providerLower.startsWith("psionic-") ||
+    providerLower === "openagents"
+  ) {
+    return true
+  }
+  return isStrictLoopbackUrl(endpoint.baseUrl)
 }
 
 export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: string }): boolean {
@@ -351,6 +400,20 @@ export const ChatHarnessMetrics = Schema.Struct({
 })
 export type ChatHarnessMetrics = typeof ChatHarnessMetrics.Type
 
+export const ChatDecoderHarnessEvent = Schema.Struct({
+  tier: PsionicWireHarnessTier,
+  action: PsionicWireHarnessAction,
+  retractedTokens: Schema.Number,
+  reason: Schema.String
+})
+export type ChatDecoderHarnessEvent = typeof ChatDecoderHarnessEvent.Type
+
+export const ChatExecVmReceipt = Schema.Struct({
+  receiptId: Schema.String,
+  ok: Schema.Boolean
+})
+export type ChatExecVmReceipt = typeof ChatExecVmReceipt.Type
+
 export const ChatTurnMetrics = Schema.Struct({
   tokensPerSecond: Schema.Number,
   outputTokens: Schema.Number,
@@ -358,7 +421,15 @@ export const ChatTurnMetrics = Schema.Struct({
   ttftMs: Schema.optionalKey(Schema.Number),
   avgAccept: Schema.optionalKey(Schema.Number),
   estimated: Schema.Boolean,
-  harness: Schema.optionalKey(ChatHarnessMetrics)
+  harness: Schema.optionalKey(ChatHarnessMetrics),
+  wireVersion: Schema.optionalKey(Schema.Literals([1, 2])),
+  stopDetail: Schema.optionalKey(Schema.String),
+  numRetractions: Schema.optionalKey(Schema.Number),
+  retractedTokens: Schema.optionalKey(Schema.Number),
+  jumpForwardTokens: Schema.optionalKey(Schema.Number),
+  eosFallback: Schema.optionalKey(Schema.Boolean),
+  execVmReceipts: Schema.optionalKey(Schema.Array(ChatExecVmReceipt)),
+  decoderHarnessEvents: Schema.optionalKey(Schema.Array(ChatDecoderHarnessEvent))
 })
 export type ChatTurnMetrics = typeof ChatTurnMetrics.Type
 
@@ -832,6 +903,7 @@ const OpenAiSsePayload = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        stop_detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
         delta: Schema.optionalKey(
           Schema.Struct({
             content: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -846,6 +918,7 @@ const OpenAiSsePayload = Schema.Struct({
       })
     )
   ),
+  stop_detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
   usage: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
   meta_info: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
   psionic_metrics: Schema.optionalKey(
@@ -1799,6 +1872,7 @@ export interface ParsedSseChunk {
   readonly serverAvgAccept?: number | undefined
   readonly harness?: ChatHarnessMetrics | undefined
   readonly finishReason?: string | undefined
+  readonly stopDetail?: string | undefined
   readonly done?: boolean | undefined
   readonly streamError?: ParsedSseStreamError | undefined
 }
@@ -1891,6 +1965,7 @@ export function parseSseDataPayload(
   const payload = decoded.value
   const choice0 = payload.choices?.[0]
   const finishReason = nonEmptyString(choice0?.finish_reason)
+  const stopDetail = nonEmptyString(choice0?.stop_detail ?? payload.stop_detail)
   const delta = choice0?.delta
   const deltaGoogle = delta?.extra_content?.google ?? undefined
   const isGoogleThoughtDelta = deltaGoogle?.thought === true
@@ -1976,6 +2051,7 @@ export function parseSseDataPayload(
     toolCallDeltas === undefined &&
     usage === undefined &&
     finishReason === undefined &&
+    stopDetail === undefined &&
     serverTokPerSec === undefined &&
     harness === undefined
   ) {
@@ -1989,6 +2065,7 @@ export function parseSseDataPayload(
     toolCallDeltas,
     usage,
     finishReason,
+    ...(stopDetail !== undefined ? { stopDetail } : {}),
     serverTokPerSec,
     serverTtftMs,
     serverAvgAccept,
@@ -2889,6 +2966,7 @@ interface MutableToolCallAccumulator {
   kind?: ResponsesToolKind | undefined
   thoughtSignature?: string | undefined
   thoughtSignatureModelId?: string | undefined
+  authenticated?: boolean | undefined
 }
 
 const DEFAULT_PROVIDER_MAX_RETRIES = 5
@@ -3049,8 +3127,10 @@ export function parseNonStreamingCompletionResponse(
   rawJson: unknown,
   endpointModel: string,
   elapsedMs: number = 1,
-  tools?: ReadonlyArray<ToolWireDefinition> | undefined
+  tools?: ReadonlyArray<ToolWireDefinition> | undefined,
+  wireOptions?: { readonly isPsionicWireV2?: boolean | undefined }
 ): NonStreamingChatTurnResult | undefined {
+  const isPsionicWireV2 = wireOptions?.isPsionicWireV2 === true
   if (typeof rawJson !== "object" || rawJson === null || Array.isArray(rawJson)) return undefined
   const rec = rawJson as Record<string, unknown>
   if (protocol === "anthropic") {
@@ -3061,7 +3141,7 @@ export function parseNonStreamingCompletionResponse(
     if (!parsed) return undefined
     let rawText = parsed.text
     let reasoning = parsed.reasoning
-    if (THINK_ANY_TAG_RE.test(rawText)) {
+    if (!isPsionicWireV2 && THINK_ANY_TAG_RE.test(rawText)) {
       const splitter = createThinkTagSplitter()
       let splitText = ""
       let splitReasoning = ""
@@ -3084,7 +3164,7 @@ export function parseNonStreamingCompletionResponse(
       ...(tc.kind !== undefined ? { kind: tc.kind } : {})
     }))
     let finishReason = parsed.finishReason
-    if (toolCalls.length === 0 && rawText.includes("<tool_call>")) {
+    if (!isPsionicWireV2 && toolCalls.length === 0 && rawText.includes("<tool_call>")) {
       const parsedXml = parsePsionicQwen4XmlToolCalls(
         rawText,
         tools && tools.length > 0 ? extractQwen4ToolParamTypes(tools) : undefined
@@ -3127,7 +3207,15 @@ export function parseNonStreamingCompletionResponse(
         ...(parsed.serverAvgAccept !== undefined
           ? { avgAccept: Math.round(parsed.serverAvgAccept * 100) / 100 }
           : {}),
-        ...(parsed.harness !== undefined ? { harness: parsed.harness } : {})
+        ...(parsed.harness !== undefined ? { harness: parsed.harness } : {}),
+        ...(wireOptions?.isPsionicWireV2 !== undefined
+          ? { wireVersion: isPsionicWireV2 ? 2 : 1 }
+          : {}),
+        ...(parsed.stopDetail !== undefined ? { stopDetail: parsed.stopDetail } : {}),
+        ...(parsed.usage?.numRetractions !== undefined
+          ? { numRetractions: parsed.usage.numRetractions }
+          : {}),
+        ...(parsed.stopDetail === "grammar_eos_fallback" ? { eosFallback: true } : {})
       },
       ...(finishReason !== undefined ? { finishReason } : {})
     }
@@ -3151,7 +3239,7 @@ export function parseNonStreamingCompletionResponse(
       : typeof message.reasoning === "string"
         ? message.reasoning
         : ""
-  if (THINK_ANY_TAG_RE.test(rawText)) {
+  if (!isPsionicWireV2 && THINK_ANY_TAG_RE.test(rawText)) {
     const splitter = createThinkTagSplitter()
     let splitText = ""
     let splitReasoning = ""
@@ -3189,7 +3277,13 @@ export function parseNonStreamingCompletionResponse(
   const usage: ChatUsage | undefined = extractUsageWithCacheTelemetry(rec.usage, rec.meta_info)
 
   let finishReason = typeof choice0?.finish_reason === "string" ? choice0.finish_reason : undefined
-  if (toolCalls.length === 0 && rawText.includes("<tool_call>")) {
+  const stopDetail =
+    typeof choice0?.stop_detail === "string" && choice0.stop_detail.length > 0
+      ? choice0.stop_detail
+      : typeof rec.stop_detail === "string" && rec.stop_detail.length > 0
+        ? rec.stop_detail
+        : undefined
+  if (!isPsionicWireV2 && toolCalls.length === 0 && rawText.includes("<tool_call>")) {
     const parsedXml = parsePsionicQwen4XmlToolCalls(
       rawText,
       tools && tools.length > 0 ? extractQwen4ToolParamTypes(tools) : undefined
@@ -3220,7 +3314,13 @@ export function parseNonStreamingCompletionResponse(
       tokensPerSecond: Math.round((outTok / Math.max(0.01, safeElapsed / 1000)) * 10) / 10,
       outputTokens: outTok,
       elapsedMs: safeElapsed,
-      estimated: usage === undefined
+      estimated: usage === undefined,
+      ...(wireOptions?.isPsionicWireV2 !== undefined
+        ? { wireVersion: isPsionicWireV2 ? 2 : 1 }
+        : {}),
+      ...(stopDetail !== undefined ? { stopDetail } : {}),
+      ...(usage?.numRetractions !== undefined ? { numRetractions: usage.numRetractions } : {}),
+      ...(stopDetail === "grammar_eos_fallback" ? { eosFallback: true } : {})
     },
     ...(finishReason !== undefined ? { finishReason } : {})
   }
@@ -3567,7 +3667,8 @@ export function requestNonStreamingChatTurn(
         await res.json(),
         endpoint.model,
         performance.now() - startedAt,
-        options.tools
+        options.tools,
+        { isPsionicWireV2: isPsionicWireV2Header(res.headers.get("x-psionic-wire")) }
       )
       if (!parsed) {
         throw new ChatProviderError({
@@ -3789,6 +3890,9 @@ export interface BuildProviderRequestSpecExtraOptions extends ResolveStrictTools
   readonly structuralTag?: StructuralTagSpec | undefined
   readonly disablePreviousResponseId?: boolean | undefined
   readonly disableResponsesStore?: boolean | undefined
+  readonly onWireNegotiated?:
+    | ((info: { readonly wireVersion: 1 | 2 }) => void)
+    | undefined
 }
 
 export function buildProviderRequestSpec(
@@ -3865,6 +3969,9 @@ export function buildProviderRequestSpec(
   }
   if (endpoint.apiKey) {
     headers.set("authorization", `Bearer ${endpoint.apiKey}`)
+  }
+  if (shouldNegotiatePsionicWireV2(endpoint) && !headers.has(PSIONIC_WIRE_HEADER)) {
+    headers.set(PSIONIC_WIRE_HEADER, PSIONIC_WIRE_V2)
   }
 
   const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
@@ -4123,20 +4230,27 @@ function isCompleteJsonObjectArgs(raw: string): boolean {
   return trimmed.length > 0 && Option.isSome(decodeJsonRecordString(trimmed))
 }
 
-interface DispatchedSseEvent {
-  readonly eventName?: string | undefined
-  readonly data: string
-}
+type DispatchedSseItem =
+  | {
+      readonly kind: "data"
+      readonly eventName?: string | undefined
+      readonly data: string
+    }
+  | {
+      readonly kind: "oa_decoder"
+      readonly frame: PsionicWireDecoderFrame
+    }
 
 function createPsionicSseFramer(options: {
   readonly provider: string
   readonly isAnthropic: boolean
+  readonly enableOaDecoder?: boolean | undefined
   readonly onOaStatus: (
     status: PsionicQwen4SseStatus,
     rawFields?: Readonly<Record<string, unknown>>
   ) => void
 }) {
-  const dispatched: Array<DispatchedSseEvent> = []
+  const dispatched: Array<DispatchedSseItem> = []
   let lineBuffer = ""
   const parser = Sse.makeParser((event) => {
     if (
@@ -4146,6 +4260,7 @@ function createPsionicSseFramer(options: {
       event.data !== ": keepalive"
     ) {
       dispatched.push({
+        kind: "data",
         ...(event.event && event.event !== "message" ? { eventName: event.event } : {}),
         data: event.data
       })
@@ -4169,6 +4284,15 @@ function createPsionicSseFramer(options: {
       }
       return
     }
+    if (!options.isAnthropic && line.startsWith(": oa-decoder ")) {
+      if (options.enableOaDecoder) {
+        const frame = parsePsionicWireDecoderLine(line)
+        if (frame !== undefined) {
+          dispatched.push({ kind: "oa_decoder", frame })
+        }
+      }
+      return
+    }
     if (line.length === 0) {
       feedRaw("\n")
       return
@@ -4184,7 +4308,7 @@ function createPsionicSseFramer(options: {
   }
 
   return {
-    push(chunkText: string): ReadonlyArray<DispatchedSseEvent> {
+    push(chunkText: string): ReadonlyArray<DispatchedSseItem> {
       lineBuffer += chunkText
       let nl = lineBuffer.indexOf("\n")
       while (nl !== -1) {
@@ -4195,7 +4319,7 @@ function createPsionicSseFramer(options: {
       }
       return dispatched.splice(0)
     },
-    flush(): ReadonlyArray<DispatchedSseEvent> {
+    flush(): ReadonlyArray<DispatchedSseItem> {
       if (lineBuffer.length > 0) {
         const tail = lineBuffer.replace(/\r$/, "")
         lineBuffer = ""
@@ -4731,14 +4855,24 @@ async function* iterateSseEvents(
     })
   }
 
+  const isPsionicWireV2 =
+    !isAnthropic && isPsionicWireV2Header(response.headers.get("x-psionic-wire"))
+  if (!isAnthropic) {
+    extraSpecOptions?.onWireNegotiated?.({ wireVersion: isPsionicWireV2 ? 2 : 1 })
+  }
+
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
-  const thinkSplitter = createThinkTagSplitter()
+  // Under `X-Psionic-Wire: v2` (#14914), bypass client XML/tag string scanning completely!
+  const thinkSplitter = isPsionicWireV2 ? undefined : createThinkTagSplitter()
   const qwen4ToolParamTypes =
-    !isAnthropic && tools.length > 0 ? extractQwen4ToolParamTypes(tools) : undefined
-  const xmlToolNormalizer = !isAnthropic
-    ? createQwen4XmlToolCallStreamNormalizer(qwen4ToolParamTypes)
-    : undefined
+    !isAnthropic && !isPsionicWireV2 && tools.length > 0
+      ? extractQwen4ToolParamTypes(tools)
+      : undefined
+  const xmlToolNormalizer =
+    !isAnthropic && !isPsionicWireV2
+      ? createQwen4XmlToolCallStreamNormalizer(qwen4ToolParamTypes)
+      : undefined
   const toolCallAccumulators = new Map<number, MutableToolCallAccumulator>()
   const toolCallIndexById = new Map<string, number>()
   const emittedReadyIndices = new Set<number>()
@@ -4766,6 +4900,16 @@ async function* iterateSseEvents(
   let serverAvgAccept: number | undefined
   let latestHarness: ChatHarnessMetrics | undefined
   let latestFinishReason: string | undefined
+  let latestStopDetail: string | undefined
+  let decoderRetractions = 0
+  let decoderRetractedTokens = 0
+  let decoderLoopsCaught = 0
+  let decoderRewinds = 0
+  let sawGrammarMetrics = false
+  let jumpForwardTokensTotal = 0
+  let eosFallbackTriggered = false
+  const execVmReceipts: Array<ChatExecVmReceipt> = []
+  const decoderHarnessEvents: Array<ChatDecoderHarnessEvent> = []
   let sawTerminalSignal = false
   let thinkingLoopBroken = false
   let outputLoopBroken = false
@@ -4776,6 +4920,7 @@ async function* iterateSseEvents(
     ? resolveLocalQwen4MaxReasoningChars(reasoningEffort)
     : undefined
   const shouldBreakRunawayThinking = (): boolean => {
+    if (isPsionicWireV2) return false
     if (fullText.length > 0 || toolCallAccumulators.size > 0) return false
     if (localReasoningCapChars !== undefined && fullReasoning.length >= localReasoningCapChars) {
       return true
@@ -4790,6 +4935,7 @@ async function* iterateSseEvents(
     return false
   }
   const shouldBreakRunawayOutput = (): boolean => {
+    if (isPsionicWireV2) return false
     if (fullText.length < 36 || toolCallAccumulators.size > 0) return false
     const stride = fullText.length < 600 ? 24 : 96
     if (fullText.length - lastOutputLoopCheckLen < stride) return false
@@ -4799,6 +4945,7 @@ async function* iterateSseEvents(
   const sseFramer = createPsionicSseFramer({
     provider: endpoint.provider,
     isAnthropic,
+    enableOaDecoder: isPsionicWireV2,
     onOaStatus: (_status, rawFields) => {
       resetIdleTimer()
       clearTtftWatchdog()
@@ -4905,7 +5052,7 @@ async function* iterateSseEvents(
   function* flushXmlToolNormalizerAtEnd(flushThinkFirst: boolean): Generator<ChatTurnEvent> {
     if (!xmlToolNormalizer || xmlToolNormalizer.sawNativeToolCalls()) return
     if (xmlToolNormalizer.hasPendingContent()) {
-      if (flushThinkFirst) yield* emitThinkParts(thinkSplitter.flush())
+      if (flushThinkFirst && thinkSplitter) yield* emitThinkParts(thinkSplitter.flush())
       yield* emitDrainedXmlNormalizerOutput(xmlToolNormalizer.flush())
     }
     if (
@@ -4913,6 +5060,123 @@ async function* iterateSseEvents(
       (latestFinishReason === "stop" || latestFinishReason === "eos" || latestFinishReason === undefined)
     ) {
       latestFinishReason = "tool_calls"
+    }
+  }
+
+  function* handleOaDecoderFrame(frame: PsionicWireDecoderFrame): Generator<ChatTurnEvent> {
+    resetIdleTimer()
+    clearTtftWatchdog()
+    switch (frame.type) {
+      case "phase": {
+        if (frame.to === "stop") {
+          sawTerminalSignal = true
+        } else {
+          markFirstToken()
+        }
+        return
+      }
+      case "tool_call": {
+        markFirstToken()
+        let resolvedIndex = frame.index >= 0 ? frame.index : nextRecoveredXmlToolIndex()
+        if (frame.id.length > 0) {
+          const byId = toolCallIndexById.get(frame.id)
+          if (byId !== undefined) {
+            resolvedIndex = byId
+          }
+        }
+        const priorIndices = [...toolCallAccumulators.keys()]
+          .filter((idx) => idx < resolvedIndex)
+          .sort((a, b) => a - b)
+        for (const prevIdx of priorIndices) {
+          if (emittedReadyIndices.has(prevIdx)) continue
+          const prevAcc = toolCallAccumulators.get(prevIdx)
+          if (
+            !prevAcc ||
+            prevAcc.name.length === 0 ||
+            !isCompleteJsonObjectArgs(prevAcc.arguments)
+          ) {
+            break
+          }
+          emittedReadyIndices.add(prevIdx)
+          yield makeToolCallReadyEvent(
+            prevIdx,
+            finalizeToolCallAccumulator(prevAcc, endpointNormalizedModel)
+          )
+        }
+        const prev = toolCallAccumulators.get(resolvedIndex)
+        const repairedObj = repairPartialJsonObject(frame.arguments_json)
+        const repairedArgs =
+          repairedObj !== undefined
+            ? JSON.stringify(repairedObj)
+            : frame.arguments_json.trim() || "{}"
+        const canonicalId = frame.id || prev?.id || `call_${resolvedIndex}`
+        const acc: MutableToolCallAccumulator = {
+          id: canonicalId,
+          name: frame.name,
+          arguments: repairedArgs,
+          ...(prev?.kind !== undefined ? { kind: prev.kind } : {}),
+          ...(prev?.thoughtSignature !== undefined
+            ? {
+                thoughtSignature: prev.thoughtSignature,
+                ...(prev.thoughtSignatureModelId !== undefined
+                  ? { thoughtSignatureModelId: prev.thoughtSignatureModelId }
+                  : {})
+              }
+            : {}),
+          authenticated: true
+        }
+        toolCallAccumulators.set(resolvedIndex, acc)
+        toolCallIndexById.set(canonicalId, resolvedIndex)
+        if (!emittedReadyIndices.has(resolvedIndex)) {
+          if (!lastToolDraftEmitAt.has(resolvedIndex)) {
+            lastToolDraftEmitAt.set(resolvedIndex, performance.now())
+            yield ChatTurnEvent.cases.ToolCallDraft.make({
+              index: resolvedIndex,
+              name: acc.name,
+              argChars: acc.arguments.length,
+              deltaChars: acc.arguments.length,
+              ...(repairedObj !== undefined ? { partialArgs: repairedObj } : {})
+            })
+          }
+          emittedReadyIndices.add(resolvedIndex)
+          yield makeToolCallReadyEvent(
+            resolvedIndex,
+            finalizeToolCallAccumulator(acc, endpointNormalizedModel)
+          )
+        }
+        return
+      }
+      case "harness": {
+        decoderHarnessEvents.push({
+          tier: frame.tier,
+          action: frame.action,
+          retractedTokens: frame.retracted_tokens,
+          reason: frame.reason
+        })
+        if (frame.action === "gdn_rollback" || frame.retracted_tokens > 0) {
+          decoderRetractions += 1
+        }
+        decoderRetractedTokens += Math.max(0, frame.retracted_tokens)
+        if (frame.action === "loop_detected") decoderLoopsCaught += 1
+        if (frame.action === "gdn_rollback") decoderRewinds += 1
+        return
+      }
+      case "exec_vm": {
+        execVmReceipts.push({
+          receiptId: frame.receipt_id,
+          ok: frame.ok
+        })
+        return
+      }
+      case "grammar": {
+        sawGrammarMetrics = true
+        jumpForwardTokensTotal += Math.max(0, frame.jump_forward_tokens)
+        if (frame.eos_fallback) {
+          eosFallbackTriggered = true
+          latestStopDetail ??= "grammar_eos_fallback"
+        }
+        return
+      }
     }
   }
 
@@ -4953,7 +5217,12 @@ async function* iterateSseEvents(
           ? sseFramer.push(decoder.decode(value, { stream: true }))
           : []
 
-      for (const dispatchedEvent of dataPayloads) {
+      for (const dispatchedItem of dataPayloads) {
+        if (dispatchedItem.kind === "oa_decoder") {
+          yield* handleOaDecoderFrame(dispatchedItem.frame)
+          continue
+        }
+        const dispatchedEvent = dispatchedItem
         const chunk = responsesStateMachine
           ? responsesStateMachine.push(dispatchedEvent.data, dispatchedEvent.eventName)
           : parseSseDataPayload(
@@ -5027,6 +5296,9 @@ async function* iterateSseEvents(
           latestFinishReason = chunk.finishReason
           sawTerminalSignal = true
         }
+        if (chunk.stopDetail) {
+          latestStopDetail = chunk.stopDetail
+        }
         if (chunk.done) {
           sawTerminalSignal = true
         }
@@ -5046,7 +5318,7 @@ async function* iterateSseEvents(
         if (chunk.serverAvgAccept !== undefined) serverAvgAccept = chunk.serverAvgAccept
         if (chunk.harness !== undefined) latestHarness = chunk.harness
         if (chunk.toolCallDeltas) {
-          yield* emitThinkParts(thinkSplitter.flush())
+          if (thinkSplitter) yield* emitThinkParts(thinkSplitter.flush())
           if (xmlToolNormalizer) {
             const heldPrefix = xmlToolNormalizer.markNativeToolCalls()
             if (heldPrefix.length > 0) {
@@ -5069,6 +5341,7 @@ async function* iterateSseEvents(
               const mappedIsNewParallelCall =
                 endpoint.protocol === "openai" &&
                 mappedAcc !== undefined &&
+                !mappedAcc.authenticated &&
                 tc.argumentsReplace === undefined &&
                 ((tc.index !== mappedById && !toolCallAccumulators.has(tc.index)) ||
                   (tc.name !== undefined &&
@@ -5081,7 +5354,8 @@ async function* iterateSseEvents(
                 const collidesWithDifferentCall =
                   existingAtIndex !== undefined &&
                   ((tc.id !== undefined && existingAtIndex.id !== tc.id) ||
-                    (tc.name !== undefined &&
+                    (!existingAtIndex.authenticated &&
+                      tc.name !== undefined &&
                       existingAtIndex.name.length > 0 &&
                       isCompleteJsonObjectArgs(existingAtIndex.arguments)))
                 if (collidesWithDifferentCall) {
@@ -5093,6 +5367,13 @@ async function* iterateSseEvents(
               }
             }
             const prev = toolCallAccumulators.get(resolvedIndex)
+            if (prev?.authenticated) {
+              if (tc.thoughtSignature) prev.thoughtSignature = tc.thoughtSignature
+              if (tc.thoughtSignatureModelId) {
+                prev.thoughtSignatureModelId = tc.thoughtSignatureModelId
+              }
+              continue
+            }
             // OpenAI SSE: when a new `tool_calls[i]` index begins, finalize earlier indices
             // in strict ascending order whose accumulated arguments form complete valid JSON.
             if (!isAnthropic && prev === undefined) {
@@ -5216,7 +5497,11 @@ async function* iterateSseEvents(
           }
         }
         if (chunk.delta && chunk.delta.length > 0) {
-          yield* emitThinkParts(thinkSplitter.push(chunk.delta))
+          if (thinkSplitter) {
+            yield* emitThinkParts(thinkSplitter.push(chunk.delta))
+          } else {
+            yield* emitVisibleTextPart(chunk.delta)
+          }
           if (shouldBreakRunawayThinking()) {
             thinkingLoopBroken = true
             fullReasoning = stripTrailingRepetitionLoop(fullReasoning)
@@ -5262,7 +5547,7 @@ async function* iterateSseEvents(
       }
     }
     if (!thinkingLoopBroken && !outputLoopBroken) {
-      yield* emitThinkParts(thinkSplitter.flush())
+      if (thinkSplitter) yield* emitThinkParts(thinkSplitter.flush())
       yield* flushXmlToolNormalizerAtEnd(false)
     }
   } finally {
@@ -5309,15 +5594,52 @@ async function* iterateSseEvents(
     .map(([, acc]) => finalizeToolCallAccumulator(acc, endpointNormalizedModel))
     .filter((tc) => tc.name.length > 0)
 
+  const effectiveNumRetractions =
+    latestUsage?.numRetractions !== undefined || decoderRetractions > 0
+      ? Math.max(latestUsage?.numRetractions ?? 0, decoderRetractions)
+      : undefined
+  if (effectiveNumRetractions !== undefined) {
+    latestUsage = latestUsage
+      ? { ...latestUsage, numRetractions: effectiveNumRetractions }
+      : { inputTokens: 0, outputTokens: 0, numRetractions: effectiveNumRetractions }
+  }
+  if (decoderLoopsCaught > 0 || decoderRewinds > 0) {
+    latestHarness = latestHarness
+      ? {
+          ...latestHarness,
+          loopsCaught: Math.max(latestHarness.loopsCaught, decoderLoopsCaught),
+          rewinds: Math.max(latestHarness.rewinds, decoderRewinds)
+        }
+      : {
+          profile: "psionic-wire-v2",
+          loopsCaught: decoderLoopsCaught,
+          rewinds: decoderRewinds,
+          indentMasks: 0,
+          closeNudges: 0
+        }
+  }
+  if (latestStopDetail === "grammar_eos_fallback" && !eosFallbackTriggered) {
+    eosFallbackTriggered = true
+    sawGrammarMetrics = true
+  }
+
   const endedAt = performance.now()
   const elapsedMs = Math.max(1, endedAt - startedAt)
   const decodeMs = Math.max(10, endedAt - (firstTokenAt ?? startedAt))
   const totalChars = fullText.length + fullReasoning.length
+  const hasDecoderTelemetry =
+    isPsionicWireV2 ||
+    latestStopDetail !== undefined ||
+    effectiveNumRetractions !== undefined ||
+    sawGrammarMetrics ||
+    execVmReceipts.length > 0 ||
+    decoderHarnessEvents.length > 0
   const hasOutput =
     totalChars > 0 || (latestUsage?.outputTokens ?? 0) > 0 || collectedToolCalls.length > 0
   const exactOutputTokens =
     latestUsage && latestUsage.outputTokens > 0 ? latestUsage.outputTokens : undefined
-  const outputTokens = exactOutputTokens ?? Math.max(1, Math.round(totalChars / 4))
+  const outputTokens =
+    exactOutputTokens ?? (totalChars > 0 ? Math.max(1, Math.round(totalChars / 4)) : 0)
   const estimated = serverTokPerSec === undefined && exactOutputTokens === undefined
   const computedTps =
     serverTokPerSec !== undefined && serverTokPerSec > 0
@@ -5326,7 +5648,7 @@ async function* iterateSseEvents(
   const ttftMs = serverTtftMs ?? (firstTokenAt !== undefined ? firstTokenAt - startedAt : undefined)
 
   const metrics: ChatTurnMetrics | undefined =
-    hasOutput || latestHarness !== undefined
+    hasOutput || latestHarness !== undefined || hasDecoderTelemetry
       ? {
           tokensPerSecond: Math.round(computedTps * 10) / 10,
           outputTokens,
@@ -5336,7 +5658,21 @@ async function* iterateSseEvents(
           ...(serverAvgAccept !== undefined
             ? { avgAccept: Math.round(serverAvgAccept * 100) / 100 }
             : {}),
-          ...(latestHarness !== undefined ? { harness: latestHarness } : {})
+          ...(latestHarness !== undefined ? { harness: latestHarness } : {}),
+          ...(!isAnthropic ? { wireVersion: isPsionicWireV2 ? 2 : 1 } : {}),
+          ...(latestStopDetail !== undefined ? { stopDetail: latestStopDetail } : {}),
+          ...(effectiveNumRetractions !== undefined
+            ? { numRetractions: effectiveNumRetractions }
+            : {}),
+          ...(decoderRetractedTokens > 0 ? { retractedTokens: decoderRetractedTokens } : {}),
+          ...(sawGrammarMetrics
+            ? {
+                jumpForwardTokens: jumpForwardTokensTotal,
+                eosFallback: eosFallbackTriggered
+              }
+            : {}),
+          ...(execVmReceipts.length > 0 ? { execVmReceipts } : {}),
+          ...(decoderHarnessEvents.length > 0 ? { decoderHarnessEvents } : {})
         }
       : undefined
 
@@ -5406,6 +5742,9 @@ export function streamChatTurn(
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
     readonly retry?: ProviderRetryOptions | undefined
+    readonly onWireNegotiated?:
+      | ((info: { readonly wireVersion: 1 | 2 }) => void)
+      | undefined
   } = {}
 ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
   const fetchImpl = options.fetchImpl ?? fetch
@@ -5414,7 +5753,8 @@ export function streamChatTurn(
     strictTools: options.strictTools,
     structuralTag: options.structuralTag,
     env: options.env,
-    homeDir: options.homeDir
+    homeDir: options.homeDir,
+    ...(options.onWireNegotiated ? { onWireNegotiated: options.onWireNegotiated } : {})
   }
   return Stream.unwrap(
     Effect.map(Effect.context<never>(), (context) => {

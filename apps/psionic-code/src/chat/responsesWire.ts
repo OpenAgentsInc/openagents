@@ -8,6 +8,13 @@
  */
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  isPsionicWireV2Header,
+  parsePsionicWireDecoderLine,
+  PSIONIC_WIRE_HEADER,
+  PSIONIC_WIRE_V2,
+  PsionicWireDecoderFrame
+} from "@openagentsinc/agent/psionic-engine/contracts.ts"
 import { isCloudFeatureEnabled } from "../features.ts"
 import {
   CloudEndpointBlockedError,
@@ -16,6 +23,14 @@ import {
 } from "../runtime/localInferenceGuard.ts"
 import type { ToolWireDefinition, WorkspaceToolParameters } from "../tools/workspaceTools.ts"
 import type { ReasoningEffortProfile } from "./preferences.ts"
+
+export {
+  isPsionicWireV2Header,
+  parsePsionicWireDecoderLine,
+  PSIONIC_WIRE_HEADER,
+  PSIONIC_WIRE_V2,
+  PsionicWireDecoderFrame
+}
 
 export const ResponsesToolKind = Schema.Literals(["function", "custom"])
 export type ResponsesToolKind = typeof ResponsesToolKind.Type
@@ -39,6 +54,7 @@ export interface ProbedEndpointCapabilities {
   readonly tieredCacheTelemetry?: boolean | undefined
   readonly vision?: boolean | undefined
   readonly speculativeDecoding?: boolean | undefined
+  readonly psionicWireV2?: boolean | undefined
 }
 
 export interface ProbedServerInfoSummary {
@@ -47,6 +63,7 @@ export interface ProbedServerInfoSummary {
   readonly maxSlots?: number | undefined
   readonly activeBackend?: string | undefined
   readonly zdr?: boolean | undefined
+  readonly psionicWireVersions?: ReadonlyArray<number> | undefined
   readonly capabilities?: ProbedEndpointCapabilities | undefined
 }
 
@@ -218,6 +235,7 @@ export interface ResponsesParsedSseChunk {
   readonly serverAvgAccept?: number | undefined
   readonly harness?: ResponsesParsedHarnessMetrics | undefined
   readonly finishReason?: string | undefined
+  readonly stopDetail?: string | undefined
   readonly done?: boolean | undefined
   readonly streamError?: ResponsesParsedSseError | undefined
 }
@@ -240,6 +258,7 @@ export interface ResponsesNonStreamingParsedResult {
   readonly serverAvgAccept?: number | undefined
   readonly harness?: ResponsesParsedHarnessMetrics | undefined
   readonly finishReason?: string | undefined
+  readonly stopDetail?: string | undefined
 }
 
 const UnknownJsonFromString = Schema.fromJsonString(Schema.Unknown)
@@ -1509,6 +1528,7 @@ export function createResponsesSseStateMachine(
       const respId = nonEmptyString(resp["id"])
       if (respId) latestResponseId = respId
       const respStatus = nonEmptyString(resp["status"])
+      const stopDetail = nonEmptyString(resp["stop_detail"]) ?? nonEmptyString(rec["stop_detail"])
       const finishReason =
         eventType === "response.incomplete" || respStatus === "incomplete"
           ? "length"
@@ -1534,6 +1554,7 @@ export function createResponsesSseStateMachine(
         ...(usage !== undefined ? { usage } : {}),
         ...telemetry,
         finishReason,
+        ...(stopDetail !== undefined ? { stopDetail } : {}),
         done: true
       }
     }
@@ -1669,6 +1690,7 @@ export function parseResponsesNonStreamingPayload(
   const usage = extractUsageWithCacheTelemetry(resp["usage"] ?? rec["usage"], metaInfo)
   const telemetry = extractPsionicTelemetry(rec, resp)
   const status = nonEmptyString(resp["status"])
+  const stopDetail = nonEmptyString(resp["stop_detail"]) ?? nonEmptyString(rec["stop_detail"])
   const finishReason =
     status === "incomplete"
       ? "length"
@@ -1687,7 +1709,8 @@ export function parseResponsesNonStreamingPayload(
     toolCalls,
     ...(usage !== undefined ? { usage } : {}),
     ...telemetry,
-    finishReason
+    finishReason,
+    ...(stopDetail !== undefined ? { stopDetail } : {})
   }
 }
 
@@ -1737,6 +1760,19 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
   const modelId = nonEmptyString(rec["model_id"]) ?? nonEmptyString(rec["model"])
   const activeBackend = nonEmptyString(rec["active_backend"]) ?? nonEmptyString(rec["backend"])
   const zdr = typeof rec["zdr"] === "boolean" ? rec["zdr"] : undefined
+  const rawWireVersions = Array.isArray(rec["psionic_wire_versions"])
+    ? rec["psionic_wire_versions"].filter(
+        (v): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1
+      )
+    : undefined
+  const psionicWireVersions =
+    rawWireVersions && rawWireVersions.length > 0 ? rawWireVersions : undefined
+  const psionicWireV2 =
+    psionicWireVersions !== undefined
+      ? psionicWireVersions.includes(2)
+      : typeof rawCaps?.["psionic_wire_v2"] === "boolean"
+        ? rawCaps["psionic_wire_v2"]
+        : undefined
 
   const strictTools =
     typeof rawCaps?.["strict_tools"] === "boolean" ? rawCaps["strict_tools"] : undefined
@@ -1796,7 +1832,8 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
     healthGenerate !== undefined ||
     tieredCacheTelemetry !== undefined ||
     vision !== undefined ||
-    speculativeDecoding !== undefined
+    speculativeDecoding !== undefined ||
+    psionicWireV2 !== undefined
 
   const capabilities: ProbedEndpointCapabilities | undefined = hasAnyCapability
     ? {
@@ -1810,7 +1847,8 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
         ...(healthGenerate !== undefined ? { healthGenerate } : {}),
         ...(tieredCacheTelemetry !== undefined ? { tieredCacheTelemetry } : {}),
         ...(vision !== undefined ? { vision } : {}),
-        ...(speculativeDecoding !== undefined ? { speculativeDecoding } : {})
+        ...(speculativeDecoding !== undefined ? { speculativeDecoding } : {}),
+        ...(psionicWireV2 !== undefined ? { psionicWireV2 } : {})
       }
     : undefined
 
@@ -1820,6 +1858,7 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
     maxSlots === undefined &&
     activeBackend === undefined &&
     zdr === undefined &&
+    psionicWireVersions === undefined &&
     capabilities === undefined
   ) {
     return undefined
@@ -1831,6 +1870,7 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
     ...(maxSlots !== undefined ? { maxSlots } : {}),
     ...(activeBackend !== undefined ? { activeBackend } : {}),
     ...(zdr !== undefined ? { zdr } : {}),
+    ...(psionicWireVersions !== undefined ? { psionicWireVersions } : {}),
     ...(capabilities !== undefined ? { capabilities } : {})
   }
 }
