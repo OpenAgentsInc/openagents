@@ -65,6 +65,26 @@ import {
   type UserPromptHookResult
 } from "./HookRunnerService.ts"
 import {
+  addToolInputExamplesMiddleware,
+  defaultSettingsMiddleware,
+  extractThinkTagReasoningMiddleware,
+  layerWithInferenceMiddlewares,
+  makeSimulatedInferenceProvider,
+  makeSimulatedInferenceProviderLayer,
+  makeStreamingThinkTagSplitter,
+  provideInferenceMiddlewares,
+  splitThinkTagText,
+  wrapInferenceProvider,
+  type AddToolInputExamplesOptions,
+  type DefaultInferenceSettingsOptions,
+  type ExtractThinkTagReasoningOptions,
+  type InferenceMiddleware,
+  type InferenceMiddlewareStreamContext,
+  type SimulatedInferenceProviderScript,
+  type SimulatedInferenceRound,
+  type StreamingThinkTagSplitter
+} from "./InferenceMiddleware.ts"
+import {
   EnginePermissionBehavior,
   EnginePermissionMode,
   EnginePermissionRuleSource,
@@ -543,6 +563,24 @@ export {
   type ResolvedToolTimeoutCeiling,
   type TurnTimeoutPolicy,
   type WithProviderRoundTimeoutsOptions,
+  addToolInputExamplesMiddleware,
+  defaultSettingsMiddleware,
+  extractThinkTagReasoningMiddleware,
+  layerWithInferenceMiddlewares,
+  makeSimulatedInferenceProvider,
+  makeSimulatedInferenceProviderLayer,
+  makeStreamingThinkTagSplitter,
+  provideInferenceMiddlewares,
+  splitThinkTagText,
+  wrapInferenceProvider,
+  type AddToolInputExamplesOptions,
+  type DefaultInferenceSettingsOptions,
+  type ExtractThinkTagReasoningOptions,
+  type InferenceMiddleware,
+  type InferenceMiddlewareStreamContext,
+  type SimulatedInferenceProviderScript,
+  type SimulatedInferenceRound,
+  type StreamingThinkTagSplitter,
   type UserPromptHookPayload,
   type UserPromptHookResult
 }
@@ -596,6 +634,7 @@ export interface CompilePsionicEngineOptions {
   readonly initialPermissionMode?: EnginePermissionMode | undefined
   readonly initialPermissionRules?: ReadonlyArray<EnginePermissionRule> | undefined
   readonly inferenceProvider?: InferenceProviderRegistryShape | undefined
+  readonly inferenceMiddlewares?: ReadonlyArray<InferenceMiddleware> | undefined
   readonly localProviderOptions?: LocalPsionicProviderOptions | undefined
   readonly telemetrySink?: TelemetrySinkShape | undefined
   readonly remoteBridgeSink?: RemoteBridgeSinkShape | undefined
@@ -615,22 +654,20 @@ export function compilePsionicEngineLayer(
     SessionEventBusConfigNode.replace(makeSessionEventBusConfigLayer(options.sessionId))
   ]
 
-  if (options.inferenceProvider) {
-    replacements.push(
-      InferenceProviderRegistryNode.replace(
-        Layer.succeed(
-          InferenceProviderRegistry,
-          InferenceProviderRegistry.of(options.inferenceProvider)
-        )
+  const baseInferenceLayer = options.inferenceProvider
+    ? Layer.succeed(
+        InferenceProviderRegistry,
+        InferenceProviderRegistry.of(options.inferenceProvider)
       )
+    : makeLocalPsionicProviderLayer(options.localProviderOptions)
+
+  replacements.push(
+    InferenceProviderRegistryNode.replace(
+      options.inferenceMiddlewares && options.inferenceMiddlewares.length > 0
+        ? provideInferenceMiddlewares(baseInferenceLayer, options.inferenceMiddlewares)
+        : baseInferenceLayer
     )
-  } else {
-    replacements.push(
-      InferenceProviderRegistryNode.replace(
-        makeLocalPsionicProviderLayer(options.localProviderOptions)
-      )
-    )
-  }
+  )
 
   if (options.homeDir || options.snapshotDir) {
     replacements.push(
