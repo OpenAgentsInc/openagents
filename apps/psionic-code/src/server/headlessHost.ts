@@ -39,7 +39,12 @@ import {
   resolveChatSelection,
   type ExecutionMode
 } from "../chat/provider.ts"
-import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
+import {
+  buildRsiStartPrompt,
+  formatRsiScorecard,
+  isInferenceOptimizationLoop,
+  materializeRsiInferenceTheoryGate
+} from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
 import type { RewindMode, RewindSelector } from "../chat/turnSnapshots.ts"
 import {
@@ -619,8 +624,27 @@ export async function dispatchHeadlessSlashCommand(
   switch (action.kind) {
     case "prompt":
     case "goal-run":
-    case "rsi-run":
       return { kind: "prompt", command: commandToken, args: rawArgs, prompt: action.prompt }
+    case "rsi-run": {
+      let prompt = action.prompt
+      if (
+        action.loop &&
+        action.loop.mode === "local" &&
+        action.loop.shiftCount === 0 &&
+        isInferenceOptimizationLoop(action.loop)
+      ) {
+        const ep = session.getEndpoint()
+        const gated = await materializeRsiInferenceTheoryGate({
+          store: session.getRsiStore(),
+          loop: action.loop,
+          cwd: session.getCwd(),
+          baseUrl: ep.provider.startsWith("psionic") ? ep.baseUrl : undefined,
+          fetchImpl: options.fetchImpl
+        })
+        prompt = gated.prompt
+      }
+      return { kind: "prompt", command: commandToken, args: rawArgs, prompt }
+    }
 
     case "skill-fork": {
       const forked = await runHeadlessBoundary(
@@ -1296,7 +1320,19 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         capUsdMicros: options.rsiCapUsdMicros,
         tokenBudget: options.goalBudget
       })
-      initialPrompt = buildRsiStartPrompt(created)
+      if (created.mode === "local" && isInferenceOptimizationLoop(created)) {
+        const ep = session.getEndpoint()
+        const gated = await materializeRsiInferenceTheoryGate({
+          store: session.getRsiStore(),
+          loop: created,
+          cwd: session.getCwd(),
+          baseUrl: ep.provider.startsWith("psionic") ? ep.baseUrl : undefined,
+          fetchImpl: options.fetchImpl
+        })
+        initialPrompt = gated.prompt
+      } else {
+        initialPrompt = buildRsiStartPrompt(created)
+      }
     }
 
     if (loadedJsonSchema && initialPrompt.trim().length > 0) {

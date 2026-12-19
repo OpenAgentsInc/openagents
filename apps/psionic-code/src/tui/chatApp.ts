@@ -2467,8 +2467,39 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       return
     }
+    let effectiveActionPrompt =
+      action.kind === "prompt" || action.kind === "goal-run" || action.kind === "rsi-run"
+        ? action.prompt
+        : ""
     if (action.kind === "goal-run" || action.kind === "rsi-run") {
       transcript.appendNotice(action.notice, theme.feedback.info)
+      if (
+        action.kind === "rsi-run" &&
+        action.loop &&
+        action.loop.mode === "local" &&
+        action.loop.shiftCount === 0
+      ) {
+        const { isInferenceOptimizationLoop, materializeRsiInferenceTheoryGate } = await import(
+          "../chat/rsiMode.ts"
+        )
+        if (isInferenceOptimizationLoop(action.loop)) {
+          const ep = session.getEndpoint()
+          const gated = await materializeRsiInferenceTheoryGate({
+            loop: action.loop,
+            cwd: session.getCwd(),
+            baseUrl: ep.provider.startsWith("psionic") ? ep.baseUrl : undefined
+          })
+          effectiveActionPrompt = gated.prompt
+          if (gated.report.warning) {
+            transcript.appendNotice(gated.report.warning, theme.feedback.warning)
+          } else if (gated.loop.ceilingTokPerSec !== undefined) {
+            transcript.appendNotice(
+              `Wrote THEORY.md (${gated.loop.pctOfCeiling?.toFixed(1) ?? "0.0"}% of ${gated.loop.ceilingTokPerSec.toFixed(1)} tok/s ceiling).`,
+              theme.feedback.info
+            )
+          }
+        }
+      }
       chrome.updateChrome()
     }
     if (action.kind !== "prompt" && action.kind !== "goal-run" && action.kind !== "rsi-run") return
@@ -2491,7 +2522,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         try {
           await uiEffectRunner.run(
             `subagent.followUp:${targetRecord.id}`,
-            session.sendSubagentFollowUp(targetRecord.id, action.prompt, {
+            session.sendSubagentFollowUp(targetRecord.id, effectiveActionPrompt, {
               signal: activeAbort.signal, onProgress: (detail) => chrome.updateSpinnerVerb(`Subagent · ${detail}`)
             })
           )
@@ -2506,12 +2537,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     if (action.kind !== "goal-run" && action.kind !== "rsi-run" && opts?.displayUserText !== false) {
-      transcript.appendUserMessage(typeof opts?.displayUserText === "string" ? opts.displayUserText : action.prompt)
+      transcript.appendUserMessage(typeof opts?.displayUserText === "string" ? opts.displayUserText : effectiveActionPrompt)
     }
 
     todoOverlay.onTurnStarted()
     const { ChatTurnEvent } = await import("../chat/provider.ts")
-    let nextLoopPrompt: string | undefined = action.prompt
+    let nextLoopPrompt: string | undefined = effectiveActionPrompt
     let anyTurnInterrupted = false
     while (nextLoopPrompt !== undefined && !closing) {
       if (steerController.isGenerationSteered(turnGen)) {

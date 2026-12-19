@@ -31,6 +31,12 @@ import {
 } from "@openagentsinc/shared/rsi-shift-policy.ts"
 import type { WorkspaceTool, WorkspaceToolOutput } from "../tools/workspaceTools.ts"
 import { parseGoalBudget } from "./goalMode.ts"
+import {
+  buildInferenceTheoryReport,
+  fetchServerRooflineInfo,
+  type InferenceTheoryGateReport,
+  type ServerRooflineSnapshot
+} from "./pq4aBench.ts"
 
 export const DEFAULT_RSI_CAP_USD_MICROS = 25_000_000 as const // $25.00
 export const RSI_RESERVE_FLOOR_USD_MICROS = 5_000_000 as const // $5.00
@@ -109,6 +115,10 @@ export const RsiSessionLoop = Schema.Struct({
   baselineScoreBps: Schema.optionalKey(Schema.Number),
   championScoreBps: Schema.optionalKey(Schema.Number),
   championRef: Schema.optionalKey(Schema.String),
+  theoryPath: Schema.optionalKey(Schema.String),
+  ceilingTokPerSec: Schema.optionalKey(Schema.Number),
+  pctOfCeiling: Schema.optionalKey(Schema.Number),
+  physicsStretchWarning: Schema.optionalKey(Schema.String),
   activeLever: RsiLeverKind,
   plateauStreak: Schema.Number,
   shiftCount: Schema.Number,
@@ -625,6 +635,10 @@ export class RsiLoopStore {
     readonly championRef?: string | undefined
     readonly cloudLoopId?: string | undefined
     readonly cloudSlug?: string | undefined
+    readonly theoryPath?: string | undefined
+    readonly ceilingTokPerSec?: number | undefined
+    readonly pctOfCeiling?: number | undefined
+    readonly physicsStretchWarning?: string | undefined
   }): RsiSessionLoop | undefined {
     if (!this.loop) return undefined
     this.loop = {
@@ -635,6 +649,12 @@ export class RsiLoopStore {
       ...(patch.championRef !== undefined ? { championRef: patch.championRef } : {}),
       ...(patch.cloudLoopId !== undefined ? { cloudLoopId: patch.cloudLoopId } : {}),
       ...(patch.cloudSlug !== undefined ? { cloudSlug: patch.cloudSlug } : {}),
+      ...(patch.theoryPath !== undefined ? { theoryPath: patch.theoryPath } : {}),
+      ...(patch.ceilingTokPerSec !== undefined ? { ceilingTokPerSec: patch.ceilingTokPerSec } : {}),
+      ...(patch.pctOfCeiling !== undefined ? { pctOfCeiling: patch.pctOfCeiling } : {}),
+      ...(patch.physicsStretchWarning !== undefined
+        ? { physicsStretchWarning: patch.physicsStretchWarning }
+        : {}),
       updatedAt: Date.now()
     }
     this.flush()
@@ -939,6 +959,17 @@ export function formatRsiSummary(loop: RsiSessionLoop | undefined): string {
   if (loop.benchmarkCmd) {
     lines.push(`  Benchmark:   ${loop.benchmarkCmd}`)
   }
+  if (loop.ceilingTokPerSec !== undefined && loop.ceilingTokPerSec > 0) {
+    lines.push(
+      `  Roofline:    ${loop.ceilingTokPerSec.toFixed(2)} tok/s ceiling${loop.pctOfCeiling !== undefined ? ` (${loop.pctOfCeiling.toFixed(1)}% of practical ceiling)` : ""}`
+    )
+  }
+  if (loop.theoryPath) {
+    lines.push(`  Theory Gate: ${loop.theoryPath}`)
+  }
+  if (loop.physicsStretchWarning) {
+    lines.push(`  Warning:     ${loop.physicsStretchWarning}`)
+  }
   if (loop.cloudLoopId) {
     lines.push(`  Cloud Loop:  ${loop.cloudLoopId}${loop.cloudSlug ? ` (${loop.cloudSlug})` : ""}`)
   }
@@ -991,6 +1022,13 @@ export function buildActiveRsiSystemContext(loop: RsiSessionLoop): string {
     `Trajectory: Baseline ${formatScoreBps(loop.baselineScoreBps)} -> Champion ${formatScoreBps(loop.championScoreBps)} (${loop.promotionsCount} promoted, ${loop.rollbacksCount} rolled back across ${loop.shiftCount} shifts)`,
     `USD Credit Cap: ${formatRsiUsdCredits(loop.capUsdMicros)} (always preserve ${formatRsiUsdCredits(RSI_RESERVE_FLOOR_USD_MICROS)} reserve floor; USD credits only).`,
     ...(loop.benchmarkCmd ? [`Benchmark command: \`${loop.benchmarkCmd}\``] : []),
+    ...(loop.theoryPath ? [`Upfront Roofline Theory Gate: \`${loop.theoryPath}\``] : []),
+    ...(loop.ceilingTokPerSec !== undefined && loop.ceilingTokPerSec > 0
+      ? [
+          `Measured Practical Ceiling: ${loop.ceilingTokPerSec.toFixed(2)} tok/s${loop.pctOfCeiling !== undefined ? ` (current: ${loop.pctOfCeiling.toFixed(1)}% of ceiling)` : ""}`
+        ]
+      : []),
+    ...(loop.physicsStretchWarning ? [`WARNING: ${loop.physicsStretchWarning}`] : []),
     ...(loop.cloudLoopId ? [`Linked Cloud RSI Loop: \`${loop.cloudLoopId}\``] : []),
     "",
     "OpenAgents RSI 5-Stage Shift Discipline (anti-Goodhart scientific hillclimbing):",
@@ -1012,12 +1050,103 @@ export function buildRsiStartPrompt(loop: RsiSessionLoop): string {
       `Use \`rsi_cloud(verb: "onboard", goal_statement: ...)\` to synthesize and seal a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration (Null, Baseline, CV, Confirm 403), apply the ${formatRsiUsdCredits(loop.capUsdMicros)} monthly Cloud USD Credit cap (keeping the ${formatRsiUsdCredits(RSI_RESERVE_FLOOR_USD_MICROS)} reserve floor), and record the linked \`cloud_loop_id\` via \`rsi_update_loop\`.`
     ].join("\n")
   }
+  const theoryLines: Array<string> = []
+  if (loop.theoryPath) {
+    theoryLines.push(
+      `Upfront Roofline Gate (\`SYB-01\` / \`SYB-02\`): \`${loop.theoryPath}\` has been materialized before Shift 1${loop.ceilingTokPerSec !== undefined && loop.ceilingTokPerSec > 0 ? ` (practical ceiling: ${loop.ceilingTokPerSec.toFixed(2)} tok/s${loop.pctOfCeiling !== undefined ? `, current: ${loop.pctOfCeiling.toFixed(1)}% of practical ceiling` : ""})` : ""}.`
+    )
+  }
+  if (loop.physicsStretchWarning) {
+    theoryLines.push(`IMMEDIATE PHYSICS WARNING: ${loop.physicsStretchWarning}`)
+  }
   return [
     `Start autonomous OpenAgents RSI loop (${loop.loopId}): ${loop.objective}`,
+    ...theoryLines,
     loop.benchmarkCmd
       ? `Run the benchmark command (\`${loop.benchmarkCmd}\`) to establish and record the exact Baseline via \`rsi_record_experiment(is_baseline: true, ...)\`, perform a \`first_bad_seq\` + \`F1..F8\` failure autopsy on failing cases, and execute Shift 1 with a single-causal Challenger mutation on lever \`${loop.activeLever}\`.`
       : `Inspect the workspace to identify or synthesize a reproducible 3-split (Dev/Confirm/Vault) verification benchmark for this objective, record the exact Baseline via \`rsi_record_experiment(is_baseline: true, ...)\` and \`rsi_update_loop(benchmark_cmd: ...)\`, perform a \`first_bad_seq\` + \`F1..F8\` autopsy, and execute Shift 1.`
   ].join("\n")
+}
+
+export function isInferenceOptimizationLoop(input: {
+  readonly objective: string
+  readonly benchmarkCmd?: string | undefined
+  readonly targetKind?: string | undefined
+}): boolean {
+  if (input.targetKind === "psionic_inference") return true
+  const cmd = (input.benchmarkCmd ?? "").toLowerCase()
+  if (
+    cmd.includes("bench-pq4a-tps") ||
+    cmd.includes("psionic-qwen4-serve") ||
+    cmd.includes("psionic-inkling-serve") ||
+    cmd.includes("--probe-roofline")
+  ) {
+    return true
+  }
+  return /\b(tok\/s|tokens\/s|toks\/s|tps|pq4a|dflash2?|roofline|psionic-(?:qwen4|inkling)-serve|(?:prefill|decode)\s+(?:speed|throughput|latency))\b/i.test(
+    input.objective
+  )
+}
+
+/**
+ * Upfront `/rsi` `THEORY.md` Gate (`SYB-01` + `SYB-02`):
+ * Queries `/server_info` roofline ceilings before Shift 1, writes `THEORY.md`,
+ * computes `% of practical ceiling`, and flags stretch targets exceeding `100%` of physics.
+ */
+export async function materializeRsiInferenceTheoryGate(options: {
+  readonly store?: Pick<RsiLoopStore, "updateFields"> | undefined
+  readonly loop: RsiSessionLoop
+  readonly cwd: string
+  readonly baseUrl?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly rooflineOverride?: ServerRooflineSnapshot | undefined
+}): Promise<{
+  readonly report: InferenceTheoryGateReport
+  readonly theoryPath: string
+  readonly loop: RsiSessionLoop
+  readonly prompt: string
+}> {
+  const roofline =
+    options.rooflineOverride ??
+    (await fetchServerRooflineInfo({
+      baseUrl: options.baseUrl,
+      fetchImpl: options.fetchImpl,
+      timeoutMs: 2_500
+    }))
+
+  const observedDecode =
+    options.loop.championScoreBps !== undefined && options.loop.championScoreBps > 0
+      ? options.loop.championScoreBps / 100
+      : roofline?.lastObservedC1TokPerSec
+
+  const report = buildInferenceTheoryReport({
+    loopId: options.loop.loopId,
+    objective: options.loop.objective,
+    benchmarkCmd: options.loop.benchmarkCmd,
+    roofline,
+    ...(observedDecode !== undefined ? { observedDecodeTokPerSec: observedDecode } : {})
+  })
+
+  const theoryPath = path.join(options.cwd, "THEORY.md")
+  fs.mkdirSync(options.cwd, { recursive: true })
+  fs.writeFileSync(theoryPath, report.markdown, "utf8")
+
+  const patch = {
+    theoryPath,
+    ...(roofline ? { ceilingTokPerSec: roofline.ceilingC1TokPerSec } : {}),
+    ...(roofline ? { pctOfCeiling: report.pctOfPracticalCeiling } : {}),
+    ...(report.warning ? { physicsStretchWarning: report.warning } : {})
+  }
+  const updated: RsiSessionLoop = options.store
+    ? (options.store.updateFields(patch) ?? { ...options.loop, ...patch })
+    : { ...options.loop, ...patch }
+
+  return {
+    report,
+    theoryPath,
+    loop: updated,
+    prompt: buildRsiStartPrompt(updated)
+  }
 }
 
 export function buildRsiContinuationPrompt(loop: RsiSessionLoop): string {
