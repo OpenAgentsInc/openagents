@@ -6,6 +6,7 @@ import fs from "node:fs"
 import type { ToolPipelineShape } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+import { extractShellDeletionTargets } from "@openagentsinc/agent/tools/workspace/gitRecovery.ts"
 import * as Effect from "effect/Effect"
 import { tbenchCapabilities } from "#capabilities/tbench"
 import { makeToolCallId, type TurnId } from "../contracts/ids.ts"
@@ -605,9 +606,27 @@ export function executeSingleToolCall(
             })
 
     let pendingTurnSnapshot: PendingPreEditSnapshot | undefined
+    const pendingBashSnapshots: Array<PendingPreEditSnapshot> = []
     let preEditTextContent: string | undefined
     let preEditExisted = false
     let resolvedMutatedTargetPath: string | undefined
+    if (
+      deps.containerBinding === null &&
+      deps.depth === 0 &&
+      permTarget.effectiveName === "bash"
+    ) {
+      const bashCmd =
+        typeof executedEffectiveInput["command"] === "string"
+          ? executedEffectiveInput["command"]
+          : extractBashCommandFromRawArgs(executedEffectiveRawArgs)
+      if (bashCmd) {
+        const deletionAnalysis = extractShellDeletionTargets(bashCmd, callToolContext.cwd)
+        for (const targetFile of deletionAnalysis.snapshotTargets) {
+          const snap = deps.turnSnapshots.preparePreEditSnapshot(deps.turnNumber, targetFile)
+          if (snap) pendingBashSnapshots.push(snap)
+        }
+      }
+    }
     if (
       deps.containerBinding === null &&
       (permTarget.effectiveName === "write" ||
@@ -864,6 +883,11 @@ export function executeSingleToolCall(
 
     if (pendingTurnSnapshot && output.ok && output.mutated) {
       deps.turnSnapshots.commitPreEditSnapshot(deps.turnNumber, pendingTurnSnapshot)
+    }
+    if (pendingBashSnapshots.length > 0) {
+      for (const snap of pendingBashSnapshots) {
+        deps.turnSnapshots.commitPreEditSnapshot(deps.turnNumber, snap)
+      }
     }
 
     if (

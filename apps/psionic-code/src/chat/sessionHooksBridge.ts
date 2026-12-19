@@ -4,10 +4,12 @@
  */
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+import { checkShellDeletionRecoverability } from "@openagentsinc/agent/tools/workspace/gitRecovery.ts"
 import * as Effect from "effect/Effect"
 import { TeamMailboxStore } from "../agents/mailbox.ts"
 import { createWorkerApprovalHandler, isToolAllowedInCoordinatorMode } from "../agents/team.ts"
 import type { AgentId, SessionId, TurnId } from "../contracts/ids.ts"
+import { PermissionDecisionReason } from "../contracts/permission.ts"
 import {
   arbitratePreToolDecision,
   type HookDefinition,
@@ -1191,11 +1193,12 @@ export function evaluateSessionToolPermission(deps: {
   readonly containerBinding: SessionContainerBinding | null
   readonly permissionRules: ReadonlyArray<PermissionRule>
 }): PermissionDecision {
-  return evaluatePermission({
+  const mode = toContractPermissionMode(deps.permissionMode)
+  const decision = evaluatePermission({
     toolName: deps.toolName,
     isReadOnly: deps.isReadOnly,
     isFileEdit: isFileEditToolName(deps.toolName),
-    mode: toContractPermissionMode(deps.permissionMode),
+    mode,
     rules: deps.permissionRules,
     rawArgs: deps.rawArgs,
     input: deps.parsedInput,
@@ -1207,4 +1210,52 @@ export function evaluateSessionToolPermission(deps: {
         }
       : {})
   })
+
+  // Fail-closed SafetyCheck for unrecoverable host file deletions (`rm`, `unlink`,
+  // `find -delete`, `git clean -f`, etc.): never silently delete existing files outside
+  // a verified Git repository or untracked/ignored/modified files that cannot be recovered
+  // from Git HEAD. Preserves explicit deny/ask/allow rules and `bypassPermissions`.
+  if (
+    deps.containerBinding === null &&
+    deps.toolName.trim().toLowerCase() === "bash" &&
+    mode !== "bypassPermissions" &&
+    decision.reason._tag === "Mode"
+  ) {
+    let cmd: string | undefined
+    if (
+      deps.parsedInput &&
+      typeof deps.parsedInput === "object" &&
+      typeof (deps.parsedInput as { readonly command?: unknown }).command === "string"
+    ) {
+      cmd = (deps.parsedInput as { readonly command: string }).command
+    } else if (deps.rawArgs) {
+      try {
+        const parsed = JSON.parse(deps.rawArgs) as { readonly command?: unknown }
+        if (typeof parsed?.command === "string") cmd = parsed.command
+      } catch {
+        // Ignore unparseable rawArgs
+      }
+    }
+    if (cmd && cmd.trim().length > 0) {
+      const recovery = checkShellDeletionRecoverability(cmd, deps.sessionBashCwd)
+      if (recovery.unrecoverableFiles.length > 0 && recovery.summaryReason) {
+        if (mode === "dontAsk") {
+          return {
+            behavior: "deny",
+            reason: PermissionDecisionReason.cases.SafetyCheck.make({
+              check: recovery.summaryReason
+            })
+          }
+        }
+        return {
+          behavior: "ask",
+          reason: PermissionDecisionReason.cases.SafetyCheck.make({
+            check: recovery.summaryReason
+          })
+        }
+      }
+    }
+  }
+
+  return decision
 }

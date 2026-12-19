@@ -1060,31 +1060,44 @@ const filterUntrackedGhostStatusLines = (cwd: string, statusRaw: string): string
  */
 export const captureCacheStableGitSnapshot = (cwd: string): string => {
   if (!cwd) return ""
-  const runGit = (args: ReadonlyArray<string>): string => {
+  const runGit = (args: ReadonlyArray<string>): { readonly ok: boolean; readonly stdout: string } => {
     try {
-      return execFileSync("git", ["--no-optional-locks", ...args], {
+      const stdout = execFileSync("git", ["--no-optional-locks", ...args], {
         cwd,
         encoding: "utf8",
         timeout: 1200,
         maxBuffer: 64 * 1024,
         stdio: ["ignore", "pipe", "ignore"]
       }).trim()
+      return { ok: true, stdout }
     } catch {
-      return ""
+      return { ok: false, stdout: "" }
     }
   }
-  const branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"])
-  if (!branch) return ""
-  const statusRaw = filterUntrackedGhostStatusLines(cwd, runGit(["status", "--short"]))
+  const inside = runGit(["rev-parse", "--is-inside-work-tree"])
+  if (!inside.ok || inside.stdout !== "true") {
+    return [
+      "# Workspace Git Snapshot (captured at session start)",
+      "Git repository: none (this directory is NOT inside a Git repository; files here cannot be recovered via Git if deleted or overwritten)"
+    ].join("\n")
+  }
+  const branchRes = runGit(["rev-parse", "--abbrev-ref", "HEAD"])
+  const branch = branchRes.ok && branchRes.stdout.length > 0 ? branchRes.stdout : "(unborn HEAD)"
+  const statusRes = runGit(["status", "--short"])
+  const statusRaw = statusRes.ok ? filterUntrackedGhostStatusLines(cwd, statusRes.stdout) : ""
   const status = statusRaw.length > 1024 ? `${statusRaw.slice(0, 1024)}\n... (truncated)` : statusRaw
-  const logRaw = runGit(["log", "--oneline", "-n", "5"])
+  const logRes = runGit(["log", "--oneline", "-n", "5"])
   const parts: Array<string> = [
     "# Workspace Git Snapshot (captured at session start)",
     `Branch: ${branch}`,
-    status.length === 0 ? "Status: (clean)" : `Status:\n${status}`
+    !statusRes.ok
+      ? "Status: (git status check failed — do not assume working tree is clean)"
+      : status.length === 0
+        ? "Status: (clean)"
+        : `Status:\n${status}`
   ]
-  if (logRaw.length > 0) {
-    parts.push(`Recent commits:\n${logRaw}`)
+  if (logRes.ok && logRes.stdout.length > 0) {
+    parts.push(`Recent commits:\n${logRes.stdout}`)
   }
   return parts.join("\n")
 }
@@ -1155,6 +1168,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
       "- Think concisely and iterate from real execution: apply your concrete edits early and run targeted build/test checks right after editing so real execution exposes edge cases quickly.",
       "- Execute requested changes directly: when the user asks you to edit, remove, add, or fix something, apply the edits with `edit`/`write` immediately after reading the target file(s). Never stop with a list of proposed edits or ask \"Want me to proceed?\" / \"Should I make these changes?\" to do what the user already instructed you to do.",
       "- Always read a file before using `edit` on it. Keep each edit hunk minimal and surgical.",
+      "- Never treat an empty or failing Git check as a clean repository: before assuming any file is recoverable from Git, verify `git rev-parse --is-inside-work-tree` exits 0 with `true` AND confirm the specific file is committed in `HEAD` with no uncommitted changes. When asked to rebuild outputs and compare against an existing draft/baseline file, preserve the existing file (build to a separate/staging path or back it up first) and never delete or overwrite it until the new output is built and compared.",
       "- Never re-read unchanged file ranges or repeat identical grep/glob/git queries already in context. Chain dependent build/test checks with `&&` in one shell call.",
       "- Inspect active tracked workspace files (`# Workspace Structural Map`) first; ignore untracked build leftovers and never excavate deleted files from git history (`git show <rev>:...`) unless the user explicitly asks about git history or retired code.",
       "- Thorough verification before stopping: after your final edit, run the test suite against the current files on disk, audit every explicit requirement and downstream consumer, clean up any temporary files, and report ONLY verified tool results.",

@@ -168,12 +168,25 @@ export function inspectWorktreeState(
   let headSha = baseHead
   let branchLabel = "detached"
   let commitCount = 0
+  let gitInspectionFailed = false
 
   try {
-    const porcelain = runGit(worktreePath, ["status", "--porcelain"])
-    statusLines = porcelain.length > 0 ? porcelain.split(/\r?\n/).filter((l) => l.length > 0) : []
-  } catch {
-    statusLines = []
+    const insideWorkTree = runGit(worktreePath, ["rev-parse", "--is-inside-work-tree"])
+    if (insideWorkTree !== "true") {
+      gitInspectionFailed = true
+      statusLines = [
+        "[git-check-failed] Not inside a Git work tree — refusing to treat directory as clean"
+      ]
+    } else {
+      const porcelain = runGit(worktreePath, ["status", "--porcelain"])
+      statusLines = porcelain.length > 0 ? porcelain.split(/\r?\n/).filter((l) => l.length > 0) : []
+    }
+  } catch (err) {
+    gitInspectionFailed = true
+    const detail = err instanceof Error ? err.message.split(/\r?\n/)[0] : String(err)
+    statusLines = [
+      `[git-check-failed] Unable to verify git status (${detail}) — refusing to treat directory as clean`
+    ]
   }
 
   try {
@@ -199,7 +212,7 @@ export function inspectWorktreeState(
     }
   }
 
-  const hasUncommittedChanges = statusLines.length > 0
+  const hasUncommittedChanges = gitInspectionFailed || statusLines.length > 0
   const hasNewCommits = commitCount > 0
   return {
     dirty: hasUncommittedChanges || hasNewCommits,

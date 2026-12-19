@@ -93,6 +93,7 @@ const STOP_WORDS = new Set([
 
 export interface HostProbeSnapshot {
   readonly cwd: string
+  readonly isGitRepo: boolean
   readonly gitStatus: string
   readonly gitLog: string
   readonly gitDiffStat: string
@@ -303,16 +304,37 @@ export const runHostProbeBattery = (
             1_800
           )
 
-    const [gitStatus, gitLog, gitDiffStat, gitLsFiles, rgSeed] = yield* Effect.all(
+    const isInsideGit = yield* runBoundedCommand(
+      "git",
+      ["--no-optional-locks", "rev-parse", "--is-inside-work-tree"],
+      cwd,
+      timeoutMs,
+      64
+    )
+    const isGitRepo = isInsideGit === "true"
+
+    const [rawGitStatus, gitLog, gitDiffStat, gitLsFiles, rgSeed] = yield* Effect.all(
       [
-        runBoundedCommand("git", ["status", "--short", "--branch"], cwd, timeoutMs, 900),
-        runBoundedCommand("git", ["log", "--oneline", "-n", "10"], cwd, timeoutMs, 900),
-        runBoundedCommand("git", ["diff", "--stat"], cwd, timeoutMs, 900),
-        runBoundedCommand("git", ["ls-files"], cwd, timeoutMs, 128 * 1024),
+        isGitRepo
+          ? runBoundedCommand("git", ["--no-optional-locks", "status", "--short", "--branch"], cwd, timeoutMs, 900)
+          : Effect.succeed(""),
+        isGitRepo
+          ? runBoundedCommand("git", ["--no-optional-locks", "log", "--oneline", "-n", "10"], cwd, timeoutMs, 900)
+          : Effect.succeed(""),
+        isGitRepo
+          ? runBoundedCommand("git", ["--no-optional-locks", "diff", "--stat"], cwd, timeoutMs, 900)
+          : Effect.succeed(""),
+        isGitRepo
+          ? runBoundedCommand("git", ["--no-optional-locks", "ls-files"], cwd, timeoutMs, 128 * 1024)
+          : Effect.succeed(""),
         rgEffect
       ],
       { concurrency: "unbounded" }
     )
+
+    const gitStatus = isGitRepo
+      ? rawGitStatus
+      : "Not a Git repository (no Git history — deleted or overwritten files cannot be recovered via Git)."
 
     const allFiles = (
       gitLsFiles.length > 0
@@ -323,7 +345,7 @@ export const runHostProbeBattery = (
         : listShallowWorkspaceFiles(cwd, 400)
     ).filter((relPath) => path.basename(relPath) !== "SKILL.md")
 
-    const dirtyPaths = parseDirtyPaths(gitStatus)
+    const dirtyPaths = isGitRepo ? parseDirtyPaths(gitStatus) : new Set<string>()
     const rgMatchedPaths = parseRgMatchedPaths(rgSeed)
     const promptLower = userPrompt.toLowerCase()
 
@@ -345,6 +367,7 @@ export const runHostProbeBattery = (
 
     return {
       cwd,
+      isGitRepo,
       gitStatus,
       gitLog,
       gitDiffStat,
@@ -552,7 +575,7 @@ export const buildTurnBriefing = (
     // Build deterministic lexical fallback helper
     const runFallback = (): TurnBriefingResult => {
       const promptLower = input.userPrompt.toLowerCase()
-      const dirtyPaths = parseDirtyPaths(probes.gitStatus)
+      const dirtyPaths = probes.isGitRepo ? parseDirtyPaths(probes.gitStatus) : new Set<string>()
       const rgPaths = parseRgMatchedPaths(probes.rgSeed)
       const scoredItems: Array<ScoredBriefingItem> = []
       const selectedProbes: Array<string> = []

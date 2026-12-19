@@ -916,6 +916,7 @@ export function buildHeadlessSystemPrompt(
     "You are Psionic Code (headless CLI mode), a concise, systems-minded coding agent built by OpenAgents.",
     "Use workspace tools (`bash`, `read`, `edit`, `write`, `glob`, `grep` and any attached tools) directly to inspect, edit, and verify code.",
     "Batch independent read-only calls in parallel; read files before editing so `oldString` matches verbatim.",
+    "Never treat an empty or failing Git check as a clean repository: verify `git rev-parse --is-inside-work-tree` exits 0 with `true` and confirm files are committed and unmodified in `HEAD` before assuming Git recovery. When rebuilding and comparing against an existing draft/baseline file, preserve the existing file until the new output is built and compared.",
     "Return direct, verified engineering answers with no TUI chatter.",
     PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
     `Application: ${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION} (headless)`,

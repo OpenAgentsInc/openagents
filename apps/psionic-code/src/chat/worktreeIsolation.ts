@@ -175,12 +175,25 @@ export function finalizeIsolatedWorktree(
   let currentHead = handle.baseHead
   let branchLabel = "detached"
   const diffParts: Array<string> = []
+  let gitInspectionFailed = false
 
   try {
-    const porcelain = runGit(handle.worktreePath, ["status", "--porcelain"])
-    statusLines = porcelain.length > 0 ? porcelain.split("\n").filter((l) => l.length > 0) : []
-  } catch {
-    statusLines = []
+    const insideWorkTree = runGit(handle.worktreePath, ["rev-parse", "--is-inside-work-tree"])
+    if (insideWorkTree !== "true") {
+      gitInspectionFailed = true
+      statusLines = [
+        "[git-check-failed] Not inside a Git work tree — preserving directory instead of deleting"
+      ]
+    } else {
+      const porcelain = runGit(handle.worktreePath, ["status", "--porcelain"])
+      statusLines = porcelain.length > 0 ? porcelain.split("\n").filter((l) => l.length > 0) : []
+    }
+  } catch (err) {
+    gitInspectionFailed = true
+    const detail = err instanceof Error ? err.message.split(/\r?\n/)[0] : String(err)
+    statusLines = [
+      `[git-check-failed] Unable to verify git status (${detail}) — preserving directory instead of deleting`
+    ]
   }
 
   try {
@@ -197,7 +210,7 @@ export function finalizeIsolatedWorktree(
   }
 
   const hasCommits = currentHead !== handle.baseHead
-  const hasWorkingTreeChanges = statusLines.length > 0
+  const hasWorkingTreeChanges = gitInspectionFailed || statusLines.length > 0
   const changed = hasCommits || hasWorkingTreeChanges
 
   if (!changed) {
