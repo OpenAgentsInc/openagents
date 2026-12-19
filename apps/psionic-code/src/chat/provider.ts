@@ -80,6 +80,9 @@ import {
   extractCustomToolInput,
   extractServerInfoSummary,
   extractUsageWithCacheTelemetry,
+  clearResponsesServerInfoCache,
+  getCachedResponsesServerInfoSummary,
+  isResponsesPreviousNotFoundError,
   isStrictCompatibleJsonSchema,
   isStrictEligibleToolDefinition,
   isValidStructuralTagSpec,
@@ -112,6 +115,9 @@ export {
   extractQwen4ToolParamTypes,
   extractServerInfoSummary,
   extractUsageWithCacheTelemetry,
+  clearResponsesServerInfoCache,
+  getCachedResponsesServerInfoSummary,
+  isResponsesPreviousNotFoundError,
   isStrictCompatibleJsonSchema,
   isStrictEligibleToolDefinition,
   isValidStructuralTagSpec,
@@ -841,6 +847,8 @@ export function getCachedEndpointServerInfo(baseUrl: string): ProbedServerInfoSu
   const key = normalizePsionicProbeCacheKey(baseUrl)
   const direct = endpointServerInfoSummaryCache.get(key)
   if (direct) return direct
+  const responsesCached = getCachedResponsesServerInfoSummary(baseUrl)
+  if (responsesCached) return responsesCached
   const localCached = getCachedPsionicServerInfo(baseUrl)
   return localCached ? extractServerInfoSummary(localCached.info) : undefined
 }
@@ -869,15 +877,28 @@ export async function probeEndpointServerInfo(
   if (hasNegativeEndpointServerInfoCache(trimmedBaseUrl)) {
     return undefined
   }
+  let rawProbedJson: unknown
+  const teeFetch: typeof fetch = async (input, init) => {
+    const res = await fetchImpl(input, init)
+    if (res.ok && rawProbedJson === undefined) {
+      try {
+        rawProbedJson = await res.clone().json()
+      } catch {
+        // Ignore non-JSON body; downstream parser handles fallback.
+      }
+    }
+    return res
+  }
   const typedLocal = await probePsionicServerInfo(trimmedBaseUrl, {
     apiKey,
     extraHeaders,
-    fetchImpl,
+    fetchImpl: teeFetch,
     timeoutMs,
     enforceLocalOnly
   })
   if (typedLocal) {
-    const summary = extractServerInfoSummary(typedLocal.info)
+    const summary =
+      extractServerInfoSummary(rawProbedJson) ?? extractServerInfoSummary(typedLocal.info)
     if (summary) {
       cacheEndpointServerInfoSummary(trimmedBaseUrl, summary)
       return summary
@@ -2425,6 +2446,128 @@ export function supportsStructuralTagEndpoint(
   return false
 }
 
+const MAX_RESPONSES_CHAIN_SESSIONS = 256
+const responsesStoreRejectedEndpoints = new Set<string>()
+
+interface ResponsesChainWatermark {
+  readonly responseId: string
+  readonly sentMessageCount: number
+  readonly sentDigest: string
+  readonly assistantToolCallIds: ReadonlyArray<string>
+}
+
+export interface ResponsesChainAttemptMeta {
+  readonly chainKey: string
+  readonly usedPreviousResponseId?: string | undefined
+  readonly preparedCount: number
+  readonly preparedDigest: string
+}
+
+const responsesChainStateCache = new Map<string, ResponsesChainWatermark>()
+
+function fnv1aHex(parts: ReadonlyArray<string>): string {
+  let h = 0xcbf29ce484222325n
+  const prime = 0x100000001b3n
+  const mask = 0xffffffffffffffffn
+  for (const part of parts) {
+    for (let i = 0; i < part.length; i += 1) {
+      h ^= BigInt(part.charCodeAt(i))
+      h = (h * prime) & mask
+    }
+    h ^= 0x1fn
+    h = (h * prime) & mask
+  }
+  return h.toString(16).padStart(16, "0")
+}
+
+function computeMessagesChainDigest(messages: ReadonlyArray<ChatMessage>): string {
+  const chunks: Array<string> = [String(messages.length)]
+  for (const m of messages) {
+    chunks.push(m.role, m.content, m.toolCallId ?? "", m.toolName ?? "")
+    if (m.reasoningContent) chunks.push(m.reasoningContent)
+    if (m.reasoningEncryptedContent) chunks.push(m.reasoningEncryptedContent)
+    if (m.toolCalls && m.toolCalls.length > 0) {
+      for (const tc of m.toolCalls) {
+        chunks.push(tc.id, tc.name, tc.arguments, tc.kind ?? "")
+      }
+    }
+    if (m.images && m.images.length > 0) {
+      for (const img of m.images) {
+        chunks.push(img.mediaType, String(img.dataBase64.length), img.dataBase64.slice(0, 64))
+      }
+    }
+  }
+  return fnv1aHex(chunks)
+}
+
+function buildResponsesChainCacheKey(
+  endpoint: Pick<ChatEndpoint, "baseUrl" | "model" | "apiKey" | "headers">,
+  sessionId?: string | undefined
+): string {
+  const baseKey = normalizePsionicProbeCacheKey(endpoint.baseUrl)
+  const saltHeader =
+    endpoint.headers?.["x-psionic-cache-salt"] ??
+    endpoint.headers?.["X-Psionic-Cache-Salt"] ??
+    ""
+  const tenantFp = fnv1aHex([endpoint.apiKey ?? "", saltHeader])
+  const ses = sessionId?.trim() || "__default__"
+  return `${baseKey}|${endpoint.model}|${tenantFp}|${ses}`
+}
+
+function recordResponsesChainWatermark(
+  attempt: ResponsesChainAttemptMeta,
+  responseId: string,
+  assistantToolCallIds: ReadonlyArray<string>
+): void {
+  const trimmed = responseId.trim()
+  if (trimmed.length === 0) return
+  if (responsesChainStateCache.has(attempt.chainKey)) {
+    responsesChainStateCache.delete(attempt.chainKey)
+  }
+  responsesChainStateCache.set(attempt.chainKey, {
+    responseId: trimmed,
+    sentMessageCount: attempt.preparedCount,
+    sentDigest: attempt.preparedDigest,
+    assistantToolCallIds
+  })
+  while (responsesChainStateCache.size > MAX_RESPONSES_CHAIN_SESSIONS) {
+    const oldest = responsesChainStateCache.keys().next().value
+    if (oldest === undefined) break
+    responsesChainStateCache.delete(oldest)
+  }
+}
+
+export function clearResponsesChainStateForSession(
+  endpoint: Pick<ChatEndpoint, "baseUrl" | "model" | "apiKey" | "headers">,
+  sessionId?: string | undefined
+): void {
+  responsesChainStateCache.delete(buildResponsesChainCacheKey(endpoint, sessionId))
+}
+
+export function supportsResponsesStoreEndpoint(
+  endpoint: Pick<ChatEndpoint, "protocol" | "baseUrl">
+): boolean {
+  if (endpoint.protocol !== "openai-responses") return false
+  const key = normalizePsionicProbeCacheKey(endpoint.baseUrl)
+  if (responsesStoreRejectedEndpoints.has(key)) return false
+  const localProbed = getCachedPsionicServerInfo(endpoint.baseUrl)?.info
+  if (localProbed?.zdr === true) return false
+  const summary = getCachedEndpointServerInfo(endpoint.baseUrl)
+  if (summary?.zdr === true) return false
+  return summary?.capabilities?.responsesStore === true
+}
+
+export function supportsResponsesCompactEndpoint(
+  endpoint: Pick<ChatEndpoint, "protocol" | "baseUrl">
+): boolean {
+  if (endpoint.protocol !== "openai-responses") return false
+  const localProbed = getCachedPsionicServerInfo(endpoint.baseUrl)?.info
+  if (localProbed?.zdr === true) return false
+  const summary = getCachedEndpointServerInfo(endpoint.baseUrl)
+  if (summary?.zdr === true) return false
+  return summary?.capabilities?.responsesCompact === true
+}
+
 function isStrictOrStructuralTagHttp400(errorText: string): boolean {
   const lower = errorText.toLowerCase()
   return (
@@ -2624,6 +2767,7 @@ export function buildSessionRetryOptions(input: {
 }
 
 export interface NonStreamingChatTurnResult {
+  readonly responseId?: string | undefined
   readonly text: string
   readonly reasoning: string
   readonly reasoningEncryptedContent?: string | undefined
@@ -2699,6 +2843,7 @@ export function parseNonStreamingCompletionResponse(
         ? parsed.serverTokPerSec
         : (outTok / Math.max(0.01, safeElapsed / 1000))
     return {
+      ...(parsed.responseId !== undefined ? { responseId: parsed.responseId } : {}),
       text: rawText,
       reasoning,
       ...(parsed.reasoningEncryptedContent !== undefined
@@ -3033,6 +3178,85 @@ export function requestNonStreamingChatTurn(
       if (!res.ok) {
         const errorText = await res.text().catch(() => "")
         if (
+          res.status === 404 &&
+          spec.responsesChainAttempt?.usedPreviousResponseId !== undefined &&
+          isResponsesPreviousNotFoundError(res.status, errorText) &&
+          !options.signal?.aborted
+        ) {
+          responsesChainStateCache.delete(spec.responsesChainAttempt.chainKey)
+          spec = buildProviderRequestSpec(
+            endpoint,
+            messages,
+            tools,
+            options.toolChoice,
+            options.reasoningEffort,
+            options.workspaceSnippets,
+            false,
+            options.sessionId,
+            options.recoveryMode,
+            options.maxOutputTokens,
+            {
+              ...strictOpts,
+              structuralTag: options.structuralTag,
+              disablePreviousResponseId: true
+            }
+          )
+          res = await fetchImpl(spec.url, {
+            method: "POST",
+            headers: spec.headers,
+            body: spec.body,
+            ...(options.signal ? { signal: options.signal } : {})
+          })
+          if (!res.ok) {
+            const retryErrText = await res.text().catch(() => "")
+            throw new ChatProviderError({
+              provider: endpoint.provider,
+              status: res.status,
+              message: `${endpoint.provider} returned HTTP ${res.status}${retryErrText ? `: ${retryErrText.slice(0, 240)}` : ""}`
+            })
+          }
+        } else if (
+          res.status === 400 &&
+          spec.usedResponsesStore &&
+          /zdr_disallows_response_store/i.test(errorText) &&
+          !options.signal?.aborted
+        ) {
+          responsesStoreRejectedEndpoints.add(normalizePsionicProbeCacheKey(endpoint.baseUrl))
+          if (spec.responsesChainAttempt) {
+            responsesChainStateCache.delete(spec.responsesChainAttempt.chainKey)
+          }
+          spec = buildProviderRequestSpec(
+            endpoint,
+            messages,
+            tools,
+            options.toolChoice,
+            options.reasoningEffort,
+            options.workspaceSnippets,
+            false,
+            options.sessionId,
+            options.recoveryMode,
+            options.maxOutputTokens,
+            {
+              ...strictOpts,
+              structuralTag: options.structuralTag,
+              disableResponsesStore: true
+            }
+          )
+          res = await fetchImpl(spec.url, {
+            method: "POST",
+            headers: spec.headers,
+            body: spec.body,
+            ...(options.signal ? { signal: options.signal } : {})
+          })
+          if (!res.ok) {
+            const retryErrText = await res.text().catch(() => "")
+            throw new ChatProviderError({
+              provider: endpoint.provider,
+              status: res.status,
+              message: `${endpoint.provider} returned HTTP ${res.status}${retryErrText ? `: ${retryErrText.slice(0, 240)}` : ""}`
+            })
+          }
+        } else if (
           res.status === 400 &&
           (spec.usedStrictTools || spec.usedStructuralTag) &&
           isStrictOrStructuralTagHttp400(errorText) &&
@@ -3086,6 +3310,13 @@ export function requestNonStreamingChatTurn(
           provider: endpoint.provider,
           message: `${endpoint.provider} returned an unparseable non-streaming completion payload.`
         })
+      }
+      if (parsed.responseId && spec.responsesChainAttempt && !options.signal?.aborted) {
+        recordResponsesChainWatermark(
+          spec.responsesChainAttempt,
+          parsed.responseId,
+          parsed.toolCalls.map((tc) => tc.id)
+        )
       }
       recordProviderCacheTelemetry({
         sessionId: options.sessionId,
@@ -3267,6 +3498,8 @@ const DEFAULT_OPENCODE_SESSION_ID = `ses_psi_${process.pid}`
 
 export interface BuildProviderRequestSpecExtraOptions extends ResolveStrictToolsOptions {
   readonly structuralTag?: StructuralTagSpec | undefined
+  readonly disablePreviousResponseId?: boolean | undefined
+  readonly disableResponsesStore?: boolean | undefined
 }
 
 export function buildProviderRequestSpec(
@@ -3289,6 +3522,8 @@ export function buildProviderRequestSpec(
   readonly systemMessages: string
   readonly usedStrictTools: boolean
   readonly usedStructuralTag: boolean
+  readonly usedResponsesStore?: boolean | undefined
+  readonly responsesChainAttempt?: ResponsesChainAttemptMeta | undefined
 } {
   const isAnthropic = endpoint.protocol === "anthropic"
   const isResponses = endpoint.protocol === "openai-responses"
@@ -3392,6 +3627,52 @@ export function buildProviderRequestSpec(
           )
     const resolvedMaxOut =
       maxOutputTokens !== undefined ? maxOutputTokens : isLocalMetal ? 8192 : undefined
+    const storeEnabled =
+      extraOptions?.disableResponsesStore !== true &&
+      recoveryMode !== "fresh-prefill" &&
+      maxOutputTokens !== 0 &&
+      supportsResponsesStoreEndpoint(endpoint)
+
+    let previousResponseId: string | undefined
+    let deltaFromIndex: number | undefined
+    let responsesChainAttempt: ResponsesChainAttemptMeta | undefined
+    if (storeEnabled) {
+      const chainKey = buildResponsesChainCacheKey(endpoint, sessionId)
+      const preparedDigest = computeMessagesChainDigest(preparedMessages)
+      if (extraOptions?.disablePreviousResponseId !== true) {
+        const prev = responsesChainStateCache.get(chainKey)
+        const watermark = prev ? prev.sentMessageCount + 1 : 0
+        if (prev && preparedMessages.length > watermark) {
+          const prefixDigest = computeMessagesChainDigest(
+            preparedMessages.slice(0, prev.sentMessageCount)
+          )
+          const boundaryAsst = preparedMessages[prev.sentMessageCount]
+          const boundaryToolIds = (boundaryAsst?.toolCalls ?? []).map((tc) => tc.id).join("\x1f")
+          const expectedToolIds = prev.assistantToolCallIds.join("\x1f")
+          const deltaHasSystem = preparedMessages
+            .slice(watermark)
+            .some((m) => m.role === "system")
+          if (
+            prefixDigest === prev.sentDigest &&
+            boundaryAsst?.role === "assistant" &&
+            boundaryToolIds === expectedToolIds &&
+            !deltaHasSystem
+          ) {
+            previousResponseId = prev.responseId
+            deltaFromIndex = watermark
+          }
+        }
+      }
+      responsesChainAttempt = {
+        chainKey,
+        ...(previousResponseId !== undefined
+          ? { usedPreviousResponseId: previousResponseId }
+          : {}),
+        preparedCount: preparedMessages.length,
+        preparedDigest
+      }
+    }
+
     const responsesPayload = buildResponsesRequestBody({
       model: endpoint.model,
       messages: preparedMessages,
@@ -3399,6 +3680,9 @@ export function buildProviderRequestSpec(
       toolChoice,
       reasoningEffort: responsesEffort,
       stream,
+      store: storeEnabled,
+      ...(previousResponseId !== undefined ? { previousResponseId } : {}),
+      ...(deltaFromIndex !== undefined ? { deltaFromIndex } : {}),
       preserveReasoning: true,
       includeImages,
       strictTools: strictToolsEnabled,
@@ -3420,7 +3704,9 @@ export function buildProviderRequestSpec(
       body: JSON.stringify(responsesPayload),
       systemMessages,
       usedStrictTools,
-      usedStructuralTag: responsesPayload.structural_tag !== undefined
+      usedStructuralTag: responsesPayload.structural_tag !== undefined,
+      usedResponsesStore: storeEnabled,
+      ...(responsesChainAttempt !== undefined ? { responsesChainAttempt } : {})
     }
   }
   const cloudMaxTokens =
@@ -3684,6 +3970,8 @@ async function* iterateSseEvents(
   let endpoint = endpointChain[endpointIdx]!
   let refreshedAuthForEndpoint = false
   let strictFallbackAttempted = false
+  let prevRespFallbackAttempted = false
+  let zdrStoreFallbackAttempted = false
   let activeExtraSpecOptions: BuildProviderRequestSpecExtraOptions | undefined = extraSpecOptions
   let consecutiveOverloads = 0
   let consecutiveNetworkErrors = 0
@@ -3979,6 +4267,47 @@ async function* iterateSseEvents(
 
     const status = response.status
     const errorText = await response.text().catch(() => "")
+
+    if (
+      status === 404 &&
+      !prevRespFallbackAttempted &&
+      !signal.aborted &&
+      spec.responsesChainAttempt?.usedPreviousResponseId !== undefined &&
+      isResponsesPreviousNotFoundError(status, errorText)
+    ) {
+      prevRespFallbackAttempted = true
+      responsesChainStateCache.delete(spec.responsesChainAttempt.chainKey)
+      activeExtraSpecOptions = {
+        ...activeExtraSpecOptions,
+        disablePreviousResponseId: true
+      }
+      spec = rebuildSpec()
+      isAnthropic = spec.isAnthropic
+      systemMessages = spec.systemMessages
+      continue
+    }
+
+    if (
+      status === 400 &&
+      !zdrStoreFallbackAttempted &&
+      !signal.aborted &&
+      spec.usedResponsesStore &&
+      /zdr_disallows_response_store/i.test(errorText)
+    ) {
+      zdrStoreFallbackAttempted = true
+      responsesStoreRejectedEndpoints.add(normalizePsionicProbeCacheKey(endpoint.baseUrl))
+      if (spec.responsesChainAttempt) {
+        responsesChainStateCache.delete(spec.responsesChainAttempt.chainKey)
+      }
+      activeExtraSpecOptions = {
+        ...activeExtraSpecOptions,
+        disableResponsesStore: true
+      }
+      spec = rebuildSpec()
+      isAnthropic = spec.isAnthropic
+      systemMessages = spec.systemMessages
+      continue
+    }
 
     if (
       status === 400 &&
@@ -4690,6 +5019,14 @@ async function* iterateSseEvents(
         fullText.trim().length === 0 &&
         collectedToolCalls.length === 0)) &&
     !signal.aborted
+  const completedResponseId = responsesStateMachine?.getResponseId()
+  if (!truncated && !signal.aborted && completedResponseId && spec.responsesChainAttempt) {
+    recordResponsesChainWatermark(
+      spec.responsesChainAttempt,
+      completedResponseId,
+      collectedToolCalls.map((tc) => tc.id)
+    )
+  }
   yield ChatTurnEvent.cases.Done.make({
     text: finalVisibleText,
     reasoning: fullReasoning,
@@ -4912,7 +5249,10 @@ export function clearPsionicPrefixSeedCacheForTests(): void {
   completedPrewarmTtl.clear()
   endpointServerInfoSummaryCache.clear()
   endpointServerInfoNegativeCache.clear()
+  clearResponsesServerInfoCache()
   strictToolsRejectedEndpoints.clear()
+  responsesStoreRejectedEndpoints.clear()
+  responsesChainStateCache.clear()
   cachedPreferenceStrictTools = undefined
 }
 

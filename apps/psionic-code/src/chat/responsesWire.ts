@@ -33,6 +33,8 @@ export interface ProbedEndpointCapabilities {
   readonly externalCorpus?: boolean | undefined
   readonly maxNewTokensZero?: boolean | undefined
   readonly responsesApi?: boolean | undefined
+  readonly responsesStore?: boolean | undefined
+  readonly responsesCompact?: boolean | undefined
   readonly healthGenerate?: boolean | undefined
   readonly tieredCacheTelemetry?: boolean | undefined
   readonly vision?: boolean | undefined
@@ -44,6 +46,7 @@ export interface ProbedServerInfoSummary {
   readonly contextLimit?: number | undefined
   readonly maxSlots?: number | undefined
   readonly activeBackend?: string | undefined
+  readonly zdr?: boolean | undefined
   readonly capabilities?: ProbedEndpointCapabilities | undefined
 }
 
@@ -136,7 +139,8 @@ export type ResponsesReasoningEffort =
 
 export interface ResponsesRequestPayload {
   readonly model: string
-  readonly store: false
+  readonly store: boolean
+  readonly previous_response_id?: string | undefined
   readonly stream: boolean
   readonly include: readonly ["reasoning.encrypted_content"]
   readonly instructions?: string | undefined
@@ -197,6 +201,7 @@ export interface ResponsesParsedSseError {
 }
 
 export interface ResponsesParsedSseChunk {
+  readonly responseId?: string | undefined
   readonly delta?: string | undefined
   readonly reasoningDelta?: string | undefined
   readonly reasoningEncryptedContent?: string | undefined
@@ -217,6 +222,7 @@ export interface ResponsesParsedSseChunk {
 }
 
 export interface ResponsesNonStreamingParsedResult {
+  readonly responseId?: string | undefined
   readonly text: string
   readonly reasoning: string
   readonly reasoningEncryptedContent?: string | undefined
@@ -515,6 +521,7 @@ export function serializeResponsesInput(
     readonly tools?: ReadonlyArray<ResponsesSerializableTool> | undefined
     readonly preserveReasoning?: boolean | undefined
     readonly includeImages?: boolean | undefined
+    readonly deltaFromIndex?: number | undefined
   } = {}
 ): {
   readonly instructions: string | undefined
@@ -522,6 +529,12 @@ export function serializeResponsesInput(
 } {
   const preserveReasoning = options.preserveReasoning !== false
   const includeImages = options.includeImages === true
+  const deltaStart =
+    options.deltaFromIndex !== undefined &&
+    Number.isFinite(options.deltaFromIndex) &&
+    options.deltaFromIndex > 0
+      ? Math.floor(options.deltaFromIndex)
+      : 0
   const customToolNames = new Set<string>()
   for (const tool of options.tools ?? []) {
     if (tool.kind === "custom") {
@@ -551,7 +564,22 @@ export function serializeResponsesInput(
     pendingToolImages = []
   }
 
-  for (const m of messages) {
+  for (let msgIdx = 0; msgIdx < messages.length; msgIdx += 1) {
+    const m = messages[msgIdx]!
+    if (msgIdx < deltaStart) {
+      if (m.role === "system") {
+        const cleaned = stripDynamicBoundary(m.content).trim()
+        if (cleaned.length > 0) systemParts.push(cleaned)
+      } else if (m.role === "assistant" && m.toolCalls) {
+        for (const tc of m.toolCalls) {
+          if (tc.kind === "custom" || customToolNames.has(tc.name)) {
+            customCallIds.add(tc.id)
+          }
+        }
+      }
+      continue
+    }
+
     if (m.role !== "tool" && m.role !== "user" && pendingToolImages.length > 0) {
       flushPendingToolImages()
     }
@@ -671,6 +699,9 @@ export interface BuildResponsesRequestInput {
   readonly toolChoice?: "auto" | "none" | "required" | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | ResponsesReasoningEffort | "auto" | undefined
   readonly stream?: boolean | undefined
+  readonly store?: boolean | undefined
+  readonly previousResponseId?: string | undefined
+  readonly deltaFromIndex?: number | undefined
   readonly preserveReasoning?: boolean | undefined
   readonly includeImages?: boolean | undefined
   readonly maxOutputTokens?: number | undefined
@@ -684,10 +715,21 @@ export function buildResponsesRequestBody(
   options: BuildResponsesRequestInput
 ): ResponsesRequestPayload {
   const tools = options.tools ?? []
+  const trimmedPrevId =
+    typeof options.previousResponseId === "string" && options.previousResponseId.trim().length > 0
+      ? options.previousResponseId.trim()
+      : undefined
+  const effectiveDeltaFrom =
+    trimmedPrevId !== undefined &&
+    options.deltaFromIndex !== undefined &&
+    options.deltaFromIndex > 0
+      ? options.deltaFromIndex
+      : undefined
   const { instructions, input } = serializeResponsesInput(options.messages, {
     tools,
     preserveReasoning: options.preserveReasoning,
-    includeImages: options.includeImages
+    includeImages: options.includeImages,
+    ...(effectiveDeltaFrom !== undefined ? { deltaFromIndex: effectiveDeltaFrom } : {})
   })
   const normalizedEffort = normalizeResponsesReasoningEffort(options.reasoningEffort)
   const validStructuralTag = isValidStructuralTagSpec(options.structuralTag)
@@ -699,13 +741,15 @@ export function buildResponsesRequestBody(
     tools.length > 0
       ? serializeResponsesTools(tools, { strictTools: effectiveStrictTools })
       : undefined
+  const emitInstructions = effectiveDeltaFrom === undefined ? instructions : undefined
 
   return {
     model: options.model,
-    store: false,
+    store: options.store === true,
+    ...(trimmedPrevId !== undefined ? { previous_response_id: trimmedPrevId } : {}),
     stream: options.stream ?? true,
     include: ["reasoning.encrypted_content"],
-    ...(instructions !== undefined ? { instructions } : {}),
+    ...(emitInstructions !== undefined ? { instructions: emitInstructions } : {}),
     input,
     ...(serializedTools !== undefined
       ? {
@@ -931,6 +975,7 @@ export interface ResponsesSseStateMachine {
   push(rawData: string, sseEventType?: string): ResponsesParsedSseChunk | undefined
   parseJson(rawJson: unknown, sseEventType?: string): ResponsesParsedSseChunk | undefined
   hasCompletedItems(): boolean
+  getResponseId(): string | undefined
 }
 
 export function createResponsesSseStateMachine(
@@ -947,6 +992,7 @@ export function createResponsesSseStateMachine(
   let sawTextDeltas = false
   let sawReasoningDeltas = false
   let completedItemCount = 0
+  let latestResponseId: string | undefined
   let latestReasoningItemId: string | undefined
   let latestEncryptedContent: string | undefined
 
@@ -1107,6 +1153,9 @@ export function createResponsesSseStateMachine(
       eventType === "response.in_progress" ||
       eventType === "response.queued"
     ) {
+      const respObj = asRecord(rec["response"])
+      const rid = nonEmptyString(respObj?.["id"]) ?? nonEmptyString(rec["response_id"])
+      if (rid) latestResponseId = rid
       return undefined
     }
 
@@ -1456,6 +1505,8 @@ export function createResponsesSseStateMachine(
       if (fallbackReasoning.length > 0) sawReasoningDeltas = true
       if (fallbackDelta.length > 0) sawTextDeltas = true
 
+      const respId = nonEmptyString(resp["id"])
+      if (respId) latestResponseId = respId
       const respStatus = nonEmptyString(resp["status"])
       const finishReason =
         eventType === "response.incomplete" || respStatus === "incomplete"
@@ -1465,6 +1516,7 @@ export function createResponsesSseStateMachine(
             : "stop"
 
       return {
+        ...(latestResponseId ? { responseId: latestResponseId } : {}),
         ...(fallbackDelta.length > 0 ? { delta: fallbackDelta } : {}),
         ...(fallbackReasoning.length > 0 ? { reasoningDelta: fallbackReasoning } : {}),
         ...(latestReasoningItemId ? { reasoningItemId: latestReasoningItemId } : {}),
@@ -1500,6 +1552,9 @@ export function createResponsesSseStateMachine(
     parseJson,
     hasCompletedItems(): boolean {
       return completedItemCount > 0
+    },
+    getResponseId(): string | undefined {
+      return latestResponseId
     }
   }
 }
@@ -1608,6 +1663,7 @@ export function parseResponsesNonStreamingPayload(
     }
   }
 
+  const responseId = nonEmptyString(resp["id"])
   const metaInfo = asRecord(resp["meta_info"]) ?? asRecord(rec["meta_info"])
   const usage = extractUsageWithCacheTelemetry(resp["usage"] ?? rec["usage"], metaInfo)
   const telemetry = extractPsionicTelemetry(rec, resp)
@@ -1622,6 +1678,7 @@ export function parseResponsesNonStreamingPayload(
           : "stop"
 
   return {
+    ...(responseId !== undefined ? { responseId } : {}),
     text,
     reasoning,
     ...(reasoningEncryptedContent !== undefined ? { reasoningEncryptedContent } : {}),
@@ -1678,6 +1735,7 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
 
   const modelId = nonEmptyString(rec["model_id"]) ?? nonEmptyString(rec["model"])
   const activeBackend = nonEmptyString(rec["active_backend"]) ?? nonEmptyString(rec["backend"])
+  const zdr = typeof rec["zdr"] === "boolean" ? rec["zdr"] : undefined
 
   const strictTools =
     typeof rawCaps?.["strict_tools"] === "boolean" ? rawCaps["strict_tools"] : undefined
@@ -1691,6 +1749,22 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
       : undefined
   const responsesApi =
     typeof rawCaps?.["responses_api"] === "boolean" ? rawCaps["responses_api"] : undefined
+  const rawResponsesStore =
+    typeof rawCaps?.["responses_store"] === "boolean"
+      ? rawCaps["responses_store"]
+      : typeof rec["responses_store"] === "boolean"
+        ? rec["responses_store"]
+        : undefined
+  const responsesStore =
+    rawResponsesStore !== undefined ? (zdr === true ? false : rawResponsesStore) : undefined
+  const rawResponsesCompact =
+    typeof rawCaps?.["responses_compact"] === "boolean"
+      ? rawCaps["responses_compact"]
+      : typeof rec["responses_compact"] === "boolean"
+        ? rec["responses_compact"]
+        : undefined
+  const responsesCompact =
+    rawResponsesCompact !== undefined ? (zdr === true ? false : rawResponsesCompact) : undefined
   const healthGenerate =
     typeof rawCaps?.["health_generate"] === "boolean" ? rawCaps["health_generate"] : undefined
   const tieredCacheTelemetry =
@@ -1716,6 +1790,8 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
     externalCorpus !== undefined ||
     maxNewTokensZero !== undefined ||
     responsesApi !== undefined ||
+    responsesStore !== undefined ||
+    responsesCompact !== undefined ||
     healthGenerate !== undefined ||
     tieredCacheTelemetry !== undefined ||
     vision !== undefined ||
@@ -1728,6 +1804,8 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
         ...(externalCorpus !== undefined ? { externalCorpus } : {}),
         ...(maxNewTokensZero !== undefined ? { maxNewTokensZero } : {}),
         ...(responsesApi !== undefined ? { responsesApi } : {}),
+        ...(responsesStore !== undefined ? { responsesStore } : {}),
+        ...(responsesCompact !== undefined ? { responsesCompact } : {}),
         ...(healthGenerate !== undefined ? { healthGenerate } : {}),
         ...(tieredCacheTelemetry !== undefined ? { tieredCacheTelemetry } : {}),
         ...(vision !== undefined ? { vision } : {}),
@@ -1740,6 +1818,7 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
     contextLimit === undefined &&
     maxSlots === undefined &&
     activeBackend === undefined &&
+    zdr === undefined &&
     capabilities === undefined
   ) {
     return undefined
@@ -1750,6 +1829,7 @@ export function extractServerInfoSummary(rawJson: unknown): ProbedServerInfoSumm
     ...(contextLimit !== undefined ? { contextLimit } : {}),
     ...(maxSlots !== undefined ? { maxSlots } : {}),
     ...(activeBackend !== undefined ? { activeBackend } : {}),
+    ...(zdr !== undefined ? { zdr } : {}),
     ...(capabilities !== undefined ? { capabilities } : {})
   }
 }
@@ -1774,6 +1854,38 @@ export function buildServerInfoCandidateUrls(baseUrl: string): ReadonlyArray<str
     candidates.push(`${root}/props`)
   }
   return candidates
+}
+
+const MAX_RESPONSES_SERVER_INFO_CACHE = 64
+const cachedResponsesServerInfoByKey = new Map<string, ProbedServerInfoSummary>()
+
+function normalizeResponsesServerInfoKey(baseUrl: string): string {
+  const clean = baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/i, "")
+  try {
+    return new URL(clean).origin.toLowerCase()
+  } catch {
+    return clean.toLowerCase()
+  }
+}
+
+export function getCachedResponsesServerInfoSummary(
+  baseUrl: string
+): ProbedServerInfoSummary | undefined {
+  return cachedResponsesServerInfoByKey.get(normalizeResponsesServerInfoKey(baseUrl))
+}
+
+export function clearResponsesServerInfoCache(): void {
+  cachedResponsesServerInfoByKey.clear()
+}
+
+export function isResponsesPreviousNotFoundError(status: number, bodyText: string): boolean {
+  if (status !== 404) return false
+  const trimmed = bodyText.trim()
+  if (trimmed.length === 0) return true
+  if (/unknown route/i.test(trimmed)) return false
+  return /response_not_found|previous_response_id|not[_\s-]?found|no such response|unknown response/i.test(
+    trimmed
+  )
 }
 
 export async function probeServerInfoEndpoints(
@@ -1840,7 +1952,19 @@ export async function probeServerInfoEndpoints(
       })
       if (!response.ok) continue
       const parsed = extractServerInfoSummary(await response.json())
-      if (parsed) return parsed
+      if (parsed) {
+        const cacheKey = normalizeResponsesServerInfoKey(baseUrl)
+        if (cachedResponsesServerInfoByKey.has(cacheKey)) {
+          cachedResponsesServerInfoByKey.delete(cacheKey)
+        }
+        cachedResponsesServerInfoByKey.set(cacheKey, parsed)
+        while (cachedResponsesServerInfoByKey.size > MAX_RESPONSES_SERVER_INFO_CACHE) {
+          const oldest = cachedResponsesServerInfoByKey.keys().next().value
+          if (oldest === undefined) break
+          cachedResponsesServerInfoByKey.delete(oldest)
+        }
+        return parsed
+      }
     } catch (err) {
       if (err instanceof CloudEndpointBlockedError) throw err
     } finally {
