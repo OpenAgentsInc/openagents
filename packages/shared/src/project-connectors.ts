@@ -190,6 +190,17 @@ export const CONNECTOR_CATALOG: ReadonlyArray<ConnectorCatalogEntry> = [
     defaultAuthMode: "oauth"
   },
   {
+    slug: "health-vietnam",
+    name: "Health Vietnam",
+    provider: "Health Vietnam",
+    category: "Docs & notes",
+    description:
+      "Search evidence-based multilingual health guides, medical knowledge graphs, and 16 clinical & WHO Asia-Pacific calculators via read-only zero-auth MCP (educational reference only; do not send PHI).",
+    icon: "file-text",
+    defaultMcpUrl: "https://healthvietnam.com/mcp",
+    defaultAuthMode: "none"
+  },
+  {
     slug: "cloudflare",
     name: "Cloudflare",
     provider: "Cloudflare",
