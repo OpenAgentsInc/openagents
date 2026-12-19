@@ -119,9 +119,26 @@ describe("Psionic Code TUI layout & hierarchy", () => {
       })
     ).toBe("PQ4A")
 
-    expect(formatFooterRight(false)).toContain("shift+enter")
+    expect(
+      formatFooterLeft({
+        endpoint: {
+          provider: "psionic-pq4a",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: "local/pq4a"
+        },
+        mode: "auto",
+        cloudSignedIn: true,
+        reasoningEffort: "xhigh"
+      })
+    ).toBe("PQ4A (xhigh)")
+
+    expect(formatFooterRight(false)).toBe("ctrl+c ×2 exit")
+    expect(formatFooterRight(false)).not.toContain("shift+enter")
     expect(formatFooterRight(false)).not.toContain("/help")
     expect(formatFooterRight(false, { hasSubagents: true })).not.toContain("/help")
+    expect(formatFooterRight(false, { hasSubagents: true })).not.toContain("shift+enter")
+    expect(formatFooterRight(false, { viewingSubagent: true })).not.toContain("shift+enter")
     expect(formatFooterRight(true)).toContain("esc interrupt")
 
     expect(

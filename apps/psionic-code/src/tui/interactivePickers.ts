@@ -1654,10 +1654,6 @@ export function formatEstimatedUsd(usd: number): string {
 
 export function formatFooterUsageMetrics(input: FooterUsageMetricsInput): string | undefined {
   const parts: Array<string> = []
-  const cacheRate = computeCacheHitRate(input.inputTokens, input.cachedInputTokens ?? 0)
-  if (cacheRate !== undefined) {
-    parts.push(`cache ${Math.round(cacheRate * 100)}%`)
-  }
   const usd = estimateSessionUsdSpend(input)
   if (usd !== undefined && (input.inputTokens > 0 || input.outputTokens > 0)) {
     parts.push(`~${formatEstimatedUsd(usd)}`)

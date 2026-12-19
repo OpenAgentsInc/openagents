@@ -26,7 +26,7 @@ import {
   formatCompactTokenCount,
   formatContextWindowMeter,
   formatDurationHuman,
-  formatEffortGlyph,
+  formatReasoningEffortLabel,
   formatFooterLeft,
   formatPermissionModePill,
   formatThinkingHeaderLabel,
@@ -121,7 +121,8 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
       PSIONIC_DARK_THEME
     )
     const rendered = styledFooter.chunks.map((c) => c.text).join("")
-    expect(rendered).toContain("PQ4A ●")
+    expect(rendered).toContain("PQ4A (high)")
+    expect(rendered).not.toMatch(/[○◐●◉]/)
     expect(rendered).toContain("! bash mode")
     expect(rendered).toContain("bypassing permissions")
     expect(rendered).not.toContain("»»")
@@ -169,17 +170,20 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
       formatTurnDurationSummary({ elapsedMs: 83_000, verb: "Baked", activeBackgroundTasks: 2 })
     ).toBe("● Baked for 1m 23s · 2 background tasks still running")
 
-    expect(formatEffortGlyph("low")).toBe("○")
-    expect(formatEffortGlyph("medium")).toBe("◐")
-    expect(formatEffortGlyph("high")).toBe("●")
-    expect(formatEffortGlyph("xhigh")).toBe("◉")
+    expect(formatReasoningEffortLabel("off")).toBe("off")
+    expect(formatReasoningEffortLabel("low")).toBe("low")
+    expect(formatReasoningEffortLabel("medium")).toBe("medium")
+    expect(formatReasoningEffortLabel("high")).toBe("high")
+    expect(formatReasoningEffortLabel("xhigh")).toBe("xhigh")
+    expect(formatReasoningEffortLabel("auto")).toBe("auto")
+    expect(formatReasoningEffortLabel(undefined)).toBe("")
 
     // Responsive footer: wide >= 80 stays single row; narrow < 80 stacks into 2-row column
     const wide = computeResponsiveFooterLayout({
       columns: NARROW_FOOTER_COLUMNS,
       rows: 30,
-      leftText: "PQ4A · local · ctx 40%",
-      rightText: "shift+enter newline · ctrl+c ×2 exit"
+      leftText: "PQ4A (high) · local · ctx 40%",
+      rightText: "ctrl+c ×2 exit"
     })
     expect(wide.flexDirection).toBe("row")
     expect(wide.height).toBe(1)
@@ -188,8 +192,8 @@ describe("Wave 1F — HUD Mode Pills, Context Meter, Duration Formatter, Respons
     const narrow = computeResponsiveFooterLayout({
       columns: 64,
       rows: 20,
-      leftText: "PQ4A · local · ⏵⏵ bypass permissions on · ctx 40%",
-      rightText: "shift+enter newline · ctrl+c ×2 exit"
+      leftText: "PQ4A (high) · local · bypassing permissions · ctx 40%",
+      rightText: "ctrl+c ×2 exit"
     })
     expect(narrow.flexDirection).toBe("column")
     expect(narrow.height).toBe(2)

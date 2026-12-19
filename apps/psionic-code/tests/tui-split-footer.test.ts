@@ -982,7 +982,7 @@ def safe_write(data):
         pass
 
 try:
-    boot_ok = drain(5.0, b"shift+enter newline")
+    boot_ok = drain(5.0, "ctrl+c ×2 exit".encode("utf-8"))
     drain(0.3)
 
     safe_write(b"Test split footer live stream\\r")

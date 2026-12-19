@@ -342,6 +342,7 @@ export function buildHudFooterSnapshot(options: {
     endpoint: options.endpoint,
     mode: options.mode,
     cloudSignedIn: options.cloudSignedIn,
+    reasoningEffort: options.reasoningEffort,
     permissionMode: options.permissionMode,
     todoSummary: options.todoSummary,
     persistentMode: options.persistentMode,

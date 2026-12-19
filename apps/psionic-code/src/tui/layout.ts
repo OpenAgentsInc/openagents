@@ -253,6 +253,7 @@ export function formatFooterLeft(options: {
   readonly endpoint?: ChatEndpoint | undefined
   readonly mode: ExecutionMode
   readonly cloudSignedIn?: boolean | undefined
+  readonly reasoningEffort?: string | undefined
   readonly permissionMode?: string | undefined
   readonly todoSummary?: string | undefined
   readonly persistentMode?: boolean | undefined
@@ -264,7 +265,9 @@ export function formatFooterLeft(options: {
   if (!options.endpoint) {
     return "connecting…"
   }
-  const parts: string[] = [formatModelDisplayName(options.endpoint)]
+  const modelName = formatModelDisplayName(options.endpoint)
+  const effortLabel = formatReasoningEffortLabel(options.reasoningEffort)
+  const parts: string[] = [effortLabel ? `${modelName} (${effortLabel})` : modelName]
   if (options.mode !== "auto") {
     parts.push(options.mode)
   }
@@ -322,12 +325,12 @@ export function formatFooterRight(isStreaming: boolean, options: FooterRightOpti
       : "esc interrupt · pgup/pgdn scroll"
   }
   if (options.viewingSubagent) {
-    return "↓ main · esc back · shift+enter newline"
+    return "↓ main · esc back"
   }
   if (options.hasSubagents) {
-    return "↓ agents · shift+enter newline"
+    return "↓ agents · ctrl+c ×2 exit"
   }
-  return "shift+enter newline · ctrl+c ×2 exit"
+  return "ctrl+c ×2 exit"
 }
 
 export function formatPanelDuration(ms: number): string {
@@ -587,18 +590,9 @@ export class LiveThroughputTracker {
 // Color-coded Mode Pills, Live Context-Window Meter, Responsive Footer & !bash
 // ---------------------------------------------------------------------------
 
-export const EFFORT_GLYPHS: Readonly<Record<string, string>> = {
-  off: "○",
-  low: "○",
-  medium: "◐",
-  high: "●",
-  xhigh: "◉",
-  auto: ""
-}
-
-export function formatEffortGlyph(effort?: string): string {
-  if (!effort) return ""
-  return EFFORT_GLYPHS[effort.trim().toLowerCase()] ?? ""
+export function formatReasoningEffortLabel(effort?: string): string {
+  const normalized = effort?.trim().toLowerCase() ?? ""
+  return normalized.length > 0 ? normalized : ""
 }
 
 export interface ModePillInfo {
@@ -865,10 +859,13 @@ export function buildFooterLeftStyledText(
     }
   }
 
-  // Model + optional effort glyph
+  // Model + explicit reasoning level (e.g. `Gemini 4 Carbon (xhigh)`)
   const modelName = formatModelDisplayName(options.endpoint)
-  const effortGlyph = formatEffortGlyph(options.reasoningEffort)
-  chunks.push(fg(theme.text.primary)(effortGlyph ? `${modelName} ${effortGlyph}` : modelName))
+  const effortLabel = formatReasoningEffortLabel(options.reasoningEffort)
+  chunks.push(fg(theme.text.primary)(modelName))
+  if (effortLabel) {
+    chunks.push(fg(theme.text.muted)(` (${effortLabel})`))
+  }
 
   if (options.mode !== "auto") {
     pushSep()

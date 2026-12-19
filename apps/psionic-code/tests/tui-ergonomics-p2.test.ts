@@ -592,13 +592,14 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
     if (isCloudFeatureEnabled()) {
       expect(cloudUsd).toBeDefined()
       expect(cloudUsd!).toBeGreaterThan(0)
-      expect(badge).toMatch(/^cache 80% · ~\$0\.\d{2}$/)
+      expect(badge).toMatch(/^~\$0\.\d{2}$/)
+      expect(badge).not.toContain("cache")
     } else {
       expect(cloudUsd).toBeUndefined()
-      expect(badge).toBe("cache 80%")
+      expect(badge).toBeUndefined()
     }
 
-    // Local models show cache hit rate without fake cloud USD spend
+    // Local models omit both fake cloud USD spend and cache percentage from the footer
     const localBadge = formatFooterUsageMetrics({
       model: "local/pq4a",
       provider: "psionic-pq4a",
@@ -606,7 +607,7 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
       cachedInputTokens: 7_500,
       outputTokens: 500
     })
-    expect(localBadge).toBe("cache 75%")
+    expect(localBadge).toBeUndefined()
 
     const footerLine = formatFooterLeft({
       endpoint: {
@@ -616,9 +617,11 @@ describe("Pillar 4 — Interactive Overlays, Transcript Search, Auto-Theme & Foo
         model: "google/gemini-4-neon"
       },
       mode: "auto",
+      reasoningEffort: "xhigh",
       usageBadge: badge
     })
-    expect(footerLine).toContain("cache 80%")
+    expect(footerLine).toContain("Gemini 4 Neon (xhigh)")
+    expect(footerLine).not.toContain("cache")
   })
 
   it("maintains strict 1:1 BUILTIN_COMMANDS parity including /config", () => {
