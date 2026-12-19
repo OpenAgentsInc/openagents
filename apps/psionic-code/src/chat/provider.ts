@@ -72,25 +72,36 @@ import { ToolCallId, TurnId } from "../contracts/ids.ts"
 import {
   CachedTokensDetails,
   ResponsesToolKind,
+  StructuralTagSpecSchema,
+  StructuralTagStructureSchema,
   buildResponsesRequestBody,
   createResponsesSseStateMachine,
   extractCustomToolInput,
   extractServerInfoSummary,
   extractUsageWithCacheTelemetry,
+  isStrictCompatibleJsonSchema,
+  isStrictEligibleToolDefinition,
+  isValidStructuralTagSpec,
   parseResponsesNonStreamingPayload,
   parseResponsesSsePayload,
   probeServerInfoEndpoints,
   serializeResponsesInput,
   serializeResponsesTools,
+  shouldEmitToolStrictFlag,
   wrapCustomToolInputAsArgumentsJson,
   type ProbedEndpointCapabilities,
   type ProbedServerInfoSummary,
-  type ResponsesSseStateMachine
+  type ResponsesSseStateMachine,
+  type SerializeWireToolsOptions,
+  type StructuralTagSpec,
+  type StructuralTagStructure
 } from "./responsesWire.ts"
 
 export {
   CachedTokensDetails,
   ResponsesToolKind,
+  StructuralTagSpecSchema,
+  StructuralTagStructureSchema,
   buildResponsesRequestBody,
   coerceQwen4XmlParameterValue,
   createQwen4XmlToolCallStreamNormalizer,
@@ -100,6 +111,9 @@ export {
   extractQwen4ToolParamTypes,
   extractServerInfoSummary,
   extractUsageWithCacheTelemetry,
+  isStrictCompatibleJsonSchema,
+  isStrictEligibleToolDefinition,
+  isValidStructuralTagSpec,
   normalizePsionicQwen4ChatCompletionPayload,
   parsePsionicQwen4SseStatusLine,
   parsePsionicQwen4XmlToolCalls,
@@ -111,6 +125,7 @@ export {
   repairPartialJsonObject,
   serializeResponsesInput,
   serializeResponsesTools,
+  shouldEmitToolStrictFlag,
   wrapCustomToolInputAsArgumentsJson,
   wrapPsionicQwen4ResponseForToolCalls,
   ModelRetry,
@@ -123,7 +138,10 @@ export {
   type Qwen4ToolParamSchemaMap,
   type Qwen4XmlToolCallStreamDrainResult,
   type Qwen4XmlToolCallStreamNormalizer,
-  type ResponsesSseStateMachine
+  type ResponsesSseStateMachine,
+  type SerializeWireToolsOptions,
+  type StructuralTagSpec,
+  type StructuralTagStructure
 }
 
 export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: string }): boolean {
@@ -271,7 +289,8 @@ export const ChatEndpoint = Schema.Struct({
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   sessionHeader: Schema.optionalKey(Schema.String),
   contextLimit: Schema.optionalKey(Schema.Number),
-  maxSlots: Schema.optionalKey(Schema.Number)
+  maxSlots: Schema.optionalKey(Schema.Number),
+  strictTools: Schema.optionalKey(Schema.Boolean)
 })
 export type ChatEndpoint = typeof ChatEndpoint.Type
 
@@ -2219,16 +2238,136 @@ export interface OpenAiWireTool {
 }
 
 export function serializeOpenAiWireTools(
-  tools: ReadonlyArray<ToolWireDefinition>
+  tools: ReadonlyArray<ToolWireDefinition>,
+  options?: SerializeWireToolsOptions
 ): ReadonlyArray<OpenAiWireTool> {
-  return tools.map((t) => ({
-    type: "function" as const,
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters
+  return tools.map((t) => {
+    const emitStrict = shouldEmitToolStrictFlag(t, options)
+    return {
+      type: "function" as const,
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+        ...(emitStrict ? { strict: true } : {})
+      }
     }
-  }))
+  })
+}
+
+const MAX_REJECTED_STRICT_ENDPOINTS = 64
+const strictToolsRejectedEndpoints = new Set<string>()
+let cachedPreferenceStrictTools:
+  | { readonly homeDir: string; readonly value: boolean | undefined; readonly expiresAt: number }
+  | undefined
+
+export function parseStrictToolsEnvOverride(
+  env: NodeJS.ProcessEnv = process.env
+): boolean | undefined {
+  const raw = (env["PSIONIC_STRICT_TOOLS"] ?? env["OA_PSIONIC_STRICT_TOOLS"])?.trim().toLowerCase()
+  if (!raw) return undefined
+  if (raw === "0" || raw === "false" || raw === "off" || raw === "no") return false
+  if (raw === "1" || raw === "true" || raw === "on" || raw === "yes") return true
+  return undefined
+}
+
+function readCachedStrictToolsPreference(homeDir?: string | undefined): boolean | undefined {
+  const targetHome = homeDir ?? os.homedir()
+  const now = Date.now()
+  if (
+    cachedPreferenceStrictTools &&
+    cachedPreferenceStrictTools.homeDir === targetHome &&
+    now < cachedPreferenceStrictTools.expiresAt
+  ) {
+    return cachedPreferenceStrictTools.value
+  }
+  const value = readStoredPreferences(targetHome)?.strictTools
+  cachedPreferenceStrictTools = {
+    homeDir: targetHome,
+    value,
+    expiresAt: now + 2_000
+  }
+  return value
+}
+
+export interface ResolveStrictToolsOptions {
+  readonly strictTools?: boolean | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly homeDir?: string | undefined
+}
+
+export function isPsionicStrictToolsOptedOut(options?: ResolveStrictToolsOptions): boolean {
+  if (options?.strictTools !== undefined) {
+    return options.strictTools === false
+  }
+  const envOverride = parseStrictToolsEnvOverride(options?.env)
+  if (envOverride !== undefined) {
+    return envOverride === false
+  }
+  return readCachedStrictToolsPreference(options?.homeDir) === false
+}
+
+export function markStrictToolsUnsupportedForEndpoint(baseUrl: string): void {
+  const key = normalizePsionicProbeCacheKey(baseUrl)
+  if (strictToolsRejectedEndpoints.has(key)) strictToolsRejectedEndpoints.delete(key)
+  strictToolsRejectedEndpoints.add(key)
+  while (strictToolsRejectedEndpoints.size > MAX_REJECTED_STRICT_ENDPOINTS) {
+    const oldest = strictToolsRejectedEndpoints.keys().next().value
+    if (oldest === undefined) break
+    strictToolsRejectedEndpoints.delete(oldest)
+  }
+}
+
+export function supportsStrictToolsEndpoint(
+  endpoint: Pick<ChatEndpoint, "protocol" | "baseUrl"> & {
+    readonly strictTools?: boolean | undefined
+  },
+  options?: ResolveStrictToolsOptions
+): boolean {
+  if (endpoint.protocol === "anthropic") return false
+  if (isPsionicStrictToolsOptedOut(options)) return false
+  if (endpoint.strictTools === false) return false
+  const key = normalizePsionicProbeCacheKey(endpoint.baseUrl)
+  if (strictToolsRejectedEndpoints.has(key)) return false
+  if (options?.strictTools === true || endpoint.strictTools === true) return true
+  const localProbed = getCachedPsionicServerInfo(endpoint.baseUrl)?.info
+  if (localProbed?.capabilities?.strict_tools !== undefined) {
+    return localProbed.capabilities.strict_tools === true
+  }
+  const summary = getCachedEndpointServerInfo(endpoint.baseUrl)
+  if (summary?.capabilities?.strictTools !== undefined) {
+    return summary.capabilities.strictTools === true
+  }
+  return false
+}
+
+export function supportsStructuralTagEndpoint(
+  endpoint: Pick<ChatEndpoint, "protocol" | "baseUrl">,
+  options?: ResolveStrictToolsOptions
+): boolean {
+  if (endpoint.protocol === "anthropic") return false
+  if (isPsionicStrictToolsOptedOut(options)) return false
+  const key = normalizePsionicProbeCacheKey(endpoint.baseUrl)
+  if (strictToolsRejectedEndpoints.has(key)) return false
+  const localProbed = getCachedPsionicServerInfo(endpoint.baseUrl)?.info
+  if (localProbed?.capabilities?.structural_tag !== undefined) {
+    return localProbed.capabilities.structural_tag === true
+  }
+  const summary = getCachedEndpointServerInfo(endpoint.baseUrl)
+  if (summary?.capabilities?.structuralTag !== undefined) {
+    return summary.capabilities.structuralTag === true
+  }
+  return false
+}
+
+function isStrictOrStructuralTagHttp400(errorText: string): boolean {
+  const lower = errorText.toLowerCase()
+  return (
+    lower.includes("strict") ||
+    lower.includes("structural_tag") ||
+    lower.includes("q4tooltag") ||
+    lower.includes("parameter schema")
+  )
 }
 
 interface OpenAiRequestBody {
@@ -2254,6 +2393,7 @@ interface OpenAiRequestBody {
   in_place_effort?: boolean
   anchor_effort?: ReasoningEffortProfile
   coax_symbols?: PsionicCoaxSymbolsPayload
+  structural_tag?: StructuralTagSpec
 }
 
 export function serializeAnthropicSystemBlocks(
@@ -2784,6 +2924,10 @@ export function requestNonStreamingChatTurn(
     readonly sessionId?: string | undefined
     readonly recoveryMode?: ProviderRecoveryMode | undefined
     readonly maxOutputTokens?: number | undefined
+    readonly strictTools?: boolean | undefined
+    readonly structuralTag?: StructuralTagSpec | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly homeDir?: string | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
@@ -2793,7 +2937,12 @@ export function requestNonStreamingChatTurn(
       assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "non-streaming completion" })
       const fetchImpl = options.fetchImpl ?? fetch
       const tools = options.tools ?? []
-      const spec = buildProviderRequestSpec(
+      const strictOpts: ResolveStrictToolsOptions = {
+        strictTools: options.strictTools,
+        env: options.env,
+        homeDir: options.homeDir
+      }
+      let spec = buildProviderRequestSpec(
         endpoint,
         messages,
         tools,
@@ -2803,10 +2952,14 @@ export function requestNonStreamingChatTurn(
         false,
         options.sessionId,
         options.recoveryMode,
-        options.maxOutputTokens
+        options.maxOutputTokens,
+        {
+          ...strictOpts,
+          structuralTag: options.structuralTag
+        }
       )
       const startedAt = performance.now()
-      const res = await fetchImpl(spec.url, {
+      let res = await fetchImpl(spec.url, {
         method: "POST",
         headers: spec.headers,
         body: spec.body,
@@ -2814,11 +2967,47 @@ export function requestNonStreamingChatTurn(
       })
       if (!res.ok) {
         const errorText = await res.text().catch(() => "")
-        throw new ChatProviderError({
-          provider: endpoint.provider,
-          status: res.status,
-          message: `${endpoint.provider} returned HTTP ${res.status}${errorText ? `: ${errorText.slice(0, 240)}` : ""}`
-        })
+        if (
+          res.status === 400 &&
+          (spec.usedStrictTools || spec.usedStructuralTag) &&
+          isStrictOrStructuralTagHttp400(errorText) &&
+          !options.signal?.aborted
+        ) {
+          markStrictToolsUnsupportedForEndpoint(endpoint.baseUrl)
+          spec = buildProviderRequestSpec(
+            endpoint,
+            messages,
+            tools,
+            options.toolChoice,
+            options.reasoningEffort,
+            options.workspaceSnippets,
+            false,
+            options.sessionId,
+            options.recoveryMode,
+            options.maxOutputTokens,
+            { strictTools: false }
+          )
+          res = await fetchImpl(spec.url, {
+            method: "POST",
+            headers: spec.headers,
+            body: spec.body,
+            ...(options.signal ? { signal: options.signal } : {})
+          })
+          if (!res.ok) {
+            const retryErrText = await res.text().catch(() => "")
+            throw new ChatProviderError({
+              provider: endpoint.provider,
+              status: res.status,
+              message: `${endpoint.provider} returned HTTP ${res.status}${retryErrText ? `: ${retryErrText.slice(0, 240)}` : ""}`
+            })
+          }
+        } else {
+          throw new ChatProviderError({
+            provider: endpoint.provider,
+            status: res.status,
+            message: `${endpoint.provider} returned HTTP ${res.status}${errorText ? `: ${errorText.slice(0, 240)}` : ""}`
+          })
+        }
       }
       const parsed = parseNonStreamingCompletionResponse(
         endpoint.protocol,
@@ -2839,7 +3028,13 @@ export function requestNonStreamingChatTurn(
         usage: parsed.usage
       })
       if (isLocalPsionicQwen4Endpoint(endpoint) || options.maxOutputTokens === 0) {
-        markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, spec.systemMessages, tools)
+        markPsionicPrefixWarmed(
+          endpoint.baseUrl,
+          endpoint.model,
+          spec.systemMessages,
+          tools,
+          strictOpts
+        )
       }
       return parsed
     },
@@ -3005,6 +3200,10 @@ function sleepAbortable(
 
 const DEFAULT_OPENCODE_SESSION_ID = `ses_psi_${process.pid}`
 
+export interface BuildProviderRequestSpecExtraOptions extends ResolveStrictToolsOptions {
+  readonly structuralTag?: StructuralTagSpec | undefined
+}
+
 export function buildProviderRequestSpec(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
@@ -3015,13 +3214,16 @@ export function buildProviderRequestSpec(
   stream: boolean = true,
   sessionId?: string | undefined,
   recoveryMode?: ProviderRecoveryMode | undefined,
-  maxOutputTokens?: number | undefined
+  maxOutputTokens?: number | undefined,
+  extraOptions?: BuildProviderRequestSpecExtraOptions | undefined
 ): {
   readonly isAnthropic: boolean
   readonly url: string
   readonly headers: Headers
   readonly body: string
   readonly systemMessages: string
+  readonly usedStrictTools: boolean
+  readonly usedStructuralTag: boolean
 } {
   const isAnthropic = endpoint.protocol === "anthropic"
   const isResponses = endpoint.protocol === "openai-responses"
@@ -3054,7 +3256,7 @@ export function buildProviderRequestSpec(
     .map((m) => m.content)
     .join("\n\n")
   if (isAnthropic) {
-    return cloudCapabilities.buildAnthropicRequestSpec({
+    const anthropicSpec = cloudCapabilities.buildAnthropicRequestSpec({
       endpoint,
       normalizedBaseUrl,
       headers,
@@ -3065,6 +3267,11 @@ export function buildProviderRequestSpec(
       reasoningEffort,
       stream
     })
+    return {
+      ...anthropicSpec,
+      usedStrictTools: false,
+      usedStructuralTag: false
+    }
   }
   if (endpoint.apiKey) {
     headers.set("authorization", `Bearer ${endpoint.apiKey}`)
@@ -3074,6 +3281,16 @@ export function buildProviderRequestSpec(
   const isLocalNemochonk = isLocalPsionicNemochonkEndpoint(endpoint)
   const isLocalMetal = isLocalQwen4 || isLocalNemochonk
   const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
+  const effectiveStructuralTag =
+    extraOptions?.structuralTag !== undefined &&
+    supportsStructuralTagEndpoint(endpoint, extraOptions) &&
+    isValidStructuralTagSpec(extraOptions.structuralTag)
+      ? extraOptions.structuralTag
+      : undefined
+  const strictToolsEnabled =
+    effectiveStructuralTag !== undefined
+      ? false
+      : supportsStrictToolsEndpoint(endpoint, extraOptions)
   if (isResponses) {
     const includeImages =
       cloudCapabilities.cloudEnabled && isVisionCapableEndpoint(endpoint)
@@ -3119,6 +3336,8 @@ export function buildProviderRequestSpec(
       stream,
       preserveReasoning: true,
       includeImages,
+      strictTools: strictToolsEnabled,
+      ...(effectiveStructuralTag !== undefined ? { structuralTag: effectiveStructuralTag } : {}),
       ...(resolvedMaxOut !== undefined ? { maxOutputTokens: resolvedMaxOut } : {}),
       ...(isLocalMetal
         ? {
@@ -3127,12 +3346,16 @@ export function buildProviderRequestSpec(
           }
         : {})
     })
+    const usedStrictTools =
+      responsesPayload.tools?.some((t) => t.type === "function" && t.strict === true) ?? false
     return {
       isAnthropic: false,
       url,
       headers,
       body: JSON.stringify(responsesPayload),
-      systemMessages
+      systemMessages,
+      usedStrictTools,
+      usedStructuralTag: responsesPayload.structural_tag !== undefined
     }
   }
   const cloudMaxTokens =
@@ -3147,11 +3370,17 @@ export function buildProviderRequestSpec(
     ...(stream ? { stream_options: { include_usage: true } } : {}),
     messages: serializeOpenAiMessages(messages, isLocalMetal || isDeepSeek, endpoint)
   }
+  let usedStrictTools = false
   if (tools.length > 0) {
-    openAiPayload.tools = serializeOpenAiWireTools(tools)
+    const serializedTools = serializeOpenAiWireTools(tools, { strictTools: strictToolsEnabled })
+    openAiPayload.tools = serializedTools
+    usedStrictTools = serializedTools.some((t) => t.function.strict === true)
     if (toolChoice !== undefined) {
       openAiPayload.tool_choice = toolChoice
     }
+  }
+  if (effectiveStructuralTag !== undefined) {
+    openAiPayload.structural_tag = effectiveStructuralTag
   }
   if (isLocalQwen4) {
     if (tools.length > 0 && toolChoice !== "none") {
@@ -3214,7 +3443,15 @@ export function buildProviderRequestSpec(
     }
   }
 
-  return { isAnthropic, url, headers, body: JSON.stringify(openAiPayload), systemMessages }
+  return {
+    isAnthropic,
+    url,
+    headers,
+    body: JSON.stringify(openAiPayload),
+    systemMessages,
+    usedStrictTools,
+    usedStructuralTag: openAiPayload.structural_tag !== undefined
+  }
 }
 
 function isCompleteJsonObjectArgs(raw: string): boolean {
@@ -3362,7 +3599,8 @@ async function* iterateSseEvents(
   retryOptions?: ProviderRetryOptions | undefined,
   sessionId?: string | undefined,
   runEffect: AmbientEffectRunner = Effect.runPromise,
-  recoveryMode?: ProviderRecoveryMode | undefined
+  recoveryMode?: ProviderRecoveryMode | undefined,
+  extraSpecOptions?: BuildProviderRequestSpecExtraOptions | undefined
 ): AsyncGenerator<ChatTurnEvent> {
   const maxRetries = Math.max(
     0,
@@ -3380,6 +3618,8 @@ async function* iterateSseEvents(
   let endpointIdx = 0
   let endpoint = endpointChain[endpointIdx]!
   let refreshedAuthForEndpoint = false
+  let strictFallbackAttempted = false
+  let activeExtraSpecOptions: BuildProviderRequestSpecExtraOptions | undefined = extraSpecOptions
   let consecutiveOverloads = 0
   let consecutiveNetworkErrors = 0
   abortInFlightPsionicPrewarm(endpoint.baseUrl)
@@ -3394,7 +3634,9 @@ async function* iterateSseEvents(
       workspaceSnippets,
       true,
       sessionId,
-      recoveryMode
+      recoveryMode,
+      undefined,
+      activeExtraSpecOptions
     )
   let spec = rebuildSpec()
   let isAnthropic = spec.isAnthropic
@@ -3671,6 +3913,26 @@ async function* iterateSseEvents(
     const errorText = await response.text().catch(() => "")
 
     if (
+      status === 400 &&
+      !strictFallbackAttempted &&
+      !signal.aborted &&
+      (spec.usedStrictTools || spec.usedStructuralTag) &&
+      isStrictOrStructuralTagHttp400(errorText)
+    ) {
+      strictFallbackAttempted = true
+      markStrictToolsUnsupportedForEndpoint(endpoint.baseUrl)
+      activeExtraSpecOptions = {
+        ...activeExtraSpecOptions,
+        strictTools: false,
+        structuralTag: undefined
+      }
+      spec = rebuildSpec()
+      isAnthropic = spec.isAnthropic
+      systemMessages = spec.systemMessages
+      continue
+    }
+
+    if (
       status === 401 &&
       !refreshedAuthForEndpoint &&
       !signal.aborted &&
@@ -3732,7 +3994,8 @@ async function* iterateSseEvents(
             nonStreamAttempt.endpoint.baseUrl,
             nonStreamAttempt.endpoint.model,
             systemMessages,
-            tools
+            tools,
+            activeExtraSpecOptions
           )
         }
         yield* yieldNonStreamingTurnEvents(nonStreamAttempt.result)
@@ -4293,7 +4556,13 @@ async function* iterateSseEvents(
     // The real turn itself warms the server KV cache; record it so redundant
     // prewarm HTTP calls within the 60s TTL are skipped for followup turns.
     if (isLocalPsionicQwen4Endpoint(endpoint)) {
-      markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, systemMessages, tools)
+      markPsionicPrefixWarmed(
+        endpoint.baseUrl,
+        endpoint.model,
+        systemMessages,
+        tools,
+        activeExtraSpecOptions
+      )
     }
   }
 
@@ -4384,6 +4653,10 @@ export function streamChatTurn(
     readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
     readonly sessionId?: string | undefined
     readonly recoveryMode?: ProviderRecoveryMode | undefined
+    readonly strictTools?: boolean | undefined
+    readonly structuralTag?: StructuralTagSpec | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly homeDir?: string | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
     readonly retry?: ProviderRetryOptions | undefined
@@ -4391,6 +4664,12 @@ export function streamChatTurn(
 ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
   const fetchImpl = options.fetchImpl ?? fetch
   const tools = options.tools ?? []
+  const extraSpecOptions: BuildProviderRequestSpecExtraOptions = {
+    strictTools: options.strictTools,
+    structuralTag: options.structuralTag,
+    env: options.env,
+    homeDir: options.homeDir
+  }
   return Stream.unwrap(
     Effect.map(Effect.context<never>(), (context) => {
       const runWithContext = Effect.runPromiseWith(context)
@@ -4413,7 +4692,8 @@ export function streamChatTurn(
           options.retry,
           options.sessionId,
           runEffect,
-          options.recoveryMode
+          options.recoveryMode,
+          extraSpecOptions
         ),
         (error) =>
           error instanceof ChatProviderError
@@ -4443,13 +4723,23 @@ const completedPrewarmTtl = new Map<string, number>()
 const PREWARM_DEBOUNCE_MS = 350
 const PREWARM_COMPLETED_TTL_MS = 60_000
 
+function resolveCanonicalPrewarmStrictTools(
+  baseUrl: string,
+  strictOptions?: ResolveStrictToolsOptions | undefined
+): boolean {
+  return supportsStrictToolsEndpoint({ protocol: "openai", baseUrl }, strictOptions)
+}
+
 function buildPsionicPrewarmKey(
   baseUrl: string,
   model: string,
   systemPrompt: string,
-  tools: ReadonlyArray<ToolWireDefinition>
+  tools: ReadonlyArray<ToolWireDefinition>,
+  strictOptions?: ResolveStrictToolsOptions | undefined
 ): string {
-  return `${normalizeBaseUrl(baseUrl)}|${model}|${stripSystemPromptDynamicBoundary(systemPrompt)}|${JSON.stringify(tools)}`
+  const strictTools = resolveCanonicalPrewarmStrictTools(baseUrl, strictOptions)
+  const wireTools = serializeOpenAiWireTools(tools, { strictTools })
+  return `${normalizeBaseUrl(baseUrl)}|${model}|${stripSystemPromptDynamicBoundary(systemPrompt)}|${JSON.stringify(wireTools)}`
 }
 
 export function abortInFlightPsionicPrewarm(baseUrl: string): void {
@@ -4470,10 +4760,11 @@ export function markPsionicPrefixWarmed(
   baseUrl: string,
   model: string,
   systemPrompt: string,
-  wireTools: ReadonlyArray<ToolWireDefinition>
+  wireTools: ReadonlyArray<ToolWireDefinition>,
+  strictOptions?: ResolveStrictToolsOptions | undefined
 ): void {
   completedPrewarmTtl.set(
-    buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools),
+    buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools, strictOptions),
     Date.now() + PREWARM_COMPLETED_TTL_MS
   )
 }
@@ -4538,9 +4829,10 @@ export function isPsionicPrefixWarmed(
   baseUrl: string,
   model: string,
   systemPrompt: string,
-  wireTools: ReadonlyArray<ToolWireDefinition>
+  wireTools: ReadonlyArray<ToolWireDefinition>,
+  strictOptions?: ResolveStrictToolsOptions | undefined
 ): boolean {
-  const key = buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools)
+  const key = buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools, strictOptions)
   const expiresAt = completedPrewarmTtl.get(key)
   if (expiresAt === undefined) return false
   if (Date.now() < expiresAt) return true
@@ -4551,6 +4843,8 @@ export function isPsionicPrefixWarmed(
 export function clearPsionicPrefixSeedCacheForTests(): void {
   completedPrewarmTtl.clear()
   endpointServerInfoSummaryCache.clear()
+  strictToolsRejectedEndpoints.clear()
+  cachedPreferenceStrictTools = undefined
 }
 
 export function supportsMaxNewTokensZeroPrefixSeed(
@@ -4596,6 +4890,9 @@ export interface SeedPsionicPrefixOptions {
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly sessionId?: string | undefined
   readonly timeoutMs?: number | undefined
+  readonly strictTools?: boolean | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly homeDir?: string | undefined
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }
@@ -4619,8 +4916,13 @@ export async function seedPsionicPromptPrefix(
   options: SeedPsionicPrefixOptions
 ): Promise<SeedPsionicPrefixResult> {
   const tools = options.tools ?? []
+  const strictOpts: ResolveStrictToolsOptions = {
+    strictTools: options.strictTools,
+    env: options.env,
+    homeDir: options.homeDir
+  }
   const normalizedSystem = stripSystemPromptDynamicBoundary(options.systemPrompt)
-  if (isPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystem, tools)) {
+  if (isPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystem, tools, strictOpts)) {
     return { ok: true, skipped: true, elapsedMs: 0 }
   }
   assertLocalPsionicEndpointUrl(endpoint.baseUrl, { context: "subagent prefix seed" })
@@ -4636,7 +4938,8 @@ export async function seedPsionicPromptPrefix(
     false,
     options.sessionId,
     undefined,
-    0
+    0,
+    strictOpts
   )
 
   const controller = new AbortController()
@@ -4699,7 +5002,7 @@ export async function seedPsionicPromptPrefix(
         usage
       })
     }
-    markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystem, tools)
+    markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystem, tools, strictOpts)
     return {
       ok: true,
       skipped: false,
@@ -4725,7 +5028,8 @@ export async function prewarmPsionicQwen4Prefix(
   systemPrompt: string,
   tools: ReadonlyArray<ToolWireDefinition>,
   fetchImpl: typeof fetch = fetch,
-  debounceMs: number = PREWARM_DEBOUNCE_MS
+  debounceMs: number = PREWARM_DEBOUNCE_MS,
+  strictOptions?: ResolveStrictToolsOptions | undefined
 ): Promise<void> {
   if (!isLocalPsionicQwen4Endpoint(endpoint)) return
   let url: string
@@ -4734,9 +5038,18 @@ export async function prewarmPsionicQwen4Prefix(
   } catch {
     return
   }
+  const effectiveStrictOpts: ResolveStrictToolsOptions | undefined =
+    strictOptions ??
+    (endpoint.strictTools !== undefined ? { strictTools: endpoint.strictTools } : undefined)
   const normalizedSystemPrompt = stripSystemPromptDynamicBoundary(systemPrompt)
   const baseKey = normalizeBaseUrl(endpoint.baseUrl)
-  const key = buildPsionicPrewarmKey(endpoint.baseUrl, endpoint.model, normalizedSystemPrompt, tools)
+  const key = buildPsionicPrewarmKey(
+    endpoint.baseUrl,
+    endpoint.model,
+    normalizedSystemPrompt,
+    tools,
+    effectiveStrictOpts
+  )
   const now = Date.now()
   const expiresAt = completedPrewarmTtl.get(key)
   if (expiresAt !== undefined) {
@@ -4774,7 +5087,8 @@ export async function prewarmPsionicQwen4Prefix(
     if (cancelled) return
   }
 
-  const wireTools = serializeOpenAiWireTools(tools)
+  const strictTools = supportsStrictToolsEndpoint(endpoint, effectiveStrictOpts)
+  const wireTools = serializeOpenAiWireTools(tools, { strictTools })
   const controller = new AbortController()
   prewarmControllers.set(baseKey, controller)
   const timer = setTimeout(() => controller.abort(), 15_000)
@@ -4791,7 +5105,15 @@ export async function prewarmPsionicQwen4Prefix(
       }),
       signal: controller.signal
     })
-    if (res.ok) markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, normalizedSystemPrompt, tools)
+    if (res.ok) {
+      markPsionicPrefixWarmed(
+        endpoint.baseUrl,
+        endpoint.model,
+        normalizedSystemPrompt,
+        tools,
+        effectiveStrictOpts
+      )
+    }
   } catch {
     // Best-effort prewarm only.
   } finally {

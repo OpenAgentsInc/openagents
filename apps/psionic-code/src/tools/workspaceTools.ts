@@ -76,6 +76,7 @@ export function validateToolParameters(
 export interface ToolWireDefinition extends BaseToolWireDefinition {
   readonly kind?: "function" | "custom" | undefined
   readonly format?: Readonly<Record<string, unknown>> | undefined
+  readonly strict?: boolean | undefined
 }
 
 export {

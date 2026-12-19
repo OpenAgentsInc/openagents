@@ -50,6 +50,7 @@ import {
   type AuthorizeToolTargetDeps,
   type SessionHooksBridge
 } from "./sessionHooksBridge.ts"
+import { hasProbedExternalCorpusCapability } from "./workspaceCorpusManager.ts"
 import {
   attachRichToolResultMetadata,
   canonicalizeToolArgs,
@@ -1280,21 +1281,42 @@ export function processToolBatchResults(
       if (r.effectiveName === "bash" && !r.ok) roundBashFailed = true
       if (r.ok) {
         consecutiveToolErrors = 0
+        const isLocalQwen4 = isLocalPsionicQwen4Endpoint(input.activeEndpoint)
+        const externalCorpusSupported = hasProbedExternalCorpusCapability(
+          input.activeEndpoint.baseUrl
+        )
         if (
-          isLocalPsionicQwen4Endpoint(input.activeEndpoint) &&
+          (isLocalQwen4 || externalCorpusSupported) &&
           (r.effectiveName === "read" ||
+            r.effectiveName === "grep" ||
             r.effectiveName === "edit" ||
-            r.effectiveName === "write")
+            r.effectiveName === "write" ||
+            r.mutated)
         ) {
           const parsedForWorkspace = parseJsonArgsStrict(r.effectiveRawArgs)
           const parsedInput: unknown = parsedForWorkspace.ok
             ? parsedForWorkspace.value
             : undefined
           if (
+            isLocalQwen4 &&
+            (r.effectiveName === "read" ||
+              r.effectiveName === "edit" ||
+              r.effectiveName === "write") &&
             host.workspaceContext.recordToolCompletion(host.workspaceSessionId, {
               tool: r.effectiveName,
               input: parsedInput,
               result: r.content
+            })
+          ) {
+            workspaceDirty = true
+          }
+          if (
+            host.workspaceCorpus.recordToolExecution({
+              toolName: r.effectiveName,
+              rawArgs: r.effectiveRawArgs,
+              parsedInput,
+              output: r.content,
+              mutated: r.mutated
             })
           ) {
             workspaceDirty = true

@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (9 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (10 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Session-history readers treat foreign conversations as bounded inert data
 
@@ -67,3 +67,10 @@ Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.conf
 - **Opt-in standing consent, dual secret tripwire, and idempotent Spark payouts.** `@openagentsinc/trace-seller` mounts its 7 tools only after explicit `/trace-seller enable` consent, scrubs provider tokens, checksummed 12/24-word BIP-39 mnemonics, emails, and user home paths before enforcing `scanAtifForSecrets` on both client and server (`422`), auto-signs `TraceSaleAgreementV1` (`kind: 31920`) only when `termsSha256` matches accepted consent, normalizes every Spark `TransferId` through deterministic RFC-4122 UUIDv5 (`normalizeSparkTransferId`), and requires interactive approval on `spark_wallet_withdraw`.
 
 Checks: `pnpm --dir packages/shared exec vitest run tests/trace-broker.test.ts`, `pnpm --dir packages/trace-seller test`, `pnpm --dir apps/web exec vitest run src/tests/DataBrokerRoutes.test.ts`, `pnpm --dir apps/psionic-code test:v04`, and `pnpm --dir apps/psionic-code verify:cloud`.
+
+## Psionic Code strict / `structural_tag` constrained tool calling, KV prefix identity, and zero-cloud-leakage workspace N-gram corpora (`#14824`)
+
+- **KV-identical strict tool & `structural_tag` serialization (`apps/psionic-code/src/chat/provider.ts`, `responsesWire.ts`).** When targeting a Psionic endpoint advertising `capabilities.strict_tools === true` on `/server_info` (`/props` fallback) and not opted out via `PSIONIC_STRICT_TOOLS=0` or `preferences.json` (`strictTools: false`), `serializeOpenAiWireTools` (`/v1/chat/completions`) and `serializeResponsesTools` (`/v1/responses`) emit `strict: true` on eligible workspace & MCP tool schemas identically across `prewarmPsionicQwen4Prefix`, `seedPsionicPromptPrefix`, `requestNonStreamingChatTurn`, and `streamChatTurn` (preserving 100% L1 KV prefix-cache identity), suppress conflicting `strict` flags when `structural_tag` is active, and fall back cleanly on unsupported endpoints or HTTP `400`.
+- **Dual-profile zero-cloud-leakage `WorkspaceCorpusManager` (`apps/psionic-code/src/chat/workspaceCorpusManager.ts`).** Bounded (`<= 64 KiB` / `<= 32k` tokens), SHA-256-deduplicated `read`/`grep`/`edit`/`write` excerpts and `git diff` hunks sync to `POST /v1/corpus/add` under session/worktree-scoped `psicode-<worktreeHash>-<sessionIdSlice>` IDs, remove cleanly via `POST /v1/corpus/remove` on `/clear`, worktree switch, and shutdown, back off exponentially on `409 corpus_load_in_progress`, and enforce `assertLocalPsionicEndpointUrl`, `isForbiddenCloudEndpointUrl`, and `isStrictLoopbackUrl` (never falling back to `/v1/workspace-context` on `404` for non-loopback URLs) across both `local-psionic` (v0.2) and `cloud` (v0.3) profiles.
+
+Checks: `pnpm --dir apps/psionic-code exec vitest run --config vitest.local.config.ts tests/strict-tools-and-corpus.test.ts`, `pnpm --dir apps/psionic-code exec vitest run --config vitest.cloud.config.ts tests/strict-tools-and-corpus.test.ts`, `pnpm --dir apps/psionic-code verify:purity`, and `pnpm --dir apps/psionic-code verify:cloud`.

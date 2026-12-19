@@ -21,6 +21,7 @@ import { tbenchCapabilities } from "#capabilities/tbench"
 import { formatTurnId, makeToolCallId } from "../contracts/ids.ts"
 import type { ToolExecutionContext } from "../contracts/tool.ts"
 import { formatTaskNotificationsBlock } from "../runtime/taskRuntime.ts"
+import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import type { VerifyJudgeDedupState } from "../systemone/containerTactics.ts"
 import { attachConcurrentTurnMonitor } from "../systemone/monitor.ts"
 import {
@@ -43,13 +44,16 @@ import {
   type TurnCompactionMutableState
 } from "./compactionCoordinator.ts"
 import { resolveActiveDecisionEndpoint } from "./decisionGate.ts"
+import { getCachedPsionicServerInfo } from "./localPsionic.ts"
 import { isMutatingToolName } from "./permissions.ts"
 import {
   ChatProviderError,
   ChatTurnEvent,
+  getCachedEndpointServerInfo,
   isLocalPsionicMetalEndpoint,
   isLocalPsionicNemochonkEndpoint,
   isLocalPsionicQwen4Endpoint,
+  probeEndpointServerInfo,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   streamChatTurn,
   stripTrailingRepetitionLoop,
@@ -87,6 +91,7 @@ import {
   runContainerPreFinishVerifyRepair,
   schedulePostTurnBackgroundTasks
 } from "./turnSystemOne.ts"
+import { hasProbedExternalCorpusCapability } from "./workspaceCorpusManager.ts"
 import {
   classifyToolCallForExecutor,
   executeSingleToolCall,
@@ -291,6 +296,23 @@ export function runMultiStepTurn(
   let lastRoundBashFailed = false
   let limitNoticeSent = false
   let activeTurnEndpoint = host.getEndpoint()
+  if (
+    options.fetchImpl === undefined &&
+    activeTurnEndpoint.protocol !== "anthropic" &&
+    isStrictLoopbackUrl(activeTurnEndpoint.baseUrl) &&
+    getCachedPsionicServerInfo(activeTurnEndpoint.baseUrl) === undefined &&
+    getCachedEndpointServerInfo(activeTurnEndpoint.baseUrl) === undefined
+  ) {
+    yield* Effect.promise(() =>
+      probeEndpointServerInfo(
+        activeTurnEndpoint.baseUrl,
+        activeTurnEndpoint.apiKey,
+        fetch,
+        500,
+        activeTurnEndpoint.headers
+      ).catch(() => undefined)
+    )
+  }
   let routedEffortOverride: ReasoningEffortProfile | undefined
   let truncatedRetries = 0
   let emptyOrMalformedRetries = 0
@@ -1554,14 +1576,27 @@ export function runMultiStepTurn(
                 }
 
                 if (workspaceDirty) {
-                  const snippets = host.workspaceContext.getSnippets(host.workspaceSessionId)
-                  if (snippets.length > 0) {
+                  if (hasProbedExternalCorpusCapability(activeEndpoint.baseUrl)) {
                     yield* Effect.promise(() =>
-                      forwardPsionicQwen4WorkspaceContext(activeEndpoint.baseUrl, snippets, {
-                        fetchImpl: effectiveOptions.fetchImpl,
-                        timeoutMs: 120
-                      }).catch(() => undefined)
+                      host.workspaceCorpus
+                        .sync(activeEndpoint.baseUrl, {
+                          fetchImpl: effectiveOptions.fetchImpl,
+                          apiKey: activeEndpoint.apiKey,
+                          extraHeaders: activeEndpoint.headers,
+                          timeoutMs: 2_500
+                        })
+                        .catch(() => undefined)
                     )
+                  } else {
+                    const snippets = host.workspaceContext.getSnippets(host.workspaceSessionId)
+                    if (snippets.length > 0) {
+                      yield* Effect.promise(() =>
+                        forwardPsionicQwen4WorkspaceContext(activeEndpoint.baseUrl, snippets, {
+                          fetchImpl: effectiveOptions.fetchImpl,
+                          timeoutMs: 120
+                        }).catch(() => undefined)
+                      )
+                    }
                   }
                 }
                 const midTurnNotifications = host.taskRuntime.drainPendingNotifications(host.agentId)

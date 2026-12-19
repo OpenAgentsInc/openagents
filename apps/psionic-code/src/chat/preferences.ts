@@ -97,6 +97,7 @@ export const PsionicPreferences = Schema.Struct({
   reasoningEffort: Schema.optionalKey(ReasoningEffortProfile),
   onboardingCompleted: Schema.optionalKey(Schema.Boolean),
   swarmSeeding: Schema.optionalKey(Schema.Boolean),
+  strictTools: Schema.optionalKey(Schema.Boolean),
   ignoredModelUpgradeId: Schema.optionalKey(Schema.String)
 })
 export type PsionicPreferences = typeof PsionicPreferences.Type
@@ -346,6 +347,7 @@ interface MutablePreferencesDraft {
   reasoningEffort?: ReasoningEffortProfile
   onboardingCompleted?: boolean
   swarmSeeding?: boolean
+  strictTools?: boolean
   ignoredModelUpgradeId?: string
 }
 
@@ -384,6 +386,7 @@ function buildMergedPreferences(
   const reasoningEffort = patch.reasoningEffort ?? existing.reasoningEffort
   const onboardingCompleted = patch.onboardingCompleted ?? existing.onboardingCompleted
   const swarmSeeding = patch.swarmSeeding ?? existing.swarmSeeding
+  const strictTools = patch.strictTools ?? existing.strictTools
   const ignoredModelUpgradeId =
     patch.ignoredModelUpgradeId !== undefined
       ? patch.ignoredModelUpgradeId.trim()
@@ -406,6 +409,7 @@ function buildMergedPreferences(
   if (reasoningEffort !== undefined) raw.reasoningEffort = reasoningEffort
   if (onboardingCompleted !== undefined) raw.onboardingCompleted = onboardingCompleted
   if (swarmSeeding !== undefined) raw.swarmSeeding = swarmSeeding
+  if (strictTools !== undefined) raw.strictTools = strictTools
   if (ignoredModelUpgradeId !== undefined && ignoredModelUpgradeId.length > 0) {
     raw.ignoredModelUpgradeId = ignoredModelUpgradeId
   }

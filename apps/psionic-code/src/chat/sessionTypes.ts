@@ -70,6 +70,10 @@ import {
 import type { CreateWebSearchToolOptions } from "../tools/webSearchTool.ts"
 import { FileStateCache, type WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { MainSessionWorktreeManager } from "../tools/worktreeTools.ts"
+import type {
+  WorkspaceCorpusManager,
+  WorkspaceCorpusManagerOptions
+} from "./workspaceCorpusManager.ts"
 import { resolveWorkflowsRoot } from "../workflows/journal.ts"
 import type {
   AttachmentMcpServerState,
@@ -942,6 +946,9 @@ export interface ChatSessionOptions {
   readonly taskDagStore?: TaskDagStore | undefined
   readonly sessionColor?: SessionAccentColor | undefined
   readonly prefersReducedMotion?: boolean | undefined
+  readonly workspaceCorpusOptions?:
+    | Partial<Omit<WorkspaceCorpusManagerOptions, "sessionId" | "worktreePath">>
+    | undefined
   readonly engineAmbientContext?: import("effect/Context").Context<never> | undefined
   readonly engineParentScope?: import("effect/Scope").Scope | undefined
 }
@@ -991,6 +998,7 @@ export interface TurnLoopHost {
   readonly lspBridge: SessionLspBridge
   readonly contentReplacementState: ContentReplacementState
   readonly workspaceContext: Qwen4WorkspaceContextTracker
+  readonly workspaceCorpus: WorkspaceCorpusManager
   readonly promptCacheTracker: PromptCacheTracker
   readonly costLedger: CostLedger
   readonly otelExporter: CloudOtelExporterLike

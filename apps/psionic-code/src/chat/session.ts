@@ -19,6 +19,8 @@ import {
 } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import { createQwen4WorkspaceContextTracker } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
+import { WorkspaceCorpusManager } from "./workspaceCorpusManager.ts"
+export * from "./workspaceCorpusManager.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import type { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutputWatchdog.ts"
 import * as Context from "effect/Context"
@@ -451,6 +453,7 @@ export class ChatSession {
   private readonly invokedSkills = new Map<string, InvokedSkillRecord>()
   private readonly activatedPathSkills = new Set<string>()
   private readonly workspaceContext = createQwen4WorkspaceContextTracker()
+  private readonly workspaceCorpus: WorkspaceCorpusManager
   private readonly workspaceSessionId: SessionId
   private readonly spillSessionId: SessionId
   private readonly agentId: AgentId
@@ -589,6 +592,11 @@ export class ChatSession {
     this.workflowsDir = stores.workflowsDir
     this.todoStore = stores.todoStore
     this.askUserQuestionHandler = sessionOptions?.onAskUserQuestion
+    this.workspaceCorpus = new WorkspaceCorpusManager({
+      sessionId: transcript?.sessionId ?? stores.workspaceSessionId,
+      worktreePath: sessionOptions?.worktreeRoot ?? this.cwd,
+      ...sessionOptions?.workspaceCorpusOptions
+    })
     const explicitLspBridgeProvided = sessionOptions?.lspBridge !== undefined
     this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
     this.worktreeManager =
@@ -603,7 +611,10 @@ export class ChatSession {
         setLspBridge: (bridge) => { this.lspBridge = bridge },
         setCwdAndBashCwd: (nextCwd) => { this.cwd = nextCwd; this.sessionBashCwd = nextCwd },
         rebuildTools: () => this.rebuildTools(),
-        onCwdChanged: (prev, next) => this.hooks.scheduleCwdChanged(prev, next, "worktree"),
+        onCwdChanged: (prev, next) => {
+          void this.workspaceCorpus.switchWorktree(next)
+          this.hooks.scheduleCwdChanged(prev, next, "worktree")
+        },
         onWorktreeCreate: (w) => this.hooks.scheduleWorktreeCreate(w),
         onWorktreeRemove: (info) => this.hooks.scheduleWorktreeRemove(info)
       })
@@ -1127,6 +1138,7 @@ export class ChatSession {
       decisionStore: this.decisionStore,
       cachedFileContents: this.cachedFileContents,
       workspaceContext: this.workspaceContext,
+      workspaceCorpus: this.workspaceCorpus,
       setReasoningEffortRaw: (effort) => { this.reasoningEffort = effort },
       getLastDecisionEndpoint: () => this.lastDecisionEndpoint,
       setLastDecisionEndpoint: (ep) => { this.lastDecisionEndpoint = ep },
@@ -1446,7 +1458,14 @@ export class ChatSession {
   promoteForegroundTask(): Promise<PromotedForegroundTaskResult | undefined> {
     return this.taskRuntime.promoteForegroundTask()
   }
+  getWorkspaceCorpus(): WorkspaceCorpusManager {
+    return this.workspaceCorpus
+  }
+  disposeCorpus(): Promise<void> {
+    return this.workspaceCorpus.dispose()
+  }
   async disposeTasks(): Promise<void> {
+    await this.workspaceCorpus.dispose()
     await this.traceSellerHost?.dispose()
     await this.taskRuntime.dispose()
     if (!this.engineScopeClosed) {
@@ -1466,6 +1485,7 @@ export class ChatSession {
     this.disposeSkillHotReloadWatcher()
     this.cronScheduler.dispose()
     this.teamManager?.disposeSync()
+    void this.workspaceCorpus.dispose()
     void this.traceSellerHost?.dispose()
     this.taskRuntime.disposeSync()
     if (!this.engineScopeClosed) {
@@ -2138,6 +2158,7 @@ export class ChatSession {
     this.invokedSkills.clear()
     this.activatedPathSkills.clear()
     this.workspaceContext.clearSession(this.workspaceSessionId)
+    void this.workspaceCorpus.clearAndRemove()
     this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.contentReplacementState.clear()
     this.fileStateCache.clear()
@@ -2335,6 +2356,7 @@ export class ChatSession {
         this.lastObservedContextTokens = undefined
         this.lastObservedContextChars = 0
         this.workspaceContext.clearSession(this.workspaceSessionId)
+        void this.workspaceCorpus.clearAndRemove()
       },
       clearDiagnosticCache: () => this.lspBridge.clearDiagnosticCache()
     })

@@ -76,6 +76,35 @@ export interface ResponsesSerializableTool {
   readonly parameters?: WorkspaceToolParameters | Readonly<Record<string, unknown>> | undefined
   readonly kind?: ResponsesToolKind | undefined
   readonly format?: Readonly<Record<string, unknown>> | undefined
+  readonly strict?: boolean | undefined
+}
+
+export interface StructuralTagStructure {
+  readonly begin: string
+  readonly schema: Readonly<Record<string, unknown>>
+  readonly end: string
+}
+
+export const StructuralTagStructureSchema = Schema.Struct({
+  begin: Schema.NonEmptyString,
+  schema: Schema.Record(Schema.String, Schema.Unknown),
+  end: Schema.NonEmptyString
+})
+
+export interface StructuralTagSpec {
+  readonly type: "structural_tag"
+  readonly structures: ReadonlyArray<StructuralTagStructure>
+  readonly triggers: ReadonlyArray<string>
+}
+
+export const StructuralTagSpecSchema = Schema.Struct({
+  type: Schema.Literal("structural_tag"),
+  structures: Schema.Array(StructuralTagStructureSchema),
+  triggers: Schema.Array(Schema.NonEmptyString)
+})
+
+export interface SerializeWireToolsOptions {
+  readonly strictTools?: boolean | undefined
 }
 
 export type ResponsesWireTool =
@@ -84,6 +113,7 @@ export type ResponsesWireTool =
       readonly name: string
       readonly description: string
       readonly parameters: WorkspaceToolParameters | Readonly<Record<string, unknown>>
+      readonly strict?: boolean | undefined
     }
   | {
       readonly type: "custom"
@@ -121,6 +151,7 @@ export interface ResponsesRequestPayload {
   readonly max_output_tokens?: number | undefined
   readonly temperature?: number | undefined
   readonly top_p?: number | undefined
+  readonly structural_tag?: StructuralTagSpec | undefined
 }
 
 export interface ResponsesParsedToolCallDelta {
@@ -266,8 +297,195 @@ export function normalizeResponsesReasoningEffort(
   return undefined
 }
 
+const VALID_STRICT_JSON_SCHEMA_TYPES: ReadonlySet<string> = new Set([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "array",
+  "object",
+  "null"
+])
+
+const UNSUPPORTED_STRICT_SCHEMA_KEYWORDS = [
+  "$ref",
+  "not",
+  "patternProperties",
+  "allOf",
+  "if",
+  "then",
+  "else"
+] as const
+
+const MAX_STRICT_SCHEMA_DEPTH = 8
+const INVALID_XML_TAG_IDENT_RE = /[\x00-\x1f<>=]/
+
+export function isStrictCompatibleJsonSchema(rawSchema: unknown, depth = 0): boolean {
+  if (depth > MAX_STRICT_SCHEMA_DEPTH) return false
+  const rec = asRecord(rawSchema)
+  if (!rec) return false
+
+  for (const kw of UNSUPPORTED_STRICT_SCHEMA_KEYWORDS) {
+    if (kw in rec && rec[kw] !== undefined) return false
+  }
+
+  if ("type" in rec && rec["type"] !== undefined) {
+    const t = rec["type"]
+    if (typeof t === "string") {
+      if (!VALID_STRICT_JSON_SCHEMA_TYPES.has(t)) return false
+    } else if (Array.isArray(t)) {
+      if (t.length === 0) return false
+      for (const item of t) {
+        if (typeof item !== "string" || !VALID_STRICT_JSON_SCHEMA_TYPES.has(item)) {
+          return false
+        }
+      }
+    } else {
+      return false
+    }
+  }
+
+  if ("enum" in rec && rec["enum"] !== undefined) {
+    const en = rec["enum"]
+    if (!Array.isArray(en) || en.length === 0) return false
+    for (const val of en) {
+      const okVal =
+        val === null ||
+        typeof val === "string" ||
+        typeof val === "boolean" ||
+        (typeof val === "number" && Number.isFinite(val))
+      if (!okVal) return false
+    }
+  }
+
+  for (const unionKw of ["anyOf", "oneOf"] as const) {
+    if (unionKw in rec && rec[unionKw] !== undefined) {
+      const branches = rec[unionKw]
+      if (!Array.isArray(branches) || branches.length === 0) return false
+      for (const branch of branches) {
+        if (!isStrictCompatibleJsonSchema(branch, depth + 1)) return false
+      }
+    }
+  }
+
+  if ("items" in rec && rec["items"] !== undefined) {
+    if (!isStrictCompatibleJsonSchema(rec["items"], depth + 1)) return false
+  }
+
+  let propsRec: Record<string, unknown> | undefined
+  if ("properties" in rec && rec["properties"] !== undefined) {
+    propsRec = asRecord(rec["properties"])
+    if (!propsRec) return false
+    for (const [propKey, propVal] of Object.entries(propsRec)) {
+      if (
+        propKey.length === 0 ||
+        propKey.length > 128 ||
+        INVALID_XML_TAG_IDENT_RE.test(propKey) ||
+        !isStrictCompatibleJsonSchema(propVal, depth + 1)
+      ) {
+        return false
+      }
+    }
+  }
+
+  if ("required" in rec && rec["required"] !== undefined) {
+    const req = rec["required"]
+    if (!Array.isArray(req)) return false
+    for (const reqKey of req) {
+      if (typeof reqKey !== "string" || reqKey.length === 0) return false
+      if (!propsRec || !Object.prototype.hasOwnProperty.call(propsRec, reqKey)) {
+        return false
+      }
+    }
+  }
+
+  if ("additionalProperties" in rec && rec["additionalProperties"] !== undefined) {
+    const addProps = rec["additionalProperties"]
+    if (
+      typeof addProps !== "boolean" &&
+      !isStrictCompatibleJsonSchema(addProps, depth + 1)
+    ) {
+      return false
+    }
+  }
+
+  return true
+}
+
+export function isStrictEligibleToolDefinition(tool: {
+  readonly name: string
+  readonly kind?: "function" | "custom" | undefined
+  readonly strict?: boolean | undefined
+  readonly parameters?: WorkspaceToolParameters | Readonly<Record<string, unknown>> | undefined
+}): boolean {
+  if (tool.kind === "custom") return false
+  if (tool.strict === false) return false
+  const trimmedName = tool.name.trim()
+  if (
+    trimmedName.length === 0 ||
+    trimmedName !== tool.name ||
+    trimmedName.length > 128 ||
+    INVALID_XML_TAG_IDENT_RE.test(trimmedName)
+  ) {
+    return false
+  }
+  const paramsRec = asRecord(tool.parameters)
+  if (!paramsRec || paramsRec["type"] !== "object") return false
+  if (
+    ("anyOf" in paramsRec && paramsRec["anyOf"] !== undefined) ||
+    ("oneOf" in paramsRec && paramsRec["oneOf"] !== undefined)
+  ) {
+    return false
+  }
+  const propsRec =
+    paramsRec["properties"] === undefined ? {} : asRecord(paramsRec["properties"])
+  if (!propsRec) return false
+  const propKeys = Object.keys(propsRec)
+  const addProps = paramsRec["additionalProperties"]
+  // Open dictionary tool with zero declared properties expects arbitrary dynamic keys;
+  // leave unconstrained so `<parameter=...>` does not block undeclared keys.
+  if (propKeys.length === 0 && (addProps === true || asRecord(addProps) !== undefined)) {
+    return false
+  }
+  return isStrictCompatibleJsonSchema(paramsRec, 0)
+}
+
+export function shouldEmitToolStrictFlag(
+  tool: {
+    readonly name: string
+    readonly kind?: "function" | "custom" | undefined
+    readonly strict?: boolean | undefined
+    readonly parameters?: WorkspaceToolParameters | Readonly<Record<string, unknown>> | undefined
+  },
+  options?: SerializeWireToolsOptions
+): boolean {
+  if (tool.kind === "custom" || tool.strict === false) return false
+  if (options?.strictTools === false) return false
+  if (options?.strictTools === true || tool.strict === true) {
+    return isStrictEligibleToolDefinition(tool)
+  }
+  return false
+}
+
+export function isValidStructuralTagSpec(spec: StructuralTagSpec | undefined): spec is StructuralTagSpec {
+  if (!spec || spec.type !== "structural_tag") return false
+  if (!Array.isArray(spec.triggers) || spec.triggers.length === 0) return false
+  for (const trigger of spec.triggers) {
+    if (typeof trigger !== "string" || trigger.length === 0) return false
+  }
+  if (!Array.isArray(spec.structures) || spec.structures.length === 0) return false
+  for (const st of spec.structures) {
+    if (!st || typeof st.begin !== "string" || st.begin.length === 0) return false
+    if (typeof st.end !== "string" || st.end.length === 0) return false
+    if (!spec.triggers.some((trig) => st.begin.startsWith(trig))) return false
+    if (!isStrictCompatibleJsonSchema(st.schema, 0)) return false
+  }
+  return true
+}
+
 export function serializeResponsesTools(
-  tools: ReadonlyArray<ResponsesSerializableTool>
+  tools: ReadonlyArray<ResponsesSerializableTool>,
+  options?: SerializeWireToolsOptions
 ): ReadonlyArray<ResponsesWireTool> {
   return tools.map((tool): ResponsesWireTool => {
     if (tool.kind === "custom") {
@@ -278,11 +496,13 @@ export function serializeResponsesTools(
         ...(tool.format ? { format: tool.format } : {})
       }
     }
+    const emitStrict = shouldEmitToolStrictFlag(tool, options)
     return {
       type: "function",
       name: tool.name,
       description: tool.description ?? "",
-      parameters: tool.parameters ?? { type: "object", properties: {}, required: [] }
+      parameters: tool.parameters ?? { type: "object", properties: {}, required: [] },
+      ...(emitStrict ? { strict: true } : {})
     }
   })
 }
@@ -454,6 +674,8 @@ export interface BuildResponsesRequestInput {
   readonly maxOutputTokens?: number | undefined
   readonly temperature?: number | undefined
   readonly topP?: number | undefined
+  readonly strictTools?: boolean | undefined
+  readonly structuralTag?: StructuralTagSpec | undefined
 }
 
 export function buildResponsesRequestBody(
@@ -466,7 +688,15 @@ export function buildResponsesRequestBody(
     includeImages: options.includeImages
   })
   const normalizedEffort = normalizeResponsesReasoningEffort(options.reasoningEffort)
-  const serializedTools = tools.length > 0 ? serializeResponsesTools(tools) : undefined
+  const validStructuralTag = isValidStructuralTagSpec(options.structuralTag)
+    ? options.structuralTag
+    : undefined
+  // Avoid HTTP 400 conflict on `qwen4-serve` when both `structural_tag` and `strict` tools are active.
+  const effectiveStrictTools = validStructuralTag ? false : options.strictTools
+  const serializedTools =
+    tools.length > 0
+      ? serializeResponsesTools(tools, { strictTools: effectiveStrictTools })
+      : undefined
 
   return {
     model: options.model,
@@ -489,7 +719,8 @@ export function buildResponsesRequestBody(
       ? { max_output_tokens: options.maxOutputTokens }
       : {}),
     ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
-    ...(options.topP !== undefined ? { top_p: options.topP } : {})
+    ...(options.topP !== undefined ? { top_p: options.topP } : {}),
+    ...(validStructuralTag !== undefined ? { structural_tag: validStructuralTag } : {})
   }
 }
 

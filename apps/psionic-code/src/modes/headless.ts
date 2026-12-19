@@ -962,6 +962,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     shutdownCoordinator.register("headless-abort", () => {
       abortAll()
     })
+    shutdownCoordinator.register("headless-corpus-remove", () => session.disposeCorpus())
     if (mcpManager) {
       shutdownCoordinator.register("headless-mcp-disconnect", () => {
         mcpManager.disconnectAll()
@@ -1805,6 +1806,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       } catch {
         // Best-effort transcript flush on exit
       }
+      await session.disposeCorpus().catch(() => undefined)
       session.disposeLsp()
       try {
         mcpManager?.disconnectAll()
