@@ -58,7 +58,12 @@ import {
   resolvePsionicDiagramPalette,
   type DiagramPalette
 } from "./renderers/merman/palette.ts"
-import { isOsc8Enabled, sanitizeOsc8Url } from "./terminalProtocol.ts"
+import {
+  copyToClipboardUnified,
+  isOsc8Enabled,
+  sanitizeOsc8Url,
+  type UnifiedClipboardResult
+} from "./terminalProtocol.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export {
@@ -747,10 +752,58 @@ interface MarkdownCodeBlockToken {
   readonly lang?: string | undefined
 }
 
+export const PSIONIC_CODE_COPY_LABEL = " Copy "
+export const PSIONIC_CODE_COPIED_LABEL = " ✓ Copied "
+export const PSIONIC_CODE_COPY_FAILED_LABEL = " ! Failed "
+const DEFAULT_CODE_COPY_FEEDBACK_MS = 1_600
+
+export interface PsionicCodeCopyEvent {
+  readonly ok: boolean
+  readonly code: string
+  readonly filetype?: string | undefined
+}
+
+export interface CodeCardCopyConfig {
+  readonly enabled: boolean
+  readonly feedbackDurationMs: number
+  readonly copyCodeText?: ((code: string) => boolean | UnifiedClipboardResult) | undefined
+  readonly onCodeCopied?: ((event: PsionicCodeCopyEvent) => void) | undefined
+}
+
+interface CodeCardInternalState {
+  readonly card: BoxRenderable
+  readonly codeNode: CodeRenderable
+  readonly copyButton?: TextRenderable | undefined
+  code: string
+  filetype: string | undefined
+  theme: PsionicThemeTokens
+  hovered: boolean
+  feedback: "idle" | "copied" | "failed"
+  resetTimer: ReturnType<typeof setTimeout> | undefined
+}
+
+const codeCardStates = new WeakMap<BoxRenderable, CodeCardInternalState>()
+
 function resolveCodeCardFiletype(token: MarkdownCodeBlockToken, streaming: boolean): string | undefined {
   if (!token.lang) return undefined
   if (streaming && typeof token.raw === "string" && !token.raw.includes("\n")) return undefined
   return normalizeCodeLanguage(token.lang)
+}
+
+function syncCodeCopyButtonVisual(state: CodeCardInternalState): void {
+  const btn = state.copyButton
+  if (!btn || btn.isDestroyed) return
+  btn.bg = state.theme.surface.ground
+  if (state.feedback === "copied") {
+    btn.content = PSIONIC_CODE_COPIED_LABEL
+    btn.fg = state.theme.feedback.success
+  } else if (state.feedback === "failed") {
+    btn.content = PSIONIC_CODE_COPY_FAILED_LABEL
+    btn.fg = state.theme.feedback.error
+  } else {
+    btn.content = PSIONIC_CODE_COPY_LABEL
+    btn.fg = state.hovered ? state.theme.text.primary : state.theme.text.muted
+  }
 }
 
 function buildCodeCardRenderable(
@@ -760,12 +813,15 @@ function buildCodeCardRenderable(
   token: MarkdownCodeBlockToken,
   id: string,
   streaming: boolean,
-  treeSitterClient?: TreeSitterClient
+  treeSitterClient?: TreeSitterClient,
+  copyConfig?: CodeCardCopyConfig
 ): BoxRenderable {
   const displayCode = streaming ? stripTrailingPartialCodeFence(token.text ?? "", token.raw) : (token.text ?? "")
   const filetype = resolveCodeCardFiletype(token, streaming)
+  const showCopyButton = copyConfig?.enabled !== false
   const cardOptions: BoxOptions = {
-    id, width: "100%", flexDirection: "column", marginTop: 0, marginBottom: 0,
+    id: showCopyButton ? `${id}-card` : id,
+    width: "100%", flexDirection: "column", marginTop: 0, marginBottom: 0,
     backgroundColor: theme.surface.ground, border: true, borderStyle: "rounded",
     borderColor: theme.border.subtle, titleColor: theme.text.muted, titleAlignment: "left",
     paddingLeft: 1, paddingRight: 1, ...(filetype ? { title: ` ${filetype} ` } : {})
@@ -777,8 +833,112 @@ function buildCodeCardRenderable(
     streaming, wrapMode: "word", width: "100%",
     ...(filetype ? { filetype } : {}), ...(treeSitterClient ? { treeSitterClient } : {})
   }
-  card.add(new CodeRenderable(renderer, codeOptions))
-  return card
+  const codeNode = new CodeRenderable(renderer, codeOptions)
+  card.add(codeNode)
+
+  if (!showCopyButton) {
+    codeCardStates.set(card, {
+      card, codeNode, code: displayCode, filetype, theme,
+      hovered: false, feedback: "idle", resetTimer: undefined
+    })
+    return card
+  }
+
+  const wrapper = new BoxRenderable(renderer, {
+    id, width: "100%", flexDirection: "column", marginTop: 0, marginBottom: 0, position: "relative"
+  })
+  wrapper.add(card)
+
+  const copyButton = new TextRenderable(renderer, {
+    id: `${id}-copy`,
+    content: PSIONIC_CODE_COPY_LABEL,
+    fg: theme.text.muted,
+    bg: theme.surface.ground,
+    position: "absolute",
+    top: 0,
+    right: 2,
+    height: 1,
+    zIndex: 2,
+    selectable: false
+  })
+
+  const state: CodeCardInternalState = {
+    card, codeNode, copyButton, code: displayCode, filetype, theme,
+    hovered: false, feedback: "idle", resetTimer: undefined
+  }
+  codeCardStates.set(wrapper, state)
+
+  const clearResetTimer = (): void => {
+    if (state.resetTimer !== undefined) {
+      clearTimeout(state.resetTimer)
+      state.resetTimer = undefined
+    }
+  }
+
+  const feedbackDurationMs = Math.max(0, copyConfig?.feedbackDurationMs ?? DEFAULT_CODE_COPY_FEEDBACK_MS)
+
+  copyButton.onMouseOver = () => {
+    if (copyButton.isDestroyed) return
+    state.hovered = true
+    if (state.feedback === "idle") {
+      syncCodeCopyButtonVisual(state)
+      renderer.requestRender()
+    }
+  }
+
+  copyButton.onMouseOut = () => {
+    if (copyButton.isDestroyed) return
+    state.hovered = false
+    if (state.feedback === "idle") {
+      syncCodeCopyButtonVisual(state)
+      renderer.requestRender()
+    }
+  }
+
+  copyButton.onMouseDown = (event) => {
+    if (event && typeof event.button === "number" && event.button !== 0) return
+    event?.stopPropagation?.()
+    if (copyButton.isDestroyed) return
+    let ok = false
+    try {
+      const rawResult = copyConfig?.copyCodeText
+        ? copyConfig.copyCodeText(state.code)
+        : copyToClipboardUnified(state.code, { renderer })
+      ok = typeof rawResult === "boolean" ? rawResult : rawResult.ok
+    } catch {
+      ok = false
+    }
+    state.feedback = ok ? "copied" : "failed"
+    syncCodeCopyButtonVisual(state)
+    renderer.requestRender()
+    copyConfig?.onCodeCopied?.({ ok, code: state.code, ...(state.filetype ? { filetype: state.filetype } : {}) })
+    clearResetTimer()
+    if (feedbackDurationMs > 0) {
+      const timer = setTimeout(() => {
+        state.resetTimer = undefined
+        if (copyButton.isDestroyed || wrapper.isDestroyed) return
+        state.feedback = "idle"
+        syncCodeCopyButtonVisual(state)
+        renderer.requestRender()
+      }, feedbackDurationMs)
+      timer.unref?.()
+      state.resetTimer = timer
+    }
+  }
+
+  copyButton.onMouseUp = (event) => {
+    if (event && typeof event.button === "number" && event.button !== 0) return
+    event?.stopPropagation?.()
+  }
+
+  const origDestroy = wrapper.destroy.bind(wrapper)
+  wrapper.destroy = () => {
+    clearResetTimer()
+    origDestroy()
+  }
+
+  wrapper.add(copyButton)
+  return wrapper
 }
 
 function updateCodeCardRenderable(
@@ -793,8 +953,19 @@ function updateCodeCardRenderable(
   const displayCode = streaming ? stripTrailingPartialCodeFence(token.text ?? "", token.raw) : (token.text ?? "")
   const filetype = resolveCodeCardFiletype(token, streaming)
   const nextTitle = filetype ? ` ${filetype} ` : undefined
-  if (renderable.title !== nextTitle) renderable.title = nextTitle
-  const child = renderable.getChildren()[0]
+  const state = codeCardStates.get(renderable)
+  const card = state?.card ?? renderable
+  const child = state?.codeNode ?? card.getChildren()[0]
+  if (card.title !== nextTitle) card.title = nextTitle
+  card.backgroundColor = theme.surface.ground
+  card.borderColor = theme.border.subtle
+  card.titleColor = theme.text.muted
+  if (state) {
+    state.code = displayCode
+    state.filetype = filetype
+    state.theme = theme
+    syncCodeCopyButtonVisual(state)
+  }
   if (!(child instanceof CodeRenderable)) return
   child.syntaxStyle = syntaxStyle
   if (child.filetype !== filetype) child.filetype = filetype
@@ -885,6 +1056,10 @@ export interface CreatePsionicMarkdownOptions {
   readonly inlineHook?: MarkdownInlineHook | undefined
   readonly inlineHookFilter?: readonly string[] | undefined
   readonly extensions?: readonly "math"[] | undefined
+  readonly enableCodeCopyButton?: boolean | undefined
+  readonly copyCodeText?: ((code: string) => boolean | UnifiedClipboardResult) | undefined
+  readonly onCodeCopied?: ((event: PsionicCodeCopyEvent) => void) | undefined
+  readonly codeCopyFeedbackDurationMs?: number | undefined
 }
 
 export function createPsionicMarkdownRenderable(
@@ -942,6 +1117,12 @@ export function createPsionicMarkdownRenderable(
   let mdRef: MarkdownRenderable | undefined
   let codeCardSeq = 0
   const codeCardsByIndex = new Map<number, BoxRenderable>()
+  const codeCopyConfig: CodeCardCopyConfig = {
+    enabled: options.enableCodeCopyButton !== false,
+    feedbackDurationMs: options.codeCopyFeedbackDurationMs ?? DEFAULT_CODE_COPY_FEEDBACK_MS,
+    ...(options.copyCodeText ? { copyCodeText: options.copyCodeText } : {}),
+    ...(options.onCodeCopied ? { onCodeCopied: options.onCodeCopied } : {})
+  }
 
   const md = new MarkdownRenderable(renderer, {
     ...(options.id !== undefined ? { id: options.id } : {}),
@@ -971,7 +1152,7 @@ export function createPsionicMarkdownRenderable(
         codeCardSeq += 1
         const card = buildCodeCardRenderable(
           renderer, activeStyle, theme, block,
-          `psionic-md-code-${block.index}-${codeCardSeq}`, activeStreaming, activeTreeSitter
+          `psionic-md-code-${block.index}-${codeCardSeq}`, activeStreaming, activeTreeSitter, codeCopyConfig
         )
         codeCardsByIndex.set(block.index, card)
         return card

@@ -627,6 +627,7 @@ export class SplitFooterScrollbackStream {
           streaming: true,
           cwd: this.getCwd(),
           fg: muted ? this.theme.text.secondary : this.theme.text.primary,
+          enableCodeCopyButton: false,
           ...(treeSitter ? { treeSitterClient: treeSitter } : {})
         }
       )
@@ -1011,6 +1012,7 @@ export class SplitFooterScrollbackStream {
                 content: cleaned,
                 streaming: false,
                 cwd: this.getCwd(),
+                enableCodeCopyButton: false,
                 ...(treeSitter ? { treeSitterClient: treeSitter } : {})
               }
             )

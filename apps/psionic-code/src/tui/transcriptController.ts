@@ -1251,13 +1251,28 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     renderer.requestRender()
   }
 
+  const notifyCodeBlockCopied = (event: { readonly ok: boolean; readonly code: string }): void => {
+    const lineCount = event.code.length === 0 ? 0 : event.code.split("\n").length
+    deps.pushToast({
+      key: "code-copy",
+      tier: event.ok ? "info" : "error",
+      durationMs: 2_000,
+      message: event.ok
+        ? `Copied ${lineCount} ${lineCount === 1 ? "line" : "lines"} to clipboard`
+        : "Clipboard copy unavailable"
+    })
+  }
+
   const createMarkdownBlockNode = (markdown: string): BoxRenderable => {
     const theme = deps.getTheme()
     const row = new BoxRenderable(renderer, { width: "100%", flexDirection: "row", alignItems: "flex-start", paddingLeft: 1, paddingRight: 1 })
     row.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.bullet, fg: theme.text.primary, width: 2, flexShrink: 0, height: 1, selectable: false }))
     const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
     bodyCol.add(createPsionicMarkdownRenderable(renderer, ensureSyntaxStyle(), theme, {
-      content: prepareMarkdownForDisplay(markdown), streaming: false, cwd: deps.getSession()?.getCwd() ?? process.cwd()
+      content: prepareMarkdownForDisplay(markdown),
+      streaming: false,
+      cwd: deps.getSession()?.getCwd() ?? process.cwd(),
+      onCodeCopied: notifyCodeBlockCopied
     }))
     row.add(bodyCol)
     return row
@@ -1840,7 +1855,11 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
       replyBox.add(new TextRenderable(renderer, { content: PSIONIC_GLYPHS.bullet, fg: currentTheme.text.primary, width: 2, flexShrink: 0, height: 1, selectable: false }))
       const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
       liveMarkdown = createPsionicMarkdownRenderable(renderer, ensureSyntaxStyle(), currentTheme, {
-        id: `psionic-reply-md-${turnId}-${stepIndex}`, content: "", streaming: true, cwd: deps.getSession()?.getCwd() ?? process.cwd()
+        id: `psionic-reply-md-${turnId}-${stepIndex}`,
+        content: "",
+        streaming: true,
+        cwd: deps.getSession()?.getCwd() ?? process.cwd(),
+        onCodeCopied: notifyCodeBlockCopied
       })
       bodyCol.add(liveMarkdown)
       replyBox.add(bodyCol)
