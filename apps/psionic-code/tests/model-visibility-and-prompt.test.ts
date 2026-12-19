@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { cloudCapabilities } from "#capabilities/cloud"
 import {
   DEFAULT_SYSTEM_PROMPT,
+  GIT_SAFETY_AND_REVERSIBILITY_RULES,
   filterModelsForUserVisibility,
   isOpenAgentsFullCatalogAdmin,
   OPENAGENTS_CARBON_MODEL_ID,
@@ -10,6 +11,8 @@ import {
   withDownloadableLocalModelsForPicker,
   type AvailableModelOption
 } from "../src/chat/provider.ts"
+import { buildSubagentSystemPrompt, selectSubagentTools } from "../src/chat/subagent.ts"
+import { createDefaultWorkspaceTools } from "../src/tools/workspaceTools.ts"
 import { ensureCloudPrimaryModelsInCatalog } from "../src/chat/primaryModelCycle.ts"
 import { createModelPickerState } from "../src/tui/interactivePickers.ts"
 import { ChatSession } from "../src/chat/session.ts"
@@ -188,5 +191,65 @@ describe("Model visibility gating (chris@openagents.com vs general users) & harn
     expect(choices[0]?.detail).toContain("Gemini Helium")
     expect(choices[0]?.detail).not.toContain("Neon")
     expect(choices[0]?.detail).not.toContain("Carbon")
+  })
+
+  it("includes Git Safety & Reversibility rules in DEFAULT_SYSTEM_PROMPT and write/shell subagent prompts while keeping read-only subagents concise", () => {
+    const requiredDestructiveCommands = [
+      "git reset --hard",
+      "git push --force",
+      "git checkout -- .",
+      "git restore .",
+      "git clean -f",
+      "git branch -D",
+      "git commit --no-verify"
+    ]
+
+    expect(DEFAULT_SYSTEM_PROMPT).toContain("Git Safety & Reversibility:")
+    expect(DEFAULT_SYSTEM_PROMPT).toContain(GIT_SAFETY_AND_REVERSIBILITY_RULES)
+    for (const cmd of requiredDestructiveCommands) {
+      expect(DEFAULT_SYSTEM_PROMPT).toContain(cmd)
+    }
+    expect(DEFAULT_SYSTEM_PROMPT).toContain("isolated worktree")
+
+    const mockEndpoint = {
+      provider: "openagents",
+      protocol: "openai" as const,
+      baseUrl: "https://openagents.com/api/v1",
+      model: OPENAGENTS_NEON_MODEL_ID
+    }
+    const baseTools = createDefaultWorkspaceTools()
+
+    const generalPrompt = buildSubagentSystemPrompt({
+      subagentType: "general",
+      description: "Implement feature",
+      cwd: "/tmp/repo",
+      endpoint: mockEndpoint,
+      mode: "auto",
+      tools: selectSubagentTools(baseTools, "general")
+    })
+    expect(generalPrompt).toContain(GIT_SAFETY_AND_REVERSIBILITY_RULES)
+    for (const cmd of requiredDestructiveCommands) {
+      expect(generalPrompt).toContain(cmd)
+    }
+
+    const explorePrompt = buildSubagentSystemPrompt({
+      subagentType: "explore",
+      description: "Search files",
+      cwd: "/tmp/repo",
+      endpoint: mockEndpoint,
+      mode: "auto",
+      tools: selectSubagentTools(baseTools, "explore")
+    })
+    expect(explorePrompt).not.toContain("Git Safety & Reversibility:")
+
+    const planPrompt = buildSubagentSystemPrompt({
+      subagentType: "plan",
+      description: "Draft plan",
+      cwd: "/tmp/repo",
+      endpoint: mockEndpoint,
+      mode: "auto",
+      tools: selectSubagentTools(baseTools, "plan")
+    })
+    expect(planPrompt).not.toContain("Git Safety & Reversibility:")
   })
 })

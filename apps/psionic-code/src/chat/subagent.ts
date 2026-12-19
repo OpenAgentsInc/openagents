@@ -59,6 +59,7 @@ import {
 import {
   ChatTurnEvent,
   DEFAULT_REASONING_EFFORT,
+  GIT_SAFETY_AND_REVERSIBILITY_RULES,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
@@ -731,9 +732,20 @@ export function buildSubagentSystemPrompt(options: {
       : `You are the '${options.subagentType}' specialized subagent spawned by Psionic Code.`
 
   const toolNames = options.tools.map((t) => t.name).join(", ")
+  const isReadOnlySubagent =
+    options.customProfile !== undefined
+      ? isCustomAgentProfileReadOnly(options.customProfile)
+      : options.subagentType === "explore" ||
+        options.subagentType === "plan" ||
+        options.subagentType === "past_chat"
+  const hasWriteOrShellTool = options.tools.some(
+    (t) => t.name === "bash" || t.name === "write" || t.name === "edit" || t.readOnly === false
+  )
+  const includeGitSafetyRules = !isReadOnlySubagent || hasWriteOrShellTool
   const lines = [
     roleDirective,
     `Available tools: ${toolNames.length > 0 ? toolNames : "(none)"}.`,
+    ...(includeGitSafetyRules ? [GIT_SAFETY_AND_REVERSIBILITY_RULES] : []),
     "You cannot spawn further subagents. Complete your assigned brief directly and return a clear, self-contained final report for the parent agent.",
     PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
     ...(options.includeAssignedTask !== false ? [`Assigned task: ${options.description}`] : []),

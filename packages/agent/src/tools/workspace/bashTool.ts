@@ -54,11 +54,15 @@ const BashInput = Schema.Struct({
 export const bashTool: WorkspaceTool = makeWorkspaceTool({
   name: "bash",
   description:
-    "Run a shell command with persistent session working directory across calls (unsandboxed / full-access by default; optional host OS sandbox when enabled). Bounded timeout (default 30s, max 600s) and output watchdog enforced.",
+    "Run a shell command with persistent session working directory across calls (unsandboxed / full-access by default; optional host OS sandbox when enabled). Bounded timeout (default 30s, max 600s) and output watchdog enforced. Git safety: never run destructive git commands (`git reset --hard`, `git push --force`, `git checkout -- .`, `git restore .`, `git clean -f`, `git branch -D`, `git commit --no-verify`) without explicit user request; prefer safer, reversible alternatives and state real impact clearly in active voice when running risky commands.",
   parameters: {
     type: "object",
     properties: {
-      command: { type: "string", description: "Shell command to execute" },
+      command: {
+        type: "string",
+        description:
+          "Shell command to execute (avoid destructive git shortcuts like `git reset --hard`, `git push --force`, `git checkout -- .`, `git restore .`, or `git clean -f` unless explicitly requested)"
+      },
       workdir: {
         type: "string",
         description: "Optional one-shot working directory override (relative, `~/`, or absolute)"

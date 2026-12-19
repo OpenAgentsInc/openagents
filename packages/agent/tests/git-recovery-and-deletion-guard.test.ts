@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { captureCacheStableGitSnapshot } from "../src/harness/systemPrompt.ts"
+import { bashTool } from "../src/tools/workspace/bashTool.ts"
 import {
   checkShellDeletionRecoverability,
   extractShellDeletionTargets,
@@ -109,5 +110,25 @@ describe("Issue #14855 — Git recoverability & non-Git deletion protection", ()
 
     const nonexistent = checkShellDeletionRecoverability("rm -f output/does_not_exist.txt", dir)
     expect(nonexistent.unrecoverableFiles).toEqual([])
+  })
+
+  it("includes concise Git Safety rules in bash tool description and command parameter guidance (#14868)", () => {
+    const requiredCommands = [
+      "git reset --hard",
+      "git push --force",
+      "git checkout -- .",
+      "git restore .",
+      "git clean -f"
+    ]
+    for (const cmd of requiredCommands) {
+      expect(bashTool.description).toContain(cmd)
+    }
+    expect(bashTool.description.length).toBeLessThan(700)
+
+    const props = bashTool.parameters.properties as Record<string, { description?: string }>
+    const commandDescription = props["command"]?.description ?? ""
+    for (const cmd of requiredCommands) {
+      expect(commandDescription).toContain(cmd)
+    }
   })
 })
