@@ -50,12 +50,20 @@ async function waitForCondition(
 
 describe("Wave 3G — Curated Bundled Skills & `fs.watch` Hot-Reload", () => {
   it(
-    "registers all 5 curated bundled skills via discoverSkills with source:'bundled' and readable bodies",
+    "registers all 7 curated bundled skills via discoverSkills with source:'bundled' and readable bodies",
     withTempDirs(({ repo, home }) => {
       const skills = discoverSkills(repo, { homeDir: home })
       const byName = new Map(skills.map((s) => [s.name, s]))
 
-      expect(BUNDLED_SKILL_NAMES).toEqual(["verify", "simplify", "debug", "batch", "loop"])
+      expect(BUNDLED_SKILL_NAMES).toEqual([
+        "verify",
+        "simplify",
+        "debug",
+        "batch",
+        "loop",
+        "skill-creator",
+        "skill-installer"
+      ])
 
       for (const name of BUNDLED_SKILL_NAMES) {
         const entry = byName.get(name)
@@ -140,6 +148,9 @@ describe("Wave 3G — Curated Bundled Skills & `fs.watch` Hot-Reload", () => {
         expect(watcher.isDisposed()).toBe(false)
         expect(watcher.getWatchedDirs().length).toBeGreaterThanOrEqual(2)
         expect(watcher.getSkills().find((s) => s.name === "alpha")?.description).toBe("Version 1")
+
+        // Allow macOS FSEvents/kqueue directory stream registration to settle under heavy CPU load
+        await new Promise((resolve) => setTimeout(resolve, 50))
 
         // 1. Edit existing SKILL.md (rapid burst should debounce cleanly)
         writeFile(
